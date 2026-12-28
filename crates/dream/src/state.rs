@@ -199,7 +199,10 @@ impl State {
     fn settle(&mut self) {
         match self.of_another_mode.take() {
             None => self.settle_the_front(),
-            Some(other) => drop(other),
+            Some(other) => {
+                drop(other);
+                self.loaded.asts[self.first_file..].iter_mut().for_each(Sheet::fold);
+            }
         }
         dream_base::alloc::start_afresh();
         self.proofs.settle(self.checked.program());
@@ -222,13 +225,14 @@ impl State {
             let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
             Outline::new(&loaded.asts[file], &loaded.sources, &looked_into, |item| checked.def_of(file, item))
         }).collect();
-        checked.index_mentions(&loaded.asts, self.first_file);
+        checked.index_mentions(&loaded.asts, self.first_file, &loaded.sources);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);
         self.typical = Typical::of(&self.outlines, self.first_file, &loaded.sources);
         self.names_cores = foreign::name_cores(&loaded.asts[self.first_file..], &loaded.sources);
         loaded.sources.keep_forever();
         self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
+        loaded.asts[self.first_file..].iter_mut().for_each(Sheet::fold);
     }
     fn has_a_front_for_all_modes(&self) -> bool {
         !self.is_broken && self.left_out.is_empty() && self.read.is_none()

@@ -18,7 +18,7 @@ fn tokens(text: &str) -> (Vec<Token>, bool) {
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", text);
     let (ast, problems) = dream_parse::parse_file(id, sources.file(id));
-    (ast.tokens, problems.is_empty())
+    (ast.tokens.to_vec(), problems.is_empty())
 }
 fn first_difference(a: &str, b: &str) -> String {
     let line = a.lines().zip(b.lines()).position(|(a, b)| a != b).unwrap_or(a.lines().count().min(b.lines().count()));

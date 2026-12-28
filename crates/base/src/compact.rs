@@ -1,4 +1,5 @@
 use crate::index::Idx;
+use crate::symbol::sym;
 use crate::token::{Token, TokenKind, TokenRange};
 use crate::{Hash128, IndexVec, List, Pool, Span, Symbol};
 
@@ -250,16 +251,32 @@ impl Compact for Box<[u8]> {
         r.from[r.at - n..r.at].into()
     }
 }
+const FAR: u32 = 15;
 impl Compact for Token {
     fn put(&self, w: &mut Writer) {
-        w.out.extend([self.kind as u8, self.nl as u8 | (self.ws as u8) << 1]);
-        self.span().put(w);
-        w.small(self.val);
+        let Token { lo, hi, val, kind, nl, ws } = *self;
+        let (gap, len) = (lo.wrapping_sub(w.place.hi), hi.wrapping_sub(lo));
+        let (is_short, says_nothing) = (len == 1, val == sym::EMPTY.0);
+        w.out.extend([kind as u8, nl as u8 | (ws as u8) << 1 | (is_short as u8) << 2 | (says_nothing as u8) << 3 | (gap.min(FAR) as u8) << 4]);
+        if gap >= FAR {
+            w.signed(gap as i32);
+        }
+        if !is_short {
+            w.small(len);
+        }
+        if !says_nothing {
+            w.small(val);
+        }
+        w.place = Span { lo, hi };
     }
     fn take(r: &mut Reader) -> Token {
-        let (kind, spaces) = (TokenKind::from_code(r.byte()), r.byte());
-        let Span { lo, hi } = Span::take(r);
-        Token { lo, hi, val: r.small(), kind, nl: spaces & 1 != 0, ws: spaces & 2 != 0 }
+        let (kind, more) = (TokenKind::from_code(r.byte()), r.byte());
+        let has = |bit: u8| more >> bit & 1 != 0;
+        let gap = if (more >> 4) as u32 == FAR { r.signed() as u32 } else { (more >> 4) as u32 };
+        let lo = r.place.hi.wrapping_add(gap);
+        let hi = lo.wrapping_add(if has(2) { 1 } else { r.small() });
+        r.place = Span { lo, hi };
+        Token { lo, hi, val: if has(3) { sym::EMPTY.0 } else { r.small() }, kind, nl: has(0), ws: has(1) }
     }
 }
 impl<T: Compact> Compact for Option<T> {

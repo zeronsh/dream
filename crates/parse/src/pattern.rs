@@ -17,6 +17,7 @@ impl Parser<'_> {
         let l = self.ast.pat_lists.commit(&mut self.pats, from);
         Ok(self.mkp(PatKind::Or(l), s))
     }
+    #[inline(always)]
     fn mkp(&mut self, kind: PatKind, s: Span) -> PatId {
         let span = self.spanning(s);
         self.ast.pats.push(Pat { kind, span })

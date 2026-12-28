@@ -120,10 +120,10 @@ fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &st
         return Err(refusal(at));
     }
     if !lexed.damaged.is_none() {
-        let moved = |p: u32| lexed.tokens.iter().zip(&ast.tokens).find_map(|(new, old)| if new.lo == p { Some(old.lo) } else { (new.hi == p).then_some(old.hi) });
+        let moved = |p: u32| lexed.tokens.iter().zip(ast.tokens.iter()).find_map(|(new, old)| if new.lo == p { Some(old.lo) } else { (new.hi == p).then_some(old.hi) });
         lexed.damaged = Span::new(moved(lexed.damaged.lo).unwrap_or(lexed.damaged.lo), moved(lexed.damaged.hi).unwrap_or(u32::MAX));
     }
-    for (new, old) in lexed.tokens.iter_mut().zip(&ast.tokens) {
+    for (new, old) in lexed.tokens.iter_mut().zip(ast.tokens.iter()) {
         (new.lo, new.hi) = (old.lo, old.hi);
     }
     let (mut again, diags) = dream_parse::parse_lexed(id, lexed, dream_parse::Manner::AsWritten);

@@ -6,6 +6,7 @@ pub mod alloc;
 pub mod diag;
 pub mod render;
 pub mod similar;
+pub mod folding;
 pub mod fused;
 pub mod generated;
 pub mod checksum;
@@ -45,6 +46,7 @@ pub const SYSTEMS: [&str; 9] = ["linux", "android", "macos", "ios", "windows", "
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use strong::StrongHasher;
+pub use folding::Folding;
 pub use index::{BitSet, IndexVec, List, Pool};
 pub use map::Mapping;
 pub use seldom::{Bits, Seldom};

@@ -30,6 +30,13 @@ impl Sheet {
         Since::between(&(from.parse)(from.file, from.text, from.base), self).put(&mut w);
         *self = Sheet::Closed(Closed { from, files: files as u32, since: w.done().into_boxed_slice() });
     }
+    pub fn fold(&mut self) {
+        let Sheet::Open(a) = self else { return };
+        macro_rules! folded {
+            ($($part:ident)*) => { $(a.$part.fold();)* };
+        }
+        folded!(tokens exprs pats tys stmts expr_lists pat_lists ty_lists segs generic_args args fn_ty_params closure_params field_inits field_pats arms interp loop_specs);
+    }
     pub fn file(&self) -> FileId {
         match self {
             Sheet::Open(a) => a.file.0,

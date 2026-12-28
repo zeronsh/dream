@@ -17,7 +17,7 @@ macro_rules! joined {
 
         impl Ast {
             pub fn beside(&self) -> Ast {
-                Ast { file: self.file, written: 1, tokens: self.tokens[self.tokens.len() - 1..].to_vec(), ..Ast::default() }
+                Ast { file: self.file, written: 1, tokens: self.tokens[self.tokens.len() - 1..].to_vec().into(), ..Ast::default() }
             }
             pub fn append(&mut self, made: Ast) -> Offsets {
                 let by = Offsets::default().after(self);
@@ -46,7 +46,7 @@ macro_rules! joined {
             }
             fn finish(self, file: FileIdOpt, trusted: Option<Span>, small: Option<Span>, speaks_c: bool, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
                 let tokens = self.tokens.finish();
-                Ast { damaged: Span::NONE, strays: 0, file, trusted, small, speaks_c, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
+                Ast { damaged: Span::NONE, strays: 0, file, trusted, small, speaks_c, sites, root, written: tokens.len(), tokens: tokens.into(), $($arena: from_raw(self.$arena.finish())),* }
             }
         }
     };
@@ -74,6 +74,11 @@ impl<T> Arena<T> for Pool<T> {
         Pool { raw }
     }
 }
+impl<T, A: Arena<T>> Arena<T> for Folding<A> {
+    fn of(raw: Vec<T>) -> Self {
+        A::of(raw).into()
+    }
+}
 fn from_raw<T, A: Arena<T>>(raw: Vec<T>) -> A {
     A::of(raw)
 }
@@ -83,7 +88,7 @@ macro_rules! emptied {
         impl Ast {
             pub fn take_all(&mut self) -> Ast {
                 Ast {
-                    tokens: exactly(&mut self.tokens), sites: std::mem::take(&mut self.sites), root: std::mem::take(&mut self.root), written: self.written,
+                    tokens: exactly(&mut self.tokens).into(), sites: std::mem::take(&mut self.sites), root: std::mem::take(&mut self.root), written: self.written,
                     file: self.file, damaged: self.damaged, strays: self.strays, trusted: self.trusted.take(), small: self.small.take(), speaks_c: std::mem::take(&mut self.speaks_c),
                     $($arena: from_raw(exactly(&mut self.$arena.raw))),*
                 }

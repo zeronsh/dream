@@ -1,3 +1,4 @@
+use dream_ast::Sheet;
 use dream_base::SourceMap;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,37 @@ fn a_file_parsed_in_pieces_is_the_file_parsed_as_a_whole() {
         }
     }
     assert!(joined > files.len(), "only {joined} of {} files were cut", files.len());
+}
+
+#[test]
+fn a_folded_tree_unfolds_as_it_was() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![];
+    ["std", "packages", "examples", "tests", "bench"].iter().for_each(|d| programs(&root.join(d), &mut files));
+    let mut with_errors = 0;
+    for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        let mut sources = SourceMap::default();
+        sources.add("before.dream", "before", "const BEFORE: u32 = 1\n");
+        let id = sources.add(file, "a", &text[..]);
+        let (mut ast, diags) = dream_parse::parse_whole(id, sources.file(id));
+        with_errors += !diags.is_empty() as usize;
+        let again = ast.tokens[..ast.tokens.len().min(9)].to_vec();
+        ast.tokens.extend(again);
+        let mut sheet = Sheet::from(ast.clone());
+        for _ in 0..3 {
+            sheet.fold();
+            assert!(sheet.same_tree(&ast) && sheet.tokens == ast.tokens, "{}", file.display());
+        }
+        let first = ast.tokens[0];
+        sheet.fold();
+        sheet.tokens.push(first);
+        ast.tokens.push(first);
+        assert!(sheet.clone().tokens == ast.tokens);
+        sheet.fold();
+        assert!(sheet.tokens == ast.tokens && sheet.same_tree(&ast), "{}", file.display());
+    }
+    assert!(with_errors > 100 && with_errors < files.len() / 2, "{with_errors} of {} files with errors", files.len());
 }
 
 #[test]

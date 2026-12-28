@@ -22,9 +22,10 @@ impl Parser<'_> {
         }
         Ok(self.typed(kind, s, start))
     }
-    #[inline]
+    #[inline(always)]
     fn typed(&mut self, kind: TyKind, s: Span, start: usize) -> TyId {
-        let ty = self.ast.tys.push(Ty { kind, span: self.spanning(s) });
+        let span = self.spanning(s);
+        let ty = self.ast.tys.push(Ty { kind, span });
         if self.places.is_some() {
             self.place(start, |p, range| p.tys.push((ty, range)));
         }

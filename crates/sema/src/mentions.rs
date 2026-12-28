@@ -1,4 +1,5 @@
 use crate::{Known, PROOF};
+use crate::headers::Starts;
 use dream_ast::token::TokenKind;
 use dream_ast::{Ast, Sheet, FnFlavor, ItemId, ItemKind, UseTree};
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Symbol, sym};
@@ -59,6 +60,8 @@ pub struct Mentions {
     used: Vec<(Symbol, u32)>,
     handed_on: FxHashSet<Symbol>,
     with_macros: FxHashSet<u32>,
+    first: u32,
+    starts: Vec<Vec<u32>>,
     pub introduced: Introduced,
 }
 
@@ -185,6 +188,10 @@ impl Mentions {
     pub fn of(&self, name: Symbol) -> impl Iterator<Item = By> + '_ {
         let first = self.all.partition_point(|m| m.name < name);
         self.all[first..].iter().take_while(move |m| m.name == name).map(|m| m.by)
+    }
+
+    pub(crate) fn start_of(&self, ast: u32, item: ItemId) -> Option<u32> {
+        self.starts.get(ast.checked_sub(self.first)? as usize)?.get(item.0 as usize).copied()
     }
 
     pub fn ast_of(&self, by: By) -> u32 {
@@ -318,12 +325,14 @@ fn renamings(a: &Ast, u: &UseTree, out: &mut FxHashSet<Symbol>) {
 }
 
 impl Known {
-    pub fn index_mentions(&mut self, asts: &[Sheet], first: usize) {
+    pub fn index_mentions(&mut self, asts: &[Sheet], first: usize, sm: &SourceMap) {
         let s = &mut self.0;
-        let mut all = Mentions::default();
+        let mut all = Mentions { first: first as u32, ..Mentions::default() };
+        let starts = Starts::default();
         for (i, a) in asts.iter().enumerate().skip(first) {
             let defs = &s.item_defs[i];
             all.add(a, i as u32, |id| defs.get(&id).copied());
+            all.starts.push(a.items.ids().map(|item| starts.of(i as u32, a, item, sm)).collect());
         }
         all.all.sort_unstable();
         all.all.dedup();

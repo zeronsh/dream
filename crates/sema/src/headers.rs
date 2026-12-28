@@ -78,9 +78,9 @@ impl Part {
 type Position = (u32, bool, u32, DefId);
 
 #[derive(Default)]
-struct Starts(RefCell<FxHashMap<u32, Vec<TokenRange>>>);
+pub(crate) struct Starts(RefCell<FxHashMap<u32, Vec<TokenRange>>>);
 impl Starts {
-    fn of(&self, ast: u32, a: &Ast, item: ItemId, sm: &SourceMap) -> u32 {
+    pub(crate) fn of(&self, ast: u32, a: &Ast, item: ItemId, sm: &SourceMap) -> u32 {
         let tokens = a.items[item].tokens;
         let first = a.tokens.get(tokens.start as usize).map_or(Span::NONE, |t| t.span());
         if tokens.end as usize <= a.written {
@@ -1160,7 +1160,8 @@ impl Cx<'_> {
         let src = &self.src[d];
         let Some(m) = self.scopes.get(src.scope).map(|s| s.module).filter(|_| !self.p.changeable.first.is_none() && d >= self.p.changeable.first) else { return (0, false, 0, d) };
         let a = &self.asts[src.ast as usize];
-        (a.file.0.0 + 1, self.module_scope.get(&m) != Some(&src.scope) && self.proof_scopes.get(&m) != Some(&src.scope), self.sm.settled(starts.of(src.ast, a, src.item, self.sm)), d)
+        let start = self.known.mentions.start_of(src.ast, src.item).unwrap_or_else(|| starts.of(src.ast, a, src.item, self.sm));
+        (a.file.0.0 + 1, self.module_scope.get(&m) != Some(&src.scope) && self.proof_scopes.get(&m) != Some(&src.scope), self.sm.settled(start), d)
     }
     fn put_in_order(&mut self) {
         let starts = Starts::default();

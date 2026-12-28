@@ -83,7 +83,7 @@ fn parse_text(id: FileId, text: &str, base: u32, manner: Manner) -> (Ast, Vec<Di
         return parse_tokens(id, lexer::lex(text, base), manner, (text, base));
     }
     let mut draft = DRAFT.take().unwrap_or_else(|| apart(new_draft));
-    let mut tokens = std::mem::take(&mut draft.tokens);
+    let mut tokens = std::mem::take(&mut *draft.tokens);
     if tokens.capacity() < most {
         apart(|| tokens.reserve(most));
     }
@@ -94,7 +94,7 @@ fn parse_text(id: FileId, text: &str, base: u32, manner: Manner) -> (Ast, Vec<Di
 }
 
 fn new_draft() -> Box<Ast> {
-    let mut draft = Box::new(Ast { tokens: Vec::with_capacity(2 * USUAL), ..Default::default() });
+    let mut draft = Box::new(Ast { tokens: Vec::with_capacity(2 * USUAL).into(), ..Default::default() });
     make_room(&mut draft, USUAL);
     draft
 }
@@ -132,7 +132,7 @@ fn parse_into(ast: &mut Ast, id: FileId, lexed: lexer::Lexed, manner: Manner, so
     diags.extend(p.diags.drain(..).filter(|d| damaged.is_none() || d.span.lo < damaged.lo || d.span.lo >= damaged.hi && d.span.lo < end));
     ast.root = root;
     ast.written = n;
-    ast.tokens = tokens;
+    *ast.tokens = tokens;
     diags
 }
 

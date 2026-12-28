@@ -16,7 +16,7 @@ fn escaped(s: Symbol) -> String {
 
 pub fn tokens(ast: &Ast, base: u32) -> String {
     let mut out = String::new();
-    for t in &ast.tokens {
+    for t in ast.tokens.iter() {
         let _ = write!(out, "{} {} {:?}{}{}", t.lo - base, t.hi - base, t.kind, if t.nl { " nl" } else { "" }, if t.ws { " ws" } else { "" });
         if t.kind.is_open() {
             let _ = write!(out, " {}", t.val as i32);
