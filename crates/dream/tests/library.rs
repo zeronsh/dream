@@ -1,6 +1,11 @@
 #[path = "common/skipped.rs"]
 mod told;
+#[cfg(unix)]
+#[path = "common/ended.rs"]
+mod ended;
 
+#[cfg(unix)]
+use ended::{KILL, Started};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -110,16 +115,16 @@ impl Installed {
         String::from_utf8(built.stdout).unwrap()
     }
     #[cfg(unix)]
-    fn makers(&self, signal: &str) -> bool {
-        Command::new("pkill").args([signal, "-f", &format!("{}/bin/dream make-std", self.dir.display())]).status().unwrap().success()
+    fn makers(&self) -> Vec<Started> {
+        Started::all_of(&self.dir.join("bin/dream"), "make-std")
     }
     #[cfg(unix)]
     fn is_at_rest(&self) -> bool {
-        !self.makers("-0") && std::fs::File::open(self.new_image()).map_or(true, |f| f.try_lock().is_ok())
+        self.makers().is_empty() && std::fs::File::open(self.new_image()).map_or(true, |f| f.try_lock().is_ok())
     }
     #[cfg(unix)]
     fn kills_the_maker(&self) {
-        self.makers("-KILL");
+        self.makers().iter().for_each(|m| _ = m.tell(KILL));
     }
     fn ages(&self, path: &Path) {
         let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).unwrap();

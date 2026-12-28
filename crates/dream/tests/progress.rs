@@ -1,5 +1,8 @@
 #![cfg(unix)]
+#[path = "common/ended.rs"]
+mod ended;
 
+use ended::Started;
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -8,7 +11,7 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -26,7 +29,6 @@ unsafe extern "C" {
     fn ioctl(file: i32, request: std::ffi::c_ulong, ...) -> i32;
     safe fn setsid() -> i32;
     safe fn signal(signal: i32, handler: usize) -> usize;
-    safe fn kill(process: i32, signal: i32) -> i32;
 }
 
 struct Seen {
@@ -106,7 +108,7 @@ impl Seen {
     }
 }
 
-fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(u32, &str) -> Option<&'static [u8]>) -> Seen {
+fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(&Child, &str) -> Option<&'static [u8]>) -> Seen {
     let master = posix_openpt(2 | NO_CONTROL | NOT_INHERITED);
     assert!(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a terminal");
     let name = unsafe { CStr::from_ptr(ptsname(master)) }.to_str().unwrap().to_owned();
@@ -145,7 +147,7 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
         let piece = String::from_utf8_lossy(&buffer[..n]).into_owned();
         all += &piece;
         pieces.push((start.elapsed(), piece));
-        if let Some(keys) = answer(child.id(), &all) {
+        if let Some(keys) = answer(&child, &all) {
             master.write_all(keys).unwrap();
         }
     }
@@ -264,13 +266,13 @@ fn the_line_is_gone_when_the_program_speaks() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-fn end_at(shown: &'static str, signal: Option<i32>) -> impl FnMut(u32, &str) -> Option<&'static [u8]> {
+fn end_at(shown: &'static str, signal: Option<i32>) -> impl FnMut(&Child, &str) -> Option<&'static [u8]> {
     let mut is_sent = false;
-    move |process, all| {
+    move |process: &Child, all: &str| {
         let is_time = all.contains(shown) && !std::mem::replace(&mut is_sent, true);
         match signal {
             Some(signal) if is_time => {
-                assert_eq!(kill(process as i32, signal), 0);
+                assert!(Started::by_us(process).tell(signal));
                 None
             }
             None if is_time => Some(INTERRUPT),

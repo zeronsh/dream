@@ -1,6 +1,11 @@
 mod common;
+#[cfg(unix)]
+#[path = "common/ended.rs"]
+mod ended;
 
 use common::OPTIMIZES;
+#[cfg(unix)]
+use ended::{KILL, Started};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -469,26 +474,10 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }
 
-#[cfg(target_os = "macos")]
-fn running(program: &Path) -> Vec<i32> {
-    let found = Command::new("/usr/bin/pgrep").arg("-f").arg(format!("^{}", program.display())).output().unwrap();
-    String::from_utf8_lossy(&found.stdout).lines().filter_map(|l| l.parse().ok()).collect()
-}
-
-#[cfg(target_os = "linux")]
-fn running(program: &Path) -> Vec<i32> {
-    let all = std::fs::read_dir("/proc").unwrap().flatten();
-    let pids = all.filter_map(|e| e.file_name().to_str()?.parse().ok());
-    pids.filter(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| exe == program)).collect()
-}
-
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
     use std::os::unix::process::CommandExt;
-    unsafe extern "C" {
-        fn kill(pid: i32, signal: i32) -> i32;
-    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stopped-from-outside");
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
@@ -501,19 +490,19 @@ fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
         command.args(["test", "never.dream", "-o"]).arg(&program).current_dir(&dir).process_group(0);
         let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let start = Instant::now();
-        while running(&program).len() < 2 {
+        while Started::all_of(&program, "").len() < 2 {
             assert!(start.elapsed() < Duration::from_secs(120), "the tests do not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis(round * 3));
         for signal in [15, if cfg!(target_os = "macos") { 19 } else { 18 }] {
-            unsafe { kill(-(child.id() as i32), signal) };
+            Started::group_of(&child).tell(signal);
         }
         let start = Instant::now();
-        while child.try_wait().unwrap().is_none() || !running(&program).is_empty() {
+        while child.try_wait().unwrap().is_none() || !Started::all_of(&program, "").is_empty() {
             if start.elapsed() > Duration::from_secs(30) {
-                let left = running(&program);
-                left.iter().for_each(|pid| drop(unsafe { kill(*pid, 9) }));
+                let left = Started::all_of(&program, "");
+                left.iter().for_each(|p| _ = p.tell(KILL));
                 let _ = child.kill();
                 panic!("round {round}: {} programs still run", left.len());
             }
@@ -574,9 +563,6 @@ fn main() needs Out {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_test() {
-    unsafe extern "C" {
-        fn kill(pid: i32, signal: i32) -> i32;
-    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("killed-beside-vfork");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -592,13 +578,13 @@ fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_te
         all.lines().find_map(|l| Some(l.strip_prefix(name)?.trim().to_string())).unwrap_or_default()
     };
     let start = Instant::now();
-    while !running(&program).iter().any(|p| status(*p, "State:").starts_with('D')) {
+    while !Started::all_of(&program, "").iter().any(|p| status(p.number(), "State:").starts_with('D')) {
         assert!(start.elapsed() < Duration::from_secs(120), "no child waits for a vfork");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let all = running(&program);
-    let first = *all.iter().find(|p| status(**p, "PPid:") == child.id().to_string()).unwrap();
-    unsafe { kill(first, 9) };
+    let all = Started::all_of(&program, "");
+    let first = all.iter().find(|p| status(p.number(), "PPid:") == child.id().to_string()).unwrap();
+    first.tell(KILL);
     let start = Instant::now();
     let mut ended = None;
     while ended.is_none() && start.elapsed() < Duration::from_secs(30) {
@@ -606,6 +592,6 @@ fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_te
         ended = child.try_wait().unwrap();
     }
     let _ = child.kill();
-    all.iter().filter(|p| **p != first).for_each(|p| drop(unsafe { kill(*p, 9) }));
+    all.iter().filter(|p| p.number() != first.number()).for_each(|p| _ = p.tell(KILL));
     assert!(!ended.expect("dream test waits for ever").success());
 }

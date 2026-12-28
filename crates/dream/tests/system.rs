@@ -1,8 +1,11 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[path = "common/ended.rs"]
+mod ended;
 #[path = "common/skipped.rs"]
 mod told;
 
 use dream_base::par::par_map;
+use ended::Started;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
 use std::io::{BufRead, BufReader};
@@ -46,7 +49,6 @@ unsafe extern "C" {
     fn getxattr(path: *const i8, name: *const i8, value: *mut u8, size: usize) -> isize;
     fn syscall(number: i64, ...) -> i64;
     fn signal(number: i32, how: usize) -> usize;
-    fn kill(pid: i32, number: i32) -> i32;
 }
 
 const RING_SETUP: i64 = 425;
@@ -810,7 +812,7 @@ fn a_program_that_was_started_with_ignored_signals_ends_when_it_is_told_to() {
     let mut child = started("tests/system/ignored.dream");
     let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
     assert_eq!(said.next().unwrap().unwrap(), "ready");
-    assert_eq!(unsafe { kill(child.id() as i32, INTERRUPT) }, 0);
+    assert!(Started::by_us(&child).tell(INTERRUPT));
     assert_eq!(said.map(Result::unwrap).collect::<Vec<_>>(), ["tidies up"]);
     assert_eq!(child.wait().unwrap().signal(), Some(INTERRUPT));
     std::fs::remove_dir_all(&folder).unwrap();

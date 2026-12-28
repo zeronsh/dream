@@ -778,6 +778,25 @@ fn an_expect_that_fails_on_a_started_thread_fails_its_test() {
 }
 
 #[test]
+fn no_test_ends_programs_that_it_did_not_start() {
+    let asks_for = |text: &str, name: &str| [format!("new(\"{name}\")"), format!("bin/{name}\")"), format!("[\"{name}\""), format!("['{name}'")].iter().any(|way| text.contains(way));
+    let mut wrong = vec![];
+    for file in cases("crates", "rs", false).into_iter().chain(cases("crates", "py", false)) {
+        let place = file.to_str().unwrap().replace('\\', "/");
+        if place.ends_with("tests/common/ended.rs") || place.contains("/src/") || place.contains("/target/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let calls = "kill,pkill,killall".split(',').any(|name| asks_for(&text, name));
+        let has_its_own = text.contains(&["fn ", "kill("].concat()) || "pkill,killall".split(',').any(|name| text.contains(&format!("{name} ")));
+        if calls || has_its_own {
+            wrong.push(place);
+        }
+    }
+    assert!(wrong.is_empty(), "a number that is read wrongly ends all programs of the user: `Started` in tests/common/ended.rs ends only what the test has started\n{}", wrong.join("\n"));
+}
+
+#[test]
 fn every_word_of_the_block_of_a_thread_has_one_use() {
     let mut names: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>> = Default::default();
     for file in cases("std", "dream", false) {

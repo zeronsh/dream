@@ -1,3 +1,9 @@
+#[cfg(unix)]
+#[path = "common/ended.rs"]
+mod ended;
+
+#[cfg(unix)]
+use ended::{KILL, Started};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::io::Read;
@@ -684,11 +690,10 @@ fn failure(program: &Path, (name, seed): (&str, Option<u32>)) -> Option<String> 
     let started = Instant::now();
     while run.try_wait().unwrap().is_none() {
         if started.elapsed() > ENDS_WITHIN {
-            if cfg!(unix) {
-                assert!(Command::new("kill").args(["-KILL", "--", &format!("-{}", run.id())]).status().unwrap().success(), "{name} is not stopped");
-            } else {
-                run.kill().unwrap();
-            }
+            #[cfg(unix)]
+            assert!(Started::group_of(&run).tell(KILL), "{name} is not stopped");
+            #[cfg(not(unix))]
+            run.kill().unwrap();
             run.wait().unwrap();
             return Some(format!("it did not end within {ENDS_WITHIN:?}"));
         }
