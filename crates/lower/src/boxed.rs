@@ -8,9 +8,14 @@ use dream_ir::{BinOp, Cc, Hint, Type, Value};
 use dream_thir::cycles::{iterators_in, names_itself};
 use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 const MOST_TYPES: usize = 400;
+
+thread_local! {
+    static ASKED: RefCell<Vec<Ty>> = const { RefCell::new(vec![]) };
+}
 
 impl Cx<'_> {
     pub fn is_boxed(&self, ty: Ty) -> bool {
@@ -63,7 +68,12 @@ impl Cx<'_> {
             replay(&reads);
             return known;
         }
+        if ASKED.with_borrow(|asked| asked.contains(&ty)) {
+            return true;
+        }
+        ASKED.with_borrow_mut(|asked| asked.push(ty));
         let (found, reads) = tracked(|| self.finds_what_ends(ty));
+        ASKED.with_borrow_mut(|asked| asked.pop());
         self.t.ending.lock().unwrap().insert(ty, (found, Arc::new(reads)));
         found
     }
