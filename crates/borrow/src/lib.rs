@@ -263,6 +263,7 @@ struct Asks<'a> {
     over: Option<&'a BitSet>,
     lent_alloc: bool,
     cells: bool,
+    tasks_run: bool,
     texts: &'a [(LocalId, Vec<ExprId>)],
 }
 
@@ -305,6 +306,7 @@ fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     c.homes = asks.homes.then(|| regions::Homes::where_goes(asks.handed.cloned().unwrap_or_default(), asks.over.cloned().unwrap_or_default()));
     c.lent_alloc = asks.lent_alloc;
     c.tells_cells = asks.cells;
+    c.tasks_run = asks.tasks_run;
     c.ends_with = asks.texts.iter().flat_map(|(l, made)| made.iter().map(|e| (*e, *l))).collect();
     c.open();
     for (i, l) in b.params.iter().enumerate() {

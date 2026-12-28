@@ -60,9 +60,18 @@ pub fn only_runs(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bo
     s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(p, flows, callee, param) == crate::beside::Later::No
 }
 
+pub fn may_go_to_no_task(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
+    let Callee::Fn { def, .. } = callee else { return false };
+    if once_params(Some(p.sig(def))) >> param & 1 == 0 || always_runs(p, flows, callee, param) || crate::outlive::may_run_later(p, flows, callee, param) != crate::beside::Later::WithAScope {
+        return false;
+    }
+    let Some(body) = flows.bodies.body(def).filter(|_| !p.is_std(def)) else { return false };
+    without_open_answers(|| flows.apart(|s| crate::check_with(p, flows, s, def, body, crate::Asks { tasks_run: true, ..Default::default() }))).0.skipped >> param & 1 == 1
+}
+
 impl Checker<'_> {
     pub fn always_runs(&self, callee: Callee, param: usize) -> bool {
-        always_runs(self.p, self.flows, callee, param)
+        always_runs(self.p, self.flows, callee, param) || self.tasks_run && crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()
     }
     pub fn note_skipped_callbacks(&mut self) {
         for i in flow::bits(self.once_params & !self.skipped) {

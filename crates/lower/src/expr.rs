@@ -2166,7 +2166,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.taken_late.last() == Some(&(self.fr, id)) {
             return;
         }
-        self.tell_given_up(e);
+        self.tell_given_up(e, None);
         let taken: Vec<&Capture> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move).collect();
         if !self.frames[self.fr].alive.is_empty() {
             let homes = self.homes_here();

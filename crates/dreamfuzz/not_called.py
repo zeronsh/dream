@@ -68,6 +68,13 @@ TAKES = {
     'trait': 'trait C_t { fn C_run(self, f: once fn() -> usize, yes: bool) -> usize }\nimpl C_t for usize { fn C_run(self, f: once fn() -> usize, yes: bool) -> usize { if yes { f() + self } else { self } } }\nfn C(f: once fn() -> usize, yes: bool) -> usize { 3usize.C_run(|| f(), yes) }',
     'either': 'fn C_in(f: once fn() -> usize, g: once fn() -> usize, yes: bool) -> usize { if yes { f() } else { g() } }\nfn C(f: once fn() -> usize, yes: bool) -> usize { C_in(|| f(), || 7, yes) }',
 }
+IN_TASKS = {
+    'in a task': '@noinline\nfn C(f: once fn() -> usize, yes: bool) -> usize needs Io { var r = 1usize; Io.scope(|mut ts| { ts.spawn(|| { if yes { r = f() } }) }); r }',
+    'within': 'fn C(f: once fn() -> usize, yes: bool) -> usize needs Io { let r = Io.within(seconds(50), || { if !yes { return 2 }; f() }) catch { _ => None }; if r is Some(n) { n } else { 9 } }',
+    'in one of two tasks': 'fn C(f: once fn() -> usize, yes: bool) -> usize needs Io { var (r, q) = (1usize, 2usize); Io.scope(|mut ts| { ts.spawn(|| { q = if yes { 4 } else { 5 } }); if yes { ts.spawn(|| { r = f() }) } }); r + q }',
+    'in a task of another': '@noinline\nfn C_in<T>(f: once fn() -> T, yes: bool) -> Option<T> needs Io { var r: Option<T> = None; Io.scope(|mut ts| { ts.spawn(|| { if yes { r = Some(f()) } }) }); r }\nfn C(f: once fn() -> usize, yes: bool) -> usize needs Io { if C_in(|| f(), yes) is Some(n) { n } else { 5 } }',
+    'always in a task': 'fn C(f: once fn() -> usize, yes: bool) -> usize needs Io { var r = 1usize; Io.scope(|mut ts| { ts.spawn(|| { r = f() }) }); if yes { r } else { r + 1 } }',
+}
 TELLS = {
     'fails before': 'fn C(f: once fn() -> usize, yes: bool) -> usize fails Bad { if !yes { fail Bad.No }; f() }',
     'fails after': 'fn C(f: once fn() -> usize, yes: bool) -> usize fails Bad { let k = f(); if !yes { fail Bad.No }; k }',
@@ -110,9 +117,9 @@ LEVELS = random.Random(5)
 
 
 def all_programs():
-    for (h, (made, body)), (c, take), (u, use), how in itertools.product(HELD.items(), TAKES.items(), USES.items(), ('||', 'move ||')):
+    for (h, (made, body)), (c, take), (u, use), how in itertools.product(HELD.items(), [*TAKES.items(), *IN_TASKS.items()], USES.items(), ('||', 'move ||')):
         body = layers(LEVELS, body, ['runs', 'gives'])
-        yield f'{h}, {c}, {u}, {how}', take, '    ' + use.replace('|| B', how + ' ' + body).replace('H;', made + ';'), ''
+        yield f'{h}, {c}, {u}, {how}', take, '    ' + use.replace('|| B', how + ' ' + body).replace('H;', made + ';'), ', Io' if c in IN_TASKS else ''
     for (h, (made, body)), (c, take), (u, use), how in itertools.product(HELD.items(), TELLS.items(), FAULTS.items(), ('||', 'move ||')):
         body = layers(LEVELS, body, ['runs', 'gives'])
         if use == 'fn':

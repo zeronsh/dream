@@ -1,0 +1,47 @@
+use std.alloc.Heap
+use std.task.{TaskIo, Tasks}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+@noinline
+fn eats(move v: Vec<u8>) { _ = v.len }
+
+fn may_start(mut ts: Tasks<never> from f, f: once fn(), k: usize) {
+    ts.spawn(|| { if k < 2 { f() } })
+}
+
+fn starts(mut ts: Tasks<never> from f, f: once fn()) { ts.spawn(|| f()) }
+
+fn starts_either(mut ts: Tasks<never> from f, f: once fn(), k: usize) {
+    if k < 2 { starts(mut ts, f) } else { ts.spawn(|| f()) }
+}
+
+fn hands_on(mut ts: Tasks<never> from f, f: once fn(), k: usize) { if k < 2 { starts(mut ts, f) } }
+
+fn has_its_own(f: once fn(), k: usize)
+    needs Io
+{
+    Io.scope(|mut ts| { ts.spawn(|| { if k < 2 { f() } }) })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    for k in 0..4usize {
+        let (a, b, c, d, e) = (list(1), list(2), list(3), list(4), list(5))
+        Io.scope(|mut ts: Tasks<never>| {
+            may_start(mut ts, || eats(move a), k)
+            starts(mut ts, || eats(move b))
+            starts_either(mut ts, || eats(move c), k)
+            hands_on(mut ts, || eats(move d), k)
+        })
+        has_its_own(|| eats(move e), k)
+    }
+    Out.println("done")
+}

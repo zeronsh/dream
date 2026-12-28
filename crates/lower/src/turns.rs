@@ -62,6 +62,7 @@ pub trait Regions: Send + Sync {
     fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
+    fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool;
     fn stays(&self, t: Ty) -> bool;
     fn shares_grown(&self, t: Ty) -> bool;
 }
@@ -105,6 +106,9 @@ impl Regions for Lazily<'_> {
             Err(Outlives::Local(l)) if l != LocalId::NONE => Some(l),
             _ => None,
         }
+    }
+    fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool {
+        self.checker().may_go_to_no_task(callee, param)
     }
     fn stays(&self, t: Ty) -> bool {
         self.checker().stays(t)
@@ -164,6 +168,9 @@ pub(crate) struct Habits {
     calls: Vec<DefId>,
 }
 impl<'a> Turns<'a> {
+    pub fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool {
+        self.regions.may_go_to_no_task(callee, param)
+    }
     pub fn stays(&self, t: Ty) -> bool {
         self.regions.stays(t)
     }

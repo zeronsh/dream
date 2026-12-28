@@ -1,0 +1,12 @@
+$ check left_by_a_task_of_the_caller.dream
+left_by_a_task_of_the_caller.dream:39:31: warning W0526: the memory of `a`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+left_by_a_task_of_the_caller.dream:42:30: warning W0526: the memory of `d`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+2 warnings
+--- exit status 0
+$ run left_by_a_task_of_the_caller.dream
+left_by_a_task_of_the_caller.dream:39:31: warning W0526: the memory of `a`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+left_by_a_task_of_the_caller.dream:42:30: warning W0526: the memory of `d`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+2 warnings
+--- output
+done
+--- exit status 0

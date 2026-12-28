@@ -202,7 +202,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy(t, a, o.lay, false);
                 o.place = Place::Mem(t);
             }
-            self.tell_given_up(x);
+            self.tell_given_up(x, Some((callee, i)));
             if let Some(id) = taken_late {
                 self.taken_late.pop();
                 late.push((x, id, ops.len()));

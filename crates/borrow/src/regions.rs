@@ -56,6 +56,9 @@ impl Borrow<'_> {
     pub fn may_leave_unrun(&self, callee: Callee, param: usize) -> bool {
         crate::runs::only_runs(self.program, &self.flows, callee, param) && !crate::runs::always_runs(self.program, &self.flows, callee, param)
     }
+    pub fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool {
+        self.flows.apart(|_| crate::runs::may_go_to_no_task(self.program, &self.flows, callee, param))
+    }
     pub fn hands_out_memory(&self, def: DefId) -> bool {
         let flow = self.flows.apart(|shared| self.flows.of(self.program, &mut shared.props, def));
         (flow.result[flow::TOP] | flow.result[flow::DEEP]) & flow::ALLOC != 0

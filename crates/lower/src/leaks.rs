@@ -359,7 +359,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             crate::told::tell(if is_walked_through { d.note("where a closure gives an iterator over the text, as for `flat_map`, go over the texts with a `for` instead: the iterator cannot own them") } else { d });
         }
     }
-    pub fn tell_given_up(&mut self, e: ExprId) {
+    pub fn tell_given_up(&mut self, e: ExprId, to: Option<(Callee, usize)>) {
         if self.body().closures.raw.is_empty() || !self.tells_leaks() || self.b.dead() {
             return;
         }
@@ -375,13 +375,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let beside = self.cx.closures_that_run_beside(self.frames[self.fr].def);
         let runs_beside = |id: ClosureId| beside.iter().any(|r| r.closure == id);
-        for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
-            if to_a_task.is_none() && closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once && homes.iter().any(|h| h.over_with(id).any(|x| x.0 == *l))) {
+        let mut given_up = homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key).peekable();
+        let is_once = closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once);
+        let may_go_to_no_task = is_once && given_up.peek().is_some() && to.is_some_and(|(callee, i)| self.cx.turns.may_go_to_no_task(callee, i));
+        for (_, l) in given_up {
+            if to_a_task.is_none() && closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once && homes.iter().any(|h| h.over_with(id).any(|x| x.0 == *l))) && !may_go_to_no_task {
                 continue;
             }
             let is_used_up_there = |id: ClosureId| homes.iter().any(|h| to_a_task.is_some() || runs_beside(id) || h.is_used_up_by_a_task(id, *l));
             let gets_its_alloc = |id: ClosureId| homes.iter().any(|h| if h.is_captured_from_elsewhere(id, *l) { h.whose_captured(id, *l).is_some_and(|w| self.gets_the_alloc_of(id, w)) } else { self.gets_our_alloc(id) });
-            if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && gets_its_alloc(id)) {
+            if !may_go_to_no_task && to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && gets_its_alloc(id)) {
                 continue;
             }
             let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
