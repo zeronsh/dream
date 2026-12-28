@@ -140,10 +140,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         wanted.is_some_and(|t| self.mono(t) == given)
     }
+    fn is_taken_after(&self, x: ExprId, later: &[Arg]) -> Option<ClosureId> {
+        let ExprKind::Closure(id) = self.kind(x) else { return None };
+        let b = self.body();
+        let is_named_again = |c: &Capture| c.mode == Mode::Move && !c.ghost && b.locals[c.local].mutable && later.iter().any(|a| scan::mentions(b, a.value, c.local));
+        b.closures[id].captures.iter().any(is_named_again).then_some(id)
+    }
     pub fn arguments(&mut self, callee: Callee, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
         let loose = self.loose.len();
+        let mut late = vec![];
         order::arguments(args, &mut |i, _, x| {
+            let taken_late = self.is_taken_after(x, &args[i + 1..]);
+            if let Some(id) = taken_late {
+                self.taken_late.push((self.fr, id));
+            }
             let as_it_is = args[i].mode == Mode::Mut && matches!(self.body().exprs[x].ty.kind(), TyKind::MutRef(_)) && {
                 let given = self.type_of(x);
                 self.takes_this_place(callee, i, given)
@@ -169,14 +180,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 o.place = Place::Mem(t);
             }
             self.tell_given_up(x);
+            if let Some(id) = taken_late {
+                self.taken_late.pop();
+                late.push((x, id));
+                ops.push(o);
+                return;
+            }
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
             } else if i + 1 < args.len() {
-                self.hold_closure_in_hand(x, o.place, &args[i + 1..]);
+                self.hold_closure_in_hand(x, o.place);
             }
             ops.push(o)
         });
         self.let_go(loose);
+        for (x, id) in late {
+            if self.b.dead() {
+                break;
+            }
+            self.note_what_a_closure_takes(x, id);
+        }
         if let Some(list) = self.list_until_over(callee, args, &ops) {
             self.leave_until_over(list, args);
         }
