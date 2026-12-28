@@ -1,6 +1,6 @@
 use std.host.gives_memory
 use std.intrinsics.{addr_of, atomic_cas, atomic_load, int_to_ptr, ptr_set, size_of, watch_table}
-use std.memory.lasting
+use std.memory.{aligned_to, lasting, mine}
 use std.rt.{map_memory, unmap_memory}
 use std.sync.{end_turn, take_turn}
 use std.sys
@@ -12,6 +12,7 @@ const MOST_CLOSED: usize = 1024
 const MOST_OPEN_BYTES: usize = 4194304
 const LEAST_AT_REST: usize = 8
 const MOST_AT_REST: usize = 16
+const BYTES_AT_REST: usize = 65536
 const SPOILED: u8 = 0xa5
 
 @internal
@@ -35,18 +36,24 @@ struct Gone {
     rests: [usize; MOST_AT_REST]
 }
 
+fn gone_at(at: usize) -> ptr<Gone>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Gone>(at)
+}
+
 fn gone() -> ptr<Gone>
     ensures lasting(result, 1)
 {
     let word = first_block().add(GONE_WORD)
     let known = atomic_load(word)
-    if known != 0 { return int_to_ptr<Gone>(known) }
+    if known != 0 { return gone_at(known) }
     let fresh = map_memory(size_of<Gone>())
     sys.wipe_on_fork(fresh, size_of<Gone>())
     let (was, is_first) = atomic_cas(word, 0usize, fresh)
-    if is_first { return int_to_ptr<Gone>(fresh) }
+    if is_first { return gone_at(fresh) }
     unmap_memory(fresh, size_of<Gone>())
-    int_to_ptr<Gone>(was)
+    gone_at(was)
 }
 
 @internal
@@ -136,7 +143,9 @@ fn take_oldest(g: ptr<Gone>) -> usize
 @internal
 @cold
 @noinline
-pub fn take_rested() -> usize {
+pub fn take_rested() -> usize
+    ensures result == 0 || aligned_to(result, 64) && mine(int_to_ptr<u8>(result), BYTES_AT_REST)
+{
     let g = gone()
     let turn = addr_of(g.place().turn)
     take_turn(turn)

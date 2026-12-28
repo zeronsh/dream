@@ -174,6 +174,14 @@ impl Chunk {
     }
 
     @inline
+    fn waiting(self) -> ptr<Waiting>
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Waiting>(self.at + CHUNK_HEADER)
+    }
+
+    @inline
     fn next(self) -> Chunk
         requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
@@ -225,6 +233,8 @@ struct Waiting {
     count: usize = 0
 }
 
+impl Copy for Waiting {}
+
 struct Veiled {
     next: usize
     size: usize
@@ -238,58 +248,51 @@ fn before_blocks() -> usize {
 @inline
 fn veiled(at: usize, size: usize) -> usize { size ^ VEIL ^ at *% (usize.MAX / 1000 * 618 | 1) }
 
-fn let_wait(line: ptr<Waiting>, at: usize, bytes: usize, size: usize)
-    requires lasting(line, 1)
-{
+fn let_wait(mut line: Waiting, at: usize, bytes: usize, size: usize) {
     if !interpreted() &&
         black_box(place_at<Veiled>(at).load().size) == veiled(at, size) &&
         gone.is_spoiled(at + size_of<Veiled>(), bytes - size_of<Veiled>())
     {
+        if watch_table().address() != 0 { return }
         given_back_twice(at, bytes)
     }
     spoil(at, bytes)
     place_at<Veiled>(at).store(Veiled { next: VEIL, size: veiled(at, size) })
-    if line.peek().first == 0 {
-        line.place().first = at
+    if line.first == 0 {
+        line.first = at
     } else {
-        place_at<usize>(line.peek().last).store(at ^ VEIL)
+        place_at<usize>(line.last).store(at ^ VEIL)
     }
-    line.place().last = at
-    line.place().bytes = line.peek().bytes + bytes
-    line.place().count = line.peek().count + 1
-    line.place().highest = max(line.peek().highest, at)
+    line.last = at
+    line.bytes += bytes
+    line.count += 1
+    line.highest = max(line.highest, at)
 }
 
 @cold
 @noinline
-fn forget_waiting(line: ptr<Waiting>, from: usize)
-    requires lasting(line, 1)
-{
-    var kept = Waiting {}
-    while line.peek().first != 0 {
-        let (at, size) = waited_longest(line)
+fn still_waiting(line: Waiting, from: usize) -> Waiting {
+    var (line, kept) = (line, Waiting {})
+    while line.first != 0 {
+        let (at, size) = waited_longest(mut line)
         if at < from {
-            let_wait(addr_of_mut(mut kept), at, size, size)
+            let_wait(mut kept, at, size, size)
         }
     }
-    line.store(kept)
+    kept
 }
 
-fn waited_longest(line: ptr<Waiting>) -> (usize, usize)
-    requires lasting(line, 1)
-{
-    let at = line.peek().first
+fn waited_longest(mut line: Waiting) -> (usize, usize) {
+    let at = line.first
     let block = place_at<Veiled>(at).load()
-    line.place().first = block.next ^ VEIL
-    line.place().count = line.peek().count - 1
+    line.first = block.next ^ VEIL
+    line.count -= 1
     spoil(at, size_of<Veiled>())
     (at, veiled(at, block.size))
 }
 
-fn take_out(line: ptr<Waiting>, at: usize, bytes: usize)
-    requires lasting(line, 1)
-{
-    line.place().bytes = line.peek().bytes - bytes
+fn take_out(mut line: Waiting, at: usize, bytes: usize) {
+    line.bytes -= bytes
     if !gone.is_spoiled(at + size_of<Veiled>(), bytes - size_of<Veiled>()) {
         written_too_late(at, bytes)
     }
@@ -478,15 +481,19 @@ impl Arena {
             self.added += 1
             return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
         }
-        if closes_what_ended() && needed <= FIRST_CHUNK && self.is_marked() {
-            return self.take_for_a_turn(taken, align)
+        let step = self.step
+        let is_for_a_turn = closes_what_ended() && needed <= FIRST_CHUNK && self.is_marked()
+        let (at, bytes) = if is_for_a_turn {
+            chunk_for_a_turn()
+        } else {
+            let step = step & ~1
+            let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
+            take_chunk(wanted, use_of_a_first_chunk(wanted, needed), true)
         }
-        let step = self.step & ~1
-        let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
-        let (at, bytes) = take_chunk(wanted, use_of_a_first_chunk(wanted, needed), true)
         self.added += 1
         let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
+        if is_for_a_turn { self.step = step }
         let p = (chunk.at + before_blocks() + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
@@ -495,29 +502,6 @@ impl Arena {
     @inline
     fn is_marked(self) -> bool {
         self.chunk.at != 0 && self.end != self.chunk.at + self.chunk.bytes()
-    }
-
-    @cold
-    @noinline
-    fn take_for_a_turn(mut self, taken: usize, align: usize) -> ptr<u8>
-        requires power_of_two(align)
-        ensures aligned_to(result.address(), align) && within(result, 0)
-        ensures mine(result, taken) && result.address() % 8 == 0
-    {
-        let rested = gone.take_rested()
-        let (at, bytes) = if rested != 0 {
-            mark_used(rested)
-            (rested, FIRST_CHUNK)
-        } else {
-            take_chunk(FIRST_CHUNK, FIRST_CHUNK, true)
-        }
-        self.added += 1
-        let step = self.step
-        self.enter(write_header(at, self.chunk, bytes, 0, self.added), bytes)
-        self.step = step
-        let p = (at + before_blocks() + align - 1) & ~(align - 1)
-        self.pos = p + taken
-        int_to_ptr<u8>(p)
     }
 
     @cold
@@ -572,15 +556,17 @@ impl Arena {
             }
             return spoil(at, taken)
         }
-        let line = place_at<Waiting>(self.chunk.at + CHUNK_HEADER)
-        let_wait(line, at, taken, taken)
-        while line.peek().bytes > WAITING_IN_CHUNK && line.peek().count > FEWEST_WAITING {
-            let (oldest, size) = waited_longest(line)
-            take_out(line, oldest, size)
+        let waiting = self.chunk.waiting()
+        var line = waiting.load()
+        let_wait(mut line, at, taken, taken)
+        while line.bytes > WAITING_IN_CHUNK && line.count > FEWEST_WAITING {
+            let (oldest, size) = waited_longest(mut line)
+            take_out(mut line, oldest, size)
             if size >= SMALLEST_HOLE && size % 8 == 0 {
                 self.free_here(int_to_ptr<u8>(oldest), size)
             }
         }
+        waiting.store(line)
     }
 
     fn enter_first(mut self) {
@@ -667,11 +653,12 @@ impl Arena {
         }
         if self.hole.to > at { self.drop_holes(at) }
         self.pos = at
-        if self.chunk.at == 0 { return }
-        let line = place_at<Waiting>(self.chunk.at + CHUNK_HEADER)
-        if line.peek().highest >= at { forget_waiting(line, at) }
-        if used > at { spoil(at, used - at) }
-        self.end = if mark & 1 != 0 { at } else { self.chunk.at + self.chunk.bytes() }
+        if self.chunk.at != 0 {
+            let line = self.chunk.waiting()
+            if line.peek().highest >= at { line.store(still_waiting(line.load(), at)) }
+            if used > at { spoil(at, used - at) }
+            self.end = if mark & 1 != 0 { at } else { self.chunk.at + self.chunk.bytes() }
+        }
     }
 
     @cold
@@ -758,7 +745,7 @@ impl Arena {
         self.end = chunk.at + bytes
         self.pos = chunk.at + before_blocks()
         if closes_what_ended() {
-            place_at<Waiting>(chunk.at + CHUNK_HEADER).store(Waiting {})
+            chunk.waiting().store(Waiting {})
         }
         self.hole = Hole { from: 0, to: 0 }
         let step = self.step & ~1
@@ -2067,6 +2054,18 @@ fn wipe_bytes(from: usize, to: usize, spoils: bool)
 }
 
 @noinline
+@cold
+@noinline
+fn chunk_for_a_turn() -> (usize, usize)
+    ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= FIRST_CHUNK
+    ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
+{
+    let rested = gone.take_rested()
+    if rested == 0 { return take_chunk(FIRST_CHUNK, FIRST_CHUNK, true) }
+    mark_used(rested)
+    (rested, FIRST_CHUNK)
+}
+
 fn close(chunk: usize, bytes: usize) {
     note(0, bytes)
     gone.close(chunk, bytes)
@@ -3477,18 +3476,20 @@ impl SharedArena {
     fn give_later(self, p: ptr<u8>, size: usize, align: usize)
         requires lasting(self.table, 1)
     {
-        let (line, turn) = (
+        let (waiting, turn) = (
             addr_of(self.table.place().waiting),
             addr_of(self.table.place().waiting_turn)
         )
         take_long_turn(turn)
-        let_wait(line, p.address(), shared_room(size, align), size * 2 + (align > 8) as usize)
-        while line.peek().bytes > WAITING_BYTES && line.peek().count > FEWEST_WAITING {
-            let (oldest, packed) = waited_longest(line)
+        var line = waiting.load()
+        let_wait(mut line, p.address(), shared_room(size, align), size * 2 + (align > 8) as usize)
+        while line.bytes > WAITING_BYTES && line.count > FEWEST_WAITING {
+            let (oldest, packed) = waited_longest(mut line)
             let (size, align) = (packed / 2, if packed % 2 == 1 { LINE } else { 8 })
-            take_out(line, oldest, shared_room(size, align))
+            take_out(mut line, oldest, shared_room(size, align))
             self.give_now(int_to_ptr<u8>(oldest), size, align)
         }
+        waiting.store(line)
         end_long_turn(turn)
     }
 
@@ -4584,15 +4585,14 @@ impl Heap {
             bytes: FIRST_GATHERED - self.left_until_gathered,
             count: WAITING_BYTES
         }
-        let waits = addr_of_mut(mut line)
-        let_wait(waits, p.address(), max(class_size(class), UNIT), class)
-        while waits.peek().bytes > WAITING_BYTES {
-            let (oldest, class) = waited_longest(waits)
-            take_out(waits, oldest, max(class_size(class), UNIT))
+        let_wait(mut line, p.address(), max(class_size(class), UNIT), class)
+        while line.bytes > WAITING_BYTES {
+            let (oldest, class) = waited_longest(mut line)
+            take_out(mut line, oldest, max(class_size(class), UNIT))
             self.give_block(min(class, SIZE_CLASSES - 1), int_to_ptr<u8>(oldest))
         }
-        self.fresh = Run { from: waits.peek().first, to: waits.peek().last }
-        self.left_until_gathered = FIRST_GATHERED - waits.peek().bytes
+        self.fresh = Run { from: line.first, to: line.last }
+        self.left_until_gathered = FIRST_GATHERED - line.bytes
     }
 
     @inline

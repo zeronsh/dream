@@ -1,4 +1,4 @@
-std.alloc 149
+std.alloc 155
 std.android 2
 std.attached 37
 std.bare 47
@@ -21,6 +21,7 @@ std.float 6
 std.fmt 16
 std.freebsd 17
 std.fuzz 305
+std.gone 8
 std.host 59
 std.io 24
 std.jni 49

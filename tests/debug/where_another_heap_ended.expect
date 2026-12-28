@@ -1,0 +1,6 @@
+$ DREAM_CLOSES=never test where_another_heap_ended.dream
+1 passed, 0 failed
+--- exit status 0
+$ DREAM_CLOSES=never test -O where_another_heap_ended.dream
+1 passed, 0 failed
+--- exit status 0

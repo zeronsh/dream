@@ -19,7 +19,9 @@ fn ran(dir: &Path, line: &str) -> String {
     if cfg!(target_os = "freebsd") {
         command.args(["-c", "ulimit -s 8192; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_dream")]);
     }
-    let o = command.args(line.split_whitespace()).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
+    let is_set = |word: &&str| word.split_once('=').is_some_and(|(name, _)| name.starts_with("DREAM_"));
+    let set = line.split_whitespace().take_while(is_set).filter_map(|word| word.split_once('='));
+    let o = command.envs(set).args(line.split_whitespace().skip_while(is_set)).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let out = if out.is_empty() { String::new() } else { format!("--- output\n{out}") };
     format!("$ {line}\n{err}{out}--- exit status {}\n", o.status.code().map_or("none".into(), |c| c.to_string()))

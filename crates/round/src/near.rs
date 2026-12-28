@@ -48,6 +48,8 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
+    Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
+    Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
     Check { program: "round.hosts", tests: &["the_start_up_code_of_other_processors_is_what_its_source_says"], of: Below(&["crates/link/"]), work: 60.0 },
@@ -227,9 +229,11 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         for c in CHECKS {
             let (krate, test) = c.program.split_once('.').unwrap();
-            let place = root.join(krate).join("tests").join(test);
-            let text = std::fs::read_to_string(place.with_extension("rs")).or_else(|_| std::fs::read_to_string(place.join("main.rs"))).unwrap();
+            let source = |place: std::path::PathBuf| std::fs::read_to_string(place.with_extension("rs")).or_else(|_| std::fs::read_to_string(place.join("main.rs"))).unwrap();
             for t in c.tests {
+                let (module, t) = t.rsplit_once("::").unwrap_or(("", t));
+                let place = if test == "lib" { root.join(krate).join("src").join(module.replace("::", "/")) } else { root.join(krate).join("tests").join(test) };
+                let text = source(place);
                 assert!(text.contains(&format!("fn {t}(")), "{} has no test {t}", c.program);
             }
         }
