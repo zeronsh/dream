@@ -1,0 +1,195 @@
+
+func @new_record_of_24_fields(v0: ptr, v1: i64) export {
+  slot s0 192 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 192
+  store v1, v0 + 0 align 8
+  store v1, v0 + 8 align 8
+  store v1, v0 + 16 align 8
+  store v1, v0 + 24 align 8
+  store v1, v0 + 32 align 8
+  store v1, v0 + 40 align 8
+  store v1, v0 + 48 align 8
+  store v1, v0 + 56 align 8
+  store v1, v0 + 64 align 8
+  store v1, v0 + 72 align 8
+  store v1, v0 + 80 align 8
+  store v1, v0 + 88 align 8
+  store v1, v0 + 96 align 8
+  store v1, v0 + 104 align 8
+  store v1, v0 + 112 align 8
+  store v1, v0 + 120 align 8
+  store v1, v0 + 128 align 8
+  store v1, v0 + 136 align 8
+  store v1, v0 + 144 align 8
+  store v1, v0 + 152 align 8
+  store v1, v0 + 160 align 8
+  store v1, v0 + 168 align 8
+  store v1, v0 + 176 align 8
+  store v1, v0 + 184 align 8
+  ret
+}
+
+func @new_record_with_a_gap(v0: ptr, v1: i64) export {
+  slot s0 160 align 8
+b0:
+  v2 = iconst.i64 0
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 160
+  store v1, v0 + 0 align 8
+  store v1, v0 + 8 align 8
+  store v1, v0 + 16 align 8
+  store v1, v0 + 24 align 8
+  store v1, v0 + 32 align 8
+  store v1, v0 + 40 align 8
+  store v1, v0 + 48 align 8
+  store v1, v0 + 64 align 8
+  store v1, v0 + 72 align 8
+  store v1, v0 + 80 align 8
+  store v1, v0 + 88 align 8
+  store v1, v0 + 96 align 8
+  store v1, v0 + 104 align 8
+  store v1, v0 + 112 align 8
+  store v1, v0 + 120 align 8
+  store v1, v0 + 128 align 8
+  store v1, v0 + 136 align 8
+  store v1, v0 + 144 align 8
+  store v1, v0 + 152 align 8
+  ret
+}
+
+func @too_many_fields(v0: ptr, v1: i64) export {
+  slot s0 520 align 8
+b0:
+  v2 = slotaddr s0+0
+  store v1, v2 + 0 align 8
+  store v1, v2 + 8 align 8
+  store v1, v2 + 16 align 8
+  store v1, v2 + 24 align 8
+  store v1, v2 + 32 align 8
+  store v1, v2 + 40 align 8
+  store v1, v2 + 48 align 8
+  store v1, v2 + 56 align 8
+  store v1, v2 + 64 align 8
+  store v1, v2 + 72 align 8
+  store v1, v2 + 80 align 8
+  store v1, v2 + 88 align 8
+  store v1, v2 + 96 align 8
+  store v1, v2 + 104 align 8
+  store v1, v2 + 112 align 8
+  store v1, v2 + 120 align 8
+  store v1, v2 + 128 align 8
+  store v1, v2 + 136 align 8
+  store v1, v2 + 144 align 8
+  store v1, v2 + 152 align 8
+  store v1, v2 + 160 align 8
+  store v1, v2 + 168 align 8
+  store v1, v2 + 176 align 8
+  store v1, v2 + 184 align 8
+  store v1, v2 + 192 align 8
+  store v1, v2 + 200 align 8
+  store v1, v2 + 208 align 8
+  store v1, v2 + 216 align 8
+  store v1, v2 + 224 align 8
+  store v1, v2 + 232 align 8
+  store v1, v2 + 240 align 8
+  store v1, v2 + 248 align 8
+  store v1, v2 + 256 align 8
+  store v1, v2 + 264 align 8
+  store v1, v2 + 272 align 8
+  store v1, v2 + 280 align 8
+  store v1, v2 + 288 align 8
+  store v1, v2 + 296 align 8
+  store v1, v2 + 304 align 8
+  store v1, v2 + 312 align 8
+  store v1, v2 + 320 align 8
+  store v1, v2 + 328 align 8
+  store v1, v2 + 336 align 8
+  store v1, v2 + 344 align 8
+  store v1, v2 + 352 align 8
+  store v1, v2 + 360 align 8
+  store v1, v2 + 368 align 8
+  store v1, v2 + 376 align 8
+  store v1, v2 + 384 align 8
+  store v1, v2 + 392 align 8
+  store v1, v2 + 400 align 8
+  store v1, v2 + 408 align 8
+  store v1, v2 + 416 align 8
+  store v1, v2 + 424 align 8
+  store v1, v2 + 432 align 8
+  store v1, v2 + 440 align 8
+  store v1, v2 + 448 align 8
+  store v1, v2 + 456 align 8
+  store v1, v2 + 464 align 8
+  store v1, v2 + 472 align 8
+  store v1, v2 + 480 align 8
+  store v1, v2 + 488 align 8
+  store v1, v2 + 496 align 8
+  store v1, v2 + 504 align 8
+  store v1, v2 + 512 align 8
+  v3 = iconst.i64 520
+  memcopy v0, v2, v3 align 8
+  ret
+}
+
+func @read_as_well(v0: ptr, v1: i64) export {
+  slot s0 160 align 8
+b0:
+  v2 = slotaddr s0+0
+  store v1, v2 + 0 align 8
+  store v1, v2 + 8 align 8
+  store v1, v2 + 16 align 8
+  store v1, v2 + 24 align 8
+  store v1, v2 + 32 align 8
+  store v1, v2 + 40 align 8
+  store v1, v2 + 48 align 8
+  store v1, v2 + 56 align 8
+  store v1, v2 + 64 align 8
+  store v1, v2 + 72 align 8
+  store v1, v2 + 80 align 8
+  store v1, v2 + 88 align 8
+  store v1, v2 + 96 align 8
+  store v1, v2 + 104 align 8
+  store v1, v2 + 112 align 8
+  store v1, v2 + 120 align 8
+  store v1, v2 + 128 align 8
+  store v1, v2 + 136 align 8
+  store v1, v2 + 144 align 8
+  store v1, v2 + 152 align 8
+  v3 = load.i64 v2 + 16 align 8
+  store v3, v0 + 0 align 8
+  v4 = iconst.i64 160
+  memcopy v0, v2, v4 align 8
+  ret
+}
+
+func @one_field_stored_twice(v0: ptr, v1: i64) export {
+  slot s0 160 align 8
+b0:
+  v2 = slotaddr s0+0
+  store v1, v2 + 0 align 8
+  store v1, v2 + 8 align 8
+  store v1, v2 + 16 align 8
+  store v1, v2 + 24 align 8
+  store v1, v2 + 32 align 8
+  store v1, v2 + 40 align 8
+  store v1, v2 + 48 align 8
+  store v1, v2 + 56 align 8
+  store v1, v2 + 64 align 8
+  store v1, v2 + 72 align 8
+  store v1, v2 + 80 align 8
+  store v1, v2 + 88 align 8
+  store v1, v2 + 96 align 8
+  store v1, v2 + 104 align 8
+  store v1, v2 + 112 align 8
+  store v1, v2 + 120 align 8
+  store v1, v2 + 128 align 8
+  store v1, v2 + 136 align 8
+  store v1, v2 + 144 align 8
+  store v1, v2 + 152 align 8
+  store v0, v2 + 24 align 8
+  v3 = iconst.i64 160
+  memcopy v0, v2, v3 align 8
+  ret
+}

@@ -9,6 +9,8 @@ pub const PROMOTE: Pass = Pass { name: "promote", run };
 const MAX_CELLS_PER_COPY: usize = 16;
 const MAX_CELLS_STORED: usize = 32;
 const MAX_COPY: u32 = 128;
+const MAX_COPY_OF_NEW: u32 = 512;
+const MAX_CELLS_OF_NEW: usize = 64;
 const MANY_PIECES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,7 +209,8 @@ impl Promoter<'_> {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map(|n| n as u32);
                         let (dst, src) = (self.range((b, k), d, 0, len.unwrap_or(u32::MAX), false), self.range((b, k), s, 0, len.unwrap_or(u32::MAX), true));
                         let same = matches!((dst, src), (Some(d), Some(s)) if d.0 == s.0);
-                        if same || len.is_none_or(|l| l > MAX_COPY) {
+                        let most = if dst.is_none() { MAX_COPY_OF_NEW } else { MAX_COPY };
+                        if same || len.is_none_or(|l| l > most) {
                             for (s, _) in [dst, src].into_iter().flatten() {
                                 self.slots[s.0 as usize].blocked = true;
                             }
@@ -354,7 +357,42 @@ impl Promoter<'_> {
         }
     }
 
+    fn block_long_copies(&mut self) -> Vec<bool> {
+        let mut new = vec![false; self.copies.len()];
+        if self.copies.iter().all(|c| c.len <= MAX_COPY) {
+            return new;
+        }
+        let mut stored: Vec<Option<Vec<(u32, u32)>>> = vec![None; self.slots.len()];
+        for c in self.copies.iter().filter(|c| c.len > MAX_COPY) {
+            if let Some((s, _)) = c.src {
+                stored[s.0 as usize] = Some(vec![]);
+            }
+        }
+        for a in &self.scalars {
+            let of = &mut stored[a.slot.0 as usize];
+            match of {
+                Some(all) if !a.read => all.push((a.lo, a.lo + a.ty.bytes())),
+                _ => *of = None,
+            }
+        }
+        self.sets.iter().for_each(|x| stored[x.0.0 as usize] = None);
+        let mut copied = vec![0u32; self.slots.len()];
+        self.copies.iter().flat_map(|c| [c.dst, c.src]).flatten().for_each(|x| copied[x.0.0 as usize] += 1);
+        for (c, new) in self.copies.iter().zip(&mut new).filter(|(c, _)| c.len > MAX_COPY) {
+            let Some((s, lo)) = c.src else { continue };
+            let s = s.0 as usize;
+            *new = copied[s] == 1
+                && stored[s].as_mut().is_some_and(|all| {
+                    all.sort_unstable();
+                    all.iter().all(|w| w.0 >= lo && w.1 <= lo + c.len) && all.windows(2).all(|w| w[0].1 <= w[1].0)
+                });
+            self.slots[s].blocked |= !*new;
+        }
+        new
+    }
+
     fn partition(&mut self) {
+        let new = self.block_long_copies();
         self.settle_kept();
         let mut regions: Vec<Vec<(u32, u32)>> = vec![vec![]; self.slots.len()];
         for a in &self.scalars {
@@ -380,8 +418,10 @@ impl Promoter<'_> {
                 break;
             }
         }
-        for c in &self.copies {
-            let most = if c.dst.is_none() || self.f.attrs.near && c.src.is_some() { MAX_CELLS_STORED } else { MAX_CELLS_PER_COPY };
+        for (c, new) in self.copies.iter().zip(new) {
+            let most = if new {
+                MAX_CELLS_OF_NEW
+            } else if c.dst.is_none() || self.f.attrs.near && c.src.is_some() { MAX_CELLS_STORED } else { MAX_CELLS_PER_COPY };
             for (s, lo) in [c.dst, c.src].into_iter().flatten() {
                 let hi = lo + c.len;
                 let r = &regions[s.0 as usize];
