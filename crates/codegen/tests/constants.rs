@@ -54,7 +54,7 @@ fn an_instruction_finds_as_much_of_a_constant_as_it_reads() {
 
 const LANES: [(&str, usize); 6] = [("i8", 1), ("i16", 2), ("i32", 4), ("i64", 8), ("f32", 4), ("f64", 8)];
 
-fn program(r: &mut Rng) -> String {
+fn program(r: &mut Rng, crowd: usize) -> String {
     let bytes = [16, 32, 64][r.below(3)];
     let (lane, size) = LANES[r.below(6)];
     let ty = format!("{lane}x{}", bytes / size);
@@ -85,6 +85,9 @@ fn program(r: &mut Rng) -> String {
     }
     writeln!(t, "  v{first} = load.{ty} v92 + 0 align 1").unwrap();
     let ops: &[&str] = if lane.starts_with('f') { &["fadd", "fmul", "fsub", "fmin", "fmax"] } else { &["add", "sub", "and", "or", "xor", "umin", "smax", "mul"] };
+    for k in 0..crowd {
+        writeln!(t, "  v{} = load.{ty} v92 + {} align 1", 200 + k, 8 * k + 8).unwrap();
+    }
     let steps = 1 + r.below(9);
     for k in 0..steps {
         let c = format!("v{}", 1 + r.below(constants));
@@ -92,7 +95,15 @@ fn program(r: &mut Rng) -> String {
         let (a, b) = if r.below(2) == 0 { (v, c) } else { (c, v) };
         writeln!(t, "  v{} = {} {a}, {b}", first + k + 1, ops[r.below(ops.len())]).unwrap();
     }
-    writeln!(t, "  store v{}, v92 + 0 align 1", first + steps).unwrap();
+    let mut last = first + steps;
+    for turn in 0..2 {
+        for k in 0..crowd {
+            let (own, c) = (300 + 100 * turn + 2 * k, 1 + r.below(constants));
+            writeln!(t, "  v{own} = {} v{}, v{c}\n  v{} = {} v{last}, v{own}", ops[r.below(ops.len())], 200 + k, own + 1, ops[r.below(2)]).unwrap();
+            last = own + 1;
+        }
+    }
+    writeln!(t, "  store v{last}, v92 + 0 align 1").unwrap();
     if looped {
         write!(t, "  v93 = iconst.i64 64\n  v94 = add v91, v93\n  v95 = iconst.i64 512\n  v96 = cmp.ult v94, v95\n  br v96, b1(v94), b2\nb2:\n  ret v90\n}}\n").unwrap();
     } else {
@@ -103,10 +114,12 @@ fn program(r: &mut Rng) -> String {
 
 #[test]
 fn constants_mean_the_same_however_little_of_them_is_stored() {
-    let r = &mut Rng::new(64);
+    let setting = |name: &str, usual: u64| std::env::var(name).map_or(usual, |s| s.parse().unwrap());
+    let r = &mut Rng::new(64 + setting("FUZZ_FIRST", 0));
     let (mut now, mut whole) = (0, 0);
-    for seed in 0..600u32 {
-        let text = program(r);
+    for seed in 0..setting("FUZZ_COUNT", 600) as u32 {
+        let crowd = if seed % 3 == 0 { 15 + r.below(16) } else { 0 };
+        let text = program(r, crowd);
         let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         valid(&m);
         let mem = (0..1024u32).map(|k| (k.wrapping_mul(seed * 2 + 0x9e37_79b1) >> 21) as u8 & 0x3f).collect();

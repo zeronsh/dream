@@ -14,8 +14,8 @@ const RESULTS: i32 = 256;
 fn types() -> Vec<Type> {
     let mut v: Vec<Type> = SCALARS.into();
     for s in SCALARS {
-        for lanes in [2, 4, 8, 16, 32] {
-            if s.vec(lanes).bytes() <= 32 {
+        for lanes in [2, 4, 8, 16, 32, 64] {
+            if s.vec(lanes).bytes() <= 64 {
                 v.push(s.vec(lanes));
             }
         }
@@ -33,6 +33,11 @@ enum Fill {
 
 fn bytes(r: &mut Rng, ty: Type, fill: Fill) -> Vec<u8> {
     let s = ty.scalar();
+    let size = ty.bytes() as usize;
+    if size >= 16 && s != Type::B1 && fill == Fill::Any && r.chance(25) {
+        let part: Vec<u8> = (0..1 << r.below(6)).map(|_| if s.is_float() { r.below(0x7f) } else { r.below(256) } as u8).collect();
+        return part.iter().copied().cycle().take(size).collect();
+    }
     let same = r.chance(20).then(|| lane(r, s, fill));
     (0..ty.lanes()).flat_map(|_| same.unwrap_or_else(|| lane(r, s, fill)).to_le_bytes()[..s.scalar_bytes() as usize].to_vec()).collect()
 }
@@ -84,8 +89,8 @@ fn probe(r: &mut Rng, p: &Probe) -> Option<Program> {
         if r.chance(25) {
             args.push(constant(&mut b, ty, &v));
         } else {
-            data[k * 32..][..v.len()].copy_from_slice(&v);
-            args.push(b.load(ty, mem, k as i32 * 32));
+            data[k * 64..][..v.len()].copy_from_slice(&v);
+            args.push(b.ins(Inst::Load(ty, mem, k as i32 * 64, Mem::align(ty.bytes().min(32)))));
         }
     }
     if p.operands.len() > 1 && p.operands[0] == p.operands[1] && r.chance(10) {
@@ -95,11 +100,11 @@ fn probe(r: &mut Rng, p: &Probe) -> Option<Program> {
     let id = b.emit(op);
     let results: Vec<Value> = b.f.insts[id].results().collect();
     for (k, v) in results.iter().enumerate() {
-        b.emit(Inst::Store(*v, mem, RESULTS + k as i32 * 32, Mem::align(b.f.ty(*v).bytes().min(32))));
+        b.emit(Inst::Store(*v, mem, RESULTS + k as i32 * 64, Mem::align(b.f.ty(*v).bytes().min(32))));
     }
     if r.chance(50) {
         for (k, v) in args.iter().enumerate() {
-            b.store(*v, mem, RESULTS + 64 + k as i32 * 32);
+            b.emit(Inst::Store(*v, mem, RESULTS + 128 + k as i32 * 64, Mem::align(b.f.ty(*v).bytes().min(32))));
         }
     }
     let zero = b.i64(0);
@@ -121,14 +126,15 @@ fn constant(b: &mut Builder, ty: Type, v: &[u8]) -> Value {
 }
 fn check(name: &str, at_least: usize, probes: impl Fn(&mut dyn FnMut(&Probe))) {
     let mut accepted = 0;
-    let mut r = Rng::new(name.len() as u64 * 77 + at_least as u64);
+    let first = std::env::var("FUZZ_FIRST").map_or(0, |s| s.parse::<u64>().unwrap());
+    let mut r = Rng::new((name.len() as u64 * 77 + at_least as u64).wrapping_add(first << 20));
     probes(&mut |p| {
-        if let Some(first) = probe(&mut r, p) {
-            valid(&first.0);
+        if let Some(program) = probe(&mut r, p) {
+            valid(&program.0);
             accepted += 1;
-            agree_on_all(vec![first]);
+            agree_on_all(vec![program]);
             let defined = agree_on_all((0..24).filter_map(|_| probe(&mut r, p)).collect());
-            assert!(defined >= 8, "{name}: form {accepted} is mostly undefined");
+            assert!(defined >= 8 || first > 0, "{name}: form {accepted} is mostly undefined, {defined}: {}", probe(&mut r, p).unwrap().0);
         }
     });
     assert!(accepted >= at_least, "{name}: only {accepted} forms were tested");
