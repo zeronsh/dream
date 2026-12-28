@@ -1,7 +1,7 @@
 use crate::Opts;
 use crate::begun::{calls_of_a_name, closures_that_may_not_run, with_a_closure_around, with_marks};
 use crate::scan::{children, only_states, root_local, runs, strip};
-use dream_base::{BitSet, List, Slots};
+use dream_base::{BitSet, Hash128, List, Slots};
 use dream_thir::reads::{Reads, replay, separately};
 use dream_thir::*;
 use std::sync::OnceLock;
@@ -87,6 +87,12 @@ impl Bodies for Lean<'_> {
     }
     fn facts(&self, d: DefId) -> &[u8] {
         self.whole.facts(d)
+    }
+    fn finished_shader(&self, key: Hash128) -> Option<&[u8]> {
+        self.whole.finished_shader(key)
+    }
+    fn keep_shader(&self, key: Hash128, finished: &[u8]) {
+        self.whole.keep_shader(key, finished);
     }
 }
 

@@ -8,7 +8,7 @@ use dream_ir::{BinOp, Block, Callee, CastOp, Cc, Def, Function, Hint, Inst, Inst
 const MOST_LOADS: usize = 8;
 const MOST_WORK: usize = 24;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Count {
     pub buffer: u32,
     pub given: u32,

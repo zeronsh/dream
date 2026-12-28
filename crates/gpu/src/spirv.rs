@@ -235,7 +235,7 @@ const KEEPS_NAN: u32 = 4466;
 const WRITES_ANY_FORMAT: u32 = 56;
 const MODE_KEEPS_NAN: u32 = 4461;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Vulkan {
     pub given_is_pushed: bool,
     pub given_offset: u32,

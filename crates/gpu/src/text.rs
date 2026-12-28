@@ -18,7 +18,7 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, GlobalId, Inst, InstId, RmwOp, Type, UnOp, Value};
 use std::fmt::Write;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tongue {
     Wgsl,
     Metal,

@@ -694,6 +694,8 @@ fn seen_in_the_editor(compiler: impl Fn() -> Command, dir: &Path, sources: &Sour
 
 const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--target=x86_64-linux"], &["check"]];
 
+const SHADER_MODES: [&[&str]; 5] = [MODES[0], MODES[1], MODES[2], &["build", "--debug", "--target=x86_64-windows"], &["build", "--release", "--target=aarch64-macos"]];
+
 const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
 
 const FAILURES: usize = 8;
@@ -3404,49 +3406,7 @@ fn work_on_a_workspace_after_edits_equals_clean_work() {
     assert!(quick > 0.15, "{quick}");
 }
 
-const WITH_SHADERS: &str = "use std.shader
-use std.shader.{At, Corner, Placed}
-
-const STEP: u32 = 3
-
-struct Seen { shade: f32 }
-
-fn changed(x: u32) -> u32 { x *% STEP }
-
-fn shade(x: f32) -> f32 { (x * 0.5).min(1.0) }
-
-fn third(x: u32) -> u32 {
-    if x == 7 { panic(\"seven is refused\") }
-    x / (x -% 1)
-}
-
-@shader.kernel(64)
-fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }
-
-@shader.kernel(64)
-fn divided(at: At, mut values: [u32]) { values[at.index] = third(values[at.index]) }
-
-@shader.vertex
-fn corners(corner: Corner, wide: f32) -> Placed<Seen> {
-    let x = if corner.vertex == 1 { wide } else { -1.0 }
-    Placed { at: [x, 0.0, 0.0, 1.0], seen: Seen { shade: shade(x) } }
-}
-
-@shader.fragment
-fn colored(seen: Seen) -> [f32; 4] { [shade(seen.shade), 0.0, 0.0, 1.0] }
-
-fn told(of: shader.Shader) -> u32 {
-    var sum = of.code.len as u32
-    for byte in of.code { sum = sum *% 31 +% byte as u32 }
-    sum
-}
-
-fn main()
-    needs Out
-{
-    for of in [altered.code(), divided.code(), corners.code(), colored.code()] { Out.println(\"{told(of)} {of.troubles}\") }
-}
-";
+const WITH_SHADERS: &str = include_str!("data/with_shaders.dream");
 
 #[test]
 fn programs_with_shaders_are_rebuilt_as_clean_ones() {
@@ -3494,6 +3454,6 @@ fn builds_after_edits_of_programs_with_shaders_equal_clean_builds() {
         1 => alone(&repository().join("tests/run/shader_troubles.dream")),
         _ => alone(&repository().join("tests/run/groups_of_a_kernel.dream")),
     };
-    campaign("edits-shaders-corpus", 18, 8, &MODES, in_a_file(edit), programs);
+    campaign("edits-shaders-corpus", 18, 8, &SHADER_MODES, in_a_file(edit), programs);
     campaign("edits-shaders-items", 12, 8, &ITEM_MODES, edit_items, programs);
 }

@@ -18,6 +18,7 @@ mod dispose;
 mod entry;
 mod expr;
 mod finish;
+mod finished;
 mod forbidden;
 mod freebsd;
 mod grows;

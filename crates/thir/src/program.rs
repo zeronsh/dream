@@ -647,6 +647,10 @@ pub trait Bodies: Sync {
     fn facts(&self, d: DefId) -> &[u8] {
         self.contract(d).map_or(&[], |b| &b.facts)
     }
+    fn finished_shader(&self, _key: Hash128) -> Option<&[u8]> {
+        None
+    }
+    fn keep_shader(&self, _key: Hash128, _finished: &[u8]) {}
 }
 impl crate::ty::TypeNames for Program {
     fn name(&self, d: DefId) -> String {

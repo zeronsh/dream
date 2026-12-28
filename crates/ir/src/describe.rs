@@ -1,5 +1,5 @@
 use crate::compact::are_numbered;
-use crate::{BlockData, Callee, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, Value};
+use crate::{BlockData, Callee, FuncAttrs, FuncDecl, FuncId, Function, Global, GlobalId, Inst, Laws, Module, SigId, Sym, Term, Value};
 use dream_base::{FxHashMap, Hash128, Span, StrongHasher};
 use std::hash::{Hash, Hasher};
 
@@ -180,6 +180,58 @@ impl Describe {
     }
     pub fn finish(&self) -> Hash128 {
         self.out.0.finish()
+    }
+
+    pub fn of_all(m: &Module, is_asked_by_name: impl Fn(&str) -> bool) -> Describe {
+        let Module { decls, bodies, globals, sigs, entry, narrow, homes, image } = m;
+        let mut d = Describe::default();
+        let mut laws = Numbering::default();
+        for n in [decls.len(), bodies.len(), globals.len(), sigs.len()] {
+            d.out.write_usize(n);
+        }
+        (entry, narrow, image.is_some()).hash(&mut d.out);
+        homes.hash(&mut d.out);
+        sigs.iter().for_each(|s| s.hash(&mut d.out));
+        for (id, FuncDecl { name, sig, attrs, span: _, given }) in decls.iter_enumerated() {
+            let is_made_here = bodies.get(id).is_some_and(Option::is_some);
+            d.out.write_u8(is_made_here as u8);
+            if !is_made_here || is_asked_by_name(name) {
+                d.out.0.str(name);
+            }
+            sig.hash(&mut d.out);
+            given.hash(&mut d.out);
+            d.attributes(attrs, &mut laws);
+        }
+        for Global { name: _, data, zeroed, align_log2, writable, relocs } in globals.iter() {
+            d.out.0.bytes(data);
+            (zeroed, align_log2, writable, relocs).hash(&mut d.out);
+        }
+        for f in bodies.iter().flatten() {
+            f.sig.hash(&mut d.out);
+            d.attributes(&f.attrs, &mut laws);
+            d.body(f);
+        }
+        for sym in std::mem::take(&mut d.symbols.items) {
+            sym.hash(&mut d.out);
+        }
+        for sig in std::mem::take(&mut d.sigs.items) {
+            d.out.write_u32(sig.0);
+        }
+        d
+    }
+
+    fn attributes(&mut self, a: &FuncAttrs, all: &mut Numbering<u32>) {
+        let FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, grows, align_log2, block, laws } = *a;
+        let flags = [insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near].into_iter().fold(0, |all, x| all << 1 | x as u64);
+        self.out.write_u64(flags << 16 | (align_log2 as u64) << 8 | inline as u64);
+        self.out.write_u32(grows);
+        block.hash(&mut self.out);
+        let Laws { hold, defined_alike, identity, name, undoes } = laws;
+        (hold, defined_alike, identity).hash(&mut self.out);
+        for of in [name, undoes] {
+            let n = if of == 0 { 0 } else { all.of(of).0 + 1 };
+            self.out.write_u32(n);
+        }
     }
 }
 

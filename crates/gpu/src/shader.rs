@@ -15,7 +15,7 @@ pub enum Stage {
     Own,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Input {
     Buffer { place: u32, access: Access, size: u32 },
     Shared { place: u32, access: Access, size: u32 },
@@ -38,14 +38,14 @@ pub enum Input {
     Lent(u32),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Access {
     Reads,
     Writes,
     Shares,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Output {
     Keeps,
     Position(u8),

@@ -10,6 +10,7 @@ use dream_obj::{Arch, Form, Os, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::{Kind, Store};
+use dream_thir::{Body, DefId, Ty};
 use dream_x64::obj::Code;
 use std::path::{Path, PathBuf};
 
@@ -78,6 +79,41 @@ impl dream_opt::stored::Bodies for Bodies<'_> {
     }
     fn put(&self, key: Hash128, body: &[u8]) {
         self.0.put(dream_store::key(Kind::Body, key), body);
+    }
+}
+
+pub struct WithShaders<'a> {
+    bodies: dream_prove::OnDemand<'a>,
+    store: Option<&'a Store>,
+}
+impl<'a> WithShaders<'a> {
+    pub fn of(program: &'a dream_thir::Program, store: Option<&'a Store>) -> WithShaders<'a> {
+        WithShaders { bodies: dream_prove::OnDemand::new(program), store }
+    }
+}
+impl dream_thir::Bodies for WithShaders<'_> {
+    fn body(&self, d: DefId) -> Option<&Body> {
+        self.bodies.body(d)
+    }
+    fn contract(&self, d: DefId) -> Option<&Body> {
+        self.bodies.contract(d)
+    }
+    fn is_there(&self, d: DefId) -> bool {
+        self.bodies.is_there(d)
+    }
+    fn hidden(&self, d: DefId) -> Option<Ty> {
+        self.bodies.hidden(d)
+    }
+    fn facts(&self, d: DefId) -> &[u8] {
+        self.bodies.facts(d)
+    }
+    fn finished_shader(&self, key: Hash128) -> Option<&[u8]> {
+        self.store?.get(dream_store::key(Kind::Shader, key))
+    }
+    fn keep_shader(&self, key: Hash128, finished: &[u8]) {
+        if let Some(store) = self.store {
+            store.put(dream_store::key(Kind::Shader, key), finished);
+        }
     }
 }
 

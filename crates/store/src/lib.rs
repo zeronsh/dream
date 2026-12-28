@@ -16,6 +16,7 @@ pub enum Kind {
     Proof = 3,
     Test = 4,
     Body = 5,
+    Shader = 6,
 }
 
 pub fn key(kind: Kind, content: Hash128) -> Hash128 {

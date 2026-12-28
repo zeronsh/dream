@@ -1,0 +1,42 @@
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+const STEP: u32 = 3
+
+struct Seen { shade: f32 }
+
+fn changed(x: u32) -> u32 { x *% STEP }
+
+fn shade(x: f32) -> f32 { (x * 0.5).min(1.0) }
+
+fn third(x: u32) -> u32 {
+    if x == 7 { panic("seven is refused") }
+    x / (x -% 1)
+}
+
+@shader.kernel(64)
+fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }
+
+@shader.kernel(64)
+fn divided(at: At, mut values: [u32]) { values[at.index] = third(values[at.index]) }
+
+@shader.vertex
+fn corners(corner: Corner, wide: f32) -> Placed<Seen> {
+    let x = if corner.vertex == 1 { wide } else { -1.0 }
+    Placed { at: [x, 0.0, 0.0, 1.0], seen: Seen { shade: shade(x) } }
+}
+
+@shader.fragment
+fn colored(seen: Seen) -> [f32; 4] { [shade(seen.shade), 0.0, 0.0, 1.0] }
+
+fn told(of: shader.Shader) -> u32 {
+    var sum = of.code.len as u32
+    for byte in of.code { sum = sum *% 31 +% byte as u32 }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    for of in [altered.code(), divided.code(), corners.code(), colored.code()] { Out.println("{told(of)} {of.troubles}") }
+}

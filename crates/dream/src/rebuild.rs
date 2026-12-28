@@ -901,7 +901,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), std::mem::take(&mut noticed), sources, lower_options(o, program), module, &reads, &headers, only_bodies, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || kept.redo(program, &generate::WithShaders::of(program, whole.store), std::mem::take(&mut noticed), sources, lower_options(o, program), module, &reads, &headers, only_bodies, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {

@@ -1,17 +1,20 @@
 use crate::cx::*;
 use crate::layout::*;
+use crate::finished::Finished;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, FxHashSet, Span, Symbol};
 use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Sizes, Stage, Target, Tongue, Vulkan, Within};
+use dream_ir::describe::Describe;
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
 use dream_thir::{DefId, DefKind, FloatTy, IntTy, Ty, TyKind};
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Debug)]
 pub struct Made {
     pub code: Vec<u8>,
     pub facts: Vec<u8>,
@@ -401,15 +404,31 @@ impl<'a> Cx<'a> {
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
         let is_free = matches!(by, Target::Vulkan(_) | Target::Direct { .. }) || !self.opts.contracts;
         let may_tell = matches!(sort, Sort::Kernel) || is_free && !(matches!(sort, Sort::Vertex) && by == Target::Text(Tongue::Wgsl));
+        let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
+        let counts = if matches!(sort, Sort::Kernel) { self.counts_of(params) } else { vec![] };
+        let stands_in = matches!(by, Target::Vulkan(_) | Target::Text(Tongue::Metal)) && !self.opts.near && self.asked_near.load(std::sync::atomic::Ordering::Relaxed);
+        let narrow = self.opts.target.is_narrow();
+        let (key, spans) = {
+            let mut d = Describe::of_all(&module, |name| name.starts_with("gpu."));
+            for span in &d.spans.items {
+                d.out.write_u8(self.is_told(*span) as u8 | (self.said_on_card.lock().unwrap().contains_key(span) as u8) << 1);
+            }
+            let made: Vec<(Type, u32)> = made.iter().map(|l| (l.ty, l.at)).collect();
+            (shader, k, group, down, by, &inputs, &outputs, made, &counts).hash(&mut d.out);
+            (buffers, pictures, given, given_param, early_at, may_tell, stands_in, narrow).hash(&mut d.out);
+            (d.finish(), d.spans)
+        };
+        if let Some(found) = self.bodies.finished_shader(key).and_then(|f| Finished::unpacked(f, &spans.items)) {
+            return Ok(self.with_places(found));
+        }
         let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
-        let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
         let sizes = Sizes { given: given_param, from: early_at as i32 + DONE_EARLY[k] as i32 * 4, to: given as i32 };
         let mut ready = dream_gpu::ready_with(&joined, shader, &by, Some(sizes))?;
         if matches!(sort, Sort::Kernel) {
-            ready.counts = self.counts_of(params);
+            ready.counts = counts;
             if by != Target::Text(Tongue::Wgsl) {
                 let at = |i: &Input| match i {
                     Input::Index | Input::Column => Some(0),
@@ -422,8 +441,6 @@ impl<'a> Cx<'a> {
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
         }
-        let stands_in = matches!(by, Target::Vulkan(_) | Target::Text(Tongue::Metal)) && !self.opts.near && self.asked_near.load(std::sync::atomic::Ordering::Relaxed);
-        let narrow = self.opts.target.is_narrow();
         let early = match by {
             Target::Vulkan(_) => ready.done_early_below(MOST_PUSHED[k], given_param, early_at, DONE_EARLY[k], narrow, !stands_in),
             Target::Text(Tongue::Wgsl) => ready.done_early(given_param, early_at, DONE_EARLY_ON_PAGES, narrow, !stands_in),
@@ -510,18 +527,27 @@ impl<'a> Cx<'a> {
         };
         let otherwise = other.map(|(at, r)| Ok((at, made(&r)?))).transpose()?;
         let made = made(&ready)?;
-        let troubles: Vec<String> = ready
-            .troubles
-            .iter()
-            .map(|t| {
-                let (own, site) = before_the_move(moved, t.span);
-                let place = self.place_of(self.sources.called(site));
-                let said = self.said_on_card.lock().unwrap().get(&own).filter(|_| t.code == TrapCode::Panic).map(|s| s.replace('\n', " "));
-                let what = said.unwrap_or_else(|| told(t.code).to_string());
-                if place.is_empty() { what } else { format!("{place}: {what}") }
-            })
-            .collect();
-        Ok(Card { made, least, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() })
+        let troubles = ready.troubles.iter().map(|t| {
+            let (own, site) = before_the_move(moved, t.span);
+            (t.code, own, site)
+        }).collect();
+        let finished = Finished { made, least, otherwise, early, troubles };
+        if let Some(packed) = finished.packed(&spans) {
+            self.bodies.keep_shader(key, &packed);
+        }
+        Ok(self.with_places(finished))
+    }
+
+    fn with_places(&self, finished: Finished) -> Card {
+        let Finished { made, least, otherwise, early, troubles } = finished;
+        let told = |(code, own, site): (TrapCode, Span, Span)| {
+            let place = self.place_of(self.sources.called(site));
+            let said = self.said_on_card.lock().unwrap().get(&own).filter(|_| code == TrapCode::Panic).map(|s| s.replace('\n', " "));
+            let what = said.unwrap_or_else(|| told(code).to_string());
+            if place.is_empty() { what } else { format!("{place}: {what}") }
+        };
+        let troubles: Vec<String> = troubles.into_iter().map(told).collect();
+        Card { made, least, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() }
     }
 
     fn painted_by(&self, l: Lay, outputs: &mut Vec<Output>, made: &mut Vec<Leaf>) -> Result<(), String> {

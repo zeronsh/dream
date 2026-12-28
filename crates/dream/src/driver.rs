@@ -958,7 +958,7 @@ impl Whole<'_> {
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
         let coverage = o.coverage.then(|| Coverage::of(program));
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &dream_prove::OnDemand::new(program), noticed, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
+        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &generate::WithShaders::of(program, store), noticed, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));

@@ -146,7 +146,7 @@ const PACKED: &str = "gpu.near_packed";
 const DEEPEST: usize = 120;
 const DEEPEST_IN_BROWSERS: usize = 60;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Target {
     Text(Tongue),
     Vulkan(Vulkan),

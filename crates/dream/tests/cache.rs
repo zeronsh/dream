@@ -243,6 +243,28 @@ fn what_one_tree_has_built_another_does_not_build_again() {
 }
 
 #[test]
+fn shaders_of_every_target_come_from_the_store_as_a_clean_build_makes_them() {
+    let text = include_str!("data/with_shaders.dream");
+    let edited = text.replace("x * 0.5", "x * 0.25");
+    let targets = ["x86_64-linux", "x86_64-windows", "aarch64-macos", "wasm32-web"];
+    par_for(targets.len(), 1, |i| {
+        let t = Trees::new(&format!("shaders-{}", targets[i]));
+        let how = ["--release", &format!("--target={}", targets[i])];
+        let clean = [how[0], how[1], "--no-cache"];
+        for (k, text) in [text, &edited, text].iter().enumerate() {
+            t.write("clean", text);
+            let right = t.built("clean", &clean).0;
+            for tree in ["one".to_owned(), format!("tree{k}")] {
+                t.write(&tree, text);
+                assert!(t.built(&tree, &how).0 == right, "{} {k} {tree}", targets[i]);
+            }
+            states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        }
+        let _ = std::fs::remove_dir_all(&t.root);
+    });
+}
+
+#[test]
 fn two_trees_that_build_at_once_from_one_store_never_mix() {
     let t = Trees::new("trees-at-once");
     let trees: Vec<String> = (0..6).map(|i| format!("tree{i}")).collect();
@@ -537,10 +559,9 @@ fn a_project_may_be_renamed_and_deleted_while_its_next_state_is_prepared() {
     assert!(waited.is_empty(), "a project went only when its next state was done: {waited:?}");
 }
 
-#[test]
-fn a_store_that_was_damaged_is_never_believed() {
-    let t = Trees::new("damaged");
-    t.write("one", &pieces(0, 1));
+fn is_never_believed_when_damaged(name: &str, text: &str) {
+    let t = Trees::new(name);
+    t.write("one", text);
     let right = t.built("one", &["--release"]).0;
     let store = t.store();
     let intact = std::fs::read(&store).unwrap();
@@ -554,10 +575,20 @@ fn a_store_that_was_damaged_is_never_believed() {
         }
         states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
         write_over(&store, &bytes);
-        t.write(&format!("tree{round}"), &pieces(0, 1));
+        t.write(&format!("tree{round}"), text);
         assert!(t.built(&format!("tree{round}"), &["--release"]).0 == right, "round {round}");
     }
     let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn a_store_that_was_damaged_is_never_believed() {
+    is_never_believed_when_damaged("damaged", &pieces(0, 1));
+}
+
+#[test]
+fn a_store_of_shaders_that_was_damaged_is_never_believed() {
+    is_never_believed_when_damaged("damaged-shaders", include_str!("data/with_shaders.dream"));
 }
 
 #[test]
