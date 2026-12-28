@@ -219,11 +219,6 @@ def alone(name, mode, i, case):
     return mode, i, f"alone ends with {status}: " + re.sub(r"/\S*/", "", "\n".join(why) or said[-400:])
 
 
-def is_open(case):
-    take, _, use, is_task = case
-    return not is_task and (use == "in a closure that is left" or take == "a closure" and use in ("not called", "on one way", "handed and left", "left early"))
-
-
 def kind(what):
     if "signal" in what or "ends with 102" in what:
         return "CRASH"
@@ -255,20 +250,19 @@ def main():
     seen = collections.defaultdict(set)
     for mode, i, what in faults:
         k = kind(what)
-        seen["TOLD" if k == "LEFT" and i in told else "OPEN" if k == "LEFT" and i >= 0 and is_open(case[i]) else k].add(i)
+        seen["TOLD" if k == "LEFT" and i in told else k].add(i)
     print({"combinations": len(here), "refused": len(refused), "told that memory stays": len(told)}, {k: len(v) for k, v in seen.items()})
-    print("open: what a closure owns that another closure took, and nobody calls, stays without a W0526:", len(seen["OPEN"]))
     show = int(os.environ.get("SHOW") or 8)
-    for k in ("CRASH", "TWICE", "WRONG", "LEFT", "OPEN", "TOLD"):
+    for k in ("CRASH", "TWICE", "WRONG", "LEFT", "TOLD"):
         those = sorted(seen[k])
         if not those:
             continue
         print(k, len(those))
         for n, what in enumerate(("takes", "way", "use")):
             print("   ", what, collections.Counter(case[i][n] + (" (task)" if case[i][3] else "") for i in those if i >= 0).most_common(20))
-        print("    mode", collections.Counter(m for m, j, w in faults if j in seen[k] and kind(w) == (k if k not in ("TOLD", "OPEN") else "LEFT")).most_common())
+        print("    mode", collections.Counter(m for m, j, w in faults if j in seen[k] and kind(w) == (k if k != "TOLD" else "LEFT")).most_common())
         for i in those[:show]:
-            print("   ", *[f"{m} {i} {case[i][:3] if i >= 0 else ''} {w[:300]}" for m, j, w in faults if j == i and kind(w) == (k if k not in ("TOLD", "OPEN") else "LEFT")][:1])
+            print("   ", *[f"{m} {i} {case[i][:3] if i >= 0 else ''} {w[:300]}" for m, j, w in faults if j == i and kind(w) == (k if k != "TOLD" else "LEFT")][:1])
     why = collections.Counter(re.sub(r"`[^`]*`", "..", w)[:120] for w in refused.values())
     for w, n in why.most_common(show):
         those = [case[i][:3] for i, x in refused.items() if re.sub(r"`[^`]*`", "..", x)[:120] == w]
