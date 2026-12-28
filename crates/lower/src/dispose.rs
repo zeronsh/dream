@@ -646,15 +646,35 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         x.changes.then_some(x.value.place)
     }
     pub fn hold_in_hand(&mut self, e: ExprId, place: Place, lay: Lay) {
-        if self.b.dead() || self.cx.owns(lay.ty) == Owns::Nothing || matches!(place, Place::Known(_)) || !self.frees_here() || self.is_seen_by_a_pointer(e) {
+        let owns = self.cx.owns(lay.ty) != Owns::Nothing;
+        let is_taken_back = owns && self.frees_here() || self.an_outer_alloc_takes_back() && (owns || matches!(lay.ty.kind(), TyKind::Closure(..)));
+        if self.b.dead() || !is_taken_back || matches!(place, Place::Known(_)) || self.is_seen_by_a_pointer(e) {
             return;
         }
-        let is_held = match self.kind(e) {
-            ExprKind::Local(l) => !self.stays_until_the_end(l) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e) && h.is_ours(e)),
-            _ => !self.is_place(e) && self.loose_whole(e).is_none() && self.is_ours(e, lay),
+        let is_in_hand = match self.kind(e) {
+            ExprKind::Local(l) => !self.stays_until_the_end(l) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)),
+            _ => !self.is_place(e) && self.loose_whole(e).is_none(),
         };
-        if is_held {
-            self.loosen(Until::Used, Action::Dispose(Bind { place, lay }));
+        if !is_in_hand {
+            return;
+        }
+        let value = Bind { place, lay };
+        let is_ours = match self.kind(e) {
+            ExprKind::Local(_) => self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e)),
+            _ => self.is_ours(e, lay),
+        };
+        if is_ours && owns && self.frees_here() {
+            return self.loosen(Until::Used, Action::Dispose(value));
+        }
+        if !self.an_outer_alloc_takes_back() || !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e)) {
+            return;
+        }
+        if matches!(lay.ty.kind(), TyKind::Closure(d, i, _) if d == self.frames[self.fr].def && self.body().closures[ClosureId(i)].moves) {
+            return self.loosen(Until::Used, Action::DisposeCaptured(value));
+        }
+        match self.env_of_the_unnamed(e, lay) {
+            Some(of) => self.beside(Some(of), |s| s.loosen(Until::Used, Action::Dispose(value))),
+            None => self.loosen(Until::Used, Action::TellKept { e, ty: lay.ty }),
         }
     }
     pub fn hold_moved_closure(&mut self, e: ExprId, place: Place, lay: Lay) {
@@ -674,9 +694,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place) {
         let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
-        if self.holds_what_owns(id, Mode::Move) && self.frees_here() && !self.taken_into(id).is_empty() {
+        if self.holds_what_owns(id, Mode::Move) && (self.frees_here() || self.an_outer_alloc_takes_back()) && !self.taken_into(id).is_empty() {
             self.loosen(Until::Used, Action::DisposeTaken { by: id });
         }
+    }
+    pub fn takes_by_its_body(&self, e: ExprId) -> bool {
+        matches!(self.kind(e), ExprKind::Closure(id) if !self.body().closures[id].moves)
     }
     fn holds_what_owns(&mut self, id: ClosureId, mode: Mode) -> bool {
         let b = self.body();
@@ -685,14 +708,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn taken_into(&mut self, id: ClosureId) -> Vec<(LocalId, Bind)> {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return vec![] };
-        let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local) && !homes.is_captured_from_elsewhere(id, c.local)).map(|c| c.local).collect();
+        let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local)).map(|c| c.local).collect();
         let mut taken: Vec<(LocalId, Bind)> = taken.into_iter().map(|l| (l, self.bind_of(l))).collect();
         taken.retain(|(_, b)| !matches!(b.lay.ty.kind(), TyKind::Closure(..)) && self.cx.owns(b.lay.ty) != Owns::Nothing);
         taken
     }
     pub fn dispose_taken(&mut self, by: ClosureId) {
         for (l, b) in self.taken_into(by) {
-            self.dispose_what_it_took(by, l, b);
+            let Some(of) = self.homes_here().as_ref().as_ref().and_then(|h| self.env_of_captured(h, by, l, true)) else {
+                let (span, what) = (self.body().locals[l].span, format!("`{}`", self.body().locals[l].name));
+                self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
+                continue;
+            };
+            self.beside(Some(of), |s| {
+                if s.frees_here() {
+                    s.dispose_what_it_took(by, l, b);
+                }
+            });
         }
     }
     pub fn let_go(&mut self, from: usize) {
@@ -1359,6 +1391,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(after, &[]);
         self.b.seal(after);
     }
+    fn env_of_captured(&self, homes: &Homes, id: ClosureId, l: LocalId, is_left: bool) -> Option<u32> {
+        let whose = homes.whose_captured(id, l);
+        let is_from_here = homes.is_captured_from_here(id, l) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, l);
+        is_from_here.then_some(self.frames[self.fr].env).or_else(|| whose.and_then(|w| self.env_with(w)))
+    }
     pub fn dispose_captured(&mut self, place: Place, lay: Lay, is_left: bool, of_a_closure: Option<u32>) {
         let here = &self.frames[self.fr];
         let (frame, id, made_in) = match (place, lay.ty.kind()) {
@@ -1389,10 +1426,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (place, lay) = self.field(place, lay, k);
                 Bind { place, lay }
             };
-            let env = self.frames[self.fr].env;
-            let whose = homes.whose_captured(id, c.local);
-            let is_from_here = homes.is_captured_from_here(id, c.local) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, c.local);
-            let of = is_from_here.then_some(env).or_else(|| whose.and_then(|w| self.env_with(w)));
+            let of = self.env_of_captured(homes, id, c.local, is_left);
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
                 self.dispose_captured(b.place, b.lay, is_left, of);
                 continue;

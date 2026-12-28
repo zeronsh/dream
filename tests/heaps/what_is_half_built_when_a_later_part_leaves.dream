@@ -1,0 +1,96 @@
+use std.alloc.Heap
+
+struct Bad
+
+struct Beside<F> { f: F, k: usize }
+
+struct Two { a: String, k: usize }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own {n}".to_string()
+}
+
+fn checked(k: usize) -> usize
+    fails Bad
+{
+    if k == 1 { fail Bad }
+    k
+}
+
+fn pair_of_a_text(k: usize) -> usize
+    fails Bad
+{
+    provide Alloc = Heap {}
+    let a = text(1)
+    provide Alloc = Heap {}
+    let o = (move a, checked(k)?)
+    o.0.len + o.1
+}
+
+fn pair_of_a_closure(k: usize) -> usize {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..3usize {
+        let a = text(i)
+        provide Alloc = Heap {}
+        let o = (move || a.len, if i == k { continue } else { i })
+        n += (o.0)() + o.1
+    }
+    n
+}
+
+fn record_of_a_text(k: usize) -> usize {
+    provide Alloc = Heap {}
+    let a = text(1)
+    provide Alloc = Heap {}
+    let o = Two { a: move a, k: if k == 1 { return 7 } else { k } }
+    o.a.len + o.k
+}
+
+fn record_of_a_closure(k: usize) -> usize
+    fails Bad
+{
+    provide Alloc = Heap {}
+    let a = text(1)
+    provide Alloc = Heap {}
+    let b = text(2)
+    let o = Beside { f: move || a.len + b.len, k: checked(k)? }
+    (o.f)() + o.k
+}
+
+fn list_of_texts(k: usize) -> usize {
+    provide Alloc = Heap {}
+    var n = 0usize
+    while n < 9 {
+        let a = text(1)
+        provide Alloc = Heap {}
+        let o = [text(k), if k == 1 { break } else { text(2) }]
+        n += o.len + a.len
+    }
+    n
+}
+
+fn in_an_option(k: usize) -> usize {
+    provide Alloc = Heap {}
+    let far = |i: usize| text(i)
+    provide Alloc = Heap {}
+    let o = Some((far(1), text(2), if k == 1 { return 7 } else { k }))
+    if o is Some(p) { p.2 } else { 0 }
+}
+
+test "a part that leaves" {
+    expect (pair_of_a_text(1) else { 7 }) == 7
+    expect pair_of_a_closure(1) == 40
+    expect record_of_a_text(1) == 7
+    expect (record_of_a_closure(1) else { 7 }) == 7
+    expect list_of_texts(1) == 0
+    expect in_an_option(1) == 7
+}
+
+test "no part leaves" {
+    expect pair_of_a_closure(9) == 60
+    expect list_of_texts(2) == 21
+}

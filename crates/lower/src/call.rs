@@ -216,7 +216,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
                 self.hold_moved_closure(x, o.place, o.lay);
-            } else if i + 1 < args.len() && !is_watched {
+            }
+            if i + 1 < args.len() && !is_watched && (o.mode != Mode::Move || self.takes_by_its_body(x)) {
                 self.hold_closure_in_hand(x, o.place);
             }
             ops.push(o)

@@ -42,6 +42,9 @@ fn texts() -> Vec<String> needs Alloc { [text("a"), text("b")] }
 fn checked(k: usize) -> usize fails Bad { if k == 2 { fail Bad }; k }
 fn maybe(k: usize) -> usize? { if k == 2 { None } else { Some(k) } }
 fn once_moved(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn once_lent(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+@noinline
+fn once_lent_apart(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 @noinline
 fn once_apart(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 fn once_last(n: usize, move f: once fn(usize) -> usize) -> usize { f(n) }
@@ -80,6 +83,11 @@ HOLDS = {
     "once, moved, read": "once_moved(move |x| { v.size() + x }, NEXT)",
     "once, used up": "once_moved(|x| { takes(move v) + x }, NEXT)",
     "once, apart, used up": "once_apart(|x| { takes(move v) + x }, NEXT)",
+    "once, lent, used up": "once_lent(|x| { takes(move v) + x }, NEXT)",
+    "once, lent apart, used up": "once_lent_apart(|x| { takes(move v) + x }, NEXT)",
+    "once, lent, begun": "once_lent(|x| { let a = v.size(); if x == 1 { takes(move v) + a } else { a } }, NEXT)",
+    "once, one looked at": "once_moved(|x| { takes(move v) + w.size() + x }, NEXT)",
+    "two of one, used up": "two_moved(|x| takes(move v) + x, |y| takes(move w) + y, NEXT)",
     "once, apart, moved": "once_apart(move |x| { v.size() + x }, NEXT)",
     "read, moved": "reads(move |x| v.size() + x, NEXT)",
     "read": "reads(|x| v.size() + x, NEXT)",
@@ -255,7 +263,7 @@ def main():
         for w in [pool.submit(look_at, f"{part}_{i}", g) for i, g in enumerate(groups)]:
             for x in w.result():
                 count[x[0]] += 1
-                if x[0] in ("WRONG", "BROKEN"):
+                if x[0] in ("WRONG", "BROKEN", "SILENT"):
                     print(*x, flush=True)
                 if len(x) == 3 and os.environ.get("ALL"):
                     print("CASE", x[0], *x[1], sep=" | ")
@@ -270,7 +278,7 @@ def main():
         for (kind, _), x in texts.items():
             if kind == os.environ["SHOW"]:
                 print(x[1], x[2][-900:] if kind == "REFUSED" else x[2])
-    sys.exit(bool(count["WRONG"] or count["BROKEN"]))
+    sys.exit(bool(count["WRONG"] or count["BROKEN"] or count["SILENT"]))
 
 
 main()

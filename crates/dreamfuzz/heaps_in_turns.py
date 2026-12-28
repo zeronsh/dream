@@ -332,14 +332,14 @@ def main():
                     print(kind, *case, sep="|", file=each)
                 for k in case:
                     about[kind][k] += 1
-                if kind in ("WRONG", "BROKEN") or os.environ.get("SHOW") == kind:
+                if kind in ("WRONG", "BROKEN", "SILENT") or os.environ.get("SHOW") == kind:
                     shown[kind, case[2]] += 1
                     if shown[kind, case[2]] <= int(os.environ.get("MOST") or 2):
                         print(kind, case, why, flush=True)
     print(f"{sum(counts.values())} programs:", dict(counts))
     for kind in ("WRONG", "SILENT", "FALSE", "REFUSED", "NAMED"):
         print(kind, about[kind].most_common(30))
-    sys.exit(bool(counts["WRONG"] or counts["BROKEN"]))
+    sys.exit(bool(counts["WRONG"] or counts["BROKEN"] or counts["SILENT"]))
 
 
 if __name__ == "__main__":
