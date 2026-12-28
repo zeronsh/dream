@@ -259,7 +259,7 @@ impl Drop for First {
 impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
-        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
+        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key } })
     }
 
     pub fn is_taken(&self) -> bool {
@@ -273,7 +273,7 @@ impl Place {
             return Loading::Nothing;
         }
         if file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|unused| unused > USED_AGAIN)) {
-            let _ = file.set_modified(SystemTime::now());
+            let _ = own_files().append(true).open(&self.path).and_then(|f| f.set_modified(SystemTime::now()));
         }
         match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
             Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
