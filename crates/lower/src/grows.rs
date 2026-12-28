@@ -240,6 +240,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn turns_known(&mut self, iter: ExprId) -> Option<i128> {
         let x = self.body().exprs[iter];
         match (x.kind, self.mono(x.ty).kind()) {
+            (ExprKind::Range { hi, .. }, _) if hi.is_none() => None,
             (ExprKind::Range { lo, hi, inclusive }, _) => self.const_int(hi)?.checked_sub(self.const_int(lo)?)?.checked_add(inclusive as i128),
             (_, TyKind::Array(_, n)) => match n.kind() {
                 TyKind::ConstInt(n) => Some(n),

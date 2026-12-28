@@ -1,0 +1,50 @@
+fn first_from(start: u64, whole: u64) -> String
+    needs Alloc
+{
+    for n in start.. {
+        let text: String = "{n * n}"
+        if text.len() as u64 >= whole {
+            return move text
+        }
+    }
+    String.new()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var kept: Vec<String> = []
+    for n in 0u64.. {
+        let text: String = "a{n}"
+        if n % 2 == 0 {
+            kept.push(move text)
+        }
+        if n > 6 {
+            break
+        }
+    }
+    for i in 0..3u64 {
+        for n in i.. {
+            let text: String = "b{n}"
+            if n > 4 {
+                kept.push(move text)
+                break
+            }
+        }
+    }
+    for n in 250u8.. {
+        for i in 0..2 {
+            let text: String = "c{n}{i}"
+            if n == 253 {
+                kept.push(move text)
+            }
+        }
+        if n == 253 {
+            break
+        }
+    }
+    for text in kept {
+        Out.print("{text} ")
+    }
+    Out.println("{first_from(3, 4)}")
+}
