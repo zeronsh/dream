@@ -1,0 +1,298 @@
+use std.alloc.Heap
+
+struct Pair { a: Vec<usize>, b: Vec<usize> }
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [1; n + 3]
+}
+
+fn eats(move l: Vec<usize>) -> usize {
+    for x in l { if x != 1 { panic("given back too early") } }
+    l.len
+}
+
+@noinline
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { k } }
+
+@noinline
+fn one_never(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = || g()
+    n
+}
+
+@noinline
+fn one_one_way(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = || g()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn one_left(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = || g()
+    if n < 3 { return 1 }
+    f()
+}
+
+@noinline
+fn one_handed(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    may(|| g(), n)
+}
+
+@noinline
+fn one_three(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = || g()
+    let h = || f()
+    if n > 5 { h() } else { 3 }
+}
+
+@noinline
+fn one_two_of_them(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let w = list(n + 9)
+    let h = || eats(move w)
+    let f = || g() + h()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn one_out_of_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = loop { break || g() }
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn one_within(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = || eats(move v)
+    let f = || { let h = || g(); if n > 100 { 1 } else { h() } }
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn part_never(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = || g()
+    n
+}
+
+@noinline
+fn part_one_way(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = || g()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn part_left(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = || g()
+    if n < 3 { return 1 }
+    f()
+}
+
+@noinline
+fn part_handed(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    may(|| g(), n)
+}
+
+@noinline
+fn part_three(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = || g()
+    let h = || f()
+    if n > 5 { h() } else { 3 }
+}
+
+@noinline
+fn part_two_of_them(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let w = list(n + 9)
+    let h = || eats(move w)
+    let f = || g() + h()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn part_out_of_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = loop { break || g() }
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn part_within(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let g = || eats(move v.a)
+    let f = || { let h = || g(); if n > 100 { 1 } else { h() } }
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn moved_never(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = || g()
+    n
+}
+
+@noinline
+fn moved_one_way(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = || g()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn moved_left(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = || g()
+    if n < 3 { return 1 }
+    f()
+}
+
+@noinline
+fn moved_three(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = || g()
+    let h = || f()
+    if n > 5 { h() } else { 3 }
+}
+
+@noinline
+fn moved_two_of_them(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let w = list(n + 9)
+    let h = || eats(move w)
+    let f = || g() + h()
+    if n > 5 { f() } else { 3 }
+}
+
+@noinline
+fn moved_within(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = || { let h = || g(); if n > 100 { 1 } else { h() } }
+    if n > 5 { f() } else { 3 }
+}
+
+test "what a closure holds is given back when a closure that took it is not called" {
+    for n in 0..9usize {
+        provide Alloc = Heap {}
+        expect one_never(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_one_way(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_left(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_handed(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_three(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_two_of_them(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_out_of_a_loop(n) < 100
+        expect eats(list(n)) == n + 3
+        expect one_within(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_never(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_one_way(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_left(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_handed(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_three(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_two_of_them(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_out_of_a_loop(n) < 100
+        expect eats(list(n)) == n + 3
+        expect part_within(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_never(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_one_way(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_left(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_three(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_two_of_them(n) < 100
+        expect eats(list(n)) == n + 3
+        expect moved_within(n) < 100
+        expect eats(list(n)) == n + 3
+    }
+}

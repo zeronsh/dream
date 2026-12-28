@@ -147,10 +147,37 @@ impl<'a> Fcx<'a> {
         for (c, l) in self.captures_taken_within(&all) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
+        self.take_closures_used_up(&mut all, &marks);
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
         }
         self.check_spec_code(&marks);
+    }
+    fn take_closures_used_up(&self, all: &mut [Vec<Capture>], marks: &[Mode]) {
+        let b = &self.body;
+        let mut used_up: Vec<ClosureId> = vec![];
+        for c in b.closures.ids() {
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let is_taken = |l: LocalId| (from..to).any(|i| marks[i as usize] == Mode::Move && matches!(b.exprs[ExprId(i)].kind, ExprKind::Local(x) if x == l));
+            if all[c.0 as usize].iter().any(|q| q.mode == Mode::Move && !q.ghost && !self.is_copy(q.ty) && (!b.closures[c].moves || is_taken(q.local))) {
+                used_up.push(c);
+            }
+        }
+        let mut k = 0;
+        while let Some(&g) = used_up.get(k) {
+            for c in b.closures.ids() {
+                let of_it = |q: &&mut Capture| q.mode == Mode::Read && !q.ghost && matches!(q.ty.kind(), TyKind::Closure(d, i, _) if d == self.owner && i == g.0);
+                let mut taken = all[c.0 as usize].iter_mut().filter(of_it).peekable();
+                if taken.peek().is_none() {
+                    continue;
+                }
+                taken.for_each(|q| q.mode = Mode::Move);
+                if !used_up.contains(&c) {
+                    used_up.push(c);
+                }
+            }
+            k += 1;
+        }
     }
     fn capture_what_changes_later(&mut self, marks: &mut Vec<Mode>, mut read: Vec<(ExprId, ClosureId)>) -> Vec<(ExprId, ClosureId)> {
         for c in self.body.closures.ids() {

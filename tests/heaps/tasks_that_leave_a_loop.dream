@@ -180,3 +180,32 @@ test "what a task keeps is given back when it is over, also when it leaves a loo
         expect task_match(k) > 0
     }
 }
+
+fn sum(l: [usize]) -> usize {
+    var s = 0usize
+    for x in l { s += x }
+    s
+}
+
+@noinline
+fn fills_a_heap() -> usize {
+    provide Alloc = Heap {}
+    var many: Vec<Vec<usize>> = []
+    for _ in 0..99usize { many.push([7; 11]) }
+    many.len
+}
+
+@noinline
+fn waits_after_another_heap(n: usize) -> usize
+    needs Alloc, Io
+{
+    let x: Vec<usize> = [1; n]
+    let t = loop { break Io.spawn(move || sum(x)) }
+    let k = fills_a_heap()
+    Io.wait(move t) + k
+}
+
+test "what a task keeps does not lie in memory that is released before the wait" {
+    provide Alloc = Heap {}
+    for n in 0..5usize { expect waits_after_another_heap(n) == n + 99 }
+}

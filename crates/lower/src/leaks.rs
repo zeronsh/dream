@@ -365,8 +365,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let closure = if let ExprKind::Closure(id) = self.kind(e) { Some(id) } else { None };
-        if closure.is_some_and(|id| crate::begun::begun_of(self.body(), id).is_some()) {
-            return;
+        if let Some(id) = closure.filter(|id| crate::begun::begun_of(self.body(), *id).is_some()) {
+            return self.tell_what_cannot_give_back(id);
         }
         let key = closure.map_or(e, |id| self.body().closures[id].body);
         let to_a_task = match self.body().exprs[e].ty.kind() {
@@ -399,6 +399,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Some(of) => self.beside(Some(of), |s| s.tell_kept(span, &what, ty)),
                 None if id.is_some_and(|id| homes.iter().any(|h| h.is_captured_from_elsewhere(id, *l))) => self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty)),
                 None => self.tell_kept(span, &what, ty),
+            }
+        }
+    }
+    fn tell_what_cannot_give_back(&mut self, by: ClosureId) {
+        let b = self.body();
+        for q in b.closures[by].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
+            let TyKind::Closure(d, id, _) = b.locals[q.local].ty.kind() else { continue };
+            let ty = self.mono(b.locals[q.local].ty);
+            if d == self.frames[self.fr].def && b.closures[ClosureId(id)].moves && self.cx.owns_in_place(ty) && !self.gets_our_alloc(ClosureId(id)) {
+                self.tell_closure(q.local, "it goes into another closure, which has no `Alloc` for it");
             }
         }
     }
