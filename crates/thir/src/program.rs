@@ -1,5 +1,5 @@
 use crate::body::Body;
-use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
+use crate::ty::{flags, Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId, OwnBody};
 use dream_base::packages::{GivesBack, Worlds};
@@ -423,6 +423,9 @@ pub struct FnSig {
     pub place: Option<Box<(Symbol, u64)>>,
 }
 impl FnSig {
+    pub fn has_errors(&self) -> bool {
+        self.params.iter().map(|p| &p.ty).chain([&self.ret]).chain(&self.needs).chain(self.fails.iter()).any(|t| t.has(flags::ERROR))
+    }
     pub fn silent_ends(&self, param: usize) -> [Span; 2] {
         self.silent.iter().find(|s| s.0 as usize == param).map_or([Span::NONE; 2], |s| s.1)
     }

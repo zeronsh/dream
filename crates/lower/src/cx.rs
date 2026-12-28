@@ -691,7 +691,10 @@ impl<'a> Cx<'a> {
         (id, abi)
     }
     fn made(&self, key: InstKey) -> &'static Inst {
-        let (mut abi, reads) = tracked(|| abi::of(self, key));
+        let (mut abi, reads) = tracked(|| {
+            self.lacks_a_header(key.def);
+            abi::of(self, key)
+        });
         abi.attrs.small = self.opts.small || key.def.is_some() && self.p.defs[self.p.module_of(key.def)].small;
         Box::leak(Box::new(Inst { key, abi: Box::leak(Box::new(abi)), reads }))
     }
@@ -745,6 +748,14 @@ impl<'a> Cx<'a> {
     }
     fn is_default(&self, d: DefId) -> bool {
         matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Struct | DefKind::Enum | DefKind::Fn)
+    }
+    pub(crate) fn lacks_a_header(&self, d: DefId) -> bool {
+        if !self.everywhere || !self.p.fns.get(&d).is_some_and(FnSig::has_errors) {
+            return false;
+        }
+        _ = self.p.body(d);
+        self.lacks_a_constant.store(true, std::sync::atomic::Ordering::Relaxed);
+        true
     }
     pub(crate) fn asks_for_the_target(&self, d: DefId) {
         if self.everywhere && !self.runs_while_compiling(d) {
@@ -965,6 +976,7 @@ impl<'a> Cx<'a> {
                 structure(ty, &fields.iter().map(|t| self.layout(*t)).collect::<Vec<_>>())
             }
             TyKind::Opaque(..) => crate::machine::frame_layout(self, ty),
+            TyKind::Error if self.everywhere => empty(ty, false),
             TyKind::Error | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Infer(_) | TyKind::ConstInt(_) | TyKind::Service(..) => {
                 panic!("no layout for {}", self.p.ty_str(ty))
             }

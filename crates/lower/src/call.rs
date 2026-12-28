@@ -542,7 +542,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_def_with(def, targs, ops, Lends::Nothing, l, dst, on_fail)
     }
     pub fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends: Lends, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        if self.b.dead() {
+        if self.b.dead() || self.lacks_a_header(def) {
             self.lending = false;
             return self.dead_place(l);
         }
@@ -567,11 +567,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
 
+    fn lacks_a_header(&mut self, def: DefId) -> bool {
+        let lacks = self.cx.lacks_a_header(def);
+        if lacks {
+            self.b.trap(TrapCode::Unreachable);
+        }
+        lacks
+    }
+
     pub fn call_handler(&mut self, call: Option<ExprId>, node: EnvNode, method: DefId, targs: Tys, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let TyKind::Closure(_, _, record) = node.ty.kind() else { panic!("not a handler record") };
         let h = record[0];
         let Some((def, a)) = resolve::resolve_service_method(self.cx.p, node.service, method, targs, h) else { panic!("{} does not handle this method", self.cx.p.ty_str(h)) };
-        if self.b.dead() {
+        if self.b.dead() || self.lacks_a_header(method) || self.lacks_a_header(def) {
             return self.dead_place(l);
         }
         let of = self.cx.p.sig(method);

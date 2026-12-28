@@ -1,0 +1,65 @@
+trait Weighs {
+    fn weight(self, unit: Missing) -> u32
+}
+
+struct Stone {
+    grams: u32,
+}
+
+impl Weighs for Stone {
+    fn weight(self, unit: Missing) -> u32 { self.grams }
+}
+
+service Scale {
+    fn read(unit: Missing) -> u32
+}
+
+struct Fixed {
+    grams: u32,
+}
+
+impl Scale for Fixed {
+    fn read(self, unit: Missing) -> u32 { self.grams }
+}
+
+fn at(i: Missing) -> u32 { 3 }
+
+fn by_function() -> u32 { at(1) }
+
+fn by_trait() -> u32 {
+    let s = Stone { grams: 4 }
+    s.weight(1)
+}
+
+fn shown() -> u32
+    needs Scale
+{
+    Scale.read(1)
+}
+
+fn by_service() -> u32 {
+    provide Scale = Fixed { grams: 5 }
+    shown()
+}
+
+const FROM_A_FUNCTION: u32 = by_function()
+
+const FROM_A_TRAIT: u32 = by_trait()
+
+const FROM_A_SERVICE: u32 = by_service()
+
+type Step = static fn(u32) -> u32
+
+fn on(i: u32) -> u32 { i + 1 }
+
+fn back(i: Missing) -> u32 { 2 }
+
+fn off(i: u32) -> Missing { 2 }
+
+const STEPS: [Step; 3] = [on, back, off]
+
+const LIST: [u32; 2] = [at(1), at(2)]
+
+fn main() needs Out {
+    Out.println("{FROM_A_FUNCTION + FROM_A_TRAIT + FROM_A_SERVICE + LIST[1] + STEPS[0](1)}")
+}
