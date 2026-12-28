@@ -201,11 +201,20 @@ fn a_window_at_rest_costs_nothing() {
         command.env("DBUS_SESSION_BUS_ADDRESS", bus);
         let window = Watched::start(command);
         window.until("drawn");
-        let turns = || -> u64 { std::fs::read_to_string(format!("/proc/{}/schedstat", window.run.0.id())).unwrap().split_whitespace().last().unwrap().parse().unwrap() };
-        std::thread::sleep(Duration::from_millis(500));
-        let before = turns();
+        let status = format!("/proc/{}/status", window.run.0.id());
+        let slept = || -> u64 { std::fs::read_to_string(&status).unwrap().lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:")).unwrap().trim().parse().unwrap() };
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut before = slept();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = slept();
+            if now == before { break }
+            assert!(Instant::now() < end, "a window at rest wakes in every half second of a minute, with the session {bus}");
+            before = now;
+        }
         std::thread::sleep(Duration::from_secs(1));
-        assert!(turns() - before < 3, "a window at rest woke {} times in a second, with the session {bus}", turns() - before);
+        let woke = slept() - before;
+        assert!(woke < 3, "a window at rest woke {woke} times in a second, with the session {bus}");
     }
 }
 

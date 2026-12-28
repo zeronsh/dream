@@ -13,6 +13,8 @@ const LEAST_LIMIT: f64 = 900.0;
 const LIMIT_OF_UNKNOWN: f64 = 3600.0;
 const RUNS_TWO_AT_ONCE: &str = "dream.fuzzing";
 const TIMES_AS_LONG: f64 = 5.0;
+const LINES_OF_A_REASON: usize = 8;
+const LETTERS_OF_A_REASON: usize = 300;
 const LOOKS_EVERY: Duration = Duration::from_millis(10);
 
 pub struct Done {
@@ -20,6 +22,7 @@ pub struct Done {
     pub how: Result<(), String>,
     pub took: Took,
     pub red: Vec<String>,
+    pub reasons: BTreeMap<String, String>,
     pub ignored: usize,
     pub skipped: BTreeMap<String, BTreeSet<String>>,
     pub tests: Vec<(String, f64)>,
@@ -75,6 +78,13 @@ pub fn read(said: &str, tests: &BTreeSet<String>) -> (BTreeSet<String>, usize, V
         }
     }
     (missing, ignored, times)
+}
+
+pub fn reason(said: &str, test: &str) -> String {
+    let begins = format!("---- {test} stdout ----");
+    let of_test = said.lines().skip_while(|l| *l != begins).skip(1).take_while(|l| !l.starts_with("---- ") && *l != "failures:");
+    let told = of_test.filter(|l| !l.trim().is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE"));
+    told.take(LINES_OF_A_REASON).flat_map(|l| ["\n    ".into(), l.chars().take(LETTERS_OF_A_REASON).collect::<String>()]).collect()
 }
 
 pub fn left_out(said: &str) -> BTreeMap<String, BTreeSet<String>> {
@@ -170,8 +180,9 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
     let (missing, ignored, tests) = read(&said, &seat.tests);
     let how = if how.is_ok() && !missing.is_empty() { Err(format!("ended without {} of its tests", missing.len())) } else { how };
     let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
+    let reasons = red.iter().map(|t: &String| (t.clone(), reason(&said, t))).collect();
     let skipped = left_out(&said);
-    Done { part: seat.part.clone(), how, took, red, ignored, skipped, tests, log: seat.log.clone() }
+    Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, tests, log: seat.log.clone() }
 }
 
 #[cfg(test)]
@@ -199,6 +210,8 @@ mod tests {
         assert_eq!((red.into_iter().collect::<Vec<_>>(), ignored), (vec!["d".to_owned()], 1));
         assert_eq!(times, [("a".to_owned(), 1.25), ("b::c".to_owned(), 0.001)]);
         assert_eq!(read("test a ... ok\n", &tests).0.len(), 3);
+        let said = "failures:\n\n---- a stdout ----\n\nthread 'a' panicked at x.rs:1:2:\nround 8\nnote: run with `RUST_BACKTRACE=1` to see more\n\n---- b::c stdout ----\nno\n\n\nfailures:\n    a\n";
+        assert_eq!(["a", "b::c", "d"].map(|t| reason(said, t)), ["\n    thread 'a' panicked at x.rs:1:2:\n    round 8", "\n    no", ""]);
         let said = "\nSKIPPED: programs for ARM: there is no emulator [a]\ntest a ... ok\nSKIPPED: programs for ARM: there is no emulator [b::c]\nSKIPPED: a run: too old\n";
         let told: Vec<(String, Vec<String>)> = left_out(said).into_iter().map(|(why, tests)| (why, tests.into_iter().collect())).collect();
         assert_eq!(told, [("a run: too old".to_owned(), vec![]), ("programs for ARM: there is no emulator".to_owned(), vec!["a".to_owned(), "b::c".to_owned()])]);

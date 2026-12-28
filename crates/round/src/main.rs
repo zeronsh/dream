@@ -120,7 +120,9 @@ fn round(w: Wanted) -> Result<bool, String> {
     let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     let place = target.join("round");
     let logs = place.join("logs");
-    _ = std::fs::remove_dir_all(&logs);
+    let earlier = place.join("logs.earlier");
+    _ = std::fs::remove_dir_all(&earlier);
+    _ = std::fs::rename(&logs, &earlier);
     std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
     let times = if w.machine.is_some() { Times::of_the_repository() } else { Times::at(&place.join("times")) };
     let mut left_out: Vec<String> = vec![];
@@ -183,7 +185,7 @@ fn round(w: Wanted) -> Result<bool, String> {
         for test in if d.red.is_empty() { vec!["?".to_owned()] } else { d.red.clone() } {
             let still = again.how.is_err() && (again.red.contains(&test) || again.red.is_empty());
             let why = |d: &Done| d.how.as_ref().err().cloned().unwrap_or_default();
-            red.push(format!("RED {} {test}: {} in the round, {}; {}", d.part.program.name, why(d), if still { format!("{} alone", why(&again)) } else { "ok alone".into() }, if still { again.log.display() } else { d.log.display() }));
+            red.push(format!("RED {} {test}: {} in the round, {}; {}", d.part.program.name, why(d), if still { format!("{} alone", why(&again)) } else { "ok alone".into() }, if still { again.log.display() } else { d.log.display() }) + d.reasons.get(&test).map_or("", |r| r));
         }
     }
     let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored).sum::<usize>());

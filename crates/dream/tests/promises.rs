@@ -155,19 +155,34 @@ fn passed(said: &str) -> Option<usize> {
     said.lines().find_map(|l| l.strip_suffix(" passed, 0 failed")?.parse().ok())
 }
 
-fn tests_of(module: &str) -> usize {
-    std::fs::read_to_string(repository().join(format!("{module}.dream"))).unwrap().lines().filter(|l| l.starts_with("test \"")).count()
+const EACH_TEST_BY_ITSELF: &[&str] = &["std/alloc"];
+
+fn tests_of(module: &str) -> Vec<String> {
+    let source = std::fs::read_to_string(repository().join(format!("{module}.dream"))).unwrap();
+    source.lines().filter_map(|l| Some(l.strip_prefix("test \"")?.split_once('"')?.0.to_owned())).collect()
 }
 
 #[test]
 fn std_does_nothing_undefined_in_its_tests() {
     let copied = with_shorter_tests();
-    let ran = par_map(MODULES.len(), 1, |i| {
-        let root = if SHORTER.iter().any(|(module, _)| *module == MODULES[i]) { copied.clone() } else { repository() };
-        Command::new(env!("CARGO_BIN_EXE_dream")).args(["test", "--interp", &format!("{}.dream", MODULES[i])]).current_dir(root).env("NO_COLOR", "1").output().unwrap()
+    let tests: Vec<Vec<String>> = MODULES.iter().map(|m| tests_of(m)).collect();
+    let (apart, whole): (Vec<usize>, Vec<usize>) = (0..MODULES.len()).partition(|m| EACH_TEST_BY_ITSELF.contains(&MODULES[*m]));
+    assert_eq!(apart.len(), EACH_TEST_BY_ITSELF.len());
+    let mut runs: Vec<(&str, &[String])> = apart.into_iter().flat_map(|m| tests[m].chunks(1).map(move |t| (MODULES[m], t))).collect();
+    runs.extend(whole.into_iter().map(|m| (MODULES[m], &tests[m][..])));
+    let wrong = par_map(runs.len(), 1, |i| {
+        let (module, tests) = runs[i];
+        let root = if SHORTER.iter().any(|(shorter, _)| *shorter == module) { copied.clone() } else { repository() };
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+        command.args(["test", "--interp", &format!("{module}.dream")]).current_dir(root).env("NO_COLOR", "1");
+        if EACH_TEST_BY_ITSELF.contains(&module) {
+            command.args(tests);
+        }
+        let ran = command.output().unwrap();
+        let said = text(&ran);
+        let is_right = !tests.is_empty() && ran.status.success() && passed(&said).is_some_and(|n| n >= tests.len());
+        (!is_right).then(|| format!("{module} {}: {said}\n", if tests.len() == 1 { &tests[0] } else { "" }))
     });
-    for (module, ran) in MODULES.iter().zip(&ran) {
-        let (said, tests) = (text(ran), tests_of(module));
-        assert!(tests > 0 && ran.status.success() && passed(&said).is_some_and(|n| n >= tests), "{module}: {said}");
-    }
+    let wrong: String = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{wrong}");
 }

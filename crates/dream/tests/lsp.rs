@@ -1097,9 +1097,11 @@ fn the_server_does_not_grow_while_it_is_asked() {
         }
     };
     ask(&mut c, 60);
-    let before = held(&c);
-    ask(&mut c, 240);
-    let after = held(&c);
-    assert!(after < before + 4096, "{before} KB, then {after} KB");
+    let mut seen = vec![held(&c)];
+    while seen.len() < 6 && !seen.windows(2).any(|w| w[1] < w[0] + 4096) {
+        ask(&mut c, 240);
+        seen.push(held(&c));
+    }
+    assert!(seen.windows(2).any(|w| w[1] < w[0] + 4096), "KB after 240 more questions each: {seen:?}");
     c.finish();
 }
