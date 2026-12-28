@@ -72,29 +72,24 @@ pub const ALL: &[Pass] = &[
     homes::SHARE_HOMES,
 ];
 
+const FRESH: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY];
+
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
 
-pub(crate) const SCALAR: &[Pass] = &[
-    promote::PROMOTE,
+const SCALAR: &[Pass] = &[
     words::WIDEN_WORDS,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,
     fields::JOIN_FIELDS,
-    memory::MEMORY,
-    views::READ_IN_PLACE,
-    ranges::RANGES,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    control::THREAD,
-    control::CLEAN_CFG,
 ];
+
+const SETTLED: &[Pass] = &[fields::JOIN_FIELDS, memory::MEMORY, ranges::RANGES, control::THREAD, control::CLEAN_CFG];
 
 const KNOWN: &[Pass] = &[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
 
 const LATE: &[Pass] = &[
     views::READ_IN_PLACE,
-    calls::CALLS,
     fields::JOIN_FIELDS,
     control::CLEAN_CFG,
     loops::PART,
@@ -129,7 +124,6 @@ const LATE: &[Pass] = &[
 ];
 
 const LAST: &[Pass] = &[
-    chosen::CHOOSE_LOADED,
     twins::JOIN_TWINS,
     simplify::SIMPLIFY,
     balance::RESIDUES,
@@ -151,29 +145,48 @@ const END: &[Pass] = &[
 
 const INLINE_ROUNDS: usize = 4;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Prepared {
+    Not,
+    Trimmed,
+    Told,
+}
+
+pub(crate) fn scalar(b: &mut Body) {
+    b.run_all(SCALAR);
+    let forwarded = b.run(memory::MEMORY);
+    b.run(views::READ_IN_PLACE);
+    if b.run(ranges::RANGES) | forwarded {
+        b.run(simplify::SIMPLIFY);
+    }
+    b.run_all(&[control::CLEAN_CFG, control::THREAD, control::CLEAN_CFG]);
+}
+
 pub fn prepare(cx: &ModCx, id: FuncId, f: Function) -> Function {
     let mut b = Body::new(cx, id, f);
-    b.run_all(TIDY);
+    b.run_all(FRESH);
     b.f.compact();
     b.finish()
 }
 
-pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Function {
-    let mut b = Body::after(cx, id, f, if was_prepared { TIDY } else { SCALAR });
+pub fn complete(cx: &ModCx, id: FuncId, f: Function, prepared: Prepared) -> Function {
+    let was_prepared = prepared != Prepared::Not;
+    let mut b = Body::after(cx, id, f, if was_prepared { FRESH } else { SETTLED });
     let calls_itself = summarize::calls_itself(&b);
     if was_prepared && calls_itself && b.run(tail::TAIL_RECURSION) {
-        b.run_all(SCALAR);
+        scalar(&mut b);
     }
-    if was_prepared && !b.loops().loops.is_empty() {
+    if prepared == Prepared::Told && !b.loops().loops.is_empty() {
         b.run_all(KNOWN);
     }
     if calls_itself && b.run(inline::UNFOLD) {
-        b.run_all(SCALAR);
+        b.run(promote::PROMOTE);
+        scalar(&mut b);
     }
     if b.run(standing::STANDING_WORDS) {
         b.run_all(KNOWN);
     }
-    if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
+    if b.run(nests::JOIN_NESTS) {
         b.run_all(TIDY);
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_STATES) {
@@ -208,39 +221,39 @@ fn inline_calls(b: &mut Body) {
         if !inline::has_calls(&b.f) || !b.run(inline::INLINE) {
             break;
         }
-        b.run_all(TIDY);
+        b.run_all(FRESH);
     }
     if b.quick_ways && b.run(inline::INLINE_HEADS) {
-        b.run_all(TIDY);
+        b.run(promote::PROMOTE);
     }
 }
 
 pub fn try_out(b: &mut Body) {
     inline_calls(b);
-    b.run_all(SCALAR);
+    scalar(b);
     b.run_all(&[loops::EARLY, simplify::SIMPLIFY, control::CLEAN_CFG, control::IF_CONVERT, simplify::SIMPLIFY, control::CLEAN_CFG, loops::EARLY]);
 }
 
 pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) {
     let mut b = Body::new(cx, id, f);
-    b.run_all(&[promote::PROMOTE, control::CLEAN_CFG]);
+    b.run(control::CLEAN_CFG);
     inline_calls(&mut b);
-    b.run_all(SCALAR);
+    scalar(&mut b);
     if laws::has_lawful_calls(&b) {
         b.run(laws::LAWS);
         inline_calls(&mut b);
-        b.run_all(SCALAR);
+        scalar(&mut b);
     }
     if calls::has_calls(&b.f) && b.run(calls::CALLS) {
-        b.run_all(SCALAR);
+        scalar(&mut b);
     }
     if summarize::calls_itself(&b) && b.run(tail::TAIL_RECURSION) {
-        b.run_all(SCALAR);
+        scalar(&mut b);
     }
     if (bits::moves_bits(&b.f) && b.run(bits::BIT_ORDERS)) | (bytes::loads_parts(&b.f) && b.run(bytes::JOIN_LOADS)) | (pieces::stores_parts(&b.f) && b.run(pieces::JOIN_PIECES)) {
         b.run_all(TIDY);
     }
-    if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
+    if b.run(settle::SETTLE_STATES) {
         b.run_all(TIDY);
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_KNOWN) {

@@ -50,7 +50,7 @@ fn folds_away(b: &mut Body) -> bool {
     let mut tried = Body::new(b.cx, b.id, b.f.clone());
     let unrolled = with_loops(&mut tried, |b, k| canon::run(&mut b.f, k) | unroll::full_where(&mut b.f, k, |_| true));
     tried.invalidate(unrolled);
-    tried.run_all(crate::pipeline::SCALAR);
+    crate::pipeline::scalar(&mut tried);
     if unrolled == Change::None || unroll::size(&tried.f) >= unroll::size(&b.f) {
         return false;
     }

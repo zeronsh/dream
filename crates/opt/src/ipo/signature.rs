@@ -804,4 +804,10 @@ impl Change {
     pub fn sig(&self) -> &Sig {
         &self.sig
     }
+    pub fn tells_itself(&self) -> bool {
+        self.params.iter().any(|p| matches!(p, Fate::Leaf(_) | Fate::Cells(_)))
+    }
+    pub fn tells_callers(&self) -> bool {
+        self.rets.iter().any(|r| matches!(r, Ret::Leaf(_)))
+    }
 }

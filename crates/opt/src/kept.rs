@@ -7,7 +7,7 @@ use crate::ipo::signature::{self, Scan};
 use crate::ipo::inline::is_too_large;
 use crate::ipo::schedule;
 use crate::ipo::summarize::Cost;
-use crate::pipeline::{complete, middle, prepare};
+use crate::pipeline::{Prepared, complete, middle, prepare};
 use dream_ir::compact::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
 use crate::summary::{Machines, Summaries, Summary};
@@ -77,7 +77,7 @@ struct Round {
 #[derive(Clone, Default)]
 struct Last {
     given: Vec<Version>,
-    prepared: Vec<bool>,
+    prepared: Vec<Prepared>,
     reads: Reads,
     made: Vec<Version>,
 }
@@ -480,10 +480,10 @@ impl Stages<'_> {
         (Middle { places, copies, summaries: all_summaries, costs, reads: Reads::new(reads.into_iter()), made }, summaries)
     }
 
-    fn rounds(&mut self, now: &mut Vec<Version>, mut summaries: Summaries) -> (Vec<Round>, Vec<bool>, Summaries) {
+    fn rounds(&mut self, now: &mut Vec<Version>, mut summaries: Summaries) -> (Vec<Round>, Vec<Prepared>, Summaries) {
         let n = now.len();
         let records = self.records();
-        let (mut rounds, mut prepared, mut ran) = (vec![], vec![false; n], 0);
+        let (mut rounds, mut prepared, mut ran) = (vec![], vec![Prepared::Not; n], 0);
         for r in 0..SIGNATURE_ROUNDS {
             let before = self.before.and_then(|b| b.rounds.get(r));
             let live = reachable(self.m, self.order, self.shared.functions(), |f| self.versions.links(now[f.0 as usize]));
@@ -564,7 +564,8 @@ impl Stages<'_> {
                 if !now[i].is_some() || changes[i].is_none() && !calls.iter().any(|g| changes[*g as usize].is_some()) {
                     continue;
                 }
-                prepared[i] = true;
+                let told = changes[i].is_some_and(|c| c.tells_itself()) || calls.iter().any(|g| changes[*g as usize].is_some_and(|c| c.tells_callers()));
+                prepared[i] = prepared[i].max(if told { Prepared::Told } else { Prepared::Trimmed });
                 let as_before = |b: &&Round| {
                     b.given.get(i) == Some(&now[i]) && b.made[i].is_some() && same_change(i) && calls.iter().all(|g| same_change(*g as usize)) && self.news.is_old(&b.reads, i) && !self.calls_resigned(now[i])
                 };
@@ -631,7 +632,7 @@ impl Stages<'_> {
         out
     }
 
-    fn last(&mut self, now: Vec<Version>, prepared: Vec<bool>, summaries: Summaries) -> Last {
+    fn last(&mut self, now: Vec<Version>, prepared: Vec<Prepared>, summaries: Summaries) -> Last {
         let n = now.len();
         let before = self.before.map(|b| &b.last);
         let mut made = vec![Version::NONE; n];
