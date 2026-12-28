@@ -11,7 +11,7 @@ const SHARES_OF_A_ROUND: f64 = 4.0;
 const MOST_CORES_OF_A_PART: usize = 8;
 const LEAST_LIMIT: f64 = 900.0;
 const LIMIT_OF_UNKNOWN: f64 = 3600.0;
-const RUNS_TWO_AT_ONCE: &str = "dream.fuzzing";
+const NEED_CORES: [(&str, usize); 3] = [("dream.fuzzing", 2), ("dream.under_wine/fast_programs_and_std_run_under_wine", 4), ("dream.under_wine/programs_and_std_to_debug_run_under_wine", 4)];
 const TIMES_AS_LONG: f64 = 5.0;
 const LINES_OF_A_REASON: usize = 8;
 const LETTERS_OF_A_REASON: usize = 300;
@@ -30,6 +30,10 @@ pub struct Done {
     pub log: PathBuf,
 }
 
+fn least(part: &Part, all_cores: usize) -> usize {
+    NEED_CORES.iter().find(|n| part.name.trim_start_matches("near:") == n.0).map_or(1, |n| n.1.min(all_cores))
+}
+
 pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usize {
     let goal = (all_work / all_cores as f64 / SHARES_OF_A_ROUND).max(1.0);
     let wanted = (part.work / goal).ceil() as usize;
@@ -37,13 +41,12 @@ pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usi
         let busy = t.worked / t.lasted;
         if busy < t.cores as f64 * 0.7 { busy.ceil() as usize } else { t.cores * 2 }
     });
-    let least = if part.program.name == RUNS_TWO_AT_ONCE { 2.min(all_cores) } else { 1 };
-    wanted.min(useful).clamp(least, MOST_CORES_OF_A_PART.min(all_cores))
+    wanted.min(useful).min(MOST_CORES_OF_A_PART.min(all_cores)).max(least(part, all_cores))
 }
 
-fn given(work: f64, wanted: usize, free: usize, left: f64) -> Option<usize> {
+fn given(work: f64, (least, wanted): (usize, usize), free: usize, left: f64) -> Option<usize> {
     let given = wanted.min(free);
-    (given == wanted || work / given as f64 <= left).then_some(given)
+    (given == wanted || given >= least && work / given as f64 <= left).then_some(given)
 }
 
 fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], log: &Path) -> std::io::Result<Command> {
@@ -172,7 +175,7 @@ impl Round<'_> {
                 let begun: f64 = seats.iter().map(|s| (s.part.work - s.running.seconds() * s.cores.len() as f64).max(0.0)).sum();
                 let known = begun + waiting.iter().map(|w| w.0.work).sum::<f64>();
                 let to_come = if is_built { 0.0 } else { all_work - done.iter().map(|d| d.part.work).sum::<f64>() };
-                let given = |w: &(Part, usize)| given(w.0.work, w.1, cores.free(), known.max(to_come) / all_cores as f64);
+                let given = |w: &(Part, usize)| given(w.0.work, (least(&w.0, all_cores), w.1), cores.free(), known.max(to_come) / all_cores as f64);
                 let may_pass = if self.until.is_some() { waiting.len() } else { 1 };
                 let Some((next, given)) = waiting[..may_pass].iter().enumerate().find_map(|(i, w)| Some((i, given(w)?))) else { break };
                 let (part, _) = waiting.remove(next);
@@ -237,18 +240,34 @@ mod tests {
         };
         assert_eq!([given(600.0, 610.0, 1), given(600.0, 155.0, 4), given(600.0, 310.0, 2), given(600.0, 600.0, 4)], [6, 6, 4, 1]);
         assert_eq!(share(&part, &Times::default(), 2, 10_400.0), 1);
+        for (name, cores) in NEED_CORES {
+            let part = Part { name: name.into(), work: 1.0, ..part.clone() };
+            let near = Part { name: format!("near:{name}"), ..part.clone() };
+            assert_eq!([26, 1].map(|all| (share(&part, &Times::default(), all, 10_400.0), least(&near, all))), [(cores, cores), (1, 1)], "{name}");
+        }
+    }
+
+    #[test]
+    fn what_needs_cores_is_there() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for (name, _) in NEED_CORES {
+            let (program, test) = name.split_once('/').unwrap_or((name, ""));
+            let text = std::fs::read_to_string(root.join(program.replacen('.', "/tests/", 1)).with_extension("rs")).unwrap();
+            assert!(text.contains(&format!("fn {test}")), "there is no {name}");
+        }
     }
 
     #[test]
     fn a_long_part_never_waits_until_the_small_ones_are_through() {
-        assert_eq!([given(895.0, 7, 26, 520.0), given(895.0, 7, 3, 520.0), given(895.0, 7, 1, 520.0), given(895.0, 7, 1, 900.0), given(10.0, 1, 1, 0.0)], [Some(7), Some(3), None, Some(1), Some(1)]);
+        assert_eq!([given(895.0, (1, 7), 26, 520.0), given(895.0, (1, 7), 3, 520.0), given(895.0, (1, 7), 1, 520.0), given(895.0, (1, 7), 1, 900.0), given(10.0, (1, 1), 1, 0.0)], [Some(7), Some(3), None, Some(1), Some(1)]);
+        assert_eq!([given(10.0, (2, 2), 1, 900.0), given(10.0, (2, 2), 2, 0.0), given(10.0, (4, 7), 3, 900.0), given(10.0, (4, 7), 4, 900.0)], [None, Some(2), None, Some(4)]);
         let parts: Vec<(f64, usize)> = [(895.0, 7), (600.0, 5)].into_iter().chain((0..400).map(|i| (i as f64 / 6.0, 1))).collect();
         let (mut waiting, mut seats, mut free, mut now, mut begun) = (parts.clone(), vec![], 26usize, 0.0f64, 0.0f64);
         waiting.sort_by(|a, b| (b.0 / b.1 as f64).total_cmp(&(a.0 / a.1 as f64)));
         while !waiting.is_empty() || !seats.is_empty() {
             while let Some((work, wanted)) = waiting.first().copied().filter(|_| free > 0) {
                 let left = (seats.iter().map(|s: &(f64, usize)| (s.0 - now) * s.1 as f64).sum::<f64>() + waiting.iter().map(|w| w.0).sum::<f64>()) / 26.0;
-                let Some(cores) = given(work, wanted, free, left) else { break };
+                let Some(cores) = given(work, (1, wanted), free, left) else { break };
                 waiting.remove(0);
                 free -= cores;
                 seats.push((now + work / cores as f64, cores));
