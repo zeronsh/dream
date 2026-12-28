@@ -1409,7 +1409,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::EndLeftOf { of, made } => self.marked(Mark::LetsGo, |s| s.end_left_of(of, made)),
             Action::DisposeUnlessBegun { mark, closure } => self.marked(Mark::LetsGo, |s| s.dispose_unless_begun(mark, closure)),
             Action::DisposeTaken { by } => self.marked(Mark::LetsGo, |s| s.dispose_taken(by)),
-            Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay, false)),
+            Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay, false, None)),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) if self.frames[self.fr].info.rests.contains(l.0 as usize) => self.marked(Mark::LetsGo, |s| s.drop_rest(l)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {

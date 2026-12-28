@@ -65,6 +65,8 @@ pub trait Regions: Send + Sync {
     fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool;
     fn stays(&self, t: Ty) -> bool;
     fn shares_grown(&self, t: Ty) -> bool;
+    fn may_show(&self, t: Ty) -> bool;
+    fn may_hold_cells(&self, t: Ty) -> bool;
 }
 struct Lazily<'a> {
     p: &'a Program,
@@ -115,6 +117,12 @@ impl Regions for Lazily<'_> {
     }
     fn shares_grown(&self, t: Ty) -> bool {
         self.checker().shares_grown(t)
+    }
+    fn may_show(&self, t: Ty) -> bool {
+        self.checker().may_show(t)
+    }
+    fn may_hold_cells(&self, t: Ty) -> bool {
+        self.checker().may_hold_cells(t)
     }
 }
 
@@ -172,6 +180,12 @@ impl<'a> Turns<'a> {
     }
     pub fn stays(&self, t: Ty) -> bool {
         self.regions.stays(t)
+    }
+    pub fn may_show(&self, t: Ty) -> bool {
+        self.regions.may_show(t)
+    }
+    pub fn may_hold_cells(&self, t: Ty) -> bool {
+        self.regions.may_hold_cells(t)
     }
     pub fn hands_out(&self, t: Ty) -> bool {
         cached(&self.hands_out, t, || self.regions.shares_grown(t))

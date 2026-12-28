@@ -67,6 +67,87 @@ pub fn closures_that_may_not_run(b: &Body, is_owned: &dyn Fn(Ty) -> bool, may_le
     search.found
 }
 
+pub fn calls_of_a_name(p: &Program, b: &Body, d: DefId, may_leave_unrun: &dyn Fn(Callee, usize) -> bool) -> Vec<(ExprId, usize, ClosureId)> {
+    let mut found = vec![];
+    for (e, x) in b.exprs.iter_enumerated() {
+        let ExprKind::Call { callee, args, .. } = x.kind else { continue };
+        for (i, a) in b.args[args].iter().enumerate().filter(|(_, a)| a.mode == Mode::Read && a.value.is_some()) {
+            if let TyKind::Closure(of, id, _) = b.exprs[a.value].ty.kind()
+                && of == d
+                && matches!(b.exprs[a.value].kind, ExprKind::Local(_) | ExprKind::Field(..))
+                && b.closures[ClosureId(id)].given.is_empty()
+                && stands_for(p, callee, i).is_some()
+                && may_leave_unrun(callee, i)
+            {
+                found.push((e, i, ClosureId(id)));
+            }
+        }
+    }
+    if !found.is_empty() {
+        let emptied = crate::refill::emptied_closures(p, b);
+        found.retain(|x| emptied.contains(x.2.0 as usize));
+    }
+    found
+}
+
+fn stands_for(p: &Program, callee: Callee, param: usize) -> Option<Option<usize>> {
+    let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return None };
+    let s = p.sig(def);
+    let TyKind::Param(k, _) = s.params.get(param)?.ty.erase_views().kind() else { return Some(None) };
+    let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == k));
+    let is_named_again = names_it(s.ret) || s.params.iter().enumerate().any(|(i, q)| i != param && names_it(q.ty));
+    (!is_named_again).then_some(Some(k as usize))
+}
+
+pub fn with_a_closure_around(p: &Program, b: &mut Body, d: DefId, (call, param, of): (ExprId, usize, ClosureId)) {
+    let ExprKind::Call { callee, args, fails, jumps } = b.exprs[call].kind else { return };
+    let Some(stands_for) = stands_for(p, callee, param) else { return };
+    let mut all = b.args[args].to_vec();
+    let value = all[param].value;
+    let Expr { kind, ty, span } = b.exprs[value];
+    let inner = b.closures[of].clone();
+    let mut copies = vec![];
+    let name = if let ExprKind::Local(name) = kind {
+        name
+    } else {
+        let own = b.locals.push(Local { name: Symbol::intern("f"), ty, mutable: false, kind: LocalKind::Var, span });
+        copies.push((b.pats.push(Pat { kind: PatKind::Bind { local: own, sub: PatId::NONE }, ty, span }), value));
+        own
+    };
+    let mut params = vec![];
+    let mut handed = vec![];
+    for q in &inner.params {
+        let Local { name, ty, .. } = b.locals[q.local];
+        let local = b.locals.push(Local { name, ty, mutable: q.mode == Mode::Mut, kind: LocalKind::Param(q.mode), span });
+        params.push(ClosureParam { mode: q.mode, local, pat: PatId::NONE });
+        let value = b.exprs.push(Expr { kind: ExprKind::Local(local), ty, span });
+        handed.push(Arg { mode: q.mode, value });
+    }
+    let named = b.exprs.push(Expr { kind: ExprKind::Local(name), ty, span });
+    let handed = b.args.extend(handed);
+    let set = Ty::error_set(&inner.fails);
+    let run = b.exprs.push(Expr { kind: ExprKind::Call { callee: Callee::Value(named), args: handed, fails: set, jumps: false }, ty: inner.ret, span });
+    let body = if inner.fails.is_empty() { run } else { b.exprs.push(Expr { kind: ExprKind::Propagate { call: run, map: ErrorMap::Same }, ty: inner.ret, span }) };
+    let captures = vec![Capture { local: name, mode: Mode::Move, ty, ghost: false }];
+    let id = b.closures.push(Closure { kind: FnKind::Once, moves: !copies.is_empty(), params, captures, copies, body, ..inner });
+    let TyKind::Closure(_, _, own) = ty.kind() else { return };
+    let new = Ty::new(TyKind::Closure(d, id.0, own));
+    all[param].value = b.exprs.push(Expr { kind: ExprKind::Closure(id), ty: new, span });
+    let with = |targs: Tys| {
+        let mut targs = targs.to_vec();
+        stands_for.into_iter().for_each(|k| targs[k] = new);
+        intern_tys(&targs)
+    };
+    let callee = match callee {
+        Callee::Fn { def, args } => Callee::Fn { def, args: with(args) },
+        Callee::Trait { method, self_ty, args } => Callee::Trait { method, self_ty, args: with(args) },
+        Callee::Service { service, method, args } => Callee::Service { service, method, args: with(args) },
+        Callee::Value(_) => return,
+    };
+    let args = b.args.extend(all);
+    b.exprs[call].kind = ExprKind::Call { callee, args, fails, jumps };
+}
+
 pub fn with_marks(b: &mut Body, of: &[(ClosureId, Around)]) {
     let mut before: Vec<(ExprId, u32, Stmt)> = vec![];
     for &(c, around) in of {

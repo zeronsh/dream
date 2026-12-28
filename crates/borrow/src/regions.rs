@@ -63,6 +63,12 @@ impl Borrow<'_> {
         let flow = self.flows.apart(|shared| self.flows.of(self.program, &mut shared.props, def));
         (flow.result[flow::TOP] | flow.result[flow::DEEP]) & flow::ALLOC != 0
     }
+    pub fn may_show(&self, t: Ty) -> bool {
+        self.flows.apart(|shared| shared.props.of(self.program, t) & SHOWS != 0) || t.has(HIDES)
+    }
+    pub fn may_hold_cells(&self, t: Ty) -> bool {
+        self.flows.apart(|shared| shared.props.of(self.program, t) & CELLS != 0)
+    }
     pub fn shares_grown(&self, t: Ty) -> bool {
         const BOTH: u32 = props::SHARED | props::GROWS;
         self.flows.apart(|shared| {
@@ -195,12 +201,16 @@ pub struct Homes {
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     from_here: FxHashMap<(u32, u32), bool>,
     over_with: Vec<(ClosureId, LocalId, Vec<u32>, Option<GivenBack>)>,
+    if_plain: Vec<(ClosureId, LocalId, Vec<u32>, Option<GivenBack>)>,
     brought: FxHashMap<u32, Set>,
     pub(crate) handed: BitSet,
     over_where_they_begin: BitSet,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
+const CELLS: u32 = props::MAY_HOLD_CELLS | props::SHARED;
+const SHOWS: u32 = props::SLOTS & !props::O | props::GENERIC | props::RAW;
+const HIDES: u8 = flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC;
 
 impl Homes {
     pub(crate) fn where_goes(handed: BitSet, over: BitSet) -> Homes {
@@ -309,6 +319,9 @@ impl Homes {
     pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, Option<GivenBack>)> {
         self.over_with.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2, u.3))
     }
+    pub fn over_if_plain(&self, c: ClosureId, l: LocalId, way: &[u32]) -> Option<GivenBack> {
+        self.if_plain.iter().find(|x| (x.0, x.1, &x.2[..]) == (c, l, way)).and_then(|x| x.3)
+    }
     pub fn is_here_when_it_begins(&self, c: ClosureId, l: LocalId) -> bool {
         !self.absent.contains(&(c, l))
     }
@@ -397,6 +410,14 @@ impl Homes {
     }
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
+    }
+}
+
+fn note_given(known: &mut Vec<(ClosureId, LocalId, Vec<u32>, Option<GivenBack>)>, (c, l): (ClosureId, LocalId), way: &[u32], given: Option<GivenBack>) {
+    match known.iter_mut().find(|x| (x.0, x.1, &x.2[..]) == (c, l, way)) {
+        Some(x) if x.3 != given => x.3 = None,
+        Some(_) => {}
+        None => known.push((c, l, way.to_vec(), given)),
     }
 }
 
@@ -680,24 +701,25 @@ impl Checker<'_> {
     fn may_write(&self, c: ClosureId, l: LocalId) -> bool {
         self.b.locals[l].mutable && !only_reads(self.b, self.b.closures[c].body, l, false)
     }
-    fn shows_nobody(&mut self, c: ClosureId) -> bool {
+    fn shows_nobody(&mut self, c: ClosureId, if_plain: bool) -> bool {
         let closure = &self.b.closures[c];
-        !self.may_show(closure.ret, 0) && closure.fails.iter().all(|t| !self.may_show(*t, 0)) && self.captures_keep_nothing(c, &mut vec![])
+        let may_not = |s: &mut Self, t: Ty| if_plain && t.has(flags::PARAM) || !s.may_show(t, 0);
+        may_not(self, closure.ret) && closure.fails.iter().all(|t| may_not(self, *t)) && self.captures_keep_nothing(c, if_plain, &mut vec![])
     }
     fn may_show(&mut self, t: Ty, more: u32) -> bool {
-        self.props(t) & (props::SLOTS & !props::O | props::GENERIC | props::RAW | more) != 0 || t.has(flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC)
+        self.props(t) & (SHOWS | more) != 0 || t.has(HIDES)
     }
-    fn captures_keep_nothing(&mut self, c: ClosureId, open: &mut Vec<ClosureId>) -> bool {
+    fn captures_keep_nothing(&mut self, c: ClosureId, if_plain: bool, open: &mut Vec<ClosureId>) -> bool {
         if open.contains(&c) {
             return false;
         }
         open.push(c);
         let b = self.b;
         b.closures[c].captures.iter().filter(|q| !q.ghost).all(|q| {
-            const CELLS: u32 = props::MAY_HOLD_CELLS | props::SHARED;
             let t = b.locals[q.local].ty;
             match t.erase_views().kind() {
-                TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), open),
+                TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), if_plain, open),
+                _ if if_plain && t.has(flags::PARAM) => true,
                 TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
                 _ if q.mode == Mode::Mut => !self.may_show(t, CELLS),
                 _ => self.props(t) & CELLS == 0,
@@ -705,7 +727,8 @@ impl Checker<'_> {
         })
     }
     pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)], over: &[u32], written: &[u32]) {
-        let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
+        let shows_nobody = !missing.is_empty() && self.shows_nobody(c, false);
+        let if_plain = !missing.is_empty() && !shows_nobody && self.shows_nobody(c, true);
         for (cell, gone) in missing {
             let path = self.s.tokens.gone[*gone as usize].path;
             let is_over = path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize);
@@ -716,17 +739,22 @@ impl Checker<'_> {
                 }
             }
             if *cell < self.b.locals.raw.len() as u32 && !is_over {
-                let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
-                let is_known = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
-                let given = if is_known { self.given_back_to(home) } else { None };
+                let home = self.s.state.cells[*cell as usize].val.home;
+                let home = self.with_what_closures_brought(home, self.b.locals[l].ty);
+                let is_known = (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
+                let to = if is_known && (shows_nobody || if_plain) { self.given_back_to(home) } else { None };
+                let given = to.filter(|_| shows_nobody);
                 let homes = self.homes.as_mut().unwrap();
+                if if_plain {
+                    note_given(&mut homes.if_plain, (c, l), &way, to);
+                }
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
                     Some(x) if x.3 != given => x.3 = None,
                     Some(_) => {}
                     None => homes.over_with.push((c, l, way, given)),
                 }
-                if given.is_some() && !self.b.closures[c].moves {
+                if to.is_some() && !self.b.closures[c].moves {
                     homes.left.insert(*cell as usize);
                     if path.is_root() {
                         homes.looked_at.remove(*cell as usize);
@@ -745,19 +773,24 @@ impl Checker<'_> {
     }
     pub fn note_never_taken(&mut self, c: ClosureId, missing: &[(u32, u32)], written: &[u32]) {
         let b = self.b;
-        let shows_nobody = self.shows_nobody(c);
+        let shows_nobody = self.shows_nobody(c, false);
+        let if_plain = !shows_nobody && self.shows_nobody(c, true);
         for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
             let mut taken = missing.iter().filter(|m| m.0 == q.local.0).peekable();
             let is_taken = taken.peek().is_some();
             if self.is_copy(b.locals[q.local].ty) || taken.any(|m| self.s.tokens.gone[m.1 as usize].path.is_root()) {
                 continue;
             }
-            if is_taken && b.closures[c].moves && self.homes.as_ref().unwrap().over_with.iter().filter(|x| (x.0, x.1) == (c, q.local)).all(|x| x.3.is_some()) {
+            if is_taken && b.closures[c].moves && self.homes.as_ref().unwrap().over_with.iter().filter(|x| (x.0, x.1) == (c, q.local)).all(|x| x.3.or(self.homes.as_ref().unwrap().over_if_plain(c, x.1, &x.2)).is_some()) {
                 continue;
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
-            let given = if shows_nobody && !is_taken && !written.contains(&q.local.0) { self.given_back_to(home) } else { None };
+            let to = if (shows_nobody || if_plain) && !is_taken && !written.contains(&q.local.0) { self.given_back_to(home) } else { None };
+            let given = to.filter(|_| shows_nobody);
             let homes = self.homes.as_mut().unwrap();
+            if if_plain {
+                note_given(&mut homes.if_plain, (c, q.local), &[], to);
+            }
             match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2[..]) == (c, q.local, &[])) {
                 Some(x) if x.3 != given => x.3 = None,
                 Some(_) => {}

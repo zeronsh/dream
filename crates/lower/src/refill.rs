@@ -46,7 +46,10 @@ pub fn emptied_closures(program: &Program, b: &Body) -> BitSet {
                 continue;
             }
             let mut assigned = BitSet::default();
-            c.captures.iter().for_each(|x| _ = assigned.insert(x.local.0 as usize));
+            c.captures.iter().filter(|x| x.mode == Mode::Move && !x.ghost).for_each(|x| _ = assigned.insert(x.local.0 as usize));
+            if assigned.count() == 0 {
+                continue;
+            }
             let mut s = Refill { b, program, assigned, moved: BitSet::default(), refilled: BitSet::default(), open: vec![], used_up: emptied.clone() };
             s.expr(c.body, false);
             if c.captures.iter().any(|x| s.moved.contains(x.local.0 as usize)) {
@@ -180,10 +183,10 @@ impl Refill<'_> {
             ExprKind::Slice { .. } => order::turns(b, e, &mut |_, _, x| self.expr(x, true)),
             ExprKind::Interp { parts, .. } => order::parts(&b.interp[parts], &mut |_, _, x| self.expr(x, true)),
             ExprKind::Call { callee, args, .. } => {
-                if let Callee::Value(v) = callee {
-                    self.expr(v, !matches!(b.exprs[v].ty.kind(), TyKind::Closure(_, id, _) if self.used_up.contains(id as usize)));
-                }
-                b.args[args].iter().for_each(|a| self.expr(a.value, a.mode != Mode::Move));
+                let is_used_up = |x: ExprId| matches!(b.exprs[x].ty.kind(), TyKind::Closure(_, id, _) if self.used_up.contains(id as usize));
+                let called = if let Callee::Value(v) = callee { Some((v, !is_used_up(v))) } else { None };
+                let handed: Vec<(ExprId, bool)> = b.args[args].iter().map(|a| (a.value, a.mode != Mode::Move && !is_used_up(a.value))).collect();
+                called.into_iter().chain(handed).for_each(|(x, is_viewed)| self.expr(x, is_viewed));
             }
             ExprKind::Closure(c) => {
                 b.closures[c].copies.iter().for_each(|x| self.expr(x.1, false));

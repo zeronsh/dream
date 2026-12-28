@@ -42,6 +42,22 @@ struct Holds<F> { it: F }
 fn may(move f: move fn() -> usize, k: usize) -> usize { if k > 4 { f() } else { 1 } }
 @noinline
 fn may_once(f: once fn() -> usize, k: usize) -> usize { if k > 4 { f() } else { 1 } }
+trait Listed {
+    fn made(n: usize, k: usize) -> Self needs Alloc
+    fn total(self) -> usize
+    fn count(self) -> usize
+}
+impl Listed for Vec<usize> {
+    fn made(n: usize, k: usize) -> Vec<usize> needs Alloc { list(n, k) }
+    fn total(self) -> usize { sum(self) }
+    fn count(self) -> usize { self.len }
+}
+struct Two<L> { a: L, b: L }
+fn whole_of<L: Listed>(n: usize) -> Two<L> needs Alloc { Two { a: L.made(n, 1), b: L.made(n, 1) } }
+fn total<L: Listed>(l: L) -> usize { l.total() }
+fn lost_any<L: Listed>(move l: L) -> usize { l.total() }
+@noinline
+fn eats_any<L: Listed>(move l: L) -> usize { l.total() / l.count() }
 fn ones(s: str) -> usize { var k = 0usize; for b in s.bytes() { if b == b'1' { k += 1 } }; k }
 @noinline
 fn elsewhere() -> usize {
@@ -154,15 +170,27 @@ USES = {
     "in another Heap": "{ provide Alloc = Heap {}; let k = list(4, 1); g() * k[0] }",
 }
 CLOSURES = {"move": "move || ", "lent": "|| "}
+CALLERS = ("plain", "generic")
+ANY = ((r"\blist\(", "L.made("), (r"\bsum\(", "total("), (r"\bwhole\(", "whole_of<L>("), (r"\beats\(", "eats_any("), (r"\blost\(", "lost_any("), (r"\b([kv])\[0\]", r"(\1.total() / \1.count())"))
 
 
 def cases():
-    yield from (("closure", *c, "") for c in itertools.product(HELD, NAMES, USES, CLOSURES))
-    yield from (("task", *c) for c in itertools.product(VALUES, PLACES, ENDS, STARTS, BETWEEN))
-    yield from (("scope", *c) for c in itertools.product(VALUES, PLACES, IN_A_SCOPE, SCOPES, BETWEEN))
+    for caller in CALLERS:
+        yield from (("closure", *c, "", caller) for c in itertools.product(HELD, NAMES, USES, CLOSURES))
+        yield from (("task", *c, caller) for c in itertools.product(VALUES, PLACES, ENDS, STARTS, BETWEEN))
+        yield from (("scope", *c, caller) for c in itertools.product(VALUES, PLACES, IN_A_SCOPE, SCOPES, BETWEEN))
 
 
 def program(i, case):
+    code, test = plain(i, case[:-1])
+    if case[-1] == "generic":
+        for what, by in ANY:
+            code = re.sub(what, by, code)
+        code, test = code.replace(f"case{i}(", f"case{i}<L: Listed>(", 1), test.replace(f"case{i}(", f"case{i}<Vec<usize>>(")
+    return code, test
+
+
+def plain(i, case):
     how, value, place, end, start, between = case
     if how == "closure":
         setup, gives = HELD[value]
@@ -286,7 +314,7 @@ def main():
     for name in kinds:
         those = [f for f in faults if f[2] == name]
         print(name, len(those))
-        for k, title in enumerate(("how", "value", "place", "end", "start", "between")):
+        for k, title in enumerate(("how", "value", "place", "end", "start", "between", "caller")):
             print("   ", title, dict(collections.Counter(of_case[f[1]][k] for f in those if f[1] >= 0)))
         for mode, i, _, what in those[:int(os.environ.get("SHOW") or 6)]:
             print("   ", mode, i, of_case.get(i), what)

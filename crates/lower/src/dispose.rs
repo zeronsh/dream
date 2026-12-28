@@ -477,7 +477,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let TyKind::Closure(d, ..) = b.lay.ty.kind()
             && d.is_some()
         {
-            return if self.dies_in_parts(l) || self.is_below_another_alloc() && self.is_borrowing(b.place) { self.dispose_captured(b.place, b.lay, false) } else { self.dispose_closure(b.place, b.lay) };
+            return if self.dies_in_parts(l) || self.is_below_another_alloc() && self.is_borrowing(b.place) { self.dispose_captured(b.place, b.lay, false, None) } else { self.dispose_closure(b.place, b.lay) };
         }
         if matches!(b.lay.ty.kind(), TyKind::Opaque(..)) {
             return self.let_go_of(b);
@@ -987,9 +987,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return };
-        let ways: Vec<(LocalId, &Vec<u32>, Option<GivenBack>)> = homes.over_with(id).filter(|x| self.changes(id, x.0)).collect();
+        let mut ways = self.over_with(homes, id);
+        ways.retain(|x| self.changes(id, x.0));
         let mut ends = vec![];
-        for (l, way, given) in ways {
+        for (l, way, given) in &ways {
+            let (l, given) = (*l, *given);
             let b = self.bind_of(l);
             let (mut place, mut lay) = (b.place, b.lay);
             if matches!(place, Place::Known(_)) || lay.ty.has(flags::CLOSURE | flags::OPAQUE) {
@@ -1009,9 +1011,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 f.parts.retain(|p| p.local != l || p.path != *way);
                 f.parts.push(Kept { local: l, path: way.clone(), alive: made });
             }
-            let others = || homes.over_with(id).filter(|x| x.0 == l && x.1 != way);
-            let (is_inside, has_parts) = (others().any(|x| way.starts_with(x.1)), others().any(|x| x.1.starts_with(way)));
-            let is_split = others().any(|x| (x.1.starts_with(way) || way.starts_with(x.1)) && x.2 != given);
+            let others = || ways.iter().filter(|x| x.0 == l && x.1 != *way);
+            let (is_inside, has_parts) = (others().any(|x| way.starts_with(&x.1)), others().any(|x| x.1.starts_with(way)));
+            let is_split = others().any(|x| (x.1.starts_with(way) || way.starts_with(&x.1)) && x.2 != given);
             let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
             let of = given.and_then(|g| self.env_given_back_to(g)).filter(|of| self.beside(Some(*of), |s| s.frees_here()));
             match of.filter(|_| !is_split && !is_seen && homes.is_here_when_it_begins(id, l)) {
@@ -1078,6 +1080,38 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         (f.alive, f.parts) = was;
         r
     }
+    fn over_with(&mut self, homes: &Homes, id: ClosureId) -> Vec<(LocalId, Vec<u32>, Option<GivenBack>)> {
+        let if_plain = |x: &(LocalId, &Vec<u32>, Option<GivenBack>)| if x.2.is_none() { homes.over_if_plain(id, x.0, x.1) } else { None };
+        let is_plain = homes.over_with(id).any(|x| if_plain(&x).is_some()) && self.shows_nobody_what_it_took(id);
+        homes.over_with(id).map(|x| (x.0, x.1.clone(), x.2.or(if_plain(&x).filter(|_| is_plain)))).collect()
+    }
+    fn shows_nobody_what_it_took(&mut self, id: ClosureId) -> bool {
+        let c = &self.body().closures[id];
+        [c.ret].iter().chain(&c.fails).all(|t| {
+            let t = self.mono(*t);
+            !self.cx.turns.may_show(t)
+        }) && self.keeps_nothing_it_took(id, &mut vec![])
+    }
+    fn keeps_nothing_it_took(&mut self, id: ClosureId, open: &mut Vec<ClosureId>) -> bool {
+        if open.contains(&id) {
+            return false;
+        }
+        open.push(id);
+        let (b, def) = (self.body(), self.frames[self.fr].def);
+        b.closures[id].captures.iter().filter(|q| !q.ghost).all(|q| {
+            let declared = b.locals[q.local].ty;
+            if let TyKind::Closure(d, id, _) = declared.erase_views().kind()
+                && d == def
+            {
+                return self.keeps_nothing_it_took(ClosureId(id), open);
+            }
+            let t = self.mono(declared);
+            match t.erase_views().kind() {
+                TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
+                _ => !self.cx.turns.may_hold_cells(t) && (q.mode != Mode::Mut || !self.cx.turns.may_show(t)),
+            }
+        })
+    }
     fn is_run_once(&self, id: ClosureId) -> bool {
         self.body().closures[id].kind == FnKind::Once || self.frames[self.fr].info.emptied_closures.contains(id.0 as usize)
     }
@@ -1110,16 +1144,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.dispose_kept(place, lay, at, &parts);
     }
     fn left_in_parts(&mut self, id: ClosureId) -> Vec<(LocalId, bool, u32)> {
+        if !self.takes_something_owned(id) {
+            return vec![];
+        }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return vec![] };
         let mut found = vec![];
+        let over = self.over_with(homes, id);
         for q in self.body().closures[id].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
             let (l, b) = (q.local, self.bind_of(q.local));
-            let ways = || homes.over_with(id).filter(|x| x.0 == l);
+            let ways = || over.iter().filter(|x| x.0 == l);
             let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
-            let is_plain = !matches!(b.place, Place::Known(_)) && b.lay.ty != Ty::STR && !b.lay.ty.has(flags::CLOSURE | flags::OPAQUE) && self.cx.owns(b.lay.ty) != Owns::Nothing;
+            let is_plain = !matches!(b.place, Place::Known(_)) && b.lay.ty != Ty::STR && !b.lay.ty.has(flags::OPAQUE) && !matches!(b.lay.ty.kind(), TyKind::Closure(..)) && self.cx.owns(b.lay.ty) != Owns::Nothing;
             let is_whole = self.body().closures[id].moves || ways().any(|x| x.1.is_empty());
-            let is_nested = || ways().any(|x| ways().any(|y| x.1 != y.1 && x.1.starts_with(y.1)));
+            let is_nested = || ways().any(|x| ways().any(|y| x.1 != y.1 && x.1.starts_with(&y.1)));
             if is_plain && (is_whole || is_nested()) && !is_seen && (ways().any(|x| !x.1.is_empty()) || ways().next().is_some() && homes.parts_of(l).next().is_some()) && !self.stays_until_the_end(l) && !homes.stays_until_over(id).any(|x| x == l) {
                 let given = ways().next().and_then(|x| x.2).filter(|g| ways().all(|x| x.2 == Some(*g)));
                 let of = given.and_then(|g| self.env_given_back_to(g)).filter(|of| self.beside(Some(*of), |s| s.frees_here()));
@@ -1129,12 +1167,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         found
     }
     fn left_to_a_closure(&mut self, id: ClosureId, in_parts: &[(LocalId, bool, u32)]) -> Vec<(LocalId, Vec<u32>, Bind, u32)> {
+        if !self.takes_something_owned(id) {
+            return vec![];
+        }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return vec![] };
         let ways_out = || homes.may_leave_without(id).chain(homes.over_with(id).map(|x| (x.0, x.1)));
         let overlaps = |l: LocalId, way: &[u32]| ways_out().any(|x| x.0 == l && x.1 != way && (x.1.starts_with(way) || way.starts_with(x.1)));
         let mut out = vec![];
-        for (l, way, given) in homes.over_with(id) {
+        for (l, way, given) in &self.over_with(homes, id) {
+            let (l, given) = (*l, *given);
             let of = given.and_then(|g| self.env_given_back_to(g)).filter(|of| self.beside(Some(*of), |s| s.frees_here()));
             let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode != Mode::Mut && !q.ghost);
             let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
@@ -1154,13 +1196,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 continue;
             }
-            if matches!(place, Place::Known(_)) || lay.ty.has(flags::CLOSURE | flags::OPAQUE) {
+            if matches!(place, Place::Known(_)) {
                 continue;
             }
             for i in way {
                 (place, lay) = self.field(place, lay, *i);
             }
-            if self.cx.owns(lay.ty) == Owns::Nothing {
+            let is_a_closure = matches!(lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some());
+            if !is_a_closure && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
                 continue;
             }
             if let Some(of) = of.filter(|_| !is_seen && !overlaps(l, way)) {
@@ -1305,12 +1348,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(after, &[]);
         self.b.seal(left);
         if !self.b.dead() {
-            self.dispose_captured(closure.place, closure.lay, true);
+            self.dispose_captured(closure.place, closure.lay, true, None);
         }
         self.b.goto(after, &[]);
         self.b.seal(after);
     }
-    pub fn dispose_captured(&mut self, place: Place, lay: Lay, is_left: bool) {
+    pub fn dispose_captured(&mut self, place: Place, lay: Lay, is_left: bool, of_a_closure: Option<u32>) {
         let here = &self.frames[self.fr];
         let (frame, id, made_in) = match (place, lay.ty.kind()) {
             (Place::Known(k), _) => {
@@ -1318,28 +1361,36 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 (frame, id, env)
             }
             (_, TyKind::Closure(d, id, _)) if d == here.def => {
-                let Some(env) = here.closures_made.get(&ClosureId(id)) else { return };
-                (self.fr, ClosureId(id), *env)
+                let Some(env) = here.closures_made.get(&ClosureId(id)).copied().or(of_a_closure) else { return };
+                (self.fr, ClosureId(id), env)
             }
             _ => return,
         };
+        let is_a_copy = is_left && self.frames[frame].kept == self.frames[self.fr].kept;
+        if frame != self.fr && !is_a_copy || !self.takes_something_owned(id) {
+            return;
+        }
         let homes = self.homes_here();
-        let (true, Some(homes)) = (frame == self.fr, homes.as_ref()) else { return };
+        let Some(homes) = homes.as_ref() else { return };
         let dropped_in = std::mem::replace(&mut self.frames[self.fr].env, made_in);
         for (c, k) in self.body().closures[id].captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost && !(is_left && homes.only_looks_at(id, c.local))) {
             let b = if let Place::Known(_) = place {
-                self.bind_of(c.local)
+                let here = std::mem::replace(&mut self.fr, frame);
+                let b = self.bind_of(c.local);
+                self.fr = here;
+                b
             } else {
                 let (place, lay) = self.field(place, lay, k);
                 Bind { place, lay }
             };
-            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
-                self.dispose_captured(b.place, b.lay, is_left);
-                continue;
-            }
             let env = self.frames[self.fr].env;
             let is_from_here = homes.is_captured_from_here(id, c.local) || is_left && !homes.is_captured_from_elsewhere(id, c.local);
-            let Some(of) = is_from_here.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
+            let of = is_from_here.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w)));
+            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
+                self.dispose_captured(b.place, b.lay, is_left, of);
+                continue;
+            }
+            let Some(of) = of else {
                 let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
                 if is_left || !self.is_run_once(id) || !self.body().closures[id].moves {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
@@ -1353,6 +1404,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.frames[self.fr].env = env;
         }
         self.frames[self.fr].env = dropped_in;
+    }
+    fn takes_something_owned(&mut self, id: ClosureId) -> bool {
+        let b = self.body();
+        b.closures[id].captures.iter().any(|q| {
+            let t = b.locals[q.local].ty;
+            q.mode == Mode::Move && !q.ghost && (matches!(t.kind(), TyKind::Closure(..)) || {
+                let t = self.mono(t);
+                self.cx.owns(t) != Owns::Nothing || t.has(flags::CLOSURE | flags::OPAQUE)
+            })
+        })
     }
     fn dispose_closure(&mut self, place: Place, lay: Lay) {
         let Place::Known(k) = place else { return self.dispose_in_place(place, lay) };

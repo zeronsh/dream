@@ -1,0 +1,447 @@
+use std.alloc.Heap
+
+enum Bad { Worse }
+struct S { a: usize }
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [1; n + 3]
+}
+
+@noinline
+fn eats(move l: Vec<usize>) -> usize { l.len }
+
+@noinline
+fn may_once(f: once fn() -> usize, k: usize) -> usize { if k > 4 { f() } else { 1 } }
+
+@noinline
+fn may_with(f: once fn(usize) -> usize, k: usize) -> usize { if k > 4 { f(k) } else { 1 } }
+
+@noinline
+fn may_change(f: once fn(mut S) -> usize, mut s: S, k: usize) -> usize {
+    if k > 4 { f(mut s) } else { 1 }
+}
+
+@noinline
+fn may_hand(f: once fn(move Vec<usize>) -> usize, k: usize) -> usize
+    needs Alloc
+{
+    if k > 4 { f(list(k)) } else { 1 }
+}
+
+@noinline
+fn may_fail(f: once fn() -> usize fails Bad, k: usize) -> usize {
+    if k > 4 { f() catch { Worse => 4 } } else { 1 }
+}
+
+@noinline
+fn may_show(f: once fn(Vec<usize>), k: usize)
+    needs Alloc
+{
+    if k > 4 { f(list(k)) }
+}
+
+@noinline
+fn may_give(f: once fn() -> Vec<usize>, k: usize) -> Option<Vec<usize>> {
+    if k > 4 { Some(f()) } else { None }
+}
+
+@noinline
+fn one_of(f: once fn() -> usize, g: once fn() -> usize, k: usize) -> usize {
+    if k > 4 { f() } else { g() }
+}
+
+fn generic<T>(f: once fn() -> T, move other: T, k: usize) -> T { if k > 4 { f() } else { other } }
+
+fn plain(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    may_once(g, n)
+}
+
+fn moved(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = move || eats(move v);
+    may_once(g, n)
+}
+
+fn with_one(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = |k: usize| eats(move v) + k;
+    may_with(g, n)
+}
+
+fn out_of_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = loop { break move || eats(move v) };
+    may_once(g, n)
+}
+
+fn with_a_lent_one(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let w = list(n);
+    let g = || eats(move v) + w.len;
+    may_once(g, n) + w.len
+}
+
+fn on_one_way(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    if n % 2 == 0 { may_once(g, n) } else { 1 }
+}
+
+fn or_called(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    if n % 2 == 0 { may_once(g, n) } else { g() }
+}
+
+fn changes(n: usize) -> usize
+    needs Alloc
+{
+    var s = S { a: 1 };
+    let v = list(n);
+    let g = |mut k: S| { k.a += 1; eats(move v) + k.a };
+    may_change(g, mut s, n) + s.a
+}
+
+fn is_handed(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = |move k: Vec<usize>| eats(move v) + eats(move k);
+    may_hand(g, n)
+}
+
+fn can_fail(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || { if n > 6 { fail Bad.Worse }; eats(move v) };
+    may_fail(g, n)
+}
+
+fn counts(n: usize) -> usize
+    needs Alloc
+{
+    var c = 0usize;
+    let v = list(n);
+    let g = |k: Vec<usize>| { let w = list(eats(move v)); c = k.len + w.len };
+    may_show(g, n);
+    c + 1
+}
+
+fn gives(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || { let w = move v; list(w.len) };
+    if may_give(g, n) is Some(l) { l.len } else { 1 }
+}
+
+fn hands_on(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || v;
+    generic(g, list(1), n).len
+}
+
+fn two(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let w = list(n + 1);
+    let f = || eats(move v);
+    let g = move || eats(move w);
+    one_of(f, g, n)
+}
+
+fn in_another(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    let h = || may_once(g, n);
+    may_once(h, n) + 1
+}
+
+fn in_a_block(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    may_once(|| may_once(g, n - 1), n)
+}
+
+fn out_of_an_option(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let o = if n > 2 { Some(move || eats(move v)) } else { None };
+    if move o is Some(g) { may_once(g, n) } else { 1 }
+}
+
+fn out_of_a_pair(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let p = (move || eats(move v), n);
+    may_once(p.0, n)
+}
+
+fn in_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    var s = 1usize;
+    for k in 0..n { let v = list(k); let g = || eats(move v); s += may_once(g, k) };
+    s
+}
+
+struct Holds<F> { it: F, more: Vec<usize> }
+
+@noinline
+fn does(f: once fn() -> usize) -> usize { f() }
+
+fn calls_on_one_way(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    let h = || if n > 4 { g() } else { 1 };
+    h()
+}
+
+fn calls_on_one_way_there(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = move || eats(move v);
+    does(|| if n > 4 { g() } else { 1 })
+}
+
+fn hands_on_there(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let g = || eats(move v);
+    does(|| may_once(g, n))
+}
+
+fn calls_a_part(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let p = (move || eats(move v), n);
+    may_once(|| (p.0)(), n)
+}
+
+fn calls_a_part_there(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let p = Holds { it: move || eats(move v), more: list(1) };
+    does(|| if n > 4 { (p.it)() } else { p.more.len })
+}
+
+fn moves_what_holds_it(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let p = Holds { it: move || eats(move v), more: list(1) };
+    does(move || if n > 4 { (p.it)() } else { p.more.len })
+}
+
+fn hands_a_part_on(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let p = Holds { it: move || eats(move v), more: list(1) };
+    may_once(p.it, n) + p.more.len
+}
+
+fn out_of_a_closure(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let made = || || eats(move v);
+    let g = made();
+    may_once(g, n)
+}
+
+fn out_of_a_closure_that_owns(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n);
+    let made = move || move || eats(move v);
+    let g = made();
+    may_once(g, n)
+}
+
+fn out_of_two_closures(n: usize) -> usize
+    needs Alloc
+{
+    var v = list(n);
+    v[0] = 2;
+    let made = || || || eats(move v);
+    let g = made()();
+    may_once(g, n)
+}
+
+test "plain" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect plain(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "moved" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect moved(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "with one" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect with_one(n) == if n > 4 { 2 * n + 3 } else { 1 } }
+}
+
+test "out of a loop" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_a_loop(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "with a lent one" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect with_a_lent_one(n) == if n > 4 { 3 * (n + 3) } else { n + 4 } }
+}
+
+test "on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect on_one_way(n) == if n > 4 && n % 2 == 0 { n + 3 } else { 1 } }
+}
+
+test "or called" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect or_called(n) == if n > 4 || n % 2 == 1 { n + 3 } else { 1 } }
+}
+
+test "changes" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect changes(n) == if n > 4 { n + 7 } else { 2 } }
+}
+
+test "is handed" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect is_handed(n) == if n > 4 { 2 * n + 6 } else { 1 } }
+}
+
+test "can fail" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect can_fail(n) == if n > 6 { 4 } else if n > 4 { n + 3 } else { 1 } }
+}
+
+test "counts" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect counts(n) == if n > 4 { 2 * n + 10 } else { 1 } }
+}
+
+test "gives" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect gives(n) == if n > 4 { n + 6 } else { 1 } }
+}
+
+test "hands on" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect hands_on(n) == if n > 4 { n + 3 } else { 4 } }
+}
+
+test "two" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect two(n) == if n > 4 { n + 3 } else { n + 4 } }
+}
+
+test "in another" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect in_another(n) == if n > 4 { n + 4 } else { 2 } }
+}
+
+test "in a block" {
+    provide Alloc = Heap {};
+    for n in 1..9usize { expect in_a_block(n) == if n > 5 { n + 3 } else { 1 } }
+}
+
+test "out of an option" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_an_option(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "out of a pair" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_a_pair(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "in a loop" { provide Alloc = Heap {}; for n in 0..9usize { expect in_a_loop(n) > 0 } }
+
+test "calls on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect calls_on_one_way(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "calls on one way there" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect calls_on_one_way_there(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "hands on there" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect hands_on_there(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "calls a part" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect calls_a_part(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "calls a part there" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect calls_a_part_there(n) == if n > 4 { n + 3 } else { 4 } }
+}
+
+test "moves what holds it" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect moves_what_holds_it(n) == if n > 4 { n + 3 } else { 4 } }
+}
+
+test "hands a part on" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect hands_a_part_on(n) == if n > 4 { n + 7 } else { 5 } }
+}
+
+test "out of a closure" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_a_closure(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "out of a closure that owns" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_a_closure_that_owns(n) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "out of two closures" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect out_of_two_closures(n) == if n > 4 { n + 3 } else { 1 } }
+}

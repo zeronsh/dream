@@ -190,10 +190,26 @@ impl<'a> Fcx<'a> {
                 used_up.push(c);
             }
         }
+        let is_a_part = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Field(..));
+        let mut run: Vec<(ExprId, LocalId, u32)> = vec![];
+        for x in b.exprs.iter() {
+            let ExprKind::Call { callee, args, .. } = x.kind else { continue };
+            let called = if let Callee::Value(v) = callee { Some(v) } else { None };
+            for e in called.into_iter().chain(b.args[args].iter().map(|a| a.value)).filter(|e| e.is_some() && is_a_part(*e)) {
+                if let TyKind::Closure(d, i, _) = self.zonk(b.exprs[e].ty).kind()
+                    && d == self.owner
+                    && let Some(ExprKind::Local(l)) = self.root(e).map(|r| b.exprs[r].kind)
+                {
+                    run.push((e, l, i));
+                }
+            }
+        }
         let mut k = 0;
         while let Some(&g) = used_up.get(k) {
             for c in b.closures.ids() {
-                let of_it = |q: &&mut Capture| q.mode == Mode::Read && !q.ghost && matches!(q.ty.kind(), TyKind::Closure(d, i, _) if d == self.owner && i == g.0);
+                let (from, to) = self.closure_ranges[c.0 as usize];
+                let runs_a_part = |l: LocalId| run.iter().any(|x| x.1 == l && x.2 == g.0 && (from..to).contains(&x.0.0));
+                let of_it = |q: &&mut Capture| q.mode == Mode::Read && !q.ghost && (matches!(q.ty.kind(), TyKind::Closure(d, i, _) if d == self.owner && i == g.0) || runs_a_part(q.local));
                 let mut taken = all[c.0 as usize].iter_mut().filter(of_it).peekable();
                 if taken.peek().is_none() {
                     continue;

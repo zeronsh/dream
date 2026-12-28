@@ -303,7 +303,7 @@ fn a_closure_is_the_same_whichever_way_it_reaches_its_name_last_quarter() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_task_keeps_what_it_holds_until_it_is_waited_for() {
-    let part = format!("{}/16", seed_of_this_commit() % 16);
+    let part = format!("{}/32", seed_of_this_commit() % 32);
     let folder = std::env::temp_dir().join(format!("dream-tasks-in-turns-{}", std::process::id()));
     let mut python = python();
     python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/tasks_in_turns.py"));

@@ -1,0 +1,202 @@
+use std.alloc.Heap
+use std.sync.Atomic
+use std.task.TaskIo
+use std.thread.{Threads, threads}
+
+struct Two<L> { a: L, b: L }
+trait Counted { fn count(self) -> usize }
+
+impl Counted for Vec<usize> {
+    fn count(self) -> usize {
+        for x in self { if x != 1 { panic("given back too early") } };
+        self.len
+    }
+}
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [1; n + 3]
+}
+
+@noinline
+fn elsewhere() -> usize {
+    provide Alloc = Heap {};
+    var many: Vec<Vec<usize>> = [];
+    for i in 0..60usize { many.push([7; 3 + i % 13]) };
+    many.len
+}
+
+@noinline
+fn drops<L: Counted>(move l: L) -> usize { let k = l.count(); k + elsewhere() - 60 }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn two(n: usize) -> Two<Vec<usize>>
+    needs Alloc
+{
+    Two { a: list(n), b: list(n + 1) }
+}
+
+@noinline
+fn takes_a_part<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc
+{
+    runs(move || drops(move v.a))
+}
+
+@noinline
+fn takes_a_part_without_move<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc
+{
+    runs(|| drops(move v.a))
+}
+
+@noinline
+fn takes_a_part_by_a_name<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc
+{
+    let g = move || drops(move v.a);
+    g()
+}
+
+@noinline
+fn takes_a_part_of_a_pair<L: Counted>(move v: (L, L)) -> usize
+    needs Alloc
+{
+    runs(move || drops(move v.0))
+}
+
+@noinline
+fn takes_both_parts<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc
+{
+    runs(move || drops(move v.a) + drops(move v.b))
+}
+
+@noinline
+fn takes_the_whole_first<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc
+{
+    runs(move || { let w = move v; drops(move w.a) })
+}
+
+@noinline
+fn called_by_another_on_one_way<L: Counted>(n: usize, move v: L) -> usize
+    needs Alloc
+{
+    let g = || if n > 4 { drops(move v) } else { 1 };
+    let f = || g();
+    f()
+}
+
+@noinline
+fn takes_on_one_way<L: Counted>(n: usize, move v: L) -> usize
+    needs Alloc
+{
+    let g = || if n > 4 { drops(move v) } else { 1 };
+    g()
+}
+
+@noinline
+fn moves_on_one_way<L: Counted>(n: usize, move v: L) -> usize
+    needs Alloc
+{
+    let g = move || if n > 4 { drops(move v) } else { 1 };
+    let f = || g();
+    f()
+}
+
+@noinline
+fn moves_twice_on_one_way<L: Counted>(n: usize, move v: L) -> usize
+    needs Alloc
+{
+    let g = move || if n > 4 { drops(move v) } else { 1 };
+    let f = move || g();
+    f()
+}
+
+@noinline
+fn out_of_a_loop_on_one_way<L: Counted>(n: usize, move v: L) -> usize
+    needs Alloc
+{
+    let g = || drops(move v);
+    let f = loop { break move || g() };
+    if n > 4 { f() } else { 1 }
+}
+
+@noinline
+fn in_a_thread<L: Counted>(move v: Two<L>, got: view Atomic<usize>) -> usize
+    needs Alloc
+{
+    threads(|mut ts: Threads<never>| { ts.start(move || { got.add(drops(move v.a)) }) });
+    got.load()
+}
+
+@noinline
+fn in_a_task<L: Counted>(move v: Two<L>) -> usize
+    needs Alloc, Io
+{
+    Io.wait(Io.spawn(move || drops(move v.a)))
+}
+
+test "takes a part" { provide Alloc = Heap {}; expect takes_a_part(two(5)) == 8 }
+
+test "takes a part without move" {
+    provide Alloc = Heap {};
+    expect takes_a_part_without_move(two(5)) == 8
+}
+
+test "takes a part by a name" {
+    provide Alloc = Heap {};
+    expect takes_a_part_by_a_name(two(5)) == 8
+}
+
+test "takes both parts" { provide Alloc = Heap {}; expect takes_both_parts(two(5)) == 17 }
+test "takes the whole first" { provide Alloc = Heap {}; expect takes_the_whole_first(two(5)) == 8 }
+
+test "takes a part of a pair" {
+    provide Alloc = Heap {};
+    expect takes_a_part_of_a_pair((list(5), list(6))) == 8
+}
+
+test "called by another on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize {
+        expect called_by_another_on_one_way(n, list(n)) == if n > 4 { n + 3 } else { 1 }
+    }
+}
+
+test "takes on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect takes_on_one_way(n, list(n)) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "moves on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize { expect moves_on_one_way(n, list(n)) == if n > 4 { n + 3 } else { 1 } }
+}
+
+test "moves twice on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize {
+        expect moves_twice_on_one_way(n, list(n)) == if n > 4 { n + 3 } else { 1 }
+    }
+}
+
+test "out of a loop on one way" {
+    provide Alloc = Heap {};
+    for n in 0..9usize {
+        expect out_of_a_loop_on_one_way(n, list(n)) == if n > 4 { n + 3 } else { 1 }
+    }
+}
+
+test "in a thread" {
+    let got = Atomic.new(0usize);
+    provide Alloc = Heap {};
+    expect in_a_thread(two(5), got) == 8
+}
+
+test "in a task" { provide Alloc = Heap {}; expect in_a_task(two(5)) == 8 }

@@ -1,5 +1,5 @@
 use crate::Opts;
-use crate::begun::{closures_that_may_not_run, with_marks};
+use crate::begun::{calls_of_a_name, closures_that_may_not_run, with_a_closure_around, with_marks};
 use crate::scan::{children, only_states, root_local, runs, strip};
 use dream_base::{BitSet, List, Slots};
 use dream_thir::reads::{Reads, replay, separately};
@@ -26,7 +26,18 @@ impl<'a> Lean<'a> {
         }
         let is_owned = |t: Ty| !dream_sema::resolve::is_copy(self.p, t);
         let may_leave_unrun = |callee, i| self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.whole)).may_leave_unrun(callee, i);
-        let (found, reads) = separately(|| closures_that_may_not_run(lean.as_deref().unwrap_or(whole), &is_owned, &may_leave_unrun));
+        let ((around, found), reads) = separately(|| {
+            let b = lean.as_deref().unwrap_or(whole);
+            let named = calls_of_a_name(self.p, b, d, &may_leave_unrun);
+            let around = (!named.is_empty()).then(|| {
+                let mut b = Box::new(b.clone());
+                named.into_iter().for_each(|x| with_a_closure_around(self.p, &mut b, d, x));
+                b
+            });
+            let found = closures_that_may_not_run(around.as_deref().unwrap_or(b), &is_owned, &may_leave_unrun);
+            (around, found)
+        });
+        let lean = around.or(lean);
         if found.is_empty() {
             return (lean, reads);
         }
