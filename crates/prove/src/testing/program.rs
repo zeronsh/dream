@@ -255,7 +255,7 @@ fn ordinary_code_needs_few_checks() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn show_std() {
     let (mut p, sm, diags) = load("empty", "fn main() {}", true);
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
@@ -266,7 +266,7 @@ fn show_std() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn show_conditions() {
     let file = std::env::var("PROVE_FILE");
     let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
@@ -289,7 +289,7 @@ fn show_conditions() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn show_file() {
     let f = std::env::var("PROVE_FILE").unwrap();
     let (got, full) = run(&f, &std::fs::read_to_string(&f).unwrap());
@@ -298,7 +298,7 @@ fn show_file() {
 
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn slowest() {
     let file = std::env::var("PROVE_FILE");
     let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
@@ -515,7 +515,7 @@ fn a_mistake_in_std_leaves_a_condition_open() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn key_speed() {
     for optimize in [true, false] {
         let file = std::env::var("PROVE_FILE");

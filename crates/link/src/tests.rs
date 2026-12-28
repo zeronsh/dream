@@ -12,6 +12,9 @@ mod arm_linux;
 mod macos;
 #[cfg(all(target_arch = "riscv64", target_os = "linux"))]
 mod riscv;
+#[cfg(all(target_arch = "riscv64", target_os = "linux"))]
+#[path = "../../dream/tests/common/skipped.rs"]
+mod skipped;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod endings;
 mod arm_endings;

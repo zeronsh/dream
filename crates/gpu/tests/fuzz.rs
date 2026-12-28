@@ -369,7 +369,7 @@ fn many_programs_are_run() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn why_programs_are_not_run() {
     let mut reasons = std::collections::BTreeMap::<String, u32>::new();
     for campaign in [Programs::new(0, 0), Programs::native(0, 0)] {

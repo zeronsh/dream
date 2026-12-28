@@ -23,6 +23,7 @@ fn starts_on(processor: &str, needs: &[Feature]) -> (i32, String) {
 #[test]
 fn a_cpu_without_what_the_program_needs_is_named_at_the_start() {
     if !std::fs::read_to_string("/proc/cpuinfo").unwrap().contains("qemu") {
+        skipped::skipped("processors that lack something", "they are those of the emulator, and this is none");
         return;
     }
     let every = riscv();

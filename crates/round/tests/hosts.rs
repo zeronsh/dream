@@ -1,12 +1,22 @@
 #[path = "../../dream/tests/common/skipped.rs"]
 mod skipped;
 
+use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const HOSTS: [&str; 5] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-gnu", "riscv64gc-unknown-linux-gnu"];
 
-const LEAST_FORMS: usize = 4;
+const VECTORS_OF_RISCV: &str = "rv64,v=true,vext_spec=v1.0";
+
+const ONLY_THERE: [(&str, &str, &[&str]); 5] = [
+    ("link", "", &["start_up_code", "programs_ask_this_cpu"]),
+    ("fast", "aarch64", &["assembly_that_changes_a_vector_register_changes_all_of_it"]),
+    ("codegen", "aarch64", &["assembly_that_changes_a_vector_register_changes_all_of_it"]),
+    ("codegen", "aarch64", &["records_of_all_shapes_arrive_in_a_c_function", "records_come_back_from_a_c_function", "a_function_called_by_c_keeps", "vectors_travel_in_registers", "what_lies_packed_on_the_stack"]),
+    ("codegen", "riscv64", &["what_debug_code_calls_may_use_every_register_of_vectors"]),
+];
 
 fn is_installed(host: &str) -> bool {
     let told = Command::new("rustc").args(["--print", "target-libdir", "--target", host]).output().unwrap();
@@ -43,20 +53,35 @@ fn runs(host: &str) -> Option<(String, String)> {
 }
 
 #[test]
-fn the_start_up_code_of_other_processors_is_what_its_source_says() {
+fn what_only_other_processors_can_run_is_run_there() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for host in ["aarch64-unknown-linux-gnu", "riscv64gc-unknown-linux-gnu"].into_iter().filter(|h| !h.starts_with(std::env::consts::ARCH)) {
         let Some((linker, files)) = runs(host).filter(|_| is_installed(host)) else {
-            skipped::skipped(&format!("the start code of {host}"), "this system lacks its C compiler, its emulator (the package qemu-user-binfmt) or its library from rustup");
+            skipped::skipped(&format!("tests for {host}"), "this system lacks its C compiler, its emulator (the package qemu-user-binfmt) or its library from rustup");
             continue;
         };
         let its_linker = format!("CARGO_TARGET_{}_LINKER", host.replace('-', "_").to_uppercase());
+        let of_host = || ONLY_THERE.iter().filter(|(_, on, _)| host.starts_with(on));
         let mut test = Command::new("cargo");
-        test.current_dir(&root).args(["test", "--locked", "--no-fail-fast", "--package", "dream-link", "--color", "never", "--target", host, "--target-dir"]).arg(beside_this_test()).arg("start_up_code");
+        test.current_dir(&root).args(["test", "--locked", "--no-fail-fast", "--lib", "--test", "start_*", "--test", "programs", "--test", if host.starts_with("aarch64") { "foreign_arm" } else { "riscv" }, "--color", "never", "--target", host, "--target-dir"]).arg(beside_this_test());
+        test.args(["base", "link", "fast", "codegen"].iter().filter(|k| of_host().any(|o| o.0 == **k)).map(|k| format!("--package=dream-{k}")));
+        test.arg("--").args(of_host().flat_map(|o| o.2));
         test.env(its_linker, linker).env("QEMU_LD_PREFIX", files).env("CARGO_PROFILE_DEV_DEBUG", "0").env("CARGO_INCREMENTAL", "0").env_remove("RUSTFLAGS");
+        if host.starts_with("riscv64") {
+            test.env("QEMU_CPU", VECTORS_OF_RISCV);
+        }
         let told = test.output().unwrap();
-        let said = String::from_utf8_lossy(&told.stdout);
-        let passed = said.lines().filter(|l| l.starts_with("test ") && l.contains("start_up_code") && l.ends_with(" ... ok")).count();
-        assert!(told.status.success() && passed >= LEAST_FORMS, "{host}: {passed} right\n{said}{}", String::from_utf8_lossy(&told.stderr));
+        let (said, asked) = (String::from_utf8_lossy(&told.stdout), String::from_utf8_lossy(&told.stderr));
+        let passed: BTreeSet<&str> = said.lines().filter_map(|l| l.strip_prefix("test ")?.strip_suffix(" ... ok")).collect();
+        let lost: Vec<&&str> = of_host().flat_map(|o| o.2).filter(|n| !passed.iter().any(|p| p.contains(**n))).collect();
+        assert!(told.status.success() && lost.is_empty(), "{host}: not run {lost:?}\n{said}{asked}");
+        for what in asked.lines().filter_map(|l| l.strip_prefix("SKIPPED: ")?.split(" [").next()?.split_once(": ")) {
+            skipped::skipped(&format!("{} on {host}", what.0), what.1);
+        }
+        for (krate, _, names) in of_host() {
+            for test in passed.iter().filter(|p| names.iter().any(|n| p.contains(n))) {
+                _ = std::io::stderr().write_all(format!("\nRAN FOR ANOTHER SYSTEM: {krate} {test}\n").as_bytes());
+            }
+        }
     }
 }

@@ -619,7 +619,7 @@ fn runs_told_apart_never_write_one_place() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn one_kernel() {
     let k = generate(setting("FUZZ_FIRST", 0));
     let (m, id, inputs) = module(&k);

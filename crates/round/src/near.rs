@@ -56,7 +56,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.under_wine", tests: &["programs_and_std_to_debug_run_under_wine"], of: Below(&["std/", "crates/link/"]), work: 330.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
-    Check { program: "round.hosts", tests: &["the_start_up_code_of_other_processors_is_what_its_source_says"], of: Below(&["crates/link/"]), work: 60.0 },
+    Check { program: "round.hosts", tests: &["what_only_other_processors_can_run_is_run_there"], of: Below(&["crates/link/", "crates/codegen/", "crates/fast/", "crates/a64/", "crates/rv64/", "crates/cpu/"]), work: 200.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
@@ -165,7 +165,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
         let work = if about.is_empty() { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
-        all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_alone: false, work });
+        all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, work });
     }
     let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
     let near: Vec<(usize, &Program)> = programs.iter().filter(|p| !whole.contains(&*p.name)).map(|p| (reach.distance(p), p)).filter(|(d, p)| *d == 0 || *d <= NEAR && p.krate != "dream").collect();

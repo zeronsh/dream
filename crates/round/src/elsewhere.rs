@@ -2,7 +2,8 @@ use crate::run::Done;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const IS_RUN_BY_ANOTHER: &str = "the test below runs it";
+const NO_TESTS: [&str; 2] = ["the test below runs it", "a tool that shows something"];
+pub const NEEDS_TIME: &str = "for a machine with time";
 const WHOLE: &str = "the whole test";
 const SHOWN: usize = 6;
 
@@ -24,6 +25,10 @@ fn what(told: &str) -> &str {
     told.split(": ").next().unwrap_or(told)
 }
 
+pub fn is_no_test(why: &str) -> bool {
+    NO_TESTS.iter().any(|n| why.contains(n))
+}
+
 pub fn system() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
@@ -43,23 +48,43 @@ pub fn in_text(text: &str) -> Vec<String> {
     found
 }
 
-pub fn written(root: &Path) -> BTreeMap<Test, String> {
-    let mut all = BTreeMap::new();
+pub type Written = BTreeMap<Test, BTreeSet<String>>;
+
+fn is_from(place: &str, program: &str, test: &str) -> bool {
+    let path = Path::new(place);
+    let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let module = match &*stem(path) {
+        "mod" => path.parent().map(stem).unwrap_or_default(),
+        name => name.to_owned(),
+    };
+    ["lib", "main"].contains(&&*module) || program.split('.').chain(test.rsplit("::").skip(1)).any(|part| part == module)
+}
+
+fn on_none(written: &Written, listed: &BTreeSet<Test>) -> Vec<String> {
+    let mut known: BTreeMap<(&str, &str), Vec<&Test>> = BTreeMap::new();
+    listed.iter().for_each(|t| known.entry((t.0.split('.').next().unwrap_or(""), last(&t.1))).or_default().push(t));
+    let is_missing = |krate: &str, name: &str, place: &str, is_only: bool| known.get(&(krate, name)).is_none_or(|all| !is_only && !all.iter().any(|(program, test)| is_from(place, program, test)));
+    written.iter().flat_map(|((krate, name), places)| places.iter().filter(|p| is_missing(krate, name, p, places.len() == 1)).map(move |p| format!("{p} {name}"))).collect()
+}
+
+pub fn written(root: &Path) -> Written {
+    let mut all = Written::new();
     for krate in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
         let mut files = vec![];
         ["src", "tests"].iter().for_each(|d| crate::reach::all_below(&krate.path().join(d), &mut files));
         for file in files.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
             let place = file.strip_prefix(root).unwrap_or(file).display().to_string().replace('\\', "/");
             let text = std::fs::read_to_string(file).unwrap_or_default();
-            all.extend(in_text(&text).into_iter().map(|t| ((krate.file_name().to_string_lossy().into_owned(), t), place.clone())));
+            for test in in_text(&text) {
+                all.entry((krate.file_name().to_string_lossy().into_owned(), test)).or_default().insert(place.clone());
+            }
         }
     }
     all
 }
 
-pub fn not_here(written: &BTreeMap<Test, String>, listed: impl Iterator<Item = Test>) -> Vec<String> {
-    let listed: BTreeSet<Test> = listed.map(|(krate, test)| (krate, last(&test).to_owned())).collect();
-    written.iter().filter(|(t, _)| !listed.contains(t)).map(|((_, test), place)| format!("{place} {test}")).collect()
+pub fn not_here(written: &Written, listed: impl Iterator<Item = Test>) -> Vec<String> {
+    on_none(written, &listed.collect())
 }
 
 impl Told {
@@ -68,6 +93,7 @@ impl Told {
         for d in done {
             let named = |t: &String| (d.part.program.name.clone(), t.clone());
             told.ran.extend(d.part.tests.iter().filter(|t| !d.red.contains(t) && !d.ignored.contains_key(*t) && (d.how.is_ok() || !d.red.is_empty())).map(named));
+            told.ran.extend(d.for_others.iter().cloned());
             for (test, why) in &d.ignored {
                 told.skipped.entry(named(test)).or_default().insert(format!("{WHOLE}: {why}"));
             }
@@ -105,7 +131,7 @@ impl Told {
     }
 }
 
-pub fn together(all: &[Told], written: &BTreeMap<Test, String>) -> (Vec<String>, Vec<String>) {
+pub fn together(all: &[Told], written: &Written) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut red): (BTreeMap<String, BTreeSet<String>>, BTreeMap<String, BTreeSet<String>>) = Default::default();
     let mut tell = |(program, test): &Test, part: &str, why: &str| {
         let who: Vec<&str> = all.iter().filter(|t| t.does(&(program.clone(), test.clone()), (part != WHOLE).then_some(part))).map(|t| &*t.system).collect::<BTreeSet<_>>().into_iter().collect();
@@ -117,18 +143,18 @@ pub fn together(all: &[Told], written: &BTreeMap<Test, String>) -> (Vec<String>,
     };
     for told in all {
         for (test, whys) in &told.skipped {
-            whys.iter().filter(|w| !w.contains(IS_RUN_BY_ANOTHER)).for_each(|w| tell(test, what(w), w.split_once(": ").map_or("", |w| w.1)));
+            whys.iter().filter(|w| !is_no_test(w)).for_each(|w| tell(test, what(w), w.split_once(": ").map_or("", |w| w.1)));
         }
     }
-    let known = |krate: &str, test: &str| all.iter().any(|a| a.ran.iter().chain(a.skipped.keys()).any(|(p, t)| p.split('.').next() == Some(krate) && last(t) == test));
-    let mut nowhere: BTreeSet<String> = written.iter().filter(|((krate, test), _)| !known(krate, test)).map(|((_, test), place)| format!("{place} {test}")).collect();
+    let known: BTreeSet<Test> = all.iter().flat_map(|a| a.ran.iter().chain(a.skipped.keys()).cloned()).collect();
+    let nowhere = on_none(written, &known);
     let few = |tests: BTreeSet<String>| {
         let more = tests.len().saturating_sub(SHOWN);
         tests.into_iter().take(SHOWN).map(|t| format!("\n    {t}")).collect::<String>() + &if more > 0 { format!("\n    and {more} more") } else { String::new() }
     };
     let mut wrong: Vec<String> = red.into_iter().map(|(why, tests)| format!("RED no machine does {why}{}", few(tests))).collect();
     if !nowhere.is_empty() {
-        wrong.push(format!("RED {} tests are on no machine{}", nowhere.len(), std::mem::take(&mut nowhere).into_iter().map(|t| format!("\n    {t}")).collect::<String>()));
+        wrong.push(format!("RED {} tests are on no machine{}", nowhere.len(), nowhere.iter().map(|t| format!("\n    {t}")).collect::<String>()));
     }
     (lines.into_iter().map(|(what, tests)| format!("{what}{}", few(tests))).collect(), wrong)
 }
@@ -146,7 +172,7 @@ mod tests {
 
     #[test]
     fn what_no_machine_does_is_red_and_the_others_are_named() {
-        let written: BTreeMap<Test, String> = ["draws", "adds", "lost"].map(|t| (("k".to_owned(), t.to_owned()), "crates/k/tests/a.rs".to_owned())).into();
+        let written: Written = ["draws", "adds", "lost"].map(|t| (("k".to_owned(), t.to_owned()), BTreeSet::from(["crates/k/tests/a.rs".to_owned()]))).into();
         let linux = told("linux", &["adds", "draws"], &[("draws", "a card by Metal: it is not here"), ("draws", "a phone: none is here")]);
         let mac = told("macos", &["m::draws"], &[]);
         let (lines, red) = together(&[linux, told("macos", &["draws"], &[("draws", "a phone: none is there")])], &written);
@@ -158,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_test_that_nobody_ran_whole_is_red() {
-        let written = BTreeMap::new();
+        let written = Written::new();
         let long = told("linux", &[], &[("helper", "the whole test: the test below runs it and reads"), ("long", "the whole test: for a machine with time")]);
         let (lines, red) = together(&[long], &written);
         assert!(lines.is_empty() && red == ["RED no machine does the whole test: for a machine with time\n    k.a long"], "{red:?}");
@@ -168,7 +194,17 @@ mod tests {
     fn tests_are_found_in_the_text_of_a_file() {
         let text = "#[cfg(unix)]\n#[test]\n#[ignore = \"fn no\"]\nfn one() {}\nfn two() {}\n    #[test]\n    fn three() {\n    #[test]\n    fn $name() {}\n";
         assert_eq!(in_text(text), ["one", "three"]);
-        let written = [(("k".to_owned(), "one".to_owned()), "a.rs".to_owned()), (("k".to_owned(), "two".to_owned()), "a.rs".to_owned())].into();
+        let written = ["one", "two"].map(|t| (("k".to_owned(), t.to_owned()), BTreeSet::from(["a.rs".to_owned()]))).into();
         assert_eq!(not_here(&written, [("k".to_owned(), "m::one".to_owned())].into_iter()), ["a.rs two"]);
+    }
+
+    #[test]
+    fn two_tests_of_one_name_are_two_tests() {
+        let places = ["crates/k/src/tests/arm.rs", "crates/k/src/tests/x64.rs", "crates/k/tests/asks.rs"].map(str::to_owned);
+        let written: Written = [(("k".to_owned(), "asks".to_owned()), BTreeSet::from(places))].into();
+        let listed = |all: &[(&str, &str)]| all.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())).collect::<Vec<_>>().into_iter();
+        assert_eq!(not_here(&written, listed(&[("k.lib", "tests::x64::asks"), ("k.asks", "asks")])), ["crates/k/src/tests/arm.rs asks"]);
+        assert_eq!(not_here(&written, listed(&[("k.lib", "tests::x64::asks"), ("k.lib", "tests::arm::asks")])), ["crates/k/tests/asks.rs asks"]);
+        assert_eq!(not_here(&written, listed(&[("l.lib", "tests::x64::asks")])).len(), 3);
     }
 }

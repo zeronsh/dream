@@ -10,3 +10,6 @@ mod trails;
 mod claims;
 mod ghosts;
 mod wide;
+
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;

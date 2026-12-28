@@ -131,7 +131,7 @@ fn what_would_stop_takes_the_text_with_checks_on_every_card() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn one_kernel_over_slices() {
     let k = generate(setting("FUZZ_FIRST", 0));
     println!("count {} group {} given {:?}\n{:#?}", k.count, k.group, k.given.chunks(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>(), k.slices.iter().map(|s| (s.how, s.size, s.fields.clone(), s.len)).collect::<Vec<_>>());

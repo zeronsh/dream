@@ -1,6 +1,6 @@
-use crate::children::Running;
+use crate::children::{Running, is_asked_to_stop};
 use crate::cores::{self, Cores};
-use crate::parts::Part;
+use crate::parts::{Part, STOPPED};
 use crate::times::{Times, Took};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ pub struct Done {
     pub reasons: BTreeMap<String, String>,
     pub ignored: BTreeMap<String, String>,
     pub skipped: BTreeMap<String, BTreeSet<String>>,
+    pub for_others: Vec<(String, String)>,
     pub tests: Vec<(String, f64)>,
     pub log: PathBuf,
 }
@@ -40,6 +41,11 @@ pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usi
     wanted.min(useful).clamp(least, MOST_CORES_OF_A_PART.min(all_cores))
 }
 
+fn given(work: f64, wanted: usize, free: usize, left: f64) -> Option<usize> {
+    let given = wanted.min(free);
+    (given == wanted || work / given as f64 <= left).then_some(given)
+}
+
 fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], log: &Path) -> std::io::Result<Command> {
     let mut command = Command::new(&part.program.file);
     let threads = cores.len().max(2).to_string();
@@ -48,6 +54,9 @@ fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], lo
         Some(some) => _ = command.arg("--exact").args(some),
         None if !part.is_whole => _ = command.arg("--exact").args(&part.tests),
         None => {}
+    }
+    if part.is_ignored {
+        command.arg("--ignored");
     }
     if !part.about.is_empty() {
         command.env("DREAM_TEST", part.about.join(",")).env("DREAM_WASM_ALL", "1");
@@ -97,6 +106,10 @@ pub fn left_out(said: &str) -> BTreeMap<String, BTreeSet<String>> {
     all
 }
 
+pub fn for_others(said: &str) -> Vec<(String, String)> {
+    said.lines().filter_map(|l| l.strip_prefix("RAN FOR ANOTHER SYSTEM: ")?.split_once(' ')).map(|(krate, test)| (format!("{krate}.elsewhere"), test.to_owned())).collect()
+}
+
 pub struct Round<'a> {
     pub logs: PathBuf,
     pub times: &'a Times,
@@ -118,32 +131,52 @@ impl Round<'_> {
         Duration::from_secs_f64(self.limit.unwrap_or(known))
     }
 
-    fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Seat, String> {
+    fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str, is_behind: bool) -> Result<Seat, String> {
         let log = self.logs.join(format!("{}{suffix}", part.name.replace(['/', ':', '<', '>'], "_")));
-        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part)));
+        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part), is_behind));
         let running = running.map_err(|e| format!("{} does not start: {e}", part.name))?;
         let tests = only.unwrap_or_else(|| part.tests.iter().cloned().collect());
         Ok(Seat { part, tests, cores, running, log })
     }
 
-    pub fn together(&self, mut parts: Vec<Part>, mut cores: Cores, began: Instant, left_out: &mut Vec<String>, mut tell: impl FnMut(&Done)) -> Result<Vec<Done>, String> {
-        let (all_cores, all_work) = (cores.free(), parts.iter().map(|p| p.work).sum());
-        let mut shares: Vec<usize> = parts.iter().map(|p| share(p, self.times, all_cores, all_work)).collect();
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        if self.until.is_none() {
-            order.sort_by(|a, b| (parts[*b].work / shares[*b] as f64).total_cmp(&(parts[*a].work / shares[*a] as f64)));
-        }
-        parts = order.iter().map(|i| parts[*i].clone()).collect();
-        shares = order.iter().map(|i| shares[*i]).collect();
-        let (mut seats, mut done): (Vec<Seat>, Vec<Done>) = (vec![], vec![]);
-        while !parts.is_empty() || !seats.is_empty() {
-            if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
-                left_out.extend(parts.drain(..).map(|p| format!("{} (no time)", p.name)));
-                shares.clear();
+    pub fn together(&self, all_work: f64, mut cores: Cores, began: Instant, left_out: &mut Vec<String>, mut more: impl FnMut() -> Result<Option<Vec<Part>>, String>, mut tell: impl FnMut(&Done)) -> Result<Vec<Done>, String> {
+        let all_cores = cores.free();
+        let mut waiting: Vec<(Part, usize)> = vec![];
+        let await_turn = |waiting: &mut Vec<(Part, usize)>, parts: Vec<Part>| {
+            waiting.extend(parts.into_iter().map(|p| (share(&p, self.times, all_cores, all_work), p)).map(|(cores, p)| (p, cores)));
+            if self.until.is_none() {
+                waiting.sort_by(|a, b| (b.0.work / b.1 as f64).total_cmp(&(a.0.work / a.1 as f64)));
             }
-            while let Some(next) = shares.iter().position(|s| *s <= cores.free()).filter(|_| cores.free() > 0) {
-                let (part, share) = (parts.remove(next), shares.remove(next));
-                seats.push(self.seat(part, None, cores.take(share), "")?);
+        };
+        let (mut seats, mut done, mut is_built): (Vec<Seat>, Vec<Done>, bool) = (vec![], vec![], false);
+        while !is_built || !waiting.is_empty() || !seats.is_empty() {
+            if is_asked_to_stop() {
+                seats.into_iter().for_each(|s| s.running.stop());
+                return Err(STOPPED.into());
+            }
+            if !is_built {
+                match more() {
+                    Ok(Some(parts)) if parts.is_empty() => {}
+                    Ok(Some(parts)) => await_turn(&mut waiting, parts),
+                    Ok(None) => is_built = true,
+                    Err(why) => {
+                        seats.into_iter().for_each(|s| s.running.stop());
+                        return Err(why);
+                    }
+                }
+            }
+            if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
+                left_out.extend(waiting.drain(..).map(|(p, _)| format!("{} (no time)", p.name)));
+            }
+            while cores.free() > 0 && !waiting.is_empty() {
+                let begun: f64 = seats.iter().map(|s| (s.part.work - s.running.seconds() * s.cores.len() as f64).max(0.0)).sum();
+                let known = begun + waiting.iter().map(|w| w.0.work).sum::<f64>();
+                let to_come = if is_built { 0.0 } else { all_work - done.iter().map(|d| d.part.work).sum::<f64>() };
+                let given = |w: &(Part, usize)| given(w.0.work, w.1, cores.free(), known.max(to_come) / all_cores as f64);
+                let may_pass = if self.until.is_some() { waiting.len() } else { 1 };
+                let Some((next, given)) = waiting[..may_pass].iter().enumerate().find_map(|(i, w)| Some((i, given(w)?))) else { break };
+                let (part, _) = waiting.remove(next);
+                seats.push(self.seat(part, None, cores.take(given), "", !is_built)?);
             }
             std::thread::sleep(LOOKS_EVERY);
             let mut i = 0;
@@ -164,8 +197,12 @@ impl Round<'_> {
     }
 
     pub fn alone(&self, part: &Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Done, String> {
-        let mut seat = self.seat(part.clone(), only, cores, suffix)?;
+        let mut seat = self.seat(part.clone(), only, cores, suffix, false)?;
         loop {
+            if is_asked_to_stop() {
+                seat.running.stop();
+                return Err(STOPPED.into());
+            }
             std::thread::sleep(LOOKS_EVERY);
             let lasted = seat.running.seconds();
             if let Some(ended) = seat.running.ended() {
@@ -181,8 +218,8 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
     let how = if how.is_ok() && !missing.is_empty() { Err(format!("ended without {} of its tests", missing.len())) } else { how };
     let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
     let reasons = red.iter().map(|t: &String| (t.clone(), reason(&said, t))).collect();
-    let skipped = left_out(&said);
-    Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, tests, log: seat.log.clone() }
+    let (skipped, for_others) = (left_out(&said), for_others(&said));
+    Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, for_others, tests, log: seat.log.clone() }
 }
 
 #[cfg(test)]
@@ -191,8 +228,8 @@ mod tests {
 
     #[test]
     fn a_long_part_gets_the_cores_that_it_can_use() {
-        let program = crate::parts::Program { name: "k.long".into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into() };
-        let part = Part { name: "k.long".into(), program, tests: vec![], about: vec![], is_whole: true, is_alone: false, work: 600.0 };
+        let program = crate::parts::Program { name: "k.long".into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into(), runs_binaries: false };
+        let part = Part { name: "k.long".into(), program, tests: vec![], about: vec![], is_whole: true, is_ignored: false, is_alone: false, work: 600.0 };
         let given = |worked, lasted, cores| {
             let mut times = Times::default();
             times.parts.insert("k.long".into(), Took { worked, lasted, cores });
@@ -200,6 +237,29 @@ mod tests {
         };
         assert_eq!([given(600.0, 610.0, 1), given(600.0, 155.0, 4), given(600.0, 310.0, 2), given(600.0, 600.0, 4)], [6, 6, 4, 1]);
         assert_eq!(share(&part, &Times::default(), 2, 10_400.0), 1);
+    }
+
+    #[test]
+    fn a_long_part_never_waits_until_the_small_ones_are_through() {
+        assert_eq!([given(895.0, 7, 26, 520.0), given(895.0, 7, 3, 520.0), given(895.0, 7, 1, 520.0), given(895.0, 7, 1, 900.0), given(10.0, 1, 1, 0.0)], [Some(7), Some(3), None, Some(1), Some(1)]);
+        let parts: Vec<(f64, usize)> = [(895.0, 7), (600.0, 5)].into_iter().chain((0..400).map(|i| (i as f64 / 6.0, 1))).collect();
+        let (mut waiting, mut seats, mut free, mut now, mut begun) = (parts.clone(), vec![], 26usize, 0.0f64, 0.0f64);
+        waiting.sort_by(|a, b| (b.0 / b.1 as f64).total_cmp(&(a.0 / a.1 as f64)));
+        while !waiting.is_empty() || !seats.is_empty() {
+            while let Some((work, wanted)) = waiting.first().copied().filter(|_| free > 0) {
+                let left = (seats.iter().map(|s: &(f64, usize)| (s.0 - now) * s.1 as f64).sum::<f64>() + waiting.iter().map(|w| w.0).sum::<f64>()) / 26.0;
+                let Some(cores) = given(work, wanted, free, left) else { break };
+                waiting.remove(0);
+                free -= cores;
+                seats.push((now + work / cores as f64, cores));
+                begun = if wanted > 1 { now } else { begun };
+            }
+            let next = (0..seats.len()).min_by(|a, b| seats[*a].0.total_cmp(&seats[*b].0)).unwrap();
+            let ended = seats.swap_remove(next);
+            (now, free) = (ended.0, free + ended.1);
+        }
+        let least = parts.iter().map(|p| p.0).sum::<f64>() / 26.0;
+        assert!(now < least * 1.1 && begun < least / 2.0, "{now} s instead of {least}, the last long part began after {begun}");
     }
 
     #[test]

@@ -101,7 +101,7 @@ fn compare(text: &str, base: u32, ast: &Ast, g: &Glance) -> Result<(), String> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a tool that shows something"]
 fn how_fast_is_a_glance() {
     let mut files = vec![];
     all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &mut files);

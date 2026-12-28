@@ -11,7 +11,7 @@ mod times;
 
 use cores::Cores;
 use elsewhere::Told;
-use parts::Part;
+use parts::{Building, Part};
 use run::{Done, Round};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 use times::Times;
 
-const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
+const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [--with-time] [NAME..]
        cargo round near [--changed=COMMIT] [--seconds N] [--list]
        cargo round together FILE..
 
@@ -36,6 +36,7 @@ several machines, says which system does what another one skipped, and is red fo
   --limit SECONDS    end a part after so long (default: five times what it took before)
   --list             show the parts and run nothing
   --keep-times       write the times of this round into crates/round/times
+  --with-time        also the tests that are ignored as they are for a machine with time; part of every release
   NAME               only parts whose names have NAME in them";
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ struct Wanted {
     limit: Option<f64>,
     lists: bool,
     keeps_times: bool,
+    has_time: bool,
     is_near: bool,
     is_together: bool,
     names: Vec<String>,
@@ -77,6 +79,7 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
             "--changed" => w.changed = Some("origin/main".into()),
             "--list" => w.lists = true,
             "--keep-times" => w.keeps_times = true,
+            "--with-time" => w.has_time = true,
             "near" => w.is_near = true,
             "together" if w.names.is_empty() => w.is_together = true,
             _ if arg.starts_with("--changed=") => w.changed = Some(arg["--changed=".len()..].into()),
@@ -121,6 +124,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     if w.is_together {
         return together(&root, &w.names);
     }
+    children::listen();
     let began = Instant::now();
     let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     if let Some(warned) = w.is_near.then(|| near::little_room(&target)).flatten() {
@@ -138,10 +142,14 @@ fn round(w: Wanted) -> Result<bool, String> {
         return Ok(true);
     }
     let mut programs = vec![];
-    for some in &which {
-        programs.extend(parts::build(&root, some, w.profile.as_deref())?);
+    let mut building = if reach.is_none() && w.machine.is_none() && w.seconds.is_none() && w.names.is_empty() && !w.lists { Some(Building::begin(&root, &[], w.profile.as_deref())?) } else { None };
+    let is_built = || println!("built in {:.0} s", began.elapsed().as_secs_f64());
+    if building.is_none() {
+        for some in &which {
+            programs.extend(parts::build(&root, some, w.profile.as_deref())?);
+        }
+        is_built();
     }
-    println!("built in {:.0} s", began.elapsed().as_secs_f64());
     let place = target.join("round");
     let logs = place.join("logs");
     let earlier = place.join("logs.earlier");
@@ -155,7 +163,8 @@ fn round(w: Wanted) -> Result<bool, String> {
         _ => parts::parts(&programs, &times),
     };
     let count = all.len();
-    let not_here = if reach.is_none() { elsewhere::not_here(&elsewhere::written(&root), all.iter().flat_map(|p| p.tests.iter().map(|t| (p.program.krate.clone(), t.clone())))) } else { vec![] };
+    let names_of = |parts: &[Part]| parts.iter().flat_map(|p| p.tests.iter().map(|t| (p.program.name.clone(), t.clone()))).collect::<Vec<_>>();
+    let mut here = names_of(&all);
     if let Some((first, last, of)) = w.machine {
         let listed: String = all.iter().flat_map(|p| [&*p.name, "\n"]).collect();
         let list = dream_base::content::hex(&dream_base::sha256::sha256(listed.as_bytes()));
@@ -177,10 +186,28 @@ fn round(w: Wanted) -> Result<bool, String> {
     let until = w.seconds.or_else(|| w.is_near.then(left_for_near));
     let cores = Cores::first(w.cores);
     let every = Cores::first(w.cores).take(cores.free());
-    let (alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
+    let all_work = if building.is_some() { times.parts.values().map(|t| t.worked).sum() } else { all.iter().map(|p| p.work).sum() };
+    let (mut alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
+    let mut known = Some(together);
+    let more = || {
+        if let Some(parts) = known.take() {
+            return Ok(Some(parts));
+        }
+        let Some(so_far) = &mut building else { return Ok(None) };
+        let found = if so_far.is_over() { building.take().map_or(Ok(vec![]), Building::end).inspect(|_| is_built())? } else { so_far.found() };
+        let found = parts::parts(&found, &times);
+        here.extend(names_of(&found));
+        let (last, now): (Vec<Part>, Vec<Part>) = found.into_iter().partition(|p| p.is_alone);
+        alone.extend(last);
+        Ok(Some(now))
+    };
     let run = Round { logs, times: &times, limit: w.limit, until };
     let started = Instant::now();
-    let mut done = run.together(together, cores, started, &mut left_out, |d| println!("{}", told(d)))?;
+    let ended = run.together(all_work, cores, started, &mut left_out, more, |d| println!("{}", told(d)));
+    if let (Err(_), Some(unfinished)) = (&ended, building.take()) {
+        unfinished.stop();
+    }
+    let mut done = ended?;
     for part in alone {
         if until.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
             left_out.push(format!("{} (no time)", part.name));
@@ -190,10 +217,17 @@ fn round(w: Wanted) -> Result<bool, String> {
         println!("{}", told(&ended));
         done.push(ended);
     }
+    let for_time = |d: &Done| d.ignored.iter().filter(|i| i.1.contains(elsewhere::NEEDS_TIME)).map(|i| i.0.clone()).collect::<Vec<_>>();
+    for (program, tests) in done.iter().map(|d| (d.part.program.clone(), for_time(d))).filter(|(_, t)| w.has_time && !t.is_empty()).collect::<Vec<_>>() {
+        let part = Part { name: format!("{}/{}", program.name, tests[0]), program, tests, about: vec![], is_whole: false, is_ignored: true, is_alone: true, work: 0.0 };
+        let ended = run.alone(&part, None, every.clone(), "")?;
+        println!("{}", told(&ended));
+        done.push(ended);
+    }
     let lasted = started.elapsed().as_secs_f64();
     if !w.is_near {
         let mut newer = Times::default();
-        for d in done.iter().filter(|d| d.how.is_ok()) {
+        for d in done.iter().filter(|d| d.how.is_ok() && !d.part.is_ignored) {
             newer.parts.insert(d.part.name.clone(), d.took);
             newer.tests.extend(d.tests.iter().map(|(t, s)| (format!("{}@{t}", d.part.program.name), *s)));
         }
@@ -213,7 +247,15 @@ fn round(w: Wanted) -> Result<bool, String> {
             red.push(format!("RED {} {test}: {} in the round, {}; {}", d.part.program.name, why(d), if still { format!("{} alone", why(&again)) } else { "ok alone".into() }, if still { again.log.display() } else { d.log.display() }) + d.reasons.get(&test).map_or("", |r| r));
         }
     }
-    let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored.len()).sum::<usize>());
+    let had_time: BTreeSet<(&String, &String)> = done.iter().filter(|d| d.part.is_ignored).flat_map(|d| d.part.tests.iter().map(|t| (&d.part.program.name, t))).collect();
+    let mut ignored: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+    for (d, (test, why)) in done.iter().flat_map(|d| d.ignored.iter().map(move |i| (d, i))).filter(|(d, i)| !had_time.contains(&(&d.part.program.name, i.0))) {
+        ignored.entry(why).or_default().push(format!("{} {test}", d.part.program.name));
+    }
+    for (why, tests) in ignored.iter().filter(|(why, _)| !elsewhere::is_no_test(why)) {
+        println!("IGNORED {why}\n  {}", tests.join("\n  "));
+    }
+    let (tests, ignored) = (done.iter().filter(|d| !d.part.is_ignored).map(|d| d.part.tests.len()).sum::<usize>(), ignored.values().map(Vec::len).sum::<usize>());
     let mut skipped: BTreeMap<&String, Vec<String>> = BTreeMap::new();
     for (d, (why, tests)) in done.iter().flat_map(|d| d.skipped.iter().map(move |s| (d, s))) {
         skipped.entry(why).or_default().extend(tests.iter().map(|t| format!("{} {t}", d.part.program.name)));
@@ -222,6 +264,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     let commit = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
     let kept = place.join("told");
     std::fs::write(&kept, Told::of(commit, &done).render()).map_err(|e| format!("{}: {e}", kept.display()))?;
+    let not_here = if reach.is_none() { elsewhere::not_here(&elsewhere::written(&root), here.into_iter().chain(done.iter().flat_map(|d| d.for_others.iter().cloned()))) } else { vec![] };
     if !not_here.is_empty() {
         println!("NOT ON THIS SYSTEM ({}) {} tests:\n  {}", elsewhere::system(), not_here.len(), not_here.join("\n  "));
     }

@@ -1,7 +1,10 @@
 #![cfg(all(target_arch = "riscv64", target_os = "linux"))]
 
 mod common;
+#[path = "../../dream/tests/common/skipped.rs"]
+mod skipped;
 use common::{compile_mixed, run_code, runnable, valid};
+use dream_cpu::Feature;
 use dream_fast::jit::Edge;
 use dream_interp::diff::Native;
 use dream_ir::parse::parse_module;
@@ -41,6 +44,9 @@ fn what_debug_code_calls_may_use_every_register_of_vectors() {
     let m = parse_module(HELD_ACROSS).unwrap();
     valid(&m);
     let (between, main) = (m.find("between").unwrap(), m.find("main").unwrap());
+    if !runnable().iter().any(|c| c.features.has(Feature::Rvv)) {
+        skipped::skipped("code with vectors of RISC-V", "this processor has none");
+    }
     for cpu in runnable() {
         let mut mem = [3u8; 64];
         let code = compile_mixed(&m, cpu, 0, &|f| f == between);
