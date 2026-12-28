@@ -90,7 +90,6 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
             }
             Sym::Global(g) => {
                 let g = &self.module.globals[g];
-                self.out.0.str(&g.name);
                 self.out.write_u64((g.align_log2 as u64) << 1 | g.writable as u64);
                 self.out.0.u64(g.zeroed).bytes(&g.data);
             }
@@ -355,6 +354,7 @@ entry @main
         let same = main_key(&m).key;
         let shifted = parse_module(&SOURCE.replacen("global", "global $other align 8 x00\nfunc @first() {\nb0:\n ret\n}\nglobal", 1)).unwrap();
         assert_eq!(main_key(&shifted).key, same);
+        assert_eq!(main_key(&parse_module(&SOURCE.replace("$msg", "$data7")).unwrap()).key, same);
         for (from, to) in [("$msg+1", "$msg+0"), ("x6869", "x686a"), ("callee", "kallee"), ("check.bounds", "check.panic"), ("cmp.eq", "cmp.ne"), ("ret v3", "ret v0"), ("func @callee(v0: i64)", "func @callee(v0: i64 ctx)")] {
             assert_ne!(main_key(&parse_module(&SOURCE.replace(from, to)).unwrap()).key, same, "{from}");
         }
