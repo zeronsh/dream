@@ -2154,7 +2154,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    fn note_what_a_closure_takes(&mut self, e: ExprId, id: ClosureId) {
+    pub fn note_what_a_closure_takes(&mut self, e: ExprId, id: ClosureId) {
+        if self.taken_late.last() == Some(&(self.fr, id)) {
+            return;
+        }
         self.tell_given_up(e);
         let taken: Vec<&Capture> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move).collect();
         if !self.frames[self.fr].alive.is_empty() {
