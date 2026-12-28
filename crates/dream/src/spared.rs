@@ -325,7 +325,7 @@ fn a_proof_leaves_nothing_in_the_examples() {
 #[test]
 #[ignore = "the proofs of the large example take minutes, for a machine with time"]
 fn a_proof_leaves_nothing_in_the_large_example() {
-    compare(&[&format!("examples/{LARGE}")], (3, 5_000));
+    compare(&[&format!("examples/{LARGE}")], (2, 3_800));
 }
 
 fn written(proof_in_front: &str, proof_inside: &str) -> String {
