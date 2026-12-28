@@ -707,7 +707,12 @@ impl<'a> Fcx<'a> {
         }
         let l = &self.body.locals[local];
         let declared = self.silent.iter().find(|x| x.0.lo <= l.span.lo && l.span.hi <= x.0.hi).map(|x| x.1);
-        let of_param = || if matches!(l.kind, LocalKind::Param(_)) { self.cx.p.fns.get(&self.owner)?.params.iter().find(|q| q.name == l.name).map(|q| q.silent) } else { None };
+        let of_param = || if matches!(l.kind, LocalKind::Param(_)) {
+            let sig = self.cx.p.fns.get(&self.owner)?;
+            sig.params.iter().position(|q| q.name == l.name).map(|i| sig.silent_ends(i))
+        } else {
+            None
+        };
         let Some(ends) = declared.or_else(of_param) else { return };
         for ((at, _), what) in ends.into_iter().zip(missing).zip(["result", "error"]).filter(|((at, m), _)| *m && !at.is_none()) {
             let d = self.diags.pop().unwrap();

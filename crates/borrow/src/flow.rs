@@ -943,7 +943,7 @@ impl Builder<'_> {
         if !generics.bounds.iter().any(|b| dream_sema::owned::asks(self.p, b.trait_.def)) {
             return true;
         }
-        let mut told = self.props.within(generics.bounds.clone());
+        let mut told = self.props.within(generics.bounds.to_vec());
         given.any(|t| Builder { p: self.p, props: &mut told }.holds_run(t))
     }
     fn gives_run(&mut self, sig: &FnSig, tells: Tells) -> bool {
@@ -964,7 +964,7 @@ impl Builder<'_> {
             return Tells { params: 0, result, handles: result || given().any(|t| self.is_handed(t)) };
         }
         let is_method = self.p.traits.contains_key(&parent) || is_of_service && !self.p.is_std(parent);
-        let mut known = self.props.within(sig.generics.bounds.clone());
+        let mut known = self.props.within(sig.generics.bounds.to_vec());
         let mut b = Builder { p: self.p, props: &mut known };
         let mut opens = None;
         let mut told = |t: Ty, of_method: bool| {
@@ -977,7 +977,7 @@ impl Builder<'_> {
     }
     pub fn is_closed(&mut self, def: DefId, sig: &FnSig) -> bool {
         let parent = self.p.defs[def].parent;
-        let mut known = self.props.within(sig.generics.bounds.clone());
+        let mut known = self.props.within(sig.generics.bounds.to_vec());
         !self.p.traits.contains_key(&parent) && !self.p.services.contains_key(&parent) && !Builder { p: self.p, props: &mut known }.gives_open(sig)
     }
     pub fn holds_only_what_is_given(&mut self, t: Ty) -> bool {
@@ -1022,7 +1022,7 @@ impl Builder<'_> {
         let of_traits = traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods).map(|m| (m.1, false));
         of_services.chain(of_traits).any(|(m, is_service)| {
             let Some(m) = p.fns.get(&m) else { return false };
-            let mut known = self.props.within(m.generics.bounds.clone());
+            let mut known = self.props.within(m.generics.bounds.to_vec());
             let mut b = Builder { p, props: &mut known };
             let mut lends = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::MutRef(x) if b.holds_run(x) || b.holds_run_behind(x)));
             let items = match m.ret.kind() {
@@ -1218,7 +1218,7 @@ impl Builder<'_> {
             return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
-        let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
+        let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.to_vec()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
         let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { givers_within(self.p, self.props, sig.params, sig.services, generics) };

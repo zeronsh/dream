@@ -200,7 +200,7 @@ impl<'a> Checker<'a> {
             let mut own = sig.clone();
             own.params.iter_mut().for_each(|q| q.ty = of(q.ty));
             (own.ret, own.generator) = (of(own.ret), own.generator.map(&mut of));
-            own.needs.iter_mut().chain(&mut own.shared).chain(&mut own.fails).for_each(|t| *t = of(*t));
+            own.needs.iter_mut().chain(own.shared.iter_mut()).chain(own.fails.iter_mut()).for_each(|t| *t = of(*t));
             own.generics = generics.clone();
             let instance = Instance { sig: own, running, owner };
             let diags = flows.apart(|s| crate::check_instance(p, flows, s, def, &body, &instance));

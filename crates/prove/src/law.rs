@@ -110,7 +110,7 @@ pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
             return false;
         }
         let mut o = Ops::new(sh);
-        o.bounds = i.generics.bounds.clone();
+        o.bounds = i.generics.bounds.to_vec();
         let mut e = Engine::default();
         let v: Vec<T> = (0..3).map(|_| o.fresh(i.ty, sym::EMPTY)).collect();
         let targs: Vec<Ty> = i.generics.params.iter().enumerate().map(|(n, p)| Ty::param(n as u32, p.name)).collect();
@@ -196,7 +196,7 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Membe
         return None;
     }
     let mut o = Ops::new(sh);
-    o.bounds = sig.generics.bounds.clone();
+    o.bounds = sig.generics.bounds.to_vec();
     let mut fr = Frame::new(def, b, &[]);
     fr.math = sig.flavor == FnFlavor::Ghost;
     let mut params = vec![];

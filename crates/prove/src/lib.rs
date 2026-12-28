@@ -77,7 +77,7 @@ pub struct Prover<'p> {
 }
 
 fn bounds_of(p: &Program, def: DefId) -> Vec<Bound> {
-    p.fns.get(&def).map_or(vec![], |s| s.generics.bounds.clone())
+    p.fns.get(&def).map_or(vec![], |s| s.generics.bounds.to_vec())
 }
 fn promising_params(p: &Program, bounds: &[Bound]) -> Vec<u32> {
     let mut open = vec![];

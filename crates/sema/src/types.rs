@@ -7,7 +7,7 @@ use crate::infer::{Fresh, Kind};
 use crate::resolve::LARGEST;
 use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
-use dream_base::{Diag, Span, Symbol, sym};
+use dream_base::{Seldom, Diag, Span, Symbol, sym};
 use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind, intern_tys};
 use std::cell::RefCell;
 
@@ -755,8 +755,9 @@ impl Cx<'_> {
             .declared_generics(d)
             .iter()
             .map(|p| dream_thir::GenericParam { name: p.name.sym, kind: if p.const_ty.is_some() { GenericKind::Const(Ty::USIZE) } else { GenericKind::Type }, at: dream_thir::Written(p.name.span), is_named: true })
-            .collect();
-        Generics { params, parent_count: 0, bounds: vec![] }
+            .collect::<Vec<_>>()
+            .into();
+        Generics { params, parent_count: 0, bounds: Seldom::NOTHING }
     }
 
     pub fn lower_bound(&self, a: &Ast, env: TyEnv, me: Ty, t: ast::TyId, s: &mut Sink) -> Option<TraitRef> {

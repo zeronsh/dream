@@ -51,7 +51,7 @@ impl Checker<'_> {
             (TyKind::Param(..), Some(ft)) => Ty::func_like(ft.kind, ft.params, ft.ret, ft.needs, ft.fails, ft.from, ft.like),
             _ => q.ty,
         };
-        self.declared_here(def, q.name.to_string(), (q.silent, into), ty)
+        self.declared_here(def, q.name.to_string(), (sig.silent_ends(i), into), ty)
     }
     fn declared_here(&self, def: DefId, name: String, (ends, into): ([Span; 2], u32), ty: Ty) -> Option<Silent> {
         let at = ends[(into == Origin::ERROR) as usize];
@@ -204,7 +204,10 @@ impl Checker<'_> {
         };
         let is_fine = b.exprs.iter().all(|e| match e.kind {
             ExprKind::Adt { variant, fields, .. } => b.field_inits[fields].iter().all(|f| field(e.ty, variant, f.field).is_none_or(|silent| look(silent, f.value))),
-            ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, args, .. } => self.p.sig(def).params.iter().zip(&b.args[args]).all(|(q, a)| look(q.silent, a.value)),
+            ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, args, .. } => {
+                let sig = self.p.sig(def);
+                (0..sig.params.len()).zip(&b.args[args]).all(|(i, a)| look(sig.silent_ends(i), a.value))
+            }
             ExprKind::Assign { place, value } => match b.exprs[place].kind {
                 ExprKind::Field(of, i) => field(b.exprs[of].ty, 0, i).is_none_or(|silent| look(silent, value)),
                 _ => true,
@@ -233,7 +236,7 @@ impl Checker<'_> {
             _ if silent_type(t, into).is_none() => true,
             ExprKind::Local(l) => match b.params.iter().position(|q| *q == l) {
                 Some(i) => {
-                    let ends = self.p.fns.get(&def).and_then(|f| f.params.get(i)).map(|q| q.silent[(into == Origin::ERROR) as usize]);
+                    let ends = self.p.fns.get(&def).map(|f| f.silent_ends(i)[(into == Origin::ERROR) as usize]);
                     ends.is_some_and(|at| !at.is_none() && self.all_take_nothing(at, into))
                 }
                 None => {

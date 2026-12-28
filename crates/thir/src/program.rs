@@ -3,7 +3,7 @@ use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
 use dream_base::packages::{GivesBack, Worlds};
-use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
+use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Seldom, Span, Symbol, newtype_index, sym};
 use dream_base::lock::Lock;
 use std::sync::Arc;
 
@@ -212,9 +212,9 @@ impl ImplCache {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Generics {
-    pub params: Vec<GenericParam>,
+    pub params: Seldom<Vec<GenericParam>>,
     pub parent_count: u32,
-    pub bounds: Vec<Bound>,
+    pub bounds: Seldom<Vec<Bound>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenericParam {
@@ -389,9 +389,10 @@ pub struct FnSig {
     pub written: Ty,
     pub generator: Option<Ty>,
     pub needs: Box<[Ty]>,
-    pub shared: Box<[Ty]>,
-    pub fails: Box<[Ty]>,
-    pub from: Box<[Origin]>,
+    pub shared: Seldom<Vec<Ty>>,
+    pub fails: Seldom<Vec<Ty>>,
+    pub from: Seldom<Vec<Origin>>,
+    pub silent: Seldom<Vec<(u32, [Span; 2])>>,
     pub inline: InlineHint,
     pub cold: bool,
     pub folded: bool,
@@ -407,11 +408,14 @@ pub struct FnSig {
     pub has_body: bool,
     pub has_contracts: bool,
     pub checked: bool,
-    pub only_with: Box<[DefId]>,
+    pub only_with: Seldom<Vec<DefId>>,
     pub c: Option<CFn>,
     pub place: Option<Box<(Symbol, u64)>>,
 }
 impl FnSig {
+    pub fn silent_ends(&self, param: usize) -> [Span; 2] {
+        self.silent.iter().find(|s| s.0 as usize == param).map_or([Span::NONE; 2], |s| s.1)
+    }
     pub fn ends(&self) -> bool {
         let mut calls = |t: Ty| matches!(t.kind(), TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. });
         self.ret == Ty::NEVER && self.fails.is_empty() && !self.params.iter().any(|p| p.ty.any(&mut calls))
@@ -436,7 +440,6 @@ pub struct Param {
     pub mode: Mode,
     pub ty: Ty,
     pub default: Option<DefId>,
-    pub silent: [Span; 2],
 }
 
 #[derive(Clone, Debug, Default)]

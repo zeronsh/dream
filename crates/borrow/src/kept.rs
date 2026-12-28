@@ -24,7 +24,7 @@ impl Borrow<'_> {
         if p.is_trusted(def) && sig.from.iter().any(|o| o.is_filled()) {
             return;
         }
-        let mut left = sig.generics.bounds.clone();
+        let mut left = sig.generics.bounds.to_vec();
         let is_said_of = |of: Ty| sig.params.iter().enumerate().any(|(i, q)| Origin::asks(&sig.from, i) && q.ty.any(&mut |t| t == of));
         for ask in body.asks.iter().filter(|a| !is_said_of(a.bound.ty)) {
             let rest: Vec<Bound> = left.iter().filter(|b| **b != ask.bound).copied().collect();

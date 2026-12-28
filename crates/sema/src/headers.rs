@@ -7,7 +7,7 @@ use crate::uses::{Reader, read_by};
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, TokenKind, TyKind as A};
 use dream_base::par::par_map;
-use dream_base::{Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
+use dream_base::{Seldom, Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -247,7 +247,7 @@ impl Cx<'_> {
             ItemKind::Trait { generics, supers, items } => {
                 self.without_callbacks(a, generics, diags);
                 let me = Ty::param(0, sym::SELF_TYPE);
-                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers), is_named: true }], parent_count: 0, bounds: vec![] };
+                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers), is_named: true }].into(), parent_count: 0, bounds: Seldom::NOTHING };
                 let mut g = self.generics(a, src.scope, Some(&base), generics, (Some(me), &[]), &[], diags);
                 g.parent_count = 0;
                 let own: Vec<Ty> = g.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
@@ -314,7 +314,7 @@ impl Cx<'_> {
             ItemKind::Law { params, .. } => {
                 find_twice(&a.params[params], diags);
                 let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
-                let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None, silent: [Span::NONE; 2] }).collect();
+                let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
                 let sampled = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::SAMPLED);
                 Head::Law(FnSig { params: ps, ret: if sampled { Ty::BOOL } else { Ty::UNIT }, flavor: FnFlavor::Ghost, ..plain_sig() })
             }
@@ -348,7 +348,7 @@ impl Cx<'_> {
             && let Some(x) = self.p.adts.get(&owner)
         {
             let me = Ty::adt(owner, &g.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect::<Vec<_>>());
-            let param = |name: Symbol, ty: Ty| Param { name, mode: Mode::Read, ty, default: None, silent: [Span::NONE; 2] };
+            let param = |name: Symbol, ty: Ty| Param { name, mode: Mode::Read, ty, default: None };
             let params = [param(sym::SELF_VALUE, me)].into_iter().chain(x.variants[0].fields.iter().map(|f| param(f.name, f.ty))).collect();
             return Head::Fn(FnSig { generics: g.clone(), params, ret: Ty::BOOL, flavor: FnFlavor::Ghost, has_body: false, has_contracts: true, ..plain_sig() }, None);
         }
@@ -607,7 +607,7 @@ impl Cx<'_> {
         let mut g = self.generics(a, src.scope, parent, f.generics, (self_ty, self.own_assoc(d)), &errors, diags);
         let mut params: Vec<Param> = Vec::with_capacity(f.params.len());
         let mut has_self = false;
-        let mut implicit = vec![];
+        let (mut implicit, mut silent) = (vec![], vec![]);
         find_twice(&a.params[f.params], diags);
         for (i, p) in a.params[f.params].iter().enumerate() {
             let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
@@ -646,7 +646,10 @@ impl Cx<'_> {
                 implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty), at: Written(p.name.span), is_named: false });
                 ty = Ty::param(at, p.name.sym);
             }
-            params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied(), silent: if p.from.is_empty() { crate::from::ends_of_silent_callback(a, p.ty) } else { [Span::NONE; 2] } });
+            if p.from.is_empty() {
+                silent.extend(Some((params.len() as u32, crate::from::ends_of_silent_callback(a, p.ty))).filter(|s| s.1 != [Span::NONE; 2]));
+            }
+            params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied() });
         }
         g.params.extend(implicit);
         let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
@@ -712,6 +715,7 @@ impl Cx<'_> {
             shared: shared.into(),
             fails: fails.into(),
             from: from.into(),
+            silent: silent.into(),
             has_body: f.body.is_some() || !f.body_tokens.is_empty(),
             has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
             ..plain_sig()
@@ -740,7 +744,7 @@ impl Cx<'_> {
                 }
                 sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
-                sym::ONLY_WITH if self.comes_with_the_compiler(d) => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
+                sym::ONLY_WITH if self.comes_with_the_compiler(d) => sig.only_with = self.companions(a, src.scope, it, f, at, diags).into(),
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
                     let (symbol, system) = given();
@@ -813,18 +817,18 @@ impl Cx<'_> {
         (sig, opaque)
     }
 
-    fn companions(&self, a: &Ast, scope: ScopeId, it: &ast::Item, f: ast::FnDecl, at: &ast::Attr, diags: &mut Vec<Diag>) -> Box<[DefId]> {
+    fn companions(&self, a: &Ast, scope: ScopeId, it: &ast::Item, f: ast::FnDecl, at: &ast::Attr, diags: &mut Vec<Diag>) -> Vec<DefId> {
         let has_body = f.body.is_some() || !f.body_tokens.is_empty();
         let says_nothing = f.ret.is_none() && f.fails.is_empty() && f.ensures.is_empty() && has_body && f.flavor == ast::FnFlavor::Normal;
         if !says_nothing || a.params[f.params].iter().any(|p| p.mode == ast::Mode::Move) || a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::FOREIGN) {
             diags.push(Diag::error("E0104", at.span, "only a function that gives and promises nothing can be `@only_with` others").note("a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters"));
-            return Box::default();
+            return vec![];
         }
         let named = |e: &ast::ExprId| if let ExprKind::Path(p) = a.exprs[*e].kind { Some(p) } else { None };
         let paths: Vec<Option<ast::Path>> = a.expr_lists[at.args].iter().map(named).collect();
         if paths.is_empty() || paths.contains(&None) {
             diags.push(Diag::error("E0104", at.span, "`@only_with` takes the names of functions, as in `@only_with(pop_up, ask)`"));
-            return Box::default();
+            return vec![];
         }
         let env = TyEnv { scope, generics: &EMPTY, self_ty: None, assoc: &[] };
         paths.into_iter().flatten().filter_map(|p| self.function_named(a, env, p, "`@only_with` takes the names of functions that stand in modules", diags)).collect()
@@ -1188,7 +1192,7 @@ impl Cx<'_> {
         }
         for (m, c) in more {
             let s = self.p.fns.get_mut(&m).unwrap();
-            let mut all = std::mem::take(&mut s.from).into_vec();
+            let mut all = s.from.to_vec();
             all.push(c);
             all.sort_unstable();
             s.from = all.into();
@@ -1683,7 +1687,7 @@ pub fn mode_words(m: Mode) -> &'static str {
     }
 }
 
-pub static EMPTY: Generics = Generics { params: vec![], parent_count: 0, bounds: vec![] };
+pub static EMPTY: Generics = Generics { params: Seldom::NOTHING, parent_count: 0, bounds: Seldom::NOTHING };
 
 pub fn plain_sig() -> FnSig {
     FnSig {
@@ -1695,9 +1699,10 @@ pub fn plain_sig() -> FnSig {
         written: Ty::UNIT,
         generator: None,
         needs: Box::default(),
-        shared: Box::default(),
-        fails: Box::default(),
-        from: Box::default(),
+        shared: Seldom::NOTHING,
+        fails: Seldom::NOTHING,
+        from: Seldom::NOTHING,
+        silent: Seldom::NOTHING,
         inline: InlineHint::Auto,
         cold: false,
         folded: false,
@@ -1713,7 +1718,7 @@ pub fn plain_sig() -> FnSig {
         has_body: true,
         has_contracts: false,
         checked: false,
-        only_with: Box::default(),
+        only_with: Seldom::NOTHING,
         c: None,
         place: None,
     }

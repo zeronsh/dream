@@ -78,6 +78,9 @@ where
         (**self).into_iter()
     }
 }
+impl<T> Seldom<T> {
+    pub const NOTHING: Seldom<T> = Seldom(None);
+}
 impl Seldom<BitSet> {
     #[inline]
     pub fn remove(&mut self, i: usize) {

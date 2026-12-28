@@ -90,7 +90,7 @@ impl Printer<'_> {
                 let _ = write!(self.o, " -> {}", p.ty_str(s.ret));
                 self.o += &self.origins(&s.from, Origin::RESULT);
             }
-            for (w, l) in [("needs", &s.needs), ("fails", &s.fails)] {
+            for (w, l) in [("needs", &s.needs[..]), ("fails", &s.fails[..])] {
                 if !l.is_empty() {
                     let _ = write!(self.o, " {w} {}", l.iter().map(|t| if s.shared.contains(t) { format!("shared {}", p.ty_str(*t)) } else { p.ty_str(*t) }).collect::<Vec<_>>().join(", "));
                 }
