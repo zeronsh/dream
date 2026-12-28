@@ -318,7 +318,8 @@ pub fn means_the_same_here(m: &Module) -> bool {
 fn sees_addresses(m: &Module) -> bool {
     m.bodies.iter().flatten().any(|f| {
         let mut numbers = vec![false; f.values.len()];
-        let mut seen = false;
+        let global = |v: Value| if let Some(Inst::GlobalAddr(g, _)) = f.def_inst(v) { Some(g) } else { None };
+        let mut seen = f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Store(v, to, ..) if global(v).is_some() && global(v) == global(to)));
         for _ in 0..2 {
             for b in f.blocks.iter() {
                 for i in &b.insts {
