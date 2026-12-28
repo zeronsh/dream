@@ -17,6 +17,7 @@ const MOST_LOOKED_AT: usize = 4000;
 const MOST_ASKED: usize = 24;
 const MOST_ASKED_FOR_ALL: usize = 80;
 const MOST_LOOKS: usize = 3000;
+const DEEPEST_LOOK: usize = 100;
 const MOST_BETWEEN: u32 = 8;
 
 type Needs = Vec<(Value, bool)>;
@@ -38,6 +39,7 @@ struct Ahead<'a> {
     limits: &'a [(u32, i64)],
     facts: Vec<Fact>,
     looks: usize,
+    deep: usize,
     ranges: FxHashMap<(Value, bool), Option<Range>>,
     made: FxHashMap<Inst, Value>,
 }
@@ -304,14 +306,16 @@ impl Ahead<'_> {
         }
         self.ranges.insert((v, signed), None);
         self.looks += 1;
-        if self.looks > MOST_LOOKS {
+        if self.looks > MOST_LOOKS || self.deep == DEEPEST_LOOK {
             return None;
         }
+        self.deep += 1;
         let r = match self.copied(v) {
             Some(v) => Some(Range { lo: v, hi: v, needs: vec![] }),
             None => self.range_of(v, signed),
         };
         let r = if self.same.is_some() && self.is_inside(v) { self.refined(v, r, signed) } else { r };
+        self.deep -= 1;
         self.ranges.insert((v, signed), r.clone());
         r
     }
@@ -738,7 +742,7 @@ fn plan(f: &mut Function, n: &Nest, l: LoopId, asks_perhaps: bool) -> Option<Pla
         if is_sure { surely.extend(own) } else { perhaps.extend(own) }
     }
     let inside = marked(f, blocks);
-    let mut a = Ahead { e: Emit::new(f, Span::NONE), n, inside: &inside, same: None, limits: &[], facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
+    let mut a = Ahead { e: Emit::new(f, Span::NONE), n, inside: &inside, same: None, limits: &[], facts: vec![], looks: 0, deep: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
     let mut out = Plan { gone: vec![], needs: vec![], emitted: vec![] };
     for i in surely {
         if let Some(needs) = asked(&mut a, i) {
@@ -893,7 +897,7 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
         f.successors(*b, |t| leaves |= !inside[t.block.0 as usize]);
         leaves
     }).collect();
-    let mut a = Ahead { e: Emit::new(f, Span::NONE), n: &n, inside: &inside, same: Some(&same), limits, facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
+    let mut a = Ahead { e: Emit::new(f, Span::NONE), n: &n, inside: &inside, same: Some(&same), limits, facts: vec![], looks: 0, deep: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
     a.facts = a.facts_on_the_way(first, Function::ENTRY);
     let (mut gone, mut needs): (Vec<InstId>, Needs) = (vec![], vec![]);
     let mut is_certain = true;

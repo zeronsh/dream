@@ -1,0 +1,264 @@
+
+func @shader(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias, v3: i32) {
+  slot s0 4 align 4
+  slot s1 8 align 4
+b0:
+  v4 = load.i32 v0 + 0 align 4
+  v5 = load.i32 v0 + 4 align 4
+  v6 = load.i32 v0 + 8 align 4
+  v7 = load.i32 v0 + 12 align 4
+  v8 = load.i32 v0 + 16 align 4
+  v9 = load.i32 v0 + 20 align 4
+  v10 = load.i32 v0 + 24 align 4
+  v11 = load.i32 v0 + 28 align 4
+  v12 = cmp.uge v3, v8
+  br v12, b1, b2
+b1:
+  ret
+b2:
+  v13 = slotaddr s0+0
+  v14 = iconst.i32 0
+  store v14, v13 + 0 align 4
+  v15 = slotaddr s1+0
+  store v4, v15 + 0 align 4
+  store v5, v15 + 4 align 4
+  v16 = iconst.i32 1
+  v17 = umax v6, v16
+  v18 = udiv v3, v17
+  v19 = urem v3, v17
+  v20 = iconst.i32 0
+  v21 = cmp.ne v9, v20
+  br v21, b3, b4(v20)
+b3:
+  v23 = udiv v10, v9
+  jump b4(v23)
+b4(v22: i32):
+  v24 = umin v7, v8
+  v25 = slotaddr s0+0
+  v26 = load.i32 v25 + 0 align 4
+  v27 = add v26, v24
+  store v27, v25 + 0 align 4
+  v28 = iconst.i32 1
+  v29 = shl v6, v28
+  v30 = zext.i64 v6
+  v31 = iconst.i64 4294967295
+  v32 = add v30, v31
+  v33 = iconst.i32 -1
+  v34 = add v29, v33
+  v35 = cmp.ult v34, v6
+  br v35, b5, b6(v24)
+b5:
+  v37 = iconst.i32 2
+  v38 = urem v24, v37
+  v39 = slotaddr s1+0
+  v40 = zext.i64 v38
+  v41 = addr v39 + v40 * 4 + 0
+  v42 = load.i32 v41 + 0 align 4
+  v43 = iconst.i32 8
+  v44 = umin v8, v43
+  v45 = iconst.i32 3
+  v46 = and v44, v45
+  v47 = iconst.i32 1
+  v48 = shl v47, v46
+  v49 = sub v48, v47
+  v50 = and v11, v49
+  v51 = and v49, v22
+  v52 = shl v51, v46
+  v53 = or v50, v52
+  v54 = umin v53, v24
+  v55 = slotaddr s0+0
+  v56 = load.i32 v55 + 0 align 4
+  v57 = ck.uadd v56, v54
+  store v57, v55 + 0 align 4
+  jump b6(v9)
+b6(v36: i32):
+  v58 = iconst.i32 0
+  v59 = add v29, v58
+  v60 = cmp.ult v59, v6
+  br v60, b7, b8(v36)
+b7:
+  v62 = mul v36, v36
+  v63 = umin v62, v24
+  v64 = slotaddr s0+0
+  v65 = load.i32 v64 + 0 align 4
+  v66 = ck.uadd v65, v63
+  store v66, v64 + 0 align 4
+  v67 = cmp.ult v63, v6
+  v68 = cmp.ne v6, v63
+  v69 = and v67, v68
+  v70 = iconst.i32 1
+  v71 = select v69, v70, v22
+  v72 = slotaddr s0+0
+  v73 = load.i32 v72 + 0 align 4
+  v74 = add v73, v71
+  store v74, v72 + 0 align 4
+  jump b8(v24)
+b8(v61: i32):
+  v75 = cmp.ult v24, v61
+  br v75, b9, b10
+b9:
+  v77 = iconst.i32 1
+  v78 = iconst.i32 2
+  v79 = shl v77, v78
+  v80 = zext.i64 v7
+  v81 = iconst.i32 0
+  v82 = add v79, v81
+  v83 = cmp.ult v82, v7
+  v85 = iconst.i32 8
+  br v83, b12, b13(v85)
+b10:
+  v150 = zext.i64 v8
+  v151 = zext.i64 v4
+  v152 = cmp.ult v150, v151
+  check.bounds v152
+  v153 = addr v2 + v150 * 4 + 0
+  store v22, v153 + 0 align 4
+  v154 = iconst.i32 0
+  v155 = cmp.ne v18, v154
+  check.divzero v155
+  v156 = urem v22, v18
+  v157 = zext.i64 v156
+  v158 = zext.i64 v4
+  v159 = cmp.ult v157, v158
+  check.bounds v159
+  v160 = addr v2 + v157 * 4 + 0
+  store v4, v160 + 0 align 4
+  v161 = cmp.ult v24, v3
+  br v161, b21, b22
+b11(v76: i32):
+  v195 = slotaddr s0+0
+  v196 = load.i32 v195 + 0 align 4
+  v197 = zext.i64 v3
+  v198 = cmp.ult v3, v4
+  check.bounds v198
+  v199 = addr v2 + v197 * 4 + 0
+  store v196, v199 + 0 align 4
+  ret
+b12:
+  v86 = iconst.i32 0
+  v87 = cmp.ne v36, v86
+  check.divzero v87
+  v88 = urem v82, v36
+  v89 = slotaddr s0+0
+  v90 = load.i32 v89 + 0 align 4
+  v91 = add v90, v88
+  store v91, v89 + 0 align 4
+  jump b13(v8)
+b13(v84: i32):
+  v92 = iconst.i32 2
+  v93 = add v79, v92
+  v94 = cmp.ult v93, v7
+  br v94, b14, b15(v8)
+b14:
+  v96 = iconst.i32 4
+  v97 = umin v9, v96
+  v98 = iconst.i32 3
+  v99 = and v97, v98
+  v100 = iconst.i32 1
+  v101 = shl v100, v99
+  v102 = sub v101, v100
+  v103 = iconst.i32 1
+  v104 = and v24, v102
+  v105 = and v102, v22
+  v106 = shl v105, v103
+  v107 = or v104, v106
+  v108 = iconst.i32 1
+  v109 = cmp.ult v108, v3
+  v110 = select v109, v61, v107
+  v111 = cmp.ult v10, v6
+  v112 = cmp.ne v6, v10
+  v113 = or v111, v112
+  v114 = iconst.i32 7
+  v115 = select v113, v114, v110
+  jump b15(v115)
+b15(v95: i32):
+  v116 = iconst.i32 2
+  v117 = urem v36, v116
+  v118 = slotaddr s1+0
+  v119 = zext.i64 v117
+  v120 = addr v118 + v119 * 4 + 0
+  store v84, v120 + 0 align 4
+  v121 = iconst.i32 4
+  v122 = ck.uadd v79, v121
+  v123 = cmp.ult v122, v7
+  br v123, b16, b17(v36)
+b16:
+  v125 = iconst.i32 2
+  v126 = urem v9, v125
+  v127 = slotaddr s1+0
+  v128 = zext.i64 v126
+  v129 = addr v127 + v128 * 4 + 0
+  v130 = load.i32 v129 + 0 align 4
+  v131 = slotaddr s0+0
+  v132 = load.i32 v131 + 0 align 4
+  v133 = add v132, v10
+  store v133, v131 + 0 align 4
+  jump b17(v3)
+b17(v124: i32):
+  v134 = cmp.ult v124, v84
+  br v134, b18, b19
+b18:
+  v136 = slotaddr s0+0
+  v137 = load.i32 v136 + 0 align 4
+  v138 = add v137, v7
+  store v138, v136 + 0 align 4
+  v139 = iconst.i32 16
+  v140 = ck.sadd v139, v10
+  v141 = iconst.i32 2
+  v142 = ck.sadd v141, v61
+  v143 = ck.uadd v140, v142
+  v144 = slotaddr s0+0
+  v145 = load.i32 v144 + 0 align 4
+  v146 = add v145, v143
+  store v146, v144 + 0 align 4
+  v147 = ck.smul v61, v84
+  jump b20(v147)
+b19:
+  v148 = cmp.ule v95, v84
+  v149 = select v148, v8, v61
+  jump b20(v149)
+b20(v135: i32):
+  jump b11(v18)
+b21:
+  v163 = iconst.i32 0
+  v164 = cmp.ne v8, v163
+  check.divzero v164
+  v165 = urem v24, v8
+  v166 = iconst.i32 0
+  v167 = cmp.ne v19, v166
+  check.divzero v167
+  v168 = urem v165, v19
+  v169 = iconst.i32 3
+  v170 = and v11, v169
+  v171 = iconst.i32 1
+  v172 = shl v171, v170
+  v173 = sub v172, v171
+  v174 = and v165, v173
+  v175 = ck.umul v168, v174
+  v176 = sext.i64 v175
+  v177 = zext.i64 v4
+  v178 = cmp.ult v176, v177
+  check.bounds v178
+  v179 = addr v1 + v176 * 4 + 0
+  v180 = load.i32 v179 + 0 align 4
+  v181 = cmp.ule v24, v175
+  v182 = select v181, v175, v180
+  jump b23(v19)
+b22:
+  v183 = iconst.i32 7
+  v184 = ck.uadd v156, v183
+  v185 = cmp.ult v156, v24
+  v186 = cmp.ne v24, v156
+  v187 = or v185, v186
+  v188 = select v187, v36, v184
+  v189 = slotaddr s0+0
+  v190 = load.i32 v189 + 0 align 4
+  v191 = ck.uadd v190, v188
+  store v191, v189 + 0 align 4
+  v192 = ck.usub v5, v61
+  jump b23(v192)
+b23(v162: i32):
+  v193 = cmp.sge v11, v9
+  v194 = select v193, v22, v19
+  jump b11(v194)
+}

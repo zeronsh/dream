@@ -604,3 +604,10 @@ fn shaders_that_ask_ahead_do_the_same() {
 fn shaders_that_ask_before_their_loops_do_the_same() {
     all_do_the_same(true);
 }
+
+#[test]
+fn numbers_that_are_known_from_each_other_need_little_stack() {
+    let mut m = dream_ir::parse::parse_module(include_str!("data/numbers_in_a_circle.ir")).unwrap();
+    simplified(&mut m);
+    verify::module(&m).unwrap();
+}
