@@ -899,9 +899,10 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let mut noticed = dream_borrow::Answers::default();
     let looked_at = with(unfinished);
     program.forget_what_rests_on(&looked_at, is_reshaped);
+    let not_looked_at = proofs.not_looked_at_for(left_out_before);
     let prove = |program: &dream_thir::Program, left_out: &[DefId]| {
         let cache = store.map(Proofs);
-        proofs.redo(program, &[&with(left_out)[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|p| p as _), Some(trails))
+        proofs.redo(program, &[&with(left_out)[..], left_out_before, &not_looked_at].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|p| p as _), Some(trails))
     };
     let ahead = std::cell::Cell::new(None);
     let judged = judge.bodies(

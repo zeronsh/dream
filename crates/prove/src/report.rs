@@ -8,6 +8,7 @@ use crate::smt::Model;
 use crate::world::World;
 use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
+use dream_thir::reads::Read;
 use dream_thir::*;
 
 const BOUND: [&str; 4] = ["i", "j", "k", "m"];
@@ -303,6 +304,17 @@ fn has_no_bounds(o: &Ops, f: &Failure) -> Option<(DefId, IntTy)> {
         }
     }
     None
+}
+
+impl crate::Kept {
+    pub fn not_looked_at_for(&self, left_out: &[DefId]) -> Vec<DefId> {
+        if left_out.is_empty() {
+            return vec![];
+        }
+        let reads: Vec<Read> = left_out.iter().flat_map(|d| [Read::body(*d), Read::summary(*d)]).collect();
+        let nodes = self.settled.closures_with(&reads);
+        self.known.iter().filter(|k| nodes.contains(&k.0)).map(|k| k.1).collect()
+    }
 }
 
 pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag {

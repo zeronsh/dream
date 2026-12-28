@@ -2829,7 +2829,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 54] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 55] = [(
+    "a function lacks what it must prove, which is told once an error in a function it rests on is gone",
+    "trait Card {\n    fn made(key: u64) -> Self\n        needs Alloc\n    fn key(self) -> u64\n}\nimpl Card for Vec<u64> {\n    fn made(key: u64) -> Vec<u64>\n        needs Alloc\n    {\n    }\n    fn key(self) -> u64 { 3 }\n}\nfn at(xs: [u64], i: usize) -> u64\n    requires i < xs.len\n{\n    xs[i]\n}\nfn nth<T: Card>(x: T, xs: [u64], i: usize) -> u64 {\n    at(xs, i) + x.key() % 3\n}\nfn main()\n    needs Alloc, Out\n{\n    let v: Vec<u64> = [3]\n    let n = nth<Vec<u64>>(v, [1, 2, 3], 7)\n    Out.println(\"{n}\")\n}\n",
+    "trait Card {\n    fn made(key: u64) -> Self\n        needs Alloc\n    fn key(self) -> u64\n}\nimpl Card for Vec<u64> {\n    fn made(key: u64) -> Vec<u64>\n        needs Alloc\n    {\n        [key, 1]\n    }\n    fn key(self) -> u64 { 3 }\n}\nfn at(xs: [u64], i: usize) -> u64\n    requires i < xs.len\n{\n    xs[i]\n}\nfn nth<T: Card>(x: T, xs: [u64], i: usize) -> u64 {\n    at(xs, i) + x.key() % 3\n}\nfn main()\n    needs Alloc, Out\n{\n    let v: Vec<u64> = [3]\n    let n = nth<Vec<u64>>(v, [1, 2, 3], 7)\n    Out.println(\"{n}\")\n}\n",
+), (
     "the check of trusted code asks for a constant that was left out for its errors",
     "@trusted\n\nfn first() {}\n\n@trusted\nconst ROOM: usize = 1 << 25\n\nfn main()\n    needs Out, Alloc\n{\n    let p = Alloc.alloc(ROOM, 16)\n    p.add(20_000_000).store(5)\n    Out.println(\"{p.add(20_000_001).load()}\")\n}\n",
     "@trusted\n\nfn first() {}\n\nconst ROOM: usize = 1 << 25\n\nfn main()\n    needs Out, Alloc\n{\n    let p = Alloc.alloc(ROOM, 16)\n    p.add(20_000_000).store(5)\n    Out.println(\"{p.add(20_000_001).load()}\")\n}\n",
