@@ -1941,8 +1941,26 @@ impl Simplifier<'_> {
         if t.is_vector() {
             return None;
         }
+        if cc == Fcc::Lt {
+            for (chosen, other, is_first) in [(a, b, true), (b, a, false)] {
+                if let Inst::Select(c, x, y) = self.def(chosen)
+                    && y == other
+                    && self.asks_less(c, if is_first { (x, other) } else { (other, x) })
+                {
+                    return Some(c);
+                }
+            }
+        }
         let (x, y) = (self.kf(a)?, self.kf(b)?);
         Some(self.konst(ty, fold::fcmp(cc, t, x, y) as u64))
+    }
+
+    fn asks_less(&self, c: Value, pair: (Value, Value)) -> bool {
+        match self.def(c) {
+            Inst::Fcmp(Fcc::Lt, x, y) => (x, y) == pair,
+            Inst::Bin(BinOp::And, x, y) => [x, y].iter().any(|v| self.asks_less(*v, pair)),
+            _ => false,
+        }
     }
 
     fn selects(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {

@@ -806,6 +806,16 @@ impl<'a> Simplifier<'a> {
             self.f.blocks[b].term = t;
         }
         match list {
+            Term::Jump(t) => {
+                for k in 0..t.args.len() {
+                    if let Inst::Select(c, x, y) = self.def(self.f.vals[t.args][k])
+                        && let Some(way) = self.truth(c)
+                    {
+                        self.f.vals[t.args][k] = if way { x } else { y };
+                        self.changed = true;
+                    }
+                }
+            }
             Term::Br { cond, then, els, hint } => {
                 let mut c = self.find(cond);
                 let (mut then, mut els, mut hint) = (then, els, hint);
@@ -817,6 +827,16 @@ impl<'a> Simplifier<'a> {
                         Hint::Unlikely => Hint::Likely,
                         Hint::None => Hint::None,
                     };
+                }
+                for (way, t) in [(true, then), (false, els)] {
+                    for k in 0..t.args.len() {
+                        if let Inst::Select(d, x, y) = self.def(self.f.vals[t.args][k])
+                            && d == c
+                        {
+                            self.f.vals[t.args][k] = if way { x } else { y };
+                            self.changed = true;
+                        }
+                    }
                 }
                 let same = then.block == els.block && {
                     let (x, y) = (&self.f.vals[then.args], &self.f.vals[els.args]);
