@@ -458,6 +458,8 @@ fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
             let tree = format!("tree{round}");
             t.write(&tree, &pieces(round % PIECES, 1));
             t.built(&tree, &[["--debug", "--release"][round % 2]]);
+            t.write(&tree, &pieces(round % PIECES, 2));
+            assert!(t.build(&tree, &[["--debug", "--release"][round % 2]]).env("DREAM_REFRESH", "always").status().unwrap().success());
             let began = std::time::Instant::now();
             while began.elapsed().as_secs() < 60 && t.states(&tree).len() != 1 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -470,6 +472,38 @@ fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
     assert!(!places.is_empty() || !dream_base::kept::reads_in_parts(), "nobody was seen that packs a state");
     assert!(places.iter().all(|p| p.starts_with("cache")), "{places:?}");
     let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn a_project_may_be_renamed_and_deleted_while_its_next_state_is_prepared() {
+    let t = Trees::new("goes-away");
+    let is_prepared = || {
+        let folders = std::fs::read_dir(t.root.join("cache/dream/states")).into_iter().flatten().flatten().filter_map(|e| std::fs::read_dir(e.path()).ok());
+        folders.flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "next"))
+    };
+    let mut waited = vec![];
+    for round in 0..8 {
+        let (tree, moved) = (format!("tree{round}"), t.root.join(format!("moved{round}")));
+        t.write(&tree, &pieces(round, 1));
+        let checked = t.build(&tree, &[]).output().unwrap();
+        assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+        let own = t.root.join(&tree);
+        for goes in [&|| std::fs::rename(&own, &moved) as std::io::Result<()>, &|| std::fs::remove_dir_all(&moved)] as [&dyn Fn() -> std::io::Result<()>; 2] {
+            let first = goes();
+            let mut last = first.as_ref().map_or_else(|e| Err(e.to_string()), |()| Ok(()));
+            while last.is_err() && is_prepared() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                last = goes().map_err(|e| e.to_string());
+            }
+            if !is_prepared() && let Err(e) = &first {
+                waited.push(format!("{tree}: {e}"));
+            }
+        }
+        assert!(!own.exists());
+    }
+    states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+    let _ = std::fs::remove_dir_all(&t.root);
+    assert!(waited.is_empty(), "a project went only when its next state was done: {waited:?}");
 }
 
 #[test]

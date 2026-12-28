@@ -1,3 +1,4 @@
+use crate::located::Located;
 use super::Facts;
 use crate::image::Zone;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -439,7 +440,7 @@ impl Facts {
     pub fn of(path: &Path) -> Result<Facts> {
         const ONLY_FACTS: u32 = 0x80;
         const FOLDERS_TOO: u32 = 0x0200_0000;
-        Facts::of_file(&File::options().access_mode(ONLY_FACTS).custom_flags(FOLDERS_TOO).open(path)?)
+        Facts::of_file(&File::options().access_mode(ONLY_FACTS).custom_flags(FOLDERS_TOO).open(path.located())?)
     }
     pub fn of_file(file: &File) -> Result<Facts> {
         const A_FOLDER: u32 = 0x10;
@@ -473,7 +474,7 @@ impl Facts {
 }
 
 pub fn open_plain(path: &Path) -> Result<File> {
-    File::open(path)
+    File::open(path.located())
 }
 
 pub fn wide(text: &OsStr) -> Vec<u16> {
@@ -554,7 +555,7 @@ pub fn folder_of_libraries() -> Option<PathBuf> {
 pub fn whole(path: &Path) -> Result<PathBuf> {
     const AS_IT_IS: &str = "//?/";
     const OF_A_SERVER: &str = "//?/UNC/";
-    let whole = shown(&path.canonicalize()?);
+    let whole = shown(&path.located().canonicalize()?);
     let Some(text) = whole.to_str() else { return Ok(whole) };
     Ok(match (text.strip_prefix(OF_A_SERVER), text.strip_prefix(AS_IT_IS)) {
         (Some(rest), _) => PathBuf::from(format!("//{rest}")),

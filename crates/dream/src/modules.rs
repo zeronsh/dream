@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use dream_base::Text;
 use dream_ast::{Ast, FileIdOpt, Sheet, Item, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
@@ -32,7 +33,7 @@ pub fn folder_on_disk() -> Option<PathBuf> {
 pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
     let name = embedded.strip_prefix("std").ok()?;
     let directory = folder_on_disk()?;
-    if !directory.is_dir() {
+    if !directory.located().is_dir() {
         let new = directory.with_extension(std::process::id().to_string());
         for m in MODULES {
             let file = new.join(Path::new(m.path).strip_prefix("std").ok()?);
@@ -43,11 +44,11 @@ pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
             let _ = std::fs::remove_dir_all(&new);
         }
     }
-    Some(directory.join(name)).filter(|f| f.is_file())
+    Some(directory.join(name)).filter(|f| f.located().is_file())
 }
 
 pub fn is_other_std(directory: &Path) -> bool {
-    MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name)).is_ok_and(|t| t != m.text) || !directory.join(name).exists()))
+    MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name).located()).is_ok_and(|t| t != m.text) || !directory.join(name).located().exists()))
 }
 
 const READ_AT_MOST: usize = 4;
@@ -67,7 +68,7 @@ pub use dream_base::package::{FileState, Package, Stamp};
 
 pub fn proven_by(file: &Path) -> Option<PathBuf> {
     let name = file.file_name()?.to_str()?.strip_suffix(dream_sema::PROOF_FILE)?;
-    Some(file.with_file_name(format!("{name}.dream"))).filter(|f| f.is_file())
+    Some(file.with_file_name(format!("{name}.dream"))).filter(|f| f.located().is_file())
 }
 
 #[derive(Default)]
@@ -178,7 +179,7 @@ impl Loader {
     fn read(texts: &Texts, path: &Path) -> Result<Text, String> {
         match texts.get(path) {
             Some(text) => Ok(text.clone()),
-            None => std::fs::read_to_string(path).map(Into::into).map_err(|e| format!("cannot read {}: {e}", path.display())),
+            None => std::fs::read_to_string(path.located()).map(Into::into).map_err(|e| format!("cannot read {}: {e}", path.display())),
         }
     }
 

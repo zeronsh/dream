@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cli::{Options, Style};
 use crate::frontend::Checked;
 use crate::{packages, space};
@@ -174,7 +175,7 @@ fn split_position(wanted: &str) -> Option<(String, usize, Option<usize>)> {
 
 fn root_around(file: &Path) -> Option<PathBuf> {
     let file = dream_base::system::whole(&file).ok()?;
-    let main = file.ancestors().skip(1).take(6).flat_map(|d| [d.join("src/main.dream"), d.join("main.dream")]).find(|p| p.is_file());
+    let main = file.ancestors().skip(1).take(6).flat_map(|d| [d.join("src/main.dream"), d.join("main.dream")]).find(|p| p.located().is_file());
     main.or(Some(file))
 }
 

@@ -95,7 +95,7 @@ fn what_renews_the_kept_state_beside_writes_no_records() {
     p.built(".", &["--release"]);
     std::fs::remove_file(p.0.join(FILE)).unwrap();
     let state = std::fs::File::create_new(p.0.join("state")).unwrap();
-    let beside = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "src/main.dream", "-o", "out", "--release"]).current_dir(&p.0).env("DREAM_REFRESH", "success").stdin(state).status().unwrap();
+    let beside = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "src/main.dream", "-o", "out", "--release"]).current_dir(std::env::temp_dir()).env("DREAM_PROJECT_LIES_AT", &p.0).env("DREAM_REFRESH", "success").stdin(state).status().unwrap();
     assert!(beside.success());
     assert!(p.kept(".").is_none(), "the process beside a build ends whenever it likes, so what it writes comes after what was done since");
     p.built(".", &[]);

@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::Version;
 use dream_base::sha256::Digest;
 use dream_base::squeezed::loosen;
@@ -20,7 +21,7 @@ impl Official {
         Version::parse(self.version).expect("the packages of the compiler have versions")
     }
     pub fn stand_in(&self) -> Option<PathBuf> {
-        std::env::var_os("DREAM_PACKAGES").map(|d| Path::new(&d).join(self.name)).filter(|d| d.is_dir())
+        std::env::var_os("DREAM_PACKAGES").map(|d| Path::new(&d).join(self.name)).filter(|d| d.located().is_dir())
     }
     pub fn used(&self) -> BTreeSet<String> {
         match self.stand_in() {
@@ -41,7 +42,7 @@ impl Official {
 
 pub fn all_below(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
-    read_below(folder, "", &mut found);
+    read_below(&folder.located(), "", &mut found);
     found
 }
 

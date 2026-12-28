@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use super::{Folders, Wanted};
 use crate::cli::Options;
 use crate::modules::Stamp;
@@ -21,7 +22,7 @@ fn file_of(name: &str) -> String {
 fn is_program(path: &Path) -> bool {
     use std::io::Read;
     let mut head = [0; 2];
-    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"MZ")
+    std::fs::File::open(path.located()).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"MZ")
 }
 
 pub fn is_library(output: &Path) -> bool {
@@ -34,7 +35,7 @@ pub fn written_beside(o: &Options, output: &Path) -> Result<Option<Stamp>, Strin
     }
     let path = output.with_extension("lib");
     let file = output.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
-    let library = std::fs::read(output).map_err(|e| format!("cannot read {}: {e}", output.display()))?;
+    let library = std::fs::read(output.located()).map_err(|e| format!("cannot read {}: {e}", output.display()))?;
     let imports = dream_link::import_library(file, &library).ok_or_else(|| format!("{} is no library", output.display()))?;
     crate::own_program::write_beside(&path, imports.as_ref()).map(Some)
 }
@@ -55,7 +56,7 @@ pub fn find(folders: Folders<'_>, name: &str, _: Target) -> Option<PathBuf> {
 
 pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
     if let Some(path) = find(folders, name, target) {
-        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path.located()).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
         return SharedLibrary::read_of_windows(name, file, &bytes).ok_or_else(|| format!("{} is no shared library for this target", path.display()));
     }

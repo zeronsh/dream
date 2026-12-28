@@ -3,6 +3,7 @@ mod linux;
 mod macos;
 mod windows;
 
+use dream_base::located::Located;
 use crate::{apk, bundle};
 use crate::cli::Options;
 use crate::modules::{Stamp, imports};
@@ -199,7 +200,7 @@ fn search(o: &Options) -> Result<Vec<String>, String> {
         all.push(known.ok_or_else(|| format!("`--rpath={folder}` would load whatever lies in the folder where the program is started; name a folder from `/`, or from `{here}`, where the program is"))?);
     }
     if matches!(o.command, Command::Run | Command::Test | Command::Bench) {
-        let whole = |p: &PathBuf| p.canonicalize().ok().and_then(|p| Some(p.to_str()?.to_owned())).filter(|p| !p.contains(':'));
+        let whole = |p: &PathBuf| p.located().canonicalize().ok().and_then(|p| Some(p.to_str()?.to_owned())).filter(|p| !p.contains(':'));
         all.extend(o.library_path.iter().filter_map(whole));
     }
     Ok(all)

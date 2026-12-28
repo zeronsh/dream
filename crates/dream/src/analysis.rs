@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use dream_base::Text;
 use crate::damage::{Damage, Stage};
 use crate::driver::Project;
@@ -65,7 +66,7 @@ pub fn program_around<T: Deref<Target = str>>(file: &Path, text: impl FnOnce() -
     if file.ends_with(MAIN) {
         return None;
     }
-    let root = |d: &Path| Some(d.join(MAIN)).filter(|m| m.is_file()).or_else(|| root_module(package_of(d)).ok().flatten().filter(|m| m.parent() == Some(d)));
+    let root = |d: &Path| Some(d.join(MAIN)).filter(|m| m.located().is_file()).or_else(|| root_module(package_of(d)).ok().flatten().filter(|m| m.parent() == Some(d)));
     let root = file.parent()?.ancestors().find_map(root)?;
     (root != file && !is_program(&text())).then_some(root)
 }
@@ -91,7 +92,7 @@ impl Origin {
         let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
         files.dedup();
         let first_file = files.first().ok_or("nothing to look at")?.clone();
-        let text = || texts.get(&first_file).cloned().or_else(|| std::fs::read_to_string(&first_file).ok().map(Into::into)).unwrap_or_default();
+        let text = || texts.get(&first_file).cloned().or_else(|| std::fs::read_to_string(first_file.located()).ok().map(Into::into)).unwrap_or_default();
         let main = program_around(&first_file, text);
         let root = main.clone().unwrap_or(first_file);
         let project = Project::around(root.parent().unwrap_or(Path::new("")), &root)?;

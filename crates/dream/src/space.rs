@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cli::{Cache, Command, Options};
 use crate::driver::{self, Project, folder_of};
 use crate::foreign;
@@ -182,7 +183,7 @@ pub fn with_names(o: &Options) -> Result<Options, String> {
     let takes_names = is_command_for_all(o.command) || matches!(o.command, Command::Run | Command::Bench);
     let names: Vec<String> = match o.command {
         Command::Test if o.inputs.is_empty() => o.program_args.iter().map_while(|a| a.to_str().map(str::to_owned)).collect(),
-        _ => o.inputs.iter().filter(|i| !i.exists()).filter_map(|i| i.to_str().map(str::to_owned)).collect(),
+        _ => o.inputs.iter().filter(|i| !i.located().exists()).filter_map(|i| i.to_str().map(str::to_owned)).collect(),
     };
     if !takes_names || names.is_empty() {
         return Ok(o);
@@ -202,7 +203,7 @@ pub fn with_names(o: &Options) -> Result<Options, String> {
             }
         }
         _ => {
-            for i in o.inputs.iter_mut().filter(|i| !i.exists()) {
+            for i in o.inputs.iter_mut().filter(|i| !i.located().exists()) {
                 if let Some(p) = i.to_str().map(|n| part_named(&space, n)).transpose()?.flatten() {
                     *i = place(p);
                 }
@@ -226,7 +227,7 @@ pub struct Apart {
 impl Apart {
     pub fn read(directory: &Path) -> Apart {
         let path = directory.join(APART);
-        let lines = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_owned).collect();
+        let lines = std::fs::read_to_string(path.located()).unwrap_or_default().lines().map(str::to_owned).collect();
         Apart { path, lines }
     }
     fn summary(&self) -> String {
@@ -266,7 +267,7 @@ impl Apart {
 }
 
 fn is_member_itself(folder: &Path) -> bool {
-    ["src/main.dream", "main.dream"].iter().any(|m| folder.join(m).is_file()) || dream_package::Manifest::read(folder).ok().flatten().is_some_and(|m| m.name.is_some())
+    ["src/main.dream", "main.dream"].iter().any(|m| folder.join(m).located().is_file()) || dream_package::Manifest::read(folder).ok().flatten().is_some_and(|m| m.name.is_some())
 }
 
 struct Chosen {
@@ -281,7 +282,7 @@ fn is_same(a: &Path, b: &Path) -> bool {
 fn chosen(o: &Options) -> Result<Option<Chosen>, String> {
     let here = [PathBuf::new()];
     let inputs = if o.inputs.is_empty() { &here[..] } else { &o.inputs[..] };
-    let is_file = |i: &Path| !i.as_os_str().is_empty() && !i.is_dir();
+    let is_file = |i: &Path| !i.as_os_str().is_empty() && !i.located().is_dir();
     let Some((root, manifest, _)) = root_around(&inputs[0])? else { return Ok(None) };
     if let [one] = inputs
         && (is_file(one) || !is_same(one, &root) && is_member_itself(one))
@@ -355,9 +356,9 @@ pub fn at_root(description: &Path) -> Option<Merged> {
 }
 
 fn target_named_at(file: &Path) -> Option<(String, PathBuf)> {
-    let folder = if file.is_dir() || file.as_os_str().is_empty() { file } else { file.parent().unwrap_or(Path::new("")) };
+    let folder = if file.located().is_dir() || file.as_os_str().is_empty() { file } else { file.parent().unwrap_or(Path::new("")) };
     for up in whole(folder)?.ancestors() {
-        let Ok(text) = std::fs::read_to_string(up.join(DESCRIPTION)) else { continue };
+        let Ok(text) = std::fs::read_to_string(up.join(DESCRIPTION).located()) else { continue };
         let m = dream_package::Manifest::parse(&text).ok()?;
         if let Some(target) = m.target {
             return Some((target, up.join(DESCRIPTION)));
@@ -371,7 +372,7 @@ fn target_named_at(file: &Path) -> Option<(String, PathBuf)> {
 
 pub fn with_target_of_place(o: Options) -> Result<Options, String> {
     let asked = o.inputs.first().map_or(Path::new(""), |i| i);
-    let is_a_module_to_test = o.command == Command::Test && asked.is_file() && asked.file_name().is_some_and(|n| n != "main.dream");
+    let is_a_module_to_test = o.command == Command::Test && asked.located().is_file() && asked.file_name().is_some_and(|n| n != "main.dream");
     let named = target_named_at(asked).filter(|_| !o.target_given && !is_a_module_to_test && o.engine != crate::cli::Engine::Interpreter);
     match named {
         Some((target, by)) => with_target(&o, &target, &by),

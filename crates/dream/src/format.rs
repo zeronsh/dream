@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use dream_base::Text;
 use crate::cli::Options;
 use crate::laid_out::Macros;
@@ -138,7 +139,7 @@ fn replace_once_free(new: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let target = Some(path).filter(|p| p.is_symlink()).and_then(|p| dream_base::system::whole(p).ok()).unwrap_or_else(|| path.to_path_buf());
+    let target = Some(path).filter(|p| p.located().is_symlink()).and_then(|p| dream_base::system::whole(p).ok()).unwrap_or_else(|| path.located().into_owned());
     let partial = target.with_extension(format!("dream-{}", std::process::id()));
     let permissions = std::fs::metadata(&target).map(|m| m.permissions());
     let written = std::fs::write(&partial, text).and_then(|()| permissions.map_or(Ok(()), |p| std::fs::set_permissions(&partial, p))).and_then(|()| replace_once_free(&partial, &target));

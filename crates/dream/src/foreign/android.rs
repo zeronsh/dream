@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use super::{Folders, Wanted};
 use dream_link::{LIBC, SharedLibrary};
 use dream_obj::Target;
@@ -24,13 +25,13 @@ fn functions_of(file: &str) -> Option<impl Iterator<Item = (&'static str, u32)>>
 
 pub fn find(folders: Folders<'_>, name: &str, _: Target) -> Option<PathBuf> {
     let file = file_of(name);
-    folders.iter().map(|f| f.join(&file)).find(|p| p.is_file())
+    folders.iter().map(|f| f.join(&file)).find(|p| p.located().is_file())
 }
 
 pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
     let file = file_of(name);
     if let Some(path) = find(folders, name, target) {
-        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path.located()).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         return SharedLibrary::read(name, &file, &bytes, target.arch).ok_or_else(|| format!("{} is no shared library for {target}", path.display()));
     }
     let known = functions_of(&file).ok_or_else(|| format!("Android has no library `{name}` that an app may use, and there is no `{file}` in the folders of `--library-path`"))?;

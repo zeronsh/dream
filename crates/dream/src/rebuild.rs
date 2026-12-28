@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use dream_base::Text;
 use crate::analysis::Texts;
 use crate::backend;
@@ -40,7 +41,7 @@ const WORTH_PROVING_AHEAD: usize = 1000;
 const MOST_PROVEN_AHEAD: usize = 4;
 
 fn read_text(path: &Path) -> Option<Text> {
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = std::fs::File::open(path.located()).ok()?;
     let mut text: Arc<[u8]> = std::iter::repeat_n(0, file.metadata().ok()?.len() as usize).collect();
     file.read_exact(Arc::get_mut(&mut text)?).ok()?;
     std::str::from_utf8(&text).ok()?;
@@ -925,7 +926,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         generate::link(o, &made, pieces, output, timings)
     };
     let made = link();
-    if made.as_ref().is_ok_and(|m| std::fs::metadata(&m.path).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize))) {
+    if made.as_ref().is_ok_and(|m| std::fs::metadata(m.path.located()).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize))) {
         return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }
     tell(lowered.warnings);

@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cached::{STATE, are_of_user, make_room, of_other_trees};
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
@@ -276,12 +277,12 @@ pub fn number_of(only: DefId) -> u64 {
 impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
-        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key }, others_begin_with: None })
+        Some(Place { path: directory.located().join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key }, others_begin_with: None })
     }
 
     pub fn or_of_other_trees(self, roots: &[(PathBuf, String)]) -> Place {
         let is_alone = !self.is_taken() && self.path.parent().is_some_and(are_of_user);
-        let text = roots.first().filter(|_| is_alone).and_then(|r| std::fs::read_to_string(&r.0).ok());
+        let text = roots.first().filter(|_| is_alone).and_then(|r| std::fs::read_to_string(r.0.located()).ok());
         Place { others_begin_with: text.map(|text| begins_with(roots, &text)), ..self }
     }
 

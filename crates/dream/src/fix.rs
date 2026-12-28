@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::format::write_whole;
 use crate::{diagnostics, process};
 use dream_base::{Diag, FileId, SourceFile, SourceMap, Span};
@@ -140,7 +141,7 @@ fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Resul
     let mut some = false;
     for s in others.into_iter().rev() {
         let Some(file) = sources.files.iter().find(|f| f.path.display().to_string() == s.path) else { continue };
-        let text = std::fs::read_to_string(&file.path).map_err(|e| format!("cannot read {}: {e}", s.path))?;
+        let text = std::fs::read_to_string(file.path.located()).map_err(|e| format!("cannot read {}: {e}", s.path))?;
         if text.matches(&s.new).count() == 1 {
             write_whole(&file.path, &text.replacen(&s.new, &s.old, 1))?;
             let why = blames(&s).and_then(|d| sources.loc(d.span.lo));
@@ -161,7 +162,7 @@ struct Edit {
 }
 
 fn chosen(diags: &[Diag], sources: &SourceMap, made: &mut MadeOwned) -> Vec<Edit> {
-    let on_disk = |s: Span| sources.file_of(s.lo).is_some_and(|f| !sources.file(f).module.starts_with("std") && sources.file(f).path.is_file());
+    let on_disk = |s: Span| sources.file_of(s.lo).is_some_and(|f| !sources.file(f).module.starts_with("std") && sources.file(f).path.located().is_file());
     let mut taken: Vec<Edit> = vec![];
     for d in diags.iter().filter(|d| !d.fix.is_empty() && d.fix.iter().all(|f| on_disk(f.0))) {
         let is_taken = |f: &(Span, String)| taken.iter().any(|t| t.span == f.0 && t.text == f.1);

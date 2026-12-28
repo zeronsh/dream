@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cli::{Color, Style};
 use dream_base::packages::Member;
 use dream_base::unread::NotChecked;
@@ -205,7 +206,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
             s.errors += 1;
             s.first_error.get_or_insert(d.code);
             s.internal |= d.code == INTERNAL;
-            s.std_fails |= s.std_is_used && sources.loc(d.span.lo).is_some_and(|l| Path::new(&*l.file.path).canonicalize().is_ok_and(|p| s.std.as_ref().is_some_and(|std| p.starts_with(std))));
+            s.std_fails |= s.std_is_used && sources.loc(d.span.lo).is_some_and(|l| Path::new(&*l.file.path).located().canonicalize().is_ok_and(|p| s.std.as_ref().is_some_and(|std| p.starts_with(std))));
         } else {
             s.warnings += 1;
         }

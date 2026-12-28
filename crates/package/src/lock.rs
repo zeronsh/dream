@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::manifest::{Dependency, Source};
 use crate::toml::{self, Entry, Mistake, Section, Value, quoted};
 use crate::{LOCK, Version, name};
@@ -96,7 +97,7 @@ impl Lock {
     }
     pub fn read(folder: &Path) -> Result<Lock, String> {
         let file = folder.join(LOCK);
-        match std::fs::read_to_string(&file) {
+        match std::fs::read_to_string(file.located()) {
             Ok(t) => Lock::parse(&t).map_err(|m| format!("{}; `dream update` writes the file anew after it was deleted", m.within(&file))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Lock::default()),
             Err(e) => Err(format!("cannot read {}: {e}", file.display())),

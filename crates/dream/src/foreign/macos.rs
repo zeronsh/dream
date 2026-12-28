@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use super::Folders;
 use crate::cli::Options;
 use dream_link::SharedLibrary;
@@ -36,7 +37,7 @@ fn kit(os: Os) -> Option<&'static Path> {
     let own = PLACES.map(|p| PathBuf::from(format!("{p}/Platforms/{platform}.platform/Developer/SDKs/{platform}.sdk")));
     let given = std::env::var_os("SDKROOT").map(PathBuf::from).filter(|k| os == Os::MacOs || k.to_string_lossy().contains(platform));
     let without_xcode = (os == Os::MacOs).then(|| PathBuf::from(TOOLS_WITHOUT_XCODE));
-    let find = || given.into_iter().chain(own).chain(without_xcode).find(|k| k.join("usr/lib/libSystem.tbd").is_file());
+    let find = || given.into_iter().chain(own).chain(without_xcode).find(|k| k.join("usr/lib/libSystem.tbd").located().is_file());
     KITS[(os == Os::Ios) as usize + 2 * (os == Os::IosSimulator) as usize].get_or_init(find).as_deref()
 }
 
@@ -48,7 +49,7 @@ fn framework(name: &str) -> Option<&str> {
     Some(whole.rsplit_once('/').map_or(whole, |w| w.1))
 }
 fn is_library(path: &PathBuf) -> bool {
-    path.is_file()
+    path.located().is_file()
 }
 
 pub fn find(folders: Folders<'_>, name: &str, target: Target) -> Option<PathBuf> {
@@ -65,7 +66,7 @@ pub fn find(folders: Folders<'_>, name: &str, target: Target) -> Option<PathBuf>
 }
 
 fn read(name: &str, path: &Path, target: Target) -> Result<SharedLibrary, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path.located()).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
     let found = if bytes.starts_with(b"---") { String::from_utf8(bytes).ok().and_then(|t| SharedLibrary::of_stubs(name, t, target.os)) } else { SharedLibrary::read(name, file, &bytes, Arch::A64) };
     let mut library = found.filter(|l| l.runs_on(target)).ok_or_else(|| format!("{} is no shared library for {}", path.display(), target.with(Form::Static)))?;

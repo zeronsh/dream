@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::analysis::{Texts, module_name};
 use crate::modules::{embedded, package_of, text_of};
 use crate::packages::{self, Access, root_around};
@@ -79,8 +80,8 @@ impl<'t> Macros<'t> {
         if let Some(root) = root_around(file).and_then(|r| r.parent().map(Path::to_owned)) {
             return root;
         }
-        let has = |d: &&Path| d.join(first).with_added_extension("dream").is_file() || d.join(first).is_dir();
-        let begins = |d: &&Path| d.join("main.dream").is_file();
+        let has = |d: &&Path| d.join(first).with_added_extension("dream").located().is_file() || d.join(first).located().is_dir();
+        let begins = |d: &&Path| d.join("main.dream").located().is_file();
         folder.ancestors().find(has).or_else(|| folder.ancestors().find(begins)).unwrap_or(folder).to_owned()
     }
 
@@ -108,7 +109,7 @@ impl<'t> Macros<'t> {
 
     fn module(&self, root: &Path, packages: &Packages, path: &[String]) -> Option<Module> {
         let name = path.join(".");
-        let loose = |file: PathBuf| Some((file.clone(), self.texts.get(&file).cloned().or_else(|| std::fs::read_to_string(&file).ok().map(Into::into))?));
+        let loose = |file: PathBuf| Some((file.clone(), self.texts.get(&file).cloned().or_else(|| std::fs::read_to_string(file.located()).ok().map(Into::into))?));
         let (path, text) = match packages.member_of(&name) {
             _ if path[0] == "std" => embedded(&name).map(|m| (PathBuf::from(&name), Text::lasting(m.text)))?,
             Some(m) => match m.place_of(&name) {

@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::git::{Address, Commit};
 use crate::toml::{self, Entry, Mistake, Value, quoted};
 use crate::version::Version;
@@ -268,7 +269,7 @@ impl Manifest {
     }
     pub fn read(folder: &Path) -> Result<Option<Manifest>, String> {
         let file = folder.join(DESCRIPTION);
-        match std::fs::read_to_string(&file) {
+        match std::fs::read_to_string(file.located()) {
             Ok(t) => Manifest::parse(&t).map(Some).map_err(|m| m.within(&file)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("cannot read {}: {e}", file.display())),

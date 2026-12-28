@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::manifest::{Source, is_skipped};
 use crate::{DESCRIPTION, Manifest, name};
 use dream_base::package::{FileState, Stamp, listed};
@@ -67,7 +68,7 @@ pub fn root_above(folder: &Path) -> Result<Option<(PathBuf, Manifest, String)>, 
     };
     for (steps, up) in here.ancestors().enumerate() {
         let file = up.join(DESCRIPTION);
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let Ok(text) = std::fs::read_to_string(file.located()) else { continue };
         if !text.lines().any(|l| l.trim_start().starts_with("[workspace]")) {
             continue;
         }
@@ -163,7 +164,7 @@ impl Walk<'_> {
             Some(_) if !has("src/") => false,
             Some(_) => {
                 let stamp = Stamp::of(&place.join(m));
-                let is_there = stamp.is_file() || std::fs::metadata(place.join(m)).is_err_and(|e| e.kind() != ErrorKind::NotFound && e.kind() != ErrorKind::NotADirectory);
+                let is_there = stamp.is_file() || std::fs::metadata(place.join(m).located()).is_err_and(|e| e.kind() != ErrorKind::NotFound && e.kind() != ErrorKind::NotADirectory);
                 self.stamps.push(stamp);
                 is_there
             }
@@ -184,7 +185,7 @@ impl Walk<'_> {
             for name in names.iter().filter(|n| n.ends_with(".dream") && !n.contains(".proof.")) {
                 let file = place.join(name);
                 self.stamps.push(Stamp::of(&file));
-                let holds_a_program = match std::fs::read_to_string(&file) {
+                let holds_a_program = match std::fs::read_to_string(file.located()) {
                     Ok(text) => is_program(&text),
                     Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => false,
                     Err(e) => return Err(format!("cannot read {}: {e}", dream_base::system::shown(&file).display())),
@@ -198,7 +199,7 @@ impl Walk<'_> {
             return Ok(());
         }
         for below in names.iter().filter_map(|n| n.strip_suffix('/')).filter(|n| !is_skipped(n) && !(is_member && *n == "src")) {
-            let is_link = std::fs::symlink_metadata(place.join(below)).is_ok_and(|m| m.is_symlink());
+            let is_link = std::fs::symlink_metadata(place.join(below).located()).is_ok_and(|m| m.is_symlink());
             if !is_link {
                 self.look(&joined(folder, below), target, None, None)?;
             }

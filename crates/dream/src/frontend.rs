@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cli::Options;
 use crate::diagnostics;
 use crate::driver::Project;
@@ -50,10 +51,10 @@ impl Checked {
         if let Some(merged) = space::all_of(o)? {
             return Checked::of_all(o, merged, true);
         }
-        let folder = o.inputs.first().filter(|f| f.is_dir()).cloned().unwrap_or_default();
+        let folder = o.inputs.first().filter(|f| f.located().is_dir()).cloned().unwrap_or_default();
         match Project::locate(o) {
             Ok(project) => Checked::of(o, &project, &project.files(o)?, true),
-            Err(_) if folder.join(DESCRIPTION).is_file() => Checked::of(o, &Project::around(&folder, &folder.join(DESCRIPTION))?, &[], true),
+            Err(_) if folder.join(DESCRIPTION).located().is_file() => Checked::of(o, &Project::around(&folder, &folder.join(DESCRIPTION))?, &[], true),
             Err(e) => Err(e),
         }
     }
@@ -85,7 +86,7 @@ impl Checked {
         if let Some(merged) = space::all_of(o)? {
             return Checked::of_all(o, merged, true);
         }
-        let is_of_nothing = o.inputs.is_empty() && !["src/main.dream", "main.dream"].iter().any(|p| Path::new(p).is_file()) && packages::root_module(Path::new("")).is_ok_and(|r| r.is_none());
+        let is_of_nothing = o.inputs.is_empty() && !["src/main.dream", "main.dream"].iter().any(|p| Path::new(p).located().is_file()) && packages::root_module(Path::new("")).is_ok_and(|r| r.is_none());
         if is_of_nothing {
             return Checked::std();
         }

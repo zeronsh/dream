@@ -7,6 +7,7 @@ mod system;
 
 pub use system::*;
 
+use dream_base::located::PROJECT_LIES_AT;
 use crate::cli::Options;
 use dream_base::kept::Restart;
 use dream_base::system::terminal;
@@ -148,8 +149,16 @@ pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
     if !dream_base::system::FORKS {
         let _ = input.unlock();
     }
+    let Some(project) = dream_base::located::project() else { return };
+    start_away_from_the_project(|beside| beside.args(std::env::args_os().skip(1)).env(name, value).env(PROJECT_LIES_AT, project).stdin(input));
+}
+
+fn start_away_from_the_project(prepare: impl FnOnce(&mut Command) -> &mut Command) {
     let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(std::env::args_os().skip(1)).env(name, value).stdin(input).stdout(nothing()).stderr(nothing())).spawn());
+    let started = std::env::current_exe().and_then(|program| {
+        let own = program.parent().unwrap_or(Path::new("/"));
+        on_its_own(prepare(&mut Command::new(&program)).current_dir(own).stdout(nothing()).stderr(nothing())).spawn()
+    });
     drop(started);
 }
 
@@ -157,12 +166,7 @@ pub fn start_maker(args: &[&str], place: std::fs::File) {
     if !dream_base::system::FORKS {
         let _ = place.unlock();
     }
-    let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| {
-        let own = program.parent().unwrap_or(Path::new("/"));
-        on_its_own(Command::new(&program).args(args).current_dir(own).stdin(place).stdout(nothing()).stderr(nothing())).spawn()
-    });
-    drop(started);
+    start_away_from_the_project(|maker| maker.args(args).stdin(place));
 }
 
 pub fn start_over(with: &str) -> String {

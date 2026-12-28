@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::cli::{Options, Style};
 use crate::driver::{Built, Project};
 use dream_base::package::Package;
@@ -30,7 +31,7 @@ pub fn of_std(place: Option<&Path>) -> Trails {
 }
 
 fn read(path: &Path) -> Arc<str> {
-    std::fs::read_to_string(path).unwrap_or_default().into()
+    std::fs::read_to_string(path.located()).unwrap_or_default().into()
 }
 
 fn add_std(trails: &mut Trails, place: Option<&Path>) {
@@ -71,7 +72,7 @@ impl Trailed {
             let tells_of_an_empty_one = o.check_proofs;
             out.trails.add("", "", move || {
                 let text = before.get_or_init(|| read(&from)).clone();
-                if text.is_empty() && tells_of_an_empty_one && from.is_file() { "\n".into() } else { text }
+                if text.is_empty() && tells_of_an_empty_one && from.located().is_file() { "\n".into() } else { text }
             });
         }
         for m in &sources.packages.members {
@@ -105,7 +106,7 @@ impl Trailed {
             self.tell_what_was_searched();
         }
         let Some(path) = self.path.filter(|_| !o.locked && !o.of_packages && matches!(built, Ok(Built::Program(_) | Built::Library(_) | Built::Printed))) else { return Ok(()) };
-        if !MARKS_OF_A_PROJECT.iter().any(|f| path.with_file_name(f).is_file()) {
+        if !MARKS_OF_A_PROJECT.iter().any(|f| path.with_file_name(f).located().is_file()) {
             return Ok(());
         }
         let before = self.before.get_or_init(|| read(&path)).clone();

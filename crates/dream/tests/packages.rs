@@ -1059,7 +1059,7 @@ fn what_renews_the_kept_state_beside_writes_no_lock() {
         }
         let state = p.folder.join("state");
         let _ = std::fs::remove_file(&state);
-        let beside = Command::new(env!("CARGO_BIN_EXE_dream")).arg("check").current_dir(p.folder.join("app")).env("DREAM_REFRESH", "success").stdin(std::fs::File::create_new(&state).unwrap()).output().unwrap();
+        let beside = Command::new(env!("CARGO_BIN_EXE_dream")).arg("check").current_dir(&p.folder).env("DREAM_PROJECT_LIES_AT", p.folder.join("app")).env("DREAM_REFRESH", "success").stdin(std::fs::File::create_new(&state).unwrap()).output().unwrap();
         assert!(beside.status.success(), "{}", said(&beside));
         let after = std::fs::read_to_string(p.folder.join("app/dream.lock")).ok();
         assert_eq!(after.as_deref(), before, "the process beside a build ends whenever it likes, so what it writes comes after what was done since");

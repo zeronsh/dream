@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::library::cache_directory;
 use dream_base::package::{Package, Stamp};
 use crate::analysis::Texts;
@@ -31,12 +32,12 @@ pub fn root_of(folder: &Path) -> &Path {
 pub fn write_lock(folder: &Path, lock: &Lock) -> Result<(), String> {
     let place = folder.join(LOCK);
     let text = lock.render();
-    let before = std::fs::read_to_string(&place).ok();
+    let before = std::fs::read_to_string(place.located()).ok();
     if before.as_deref().unwrap_or("") == text {
         return Ok(());
     }
     if text.is_empty() {
-        return std::fs::remove_file(&place).map_err(|e| format!("cannot delete {}: {e}", place.display()));
+        return std::fs::remove_file(place.located()).map_err(|e| format!("cannot delete {}: {e}", place.display()));
     }
     crate::format::write_whole(&place, &text)
 }
@@ -50,7 +51,7 @@ pub fn resolve(folder: &Path, manifest: &Manifest, access: Access) -> Result<(Gr
 }
 fn resolve_with(folder: &Path, manifest: &Manifest, access: Access, ours: &BTreeSet<String>) -> Result<(Graph, Lock), String> {
     if manifest.dependencies.iter().all(|d| ours.contains(&d.name)) {
-        if access == Access::Build && folder.join(LOCK).is_file() {
+        if access == Access::Build && folder.join(LOCK).located().is_file() {
             write_lock(folder, &Lock::default())?;
         }
         return Ok((Graph::default(), Lock::default()));
@@ -76,7 +77,7 @@ fn difference(old: &Lock, new: &Lock) -> String {
 
 fn sources_of(content: &Content) -> &'static str {
     let is_below = match content {
-        Content::Folder(f) => f.join("src").is_dir(),
+        Content::Folder(f) => f.join("src").located().is_dir(),
         Content::Kept(k) => k.listing.below("src").is_some(),
     };
     if is_below { "src/" } else { "" }
@@ -205,7 +206,7 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
     };
     let name = manifest.name.clone().unwrap_or_default();
     if manifest.dependencies.is_empty() {
-        if access == Access::Build && folder.join(LOCK).is_file() {
+        if access == Access::Build && folder.join(LOCK).located().is_file() {
             write_lock(folder, &Lock::default())?;
         }
         return Ok(Packages::new(own, name, vec![], vec![], stamps).giving_back(manifest.gives_back));
@@ -247,18 +248,18 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
 }
 
 pub fn root_around(file: &Path) -> Option<PathBuf> {
-    let folder = file.ancestors().skip(1).find(|f| f.join(DESCRIPTION).is_file())?;
+    let folder = file.ancestors().skip(1).find(|f| f.join(DESCRIPTION).located().is_file())?;
     root_module(folder).ok()?.filter(|root| root.parent().is_some_and(|sources| file.starts_with(sources)))
 }
 
 pub fn root_module(folder: &Path) -> Result<Option<PathBuf>, String> {
     let Some(name) = Manifest::read(folder)?.and_then(|m| m.name) else { return Ok(None) };
-    let sources = if folder.join("src").is_dir() { folder.join("src") } else { folder.to_owned() };
+    let sources = if folder.join("src").located().is_dir() { folder.join("src") } else { folder.to_owned() };
     let root = sources.join(&name).with_extension("dream");
     if dream_base::package::Spellings::default().has_file(&sources, &root) {
         return Ok(Some(root));
     }
-    let instead = if root.is_file() { format!("its file is spelled otherwise: rename it to {}", root.display()) } else { format!("there is no {}", root.display()) };
+    let instead = if root.located().is_file() { format!("its file is spelled otherwise: rename it to {}", root.display()) } else { format!("there is no {}", root.display()) };
     Err(format!("the package `{name}` begins with the module `{name}`, but {instead}"))
 }
 

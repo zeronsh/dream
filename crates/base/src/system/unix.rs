@@ -1,3 +1,4 @@
+use crate::located::Located;
 use super::{ANONYMOUS, FIXED_IF_FREE, Facts, NORESERVE, POPULATE, WITHOUT_LINKS_OR_WAITING};
 use std::ffi::{CString, OsString, c_char};
 use std::fs::{DirBuilder, File, Metadata};
@@ -103,7 +104,7 @@ impl From<&Metadata> for Facts {
 }
 impl Facts {
     pub fn of(path: &Path) -> Result<Facts> {
-        std::fs::metadata(path).map(|m| Facts::from(&m))
+        std::fs::metadata(path.located()).map(|m| Facts::from(&m))
     }
     pub fn of_file(file: &File) -> Result<Facts> {
         file.metadata().map(|m| Facts::from(&m))
@@ -111,7 +112,7 @@ impl Facts {
 }
 
 pub fn open_plain(path: &Path) -> Result<File> {
-    File::options().read(true).custom_flags(WITHOUT_LINKS_OR_WAITING).open(path)
+    File::options().read(true).custom_flags(WITHOUT_LINKS_OR_WAITING).open(path.located())
 }
 
 pub struct Restart {
@@ -145,7 +146,7 @@ pub fn folder_of_libraries() -> Option<std::path::PathBuf> {
 }
 
 pub fn whole(path: &Path) -> Result<std::path::PathBuf> {
-    path.canonicalize()
+    path.located().canonicalize()
 }
 pub fn to_start(program: PathBuf) -> PathBuf {
     program

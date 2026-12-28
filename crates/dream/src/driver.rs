@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use crate::own_program;
 use crate::programs::Programs;
 use crate::analysis::{Texts, module_name, program_around};
@@ -62,7 +63,7 @@ pub fn cache_of(o: &Options, directory: &Path) -> Option<PathBuf> {
 pub fn store_of(o: &Options, directory: &Path) -> Option<Store> {
     let identity = dream_store::compiler_identity()?;
     let of_user = (o.cache == Cache::Project).then(cache_directory).flatten().and_then(|c| Store::of_user(&c.join("store"), identity));
-    of_user.or_else(|| Some(Store::open(cache_of(o, directory)?.join("store"), identity)))
+    of_user.or_else(|| Some(Store::open(cache_of(o, directory)?.join("store").located().into_owned(), identity)))
 }
 
 pub fn folder_of(o: &Options, root: &Path) -> PathBuf {
@@ -70,7 +71,7 @@ pub fn folder_of(o: &Options, root: &Path) -> PathBuf {
 }
 
 fn below(folder: &Path) -> String {
-    let is_part = |f: &Path| is_package(f) || ["src/main.dream", "main.dream"].iter().any(|m| f.join(m).is_file());
+    let is_part = |f: &Path| is_package(f) || ["src/main.dream", "main.dream"].iter().any(|m| f.join(m).located().is_file());
     let listed = |f: &Path| dream_base::package::listed(packages::root_of(f)).unwrap_or_default().into_iter().filter_map(|n| n.strip_suffix('/').filter(|n| !dream_package::manifest::is_skipped(n)).map(str::to_owned)).collect::<Vec<_>>();
     let holds = |top: &String| {
         let top = folder.join(top);
@@ -84,43 +85,43 @@ fn below(folder: &Path) -> String {
 }
 
 fn is_std(directory: &Path) -> bool {
-    ["prelude.dream", "traits.dream"].iter().all(|f| directory.join(f).is_file())
+    ["prelude.dream", "traits.dream"].iter().all(|f| directory.join(f).located().is_file())
 }
 
 impl Project {
     pub fn locate(o: &Options) -> Result<Project, String> {
         let folder = match &o.inputs[..] {
             [] => Some(Path::new("")),
-            [one] if one.is_dir() && !is_std(one) => Some(&**one),
+            [one] if one.located().is_dir() && !is_std(one) => Some(&**one),
             _ => None,
         };
-        if let Some(folder) = folder.filter(|f| !["src/main.dream", "main.dream"].iter().any(|m| f.join(m).is_file()))
+        if let Some(folder) = folder.filter(|f| !["src/main.dream", "main.dream"].iter().any(|m| f.join(m).located().is_file()))
             && let Some(root) = packages::root_module(folder)?
         {
             return Project::around(root.parent().unwrap_or(Path::new("")), &root).map(|p| Project { is_package: true, std: std::env::var_os("DREAM_STD").map(PathBuf::from), ..p });
         }
         let file = match &o.inputs[..] {
-            [] if !Path::new("src/main.dream").is_file() && Path::new("main.dream").is_file() => PathBuf::from("main.dream"),
+            [] if !Path::new("src/main.dream").located().is_file() && Path::new("main.dream").located().is_file() => PathBuf::from("main.dream"),
             [] => PathBuf::from("src/main.dream"),
             [one] if is_std(one) => one.join("prelude.dream"),
-            [one] if one.is_dir() && !one.join("src/main.dream").is_file() && one.join("main.dream").is_file() => one.join("main.dream"),
-            [one] if one.is_dir() => one.join("src/main.dream"),
+            [one] if one.located().is_dir() && !one.join("src/main.dream").located().is_file() && one.join("main.dream").located().is_file() => one.join("main.dream"),
+            [one] if one.located().is_dir() => one.join("src/main.dream"),
             [one] => one.clone(),
             _ => return Err(format!("`dream {}` takes one root file", o.command.name())),
         };
-        if !file.is_file() {
+        if !file.located().is_file() {
             return Err(format!("{} does not exist{}", file.display(), folder.map_or(String::new(), below)));
         }
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
         let project = Project::around(&modules_root, &file)?;
         if let Some(std) = &project.std {
-            diagnostics::std_is_at(&std.canonicalize().unwrap_or(std.clone()), *std != project.modules_root);
+            diagnostics::std_is_at(&std.located().canonicalize().unwrap_or(std.clone()), *std != project.modules_root);
         }
         Ok(if project.std.as_ref() == Some(&project.modules_root) { project } else { project.in_its_program() })
     }
     fn in_its_program(self) -> Project {
         let around = |file: &Path| {
-            let root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default()).or_else(|| packages::root_around(file))?;
+            let root = program_around(file, || std::fs::read_to_string(self.file.located()).unwrap_or_default()).or_else(|| packages::root_around(file))?;
             let modules_root = root.parent()?.to_owned();
             let module = module_name(&modules_root, file);
             Some((modules_root, module))
@@ -180,9 +181,9 @@ impl Project {
             return Ok(std::iter::once(own).chain(below.map(|(m, f)| (f, m))).collect());
         }
         let Some(std) = self.std.as_ref().filter(|d| **d == self.modules_root) else { return Ok(vec![(self.file.clone(), self.module.clone())]) };
-        let mut files = if o.inputs.iter().any(|i| i.is_dir()) {
-            let entries = std::fs::read_dir(std).map_err(|e| format!("cannot read {}: {e}", std.display()))?;
-            entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect()
+        let mut files = if o.inputs.iter().any(|i| i.located().is_dir()) {
+            let entries = std::fs::read_dir(std.located()).map_err(|e| format!("cannot read {}: {e}", std.display()))?;
+            entries.flatten().map(|e| std.join(e.file_name())).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect()
         } else {
             vec![self.file.clone()]
         };
@@ -275,7 +276,7 @@ fn run_command(o: &Options) -> Result<ExitCode, String> {
 }
 
 pub fn is_package(folder: &Path) -> bool {
-    folder.join(dream_package::DESCRIPTION).is_file()
+    folder.join(dream_package::DESCRIPTION).located().is_file()
 }
 
 fn each_package(o: &Options) -> Result<ExitCode, String> {
@@ -303,12 +304,12 @@ pub fn is_same_file(a: &Path, b: &Path) -> bool {
 
 fn is_made_by_a_compiler(file: &Path) -> bool {
     let mut head = vec![];
-    let _ = std::fs::File::open(file).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 8), &mut head));
+    let _ = std::fs::File::open(file.located()).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 8), &mut head));
     head.is_empty() || [&b"\x7fELF"[..], b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\0asm", b"!<arch>", b"PK"].iter().any(|m| head.starts_with(m))
 }
 
 pub fn check_that_no_source_is_lost(o: &Options, source: &Path, output: &Path) -> Result<(), String> {
-    if !output.is_file() {
+    if !output.located().is_file() {
         return Ok(());
     }
     if output.extension().is_some_and(|e| e == "dream") || is_same_file(source, output) {
@@ -749,7 +750,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     let member = |d: DefId| packages.member_of(&program.path(d));
     let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { trusted.to_vec() };
     let all = [assumptions, &raw].concat();
-    let is_whole = if of_std { o.inputs.iter().any(|i| i.is_dir()) } else { o.target.plain() == Target::host() };
+    let is_whole = if of_std { o.inputs.iter().any(|i| i.located().is_dir()) } else { o.target.plain() == Target::host() };
     let groups = match project.merged() {
         Some(m) => m.ledgers(),
         None => [(project.modules_root.clone(), vec![])].into(),
@@ -764,7 +765,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         };
         let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
         let path = folder.join("dream.assume");
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = std::fs::read_to_string(path.located()).unwrap_or_default();
         if own.is_empty() && text.is_empty() {
             continue;
         }
@@ -785,7 +786,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         let new = ledger.render();
         if is_kept && found.is_empty() && new != text {
             if new.is_empty() {
-                std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(format!("cannot write {}: {e}", path.display())) })?;
+                std::fs::remove_file(path.located()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(format!("cannot write {}: {e}", path.display())) })?;
             } else {
                 crate::format::write_whole(&path, &new)?;
             }

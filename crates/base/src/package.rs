@@ -1,3 +1,4 @@
+use crate::located::Located;
 use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
 use crate::strong::StrongHasher;
@@ -77,7 +78,7 @@ impl Modules {
     pub fn of(folder: &Path) -> Option<Modules> {
         let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
         let mut names = vec![];
-        for e in std::fs::read_dir(folder).ok()?.flatten() {
+        for e in std::fs::read_dir(folder.located()).ok()?.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
             let Ok(kind) = e.file_type() else { continue };
             if name.starts_with('.') {
@@ -114,7 +115,7 @@ pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
 }
 fn entries(folder: &Path) -> std::io::Result<Entries> {
     let mut all = Entries::default();
-    for e in std::fs::read_dir(folder)? {
+    for e in std::fs::read_dir(folder.located())? {
         let e = e?;
         let kind = e.file_type()?;
         let is_folder = if kind.is_symlink() { std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()) } else { kind.is_dir() };
@@ -154,7 +155,7 @@ impl Spellings {
         None
     }
     pub fn has_file(&self, folder: &Path, file: &Path) -> bool {
-        file.is_file() && self.is_as_on_disk(folder, file)
+        file.located().is_file() && self.is_as_on_disk(folder, file)
     }
     fn entries(&self, folder: &Path) -> Option<Arc<Entries>> {
         let known = self.0.lock().unwrap().get(folder).cloned();
@@ -176,9 +177,9 @@ impl Below {
     fn below(&self, name: &str) -> Option<Below> {
         let folder = self.folder.join(name);
         let mut through = self.through.clone();
-        if folder.is_symlink() {
-            let target = std::fs::canonicalize(&folder).ok()?;
-            if through.contains(&target) || std::fs::canonicalize(&self.folder).ok()?.starts_with(&target) {
+        if folder.located().is_symlink() {
+            let target = std::fs::canonicalize(folder.located()).ok()?;
+            if through.contains(&target) || std::fs::canonicalize(self.folder.located()).ok()?.starts_with(&target) {
                 return None;
             }
             through.push(target);
@@ -347,7 +348,7 @@ impl Package {
         if !real.starts_with(root) {
             return Err(format!("`{path}` is a link that leads out of the package"));
         }
-        let m = std::fs::metadata(&real).map_err(reason)?;
+        let m = std::fs::metadata(real.located()).map_err(reason)?;
         if as_folder {
             if !m.is_dir() {
                 return Err(format!("`{path}` is not a folder"));

@@ -1,3 +1,4 @@
+use dream_base::located::Located;
 use super::Folders;
 use dream_link::{LIBC, SharedLibrary};
 use dream_obj::{Arch, Os, Target, WORDS_OF_LIBC_ON_FREEBSD};
@@ -49,7 +50,7 @@ fn is_elf(path: &Path, target: Target) -> bool {
         _ => 62,
     };
     let mut head = [0; NUMBER_OF_MACHINE + 2];
-    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head.starts_with(b"\x7fELF") && (head[NUMBER_OF_SYSTEM] == FREEBSD) == (target.os == Os::FreeBsd) && head[NUMBER_OF_MACHINE..] == number.to_le_bytes())
+    std::fs::File::open(path.located()).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head.starts_with(b"\x7fELF") && (head[NUMBER_OF_SYSTEM] == FREEBSD) == (target.os == Os::FreeBsd) && head[NUMBER_OF_MACHINE..] == number.to_le_bytes())
 }
 
 pub fn find(folders: Folders<'_>, name: &str, target: Target) -> Option<PathBuf> {
@@ -66,10 +67,10 @@ pub fn find(folders: Folders<'_>, name: &str, target: Target) -> Option<PathBuf>
         if is_elf(&named, target) {
             return Some(named);
         }
-        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        let Ok(entries) = std::fs::read_dir(folder.located()) else { continue };
         let versions = entries.flatten().filter_map(|e| {
             let number = number_of(e.file_name().to_str()?, &start)?;
-            Some((number, e.path()))
+            Some((number, folder.join(e.file_name())))
         });
         let mut versions: Vec<_> = versions.collect();
         versions.sort();
@@ -86,7 +87,7 @@ fn file_of(name: &str) -> String {
 
 pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
     if let Some(path) = find(folders, name, target) {
-        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path.located()).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
         let library = SharedLibrary::read(name, file, &bytes, target.arch).ok_or_else(|| format!("{} is no shared library for this target", path.display()))?;
         return Ok(with_words_of_the_program(library, target.os));
