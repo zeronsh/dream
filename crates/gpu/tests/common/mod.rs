@@ -20,6 +20,7 @@ use dream_opt::ipo::inline;
 pub mod around;
 pub mod bounded;
 pub mod functions;
+pub mod last;
 pub mod lists;
 pub mod names;
 pub mod trees;

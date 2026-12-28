@@ -98,6 +98,34 @@ impl Atoms {
     }
 }
 
+pub struct Apart {
+    places: Places,
+    atoms: Atoms,
+    asked: u64,
+}
+
+impl Apart {
+    pub fn of(f: &Function, cond: Value) -> Apart {
+        let places = Places::find(f);
+        let mut atoms = Atoms::find(f, &places);
+        let asked = atoms.of(f, &places, cond);
+        Apart { places, atoms, asked }
+    }
+    pub fn is_place_apart(&mut self, f: &Function, p: Value, off: i32, bytes: u32) -> bool {
+        if off < 0 {
+            return false;
+        }
+        if is_sure(f, p, off as u32 + bytes) {
+            return true;
+        }
+        let mut near = self.atoms.of_load(f, &self.places, p, off as u32 + bytes);
+        while let Some(more) = self.atoms.linked.iter().find(|with| *with & near != 0 && *with & !near != 0) {
+            near |= more;
+        }
+        self.asked != 0 && near & self.asked == 0
+    }
+}
+
 pub fn twins(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let mut now: FxHashMap<Value, Value> = FxHashMap::default();

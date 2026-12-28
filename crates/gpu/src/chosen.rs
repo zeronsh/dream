@@ -1,6 +1,6 @@
 use dream_base::{FxHashMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{BinOp, Block, Callee, CastOp, Def, FuncDecl, FuncId, Function, Hint, Inst, InstId, Mem, Module, Param, Sig, Target, Term, Type, UnOp, Value};
+use dream_ir::{BinOp, Block, Callee, CastOp, Cc, Def, FuncDecl, FuncId, Function, Hint, Inst, InstId, Mem, Module, Param, Sig, Target, Term, Type, UnOp, Value};
 use dream_opt::loops::edit::Emit;
 
 pub const HELD: &str = "gpu.held";
@@ -98,6 +98,50 @@ pub fn choose_without_branches(m: &Module, f: &mut Function) {
             }
             let args = f.vals.extend(args);
             f.blocks[b].term = Term::Jump(Target { block: a.block, args });
+        }
+    }
+}
+
+fn is_one_number(f: &Function, cond: Value, is: bool) -> Option<(Value, i64)> {
+    let Some(Inst::Cmp(cc, x, y)) = f.def_inst(cond) else { return None };
+    f.as_iconst(y).filter(|_| cc == if is { Cc::Eq } else { Cc::Ne }).map(|k| (x, k))
+}
+
+pub fn choose_between_two_that_exclude_each_other(m: &Module, f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    for &b in cfg.rpo.iter().rev() {
+        let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { continue };
+        for (given, other, is) in [(then, els, true), (els, then, false)] {
+            let e = other.block;
+            if e == b || given.block == e || !other.args.is_empty() || !f.blocks[e].params.is_empty() || cfg.preds[e].len() != 1 || f.blocks[e].cold || work(m, f, e).is_none_or(|w| w > MOST_WORK) {
+                continue;
+            }
+            let Term::Br { cond: next, then: x, els: y, hint } = f.blocks[e].term else { continue };
+            let Some((way, is_way)) = [(x, true), (y, false)].into_iter().find(|(w, _)| w.block != given.block) else { continue };
+            let same = if is_way { y } else { x };
+            let apart = is_one_number(f, cond, is).zip(is_one_number(f, next, is_way)).is_some_and(|(p, q)| p.0 == q.0 && p.1 != q.1);
+            if !apart || same.block != given.block {
+                continue;
+            }
+            let differs: Vec<usize> = (0..given.args.len()).filter(|k| f.vals[given.args][*k] != f.vals[same.args][*k]).collect();
+            let fits = |k: &usize| matches!(f.ty(f.vals[given.args][*k]), Type::F32 | Type::I32 | Type::B1);
+            if differs.len() > MOST_CHOSEN || !differs.iter().all(fits) || f.blocks[given.block].cold || f.blocks[way.block].cold {
+                continue;
+            }
+            let own = std::mem::take(&mut f.blocks[e].insts);
+            f.blocks[b].insts.extend(own);
+            f.blocks[e].term = Term::Unreachable;
+            let mut args = f.vals[given.args].to_vec();
+            for k in differs {
+                let (p, q) = (args[k], f.vals[same.args][k]);
+                let (p, q) = if is { (p, q) } else { (q, p) };
+                let i = f.make_inst(Inst::Select(cond, p, q), &[f.ty(p)], f.blocks[b].term_span);
+                f.blocks[b].insts.push(i);
+                args[k] = f.insts[i].first;
+            }
+            let joined = Target { block: given.block, args: f.vals.extend(args) };
+            f.blocks[b].term = if is_way { Term::Br { cond: next, then: way, els: joined, hint } } else { Term::Br { cond: next, then: joined, els: way, hint } };
+            break;
         }
     }
 }
@@ -341,5 +385,56 @@ b5(v11: i32, v12: i32):
         super::go_where_it_leads(&mut f);
         assert_ne!(before, f.blocks[Block(2)].term);
         verify::function(&m, &f).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod two {
+    use dream_ir::{FuncId, Term, parse::parse_module, verify};
+
+    #[test]
+    fn only_two_that_exclude_each_other_are_chosen_between() {
+        let cases = [
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.eq v3, v6", "b3, b9(v4)", true),
+            ("cmp.ne v3, v5", "b2, b9(v5)", "cmp.eq v3, v6", "b3, b9(v4)", true),
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.ne v3, v6", "b9(v4), b3", true),
+            ("cmp.ne v3, v5", "b2, b9(v5)", "cmp.ne v3, v6", "b9(v4), b3", true),
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.eq v3, v5", "b3, b9(v4)", false),
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.eq v0, v6", "b3, b9(v4)", false),
+            ("cmp.ne v3, v5", "b9(v5), b2", "cmp.eq v3, v6", "b3, b9(v4)", false),
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.eq v3, v6", "b9(v4), b3", false),
+            ("cmp.ule v3, v5", "b9(v5), b2", "cmp.eq v3, v6", "b3, b9(v4)", false),
+            ("cmp.eq v3, v5", "b9(v5), b2", "cmp.uge v3, v6", "b3, b9(v4)", false),
+        ];
+        for (first, ways, second, more, is_joined) in cases {
+            let m = parse_module(&format!(
+                "func @main(v0: i32, v1: ptr) {{
+b0:
+  v3 = load.i32 v1 + 0 align 4
+  v4 = iconst.i32 0
+  v5 = iconst.i32 3
+  v6 = iconst.i32 2
+  v7 = {first}
+  br v7, {ways}
+b2:
+  v8 = {second}
+  br v8, {more}
+b3:
+  v10 = load.i32 v1 + 4 align 4
+  jump b9(v10)
+b9(v12: i32):
+  store v12, v1 + 8 align 4
+  ret
+}}
+"
+            ))
+            .unwrap();
+            let mut now = m.clone();
+            let f = now.bodies[FuncId(0)].as_mut().unwrap();
+            super::choose_between_two_that_exclude_each_other(&m, f);
+            f.compact();
+            verify::function(&m, f).unwrap();
+            assert_eq!(f.blocks.iter().filter(|b| matches!(b.term, Term::Br { .. })).count() == 1, is_joined, "{first} {ways} {second} {more}");
+        }
     }
 }

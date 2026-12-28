@@ -26,6 +26,7 @@ mod grows;
 mod guards;
 mod halves;
 mod known;
+mod last;
 mod later;
 mod leaves;
 mod least;
@@ -430,6 +431,9 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
     chosen::go_where_it_leads(&mut f);
     numbers::take_no_more_than_there_is(&mut f);
     chosen::choose_without_branches(&module, &mut f);
+    if for_metal {
+        chosen::choose_between_two_that_exclude_each_other(&module, &mut f);
+    }
     chosen::begin_with_what_both_ways_do(&module, &mut f);
     let shares = meet::meets(&module, &f);
     if shares {
@@ -605,6 +609,7 @@ impl Ready {
             onward::count_from_the_first_place(&mut f);
             least::ask_for_the_least(&mut f);
             quiet::tell_behind_a_quiet_turn(&names, &self.own, &mut f);
+            last::ask_at_the_very_end(&names, &self.own, &mut f);
         }
         top::ask_at_the_top(&mut f);
         if *to == Target::Text(Tongue::Metal) {

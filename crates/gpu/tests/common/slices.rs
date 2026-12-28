@@ -1350,6 +1350,20 @@ pub fn plainly(k: &Kernel) -> Result<Said, String> {
     made_plainly(k, k)
 }
 
+pub fn left_by(k: &Kernel) -> Result<(Vec<Vec<u8>>, u32), String> {
+    let w = Whole::of(k, &Target::Text(Tongue::Metal))?;
+    let (s, given) = w.given(&k.given)?;
+    left(k, s, given)
+}
+
+fn left(k: &Kernel, s: &Shader, given: Vec<u8>) -> Result<(Vec<Vec<u8>>, u32), String> {
+    let mut buffers: Vec<(u32, Vec<u8>)> = k.slices.iter().enumerate().map(|(n, s)| (n as u32, s.bytes.clone())).collect();
+    buffers.push((9, vec![0; 4]));
+    let mut done = plain::answer(plain::Ask { text: s.text.clone(), runs: k.count, group: k.group, given: Some((8, given)), buffers })?;
+    let trouble = u32::from_le_bytes(done.pop().unwrap().try_into().unwrap());
+    Ok((done, trouble))
+}
+
 pub fn made_plainly(before: &Kernel, k: &Kernel) -> Result<Said, String> {
     let e = match expected(before) {
         Ok(e) => e,
@@ -1360,10 +1374,7 @@ pub fn made_plainly(before: &Kernel, k: &Kernel) -> Result<Said, String> {
         Err(e) => return Ok(Said::Skipped(e)),
     };
     let (s, given) = w.given(&k.given)?;
-    let mut buffers: Vec<(u32, Vec<u8>)> = k.slices.iter().enumerate().map(|(n, s)| (n as u32, s.bytes.clone())).collect();
-    buffers.push((9, vec![0; 4]));
-    let mut done = plain::answer(plain::Ask { text: s.text.clone(), runs: k.count, group: k.group, given: Some((8, given)), buffers })?;
-    let trouble = u32::from_le_bytes(done.pop().unwrap().try_into().unwrap());
+    let (done, trouble) = left(k, s, given)?;
     judged(k, &e, s, done, trouble)?;
     Ok(Said::Same)
 }

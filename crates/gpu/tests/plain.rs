@@ -237,6 +237,52 @@ fn what_one_question_covers_is_read_at_once_and_nothing_else() {
     assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_once.load(Relaxed) * 10 > many.load(Relaxed) * 8);
 }
 
+#[test]
+fn a_question_that_nothing_rests_on_is_asked_at_the_end() {
+    let (at_the_end, free, told) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("last", 1600, 100, &|seed| {
+        let before = common::last::generate(seed);
+        let mut k = before.clone();
+        if seed % 5 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)?
+            && common::last::is_free(seed)
+            && let Some(asked) = text.rfind("atomic_store")
+        {
+            free.fetch_add(1, Relaxed);
+            at_the_end.fetch_add(text.rfind("b0[").is_some_and(|p| p < asked) as u64, Relaxed);
+        }
+        told.fetch_add(common::slices::expected(&before).is_ok_and(|e| !e.traps.is_empty()) as u64, Relaxed);
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {} ask at the end, {} fail", at_the_end.load(Relaxed), free.load(Relaxed), told.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_the_end.load(Relaxed) * 10 > free.load(Relaxed) * 7);
+}
+
+#[test]
+fn what_a_run_that_failed_left_is_no_place_to_read_from() {
+    let left = |seed: u64| -> Result<(common::slices::Kernel, Vec<u8>, bool), String> {
+        let k = common::last::generate(seed * 2);
+        let (slices, trouble) = common::slices::left_by(&k)?;
+        Ok((k, slices[0].clone(), trouble != 0))
+    };
+    let (first, failed) = failures("left", 400, 100, &|seed| left(seed).map(|_| true));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    let stopped = AtomicU64::new(0);
+    let (ran, failed) = failures("next", 400, 100, &|seed| {
+        let (k, list, fails) = left(seed)?;
+        let next = common::last::reads_what_is_left(&k, list);
+        let stops = common::slices::expected(&next)?.traps.len() as u64;
+        stopped.fetch_add(stops.min(fails as u64), Relaxed);
+        made_plainly(&next, &next).map(|s| matches!(s, Said::Same))
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    println!("{first} and {ran} ran, the second stopped {} times behind one that failed", stopped.load(Relaxed));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || first == 0 || ran == 0 || stopped.load(Relaxed) > 20);
+}
+
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
 const WOVEN_OF_THE_SAME_VALUES: [u64; 2] = [1229278, 1241555];
 const TELLS_THE_FIRST_OF_TWO_ASSERTIONS: [u64; 1] = [1443340];
