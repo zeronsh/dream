@@ -2004,7 +2004,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn check_callbacks_held(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize) {
-        if !self.reach || self.flow.is_none() {
+        if !self.reach || self.flow.is_none_or(|f| f.callbacks.iter().all(Option::is_none)) {
             return;
         }
         let none = Generics::default();

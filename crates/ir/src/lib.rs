@@ -946,6 +946,7 @@ impl Function {
             Call(..) => return None,
         })
     }
+    #[inline(always)]
     pub fn operands(&self, op: &Inst, mut f: impl FnMut(Value)) {
         let mut op = *op;
         let list = visit_direct(&mut op, |v| f(*v));
@@ -1077,6 +1078,7 @@ impl Function {
     }
 }
 
+#[inline(always)]
 pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List<Value>> {
     use Inst::*;
     match op {
