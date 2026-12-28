@@ -1,0 +1,6 @@
+use std.refs.Ref
+
+fn t1(mut c: Vec<str> from s, s: str) needs Alloc { let add = |k: str| { c.push(k) }; add(s) }
+fn t2(s: str) needs Alloc { var c: Vec<str> = []; let add = |k: str| { c.push(k) }; add(s); add("x") }
+fn t3(c: Ref<str> from s, s: str) { let put = |k: str| { c.set(k) }; put(s) }
+fn main() {}

@@ -1,0 +1,23 @@
+error[E0505]: this stores a view from `k` in `c`, which the caller keeps
+ --> tests/fail/a_closure_with_a_name_is_lent_a_text_for_one_run.dream:3:74
+  |
+3 | fn t1(mut c: Vec<str> from s, s: str) needs Alloc { let add = |k: str| { c.push(k) }; add(s) }
+  |                                                                          ^^^^^^^^^
+  = `k` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or make `add` a function that takes what it fills as well, with `from k` after the type of that
+
+error[E0502]: `c` points into memory that no longer exists
+ --> tests/fail/a_closure_with_a_name_is_lent_a_text_for_one_run.dream:4:72
+  |
+4 | fn t2(s: str) needs Alloc { var c: Vec<str> = []; let add = |k: str| { c.push(k) }; add(s); add("x") }
+  |                                                                      --^---------- `k` ends with this block
+  = `k` is lent for one run of the closure only: make `c` a `Vec<String>` and keep copies in it (`.to_string()`), or make `add` a function that takes what it fills as well, with `from k` after the type of that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+ --> tests/fail/a_closure_with_a_name_is_lent_a_text_for_one_run.dream:5:58
+  |
+5 | fn t3(c: Ref<str> from s, s: str) { let put = |k: str| { c.set(k) }; put(s) }
+  |                                                          ^^^^^^^^
+  = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+  = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or make `put` a function that takes what it fills as well, with `from k` after the type of that
+
+3 errors; `dream explain E0505` tells more

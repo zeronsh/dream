@@ -216,13 +216,25 @@ impl<'a> Checker<'a> {
         };
         self.b.closures.iter().any(|c| c.params.iter().any(|q| q.local == l)).then_some(l)
     }
+    fn name_of_the_closure_with(&self, param: LocalId) -> Option<String> {
+        self.b.stmts.raw.iter().find_map(|s| match s.kind {
+            StmtKind::Let { pat, init, .. } if init.is_some() => match (&self.b.pats[pat].kind, &self.b.exprs[init].kind) {
+                (PatKind::Bind { local, .. }, ExprKind::Closure(c)) if self.b.closures[*c].params.iter().any(|q| q.local == param) => self.name(*local),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
     fn way_out_of_a_closure(&self, token: u32, keep: Option<(String, Ty)>) -> Option<String> {
-        const LOOP: &str = "let the function that runs it hand out an `Iter` and loop over that";
         let l = self.lent_to_a_closure(token)?;
         let (t, name) = (self.b.locals[l].ty, self.root_text(l.0));
+        let other_way = match self.name_of_the_closure_with(l) {
+            Some(closure) => format!("make `{closure}` a function that takes what it fills as well, with `from {name}` after the type of that"),
+            None => "let the function that runs it hand out an `Iter` and loop over that".to_string(),
+        };
         let first = format!("`{name}` is lent for one run of the closure only");
         if t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) if self.p.is_std(d) && self.p.defs[d].name.as_str() == "Ref")) {
-            return Some(format!("{first}: let the closure return what goes into the cell and set it after the run, or {LOOP}"));
+            return Some(format!("{first}: let the closure return what goes into the cell and set it after the run, or {other_way}"));
         }
         let (keep, kept) = keep.unwrap_or_else(|| ("keep an owned copy".into(), t));
         let how = match self.owned_like(kept).as_deref() {
@@ -230,7 +242,7 @@ impl<'a> Checker<'a> {
             Some(_) => "`.to_vec()`",
             None => "`.clone()`, `.to_string()`",
         };
-        let other = if self.owned_like(t).is_some() { format!(", or {LOOP}") } else { String::new() };
+        let other = if self.owned_like(t).is_some() { format!(", or {other_way}") } else { String::new() };
         Some(format!("{first}: {keep} ({how}){other}"))
     }
     fn remedy_for_what_shows(&self, l: LocalId, ev: Event) -> Option<String> {

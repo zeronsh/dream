@@ -1,0 +1,16 @@
+use std.refs.Ref
+
+fn add(mut c: Vec<str> from k, k: str) needs Alloc { c.push(k) }
+fn put(c: Ref<str> from k, k: str) { c.set(k) }
+fn t1(mut c: Vec<str> from s, s: str) needs Alloc { add(mut c, s); add(mut c, s[1..]) }
+fn t2(s: str) -> usize needs Alloc { var c: Vec<str> = []; add(mut c, s); add(mut c, "x"); c.len }
+fn t3(c: Ref<str> from s, s: str) { put(c, s) }
+
+fn main() needs Out, Alloc {
+    let s = "text {1u32}"
+    var l: Vec<str> = []
+    t1(mut l, s)
+    let c = Ref.new("")
+    t3(c, s)
+    Out.println("{l[0]} {l[1]} {t2(s)} {c.get()}")
+}
