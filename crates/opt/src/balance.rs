@@ -94,7 +94,8 @@ fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32], homes: &
         Def::Param(..) => false,
     };
     let is_place = |v: Value| matches!(f.def_inst(v), Some(Inst::Load(_, p, o, m)) if p == to && o == off && !m.has(Mem::VOLATILE));
-    let Some((op, ..)) = joins(f, root).filter(|_| here(root)) else { return };
+    let is_done = matches!(f.values[root].def, Def::Inst(i, _) if moves.before.contains_key(&i));
+    let Some((op, ..)) = joins(f, root).filter(|_| here(root) && !is_done) else { return };
     let inner = |v: Value| once(uses, v) && joins(f, v).is_some_and(|j| j.0 == op) && here(v);
     let mut open = vec![(root, vec![])];
     let mut found = None;

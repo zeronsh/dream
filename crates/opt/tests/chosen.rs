@@ -214,3 +214,48 @@ fn a_value_loaded_before_is_chosen_and_never_a_stale_one() {
     }
     assert!(chosen > 300, "{chosen}");
 }
+
+fn kept_in_many_places(r: &mut Rng) -> String {
+    let (op, ty) = (["add", "xor", "and", "or"][r.below(4)], ["i64", "i32"][r.below(2)]);
+    let places = r.below(4) + 1;
+    let mut text = format!("func @f(v0: ptr, v1: i32, v2: i32, v3: i64) -> i64 {{\nb0:\n v4 = {}\n", if ty == "i32" { "add v1, v2" } else { "add v3, v3" });
+    let mut next = 5;
+    let mut open = vec![[4, 3 - (ty == "i32") as usize][r.below(2)], 4];
+    for k in 0..places {
+        text.push_str(&format!(" v{next} = load.{ty} v0 + {}\n", 8 * k));
+        open.push(next);
+        next += 1;
+    }
+    let mut sums = vec![];
+    while open.len() > 1 {
+        let a = open.remove(r.below(open.len()));
+        let b = open.remove(r.below(open.len()));
+        text.push_str(&format!(" v{next} = {op} v{a}, v{b}\n"));
+        open.push(next);
+        sums.push(next);
+        next += 1;
+    }
+    for _ in 0..r.below(5) + 1 {
+        let what = if r.below(4) == 0 { sums[r.below(sums.len())] } else { open[0] };
+        text.push_str(&format!(" store v{what}, v0 + {}\n", 8 * r.below(places + 1)));
+    }
+    text + " ret v3\n}\n"
+}
+
+#[test]
+fn a_sum_that_is_kept_in_many_places_is_added_up_before_each() {
+    let r = &mut Rng::new(11);
+    let mut changed = 0;
+    for turn in 0..4000 {
+        let text = kept_in_many_places(r);
+        let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        verify::module(&before).unwrap();
+        let mut after = before.clone();
+        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[BALANCE]);
+        changed += (after.to_string() != before.to_string()) as usize;
+        let words: Vec<u8> = (0..64).map(|_| r.below(256) as u8).collect();
+        let args = [0; 3].map(|_| r.next());
+        assert_eq!(run(&before, &words, args), run(&after, &words, args), "turn {turn}\n{text}\n{after}");
+    }
+    assert!(changed > 1000, "{changed}");
+}

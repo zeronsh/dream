@@ -1,0 +1,37 @@
+@noinline
+fn every(mut a: [u64; 4], x: u64) {
+    let s = x +% a[1] +% a[0] +% a[3] +% a[2]
+    a[3] = s
+    a[2] = s
+    a[1] = s
+}
+
+@noinline
+fn parity(mut a: [u32; 5], x: u32, y: u32) {
+    let s = x ^ a[4] ^ (a[2] ^ a[1]) ^ a[3] ^ (y ^ a[0])
+    a[0] = s
+    a[4] = s
+    a[2] = s
+    a[4] = s
+}
+
+@noinline
+fn common(mut a: [u64; 3], x: u64, y: u64) {
+    let s = (a[0] & y) & (a[1] & (x & a[2]))
+    a[2] = s
+    a[0] = s
+    a[1] = s
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64
+    var a = [n + 1, n + 20, n + 300, n + 4000]
+    every(mut a, 50000)
+    var b = [n as u32 + 1, 2, 4, 8, 16]
+    parity(mut b, 32, 64)
+    var c = [n + 0xff7, 0xfff, 0xffd]
+    common(mut c, 0xff_ffff, 0xeff)
+    Out.println("{a:?} {b:?} {c:?}")
+}
