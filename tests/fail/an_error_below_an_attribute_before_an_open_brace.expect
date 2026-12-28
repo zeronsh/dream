@@ -1,0 +1,15 @@
+error[E0200]: expected `u8`, found `u32`
+ --> tests/fail/an_error_below_an_attribute_before_an_open_brace.dream:9:50
+  |
+9 | fn doubled(at: shader.At, mut here: u8) { here = at.index * 2 }
+  |                                                  ^^^^^^^^^^^^
+  = convert it explicitly with `as u8`
+  = try: fn doubled(at: shader.At, mut here: u8) { here = (at.index * 2) as u8 }
+
+error[E0001]: this `{` is never closed
+  --> tests/fail/an_error_below_an_attribute_before_an_open_brace.dream:16:1
+   |
+16 | {
+   | ^
+
+2 errors; `dream explain E0200` tells more

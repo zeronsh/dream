@@ -1,5 +1,5 @@
 use dream_ast::attribute::is_of_the_language;
-use dream_ast::{Ast, Sheet, Attr, ItemId, ItemKind, TokenKind, TokenRange};
+use dream_ast::{Ast, Sheet, Attr, Item, ItemId, ItemKind, TokenKind, TokenRange};
 use dream_base::par::par_map;
 use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
@@ -158,6 +158,12 @@ fn outermost(ast: &Ast, stage: Stage) -> impl Iterator<Item = ItemId> {
     ast.root.iter().copied().chain(calls).filter(move |i| stage == Stage::Expanded || ast.items[*i].tokens.end as usize <= ast.written)
 }
 
+fn written_place(ast: &Ast, item: ItemId) -> Option<Span> {
+    let Item { tokens, span, .. } = ast.items[item];
+    let place = if tokens.end as usize <= ast.written { ast.extents(tokens).next()? } else { span };
+    (!is_made(place.lo) && !is_made(place.hi)).then_some(place)
+}
+
 fn piece_with(asts: &[Sheet], sources: &SourceMap, at: u32) -> Option<usize> {
     let file = sources.file_of(at)?;
     let pieces = asts.iter().enumerate().filter(|(_, a)| a.file.0 == file && a.written > 0);
@@ -272,9 +278,11 @@ impl Damage {
     }
 
     fn lose(&mut self, ast: &Ast, stage: Stage, at: u32, sources: &SourceMap) {
-        let place = |i: &ItemId| ast.extents(ast.items[*i].tokens).next().filter(|s| !s.is_made());
-        let from = outermost(ast, stage).filter(|i| place(i).is_some_and(|s| s.hi <= at)).map(|i| ast.items[i].tokens.end as usize).max().unwrap_or(0);
-        let to = outermost(ast, stage).filter(|i| place(i).is_some_and(|s| s.lo > at)).map(|i| ast.items[i].tokens.start as usize).min().unwrap_or(ast.written);
+        let calls = ast.items.iter_enumerated().filter(|(_, i)| stage == Stage::Parsed && matches!(i.kind, ItemKind::MacroCall { .. })).map(|(i, _)| i);
+        let places: Vec<Span> = ast.root.iter().copied().chain(calls).filter_map(|i| written_place(ast, i)).collect();
+        let index = |at: u32| ast.tokens[..ast.written].partition_point(|t| t.lo < at);
+        let from = places.iter().map(|s| s.hi).filter(|hi| *hi <= at).max().map_or(0, index);
+        let to = places.iter().map(|s| s.lo).filter(|lo| *lo > at).min().map_or(ast.written, index);
         if let (Some(first), Some(last)) = (ast.tokens.get(from), ast.tokens.get(to.saturating_sub(1))) {
             let place = sources.settled_span(Span::new(first.lo, last.hi));
             if !self.lost.insert(place) {
