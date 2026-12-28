@@ -3218,8 +3218,7 @@ fn a_damaged_state_is_not_used() {
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
         assert!(!states.is_empty());
         for state in states {
-            std::fs::File::open(&state).unwrap().lock_shared().unwrap();
-            let mut bytes = std::fs::read(&state).unwrap();
+            let mut bytes = read_when_written(&state);
             let len = bytes.len();
             match round % 6 {
                 0 => bytes.truncate(r.below(bytes.len())),
@@ -3252,13 +3251,20 @@ fn read_ahead(state: &[u8]) -> (std::ops::Range<usize>, usize) {
     (near..end, len)
 }
 
+fn read_when_written(state: &Path) -> Vec<u8> {
+    let mut file = std::fs::File::open(state).unwrap();
+    file.lock_shared().unwrap();
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+    bytes
+}
+
 fn load_nothing_ahead(state: &Path) {
     const IS_NOTED_AFTER_THE_STATE_IS_READY: bool = cfg!(target_os = "linux");
     const LONGEST_FOR_THE_NOTES: Duration = Duration::from_secs(120);
     let start = std::time::Instant::now();
     let (mut bytes, near) = loop {
-        std::fs::File::open(state).unwrap().lock_shared().unwrap();
-        let bytes = std::fs::read(state).unwrap();
+        let bytes = read_when_written(state);
         let (near, len) = read_ahead(&bytes);
         let is_noted = bytes[near.clone()].chunks(len).take(PRETENDED_EDITS).all(|edit| edit.iter().any(|b| *b != 0));
         if is_noted || !IS_NOTED_AFTER_THE_STATE_IS_READY || start.elapsed() > LONGEST_FOR_THE_NOTES {
@@ -3271,7 +3277,7 @@ fn load_nothing_ahead(state: &Path) {
 }
 
 fn blocks_missed_lately(state: &Path) -> u32 {
-    let bytes = std::fs::read(state).unwrap();
+    let bytes = read_when_written(state);
     let (near, len) = read_ahead(&bytes);
     bytes[near][PRETENDED_EDITS * len + WHICH_BODY..].iter().map(|b| b.count_ones()).sum()
 }
