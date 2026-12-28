@@ -4674,7 +4674,6 @@ struct Join {
     lane: Run = Run { from: 0, to: 0 }
     list: usize = 1
     blocks: usize = 0
-    is_sorting: bool = false
     chunk: usize = 0
     slot: usize = 0
     sorted: usize = 0
@@ -4692,33 +4691,33 @@ impl Join {
         mut runs: [Run; 7]
     ) -> bool {
         let enough = self.blocks +% BLOCKS_OF_A_STEP
-        while !self.is_sorting {
-            let before = self.blocks
-            if before >= enough { return false }
-            while self.lane.from == 0 && self.list < SIZE_CLASSES + RUN_SIZES {
-                self.list += 1
-                if self.list <= SIZE_CLASSES {
-                    self.lane = Run { from: lists[self.list - 1].at, to: 0 }
-                    lists[self.list - 1] = Spare { at: 0 }
-                } else {
-                    self.lane = runs[self.list - 1 - SIZE_CLASSES]
-                    runs[self.list - 1 - SIZE_CLASSES] = Run { from: 0, to: 0 }
-                }
-            }
+        while self.blocks < enough {
+            let class = self.list
             let Run { from, to } = self.lane
-            if from != 0 {
-                self.lane = place_at<Run>(from).load()
-                let class = self.list - 1
-                let is_run = class >= SIZE_CLASSES
-                let bytes = if is_run { to -% from } else { class_size(class) }
-                if !mark_free(marks, self.count, from, bytes) {
-                    put_back(mut lists, mut runs, class, from, bytes)
+            if from == 0 {
+                if class < SIZE_CLASSES {
+                    self.lane = Run { from: lists[class].at, to: 0 }
+                    lists[class] = Spare { at: 0 }
+                } else {
+                    let kind = class - SIZE_CLASSES
+                    if kind >= RUN_SIZES {
+                        return self.sort_some(marks, gives, mut lists, mut runs)
+                    }
+                    self.lane = runs[kind]
+                    runs[kind] = Run { from: 0, to: 0 }
                 }
-                self.blocks +%= 1
+                self.list = class + 1
+                continue
             }
-            self.is_sorting = before == self.blocks
+            self.lane = place_at<Run>(from).load()
+            let class = class - 1
+            let bytes = if class >= SIZE_CLASSES { to -% from } else { class_size(class) }
+            if !mark_free(marks, self.count, from, bytes) {
+                put_back(mut lists, mut runs, class, from, bytes)
+            }
+            self.blocks +%= 1
         }
-        self.sort_some(marks, gives, mut lists, mut runs)
+        false
     }
 
     fn sort_some(
@@ -5122,6 +5121,7 @@ impl Heap {
         self.enter(from, end)
     }
 
+    @noinline
     fn in_use(self) -> usize {
         var sum = 0usize
         var chunk = self.pages.chunk
@@ -5237,6 +5237,7 @@ impl Heap {
         place_at<usize>(self.joins +% size_of<usize>())
     }
 
+    @noinline
     fn end_piece(mut self) -> usize {
         let piece = place_at<usize>(self.joins).load()
         if piece != 0 { self.open(self.pages.pos, piece) }

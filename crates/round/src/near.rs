@@ -50,6 +50,7 @@ const CHECKS: &[Check] = &[
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 52.0 },
+    Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
