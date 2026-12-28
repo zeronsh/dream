@@ -119,23 +119,29 @@ impl Flow {
     }
 
     fn number_dominated(&mut self, n: usize) {
-        let mut size = vec![1u32; n];
-        for b in (1..n).rev() {
-            let above = self.idom[MBlock(b as u32)];
+        let mut below = vec![(MBlock::NONE, MBlock::NONE); n];
+        for b in (1..n as u32).map(MBlock) {
+            let above = self.idom[b];
             if above.is_some() {
-                size[above.0 as usize] += size[b];
+                below[b.0 as usize].1 = std::mem::replace(&mut below[above.0 as usize].0, b);
             }
         }
-        let mut next = vec![1u32; n];
         self.within = IndexVec::from_elem((0, n as u32), n);
-        for b in 1..n {
-            let above = self.idom[MBlock(b as u32)];
-            if above.is_some() {
-                let first = next[above.0 as usize];
-                next[above.0 as usize] += size[b];
-                next[b] = first + 1;
-                self.within[MBlock(b as u32)] = (first, first + size[b]);
+        let mut order = Vec::with_capacity(n);
+        let mut open = vec![MBlock(0)];
+        while let Some(b) = open.pop() {
+            let at = order.len() as u32;
+            self.within[b] = (at, at + 1);
+            order.push(b);
+            let mut next = below[b.0 as usize].0;
+            while next.is_some() {
+                open.push(next);
+                next = below[next.0 as usize].1;
             }
+        }
+        for &b in order[1..].iter().rev() {
+            let above = self.idom[b];
+            self.within[above].1 = self.within[above].1.max(self.within[b].1);
         }
     }
 
@@ -202,5 +208,60 @@ impl Flow {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::x64::X64;
+    use dream_base::List;
+
+    #[test]
+    fn what_stands_above_a_block_may_be_numbered_behind_it() {
+        let mut seed = 1u64;
+        let mut below = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut behind = 0;
+        for _ in 0..4000 {
+            let n = 2 + below(24) as u32;
+            let mut order: Vec<u32> = (0..n).collect();
+            (2..n as usize).for_each(|k| order.swap(k, 1 + below(k as u64) as usize));
+            let mut to = vec![vec![]; n as usize];
+            for k in 1..n as usize {
+                to[order[below(k as u64) as usize] as usize].push(order[k]);
+            }
+            for _ in 0..below(n as u64) {
+                to[below(n as u64) as usize].push(1 + below(n as u64 - 1) as u32);
+            }
+            let mut f = MFunc::<X64>::default();
+            for all in &to {
+                let succs = f.succs.extend(all.iter().map(|b| Succ { block: MBlock(*b), args: List::default(), prob: 1.0 / all.len() as f32 }));
+                f.blocks.push(MBlockData { insts: 0..0, params: List::default(), succs, preds: 0, freq: 1.0, depth: 0 });
+            }
+            let fl = Flow::compute(&mut f);
+            let above = |mut b: MBlock| {
+                let mut all = vec![b];
+                while b != MBlock(0) {
+                    b = fl.idom[b];
+                    all.push(b);
+                }
+                all
+            };
+            let blocks = || (0..n).map(MBlock);
+            behind += blocks().skip(1).filter(|b| fl.idom[*b] > *b).count();
+            for b in blocks() {
+                let known = above(b);
+                blocks().for_each(|a| assert_eq!(fl.dominates(a, b), known.contains(&a), "{a:?} above {b:?} in {to:?}"));
+            }
+            let some: Vec<MBlock> = blocks().filter(|_| below(3) == 0).collect();
+            if let (Some(first), Some(last)) = (some.iter().min_by_key(|b| fl.rank(**b)), some.iter().max_by_key(|b| fl.rank(**b))) {
+                let shared = fl.intersect(*first, *last);
+                some.iter().for_each(|b| assert!(fl.dominates(shared, *b), "{shared:?} above {some:?} in {to:?}"));
+            }
+        }
+        assert!(behind > 1000, "{behind}");
     }
 }
