@@ -40,7 +40,7 @@ fn why_not(name: &str, said: &str) -> Option<String> {
     lacked.or_else(|| BEYOND_WINE.iter().find(|b| b.0 == name).map(|b| b.1.to_owned()))
 }
 
-fn run(program: &Path, args: &[String], stdin: &str) -> Ran {
+fn run(program: &Path, args: &[&str], stdin: &str) -> Ran {
     let mut input = tempfile();
     input.write_all(stdin.as_bytes()).unwrap();
     input.rewind().unwrap();
@@ -75,7 +75,7 @@ fn of_tests(relative: &str, what: &str, program: &Path) -> Verdict {
     }
     let mut wrong = vec![];
     for name in failed {
-        let alone = run(program, &[name.to_owned()], "");
+        let alone = run(program, &[name], "");
         if alone.exit == 0 {
             skipped(&format!("{what}: {name}"), "it fails beside others and passes alone, wine is slow at what it waits for");
         } else if let Some(why) = why_not(&format!("{relative}: {name}"), &alone.stderr) {
@@ -110,7 +110,7 @@ fn programs_and_std_run_under_wine(mode: &str) {
         }
         let what = format!("{relative} {mode} under wine");
         let verdict = match expected {
-            Some(e) => of_a_program(relative, &what, &run(&output, &e.args, &e.stdin), e),
+            Some(e) => of_a_program(relative, &what, &with_a_folder_of_its_own(&e.args.iter().map(String::as_str).collect::<Vec<_>>(), |args| run(&output, args, &e.stdin)), e),
             None => of_tests(relative, &what, &output),
         };
         let _ = std::fs::remove_file(&output);

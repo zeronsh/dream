@@ -1,4 +1,4 @@
-== args target/guide-files
+== args {folder}/guide-files
 == stdout
 a.txt: 3 lines
 no such file

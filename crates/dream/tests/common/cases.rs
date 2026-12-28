@@ -156,7 +156,26 @@ pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     execute_with(program, args, stdin, |_| ())
 }
 
+pub fn with_a_folder_of_its_own<T>(args: &[&str], run: impl FnOnce(&[&str]) -> T) -> T {
+    const FOLDER: &str = "{folder}";
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    if !args.iter().any(|a| a.starts_with(FOLDER)) {
+        return run(args);
+    }
+    let folder = scratch().join(format!("folder-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let named: Vec<String> = args.iter().map(|a| a.strip_prefix(FOLDER).map_or_else(|| a.to_string(), |rest| format!("{}{rest}", folder.to_str().unwrap()))).collect();
+    let result = run(&named.iter().map(String::as_str).collect::<Vec<_>>());
+    std::fs::remove_dir_all(&folder).unwrap();
+    result
+}
+
 pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl FnOnce(&mut Command)) -> Ran {
+    with_a_folder_of_its_own(args, |args| execute_there(program, args, stdin, prepare))
+}
+
+fn execute_there(program: &Path, args: &[&str], stdin: &str, prepare: impl FnOnce(&mut Command)) -> Ran {
     use std::io::{Seek, Write};
     let mut input = tempfile();
     input.write_all(stdin.as_bytes()).unwrap();

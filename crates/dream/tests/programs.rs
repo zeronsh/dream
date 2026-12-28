@@ -747,6 +747,28 @@ fn a_close_look_says_nothing_where_a_first_one_is_silent() {
 }
 
 #[test]
+fn a_program_that_runs_twice_at_once_has_a_folder_for_each_run() {
+    let folders = |run: &dyn Fn(&str)| with_a_folder_of_its_own(&["{folder}/one", "two"], |args| {
+        assert!(args[1] == "two" && Path::new(args[0]).parent().unwrap().is_dir());
+        run(args[0]);
+        args[0].to_owned()
+    });
+    let mut inner = None;
+    let slot = std::cell::RefCell::new(&mut inner);
+    let outer = folders(&|_| **slot.borrow_mut() = Some(folders(&|_| ())));
+    let inner = inner.unwrap();
+    assert!(inner != outer && [&inner, &outer].iter().all(|f| f.ends_with("/one") && !Path::new(f).parent().unwrap().exists()));
+    let output = scratch().join("guide-files-many-times");
+    let built = compiler(&["build", "--no-cache", "--locked", "tests/guide/files.dream", "-o", output.to_str().unwrap()]);
+    assert_eq!(built.exit, 0, "{}", built.stderr);
+    let e = Expectation::parse(&std::fs::read_to_string(repository().join("tests/guide/files.expect")).unwrap());
+    let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
+    let wrong: Vec<String> = few_at_once(16, 200, |_| compare("files of the guide", &execute(&output, &args, &e.stdin), &e)).into_iter().filter_map(Result::err).collect();
+    std::fs::remove_file(&output).unwrap();
+    assert!(wrong.is_empty(), "{} of 200 runs: {}", wrong.len(), wrong[0]);
+}
+
+#[test]
 fn expansions() {
     summarize("expansions", &cases("tests/expand", "dream", true), |path| {
         let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
