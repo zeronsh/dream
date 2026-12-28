@@ -36,6 +36,7 @@ impl Heap {
         }
         Heap { move cells, free: 0, stack: [0; size] }
     }
+
     @inline
     fn mark(mut self, v: u64, mut top: usize) {
         if is_object(v) {
@@ -47,6 +48,7 @@ impl Heap {
             }
         }
     }
+
     @noinline
     fn collect(mut self, roots: [u64]) {
         var top = 0usize
@@ -74,6 +76,7 @@ impl Heap {
         self.free = free
         self.collections += 1
     }
+
     @inline
     fn allocate(mut self, roots: [u64], kind: u32) -> u32 {
         if self.free == NONE { self.collect(roots) }

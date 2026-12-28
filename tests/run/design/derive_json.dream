@@ -13,6 +13,7 @@ impl Writer {
         body(mut self)
         self.text.push_str("\}")
     }
+
     fn field<T: Json>(mut self, name: str, value: T)
         needs Alloc
     {

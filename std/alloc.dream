@@ -34,6 +34,7 @@ pub service Alloc {
         ensures owned(result, size)
         ensures inside(result, size)
         ensures aligned_to(result.address(), align) && within(result, 0)
+
     fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires owned(p, old)
         requires inside(p, old)
@@ -43,14 +44,17 @@ pub service Alloc {
         ensures inside(result, new)
         ensures aligned_to(result.address(), align) && within(result, 0)
         ensures carried(result, p, old)
+
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
         requires inside(p, size)
+
     @raw
     fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
         ensures owned(result, size)
         ensures inside(result, size) && aligned_to(result.address(), align)
+
     @raw
     fn forget(from: usize, to: usize) -> usize { from }
 }
@@ -152,6 +156,7 @@ impl Chunk {
     {
         int_to_ptr<Chunk>(addr_of(int_to_ptr<Header>(self.at).place().next).address())
     }
+
     @inline
     fn kept(self) -> ptr<Kept>
         requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
@@ -159,18 +164,21 @@ impl Chunk {
     {
         int_to_ptr<Header>(self.at).add(1).cast<Kept>()
     }
+
     @inline
     fn next(self) -> Chunk
         requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
         addr_of(int_to_ptr<Header>(self.at).place().next).load()
     }
+
     @inline
     fn bytes(self) -> usize
         requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
         addr_of(int_to_ptr<Header>(self.at).place().bytes).load()
     }
+
     @inline
     fn kind(self) -> usize
         requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
@@ -325,10 +333,13 @@ impl Arena {
     pub fn new(size: usize) -> Arena {
         Arena { step: chunk_size_for(size) }
     }
+
     pub fn sparse(size: usize = FIRST_CHUNK) -> Arena {
         Arena { step: chunk_size_for(size) | 1 }
     }
+
     fn extra(self) -> usize { (self.step & 1) * SMALL_PAGE }
+
     @cold
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8>
@@ -354,6 +365,7 @@ impl Arena {
         if size >= PAGE && is_long(size, align) { return self.refill_far(size) }
         self.refill_anew(size, align)
     }
+
     @noinline
     fn refill_anew(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -378,11 +390,13 @@ impl Arena {
         self.pos = p + taken
         int_to_ptr<u8>(p)
     }
+
     fn enter_first(mut self) {
         let (at, bytes) = take_chunk(FIRST_CHUNK, FIRST_CHUNK, true)
         self.added += 1
         self.enter(write_header(at, self.chunk, bytes, 0, self.added), bytes)
     }
+
     @cold
     @noinline
     fn refill_far(mut self, size: usize) -> ptr<u8>
@@ -397,17 +411,21 @@ impl Arena {
         if self.pos -% p.address() == taken + FARTHEST { self.pos = q.address() +% taken }
         q
     }
+
     @lang("Arena.mark")
     @internal
     @inline
     pub fn mark(self) -> usize { self.pos }
+
     @lang("Arena.mark_alone")
     @internal
     pub fn mark_alone(self) -> usize { if has_company() { 0 } else { self.pos } }
+
     @lang("Arena.chunks_so_far")
     @internal
     @inline
     pub fn chunks_so_far(self) -> usize { self.added }
+
     @lang("Arena.take_back")
     @internal
     @inline
@@ -417,11 +435,13 @@ impl Arena {
         if self.hole.to > at { self.drop_holes(at) }
         self.pos = at
     }
+
     @lang("Arena.take_back_alone")
     @internal
     pub fn take_back_alone(mut self, at: usize, added: usize) {
         if at != 0 && !has_company() { self.take_back(at, added) }
     }
+
     @lang("Arena.take_back_spoiled")
     @internal
     @noinline
@@ -429,6 +449,7 @@ impl Arena {
         if at == 0 || !whenever && has_company() { return }
         self.take_back_wiped(at, added, true)
     }
+
     @cold
     @noinline
     fn take_back_wiped(mut self, at: usize, added: usize, spoils: bool) {
@@ -437,6 +458,7 @@ impl Arena {
         wipe_bytes(at, self.pos, spoils)
         self.pos = at
     }
+
     @cold
     @noinline
     fn drop_holes(mut self, at: usize) {
@@ -445,6 +467,7 @@ impl Arena {
         }
         if self.hole.to > at { self.hole.to = at }
     }
+
     @cold
     @noinline
     fn drop_added(mut self, at: usize, added: usize, spoils: bool) {
@@ -500,6 +523,7 @@ impl Arena {
         addr_of(int_to_ptr<Header>(oldest.at).place().added).store(self.added)
         self.enter(oldest, bytes)
     }
+
     fn enter(mut self, chunk: Chunk, bytes: usize)
         requires chunk.at != 0 && aligned_to(chunk.at, CHUNK_HEADER)
     {
@@ -513,6 +537,7 @@ impl Arena {
         let step = self.step & ~1
         if step < LARGEST_STEP { self.step += step }
     }
+
     fn find_dedicated(self, p: ptr<u8>) -> Option<Linked> {
         if self.chunk.at == 0 {
             None
@@ -520,6 +545,7 @@ impl Arena {
             find_dedicated(self.chunk.link(), p)
         }
     }
+
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires new >= old && within(p, 0)
@@ -548,6 +574,7 @@ impl Arena {
         self.free(p, old, align)
         q
     }
+
     fn size_to_grow(self, new: usize, align: usize) -> usize
         requires new <= LARGEST
         ensures result >= new && room_for(result) >= room_for(new)
@@ -557,6 +584,7 @@ impl Arena {
         if larger < new || room_for(larger) < room_for(new) { return new }
         larger
     }
+
     @noinline
     fn free_apart(mut self, p: ptr<u8>, taken: usize)
         requires taken >= SMALLEST_HOLE && taken % 8 == 0
@@ -564,6 +592,7 @@ impl Arena {
     {
         self.free_here(p, taken)
     }
+
     @inline
     fn free_here(mut self, p: ptr<u8>, taken: usize)
         requires taken >= SMALLEST_HOLE && taken % 8 == 0
@@ -576,6 +605,7 @@ impl Arena {
             self.free_inside(p, taken)
         }
     }
+
     @noinline
     fn free_inside(mut self, p: ptr<u8>, size: usize)
         requires size >= SMALLEST_HOLE && mine(p, size)
@@ -592,6 +622,7 @@ impl Arena {
             self.free_dedicated(p)
         }
     }
+
     @noinline
     fn bury(mut self, from: usize, to: usize)
         requires to >= from && to - from >= SMALLEST_HOLE && mine(int_to_ptr<u8>(from), to - from)
@@ -624,11 +655,13 @@ impl Arena {
             link.store(Hole { from, to })
         }
     }
+
     @cold
     @noinline
     fn free_dedicated(mut self, p: ptr<u8>) {
         if self.find_dedicated(p) is Some(found) { drop_dedicated(found) }
     }
+
     pub fn reset(mut self) {
         var chunk = self.chunk
         while chunk.at != 0 {
@@ -663,6 +696,7 @@ impl Alloc for Arena {
         }
         self.refill(size, align)
     }
+
     @inline
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires mine(p, room_for(old)) && p.address() % 8 == 0
@@ -675,6 +709,7 @@ impl Alloc for Arena {
         }
         self.grow_slow(p, old, new, align)
     }
+
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize)
         requires mine(p, room_for(size)) && p.address() % 8 == 0
@@ -682,6 +717,7 @@ impl Alloc for Arena {
         let taken = room_for(size)
         if for_size() { self.free_apart(p, taken) } else { self.free_here(p, taken) }
     }
+
     @noinline
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let before = self.chunk
@@ -696,6 +732,7 @@ impl Alloc for Arena {
         }
         p
     }
+
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
@@ -986,24 +1023,28 @@ impl Cache {
     {
         int_to_ptr<Spare>(self.at).add(at).cast<T>()
     }
+
     fn counts(self) -> ptr<Counts>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
         self.slot<Counts>(COUNTS_SLOT)
     }
+
     fn given_back(self, bytes: usize) -> ptr<usize>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
         self.slot<usize>(GIVEN_SLOT + bytes.leading_zeros() as usize % 64)
     }
+
     fn rest(self) -> ptr<Rest>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
         self.slot<Rest>(REST_SLOT)
     }
+
     fn unused(self, class: usize) -> ptr<Spare>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         requires class < CACHED_CLASSES
@@ -1011,18 +1052,21 @@ impl Cache {
     {
         self.slot<Spare>(UNUSED_SLOT + class)
     }
+
     fn turn(self) -> ptr<u32>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
         self.slot<u32>(TURN_SLOT)
     }
+
     fn book(self) -> ptr<Book>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
         self.slot<Book>(BOOK_SLOT)
     }
+
     fn tell(self, all: Cache)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         requires all.at != 0 && within(int_to_ptr<u8>(all.at), 0)
@@ -1050,6 +1094,7 @@ impl Cache {
             raise(most, in_use)
         }
     }
+
     fn quiet_left(self, limit: u64) -> u64
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1065,6 +1110,7 @@ impl Cache {
         }
         min(limit, LONGEST_QUIET -| (now -| counts.peek().quiet_since))
     }
+
     fn clear_out(self)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1084,6 +1130,7 @@ impl Cache {
         addr_of(counts.place().turned_away).store(0)
         addr_of(counts.place().times_missed).store(0)
     }
+
     fn has_room(self, bytes: usize) -> bool
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1091,12 +1138,14 @@ impl Cache {
         let sure = if bytes > LARGEST_KEPT { 0 } else { MOST_KEPT }
         counts.kept +% bytes <= sure +% counts.learned
     }
+
     fn count_kept(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
         let kept = addr_of(self.counts().place().kept)
         kept.store(kept.load() +% bytes)
     }
+
     fn give_unused(self)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1113,6 +1162,7 @@ impl Cache {
             self.unused(class).store(head.load())
         }
     }
+
     fn count_taken(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1125,6 +1175,7 @@ impl Cache {
         }
         addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
     }
+
     @cold
     @noinline
     fn take(self, bytes: usize, wide: bool) -> (Rest, bool) {
@@ -1141,6 +1192,7 @@ impl Cache {
         if rest.at == 0 || !can_rest(bytes) { self.learn(bytes) }
         (rest, true)
     }
+
     fn larger(self, bytes: usize) -> usize
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1164,6 +1216,7 @@ impl Cache {
         if bytes > LARGEST_KEPT { self.learn(bytes) }
         0
     }
+
     fn learn(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1176,6 +1229,7 @@ impl Cache {
             count_missed(self, bytes)
         }
     }
+
     fn put(self, chunk: usize, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
@@ -1186,6 +1240,7 @@ impl Cache {
         mark_kept(chunk)
         head.store(Spare { at: chunk })
     }
+
     fn exchange(self, chunk: usize, bytes: usize) -> Rest
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
@@ -1201,6 +1256,7 @@ impl Cache {
         }
         Rest { at: chunk, bytes }
     }
+
     fn take_first(self, class: usize) -> Rest
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         requires class < CACHED_CLASSES
@@ -1216,6 +1272,7 @@ impl Cache {
         kept.store(kept.load() -% bytes)
         Rest { at: chunk, bytes }
     }
+
     fn take_rest(self) -> Rest
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -2123,12 +2180,14 @@ impl SharedArena {
         enroll(made.table.address())
         made
     }
+
     @inline
     fn stands(self)
         ensures lasting(self.table, 1)
     {
         if self.table.address() == 0 { panic("this arena was released before") }
     }
+
     @inline
     fn slot_at(self, i: usize) -> ptr<Slot>
         requires lasting(self.table, 1)
@@ -2136,11 +2195,13 @@ impl SharedArena {
     {
         int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
     }
+
     @inline
     fn me(self) -> usize {
         let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
         if worker != 0 { worker } else { thread_ptr().address() }
     }
+
     @inline
     fn likely_slot(self, me: usize) -> ptr<Slot>
         requires lasting(self.table, 1)
@@ -2148,6 +2209,7 @@ impl SharedArena {
     {
         self.slot_at((((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize)
     }
+
     @noinline
     fn find_slot(self, me: usize) -> ptr<Slot>
         requires lasting(self.table, 1)
@@ -2165,6 +2227,7 @@ impl SharedArena {
         }
         self.slot_of_many()
     }
+
     @cold
     @noinline
     fn slot_of_many(self) -> ptr<Slot>
@@ -2176,6 +2239,7 @@ impl SharedArena {
         atomic_store(addr_of(slot.place().owner), OF_MANY)
         slot
     }
+
     @inline
     fn leave(self, slot: ptr<Slot>)
         requires lasting(self.table, 1)
@@ -2185,12 +2249,14 @@ impl SharedArena {
             end_long_turn(addr_of(self.table.place().crowd))
         }
     }
+
     fn stock(self, class: usize) -> ptr<Stock>
         requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         int_to_ptr<Stock>(addr_of(self.table.place().stocks[class]).address())
     }
+
     @inline
     fn has_batch(self, class: usize) -> bool
         requires lasting(self.table, 1)
@@ -2198,6 +2264,7 @@ impl SharedArena {
         atomic_load(addr_of(self.table.place().has_stock)) != 0 &&
             atomic_load(addr_of(self.stock(class).place().first)) != 0
     }
+
     @cold
     @noinline
     fn take_batch(self, bins: Bins, class: usize) -> usize
@@ -2222,6 +2289,7 @@ impl SharedArena {
         addr_of(bin.place().left).store(0)
         take_first(bin, batch)
     }
+
     fn from_stock(self, class: usize) -> (Spare, u8)
         requires lasting(self.table, 1)
     {
@@ -2253,6 +2321,7 @@ impl SharedArena {
         if tells { self.count_less(less *% room) }
         (batch, times)
     }
+
     fn to_stock(self, class: usize, first: Spare, last: Spare, times: u8, blocks: usize) -> usize
         requires lasting(self.table, 1)
         requires first.at != 0 && last.at != 0
@@ -2274,6 +2343,7 @@ impl SharedArena {
         if atomic_load(has_stock) == 0 { atomic_store(has_stock, 1) }
         if tells { more *% room } else { 0 }
     }
+
     fn count_less(self, bytes: usize)
         requires lasting(self.table, 1)
     {
@@ -2281,6 +2351,7 @@ impl SharedArena {
         let least = addr_of(self.table.place().least_idle)
         if (idle as isize) < atomic_peek(least) as isize { atomic_put(least, idle) }
     }
+
     fn keep_in_stock(self, class: usize, first: Spare, last: Spare, times: u8, blocks: usize)
         requires lasting(self.table, 1)
         requires first.at != 0 && last.at != 0
@@ -2288,6 +2359,7 @@ impl SharedArena {
         let more = self.to_stock(class, first, last, times, blocks)
         if more != 0 { atomic_add(addr_of(self.table.place().idle), more) }
     }
+
     fn count_more(self, bytes: usize)
         requires lasting(self.table, 1)
     {
@@ -2299,6 +2371,7 @@ impl SharedArena {
         }
         if self.look(now) == 0 { self.sweep_now() }
     }
+
     fn look(self, now: u64) -> u64
         requires lasting(self.table, 1)
     {
@@ -2320,6 +2393,7 @@ impl SharedArena {
         if left != 0 { end_long_turn(looking) }
         left
     }
+
     @cold
     @noinline
     fn sweep_now(self)
@@ -2338,6 +2412,7 @@ impl SharedArena {
         atomic_put(addr_of(self.table.place().since), steady_now())
         end_long_turn(addr_of(self.table.place().looking))
     }
+
     @cold
     @noinline
     fn end_batch(self, bin: ptr<Bin>, class: usize)
@@ -2357,6 +2432,7 @@ impl SharedArena {
         let more = self.to_stock(class, full, full, of_full, blocks_in(class, of_full))
         if more != 0 { self.count_more(more) }
     }
+
     @cold
     @noinline
     fn empty_bins(self, slot: ptr<Slot>)
@@ -2387,6 +2463,7 @@ impl SharedArena {
             addr_of(bin.place().left).store(0)
         }
     }
+
     fn own_slot(self) -> ptr<Slot>
         requires lasting(self.table, 1)
         ensures result.address() == 0 || lasting(result, 1)
@@ -2403,6 +2480,7 @@ impl SharedArena {
         }
         int_to_ptr<Slot>(0)
     }
+
     fn give_part(self, part: ptr<Run>, forgets: bool)
         requires lasting(self.table, 1)
         requires lasting(part, 1)
@@ -2412,6 +2490,7 @@ impl SharedArena {
         part.store(Run { from: 0, to: 0 })
         self.add_run(run.from, run.to, forgets)
     }
+
     @cold
     @noinline
     fn add_run(self, from: usize, to: usize, forgets: bool)
@@ -2441,6 +2520,7 @@ impl SharedArena {
         end_long_turn(turn)
         if !forgets { atomic_add(addr_of(self.table.place().idle), to - start) }
     }
+
     @cold
     @noinline
     fn take_run(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
@@ -2485,6 +2565,7 @@ impl SharedArena {
         if warm != 0 { self.count_less(found.1) }
         found
     }
+
     @cold
     @noinline
     fn sweep(self) -> usize
@@ -2545,6 +2626,7 @@ impl SharedArena {
         spans.end()
         gone + rested
     }
+
     @cold
     @noinline
     fn give_resting(self) -> usize
@@ -2566,6 +2648,7 @@ impl SharedArena {
         }
         bytes
     }
+
     @cold
     @noinline
     fn keep_rest(self, spans: Spans, class: usize, first: usize)
@@ -2607,6 +2690,7 @@ impl SharedArena {
         }
         if kept != 0 { self.keep_in_stock(class, list_at(kept), list_at(kept), FEW, 0) }
     }
+
     @cold
     @noinline
     fn give_runs(self, spans: Spans) -> usize
@@ -2669,6 +2753,7 @@ impl SharedArena {
         }
         gone
     }
+
     @cold
     @noinline
     fn make_bins(self, slot: ptr<Slot>) -> Bins
@@ -2684,6 +2769,7 @@ impl SharedArena {
         }
         self.set_bins(slot, at)
     }
+
     fn set_bins(self, slot: ptr<Slot>, at: usize) -> Bins
         requires lasting(slot, 1)
         ensures result.at != 0 && lasting(int_to_ptr<Bin>(result.at), SHARED_CLASSES)
@@ -2693,6 +2779,7 @@ impl SharedArena {
         addr_of(slot.place().bins).store(bins)
         bins
     }
+
     @inline
     fn bins(self, slot: ptr<Slot>) -> Bins
         requires lasting(self.table, 1)
@@ -2703,6 +2790,7 @@ impl SharedArena {
         if bins.at != 0 { return bins }
         self.make_bins(slot)
     }
+
     @inline
     fn put(self, bins: Bins, class: usize, at: usize)
         requires lasting(self.table, 1)
@@ -2715,6 +2803,7 @@ impl SharedArena {
         addr_of(bin.place().first).store(freed)
         addr_of(bin.place().left).store(bin.peek().left -% 1)
     }
+
     @cold
     @noinline
     fn put_all(self, bins: Bins, from: usize, to: usize)
@@ -2738,6 +2827,7 @@ impl SharedArena {
             at += room_of_class(class)
         }
     }
+
     @inline
     fn carve(self, slot: ptr<Slot>, room: usize, even: bool) -> usize
         requires lasting(self.table, 1)
@@ -2752,6 +2842,7 @@ impl SharedArena {
         }
         self.refill(slot, part, room)
     }
+
     @cold
     @noinline
     fn take_waiting(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
@@ -2773,6 +2864,7 @@ impl SharedArena {
         }
         (0, 0)
     }
+
     @cold
     @noinline
     fn refill(self, slot: ptr<Slot>, part: ptr<Run>, room: usize) -> usize
@@ -2814,6 +2906,7 @@ impl SharedArena {
         }
         p
     }
+
     @cold
     @noinline
     fn take_apart(self, size: usize, align: usize) -> usize
@@ -2837,6 +2930,7 @@ impl SharedArena {
         self.keep_apart(rested.at, had)
         place_in(rested.at, align)
     }
+
     fn move_apart(self, chunk: Large, had: usize, wanted: usize, used: usize) -> usize
         requires lasting(self.table, 1)
     {
@@ -2845,6 +2939,7 @@ impl SharedArena {
         self.keep_apart(moved, wanted)
         moved
     }
+
     fn keep_apart(self, chunk: usize, bytes: usize)
         requires lasting(self.table, 1)
     {
@@ -2853,6 +2948,7 @@ impl SharedArena {
         add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
         end_long_turn(turn)
     }
+
     fn take_resting(self, needed: usize, wanted: usize) -> (Large, usize)
         requires lasting(self.table, 1)
     {
@@ -2884,6 +2980,7 @@ impl SharedArena {
         if best.at != 0 { self.count_less(bytes) }
         (best, bytes)
     }
+
     @cold
     @noinline
     fn give_apart(self, p: ptr<u8>, align: usize)
@@ -2906,6 +3003,7 @@ impl SharedArena {
         end_long_turn(turn)
         if rests { self.count_more(bytes) } else { give_large(chunk.at, bytes) }
     }
+
     @cold
     @noinline
     fn grow_apart(self, p: ptr<u8>, new: usize, align: usize) -> usize
@@ -2927,6 +3025,7 @@ impl SharedArena {
         end_long_turn(turn)
         self.move_apart(chunk, bytes, wanted, new + offset) + offset
     }
+
     @noinline
     fn take(self, size: usize, align: usize) -> usize
         requires power_of_two(align)
@@ -2947,6 +3046,7 @@ impl SharedArena {
         }
         self.take_slowly(self.find_slot(me), class, size, align)
     }
+
     @inline
     fn waits(self, slot: ptr<Slot>, class: usize) -> bool
         requires lasting(self.table, 1)
@@ -2957,6 +3057,7 @@ impl SharedArena {
             (bin_of(bins, class).peek().first.at | bin_of(bins, class).peek().full.at) != 0 ||
             self.has_batch(class)
     }
+
     @noinline
     fn take_slowly(self, slot: ptr<Slot>, class: usize, size: usize, align: usize) -> usize
         requires lasting(self.table, 1)
@@ -2970,6 +3071,7 @@ impl SharedArena {
         self.leave(slot)
         at
     }
+
     @inline
     fn grow_in_place(
         self,
@@ -2992,6 +3094,7 @@ impl SharedArena {
         addr_of(part.place().from).store(at + room)
         true
     }
+
     @noinline
     fn grow_slowly(
         self,
@@ -3009,6 +3112,7 @@ impl SharedArena {
         self.leave(slot)
         has_grown
     }
+
     @noinline
     fn grown(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> usize
         requires power_of_two(align)
@@ -3039,6 +3143,7 @@ impl SharedArena {
         self.give(p, old, align)
         q.address()
     }
+
     @noinline
     fn give(self, p: ptr<u8>, size: usize, align: usize) {
         self.stands()
@@ -3051,6 +3156,7 @@ impl SharedArena {
         }
         self.give_slowly(self.find_slot(me), p.address(), size, align)
     }
+
     @noinline
     fn give_slowly(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
         requires lasting(self.table, 1)
@@ -3059,6 +3165,7 @@ impl SharedArena {
         self.give_to(slot, at, size, align)
         self.leave(slot)
     }
+
     @inline
     fn give_to(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
         requires lasting(self.table, 1)
@@ -3070,6 +3177,7 @@ impl SharedArena {
         }
         self.put(bins, shared_class(size, align), at)
     }
+
     @noinline
     fn give_to_part(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
         requires lasting(self.table, 1)
@@ -3094,10 +3202,13 @@ impl Alloc for SharedArena {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         block_at(self.take(size, align), size, align)
     }
+
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         block_at(self.grown(p, old, new, align), new, align)
     }
+
     fn free(self, p: ptr<u8>, size: usize, align: usize) { self.give(p, size, align) }
+
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
         if !is_apart(size, align) {
@@ -3108,6 +3219,7 @@ impl Alloc for SharedArena {
         if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size, true) }
         p
     }
+
     fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
@@ -3187,6 +3299,7 @@ fn open_spans(first: Chunk) -> Spans {
 impl Spans {
     @inline
     fn at(self, i: usize) -> usize { self.first +% i *% size_of<Span>() }
+
     @inline
     fn span_of(self, at: usize) -> Span {
         var (low, high) = (0usize, self.len)
@@ -3200,6 +3313,7 @@ impl Spans {
         }
         place_at<Span>(self.at(low)).load()
     }
+
     fn count(self, at: usize, bytes: usize) {
         let span = self.span_of(at)
         var from = at -% span.from
@@ -3211,6 +3325,7 @@ impl Spans {
             from = next
         }
     }
+
     @cold
     @noinline
     fn find_runs(self) {
@@ -3230,6 +3345,7 @@ impl Spans {
             }
         }
     }
+
     fn takes(self, at: usize, bytes: usize) -> bool {
         let span = self.span_of(at)
         let from = at -% span.from
@@ -3253,6 +3369,7 @@ impl Spans {
         }
         true
     }
+
     fn end(self) { give_bytes(self.first, self.bytes) }
 }
 
@@ -3413,17 +3530,21 @@ pub struct SharedHeap {
 impl Alloc for SharedHeap {
     @inline
     fn alloc(self, size: usize, align: usize) -> ptr<u8> { self.blocks.alloc(size, align) }
+
     @inline
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         self.blocks.grow(p, old, new, align)
     }
+
     @lang("SharedHeap.free")
     @inline
     fn free(self, p: ptr<u8>, size: usize, align: usize) { self.blocks.free(p, size, align) }
+
     @inline
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         self.blocks.alloc_zeroed(size, align)
     }
+
     @inline
     fn forget(self, from: usize, to: usize) -> usize { self.blocks.forget(from, to) }
 }
@@ -3464,6 +3585,7 @@ impl Large {
     {
         addr_of(int_to_ptr<LargeHeader>(self.at).place().bytes).load()
     }
+
     fn mark_of_use(self) -> ptr<usize>
         requires lasting(int_to_ptr<usize>(self.at), 8)
         ensures lasting(result, 1)
@@ -3537,12 +3659,15 @@ impl Alloc for HeapElsewhere {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         panic("a task makes nothing in the Heap of another core")
     }
+
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         panic("a task makes nothing in the Heap of another core")
     }
+
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         panic("a task makes nothing in the Heap of another core")
     }
+
     @lang("HeapElsewhere.free")
     @noinline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
@@ -3672,6 +3797,7 @@ impl Fields {
         self.grown = header_of(p).at
         p
     }
+
     @cold
     @noinline
     fn take(mut self, size: usize, apart: bool, grows: bool) -> ptr<u8> {
@@ -3697,6 +3823,7 @@ impl Fields {
         }
         self.take_at(field, at, count, size)
     }
+
     fn find(mut self, count: usize) -> (usize, usize) {
         for row in row_of(count)..FIELD_ROWS {
             var field = self.rows[row]
@@ -3713,6 +3840,7 @@ impl Fields {
         }
         (0, 0)
     }
+
     fn take_at(mut self, field: usize, at: usize, count: usize, size: usize) -> ptr<u8> {
         let f = place_at<Field>(field)
         let is_new = at >= f.peek().fresh
@@ -3730,6 +3858,7 @@ impl Fields {
         let place = (block / PAGE +% block / PAGE / PLACES) % min(lines, PLACES)
         int_to_ptr<u8>(block +% LINE *% (place +% 1))
     }
+
     fn count_taken(mut self, field: usize, from: usize, count: usize) {
         let f = place_at<Field>(field)
         flip_bits(field +% FIELD_BITS, from, count)
@@ -3740,12 +3869,14 @@ impl Fields {
         }
         self.taken +%= count
     }
+
     fn count_idle(mut self, field: usize, count: usize) {
         let idle = addr_of(place_at<Field>(field).place().idle)
         let before = idle.load()
         idle.store(before -| count)
         self.idle -%= min(before, count)
     }
+
     @cold
     @noinline
     fn set_longest(mut self, field: usize, longest: usize) {
@@ -3757,6 +3888,7 @@ impl Fields {
             self.enter_row(field, row_of(longest))
         }
     }
+
     fn enter_row(mut self, field: usize, row: usize)
         requires row < FIELD_ROWS
     {
@@ -3766,6 +3898,7 @@ impl Fields {
         if next != 0 { addr_of(place_at<Field>(next).place().previous).store(field) }
         self.rows[row] = field
     }
+
     fn leave_row(mut self, field: usize, row: usize)
         requires row < FIELD_ROWS
     {
@@ -3780,6 +3913,7 @@ impl Fields {
         }
         if next != 0 { addr_of(place_at<Field>(next).place().previous).store(previous) }
     }
+
     fn fills_its_pages(mut self) -> bool {
         if self.asked != 0 {
             let f = place_at<Field>(self.asked).peek()
@@ -3790,6 +3924,7 @@ impl Fields {
         self.turns_wide -|= 1
         self.turns_wide != 0
     }
+
     @cold
     @noinline
     fn add(mut self, count: usize, apart: bool, grows: bool) -> usize {
@@ -3833,6 +3968,7 @@ impl Fields {
         self.bytes +%= bytes
         chunk
     }
+
     @cold
     @noinline
     fn give(mut self, block: usize) {
@@ -3857,6 +3993,7 @@ impl Fields {
             sys.forget_pages(field +% first *% PAGE, run *% PAGE)
         }
     }
+
     @cold
     @noinline
     fn end(mut self, field: usize) {
@@ -3872,6 +4009,7 @@ impl Fields {
         mark_there(whole.at, f.there, whole.bytes)
         keep_chunk(whole.taken(), whole.bytes)
     }
+
     @cold
     @noinline
     fn grow(mut self, p: ptr<u8>, block: usize, new: usize) -> bool {
@@ -3902,6 +4040,7 @@ impl Fields {
         addr_of(head.place().bytes).store(count *% PAGE +% 1)
         true
     }
+
     fn give_idle(mut self) -> usize {
         if self.idle < LEAST_SPARE / PAGE { return 0 }
         var pages = 0usize
@@ -3928,6 +4067,7 @@ impl Fields {
         }
         pages
     }
+
     fn end_all(mut self) {
         if self.bytes != 0 {
             for row in 0..FIELD_ROWS {
@@ -3957,6 +4097,7 @@ fn place_at<T>(at: usize) -> ptr<T>
 impl Marks {
     @inline
     fn slot(self, at: usize) -> usize { (at -% self.from) / UNIT }
+
     fn mark(self, from: usize, bytes: usize) {
         let first = self.slot(from)
         let end = first +% bytes / UNIT
@@ -3970,6 +4111,7 @@ impl Marks {
             at +%= count
         }
     }
+
     @cold
     @noinline
     fn next(self, words: usize, from: usize, flipped: u64) -> usize {
@@ -4052,6 +4194,7 @@ impl Heap {
     pub fn adopt(mut self, p: ptr<u8>, size: usize) {
         if size > LARGEST_TO_ADOPT { not_to_adopt(p.address(), size) }
     }
+
     @inline
     fn take_block(mut self, class: usize) -> ptr<u8>
         requires class < SIZE_CLASSES
@@ -4061,6 +4204,7 @@ impl Heap {
         self.lists[class] = int_to_ptr<Spare>(head.at).load()
         int_to_ptr<u8>(head.at)
     }
+
     @inline
     fn give_block(mut self, class: usize, p: ptr<u8>)
         requires class < SIZE_CLASSES
@@ -4068,6 +4212,7 @@ impl Heap {
         p.cast<Spare>().store(self.lists[class])
         self.lists[class] = Spare { at: p.address() }
     }
+
     fn take_listed(mut self, class: usize) -> ptr<u8>
         requires class < SIZE_CLASSES
     {
@@ -4075,10 +4220,12 @@ impl Heap {
         self.lists[class] = first.cast<Spare>().load()
         first
     }
+
     @inline
     fn has_some_back(mut self) -> bool {
         atomic_load(addr_of(self.came_back)) != 0 && self.take_all_back()
     }
+
     @cold
     @noinline
     fn take_all_back(mut self) -> bool {
@@ -4094,6 +4241,7 @@ impl Heap {
         }
         true
     }
+
     fn take_page(mut self, class: usize) -> ptr<u8> {
         let bytes = max(class_size(class), UNIT)
         let align = if bytes >= LONG && !for_size() {
@@ -4117,11 +4265,13 @@ impl Heap {
         if p != from { self.cut(from, p) }
         int_to_ptr<u8>(p)
     }
+
     @inline
     fn open(mut self, from: usize, to: usize) {
         self.pages.pos = from
         self.pages.end = to
     }
+
     @cold
     @noinline
     fn cut(mut self, start: usize, to: usize) {
@@ -4138,6 +4288,7 @@ impl Heap {
             from +%= class_size(class)
         }
     }
+
     @cold
     @noinline
     fn take_elsewhere(mut self, bytes: usize, align: usize) -> ptr<u8>
@@ -4163,12 +4314,14 @@ impl Heap {
         self.open(self.fresh.from, self.fresh.from)
         p
     }
+
     fn lay_by(mut self, from: usize, to: usize) {
         if to -% from < SMALLEST_RUN { return self.cut(from, to) }
         let kind = kind_of_run(to -% from)
         place_at<Run>(from).store(self.runs[kind])
         self.runs[kind] = Run { from, to }
     }
+
     fn enter_any(mut self, bytes: usize) -> bool {
         let least = bytes +% 2 *% LINE
         let runs = addr_of_mut(mut self.runs).address()
@@ -4186,11 +4339,13 @@ impl Heap {
         }
         false
     }
+
     fn enter(mut self, from: usize, to: usize) -> bool {
         self.left_until_gathered -|= to -% from
         self.open(from, to)
         true
     }
+
     fn enter_fresh(mut self, bytes: usize) -> bool {
         let (from, to) = (self.fresh.from, self.fresh.to)
         if to -% from < bytes +% 2 *% LINE { return false }
@@ -4199,6 +4354,7 @@ impl Heap {
         self.fresh = Run { from: end, to: to }
         self.enter(from, end)
     }
+
     fn in_use(self) -> usize {
         var sum = 0usize
         var chunk = self.pages.chunk
@@ -4208,11 +4364,13 @@ impl Heap {
         }
         sum -% (self.fresh.to -% self.fresh.from)
     }
+
     @inline
     fn count_events(mut self, count: usize) {
         self.events_left -%= count
         if self.events_left as isize <= 0 { self.look_for_spare() }
     }
+
     @cold
     @noinline
     fn look_for_spare(mut self) {
@@ -4239,6 +4397,7 @@ impl Heap {
         let cost = end -% now +% pages as u64 * NANOS_PER_PAGE
         self.next_look = end +% max(self.pause, cost * TIMES_PAUSED)
     }
+
     fn give_runs(mut self) -> usize {
         let runs = addr_of_mut(mut self.runs).address()
         var (spare, pages) = (0usize, 0usize)
@@ -4261,6 +4420,7 @@ impl Heap {
         }
         pages
     }
+
     @cold
     @noinline
     fn gather(mut self) -> bool {
@@ -4280,6 +4440,7 @@ impl Heap {
         self.left_until_gathered = max(self.in_use() / 4, blocks * BYTES_PER_LOOK)
         true
     }
+
     fn mark_all(self, marks: usize, count: usize) -> usize {
         var words = marks +% count *% size_of<Marks>()
         var chunk = self.pages.chunk
@@ -4316,6 +4477,7 @@ impl Heap {
         }
         blocks
     }
+
     fn sort_out(mut self, marks: usize, count: usize) {
         let (lists, runs) = (
             addr_of_mut(mut self.lists).address(),
@@ -4352,6 +4514,7 @@ impl Heap {
         for end in last { place_at<Run>(end).store(Run { from: 0, to: 0 }) }
         for end in ends { place_at<usize>(end).store(0) }
     }
+
     @cold
     @noinline
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
@@ -4366,6 +4529,7 @@ impl Heap {
         let needed = size + max(align, FARTHEST)
         self.take_long(long_size_for(needed), needed, align)
     }
+
     @inline
     fn take_longer(mut self, class: usize, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -4377,6 +4541,7 @@ impl Heap {
         if class >= SIZE_CLASSES { return self.take_to_grow(size, align) }
         self.take_block(class)
     }
+
     @cold
     @noinline
     fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8>
@@ -4395,6 +4560,7 @@ impl Heap {
         take_rest_back(aside)
         p
     }
+
     fn take_long(mut self, wanted: usize, needed: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
@@ -4402,6 +4568,7 @@ impl Heap {
         self.link(chunk, bytes)
         int_to_ptr<u8>(place_in(chunk, align))
     }
+
     fn link(mut self, chunk: usize, bytes: usize)
         requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
         requires aligned<LargeHeader>(chunk)
@@ -4416,6 +4583,7 @@ impl Heap {
         }
         self.large = linked
     }
+
     fn unlink(mut self, chunk: Large)
         requires chunk.at != 0 && aligned<LargeHeader>(chunk.at)
     {
@@ -4433,6 +4601,7 @@ impl Heap {
             addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
         }
     }
+
     @cold
     @noinline
     fn free_large(mut self, p: ptr<u8>) {
@@ -4441,6 +4610,7 @@ impl Heap {
         self.unlink(chunk)
         keep_chunk(chunk.at, chunk.bytes())
     }
+
     @cold
     @noinline
     fn grow_large(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
@@ -4495,6 +4665,7 @@ impl Alloc for Heap {
         if class >= SIZE_CLASSES { return self.take_large(size, align) }
         self.take_block(class)
     }
+
     @lang("Heap.grow")
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let class = size_class(old, align)
@@ -4506,6 +4677,7 @@ impl Alloc for Heap {
         if class != 0 { self.give_block(class, p) }
         q
     }
+
     @lang("Heap.free")
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let class = size_class(size, align)
@@ -4513,6 +4685,7 @@ impl Alloc for Heap {
         if class >= SIZE_CLASSES { return self.free_large(p) }
         self.give_block(class, p)
     }
+
     @lang("Heap.alloc_zeroed")
     @noinline
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
@@ -4527,6 +4700,7 @@ impl Alloc for Heap {
         }
         p
     }
+
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
@@ -4584,12 +4758,15 @@ pub struct Lent {
 
 impl Alloc for Lent {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> { panic("an iterator makes nothing here") }
+
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         panic("an iterator makes nothing here")
     }
+
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         panic("an iterator makes nothing here")
     }
+
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         if self.at == 0 { return }
         if self.kind == 1 { return place_at<SharedHeap>(self.at).place().free(p, size, align) }
@@ -4644,6 +4821,7 @@ impl Alloc for Fixed {
         self.used = used
         int_to_ptr<u8>(p)
     }
+
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let at = p.address() - slice_ptr(self.buffer).address()
         if at + old == self.used && at + new <= self.buffer.len {
@@ -4654,10 +4832,12 @@ impl Alloc for Fixed {
         q.copy_from(p, old)
         q
     }
+
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let at = p.address() - slice_ptr(self.buffer).address()
         if at + size == self.used { self.used = at }
     }
+
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
         ptr_set(p, 0, size)
@@ -4682,15 +4862,19 @@ impl Alloc for InHeap {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         heap_at(self.heap).place().alloc(size, align)
     }
+
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         heap_at(self.heap).place().grow(p, old, new, align)
     }
+
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         heap_at(self.heap).place().free(p, size, align)
     }
+
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         heap_at(self.heap).place().alloc_zeroed(size, align)
     }
+
     fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
 }
 

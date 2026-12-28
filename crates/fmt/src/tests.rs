@@ -277,7 +277,7 @@ fn assembly_keeps_its_lines() {
     let good = "asm x64 fn sum(a: ptr<u32>, n: u64) -> (sum: u32, left: u64)\n    reads\n    changes rdx\n    stack 8\n{\n    xor sum.d, sum.d\nagain:\n    add sum.d, [a + n * 4 - 4]\n    dec n\n    jnz again\n}\n";
     becomes("asm x64 fn sum( a:ptr<u32>,n : u64 )->(sum:u32,left:u64) reads changes rdx stack 8 {\nxor sum . d,sum.d\n  again :\n add sum.d,[a+n*4-4]\n      dec n\n  jnz again }\n", good);
     becomes("asm x64 fn f(a: u64) -> u64\n    pure\n{\n    lea result, [\n a\n+ 8]\n}\n", "asm x64 fn f(a: u64) -> u64\n    pure\n{\n    lea result, [a + 8]\n}\n");
-    stays("foreign let count: u64 = 0\n@thread\nforeign let mine: u64 = 0\n");
+    stays("foreign let count: u64 = 0\nforeign let more: u64 = 0\n\n@thread\nforeign let mine: u64 = 0\n");
 }
 
 #[test]
@@ -348,4 +348,40 @@ fn damaged_files_are_formatted_or_left_alone() {
             (once != twice).then(|| format!("after a change at {from}, again: {}", first_difference(&once, &twice)))
         })
     });
+}
+
+#[test]
+fn members_stand_apart_as_declarations_do() {
+    becomes(
+        "impl A {\n    fn a(self) -> u32 { 1 }\n    fn b(self) -> u32 { 2 }\n    fn c(self) {\n        1\n        2\n    }\n    fn d(self) -> u32 { 3 }\n    // about e\n    @inline\n    fn e(self) -> u32 { 4 }\n    fn f(self) -> u32 { 5 } // f\n    fn g(self)\n        needs Alloc\n    {\n        6\n    }\n}\n",
+        "impl A {\n    fn a(self) -> u32 { 1 }\n    fn b(self) -> u32 { 2 }\n\n    fn c(self) {\n        1\n        2\n    }\n\n    fn d(self) -> u32 { 3 }\n\n    // about e\n    @inline\n    fn e(self) -> u32 { 4 }\n\n    fn f(self) -> u32 { 5 } // f\n\n    fn g(self)\n        needs Alloc\n    {\n        6\n    }\n}\n",
+    );
+    for (head, member) in [("trait T", "fn X(self)\n        needs Alloc"), ("service S", "fn X(self)\n        needs Alloc"), ("foreign \"C\"", "fn X(a: i32) -> i32\n        ensures result > 0"), ("impl T for A", "const X: [i32; 2] = [\n        1, 2,\n    ]")] {
+        let [a, b, c] = ["a", "b", "c"].map(|name| member.replace('X', name));
+        becomes(&format!("{head} {{\n\n    {a}\n    {b}\n    // of c\n    {c}\n\n}}\n"), &format!("{head} {{\n    {a}\n\n    {b}\n\n    // of c\n    {c}\n}}\n"));
+    }
+    stays("trait T {\n    fn a(self) -> u32\n    fn b(self) -> u32\n\n    fn c(self) -> u32\n}\n");
+    becomes("impl A { fn a() { 1 } fn b() { 2 } }\nimpl B { fn a() { 1 } }\n", "impl A {\n    fn a() { 1 }\n    fn b() { 2 }\n}\n\nimpl B { fn a() { 1 } }\n");
+    becomes("impl A { // first\n    fn a() {\n        1\n    }\n}\n", "impl A { // first\n    fn a() {\n        1\n    }\n}\n");
+}
+
+#[test]
+fn a_member_that_only_just_fits_beside_its_indentation_is_one_line() {
+    let of = |n: usize, parted: &str, last: &str| format!("impl A {{\n    fn a() {{}}\n{parted}    fn {}() {last}\n}}\n", "b".repeat(n));
+    let fits = crate::LIMIT - 4 - "fn () { 1 }".len();
+    stays(&of(fits, "", "{ 1 }"));
+    becomes(&of(fits + 1, "", "{ 1 }"), &of(fits + 1, "\n", "{\n        1\n    }"));
+}
+
+#[test]
+fn a_range_parts_only_the_members_on_its_lines() {
+    let text = "impl A {\n    fn a() {\n        1\n    }\n    fn b() {\n        2\n    }\n    fn c() {\n        3\n    }\n}\n";
+    let at = text.find("2").unwrap();
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", text);
+    let done = apply(text, &format_range(id, sources.file(id), at..at + 1).unwrap());
+    let member = text.find("fn b").unwrap();
+    let whole = apply(text, &format_range(id, sources.file(id), member..text.find("    fn c").unwrap() - 1).unwrap());
+    assert_eq!(done, text);
+    assert_eq!(whole, text.replace("    fn b", "\n    fn b"));
 }

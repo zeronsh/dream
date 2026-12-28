@@ -9,6 +9,7 @@ fn keep(mut k: Keeper, v: Vec<u8>) {
     k.at = slice_ptr(v).address()
     k.len = v.len
 }
+
 fn let_go(k: Keeper)
     needs Alloc
 {
@@ -17,17 +18,21 @@ fn let_go(k: Keeper)
 }
 
 fn look(names: Vec<String>, i: usize) -> String { slice_ptr(names).add(i).load() }
+
 fn look_again(names: Vec<String>) -> String {
     let t = look(names, 0)
     return t
 }
+
 fn look_into(mut to: String, names: Vec<String>) { to = slice_ptr(names).load() }
+
 fn free_bytes(v: Vec<u8>, at: usize)
     needs Alloc
 {
     let p: ptr<u8> = int_to_ptr(at)
     Alloc.free(p, v.capacity(), 1)
 }
+
 test "a pointer outlives the call that was lent the list" {
     provide Alloc = Heap {}
     var k = Keeper {}
@@ -58,20 +63,24 @@ test "an address goes along" {
         free_bytes(v, slice_ptr(v).address())
     }
 }
+
 fn name_len() -> i32 { 17 }
 
 struct Note { text: String }
 struct Page { text: String }
+
 fn free_note(n: Note)
     needs Alloc
 {
     dispose(n)
 }
+
 fn noted(f: fn(Note))
     needs Alloc
 {
     f(Note { text: "a note of {name_len()} letters" })
 }
+
 fn paged(f: fn(Page))
     needs Alloc
 {

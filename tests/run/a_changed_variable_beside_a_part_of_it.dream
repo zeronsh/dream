@@ -6,6 +6,7 @@ enum Held { Full(Shelf), Empty }
 impl Look {
     @noinline
     fn at(self, n: usize) -> Big { self.bigs[n] }
+
     @noinline
     fn seen(self, n: usize) -> view Big { self.bigs[n] }
 }
@@ -13,8 +14,10 @@ impl Look {
 impl Shelf {
     @noinline
     fn at(self, n: usize) -> Big { self.bigs[n] }
+
     @noinline
     fn itself(self) -> view Shelf { self }
+
     @noinline
     fn row(self, n: usize) -> Big { self.itself().at(n) }
 }

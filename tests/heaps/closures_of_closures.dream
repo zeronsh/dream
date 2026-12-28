@@ -1,5 +1,6 @@
 fn same<K: Eq>(a: u32, key: K, b: K) -> bool { a > 0 && key == b }
 struct H<F> { f: F }
+
 @noinline
 fn keep<F: move fn() -> bool>(move f: F) -> H<F> { H { f: move f } }
 

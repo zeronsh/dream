@@ -4,6 +4,7 @@ use std.mem
 fn set<T>(mut a: T, move b: T) { a = move b }
 
 fn seti<T>(mut a: T, move b: T) { a = move b }
+
 @noinline
 fn g(mut s: str) { s = "ab" }
 

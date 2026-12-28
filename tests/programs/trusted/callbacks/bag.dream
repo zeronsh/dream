@@ -20,6 +20,7 @@ impl<T> Copy for Known<T> {}
 
 @exclusive
 pub struct Tagged { at: ptr<u8> }
+
 impl Copy for Tagged {}
 
 pub fn seen<T>(k: Known<T>) -> Place<T> { Place { at: k.at } }
@@ -33,8 +34,10 @@ impl<W: Owned> Bag<W> {
         at.store(Slot { run: move run })
         Bag { base: Base { at }, world: move world }
     }
+
     pub fn go(mut self) { (self.base.at.peek().run)(mut self) }
     pub fn tag(self) -> Tagged { Tagged { at: self.base.at.cast<u8>() } }
+
     pub fn end(mut self)
         needs Alloc
     {

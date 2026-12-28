@@ -126,6 +126,7 @@ impl Store for Disk { fn count<T: Owned>(self, xs: Vec<T>) -> usize { xs.len } }
 
 impl<T> Plain<T> {
     fn w0522_method<U: Owned>(self, u: U) -> usize { self.items.len }
+
     fn made<U: Owned + Parse>(self) -> U
         needs Alloc
     {

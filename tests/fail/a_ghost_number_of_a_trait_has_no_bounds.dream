@@ -1,7 +1,9 @@
 trait Page {
     ghost fn room(self) -> usize
+
     ghost fn used(self) -> usize
         ensures 0 <= result && result <= 4096
+
     ghost fn even(self) -> usize
         ensures result % 2 == 0
 }

@@ -1,63 +1,63 @@
 error[E0519]: this hands out memory of the handler, which may be from another `Alloc` than the caller's
-  --> tests/fail/handed_out_of_a_lock.dream:17:5
+  --> tests/fail/handed_out_of_a_lock.dream:18:5
    |
-17 |     {
+18 |     {
    |     ^
    = the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method
 
 error[E0504]: the result would hand out what belongs to the handler
-  --> tests/fail/handed_out_of_a_lock.dream:18:9
+  --> tests/fail/handed_out_of_a_lock.dream:19:9
    |
-18 |         self.all.change |mut all| { take(mut all) }
+19 |         self.all.change |mut all| { take(mut all) }
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)
 
 error[E0504]: the result would hand out what belongs to the handler
-  --> tests/fail/handed_out_of_a_lock.dream:23:9
+  --> tests/fail/handed_out_of_a_lock.dream:25:9
    |
-23 |         self.all.change |mut all| {
+25 |         self.all.change |mut all| {
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
-  --> tests/fail/handed_out_of_a_lock.dream:23:9
+  --> tests/fail/handed_out_of_a_lock.dream:25:9
    |
-23 |         self.all.change |mut all| {
+25 |         self.all.change |mut all| {
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = the memory is from the `Alloc` of whoever calls the service, which may end before the handler: leave `needs Alloc` out of the service and write it only here, then it is the `Alloc` that the handler is provided under
 
 error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
-  --> tests/fail/handed_out_of_a_lock.dream:24:13
+  --> tests/fail/handed_out_of_a_lock.dream:26:13
    |
-24 |             all.push(1)
+26 |             all.push(1)
    |             ^^^
    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
 
 error[E0504]: the closure's result would keep a view of `all`, which only lives during this call of the closure
-  --> tests/fail/handed_out_of_a_lock.dream:31:22
+  --> tests/fail/handed_out_of_a_lock.dream:33:22
    |
-31 |     all.read |all| { all[..1] }
+33 |     all.read |all| { all[..1] }
    |                      ^^^^^^^^
    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0504]: the closure's result would keep a view of `all`, which only lives during this call of the closure
-  --> tests/fail/handed_out_of_a_lock.dream:35:22
+  --> tests/fail/handed_out_of_a_lock.dream:37:22
    |
-35 |     all.read |all| { all[0].as_str() }
+37 |     all.read |all| { all[0].as_str() }
    |                      ^^^^^^^^^^^^^^^
    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0505]: this stores a view into `local` in `p`, which the caller keeps
-  --> tests/fail/handed_out_of_a_lock.dream:47:5
+  --> tests/fail/handed_out_of_a_lock.dream:49:5
    |
-47 |     p.door.send(local) else {}
+49 |     p.door.send(local) else {}
    |     ^^^^^^^^^^^^^^^^^^
    = `local` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `local` and hand it in
 
 error[E0505]: this stores a view into `text` in `p`, which the caller keeps
-  --> tests/fail/handed_out_of_a_lock.dream:53:5
+  --> tests/fail/handed_out_of_a_lock.dream:55:5
    |
-53 |     p.door.send(text) else {}
+55 |     p.door.send(text) else {}
    |     ^^^^^^^^^^^^^^^^^
    = `text` ends with this function, and no signature can change that: take `text` without `move`, with `from text` after the type of `p`, or store an owned copy (`.to_string()`, `.clone()`)
 

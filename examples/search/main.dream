@@ -116,6 +116,7 @@ impl Report {
             if b < 0x80 { self.text.push_byte(b) } else { self.text.push('?') }
         }
     }
+
     fn begin(mut self, data: [u8], at: usize, options: Options)
         needs Alloc
     {

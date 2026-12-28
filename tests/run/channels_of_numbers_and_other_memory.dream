@@ -9,6 +9,7 @@ fn feed(c: Channel<u32>)
     let v: Vec<u32> = [1, 2]
     for x in v { c.send(x)? }
 }
+
 fn both(t: Two)
     needs Io, Alloc
     fails SendError
@@ -16,6 +17,7 @@ fn both(t: Two)
     feed(t.a)?
     t.b.send((3, true))?
 }
+
 fn give<T>(c: Channel<T>, move x: T)
     needs Io, Alloc
     fails SendError

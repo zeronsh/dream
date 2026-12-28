@@ -25,6 +25,7 @@ trait Beside {
     {
         self.at(s)
     }
+
     fn at(mut self, s: str)
 }
 

@@ -1,5 +1,4 @@
 fn first() {}
 
 @small
-
 fn main() {}

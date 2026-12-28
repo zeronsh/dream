@@ -17,166 +17,204 @@ impl<T: Copy, const N: usize> Simd<T, N> {
     pub fn splat(x: T) -> Simd<T, N> {
         simd_splat<T, N>(x)
     }
+
     @inline
     pub fn load(xs: [T]) -> Simd<T, N>
         requires xs.len >= N
     {
         simd_load<T, N>(slice_ptr(xs))
     }
+
     @inline
     pub fn store(self, mut xs: [T])
         requires xs.len >= N
     {
         simd_store<T, N>(slice_ptr(xs), self)
     }
+
     @inline
     pub fn lane(self, i: usize) -> T
         requires i < N
     {
         simd_extract(self, i)
     }
+
     @inline
     pub fn with_lane(self, i: usize, x: T) -> Simd<T, N>
         requires i < N
     {
         simd_insert(self, i, x)
     }
+
     @inline
     pub fn sum(self) -> T {
         simd_reduce_add(self)
     }
+
     @inline
     pub fn min(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_min(self, other)
     }
+
     @inline
     pub fn max(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_max(self, other)
     }
+
     @inline
     pub fn mul_add(self, factor: Simd<T, N>, term: Simd<T, N>) -> Simd<T, N> {
         simd_fma(self, factor, term)
     }
+
     @inline
     pub fn lanes_eq(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_eq(self, other)
     }
+
     @inline
     pub fn lanes_lt(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_lt(self, other)
     }
+
     @inline
     pub fn lanes_gt(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_gt(self, other)
     }
+
     @inline
     pub fn and_not(self, cleared: Simd<T, N>) -> Simd<T, N> {
         simd_andnot(self, cleared)
     }
+
     @inline
     pub fn select(self, yes: Simd<T, N>, no: Simd<T, N>) -> Simd<T, N> {
         simd_select(self, yes, no)
     }
+
     @inline
     pub fn lanes_ne(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_xor(simd_eq(self, other), every_bit())
     }
+
     @inline
     pub fn lanes_le(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_or(simd_lt(self, other), simd_eq(self, other))
     }
+
     @inline
     pub fn lanes_ge(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_or(simd_gt(self, other), simd_eq(self, other))
     }
+
     @inline
     pub fn mask(self) -> u32
         requires N <= 32
     {
         simd_mask(self)
     }
+
     @inline
     pub fn mask64(self) -> u64 {
         simd_mask_wide(self)
     }
+
     @inline
     pub fn any(self) -> bool {
         simd_mask_wide(self) != 0
     }
+
     @inline
     pub fn all(self) -> bool {
         simd_mask_wide(simd_xor(self, every_bit())) == 0
     }
+
     @inline
     pub fn least(self) -> T {
         simd_reduce_min(self)
     }
+
     @inline
     pub fn greatest(self) -> T {
         simd_reduce_max(self)
     }
+
     @inline
     pub fn to<U: Copy>(self) -> Simd<U, N> {
         simd_cast<T, U, N>(self)
     }
+
     @inline
     pub fn view_as<U: Copy, const M: usize>(self) -> Simd<U, M> {
         simd_reinterpret<T, U, N, M>(self)
     }
+
     @inline
     pub fn low<const M: usize>(self) -> Simd<T, M> {
         simd_low<T, N, M>(self)
     }
+
     @inline
     pub fn high<const M: usize>(self) -> Simd<T, M> {
         simd_high<T, N, M>(self)
     }
+
     @inline
     pub fn join<const M: usize>(self, high: Simd<T, N>) -> Simd<T, M> {
         simd_join<T, N, M>(self, high)
     }
+
     @inline
     pub fn permute<I: Int>(self, from: Simd<I, N>) -> Simd<T, N> {
         simd_permute(self, from)
     }
+
     @inline
     pub fn pick<I: Int>(self, other: Simd<T, N>, from: Simd<I, N>) -> Simd<T, N> {
         simd_pick(self, other, from)
     }
+
     @inline
     pub fn reversed(self) -> Simd<T, N> {
         simd_permute(self, simd_sub(simd_splat<u8, N>(N as u8 -% 1), simd_steps<u8, N>()))
     }
+
     @inline
     pub fn interleave_low(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_pick(self, other, zipped(0))
     }
+
     @inline
     pub fn interleave_high(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_pick(self, other, zipped((N / 2) as u8))
     }
+
     @inline
     pub fn evens(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_pick(self, other, simd_shl(simd_steps<u8, N>(), 1))
     }
+
     @inline
     pub fn odds(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_pick(self, other, simd_or(simd_shl(simd_steps<u8, N>(), 1), simd_splat(1u8)))
     }
+
     @inline
     pub fn slide(self, next: Simd<T, N>, by: usize) -> Simd<T, N>
         requires by <= N
     {
         simd_pick(self, next, simd_add(simd_steps<u8, N>(), simd_splat(by as u8)))
     }
+
     @inline
     pub fn compress(self, kept: Simd<T, N>) -> Simd<T, N> {
         packed(self, simd_mask_wide(kept))
     }
+
     @inline
     pub fn expand(self, into: Simd<T, N>) -> Simd<T, N> {
         simd_permute(self, unpacked<N>(simd_mask_wide(into)))
     }
+
     @inline
     pub fn compress_into(self, kept: Simd<T, N>, mut out: [T]) -> usize
         requires out.len >= N
@@ -191,12 +229,14 @@ impl<T: Copy, const N: usize> Simd<T, N> {
         let count = popcnt(bits) as usize
         if count < N { count } else { N }
     }
+
     @inline
     pub fn load_where(kept: Simd<T, N>, xs: [T], other: Simd<T, N>) -> Simd<T, N>
         requires xs.len >= N
     {
         simd_select(kept, simd_load<T, N>(slice_ptr(xs)), other)
     }
+
     @inline
     pub fn store_where(self, kept: Simd<T, N>, mut xs: [T])
         requires xs.len >= N
@@ -204,6 +244,7 @@ impl<T: Copy, const N: usize> Simd<T, N> {
         let p = slice_ptr(xs)
         simd_store<T, N>(p, simd_select(kept, self, simd_load<T, N>(p)))
     }
+
     @inline
     pub fn load_part(xs: [T], other: Simd<T, N>) -> Simd<T, N> {
         if xs.len >= N { return simd_load<T, N>(slice_ptr(xs)) }
@@ -211,18 +252,21 @@ impl<T: Copy, const N: usize> Simd<T, N> {
         room[..xs.len].copy_from(xs)
         simd_load<T, N>(slice_ptr(room))
     }
+
     @inline
     pub fn store_part(self, mut xs: [T]) {
         if xs.len >= N { return simd_store<T, N>(slice_ptr(xs), self) }
         let room = self.to_array()
         xs.copy_from(room[..xs.len])
     }
+
     @inline
     pub fn to_array(self) -> [T; N] {
         var room = [simd_extract(self, 0); N]
         simd_store<T, N>(slice_ptr(room), self)
         room
     }
+
     @inline
     pub fn gather<I: Int>(xs: [T], from: Simd<I, N>) -> Simd<T, N> {
         var found = simd_splat<T, N>(xs[simd_extract(from, 0).widen() as usize])
@@ -238,22 +282,27 @@ impl<T: Int, const N: usize> Simd<T, N> {
     pub fn steps() -> Simd<T, N> {
         simd_steps<T, N>()
     }
+
     @inline
     pub fn add_saturating(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_add_sat(self, other)
     }
+
     @inline
     pub fn sub_saturating(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_sub_sat(self, other)
     }
+
     @inline
     pub fn mul_high(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_mul_high(self, other)
     }
+
     @inline
     pub fn average(self, other: Simd<T, N>) -> Simd<T, N> {
         simd_sub(simd_or(self, other), simd_shr(simd_xor(self, other), 1))
     }
+
     @inline
     pub fn narrow<U: Int>(self) -> Simd<U, N> {
         simd_narrow<T, U, N>(self)
@@ -279,18 +328,22 @@ impl<T: Float, const N: usize> Simd<T, N> {
     pub fn sqrt(self) -> Simd<T, N> {
         prim_sqrt(self)
     }
+
     @inline
     pub fn floor(self) -> Simd<T, N> {
         prim_floor(self)
     }
+
     @inline
     pub fn ceil(self) -> Simd<T, N> {
         prim_ceil(self)
     }
+
     @inline
     pub fn trunc(self) -> Simd<T, N> {
         prim_trunc(self)
     }
+
     @inline
     pub fn round(self) -> Simd<T, N> {
         prim_round(self)

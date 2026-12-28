@@ -21,6 +21,7 @@ struct Er<E> { e: E }
 
 trait Work {
     type Bad: Display
+
     fn go(self) -> u32
         fails Self.Bad
 }
@@ -31,6 +32,7 @@ struct W {}
 
 impl Work for W {
     type Bad = Oops
+
     fn go(self) -> u32
         fails Oops
     {

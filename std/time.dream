@@ -65,10 +65,12 @@ impl Duration {
         let left = near - whole + x.mul_add(1e9, -near)
         Duration { nanos: whole as i64 +| left.round_even() as i64 }
     }
+
     pub fn as_nanos(self) -> i64 { self.nanos }
     pub fn as_micros(self) -> i64 { self.nanos / 1000 }
     pub fn as_millis(self) -> i64 { self.nanos / 1_000_000 }
     pub fn as_secs(self) -> i64 { self.nanos / 1_000_000_000 }
+
     pub fn as_secs_f64(self) -> f64 {
         let near = self.nanos as f64
         let q = near / 1e9
@@ -139,6 +141,7 @@ impl Instant {
     pub fn since(self, earlier: Instant) -> Duration {
         Duration { nanos: self.nanos as i64 - earlier.nanos as i64 }
     }
+
     pub fn after(self, wait: Duration) -> Instant {
         Instant { nanos: (self.nanos as i64 +| wait.nanos) as u64 }
     }
@@ -235,6 +238,7 @@ impl Date {
         if month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) { return None }
         Some(Date { year, month, day })
     }
+
     pub fn weekday(self) -> Weekday {
         match (days_from_civil(self) + 3).rem_floor(7) {
             0 => Monday
@@ -246,7 +250,9 @@ impl Date {
             _ => Sunday
         }
     }
+
     pub fn add_days(self, days: i64) -> Date { civil_from_days(days_from_civil(self) + days) }
+
     pub fn days_since(self, earlier: Date) -> i64 {
         days_from_civil(self) - days_from_civil(earlier)
     }
@@ -285,6 +291,7 @@ impl Time {
             nanos: self.nanos
         }
     }
+
     pub fn since(self, earlier: Time) -> Duration {
         let (whole, rest) = (
             self.seconds - earlier.seconds,
@@ -293,9 +300,11 @@ impl Time {
         let shift = if whole < 0 && rest > 0 { 1 } else if whole > 0 && rest < 0 { -1 } else { 0 }
         Duration { nanos: (whole + shift) * SECOND + (rest - shift * SECOND) }
     }
+
     pub fn after(self, wait: Duration) -> Time {
         self.moved(wait.nanos.div_floor(SECOND), wait.nanos.rem_floor(SECOND))
     }
+
     fn moved(self, whole: i64, rest: i64) -> Time {
         let nanos = self.nanos as i64 + rest
         Time {
@@ -303,6 +312,7 @@ impl Time {
             nanos: nanos.rem_floor(SECOND) as u32
         }
     }
+
     pub fn parse(text: str) -> Option<Time> {
         let b = text.bytes()
         if b.len < 20 || b[4] != b'-' || b[7] != b'-' || b[13] != b':' || b[16] != b':' {

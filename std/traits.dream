@@ -33,13 +33,16 @@ impl Ordering {
             Greater => Less
         }
     }
+
     pub fn then(self, next: Ordering) -> Ordering {
         if self is Equal { next } else { self }
     }
+
     @inline
     pub fn then_with(self, next: once fn() -> Ordering) -> Ordering {
         if self is Equal { next() } else { self }
     }
+
     @inline
     fn place(self) -> i8 {
         match self {
@@ -63,10 +66,12 @@ impl Ord for Ordering {
 @lang("Eq")
 pub trait Eq {
     fn eq(self, other: Self) -> bool
+
     @inline
     fn ne(self, other: Self) -> bool {
         !self.eq(other)
     }
+
     @internal
     fn first_place(self, items: [Self]) -> usize
         ensures result <= items.len
@@ -76,6 +81,7 @@ pub trait Eq {
         }
         items.len
     }
+
     @internal
     fn end_of_last_place(self, items: [Self]) -> usize
         ensures result <= items.len
@@ -89,12 +95,14 @@ pub trait Eq {
         }
         end
     }
+
     @internal
     fn every_place(self, items: [Self]) -> Iter<usize> {
         for i in 0..items.len {
             if items[i] == self { yield i }
         }
     }
+
     @internal
     fn count_places(self, items: [Self]) -> usize {
         var n = 0usize
@@ -106,40 +114,48 @@ pub trait Eq {
 @lang("Ord")
 pub trait Ord: Eq {
     fn cmp(self, other: Self) -> Ordering
+
     @inline
     fn lt(self, other: Self) -> bool {
         self.cmp(other) is Less
     }
+
     @inline
     fn le(self, other: Self) -> bool {
         !(self.cmp(other) is Greater)
     }
+
     @inline
     fn gt(self, other: Self) -> bool {
         self.cmp(other) is Greater
     }
+
     @inline
     fn ge(self, other: Self) -> bool {
         !(self.cmp(other) is Less)
     }
+
     @inline
     fn max(self, other: Self) -> Self
         where Self: Copy
     {
         Self.larger(self, other)
     }
+
     @inline
     fn min(self, other: Self) -> Self
         where Self: Copy
     {
         Self.smaller(self, other)
     }
+
     @inline
     fn clamp(self, low: Self, high: Self) -> Self
         where Self: Copy
     {
         self.max(low).min(high)
     }
+
     @inline
     @internal
     fn larger(a: Self, b: Self) -> Self
@@ -147,6 +163,7 @@ pub trait Ord: Eq {
     {
         if a < b { b } else { a }
     }
+
     @inline
     @internal
     fn smaller(a: Self, b: Self) -> Self
@@ -154,26 +171,31 @@ pub trait Ord: Eq {
     {
         if b < a { b } else { a }
     }
+
     @inline
     @internal
     fn key_bits() -> u32 {
         0
     }
+
     @inline
     @internal
     fn top_key() -> u64 {
         0
     }
+
     @inline
     @internal
     fn sort_key(self) -> u64 {
         0
     }
+
     @inline
     @internal
     fn is_text() -> bool {
         false
     }
+
     @inline
     @internal
     fn sort_text(self) -> str {

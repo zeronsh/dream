@@ -56,7 +56,8 @@ impl Spigot {
     fn quotient(self, times: u64) -> u64
         needs Alloc
     {
-        let near = (self.leading(self.accumulator) + self.leading(self.numerator) * times as f64) / self.leading(self.denominator)
+        let near = (self.leading(self.accumulator) + self.leading(self.numerator) * times as f64) /
+            self.leading(self.denominator)
         let edge = near.round() as u64
         if (near - edge as f64).abs() > 0.000001 { return near as u64 }
         var rest = self.accumulator.clone()
@@ -70,7 +71,11 @@ impl Spigot {
     {
         loop {
             self.next_term()
-            if is_negative(self.accumulator) || limbs.compare(self.numerator, self.accumulator) is Greater { continue }
+            if is_negative(self.accumulator) ||
+                limbs.compare(self.numerator, self.accumulator) is Greater
+            {
+                continue
+            }
             let digit = self.quotient(3)
             if digit != self.quotient(4) { continue }
             sub_product(mut self.accumulator, self.denominator, digit)

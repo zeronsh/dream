@@ -7,25 +7,31 @@ struct App {
     count: i64
     log: Vec<String>
 }
+
 trait Widget {
     fn draw(self, kids: str) -> String
         needs Alloc
 }
+
 struct Label {
     text: String
 }
+
 struct Row {
     gap: str
 }
+
 struct Node {
     widget: any Widget
     on_click: Option<Handler>
     parent: Option<Key<Node>>
     kids: Vec<Key<Node>>
 }
+
 struct Ui {
     nodes: Slots<Node>
 }
+
 impl Widget for Label {
     fn draw(self, kids: str) -> String
         needs Alloc
@@ -33,6 +39,7 @@ impl Widget for Label {
         "[{self.text}]"
     }
 }
+
 impl Widget for Row {
     fn draw(self, kids: str) -> String
         needs Alloc
@@ -40,6 +47,7 @@ impl Widget for Row {
         "({kids}){self.gap}"
     }
 }
+
 impl Ui {
     fn add(mut self, parent: Option<Key<Node>>, move widget: any Widget) -> Key<Node>
         needs Alloc
@@ -50,9 +58,11 @@ impl Ui {
         }
         k
     }
+
     fn on_click(mut self, k: Key<Node>, move f: Handler) {
         self.nodes[k].on_click = Some(move f)
     }
+
     fn click(mut self, k: Key<Node>, mut app: App)
         needs Alloc
     {
@@ -68,6 +78,7 @@ impl Ui {
             }
         }
     }
+
     fn draw(self, k: Key<Node>) -> String
         needs Alloc
     {
@@ -78,6 +89,7 @@ impl Ui {
         self.nodes[k].widget.draw(kids)
     }
 }
+
 fn main()
     needs Out
 {

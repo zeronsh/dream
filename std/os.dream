@@ -87,6 +87,7 @@ impl Reason {
         thread_ptr().add(TELLER_WORD).store(tell)
         Reason { code }
     }
+
     @raw
     pub fn code(self) -> u32 { self.code }
 
@@ -395,17 +396,22 @@ pub linear struct File {
 impl File {
     @raw
     pub fn of_number(fd: i32) -> File { File { fd } }
+
     @raw
     pub fn number(self) -> i32 { self.fd }
+
     @raw
     pub fn into_number(move self) -> i32 {
         let File { fd } = move self
         fd
     }
+
     @internal
     pub fn in_memory(place: usize) -> File { File { fd: place as i32 | IN_MEMORY } }
+
     @internal
     pub fn is_in_memory(self) -> bool { self.fd >= IN_MEMORY }
+
     @internal
     pub fn place_in_memory(self) -> usize { (self.fd ^ IN_MEMORY) as u32 as usize }
 }
@@ -443,16 +449,19 @@ impl Files {
         self.fds.push(fd)
         self.fds.len - 1
     }
+
     pub fn at(self, place: usize) -> view File {
         if self.fds[place] < 0 { panic("no file is kept at {place}") }
         slice_ptr(self.fds).add(place).cast<File>().peek()
     }
+
     pub fn take(mut self, place: usize) -> Option<File> {
         if place >= self.fds.len || self.fds[place] < 0 { return None }
         let fd = self.fds[place]
         self.fds[place] = -1
         Some(File { fd })
     }
+
     pub fn close(move self)
         needs Fs
     {
@@ -491,6 +500,7 @@ impl Info {
     pub fn is_same_file(self, other: Info) -> bool {
         self.inode == other.inode && self.device == other.device && self.inode != 0
     }
+
     pub fn space(self) -> u64 { self.blocks * 512 }
 }
 
@@ -551,25 +561,31 @@ fn named(path: [u8]) -> str
 pub service Fs {
     fn open(path: str, mode: Mode = Read) -> File
         fails IoError
+
     fn standard(which: Standard) -> File
         fails IoError
     {
         match which { Input | Output | Errors => fail NotFound }
     }
+
     fn inherited(number: u32) -> File
         fails IoError
     {
         fail NotFound
     }
+
     fn close(move file: File)
+
     fn finish(move file: File)
         fails IoError
     {
         Fs.close(move file)
     }
+
     fn read(file: File, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
+
     fn read_from(file: File, position: u64, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
@@ -577,18 +593,22 @@ pub service Fs {
         Fs.seek(file, position)?
         Fs.read(file, mut into)?
     }
+
     @raw
     fn read_held(file: File, position: u64, mut into: [u8]) -> Option<usize> {
         None
     }
+
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
+
     fn write_to(file: File, position: u64, bytes: [u8]) -> usize
         fails IoError
     {
         Fs.seek(file, position)?
         Fs.write(file, bytes)?
     }
+
     fn write_synced(file: File, parts: [[u8]], position: Option<u64> = None)
         fails IoError
     {
@@ -596,16 +616,19 @@ pub service Fs {
         for part in parts { Fs.write_all(file, part)? }
         Fs.sync_data(file)?
     }
+
     fn open_direct(path: str, mode: Mode = Read) -> File
         fails IoError
     {
         Fs.open(path, mode)?
     }
+
     fn sync_data(file: File)
         fails IoError
     {
         Fs.sync(file)?
     }
+
     fn sync_folder(path: str)
         fails IoError
     {
@@ -613,16 +636,19 @@ pub service Fs {
         defer Fs.close(move folder)
         Fs.sync(folder) catch { e => fail blamed_on(path, e) }
     }
+
     fn allocate(file: File, size: u64)
         fails IoError
     {
         fail NotSupported
     }
+
     fn cut(file: File, size: u64)
         fails IoError
     {
         fail NotSupported
     }
+
     fn replace(path: str, bytes: [u8])
         needs Alloc
         fails IoError
@@ -632,6 +658,7 @@ pub service Fs {
             |file| Fs.write_all(file, bytes) catch { e => fail blamed_on(path, e) }
         )?
     }
+
     fn replace_with<E>(path: str, write: once fn(File) fails E)
         needs Alloc
         fails E, IoError
@@ -656,6 +683,7 @@ pub service Fs {
         written?
         moved catch { e => fail blamed_on(path, e) }
     }
+
     @internal
     fn put_in_place(fresh: str, path: str)
         fails IoError
@@ -663,8 +691,10 @@ pub service Fs {
         Fs.rename(fresh, path)?
         Fs.sync_folder(folder_of(path))?
     }
+
     @internal
     fn give_to(file: File, owner: u32, group: u32) -> bool { true }
+
     @internal
     fn keep_attributes(from: str, to: str) -> bool
         needs Alloc
@@ -672,35 +702,42 @@ pub service Fs {
     {
         false
     }
+
     @internal
     fn keep_rights(from: str, to: str)
         needs Alloc
         fails IoError
     {}
+
     @internal
     fn unguessable() -> u64 { 0 }
+
     fn open_with(path: str, mode: Mode, permissions: u32) -> File
         fails IoError
     {
         Fs.open(path, mode)?
     }
+
     fn set_mode_of(file: File, mode: u32)
         fails IoError
     {
         fail NotSupported
     }
+
     fn create_temporary_file() -> File
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn create_temporary_dir(name: str = "dream") -> String
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     @never_loses("T")
     fn with_temporary_dir<T, E>(body: once fn(String) -> T fails E, name: str = "dream") -> T
         needs Alloc
@@ -713,127 +750,156 @@ pub service Fs {
         if !is_linear<T>() && removed is Err(e) && !(e is NotFound) { fail e }
         done
     }
+
     fn lock(file: File, shared: bool = false)
         fails IoError
     {
         fail NotSupported
     }
+
     fn try_lock(file: File, shared: bool = false) -> bool
         fails IoError
     {
         fail NotSupported
     }
+
     fn unlock(file: File)
         fails IoError
     {
         fail NotSupported
     }
+
     fn make_hole(file: File, from: u64, len: u64)
         fails IoError
     {
         fail NotSupported
     }
+
     fn next_data(file: File, from: u64) -> Option<(u64, u64)>
         fails IoError
     {
         let size = Fs.size(file)?
         if from >= size { None } else { Some((from, size)) }
     }
+
     fn space(path: str) -> Space
         fails IoError
     {
         fail NotSupported
     }
+
     fn set_owner(path: str, owner: Option<u32>, group: Option<u32> = None, of_link: bool = false)
         fails IoError
     {
         fail NotSupported
     }
+
     fn attribute(path: str, name: str) -> Option<Vec<u8>>
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn attributes(path: str) -> Vec<String>
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn set_attribute(path: str, name: str, value: [u8])
         fails IoError
     {
         fail NotSupported
     }
+
     fn remove_attribute(path: str, name: str)
         fails IoError
     {
         fail NotSupported
     }
+
     fn rename_to_free(from: str, to: str)
         fails IoError
     {
         if try Fs.link_info(to) is Ok(_) { fail AlreadyExists }
         Fs.rename(from, to)?
     }
+
     fn failed_path() -> String
         needs Alloc
     {
         String.from_utf8_lossy(blamed().to_vec())
     }
+
     fn seek(file: File, position: u64)
         fails IoError
+
     fn info(path: str) -> Info
         fails IoError
+
     fn link_info(path: str) -> Info
         fails IoError
     {
         Fs.info(path)?
     }
+
     fn size(file: File) -> u64
         fails IoError
+
     fn info_of(file: File) -> Info
         fails IoError
     {
         Info { size: Fs.size(file)?, kind: Regular, modified: Time.EPOCH }
     }
+
     fn set_mode(path: str, mode: u32)
         fails IoError
     {
         fail NotSupported
     }
+
     fn set_times(path: str, accessed: Time, modified: Time)
         fails IoError
     {
         fail NotSupported
     }
+
     fn read_link(path: str) -> String
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn create_link(path: str, target: str)
         fails IoError
     {
         fail NotSupported
     }
+
     fn create_hard_link(path: str, existing: str)
         fails IoError
     {
         fail NotSupported
     }
+
     fn sync(file: File)
         fails IoError
+
     fn remove(path: str)
         fails IoError
+
     fn rename(from: str, to: str)
         fails IoError
+
     fn create_dir(path: str)
         fails IoError
+
     fn remove_dir(path: str)
         fails IoError
+
     fn entries(path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
@@ -843,26 +909,31 @@ pub service Fs {
     {
         Fs.open(named(path)?, mode)?
     }
+
     fn info_raw(path: [u8]) -> Info
         fails IoError
     {
         Fs.info(named(path)?)?
     }
+
     fn link_info_raw(path: [u8]) -> Info
         fails IoError
     {
         Fs.link_info(named(path)?)?
     }
+
     fn remove_raw(path: [u8])
         fails IoError
     {
         Fs.remove(named(path)?)?
     }
+
     fn remove_dir_raw(path: [u8])
         fails IoError
     {
         Fs.remove_dir(named(path)?)?
     }
+
     fn entries_raw(path: [u8]) -> Vec<RawEntry>
         needs Alloc
         fails IoError
@@ -873,6 +944,7 @@ pub service Fs {
         }
         all
     }
+
     fn list(path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -881,21 +953,26 @@ pub service Fs {
         for entry in Fs.entries(path)?.into_iter() { names.push(move entry.name) }
         names
     }
+
     fn create(path: str) -> File
         fails IoError
     {
         Fs.open(path, Write)?
     }
+
     fn write_all(file: File, bytes: [u8])
         fails IoError
     {
         var at = 0usize
         while at < bytes.len { at += some(Fs.write(file, bytes[at..])?)? }
     }
+
     @raw
     fn only_fills() -> bool { false }
+
     @raw
     fn on_disk() -> bool { false }
+
     fn real_path(path: str) -> String
         needs Alloc
         fails IoError
@@ -903,6 +980,7 @@ pub service Fs {
         Fs.info(path)?
         path.to_string()
     }
+
     fn read_more(file: File, mut into: Vec<u8>, room: usize = 65536) -> usize
         needs Alloc
         fails IoError
@@ -916,6 +994,7 @@ pub service Fs {
         into.set_len(into.len + n)
         n
     }
+
     fn read_bytes(file: File) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -928,12 +1007,14 @@ pub service Fs {
         }
         bytes
     }
+
     fn read_all(file: File) -> String
         needs Alloc
         fails IoError
     {
         String.from_utf8(Fs.read_bytes(file)?) else { fail NotText }
     }
+
     fn read_text(path: str) -> String
         needs Alloc
         fails IoError
@@ -942,14 +1023,17 @@ pub service Fs {
         defer Fs.close(move file)
         Fs.read_all(file)?
     }
+
     fn write_text(path: str, text: str)
         fails IoError
     {
         Fs.save(path, text.bytes())?
     }
+
     fn exists(path: str) -> bool {
         try Fs.info(path) is Ok(_)
     }
+
     fn kind(path: str) -> Option<FileKind>
         fails IoError
     {
@@ -959,7 +1043,9 @@ pub service Fs {
             Err(e) => fail e
         }
     }
+
     fn is_dir(path: str) -> bool { try Fs.kind(path) is Ok(Some(Directory)) }
+
     fn load(path: str) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -968,16 +1054,19 @@ pub service Fs {
         defer Fs.close(move file)
         Fs.read_bytes(file)?
     }
+
     fn save(path: str, bytes: [u8])
         fails IoError
     {
         write_and_finish(Fs.open(path, Write)?, bytes, path)?
     }
+
     fn append_text(path: str, text: str)
         fails IoError
     {
         write_and_finish(Fs.open(path, Append)?, text.bytes(), path)?
     }
+
     fn copy(from: str, to: str)
         fails IoError
     {
@@ -992,11 +1081,13 @@ pub service Fs {
         poured?
         closed?
     }
+
     fn pour(from: File, to: File, most: u64 = u64.MAX) -> u64
         fails IoError
     {
         pour_in_blocks(from, to, most)?
     }
+
     fn create_dirs(path: str)
         fails IoError
     {
@@ -1008,12 +1099,14 @@ pub service Fs {
             Ok(_) => {}
         }
     }
+
     fn remove_all(path: str)
         needs Alloc
         fails IoError
     {
         Fs.remove_all_raw(path.bytes())?
     }
+
     fn remove_all_raw(path: [u8])
         needs Alloc
         fails IoError
@@ -1032,6 +1125,7 @@ pub service Fs {
         }
         Fs.remove_dir_raw(path)?
     }
+
     fn walk(path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -1139,6 +1233,7 @@ impl Reader {
         let file = Fs.open(path)?
         Reader.over(move file)
     }
+
     pub fn over(move file: File) -> Reader
         needs Alloc
     {
@@ -1149,6 +1244,7 @@ impl Reader {
             filled: 0
         }
     }
+
     fn refill(mut self) -> usize
         needs Fs, Alloc
         fails IoError
@@ -1175,6 +1271,7 @@ impl Reader {
         self.filled = max(self.filled, left + n)
         n
     }
+
     pub fn read(mut self, mut into: [u8]) -> usize
         needs Fs, Alloc
         fails IoError
@@ -1186,6 +1283,7 @@ impl Reader {
         self.place = Place { at: at + n }
         n
     }
+
     @inline
     pub fn read_line(mut self) -> Option<str> from self
         needs Fs, Alloc
@@ -1196,6 +1294,7 @@ impl Reader {
         if end == usize.MAX { return None }
         Some(str_from_bytes(self.block[start..end]))
     }
+
     @cold
     @noinline
     fn look_further(mut self) -> (usize, usize)
@@ -1219,6 +1318,7 @@ impl Reader {
             }
         }
     }
+
     fn judge(mut self, end: usize, after: usize) -> (usize, usize)
         fails IoError
     {
@@ -1229,6 +1329,7 @@ impl Reader {
         if !is_utf8(line) { fail NotText }
         (start, start + line.len)
     }
+
     pub fn close(move self)
         needs Fs
     {
@@ -1250,17 +1351,20 @@ impl Writer {
     {
         Writer.over(Fs.open(path, Write)?)
     }
+
     pub fn over(move file: File) -> Writer
         needs Alloc
     {
         Writer { file: move file, block: Vec.with_capacity(BLOCK) }
     }
+
     pub fn write(mut self, text: str)
         needs Fs
         fails IoError
     {
         self.write_bytes(text.bytes())?
     }
+
     pub fn write_bytes(mut self, bytes: [u8])
         needs Fs
         fails IoError
@@ -1274,6 +1378,7 @@ impl Writer {
         self.block.set_len(start + bytes.len)
         self.block[start..].copy_from(bytes)
     }
+
     pub fn flush(mut self)
         needs Fs
         fails IoError
@@ -1283,6 +1388,7 @@ impl Writer {
             self.block.clear()
         }
     }
+
     pub fn close(move self)
         needs Fs
         fails IoError
@@ -1324,9 +1430,11 @@ impl Pages {
         held.set_len(count)
         Pages { move held }
     }
+
     pub fn bytes(self) -> [u8] {
         slice_from_raw(slice_ptr(self.held).cast<u8>(), self.held.len * PAGE)
     }
+
     pub fn change<R, E>(mut self, f: once fn(mut [u8]) -> R fails E) -> R
         fails E
     {
@@ -1716,6 +1824,7 @@ impl OsFs {
         if made is Some(made) && !made.is_same_file(there) { return }
         self.remove(path) else {}
     }
+
     fn create_missing_dirs(self, path: str)
         fails IoError
     {
@@ -1730,6 +1839,7 @@ impl OsFs {
         if done is Err(_) && leads_to_folder(path) { return }
         done?
     }
+
     fn clone(self, from: str, to: str) -> bool {
         let source = SystemPath.of(from.bytes()) else { return false }
         let target = SystemPath.of(to.bytes()) else { return false }
@@ -1919,6 +2029,7 @@ fn copy_without_holes(source: File, target: File, size: u64, had: u64) -> bool
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
     fn on_disk(self) -> bool { true }
+
     fn real_path(self, path: str) -> String
         needs Alloc
         fails IoError
@@ -1934,27 +2045,33 @@ impl Fs for OsFs {
         })?
         String.from_utf8(place.filled(size).to_vec()) else { fail NotText }
     }
+
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {
         self.open_raw(path.bytes(), mode)?
     }
+
     fn open_raw(self, path: [u8], mode: Mode) -> File
         fails IoError
     {
         open_file(path, mode, false)?
     }
+
     fn open_direct(self, path: str, mode: Mode) -> File
         fails IoError
     {
         open_file(path.bytes(), mode, true)?
     }
+
     fn open_with(self, path: str, mode: Mode, permissions: u32) -> File
         fails IoError
     {
         open_file(path.bytes(), mode, false, permissions)?
     }
+
     fn unguessable(self) -> u64 { system_seed() }
+
     fn create_temporary_file(self) -> File
         needs Alloc
         fails IoError
@@ -1977,6 +2094,7 @@ impl Fs for OsFs {
         }
         fail AlreadyExists
     }
+
     fn create_temporary_dir(self, name: str) -> String
         needs Alloc
         fails IoError
@@ -1998,6 +2116,7 @@ impl Fs for OsFs {
         }
         fail AlreadyExists
     }
+
     fn lock(self, file: File, shared: bool)
         fails IoError
     {
@@ -2011,6 +2130,7 @@ impl Fs for OsFs {
             turn = min(turn * 2, LONGEST_PAUSE)
         }
     }
+
     fn try_lock(self, file: File, shared: bool) -> bool
         fails IoError
     {
@@ -2024,11 +2144,13 @@ impl Fs for OsFs {
             }
         }
     }
+
     fn unlock(self, file: File)
         fails IoError
     {
         retrying(|| sys.lock_file(file.fd as usize, sys.LOCK_END))?
     }
+
     fn make_hole(self, file: File, from: u64, len: u64)
         fails IoError
     {
@@ -2040,6 +2162,7 @@ impl Fs for OsFs {
             len: as_word(len)?
         })?
     }
+
     fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
         fails IoError
     {
@@ -2050,6 +2173,7 @@ impl Fs for OsFs {
         let end = check(sys.next_stretch(fd, check(start)?, false))?
         Some((start as u64, end as u64))
     }
+
     fn space(self, path: str) -> Space
         fails IoError
     {
@@ -2066,11 +2190,13 @@ impl Fs for OsFs {
         let bytes = |blocks: u64| blocks.checked_mul(block).or(0xffff_ffff_ffff_ffff)
         Space { size: bytes(size), free: bytes(free), available: bytes(available) }
     }
+
     fn set_mode_of(self, file: File, mode: u32)
         fails IoError
     {
         retrying(|| sys.set_mode_of_file(file.fd as usize, mode))?
     }
+
     fn give_to(self, file: File, owner: u32, group: u32) -> bool {
         const AS_IT_IS: u32 = 0xffff_ffff
         let give = |owner: u32| try retrying(|| {
@@ -2080,6 +2206,7 @@ impl Fs for OsFs {
         give(AS_IT_IS)
         false
     }
+
     fn keep_attributes(self, from: str, to: str) -> bool
         needs Alloc
         fails IoError
@@ -2124,6 +2251,7 @@ impl Fs for OsFs {
         }
         has_rights_of_nfs || on_freebsd()
     }
+
     fn keep_rights(self, from: str, to: str)
         needs Alloc
         fails IoError
@@ -2135,6 +2263,7 @@ impl Fs for OsFs {
             keep_attribute(old, new, RIGHTS_OF_NFS)?
         }
     }
+
     fn put_in_place(self, fresh: str, path: str)
         fails IoError
     {
@@ -2148,6 +2277,7 @@ impl Fs for OsFs {
         self.rename(fresh, path)?
         self.sync(folder)?
     }
+
     fn set_owner(self, path: str, owner: Option<u32>, group: Option<u32>, of_link: bool)
         fails IoError
     {
@@ -2162,6 +2292,7 @@ impl Fs for OsFs {
             flags: of_link as u32
         })?
     }
+
     fn attribute(self, path: str, name: str) -> Option<Vec<u8>>
         needs Alloc
         fails IoError
@@ -2182,6 +2313,7 @@ impl Fs for OsFs {
         if size < 0 { fail failure_of(request(0, 0), size) }
         Some(move value)
     }
+
     fn attributes(self, path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -2206,6 +2338,7 @@ impl Fs for OsFs {
         }
         found
     }
+
     fn set_attribute(self, path: str, name: str, value: [u8])
         fails IoError
     {
@@ -2219,6 +2352,7 @@ impl Fs for OsFs {
             len: value.len
         })?
     }
+
     fn remove_attribute(self, path: str, name: str)
         fails IoError
     {
@@ -2230,6 +2364,7 @@ impl Fs for OsFs {
             payload: name.address()
         })?
     }
+
     fn rename_to_free(self, from: str, to: str)
         fails IoError
     {
@@ -2242,6 +2377,7 @@ impl Fs for OsFs {
         })
         if done < 0 { fail failed_between(a, b, done) }
     }
+
     fn copy(self, from: str, to: str)
         fails IoError
     {
@@ -2281,22 +2417,26 @@ impl Fs for OsFs {
         if is_ours { self.forget_part(to, before.ok()) }
         fail blamed_on(if is_of_target { to } else { from }, error)
     }
+
     fn pour(self, from: File, to: File, most: u64) -> u64
         fails IoError
     {
         pour(from, to, most, false)?
     }
+
     fn remove_all_raw(self, path: [u8])
         needs Alloc
         fails IoError
     {
         remove_tree(path)?
     }
+
     fn standard(self, which: Standard) -> File
         fails IoError
     {
         File { fd: match which { Input => 0, Output => 1, Errors => 2 } }
     }
+
     fn inherited(self, number: u32) -> File
         fails IoError
     {
@@ -2304,11 +2444,13 @@ impl Fs for OsFs {
         if sys.take_inherited(number as usize) < 0 { fail NotFound }
         File { fd: number as i32 }
     }
+
     fn close(self, move file: File) {
         let File { fd } = move file
         forget_fd(fd)
         sys.close(fd as usize)
     }
+
     fn finish(self, move file: File)
         fails IoError
     {
@@ -2316,6 +2458,7 @@ impl Fs for OsFs {
         forget_fd(fd)
         check(sys.close(fd as usize))?
     }
+
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
@@ -2330,6 +2473,7 @@ impl Fs for OsFs {
         assert n <= into.len
         n
     }
+
     fn read_from(self, file: File, position: u64, mut into: [u8]) -> usize
         fails IoError
     {
@@ -2344,6 +2488,7 @@ impl Fs for OsFs {
         assert n <= into.len
         n
     }
+
     fn read_held(self, file: File, position: u64, mut into: [u8]) -> Option<usize> {
         let extra = try as_word(position)
         let Ok(extra) = extra else { return None }
@@ -2352,6 +2497,7 @@ impl Fs for OsFs {
         assert n <= into.len
         Some(n)
     }
+
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
     {
@@ -2363,6 +2509,7 @@ impl Fs for OsFs {
             extra: AT_ITS_PLACE
         })?
     }
+
     fn write_all(self, file: File, bytes: [u8])
         fails IoError
     {
@@ -2370,17 +2517,20 @@ impl Fs for OsFs {
         let n = self.write(file, bytes)?
         if n != bytes.len { write_on(file, bytes, n)? }
     }
+
     fn seek(self, file: File, position: u64)
         fails IoError
     {
         let position = as_word(position)?
         retrying(|| sys.seek(file.fd as usize, position))?
     }
+
     fn info(self, path: str) -> Info
         fails IoError
     {
         self.info_raw(path.bytes())?
     }
+
     fn exists(self, path: str) -> bool {
         let buffer = SystemPath.of(path.bytes()) else { return false }
         if works_alone() {
@@ -2390,6 +2540,7 @@ impl Fs for OsFs {
         let into = if on_windows() { 0 } else { stat.start().address() }
         describe(DESCRIBE, buffer.address(), into) == 0
     }
+
     fn info_raw(self, path: [u8]) -> Info
         fails IoError
     {
@@ -2400,11 +2551,13 @@ impl Fs for OsFs {
         if done < 0 { fail failed_on(buffer.address(), done) }
         parse_info(into.peek())
     }
+
     fn link_info(self, path: str) -> Info
         fails IoError
     {
         self.link_info_raw(path.bytes())?
     }
+
     fn link_info_raw(self, path: [u8]) -> Info
         fails IoError
     {
@@ -2415,6 +2568,7 @@ impl Fs for OsFs {
         if done < 0 { fail failed_on(buffer.address(), done) }
         parse_info(into.peek())
     }
+
     fn info_of(self, file: File) -> Info
         fails IoError
     {
@@ -2423,6 +2577,7 @@ impl Fs for OsFs {
         retrying(|| sys.describe_file(file.fd as usize, into.address()))?
         parse_info(into.peek())
     }
+
     fn set_mode(self, path: str, mode: u32)
         fails IoError
     {
@@ -2434,6 +2589,7 @@ impl Fs for OsFs {
             flags: mode
         })?
     }
+
     fn set_times(self, path: str, accessed: Time, modified: Time)
         fails IoError
     {
@@ -2451,6 +2607,7 @@ impl Fs for OsFs {
             extra: slice_ptr(times).address()
         })?
     }
+
     fn read_link(self, path: str) -> String
         needs Alloc
         fails IoError
@@ -2466,6 +2623,7 @@ impl Fs for OsFs {
         })?
         String.from_utf8(place.filled(size).to_vec()) else { fail NotText }
     }
+
     fn create_link(self, path: str, target: str)
         fails IoError
     {
@@ -2474,6 +2632,7 @@ impl Fs for OsFs {
             attempt(Request { code: MAKE_LINK, fd: HERE, at: from.address(), extra: to.address() })
         if done < 0 { fail failed_on(to.address(), done) }
     }
+
     fn create_hard_link(self, path: str, existing: str)
         fails IoError
     {
@@ -2482,6 +2641,7 @@ impl Fs for OsFs {
             attempt(Request { code: MAKE_NAME, fd: HERE, at: from.address(), extra: to.address() })
         if done < 0 { fail failed_between(from, to, done) }
     }
+
     fn size(self, file: File) -> u64
         fails IoError
     {
@@ -2491,11 +2651,13 @@ impl Fs for OsFs {
         retrying(|| sys.describe_file(file.fd as usize, into.address()))?
         sys.size_of_file(into.load())
     }
+
     fn sync(self, file: File)
         fails IoError
     {
         run(Request { code: SYNC, fd: file.fd })?
     }
+
     fn write_to(self, file: File, position: u64, bytes: [u8]) -> usize
         fails IoError
     {
@@ -2507,37 +2669,44 @@ impl Fs for OsFs {
             extra: as_word(position)?
         })?
     }
+
     fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
         fails IoError
     {
         write_parts(file, parts, position)?
     }
+
     fn sync_data(self, file: File)
         fails IoError
     {
         run(Request { code: SYNC, fd: file.fd, flags: ONLY_DATA })?
     }
+
     fn allocate(self, file: File, size: u64)
         fails IoError
     {
         run(Request { code: ALLOCATE, fd: file.fd, at: as_word(size)? })?
     }
+
     fn cut(self, file: File, size: u64)
         fails IoError
     {
         run(Request { code: CUT, fd: file.fd, at: as_word(size)? })?
     }
+
     fn remove(self, path: str)
         fails IoError
     {
         self.remove_raw(path.bytes())?
     }
+
     fn remove_raw(self, path: [u8])
         fails IoError
     {
         let buffer = SystemPath.of(path)?
         run_on(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
+
     fn rename(self, from: str, to: str)
         fails IoError
     {
@@ -2551,6 +2720,7 @@ impl Fs for OsFs {
         })
         if done < 0 { fail failed_between(a, b, done) }
     }
+
     fn create_dir(self, path: str)
         fails IoError
     {
@@ -2562,22 +2732,26 @@ impl Fs for OsFs {
             len: 0o777
         })?
     }
+
     fn create_dirs(self, path: str)
         fails IoError
     {
         if path.len > 0 && !leads_to_folder(path) { self.create_missing_dirs(path)? }
     }
+
     fn remove_dir(self, path: str)
         fails IoError
     {
         self.remove_dir_raw(path.bytes())?
     }
+
     fn remove_dir_raw(self, path: [u8])
         fails IoError
     {
         let buffer = SystemPath.of(path)?
         run_on(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
+
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
@@ -2587,6 +2761,7 @@ impl Fs for OsFs {
         for f in all.found { entries.push(DirEntry { name: all.text_of(f), kind: f.kind }) }
         entries
     }
+
     fn entries_raw(self, path: [u8]) -> Vec<RawEntry>
         needs Alloc
         fails IoError
@@ -2598,6 +2773,7 @@ impl Fs for OsFs {
         }
         entries
     }
+
     fn list(self, path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -2607,6 +2783,7 @@ impl Fs for OsFs {
         for f in all.found { names.push(all.text_of(f)) }
         names
     }
+
     fn walk(self, path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -2661,7 +2838,9 @@ impl Descent {
         held.push(Held { fd })
         Descent { move held }
     }
+
     fn last(self) -> i32 { self.held[self.held.len - 1].fd }
+
     fn close_farthest(mut self) -> bool
         fails IoError
     {
@@ -2673,6 +2852,7 @@ impl Descent {
         sys.close(fd as usize)
         true
     }
+
     fn enter(mut self, name: usize) -> isize
         needs Alloc
         fails IoError
@@ -2690,6 +2870,7 @@ impl Descent {
             return fd
         }
     }
+
     fn leave(mut self)
         fails IoError
     {
@@ -2704,6 +2885,7 @@ impl Descent {
         sys.close(fd as usize)
         self.held.pop()
     }
+
     fn close(self) {
         for level in self.held { if level.fd >= 0 { sys.close(level.fd as usize) } }
     }
@@ -2746,6 +2928,7 @@ fn empty_folder(fd: i32, path: [u8], block: usize)
 
 impl Removal {
     fn top(self) -> usize { self.levels.len - 1 }
+
     fn judge(mut self, name: usize, done: isize) -> bool
         fails IoError
     {
@@ -2753,12 +2936,14 @@ impl Removal {
         if gone is Err(_) { self.missed = name }
         gone?
     }
+
     fn remove(mut self, name: usize, flags: u32) -> bool
         fails IoError
     {
         let fd = self.descent.last()
         self.judge(name, attempt_rarely(Request { code: REMOVE_INSIDE, fd, at: name, flags }))?
     }
+
     fn descend(mut self, name: usize, place: usize) -> bool
         needs Alloc
         fails IoError
@@ -2775,6 +2960,7 @@ impl Removal {
         }
         self.judge(name, done)?
     }
+
     fn empty(mut self, block: usize)
         needs Alloc
         fails IoError
@@ -2803,6 +2989,7 @@ impl Removal {
             if n == 0 || sys.was_the_end(block, LISTING_BYTES, n, entry) { return }
         }
     }
+
     fn run(mut self, block: usize)
         needs Alloc
         fails IoError
@@ -2837,6 +3024,7 @@ impl Removal {
             }
         }
     }
+
     fn blame(self, path: [u8], error: IoError) {
         provide Alloc = Heap {}
         var whole = path.to_vec()
@@ -2940,12 +3128,14 @@ impl Listing {
         let has_slash = self.for_paths && f.kind is Directory
         self.names[at..at + f.len as usize - has_slash as usize]
     }
+
     fn text_of(self, f: Found) -> String
         needs Alloc
     {
         if self.is_text { return String { bytes: self.name_of(f).to_vec() } }
         String.from_utf8_lossy(self.name_of(f).to_vec())
     }
+
     fn read(mut self, fd: i32)
         needs Alloc
         fails IoError
@@ -3067,6 +3257,7 @@ impl Tour {
             }
         }
     }
+
     fn enter(mut self, f: Found)
         needs Alloc
         fails IoError
@@ -3094,6 +3285,7 @@ impl Tour {
         }
         self.path.truncate(above)
     }
+
     fn run(mut self)
         needs Alloc
         fails IoError
@@ -3140,6 +3332,7 @@ pub struct Mapped {
 
 impl Mapped {
     pub fn none() -> Mapped { Mapped {} }
+
     pub fn open(file: File, whole: bool = false) -> Mapped
         needs Fs
         fails IoError
@@ -3152,10 +3345,12 @@ impl Mapped {
         let at = check(sys.map_file(file.fd as usize, len, whole && len <= MOST_AT_ONCE))?
         Mapped { at: int_to_ptr<u8>(at), len }
     }
+
     @inline
     pub fn at(self, index: usize) -> u8 {
         addr_of(slice_from_raw(self.at, self.len)[index]).load_held()
     }
+
     pub fn read_from(self, from: usize, mut into: [u8]) -> usize
         ensures result <= into.len
     {
@@ -3165,6 +3360,7 @@ impl Mapped {
         publish()
         n
     }
+
     pub fn load(self) -> Vec<u8>
         needs Alloc
     {
@@ -3173,12 +3369,14 @@ impl Mapped {
         all.set_len(n)
         all
     }
+
     pub fn read_text(self) -> String
         needs Alloc
         fails IoError
     {
         String.from_utf8(self.load()) else { fail NotText }
     }
+
     @raw
     pub fn bytes(self) -> [u8]
         requires nobody_changes(self)
@@ -3186,6 +3384,7 @@ impl Mapped {
         if self.len == 0 { return [] }
         slice_from_raw(self.at, self.len)
     }
+
     @raw
     pub fn text(self) -> str
         fails IoError
@@ -3193,11 +3392,13 @@ impl Mapped {
     {
         str.from_utf8(self.bytes()) else { fail NotText }
     }
+
     pub fn forget(self, from: usize, count: usize) {
         if from < self.len {
             sys.forget_file(self.at.address() + from, min(count, self.len - from))
         }
     }
+
     pub fn close(move self) {
         if self.len > 0 { sys.unmap_file(self.at.address(), self.len) }
     }
@@ -3211,6 +3412,7 @@ pub service In {
 
     @raw
     fn only_fills() -> bool { false }
+
     fn read_more(mut into: Vec<u8>, room: usize = 65536) -> usize
         needs Alloc
         fails IoError
@@ -3224,6 +3426,7 @@ pub service In {
         into.set_len(into.len + n)
         n
     }
+
     fn read_all() -> String
         needs Alloc
         fails IoError
@@ -3233,9 +3436,11 @@ pub service In {
         while In.read_more(mut bytes, 1)? > 0 {}
         String.from_utf8(move bytes) else { fail NotText }
     }
+
     fn read_line(mut line: String) -> bool
         needs Alloc
         fails IoError
+
     fn lines() -> Iter<String>
         needs Alloc
     {
@@ -3268,7 +3473,9 @@ impl OsIn {
         self.is_over = false
         was
     }
+
     fn is_filled_by_another(self) -> bool { has_loops() && self.is_filling }
+
     @noinline
     fn refill(mut self) -> bool
         fails IoError
@@ -3292,6 +3499,7 @@ impl OsIn {
         self.place.verified = false
         n > 0
     }
+
     fn make_room(mut self) {
         let left = self.pages.first(self.end).len - min(self.place.at, self.end)
         if self.place.at > 0 { self.pages.move_front(self.place.at, left) }
@@ -3330,6 +3538,7 @@ fn whole_line(held: [u8], searched: usize, mut line: String) -> usize
 @root
 impl In for OsIn {
     fn only_fills(self) -> bool { true }
+
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
@@ -3348,6 +3557,7 @@ impl In for OsIn {
         self.place = Place { at: at + n }
         n
     }
+
     fn read_line(mut self, mut line: String) -> bool
         needs Alloc
         fails IoError
@@ -3392,6 +3602,7 @@ pub struct TextIn {
 
 impl In for TextIn {
     fn only_fills(self) -> bool { true }
+
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
@@ -3401,6 +3612,7 @@ impl In for TextIn {
         self.at += n
         n
     }
+
     fn read_line(mut self, mut line: String) -> bool
         needs Alloc
         fails IoError
@@ -3455,6 +3667,7 @@ impl Env for OsEnv {
             place = place.add(1)
         }
     }
+
     fn all(self) -> Iter<(str, str)> {
         let block = env_block()
         var i = 0usize
@@ -3463,6 +3676,7 @@ impl Env for OsEnv {
             i += 1
         }
     }
+
     fn raw_argument(self, word: str) -> [u8] {
         if word.contains('\u{fffd}') { argument_behind(word.bytes()) } else { word.bytes() }
     }
@@ -3504,6 +3718,7 @@ impl Env for FakeEnv {
         }
         None
     }
+
     fn all(self) -> Iter<(str, str)> {
         for pair in self.entries { yield pair }
     }
@@ -3525,17 +3740,21 @@ impl Clock for OsClock {
     fn now(self) -> Instant {
         Instant { nanos: sys.nanos(Steady) }
     }
+
     fn time(self) -> Time {
         let (seconds, nanos) = sys.clock(Wall)
         Time { seconds, nanos }
     }
+
     fn recent(self) -> Instant {
         Instant { nanos: sys.nanos(RecentSteady) }
     }
+
     fn recent_time(self) -> Time {
         let (seconds, nanos) = sys.clock(RecentWall)
         Time { seconds, nanos }
     }
+
     fn pause(self, wait: Duration) {
         if wait.nanos <= 0 { return }
         var whole = wait.nanos as u64
@@ -3561,9 +3780,11 @@ impl Clock for FakeClock {
     fn now(self) -> Instant {
         Instant { nanos: self.nanos }
     }
+
     fn time(self) -> Time {
         self.start.after(Duration { nanos: self.nanos as i64 })
     }
+
     fn pause(mut self, wait: Duration) {
         if wait.nanos > 0 { self.nanos += wait.nanos as u64 }
     }
@@ -3606,12 +3827,15 @@ impl MemFs {
             number: self.made
         })
     }
+
     pub fn text(self, path: str) -> Option<str> from self {
         str.from_utf8(self.entries[self.place(path)?].bytes)
     }
+
     pub fn all_closed(self) -> bool {
         self.handles.iter().all(|h| h.entry == usize.MAX)
     }
+
     fn place(self, path: str) -> Option<usize>
         ensures result is Some(i) implies i < self.entries.len
     {
@@ -3621,6 +3845,7 @@ impl MemFs {
         }
         None
     }
+
     fn found(self, path: str) -> usize
         fails IoError
         ensures result < self.entries.len
@@ -3631,6 +3856,7 @@ impl MemFs {
 
 impl Fs for MemFs {
     fn only_fills(self) -> bool { true }
+
     fn open(mut self, path: str, mode: Mode) -> File
         needs Alloc
         fails IoError
@@ -3651,6 +3877,7 @@ impl Fs for MemFs {
         self.handles.push(Handle { entry, at: 0, append: mode is Append })
         File.in_memory(self.handles.len - 1)
     }
+
     fn close(mut self, move file: File) {
         let place = file.place_in_memory()
         let File { .. } = move file
@@ -3658,6 +3885,7 @@ impl Fs for MemFs {
         self.handles[place].entry = usize.MAX
         if i < self.entries.len && self.entries[i].is_gone { self.forget(i) }
     }
+
     fn read(mut self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
@@ -3670,6 +3898,7 @@ impl Fs for MemFs {
         self.handles[i].at = start + n
         n
     }
+
     fn write(mut self, file: File, bytes: [u8]) -> usize
         needs Alloc
         fails IoError
@@ -3685,11 +3914,13 @@ impl Fs for MemFs {
         self.handles[i].at = end
         bytes.len
     }
+
     fn seek(mut self, file: File, position: u64)
         fails IoError
     {
         self.handles[file.place_in_memory()].at = position as usize
     }
+
     fn info(self, path: str) -> Info
         fails IoError
     {
@@ -3701,19 +3932,23 @@ impl Fs for MemFs {
             inode: e.number
         }
     }
+
     fn size(self, file: File) -> u64
         fails IoError
     {
         self.entries[self.handles[file.place_in_memory()].entry].bytes.len as u64
     }
+
     fn sync(self, file: File)
         fails IoError
     {}
+
     fn sync_folder(self, path: str)
         fails IoError
     {
         if clean(path) != "." && self.place(path) is None { fail NotFound }
     }
+
     fn allocate(mut self, file: File, size: u64)
         needs Alloc
         fails IoError
@@ -3723,12 +3958,14 @@ impl Fs for MemFs {
             self.entries[i].bytes.resize(size as usize, 0)
         }
     }
+
     fn cut(mut self, file: File, size: u64)
         needs Alloc
         fails IoError
     {
         self.entries[self.handles[file.place_in_memory()].entry].bytes.resize(size as usize, 0)
     }
+
     fn remove(mut self, path: str)
         fails IoError
     {
@@ -3736,6 +3973,7 @@ impl Fs for MemFs {
         if self.entries[i].folder { fail IsADirectory }
         self.forget(i)
     }
+
     fn rename(mut self, from: str, to: str)
         needs Alloc
         fails IoError
@@ -3760,6 +3998,7 @@ impl Fs for MemFs {
             if !e.is_gone && is_inside(e.path, old) { e.path = "{new}{e.path.as_str()[old.len..]}" }
         }
     }
+
     fn create_dir(mut self, path: str)
         needs Alloc
         fails IoError
@@ -3773,6 +4012,7 @@ impl Fs for MemFs {
             number: self.made
         })
     }
+
     fn remove_dir(mut self, path: str)
         fails IoError
     {
@@ -3781,6 +4021,7 @@ impl Fs for MemFs {
         if self.holds_any(clean(path)) { fail NotEmpty }
         self.forget(i)
     }
+
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
@@ -3819,6 +4060,7 @@ impl MemFs {
     fn holds_any(self, folder: str) -> bool {
         self.entries.iter().any(|e| !e.is_gone && is_inside(e.path, folder))
     }
+
     fn forget(mut self, i: usize)
         requires i < self.entries.len
     {
@@ -3946,12 +4188,15 @@ impl Fs for Refusing {
     {
         File { fd: 0 }
     }
+
     fn close(self, move file: File) { let File { fd: _ } = move file }
+
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
         0
     }
+
     fn write(mut self, file: File, bytes: [u8]) -> usize
         fails IoError
     {
@@ -3959,34 +4204,43 @@ impl Fs for Refusing {
         self.left -= n
         n
     }
+
     fn seek(self, file: File, position: u64)
         fails IoError
     {}
+
     fn info(self, path: str) -> Info
         fails IoError
     {
         fail NotFound
     }
+
     fn size(self, file: File) -> u64
         fails IoError
     {
         0
     }
+
     fn sync(self, file: File)
         fails IoError
     {}
+
     fn remove(self, path: str)
         fails IoError
     {}
+
     fn rename(self, from: str, to: str)
         fails IoError
     {}
+
     fn create_dir(self, path: str)
         fails IoError
     {}
+
     fn remove_dir(self, path: str)
         fails IoError
     {}
+
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
@@ -4106,7 +4360,9 @@ impl Fs for InPieces {
     {
         File { fd: 0 }
     }
+
     fn close(self, move file: File) { let File { fd: _ } = move file }
+
     fn read(mut self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
@@ -4120,39 +4376,49 @@ impl Fs for InPieces {
         self.at += n
         n
     }
+
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
     {
         fail NotSupported
     }
+
     fn seek(self, file: File, position: u64)
         fails IoError
     {}
+
     fn info(self, path: str) -> Info
         fails IoError
     {
         fail NotFound
     }
+
     fn size(self, file: File) -> u64
         fails IoError
     {
         0
     }
+
     fn sync(self, file: File)
         fails IoError
     {}
+
     fn remove(self, path: str)
         fails IoError
     {}
+
     fn rename(self, from: str, to: str)
         fails IoError
     {}
+
     fn create_dir(self, path: str)
         fails IoError
     {}
+
     fn remove_dir(self, path: str)
         fails IoError
     {}
+
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError

@@ -39,6 +39,7 @@ struct Holder<F> { f: F }
 service Keep { fn put(c: Big) -> i32 }
 struct Keeper { v: mut Vec<Big> }
 impl Keep for Keeper { fn put(mut self, c: Big) -> i32 { self.v[0].k = 900; c.k } }
+
 @noinline
 fn named(c: Big, f: fn(Big, i32) -> i32, n: i32 = 0) -> i32 { f(c, n) }
 
@@ -67,6 +68,7 @@ fn steps<I: Iter<i32>>(c: Big, mut it: I) -> i32 {
 fn one(c: Big) -> i32 { c.k }
 
 fn first(o: [Big]) -> Big? { if o.len > 0 { Some(o[0]) } else { None } }
+
 @noinline
 fn lens(c: Vec<Big>, f: fn()) -> usize { f(); c.len }
 

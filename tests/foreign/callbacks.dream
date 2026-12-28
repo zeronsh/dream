@@ -10,6 +10,7 @@ foreign "c" {
         size: usize,
         compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
     )
+
     fn qsort_r(
         mut base: [i32],
         count: usize,

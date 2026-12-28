@@ -286,18 +286,21 @@ impl Aes {
         }
         Aes { forward, backward, rounds }
     }
+
     @inline
     fn first(self, r: usize) -> Bytes
         requires r <= MOST_ROUNDS
     {
         simd_load<u8, 16>(ptr_cast(slice_ptr(self.forward).add(r * 4)))
     }
+
     @inline
     fn second(self, r: usize) -> Bytes
         requires r <= MOST_ROUNDS
     {
         simd_load<u8, 16>(ptr_cast(slice_ptr(self.backward).add(r * 4)))
     }
+
     pub fn encrypt(self, block: [u8; 16]) -> [u8; 16] {
         var x: Bytes = Simd.load(block)
         if !has_aes() { return encrypt_in_planes(self, [x; 8])[0].to_array() }
@@ -305,6 +308,7 @@ impl Aes {
         for r in 1..self.rounds { x = aes_round(x, self.first(r)) }
         aes_last_round(x, self.first(self.rounds)).to_array()
     }
+
     pub fn decrypt(self, block: [u8; 16]) -> [u8; 16] {
         var x: Bytes = Simd.load(block)
         if !has_aes() { return decrypt_in_planes(self, [x; 8])[0].to_array() }
@@ -312,6 +316,7 @@ impl Aes {
         for r in 1..self.rounds { x = aes_undo_round(x, self.second(r)) }
         aes_undo_last_round(x, self.second(self.rounds)).to_array()
     }
+
     fn apply_batches(self, high: u64, low: u64, from: usize, mut data: [u8]) -> usize
         requires on_cpu_with(AES) && from <= data.len / 16
         ensures result <= data.len / 16
@@ -335,12 +340,14 @@ impl Aes {
         }
         done
     }
+
     @inline
     fn wide_key(self, r: usize) -> WideBytes
         requires r <= MOST_ROUNDS
     {
         four_times(self.first(r))
     }
+
     @inline
     fn wide_stream<const N: usize>(self, mut counts: Simd<u64, 8>) -> [WideBytes; N]
         requires on_cpu_with(AES_IN_VECTORS) && on_newer_cpu()
@@ -360,6 +367,7 @@ impl Aes {
         for i in 0..N { x[i] = aes_last_round_wide(x[i], last) }
         x
     }
+
     fn apply_wide(self, high: u64, low: u64, mut data: [u8]) -> usize
         requires on_cpu_with(AES_IN_VECTORS) && on_newer_cpu()
         ensures result <= data.len
@@ -383,6 +391,7 @@ impl Aes {
         }
         at
     }
+
     pub fn apply_counter(self, start: [u8; 16], mut data: [u8]) {
         let given = Simd<u8, 16>.load(start).view_as<u64, 2>()
         let (high, low) = (bswap(given.lane(0)), bswap(given.lane(1)))
@@ -395,6 +404,7 @@ impl Aes {
             self.apply_from(high, low, mut data)
         }
     }
+
     fn apply_from(self, high: u64, low: u64, mut data: [u8]) {
         let alone = has_aes()
         var done = 0usize

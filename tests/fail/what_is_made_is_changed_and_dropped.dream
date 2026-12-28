@@ -3,6 +3,7 @@ struct Table { all: Vec<Box> }
 
 impl Box {
     fn clear(mut self) { self.n = 0 }
+
     fn take(mut self) -> i32 {
         let was = self.n
         self.n = 0

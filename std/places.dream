@@ -82,6 +82,7 @@ impl Env for GivenEnv {
         for (key, value) in self.given { if key == name { return Some(value) } }
         None
     }
+
     fn all(self) -> Iter<(str, str)> { for pair in self.given { yield pair } }
 }
 

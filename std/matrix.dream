@@ -13,10 +13,13 @@ impl<T: Float + Owned, const N: usize> Matrix<T, N> {
         for i in 0..N { m.columns[i][i] = by[i] }
         m
     }
+
     @inline
     pub fn identity() -> Matrix<T, N> { Matrix.scaling([T.from_int(1); N]) }
+
     @inline
     pub fn of_rows(rows: [[T; N]; N]) -> Matrix<T, N> { Matrix { columns: rows }.transposed() }
+
     @inline
     pub fn transposed(self) -> Matrix<T, N> {
         var m = self
@@ -29,6 +32,7 @@ impl<T: Float + Owned, const N: usize> Matrix<T, N> {
 
 impl<T: Float + Owned, const N: usize> Mul<[T; N]> for Matrix<T, N> {
     type Output = [T; N]
+
     @inline
     fn mul(self, v: [T; N]) -> [T; N] {
         var out = [T.from_int(0); N]

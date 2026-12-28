@@ -7,14 +7,19 @@ struct Point { x: i32, y: i32 }
 foreign let count: u64 = 0
 foreign let table: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
 foreign let names: [str; 2] = ["one", "two"]
+
 @align(64)
 foreign let point: Point = Point { x: 3, y: 4 }
+
 foreign let list: Vec<u32> = Vec.new()
 foreign let results: [u64; 2] = [0; 2]
+
 @thread
 foreign let mine: u64 = 0
+
 @thread
 foreign let first: [u32; 3] = [7, 8, 9]
+
 @thread
 @align(128)
 foreign let last: u8 = 250

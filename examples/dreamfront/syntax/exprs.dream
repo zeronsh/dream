@@ -112,6 +112,7 @@ impl Parser {
         if self.cur.kind != KwElse && (self.cx.head || self.cur.kind != KwCatch) { return e }
         self.handlers(e, true)?
     }
+
     fn expr_without_else(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -139,6 +140,7 @@ impl Parser {
         let value = self.expr()?
         self.add_expr(Assign { op, place, value }, start)
     }
+
     @cold
     fn pointer_on_a_line_of_its_own(mut self, before: ExprId)
         needs Alloc, Report
@@ -151,6 +153,7 @@ impl Parser {
         if !self.toks[star].first_on_line || next.spaced || next.first_on_line { return }
         self.wrong(22, self.toks[star].span(), "there are no pointers to follow")?
     }
+
     fn handlers(mut self, first: ExprId, allow_else: bool) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -202,6 +205,7 @@ impl Parser {
         self.relinked(around)
         whole
     }
+
     fn operators(mut self, first: ExprId, start: Span, least: u8) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -249,6 +253,7 @@ impl Parser {
         }
         left
     }
+
     fn range_end(mut self, inclusive: bool) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -275,6 +280,7 @@ impl Parser {
             _ => self.postfix()?
         }
     }
+
     fn prefixed(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -345,6 +351,7 @@ impl Parser {
             }
         }
     }
+
     @inline
     fn member(mut self, e: ExprId, start: Span) -> ExprId
         needs Alloc, Names, Report
@@ -374,9 +381,11 @@ impl Parser {
         }
         self.add_expr(Member(e, name), start)
     }
+
     fn fields_ahead(self) -> bool {
         self.nth(1).kind == Ident && self.nth(2).kind == Colon
     }
+
     fn is_plain_fn_name(self, e: ExprId) -> bool
         needs Names
     {
@@ -388,6 +397,7 @@ impl Parser {
             _ => false
         }
     }
+
     fn expr_to_path(mut self, e: ExprId, name: Name, args: List<GenericArg>) -> Path
         needs Alloc, Report
         fails Syntax
@@ -420,6 +430,7 @@ impl Parser {
             !self.line_break() &&
             self.trailing_block_ahead()
     }
+
     fn trailing_block_ahead(self) -> bool {
         if self.at(LBrace) { return true }
         if self.at(PipePipe) { return self.next_kind() == LBrace && !self.nth(1).first_on_line }
@@ -437,6 +448,7 @@ impl Parser {
         }
         false
     }
+
     fn call_args(mut self) -> List<Arg>
         needs Alloc, Names, Report
         fails Syntax
@@ -468,6 +480,7 @@ impl Parser {
         }
         self.ast.args.commit(mut self.args, from)
     }
+
     fn closure(mut self, owned: bool, trailing: bool) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -498,6 +511,7 @@ impl Parser {
             !self.nth(1).spaced &&
             self.nth(2).kind == LBrace
     }
+
     fn one_segment(mut self, name: Name) -> ExprKind
         needs Alloc
     {
@@ -506,10 +520,12 @@ impl Parser {
             span: name.span
         })
     }
+
     fn jump_ahead(self) -> bool {
         let next = self.nth(1)
         !next.first_on_line && next.kind == Ident
     }
+
     pub fn primary(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -570,6 +586,7 @@ impl Parser {
         }
         self.add_expr(kind, start)
     }
+
     fn simple(mut self, t: Token) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -599,6 +616,7 @@ impl Parser {
             _ => self.quantified(t.kind == KwForall)?
         }
     }
+
     fn quantified(mut self, all: bool) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -621,6 +639,7 @@ impl Parser {
         let (name, range) = over[0]
         Quantified { all, name, range, body }
     }
+
     fn tuple_part(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -631,6 +650,7 @@ impl Parser {
         let inner = self.expr()?
         self.add_expr(Place(inner), start.to(self.ast.exprs.at(inner).span))
     }
+
     fn parenthesized(mut self) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -650,12 +670,14 @@ impl Parser {
         }
         Tuple(self.ast.expr_lists.commit(mut self.exprs, from))
     }
+
     fn label(mut self) -> Name {
         let t = self.cur
         if t.kind != Label || self.line_break() { return Name.none() }
         self.bump()
         Name { symbol: t.name(), span: t.span() }
     }
+
     fn optional_operand(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -666,6 +688,7 @@ impl Parser {
             _ => self.expr()?
         }
     }
+
     fn integer(mut self, t: Token) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -713,6 +736,7 @@ impl Parser {
             )?
         }
     }
+
     fn float(mut self, t: Token) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -730,6 +754,7 @@ impl Parser {
         }
         self.wrong(14, t.span(), "this is not a valid float literal")?
     }
+
     fn interpolation(mut self) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -765,6 +790,7 @@ impl Parser {
         }
         Interpolation(self.ast.pieces.add(pieces))
     }
+
     fn array(mut self) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -786,6 +812,7 @@ impl Parser {
         }
         Array(self.ast.expr_lists.commit(mut self.exprs, from))
     }
+
     fn struct_literal(mut self, path: Path, start: Span) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -812,6 +839,7 @@ impl Parser {
         let fields = self.ast.field_values.commit(mut self.values, from)
         self.add_expr(Struct { path, fields, base }, start)
     }
+
     fn if_chain(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -849,6 +877,7 @@ impl Parser {
         }
         otherwise
     }
+
     fn match_expr(mut self) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -858,6 +887,7 @@ impl Parser {
         let subject = self.head()?
         Match { subject, mode, arms: self.match_arms()? }
     }
+
     fn match_arms(mut self) -> List<Arm>
         needs Alloc, Names, Report
         fails Syntax
@@ -872,6 +902,7 @@ impl Parser {
         })?
         self.ast.arms.commit(mut self.arms, from)
     }
+
     fn arm_body(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -889,6 +920,7 @@ impl Parser {
         let statements = self.ast.statements.commit(mut self.statements, from)
         self.add_expr(Block { statements, tail: ExprId.none() }, start)
     }
+
     fn loop_expr(mut self, label: Name) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
@@ -913,6 +945,7 @@ impl Parser {
         let specs = self.loop_specs()?
         For { label, pattern, items, mode, specs, body: self.block()? }
     }
+
     fn loop_specs(mut self) -> List<LoopSpec>
         needs Alloc, Names, Report
         fails Syntax
@@ -941,6 +974,7 @@ impl Parser {
         self.cx = saved
         e
     }
+
     pub fn block_rest(mut self, start: Span) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -959,6 +993,7 @@ impl Parser {
         self.expect_token(RBrace)?
         self.add_expr(Block { statements, tail }, start)
     }
+
     fn statements_until_brace(mut self) -> bool
         needs Alloc, Names, Report
     {
@@ -986,6 +1021,7 @@ impl Parser {
         }
         ended
     }
+
     @cold
     fn skip_statement(mut self, at: usize) {
         if self.i == at { self.bump() }
@@ -1044,6 +1080,7 @@ impl Parser {
         }
         Statement { kind, span: self.from(start) }
     }
+
     fn expression_statement(mut self) -> StatementKind
         needs Alloc, Names, Report
         fails Syntax
@@ -1053,6 +1090,7 @@ impl Parser {
         self.bump()
         Step { goal, by: self.expr()? }
     }
+
     fn expectation_ahead(self) -> bool {
         let next = self.nth(1)
         match next.kind {
@@ -1061,6 +1099,7 @@ impl Parser {
             _ => !next.first_on_line
         }
     }
+
     fn let_statement(mut self, is_ghost: bool) -> StatementKind
         needs Alloc, Names, Report
         fails Syntax

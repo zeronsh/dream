@@ -72,6 +72,7 @@ impl Wire {
         let fd = connect(path.bytes())?
         Some(Wire { fd })
     }
+
     pub fn of(fd: i32) -> Wire { Wire { fd } }
 
     pub fn close(mut self) {

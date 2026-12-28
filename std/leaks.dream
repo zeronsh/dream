@@ -12,6 +12,7 @@ const FIRST_ROOM: usize = 128
 const MOST_NAMED: usize = 8
 const MOST_TOLD: usize = 12
 const REMEMBERED: usize = 256
+
 @internal
 pub const MAKER_WORD: usize = 161
 

@@ -16,9 +16,11 @@ impl Point {
     fn new(x: i64, y: i64) -> Point {
         Point { x, y }
     }
+
     fn plus(self, other: Point) -> Point {
         Point { x: self.x + other.x, y: self.y + other.y }
     }
+
     fn shift(mut self, by: i64) {
         self.x += by
         self.y += by

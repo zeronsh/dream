@@ -290,12 +290,14 @@ impl Machine {
         if m.match_length != usize.MAX { m.cells[m.match_length] = Number(-1.0) }
         m
     }
+
     fn global(self, name: str) -> Option<usize> {
         for i in 0..self.globals.len {
             if self.globals[i] == name { return Some(i) }
         }
         None
     }
+
     pub fn fill_table(mut self, name: str, entries: [(String, String)])
         needs Alloc
     {
@@ -310,6 +312,7 @@ impl Machine {
             self.tables[id].put(place, cell)
         }
     }
+
     pub fn set_arguments(mut self, given: [str])
         needs Alloc
     {
@@ -320,11 +323,13 @@ impl Machine {
         for i in 0..given.len { entries.push(("{i}", given[i].to_string())) }
         self.fill_table("ARGV", entries)
     }
+
     pub fn read_csv(mut self) {
         self.splitting.by = Csv
         self.how = Quoted
         self.main.fields.reset()
     }
+
     pub fn preset(mut self, name: str, value: [u8])
         needs Alloc
         fails Trouble
@@ -344,16 +349,19 @@ impl Machine {
 
     @inline
     fn page(self) -> [u8] { page_of(self.owned, self.own, self.main.buffer) }
+
     @inline
     fn number(self, c: Cell) -> f64 {
         if c is Number(x) { return x }
         self.number_slowly(c)
     }
+
     @inline
     fn pair(self, a: usize, b: usize) -> (f64, f64) {
         if self.cells[a] is Number(x) && self.cells[b] is Number(y) { return (x, y) }
         (self.number(self.cells[a]), self.number(self.cells[b]))
     }
+
     @noinline
     fn number_slowly(self, c: Cell) -> f64 {
         match c {
@@ -364,6 +372,7 @@ impl Machine {
             _ => 0.0
         }
     }
+
     fn numeric(self, c: Cell) -> Option<f64> {
         match c {
             Number(x) | Looks { number: x, .. } => Some(x)
@@ -373,6 +382,7 @@ impl Machine {
             _ => None
         }
     }
+
     fn length_of(self, c: Cell) -> usize {
         match c {
             Text(t) | Input(t) | Looks { text: t, .. } => self.texts.len_of(t)
@@ -381,11 +391,13 @@ impl Machine {
             _ => 0
         }
     }
+
     @inline
     fn truth(self, c: Cell) -> bool {
         if c is Number(x) { return x != 0.0 }
         self.truth_slowly(c)
     }
+
     @noinline
     fn truth_slowly(self, c: Cell) -> bool {
         match c {
@@ -398,11 +410,13 @@ impl Machine {
             _ => self.length_of(c) > 0
         }
     }
+
     @inline
     fn put(mut self, i: usize, c: Cell) {
         if text_in(self.cells[i]) is Some(old) { self.texts.drop(old) }
         self.cells[i] = c
     }
+
     @inline
     fn put_new(mut self, i: usize, x: f64) {
         match self.cells[i] {
@@ -411,6 +425,7 @@ impl Machine {
         }
         self.cells[i] = Number(x)
     }
+
     @inline
     fn count_up(mut self, i: usize) {
         if self.cells[i] is Number(x) {
@@ -419,10 +434,13 @@ impl Machine {
         }
         self.put_new(i, self.number(self.cells[i]) + 1.0)
     }
+
     @noinline
     fn drop_slowly(mut self, c: Cell) { self.texts.drop_cell(c) }
+
     @inline
     fn put_bool(mut self, i: usize, x: bool) { self.put_new(i, if x { 1.0 } else { 0.0 }) }
+
     fn kept(mut self, c: Cell) -> Cell
         needs Alloc
     {
@@ -441,6 +459,7 @@ impl Machine {
             _ => c
         }
     }
+
     @inline
     fn assign(mut self, i: usize, c: Cell)
         needs Alloc
@@ -451,6 +470,7 @@ impl Machine {
         }
         self.assign_slowly(i, c)
     }
+
     @noinline
     fn assign_slowly(mut self, i: usize, c: Cell)
         needs Alloc
@@ -471,6 +491,7 @@ impl Machine {
         let new = self.kept(c)
         self.put(i, new)
     }
+
     fn put_built(mut self, i: usize)
         needs Alloc
     {
@@ -519,6 +540,7 @@ impl Machine {
         }
         if self.splitting.by is Csv { self.take_quotes_off(known) }
     }
+
     fn take_quotes_off(mut self, known: usize)
         needs Alloc
     {
@@ -541,6 +563,7 @@ impl Machine {
             self.changed.resize(max(self.fields.count, self.changed.len), Absent)
         }
     }
+
     @inline
     fn has_marks(mut self) -> bool
         needs Alloc
@@ -563,6 +586,7 @@ impl Machine {
         }
         true
     }
+
     @noinline
     fn count_fields(mut self) -> usize
         needs Alloc
@@ -574,11 +598,13 @@ impl Machine {
         self.split_all()
         self.fields.count
     }
+
     fn split_all(mut self)
         needs Alloc
     {
         if !self.fields.complete { self.split_to(usize.MAX) }
     }
+
     @inline
     fn field(mut self, n: usize) -> Cell
         needs Alloc
@@ -589,6 +615,7 @@ impl Machine {
         }
         self.field_slowly(n)
     }
+
     @inline
     fn field_at(mut self, a: usize) -> Cell
         needs Alloc
@@ -598,6 +625,7 @@ impl Machine {
         if !(index > -1.0 && index < MOST_FIELDS) { fail BadField }
         self.field(index as i64 as usize)
     }
+
     @inline
     fn in_fields(mut self, a: usize) -> bool
         needs Alloc
@@ -606,6 +634,7 @@ impl Machine {
         if self.cells[a] is Number(x) { return x <= count as i64 as f64 }
         self.compare_count(a, count)
     }
+
     @noinline
     fn compare_count(mut self, a: usize, count: usize) -> bool
         needs Alloc
@@ -617,6 +646,7 @@ impl Machine {
         self.number_style.put(mut self.second, count as f64)
         !(left.cmp(self.second.as_slice()) is Greater)
     }
+
     @noinline
     fn field_slowly(mut self, n: usize) -> Cell
         needs Alloc
@@ -652,6 +682,7 @@ impl Machine {
         let s = self.fields.spans[n - 1]
         Part { from: s.from, to: s.to }
     }
+
     @inline
     fn whole(mut self) -> Cell
         needs Alloc
@@ -660,11 +691,13 @@ impl Machine {
         if self.composed { return self.whole_as_made() }
         Part { from: self.from as u32, to: self.to as u32 }
     }
+
     @noinline
     fn whole_as_made(self) -> Cell {
         if self.whole_as is Absent { return Piece { from: self.from as u32, to: self.to as u32 } }
         self.whole_as
     }
+
     @noinline
     fn rebuild(mut self)
         needs Alloc
@@ -691,12 +724,14 @@ impl Machine {
         self.composed = true
         self.whole_as = Cell.Absent
     }
+
     fn forget_changes(mut self) {
         for c in self.changed { self.texts.drop_cell(c) }
         self.changed.clear()
         self.loose = false
         self.stale = false
     }
+
     fn set_whole(mut self, c: Cell)
         needs Alloc
     {
@@ -716,6 +751,7 @@ impl Machine {
             _ => {}
         }
     }
+
     fn take_spare(mut self) {
         self.composed = false
         swap(mut self.own, mut self.spare)
@@ -725,6 +761,7 @@ impl Machine {
         if self.loose { self.forget_changes() }
         self.fields.begin(0, self.to)
     }
+
     fn hold_record(mut self)
         needs Alloc
     {
@@ -741,6 +778,7 @@ impl Machine {
         self.from = 0
         self.to = self.own.len
     }
+
     fn loosen(mut self, count: usize)
         needs Alloc
     {
@@ -760,6 +798,7 @@ impl Machine {
             self.changed.push(Absent)
         }
     }
+
     fn set_field(mut self, index: f64, value: Cell)
         needs Alloc
         fails Trouble
@@ -775,6 +814,7 @@ impl Machine {
         self.texts.drop_cell(self.changed[n - 1])
         self.changed[n - 1] = new
     }
+
     fn set_count(mut self, count: f64)
         needs Alloc
         fails Trouble
@@ -787,6 +827,7 @@ impl Machine {
         }
         self.fields.count = n
     }
+
     fn set_special(mut self, which: Special, i: usize, value: Cell)
         needs Alloc
         fails Trouble
@@ -796,6 +837,7 @@ impl Machine {
         self.put(i, new)
         self.changed_special(which, new)?
     }
+
     fn changed_special(mut self, which: Special, value: Cell)
         needs Alloc
         fails Trouble
@@ -856,6 +898,7 @@ impl Machine {
             _ => fail ScalarAsTable
         }
     }
+
     @inline
     fn find_element(mut self, id: usize, key: Cell) -> Cell
         needs Alloc
@@ -873,6 +916,7 @@ impl Machine {
             None => self.tables[id].get_word(self.texts, word)
         }
     }
+
     @inline
     fn locate(mut self, id: usize, key: Cell) -> usize
         needs Alloc
@@ -891,6 +935,7 @@ impl Machine {
         self.second.extend(word)
         self.tables[id].place_word(mut self.texts, self.second)
     }
+
     fn store(mut self, id: usize, key: Cell, value: Cell)
         needs Alloc
     {
@@ -909,6 +954,7 @@ impl Machine {
         self.texts.drop_cell(old)
         self.tables[id].put(place, new)
     }
+
     fn remove(mut self, id: usize, key: Cell)
         needs Alloc
     {
@@ -920,6 +966,7 @@ impl Machine {
             None => self.tables[id].remove_word(mut self.texts, self.second)
         }
     }
+
     fn new_table(mut self) -> u32
         needs Alloc
     {
@@ -937,6 +984,7 @@ impl Machine {
         let text = show(self.texts, page, self.number_style, mut self.second, c)
         self.patterns.add(text)?
     }
+
     @noinline
     fn matches(mut self, a: usize, b: usize) -> bool
         needs Alloc
@@ -950,6 +998,7 @@ impl Machine {
             show(self.texts, page, self.number_style, mut self.first, self.cells[a])
         )
     }
+
     fn gather(mut self, code: [Op], pc: usize, count: usize, base: usize) -> usize
         needs Alloc
     {
@@ -967,6 +1016,7 @@ impl Machine {
         }
         next
     }
+
     fn build(mut self)
         needs Alloc
     {
@@ -976,6 +1026,7 @@ impl Machine {
             show_into(mut self.built, self.texts, page, self.number_style, self.cells[i])
         }
     }
+
     fn append_to(mut self, i: usize)
         needs Alloc
     {
@@ -997,6 +1048,7 @@ impl Machine {
             }
         }
     }
+
     fn build_key(mut self)
         needs Alloc
     {
@@ -1069,6 +1121,7 @@ impl Machine {
             }
         }
     }
+
     fn put_text(mut self, c: Cell, spec: Spec)
         needs Alloc
     {
@@ -1085,6 +1138,7 @@ impl Machine {
         }
         put_padded(mut self.built, text, letters(text, self.utf8), spec.width, spec.minus)
     }
+
     fn put_character(mut self, c: Cell, spec: Spec)
         needs Alloc
     {
@@ -1112,6 +1166,7 @@ impl Machine {
             e => fail Writing { name: String.from_utf8_lossy(name.to_vec()), error: e }
         }
     }
+
     fn print_far(mut self, mut streams: Streams, direction: Direction, to: usize)
         needs Alloc, Fs, Proc
         fails Trouble
@@ -1127,6 +1182,7 @@ impl Machine {
             streams.flush_output(place)
         }
     }
+
     fn build_line(mut self)
         needs Alloc
     {
@@ -1146,6 +1202,7 @@ impl Machine {
         }
         self.built.extend(self.after)
     }
+
     @noinline
     fn print_whole(mut self, mut streams: Streams)
         needs Alloc, Fs
@@ -1156,6 +1213,7 @@ impl Machine {
         streams.out.extend(self.after)
         streams.settle()
     }
+
     @noinline
     fn print_here(
         self,
@@ -1238,6 +1296,7 @@ impl Machine {
         self.built.extend(text[from..until])
         self.put_built(to)
     }
+
     fn index_of(mut self, a: usize, b: usize) -> f64
         needs Alloc
     {
@@ -1247,6 +1306,7 @@ impl Machine {
         let i = text.find_bytes(wanted) else { return 0.0 }
         (letters(text[..i], self.utf8) + 1) as f64
     }
+
     fn change_case(mut self, to: usize, a: usize, upper: bool)
         needs Alloc
     {
@@ -1263,6 +1323,7 @@ impl Machine {
         }
         self.put_built(to)
     }
+
     fn split_text(
         mut self,
         to: usize,
@@ -1316,6 +1377,7 @@ impl Machine {
         if between is Some(place) { self.keep_between(self.table_at(place)?, how.by is Blanks) }
         self.put_new(to, self.pieces.count as f64)
     }
+
     fn keep_between(mut self, id: usize, blanks: bool)
         needs Alloc
     {
@@ -1331,6 +1393,7 @@ impl Machine {
             self.tables[id].put(place, Cell.Text(made))
         }
     }
+
     fn keep_groups(mut self)
         needs Alloc
         fails Trouble
@@ -1368,6 +1431,7 @@ impl Machine {
             }
         }
     }
+
     fn find_match(mut self, to: usize, a: usize, b: usize)
         needs Alloc
         fails Trouble
@@ -1385,6 +1449,7 @@ impl Machine {
         if self.match_length != usize.MAX { self.put_new(self.match_length, length) }
         self.put_new(to, start)
     }
+
     fn replace(mut self, to: usize, a: usize, with: usize, by: usize, result: usize, all: bool)
         needs Alloc
         fails Trouble
@@ -1469,6 +1534,7 @@ impl Machine {
         self.open_main(mut streams, b"-")?
         true
     }
+
     fn open_main(mut self, mut streams: Streams, name: [u8])
         needs Alloc, Fs
         fails Trouble
@@ -1489,6 +1555,7 @@ impl Machine {
             self.put(self.file_name, Input(made))
         }
     }
+
     fn read_main(mut self, mut streams: Streams) -> bool
         needs Alloc, Fs, Err
         fails Trouble
@@ -1517,6 +1584,7 @@ impl Machine {
             if !self.open_next(mut streams)? { return false }
         }
     }
+
     @noinline
     fn next_record(mut self, mut streams: Streams) -> bool
         needs Alloc, Fs, Err
@@ -1531,6 +1599,7 @@ impl Machine {
         self.fields.begin(self.from, self.to)
         true
     }
+
     fn get_main(mut self, mut streams: Streams, into: Option<usize>) -> f64
         needs Alloc, Fs, Err
         fails Trouble
@@ -1542,6 +1611,7 @@ impl Machine {
         self.put(target, Input(made))
         1.0
     }
+
     fn get_other(
         mut self,
         mut streams: Streams,
@@ -1588,6 +1658,7 @@ impl Machine {
             w.keys.free()
         }
     }
+
     fn unwind(mut self)
         needs Alloc
     {
@@ -1597,6 +1668,7 @@ impl Machine {
             self.release_cell(i)
         }
     }
+
     @inline
     fn release_cell(mut self, i: usize)
         needs Alloc
@@ -1607,6 +1679,7 @@ impl Machine {
             _ => self.release_slowly(i)
         }
     }
+
     @noinline
     fn release_slowly(mut self, i: usize)
         needs Alloc
@@ -1620,6 +1693,7 @@ impl Machine {
         }
         self.cells[i] = Empty
     }
+
     fn spare_table(mut self, id: u32)
         needs Alloc
     {
@@ -1637,16 +1711,19 @@ impl Machine {
             Err(_) => -1.0
         }
     }
+
     fn next_random(mut self) -> f64 {
         self.random ^= self.random <<% 13
         self.random ^= self.random >>% 7
         self.random ^= self.random <<% 17
         ((self.random *% 0x2545_f491_4f6c_dd1d) >> 11) as f64 / 9007199254740992.0
     }
+
     fn plant(mut self, seed: f64) {
         self.random = (seed.to_bits() ^ 0x9e37_79b9_7f4a_7c15) *% 0xbf58_476d_1ce4_e5b9 | 1
         for _ in 0..8 { self.next_random() }
     }
+
     fn sort_table(mut self, by_key: bool) -> f64
         needs Alloc
         fails Trouble
@@ -1679,6 +1756,7 @@ impl Machine {
         items.free()
         count as f64
     }
+
     fn general_replace(mut self, to: usize)
         needs Alloc
         fails Trouble
@@ -1732,6 +1810,7 @@ impl Machine {
         self.built.extend(text[copied..])
         self.put_built(to)
     }
+
     fn rare(mut self, mut streams: Streams, to: usize, which: Builtin)
         needs Alloc, Fs, Proc, Env, Clock
         fails Trouble
@@ -1821,6 +1900,7 @@ impl Machine {
         }
         self.put_new(to, result)
     }
+
     fn learn_zone(mut self)
         needs Alloc, Fs, Env
     {
@@ -1829,6 +1909,7 @@ impl Machine {
         self.zone = Zone.local()
         self.greenwich = Zone.fixed("GMT", 0)
     }
+
     fn write_time(mut self, count: usize)
         needs Alloc, Fs, Env, Clock
     {
@@ -2014,6 +2095,7 @@ impl Machine {
         self.next_base = base
         false
     }
+
     @noinline
     fn element(mut self, to: usize, table: usize, key: usize)
         needs Alloc
@@ -2030,6 +2112,7 @@ impl Machine {
         self.texts.keep_cell(c)
         self.put(to, c)
     }
+
     @noinline
     fn store_at(mut self, table: usize, key: usize, value: usize)
         needs Alloc
@@ -2039,6 +2122,7 @@ impl Machine {
         let (k, c) = (self.cells[key], self.cells[value])
         self.store(id, k, c)
     }
+
     @noinline
     fn add_to(mut self, table: usize, key: usize, value: usize)
         needs Alloc
@@ -2048,6 +2132,7 @@ impl Machine {
         let k = self.cells[key]
         self.add_at(id, k, value)
     }
+
     @noinline
     fn add_to_field(mut self, table: usize, a: usize, value: usize)
         needs Alloc
@@ -2057,6 +2142,7 @@ impl Machine {
         let k = self.field_at(a)?
         self.add_at(id, k, value)
     }
+
     @inline
     fn add_at(mut self, id: usize, k: Cell, value: usize)
         needs Alloc
@@ -2071,6 +2157,7 @@ impl Machine {
         self.texts.drop_cell(old)
         self.tables[id].put(place, Number(sum))
     }
+
     @noinline
     fn contains(mut self, to: usize, table: usize, key: usize)
         needs Alloc
@@ -2081,6 +2168,7 @@ impl Machine {
         let c = self.find_element(id, k)
         self.put_bool(to, !(c is Absent))
     }
+
     @noinline
     fn length_into(mut self, to: usize, a: usize)
         needs Alloc
@@ -2102,6 +2190,7 @@ impl Machine {
         }
         self.put_new(to, n as f64)
     }
+
     @noinline
     fn step_to(mut self, to: usize) -> bool {
         let w = self.walks.len - 1
@@ -2116,6 +2205,7 @@ impl Machine {
         }
         false
     }
+
     @noinline
     fn enter(
         mut self,
@@ -2137,6 +2227,7 @@ impl Machine {
         if self.calls.len > DEEPEST { fail TooDeep }
         self.calls.push(Call { pc, base, to, size })
     }
+
     @noinline
     fn leave(mut self, a: u16, base: usize)
         needs Alloc
@@ -2155,6 +2246,7 @@ impl Machine {
         self.next_base = call.base
         self.next_pc = call.pc
     }
+
     pub fn run(mut self, program: Program, mut streams: Streams) -> i32
         needs Alloc, Fs, Proc, Env, Err, Clock
         fails Trouble
@@ -2331,12 +2423,14 @@ impl Machine {
             }
         }
     }
+
     fn skip_file(mut self)
         needs Alloc
     {
         self.main.done = true
         self.main.at = self.main.filled
     }
+
     @inline
     fn less(mut self, a: usize, b: usize) -> bool
         needs Alloc
@@ -2344,6 +2438,7 @@ impl Machine {
         if (self.cells[a], self.cells[b]) is (Number(x), Number(y)) { return x < y }
         self.compare(a, b) is Less
     }
+
     @inline
     fn at_most(mut self, a: usize, b: usize) -> bool
         needs Alloc
@@ -2351,6 +2446,7 @@ impl Machine {
         if (self.cells[a], self.cells[b]) is (Number(x), Number(y)) { return x <= y }
         !(self.compare(a, b) is Greater)
     }
+
     @inline
     fn same(mut self, a: usize, b: usize) -> bool
         needs Alloc
@@ -2358,6 +2454,7 @@ impl Machine {
         if (self.cells[a], self.cells[b]) is (Number(x), Number(y)) { return x == y }
         self.same_slowly(a, b)
     }
+
     @noinline
     fn same_slowly(mut self, a: usize, b: usize) -> bool
         needs Alloc

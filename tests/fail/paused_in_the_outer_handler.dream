@@ -3,6 +3,7 @@ use std.task.TaskIo
 service Log {
     fn note(line: str)
 }
+
 struct Kept { lines: Vec<String> }
 struct Through {}
 
@@ -14,6 +15,7 @@ impl Log for Kept {
         self.lines.push(line.to_string())
     }
 }
+
 impl Log for Through {
     fn note(self, line: str)
         needs Io, Out

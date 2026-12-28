@@ -36,22 +36,27 @@ impl Debug for PackError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 pub trait Pack {
     fn pack(self, mut out: Packer)
         needs Alloc
+
     fn unpack(mut from: Unpacker) -> Self
         needs Alloc
         fails PackError
+
     fn shape(mut out: Shape)
         needs Alloc
+
     fn pack_all(values: [Self], mut out: Packer)
         needs Alloc
     {
         pack_each(values, mut out)
     }
+
     fn unpack_all(count: usize, mut from: Unpacker) -> Vec<Self>
         needs Alloc
         fails PackError
     {
         unpack_each(count, mut from)?
     }
+
     fn image() -> Image<Self> { image_of(false, 0, usize.MAX) }
 }
 
@@ -227,6 +232,7 @@ impl Packer {
         self.bytes.set_len(self.bytes.len +% size_of<T>())
         loose_cast<u8, T>(place).store(value)
     }
+
     pub fn count(mut self, count: usize)
         needs Alloc
     {
@@ -237,6 +243,7 @@ impl Packer {
             self.put(count as u64)
         }
     }
+
     pub fn raw(mut self, bytes: [u8])
         needs Alloc
     {
@@ -255,14 +262,18 @@ impl Unpacker {
     pub fn of(bytes: [u8]) -> Unpacker {
         Unpacker { bytes, at: 0, spare: SPARE + min(bytes.len, usize.MAX / 16) * 8 }
     }
+
     fn reserve(mut self, count: usize, size: usize) -> usize {
         let room = if size == 0 { 0 } else { min(count, self.spare / size) }
         self.spare -= room * size
         room
     }
+
     fn release(mut self, room: usize, size: usize) { self.spare += room * size }
+
     @inline
     pub fn left(self) -> usize { self.bytes.len -| self.at }
+
     @inline
     pub fn take<T: Plain>(mut self, size: usize) -> T
         fails PackError
@@ -275,6 +286,7 @@ impl Unpacker {
         self.at += size
         value
     }
+
     pub fn count(mut self) -> usize
         fails PackError
     {
@@ -284,6 +296,7 @@ impl Unpacker {
         if long < 0xff || long > usize.MAX as u64 { fail NoSuchValue { at: self.at - 9 } }
         long as usize
     }
+
     pub fn raw(mut self, len: usize) -> [u8]
         fails PackError
     {
@@ -292,6 +305,7 @@ impl Unpacker {
         self.at += len
         part
     }
+
     pub fn no_such_value(self) -> PackError { NoSuchValue { at: self.at -| 1 } }
 }
 
@@ -306,6 +320,7 @@ impl Shape {
     {
         self.text.push_str(text)
     }
+
     pub fn enter(mut self, name: str) -> bool
         needs Alloc
     {
@@ -316,6 +331,7 @@ impl Shape {
         self.inside.push(name.to_string())
         true
     }
+
     pub fn leave(mut self) { self.inside.pop() }
 }
 
@@ -441,16 +457,19 @@ impl Pack for bool {
     {
         out.put(self as u8)
     }
+
     fn unpack(mut from: Unpacker) -> bool
         fails PackError
     {
         match from.take<u8>(1)? { 0 => false, 1 => true, _ => fail from.no_such_value() }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
         out.write("bool")
     }
+
     fn image() -> Image<bool> { image_of(false, 0, 1) }
 }
 
@@ -460,16 +479,19 @@ impl Pack for char {
     {
         out.put(self as u32)
     }
+
     fn unpack(mut from: Unpacker) -> char
         fails PackError
     {
         char.from_u32(from.take<u32>(4)?) else { fail NoSuchValue { at: from.at - 4 } }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
         out.write("char")
     }
+
     fn image() -> Image<char> { image_of(false, 0, 4) }
 }
 
@@ -477,6 +499,7 @@ impl Pack for () {
     fn pack(self, mut out: Packer) {}
     fn unpack(mut from: Unpacker) {}
     fn image() -> Image<()> { image_of(true, 0, 0) }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -491,6 +514,7 @@ impl Pack for String {
         out.count(self.len)
         out.raw(self.bytes())
     }
+
     fn unpack(mut from: Unpacker) -> String
         needs Alloc
         fails PackError
@@ -501,6 +525,7 @@ impl Pack for String {
         let text = str.from_utf8(bytes) else { fail NoSuchValue { at: start } }
         text.to_string()
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -520,6 +545,7 @@ impl<T: Pack> Pack for Option<T> {
             None => out.put(0u8)
         }
     }
+
     fn unpack(mut from: Unpacker) -> Option<T>
         needs Alloc
         fails PackError
@@ -530,6 +556,7 @@ impl<T: Pack> Pack for Option<T> {
             _ => fail from.no_such_value()
         }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -553,6 +580,7 @@ impl<T: Pack, E: Pack> Pack for Result<T, E> {
             }
         }
     }
+
     fn unpack(mut from: Unpacker) -> Result<T, E>
         needs Alloc
         fails PackError
@@ -563,6 +591,7 @@ impl<T: Pack, E: Pack> Pack for Result<T, E> {
             _ => fail from.no_such_value()
         }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -581,6 +610,7 @@ impl<T: Pack> Pack for Vec<T> {
         out.count(self.len)
         T.pack_all(self, mut out)
     }
+
     fn unpack(mut from: Unpacker) -> Vec<T>
         needs Alloc
         fails PackError
@@ -588,6 +618,7 @@ impl<T: Pack> Pack for Vec<T> {
         let count = from.count()?
         T.unpack_all(count, mut from)?
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -606,6 +637,7 @@ impl<K: Pack + Hash + Eq, V: Pack> Pack for Map<K, V> {
             pack_as(v, mut out)
         }
     }
+
     fn unpack(mut from: Unpacker) -> Map<K, V>
         needs Alloc
         fails PackError
@@ -624,6 +656,7 @@ impl<K: Pack + Hash + Eq, V: Pack> Pack for Map<K, V> {
         from.release(room, size)
         map
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -641,6 +674,7 @@ impl<K: Pack + Hash + Eq> Pack for Set<K> {
         out.count(self.len)
         for k in self.iter() { pack_as(k, mut out) }
     }
+
     fn unpack(mut from: Unpacker) -> Set<K>
         needs Alloc
         fails PackError
@@ -648,6 +682,7 @@ impl<K: Pack + Hash + Eq> Pack for Set<K> {
         let map: Map<K, ()> = unpack_as(mut from)?
         Set { map: move map }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -663,6 +698,7 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
         pack_as(self.0, mut out)
         pack_as(self.1, mut out)
     }
+
     fn unpack(mut from: Unpacker) -> (A, B)
         needs Alloc
         fails PackError
@@ -670,6 +706,7 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
         let a: A = unpack_as(mut from)?
         (move a, unpack_as(mut from)?)
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -679,6 +716,7 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
         B.shape(mut out)
         out.write(")")
     }
+
     fn image() -> Image<(A, B)> {
         image_of(
             has_image<A>() && has_image<B>(),
@@ -694,12 +732,15 @@ impl Pack for Duration {
     {
         out.put(self.nanos)
     }
+
     fn unpack(mut from: Unpacker) -> Duration
         fails PackError
     {
         Duration { nanos: from.take<i64>(8)? }
     }
+
     fn image() -> Image<Duration> { image_of(true, 8, 8) }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -714,6 +755,7 @@ impl Pack for Time {
         out.put(self.seconds)
         out.put(self.nanos)
     }
+
     fn unpack(mut from: Unpacker) -> Time
         fails PackError
     {
@@ -722,11 +764,13 @@ impl Pack for Time {
         if nanos >= 1_000_000_000 { fail NoSuchValue { at: from.at - 12 } }
         Time { seconds, nanos }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
         out.write("time")
     }
+
     fn image() -> Image<Time> { image_of(false, 0, 12) }
 }
 

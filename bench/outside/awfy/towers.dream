@@ -19,22 +19,26 @@ impl Towers {
         disk.next = top
         self.piles[pile] = Some(disk)
     }
+
     fn pop_disk_from(mut self, pile: usize) -> Ref<Disk> {
         let top = self.piles[pile] else { panic("Attempting to remove a disk from an empty pile") }
         self.piles[pile] = top.next
         top.next = None
         top
     }
+
     fn move_top_disk(mut self, from: usize, to: usize) {
         let disk = self.pop_disk_from(from)
         self.push_disk(disk, to)
         self.moves_done += 1
     }
+
     fn build_tower_at(mut self, pile: usize, disks: i32)
         needs Alloc
     {
         for i in (1..=disks).rev() { self.push_disk(Ref.new(Disk { size: i }), pile) }
     }
+
     fn move_disks(mut self, disks: i32, from: usize, to: usize) {
         if disks == 1 {
             self.move_top_disk(from, to)

@@ -21,6 +21,7 @@ impl Shape {
             Empty => 0
         }
     }
+
     fn contains(self, p: Point) -> bool {
         match self {
             Circle { at, r } => {

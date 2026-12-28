@@ -3,11 +3,13 @@ struct Shelf { texts: Vec<str>, calls: Vec<move fn()> }
 impl Shelf {
     fn size(mut self from self, text: str) -> usize { text.len + self.texts.len }
     fn change(mut self from self, text: str, body: once fn(mut Vec<str>)) { body(mut self.texts) }
+
     fn steals(mut self from self, text: str)
         needs Alloc
     {
         self.texts.push(text)
     }
+
     fn both(mut self from (self, text), text: str)
         needs Alloc
     {

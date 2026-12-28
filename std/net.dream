@@ -100,36 +100,45 @@ impl Letters {
             size
         }
     }
+
     pub fn len(self) -> usize { self.len }
     pub fn most(self) -> usize { self.names.len }
+
     pub fn bytes(self, i: usize) -> [u8] {
         self.check(i)
         self.room[i * self.size..][..self.lens[i].bytes]
     }
+
     pub fn peer(self, i: usize) -> Address {
         self.check(i)
         decode(self.names[i])
     }
+
     pub fn is_cut(self, i: usize) -> bool {
         self.check(i)
         self.lens[i].is_cut
     }
+
     pub fn clear(mut self) { self.len = 0 }
+
     pub fn push(mut self, bytes: [u8], to: Address) -> bool {
         if bytes.len > self.size || self.len == self.most() { return false }
         self.room[self.len * self.size..][..bytes.len].copy_from(bytes)
         self.keep(bytes.len, to)
         true
     }
+
     fn check(self, i: usize) {
         if i >= self.len { panic("there are {self.len} letters and none with the number {i}") }
     }
+
     fn keep(mut self, count: usize, peer: Address) {
         let name = encode(peer)
         self.names[self.len] = name.words
         self.lens[self.len] = Extent { bytes: count, name: name.len }
         self.len += 1
     }
+
     fn lay(mut self, from: usize, upto: usize) -> usize {
         for i in from..upto {
             let extent = self.lens[i]
@@ -139,6 +148,7 @@ impl Letters {
         }
         slice_ptr(self.heads[from..]).address()
     }
+
     fn receive_at_once(mut self, fd: usize) -> isize {
         self.lens.fill(Extent { bytes: self.size, name: 32 })
         let at = self.lay(0, self.most())
@@ -153,6 +163,7 @@ impl Letters {
         }
         n
     }
+
     fn send_at_once(mut self, fd: usize, from: usize) -> isize {
         let at = self.lay(from, self.len)
         sys.send_messages(fd, at, self.len - from)
@@ -210,27 +221,37 @@ pub struct Security {
 pub service Net {
     fn listen(at: Address, shared: bool = false) -> Listener
         fails IoError
+
     fn accept(listener: Listener) -> Socket
         fails IoError
+
     fn connect(to: Address, limit: Duration = seconds(30)) -> Socket
         fails IoError
+
     fn read(socket: Socket, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
+
     fn write(socket: Socket, bytes: [u8]) -> usize
         fails IoError
         ensures result <= bytes.len
+
     fn finish(socket: Socket)
         fails IoError
+
     fn close(move socket: Socket)
     fn unlisten(move listener: Listener)
+
     fn bind(at: Address, shared: bool = false) -> Post
         fails IoError
+
     fn send(post: Post, bytes: [u8], to: Address)
         fails IoError
+
     fn receive(post: Post, mut into: [u8]) -> (usize, Address)
         fails IoError
         ensures result.0 <= into.len
+
     fn receive_many(post: Post, mut letters: Letters)
         needs Alloc
         fails IoError
@@ -239,6 +260,7 @@ pub service Net {
         let (n, from) = Net.receive(post, mut letters.room[..letters.size])?
         letters.keep(n, from)
     }
+
     fn send_many(post: Post, mut letters: Letters)
         needs Alloc
         fails IoError
@@ -246,15 +268,21 @@ pub service Net {
         for i in 0..letters.len() { Net.send(post, letters.bytes(i), letters.peer(i))? }
         letters.clear()
     }
+
     fn unbind(move post: Post)
+
     fn listens_at(listener: Listener) -> Address
         fails IoError
+
     fn bound_at(post: Post) -> Address
         fails IoError
+
     fn near(socket: Socket) -> Address
         fails IoError
+
     fn far(socket: Socket) -> Address
         fails IoError
+
     fn lookup(name: str) -> Vec<Ip>
         needs Alloc
         fails IoError
@@ -264,59 +292,70 @@ pub service Net {
     {
         fail NotSupported
     }
+
     fn connect_at(path: str) -> Socket
         fails IoError
     {
         fail NotSupported
     }
+
     fn pair() -> (Socket, Socket)
         fails IoError
     {
         fail NotSupported
     }
+
     fn peer(socket: Socket) -> Peer
         fails IoError
     {
         fail NotSupported
     }
+
     fn pass(socket: Socket, file: File, note: [u8] = b"\0")
         requires note.len > 0
         fails IoError
     {
         fail NotSupported
     }
+
     fn take_passed(socket: Socket, mut note: [u8]) -> (usize, Option<File>)
         fails IoError
     {
         fail NotSupported
     }
+
     fn set(of: Handle, setting: Setting)
         fails IoError
     {
         fail NotSupported
     }
+
     fn join(post: Post, group: Ip, interface: u32 = 0)
         fails IoError
     {
         fail NotSupported
     }
+
     fn leave(post: Post, group: Ip, interface: u32 = 0)
         fails IoError
     {
         fail NotSupported
     }
+
     fn interfaces() -> Vec<Interface>
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn records(name: str, kind: RecordKind) -> Vec<Record>
         needs Alloc
         fails IoError
     {
         fail NotSupported
     }
+
     fn names_of(ip: Ip) -> Vec<String>
         needs Alloc
         fails IoError
@@ -335,17 +374,20 @@ pub service Net {
         blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
         fail NotSupported
     }
+
     fn listen_secure(at: Address, shared: bool = false) -> Listener
         fails IoError
     {
         blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
         fail NotSupported
     }
+
     fn security(socket: Socket) -> Option<Security>
         needs Alloc
     {
         None
     }
+
     fn dial_secure(host: str, port: u16, limit: Duration = seconds(30)) -> Socket
         needs Alloc
         fails IoError
@@ -355,26 +397,31 @@ pub service Net {
 
     @raw
     fn only_fills() -> bool { false }
+
     @raw
     fn is_of_page() -> bool { false }
+
     @raw
     fn glance(socket: Socket, mut into: [u8]) -> Option<Option<usize>>
         fails IoError
     {
         None
     }
+
     @raw
     fn speaks(socket: Socket) -> Option<str>
         fails IoError
     {
         None
     }
+
     @raw
     fn secure_web(move socket: Socket, host: str) -> Socket
         fails IoError
     {
         Net.secure(move socket, Some(host))?
     }
+
     fn write_all(socket: Socket, bytes: [u8])
         fails IoError
     {
@@ -385,6 +432,7 @@ pub service Net {
             at += n
         }
     }
+
     @raw
     fn write_both(socket: Socket, first: [u8], second: [u8])
         fails IoError
@@ -392,6 +440,7 @@ pub service Net {
         Net.write_all(socket, first)?
         Net.write_all(socket, second)?
     }
+
     @raw
     fn exchange(socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         fails IoError
@@ -404,6 +453,7 @@ pub service Net {
         }
         Net.read(socket, mut into)?
     }
+
     fn send_file(socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Fs
         fails IoError
@@ -411,13 +461,16 @@ pub service Net {
     {
         send_by_reading(socket, file, from, len)?
     }
+
     fn relay(from: Socket, to: Socket, most: u64 = u64.MAX) -> u64
         fails IoError
         ensures result <= most
     {
         relay_by_copying(from, to, most, usize.MAX)?.0
     }
+
     fn inherited(place: usize = 0) -> Option<Listener> { None }
+
     fn read_exact(socket: Socket, mut into: [u8])
         fails IoError
     {
@@ -428,6 +481,7 @@ pub service Net {
             at += n
         }
     }
+
     fn read_to_end(socket: Socket, mut into: Vec<u8>, most: usize)
         needs Alloc
         fails IoError
@@ -442,6 +496,7 @@ pub service Net {
             if into.len - start > most { fail NoSpace }
         }
     }
+
     fn dial(host: str, port: u16, limit: Duration = seconds(30)) -> Socket
         needs Alloc
         fails IoError
@@ -676,6 +731,7 @@ impl LocalName {
         at.add(2).copy_from(slice_ptr(path.bytes()), path.len)
         name
     }
+
     pub fn address(self) -> usize { slice_ptr(self.words).address() }
     fn path(self) -> usize { self.address() + 2 }
 }
@@ -850,6 +906,7 @@ fn look_up_on_windows(name: str) -> Vec<Ip>
 impl Net for OsNet {
     fn only_fills(self) -> bool { true }
     fn is_of_page(self) -> bool { on_web() }
+
     fn glance(self, socket: Socket, mut into: [u8]) -> Option<Option<usize>>
         fails IoError
     {
@@ -862,6 +919,7 @@ impl Net for OsNet {
         }.attempt()
         Some(if n == sys.again() { None } else { Some(checked(n)?) })
     }
+
     fn listen(self, at: Address, shared: bool) -> Listener
         fails IoError
     {
@@ -874,6 +932,7 @@ impl Net for OsNet {
         end_on_failure(fd, sys.listen(fd))?
         Listener { fd: fd as i32 }
     }
+
     fn accept(self, listener: Listener) -> Socket
         needs Io
         fails IoError
@@ -884,6 +943,7 @@ impl Net for OsNet {
             if result != sys.aborted() { return Socket { fd: checked(result)? as i32 } }
         }
     }
+
     fn connect(self, to: Address, limit: Duration) -> Socket
         needs Io
         fails IoError
@@ -914,6 +974,7 @@ impl Net for OsNet {
         })?
         Socket { fd: fd as i32 }
     }
+
     @inline
     fn read(self, socket: Socket, mut into: [u8]) -> usize
         needs Io
@@ -931,6 +992,7 @@ impl Net for OsNet {
         assert n <= into.len
         n
     }
+
     @inline
     fn write(self, socket: Socket, bytes: [u8]) -> usize
         needs Io
@@ -948,6 +1010,7 @@ impl Net for OsNet {
         assert n <= bytes.len
         n
     }
+
     fn write_both(self, socket: Socket, first: [u8], second: [u8])
         needs Io
         fails IoError
@@ -978,6 +1041,7 @@ impl Net for OsNet {
         }
         Net.write_all(socket, second[min(sent - first.len, second.len)..])?
     }
+
     fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         needs Io
         fails IoError
@@ -1012,6 +1076,7 @@ impl Net for OsNet {
         while sent < bytes.len { sent += Net.write(socket, bytes[sent..])? }
         Net.read(socket, mut into)?
     }
+
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Io, Fs
         fails IoError
@@ -1038,6 +1103,7 @@ impl Net for OsNet {
         }
         sent
     }
+
     fn relay(self, from: Socket, to: Socket, most: u64) -> u64
         needs Io
         fails IoError
@@ -1053,6 +1119,7 @@ impl Net for OsNet {
         if ended { return copied }
         copied + relay_inside(from.fd, to.fd, most - copied)?
     }
+
     fn inherited(self, place: usize) -> Option<Listener> {
         let env = OsEnv {}
         let is_for_us = env.get("LISTEN_PID").or("").to_u32() == Some(sys.process_id())
@@ -1062,20 +1129,24 @@ impl Net for OsNet {
         if !sys.listens(fd) || sys.take_inherited(fd) < 0 { return None }
         Some(Listener { fd: fd as i32 })
     }
+
     fn finish(self, socket: Socket)
         fails IoError
     {
         checked(sys.finish_sending(socket.fd as usize))?
     }
+
     fn close(self, move socket: Socket) {
         let Socket { fd, .. } = move socket
         end(fd)
     }
+
     fn unlisten(self, move listener: Listener) {
         let Listener { fd, local, .. } = move listener
         if local { remove_local_name(fd) }
         end(fd)
     }
+
     fn listen_at(self, path: str, permissions: u32) -> Listener
         fails IoError
     {
@@ -1094,6 +1165,7 @@ impl Net for OsNet {
         end_on_failure(fd, bound)?
         Listener { fd: fd as i32, local: true }
     }
+
     fn connect_at(self, path: str) -> Socket
         needs Io
         fails IoError
@@ -1111,6 +1183,7 @@ impl Net for OsNet {
         end_on_failure(fd, result)?
         Socket { fd: fd as i32 }
     }
+
     fn pair(self) -> (Socket, Socket)
         fails IoError
     {
@@ -1122,6 +1195,7 @@ impl Net for OsNet {
         })?
         (Socket { fd: ends[0] }, Socket { fd: ends[1] })
     }
+
     fn peer(self, socket: Socket) -> Peer
         fails IoError
     {
@@ -1129,6 +1203,7 @@ impl Net for OsNet {
         let process = if about[0] == 0xffff_ffff { None } else { Some(about[0]) }
         Peer { user: about[1], group: about[2], process }
     }
+
     fn pass(self, socket: Socket, file: File, note: [u8])
         needs Io
         fails IoError
@@ -1153,6 +1228,7 @@ impl Net for OsNet {
             Net.write_all(socket, note[n..])?
         }
     }
+
     fn take_passed(self, socket: Socket, mut note: [u8]) -> (usize, Option<File>)
         needs Io
         fails IoError
@@ -1176,6 +1252,7 @@ impl Net for OsNet {
         assert n <= note.len
         (n, if fd < 0 { None } else { Some(File { fd: fd as i32 }) })
     }
+
     fn set(self, of: Handle, setting: Setting)
         fails IoError
     {
@@ -1186,16 +1263,19 @@ impl Net for OsNet {
         }
         apply(fd as usize, setting)?
     }
+
     fn join(self, post: Post, group: Ip, interface: u32)
         fails IoError
     {
         change_membership(post, JoinsGroup, group, interface)?
     }
+
     fn leave(self, post: Post, group: Ip, interface: u32)
         fails IoError
     {
         change_membership(post, LeavesGroup, group, interface)?
     }
+
     fn interfaces(self) -> Vec<Interface>
         needs Alloc
         fails IoError
@@ -1204,6 +1284,7 @@ impl Net for OsNet {
         checked(sys.each_interface(|facts| note_interface(mut found, facts)))?
         found
     }
+
     fn records(self, name: str, kind: RecordKind) -> Vec<Record>
         needs Io, Alloc
         fails IoError
@@ -1220,6 +1301,7 @@ impl Net for OsNet {
             e @ IoError => fail e
         }
     }
+
     fn bind(self, at: Address, shared: bool) -> Post
         fails IoError
     {
@@ -1232,6 +1314,7 @@ impl Net for OsNet {
         end_on_failure(fd, sys.bind(fd, slice_ptr(name.words).address(), name.len))?
         Post { fd: fd as i32 }
     }
+
     fn send(self, post: Post, bytes: [u8], to: Address)
         needs Io
         fails IoError
@@ -1257,6 +1340,7 @@ impl Net for OsNet {
             flags: NO_SIGNAL
         }))?
     }
+
     fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
         needs Io
         fails IoError
@@ -1277,6 +1361,7 @@ impl Net for OsNet {
         assert n <= into.len
         (n, decode(addr_of(words).load()))
     }
+
     fn receive_many(self, post: Post, mut letters: Letters)
         needs Alloc, Io
         fails IoError
@@ -1290,6 +1375,7 @@ impl Net for OsNet {
         let (n, from) = self.receive(post, mut letters.room[..letters.size])?
         letters.keep(n, from)
     }
+
     fn send_many(self, post: Post, mut letters: Letters)
         needs Alloc, Io
         fails IoError
@@ -1310,30 +1396,36 @@ impl Net for OsNet {
         }
         letters.clear()
     }
+
     fn unbind(self, move post: Post) {
         let Post { fd, .. } = move post
         end(fd)
     }
+
     fn listens_at(self, listener: Listener) -> Address
         fails IoError
     {
         name_at(listener.fd, false)?
     }
+
     fn bound_at(self, post: Post) -> Address
         fails IoError
     {
         name_at(post.fd, false)?
     }
+
     fn near(self, socket: Socket) -> Address
         fails IoError
     {
         name_at(socket.fd, false)?
     }
+
     fn far(self, socket: Socket) -> Address
         fails IoError
     {
         name_at(socket.fd, true)?
     }
+
     fn lookup(self, name: str) -> Vec<Ip>
         needs Io, Alloc
         fails IoError

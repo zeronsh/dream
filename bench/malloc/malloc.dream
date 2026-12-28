@@ -82,6 +82,7 @@ foreign "c"
         heap: ptr<Heap>,
         image: ptr<u8>
     ) -> i32
+
     fn __errno_location() -> ptr<i32>
 }
 

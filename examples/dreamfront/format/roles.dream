@@ -153,21 +153,25 @@ impl Roles {
     fn at(mut self, position: u32) -> usize {
         self.finger.find(self.tokens, position)
     }
+
     fn word(mut self, span: Span) {
         let at = self.at(span.lo)
         self.of[at] = Word
     }
+
     fn inner_clause(mut self, ast: Ast, types: List<TypeId>) {
         if ast.type_lists.of(types).first() is Some(first) {
             let at = self.at(ast.types.at(first).span.lo) - 1
             self.of[at] = InnerClause
         }
     }
+
     fn origins(mut self, ast: Ast, list: List<Name>) {
         let first = ast.names.of(list).first() else { return }
         let before = self.at(first.span.lo) - 1
         self.of[if self.tokens[before].kind == LParen { before - 1 } else { before }] = Word
     }
+
     fn import(mut self, ast: Ast, tree: UseTree) {
         if !tree.braced { return }
         let last = ast.names.of(tree.path).last() else { return }
@@ -177,6 +181,7 @@ impl Roles {
             self.of[self.tokens[open].closing()] = TightBrace
         }
     }
+
     fn prefixes(mut self) {
         for i in 0..self.tokens.len {
             let t = self.tokens[i]
@@ -189,14 +194,17 @@ impl Roles {
             if is_prefix { self.of[i] = Prefix }
         }
     }
+
     fn after_name(self, i: usize) -> bool {
         i > 0 && (ends_operand(self.tokens[i - 1].kind) || keyword_as_name(self.tokens, i - 1))
     }
+
     fn angles_after(mut self, name: Name) {
         if name.is_none() { return }
         let at = self.at(name.span.lo) + 1
         self.angles(at)
     }
+
     fn angles(mut self, open: usize) -> usize {
         if self.tokens[open].kind != Lt { return open }
         var depth = 0
@@ -225,6 +233,7 @@ impl Roles {
         }
         open
     }
+
     fn pipes(mut self, from: usize) {
         var i = from
         while self.tokens[i].kind == KwMove || self.tokens[i].kind == Ident { i += 1 }

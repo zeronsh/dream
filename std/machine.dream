@@ -24,6 +24,7 @@ pub struct Memory {
 pub service Machine {
     fn about() -> About
         needs Alloc
+
     fn cores() -> usize
     fn core() -> usize { 0 }
     fn memory() -> Memory
@@ -59,9 +60,12 @@ impl Machine for OsMachine {
         let name = |i: usize| text_of_system(at + i * sys.length_of_system_name()).to_string()
         About { host: name(1), system: name(0), release: name(2), processor: name(4) }
     }
+
     fn cores(self) -> usize { cpu_count() }
+
     @inline
     fn core(self) -> usize { sys.core() }
+
     fn memory(self) -> Memory {
         if on_wasm() {
             let (total, taken) = wasm.memory()
@@ -81,12 +85,14 @@ impl Machine for OsMachine {
             free_swap: of("SwapFree:")
         }
     }
+
     fn load(self) -> Option<(f64, f64, f64)> {
         if on_windows() || on_wasm() { return None }
         let f = facts()
         let share = |x: u64| x as f64 / 65536.0
         Some((share(f[1]), share(f[2]), share(f[3])))
     }
+
     fn up(self) -> Duration {
         if on_wasm() { nanos(wasm.nanos(false) as i64) } else { seconds(facts()[0] as i64) }
     }

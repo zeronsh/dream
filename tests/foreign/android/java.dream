@@ -14,6 +14,7 @@ impl Count {
         let at = int_to_ptr<i64>(self.at)
         at.store(at.load() + self.step)
     }
+
     fn charAt(self, at: i32) -> u16 { (97 + at) as u16 }
     fn length(self) -> i32 { 5 }
     fn close(mut self) { self.step += 1 }
@@ -27,6 +28,7 @@ impl Label {
     {
         "label {self.at} \u{1f600}"
     }
+
     fn call(self) -> Own<Object>?
         needs Foreign
     {

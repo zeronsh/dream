@@ -56,18 +56,21 @@ impl Peer {
     pub fn new(servers: str = "") -> Peer {
         Peer { handle: peer_open(start(servers), servers.len), kept: [] }
     }
+
     pub fn reach(address: str, hash: [u8] = []) -> Peer {
         Peer {
             handle: peer_reach(start(address), address.len, slice_ptr(hash), hash.len),
             kept: []
         }
     }
+
     pub fn offer(self) -> String
         needs Io, Alloc
         fails PeerError
     {
         self.told(wait_for_page(|ticket| peer_offer(self.handle, ticket)))?
     }
+
     pub fn answer(self, offer: str) -> String
         needs Io, Alloc
         fails PeerError
@@ -76,6 +79,7 @@ impl Peer {
             |ticket| peer_answer(self.handle, start(offer), offer.len, ticket)
         ))?
     }
+
     pub fn accept(self, answer: str)
         needs Io, Alloc
         fails PeerError
@@ -84,6 +88,7 @@ impl Peer {
             |ticket| peer_accept(self.handle, start(answer), answer.len, ticket)
         ))?
     }
+
     fn told(self, done: i32) -> String
         needs Alloc
         fails PeerError
@@ -94,6 +99,7 @@ impl Peer {
         if done <= 0 { fail Refused(text.to_string()) }
         text.to_string()
     }
+
     pub fn open(self)
         needs Io
         fails PeerError
@@ -105,9 +111,11 @@ impl Peer {
         }
         if peer_state(self.handle) == 2 { fail Closed }
     }
+
     pub fn send(self, bytes: [u8], way: Way = Sure) -> bool {
         peer_send(self.handle, way as i32, slice_ptr(bytes), bytes.len) != 0
     }
+
     pub fn next(mut self) -> Option<[u8]> from self
         needs Alloc
     {
@@ -117,6 +125,7 @@ impl Peer {
         peer_take(self.handle, slice_ptr(self.kept))
         Some(self.kept)
     }
+
     pub fn receive(mut self) -> Option<[u8]> from self
         needs Io, Alloc
     {
@@ -125,6 +134,7 @@ impl Peer {
         }
         self.next()
     }
+
     pub fn close(move self) {
         let Peer { handle, .. } = move self
         peer_drop(handle)

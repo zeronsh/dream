@@ -3,7 +3,10 @@ use std.c.Foreign
 use ui.graphics.{Gpu, Problem}
 use ui.paint.Painter
 use ui.Size
-use ui.window.{Board, Border, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Press, Screen, ScreenError, Window, Wish}
+use ui.window.{
+    Board, Border, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Press, Screen, ScreenError,
+    Window, Wish
+}
 
 const CLEAR: u32 = 1
 

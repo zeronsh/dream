@@ -1,105 +1,105 @@
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:22:9
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:24:9
    |
-21 |     for x in reads(t) {
+23 |     for x in reads(t) {
    |              --------
    |              |     |
    |              |     the iterator points into `t` since here
    |              a `defer` in it runs when it is left, and reads what it borrows
-22 |         t.push(x)
+24 |         t.push(x)
    |         ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:30:9
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:33:9
    |
-29 |     for x in reads(t) {
+32 |     for x in reads(t) {
    |              --------
    |              |     |
    |              |     the iterator points into `t` since here
    |              a `defer` in it runs when it is left, and reads what it borrows
-30 |         t.push(x)
+33 |         t.push(x)
    |         ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:39:13
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:43:13
    |
-37 |     'all: for _ in reads(t) {
+41 |     'all: for _ in reads(t) {
    |                    --------
    |                    |     |
    |                    |     the iterator points into `t` since here
    |                    a `defer` in it runs when it is left, and reads what it borrows
-38 |         for y in 0..3i64 {
-39 |             t.push(y)
+42 |         for y in 0..3i64 {
+43 |             t.push(y)
    |             ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:49:9
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:54:9
    |
-48 |     for x in reads(t) {
+53 |     for x in reads(t) {
    |              --------
    |              |     |
    |              |     the iterator points into `t` since here
    |              a `defer` in it runs when it is left, and reads what it borrows
-49 |         t.push(x)
+54 |         t.push(x)
    |         ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:58:9
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:65:9
    |
-57 |     for x in reads(t).map(|x| x + 1) {
+64 |     for x in reads(t).map(|x| x + 1) {
    |              -----------------------
    |              |     |
    |              |     the iterator points into `t` since here
    |              a `defer` in it runs when it is left, and reads what it borrows
-58 |         t.push(x)
+65 |         t.push(x)
    |         ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:66:9
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:74:9
    |
-65 |     for x in around(t) {
+73 |     for x in around(t) {
    |              ---------
    |              |      |
    |              |      the iterator points into `t` since here
    |              a `defer` in it runs when it is left, and reads what it borrows
-66 |         t.push(x)
+74 |         t.push(x)
    |         ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows changes before the iterator ends
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:75:5
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:84:5
    |
-73 |     var it = reads(t)
+82 |     var it = reads(t)
    |         --         - the iterator points into `t` since here
    |         |
    |         a `defer` in it runs when it is left, and reads what it borrows
-74 |     it.next()
-75 |     t.push(3)
+83 |     it.next()
+84 |     t.push(3)
    |     ^ `push` may change `t` here
    = change it after the loop, or run the iterator to its end first
 
 error[E0502]: what this iterator borrows ends before the iterator does
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:84:5
+  --> tests/fail/iterator_left_after_its_borrow_ends.dream:94:5
    |
-81 |     var it = reads(a)
+91 |     var it = reads(a)
    |         -- a `defer` in it runs when it is left, and reads what it borrows
-82 |     let b = [4, 5]
-83 |     it = reads(b)
+92 |     let b = [4, 5]
+93 |     it = reads(b)
    |                - the iterator points into `b` since here
-84 |     it.next()
+94 |     it.next()
    |     ^^^^^^^^^ `b` ends with this block
    = change it after the loop, or run the iterator to its end first
 
 error[E0510]: `it` has already started and cannot move
-  --> tests/fail/iterator_left_after_its_borrow_ends.dream:92:14
-   |
-92 |     eat(move it)
-   |              ^^
-   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+   --> tests/fail/iterator_left_after_its_borrow_ends.dream:104:14
+    |
+104 |     eat(move it)
+    |              ^^
+    = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 9 errors; `dream explain E0502` tells more

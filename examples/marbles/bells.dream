@@ -35,6 +35,7 @@ impl Bells {
         self.start(base, strength * LOUDNESS, 0.35)
         self.start(base * 2.76, strength * strength * LOUDNESS * 0.35, 0.12)
     }
+
     pub fn play(mut self, mut into: [f32]) {
         for mut s in mut into { s = 0.0 }
         for mut v in mut self.voices {
@@ -53,6 +54,7 @@ impl Bells {
         }
         for mut s in mut into { s = s / (1.0 + s.abs()) }
     }
+
     fn start(mut self, pitch: f32, level: f32, seconds: f32) {
         let (turn_sin, turn_cos) = (pitch * TURN / RATE).sin_cos()
         self.voices[self.next] = Voice {

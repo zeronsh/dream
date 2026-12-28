@@ -57,6 +57,7 @@ impl Lexer {
     fn byte(self, ahead: usize) -> u8 {
         self.text[self.at + ahead]
     }
+
     @inline
     fn push_raw(mut self, kind: Kind, start: usize, value: u32)
         needs Alloc
@@ -72,12 +73,14 @@ impl Lexer {
         self.first_on_line = false
         self.spaced = false
     }
+
     @inline
     fn push(mut self, kind: Kind, start: usize, name: Symbol)
         needs Alloc
     {
         self.push_raw(kind, start, name.id)
     }
+
     @inline
     fn take(mut self, kind: Kind, count: usize)
         needs Alloc
@@ -86,6 +89,7 @@ impl Lexer {
         self.at += count
         self.push(kind, start, EMPTY)
     }
+
     @cold
     fn wrong(self, start: usize, code: u32, message: str)
         needs Alloc, Report
@@ -162,9 +166,11 @@ impl Lexer {
             }
         }
     }
+
     fn brace_open_above(self, floor: usize) -> bool {
         self.open[floor..].iter().any(|o| self.out[o as usize].kind == LBrace)
     }
+
     @inline
     fn close(mut self, kind: Kind, floor: usize)
         needs Alloc
@@ -184,6 +190,7 @@ impl Lexer {
             self.open.truncate(floor + i)
         }
     }
+
     @cold
     fn address_in_macro(self) -> bool {
         if self.out.last() is Some(t) && t.kind != Colon || self.out.is_empty() { return false }
@@ -211,9 +218,11 @@ impl Lexer {
         let name = Names.intern(self.source[start..end])
         self.push(kind_of_word(name), start, name)
     }
+
     fn digits(mut self) {
         while self.byte(0).is_digit() || self.byte(0) == b'_' { self.at += 1 }
     }
+
     fn number(mut self)
         needs Alloc, Names
     {
@@ -249,6 +258,7 @@ impl Lexer {
         }
         self.push(kind, start, Names.intern(self.source[start..self.at]))
     }
+
     fn format_spec(mut self)
         needs Alloc, Names
     {
@@ -263,6 +273,7 @@ impl Lexer {
         }
         self.push(FmtSpec, start, Names.intern(self.source[start..self.at]))
     }
+
     @cold
     fn unknown(mut self)
         needs Alloc, Names
@@ -272,6 +283,7 @@ impl Lexer {
         let text = self.source[start..self.at]
         if text != "\u{feff}" || start != 0 { self.push(Unknown, start, Names.intern(text)) }
     }
+
     fn block_comment(mut self)
         needs Alloc, Report
     {
@@ -339,6 +351,7 @@ impl Lexer {
             _ => false
         }
     }
+
     fn raw_string(mut self, start: usize) -> bool
         needs Alloc, Names, Report
     {
@@ -363,6 +376,7 @@ impl Lexer {
         self.wrong(start, 3, "unterminated raw string")
         true
     }
+
     fn hashes_at(self, from: usize, count: usize) -> bool {
         for i in 0..count { if self.text[from + i] != b'#' { return false } }
         true
@@ -392,6 +406,7 @@ impl Lexer {
         self.at = min(self.at, self.end)
         found
     }
+
     fn hex_escape(mut self, start: usize, bytes: bool) -> char
         needs Alloc, Report
     {
@@ -405,6 +420,7 @@ impl Lexer {
         self.wrong(start, 4, "invalid `\\x` escape")
         '?'
     }
+
     fn unicode_escape(mut self, start: usize) -> char
         needs Alloc, Report
     {
@@ -557,6 +573,7 @@ impl Lexer {
         Report.add(d)
         Span { lo: t.lo, hi: end }
     }
+
     fn column(self, t: Token) -> usize {
         let at = (t.lo - self.base) as usize
         match self.source[..at].rfind('\n') {
@@ -564,6 +581,7 @@ impl Lexer {
             None => at
         }
     }
+
     fn suspect_line(self, open: usize) -> Option<usize> {
         var line = open
         while !self.out[line].first_on_line { line -= 1 }

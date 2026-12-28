@@ -17,6 +17,7 @@ struct Table<K, V> {
 
 impl<K: Eq + Copy, V: Copy> Table<K, V> {
     fn new() -> Table<K, V> { Table { keys: [], values: [] } }
+
     fn get_or(mut self, k: K, make: fn(K) -> V) -> V
         needs Alloc
     {
@@ -26,6 +27,7 @@ impl<K: Eq + Copy, V: Copy> Table<K, V> {
         self.values.push(v)
         v
     }
+
     fn change<W>(self, f: fn(K, V) -> W) -> Table<K, W>
         needs Alloc
     {

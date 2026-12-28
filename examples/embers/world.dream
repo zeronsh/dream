@@ -118,18 +118,23 @@ impl World {
         for _ in 0..min(lit, MOTES) { world.drop_at(RESERVE, 1, somewhere(), somewhere()) }
         world
     }
+
     fn now(self) -> u32 { self.tick + 1 }
+
     pub fn points(self, player: usize) -> u32
         requires player < PLAYERS
     {
         self.ledger.of(player)
     }
+
     pub fn worth(self, mote: usize) -> u32 { self.ledger.of(OF_MOTES + mote) }
+
     pub fn total(self) -> u64 {
         var all = 0u64
         for i in 0..self.ledger.len() { all += self.ledger.of(i) as u64 }
         all
     }
+
     pub fn drop_at(mut self, from: usize, points: u32, x: i32, y: i32)
         needs Alloc
         requires 0 <= x && x < FIELD && 0 <= y && y < FIELD
@@ -151,6 +156,7 @@ impl World {
         self.cells[at].note(self.now(), mote)
         self.lit += 1
     }
+
     fn take(mut self, mote: u16, to: usize)
         needs Alloc
     {
@@ -167,6 +173,7 @@ impl World {
         self.dark.push(mote)
         self.lit -= 1
     }
+
     fn scatter(mut self, from: usize, points: u32, x: i32, y: i32, wide: i32)
         needs Alloc, Rand
         requires 0 <= wide && wide <= FIELD
@@ -193,6 +200,7 @@ impl World {
         self.appear(player)
         Some(player)
     }
+
     fn appear(mut self, player: usize)
         needs Rand
         requires player < PLAYERS
@@ -201,6 +209,7 @@ impl World {
         let (tick, body) = (self.now(), Body.at(somewhere(), somewhere()))
         self.players[player].appear(body, tick)
     }
+
     pub fn leave(mut self, player: usize)
         needs Alloc, Rand
     {
@@ -222,6 +231,7 @@ impl World {
         self.light_up()
         self.tick += 1
     }
+
     fn light_up(mut self)
         needs Alloc, Rand
     {
@@ -231,6 +241,7 @@ impl World {
             self.drop_at(RESERVE, 1, somewhere(), somewhere())
         }
     }
+
     fn advance_player(mut self, i: usize)
         needs Alloc, Rand
         requires i < PLAYERS
@@ -262,6 +273,7 @@ impl World {
             self.fire(i, step)
         }
     }
+
     fn fire(mut self, i: usize, step: Step)
         requires i < PLAYERS
     {
@@ -277,6 +289,7 @@ impl World {
             self.players[i].shown_at = self.now()
         }
     }
+
     fn advance_shot(mut self, slot: usize)
         needs Alloc, Rand
         requires slot < SHOTS
@@ -298,6 +311,7 @@ impl World {
         }
         if age >= SHOT_LIFE { self.end_shot(slot, x, y) }
     }
+
     fn end_shot(mut self, slot: usize, x: i32, y: i32)
         needs Alloc
         requires slot < SHOTS
@@ -306,6 +320,7 @@ impl World {
         self.drop_at(OF_SHOTS + slot, 1, x, y)
         self.shots[slot] = None
     }
+
     fn strike(mut self, i: usize)
         needs Alloc, Rand
         requires i < PLAYERS
@@ -318,6 +333,7 @@ impl World {
             self.players[i].shown_at = self.now()
         }
     }
+
     fn gather(mut self, i: usize)
         needs Alloc
         requires i < PLAYERS

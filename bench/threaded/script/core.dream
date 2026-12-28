@@ -105,13 +105,16 @@ pub struct Heap {
 impl At {
     @inline
     pub fn step(self) -> view Step { self.step.peek() }
+
     @inline
     pub fn next(self) -> At { At { step: self.step.add(1), code: self.code } }
+
     @inline
     pub fn jump(self) -> At {
         let by = self.step.peek().k as i64 as usize *% size_of<Step>()
         At { step: self.code.at(self.step.address() +% by), code: self.code }
     }
+
     @inline
     pub fn remember(self, shape: u32, slot: u32) {
         self.step.place().shape = shape
@@ -122,26 +125,36 @@ impl At {
 impl Value {
     @inline
     pub fn int(x: i32) -> Value { Value { bits: INT | x as u32 as u64, cells: Keeps {} } }
+
     @inline
     pub fn double(x: f64) -> Value {
         Value { bits: x.to_bits() +% DOUBLE_OFFSET, cells: Keeps {} }
     }
+
     @inline
     pub fn truth(x: bool) -> Value { Value { bits: if x { TRUE } else { FALSE }, cells: Keeps {} } }
+
     @inline
     pub fn undefined() -> Value { Value { bits: UNDEFINED, cells: Keeps {} } }
+
     @inline
     pub fn is_undefined(self) -> bool { self.bits == UNDEFINED }
+
     @inline
     pub fn are_ints(a: Value, b: Value, int: u64) -> bool { a.bits & b.bits >= int }
+
     @inline
     pub fn is_int(self, int: u64) -> bool { self.bits >= int }
+
     @inline
     pub fn is_number(self, int: u64) -> bool { self.bits & int != 0 }
+
     @inline
     pub fn to_int(self) -> i32 { self.bits as u32 as i32 }
+
     @inline
     pub fn to_double(self) -> f64 { f64.from_bits(self.bits -% DOUBLE_OFFSET) }
+
     @inline
     pub fn to_object(self) -> Object? {
         if self.bits & NOT_CELL != 0 { return None }
@@ -154,14 +167,17 @@ impl Object {
     pub fn value(self) -> Value {
         Value { bits: self.at.address() as u64, cells: Keeps.of(self.at) }
     }
+
     @inline
     pub fn shape(self) -> u32 { self.at.peek().shape }
+
     @inline
     pub fn get(self, slot: u32) -> Value
         requires slot < 6
     {
         self.at.peek().slots[slot as usize]
     }
+
     @inline
     pub fn set(self, slot: u32, value: Value)
         requires slot < 6
@@ -173,8 +189,10 @@ impl Object {
 impl Registers {
     @inline
     pub fn get(self, i: u8) -> Value { self.at.add(i as usize).load() }
+
     @inline
     pub fn set(self, i: u8, value: Value) { self.at.add(i as usize).store(value) }
+
     @inline
     fn from(self, i: u8) -> Registers {
         Registers { at: self.at.add(i as usize), all: self.all }
@@ -192,6 +210,7 @@ impl Frames {
         let entry = At { step: h.code.at(callee.at.peek().code), code: h.code }
         Some((entry, r.from(base), top))
     }
+
     @inline
     pub fn give_back(self) -> (At, Registers, Frames) {
         let frame = self.top.peek()
@@ -242,6 +261,7 @@ impl Heap {
             functions: [Value.undefined(); 16]
         }
     }
+
     pub fn define(mut self, index: usize, code: [Step])
         needs Alloc
         requires index < 16
@@ -259,6 +279,7 @@ impl Heap {
         f.at.place().code = to.address()
         self.functions[index] = f.value()
     }
+
     pub fn start(self, index: usize, halt: Step) -> (At, Registers, Frames)?
         needs Alloc
         requires index < 16
@@ -277,6 +298,7 @@ impl Heap {
         let entry = At { step: self.code.at(f.at.peek().code), code: self.code }
         Some((entry, self.stack.from(1), Frames { top: frames, all: Keeps.of(frames) }))
     }
+
     @inline
     pub fn allocate(mut self, r: Registers, top: u8) -> Object {
         if self.free as usize >= self.count { self.collect(r, top) }
@@ -285,6 +307,7 @@ impl Heap {
         at.store(Cell { shape: 0, marked: 0, code: 0, slots: [Value.undefined(); 6] })
         Object { at }
     }
+
     fn mark(self, v: Value, mut top: usize)
         requires top <= self.count
         ensures top <= self.count
@@ -295,6 +318,7 @@ impl Heap {
             top += 1
         }
     }
+
     @cold
     @noinline
     fn collect(mut self, r: Registers, top: u8) {
@@ -338,6 +362,7 @@ impl Heap {
         self.collections += 1
         if free == NO_CELL { panic("no room") }
     }
+
     fn slot_of(self, shape: u32, name: u32) -> u32?
         ensures if result is Some(slot) { slot < 6 } else { true }
     {
@@ -347,6 +372,7 @@ impl Heap {
         }
         None
     }
+
     @cold
     @noinline
     pub fn find(self, v: Value, name: u32, at: At) -> Value {
@@ -355,6 +381,7 @@ impl Heap {
         at.remember(o.shape(), slot)
         o.get(slot)
     }
+
     @cold
     @noinline
     pub fn place(mut self, v: Value, name: u32, value: Value, at: At) {
@@ -369,6 +396,7 @@ impl Heap {
         assert slot < 6
         o.set(slot, value)
     }
+
     fn shape_after(mut self, shape: u32, name: u32) -> u32 {
         let k = shape as usize
         for i in 0..self.shapes[k].ways.min(6) {

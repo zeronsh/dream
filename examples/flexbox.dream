@@ -849,6 +849,7 @@ impl Layout {
         ghost self.added += larger(0, added(change))
         edit(mut self.root, path, move change)
     }
+
     fn update(mut self)
         ensures laid_out(self.root, self.screen) && exact(old(self).root, self.root)
         ensures self.edits == old(self).edits && self.added == old(self).added

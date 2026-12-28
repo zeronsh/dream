@@ -73,6 +73,7 @@ impl OsSystemLog {
     {
         OsSystemLog.open_at(usual_place(), name)?
     }
+
     fn open_at(place: str, name: str) -> OsSystemLog
         needs Alloc
         fails IoError
@@ -81,6 +82,7 @@ impl OsSystemLog {
         let fd = if on_macos() { -1 } else { on_path(place.bytes(), || connect_to(place))? as i32 }
         OsSystemLog { fd, place, start: "{name}[{sys.process_id()}]: " }
     }
+
     fn reopen(self)
         fails IoError
     {

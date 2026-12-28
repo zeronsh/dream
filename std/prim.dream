@@ -11,6 +11,7 @@ use std.traits.{
 impl Eq for i8 {
     @inline
     fn eq(self, other: i8) -> bool { self == other }
+
     @inline
     fn ne(self, other: i8) -> bool { self != other }
 }
@@ -18,20 +19,27 @@ impl Eq for i8 {
 impl Ord for i8 {
     @inline
     fn key_bits() -> u32 { 8 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { (self as u8 ^ 1 << 7) as u64 }
+
     @inline
     fn cmp(self, other: i8) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: i8) -> bool { self < other }
+
     @inline
     fn le(self, other: i8) -> bool { self <= other }
+
     @inline
     fn gt(self, other: i8) -> bool { self > other }
+
     @inline
     fn ge(self, other: i8) -> bool { self >= other }
 }
@@ -51,6 +59,7 @@ impl Not for i8 { @inline fn not(self) -> i8 { ~self } }
 impl Hash for i8 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [i8], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -70,6 +79,7 @@ impl Clone for i8 {
 impl Eq for i16 {
     @inline
     fn eq(self, other: i16) -> bool { self == other }
+
     @inline
     fn ne(self, other: i16) -> bool { self != other }
 }
@@ -77,20 +87,27 @@ impl Eq for i16 {
 impl Ord for i16 {
     @inline
     fn key_bits() -> u32 { 16 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { (self as u16 ^ 1 << 15) as u64 }
+
     @inline
     fn cmp(self, other: i16) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: i16) -> bool { self < other }
+
     @inline
     fn le(self, other: i16) -> bool { self <= other }
+
     @inline
     fn gt(self, other: i16) -> bool { self > other }
+
     @inline
     fn ge(self, other: i16) -> bool { self >= other }
 }
@@ -110,6 +127,7 @@ impl Not for i16 { @inline fn not(self) -> i16 { ~self } }
 impl Hash for i16 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [i16], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -129,6 +147,7 @@ impl Clone for i16 {
 impl Eq for i32 {
     @inline
     fn eq(self, other: i32) -> bool { self == other }
+
     @inline
     fn ne(self, other: i32) -> bool { self != other }
 }
@@ -136,20 +155,27 @@ impl Eq for i32 {
 impl Ord for i32 {
     @inline
     fn key_bits() -> u32 { 32 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { (self as u32 ^ 1 << 31) as u64 }
+
     @inline
     fn cmp(self, other: i32) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: i32) -> bool { self < other }
+
     @inline
     fn le(self, other: i32) -> bool { self <= other }
+
     @inline
     fn gt(self, other: i32) -> bool { self > other }
+
     @inline
     fn ge(self, other: i32) -> bool { self >= other }
 }
@@ -169,6 +195,7 @@ impl Not for i32 { @inline fn not(self) -> i32 { ~self } }
 impl Hash for i32 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [i32], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -188,6 +215,7 @@ impl Clone for i32 {
 impl Eq for i64 {
     @inline
     fn eq(self, other: i64) -> bool { self == other }
+
     @inline
     fn ne(self, other: i64) -> bool { self != other }
 }
@@ -195,20 +223,27 @@ impl Eq for i64 {
 impl Ord for i64 {
     @inline
     fn key_bits() -> u32 { 64 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
+
     @inline
     fn cmp(self, other: i64) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: i64) -> bool { self < other }
+
     @inline
     fn le(self, other: i64) -> bool { self <= other }
+
     @inline
     fn gt(self, other: i64) -> bool { self > other }
+
     @inline
     fn ge(self, other: i64) -> bool { self >= other }
 }
@@ -228,6 +263,7 @@ impl Not for i64 { @inline fn not(self) -> i64 { ~self } }
 impl Hash for i64 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [i64], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -247,6 +283,7 @@ impl Clone for i64 {
 impl Eq for isize {
     @inline
     fn eq(self, other: isize) -> bool { self == other }
+
     @inline
     fn ne(self, other: isize) -> bool { self != other }
 }
@@ -254,20 +291,27 @@ impl Eq for isize {
 impl Ord for isize {
     @inline
     fn key_bits() -> u32 { 64 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
+
     @inline
     fn cmp(self, other: isize) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: isize) -> bool { self < other }
+
     @inline
     fn le(self, other: isize) -> bool { self <= other }
+
     @inline
     fn gt(self, other: isize) -> bool { self > other }
+
     @inline
     fn ge(self, other: isize) -> bool { self >= other }
 }
@@ -287,6 +331,7 @@ impl Not for isize { @inline fn not(self) -> isize { ~self } }
 impl Hash for isize {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [isize], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -306,40 +351,52 @@ impl Clone for isize {
 impl Eq for u8 {
     @inline
     fn eq(self, other: u8) -> bool { self == other }
+
     @inline
     fn ne(self, other: u8) -> bool { self != other }
+
     fn first_place(self, items: [u8]) -> usize {
         let all: Simd<u8, 32> = Simd.splat(self)
         scan(items, 0, |v| v.lanes_eq(all))
     }
+
     @noinline
     fn end_of_last_place(self, items: [u8]) -> usize {
         let all: Simd<u8, 32> = Simd.splat(self)
         scan_back(items, |v| v.lanes_eq(all))
     }
+
     fn every_place(self, items: [u8]) -> Iter<usize> {
         for i in byte_positions(items, self) { yield i }
     }
+
     fn count_places(self, items: [u8]) -> usize { count_byte(items, self) }
 }
 
 impl Ord for u8 {
     @inline
     fn key_bits() -> u32 { 8 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { self as u64 }
+
     @inline
     fn cmp(self, other: u8) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: u8) -> bool { self < other }
+
     @inline
     fn le(self, other: u8) -> bool { self <= other }
+
     @inline
     fn gt(self, other: u8) -> bool { self > other }
+
     @inline
     fn ge(self, other: u8) -> bool { self >= other }
 }
@@ -359,6 +416,7 @@ impl Not for u8 { @inline fn not(self) -> u8 { ~self } }
 impl Hash for u8 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [u8], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -377,6 +435,7 @@ impl Clone for u8 {
 impl Eq for u16 {
     @inline
     fn eq(self, other: u16) -> bool { self == other }
+
     @inline
     fn ne(self, other: u16) -> bool { self != other }
 }
@@ -384,20 +443,27 @@ impl Eq for u16 {
 impl Ord for u16 {
     @inline
     fn key_bits() -> u32 { 16 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { self as u64 }
+
     @inline
     fn cmp(self, other: u16) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: u16) -> bool { self < other }
+
     @inline
     fn le(self, other: u16) -> bool { self <= other }
+
     @inline
     fn gt(self, other: u16) -> bool { self > other }
+
     @inline
     fn ge(self, other: u16) -> bool { self >= other }
 }
@@ -417,6 +483,7 @@ impl Not for u16 { @inline fn not(self) -> u16 { ~self } }
 impl Hash for u16 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [u16], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -435,6 +502,7 @@ impl Clone for u16 {
 impl Eq for u32 {
     @inline
     fn eq(self, other: u32) -> bool { self == other }
+
     @inline
     fn ne(self, other: u32) -> bool { self != other }
 }
@@ -442,20 +510,27 @@ impl Eq for u32 {
 impl Ord for u32 {
     @inline
     fn key_bits() -> u32 { 32 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { self as u64 }
+
     @inline
     fn cmp(self, other: u32) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: u32) -> bool { self < other }
+
     @inline
     fn le(self, other: u32) -> bool { self <= other }
+
     @inline
     fn gt(self, other: u32) -> bool { self > other }
+
     @inline
     fn ge(self, other: u32) -> bool { self >= other }
 }
@@ -475,6 +550,7 @@ impl Not for u32 { @inline fn not(self) -> u32 { ~self } }
 impl Hash for u32 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [u32], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -493,6 +569,7 @@ impl Clone for u32 {
 impl Eq for u64 {
     @inline
     fn eq(self, other: u64) -> bool { self == other }
+
     @inline
     fn ne(self, other: u64) -> bool { self != other }
 }
@@ -500,20 +577,27 @@ impl Eq for u64 {
 impl Ord for u64 {
     @inline
     fn key_bits() -> u32 { 64 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { self as u64 }
+
     @inline
     fn cmp(self, other: u64) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: u64) -> bool { self < other }
+
     @inline
     fn le(self, other: u64) -> bool { self <= other }
+
     @inline
     fn gt(self, other: u64) -> bool { self > other }
+
     @inline
     fn ge(self, other: u64) -> bool { self >= other }
 }
@@ -533,6 +617,7 @@ impl Not for u64 { @inline fn not(self) -> u64 { ~self } }
 impl Hash for u64 {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [u64], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -551,6 +636,7 @@ impl Clone for u64 {
 impl Eq for usize {
     @inline
     fn eq(self, other: usize) -> bool { self == other }
+
     @inline
     fn ne(self, other: usize) -> bool { self != other }
 }
@@ -558,20 +644,27 @@ impl Eq for usize {
 impl Ord for usize {
     @inline
     fn key_bits() -> u32 { 64 }
+
     @inline
     fn top_key() -> u64 { Self.MAX as u64 }
+
     @inline
     fn sort_key(self) -> u64 { self as u64 }
+
     @inline
     fn cmp(self, other: usize) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: usize) -> bool { self < other }
+
     @inline
     fn le(self, other: usize) -> bool { self <= other }
+
     @inline
     fn gt(self, other: usize) -> bool { self > other }
+
     @inline
     fn ge(self, other: usize) -> bool { self >= other }
 }
@@ -591,6 +684,7 @@ impl Not for usize { @inline fn not(self) -> usize { ~self } }
 impl Hash for usize {
     @inline
     fn hash(self, mut h: Hasher) { h.word(self as u64) }
+
     @inline
     fn hash_all(items: [usize], mut h: Hasher) { h.bytes(items.as_bytes()) }
 }
@@ -609,6 +703,7 @@ impl Clone for usize {
 impl Eq for f32 {
     @inline
     fn eq(self, other: f32) -> bool { self == other }
+
     @inline
     fn ne(self, other: f32) -> bool { self != other }
 }
@@ -624,20 +719,26 @@ impl Ord for f32 {
             Equal
         }
     }
+
     @inline
     fn lt(self, other: f32) -> bool { self < other }
+
     @inline
     fn le(self, other: f32) -> bool { self <= other }
+
     @inline
     fn gt(self, other: f32) -> bool { self > other }
+
     @inline
     fn ge(self, other: f32) -> bool { self >= other }
+
     @inline
     @internal
     fn larger(a: f32, b: f32) -> f32 {
         if on_card() { return card_call<(f32, f32), f32>("gpu.max", (a, b)) }
         if a < b { b } else { a }
     }
+
     @inline
     @internal
     fn smaller(a: f32, b: f32) -> f32 {
@@ -672,6 +773,7 @@ impl Clone for f32 {
 impl Eq for f64 {
     @inline
     fn eq(self, other: f64) -> bool { self == other }
+
     @inline
     fn ne(self, other: f64) -> bool { self != other }
 }
@@ -687,12 +789,16 @@ impl Ord for f64 {
             Equal
         }
     }
+
     @inline
     fn lt(self, other: f64) -> bool { self < other }
+
     @inline
     fn le(self, other: f64) -> bool { self <= other }
+
     @inline
     fn gt(self, other: f64) -> bool { self > other }
+
     @inline
     fn ge(self, other: f64) -> bool { self >= other }
 }
@@ -723,6 +829,7 @@ impl Clone for f64 {
 impl Eq for char {
     @inline
     fn eq(self, other: char) -> bool { self == other }
+
     @inline
     fn ne(self, other: char) -> bool { self != other }
 }
@@ -732,12 +839,16 @@ impl Ord for char {
     fn cmp(self, other: char) -> Ordering {
         if self < other { Less } else if self == other { Equal } else { Greater }
     }
+
     @inline
     fn lt(self, other: char) -> bool { self < other }
+
     @inline
     fn le(self, other: char) -> bool { self <= other }
+
     @inline
     fn gt(self, other: char) -> bool { self > other }
+
     @inline
     fn ge(self, other: char) -> bool { self >= other }
 }
@@ -756,6 +867,7 @@ impl Clone for char {
 impl Eq for bool {
     @inline
     fn eq(self, other: bool) -> bool { self == other }
+
     @inline
     fn ne(self, other: bool) -> bool { self != other }
 }

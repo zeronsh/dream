@@ -45,8 +45,10 @@ foreign "objc" {
     fn object_getIndexedIvars(object: ptr<Object>) -> ptr<Spot>
     fn sel_registerName(name: CStr) -> ptr<Selector>
     fn sel_getName(name: ptr<Selector>) -> CStr
+
     @symbol("objc_msgSend")
     fn init_with_frame(view: ptr<View>, name: ptr<Selector>, frame: Rect) -> ptr<View>?
+
     @symbol("objc_msgSend")
     fn init_node(node: ptr<View>, name: ptr<Selector>) -> ptr<View>?
 }
@@ -757,6 +759,7 @@ fn said(text: ptr<Object>) -> String
 foreign "objc" {
     @symbol("objc_msgSend")
     fn responds(object: ptr<Object>, name: ptr<Selector>, asked: ptr<Selector>) -> bool
+
     @symbol("objc_msgSend")
     fn text_in(object: ptr<Object>, name: ptr<Selector>) -> ptr<NSString>
 }

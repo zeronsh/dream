@@ -25,6 +25,7 @@ ghost fn total_of_too_many(v: [i64], n: usize) -> i64 { if n == 0 { 0 } else { t
 trait Shelf {
     fn pick(self, v: [i64], i: usize) -> i64
         ensures result == v[i]
+
     fn find(self, v: [i64]) -> usize
         requires v.len > 0
         ensures result < v.len && v[result] > 0

@@ -143,6 +143,7 @@ impl Input {
         if n == 0 { self.done = true }
         n > 0
     }
+
     @inline
     pub fn next(mut self, files: Files, how: Records, mut patterns: Patterns) -> bool
         needs Alloc, Fs
@@ -160,6 +161,7 @@ impl Input {
             Pattern(which) => self.next_match(files, which, mut patterns)?
         }
     }
+
     @inline
     fn next_until(mut self, files: Files, by: u16) -> bool
         needs Alloc, Fs
@@ -177,6 +179,7 @@ impl Input {
         }
         self.next_far(files, by)?
     }
+
     @noinline
     fn next_far(mut self, files: Files, by: u16) -> bool
         needs Alloc, Fs
@@ -214,6 +217,7 @@ impl Input {
             }
         }
     }
+
     fn next_paragraph(mut self, files: Files) -> bool
         needs Alloc, Fs
         fails IoError
@@ -255,6 +259,7 @@ impl Input {
             }
         }
     }
+
     fn next_match(mut self, files: Files, which: u32, mut patterns: Patterns) -> bool
         needs Alloc, Fs
         fails IoError
@@ -310,6 +315,7 @@ impl Streams {
         }
         streams
     }
+
     fn start(mut self)
         needs Alloc, Fs
         fails IoError
@@ -317,6 +323,7 @@ impl Streams {
         self.files.keep(Fs.standard(Output)?)
         self.files.keep(Fs.standard(Errors)?)
     }
+
     @noinline
     pub fn flush_out(mut self)
         needs Fs
@@ -326,12 +333,14 @@ impl Streams {
         }
         self.out.clear()
     }
+
     @inline
     pub fn settle(mut self)
         needs Fs
     {
         if self.out.len >= BLOCK { self.flush_blocks() }
     }
+
     @noinline
     fn flush_blocks(mut self)
         needs Fs
@@ -344,6 +353,7 @@ impl Streams {
         self.out.copy_within(full..full + rest, 0)
         self.out.truncate(rest)
     }
+
     pub fn flush_output(mut self, i: usize)
         needs Fs
     {
@@ -354,12 +364,14 @@ impl Streams {
         }
         self.outputs[i].buffer.clear()
     }
+
     pub fn flush_all(mut self)
         needs Fs
     {
         self.flush_out()
         for i in 0..self.outputs.len { self.flush_output(i) }
     }
+
     pub fn output(mut self, name: [u8], direction: Direction) -> usize
         needs Alloc, Fs, Proc
         fails IoError
@@ -398,6 +410,7 @@ impl Streams {
         })
         self.outputs.len - 1
     }
+
     pub fn open_input(mut self, name: [u8]) -> usize
         needs Alloc, Fs
         fails IoError
@@ -409,6 +422,7 @@ impl Streams {
         }
         self.files.keep(move file)
     }
+
     pub fn input(mut self, name: [u8], command: bool) -> usize
         needs Alloc, Fs, Proc
         fails IoError
@@ -431,11 +445,13 @@ impl Streams {
         self.inputs.push(new_input(name, command, place, child))
         self.inputs.len - 1
     }
+
     pub fn release(mut self, place: usize) -> bool
         needs Fs
     {
         place == usize.MAX || finish_file(self.files.take(place))
     }
+
     fn end_output(mut self, i: usize) -> f64
         needs Alloc, Fs, Proc
     {
@@ -451,6 +467,7 @@ impl Streams {
         }
         if o.failed { -1.0 } else { 0.0 }
     }
+
     pub fn close(mut self, name: [u8]) -> f64
         needs Alloc, Fs, Proc
     {
@@ -480,6 +497,7 @@ impl Streams {
         }
         status
     }
+
     pub fn end(move self) -> Option<Vec<u8>>
         needs Alloc, Fs, Proc
     {

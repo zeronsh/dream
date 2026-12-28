@@ -20,6 +20,7 @@ impl Diag {
     pub fn error(code: u32, span: Span, move message: String) -> Diag {
         Diag { code, is_error: true, span, message: move message, labels: [], notes: [] }
     }
+
     pub fn note(move self, move text: String) -> Diag
         needs Alloc
     {
@@ -27,6 +28,7 @@ impl Diag {
         d.notes.push(move text)
         d
     }
+
     pub fn label(move self, span: Span, move text: String) -> Diag
         needs Alloc
     {

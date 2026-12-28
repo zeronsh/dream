@@ -2,7 +2,12 @@ use std.os.{File, IoError}
 
 const HEROES: usize = 2500
 const EVENTS: usize = 300
-const SOUNDS: [str; 16] = ["ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur", "yl"]
+
+const SOUNDS: [str; 16] = [
+    "ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur",
+    "yl"
+]
+
 const QUESTS: [str; 5] = ["wolves", "the-lost-ring", "harvest", "old-mine", "lighthouse"]
 
 @derive(Eq, Clone)
@@ -32,6 +37,7 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         self.state >> 24
     }
+
     fn place(mut self) -> f32 { ((self.next() & 0xffff) as i32 - 32768) as f32 * 0.125 }
 }
 
@@ -57,7 +63,11 @@ fn made(mut dice: Dice) -> Hero
     }
     for _ in 0..dice.next() % 4 {
         let q = dice.next()
-        hero.quests.push(Quest { which: (q % 5) as u32, stage: (q >> 8 & 15) as u32, is_done: q >> 13 & 3 == 0 })
+        hero.quests.push(Quest {
+            which: (q % 5) as u32,
+            stage: (q >> 8 & 15) as u32,
+            is_done: q >> 13 & 3 == 0
+        })
     }
     hero
 }
@@ -70,7 +80,9 @@ fn write(heroes: [Hero], mut to: String)
         to.push_str("\n[hero {id}]\nname = {h.name}\nlevel = {h.level}\nat = {h.at[0]:.3} {h.at[1]:.3} {h.at[2]:.3}\nhealth = {h.health}/{h.most}\ngold = {h.gold}\nitems =")
         for i in h.items { to.push_str(" {i.kind}:{i.count}") }
         to.push('\n')
-        for q in h.quests { to.push_str("quest = {QUESTS[q.which as usize]} {q.stage} {if q.is_done { "done" } else { "open" }}\n") }
+        for q in h.quests {
+            to.push_str("quest = {QUESTS[q.which as usize]} {q.stage} {if q.is_done { "done" } else { "open" }}\n")
+        }
     }
 }
 
@@ -82,9 +94,20 @@ fn read(text: str) -> Vec<Hero>
     for (n, line) in text.lines().enumerate() {
         if line.is_empty() { continue }
         if line.starts_with("[hero ") {
-            let id = line[6..].strip_suffix(']').and_then(|n| n.to_usize()) else { fail Bad { line: n } }
+            let id = line[6..].strip_suffix(']').and_then(|n| n.to_usize()) else {
+                fail Bad { line: n }
+            }
             if id != heroes.len { fail Bad { line: n } }
-            heroes.push(Hero { name: String.new(), level: 0, at: [0.0; 3], health: 0, most: 0, gold: 0, items: [], quests: [] })
+            heroes.push(Hero {
+                name: String.new(),
+                level: 0,
+                at: [0.0; 3],
+                health: 0,
+                most: 0,
+                gold: 0,
+                items: [],
+                quests: []
+            })
             continue
         }
         let (key, value) = line.split_once('=') else { fail Bad { line: n } }
@@ -100,7 +123,9 @@ fn read(text: str) -> Vec<Hero>
             "gold" => h.gold = value.to_i64() else { fail Bad { line: n } }
             "at" => {
                 let [x, y, z] = value.split(' ', 3) else { fail Bad { line: n } }
-                let (Some(x), Some(y), Some(z)) = (x.to_f32(), y.to_f32(), z.to_f32()) else { fail Bad { line: n } }
+                let (Some(x), Some(y), Some(z)) = (x.to_f32(), y.to_f32(), z.to_f32()) else {
+                    fail Bad { line: n }
+                }
                 h.at = [x, y, z]
             }
             "health" => {
@@ -111,13 +136,20 @@ fn read(text: str) -> Vec<Hero>
             "items" => {
                 for part in value.words() {
                     let (kind, count) = part.split_once(':') else { fail Bad { line: n } }
-                    h.items.push(Item { kind: kind.to_u32() else { fail Bad { line: n } }, count: count.to_u32() else { fail Bad { line: n } } })
+                    h.items.push(Item {
+                        kind: kind.to_u32() else { fail Bad { line: n } },
+                        count: count.to_u32() else { fail Bad { line: n } }
+                    })
                 }
             }
             "quest" => {
                 let [name, stage, end] = value.split(' ', 3) else { fail Bad { line: n } }
                 let which = QUESTS.iter().position(|q| q == name) else { fail Bad { line: n } }
-                h.quests.push(Quest { which: which as u32, stage: stage.to_u32() else { fail Bad { line: n } }, is_done: end == "done" })
+                h.quests.push(Quest {
+                    which: which as u32,
+                    stage: stage.to_u32() else { fail Bad { line: n } },
+                    is_done: end == "done"
+                })
             }
             _ => fail Bad { line: n }
         }

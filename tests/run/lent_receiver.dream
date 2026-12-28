@@ -12,6 +12,7 @@ impl Tree {
         body(mut self)
         self.depth -= 1
     }
+
     fn leaf(mut self, name: str)
         needs Alloc
     {
@@ -19,6 +20,7 @@ impl Tree {
         self.text.push_str(name)
         self.text.push_str("\n")
     }
+
     fn pair(mut self, a: str, b: str)
         needs Alloc
     {

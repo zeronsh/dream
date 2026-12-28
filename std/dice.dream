@@ -6,6 +6,7 @@ use std.rand.Random
 
 @internal
 pub const MOST_STEPS: usize = 64
+
 const PLAIN: u64 = 0
 
 @internal

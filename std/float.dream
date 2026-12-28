@@ -424,6 +424,7 @@ impl Big {
         b.len = 2
         b
     }
+
     fn mul_add(mut self, factor: u32, extra: u32) -> u32 {
         var carry = extra as u64
         for i in 0..self.len {
@@ -433,6 +434,7 @@ impl Big {
         }
         carry as u32
     }
+
     fn scale(mut self, factor: u32, extra: u32) {
         let carry = self.mul_add(factor, extra)
         if carry != 0 {
@@ -440,6 +442,7 @@ impl Big {
             self.len += 1
         }
     }
+
     fn mul_five(mut self, power: u32) {
         var left = power
         while left >= 13 {
@@ -451,6 +454,7 @@ impl Big {
             left -= 1
         }
     }
+
     fn shift_left(mut self, count: u32) {
         let words = (count / 32) as usize
         let bits = count % 32
@@ -463,6 +467,7 @@ impl Big {
         self.len += words
         if bits != 0 { self.scale(1 << bits, 0) }
     }
+
     fn divide(mut self, by: u32) -> u32 {
         var rest = 0u64
         var i = self.len
@@ -475,11 +480,13 @@ impl Big {
         while self.len > 0 && self.limbs[self.len - 1] == 0 { self.len -= 1 }
         rest as u32
     }
+
     fn trimmed(self) -> usize {
         var n = self.len
         while n > 0 && self.limbs[n - 1] == 0 { n -= 1 }
         n
     }
+
     fn compare(self, other: Big) -> Ordering {
         let (n, m) = (self.trimmed(), other.trimmed())
         if n != m { return n.cmp(m) }
@@ -860,6 +867,7 @@ fn write_short_double(mut out: Fmt, x: f64, spec: Spec) {
 
 impl Display for f64 {
     fn fmt(self, mut out: Fmt) { write_double(mut out, self.to_bits(), false) }
+
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
         if is_shortest(spec) {
@@ -938,6 +946,7 @@ fn write_short_single(mut out: Fmt, x: f32, spec: Spec) {
 
 impl Display for f32 {
     fn fmt(self, mut out: Fmt) { write_single(mut out, self.to_bits(), false) }
+
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
         if is_shortest(spec) {

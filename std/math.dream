@@ -3038,6 +3038,7 @@ impl f64 {
     fn about(self, factor: f64, term: f64) -> f64 {
         if on_wasm() { self * factor + term } else { self.mul_add(factor, term) }
     }
+
     pub fn exp(self) -> f64 { exp(self) }
     pub fn exp_m1(self) -> f64 { exp_m1(self) }
     pub fn exp2(self) -> f64 { exp2(self) }
@@ -3059,6 +3060,7 @@ impl f64 {
     pub fn acosh(self) -> f64 { acosh(self) }
     pub fn atanh(self) -> f64 { atanh(self) }
     pub fn exp10(self) -> f64 { exp10(self) }
+
     pub fn frexp(self) -> (f64, i32) {
         if self == 0.0 || !(self.abs() < f64.INFINITY) { return (self, 0) }
         let tiny = self.abs() < 2.2250738585072014e-308
@@ -3066,6 +3068,7 @@ impl f64 {
         let power = (bits >> 52 & 0x7ff) as i32 - if tiny { 1076 } else { 1022 }
         (f64.from_bits(bits & 0x800f_ffff_ffff_ffff | 0x3fe0_0000_0000_0000), power)
     }
+
     pub fn ldexp(self, power: i32) -> f64 {
         var x = self
         var k = max(min(power as i64, 3000), -3000)
@@ -3079,6 +3082,7 @@ impl f64 {
         }
         x * power_of_two(k)
     }
+
     pub fn next_after(self, other: f64) -> f64 {
         if self != self || other != other { return f64.NAN }
         if self == other { return other }
@@ -3086,6 +3090,7 @@ impl f64 {
         let bits = self.to_bits()
         f64.from_bits(if (self < other) == (self > 0.0) { bits + 1 } else { bits - 1 })
     }
+
     pub fn next_up(self) -> f64 { self.next_after(f64.INFINITY) }
     pub fn next_down(self) -> f64 { self.next_after(-f64.INFINITY) }
     pub fn remainder(self, by: f64) -> f64 { nearest_rest(self, by) }
@@ -3181,46 +3186,57 @@ impl f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.exp", (self,))) }
         exp_single(self)
     }
+
     pub fn exp_m1(self) -> f32 {
         if on_card() { return small_exp_m1(self) }
         exp_m1_single(self)
     }
+
     pub fn exp2(self) -> f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.exp2", (self,))) }
         exp2_single(self)
     }
+
     pub fn ln(self) -> f32 {
         if on_card() { return above_zero(self, card_call<(f32,), f32>("gpu.log", (self,))) }
         ln_single(self)
     }
+
     pub fn ln_1p(self) -> f32 {
         if on_card() { return small_ln_1p(self) }
         ln_1p_single(self)
     }
+
     pub fn log2(self) -> f32 {
         if on_card() { return above_zero(self, card_call<(f32,), f32>("gpu.log2", (self,))) }
         log2_single(self)
     }
+
     pub fn log10(self) -> f32 {
         if on_card() { return self.log2() * 0.30103 }
         log10_single(self)
     }
+
     pub fn cbrt(self) -> f32 {
         if on_card() { return self.abs().pow(0.33333334).copysign(self) }
         cbrt_single(self)
     }
+
     pub fn sin(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.sin", (self,)) }
         sin_single(self)
     }
+
     pub fn cos(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.cos", (self,)) }
         cos_single(self)
     }
+
     pub fn tan(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.tan", (self,)) }
         tan_single(self)
     }
+
     pub fn asin(self) -> f32 {
         if on_card() {
             return if self.abs() <= 1.0 {
@@ -3231,6 +3247,7 @@ impl f32 {
         }
         asin_single(self)
     }
+
     pub fn acos(self) -> f32 {
         if on_card() {
             return if self.abs() <= 1.0 {
@@ -3241,18 +3258,22 @@ impl f32 {
         }
         acos_single(self)
     }
+
     pub fn atan(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.atan", (self,)) }
         atan_single(self)
     }
+
     pub fn sinh(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.sinh", (self,)) }
         sinh_single(self)
     }
+
     pub fn cosh(self) -> f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.cosh", (self,))) }
         cosh_single(self)
     }
+
     pub fn tanh(self) -> f32 {
         if on_card() {
             if self.abs() > 10.0 { return 1.0f32.copysign(self) }
@@ -3260,16 +3281,19 @@ impl f32 {
         }
         tanh_single(self)
     }
+
     pub fn asinh(self) -> f32 {
         if on_card() { return card_asinh(self) }
         asinh_single(self)
     }
+
     pub fn acosh(self) -> f32 {
         if on_card() {
             return if self >= 1.0 { card_call<(f32,), f32>("gpu.acosh", (self,)) } else { f32.NAN }
         }
         acosh_single(self)
     }
+
     pub fn atanh(self) -> f32 {
         if on_card() {
             if self.abs() >= 1.0 {
@@ -3279,14 +3303,17 @@ impl f32 {
         }
         atanh_single(self)
     }
+
     pub fn exp10(self) -> f32 {
         if on_card() { return (self * 3.3219280949).exp2() }
         exp10_single(self)
     }
+
     pub fn pow(self, exponent: f32) -> f32 {
         if on_card() { return card_pow(self, exponent) }
         pow_single(self, exponent)
     }
+
     pub fn atan2(self, x: f32) -> f32 {
         if on_card() {
             if !is_plain(self) || !is_plain(x) { return card_odd_atan2(self, x) }
@@ -3294,14 +3321,17 @@ impl f32 {
         }
         atan2_single(self, x)
     }
+
     pub fn hypot(self, other: f32) -> f32 {
         if on_card() { return card_hypot(self.abs(), other.abs()) }
         hypot_single(self, other)
     }
+
     pub fn sin_cos(self) -> (f32, f32) {
         if on_card() { return (self.sin(), self.cos()) }
         sin_cos_single(self)
     }
+
     pub fn round(self) -> f32 { (self + (0.5f32 - f32.EPSILON / 4.0).copysign(self)).trunc() }
     pub fn to_radians(self) -> f32 { self * 0.017453292 }
     pub fn to_degrees(self) -> f32 { self * 57.29578 }

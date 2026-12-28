@@ -18,20 +18,26 @@ fn store() -> Store
 impl Store {
     @noinline
     fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn sides(self, n: u32) -> view Pair {
         if n < 3 { self.pairs[n as usize] } else { Pair { left: big(n), right: big(n + 1) } }
     }
+
     @noinline
     fn left(self, n: u32) -> view Big { self.sides(n).left }
+
     @noinline
     fn first_or_left(self, n: u32) -> view Big {
         if n == 0 { self.bigs[0] } else { self.sides(n).left }
     }
+
     @noinline
     fn right(self, n: u32) -> view Big { self.sides(n).right }
+
     @noinline
     fn some(self, n: u32) -> view Big? { self.opts[n as usize] }
+
     @noinline
     fn change(mut self, n: u32) -> u32 {
         self.opts[n as usize] = Some(big(93))
@@ -49,8 +55,10 @@ impl Look {
 impl Big {
     @noinline
     fn itself(self) -> view Big { self }
+
     @noinline
     fn list(self) -> [u32] { self.a[..3] }
+
     fn walked(self) -> Iter<u32> { for x in self.a { yield x + self.k } }
 }
 

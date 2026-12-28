@@ -1,9 +1,11 @@
 use std.sync.Atomic
 
 fn next(a: Atomic<u64>) -> u64 { a.add(1) }
+
 fn asks(a: Atomic<u64>)
     requires next(a) >= 0
 {}
+
 fn main()
     needs Out, Alloc
 {

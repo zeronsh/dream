@@ -60,9 +60,11 @@ pub enum SoundError {
 pub service Sound {
     fn tone(tone: Tone)
     fn clip(samples: [f32], rate: u32) -> Clip
+
     fn decode(file: [u8]) -> Clip
         needs Io
         fails SoundError
+
     fn play(clip: Clip, manner: Manner = Manner {}) -> Playing
     fn stop(playing: Playing)
     fn set_volume(volume: f32)
@@ -90,9 +92,11 @@ impl Sound for PageSound {
             tone.pan
         )
     }
+
     fn clip(self, samples: [f32], rate: u32) -> Clip {
         Clip { id: sound_clip(slice_ptr(samples), samples.len, rate as i32) }
     }
+
     fn decode(self, file: [u8]) -> Clip
         needs Io
         fails SoundError
@@ -101,10 +105,12 @@ impl Sound for PageSound {
         if id == 0 { fail NotASound }
         Clip { id }
     }
+
     fn play(self, clip: Clip, manner: Manner) -> Playing {
         let repeats = if manner.repeats { 1 } else { 0 }
         Playing { id: sound_play(clip.id, manner.volume, manner.pan, manner.speed, repeats) }
     }
+
     fn stop(self, playing: Playing) { sound_stop(playing.id) }
     fn set_volume(self, volume: f32) { sound_volume(volume) }
 }
@@ -127,10 +133,12 @@ impl Sound for SoundInto {
     {
         self.into.push(Heard.Tone(tone))
     }
+
     fn clip(mut self, samples: [f32], rate: u32) -> Clip {
         self.clips += 1
         Clip { id: self.clips }
     }
+
     fn decode(mut self, file: [u8]) -> Clip
         needs Io
         fails SoundError
@@ -139,16 +147,19 @@ impl Sound for SoundInto {
         self.clips += 1
         Clip { id: self.clips }
     }
+
     fn play(mut self, clip: Clip, manner: Manner) -> Playing
         needs Alloc
     {
         self.into.push(Heard.Clip(clip, manner))
         Playing { id: self.into.len as i32 }
     }
+
     fn stop(mut self, playing: Playing)
         needs Alloc
     {
         self.into.push(Stopped(playing))
     }
+
     fn set_volume(self, volume: f32) {}
 }

@@ -75,6 +75,7 @@ impl Room {
         }
         Room { base, stack }
     }
+
     @raw
     pub fn begin(self, code: usize, data: usize) -> Context
         requires agreed()
@@ -88,6 +89,7 @@ impl Room {
         let middle = texts + FOR_TEXTS / 2
         Context { stack_at: first, texts: [texts, texts + FOR_TEXTS - guard, middle, middle] }
     }
+
     @raw
     pub fn free(self)
         requires agreed()

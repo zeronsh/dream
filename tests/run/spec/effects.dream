@@ -12,6 +12,7 @@ impl From<Other> for Wrapped {
 
 service Log {
     fn note(text: str)
+
     fn twice(text: str) {
         Log.note(text)
         Log.note(text)

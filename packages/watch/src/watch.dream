@@ -51,6 +51,7 @@ pub service Changes {
     fn watch(path: str, deep: bool = true) -> Watching
         needs Alloc
         fails IoError
+
     fn next(mut watching: Watching, quiet: Duration = Duration.ZERO) -> Vec<Change>
         needs Alloc
         fails IoError
@@ -91,18 +92,21 @@ impl Watching {
             deep: false
         }
     }
+
     pub fn close(move self) {
         let Watching { fd, seen, work, .. } = move self
         if work != 0 { sys.forget_changes(work, true) }
         for (_, s) in seen.iter() { if s.fd >= 0 { sys.close(s.fd as usize) } }
         close_file(fd)
     }
+
     fn say(mut self, path: str, kind: ChangeKind)
         needs Alloc
     {
         if self.waiting.last() is Some(last) && last.path == path && last.kind == kind { return }
         self.waiting.push(Change { path: path.to_string(), kind })
     }
+
     fn take(mut self) -> Vec<Change>
         needs Alloc
     {
@@ -117,9 +121,11 @@ impl Watching {
         }
         kept
     }
+
     fn is_meant(self, name: str) -> bool {
         match self.only { Some(only) => only == name, None => true }
     }
+
     fn path_of(self, folder: str, name: str) -> String
         needs Alloc
     {
@@ -152,17 +158,20 @@ impl Watching {
             if entry.kind is Directory && self.deep { self.enter(path, announces)? }
         }
     }
+
     fn enter_new(mut self, folder: str)
         needs Alloc
     {
         if try self.enter(folder, true) is Err(_) { self.lose() }
     }
+
     fn lose(mut self)
         needs Alloc
     {
         let path = self.path.clone()
         self.say(path, Lost)
     }
+
     fn leave(mut self, folder: str)
         needs Alloc
     {
@@ -177,6 +186,7 @@ impl Watching {
             self.folders.remove(number)
         }
     }
+
     fn hear(mut self, number: i32, about: u32, name: str)
         needs Alloc
     {
@@ -207,6 +217,7 @@ impl Watching {
             self.say(path, Changed)
         }
     }
+
     fn listen(mut self)
         needs Alloc
         fails IoError
@@ -247,6 +258,7 @@ impl Watching {
         self.say(path, Created)
         if is_folder && self.deep { self.announce(path) }
     }
+
     fn announce(mut self, folder: str)
         needs Alloc
     {
@@ -407,6 +419,7 @@ impl Changes for OsChanges {
         }
         watching
     }
+
     fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
         needs Alloc, Io
         fails IoError
@@ -462,6 +475,7 @@ impl Changes for ChangesByLooking {
         }
         watching
     }
+
     fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
         needs Alloc, Io
         fails IoError
@@ -487,11 +501,13 @@ impl FakeChanges {
     {
         FakeChanges { sent: Channel.new(1024) }
     }
+
     pub fn send(self, path: str, kind: ChangeKind)
         needs Io, Alloc
     {
         self.sent.send(Change { path: path.to_string(), kind }) else {}
     }
+
     pub fn handler(self) -> FakeChangesHandler { FakeChangesHandler { changes: self } }
 }
 
@@ -506,6 +522,7 @@ impl Changes for FakeChangesHandler {
     {
         Watching { path: path.to_string(), folder: path.to_string(), deep }
     }
+
     fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
         needs Alloc, Io
         fails IoError

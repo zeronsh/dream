@@ -7,91 +7,91 @@ error[E0504]: the result holds a view from `words`, which the signature does not
   = try: fn unsaid(words: [u32]) -> str from words { text(words) }
 
 error[E0504]: the result holds a view from `words`, which the signature does not say
-  --> tests/fail/text_from_numbers_that_change.dream:20:44
+  --> tests/fail/text_from_numbers_that_change.dream:21:44
    |
-20 |     fn unsaid(self, words: [u32]) -> str { text(words) }
+21 |     fn unsaid(self, words: [u32]) -> str { text(words) }
    |                                            ^^^^^^^^^^^
    = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0504]: the result holds a view from `words`, which the signature does not say
-  --> tests/fail/text_from_numbers_that_change.dream:24:9
+  --> tests/fail/text_from_numbers_that_change.dream:26:9
    |
-24 |         [text(words)]
+26 |         [text(words)]
    |         ^^^^^^^^^^^^^
    = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0504]: the result holds a view from `words`, which the signature does not say
-  --> tests/fail/text_from_numbers_that_change.dream:40:52
+  --> tests/fail/text_from_numbers_that_change.dream:44:52
    |
-40 |     fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
+44 |     fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
    |                                                    ^^^^^^^^^^^^^^^^^
    = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0502]: `t` points into something that has changed
-  --> tests/fail/text_from_numbers_that_change.dream:55:17
+  --> tests/fail/text_from_numbers_that_change.dream:61:17
    |
-53 |     let t = text(words)
+59 |     let t = text(words)
    |                  ----- `t` points into `words` since here
-54 |     words.push(1)
+60 |     words.push(1)
    |     ----- `push` may change `words` here
-55 |     Out.println(t)
+61 |     Out.println(t)
    |                 ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `t` points into something that has changed
-  --> tests/fail/text_from_numbers_that_change.dream:64:17
+  --> tests/fail/text_from_numbers_that_change.dream:70:17
    |
-62 |     let t = page.said(words)
+68 |     let t = page.said(words)
    |                       ----- `t` points into `words` since here
-63 |     words.push(1)
+69 |     words.push(1)
    |     ----- `push` may change `words` here
-64 |     Out.println(t)
+70 |     Out.println(t)
    |                 ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `t` points into something that has changed
-  --> tests/fail/text_from_numbers_that_change.dream:73:17
+  --> tests/fail/text_from_numbers_that_change.dream:79:17
    |
-71 |     let t = Texts.said(words)
+77 |     let t = Texts.said(words)
    |                        ----- `t` points into `words` since here
-72 |     words.push(1)
+78 |     words.push(1)
    |     ----- `push` may change `words` here
-73 |     Out.println(t)
+79 |     Out.println(t)
    |                 ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `t` points into memory that no longer exists
-  --> tests/fail/text_from_numbers_that_change.dream:85:17
+  --> tests/fail/text_from_numbers_that_change.dream:91:17
    |
-81 |         provide Alloc = Heap {}
+87 |         provide Alloc = Heap {}
    |                         ------- the memory belongs to this `provide` block
-82 |         let words: Vec<u32> = [0x64636261]
-83 |         t = Texts.said(words)
+88 |         let words: Vec<u32> = [0x64636261]
+89 |         t = Texts.said(words)
    |         --------------------- `the block's memory` ends with this block
-84 |     }
-85 |     Out.println(t)
+90 |     }
+91 |     Out.println(t)
    |                 ^
    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
 
 error[E0502]: `r` points into something that has changed
-  --> tests/fail/text_from_numbers_that_change.dream:94:8
-   |
-92 |     let r = try Texts.refused(words)
-   |                               ----- `r` points into `words` since here
-93 |     words.push(1)
-   |     ----- `push` may change `words` here
-94 |     if r is Err(l) { Out.println(l.text) }
-   |        ^
-   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+   --> tests/fail/text_from_numbers_that_change.dream:100:8
+    |
+ 98 |     let r = try Texts.refused(words)
+    |                               ----- `r` points into `words` since here
+ 99 |     words.push(1)
+    |     ----- `push` may change `words` here
+100 |     if r is Err(l) { Out.println(l.text) }
+    |        ^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `l` points into something that has changed
-   --> tests/fail/text_from_numbers_that_change.dream:104:17
+   --> tests/fail/text_from_numbers_that_change.dream:110:17
     |
-102 |     Texts.put(words, mut l)
+108 |     Texts.put(words, mut l)
     |               ----- `l` points into `words` since here
-103 |     words.push(1)
+109 |     words.push(1)
     |     ----- `push` may change `words` here
-104 |     Out.println(l.text)
+110 |     Out.println(l.text)
     |                 ^^^^^^
     = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 

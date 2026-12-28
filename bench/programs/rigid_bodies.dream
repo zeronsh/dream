@@ -236,6 +236,7 @@ impl World {
         }
         if contact.count > 0 { Some(contact) } else { None }
     }
+
     fn remember(mut self, old: [Contact]) {
         self.table.fill(0)
         for (i, contact) in old.iter().enumerate() {
@@ -244,6 +245,7 @@ impl World {
             self.table[slot] = i as u32 + 1
         }
     }
+
     fn sort_axis(mut self) {
         let n = self.bounds.len
         let (places, halves) = (self.places[..n], self.halves[..n])
@@ -270,6 +272,7 @@ impl World {
         }
         for i in 0..n { self.in_order[i] = self.bounds[self.keys[i].id as usize] }
     }
+
     fn find_contacts(mut self, mut fresh: Vec<Contact>, old: [Contact], inv_dt: f32)
         needs Alloc
     {
@@ -290,6 +293,7 @@ impl World {
             }
         }
     }
+
     fn warm_start(mut self, contacts: [Contact]) {
         for c in contacts {
             var (a, b) = (self.motions[c.a as usize], self.motions[c.b as usize])
@@ -304,6 +308,7 @@ impl World {
             self.motions[c.b as usize] = b
         }
     }
+
     fn solve(mut self, mut contacts: [Contact]) {
         for mut c in mut contacts {
             var (a, b) = (self.motions[c.a as usize], self.motions[c.b as usize])
@@ -324,9 +329,11 @@ impl World {
             self.motions[c.b as usize] = b
         }
     }
+
     fn fall(mut self, dt: f32) {
         for mut m in mut self.motions { m.vy += if m.inv_mass > 0.0 { GRAVITY * dt } else { 0.0 } }
     }
+
     fn advance(mut self, dt: f32) {
         let motions = self.motions[..self.places.len]
         for i in 0..self.places.len {
@@ -342,6 +349,7 @@ impl World {
             }
         }
     }
+
     fn put_box(mut self, x: f32, y: f32, half: f32, density: f32, vx: f32)
         needs Alloc
     {

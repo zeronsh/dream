@@ -17,12 +17,14 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         (self.state >> 33) as usize % n
     }
+
     fn size(mut self, n: usize) -> i32
         requires n < 100000
         ensures 0 <= result && result as usize <= n
     {
         self.below(n + 1) as i32
     }
+
     fn span(mut self) -> Span
         ensures result.most as i64 <= WIDEST
     {
@@ -35,9 +37,11 @@ impl Dice {
             _ => Span { least: 0, most: 0x1fff_ffff, pull: pull }
         }
     }
+
     fn place(mut self) -> Place {
         match self.below(4) { 0 => Center, 1 => End, _ => Start }
     }
+
     fn look(mut self) -> Look {
         Look {
             width: self.span(),

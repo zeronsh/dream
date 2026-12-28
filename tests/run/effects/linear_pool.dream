@@ -3,6 +3,7 @@ linear struct Tok { id: i32 }
 service Pool {
     fn open(id: i32) -> Tok
         fails Full
+
     fn close(move t: Tok)
 }
 
@@ -18,6 +19,7 @@ impl Pool for P {
         self.total += 1
         Tok { id }
     }
+
     fn close(mut self, move t: Tok)
         needs Out
     {

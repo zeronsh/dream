@@ -6,6 +6,7 @@ fn big(k: u32) -> Big { Big { a: [k; 50], k } }
 impl Big {
     @noinline
     fn row(self, n: usize) -> [u32] { self.a[n..] }
+
     @noinline
     fn sum(self) -> u32 { var t = 0u32; for x in self.a { t += x }; t }
 }
@@ -13,6 +14,7 @@ impl Big {
 impl Shelf {
     @noinline
     fn at(self, n: usize) -> view Big { self.bigs[n] }
+
     @noinline
     fn change(mut self) -> u32 { self.bigs[0].a[0] = 786; self.bigs[0].a[7] = 786; 0 }
 }

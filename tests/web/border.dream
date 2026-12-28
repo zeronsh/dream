@@ -7,6 +7,7 @@ foreign "./page.js"
 {
     fn shown(n: i32) -> bool
     fn say(text: str, mut into: [u8], numbers: [f32]) -> i32
+
     fn risky(n: i32) -> i32
         fails Thrown
 }

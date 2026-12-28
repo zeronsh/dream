@@ -11,6 +11,7 @@ struct Sum { total: isize = 0 }
 
 impl Sum {
     fn total(self) -> isize { self.total }
+
     fn run(mut self, again: view Nested)
         needs Foreign
     {

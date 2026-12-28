@@ -2,7 +2,6 @@ fn the_low_reaches_the_high(a: u16, b: u16) {
     assert (a as u32) << 8 | b as u32 == (a as u32) * 256 + b as u32
 }
 
-
 fn xor_reaches_the_high(a: u32, b: u32) {
     if a < 100 && b <= 8 { assert (a << 3) ^ b == a * 8 + b }
 }

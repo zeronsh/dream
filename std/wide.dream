@@ -33,18 +33,23 @@ impl<const N: usize> Wide<N> {
         limbs[0] = value
         Wide { limbs }
     }
+
     @inline
     pub fn from_limbs(limbs: [u64; N]) -> Wide<N> { Wide { limbs } }
+
     @inline
     pub fn limbs(self) -> [u64; N] { self.limbs }
+
     @inline
     fn of_two(limbs: [u64; 2]) -> Wide<N> {
         var r = [0u64; N]
         for i in 0..min(N, 2) { r[i] = limbs[i] }
         Wide { limbs: r }
     }
+
     @inline
     pub fn zero() -> Wide<N> { Wide { limbs: [0; N] } }
+
     @inline
     pub fn largest() -> Wide<N> { Wide { limbs: [u64.MAX; N] } }
 
@@ -57,6 +62,7 @@ impl<const N: usize> Wide<N> {
         let c = add_block<N>(mut r, self.limbs, other.limbs, 0, carry, carry)
         (Wide { limbs: r }, c)
     }
+
     @inline
     pub fn borrowing_sub(self, other: Wide<N>, borrow: bool) -> (Wide<N>, bool)
         ensures value(result.0.limbs) + value(other.limbs) + borrow as u64 ==
@@ -69,20 +75,25 @@ impl<const N: usize> Wide<N> {
 
     @inline
     pub fn wrapping_add(self, other: Wide<N>) -> Wide<N> { self.carrying_add(other, false).0 }
+
     @inline
     pub fn wrapping_sub(self, other: Wide<N>) -> Wide<N> { self.borrowing_sub(other, false).0 }
+
     @inline
     pub fn wrapping_mul(self, other: Wide<N>) -> Wide<N> { self.mul_full(other).0 }
+
     @inline
     pub fn checked_add(self, other: Wide<N>) -> Option<Wide<N>> {
         let (r, over) = self.carrying_add(other, false)
         if over { None } else { Some(r) }
     }
+
     @inline
     pub fn checked_sub(self, other: Wide<N>) -> Option<Wide<N>> {
         let (r, under) = self.borrowing_sub(other, false)
         if under { None } else { Some(r) }
     }
+
     @inline
     pub fn checked_mul(self, other: Wide<N>) -> Option<Wide<N>> {
         let (r, high) = self.mul_full(other)
@@ -101,6 +112,7 @@ impl<const N: usize> Wide<N> {
         multiply_fixed<N>(mut low, mut high, self.limbs, other.limbs)
         (Wide { limbs: low }, Wide { limbs: high })
     }
+
     @inline
     pub fn mul_small(self, factor: u64) -> (Wide<N>, u64)
         ensures value(result.0.limbs) + result.1 * power(N) == value(self.limbs) * factor
@@ -116,23 +128,28 @@ impl<const N: usize> Wide<N> {
         for i in 0..N { all |= self.limbs[i] }
         all == 0
     }
+
     pub fn bit_length(self) -> usize {
         let n = limbs.significant(self.limbs)
         if n == 0 { 0 } else { n * 64 - self.limbs[n - 1].leading_zeros() as usize }
     }
+
     pub fn leading_zeros(self) -> usize { N * 64 - self.bit_length() }
+
     pub fn trailing_zeros(self) -> usize {
         for i in 0..N {
             if self.limbs[i] != 0 { return i * 64 + self.limbs[i].trailing_zeros() as usize }
         }
         N * 64
     }
+
     @inline
     pub fn count_ones(self) -> usize {
         var n = 0usize
         for i in 0..N { n += self.limbs[i].count_ones() as usize }
         n
     }
+
     @inline
     pub fn bit(self, index: usize) -> bool {
         index / 64 < N && self.limbs[index / 64] >> (index % 64) as u32 & 1 == 1
@@ -238,6 +255,7 @@ impl<const N: usize> Wide<N> {
         for i in 0..N { limbs[i] = bytes.read<u64>(i * 8) }
         Wide { limbs }
     }
+
     pub fn from_bytes_big_endian(bytes: [u8]) -> Wide<N>
         requires bytes.len == N * 8
     {
@@ -245,11 +263,13 @@ impl<const N: usize> Wide<N> {
         for i in 0..N { limbs[i] = bytes.read_be<u64>((N - 1 - i) * 8) }
         Wide { limbs }
     }
+
     pub fn write_bytes(self, mut into: [u8])
         requires into.len == N * 8
     {
         for i in 0..N { into.write<u64>(i * 8, self.limbs[i]) }
     }
+
     pub fn write_bytes_big_endian(self, mut into: [u8])
         requires into.len == N * 8
     {
@@ -261,6 +281,7 @@ impl<const N: usize> Wide<N> {
     {
         Natural.copied(self.limbs)
     }
+
     pub fn from_natural(x: Natural) -> Option<Wide<N>> {
         let v = x.limbs()
         if v.len > N { return None }
@@ -268,11 +289,13 @@ impl<const N: usize> Wide<N> {
         limbs[..v.len].copy_from(v)
         Some(Wide { limbs })
     }
+
     pub fn to_text(self, base: u32 = 10) -> String
         needs Alloc
     {
         self.to_natural().to_text(base)
     }
+
     pub fn parse(text: str, base: u32 = 10) -> Option<Wide<N>> {
         provide Alloc = Arena(1.kib)
         Wide.from_natural(Natural.parse(text, base)?)
@@ -284,18 +307,22 @@ impl<const N: usize> Wide<N> {
         for i in 0..N { differs |= self.limbs[i] ^ other.limbs[i] }
         Flag.of_bit((differs | 0 -% differs) >> 63 ^ 1)
     }
+
     @inline
     pub fn nothing(self) -> Flag { self.same(Wide.zero()) }
+
     @inline
     pub fn less(self, other: Wide<N>) -> Flag {
         Flag.of_bit(self.borrowing_sub(other, false).1 as u64)
     }
+
     @inline
     pub fn chosen(flag: Flag, yes: Wide<N>, no: Wide<N>) -> Wide<N> {
         var r = [0u64; N]
         for i in 0..N { r[i] = no.limbs[i] ^ (no.limbs[i] ^ yes.limbs[i]) & flag.mask }
         Wide { limbs: r }
     }
+
     @inline
     pub fn swap_when(flag: Flag, mut a: Wide<N>, mut b: Wide<N>) {
         for i in 0..N {
@@ -304,12 +331,14 @@ impl<const N: usize> Wide<N> {
             b.limbs[i] ^= x
         }
     }
+
     @inline
     pub fn add_modulo(self, other: Wide<N>, m: Wide<N>) -> Wide<N> {
         let (sum, over) = self.carrying_add(other, false)
         let (less, under) = sum.borrowing_sub(m, false)
         Wide.chosen(Flag.of_bit(under as u64 & (over as u64 ^ 1)), sum, less)
     }
+
     @inline
     pub fn sub_modulo(self, other: Wide<N>, m: Wide<N>) -> Wide<N> {
         let (rest, under) = self.borrowing_sub(other, false)
@@ -324,14 +353,19 @@ pub struct Flag {
 impl Flag {
     @inline
     fn of_bit(bit: u64) -> Flag { Flag { mask: black_box(0 -% bit) } }
+
     @inline
     pub fn of(value: bool) -> Flag { Flag.of_bit(value as u64) }
+
     @inline
     pub fn both(self, other: Flag) -> Flag { Flag { mask: self.mask & other.mask } }
+
     @inline
     pub fn either(self, other: Flag) -> Flag { Flag { mask: self.mask | other.mask } }
+
     @inline
     pub fn opposite(self) -> Flag { Flag { mask: ~self.mask } }
+
     @inline
     pub fn reveal(self) -> bool { self.mask != 0 }
 }
@@ -502,6 +536,7 @@ impl<const N: usize> Display for Wide<N> {
         provide Alloc = Arena(1.kib)
         Display.fmt(self.to_natural(), mut out)
     }
+
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         provide Alloc = Arena(1.kib)
         Display.fmt_with(self.to_natural(), mut out, spec)

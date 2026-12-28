@@ -31,6 +31,7 @@ impl Display for Value {
 
 impl Value {
     fn holds(self) -> bool { !(self is Nothing || self is Truth(x) && !x) }
+
     fn equals(self, other: Value) -> bool {
         match (self, other) {
             (Nothing, Nothing) => true
@@ -75,11 +76,13 @@ impl Engine {
             problem: String.new()
         }
     }
+
     fn wrong(mut self, line: u32, why: str)
         needs Alloc
     {
         self.problem = "line {line}: {why}"
     }
+
     fn begin(mut self)
         needs Alloc
     {
@@ -94,6 +97,7 @@ impl Engine {
             self.globals.push(None)
         }
     }
+
     pub fn define(mut self, name: str, takes: u32, call: HostCall)
         needs Alloc
     {
@@ -101,6 +105,7 @@ impl Engine {
         self.begin()
         self.functions[id as usize] = Host { takes, call }
     }
+
     pub fn run(mut self, source: str) -> Value
         needs Alloc, Out
         fails QuillError
@@ -124,6 +129,7 @@ impl Engine {
         defer if !keeps { self.tree.cut(nodes, children) }
         self.value(body, 0)?
     }
+
     pub fn call(mut self, name: str, given: [f64]) -> f64
         needs Alloc, Out
         fails QuillError
@@ -139,6 +145,7 @@ impl Engine {
             }
         }
     }
+
     fn enter(mut self, name: u32, base: usize, line: u32) -> Value
         needs Alloc, Out
         fails QuillError
@@ -188,6 +195,7 @@ impl Engine {
             }
         }
     }
+
     fn value(mut self, node: u32, base: usize) -> Value
         needs Alloc, Out
         fails QuillError
@@ -268,6 +276,7 @@ impl Engine {
             }
         }
     }
+
     fn binary(mut self, op: Op, left: u32, right: u32, base: usize, node: u32) -> Value
         needs Alloc, Out
         fails QuillError

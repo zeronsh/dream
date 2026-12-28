@@ -513,6 +513,7 @@ impl Reader {
         if start == self.at { fail Bad(self.text[start..]) }
         self.text[start..self.at]
     }
+
     fn declares(mut self)
         needs Alloc
         fails ReadError
@@ -562,11 +563,13 @@ impl Kept {
         self.texts.push(r.text.clone())
         self.all.push(Remark { text: r.text.clone(), marks: r.marks.clone() })
     }
+
     fn keep_all(mut self, rs: [Remark])
         needs Alloc
     {
         for r in rs { self.all.push(r.clone()) }
     }
+
     fn e0505_keep_what_was_viewed(mut self, r: Remark, mut into: Vec<str>)
         needs Alloc
     {
@@ -608,6 +611,7 @@ impl Report {
     {
         for m in self.about.marks { self.out.push_str("{m} {self.about.text}") }
     }
+
     fn finish(move self) -> String { move self.out }
 }
 

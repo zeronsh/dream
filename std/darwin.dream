@@ -146,42 +146,61 @@ foreign "c" {
 
     pub fn open(path: CStr, flags: i32, ...) -> i32
         fails Errno when result == -1
+
     pub fn close(fd: i32) -> i32
         fails Errno when result == -1
+
     pub fn read(fd: i32, into: ptr<u8>, len: usize) -> isize
         fails Errno when result == -1
+
     pub fn write(fd: i32, from: ptr<u8>, len: usize) -> isize
         fails Errno when result == -1
+
     pub fn pread(fd: i32, into: ptr<u8>, len: usize, at: i64) -> isize
         fails Errno when result == -1
+
     pub fn pwrite(fd: i32, from: ptr<u8>, len: usize, at: i64) -> isize
         fails Errno when result == -1
+
     pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64
         fails Errno when result == -1
+
     pub fn fcntl(fd: i32, command: i32, ...) -> i32
         fails Errno when result == -1
+
     pub fn ioctl(fd: i32, request: u64, ...) -> i32
         fails Errno when result == -1
+
     pub fn mmap(at: ptr<u8>?, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> isize
         fails Errno when result == -1
+
     pub fn munmap(at: ptr<u8>, len: usize) -> i32
         fails Errno when result == -1
+
     pub fn mprotect(at: ptr<u8>, len: usize, prot: i32) -> i32
         fails Errno when result == -1
+
     pub fn socket(domain: i32, kind: i32, protocol: i32) -> i32
         fails Errno when result == -1
+
     pub fn setsockopt(fd: i32, level: i32, name: i32, value: ptr<u8>, len: u32) -> i32
         fails Errno when result == -1
+
     pub fn getsockopt(fd: i32, level: i32, name: i32, value: ptr<u8>, mut len: u32) -> i32
         fails Errno when result == -1
+
     pub fn sendmsg(fd: i32, message: view msghdr, flags: i32) -> isize
         fails Errno when result == -1
+
     pub fn recvmsg(fd: i32, mut message: msghdr, flags: i32) -> isize
         fails Errno when result == -1
+
     pub fn poll(mut list: [pollfd], count: u32, millis: i32) -> i32
         fails Errno when result == -1
+
     pub fn kqueue() -> i32
         fails Errno when result == -1
+
     @symbol("kevent")
     pub fn wait_for_kevents(
         queue: i32,
@@ -192,6 +211,7 @@ foreign "c" {
         limit: ptr<timespec>?
     ) -> i32
         fails Errno when result == -1
+
     pub fn sysctlbyname(
         name: CStr,
         old: ptr<u8>?,
@@ -200,24 +220,34 @@ foreign "c" {
         new_len: usize
     ) -> i32
         fails Errno when result == -1
+
     pub fn clonefile(from: CStr, to: CStr, flags: u32) -> i32
         fails Errno when result == -1
+
     pub fn getrusage(who: i32, mut into: rusage) -> i32
         fails Errno when result == -1
+
     pub fn getrlimit(which: i32, mut into: rlimit) -> i32
         fails Errno when result == -1
+
     pub fn setrlimit(which: i32, limit: view rlimit) -> i32
         fails Errno when result == -1
+
     pub fn tcgetattr(fd: i32, mut into: termios) -> i32
         fails Errno when result == -1
+
     pub fn tcsetattr(fd: i32, when_: i32, from: view termios) -> i32
         fails Errno when result == -1
+
     pub fn fork() -> i32
         fails Errno when result == -1
+
     pub fn waitpid(child: i32, status: ptr<i32>?, options: i32) -> i32
         fails Errno when result == -1
+
     pub fn kill(process: i32, signal: i32) -> i32
         fails Errno when result == -1
+
     pub fn getpid() -> i32
     pub fn mach_absolute_time() -> u64
 }

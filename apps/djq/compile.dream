@@ -249,17 +249,21 @@ impl Compiler {
         self.slots += 1
         self.slots - 1
     }
+
     fn like(mut self, at: Cur) -> Cur {
         let v = self.slot()
         cur(v, if at.p == NOWHERE { NOWHERE } else { self.slot() })
     }
+
     pub fn label(mut self) -> u32
         needs Alloc
     {
         self.labels.push(NONE)
         self.labels.len as u32 - 1
     }
+
     pub fn place(mut self, label: u32) { self.labels[label] = self.code.ins.len as u32 }
+
     pub fn emit(mut self, i: Ins)
         needs Alloc
     {
@@ -279,16 +283,20 @@ impl Compiler {
         self.code.ins.push(i)
         self.code.handlers.push(self.handler)
     }
+
     fn removed_fork(mut self, before: Tally) {
         self.tally = Tally { all: self.tally.all - 1, ..before }
     }
+
     pub fn popped(mut self, before: Tally) {
         self.tally = Tally { all: self.tally.all, ..before }
     }
+
     pub fn go_back(mut self) -> u32 {
         self.tally.backs += 1
         self.back
     }
+
     pub fn unplaced(mut self, at: usize) {
         self.code.ins.remove(at)
         self.code.handlers.remove(at)
@@ -296,6 +304,7 @@ impl Compiler {
             if l != NONE && l as usize > at { l -= 1 }
         }
     }
+
     pub fn constant(mut self, v: u64) -> u32
         needs Alloc
     {
@@ -304,6 +313,7 @@ impl Compiler {
         self.consts.insert(v, slot)
         slot
     }
+
     pub fn bind(mut self, env: u32, key: u32, bound: Bound) -> u32
         needs Alloc
     {
@@ -311,6 +321,7 @@ impl Compiler {
         self.envs.push(Env { key, bound, next: env })
         self.envs.len as u32 - 1
     }
+
     pub fn find(self, env: u32, key: u32) -> (Bound, u32)? {
         var at = env
         while at != NONE {
@@ -320,6 +331,7 @@ impl Compiler {
         }
         None
     }
+
     fn hops(self, unit: u32) -> u32 {
         var n = 0u32
         var at = self.unit
@@ -329,6 +341,7 @@ impl Compiler {
         }
         n
     }
+
     fn local(mut self, unit: u32, slot: u32) -> u32
         needs Alloc
     {
@@ -349,6 +362,7 @@ impl Compiler {
             tally: self.tally
         }
     }
+
     pub fn restore(mut self, s: Saved) {
         self.code.ins.truncate(s.ins)
         self.code.handlers.truncate(s.ins)
@@ -358,7 +372,9 @@ impl Compiler {
         self.jobs.truncate(s.jobs)
         self.tally = s.tally
     }
+
     fn forked(self, t: Tally) -> bool { self.tally.forks != t.forks }
+
     pub fn is_sure(self, t: Tally) -> bool {
         self.tally.forks == t.forks && self.tally.backs == t.backs
     }
@@ -369,13 +385,16 @@ impl Compiler {
         self.emit(Move { to: to.v, from: from.v })
         if to.p != NOWHERE { self.emit(Move { to: to.p, from: from.p }) }
     }
+
     fn nothing(mut self, at: Cur) -> Cur
         needs Alloc
     {
         let v = self.constant(NULL)
         self.made(at, v)
     }
+
     pub fn made(self, at: Cur, v: u32) -> Cur { cur(v, at.base) }
+
     fn fresh(mut self, at: Cur, v: u32) -> Cur
         needs Alloc
     {
@@ -384,6 +403,7 @@ impl Compiler {
         self.emit(Fresh { to: p, path: at.base, v })
         Cur { v, p, base: at.base }
     }
+
     pub fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
         needs Alloc
     {

@@ -60,10 +60,12 @@ impl<T: Plain> Loose<T> {
     pub fn of(value: T) -> Loose<T> {
         loose_cast<T, Loose<T>>(addr_of(value)).load()
     }
+
     @inline
     pub fn get(self) -> T {
         loose_cast<Loose<T>, T>(addr_of(self)).load()
     }
+
     @inline
     pub fn set(mut self, value: T) {
         loose_cast<Loose<T>, T>(addr_of_mut(mut self)).store(value)

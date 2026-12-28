@@ -153,6 +153,7 @@ impl Writer {
         self.bits = 0
         self.count = 0
     }
+
     fn put(mut self, value: u64, count: u32) {
         self.bits |= value << self.count
         self.count += count
@@ -161,6 +162,7 @@ impl Writer {
         self.bits >>= self.count & 0x38
         self.count &= 7
     }
+
     fn number(mut self, value: u32) {
         var rest = value
         while rest >= 16 {
@@ -169,12 +171,14 @@ impl Writer {
         }
         self.put(rest as u64, 5)
     }
+
     fn difference(mut self, old: i32, new: i32) {
         let d = new -% old
         let z = (d << 1 ^ d >> 31) as u32
         let class = (z >= 64) as u32 + (z >= 1024) as u32 + (z >= 65536) as u32
         self.put(class as u64 | (z as u64) << 2, WIDTHS[class as usize] + 2)
     }
+
     fn finish(self) -> usize { self.at + (self.count > 0) as usize }
 }
 
@@ -185,6 +189,7 @@ struct Reader {
 
 impl Reader {
     fn damaged(self) -> Damaged { Damaged { at: self.at } }
+
     fn take(mut self, count: u32) -> u32
         fails Damaged
     {
@@ -194,6 +199,7 @@ impl Reader {
         self.at = end
         (word & (1 << count as u64) - 1) as u32
     }
+
     fn number(mut self) -> usize
         fails Damaged
     {
@@ -206,6 +212,7 @@ impl Reader {
         }
         fail self.damaged()
     }
+
     fn difference(mut self, old: i32) -> i32
         fails Damaged
     {
@@ -352,10 +359,12 @@ impl Pen {
         self.bytes[self.at] = value
         self.at += 1
     }
+
     fn word(mut self, value: u32) {
         self.bytes[..].write<u32>(self.at, value)
         self.at += 4
     }
+
     fn number(mut self, value: u32) {
         var rest = value
         while rest >= 128 {
@@ -400,6 +409,7 @@ struct Loader {
 
 impl Loader {
     fn damaged(self) -> Damaged { Damaged { at: self.at } }
+
     fn byte(mut self) -> u8
         fails Damaged
     {
@@ -407,6 +417,7 @@ impl Loader {
         self.at += 1
         self.bytes[self.at - 1]
     }
+
     fn word(mut self) -> u32
         fails Damaged
     {
@@ -414,6 +425,7 @@ impl Loader {
         self.at += 4
         self.bytes.read<u32>(self.at - 4)
     }
+
     fn number(mut self, limit: u32) -> u32
         fails Damaged
     {
@@ -429,6 +441,7 @@ impl Loader {
         }
         fail self.damaged()
     }
+
     fn real(mut self) -> f32
         fails Damaged
     {

@@ -18,6 +18,7 @@ impl Queens {
             ((self.checksum * 31 + self.queen_rows[0]) * 31 + self.queen_rows[7]) & 65535
         result
     }
+
     fn place_queen(mut self, c: usize) -> bool {
         self.count += 1
         for r in 0..8usize {
@@ -31,9 +32,11 @@ impl Queens {
         }
         false
     }
+
     fn is_free(self, r: usize, c: usize) -> bool {
         self.free_rows[r] && self.free_maxs[c + r] && self.free_mins[c + 7 - r]
     }
+
     fn set_free(mut self, r: usize, c: usize, free: bool) {
         self.free_rows[r] = free
         self.free_maxs[c + r] = free

@@ -10,6 +10,7 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         self.state
     }
+
     @inline
     fn roll(mut self, sides: u64) -> u64
         requires sides > 0
@@ -232,6 +233,7 @@ impl Memory {
         self.cells[at as usize].marked = true
         self.stack.push(at)
     }
+
     @noinline
     fn collect(mut self, roots: [u32])
         needs Alloc
@@ -365,10 +367,12 @@ struct Reader {
 impl Reader {
     @inline
     fn peek(self) -> u8 { self.text.at(self.at) else { 0 } }
+
     @inline
     fn blank(mut self) {
         while self.peek() == b' ' { self.at += 1 }
     }
+
     fn sum(mut self) -> u64 {
         var a = self.product()
         loop {
@@ -380,6 +384,7 @@ impl Reader {
             }
         }
     }
+
     fn product(mut self) -> u64 {
         var a = self.atom()
         loop {
@@ -389,6 +394,7 @@ impl Reader {
             a *%= self.atom()
         }
     }
+
     fn atom(mut self) -> u64 {
         self.blank()
         if self.peek() == b'(' {
@@ -445,6 +451,7 @@ impl Rows {
         self.fields += 1
         self.column += 1
     }
+
     fn feed(mut self, piece: [u8]) {
         for b in piece {
             match self.now {

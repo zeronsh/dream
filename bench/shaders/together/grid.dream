@@ -78,6 +78,7 @@ impl Grid {
             sums: Sums.new(gpu, buckets + 1)
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -85,6 +86,7 @@ impl Grid {
         self.starts.close()
         self.sums.close()
     }
+
     pub fn build(mut self, mut work: Work, points: Buffer<Point>, mut sorted: Buffer<Point>)
         needs Foreign, Alloc
     {
@@ -99,6 +101,7 @@ impl Grid {
             mut sorted
         ))
     }
+
     pub fn weigh(self, mut work: Work, sorted: Buffer<Point>, mut out: Buffer<f32>)
         needs Foreign, Alloc
     {

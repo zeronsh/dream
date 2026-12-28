@@ -11,12 +11,14 @@ trait Actor {
 
 trait Named {
     fn name(self) -> str
+
     fn renamed(self) -> Self
         needs Alloc
     {
         let text = "a{1}".to_string()
         self.named(text)
     }
+
     fn named(self, name: str) -> Self
 }
 

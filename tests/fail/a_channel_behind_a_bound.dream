@@ -5,6 +5,7 @@ trait Post {
     fn put(self, move s: String)
         needs Io, Alloc
         fails SendError
+
     fn grow(self)
         needs Io, Alloc
 }
@@ -18,6 +19,7 @@ impl Post for Bus {
     {
         self.lines.send(move s)?
     }
+
     fn grow(self)
         needs Io, Alloc
     {

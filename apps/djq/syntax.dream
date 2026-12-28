@@ -135,6 +135,7 @@ impl Tree {
         self.names.insert(name.to_string(), id)
         id
     }
+
     pub fn add(mut self, node: Node, place: Place) -> u32
         needs Alloc
     {
@@ -142,6 +143,7 @@ impl Tree {
         self.places.push(place)
         self.nodes.len as u32 - 1
     }
+
     pub fn list(mut self, items: [u32]) -> u32
         needs Alloc
     {
@@ -149,10 +151,12 @@ impl Tree {
         self.lists.extend(items)
         first
     }
+
     pub fn line_of(self, place: Place) -> usize {
         let text = self.sources[place.file].text.bytes()
         text[..min(place.start as usize, text.len)].count(b'\n') + 1
     }
+
     pub fn located(self, message: str, place: Place) -> String
         needs Alloc
     {
@@ -167,12 +171,14 @@ impl Tree {
         let line = str.from_utf8_prefix(text[from..to])
         "{message} at {source.name}, line {self.line_of(place)}, column {start - from + 1}:\n    {line}\n    {" ".repeat(start - from)}{"^".repeat(marks)}"
     }
+
     pub fn complain(mut self, message: str, place: Place)
         needs Alloc
     {
         let text = self.located(message, place)
         self.errors.push(move text)
     }
+
     pub fn word(self, id: u32) -> str { self.words[id] }
     pub fn node(self, id: u32) -> Node { self.nodes[id] }
     pub fn part(self, first: u32, i: u32) -> u32 { self.lists[(first + i) as usize] }
@@ -207,19 +213,23 @@ impl Parser {
     fn is_sign(self, b: u8) -> bool { self.peek() is Sign(c) && c == b }
     fn is(self, t: Tok) -> bool { self.peek() == t }
     fn start(self) -> u32 { self.token().start }
+
     fn place_from(self, start: u32) -> Place {
         let end = if self.at == 0 { start } else { self.tokens[self.at - 1].end }
         Place { file: self.file, start, end: max(end, start) }
     }
+
     fn here(self) -> Place {
         let t = self.token()
         Place { file: self.file, start: t.start, end: t.end }
     }
+
     fn next(mut self) -> Token {
         let t = self.token()
         self.at += 1
         t
     }
+
     fn slice(self, t: Token) -> str { self.text[t.start as usize..t.end as usize] }
 
     fn unexpected(self, mut tree: Tree, expected: [str]) -> never
@@ -236,6 +246,7 @@ impl Parser {
         tree.complain(message, self.here())
         fail Stop
     }
+
     fn expect_sign(mut self, mut tree: Tree, b: u8, expected: [str])
         needs Alloc
         fails Stop
@@ -243,6 +254,7 @@ impl Parser {
         if !self.is_sign(b) { self.unexpected(mut tree, expected)? }
         self.at += 1
     }
+
     fn expect(mut self, mut tree: Tree, t: Tok, expected: [str]) -> Token
         needs Alloc
         fails Stop

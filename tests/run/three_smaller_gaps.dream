@@ -5,6 +5,7 @@ enum A { X, Y }
 const Y: u32 = A.Y as u32
 
 struct Ui<M> { items: Vec<M> = [] }
+
 impl<M: Clone> Ui<M> {
     fn el(mut self, inside: fn(mut Ui<M>))
         needs Alloc
@@ -19,6 +20,7 @@ trait Pages {
 }
 
 struct One { shown: u32 = 0 }
+
 impl Pages for One {
     fn view(mut self, mut ui: Ui<u32>)
         needs Alloc

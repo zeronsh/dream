@@ -95,12 +95,14 @@ impl Replica {
         }
         node
     }
+
     pub fn sleep(move self)
         needs Alloc, Fs
     {
         let Replica { journal, .. } = move self
         Fs.close(move journal)
     }
+
     fn read_journal(mut self, path: str)
         needs Alloc, Fs
         fails IoError
@@ -126,12 +128,14 @@ impl Replica {
         if good < bytes.len { Fs.cut(self.journal, good as u64)? }
         Fs.sync(self.journal)?
     }
+
     fn note(mut self, record: Record)
         needs Alloc
     {
         let text = record.to_json()
         self.unsaved.push_str("{crc32c(text.bytes()):08x} {text}\n")
     }
+
     pub fn save(mut self)
         needs Fs
         fails IoError
@@ -140,15 +144,19 @@ impl Replica {
         Fs.write_synced(self.journal, [self.unsaved.bytes()])?
         self.unsaved.clear()
     }
+
     fn send(mut self, to: usize, move message: Message)
         needs Alloc
     {
         self.outbox.push(Letter { to: self.nodes[to], message: move message })
     }
+
     fn majority(self) -> usize { self.nodes.len / 2 + 1 }
+
     fn last_term(self) -> u64 {
         if self.log.last() is Some(e) { e.term } else { 0 }
     }
+
     fn promise(mut self, term: u64, vote: Option<usize>)
         needs Alloc
     {
@@ -156,6 +164,7 @@ impl Replica {
         self.vote = vote
         self.note(Promise { term, vote })
     }
+
     fn put(mut self, at: usize, move entry: Entry)
         needs Alloc
     {
@@ -163,6 +172,7 @@ impl Replica {
         self.log.truncate(at)
         self.log.push(move entry)
     }
+
     fn follow(mut self, leader: Option<usize>)
         needs Alloc
     {
@@ -170,6 +180,7 @@ impl Replica {
         self.leader = leader
         self.waiting.clear()
     }
+
     pub fn time_is_up(mut self, now: Instant)
         needs Alloc, Rand
     {
@@ -193,11 +204,13 @@ impl Replica {
         }
         self.wait_longer(now)
     }
+
     fn wait_longer(mut self, now: Instant)
         needs Rand
     {
         self.deadline = now.after(PATIENCE).after(micros(Rand.below(40_000) as i64))
     }
+
     fn send_entries(mut self, to: usize)
         needs Alloc
     {
@@ -213,6 +226,7 @@ impl Replica {
             confirmed: self.confirmed
         })
     }
+
     pub fn hear(mut self, from: Address, move message: Message, now: Instant)
         needs Alloc, Rand
     {
@@ -273,12 +287,14 @@ impl Replica {
             _ => {}
         }
     }
+
     fn follower(mut self, who: usize, change: fn(mut Follow)) {
         match mut self.role {
             Leader { others: mut others } => change(mut others[who])
             _ => {}
         }
     }
+
     fn count_vote(mut self, who: usize, now: Instant)
         needs Alloc
     {
@@ -296,6 +312,7 @@ impl Replica {
         self.put(self.log.len, Entry { term: self.term, number: 0, text: "" })
         self.deadline = now
     }
+
     fn confirm(mut self) {
         let Leader { others } = self.role else { return }
         for len in (self.confirmed + 1..=self.log.len).rev() {
@@ -306,6 +323,7 @@ impl Replica {
             }
         }
     }
+
     fn propose(mut self, client: Address, number: u64, text: str)
         needs Alloc
     {
@@ -318,6 +336,7 @@ impl Replica {
         self.put(self.log.len, Entry { term: self.term, number, text: text.to_string() })
         for i in 0..self.nodes.len { self.send_entries(i) }
     }
+
     fn show(self) {
         let role = match self.role { Follower => 0, Candidate { .. } => 1, Leader { .. } => 2 }
         sim.saw(self.me, role, [
@@ -327,6 +346,7 @@ impl Replica {
             self.confirmed as u64
         ])
     }
+
     pub fn apply(mut self, out: Channel<Applied>)
         needs Alloc, Io
         fails SendError
@@ -341,6 +361,7 @@ impl Replica {
             self.applied += 1
         }
     }
+
     fn answer(mut self)
         needs Alloc
     {

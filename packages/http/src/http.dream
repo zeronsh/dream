@@ -104,6 +104,7 @@ impl Request {
     pub fn header(self, name: str) -> Option<str> from self {
         find_field(self.bytes, self.fields, name)
     }
+
     pub fn headers(self) -> Iter<(str, str)> {
         for f in self.fields {
             yield (
@@ -112,6 +113,7 @@ impl Request {
             )
         }
     }
+
     pub fn param(self, name: str) -> Option<String>
         needs Alloc
     {
@@ -121,6 +123,7 @@ impl Request {
         }
         None
     }
+
     pub fn segments(self) -> Option<Vec<String>>
         needs Alloc
     {
@@ -130,6 +133,7 @@ impl Request {
         }
         Some(move parts)
     }
+
     pub fn json<T: Json>(self) -> T
         needs Alloc
         fails JsonError
@@ -200,6 +204,7 @@ pub struct Block {
 
 impl Block {
     pub fn new(size: usize) -> Block { Block.in_hall(0, size) }
+
     @internal
     pub fn in_hall(at_hall: usize, size: usize) -> Block {
         if size == 0 { return Block { at: 1, size: 0, hall: at_hall } }
@@ -207,6 +212,7 @@ impl Block {
         mut_slice_from_raw(int_to_ptr<u8>(at), size).fill(0)
         Block { at, size, hall: at_hall }
     }
+
     pub fn grow(mut self, size: usize)
         requires size >= self.size
     {
@@ -217,25 +223,31 @@ impl Block {
         self.at = at
         self.size = size
     }
+
     pub fn free(self) {
         if self.size > 0 { hall.give_block(self.hall, self.at, self.size) }
     }
+
     @inline
     pub fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+
     @inline
     pub fn space(mut self) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+
     @checked
     pub fn after(mut self, from: usize) -> mut [u8]
         requires from <= self.size
     {
         mut_slice_from_raw(int_to_ptr<u8>(self.at + from), self.size - from)
     }
+
     @checked
     pub fn part(mut self, from: usize, count: usize) -> mut [u8]
         requires from <= self.size && count <= self.size - from
     {
         mut_slice_from_raw(int_to_ptr<u8>(self.at + from), count)
     }
+
     @checked
     pub fn put_at(mut self, from: usize, bytes: [u8])
         requires from <= self.size && bytes.len <= self.size - from
@@ -373,6 +385,7 @@ impl Reply {
             guest
         }
     }
+
     fn on_stream(line: usize, place: usize, move socket: Socket, settings: Settings) -> Reply {
         var reply = Reply.new(move socket, settings, http2.ask(line, |l| l.guest))
         reply.guest = 0
@@ -383,6 +396,7 @@ impl Reply {
         reply.date = date
         reply
     }
+
     fn send_on_stream(mut self, bytes: [u8], ends: bool)
         needs Io
         fails IoError
@@ -394,6 +408,7 @@ impl Reply {
             }
         }
     }
+
     fn begin(mut self, head: Head, head_only: bool) {
         self.mark = self.filled
         self.stage = Fresh
@@ -405,6 +420,7 @@ impl Reply {
         self.received = 0
         self.left = 0
     }
+
     fn deliver(mut self, bytes: [u8])
         needs Net, Io
         fails IoError
@@ -418,6 +434,7 @@ impl Reply {
             Err(e @ IoError) => { self.broken = true; fail e }
         }
     }
+
     fn send_until(mut self, end: usize)
         needs Net, Io
         fails IoError
@@ -453,6 +470,7 @@ impl Reply {
         self.body_at = self.body_at -| end
         self.status_end = self.status_end -| end
     }
+
     fn send_with(mut self, bytes: [u8])
         needs Net, Io
         fails IoError
@@ -470,6 +488,7 @@ impl Reply {
             Err(e @ IoError) => { self.broken = true; fail e }
         }
     }
+
     fn turn(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError
@@ -493,6 +512,7 @@ impl Reply {
             }
         }
     }
+
     fn room(mut self, count: usize)
         needs Net, Io
         fails IoError, HttpError
@@ -501,10 +521,12 @@ impl Reply {
         if self.mark > 0 { self.send_until(self.mark)? }
         if !self.has_room(count) { fail HeadTooLarge }
     }
+
     @inline
     fn has_room(mut self, count: usize) -> bool {
         self.out.size - self.filled >= count || self.makes_room(count)
     }
+
     @noinline
     fn makes_room(mut self, count: usize) -> bool {
         let most = min(max(self.settings.buffer, 1024), LARGEST_CHUNK)
@@ -513,11 +535,14 @@ impl Reply {
         self.out.grow(max(min(wanted.next_power_of_two(), most), self.out.size))
         true
     }
+
     fn put(mut self, bytes: [u8]) {
         self.out.put_at(self.filled, bytes)
         self.filled += bytes.len
     }
+
     fn put_text(mut self, text: str) { self.put(text.bytes()) }
+
     fn refresh_date(mut self)
         needs Io, Clock
     {
@@ -534,9 +559,11 @@ impl Reply {
         let c = Clock.time().civil()
         self.keep_date("{name_of_day(c.date.weekday())}, {c.date.day:02} {MONTHS[(c.date.month - 1) as usize]} {c.date.year:04} {c.hour:02}:{c.minute:02}:{c.second:02} GMT")
     }
+
     fn keep_date(mut self, text: str) {
         if text.len == 29 { self.date.copy_from(text.bytes()) }
     }
+
     fn start(mut self)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -553,6 +580,7 @@ impl Reply {
         self.put(b"\r\n")
         self.stage = Heading
     }
+
     @checked
     pub fn status(mut self, status: u16)
         needs Net, Io
@@ -566,6 +594,7 @@ impl Reply {
         }
         self.status = status
     }
+
     fn replace_line(mut self, line: str)
         needs Net, Io
         fails IoError, HttpError
@@ -577,6 +606,7 @@ impl Reply {
         self.status_end = self.mark + line.len
         self.filled = self.status_end + after
     }
+
     pub fn header(mut self, name: str, value: str)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -593,13 +623,16 @@ impl Reply {
         self.put_text(value)
         self.put(b"\r\n")
     }
+
     pub fn close(mut self) { self.closes = true }
+
     pub fn peer(self) -> Address
         needs Net
         fails IoError
     {
         Net.far(self.socket)?
     }
+
     pub fn websocket<E>(
         mut self,
         request: Request,
@@ -632,10 +665,12 @@ impl Reply {
         self.send_until(self.filled)?
         converse_by_frames(self.socket, settings, false, [], body)?
     }
+
     fn end_whole(mut self, length: u64) {
         if self.line == 0 && !self.body.ended() { self.closes = true }
         self.end_head(Some(length))
     }
+
     fn end_head(mut self, length: Option<u64>) {
         if self.line != 0 { return self.end_head_on_stream(length) }
         if !has_no_body(self.status) {
@@ -656,6 +691,7 @@ impl Reply {
         }
         self.put(b"\r\n")
     }
+
     fn end_head_on_stream(mut self, length: Option<u64>) {
         provide Alloc = http2.heap_of(self.line)
         let empty = has_no_body(self.status)
@@ -665,6 +701,7 @@ impl Reply {
         http2.change(self.line, |mut l| l.answer(self.place, self.status, lines, length, ends))
         self.filled = self.mark
     }
+
     pub fn length(mut self, length: u64)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -676,6 +713,7 @@ impl Reply {
         self.stage = Sized
         self.left = length
     }
+
     pub fn send(mut self, kind: str, bytes: [u8])
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -692,6 +730,7 @@ impl Reply {
         }
         self.send_with(bytes)?
     }
+
     pub fn file(mut self, kind: str, file: File, from: u64, len: u64)
         needs Net, Io, Clock, Fs
         fails IoError, HttpError
@@ -716,6 +755,7 @@ impl Reply {
             }
         }
     }
+
     fn file_on_stream(mut self, file: File, from: u64, len: u64)
         needs Io, Fs
         fails IoError, HttpError
@@ -733,24 +773,28 @@ impl Reply {
             self.send_on_stream(part.all()[..n], self.left == 0)?
         }
     }
+
     fn cut_stream(mut self) {
         provide Alloc = http2.heap_of(self.line)
         http2.change(self.line, |mut l| l.reset(self.place, http2.INTERNAL))
         http2.stir(self.line)
         self.broken = true
     }
+
     pub fn text(mut self, text: str)
         needs Net, Io, Clock
         fails IoError, HttpError
     {
         self.send("text/plain; charset=utf-8", text.bytes())?
     }
+
     pub fn json<T: Json>(mut self, value: T)
         needs Net, Io, Clock, Alloc
         fails IoError, HttpError
     {
         self.send("application/json", value.to_json().bytes())?
     }
+
     pub fn write(mut self, bytes: [u8])
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -806,6 +850,7 @@ impl Reply {
             _ => fail TooLate
         }
     }
+
     fn commit(mut self)
         needs Net, Io
         fails IoError
@@ -823,6 +868,7 @@ impl Reply {
         self.out.space().copy_within(from..from + count, self.filled)
         self.filled += count
     }
+
     fn close_chunk(mut self) {
         let size = self.filled - self.body_at - CHUNK_HEAD
         if size == 0 {
@@ -832,9 +878,11 @@ impl Reply {
         self.write_size("{size:06x}\r\n")
         self.put(b"\r\n")
     }
+
     fn write_size(mut self, line: str) {
         self.out.put_at(self.body_at, line.bytes())
     }
+
     fn push_chunk(mut self)
         needs Net, Io
         fails IoError
@@ -844,6 +892,7 @@ impl Reply {
         self.body_at = 0
         self.filled = CHUNK_HEAD
     }
+
     pub fn flush(mut self)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -853,6 +902,7 @@ impl Reply {
         if self.stage == Held { self.commit()? }
         if self.stage == Chunks { self.push_chunk()? } else { self.send_until(self.filled)? }
     }
+
     fn complete(mut self)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -891,12 +941,15 @@ impl Reply {
             }
         }
     }
+
     fn is_cut_by_peer(self) -> bool {
         self.line != 0 && http2.ask(self.line, |l| l.on[self.place].cut)
     }
+
     fn has_not_begun(self) -> bool {
         self.stage == Fresh || self.stage == Heading || self.stage == Held
     }
+
     fn take_back(mut self) -> bool {
         if !self.has_not_begun() { return false }
         self.filled = self.mark
@@ -904,6 +957,7 @@ impl Reply {
         self.stage = Fresh
         true
     }
+
     fn cut_off(mut self)
         needs Net, Io
         fails IoError
@@ -914,6 +968,7 @@ impl Reply {
         self.filled = 0
         self.closes = true
     }
+
     fn refuse(mut self, status: u16, why: str, closes: bool = true)
         needs Net, Io, Clock
         fails IoError, HttpError
@@ -926,6 +981,7 @@ impl Reply {
         self.status = if status >= 400 && status <= 599 { status } else { 500 }
         self.send("text/plain; charset=utf-8", why.bytes())?
     }
+
     pub fn read(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError, HttpError
@@ -941,6 +997,7 @@ impl Reply {
         assert n <= into.len
         n
     }
+
     fn take(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError, HttpError
@@ -992,6 +1049,7 @@ impl Reply {
             self.raw_end = n
         }
     }
+
     fn read_on_stream(mut self, mut into: [u8]) -> usize
         needs Io
         fails IoError, HttpError
@@ -1008,12 +1066,14 @@ impl Reply {
         if http2.ask(self.line, |l| l.on[self.place].too_large) { fail TooLarge }
         n
     }
+
     fn leave_stream(move self) {
         let Reply { socket, out, raw, .. } = move self
         out.free()
         raw.free()
         forget_socket(move socket)
     }
+
     fn hang_up(move self)
         needs Net
     {
@@ -1022,6 +1082,7 @@ impl Reply {
         raw.free()
         Net.close(move socket)
     }
+
     fn linger(mut self)
         needs Net, Io
         fails IoError, Cancelled
@@ -1545,6 +1606,7 @@ impl Response {
     pub fn header(self, name: str) -> Option<str> from self {
         find_field(self.bytes, self.fields, name)
     }
+
     pub fn headers(self) -> Iter<(str, str)> {
         for f in self.fields {
             yield (
@@ -1553,6 +1615,7 @@ impl Response {
             )
         }
     }
+
     pub fn text(self) -> str
         fails HttpError
     {
@@ -1683,6 +1746,7 @@ impl Connection {
             place: None
         }
     }
+
     pub fn close(move self)
         needs Net
     {
@@ -1692,6 +1756,7 @@ impl Connection {
         if line != 0 { http2.end_line(line) }
         Net.close(move socket)
     }
+
     pub fn can_be_used(self) -> bool {
         if self.line != 0 {
             return self.reusable &&
@@ -1700,7 +1765,9 @@ impl Connection {
         }
         self.reusable && self.body.ended() && self.raw_at == self.raw_end
     }
+
     pub fn uses_http2(self) -> bool { self.line != 0 }
+
     fn write_head(self, call: Call, length: Option<u64>, mut out: String)
         needs Alloc
         fails HttpError
@@ -1722,6 +1789,7 @@ impl Connection {
         }
         out.push_str("\r\n")
     }
+
     pub fn start(mut self, call: Call) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError
@@ -1746,6 +1814,7 @@ impl Connection {
         if sent is Err(_) { self.reusable = false }
         response
     }
+
     fn send_and_listen(mut self, head: [u8], body: [u8])
         needs Net, Io
         fails IoError
@@ -1767,6 +1836,7 @@ impl Connection {
         )?
         if !is_whole { fail BrokenPipe }
     }
+
     fn expect_silence(mut self)
         needs Net, Io
         fails IoError, HttpError
@@ -1785,6 +1855,7 @@ impl Connection {
             Err(e @ IoError) => fail e
         }
     }
+
     fn start_on_stream(mut self, call: Call) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError
@@ -1796,6 +1867,7 @@ impl Connection {
         if outcome is Err(_) { self.reusable = false }
         outcome?
     }
+
     fn begin_stream(self, call: Call, target: str) -> Option<usize> {
         let (host, line) = (self.host.all(), self.line)
         let scheme = if self.secure { "https" } else { "http" }
@@ -1813,6 +1885,7 @@ impl Connection {
         })
         Some(asking.place)
     }
+
     fn ask_on_stream(mut self, call: Call, target: str) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError
@@ -1847,6 +1920,7 @@ impl Connection {
             body: []
         }
     }
+
     fn read_stream(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError, HttpError
@@ -1874,6 +1948,7 @@ impl Connection {
             outcome?
         }
     }
+
     fn go_on(mut self)
         needs Net, Io
         fails IoError, HttpError
@@ -1901,6 +1976,7 @@ impl Connection {
         if n == 0 { fail Ended }
         self.raw_end += n
     }
+
     fn receive_head(mut self, head_only: bool) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError
@@ -1951,6 +2027,7 @@ impl Connection {
             }
         }
     }
+
     pub fn read(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError, HttpError
@@ -1985,6 +2062,7 @@ impl Connection {
             self.raw_end = n
         }
     }
+
     pub fn exchange(mut self, call: Call) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError
@@ -2003,6 +2081,7 @@ impl Connection {
             }
         }
     }
+
     fn collect(mut self, call: Call) -> Response
         needs Net, Io, Alloc
         fails IoError, HttpError

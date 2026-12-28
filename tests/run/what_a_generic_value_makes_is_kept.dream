@@ -5,6 +5,7 @@ trait Named {
 
 trait Part: Owned {
     fn size(self) -> usize
+
     fn copy(self) -> any Part
         needs Alloc
 }
@@ -19,6 +20,7 @@ impl Named for str {
 
 impl Part for Vec<u8> {
     fn size(self) -> usize { self.len }
+
     fn copy(self) -> any Part
         needs Alloc
     {

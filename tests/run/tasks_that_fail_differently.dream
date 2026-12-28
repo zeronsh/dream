@@ -13,6 +13,7 @@ impl<E> Runner<E> {
         self.runs += 1
         body() catch e { self.failed.push(move e) }
     }
+
     fn end(mut self)
         fails E
     {

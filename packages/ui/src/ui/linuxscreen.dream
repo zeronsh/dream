@@ -13,7 +13,9 @@ use ui.pane.{Pane, Rank, Shortcut, shortcuts_in}
 use std.alloc.in_heap
 use std.rt.{args, map_memory, panic}
 use ui.{Area, Place, Size}
-use ui.window.{Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Pick, State, Waiting, Wish, take}
+use ui.window.{
+    Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Pick, State, Waiting, Wish, take
+}
 use ui.shelf.Shelf
 use std.sys
 use std.task.{

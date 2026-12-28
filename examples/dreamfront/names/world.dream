@@ -65,12 +65,15 @@ impl Entry {
             exported: 0
         }
     }
+
     pub fn has(self, spaces: u8) -> bool {
         self.spaces() & spaces != 0
     }
+
     pub fn is_empty(self) -> bool {
         self.spaces() == 0
     }
+
     pub fn spaces(self) -> u8 {
         var all = 0u8
         if self.kind.is_some() { all |= TYPE }
@@ -79,6 +82,7 @@ impl Entry {
         if self.variant.is_some() { all |= VARIANT }
         all
     }
+
     pub fn only_exported(self) -> Entry {
         var e = self
         if e.exported & TYPE == 0 { e.kind = DefId.none() }

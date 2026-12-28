@@ -11,7 +11,10 @@ use std.jni.{Java, Object, Own, begin, cast, code_at, enter, jni, keep}
 use ui.pane.{Pane, Shortcut, shortcuts_in, way_out_of}
 use std.rt.{map_memory, panic, write_pending_output}
 use ui.{Area, Place, Size}
-use ui.window.{Board, Button, Choice, Clip, Edit, Event, Held, Key, Margins, Menu, Phase, Pick, Press, ScreenError, State, Waiting, Wish, take}
+use ui.window.{
+    Board, Button, Choice, Clip, Edit, Event, Held, Key, Margins, Menu, Phase, Pick, Press,
+    ScreenError, State, Waiting, Wish, take
+}
 use std.sync.{end_turn, take_turn}
 use std.sys
 use std.task.{forget_fd, is_cancelled, now_nanos, wait_ready, wait_ready_within}
@@ -63,6 +66,7 @@ foreign "android"
     }
 
     fn ALooper_forThread() -> usize
+
     fn ALooper_addFd(
         looper: usize,
         file: i32,
@@ -71,6 +75,7 @@ foreign "android"
         code: usize,
         data: usize
     ) -> i32
+
     fn AChoreographer_getInstance() -> usize
     fn AChoreographer_postFrameCallback64(from: usize, code: usize, data: usize)
     fn ANativeWindow_getWidth(window: usize) -> i32
@@ -103,6 +108,7 @@ foreign "android"
     fn AHardwareBuffer_allocate(what: ptr<Described>, into: ptr<usize>) -> i32
     fn AHardwareBuffer_release(buffer: usize)
     fn AHardwareBuffer_describe(buffer: usize, into: ptr<Described>)
+
     fn AHardwareBuffer_lock(
         buffer: usize,
         usage: u64,
@@ -110,6 +116,7 @@ foreign "android"
         part: usize,
         into: ptr<usize>
     ) -> i32
+
     fn AHardwareBuffer_unlock(buffer: usize, fence: ptr<i32>) -> i32
     fn ASurfaceControl_createFromWindow(window: usize, name: CStr) -> usize
     fn ASurfaceControl_release(control: usize)
@@ -1506,6 +1513,7 @@ impl Answering {
             _ => max(which, 0) as usize
         })
     }
+
     fn onDismiss(self, dialog: view DialogInterface) { answer_with(self.way_out as usize) }
 }
 
@@ -1803,6 +1811,7 @@ struct Typing {}
 
 impl Typing {
     fn onCheckIsTextEditor(self) -> bool { with(|mut a| a.pane.takes_text) }
+
     fn onCreateInputConnection(
         self,
         this: view Typist,
@@ -1854,11 +1863,13 @@ impl Writing {
         write_text(text)
         true
     }
+
     fn setComposingText(self, text: String, spot: i32) -> bool {
         compose(text)
         ring(files().0)
         true
     }
+
     fn finishComposingText(self) -> bool
         needs Alloc
     {
@@ -1866,14 +1877,17 @@ impl Writing {
         if text != "" { write_text(text) }
         true
     }
+
     fn deleteSurroundingText(self, before: i32, after: i32) -> bool {
         for _ in 0..min(max(before, 0), 4096) { tell(Edit { what: DeleteBack, selects: false }) }
         for _ in 0..min(max(after, 0), 4096) { tell(Edit { what: DeleteForward, selects: false }) }
         true
     }
+
     fn deleteSurroundingTextInCodePoints(self, before: i32, after: i32) -> bool {
         self.deleteSurroundingText(before, after)
     }
+
     fn performEditorAction(self, action: i32) -> bool {
         write_text("\n")
         true

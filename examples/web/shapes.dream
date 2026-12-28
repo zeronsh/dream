@@ -47,6 +47,7 @@ impl Scene {
         }
         Scene { move bubbles }
     }
+
     fn hear(mut self, event: Event)
         needs Alloc
     {
@@ -66,6 +67,7 @@ impl Scene {
             _ => {}
         }
     }
+
     fn step(mut self, frame: Frame) {
         let dt = frame.step
         let calm = 1.0 - min(1.0, 0.35 * dt)
@@ -90,6 +92,7 @@ impl Scene {
         self.rings.retain(|r| r.age < 0.9)
         if frame.number % 2 == 0 && self.trail.len > 0 { self.trail.remove(0) }
     }
+
     fn draw(self, frame: Frame)
         needs Canvas, Alloc
     {

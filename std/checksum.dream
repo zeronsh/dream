@@ -675,6 +675,7 @@ impl Sha256 {
             total: 0
         }
     }
+
     pub fn add(mut self, data: [u8]) {
         assert self.used < 64
         self.total += data.len as u64
@@ -693,6 +694,7 @@ impl Sha256 {
         self.block[..data.len - i].copy_from(data[i..])
         self.used = data.len - i
     }
+
     pub fn finish(self) -> [u8; 32] {
         var last = self
         let bits = self.total *% 8

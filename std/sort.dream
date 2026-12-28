@@ -1663,11 +1663,13 @@ struct Packed<R> {
 impl<R: Beside> Packed<R> {
     @inline
     fn address(self) -> usize { (self.at & PACKED_ADDRESS) as usize }
+
     @inline
     fn bytes(self) -> [u8] {
         let (address, len) = unpacked(self.at)
         slice_from_raw(int_to_ptr<u8>(address), len)
     }
+
     @inline
     fn is_before(self, other: Packed<R>) -> bool {
         match self.bytes().cmp(other.bytes()) {
@@ -2046,10 +2048,12 @@ impl<K: Lane> Turn<K> {
         let is_negative = simd_lt(lanes, simd_xor(lanes, lanes))
         simd_xor(lanes, simd_and(is_negative, simd_splat(K.greatest())))
     }
+
     @inline
     fn into<const N: usize>(self, lanes: Simd<K, N>) -> Simd<K, N> {
         simd_xor(self.folded(lanes), simd_splat(self.flip))
     }
+
     @inline
     fn back<const N: usize>(self, lanes: Simd<K, N>) -> Simd<K, N> {
         self.folded(simd_xor(lanes, simd_splat(self.flip)))
@@ -2120,10 +2124,12 @@ impl<K: Lane, const N: usize> Two<K, N> {
         let both = ordered(self.a, self.b)
         Two { a: settle_lanes(both.a), b: settle_lanes(both.b) }
     }
+
     @inline
     fn sorted(self) -> Two<K, N> {
         Two { a: sort_lanes(self.a), b: reversed(sort_lanes(self.b)) }.settled()
     }
+
     @inline
     fn reversed(self) -> Two<K, N> { Two { a: reversed(self.b), b: reversed(self.a) } }
 }
@@ -2134,11 +2140,13 @@ impl<K: Lane, const N: usize> Four<K, N> {
         let (first, second) = (ordered(a.a, b.a), ordered(a.b, b.b))
         Four { a: Two { a: first.a, b: second.a }, b: Two { a: first.b, b: second.b } }
     }
+
     @inline
     fn settled(self) -> Four<K, N> {
         let halves = Four.of(self.a, self.b)
         Four { a: halves.a.settled(), b: halves.b.settled() }
     }
+
     @inline
     fn sorted(self) -> Four<K, N> {
         Four { a: self.a.sorted(), b: self.b.sorted().reversed() }.settled()
@@ -2439,6 +2447,7 @@ impl<T> [T] {
         assume sorted(self)
         assume permutation(old(self), self)
     }
+
     @never_loses("T")
     pub fn sort_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
@@ -2458,6 +2467,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+
     @never_loses("T")
     pub fn sort_by_key<K: Ord>(mut self, key: fn(x: T) -> K from x)
         ensures permutation(old(self), self)
@@ -2473,6 +2483,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+
     @never_loses("T")
     pub fn sort_unstable_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
@@ -2488,6 +2499,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+
     @never_loses("T")
     pub fn sort_unstable(mut self)
         where T: Ord
@@ -2502,6 +2514,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+
     @checked
     @never_loses("T")
     pub fn select(mut self, index: usize)
@@ -2517,6 +2530,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+
     @never_loses("T")
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
         ensures permutation(old(self), self)
@@ -2530,6 +2544,7 @@ impl<T> [T] {
         assume permutation(old(self), self)
         if left < n { left } else { n }
     }
+
     pub fn is_sorted(self) -> bool
         where T: Ord
         ensures result == sorted(self)
@@ -2541,6 +2556,7 @@ impl<T> [T] {
         }
         true
     }
+
     pub fn binary_search(self, wanted: T) -> Option<usize>
         where T: Ord
         requires sorted(self)
@@ -2550,6 +2566,7 @@ impl<T> [T] {
         let i = self.lower_bound(|x| x < wanted)
         if i < self.len && self[i] == wanted { Some(i) } else { None }
     }
+
     pub fn lower_bound(self, before: fn(T) -> bool) -> usize
         ensures result <= self.len
     {
@@ -2963,6 +2980,7 @@ impl Answers {
         }
         self.given[at]
     }
+
     fn change(mut self) -> bool {
         var n = self.asked
         self.asked = 0

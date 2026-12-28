@@ -3,6 +3,7 @@ fn mixed() -> usize {
     let b: u8 = a
     (a +% 100) as usize + b as usize
 }
+
 fn main()
     needs Out
 {

@@ -144,26 +144,36 @@ impl Entry {
 
     @inline
     pub fn path(self) -> [u8] { self.whole }
+
     @inline
     pub fn name(self) -> [u8] {
         slice_from_raw(slice_ptr(self.whole).add(self.start), self.whole.len -% self.start)
     }
+
     @inline
     pub fn depth(self) -> usize { self.deep }
+
     @inline
     pub fn kind(self) -> Kind { self.sort }
+
     @inline
     pub fn is_folder(self) -> bool { self.sort is Folder }
+
     @inline
     pub fn explicit(self) -> bool { self.given }
+
     @inline
     pub fn through_link(self) -> bool { self.linked }
+
     @inline
     pub fn inode(self) -> u64 { self.number }
+
     @inline
     pub fn id(self) -> u64 { self.own }
+
     @inline
     pub fn folder(self) -> u64 { self.parent }
+
     @inline
     pub fn order(self) -> u64 { self.rank }
 
@@ -321,12 +331,15 @@ impl Alloc for Kept {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         int_to_ptr<Arena>(self.arena).place().alloc(size, align)
     }
+
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         int_to_ptr<Arena>(self.arena).place().grow(p, old, new, align)
     }
+
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         int_to_ptr<Arena>(self.arena).place().free(p, size, align)
     }
+
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         int_to_ptr<Arena>(self.arena).place().alloc_zeroed(size, align)
     }
@@ -403,11 +416,15 @@ impl Bytes {
         self.at = at
         self.room = room
     }
+
     fn free(self) { if self.room > 0 { unmap_memory(self.at, self.room) } }
+
     @inline
     fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
+
     @inline
     fn view_of(self, len: usize) -> [u8] { slice_from_raw(self.start(), len) }
+
     @inline
     fn put(mut self, name: [u8]) {
         self.reserve(self.len +% name.len +% 1)
@@ -846,11 +863,13 @@ impl Walk {
     {
         self.roots.len + self.raw_roots.len
     }
+
     fn root_path(self, i: usize) -> [u8]
         requires i < self.roots.len + self.raw_roots.len
     {
         if i < self.roots.len { self.roots[i].bytes() } else { self.raw_roots[i - self.roots.len] }
     }
+
     fn reads_rules(self) -> bool {
         self.dot_ignore || self.git_ignore || self.git_exclude || self.custom_names.len > 0
     }

@@ -5,9 +5,11 @@ trait Gives {
     fn give(self) -> [Channel<str>] from (self, Alloc)
         needs Alloc
 }
+
 trait Lends { fn lend(self) -> view Channel<str> from self }
 struct Has { all: [Channel<str>] }
 struct One { c: Channel<str> }
+
 impl Gives for Has {
     fn give(self) -> [Channel<str>]
         needs Alloc
@@ -15,6 +17,7 @@ impl Gives for Has {
         self.all
     }
 }
+
 impl Lends for One { fn lend(self) -> view Channel<str> { self.c } }
 
 fn channels() -> [Channel<str>]
@@ -24,6 +27,7 @@ fn channels() -> [Channel<str>]
     all.push(Channel.new(4))
     all.leak()
 }
+
 fn text() -> String
     needs Alloc
 {
@@ -36,17 +40,20 @@ fn unsaid<X: Gives>(x: X, v: str)
     let c = x.give()[0]
     c.send(v) else {}
 }
+
 fn unsaid_of_one<X: Lends>(x: X, v: str)
     needs Io
 {
     x.lend().send(v) else {}
 }
+
 fn said<X: Gives>(x: X from (v, Alloc), v: str)
     needs Alloc, Io
 {
     let c = x.give()[0]
     c.send(v) else {}
 }
+
 fn part(x: Has from v, v: str)
     needs Io
 {
@@ -61,6 +68,7 @@ fn a_local()
     let own = text()
     said(Has { all }, own[..])
 }
+
 fn an_arena()
     needs Alloc, Io
 {
@@ -68,6 +76,7 @@ fn an_arena()
     provide Alloc = Arena.new(1000)
     said(Has { all }, text().leak())
 }
+
 fn without_a_bound()
     needs Alloc, Io
 {
@@ -75,6 +84,7 @@ fn without_a_bound()
     provide Alloc = Arena.new(1000)
     part(Has { all }, text().leak())
 }
+
 fn that_live_equally_long()
     needs Alloc, Io
 {
@@ -82,4 +92,5 @@ fn that_live_equally_long()
     said(Has { all }, text().leak())
     part(Has { all }, "a constant")
 }
+
 fn main() {}

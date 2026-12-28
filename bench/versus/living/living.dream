@@ -8,6 +8,7 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         self.state
     }
+
     fn roll(mut self, sides: u64) -> u64
         requires sides > 0
     {

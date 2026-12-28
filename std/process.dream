@@ -86,6 +86,7 @@ impl Signal {
         }
         if self is Another(number) { number } else { 0 }
     }
+
     pub fn from_number(number: i32) -> Signal {
         let usual = sys.signal_as_on_linux(max(number, 0) as usize)
         for (signal, known) in NUMBERS { if known == usual { return signal } }
@@ -101,6 +102,7 @@ pub enum Ending {
 
 impl Ending {
     pub fn is_good(self) -> bool { self == Code(0) }
+
     pub fn as_code(self) -> i32 {
         match self { Code(code) => code, Signal(number) => 128 + number }
     }
@@ -160,10 +162,12 @@ impl Child {
         if number == 3 { panic("this child has no screen: start it with `Proc.start_on_screen`") }
         panic("the {NAMES[number]} of this child is no open pipe: start it with `Piped`")
     }
+
     fn end(self, number: usize) -> view File {
         self.check_end(number)
         slice_ptr(self.held.ends).add(number).cast<File>().peek()
     }
+
     fn take_end(mut self, number: usize) -> File {
         self.check_end(number)
         let fd = self.held.ends[number]
@@ -191,17 +195,21 @@ impl Children {
         self.all.push(Some(held))
         self.all.len - 1
     }
+
     pub fn len(self) -> usize { self.all.iter().filter(|c| c is Some(_)).count() }
+
     pub fn id(self, place: usize) -> u32 {
         let held = self.all[place] else { panic("no child is kept at {place}") }
         sys.id_of_child(held.number)
     }
+
     pub fn take(mut self, place: usize) -> Option<Child> {
         if place >= self.all.len { return None }
         let held = self.all[place]?
         self.all[place] = None
         Some(Child { held })
     }
+
     pub fn stop(move self, grace: Duration = seconds(5))
         needs Proc
     {
@@ -226,11 +234,14 @@ impl Children {
 pub service Proc {
     fn id() -> u32
     fn exit(code: i32) -> never
+
     fn folder() -> String
         needs Alloc
         fails IoError
+
     fn enter(path: str)
         fails IoError
+
     fn start_raw(
         command: [[u8]],
         input: Stream = Shared,
@@ -243,6 +254,7 @@ pub service Proc {
     ) -> Child
         needs Alloc
         fails IoError
+
     fn start(
         command: [str],
         input: Stream = Shared,
@@ -258,6 +270,7 @@ pub service Proc {
     {
         Proc.start_raw(raw_words(command), input, out, err, folder, environment, group, files)?
     }
+
     fn start_on_screen(
         command: [str],
         rows: usize = 24,
@@ -267,13 +280,17 @@ pub service Proc {
     ) -> Child
         needs Alloc
         fails IoError
+
     fn read_screen(child: Child, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
+
     fn write_screen(child: Child, from: [u8])
         fails IoError
+
     fn resize_screen(child: Child, rows: usize, columns: usize)
         fails IoError
+
     fn capture(
         command: [[u8]],
         input: [u8] = [],
@@ -283,6 +300,7 @@ pub service Proc {
     ) -> Captured
         needs Alloc
         fails IoError
+
     fn run(
         command: [str],
         input: str = "",
@@ -301,23 +319,30 @@ pub service Proc {
             err: String.from_utf8(move done.err) else { fail NotText }
         }
     }
+
     fn become(command: [str], folder: str = ".", environment: Environment = Same)
         needs Alloc
         fails IoError
+
     fn wait_in_full(move child: Child) -> (Ending, Usage)
         fails IoError
+
     fn wait(move child: Child) -> Ending
         fails IoError
     {
         Proc.wait_in_full(move child)?.0
     }
+
     fn wait_within(mut child: Child, limit: Duration) -> Option<Ending>
         fails IoError
+
     fn wait_for_any(mut children: Children, limit: Duration = Duration.MAX) -> Option<usize>
         needs Alloc
         fails IoError
+
     fn tell(child: Child, signal: Signal)
         fails IoError
+
     fn stop(move child: Child, grace: Duration = seconds(5)) -> Ending
     fn leave(move child: Child)
     fn on_terminal(stream: usize) -> bool { false }
@@ -586,11 +611,14 @@ impl Ends {
             }
         }
     }
+
     fn close_theirs(self) { if self.is_new { sys.close(self.theirs) } }
+
     fn close(self) {
         self.close_theirs()
         if self.ours is Some(fd) { sys.close(fd) }
     }
+
     fn number(self) -> i32 { if self.ours is Some(fd) { fd as i32 } else { CLOSED } }
 }
 
@@ -708,6 +736,7 @@ impl Held {
         }
         if self.ended is Some((ending, _)) { Some(ending) } else { None }
     }
+
     fn stop_watching(mut self) {
         close_file(self.watch)
         self.watch = CLOSED
@@ -779,6 +808,7 @@ impl Exchange {
             takes_more = seen[2] >> 48 != 0
         }
     }
+
     fn send(self, rest: [u8]) -> usize
         fails IoError
     {
@@ -1043,6 +1073,7 @@ fn begin_child(
 impl Proc for OsProc {
     fn id(self) -> u32 { sys.process_id() }
     fn exit(self, code: i32) -> never { write_and_exit(code) }
+
     fn folder(self) -> String
         needs Alloc
         fails IoError
@@ -1052,13 +1083,16 @@ impl Proc for OsProc {
         let n = retrying(|| sys.current_folder(into, LONGEST_PATH))?
         String.from_utf8(place.filled(n - 1).to_vec()) else { fail NotText }
     }
+
     fn enter(self, path: str)
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
         on_path(path.bytes(), || sys.enter_folder(buffer.address()))?
     }
+
     fn on_terminal(self, stream: usize) -> bool { sys.is_terminal(stream) }
+
     fn usage(self) -> Usage {
         var used = [0u64; 18]
         let at = addr_of_mut(mut used)
@@ -1067,6 +1101,7 @@ impl Proc for OsProc {
         if !on_freebsd() { return usage }
         Usage { peak_memory: max(usage.peak_memory, sys.own_memory()), ..usage }
     }
+
     fn memory(self) -> u64 {
         if on_bsd() || on_windows() { return sys.own_memory() }
         var room: Space<u8, 4096> = Space.new()
@@ -1075,6 +1110,7 @@ impl Proc for OsProc {
         if on_arm() { return kilobytes_after(text, "VmRSS:").or(0) }
         text.split(" ").nth(1).or("").to_u64().or(0) * 4096
     }
+
     fn start_raw(
         self,
         command: [[u8]],
@@ -1091,6 +1127,7 @@ impl Proc for OsProc {
     {
         begin_child(command, input, out, err, folder, environment, group, false, files)?
     }
+
     fn start_on_screen(
         self,
         command: [str],
@@ -1142,6 +1179,7 @@ impl Proc for OsProc {
         let ends = [CLOSED, CLOSED, CLOSED, ours as i32]
         Child { held: Held { number: number as usize, leads: true, ends } }
     }
+
     fn read_screen(self, child: Child, mut into: [u8]) -> usize
         fails IoError
     {
@@ -1166,6 +1204,7 @@ impl Proc for OsProc {
             }
         }
     }
+
     fn write_screen(self, child: Child, from: [u8])
         fails IoError
     {
@@ -1184,6 +1223,7 @@ impl Proc for OsProc {
             }
         }
     }
+
     fn resize_screen(self, child: Child, rows: usize, columns: usize)
         fails IoError
     {
@@ -1194,6 +1234,7 @@ impl Proc for OsProc {
             sys.resize_screen(fd, rows, columns)
         })?
     }
+
     fn capture(
         self,
         command: [[u8]],
@@ -1241,6 +1282,7 @@ impl Proc for OsProc {
             }
         }
     }
+
     fn become(self, command: [str], folder: str, environment: Environment)
         needs Alloc
         fails IoError
@@ -1255,6 +1297,7 @@ impl Proc for OsProc {
         if at.load().step is Running && plan.folder != 0 { self.enter(before)? }
         explain_failure(at.load(), error, words, folder)?
     }
+
     fn wait_in_full(self, move child: Child) -> (Ending, Usage)
         fails IoError
     {
@@ -1271,11 +1314,13 @@ impl Proc for OsProc {
             }
         }
     }
+
     fn wait_within(self, mut child: Child, limit: Duration) -> Option<Ending>
         fails IoError
     {
         child.held.look(nanos_of(limit))?
     }
+
     fn wait_for_any(self, mut children: Children, limit: Duration) -> Option<usize>
         needs Alloc
         fails IoError
@@ -1320,6 +1365,7 @@ impl Proc for OsProc {
             }
         }
     }
+
     fn tell(self, child: Child, signal: Signal)
         fails IoError
     {
@@ -1327,12 +1373,14 @@ impl Proc for OsProc {
         if ended is Some(_) { fail NotFound }
         retrying(|| sys.tell_process(number, leads, signal.number() as usize))?
     }
+
     fn stop(self, move child: Child, grace: Duration) -> Ending {
         var Child { held } = move child
         close_ends(held)
         if held.ended is Some((ending, _)) { return ending }
         finish(mut held, nanos_of(grace)).0
     }
+
     fn leave(self, move child: Child) {
         var Child { held } = move child
         close_ends(held)

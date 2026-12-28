@@ -187,6 +187,7 @@ impl Ring {
         self.keep()
         true
     }
+
     fn keep(mut self) {
         var wish = [0xffff_ffffu64, self.fd as u64]
         let at = addr_of_mut(mut wish)
@@ -194,6 +195,7 @@ impl Ring {
         self.place = at.load()[0] as u32 as usize
         self.is_kept = BY_ITS_PLACE
     }
+
     pub fn close(mut self) {
         if on_wasm() || on_bsd() { return }
         if self.is_kept != 0 {
@@ -207,9 +209,11 @@ impl Ring {
         self.entries = 0
         self.queues = 0
     }
+
     fn waiting_entries(self) -> u32 {
         self.tail -% atomic_load(self.taken)
     }
+
     pub fn submit(mut self, request: Request, owner: usize) {
         if request.then_sync && request.code == WRITE_PARTS && request.extra != AT_ITS_PLACE {
             var both = request.again()
@@ -224,11 +228,13 @@ impl Ring {
             self.add(Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }, owner | 1, 0)
         }
     }
+
     @cold
     @noinline
     fn make_room(mut self) {
         while self.waiting_entries() > self.entry_mask { self.enter(0, 0) }
     }
+
     pub fn submit_both(mut self, first: Request, second: Request, owner: usize) {
         while self.waiting_entries() + 1 > self.entry_mask { self.enter(0, 0) }
         var whole = first.again()
@@ -236,6 +242,7 @@ impl Ring {
         self.add(whole, owner, FOLLOWED | QUIET)
         self.add(second, owner | 1, 0)
     }
+
     fn add(mut self, request: Request, owner: usize, link: u32) {
         if self.waiting_entries() > self.entry_mask { self.make_room() }
         let entry = int_to_ptr<u64>(self.entries + (self.tail & self.entry_mask) as usize * 64)
@@ -255,12 +262,15 @@ impl Ring {
         atomic_store(self.filled, self.tail)
         if link == 0 && self.waiting_entries() >= self.share { self.hand_over() }
     }
+
     @cold
     @noinline
     fn hand_over(mut self) { self.enter(0, 0) }
+
     pub fn cancel(mut self, owner: usize, asker: usize) {
         self.submit(Request { code: CANCEL, fd: NO_FD, at: owner }, asker)
     }
+
     @inline
     pub fn next(mut self) -> Option<Completion> {
         if self.head == atomic_load(self.posted) { return None }
@@ -271,6 +281,7 @@ impl Ring {
         atomic_store(self.seen, self.head)
         Some(found)
     }
+
     pub fn exchange(mut self, limit: u64, under_way: usize) {
         self.share = if under_way >= MANY { SHARE } else { NO_SHARES }
         let arrived = self.head != atomic_load(self.posted)
@@ -282,6 +293,7 @@ impl Ring {
             self.enter(0, 0)
         }
     }
+
     fn enter(mut self, wanted: usize, limit: u64) {
         if on_wasm() || on_bsd() { return }
         let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
@@ -328,31 +340,38 @@ impl Request {
     @inline
     @internal
     pub fn fits_ring(self) -> bool { !on_windows() && self.code <= LAST_OF_RING }
+
     @inline
     @internal
     pub fn gives_back(self) -> bool { self.code == REMOVE }
+
     @inline
     @internal
     pub fn waits_for_others(self) -> bool {
         (self.code == READ || self.code == WRITE) && self.extra == AT_ITS_PLACE
     }
+
     @inline
     @internal
     pub fn goes_on(self) -> bool {
         self.extra == AT_ITS_PLACE && (self.waits_for_others() || self.code == WRITE_PARTS)
     }
+
     @inline
     @internal
     pub fn syncs(self) -> bool { self.then_sync || self.code == SYNC }
+
     @inline
     @internal
     pub fn names_a_path(self) -> bool {
         self.code >= SET_OWNER && self.code < MAKE_HOLE || self.code == CLONE
     }
+
     @internal
     pub fn act(self) -> isize {
         if self.code >= SET_OWNER { self.rarely() } else { self.directly() }
     }
+
     @internal
     @inline
     pub fn directly(self) -> isize {
@@ -404,6 +423,7 @@ impl Request {
         let synced = sys.sync_data(fd)
         if synced < 0 { synced } else { written }
     }
+
     @internal
     @noinline
     pub fn rarely(self) -> isize {
@@ -424,6 +444,7 @@ impl Request {
             _ => panic("an operation without a system call")
         }
     }
+
     @internal
     pub fn attempt(self) -> isize {
         let fd = self.fd as usize
@@ -441,11 +462,13 @@ impl Request {
             if result != sys.INTERRUPTED { return result }
         }
     }
+
     @internal
     pub fn from_memory(self) -> Option<isize> {
         let n = self.of_what_is_held()
         if n < 0 { None } else { Some(n) }
     }
+
     @internal
     pub fn of_what_is_held(self) -> isize {
         if self.code != READ || self.len > LONGEST_AT_ONCE || !sys.reads_what_is_held() {
@@ -455,6 +478,7 @@ impl Request {
         let is_enough = n == self.len as isize || self.extra == AT_ITS_PLACE && n >= 0
         if is_enough || n < 0 { n } else { sys.again() }
     }
+
     @internal
     pub fn at_length(self) -> isize {
         let fd = self.fd as usize
@@ -472,12 +496,15 @@ impl Request {
             if result != sys.INTERRUPTED { return result }
         }
     }
+
     pub fn may_block(self) -> bool {
         self.code == ACCEPT || self.code == CONNECT || sys.sends_block() && self.writes()
     }
+
     pub fn leaves_nothing(self, count: usize) -> bool {
         (self.code == RECEIVE || self.code == SEND) && count < self.len
     }
+
     @internal
     @inline
     pub fn met_another(self) -> bool {
@@ -486,6 +513,7 @@ impl Request {
             self.code != CONNECT &&
             sys.is_ready(self.fd as usize, self.writes())
     }
+
     pub fn writes(self) -> bool {
         self.code == SEND || self.code == SEND_MESSAGE || self.code == CONNECT
     }

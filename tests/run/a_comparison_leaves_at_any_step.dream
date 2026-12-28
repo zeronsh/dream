@@ -5,6 +5,7 @@ struct Wide { name: String, key: u64, place: usize, extra: [u64; 3] }
 trait Card {
     fn made(key: u64, place: usize) -> Self
         needs Alloc
+
     fn key(self) -> u64
     fn place(self) -> usize
 }
@@ -15,9 +16,11 @@ impl Card for Wide {
     {
         Wide { name: "n{key}", key, place, extra: [key, key + 1, key + 2] }
     }
+
     fn key(self) -> u64 {
         if self.name.len > 1 && self.extra[2] == self.key + 2 { self.key } else { 0 }
     }
+
     fn place(self) -> usize { self.place }
 }
 
@@ -27,6 +30,7 @@ impl Card for Vec<u64> {
     {
         [key, place as u64]
     }
+
     fn key(self) -> u64 { self[0] }
     fn place(self) -> usize { self[1] as usize }
 }
@@ -37,6 +41,7 @@ impl Card for Box<(u64, usize)> {
     {
         Box.new((key, place))
     }
+
     fn key(self) -> u64 { self.0 }
     fn place(self) -> usize { self.1 }
 }

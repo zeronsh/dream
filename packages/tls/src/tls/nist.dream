@@ -50,11 +50,13 @@ fn without_lowest(x: [u64; 4]) -> [u64; 4] {
 impl Field<4> for Prime256 {
     @inline
     fn unit(self) -> [u64; 4] { [1, 0xffff_ffff_0000_0000, u64.MAX, 0xffff_fffe] }
+
     @inline
     fn add(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         let (sum, over) = sum_of_four(a, b)
         less_prime(sum, over)
     }
+
     @inline
     fn sub(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         let (x, b0) = a[0].overflowing_sub(b[0])
@@ -63,6 +65,7 @@ impl Field<4> for Prime256 {
         let (w, b3) = a[3].borrowing_sub(b[3], b2)
         more_prime([x, y, z, w], b3 as u64)
     }
+
     @inline
     fn times(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         var t = [0u64; 4]
@@ -88,6 +91,7 @@ impl Field<4> for Prime256 {
         }
         less_prime(t, top)
     }
+
     @inline
     fn squared(self, a: [u64; 4]) -> [u64; 4] {
         let (lower, upper) = square_of_four(a)
@@ -96,14 +100,17 @@ impl Field<4> for Prime256 {
         let (sum, over) = sum_of_four(low, upper)
         less_prime(sum, over)
     }
+
     fn enter(self, x: [u64; 4]) -> [u64; 4] {
         self.times(x, [3, 0xffff_fffb_ffff_ffff, 0xffff_ffff_ffff_fffe, 0x0000_0004_ffff_fffd])
     }
+
     fn leave(self, x: [u64; 4]) -> [u64; 4] {
         var low = x
         for _ in 0..4 { low = without_lowest(low) }
         less_prime(low, 0)
     }
+
     fn is_below(self, x: [u64; 4]) -> bool {
         let (_, b0) = x[0].overflowing_sub(u64.MAX)
         let (_, b1) = x[1].borrowing_sub(0xffff_ffff, b0)
@@ -111,6 +118,7 @@ impl Field<4> for Prime256 {
         let (_, b3) = x[3].borrowing_sub(TOP, b2)
         b3
     }
+
     fn inverse_of(self, x: [u64; 4]) -> [u64; 4] {
         self.enter(self.enter(inverse_in_steps(x, [u64.MAX, 0xffff_ffff, 0, TOP], 1)))
     }
@@ -576,6 +584,7 @@ impl Draws {
         draws.stir(1, about)
         draws
     }
+
     fn stir(mut self, mark: u8, about: [u8]) {
         let size = self.kind.size()
         var h = Hmac.new(self.kind, self.key[..size])
@@ -585,12 +594,14 @@ impl Draws {
         self.key[..size].copy_from(h.finish().bytes())
         self.step()
     }
+
     fn step(mut self) {
         let size = self.kind.size()
         var h = Hmac.new(self.kind, self.key[..size])
         h.add(self.value[..size])
         self.value[..size].copy_from(h.finish().bytes())
     }
+
     fn next(mut self, mut into: [u8]) {
         if self.asked { self.stir(0, []) }
         self.asked = true
@@ -612,6 +623,7 @@ pub enum NistCurve {
 
 impl NistCurve {
     pub fn size(self) -> usize { if self is P256 { 32 } else { 48 } }
+
     pub fn public_of(self, secret: [u8], mut into: [u8]) -> bool {
         if into.len != self.size() * 2 + 1 { return false }
         match self {
@@ -619,6 +631,7 @@ impl NistCurve {
             P384 => LARGER.public_of(secret, mut into)
         }
     }
+
     pub fn shared_with(self, secret: [u8], public: [u8], mut into: [u8]) -> bool {
         if into.len != self.size() { return false }
         match self {
@@ -626,12 +639,14 @@ impl NistCurve {
             P384 => LARGER.shared_with(secret, public, mut into)
         }
     }
+
     pub fn verify(self, public: [u8], digest: [u8], r: [u8], s: [u8]) -> bool {
         match self {
             P256 => SMALLER.verify(public, digest, r, s)
             P384 => LARGER.verify(public, digest, r, s)
         }
     }
+
     pub fn sign(
         self,
         secret: [u8],

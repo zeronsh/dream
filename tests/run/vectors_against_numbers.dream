@@ -5,6 +5,7 @@ impl Dice {
         self.x = self.x *% 6364136223846793005 +% 1442695040888963407
         self.x ^ self.x >> 29
     }
+
     fn number<T: Int>(mut self) -> T {
         match self.next() % 8 {
             0 => T.min_value()
@@ -15,6 +16,7 @@ impl Dice {
             _ => T.wrap_from(self.next())
         }
     }
+
     fn vector<T: Int, const N: usize>(mut self) -> Simd<T, N> {
         var xs = [T.wrap_from(0); N]
         for i in 0..N { xs[i] = self.number() }

@@ -246,6 +246,7 @@ impl Style {
         self.format.text.free()
         self.format.pieces.free()
     }
+
     pub fn of(text: [u8]) -> Style
         needs Alloc
     {
@@ -264,6 +265,7 @@ impl Style {
         }
         Style { digits, format: move format }
     }
+
     @inline
     pub fn put(self, mut out: Vec<u8>, x: f64)
         needs Alloc

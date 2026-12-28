@@ -23,8 +23,8 @@ enum Op {
 }
 
 use Op.{
-    Add, AddSmall, AtMost, Call, FloatAdd, FloatMul, FloatOf, Get, Give, Jump, Less, Load, Move, Mul, New, Rem,
-    Same, Set, Small, Sub, Whole
+    Add, AddSmall, AtMost, Call, FloatAdd, FloatMul, FloatOf, Get, Give, Jump, Less, Load, Move,
+    Mul, New, Rem, Same, Set, Small, Sub, Whole
 }
 
 enum Fault {
@@ -115,7 +115,11 @@ impl Machine {
                 }
                 Call => {
                     if a + WINDOW > r.len { fail TooDeep }
-                    self.frames.push(Frame { function: function as u32, pc: pc as u32, base: base as u32 })
+                    self.frames.push(Frame {
+                        function: function as u32,
+                        pc: pc as u32,
+                        base: base as u32
+                    })
                     function = s.b as usize
                     pc = 0
                     base = a
@@ -141,32 +145,117 @@ fn program() -> Vec<Function>
     needs Alloc
 {
     let main: Vec<Step> = [
-        wide(Load, 1, 0), step(Call, 1, 1, 0), step(Move, 0, 1, 0), wide(Load, 1, 1), step(Call, 1, 2, 0), step(Add, 0, 0, 1), wide(Load, 1, 2),
-        step(Call, 1, 3, 0), step(Add, 0, 0, 1), wide(Load, 1, 3), step(Call, 1, 4, 0), step(Add, 0, 0, 1), step(Give, 0, 0, 0)
+        wide(Load, 1, 0),
+        step(Call, 1, 1, 0),
+        step(Move, 0, 1, 0),
+        wide(Load, 1, 1),
+        step(Call, 1, 2, 0),
+        step(Add, 0, 0, 1),
+        wide(Load, 1, 2),
+        step(Call, 1, 3, 0),
+        step(Add, 0, 0, 1),
+        wide(Load, 1, 3),
+        step(Call, 1, 4, 0),
+        step(Add, 0, 0, 1),
+        step(Give, 0, 0, 0)
     ]
     let sieve: Vec<Step> = [
-        step(New, 1, 0, 0), wide(Small, 2, 2), wide(Small, 3, 0), wide(Small, 4, 1), wide(Small, 6, 0), step(Less, 2, 0, 0), wide(Jump, 0, 1),
-        step(Give, 3, 0, 0), step(Get, 5, 1, 2), step(Same, 5, 6, 0), wide(Jump, 0, 1), wide(Jump, 0, 8), step(AddSmall, 3, 3, 1), step(Mul, 7, 2, 2),
-        step(Less, 7, 0, 0), wide(Jump, 0, 1), wide(Jump, 0, 3), step(Set, 1, 7, 4), step(Add, 7, 7, 2), wide(Jump, 0, -6), step(AddSmall, 2, 2, 1),
+        step(New, 1, 0, 0),
+        wide(Small, 2, 2),
+        wide(Small, 3, 0),
+        wide(Small, 4, 1),
+        wide(Small, 6, 0),
+        step(Less, 2, 0, 0),
+        wide(Jump, 0, 1),
+        step(Give, 3, 0, 0),
+        step(Get, 5, 1, 2),
+        step(Same, 5, 6, 0),
+        wide(Jump, 0, 1),
+        wide(Jump, 0, 8),
+        step(AddSmall, 3, 3, 1),
+        step(Mul, 7, 2, 2),
+        step(Less, 7, 0, 0),
+        wide(Jump, 0, 1),
+        wide(Jump, 0, 3),
+        step(Set, 1, 7, 4),
+        step(Add, 7, 7, 2),
+        wide(Jump, 0, -6),
+        step(AddSmall, 2, 2, 1),
         wide(Jump, 0, -17)
     ]
     let fib: Vec<Step> = [
-        wide(Small, 1, 2), step(Less, 0, 1, 0), step(Give, 0, 0, 0), step(AddSmall, 2, 0, -1), step(Call, 2, 2, 0), step(AddSmall, 3, 0, -2),
-        step(Call, 3, 2, 0), step(Add, 0, 2, 3), step(Give, 0, 0, 0)
+        wide(Small, 1, 2),
+        step(Less, 0, 1, 0),
+        step(Give, 0, 0, 0),
+        step(AddSmall, 2, 0, -1),
+        step(Call, 2, 2, 0),
+        step(AddSmall, 3, 0, -2),
+        step(Call, 3, 2, 0),
+        step(Add, 0, 2, 3),
+        step(Give, 0, 0, 0)
     ]
     let product: Vec<Step> = [
-        step(Mul, 1, 0, 0), step(New, 2, 1, 0), step(New, 3, 1, 0), wide(Small, 4, 0), step(Less, 4, 1, 0), wide(Jump, 0, 1), wide(Jump, 0, 7),
-        step(FloatOf, 5, 4, 0), step(Set, 2, 4, 5), step(Sub, 6, 1, 4), step(FloatOf, 5, 6, 0), step(Set, 3, 4, 5), step(AddSmall, 4, 4, 1),
-        wide(Jump, 0, -10), wide(Small, 4, 0), step(FloatOf, 12, 4, 0), step(Less, 4, 0, 0), wide(Jump, 0, 2), step(Whole, 0, 12, 0), step(Give, 0, 0, 0),
-        wide(Small, 5, 0), step(Less, 5, 0, 0), wide(Jump, 0, 2), step(AddSmall, 4, 4, 1), wide(Jump, 0, -9), wide(Small, 6, 0), step(FloatOf, 7, 6, 0),
-        step(Mul, 8, 4, 0), step(Move, 9, 5, 0), step(Less, 6, 0, 0), wide(Jump, 0, 3), step(FloatAdd, 12, 12, 7), step(AddSmall, 5, 5, 1),
-        wide(Jump, 0, -13), step(Get, 10, 2, 8), step(Get, 11, 3, 9), step(FloatMul, 10, 10, 11), step(FloatAdd, 7, 7, 10), step(AddSmall, 8, 8, 1),
-        step(Add, 9, 9, 0), step(AddSmall, 6, 6, 1), wide(Jump, 0, -13)
+        step(Mul, 1, 0, 0),
+        step(New, 2, 1, 0),
+        step(New, 3, 1, 0),
+        wide(Small, 4, 0),
+        step(Less, 4, 1, 0),
+        wide(Jump, 0, 1),
+        wide(Jump, 0, 7),
+        step(FloatOf, 5, 4, 0),
+        step(Set, 2, 4, 5),
+        step(Sub, 6, 1, 4),
+        step(FloatOf, 5, 6, 0),
+        step(Set, 3, 4, 5),
+        step(AddSmall, 4, 4, 1),
+        wide(Jump, 0, -10),
+        wide(Small, 4, 0),
+        step(FloatOf, 12, 4, 0),
+        step(Less, 4, 0, 0),
+        wide(Jump, 0, 2),
+        step(Whole, 0, 12, 0),
+        step(Give, 0, 0, 0),
+        wide(Small, 5, 0),
+        step(Less, 5, 0, 0),
+        wide(Jump, 0, 2),
+        step(AddSmall, 4, 4, 1),
+        wide(Jump, 0, -9),
+        wide(Small, 6, 0),
+        step(FloatOf, 7, 6, 0),
+        step(Mul, 8, 4, 0),
+        step(Move, 9, 5, 0),
+        step(Less, 6, 0, 0),
+        wide(Jump, 0, 3),
+        step(FloatAdd, 12, 12, 7),
+        step(AddSmall, 5, 5, 1),
+        wide(Jump, 0, -13),
+        step(Get, 10, 2, 8),
+        step(Get, 11, 3, 9),
+        step(FloatMul, 10, 10, 11),
+        step(FloatAdd, 7, 7, 10),
+        step(AddSmall, 8, 8, 1),
+        step(Add, 9, 9, 0),
+        step(AddSmall, 6, 6, 1),
+        wide(Jump, 0, -13)
     ]
     let divisors: Vec<Step> = [
-        wide(Small, 1, 1), wide(Small, 2, 0), step(AtMost, 1, 0, 0), wide(Jump, 0, 1), step(Give, 2, 0, 0), step(Move, 3, 0, 0), step(Move, 4, 1, 0),
-        wide(Small, 5, 0), step(Same, 4, 5, 0), wide(Jump, 0, 4), step(Rem, 6, 3, 4), step(Move, 3, 4, 0), step(Move, 4, 6, 0), wide(Jump, 0, -6),
-        step(Add, 2, 2, 3), step(AddSmall, 1, 1, 1), wide(Jump, 0, -15)
+        wide(Small, 1, 1),
+        wide(Small, 2, 0),
+        step(AtMost, 1, 0, 0),
+        wide(Jump, 0, 1),
+        step(Give, 2, 0, 0),
+        step(Move, 3, 0, 0),
+        step(Move, 4, 1, 0),
+        wide(Small, 5, 0),
+        step(Same, 4, 5, 0),
+        wide(Jump, 0, 4),
+        step(Rem, 6, 3, 4),
+        step(Move, 3, 4, 0),
+        step(Move, 4, 6, 0),
+        wide(Jump, 0, -6),
+        step(Add, 2, 2, 3),
+        step(AddSmall, 1, 1, 1),
+        wide(Jump, 0, -15)
     ]
     let sizes: Vec<i64> = [2000000, 31, 130, 2000000]
     var all: Vec<Function> = []

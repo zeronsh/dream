@@ -92,6 +92,7 @@ impl Gpu {
         }
         Some(Gpu { device: move device, queue: move queue, runs: RunCounter.new(Runs {}) })
     }
+
     pub fn compile(self, source: str, name: str) -> Kernel
         needs Foreign, Alloc
         fails Problem
@@ -108,11 +109,13 @@ impl Gpu {
         defer function.release()
         Kernel { state: self.device.newComputePipelineStateWithFunction(function.get())? }
     }
+
     pub fn runs(self) -> u32
         needs Foreign
     {
         self.runs.state().completed
     }
+
     pub fn run(self, kernel: Kernel, mut numbers: [u32])
         needs Foreign
     {
@@ -141,6 +144,7 @@ impl Gpu {
         commands.waitUntilCompleted()
         numbers.copy_from(slice_from_raw(buffer.contents(), numbers.len))
     }
+
     pub fn close(move self)
         needs Foreign
     {

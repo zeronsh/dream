@@ -24,8 +24,10 @@ const TABLE: [u32; 256] = comptime build(0xedb8_8320u32)
 trait Container: Eq + Hash {
     type Item: Display
     const SIZE: usize = 4
+
     fn at(self, i: usize) -> Self.Item
         requires i < self.len
+
     fn first(self) -> Self.Item { self.at(0) }
 }
 
@@ -39,6 +41,7 @@ impl<T: Ord, const N: usize> Container for Pair<T, T, N>
 service Queue<T> {
     fn push(move x: T)
         fails Full
+
     fn pop() -> T?
 }
 

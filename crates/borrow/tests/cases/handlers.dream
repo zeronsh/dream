@@ -12,11 +12,13 @@ struct Mem { rows: Vec<String> }
 
 impl Db for Mem {
     fn each(self, f: fn(str)) { for r in self.rows { f(r) } }
+
     fn add(mut self, s: str)
         needs Alloc
     {
         self.rows.push(s.to_string())
     }
+
     fn with(self, f: once fn()) { f() }
 }
 
@@ -278,27 +280,34 @@ fn owned_without_captures() -> Held {
 service Notes {
     fn hold<T, E>(body: once fn(u32) -> T fails E) -> T
         fails E
+
     fn count() -> u32
 }
+
 service Shows { fn show<T>(body: once fn(str) -> T) -> T }
 struct Pad { n: u32 }
+
 impl Notes for Pad {
     fn hold<T, E>(self, body: once fn(u32) -> T fails E) -> T
         fails E
     {
         body(self.n)?
     }
+
     fn count(self) -> u32 { self.n }
 }
+
 struct Named { name: String }
 impl Shows for Named { fn show<T>(self, body: once fn(str) -> T) -> T { body(self.name) } }
 
 struct Taker { text: str }
+
 fn taker(text: str) -> Taker
     needs Notes
 {
     Taker { text: text }
 }
+
 fn named_taker(text: str) -> Taker
     needs Shows
 {

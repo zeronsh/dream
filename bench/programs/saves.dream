@@ -40,13 +40,16 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         self.state >> 16
     }
+
     fn spread(mut self, reach: f32) -> f32 {
         ((self.next() & 0xffff) as i32 - 32768) as f32 * (reach / 32768.0)
     }
+
     fn place(mut self, reach: f32) -> Place {
         let (x, y) = (self.spread(reach), self.spread(reach))
         Place { x, y, z: self.spread(reach) }
     }
+
     fn mood(mut self) -> Mood {
         let r = self.next()
         let other = ((r >> 8) % COUNT as u64) as u32

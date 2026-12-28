@@ -18,14 +18,17 @@ impl Alloc for Counted {
         self.note(size)
         self.heap.alloc(size, align)
     }
+
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         self.note(new - old)
         self.heap.grow(p, old, new, align)
     }
+
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         self.open.set(self.open.get() - size)
         self.heap.free(p, size, align)
     }
+
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         self.note(size)
         self.heap.alloc_zeroed(size, align)

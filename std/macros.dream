@@ -165,8 +165,10 @@ pub struct Module {
 impl Span {
     @native
     pub fn none() -> Span
+
     @native
     pub fn to(self, end: Span) -> Span
+
     @native
     pub fn part(self, from: usize, to: usize) -> Span
 }
@@ -210,18 +212,25 @@ impl Debug for MacroError {
 impl Code {
     @native
     pub fn empty() -> Code
+
     @native
     pub fn ident(name: str) -> Code
+
     @native
     pub fn str(text: str) -> Code
+
     @native
     pub fn int(value: i64) -> Code
+
     @native
     pub fn bytes(data: [u8]) -> Code
+
     @native
     pub fn is_empty(self) -> bool
+
     @native
     pub fn span(self) -> Span
+
     @native
     pub fn at(self, span: Span) -> Code
 }
@@ -261,6 +270,7 @@ impl Debug for Token {
 impl Token {
     @native
     pub fn is(self, text: str) -> bool
+
     @native
     pub fn code(self) -> Code
 }
@@ -268,18 +278,25 @@ impl Token {
 impl [Token] {
     @native
     pub fn of(text: str, at: Span) -> Tokens
+
     @native
     pub fn raw(self) -> str
+
     @native
     pub fn span(self) -> Span
+
     @native
     pub fn code(self) -> Code
+
     @native
     pub fn close(self, open: usize) -> usize
+
     @native
     pub fn offset(self, index: usize) -> usize
+
     @native
     pub fn locate(self, offset: usize) -> usize
+
     @native
     pub fn parts(self, separator: str) -> Vec<Tokens>
 }
@@ -287,53 +304,73 @@ impl [Token] {
 impl Parser {
     @native
     pub fn new(input: Tokens) -> Parser
+
     @native
     pub fn is_empty(self) -> bool
+
     @native
     pub fn span(self) -> Span
+
     @native
     pub fn rest(self) -> Tokens
+
     @native
     pub fn peek(self) -> Option<Token>
+
     @native
     pub fn peek_at(self, offset: usize) -> Option<Token>
+
     @native
     pub fn at(self, text: str) -> bool
+
     @native
     pub fn error(self, msg: str) -> MacroError
+
     @native
     pub fn next(mut self) -> Option<Token>
+
     @native
     pub fn take(mut self, count: usize) -> Tokens
+
     @native
     pub fn eat(mut self, text: str) -> bool
+
     @native
     pub fn expect(mut self, text: str)
         fails MacroError
+
     @native
     pub fn ident(mut self) -> Token
         fails MacroError
+
     @native
     pub fn group(mut self) -> Tokens
         fails MacroError
+
     @native
     pub fn until(mut self, text: str) -> Tokens
         fails MacroError
+
     @native
     pub fn expr(mut self) -> Code
         fails MacroError
+
     @native
     pub fn literal(mut self) -> Code
         fails MacroError
+
     @native
     pub fn block(mut self) -> Code
         fails MacroError
+
     @native
     pub fn ty(mut self) -> Code
         fails MacroError
+
     @native
     pub fn pattern(mut self) -> Code
         fails MacroError
+
     @native
     pub fn item(mut self) -> Code
         fails MacroError
@@ -342,6 +379,7 @@ impl Parser {
 impl Type {
     @native
     pub fn has(self, name: str) -> bool
+
     @native
     pub fn attr(self, name: str) -> Option<Attr>
 }
@@ -349,6 +387,7 @@ impl Type {
 impl Field {
     @native
     pub fn has(self, name: str) -> bool
+
     @native
     pub fn attr(self, name: str) -> Option<Attr>
 }
@@ -356,6 +395,7 @@ impl Field {
 impl Variant {
     @native
     pub fn has(self, name: str) -> bool
+
     @native
     pub fn attr(self, name: str) -> Option<Attr>
 }
@@ -364,36 +404,52 @@ impl Item {
     @native
     pub fn of(code: Code) -> Item
         fails MacroError
+
     @native
     pub fn has(self, name: str) -> bool
+
     @native
     pub fn attr(self, name: str) -> Option<Attr>
+
     @native
     pub fn with_name(self, name: str) -> Item
+
     @native
     pub fn with_body(self, code: Code) -> Item
+
     @native
     pub fn with_result(self, code: Code) -> Item
+
     @native
     pub fn add_needs(self, code: Code) -> Item
+
     @native
     pub fn add_fails(self, code: Code) -> Item
+
     @native
     pub fn add_requires(self, code: Code) -> Item
+
     @native
     pub fn add_ensures(self, code: Code) -> Item
+
     @native
     pub fn add_param(self, code: Code) -> Item
+
     @native
     pub fn add_field(self, code: Code) -> Item
+
     @native
     pub fn add_item(self, code: Code) -> Item
+
     @native
     pub fn add_attr(self, code: Code) -> Item
+
     @native
     pub fn without_attr(self, name: str) -> Item
+
     @native
     pub fn without_contracts(self) -> Item
+
     @native
     pub fn beside(self, code: Code) -> Item
 }
@@ -406,10 +462,13 @@ impl Display for Item {
 impl Module {
     @native
     pub fn here() -> Module
+
     @native
     pub fn named(name: str) -> Option<Module>
+
     @native
     pub fn items(self) -> [Item]
+
     @native
     pub fn marked(self, name: str) -> [Item]
 }

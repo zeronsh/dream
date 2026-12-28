@@ -656,6 +656,7 @@ impl<T: Owned> Lock<T> {
         room.store(Room { gate: Gate {}, value: move value })
         Lock { room }
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
@@ -663,6 +664,7 @@ impl<T: Owned> Lock<T> {
         if !is_broken(self.room.peek().gate.state) { dispose(self.room.peek().value) }
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
     }
+
     @never_loses("T")
     pub fn end(move self) -> T
         needs Alloc
@@ -672,8 +674,10 @@ impl<T: Owned> Lock<T> {
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
         move value
     }
+
     @inline
     fn door(self) -> Door { Door { gate: addr_of(self.room.place().gate) } }
+
     @inline
     @never_loses("T", "R")
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
@@ -688,6 +692,7 @@ impl<T: Owned> Lock<T> {
         leave_after_change(d)
         result?
     }
+
     @inline
     @never_loses("T", "R")
     pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
@@ -702,6 +707,7 @@ impl<T: Owned> Lock<T> {
         leave_after_read(d)
         result?
     }
+
     @never_loses("T", "R")
     pub fn try_change<R, E>(self, body: once fn(mut T) -> R fails E) -> Option<R>
         fails E
@@ -719,6 +725,7 @@ impl<T: Owned> Lock<T> {
         leave_after_change(d)
         Some(result?)
     }
+
     @inline
     fn is_ready(self, ready: fn(T) -> bool) -> bool
         requires parts(state_of(self.door()), ALL, ALL)
@@ -736,6 +743,7 @@ impl<T: Owned> Lock<T> {
         answered = true
         answer
     }
+
     @never_loses("T", "R")
     pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
         fails E
@@ -760,6 +768,7 @@ impl<T: Owned> Lock<T> {
         leave_after_change(d)
         result?
     }
+
     @never_loses("T", "R")
     pub fn change_within<R, E>(
         self,
@@ -833,6 +842,7 @@ impl<T: Owned> Once<T> {
         cradle.store(Cradle { state: EMPTY, maker: 0 })
         Once { cradle, place: at.add(head).cast<T>() }
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
@@ -845,6 +855,7 @@ impl<T: Owned> Once<T> {
             max(align_of<Cradle>(), align_of<T>())
         )
     }
+
     @inline
     pub fn get<E>(self, make: once fn() -> T fails E) -> view T
         fails E

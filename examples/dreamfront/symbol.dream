@@ -102,6 +102,7 @@ impl Interner {
         for text in KNOWN { all.find_or_add(text) }
         all
     }
+
     @inline
     fn find_or_add(mut self, text: str) -> Symbol
         needs Alloc
@@ -111,6 +112,7 @@ impl Interner {
             None => self.add(text)
         }
     }
+
     @noinline
     fn add(mut self, text: str) -> Symbol
         needs Alloc
@@ -129,6 +131,7 @@ impl Names for Interner {
     {
         self.find_or_add(text)
     }
+
     @inline
     fn text(self, name: Symbol) -> str {
         self.texts[name.id as usize]

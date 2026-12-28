@@ -54,6 +54,7 @@ impl Random {
         self.seed = self.seed ^ self.seed << 17
         self.seed
     }
+
     fn between(mut self, low: f32, up: f32) -> f32 {
         low + (up - low) * ((self.draw() >> 40) as f32 / 16777216.0)
     }

@@ -150,16 +150,19 @@ impl Pieces {
         self.at = min(self.at + 1, text.len)
         if b == b'<' { Key } else { Quoted }
     }
+
     fn peek(self, text: [u8]) -> Piece {
         var ahead = Pieces { at: self.at }
         ahead.next(text)
     }
+
     @noinline
     fn eat(mut self, text: [u8], sign: u8) -> bool {
         if self.peek(text) != Sign(sign) { return false }
         self.next(text)
         true
     }
+
     fn finish(mut self, text: [u8], last: u8) {
         var depth = 0usize
         loop {
@@ -855,11 +858,13 @@ fn quoted(rest: [u8]) -> String?
 
 impl Compose {
     pub fn has_files(self) -> bool { self.files.len > 0 }
+
     pub fn add_file(mut self, move text: String)
         needs Alloc
     {
         self.files.push(move text)
     }
+
     pub fn is_begun(self) -> bool { self.begun.len > 0 }
     pub fn stop(mut self) { self.begun.clear() }
     pub fn starts(self, symbol: u32) -> bool { is_dead(symbol) || symbol == MULTI_KEY }

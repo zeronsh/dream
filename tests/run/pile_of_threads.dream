@@ -34,6 +34,7 @@ impl<T: Owned> Pile<T> {
         first.store(0)
         Pile { first }
     }
+
     fn push(self, move value: T)
         needs Alloc
     {
@@ -49,6 +50,7 @@ impl<T: Owned> Pile<T> {
             seen = now
         }
     }
+
     fn take_all(self, each: fn(move T))
         needs Alloc
     {

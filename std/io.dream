@@ -23,10 +23,12 @@ use std.wasm
 @lang("Out")
 pub service Out {
     fn print(text: str)
+
     fn println(text: str) {
         Out.print(text)
         Out.print("\n")
     }
+
     fn write(bytes: [u8]) { as_text(bytes, |text| Out.print(text)) }
     fn flush() {}
 }
@@ -34,10 +36,12 @@ pub service Out {
 @lang("Err")
 pub service Err {
     fn print(text: str)
+
     fn println(text: str) {
         Err.print(text)
         Err.print("\n")
     }
+
     fn write(bytes: [u8]) { as_text(bytes, |text| Err.print(text)) }
 }
 
@@ -89,6 +93,7 @@ impl OsOut {
         while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
         link
     }
+
     @inline
     fn begin(mut self, base: usize, room: usize) {
         let word = thread_ptr().add(PENDING_WORD)
@@ -97,6 +102,7 @@ impl OsOut {
         self.buffer = base +% HEAD
         self.room = room
     }
+
     fn widen(mut self, len: usize) {
         if on_wasm() {
             let base = wasm.page_for_output()
@@ -125,6 +131,7 @@ impl OsOut {
         self.buffer = base + HEAD
         self.room = ROOM
     }
+
     @cold
     @noinline
     fn spill(mut self, bytes: [u8]) {
@@ -141,12 +148,14 @@ impl OsOut {
         let used = count_before(self.buffer).load()
         self.add(bytes, used, used +% bytes.len)
     }
+
     @inline
     fn add(self, bytes: [u8], used: usize, sum: usize) {
         int_to_ptr<u8>(self.buffer +% used).copy_from(slice_ptr(bytes), bytes.len)
         count_before(self.buffer).store(sum)
         publish()
     }
+
     @inline
     fn put(mut self, bytes: [u8]) {
         if self.buffer != 0 {
@@ -156,6 +165,7 @@ impl OsOut {
         }
         self.spill(bytes)
     }
+
     @noinline
     fn leave(mut self) {
         let base = self.buffer -% HEAD
@@ -180,7 +190,9 @@ impl OsOut {
 impl Out for OsOut {
     @inline
     fn print(mut self, text: str) { self.put(text.bytes()) }
+
     fn write(mut self, bytes: [u8]) { self.put(bytes) }
+
     @noinline
     fn flush(mut self) {
         if self.buffer == 0 { return }
@@ -211,6 +223,7 @@ pub struct SharedOut {
 
 impl SharedOut {
     pub fn new() -> SharedOut { SharedOut { lock: int_to_ptr<u32>(map_memory(4096)) } }
+
     @inline
     fn turn(self) -> ptr<u32>
         ensures lasting(result, 1)
@@ -236,10 +249,12 @@ impl SharedOut {
 
 impl Out for SharedOut {
     fn print(self, text: str) { self.write(text.bytes()) }
+
     fn write(self, bytes: [u8]) {
         if bytes.len == 0 { return }
         self.in_turn(|| send(1, bytes))
     }
+
     fn println(self, text: str) { self.in_turn(|| write_line(1, text)) }
 }
 
@@ -300,28 +315,34 @@ impl PagesInUse {
         if self.room == 0 { return [] }
         slice_from_raw(self.at, self.room)
     }
+
     @internal
     @inline
     pub fn first(self, count: usize) -> [u8] { self.all()[..min(count, self.room)] }
+
     @internal
     pub fn put(mut self, at: usize, bytes: [u8]) {
         if at > self.room || bytes.len > self.room - at { return }
         self.at.add(at).copy_from(slice_ptr(bytes), bytes.len)
     }
+
     @internal
     pub fn move_front(mut self, from: usize, count: usize) {
         if from > self.room || count > self.room - from { return }
         self.at.move_from(self.at.add(from), count)
     }
+
     @internal
     pub fn free(mut self) {
         if self.room > 0 { unmap_memory(self.at.address(), self.room) }
         self = PagesInUse {}
     }
+
     @internal
     pub fn hold(mut self, used: usize, wanted: usize) {
         self.hold_part(0, used, wanted)
     }
+
     fn hold_part(mut self, from: usize, used: usize, wanted: usize) {
         let room = max(wanted, LEAST_KEPT).next_power_of_two()
         var other = PagesInUse { at: int_to_ptr<u8>(map_memory(room)), room }
@@ -373,12 +394,14 @@ impl Outlet {
             self.from = 0
         }
     }
+
     fn write_kept(mut self, fd: i32) -> isize {
         if self.left == 0 { return 0 }
         let (done, problem) = write_ready(fd, self.kept.at.address() +% self.from, self.left)
         self.let_go(if problem < 0 { self.left } else { done })
         problem
     }
+
     fn keep(mut self, bytes: [u8]) {
         if bytes.len == 0 { return }
         let end = self.from +% self.left
@@ -395,6 +418,7 @@ impl Outlet {
         self.kept.put(start, bytes)
         self.left += bytes.len
     }
+
     fn write_or_keep(mut self, fd: i32, bytes: [u8]) -> isize {
         var done = 0usize
         if self.left == 0 {

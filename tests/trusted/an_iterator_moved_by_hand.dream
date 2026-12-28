@@ -1,4 +1,5 @@
 @trusted
+
 use std.intrinsics.size_of
 
 fn views_itself(n: u64) -> Iter<u64> {

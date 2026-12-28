@@ -207,9 +207,11 @@ impl Lexer {
         }
         false
     }
+
     fn wrong(self, problem: Problem) -> SyntaxError {
         SyntaxError { line: self.line, problem, from: self.start as u32, to: self.at as u32 }
     }
+
     fn skip_blanks(mut self) {
         while self.at < self.source.len {
             match self.source[self.at] {
@@ -228,6 +230,7 @@ impl Lexer {
             }
         }
     }
+
     pub fn next(mut self) -> Token
         fails SyntaxError
     {
@@ -306,6 +309,7 @@ impl Lexer {
             _ => fail self.wrong(Unexpected)
         }
     }
+
     fn number(mut self) -> Token {
         let rest = self.source[self.at..]
         if rest.len > 2 && rest[0] == b'0' && rest[1] | 32 == b'x' {
@@ -319,6 +323,7 @@ impl Lexer {
         self.at += rest.len - after.len
         Number(value)
     }
+
     fn text(mut self) -> Token
         fails SyntaxError
     {
@@ -339,6 +344,7 @@ impl Lexer {
         }
         fail self.wrong(OpenText)
     }
+
     pub fn pattern(mut self) -> (u32, u32)
         fails SyntaxError
     {
@@ -387,6 +393,7 @@ impl Lexer {
         }
         fail self.wrong(OpenPattern)
     }
+
     fn word(mut self) -> Token {
         while self.at < self.source.len && is_word(self.source[self.at]) { self.at += 1 }
         let word = self.source[self.start..self.at]
@@ -410,6 +417,7 @@ impl Lexer {
             Name { from, to }
         }
     }
+
     fn opens(self) -> bool {
         var i = self.at
         while i < self.source.len && (self.source[i] == b' ' || self.source[i] == b'\t') { i += 1 }

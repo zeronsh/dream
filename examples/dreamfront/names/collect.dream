@@ -95,6 +95,7 @@ impl World {
         }
         id
     }
+
     fn fill(mut self, scope: ScopeId, name: Symbol, edit: once fn(mut Entry))
         needs Alloc
     {
@@ -176,6 +177,7 @@ impl World {
         }
         self.members(file, it, scope)
     }
+
     fn members(mut self, file: usize, it: Item, scope: ScopeId)
         needs Alloc, Names, Report
     {
@@ -206,6 +208,7 @@ impl World {
             (has_pointer(tree, f.result) ||
                 tree.params.of(f.params).iter().any(|p| has_pointer(tree, p.declared)))
     }
+
     fn attributes(mut self, file: usize, it: Item, scope: ScopeId) -> Audience
         needs Alloc, Names, Report
     {
@@ -244,6 +247,7 @@ impl World {
         }
         if !is_internal { Everyone } else if is_raw { Trusted } else { Std }
     }
+
     fn own_attributes(mut self)
         needs Alloc, Names, Report
     {
@@ -257,6 +261,7 @@ impl World {
             }
         }
     }
+
     fn is_attribute(self, a: Marked) -> bool {
         let found = self.lookup(a.scope, a.name.symbol, VALUE).value
         if found.is_none() { return false }
@@ -265,6 +270,7 @@ impl World {
             f.flavor == Flavor.Macro &&
             f.params.len == 2
     }
+
     fn derives_unknown(self, file: usize, a: Attribute) -> bool
         needs Names
     {
@@ -309,6 +315,7 @@ impl World {
             for id in self.local_ids(file, b.id) { self.item(file, id, scope, true) }
         }
     }
+
     fn local_ids(self, file: usize, block: ExprId) -> Vec<ItemId>
         needs Alloc
     {
@@ -372,6 +379,7 @@ impl World {
             self.import(u, found, true)
         }
     }
+
     fn import(mut self, u: Use, found: Entry, last: bool)
         needs Alloc, Names, Report
     {
@@ -460,6 +468,7 @@ impl World {
         }
         Entry.none()
     }
+
     fn variant_use(self, d: DefId, path: [Name], at: usize) -> Entry
         fails Miss
     {

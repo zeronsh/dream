@@ -31,16 +31,20 @@ impl<T: Int> Range<T> {
     pub fn contains(self, x: T) -> bool {
         self.start <= x && x < self.end
     }
+
     @inline
     pub fn is_empty(self) -> bool {
         self.start >= self.end
     }
+
     pub fn len(self) -> usize {
         if self.start >= self.end { 0 } else { self.end.abs_diff(self.start) as usize }
     }
+
     pub fn iter(self) -> Iter<T> {
         for i in self.start..self.end { yield i }
     }
+
     pub fn rev(self) -> Iter<T> {
         var i = self.end
         while i > self.start {
@@ -48,6 +52,7 @@ impl<T: Int> Range<T> {
             yield i
         }
     }
+
     @checked
     pub fn step_by(self, step: T) -> Iter<T>
         requires step > T.from_int(0)
@@ -67,13 +72,16 @@ impl<T: Int> RangeInclusive<T> {
     pub fn contains(self, x: T) -> bool {
         self.start <= x && x <= self.end
     }
+
     @inline
     pub fn is_empty(self) -> bool {
         self.start > self.end
     }
+
     pub fn iter(self) -> Iter<T> {
         for i in self.start..=self.end { yield i }
     }
+
     pub fn rev(self) -> Iter<T> {
         if self.start <= self.end {
             var i = self.end
@@ -84,6 +92,7 @@ impl<T: Int> RangeInclusive<T> {
             }
         }
     }
+
     pub fn step_by(self, step: T) -> Iter<T>
         requires step > T.from_int(0)
     {

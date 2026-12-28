@@ -41,6 +41,7 @@ struct Item {
 
 impl Der {
     fn ended(self) -> bool { self.at >= self.data.len }
+
     fn next(mut self) -> Option<Item> {
         if self.at > self.data.len { return None }
         let rest = self.data[self.at..]
@@ -58,14 +59,17 @@ impl Der {
         self.at += head + len
         Some(Item { tag: rest[0], whole: rest[..head + len], body: rest[head..head + len] })
     }
+
     fn take(mut self, tag: u8) -> Option<[u8]> {
         let item = self.next()?
         if item.tag == tag { Some(item.body) } else { None }
     }
+
     fn take_if(mut self, tag: u8) -> Option<[u8]> {
         if self.ended() || self.data[self.at] != tag { return None }
         self.take(tag)
     }
+
     fn number(mut self) -> Option<[u8]> {
         let body = self.take(INTEGER)?
         if body.len == 0 || body[0] >= 128 { return None }
@@ -75,6 +79,7 @@ impl Der {
         }
         Some(body)
     }
+
     fn bits(mut self) -> Option<[u8]> {
         let body = self.take(BITS)?
         if body.len == 0 || body[0] != 0 { return None }
@@ -680,6 +685,7 @@ impl Roots {
     }
 
     pub fn len(self) -> usize { self.list.len }
+
     @internal
     pub fn fingerprint(self) -> u64 { self.mark }
 

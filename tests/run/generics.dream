@@ -1,5 +1,6 @@
 trait Area {
     fn area(self) -> i64
+
     fn twice(self) -> i64 {
         self.area() * 2
     }
@@ -24,6 +25,7 @@ impl<T: Area> Area for Strip<T> {
     fn area(self) -> i64 {
         self.inner.area() * self.count
     }
+
     fn twice(self) -> i64 {
         -1
     }

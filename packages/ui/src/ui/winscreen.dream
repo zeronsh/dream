@@ -13,7 +13,10 @@ use ui.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use ui.{Area, Place, Size}
-use ui.window.{Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Press, ScreenError, State, Wish, take}
+use ui.window.{
+    Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Press,
+    ScreenError, State, Wish, take
+}
 use std.memory.lasting
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.task.{inbox_of_loop, is_cancelled, now_nanos, rest, task_here}
@@ -130,6 +133,7 @@ foreign "user32" {
     struct TouchedBy { kind: u32 = 0, id: u32 = 0, more: [u32; 32] = [0; 32] }
 
     fn RegisterClassExW(class: view Class) -> u16
+
     fn CreateWindowExW(
         more: u32,
         class: usize,
@@ -144,6 +148,7 @@ foreign "user32" {
         program: usize,
         given: usize
     ) -> usize
+
     fn DestroyWindow(window: usize) -> i32
     fn DefWindowProcW(window: usize, kind: u32, first: usize, second: isize) -> isize
     fn GetMessageW(mut into: Message, window: usize, first: u32, last: u32) -> i32
@@ -154,6 +159,7 @@ foreign "user32" {
     fn PeekMessageW(mut into: Message, window: usize, first: u32, last: u32, removes: u32) -> i32
     fn ShowWindow(window: usize, how: i32) -> i32
     fn SetWindowTextW(window: usize, text: usize) -> i32
+
     fn SetWindowPos(
         window: usize,
         after: isize,
@@ -163,6 +169,7 @@ foreign "user32" {
         height: i32,
         flags: u32
     ) -> i32
+
     fn GetClientRect(window: usize, mut area: Box) -> i32
     fn GetWindowRect(window: usize, mut area: Box) -> i32
     fn IsIconic(window: usize) -> i32
@@ -173,6 +180,7 @@ foreign "user32" {
     fn ClientToScreen(window: usize, mut at: Point) -> i32
     fn SetWindowLongPtrW(window: usize, which: i32, value: usize) -> usize
     fn GetWindowLongPtrW(window: usize, which: i32) -> usize
+
     fn AdjustWindowRectExForDpi(
         mut area: Box,
         style: u32,
@@ -180,6 +188,7 @@ foreign "user32" {
         more: u32,
         dots: u32
     ) -> i32
+
     fn GetDpiForWindow(window: usize) -> u32
     fn GetDpiForSystem() -> u32
     fn SetProcessDpiAwarenessContext(context: isize) -> i32

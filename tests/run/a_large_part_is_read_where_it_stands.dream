@@ -22,14 +22,19 @@ fn store() -> Store
 impl Store {
     @noinline
     fn big(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @inline
     fn near(self, n: u32) -> view Big { self.bigs[self.ids[n as usize] as usize] }
+
     @noinline
     fn twice(self, n: u32) -> view Big { self.big(n) }
+
     @noinline
     fn room(self, n: u32) -> view Room { self.rooms[n as usize] }
+
     @noinline
     fn next(self, n: u32) -> view Big { self.room(n).next }
+
     @noinline
     fn some(self, n: u32) -> view Big {
         if n == 0 { return self.last }
@@ -47,8 +52,10 @@ impl Store {
             _ => self.some(n - 4),
         }
     }
+
     @noinline
     fn whole(self) -> Big { self.last }
+
     @noinline
     fn sought(self, k: u32) -> view Big
         fails str
@@ -56,14 +63,17 @@ impl Store {
         for b in self.bigs { if b.k == k { return b } }
         fail "none"
     }
+
     @noinline
     fn named(self, name: str) -> view Big { if name.len == 2 { self.bigs[1] } else { self.last } }
+
     @noinline
     fn best(self, least: fn(Big) -> bool) -> view Big {
         var at = 0usize
         while at < 2 && !least(self.bigs[at]) { at += 1 }
         self.bigs[at]
     }
+
     @noinline
     fn change(mut self, n: u32) -> u32 {
         self.bigs[n as usize].k += 100
@@ -71,6 +81,7 @@ impl Store {
         self.last.k += 100
         n
     }
+
     @noinline
     fn grow(mut self) -> u32
         needs Alloc
@@ -84,8 +95,10 @@ impl Store {
 impl Big {
     @noinline
     fn sum(self, n: u32) -> u32 { self.k + self.a[1] + n }
+
     @noinline
     fn itself(self) -> view Big { self }
+
     @noinline
     fn part(self) -> [u32] { self.a[..2] }
 }
@@ -156,6 +169,7 @@ fn behind(g: any Gives, n: u32) -> u32 {
 }
 
 fn of<T>(list: Vec<T>, n: u32) -> view T { list[n as usize] }
+
 @noinline
 fn far_of<T>(list: Vec<T>, n: u32) -> view T { list[n as usize] }
 

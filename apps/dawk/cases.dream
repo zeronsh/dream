@@ -18,6 +18,7 @@ impl Cases {
         }
         found
     }
+
     pub fn put(mut self, mut out: Vec<u8>, text: str, upper: bool)
         needs Alloc
     {

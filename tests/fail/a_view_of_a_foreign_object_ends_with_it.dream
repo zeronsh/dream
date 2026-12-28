@@ -20,7 +20,9 @@ impl Opened {
     {
         Opened { at: base_open() }
     }
+
     fn get(self) -> view Base { self.at.peek() }
+
     fn close(move self)
         needs Foreign
     {
@@ -35,6 +37,7 @@ impl Base {
     {
         base_name(self)
     }
+
     fn first(self) -> view Base
         needs Foreign
     {

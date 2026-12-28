@@ -1,6 +1,7 @@
 trait Tank {
     fn level(self) -> i64
         ensures result >= 0
+
     fn fill(mut self, by: i64)
         requires by >= 0 && by < 1000
         ensures self.level() >= old(self.level())

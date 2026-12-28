@@ -124,6 +124,7 @@ impl<T> Keeps<T> {
     @raw
     @inline
     pub fn of(p: ptr<T>) -> Keeps<T> { Keeps {} }
+
     @internal
     @raw
     @inline

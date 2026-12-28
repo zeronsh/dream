@@ -18,16 +18,21 @@ use std.vec.Vec
 
 pub trait Pattern {
     fn matches_in(self, text: str) -> Iter<(usize, usize)>
+
     fn find_in(self, text: str) -> Option<(usize, usize)>
         ensures result is Some(r) implies
             r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+
     fn rfind_in(self, text: str) -> Option<(usize, usize)>
         ensures result is Some(r) implies
             r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+
     fn prefix_len(self, text: str) -> Option<usize>
         ensures result is Some(n) implies text.is_boundary(n)
+
     fn suffix_len(self, text: str) -> Option<usize>
         ensures result is Some(n) implies n <= text.len && text.is_boundary(text.len - n)
+
     @inline
     fn count_in(self, text: str) -> usize {
         self.matches_in(text).count()
@@ -85,6 +90,7 @@ impl Pattern for char {
             while next_place(mut places, bytes, letters[..n], pair) is Some(i) { yield (i, i + n) }
         }
     }
+
     fn find_in(self, text: str) -> Option<(usize, usize)> {
         if self.is_ascii() {
             return match find_byte(str_bytes(text), self as u8) {
@@ -94,6 +100,7 @@ impl Pattern for char {
         }
         place_of_wide(text, self, false)
     }
+
     fn count_in(self, text: str) -> usize {
         if self.is_ascii() {
             count_byte(str_bytes(text), self as u8)
@@ -101,6 +108,7 @@ impl Pattern for char {
             self.matches_in(text).count()
         }
     }
+
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
         if self.is_ascii() {
             return match str_bytes(text).rfind(self as u8) {
@@ -110,12 +118,14 @@ impl Pattern for char {
         }
         place_of_wide(text, self, true)
     }
+
     fn prefix_len(self, text: str) -> Option<usize> {
         if text.is_empty() { return None }
         let (c, n) = decode_char(str_bytes(text), 0)
         assume text.is_boundary(n)
         if c == self { Some(n) } else { None }
     }
+
     fn suffix_len(self, text: str) -> Option<usize> {
         let (start, c) = text.char_indices_rev().first()?
         assume start <= text.len && text.is_boundary(start)
@@ -127,16 +137,19 @@ impl Pattern for str {
     fn matches_in(self, text: str) -> Iter<(usize, usize)> {
         for i in places_of(str_bytes(text), str_bytes(self)) { yield (i, i + self.len) }
     }
+
     fn find_in(self, text: str) -> Option<(usize, usize)> {
         let i = find_bytes(str_bytes(text), str_bytes(self))?
         assume text.is_boundary(i) && text.is_boundary(i + self.len)
         Some((i, i + self.len))
     }
+
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
         let i = rfind_bytes(str_bytes(text), str_bytes(self))?
         assume text.is_boundary(i) && text.is_boundary(i + self.len)
         Some((i, i + self.len))
     }
+
     fn prefix_len(self, text: str) -> Option<usize> {
         if text.len >= self.len && str_bytes(text)[..self.len] == str_bytes(self) {
             assume text.is_boundary(self.len)
@@ -145,6 +158,7 @@ impl Pattern for str {
             None
         }
     }
+
     fn suffix_len(self, text: str) -> Option<usize> {
         if text.len >= self.len && str_bytes(text)[text.len - self.len..] == str_bytes(self) {
             assume text.is_boundary(text.len - self.len)
@@ -584,22 +598,27 @@ impl str {
     {
         self.len == 0
     }
+
     @inline
     pub fn bytes(self) -> [u8]
         ensures result.len == self.len
     {
         str_bytes(self)
     }
+
     @inline
     pub fn at(self, index: usize) -> Option<u8> {
         if index < self.len { Some(self[index]) } else { None }
     }
+
     pub fn from_utf8(bytes: [u8]) -> Option<str> {
         if is_utf8(bytes) { Some(str_from_bytes(bytes)) } else { None }
     }
+
     pub fn from_utf8_prefix(bytes: [u8]) -> str {
         str_from_bytes(bytes[..utf8_prefix(bytes)])
     }
+
     pub fn chars(self) -> Iter<char> {
         let b = self.bytes()
         var i = 0usize
@@ -614,6 +633,7 @@ impl str {
             }
         }
     }
+
     pub fn char_indices(self) -> Iter<(usize, char)> {
         let b = self.bytes()
         var i = 0usize
@@ -623,9 +643,11 @@ impl str {
             i += n
         }
     }
+
     pub fn chars_rev(self) -> Iter<char> {
         self.char_indices_rev().map(|(_, c)| c)
     }
+
     pub fn char_indices_rev(self) -> Iter<(usize, char)> {
         let b = self.bytes()
         var end = b.len
@@ -635,20 +657,25 @@ impl str {
             end = start
         }
     }
+
     pub fn char_count(self) -> usize {
         count_starts(self.bytes())
     }
+
     pub fn first_char(self) -> Option<char> {
         if self.len == 0 { None } else { Some(decode_char(self.bytes(), 0).0) }
     }
+
     pub fn last_char(self) -> Option<char> {
         self.chars_rev().first()
     }
+
     @lang("str.is_boundary")
     @inline
     pub fn is_boundary(self, index: usize) -> bool {
         index == self.len || index < self.len && self[index] & 0xc0 != 0x80
     }
+
     pub fn first_chars(self, count: usize) -> str {
         str_from_bytes(self.bytes()[..end_of_chars(self.bytes(), count)])
     }
@@ -664,12 +691,14 @@ impl str {
         }
         yield self[start..]
     }
+
     @checked
     pub fn split_at(self, index: usize) -> (str, str)
         requires self.is_boundary(index)
     {
         (self[..index], self[index..])
     }
+
     pub fn rsplit<P: Pattern>(self, separator: P) -> Iter<str> from self {
         var rest = self
         while separator.rfind_in(rest) is Some((a, b)) {
@@ -679,17 +708,21 @@ impl str {
         }
         yield rest
     }
+
     pub fn split_once<P: Pattern>(self, separator: P) -> Option<(str, str)> from self {
         let (a, b) = separator.find_in(self)?
         Some((self[..a], self[b..]))
     }
+
     pub fn rsplit_once<P: Pattern>(self, separator: P) -> Option<(str, str)> from self {
         let (a, b) = separator.rfind_in(self)?
         Some((self[..a], self[b..]))
     }
+
     pub fn lines(self) -> Iter<str> {
         for (from, to) in line_ranges(self.bytes()) { yield str_from_bytes(self.bytes()[from..to]) }
     }
+
     pub fn words(self) -> Iter<str> {
         for (from, to) in word_ranges(self.bytes()) { yield str_from_bytes(self.bytes()[from..to]) }
     }
@@ -702,6 +735,7 @@ impl str {
             None => None
         }
     }
+
     pub fn rfind<P: Pattern>(self, wanted: P) -> Option<usize>
         ensures result is Some(i) implies self.is_boundary(i)
     {
@@ -710,21 +744,27 @@ impl str {
             None => None
         }
     }
+
     pub fn contains<P: Pattern>(self, wanted: P) -> bool {
         wanted.find_in(self) is Some(_)
     }
+
     pub fn count<P: Pattern>(self, wanted: P) -> usize {
         wanted.count_in(self)
     }
+
     pub fn starts_with<P: Pattern>(self, prefix: P) -> bool {
         prefix.prefix_len(self) is Some(_)
     }
+
     pub fn ends_with<P: Pattern>(self, suffix: P) -> bool {
         suffix.suffix_len(self) is Some(_)
     }
+
     pub fn strip_prefix<P: Pattern>(self, prefix: P) -> Option<str> from self {
         Some(self[prefix.prefix_len(self)?..])
     }
+
     pub fn strip_suffix<P: Pattern>(self, suffix: P) -> Option<str> from self {
         Some(self[..self.len - suffix.suffix_len(self)?])
     }
@@ -741,9 +781,11 @@ impl str {
         }
         if inside { self[start..end] } else { "" }
     }
+
     pub fn trim(self) -> str {
         self.trim_start().trim_end()
     }
+
     pub fn trim_start(self) -> str {
         if self.len == 0 || !is_space_byte(self[0]) { return self }
         var i = 0usize
@@ -754,6 +796,7 @@ impl str {
         }
         self[i..]
     }
+
     pub fn trim_end(self) -> str {
         if self.len == 0 || !is_space_byte(self[self.len - 1]) { return self }
         var n = self.len
@@ -770,6 +813,7 @@ impl str {
     {
         String.from_str(self)
     }
+
     @lang("str.to_upper")
     pub fn to_upper(self) -> String
         needs Alloc
@@ -778,6 +822,7 @@ impl str {
         capitals(mut s.bytes)
         s
     }
+
     @lang("str.to_lower")
     pub fn to_lower(self) -> String
         needs Alloc
@@ -786,9 +831,11 @@ impl str {
         small_letters(mut s.bytes)
         s
     }
+
     pub fn eq_ignore_case(self, other: str) -> bool {
         same_but_for_case(self.bytes(), other.bytes())
     }
+
     pub fn replace<P: Pattern>(self, old: P, new: str) -> String
         needs Alloc
     {
@@ -802,6 +849,7 @@ impl str {
         s.push_str(self[start..])
         s
     }
+
     @inline
     pub fn repeat(self, count: usize) -> String
         needs Alloc
@@ -820,10 +868,12 @@ impl str {
     pub fn to_u64(self) -> Option<u64> { parse_int<u64>(self.bytes()) }
     pub fn to_usize(self) -> Option<usize> { parse_int<usize>(self.bytes()) }
     pub fn to_int<T: Int>(self, radix: u32) -> Option<T> { parse_radix<T>(self.bytes(), radix) }
+
     pub fn to_char(self) -> Option<char> {
         let c = self.first_char()?
         if c.utf8_len() == self.len { Some(c) } else { None }
     }
+
     pub fn to_bool(self) -> Option<bool> {
         match self {
             "true" => Some(true)
@@ -1642,8 +1692,10 @@ impl Eq for str {
 impl Ord for str {
     @inline
     fn is_text() -> bool { true }
+
     @inline
     fn sort_text(self) -> str { self }
+
     fn cmp(self, other: str) -> Ordering {
         let o = ptr_cmp_bytes(
             slice_ptr(self.bytes()),
@@ -1652,6 +1704,7 @@ impl Ord for str {
         )
         if o < 0 { Less } else if o > 0 { Greater } else { self.len.cmp(other.len) }
     }
+
     @inline
     fn lt(self, other: str) -> bool {
         self < other
@@ -1663,6 +1716,7 @@ impl Hash for str {
     fn hash(self, mut h: Hasher) {
         h.bytes(self.bytes())
     }
+
     @inline
     fn text(self) -> str { self }
 }

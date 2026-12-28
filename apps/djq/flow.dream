@@ -13,14 +13,17 @@ impl Lives {
     fn has(self, row: usize, x: u32) -> bool {
         self.bits[row * self.width + x as usize / 64] >> x % 64 & 1 == 1
     }
+
     @inline
     fn set(mut self, row: usize, x: u32) {
         self.bits[row * self.width + x as usize / 64] |= 1 << x % 64
     }
+
     @inline
     fn clear(mut self, row: usize, x: u32) {
         self.bits[row * self.width + x as usize / 64] &= ~(1u64 << x % 64)
     }
+
     fn merge(mut self, into: usize, from: usize) -> bool {
         var is_new = false
         for k in 0..self.width {

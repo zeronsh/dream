@@ -246,6 +246,7 @@ impl Scanner {
         if first != NONE && self.members[first].want == want { return first }
         self.new_opener(m, want)
     }
+
     @noinline
     fn new_opener(mut self, m: u32, want: u32) -> u32
         needs Alloc

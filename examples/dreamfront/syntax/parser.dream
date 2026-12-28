@@ -91,51 +91,62 @@ impl Parser {
     pub fn token_at(self, i: usize) -> Token {
         if i < self.end { self.toks[i] } else { self.eof }
     }
+
     @inline
     pub fn nth(self, n: usize) -> Token {
         self.token_at(self.i + n)
     }
+
     @inline
     pub fn next_kind(self) -> Kind {
         self.token_at(self.i + 1).kind
     }
+
     @inline
     pub fn from(self, start: Span) -> Span {
         Span { lo: min(start.lo, self.prev.lo), hi: max(start.hi, self.prev.hi) }
     }
+
     @inline
     pub fn bump(mut self) {
         self.prev = self.cur.span()
         self.i += 1
         self.cur = self.token_at(self.i)
     }
+
     pub fn seek(mut self, i: usize) {
         self.i = min(i, self.end)
         self.cur = self.token_at(self.i)
         if self.i > 0 { self.prev = self.toks[self.i - 1].span() }
     }
+
     @inline
     pub fn at(self, kind: Kind) -> bool {
         self.cur.kind == kind
     }
+
     @inline
     pub fn eat(mut self, kind: Kind) -> bool {
         let found = self.cur.kind == kind
         if found { self.bump() }
         found
     }
+
     @inline
     pub fn at_word(self, word: Symbol) -> bool {
         self.cur.kind == Ident && self.cur.value == word.id
     }
+
     @inline
     pub fn line_break(self) -> bool {
         self.cx.newlines && self.cur.first_on_line
     }
+
     @inline
     pub fn at_end(self) -> bool {
         self.i >= self.end
     }
+
     @inline
     pub fn after_comma(self) -> bool {
         self.toks[self.i - 2].kind == Comma
@@ -149,6 +160,7 @@ impl Parser {
         self.last_error = d.span.lo
         if d.span.lo < self.damaged.lo || d.span.lo >= self.damaged.hi { Report.add(d) }
     }
+
     @cold
     pub fn wrong(mut self, code: u32, span: Span, message: str) -> never
         needs Alloc, Report
@@ -157,6 +169,7 @@ impl Parser {
         self.report(Diag.error(code, span, message.to_string()))
         fail Syntax
     }
+
     @cold
     pub fn complain(mut self, wanted: str)
         needs Alloc, Names, Report
@@ -168,6 +181,7 @@ impl Parser {
             None => d
         })
     }
+
     @cold
     pub fn unexpected(mut self, wanted: str) -> never
         needs Alloc, Names, Report
@@ -176,6 +190,7 @@ impl Parser {
         self.complain(wanted)
         fail Syntax
     }
+
     @cold
     fn hint(self, t: Token) -> Option<String>
         needs Alloc, Names
@@ -199,6 +214,7 @@ impl Parser {
         }
         Some(text.to_string())
     }
+
     @inline
     pub fn expect_token(mut self, kind: Kind)
         needs Alloc, Names, Report
@@ -214,6 +230,7 @@ impl Parser {
         self.cx = Context { newlines, head: false }
         saved
     }
+
     @inline
     pub fn head(mut self) -> ExprId
         needs Alloc, Names, Report
@@ -225,6 +242,7 @@ impl Parser {
         self.cx = saved
         e
     }
+
     @inline
     pub fn deeper(mut self)
         needs Alloc, Report
@@ -235,6 +253,7 @@ impl Parser {
         }
         self.depth += 1
     }
+
     @inline
     pub fn link(mut self)
         needs Alloc, Report
@@ -250,12 +269,14 @@ impl Parser {
             )?
         }
     }
+
     @inline
     pub fn unlinked(mut self) -> u32 {
         let around = self.links
         self.links = 0
         around
     }
+
     @inline
     pub fn relinked(mut self, around: u32) { self.links = max(self.links, around) }
 
@@ -281,6 +302,7 @@ impl Parser {
             if !newlines || !self.recover_in_list(at, close, depth) { fail Syntax }
         }
     }
+
     @cold
     fn recover_in_list(mut self, at: usize, close: Kind, depth: u32) -> bool {
         if self.i == at { self.bump() }
@@ -289,6 +311,7 @@ impl Parser {
         self.cx = Context { newlines: true, head: false }
         self.cur.kind != Eof && (self.cur.kind == close || self.cur.first_on_line)
     }
+
     @inline
     pub fn delimited(mut self, open: Kind, newlines: bool, each: fn(mut Parser) fails Syntax)
         needs Alloc, Names, Report
@@ -311,6 +334,7 @@ impl Parser {
         self.bump()
         Name { symbol: t.name(), span: t.span() }
     }
+
     pub fn member_name(mut self) -> Name
         needs Alloc, Names, Report
         fails Syntax
@@ -320,6 +344,7 @@ impl Parser {
         self.bump()
         Name { symbol: t.name(), span: t.span() }
     }
+
     @inline
     pub fn mode(mut self) -> Mode {
         if self.cur.kind == KwMut {
@@ -337,6 +362,7 @@ impl Parser {
         }
         Read
     }
+
     pub fn sync_line(mut self) {
         var i = self.i
         while i < self.end {

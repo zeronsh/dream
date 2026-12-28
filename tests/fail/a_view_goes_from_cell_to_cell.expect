@@ -1,136 +1,136 @@
 error[E0505]: this stores a view from `p` in `x`, which the caller keeps
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:25:39
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:26:39
    |
-25 | fn given(x: Ref<Shelf>, p: [usize]) { x.p = p }
+26 | fn given(x: Ref<Shelf>, p: [usize]) { x.p = p }
    |                                       ^^^^^^^
    = the signature has to say it: `from p` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = try: fn given(x: Ref<Shelf> from p, p: [usize]) { x.p = p }
 
 error[E0505]: this stores a view from `self` in `self`, which the caller keeps
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:36:34
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:38:34
    |
-36 | impl Go for Both { fn go(self) { of_a_tuple((self.x, self.y)) } }
+38 | impl Go for Both { fn go(self) { of_a_tuple((self.x, self.y)) } }
    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = a caller who only knows the trait cannot see that one part of `self` is stored in another: write `mut self` in the trait and here, or do it in a method of the type itself, which is called directly; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:41:5
-   |
-41 |     a_field(x, y)
-   |     ^^^^^^^^^^^^^
-   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
-
-error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:42:5
-   |
-42 |     a_whole(x, y)
-   |     ^^^^^^^^^^^^^
-   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
-
-error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/a_view_goes_from_cell_to_cell.dream:43:5
    |
-43 |     a_new_one(x, y)
-   |     ^^^^^^^^^^^^^^^
+43 |     a_field(x, y)
+   |     ^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/a_view_goes_from_cell_to_cell.dream:44:5
    |
-44 |     part_of_it(x, y)
-   |     ^^^^^^^^^^^^^^^^
+44 |     a_whole(x, y)
+   |     ^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/a_view_goes_from_cell_to_cell.dream:45:5
    |
-45 |     twice(x, y)
+45 |     a_new_one(x, y)
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:46:5
+   |
+46 |     part_of_it(x, y)
+   |     ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:47:5
+   |
+47 |     twice(x, y)
    |     ^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Both`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:47:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:49:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-47 |     as_method_does(Both { x, y })
+49 |     as_method_does(Both { x, y })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, Ref<Shelf>)`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:48:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:50:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-48 |     of_a_tuple((x, y))
+50 |     of_a_tuple((x, y))
    |     ^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:49:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:51:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-49 |     of_a_list([x, y])
+51 |     of_a_list([x, y])
    |     ^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:50:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:52:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-50 |     through([x, y])
+52 |     through([x, y])
    |     ^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Both`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:51:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:53:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-51 |     Both { x, y }.go()
+53 |     Both { x, y }.go()
    |     ^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, Ref<Shelf>)`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:52:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:54:5
    |
-39 |     provide Alloc = Arena.new(1000)
+41 |     provide Alloc = Arena.new(1000)
    |                     --------------- freed when this block ends
 ...
-52 |     back((y, x))
+54 |     back((y, x))
    |     ^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<[usize]>`, and both may not live equally long
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:56:5
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:59:5
    |
-56 |     a_plain_view(x, row(3))
+59 |     a_plain_view(x, row(3))
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
 
 error[E0505]: this stores a view from `b` in `x`, which the caller keeps
-  --> tests/fail/a_view_goes_from_cell_to_cell.dream:58:58
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:62:58
    |
-58 | fn of_a_callback(x: Ref<Shelf>, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
+62 | fn of_a_callback(x: Ref<Shelf>, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
    |                                                          ^^^^^^^^^^^^^^^^^^^^
    = what is called here may also store the other way round, which no `from` can say: store it right here (`x.. = ..`) and write `from b` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 

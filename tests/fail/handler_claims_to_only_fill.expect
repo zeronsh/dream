@@ -6,9 +6,9 @@ error[E0103]: `only_fills` works on raw memory
   = only a module that begins with the line `@trusted` may use it
 
 error[E0103]: `only_fills` works on raw memory
-  --> tests/fail/handler_claims_to_only_fill.dream:25:11
+  --> tests/fail/handler_claims_to_only_fill.dream:27:11
    |
-25 |     if In.only_fills() { Out.println(In.read_all()?) }
+27 |     if In.only_fills() { Out.println(In.read_all()?) }
    |           ^^^^^^^^^^
    = only a module that begins with the line `@trusted` may use it
 

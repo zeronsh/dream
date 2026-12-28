@@ -109,6 +109,7 @@ impl Part {
         for b in digest.bytes()[..8] { tag.push_str("{b:02x}") }
         Part { kind, plain: move plain, packed: move packed, tag: move tag }
     }
+
     fn send(self, request: Request, mut reply: Reply)
         needs Net, Io, Clock, Alloc
         fails IoError, HttpError

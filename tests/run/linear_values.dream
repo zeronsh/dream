@@ -6,6 +6,7 @@ impl Desk {
         self.open += 1
         Ticket { id: self.open }
     }
+
     fn give_back(mut self, move t: Ticket)
         needs Alloc
     {

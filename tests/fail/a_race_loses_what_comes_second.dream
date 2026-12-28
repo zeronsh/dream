@@ -1,6 +1,8 @@
 use std.task.TaskIo
+
 linear struct Key { n: i32 }
 fn drop_key(move k: Key) { let Key { n } = move k }
+
 fn main()
     needs Io, Out, Alloc
 {

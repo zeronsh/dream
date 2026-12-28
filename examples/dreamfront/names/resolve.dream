@@ -74,6 +74,7 @@ impl Resolver {
     {
         if !self.unsure { Report.add(d) }
     }
+
     fn missed(mut self, m: Miss)
         needs Alloc, Names, Report
     {
@@ -81,17 +82,21 @@ impl Resolver {
         if m is NoType(name) && !self.unknown_types.insert(name.symbol) { return }
         self.say(self.world.explain(m))
     }
+
     fn text(self, name: Name) -> str
         needs Names
     {
         Names.text(name.symbol)
     }
+
     fn is_local(self, name: Symbol) -> bool {
         self.locals.contains(name)
     }
+
     fn is_generic(self, name: Symbol) -> bool {
         self.generics.iter().any(|g| g.name == name)
     }
+
     fn is_const_generic(self, name: Symbol) -> bool {
         self.generics.iter().any(|g| g.name == name && g.is_const)
     }
@@ -168,11 +173,13 @@ impl Resolver {
         self.is_of_c = was_of_c
         self.plain = plain
     }
+
     fn items(mut self, all: List<ItemId>)
         needs Alloc, Names, Report
     {
         for id in self.tree.item_lists.of(all) { self.item(id) }
     }
+
     fn twice_in_impl(self, items: List<ItemId>)
         needs Alloc, Names, Report
     {
@@ -214,6 +221,7 @@ impl Resolver {
             self.types(w.bounds)
         }
     }
+
     fn variants(mut self, all: [Variant])
         needs Alloc, Names, Report
     {
@@ -229,6 +237,7 @@ impl Resolver {
             self.fields(self.tree.fields.of(v.fields))
         }
     }
+
     fn fields(mut self, all: [Field])
         needs Alloc, Names, Report
     {
@@ -245,6 +254,7 @@ impl Resolver {
             self.expr(f.default)
         }
     }
+
     fn parameters(mut self, all: [Param])
         needs Alloc, Names, Report
     {
@@ -266,6 +276,7 @@ impl Resolver {
         }
         for p in all { self.locals.push(p.name.symbol) }
     }
+
     fn function(mut self, f: Function)
         needs Alloc, Names, Report
     {
@@ -286,6 +297,7 @@ impl Resolver {
         for c in self.tree.expr_lists.of(f.promises) { self.condition_of_result(c) }
         self.expr(f.body)
     }
+
     fn condition_of_result(mut self, c: ExprId)
         needs Alloc, Names, Report
     {
@@ -299,6 +311,7 @@ impl Resolver {
     {
         for t in self.tree.type_lists.of(all) { self.type_node(t) }
     }
+
     fn type_node(mut self, id: TypeId)
         needs Alloc, Names, Report
     {
@@ -317,6 +330,7 @@ impl Resolver {
             Infer | MacroCall { .. } => {}
         }
     }
+
     fn type_path(mut self, path: Path) -> bool
         needs Alloc, Names, Report
     {
@@ -337,6 +351,7 @@ impl Resolver {
         }
         true
     }
+
     fn declared_args(mut self, d: DefId, args: List<GenericArg>)
         needs Alloc, Names, Report
     {
@@ -347,6 +362,7 @@ impl Resolver {
             if given[i] is Type(t) && wanted[i].const_type.is_none() { self.type_node(t) }
         }
     }
+
     fn type_name(self, segments: [Segment], span: Span) -> TypeName
         needs Alloc, Names
         fails Miss
@@ -371,11 +387,13 @@ impl Resolver {
         if e.kind.is_none() { fail NotType { span, text: self.joined(segments) } }
         Declared(e.kind)
     }
+
     fn joined(self, segments: [Segment]) -> String
         needs Alloc, Names
     {
         segments.iter().map(|s| Names.text(s.name.symbol)).collect().join(".")
     }
+
     fn module_path(self, segments: [Segment]) -> Entry
         fails Miss
     {
@@ -395,6 +413,7 @@ impl Resolver {
     {
         for p in self.tree.pattern_lists.of(all) { self.pattern(p) }
     }
+
     fn pattern(mut self, id: PatternId)
         needs Alloc, Names, Report
     {
@@ -403,6 +422,7 @@ impl Resolver {
         self.pattern_part(id)
         self.bound_from = None
     }
+
     fn bind(mut self, name: Name, from: usize)
         needs Alloc, Names, Report
     {
@@ -415,6 +435,7 @@ impl Resolver {
         }
         self.locals.push(name.symbol)
     }
+
     fn pattern_part(mut self, id: PatternId)
         needs Alloc, Names, Report
     {
@@ -455,6 +476,7 @@ impl Resolver {
             MacroCall { .. } => self.unsure = true
         }
     }
+
     fn pattern_path(mut self, path: Path)
         needs Alloc, Names, Report
     {
@@ -472,6 +494,7 @@ impl Resolver {
     {
         for e in self.tree.expr_lists.of(all) { self.expr(e) }
     }
+
     fn scoped(mut self, id: ExprId)
         needs Alloc, Names, Report
     {
@@ -479,6 +502,7 @@ impl Resolver {
         self.expr(id)
         self.locals.truncate(mark)
     }
+
     fn scoped_condition(mut self, id: ExprId)
         needs Alloc, Names, Report
     {
@@ -486,6 +510,7 @@ impl Resolver {
         self.condition(id)
         self.locals.truncate(mark)
     }
+
     fn lemma(mut self, stated: ExprId, by: ExprId)
         needs Alloc, Names, Report
     {
@@ -494,6 +519,7 @@ impl Resolver {
         self.expr(by)
         self.locals.truncate(mark)
     }
+
     fn bind_stated(mut self, id: ExprId)
         needs Alloc
     {
@@ -509,6 +535,7 @@ impl Resolver {
             _ => {}
         }
     }
+
     fn condition(mut self, id: ExprId)
         needs Alloc, Names, Report
     {
@@ -529,6 +556,7 @@ impl Resolver {
             _ => self.expr(id)
         }
     }
+
     fn specs(mut self, all: List<LoopSpec>)
         needs Alloc, Names, Report
     {
@@ -539,6 +567,7 @@ impl Resolver {
             }
         }
     }
+
     fn arms(mut self, all: List<Arm>)
         needs Alloc, Names, Report
     {
@@ -550,6 +579,7 @@ impl Resolver {
             self.locals.truncate(mark)
         }
     }
+
     fn args(mut self, all: List<Arg>, known: bool)
         needs Alloc, Names, Report
     {
@@ -718,6 +748,7 @@ impl Resolver {
             }
         }
     }
+
     fn statement(mut self, s: Statement)
         needs Alloc, Names, Report
     {
@@ -777,6 +808,7 @@ impl Resolver {
             e.kind.is_some() &&
             self.world.defs.at(e.kind).kind != Struct
     }
+
     fn base(mut self, id: ExprId) -> Base
         needs Alloc, Names, Report
     {
@@ -807,6 +839,7 @@ impl Resolver {
             _ => Value
         }
     }
+
     fn module_value(mut self, m: ModuleId, name: Name, called: bool) -> bool
         needs Alloc, Names, Report
     {
@@ -818,6 +851,7 @@ impl Resolver {
         self.say(Diag.error(111, name.span, "`{self.text(name)}` is not a value"))
         false
     }
+
     fn is_value(self, e: Entry, name: Name, span: Span, called: bool) -> bool
         needs Alloc, Names, Report
     {
@@ -855,6 +889,7 @@ impl Resolver {
         self.say(Diag.error(111, path.span, "`{self.joined(segments)}` is not a value"))
         false
     }
+
     fn value_name(mut self, s: Segment, span: Span, called: bool) -> bool
         needs Alloc, Names, Report
     {
@@ -888,6 +923,7 @@ impl Resolver {
         self.unknown_value(name)
         false
     }
+
     fn undeclared(self, place: ExprId) -> Name?
         needs Names
     {
@@ -908,6 +944,7 @@ impl Resolver {
             e.kind.is_some() && self.world.defs.at(e.kind).kind == Struct
         if is_known { None } else { Some(name) }
     }
+
     fn unknown_value(self, name: Name)
         needs Alloc, Names, Report
     {
@@ -925,6 +962,7 @@ impl Resolver {
         }
         self.say(Diag.error(111, name.span, move text))
     }
+
     fn struct_path(mut self, path: Path)
         needs Alloc, Names, Report
     {

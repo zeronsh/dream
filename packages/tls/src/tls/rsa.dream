@@ -47,6 +47,7 @@ fn put_number(x: Number, mut into: [u8]) {
 
 impl Ring {
     fn of(n: Number, size: usize) -> Option<Ring> { Ring.made(n, size, true) }
+
     fn made(n: Number, size: usize, fast: bool) -> Option<Ring> {
         if size == 0 || size > MOST || n[0] & 1 == 0 || n[size - 1] == 0 { return None }
         var inverse = 1u64
@@ -70,6 +71,7 @@ impl Ring {
         ring.square = x
         Some(ring)
     }
+
     fn below(self, x: Number, extra: u64) -> Number {
         var less: Number = [0; MOST]
         var borrow = false
@@ -78,12 +80,14 @@ impl Ring {
         for i in 0..self.size { less[i] ^= keep & (less[i] ^ x[i]) }
         less
     }
+
     fn doubled(self, x: Number) -> Number {
         var twice: Number = [0; MOST]
         var carry = false
         for i in 0..self.size { (twice[i], carry) = x[i].carrying_add(x[i], carry) }
         self.below(twice, carry as u64)
     }
+
     fn sub(self, a: Number, b: Number) -> Number {
         var rest: Number = [0; MOST]
         var borrow = false
@@ -93,17 +97,20 @@ impl Ring {
         for i in 0..self.size { (rest[i], carry) = rest[i].carrying_add(self.n[i] & more, carry) }
         rest
     }
+
     fn times(self, a: Number, b: Number) -> Number {
         var x = a
         self.multiply(mut x, b)
         x
     }
+
     fn multiply(self, mut x: Number, by: Number) {
         let size = self.size
         var t = [0u64; MOST * 2]
         for i in 0..size { t[i + size] = add_times(mut t[i..i + size], by[..size], x[i]) }
         self.reduce(mut t, mut x)
     }
+
     fn square_in_place(self, mut x: Number) {
         let size = self.size
         var t = [0u64; MOST * 2]
@@ -120,6 +127,7 @@ impl Ring {
         }
         self.reduce(mut t, mut x)
     }
+
     fn reduce(self, mut t: [u64; 256], mut into: Number) {
         let size = self.size
         var top = false
@@ -133,17 +141,21 @@ impl Ring {
         let keep = mask_of(borrow as u64 & (top as u64 ^ 1))
         for i in 0..size { into[i] ^= keep & (into[i] ^ t[size + i]) }
     }
+
     fn enter(self, x: Number) -> Number { self.times(x, self.square) }
+
     fn leave(self, x: Number) -> Number {
         var one: Number = [0; MOST]
         one[0] = 1
         self.times(x, one)
     }
+
     fn is_below(self, x: Number) -> bool {
         var borrow = false
         for i in 0..self.size { (_, borrow) = x[i].borrowing_sub(self.n[i], borrow) }
         borrow && is_nothing(x[self.size..])
     }
+
     fn public_power(self, x: Number, exponent: u64) -> Number {
         if self.powers is Some(powers) {
             var result: Number = [0; MOST]
@@ -165,6 +177,7 @@ impl Ring {
         }
         self.leave(result)
     }
+
     fn secret_power(self, x: Number, exponent: Number) -> Number {
         let size = self.size
         let base = self.enter(x)
@@ -193,6 +206,7 @@ impl Ring {
         }
         self.leave(result)
     }
+
     fn rest_of(self, x: Number, size: usize) -> Number {
         let nothing: Number = [0; MOST]
         var result = nothing
@@ -304,7 +318,9 @@ impl RsaPublic {
         if bits < 2048 { return None }
         Some(RsaPublic { ring, exponent: exponent[0], bits })
     }
+
     pub fn size(self) -> usize { (self.bits + 7) / 8 }
+
     pub fn verify(self, padding: Padding, kind: HashKind, digest: [u8], signature: [u8]) -> bool {
         let size = self.size()
         if signature.len != size { return false }
@@ -373,7 +389,9 @@ impl RsaSecret {
         }
         Some(RsaSecret { public, p, q, dp, dq, q_inverse, fast })
     }
+
     pub fn size(self) -> usize { self.public.size() }
+
     pub fn is_for(self, n: [u8]) -> bool {
         number_from(n) is Some((number, _)) && self.public.ring.n == number
     }
@@ -408,6 +426,7 @@ impl RsaSecret {
         if !ring.is_below(sum) || ring.public_power(sum, self.public.exponent) != x { return None }
         Some(sum)
     }
+
     pub fn sign(
         self,
         padding: Padding,

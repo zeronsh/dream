@@ -9,10 +9,13 @@ impl Lit {
     fn new(variable: usize, negated: bool) -> Lit {
         Lit { code: variable as u32 << 1 | negated as u32 }
     }
+
     @inline
     fn variable(self) -> usize { (self.code >> 1) as usize }
+
     @inline
     fn is_negated(self) -> bool { self.code & 1 == 1 }
+
     @inline
     fn index(self) -> usize { self.code as usize }
 }
@@ -85,11 +88,14 @@ impl Order {
         for v in 0..variables { o.insert(v as u32) }
         o
     }
+
     fn put(mut self, at: usize, variable: u32) {
         self.heap[at] = variable
         self.place[variable as usize] = at as u32
     }
+
     fn score(self, at: usize) -> f64 { self.activity[self.heap[at] as usize] }
+
     fn rise(mut self, from: usize) {
         var at = from
         let variable = self.heap[at]
@@ -102,6 +108,7 @@ impl Order {
         }
         self.put(at, variable)
     }
+
     fn sink(mut self, from: usize) {
         var at = from
         let variable = self.heap[at]
@@ -116,6 +123,7 @@ impl Order {
         }
         self.put(at, variable)
     }
+
     fn insert(mut self, variable: u32)
         needs Alloc
     {
@@ -123,6 +131,7 @@ impl Order {
         self.heap.push(variable)
         self.rise(self.heap.len - 1)
     }
+
     fn pop(mut self) -> Option<u32> {
         if self.heap.is_empty { return None }
         let top = self.heap.swap_remove(0)
@@ -130,6 +139,7 @@ impl Order {
         if self.heap.len > 0 { self.sink(0) }
         Some(top)
     }
+
     fn bump(mut self, variable: usize) {
         self.activity[variable] += self.step
         if self.activity[variable] > 1e100 {
@@ -138,6 +148,7 @@ impl Order {
         }
         if self.place[variable] != ABSENT { self.rise(self.place[variable] as usize) }
     }
+
     fn decay(mut self) { self.step /= DECAY }
 }
 
@@ -190,6 +201,7 @@ impl Solver {
 
     @inline
     fn value(self, lit: Lit) -> Value { self.values[lit.index] }
+
     fn level(self) -> u32 { self.limits.len as u32 }
 
     fn literals(self, clause: u32) -> [Lit] {
@@ -547,12 +559,14 @@ struct Formula {
 
 impl Formula {
     fn new(variables: usize) -> Formula { Formula { variables, lits: [], ends: [] } }
+
     fn add(mut self, clause: [Lit])
         needs Alloc
     {
         self.lits.extend(clause)
         self.ends.push(self.lits.len)
     }
+
     fn clauses(self) -> Iter<[Lit]> {
         var start = 0
         for end in self.ends {
@@ -560,15 +574,18 @@ impl Formula {
             start = end
         }
     }
+
     fn holds(self, model: [bool]) -> bool {
         self.clauses().all(|clause| clause.iter().any(|lit| model[lit.variable] != lit.is_negated))
     }
+
     fn exactly_one(mut self, choices: [Lit])
         needs Alloc
     {
         self.add(choices)
         self.at_most_one(choices)
     }
+
     fn at_most_one(mut self, choices: [Lit])
         needs Alloc
     {

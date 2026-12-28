@@ -77,6 +77,7 @@ impl Room {
     {
         int_to_ptr<usize>(self.at)
     }
+
     @inline
     fn next(self) -> ptr<Room>
         requires self.at != 0 && aligned_to(self.at, 4096)
@@ -84,6 +85,7 @@ impl Room {
     {
         room_kept_at(self.words().add(NEXT_WORD))
     }
+
     @inline
     fn unmap(self)
         requires self.at != 0 && aligned_to(self.at, 4096)
@@ -1144,6 +1146,7 @@ impl<T> [T] {
             for i in start..end { f(p.add(i).peek()) }
         })
     }
+
     @parallel
     pub fn par_change(mut self, f: fn(mut T)) {
         let p = slice_ptr(self)
@@ -1151,6 +1154,7 @@ impl<T> [T] {
             for i in start..end { f(mut p.add(i).place()) }
         })
     }
+
     @parallel
     pub fn par_map<U>(self, f: fn(T) -> U) -> Vec<U>
         needs Alloc
@@ -1163,6 +1167,7 @@ impl<T> [T] {
         results.set_len(self.len)
         results
     }
+
     @parallel
     pub fn par_reduce<U>(self, each: fn(T) -> U, join: fn(U, U) -> U) -> Option<U>
         needs Alloc

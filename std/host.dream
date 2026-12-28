@@ -7,8 +7,8 @@ use std.c.{CStr, Foreign, Function, Outside}
 use std.cpu.pause
 use std.intrinsics.{
     addr_of, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put, atomic_store,
-    atomic_sub, atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr,
-    str_bytes, thread_ptr, trap
+    atomic_sub, atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw,
+    slice_ptr, str_bytes, thread_ptr, trap
 }
 use std.lock.leave_behind
 use std.memory.{aligned_to, lasting, mine, ready}

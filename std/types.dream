@@ -42,6 +42,7 @@ pub trait Downcast {
     fn type_id(self) -> TypeId
     fn downcast<T: Owned>(self) -> view T?
     fn downcast_mut<T: Owned>(mut self) -> Option<mut T>
+
     fn downcast_into<T: Owned>(move self) -> Result<T, Self>
         needs Alloc
 }
@@ -56,23 +57,28 @@ fn found<S, T>(at: ptr<S>) -> ptr<T>
 impl<S> Downcast for S {
     @inline
     fn type_id(self) -> TypeId { TypeId { number: table_behind(self).address() } }
+
     @inline
     fn downcast<T: Owned>(self) -> view T? {
         if table_behind(self) != type_table<T>() { return None }
         Some(found<S, T>(addr_of(self)).peek())
     }
+
     @inline
     fn downcast_mut<T: Owned>(mut self) -> Option<mut T> {
         if table_behind(self) != type_table<T>() { return None }
         Some(mut found<S, T>(addr_of(self)).place())
     }
+
     fn downcast_into<T: Owned>(move self) -> Result<T, S>
         needs Alloc
     {
         if table_behind(self) != type_table<T>() { return Err(move self) }
         let p = found<S, T>(addr_of(self))
         let value = p.load()
-        if is_hidden<S>() && size_of<T>() != 0 { Alloc.free(p.cast<u8>(), size_of<T>(), align_of<T>()) }
+        if is_hidden<S>() && size_of<T>() != 0 {
+            Alloc.free(p.cast<u8>(), size_of<T>(), align_of<T>())
+        }
         Ok(move value)
     }
 }

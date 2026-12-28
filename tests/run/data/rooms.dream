@@ -29,25 +29,32 @@ pub fn room() -> Room
 impl Room {
     @noinline
     pub fn seen(self) -> Big { slice_from_raw(self.at, 2)[1] }
+
     @noinline
     pub fn seen_far(self) -> Big { slice_from_raw(self.at, 2)[1] }
+
     @noinline
     pub fn place(self) -> Big { self.at.load() }
+
     @noinline
     pub fn deep(self) -> Big { slice_from_raw(self.at, 2)[1].itself() }
+
     @noinline
     pub fn called(self) -> Big { let f = || slice_from_raw(self.at, 2)[1]; f() }
+
     @noinline
     pub fn called_beside(self) -> u32 {
         let f = || slice_from_raw(self.at, 2)[1];
         shown(f(), self.set(9))
     }
+
     @noinline
     pub fn set(self, k: u32) -> u32 {
         self.at.store(big(k))
         self.at.add(1).store(big(k))
         1
     }
+
     @noinline
     pub fn within(self) -> u32 { shown(slice_from_raw(self.at, 2)[1].itself(), self.set(8)) }
 }

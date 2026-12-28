@@ -17,14 +17,13 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         (self.state >> 33) % sides
     }
+
     fn formula(mut self, mut to: String, depth: u32)
         needs Alloc
     {
         for i in 0..2 + self.throw(3) {
             if i > 0 {
-                to.push_str(
-                    ["+", "-", "*", "^", "&", "|", "<", ">"][self.throw(8) as usize]
-                )
+                to.push_str(["+", "-", "*", "^", "&", "|", "<", ">"][self.throw(8) as usize])
             }
             match self.throw(if depth < 3 { 4 } else { 3 }) {
                 0 | 1 => to.push_str(["a", "b", "c", "d"][self.throw(4) as usize])

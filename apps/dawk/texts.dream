@@ -65,14 +65,17 @@ impl Texts {
         write(mut bytes, 0, STICKY | 1 << 24)
         Texts { bytes: move bytes, top: UNIT, free: [0; 160] }
     }
+
     @inline
     pub fn get(self, text: u32) -> [u8] {
         let at = text as usize * UNIT
         let len = read(self.bytes, at + 4) as usize
         self.bytes[at + HEADER..at + HEADER + len]
     }
+
     @inline
     pub fn len_of(self, text: u32) -> usize { read(self.bytes, text as usize * UNIT + 4) as usize }
+
     @noinline
     fn more(mut self, needed: usize)
         needs Alloc
@@ -80,6 +83,7 @@ impl Texts {
         let len = self.bytes.len
         self.bytes.resize(max(self.top + needed, len + max(len, 65536).min(STEP * 16)), 0)
     }
+
     @inline
     fn room(mut self, len: usize) -> u32
         needs Alloc
@@ -100,6 +104,7 @@ impl Texts {
         write(mut self.bytes, at, 1 | (class as u32) << 24)
         (at / UNIT) as u32
     }
+
     @inline
     pub fn make(mut self, text: [u8]) -> u32
         needs Alloc
@@ -109,18 +114,21 @@ impl Texts {
         self.fill(made, text)
         made
     }
+
     @inline
     fn fill(mut self, text: u32, from: [u8]) {
         let at = text as usize * UNIT
         write(mut self.bytes, at + 4, from.len as u32)
         self.bytes[at + HEADER..at + HEADER + from.len].copy_from(from)
     }
+
     @inline
     pub fn keep(mut self, text: u32) {
         let at = text as usize * UNIT
         let head = read(self.bytes, at)
         if head & STICKY != STICKY { write(mut self.bytes, at, head + 1) }
     }
+
     @inline
     pub fn drop(mut self, text: u32) {
         let at = text as usize * UNIT
@@ -136,12 +144,15 @@ impl Texts {
         write(mut self.bytes, at + 4, self.free[class])
         self.free[class] = text
     }
+
     @inline
     fn capacity(self, text: u32) -> usize {
         size_of_class((read(self.bytes, text as usize * UNIT) >> 24) as usize) - HEADER
     }
+
     @inline
     fn is_alone(self, text: u32) -> bool { read(self.bytes, text as usize * UNIT) & STICKY == 1 }
+
     @inline
     pub fn replace(mut self, text: u32, from: [u8]) -> u32
         needs Alloc
@@ -153,6 +164,7 @@ impl Texts {
         self.drop(text)
         self.make(from)
     }
+
     pub fn append(mut self, text: u32, from: [u8]) -> u32
         needs Alloc
     {
@@ -174,6 +186,7 @@ impl Texts {
         self.drop(text)
         grown
     }
+
     @inline
     pub fn keep_cell(mut self, c: Cell) {
         match c {
@@ -181,6 +194,7 @@ impl Texts {
             _ => {}
         }
     }
+
     @inline
     pub fn drop_cell(mut self, c: Cell) {
         match c {

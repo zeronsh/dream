@@ -1438,6 +1438,7 @@ impl Calls {
             is_there(self.vkCmdSetPrimitiveTopology) &&
             is_there(self.vkQueueSubmit2)
     }
+
     pub fn new(find: Finder) -> Calls
         needs Foreign
     {
@@ -1447,6 +1448,7 @@ impl Calls {
         calls.vkCreateInstance = called(find, 0, "vkCreateInstance")
         calls
     }
+
     pub fn find_of_instance(mut self, find: Finder, of: usize)
         needs Foreign
     {
@@ -1465,6 +1467,7 @@ impl Calls {
         self.vkGetPhysicalDeviceQueueFamilyProperties =
             called(find, of, "vkGetPhysicalDeviceQueueFamilyProperties")
     }
+
     pub fn find_of_device(mut self, find: Finder, of: usize)
         needs Foreign
     {

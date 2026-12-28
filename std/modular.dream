@@ -322,6 +322,7 @@ impl<const N: usize> Modulus<N> {
         for i in 0..N { less[i] ^= keep & (less[i] ^ x[i]) }
         less
     }
+
     @inline
     fn reduced(self, wide: [u64; 12]) -> [u64; N] {
         var t = wide
@@ -351,6 +352,7 @@ impl<const N: usize> Field<N> for Modulus<N> {
         for i in 0..N { (sum[i], carry) = a[i].carrying_add(b[i], carry) }
         self.below(sum, carry as u64)
     }
+
     @inline
     fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         var rest = a
@@ -361,6 +363,7 @@ impl<const N: usize> Field<N> for Modulus<N> {
         for i in 0..N { (rest[i], carry) = rest[i].carrying_add(self.m[i] & more, carry) }
         rest
     }
+
     @inline
     fn times(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         if N == 4 { return words(times_four(four(a), four(b), four(self.m), self.inverse)) }
@@ -368,6 +371,7 @@ impl<const N: usize> Field<N> for Modulus<N> {
         for i in 0..N { t[i + N] = add_times_block<N>(mut t[i..i + N], b[..], 0, a[i], 0) }
         self.reduced(t)
     }
+
     @inline
     fn squared(self, a: [u64; N]) -> [u64; N] {
         if N == 4 { return words(squared_four(four(a), four(self.m), self.inverse)) }
@@ -394,16 +398,20 @@ impl<const N: usize> Field<N> for Modulus<N> {
         }
         self.reduced(t)
     }
+
     fn enter(self, x: [u64; N]) -> [u64; N] { self.times(x, self.square) }
+
     fn leave(self, x: [u64; N]) -> [u64; N] {
         var one = [0u64; N]
         one[0] = 1
         self.times(x, one)
     }
+
     fn inverse_of(self, x: [u64; N]) -> [u64; N] {
         let found = inverse_in_steps(x, self.m, self.inverse)
         self.enter(self.enter(found))
     }
+
     fn is_below(self, x: [u64; N]) -> bool {
         var borrow = false
         for i in 0..N { (_, borrow) = x[i].borrowing_sub(self.m[i], borrow) }

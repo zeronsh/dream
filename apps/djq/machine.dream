@@ -72,6 +72,7 @@ impl Machine {
 
     @inline
     fn get(self, x: u32) -> u64 { self.stack[self.fp + (x & ~TAKE) as usize] }
+
     @inline
     fn give(mut self, x: u32) -> u64 {
         let at = self.fp + (x & ~TAKE) as usize
@@ -81,6 +82,7 @@ impl Machine {
         self.stack[at] = s
         s
     }
+
     @inline
     fn set(mut self, x: u32, v: u64) { self.stack[self.fp + x as usize] = v }
 
@@ -106,6 +108,7 @@ impl Machine {
         self.forks.truncate(n)
         self.settle()
     }
+
     fn settle(mut self) {
         let used = self.fp + self.stack[self.fp + SIZE as usize] as usize
         self.top = if self.forks.last() is Some(f) { max(f.top as usize, used) } else { used }

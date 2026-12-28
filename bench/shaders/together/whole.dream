@@ -196,7 +196,9 @@ impl Lague {
             levels: move levels
         }
     }
+
     fn is_there(self) -> bool { self.kernels.iter().all(|k| k.is_there()) }
+
     fn close(move self)
         needs Foreign, Alloc
     {
@@ -226,6 +228,7 @@ impl Lague {
         counts.close()
         offsets.close()
     }
+
     fn build(self, mut work: Work, points: Buffer<[f32; 4]>, sorted: Buffer<[f32; 4]>)
         needs Foreign
     {
@@ -268,6 +271,7 @@ impl Lague {
         work.give_buffer(4, sorted)
         self.kernels[9].run(mut work, self.count)
     }
+
     fn weigh(self, mut work: Work, sorted: Buffer<[f32; 4]>, into: Buffer<f32>)
         needs Foreign
     {

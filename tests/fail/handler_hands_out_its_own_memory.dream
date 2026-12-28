@@ -3,8 +3,10 @@ enum Lost { Text { s: String } }
 service Lines {
     fn take(f: fn(move String))
         needs Alloc
+
     fn fill(mut into: Vec<String>)
         needs Alloc
+
     fn fails_with() -> i64
         needs Alloc
         fails Lost
@@ -20,11 +22,13 @@ impl Lines for Own {
     {
         f(replace(mut self.s, String.new()))
     }
+
     fn fill(mut self, mut into: Vec<String>)
         needs Alloc
     {
         into.push(replace(mut self.s, String.new()))
     }
+
     fn fails_with(mut self) -> i64
         needs Alloc
         fails Lost
@@ -36,8 +40,10 @@ impl Lines for Own {
 service Keeps {
     fn keep(move s: String)
         needs Alloc
+
     fn get() -> String
         needs Alloc
+
     fn each(f: fn(move String))
         needs Alloc
 }
@@ -52,11 +58,13 @@ impl Keeps for Kept {
     {
         self.all.push(move s)
     }
+
     fn get(mut self) -> String
         needs Alloc
     {
         self.all.pop() else { "none {1}" }
     }
+
     fn each(mut self, f: fn(move String))
         needs Alloc
     {

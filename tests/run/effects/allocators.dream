@@ -11,6 +11,7 @@ impl Q for L {
     {
         self.items.push(x)
     }
+
     fn drain(mut self) -> i32 {
         var s = 0
         while self.items.pop() is Some(x) { s = s * 10 + x }

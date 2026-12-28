@@ -9,10 +9,13 @@ foreign "kernel32" {
     fn GetModuleHandleA(name: CStr?) -> ptr<Module>?
     fn lstrlenA(text: CStr) -> i32
     fn MulDiv(a: i32, b: i32, c: i32) -> i32
+
     fn SetEnvironmentVariableA(name: CStr, value: CStr?) -> i32
         fails WinError when result == 0
+
     fn GetFileAttributesA(name: CStr) -> u32
         fails WinError when result == 0xffff_ffff
+
     fn QueryPerformanceFrequency(out speed: i64) -> i32
     fn RtlLookupFunctionEntry(at: usize, out base: usize, table: ptr<u8>?) -> ptr<u8>?
 }
@@ -32,6 +35,7 @@ foreign "c" {
         size: usize,
         compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
     )
+
     fn qsort_s(
         mut base: [i32],
         count: usize,
@@ -39,13 +43,16 @@ foreign "c" {
         compare: fn(user, view i32, view i32) -> i32,
         user
     )
+
     fn div(a: i32, b: i32) -> Division
     fn abs(x: i32) -> i32
     fn puts(text: CStr) -> i32
     fn strstr(text: CStr, wanted: CStr) -> CStr? from text
     fn strtod(text: CStr, end: ptr<ptr<u8>>?) -> f64
+
     fn _access(path: CStr, mode: i32) -> i32
         fails Errno when result == -1
+
     struct Division { quot: i32, rem: i32 }
 }
 

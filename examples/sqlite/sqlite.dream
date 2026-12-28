@@ -9,13 +9,17 @@ foreign "sqlite3" {
     type Prepared
     enum Status: i32 { OK = 0, ROW = 100, DONE = 101 }
     enum Kind: i32 { INTEGER = 1, FLOAT = 2, TEXT = 3, BLOB = 4, NULL = 5 }
+
     @flags
     enum Mode: i32 { READWRITE = 2, CREATE = 4, FULLMUTEX = 65536 }
+
     @flags
     enum Keep: isize { COPY = -1 }
+
     fn sqlite3_open_v2(path: CStr, out db: ptr<Handle>?, mode: Mode, system: CStr?) -> Status
     fn sqlite3_close(db: ptr<Handle>) -> Status
     fn sqlite3_errmsg(db: ptr<Handle>) -> CStr
+
     fn sqlite3_prepare_v2(
         db: ptr<Handle>,
         sql: [u8],
@@ -23,12 +27,14 @@ foreign "sqlite3" {
         out made: ptr<Prepared>?,
         rest: ptr<ptr<u8>>?
     ) -> Status
+
     fn sqlite3_step(at: ptr<Prepared>) -> Status
     fn sqlite3_reset(at: ptr<Prepared>) -> Status
     fn sqlite3_finalize(at: ptr<Prepared>) -> Status
     fn sqlite3_bind_int64(at: ptr<Prepared>, place: i32, value: i64) -> Status
     fn sqlite3_bind_double(at: ptr<Prepared>, place: i32, value: f64) -> Status
     fn sqlite3_bind_text(at: ptr<Prepared>, place: i32, text: [u8], size: i32, keep: Keep) -> Status
+
     fn sqlite3_bind_blob(
         at: ptr<Prepared>,
         place: i32,
@@ -36,6 +42,7 @@ foreign "sqlite3" {
         size: i32,
         keep: Keep
     ) -> Status
+
     fn sqlite3_bind_null(at: ptr<Prepared>, place: i32) -> Status
     fn sqlite3_column_count(at: ptr<Prepared>) -> i32
     fn sqlite3_column_type(at: ptr<Prepared>, column: i32) -> Kind
@@ -89,12 +96,14 @@ impl Database {
         }
         db
     }
+
     pub fn close(move self)
         needs Foreign
     {
         let Database { at } = move self
         sqlite3_close(at)
     }
+
     pub fn prepare(self, sql: str) -> Statement
         needs Foreign, Alloc
         fails SqlError
@@ -106,6 +115,7 @@ impl Database {
         }
         Statement { at, db: self }
     }
+
     pub fn run(self, sql: str, values: [Value])
         needs Foreign, Alloc
         fails SqlError
@@ -114,6 +124,7 @@ impl Database {
         defer statement.end()
         statement.run(values)?
     }
+
     fn wrong(self) -> SqlError
         needs Foreign, Alloc
     {
@@ -129,6 +140,7 @@ impl Statement {
         self.start(values)?
         while self.next()? is Some(_) {}
     }
+
     pub fn start(mut self, values: [Value])
         needs Foreign, Alloc
         fails SqlError
@@ -146,6 +158,7 @@ impl Statement {
             if status != Status.OK { fail self.db.wrong() }
         }
     }
+
     pub fn next(mut self) -> Option<Row>
         needs Foreign, Alloc
         fails SqlError
@@ -156,6 +169,7 @@ impl Statement {
             _ => fail self.db.wrong()
         }
     }
+
     pub fn end(move self)
         needs Foreign
     {
@@ -170,6 +184,7 @@ impl Row {
     {
         sqlite3_column_count(self.at) as usize
     }
+
     pub fn get(self, column: usize) -> Value
         needs Foreign
     {
@@ -182,6 +197,7 @@ impl Row {
             _ => Value.Null
         }
     }
+
     fn bytes(self, place: i32) -> [u8]
         needs Foreign
     {

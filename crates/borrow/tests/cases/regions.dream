@@ -220,6 +220,7 @@ impl Names for Kept {
     fn all(mut self) -> Vec<i32> {
         replace(mut self.names, Vec.new())
     }
+
     fn put(mut self, x: i32)
         needs Alloc
     {

@@ -2,6 +2,7 @@ struct Bag<K> { items: Vec<K> }
 
 impl<K> Bag<K> {
     fn all(self) -> Iter<view K> { for k in self.items { yield k } }
+
     fn put(mut self, move k: K)
         needs Alloc
     {
@@ -71,6 +72,7 @@ struct E0504Holding<K> { inner: view Vec<K>, held: K? }
 trait Container {
     type Item
     fn head(self) -> Self.Item?
+
     fn add(mut self, move item: Self.Item)
         needs Alloc
 }
@@ -78,6 +80,7 @@ trait Container {
 impl<T: Copy> Container for Bag<T> {
     type Item = T
     fn head(self) -> T? { if self.items.len == 0 { None } else { Some(self.items[0]) } }
+
     fn add(mut self, move item: T)
         needs Alloc
     {
@@ -108,7 +111,9 @@ fn e0504_head_of_local(text: String) -> str
 trait Store {
     fn put(mut self, x: i32)
         needs Alloc
+
     fn keep(mut self, move name: String)
+
     fn e0505_view(mut self, name: str)
         needs Alloc
 }
@@ -121,7 +126,9 @@ impl Store for Shelf {
     {
         self.numbers.push(x)
     }
+
     fn keep(mut self, move name: String) { self.names = Some(move name) }
+
     fn e0505_view(mut self, name: str)
         needs Alloc
     {

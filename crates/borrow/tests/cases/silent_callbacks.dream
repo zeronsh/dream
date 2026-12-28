@@ -2,6 +2,7 @@ trait Told<S> {
     fn of(at: S) -> Self
     fn named(name: str) -> Self
 }
+
 trait Keeps { fn of(ask: fn() -> bool) -> Self }
 
 struct In<S, E> { rest: S, n: usize }
@@ -13,16 +14,19 @@ impl<S: Copy, E: Told<S>> In<S, E> {
         if !good(self.n) { fail E.of(self.rest) }
         self.rest
     }
+
     fn one_of(self, set: str) -> S
         fails E
     {
         self.skip(|n| set.len > n)?
     }
+
     fn said(self, word: fn() -> str) -> S
         fails E
     {
         fail E.named(word())
     }
+
     fn filled(self, word: fn(mut str)) -> S
         fails E
     {
@@ -30,6 +34,7 @@ impl<S: Copy, E: Told<S>> In<S, E> {
         word(mut s)
         fail E.named(s)
     }
+
     fn failed(self, word: fn() fails str) -> S
         fails E
     {

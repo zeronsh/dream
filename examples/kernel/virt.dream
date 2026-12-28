@@ -73,12 +73,14 @@ impl Virt {
 
 impl Board for Virt {
     fn now(self) -> u64 { scaled(cycle_count() -% self.from, 1_000_000_000, self.rate) }
+
     fn wake_after(self, nanos: u64) {
         let ticks = scaled(min(nanos, 1_000_000_000), self.rate, 1_000_000_000)
         privileged("msr", TIMER_VALUE, max(ticks, 1) as usize, 0)
         privileged("msr", TIMER_CONTROL, 1, 0)
         privileged("isb", 0, 0, 0)
     }
+
     @parallel
     fn answer(self, mut lines: Lines from (self, tick, packet), tick: fn(), packet: fn()) {
         lines.on<1>(|| {
@@ -99,6 +101,7 @@ impl Board for Virt {
             }
         })
     }
+
     fn find_net(self) -> Option<Net> { Some(Net.in_memory(find_card()?)) }
 }
 

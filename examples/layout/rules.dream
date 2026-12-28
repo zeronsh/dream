@@ -260,10 +260,13 @@ impl Rules {
     comptime fn id(self, prefix: str, v: usize, suffix: str) -> Code {
         Code.ident("{prefix}{self.all[v].name}{suffix}")
     }
+
     comptime fn name(self, v: usize) -> Code { self.id("", v, "") }
+
     comptime fn made(self, prefix: str, suffix: str) -> Code {
         Code.ident("{prefix}{self.node}{suffix}")
     }
+
     comptime fn call(self, prefix: str, v: usize, suffix: str) -> Code {
         quote { $(self.made("", "")).$(self.id(prefix, v, suffix)) }
     }
@@ -273,17 +276,21 @@ impl Rules {
         for v in names { if self.all[v].is(roles) { out.push(v) } }
         out
     }
+
     comptime fn mine(self, u: usize) -> Vec<usize> { self.all[u].own.clone() }
 
     comptime fn takes(self, names: [usize], prefix: str) -> Code {
         quote { $for v in names { $(self.id(prefix, v, "")): $(self.all[v].ty), } }
     }
+
     comptime fn takes_moved(self, names: [usize]) -> Code {
         quote { $for v in names { move $(self.name(v)): $(self.all[v].ty), } }
     }
+
     comptime fn gives(self, names: [usize], prefix: str) -> Code {
         quote { $for v in names { $(self.id(prefix, v, "")), } }
     }
+
     comptime fn field(self, of: Code, v: usize) -> Code {
         if self.all[v].is("d") {
             quote { $of.place.$(self.name(v)) }
@@ -291,9 +298,11 @@ impl Rules {
             quote { $of.$(self.name(v)) }
         }
     }
+
     comptime fn parts(self, of: Code, names: [usize]) -> Code {
         quote { $for v in names { $(self.field(of, v)), } }
     }
+
     comptime fn full(self, of: Code, v: usize) -> Code {
         if self.all[v].is("u") {
             quote { $(self.call("full_", v, ""))($of) }
@@ -301,9 +310,11 @@ impl Rules {
             self.field(of, v)
         }
     }
+
     comptime fn full_parts(self, of: Code, names: [usize]) -> Code {
         quote { $for v in names { $(self.full(of, v)), } }
     }
+
     comptime fn same(self, names: [usize], a: Code, b: Code) -> Vec<Code> {
         each(names, |v| quote { identical($(self.field(a, v)), $(self.field(b, v))) })
     }
@@ -315,6 +326,7 @@ impl Rules {
             quote { $(self.call("", u, "_of"))($(self.parts(of, self.all[u].own))) }
         }
     }
+
     comptime fn readers(self, v: usize, roles: str, of_kid: bool) -> Vec<usize> {
         var out: Vec<usize> = []
         for i in 0..self.all.len {
@@ -325,10 +337,12 @@ impl Rules {
         }
         out
     }
+
     comptime fn cost(self, v: usize, of_kid: bool) -> usize {
         self.readers(v, "u", of_kid).len +
             (if of_kid { self.kid.contains(v) } else { self.own.contains(v) }) as usize
     }
+
     comptime fn edit_cost(self) -> usize {
         var here = self.folds.len + 1
         var above = 0usize

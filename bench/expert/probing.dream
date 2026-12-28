@@ -28,6 +28,7 @@ impl Table {
     {
         Table { tags: [0x80; size], pairs: [Pair { key: 0, value: 0 }; size], mask: size - 1 }
     }
+
     @inline
     fn find(self, key: u64) -> usize? {
         let h = scramble(key)
@@ -48,6 +49,7 @@ impl Table {
             g = (g + step) & self.mask
         }
     }
+
     fn widen(mut self)
         needs Alloc
     {
@@ -57,6 +59,7 @@ impl Table {
         }
         self = move wide
     }
+
     fn insert(mut self, key: u64, value: u64)
         needs Alloc
     {

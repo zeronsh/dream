@@ -34,12 +34,17 @@ fn block_at(x: usize, y: usize, z: usize) -> usize {
 
 impl World {
     fn get(self, x: i32, y: i32, z: i32) -> u8 {
-        if x < 0 || y < 0 || z < 0 || x >= WIDE as i32 || y >= TALL as i32 || z >= WIDE as i32 { return 0 }
+        if x < 0 || y < 0 || z < 0 || x >= WIDE as i32 || y >= TALL as i32 || z >= WIDE as i32 {
+            return 0
+        }
         let (x, y, z) = (x as usize, y as usize, z as usize)
         self.chunks[chunk_at(x, y, z)].blocks[block_at(x, y, z)]
     }
+
     fn set(mut self, x: i32, y: i32, z: i32, kind: u8) {
-        if x < 0 || y < 0 || z < 0 || x >= WIDE as i32 || y >= TALL as i32 || z >= WIDE as i32 { return }
+        if x < 0 || y < 0 || z < 0 || x >= WIDE as i32 || y >= TALL as i32 || z >= WIDE as i32 {
+            return
+        }
         let (a, b, c) = (x as usize, y as usize, z as usize)
         let chunk = mut self.chunks[chunk_at(a, b, c)]
         let at = block_at(a, b, c)
@@ -62,7 +67,11 @@ struct Columns {
 }
 
 fn gather(world: World, at: usize, mut c: Columns) {
-    let (left, back, low) = ((at % ACROSS * SIDE) as i32, (at / ACROSS % ACROSS * SIDE) as i32, (at / (ACROSS * ACROSS) * SIDE) as i32)
+    let (left, back, low) = (
+        (at % ACROSS * SIDE) as i32,
+        (at / ACROSS % ACROSS * SIDE) as i32,
+        (at / (ACROSS * ACROSS) * SIDE) as i32
+    )
     for mut plane in mut c.solid { plane.fill(0) }
     let blocks = world.chunks[at].blocks
     for y in 0..SIDE {
@@ -86,7 +95,13 @@ fn gather(world: World, at: usize, mut c: Columns) {
     }
 }
 
-fn kind_at(blocks: [u8; SIDE * SIDE * SIDE], axis: usize, a: usize, b: usize, depth: usize) -> usize {
+fn kind_at(
+    blocks: [u8; SIDE * SIDE * SIDE],
+    axis: usize,
+    a: usize,
+    b: usize,
+    depth: usize
+) -> usize {
     let at = match axis {
         0 => (a * SIDE + b) * SIDE + depth
         1 => (depth * SIDE + a) * SIDE + b
@@ -134,7 +149,15 @@ fn mesh(mut chunk: Chunk, mut c: Columns)
                             rows[a + high] &= ~mask
                             high += 1
                         }
-                        chunk.faces.push(from as u64 | (a as u64) << 6 | (depth as u64) << 12 | (wide as u64) << 18 | (high as u64) << 24 | (side as u64) << 30 | (kind as u64) << 33)
+                        chunk.faces.push(
+                            from as u64 |
+                                (a as u64) << 6 |
+                                (depth as u64) << 12 |
+                                (wide as u64) << 18 |
+                                (high as u64) << 24 |
+                                (side as u64) << 30 |
+                                (kind as u64) << 33
+                        )
                     }
                     rows[a] = 0
                 }
@@ -160,14 +183,26 @@ fn made() -> World
     var world = World { chunks: Vec.with_capacity(CHUNKS) }
     for at in 0..CHUNKS {
         var chunk = Chunk { blocks: [0; SIDE * SIDE * SIDE], faces: [], is_stale: true }
-        let (left, back, low) = (at % ACROSS * SIDE, at / ACROSS % ACROSS * SIDE, at / (ACROSS * ACROSS) * SIDE)
+        let (left, back, low) = (
+            at % ACROSS * SIDE,
+            at / ACROSS % ACROSS * SIDE,
+            at / (ACROSS * ACROSS) * SIDE
+        )
         for z in 0..SIDE {
             for x in 0..SIDE {
                 let top = height(left + x, back + z)
                 for y in 0..SIDE {
                     let h = low + y
                     if h >= top { continue }
-                    let kind = if h + 1 == top { 3 } else if h + 4 > top { 2 } else if (left + x) / 5 + (back + z) / 7 + h / 3 & 15 == 0 { 4 } else { 1 }
+                    let kind = if h + 1 == top {
+                        3
+                    } else if h + 4 > top {
+                        2
+                    } else if (left + x) / 5 + (back + z) / 7 + h / 3 & 15 == 0 {
+                        4
+                    } else {
+                        1
+                    }
                     chunk.blocks[(y * SIDE + z) * SIDE + x] = kind
                 }
             }
@@ -183,7 +218,11 @@ fn main(args: [str])
     let frames = if args.len > 1 { args[1].to_usize() else { 0 } } else { 40 }
     var world = made()
     var dice = Dice { state: 9 }
-    var columns = Box.new(Columns { solid: [[0; 34 * 34]; 3], rows: [[0; SIDE]; SIDE * KINDS], used: [0; KINDS] })
+    var columns = Box.new(Columns {
+        solid: [[0; 34 * 34]; 3],
+        rows: [[0; SIDE]; SIDE * KINDS],
+        used: [0; KINDS]
+    })
     var (sum, meshed, faces) = (0u64, 0u64, 0u64)
     var (spent, worst, counted) = (0u64, 0u64, 0u64)
     for f in 0..frames {
@@ -196,7 +235,9 @@ fn main(args: [str])
             for dy in -reach..=reach {
                 for dz in -reach..=reach {
                     for dx in -reach..=reach {
-                        if dx * dx + dy * dy + dz * dz <= reach * reach { world.set(x + dx, y + dy, z + dz, kind) }
+                        if dx * dx + dy * dy + dz * dz <= reach * reach {
+                            world.set(x + dx, y + dy, z + dz, kind)
+                        }
                     }
                 }
             }

@@ -78,10 +78,12 @@ impl Body {
     pub fn at(x: i32, y: i32) -> Body {
         Body { x: within(x, 0, FIELD - 1), y: within(y, 0, FIELD - 1) }
     }
+
     pub fn push(mut self, vx: i32, vy: i32) {
         self.vx = within(vx, -FASTEST, FASTEST)
         self.vy = within(vy, -FASTEST, FASTEST)
     }
+
     pub fn step(mut self, step: Step, is_rushing: bool) {
         let top = if is_rushing { RUSH } else { CRUISE }
         self.vx = pull(self.vx, step.x, top)
@@ -136,6 +138,7 @@ impl Shot {
             vy
         }
     }
+
     pub fn place(self, age: u32) -> (i32, i32) {
         let age = min(age, SHOT_LIFE) as i32
         (within(self.x + self.vx * age, 0, FIELD - 1), within(self.y + self.vy * age, 0, FIELD - 1))

@@ -53,6 +53,7 @@ impl Writer {
             self.count -= 8
         }
     }
+
     fn number(mut self, value: u32)
         needs Alloc
     {
@@ -60,11 +61,13 @@ impl Writer {
         self.put(bits as u64 - 1, 5)
         self.put(value as u64, bits)
     }
+
     fn signed(mut self, value: i32)
         needs Alloc
     {
         self.number((value << 1 ^ value >> 31) as u32)
     }
+
     fn end(mut self)
         needs Alloc
     {
@@ -92,12 +95,14 @@ impl Reader {
         self.count -= bits
         value
     }
+
     fn number(mut self) -> u32
         fails Damaged
     {
         let bits = self.take(5)? as u32 + 1
         self.take(bits)? as u32
     }
+
     fn signed(mut self) -> i32
         fails Damaged
     {
@@ -238,7 +243,13 @@ fn main(args: [str])
     let none = Seen { x: 0, y: 0, turn: 0, health: 0, weapon: 0, flags: 0 }
     var clients: Vec<Client> = []
     for k in 0..CLIENTS {
-        clients.push(Client { of: k * 91, urgent: [0.0; COUNT], known: [none; COUNT], shows: [none; COUNT], next_packet: 0 })
+        clients.push(Client {
+            of: k * 91,
+            urgent: [0.0; COUNT],
+            known: [none; COUNT],
+            shows: [none; COUNT],
+            next_packet: 0
+        })
     }
     var picks: Vec<Pick> = []
     var w = Writer { bytes: [], held: 0, count: 0 }

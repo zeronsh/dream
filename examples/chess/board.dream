@@ -28,6 +28,7 @@ impl Color {
     {
         match self { White => 0, Black => 1 }
     }
+
     @inline
     pub fn other(self) -> Color { match self { White => Black, Black => White } }
 }
@@ -39,7 +40,9 @@ impl Piece {
     {
         match self { Pawn => 0, Knight => 1, Bishop => 2, Rook => 3, Queen => 4, King => 5 }
     }
+
     pub fn letter(self) -> char { LETTERS[self.index] as char }
+
     pub fn from_letter(letter: char) -> Option<Piece> {
         let at = LETTERS.find(letter)?
         Some(PIECES[at])
@@ -232,8 +235,10 @@ impl Position {
     pub fn of(self, color: Color, piece: Piece) -> u64 {
         self.pieces[piece.index] & self.colors[color.index]
     }
+
     @inline
     pub fn occupied(self) -> u64 { self.colors[0] | self.colors[1] }
+
     @inline
     pub fn king(self, color: Color) -> u8
         ensures result < 64
@@ -249,6 +254,7 @@ impl Position {
         self.colors[color.index] = self.colors[color.index] ^ bit(square)
         self.key = self.key ^ piece_key(color, piece, square)
     }
+
     @inline
     fn put(mut self, color: Color, piece: Piece, square: u8)
         requires square < 64
@@ -256,6 +262,7 @@ impl Position {
         self.toggle(color, piece, square)
         self.board[square as usize] = Some(piece)
     }
+
     @inline
     fn lift(mut self, color: Color, piece: Piece, square: u8)
         requires square < 64
@@ -263,6 +270,7 @@ impl Position {
         self.toggle(color, piece, square)
         self.board[square as usize] = None
     }
+
     @inline
     fn set_passed(mut self, square: u8) {
         if self.passed < 64 { self.key = self.key ^ KEYS[769 + (self.passed % 8) as usize] }

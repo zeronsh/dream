@@ -26,13 +26,16 @@ impl Bag1 {
             Emptied => self.ids.clear()
         }
     }
+
     pub fn put(mut self, id: u32) -> u64
         needs Alloc
     {
         self.apply(Put(id))
         self.ids.iter().map(|i| i as u64).sum()
     }
+
     pub fn sum(self) -> u64 { self.ids.iter().map(|i| i as u64).sum() }
+
     pub fn empty(mut self)
         needs Alloc
     {
@@ -56,18 +59,21 @@ impl Bag2 {
             Emptied => self.ids.clear()
         }
     }
+
     @from(1)
     fn named(old: Event1) -> Event2
         needs Alloc
     {
         match old { Put(id) => Put { id: id as u64, by: "nobody" }, Emptied => Emptied }
     }
+
     pub fn put(mut self, id: u32) -> u64
         needs Alloc
     {
         self.apply(Put { id: id as u64, by: "somebody" })
         self.ids.iter().map(|i| i as u64).sum()
     }
+
     pub fn sum(self) -> u64 { self.ids.iter().map(|i| i as u64).sum() }
 }
 
@@ -86,22 +92,27 @@ impl Bag3 {
             Doubled => self.twice *= 2
         }
     }
+
     @from(1)
     fn named(old: Event1) -> Event2
         needs Alloc
     {
         match old { Put(id) => Put { id: id as u64, by: "nobody" }, Emptied => Emptied }
     }
+
     @from(2)
     fn twice(old: Event2) -> Event3 {
         match old { Put { id, .. } => Put { twice: id * 2 }, Emptied => Emptied }
     }
+
     @from(2)
     fn summed(old: Bag2) -> Bag3 { Bag3 { twice: old.ids.iter().map(|i| i as u64 * 2).sum() } }
+
     pub fn put(mut self, id: u32) -> u64 {
         self.apply(Put { twice: id as u64 * 2 })
         self.twice / 2
     }
+
     pub fn sum(self) -> u64 { self.twice / 2 }
 }
 

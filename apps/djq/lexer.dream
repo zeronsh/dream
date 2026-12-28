@@ -146,6 +146,7 @@ impl Tok {
             Sign(_) => ""
         }
     }
+
     pub fn is_word(self) -> bool {
         WORDS.iter().any(|(_, t)| t == self)
     }

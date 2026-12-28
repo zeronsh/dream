@@ -49,12 +49,15 @@ impl Debug for JsonError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 pub trait Json {
     fn write(self, mut out: Writer)
         needs Alloc
+
     fn read(mut from: Reader from Alloc) -> Self
         needs Alloc
         fails JsonError from ()
+
     fn absent() -> Option<Self> {
         None
     }
+
     fn to_json(self) -> String
         needs Alloc
     {
@@ -62,6 +65,7 @@ pub trait Json {
         self.write(mut out)
         out.finish()
     }
+
     fn to_json_pretty(self) -> String
         needs Alloc
     {
@@ -113,6 +117,7 @@ enum Place {
 impl Documents {
     pub fn new() -> Documents { Documents {} }
     pub fn over(move held: Vec<u8>) -> Documents { Documents { held: move held, ended: true } }
+
     pub fn next<T: Json + Owned>(mut self, file: File) -> Option<T>
         needs Fs, Alloc
         fails IoError, JsonError
@@ -120,6 +125,7 @@ impl Documents {
         let bytes = self.next_bytes(file)? else { return None }
         Some(parse_bytes<T>(bytes)?)
     }
+
     pub fn next_bytes(mut self, file: File) -> Option<[u8]>
         needs Fs, Alloc
         fails IoError
@@ -131,24 +137,30 @@ impl Documents {
         }
         self.found()
     }
+
     pub fn push(mut self, bytes: [u8])
         needs Alloc
     {
         self.drop_read()
         self.held.extend(bytes)
     }
+
     pub fn finish(mut self) { self.ended = true }
+
     pub fn next_pushed(mut self) -> Option<[u8]> {
         if self.state == Between { self.from = self.at }
         if self.find_end() || self.ended { self.found() } else { None }
     }
+
     fn found(mut self) -> Option<[u8]> {
         if self.from == self.at { return None }
         self.state = Between
         self.depth = 0
         Some(self.held[self.from..self.at])
     }
+
     pub fn start(self) -> u64 { self.passed + self.from as u64 }
+
     fn drop_read(mut self) {
         if self.from < self.held.len / 2 || self.from == 0 { return }
         self.held.drain_front(self.from)
@@ -156,6 +168,7 @@ impl Documents {
         self.at -= self.from
         self.from = 0
     }
+
     fn find_end(mut self) -> bool {
         let b = self.held.as_slice()
         var i = self.at
@@ -289,16 +302,19 @@ impl Writer {
     pub fn new() -> Writer {
         Writer {}
     }
+
     pub fn finish(move self) -> String {
         let Writer { text, .. } = move self
         text
     }
+
     @inline
     pub fn raw(mut self, text: str)
         needs Alloc
     {
         self.text.push_str(text)
     }
+
     fn new_line(mut self)
         needs Alloc
     {
@@ -307,6 +323,7 @@ impl Writer {
             for _ in 0..self.depth * self.indent { self.text.push_byte(b' ') }
         }
     }
+
     fn open(mut self, bracket: u8)
         needs Alloc
         requires bracket < 0x80
@@ -315,6 +332,7 @@ impl Writer {
         self.depth += 1
         self.fresh = true
     }
+
     fn close(mut self, bracket: u8)
         needs Alloc
         requires bracket < 0x80
@@ -324,6 +342,7 @@ impl Writer {
         self.fresh = false
         self.text.push_byte(bracket)
     }
+
     @noinline
     fn open_apart(mut self, bracket: u8)
         needs Alloc
@@ -331,6 +350,7 @@ impl Writer {
     {
         self.open(bracket)
     }
+
     @noinline
     fn close_apart(mut self, bracket: u8)
         needs Alloc
@@ -338,26 +358,31 @@ impl Writer {
     {
         self.close(bracket)
     }
+
     pub fn begin_object(mut self)
         needs Alloc
     {
         if for_size() { self.open_apart(b'\{') } else { self.open(b'\{') }
     }
+
     pub fn end_object(mut self)
         needs Alloc
     {
         if for_size() { self.close_apart(b'\}') } else { self.close(b'\}') }
     }
+
     pub fn begin_list(mut self)
         needs Alloc
     {
         if for_size() { self.open_apart(b'[') } else { self.open(b'[') }
     }
+
     pub fn end_list(mut self)
         needs Alloc
     {
         if for_size() { self.close_apart(b']') } else { self.close(b']') }
     }
+
     pub fn item(mut self)
         needs Alloc
     {
@@ -365,6 +390,7 @@ impl Writer {
         self.fresh = false
         self.new_line()
     }
+
     pub fn key(mut self, name: str)
         needs Alloc
     {
@@ -373,6 +399,7 @@ impl Writer {
         self.text.push_byte(b':')
         if self.indent > 0 { self.text.push_byte(b' ') }
     }
+
     @inline
     pub fn known_key(mut self, quoted: str)
         needs Alloc
@@ -382,6 +409,7 @@ impl Writer {
         self.raw(quoted)
         if self.indent > 0 { self.space() }
     }
+
     @noinline
     fn member(mut self, quoted: str)
         needs Alloc
@@ -390,6 +418,7 @@ impl Writer {
         self.raw(quoted)
         if self.indent > 0 { self.space() }
     }
+
     @cold
     @noinline
     fn space(mut self)
@@ -397,12 +426,14 @@ impl Writer {
     {
         self.text.push_byte(b' ')
     }
+
     pub fn field<T: Json>(mut self, name: str, value: T)
         needs Alloc
     {
         self.key(name)
         value.write(mut self)
     }
+
     pub fn object(mut self, body: once fn(mut Writer))
         needs Alloc
     {
@@ -410,6 +441,7 @@ impl Writer {
         body(mut self)
         self.end_object()
     }
+
     pub fn string(mut self, value: str)
         needs Alloc
     {
@@ -430,6 +462,7 @@ impl Writer {
             self.string_with_escapes(b, end)
         }
     }
+
     fn group(mut self, value: Value)
         needs Alloc
     {
@@ -456,6 +489,7 @@ impl Writer {
         }
         self.text.push_byte(close)
     }
+
     @noinline
     fn string_by_bytes(mut self, b: [u8])
         needs Alloc
@@ -470,6 +504,7 @@ impl Writer {
         }
         self.text.push_byte(b'"')
     }
+
     @noinline
     fn string_with_escapes(mut self, b: [u8], plain: usize)
         needs Alloc
@@ -660,6 +695,7 @@ fn leave_stack(mut from: Reader)
 impl Reader {
     @noinline
     fn over(text: [u8], checked: usize) -> Reader { Reader { text, checked } }
+
     fn finish(mut self)
         needs Alloc
         fails JsonError
@@ -677,6 +713,7 @@ impl Reader {
         if self.depth != 0 { fail self.mistake() }
         leave_stack(mut self)
     }
+
     @noinline
     fn fill(mut self)
         fails JsonError
@@ -692,6 +729,7 @@ impl Reader {
         self.start = self.index.from
         self.left = self.index.tokens_of(0)
     }
+
     fn is_text(mut self) -> bool {
         let part = self.text[self.checked..max(self.checked, self.index.next)]
         let right = str.from_utf8_prefix(part).len
@@ -699,9 +737,11 @@ impl Reader {
         let rest = part[right..]
         rest.len == 0 || broken_part(rest) == rest.len && !self.index.ended
     }
+
     @cold
     @noinline
     fn mistake(self) -> JsonError { first_mistake(self.text) }
+
     @noinline
     fn more(mut self)
         fails JsonError
@@ -719,6 +759,7 @@ impl Reader {
             self.fill()?
         }
     }
+
     @inline
     fn here(mut self) -> usize
         fails JsonError
@@ -726,8 +767,10 @@ impl Reader {
         if self.left == 0 { self.more()? }
         self.start +% ctz(self.left) as usize
     }
+
     @inline
     fn pass(mut self) { self.left &= self.left -% 1 }
+
     @inline
     fn next(mut self) -> (usize, u8)
         fails JsonError
@@ -736,12 +779,14 @@ impl Reader {
         if at >= self.text.len { fail UnexpectedEnd { at } }
         (at, self.text[at])
     }
+
     @inline
     pub fn peek(mut self) -> u8
         fails JsonError
     {
         self.next()?.1
     }
+
     @inline
     fn enter(mut self, bracket: u8, name: str)
         fails JsonError
@@ -751,11 +796,13 @@ impl Reader {
         self.pass()
         self.depth +%= 1
     }
+
     @inline
     fn leave(mut self) {
         self.pass()
         self.depth -%= 1
     }
+
     @cold
     pub fn place(self) -> usize {
         if self.index.blocks == 0 { return self.index.from }
@@ -768,18 +815,21 @@ impl Reader {
         if passed == 0 { return self.index.from }
         self.index.from +% 64 *% k +% (64 - passed.leading_zeros()) as usize
     }
+
     @inline
     pub fn begin_object(mut self)
         fails JsonError
     {
         self.enter(b'\{', "an object")?
     }
+
     @inline
     pub fn begin_list(mut self)
         fails JsonError
     {
         self.enter(b'[', "a list")?
     }
+
     @inline
     pub fn next_item(mut self) -> bool
         fails JsonError
@@ -789,6 +839,7 @@ impl Reader {
         self.leave()
         false
     }
+
     @inline
     pub fn next_key(mut self) -> Option<str>
         needs Alloc
@@ -801,6 +852,7 @@ impl Reader {
         }
         Some(self.string_at(at, b)?)
     }
+
     @inline
     pub fn string(mut self) -> str
         needs Alloc
@@ -809,6 +861,7 @@ impl Reader {
         let (at, b) = self.next()?
         self.string_at(at, b)?
     }
+
     pub fn next_name(mut self) -> Option<str> from self
         needs Alloc
         fails JsonError
@@ -820,6 +873,7 @@ impl Reader {
         }
         Some(self.name_at(at, b)?)
     }
+
     @inline
     pub fn name(mut self) -> str from self
         needs Alloc
@@ -828,6 +882,7 @@ impl Reader {
         let (at, b) = self.next()?
         self.name_at(at, b)?
     }
+
     @inline
     fn pass_text(mut self, at: usize, b: u8) -> usize
         fails JsonError
@@ -840,11 +895,13 @@ impl Reader {
         if at >= end || end > self.text.len { fail BadText { at } }
         end
     }
+
     @inline
     fn has_escapes(self, at: usize, end: usize) -> bool {
         (at < self.start || self.index.slashes_of(self.block) != 0) &&
             self.index.has_slash(at +% 1, end)
     }
+
     @noinline
     fn string_at(mut self, at: usize, b: u8) -> str
         needs Alloc
@@ -854,6 +911,7 @@ impl Reader {
         if self.has_escapes(at, end) { return self.unescaped(at +% 1, end)?.leak() }
         plain(self.text[at + 1..end])
     }
+
     @inline
     fn name_at(mut self, at: usize, b: u8) -> str from self
         needs Alloc
@@ -863,6 +921,7 @@ impl Reader {
         if self.has_escapes(at, end) { return self.made_name(at +% 1, end)? }
         plain(self.text[at + 1..end])
     }
+
     @inline
     fn owned_string(mut self) -> String
         needs Alloc
@@ -873,6 +932,7 @@ impl Reader {
         if self.has_escapes(at, end) { return self.unescaped(at +% 1, end)? }
         plain(self.text[at + 1..end]).to_string()
     }
+
     @noinline
     fn unescaped(self, from: usize, end: usize) -> String
         needs Alloc
@@ -884,6 +944,7 @@ impl Reader {
         text.fill(n)
         text
     }
+
     @noinline
     fn made_name(mut self, from: usize, end: usize) -> str from self
         needs Alloc
@@ -902,6 +963,7 @@ impl Reader {
         self.names = Some(move names)
         name.as_text()
     }
+
     @noinline
     fn kept_text(self, mut shelf: Shelf, from: usize, end: usize) -> str
         needs Alloc
@@ -920,6 +982,7 @@ impl Reader {
         }
         text.as_text()
     }
+
     fn unescape(self, from: usize, part: [u8], mut room: [u8]) -> Option<usize> {
         if for_size() {
             var (at, to) = (0usize, 0usize)
@@ -950,6 +1013,7 @@ impl Reader {
         }
         if read == part.len { Some(written) } else { None }
     }
+
     pub fn literal(mut self, word: str) -> bool
         fails JsonError
     {
@@ -958,6 +1022,7 @@ impl Reader {
         self.pass()
         true
     }
+
     @inline
     fn start_of_number(mut self) -> usize
         fails JsonError
@@ -969,6 +1034,7 @@ impl Reader {
         if !b.is_digit() && b != b'-' { fail Unexpected { at, wanted: "a number" } }
         at
     }
+
     @inline
     fn number(mut self) -> Number
         fails JsonError
@@ -977,10 +1043,12 @@ impl Reader {
         if at >= self.text.len { fail UnexpectedEnd { at } }
         number_at(self.text, at)?
     }
+
     @inline
     fn pass_number(mut self, n: Number) {
         self.pass()
     }
+
     @noinline
     pub fn int<T: Int>(mut self) -> T
         fails JsonError
@@ -1002,11 +1070,13 @@ impl Reader {
         self.pass()
         x
     }
+
     @inline
     fn as_int<T: Int>(self, n: Number) -> Option<T> {
         if !n.exact { return parse_int<T>(self.text[n.start..n.end]) }
         fit_int<T>(n.digits, n.negative)
     }
+
     @noinline
     pub fn float(mut self) -> f64
         fails JsonError
@@ -1018,6 +1088,7 @@ impl Reader {
         }
         self.long_float()?
     }
+
     fn single(mut self) -> f32
         fails JsonError
     {
@@ -1031,6 +1102,7 @@ impl Reader {
         if !x.is_finite() { fail BadNumber { at } }
         x
     }
+
     @noinline
     fn long_float(mut self) -> f64
         fails JsonError
@@ -1038,6 +1110,7 @@ impl Reader {
         let n = self.number()?
         self.finish_float(n)?
     }
+
     @inline
     fn finish_float(mut self, n: Number) -> f64
         fails JsonError
@@ -1046,6 +1119,7 @@ impl Reader {
         self.pass_number(n)
         x
     }
+
     @inline
     pub fn skip_value(mut self)
         fails JsonError
@@ -1058,6 +1132,7 @@ impl Reader {
             self.pass()
         }
     }
+
     @inline
     pub fn open_object(mut self) -> Opened
         fails JsonError
@@ -1067,6 +1142,7 @@ impl Reader {
         self.begin_object()?
         opened
     }
+
     @inline
     pub fn skip_rest(mut self, opened: Opened)
         fails JsonError
@@ -1074,6 +1150,7 @@ impl Reader {
         let (at, b) = self.next()?
         if b == b'\}' { self.leave() } else { self.skip_far(opened)? }
     }
+
     @noinline
     fn skip_far(mut self, opened: Opened)
         fails JsonError
@@ -1087,6 +1164,7 @@ impl Reader {
             self.skip_to(self.index.end_of_level(self.depth))?
         }
     }
+
     @noinline
     fn skip_nested(mut self)
         fails JsonError
@@ -1096,6 +1174,7 @@ impl Reader {
         if rank >= LINKS { return self.walk_over(0)? }
         self.skip_to(self.index.partner(rank))?
     }
+
     @inline
     fn skip_to(mut self, known: usize)
         fails JsonError
@@ -1111,6 +1190,7 @@ impl Reader {
         self.start = self.index.from + 64 * self.block
         self.left = self.index.tokens_of(self.block) & (u64.MAX - 1) << (place % 64) as u32
     }
+
     @cold
     fn walk_over(mut self, from: usize)
         fails JsonError
@@ -1437,9 +1517,11 @@ impl Walk {
         self.pass_blanks()
         if self.at < self.text.len { fail TrailingData { at: self.at } }
     }
+
     fn pass_blanks(mut self) {
         while self.at < self.text.len && is_blank(self.text[self.at]) { self.at += 1 }
     }
+
     fn next(mut self) -> u8
         fails JsonError
         ensures self.at < self.text.len
@@ -1448,6 +1530,7 @@ impl Walk {
         if self.at >= self.text.len { fail UnexpectedEnd { at: self.at } }
         self.text[self.at]
     }
+
     fn expect_byte(mut self, wanted: u8, name: str)
         fails JsonError
         ensures self.at <= self.text.len
@@ -1455,6 +1538,7 @@ impl Walk {
         if self.next()? != wanted { fail Unexpected { at: self.at, wanted: name } }
         self.at += 1
     }
+
     fn string(mut self)
         fails JsonError
     {
@@ -1469,6 +1553,7 @@ impl Walk {
         }
         self.at += 1
     }
+
     fn value(mut self)
         fails JsonError
     {
@@ -1496,6 +1581,7 @@ impl Walk {
             }
         }
     }
+
     fn items(mut self, close: u8)
         fails JsonError
     {
@@ -1536,18 +1622,23 @@ impl Value {
     {
         parse<Value>(text)?
     }
+
     pub fn at(self, index: usize) -> Option<Value> from self {
         if self is List(items) { items.at(index) } else { None }
     }
+
     pub fn get(self, name: str) -> Option<Value> from self {
         if self is Object(fields) { fields.get(name) } else { None }
     }
+
     pub fn as_str(self) -> Option<str> {
         if self is Text(text) { Some(text) } else { None }
     }
+
     pub fn as_i64(self) -> Option<i64> {
         if self is Int(x) { Some(x) } else { None }
     }
+
     pub fn as_f64(self) -> Option<f64> {
         match self {
             Int(x) => Some(x as f64)
@@ -1555,6 +1646,7 @@ impl Value {
             _ => None
         }
     }
+
     pub fn as_bool(self) -> Option<bool> {
         if self is Bool(x) { Some(x) } else { None }
     }
@@ -1621,6 +1713,7 @@ impl Json for Value {
             }
         }
     }
+
     fn read(mut from: Reader) -> Value
         needs Alloc
         fails JsonError
@@ -1691,6 +1784,7 @@ impl Reader {
         }
         fail self.mistake()
     }
+
     fn tree(mut self) -> Cell
         needs Alloc
         fails JsonError
@@ -1705,6 +1799,7 @@ impl Reader {
         }
         self.branch()?
     }
+
     @inline
     fn next_block(mut self, start: usize) -> (u64, usize)
         fails JsonError
@@ -1715,6 +1810,7 @@ impl Reader {
         }
         self.next_window()?
     }
+
     @noinline
     fn next_window(mut self) -> (u64, usize)
         fails JsonError
@@ -1723,6 +1819,7 @@ impl Reader {
         self.fill()?
         (self.left, self.start)
     }
+
     fn branch(mut self) -> Cell
         needs Alloc
         fails JsonError
@@ -1819,6 +1916,7 @@ impl Growing {
         self.top += 1
         self.depth +%= 1
     }
+
     @inline
     fn close(mut self, mut stack: [Cell] from group, group: Cell) {
         let before = stack[self.frame].frame_before()
@@ -1827,6 +1925,7 @@ impl Growing {
         self.frame = before
         self.depth -%= 1
     }
+
     @noinline
     fn grow(mut self, text: [u8], index: Index, mut stack: [Cell] from text)
         needs Alloc
@@ -1912,6 +2011,7 @@ impl Json for bool {
     {
         out.raw(if self { "true" } else { "false" })
     }
+
     fn read(mut from: Reader) -> bool
         needs Alloc
         fails JsonError
@@ -1928,6 +2028,7 @@ impl Json for f64 {
     {
         if self.is_finite() { out.text.push_str("{self:?}") } else { out.raw("null") }
     }
+
     fn read(mut from: Reader) -> f64
         needs Alloc
         fails JsonError
@@ -1942,6 +2043,7 @@ impl Json for f32 {
     {
         if self.is_finite() { out.text.push_str("{self:?}") } else { out.raw("null") }
     }
+
     fn read(mut from: Reader) -> f32
         needs Alloc
         fails JsonError
@@ -1956,6 +2058,7 @@ impl Json for i8 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> i8
         needs Alloc
         fails JsonError
@@ -1970,6 +2073,7 @@ impl Json for i16 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> i16
         needs Alloc
         fails JsonError
@@ -1984,6 +2088,7 @@ impl Json for i32 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> i32
         needs Alloc
         fails JsonError
@@ -1998,6 +2103,7 @@ impl Json for i64 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> i64
         needs Alloc
         fails JsonError
@@ -2012,6 +2118,7 @@ impl Json for isize {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> isize
         needs Alloc
         fails JsonError
@@ -2026,6 +2133,7 @@ impl Json for u8 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> u8
         needs Alloc
         fails JsonError
@@ -2040,6 +2148,7 @@ impl Json for u16 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> u16
         needs Alloc
         fails JsonError
@@ -2054,6 +2163,7 @@ impl Json for u32 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> u32
         needs Alloc
         fails JsonError
@@ -2068,6 +2178,7 @@ impl Json for u64 {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> u64
         needs Alloc
         fails JsonError
@@ -2082,6 +2193,7 @@ impl Json for usize {
     {
         out.text.push_str("{self}")
     }
+
     fn read(mut from: Reader) -> usize
         needs Alloc
         fails JsonError
@@ -2096,6 +2208,7 @@ impl Json for str {
     {
         out.string(self)
     }
+
     fn read(mut from: Reader) -> str
         needs Alloc
         fails JsonError
@@ -2110,6 +2223,7 @@ impl Json for String {
     {
         out.string(self)
     }
+
     fn read(mut from: Reader) -> String
         needs Alloc
         fails JsonError
@@ -2127,12 +2241,14 @@ impl<T: Json> Json for Option<T> {
             None => out.raw("null")
         }
     }
+
     fn read(mut from: Reader) -> Option<T>
         needs Alloc
         fails JsonError
     {
         if from.literal("null")? { None } else { Some(T.read(mut from)?) }
     }
+
     fn absent() -> Option<Option<T>> {
         Some(None)
     }
@@ -2149,6 +2265,7 @@ impl<T: Json> Json for Vec<T> {
         }
         out.end_list()
     }
+
     fn read(mut from: Reader) -> Vec<T>
         needs Alloc
         fails JsonError
@@ -2171,6 +2288,7 @@ impl<T: Json, const N: usize> Json for [T; N] {
         }
         out.end_list()
     }
+
     fn read(mut from: Reader) -> [T; N]
         needs Alloc
         fails JsonError
@@ -2202,6 +2320,7 @@ impl<V: Json> Json for Map<String, V> {
         for (key, value) in self.iter() { out.field(key, value) }
         out.end_object()
     }
+
     fn read(mut from: Reader) -> Map<String, V>
         needs Alloc
         fails JsonError
@@ -2226,6 +2345,7 @@ impl<A: Json, B: Json> Json for (A, B) {
         self.1.write(mut out)
         out.end_list()
     }
+
     fn read(mut from: Reader) -> (A, B)
         needs Alloc
         fails JsonError
@@ -2613,6 +2733,7 @@ impl Json for Ignored {
     {
         out.raw("null")
     }
+
     fn read(mut from: Reader) -> Ignored
         needs Alloc
         fails JsonError

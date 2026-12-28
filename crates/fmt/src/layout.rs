@@ -348,10 +348,10 @@ impl<'a> Layout<'a> {
         while i < n {
             let last = i + 1 == n;
             let flags = self.plan.flags[i];
-            let at_root = self.plan.owner[i] == ROOT;
+            let starts = flags & flag::ITEM != 0;
             self.settle(i);
             let marks = 2 * self.plan.marks;
-            let apart = at_root && i > 0 && if i <= marks { i == marks } else { self.parts(i, item_line, ends.last_is_import) };
+            let apart = starts && i > 0 && if i <= marks { i == marks } else { self.parts(i, item_line, ends.last_is_import) };
             if last || self.breaks(i) || flags & flag::COMMENT != 0 {
                 self.gap(i, last, apart, &mut found);
             } else if flags & flag::SPACE != 0 {
@@ -361,7 +361,7 @@ impl<'a> Layout<'a> {
                 ends.last_is_tall = self.line > item_line;
                 break;
             }
-            if at_root {
+            if starts {
                 if i == 0 {
                     ends.first_is_tall = self.is_tall(i);
                 }
@@ -396,8 +396,8 @@ impl<'a> Layout<'a> {
         self.toks[i].kind == KwUse || self.toks[i].kind == KwPub && self.toks[i + 1].kind == KwUse
     }
     fn is_tall(&self, i: usize) -> bool {
-        let end = (i + 1..self.toks.len()).find(|k| self.plan.owner[*k] == ROOT).unwrap_or(self.toks.len() - 1);
-        self.broken_between(i, end) || self.across(i, end) > self.limit
+        let end = (i + 1..self.toks.len()).find(|k| self.plan.owner[*k] == self.plan.owner[i]).unwrap_or(self.toks.len() - 1);
+        self.toks[i].kind == At || self.broken_between(i, end) || self.target(i) * INDENT + self.across(i, end) > self.limit
     }
     fn parts(&self, i: usize, item_line: usize, after_import: bool) -> bool {
         if after_import || self.is_import(i) { after_import != self.is_import(i) } else { self.line > item_line || self.is_tall(i) }
@@ -416,7 +416,7 @@ impl<'a> Layout<'a> {
         if flags & flag::COMMENT != 0 {
             comments(self.gap_text(i), found);
         }
-        let mut wanted = apart && !blank && !found.iter().any(|c| c.blank_before);
+        let mut wanted = apart && !blank && !opened && !found.iter().any(|c| c.blank_before);
         for (k, c) in found.iter().enumerate() {
             let inside = if t.kind.is_close() { self.scopes.last().unwrap().inside } else { target };
             let first = k == 0 && opened;

@@ -16,6 +16,7 @@ impl Places for Both {
     fn part(mut self) -> mut [u8] { self.b[..] }
     fn list(mut self) -> mut Vec<usize> { self.l }
     fn at(mut self, i: usize) -> mut usize { self.l[i] }
+
     fn some(mut self) -> Option<mut usize> {
         if self.o is Some((mut n, _)) { Some(mut n) } else { None }
     }

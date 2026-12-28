@@ -17,6 +17,7 @@ foreign "CoreFoundation.framework" {
     fn CFArrayGetCount(list: ptr<u8>) -> isize
     fn CFArrayGetValueAtIndex(list: ptr<u8>, at: isize) -> ptr<u8>
     fn CFDictionaryGetValue(of: ptr<u8>, key: ptr<u8>) -> ptr<u8>?
+
     fn CFDictionaryCreate(
         allocator: ptr<u8>?,
         keys: view ptr<u8>,
@@ -25,6 +26,7 @@ foreign "CoreFoundation.framework" {
         how_keys: ptr<u8>,
         how_values: ptr<u8>
     ) -> ptr<u8>
+
     fn CFAttributedStringCreate(allocator: ptr<u8>?, text: view NSString, looks: ptr<u8>) -> ptr<u8>
     let kCFTypeDictionaryKeyCallBacks: u8
     let kCFTypeDictionaryValueCallBacks: u8
@@ -34,12 +36,14 @@ foreign "CoreText.framework" {
     let kCTFontAttributeName: ptr<u8>
     fn CTLineCreateWithAttributedString(text: ptr<u8>) -> ptr<u8>
     fn CTLineGetGlyphRuns(line: ptr<u8>) -> ptr<u8>
+
     fn CTLineGetTypographicBounds(
         line: ptr<u8>,
         out ascent: f64,
         out descent: f64,
         out leading: f64
     ) -> f64
+
     fn CTRunGetGlyphCount(run: ptr<u8>) -> isize
     fn CTRunGetGlyphs(run: ptr<u8>, range: Range, into: ptr<u16>)
     fn CTRunGetPositions(run: ptr<u8>, range: Range, into: ptr<Point>)
@@ -49,6 +53,7 @@ foreign "CoreText.framework" {
     fn CTFontGetAscent(font: ptr<u8>) -> f64
     fn CTFontGetDescent(font: ptr<u8>) -> f64
     fn CTFontGetLeading(font: ptr<u8>) -> f64
+
     fn CTFontGetBoundingRectsForGlyphs(
         font: ptr<u8>,
         way: u32,
@@ -56,6 +61,7 @@ foreign "CoreText.framework" {
         mut each: Rect,
         count: isize
     ) -> Rect
+
     fn CTFontDrawGlyphs(
         font: ptr<u8>,
         glyphs: view u16,
@@ -68,6 +74,7 @@ foreign "CoreText.framework" {
 foreign "CoreGraphics.framework" {
     fn CGColorSpaceCreateDeviceRGB() -> ptr<u8>
     fn CGColorSpaceRelease(space: ptr<u8>)
+
     fn CGBitmapContextCreate(
         bytes: ptr<u8>,
         width: usize,
@@ -77,6 +84,7 @@ foreign "CoreGraphics.framework" {
         space: ptr<u8>?,
         how: u32
     ) -> ptr<u8>?
+
     fn CGContextRelease(context: ptr<u8>)
     fn CGContextScaleCTM(context: ptr<u8>, x: f64, y: f64)
     fn CGContextSetGrayFillColor(context: ptr<u8>, gray: f64, alpha: f64)
@@ -113,6 +121,7 @@ impl Weight {
             Bold => 3
         }
     }
+
     fn number(self) -> f64 {
         match self {
             Regular => 0.0
@@ -182,7 +191,9 @@ impl Faces {
         })
         Font { number: self.all.len as u32 - 1 }
     }
+
     fn at(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.all[font.number].at) }
+
     fn line(mut self, font: Font, text: str) -> Line
         needs Foreign, Alloc
     {
@@ -249,6 +260,7 @@ impl Fonts {
         writes_text()
         Fonts { faces: Faces { all: [] }, shelf: Shelf {} }
     }
+
     pub fn system(mut self, size: f64, weight: Weight = Regular) -> Font
         needs Foreign, Alloc
     {
@@ -257,6 +269,7 @@ impl Fonts {
         defer made.release()
         self.faces.keep(addr_of(made.get()).cast<u8>())
     }
+
     pub fn fixed(mut self, size: f64, weight: Weight = Regular) -> Font
         needs Foreign, Alloc
     {
@@ -265,6 +278,7 @@ impl Fonts {
         defer made.release()
         self.faces.keep(addr_of(made.get()).cast<u8>())
     }
+
     pub fn named(mut self, name: str, size: f64) -> Font?
         needs Foreign, Alloc
     {
@@ -275,10 +289,12 @@ impl Fonts {
         defer made.release()
         Some(self.faces.keep(addr_of(made.get()).cast<u8>()))
     }
+
     pub fn has_colors(self, font: Font) -> bool {
         if !on_macos() { return self.shelf.has_colors(font.number) }
         self.faces.all[font.number].has_colors
     }
+
     pub fn metrics(self, font: Font) -> Metrics
         needs Foreign
     {
@@ -293,6 +309,7 @@ impl Fonts {
             leading: CTFontGetLeading(f)
         }
     }
+
     pub fn line(mut self, font: Font, text: str) -> Line
         needs Foreign, Alloc
     {
@@ -315,6 +332,7 @@ impl Fonts {
         }
         self.faces.line(font, text)
     }
+
     pub fn draw(self, font: Font, id: u16, scale: f64, shift: f64 = 0.0) -> Drawn
         needs Foreign, Alloc
     {
@@ -362,6 +380,7 @@ impl Fonts {
         CTFontDrawGlyphs(f, id, at, 1, context)
         Drawn { left: left as i32, top: high as i32, width, height, has_colors, bytes: move bytes }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -392,6 +411,7 @@ impl Line {
         for g in self.glyphs { if g.at >= at { x = min(x, g.x as f64) } }
         if at >= self.len { self.width } else { x }
     }
+
     pub fn nearest(self, x: f64) -> usize {
         var (best, off) = (self.len, (self.width - x).abs())
         for g in self.glyphs {

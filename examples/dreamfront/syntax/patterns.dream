@@ -22,18 +22,21 @@ impl Parser {
         let all = self.ast.pattern_lists.commit(mut self.patterns, from)
         self.add_pattern(Either(all), start)
     }
+
     @inline
     fn add_pattern(mut self, kind: PatternKind, start: Span) -> PatternId
         needs Alloc
     {
         self.ast.patterns.push(Pattern { kind, span: self.from(start) })
     }
+
     fn pattern_list(mut self, from: usize)
         needs Alloc, Names, Report
         fails Syntax
     {
         self.delimited(LParen, false, |mut p| p.patterns.push(p.pattern()?))?
     }
+
     pub fn single_pattern(mut self) -> PatternId
         needs Alloc, Names, Report
         fails Syntax
@@ -54,6 +57,7 @@ impl Parser {
         self.depth -= 1
         self.add_pattern(kind, start)
     }
+
     fn binding(mut self, mode: Mode) -> PatternKind
         needs Alloc, Names, Report
         fails Syntax
@@ -62,6 +66,7 @@ impl Parser {
         let inner = if self.eat(At) { self.single_pattern()? } else { PatternId.none() }
         Bind { name, mode, inner }
     }
+
     fn pattern_kind(mut self, start: Span) -> PatternKind
         needs Alloc, Names, Report
         fails Syntax
@@ -122,6 +127,7 @@ impl Parser {
             _ => self.unexpected("a pattern")?
         }
     }
+
     fn record_pattern(mut self, path: Path) -> PatternKind
         needs Alloc, Names, Report
         fails Syntax
@@ -147,6 +153,7 @@ impl Parser {
         })?
         Record { path, fields: self.ast.field_patterns.add(fields), rest }
     }
+
     fn sequence_pattern(mut self, start: Span) -> PatternKind
         needs Alloc, Names, Report
         fails Syntax
@@ -176,6 +183,7 @@ impl Parser {
             after: self.ast.pattern_lists.add(after)
         }
     }
+
     fn head_body_ahead(self) -> bool {
         if !self.cx.head { return false }
         let a = self.next_kind()
@@ -190,6 +198,7 @@ impl Parser {
             _ => true
         }
     }
+
     fn literal(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -201,6 +210,7 @@ impl Parser {
         }
         self.primary()?
     }
+
     fn range_pattern(mut self, low: ExprId) -> PatternKind
         needs Alloc, Names, Report
         fails Syntax

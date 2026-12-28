@@ -18,6 +18,7 @@ impl Permute {
             self.checksum = (self.checksum * 31 + self.v[0]) & 65535
         }
     }
+
     fn swap(mut self, i: usize, j: usize) {
         let kept = self.v[i]
         self.v[i] = self.v[j]

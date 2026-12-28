@@ -9,10 +9,12 @@ impl<T> Id<T> {
     pub fn none() -> Id<T> {
         Id { index: NOTHING }
     }
+
     @inline
     pub fn is_none(self) -> bool {
         self.index == NOTHING
     }
+
     @inline
     pub fn is_some(self) -> bool {
         self.index != NOTHING
@@ -48,6 +50,7 @@ impl<T> List<T> {
     pub fn empty() -> List<T> {
         List { start: 0, len: 0 }
     }
+
     @inline
     pub fn is_empty(self) -> bool {
         self.len == 0
@@ -70,14 +73,17 @@ impl<T> Table<T> {
     pub fn new() -> Table<T> {
         Table { rows: [] }
     }
+
     pub fn with_capacity(count: usize) -> Table<T>
         needs Alloc
     {
         Table { rows: Vec.with_capacity(count) }
     }
+
     pub fn len(self) -> usize {
         self.rows.len
     }
+
     @inline
     pub fn push(mut self, move row: T) -> Id<T>
         needs Alloc
@@ -86,14 +92,17 @@ impl<T> Table<T> {
         self.rows.push(move row)
         id
     }
+
     @inline
     pub fn at(self, id: Id<T>) -> view T {
         self.rows[id.index as usize]
     }
+
     @inline
     pub fn change(mut self, id: Id<T>, edit: once fn(mut T)) {
         edit(mut self.rows[id.index as usize])
     }
+
     pub fn ids(self) -> Iter<Id<T>> {
         for i in 0..self.rows.len as u32 { yield Id { index: i } }
     }
@@ -108,11 +117,13 @@ impl<T> Pool<T> {
     pub fn new() -> Pool<T> {
         Pool { rows: [] }
     }
+
     pub fn with_capacity(count: usize) -> Pool<T>
         needs Alloc
     {
         Pool { rows: Vec.with_capacity(count) }
     }
+
     @inline
     pub fn one(mut self, row: T) -> List<T>
         needs Alloc
@@ -122,6 +133,7 @@ impl<T> Pool<T> {
         self.rows.push(row)
         List { start, len: 1 }
     }
+
     pub fn add(mut self, rows: [T]) -> List<T>
         needs Alloc
         where T: Copy
@@ -130,6 +142,7 @@ impl<T> Pool<T> {
         self.rows.extend(rows)
         List { start, len: rows.len as u32 }
     }
+
     @inline
     pub fn commit(mut self, mut pending: Vec<T>, from: usize) -> List<T>
         needs Alloc
@@ -140,6 +153,7 @@ impl<T> Pool<T> {
         pending.truncate(from)
         list
     }
+
     @inline
     pub fn of(self, list: List<T>) -> [T] {
         self.rows[list.start as usize..list.start as usize + list.len as usize]

@@ -190,6 +190,7 @@ impl Tree {
     pub fn items(self, list: List) -> [u32] {
         self.lists[list.from as usize..(list.from + list.count) as usize]
     }
+
     pub fn list_of(mut self, items: [u32]) -> List
         needs Alloc
     {
@@ -197,6 +198,7 @@ impl Tree {
         self.lists.extend(items)
         List { from, count: items.len as u32 }
     }
+
     pub fn expr(mut self, e: Expr, line: u32) -> u32
         needs Alloc
     {
@@ -205,12 +207,14 @@ impl Tree {
         self.owners.push(self.owner)
         self.exprs.len as u32 - 1
     }
+
     pub fn statement(mut self, s: Statement) -> u32
         needs Alloc
     {
         self.statements.push(s)
         self.statements.len as u32 - 1
     }
+
     pub fn global(mut self, name: str) -> u32
         needs Alloc
     {
@@ -218,6 +222,7 @@ impl Tree {
         self.globals.push(name.to_string())
         self.globals.len as u32 - 1
     }
+
     pub fn find_global(self, name: str) -> Option<u32> {
         for i in 0..self.globals.len {
             if self.globals[i] == name { return Some(i as u32) }

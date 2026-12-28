@@ -3,11 +3,15 @@ const EVENTS: usize = 6000
 const SHOWN: usize = 40
 const PILES: usize = 4096
 
-const MADE_OF: [str; 8] = ["wooden", "rusty", "iron", "steel", "silver", "golden", "dragonbone", "glass"]
+const MADE_OF: [str; 8] = [
+    "wooden", "rusty", "iron", "steel", "silver", "golden", "dragonbone", "glass"
+]
+
 const THINGS: [str; 12] = [
     "sword", "axe", "bow", "shield", "helmet", "ring", "potion", "arrow", "lantern", "rope",
     "key", "spellbook"
 ]
+
 const OF: [str; 6] = ["", " of haste", " of the bear", " of frost", " of embers", " of the moon"]
 const RARITIES: [str; 4] = ["common", "fine", "rare", "fabled"]
 
@@ -39,7 +43,9 @@ impl Kinds {
     {
         var kinds = Kinds { all: [], by_name: Map.new() }
         for line in text.lines() {
-            let [name, rarity, weight, value, most] = line.split(';', 5) else { panic("a line of five parts") }
+            let [name, rarity, weight, value, most] = line.split(';', 5) else {
+                panic("a line of five parts")
+            }
             let level = RARITIES.iter().position(|r| r == rarity) else { panic("a rarity") }
             let kind = Kind {
                 name: name.to_string(),
@@ -138,7 +144,11 @@ fn shown(owner: Owner, kinds: Kinds, mut page: String)
 {
     struct Row { id: u32, count: u32 }
 
-    var rows = owner.held.iter().filter(|(_, count)| count > 0).map(|(id, count)| Row { id: id, count: count }).collect()
+    var rows = owner.held
+        .iter()
+        .filter(|(_, count)| count > 0)
+        .map(|(id, count)| Row { id: id, count: count })
+        .collect()
     rows.sort_by(|a, b| {
         let x = kinds.all[a.id as usize]
         let y = kinds.all[b.id as usize]

@@ -126,6 +126,7 @@ impl<A, B> Pair<A, B> {
     {
         self.left
     }
+
     fn set(mut self, move left: A, move right: B) {
         self.left = move left
         self.right = move right

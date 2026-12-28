@@ -8,6 +8,7 @@ foreign "./nested_page.js"
 {
     fn risky(n: i32) -> i32
         fails Thrown
+
     fn calm(n: i32) -> i32
     fn done(n: i32)
 }

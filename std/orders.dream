@@ -1286,6 +1286,7 @@ impl Said {
         ptr_copy(int_to_ptr<u8>(self.at + self.len), slice_ptr(text.bytes()), n)
         self.len += n
     }
+
     fn number(mut self, n: u64) {
         if n >= 10 { self.number(n / 10) }
         let digit = [b'0' + (n % 10) as u8]

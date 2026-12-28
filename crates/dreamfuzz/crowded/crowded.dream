@@ -20,9 +20,11 @@ impl Rnd {
         z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
         z ^ (z >> 31)
     }
+
     fn below(mut self, n: usize) -> usize {
         if n == 0 { 0 } else { (self.bits() >> 1) as usize % n }
     }
+
     fn wait(mut self, most: usize) -> Duration { Duration { nanos: self.below(most) as i64 + 1 } }
 }
 

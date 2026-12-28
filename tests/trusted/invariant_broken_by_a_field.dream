@@ -10,6 +10,7 @@ struct Buffer {
 
 impl Buffer {
     fn grow(mut self) { self.len += 1 }
+
     fn last(self) -> u8 {
         if self.len == 0 { return 0 }
         self.at.add(self.len - 1).load()

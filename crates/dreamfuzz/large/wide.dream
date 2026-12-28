@@ -15,10 +15,13 @@ impl Rnd {
         z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
         z ^ (z >> 31)
     }
+
     pub fn below(mut self, n: usize) -> usize {
         if n == 0 { 0 } else { (self.bits() >> 1) as usize % n }
     }
+
     pub fn number(mut self) -> u32 { self.bits() as u32 }
+
     pub fn amount(mut self, most: usize) -> usize {
         if most == 0 { return 0 }
         let bits = usize.BITS as usize - most.leading_zeros() as usize
@@ -31,6 +34,7 @@ impl Rnd {
         }
         min(n, most)
     }
+
     fn size(mut self) -> usize {
         match self.below(4) {
             0 => 1048576 << self.below(5)
@@ -60,10 +64,13 @@ pub fn over(before: usize, times: usize, turn: fn(u64)) -> [usize; 36] {
 trait Wide {
     fn sized(mut self, bytes: usize, mut r: Rnd)
         needs Alloc
+
     fn copied(mut self)
         needs Alloc
+
     fn check(self)
     fn bytes(self) -> usize
+
     fn end(mut self)
         needs Alloc
 }
@@ -86,17 +93,21 @@ impl Wide for Bytes {
         self.v.resize(bytes, self.mark)
         if r.below(4) == 0 { self.v.shrink_to_fit() }
     }
+
     fn copied(mut self)
         needs Alloc
     {
         self.v = self.v.clone()
     }
+
     fn check(self) {
         var bad = 0usize
         for x in self.v { if x != self.mark { bad += 1 } }
         if bad != 0 { panic("WRONG {bad} of {self.v.len} bytes") }
     }
+
     fn bytes(self) -> usize { self.v.len }
+
     fn end(mut self)
         needs Alloc
     {
@@ -115,17 +126,21 @@ impl Wide for Numbers {
         self.v.truncate(n)
         for i in self.v.len..n { self.v.push(self.first +% i as u64) }
     }
+
     fn copied(mut self)
         needs Alloc
     {
         self.v = self.v.clone()
     }
+
     fn check(self) {
         var bad = 0usize
         for (i, x) in self.v.iter().enumerate() { if x != self.first +% i as u64 { bad += 1 } }
         if bad != 0 { panic("WRONG {bad} of {self.v.len} numbers") }
     }
+
     fn bytes(self) -> usize { self.v.len * 8 }
+
     fn end(mut self)
         needs Alloc
     {
@@ -147,17 +162,21 @@ impl Wide for Line {
         while self.q.len > n { let _ = self.q.pop_back() }
         while self.q.len < n { self.q.push_back(self.from +% self.q.len as u32) }
     }
+
     fn copied(mut self)
         needs Alloc
     {
         self.q = self.q.clone()
     }
+
     fn check(self) {
         var bad = 0usize
         for (i, x) in self.q.iter().enumerate() { if x != self.from +% i as u32 { bad += 1 } }
         if bad != 0 { panic("WRONG {bad} of {self.q.len} in a line") }
     }
+
     fn bytes(self) -> usize { self.q.len * 4 }
+
     fn end(mut self)
         needs Alloc
     {
@@ -175,17 +194,21 @@ impl Wide for Table {
         if self.m.len > n || r.below(4) == 0 { self.m.clear() }
         for i in self.m.len..n { self.m.insert(i as u64 *% 31, self.mark ^ i as u64) }
     }
+
     fn copied(mut self)
         needs Alloc
     {
         self.m = self.m.clone()
     }
+
     fn check(self) {
         var bad = 0usize
         for (k, x) in self.m.iter() { if (x ^ self.mark) *% 31 != k { bad += 1 } }
         if bad != 0 { panic("WRONG {bad} of {self.m.len} entries") }
     }
+
     fn bytes(self) -> usize { self.m.len * 32 }
+
     fn end(mut self)
         needs Alloc
     {
@@ -205,6 +228,7 @@ impl Wide for Raw {
             None => Some(Block.new(bytes, self.mark, r.below(2) == 0))
         }
     }
+
     fn copied(mut self)
         needs Alloc
     {
@@ -213,8 +237,10 @@ impl Wide for Raw {
             b.free()
         }
     }
+
     fn check(self) { if self.b is Some(b) { b.check() } }
     fn bytes(self) -> usize { if self.b is Some(b) { b.size } else { 0 } }
+
     fn end(mut self)
         needs Alloc
     {

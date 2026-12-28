@@ -16,6 +16,7 @@ impl Random {
         self.state ^= self.state << 17
         (self.state >> 32) as u32
     }
+
     fn below(mut self, limit: u32) -> u32 { (self.next() as u64 *% limit as u64 >> 32) as u32 }
     fn unit(mut self) -> f32 { (self.next() >> 8) as f32 * 0.000000059604645 }
 }

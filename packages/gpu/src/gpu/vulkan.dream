@@ -206,6 +206,7 @@ impl Format {
             Numbers => VK_FORMAT_R32G32B32A32_UINT
         }
     }
+
     fn bytes(self) -> usize {
         match self {
             Color => 4
@@ -215,6 +216,7 @@ impl Format {
             Exact | Numbers => 16
         }
     }
+
     fn code(self) -> u32 {
         match self {
             Color => 0
@@ -226,6 +228,7 @@ impl Format {
             Numbers => 6
         }
     }
+
     fn of_rest(rest: u32, i: usize) -> Format {
         match rest >> (i as u32 - 1) * BITS_OF_FORMAT & 7 {
             0 => Color
@@ -236,6 +239,7 @@ impl Format {
             _ => Numbers
         }
     }
+
     fn is_whole(self) -> bool { self == Number || self == Numbers }
     fn is_blended(self) -> bool { self is Color | Coverage | Wide }
 }
@@ -312,6 +316,7 @@ struct Pool {
 
 impl Pool {
     fn is_own(self) -> bool { self.memory.at != 0 && !self.is_shared }
+
     fn is_near(self, bytes: usize) -> bool {
         bytes <= self.room && self.room - bytes <= self.room / 4
     }
@@ -379,6 +384,7 @@ impl Uses {
         self.ways[self.count] = side as u8 | (writes as u8) << 7
         self.count += 1
     }
+
     fn at(self, i: usize) -> Use {
         let way = self.ways[i]
         Use { block: self.blocks[i], side: (way & 127) as usize, writes: way & 128 != 0 }
@@ -682,6 +688,7 @@ impl Given {
         self.changed |= 1 << at as u32
         true
     }
+
     @inline
     fn set_image(mut self, at: usize, block: usize) -> bool {
         if self.shown[at] == block { return false }
@@ -690,6 +697,7 @@ impl Given {
         self.changed |= 1 << (at + ROOMS) as u32
         true
     }
+
     @inline
     fn set_canvas(mut self, at: usize, block: usize) -> bool {
         if self.drawn[at] == block { return false }
@@ -2599,6 +2607,7 @@ impl Marks {
     fn of(bytes: usize) -> Marks {
         Marks { step: max(bytes, 4).min(1 << 30).next_power_of_two().trailing_zeros() }
     }
+
     fn are_new(mut self, from: usize, bytes: usize) -> bool {
         let (first, last) = (from >> self.step, from + max(bytes, 1) - 1 >> self.step)
         if last - first > 1 {
@@ -2869,6 +2878,7 @@ impl Gpu {
         if !start(at) { return None }
         Some(Gpu { core: at })
     }
+
     pub fn name(self) -> String
         needs Foreign, Alloc
     {
@@ -2878,12 +2888,14 @@ impl Gpu {
         let end = bytes.find(0) else { 256 }
         str.from_utf8_prefix(bytes[..end]).to_string()
     }
+
     pub fn wait(self)
         needs Foreign
     {
         if look(self.core).silent != 0 && look(self.core).open == 0 { tell(self.core, 0) }
         for i in 0..IN_FLIGHT { finish(self.core, i) }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -2892,6 +2904,7 @@ impl Gpu {
         change(core, |mut c| c.is_shut = true)
         is_closed(core)
     }
+
     pub fn shaders(self, words: [u32]) -> Shaders
         needs Foreign
         fails Problem
@@ -2900,6 +2913,7 @@ impl Gpu {
         is_made(self.core)
         Shaders { module_, core: self.core, group: group_in(words) }
     }
+
     pub fn pipeline(self, vertex: Shaders, fragment: Shaders, plan: Plan = Plan {}) -> Pipeline
         needs Foreign
         fails Problem
@@ -2910,6 +2924,7 @@ impl Gpu {
         is_made(self.core)
         Pipeline { at, core: self.core }
     }
+
     pub fn kernel(self, shaders: Shaders, name: CStr = "main") -> Kernel
         needs Foreign
         fails Problem
@@ -2919,6 +2934,7 @@ impl Gpu {
         is_made(self.core)
         Kernel { at, core: self.core, group: shaders.group }
     }
+
     pub fn buffer<T: Wordwise>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
@@ -2926,6 +2942,7 @@ impl Gpu {
         self.fill(buffer.block, 0, slice_ptr(items).cast<u8>(), items.len * size_of<T>())
         buffer
     }
+
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
@@ -2943,6 +2960,7 @@ impl Gpu {
             end
         }
     }
+
     pub fn zeros<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
@@ -2962,6 +2980,7 @@ impl Gpu {
         }
         buffer
     }
+
     fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
@@ -2978,6 +2997,7 @@ impl Gpu {
         })
         Buffer { block, core: self.core, len: count, of: [] }
     }
+
     fn fill(self, block: usize, to: usize, from: ptr<u8>, bytes: usize)
         needs Foreign
     {
@@ -2993,6 +3013,7 @@ impl Gpu {
         let seat = room.address()
         upload(self.core, block, Upload { block, buffer, from: start, bytes, to, seat })
     }
+
     pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
@@ -3016,6 +3037,7 @@ impl Gpu {
         work.end().send()
         answer.take(mut into)
     }
+
     pub fn write<T: Wordwise>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
         needs Foreign
     {
@@ -3026,12 +3048,15 @@ impl Gpu {
         let size = size_of<T>()
         self.fill(buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
+
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
     pub fn lost(self) -> usize { 0 }
+
     pub fn last_time(self) -> Duration? {
         let c = look(self.core)
         c.took.map(|n| Duration { nanos: (n as f64 * c.can.nanoseconds as f64) as i64 })
     }
+
     pub fn texture(
         self,
         width: usize,
@@ -3080,6 +3105,7 @@ impl Gpu {
         })
         Texture { block, core: c, format, width, height, painted }
     }
+
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
     {
@@ -3091,6 +3117,7 @@ impl Gpu {
         answer.take(mut out)
         out
     }
+
     pub fn layer(self, surface: Surface) -> Layer
         needs Foreign
     {
@@ -3100,6 +3127,7 @@ impl Gpu {
         is_made(c)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
+
     pub fn run<G>(self, what: Run<G>)
         needs Foreign
     {
@@ -3107,6 +3135,7 @@ impl Gpu {
         work.run(what)
         work.end().send()
     }
+
     pub fn draw<S, G, F>(
         self,
         into: Texture,
@@ -3124,6 +3153,7 @@ impl Gpu {
         pass.paint(points, colors, vertices, copies, shape, blend)
         pass.end().send()
     }
+
     pub fn begin(self) -> Commands from self
         needs Foreign
     {
@@ -3217,7 +3247,9 @@ impl<T: Wordwise> Reading<T> {
     {
         is_done(self.core, self.serial)
     }
+
     pub fn len(self) -> usize { self.len }
+
     pub fn take(move self, mut into: [T])
         needs Foreign
     {
@@ -3597,6 +3629,7 @@ impl Texture {
             height: height as u32
         })
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -4025,10 +4058,12 @@ impl Layer {
         }
         Some(self.picture(count))
     }
+
     fn picture(self, face: usize) -> Picture {
         change(self.core, |mut c| c.fronts[self.number].last = face)
         Picture { core: self.core, front: self.number, face }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -4094,11 +4129,13 @@ fn attached(view_of: VkImageView, clear: [f64; 4]?, is_whole: bool) -> VkRenderi
 
 impl Commands {
     fn list(self) -> VkCommandBuffer { look(self.gpu.core).slots[self.slot].commands }
+
     fn put<T: Plain>(self, items: [T]) -> VkDescriptorBufferInfo
         needs Foreign
     {
         put_bytes(self.gpu.core, self.slot, items.as_bytes()).0
     }
+
     fn draw_into(
         move self,
         target: Target,
@@ -4117,6 +4154,7 @@ impl Commands {
         })
         Pass { commands: move self, width, height, format, target, from: look(c).step }
     }
+
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
@@ -4124,6 +4162,7 @@ impl Commands {
         let target = Target { view_of: block_at(into.block).view_of, block: into.block, clear }
         (move self).draw_into(target, into.width, into.height, into.format)
     }
+
     pub fn draw_with(
         move self,
         into: Texture,
@@ -4150,6 +4189,7 @@ impl Commands {
         }
         (move self).draw_into(target, into.width, into.height, into.format)
     }
+
     pub fn draw_all(
         move self,
         into: [view Texture],
@@ -4189,6 +4229,7 @@ impl Commands {
         }
         (move self).draw_into(target, first.width, first.height, first.format)
     }
+
     pub fn draw_depth(move self, depth: Texture, clear: f64? = Some(1.0)) -> Pass from self
         needs Foreign
     {
@@ -4196,6 +4237,7 @@ impl Commands {
         let target = Target { depth: depth.block, clear_depth: clear }
         (move self).draw_into(target, depth.width, depth.height, Deep)
     }
+
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
@@ -4216,17 +4258,20 @@ impl Commands {
         }
         (move own).draw_into(target, width, height, Color)
     }
+
     pub fn compute(move self) -> Work from self
         needs Foreign
     {
         Work { commands: move self }
     }
+
     pub fn send(move self)
         needs Foreign
     {
         let Commands { gpu, slot, .. } = move self
         send_slot(gpu.core, slot, VkSemaphore {}, VkSemaphore {})
     }
+
     pub fn show(move self, move picture: Picture)
         needs Foreign
     {
@@ -4849,6 +4894,7 @@ impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
         Place.on_card(self.block, block_at(self.block).bytes, self.core)
     }
+
     fn count_on_card(self) -> usize { self.len }
 }
 
@@ -4893,12 +4939,14 @@ impl Pass {
         self.set_pipeline(Ready { at: pipeline.at })
         self.set.first = 0
     }
+
     fn set_pipeline(mut self, ready: Ready) {
         if self.set.pipeline.at == ready.at.at { return }
         self.set.pipeline = ready.at
         self.set.is_told = false
         self.given.layout = ready.layout
     }
+
     fn tell(mut self)
         needs Foreign
     {
@@ -4913,6 +4961,7 @@ impl Pass {
         }
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
     }
+
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
     {
@@ -4920,6 +4969,7 @@ impl Pass {
         if items.len * size_of<T>() == 0 { return }
         self.raw.set_buffer(at, self.commands.put(items), 0)
     }
+
     pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
@@ -4928,12 +4978,14 @@ impl Pass {
         let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
         self.raw.set_buffer(at, info, buffer.block)
     }
+
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
         check_place(at, PLACES)
         self.raw.set_image(at, texture.block)
     }
+
     pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
         needs Foreign
     {
@@ -4952,6 +5004,7 @@ impl Pass {
         }
         calls_of(c).vkCmdSetScissor.call((self.commands.list(), 0u32, 1u32, addr_of(area)))
     }
+
     fn set_frame(self)
         needs Foreign
     {
@@ -4968,6 +5021,7 @@ impl Pass {
         calls_of(c).vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
         calls_of(c).vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(look(c).slots[slot].area)))
     }
+
     fn targets(self) -> Uses {
         var uses = Uses {}
         uses.add(self.target.block, BY_COLOR, true)
@@ -4977,6 +5031,7 @@ impl Pass {
         uses.add(self.target.depth, BY_DEPTH, true)
         uses
     }
+
     fn ready(mut self, uses: Uses)
         needs Foreign
     {
@@ -5048,6 +5103,7 @@ impl Pass {
         note(c, slot, uses)
         self.begin_drawing()
     }
+
     fn begin_drawing(mut self)
         needs Foreign
     {
@@ -5087,6 +5143,7 @@ impl Pass {
         calls_of(c).vkCmdBeginRendering.call((self.commands.list(), addr_of(plan)))
         self.set_frame()
     }
+
     fn send_drawn(mut self, shape: i32, vertices: usize, copies: usize)
         needs Foreign
     {
@@ -5106,6 +5163,7 @@ impl Pass {
             0u32
         ))
     }
+
     fn prepare<S, G>(
         mut self,
         points: Points<S, G>,
@@ -5144,6 +5202,7 @@ impl Pass {
             Lines | Shape.Points => panic("`gpu.vulkan` paints triangles and strips of them")
         }
     }
+
     fn give_points<S, G>(mut self, points: Points<S, G>, mut uses: Uses) -> bool
         needs Foreign
     {
@@ -5160,6 +5219,7 @@ impl Pass {
             BY_VERTEX
         )
     }
+
     fn give_colors<S, F>(mut self, colors: Colors<S, F>, mut uses: Uses) -> bool
         needs Foreign
     {
@@ -5176,12 +5236,14 @@ impl Pass {
             BY_FRAGMENT
         )
     }
+
     fn go(mut self, uses: Uses, is_new: bool)
         needs Foreign
     {
         if is_new || !self.is_drawing { self.ready(uses) }
         self.tell()
     }
+
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -5220,6 +5282,7 @@ impl Pass {
             0u32
         ))
     }
+
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -5245,6 +5308,7 @@ impl Pass {
             0u32
         ))
     }
+
     pub fn paint_meshes<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -5273,6 +5337,7 @@ impl Pass {
         self.give_colors(colors, mut uses)
         self.draw_meshes(mut uses, indices, draws)
     }
+
     pub fn paint_depth_meshes<S, G>(
         mut self,
         points: Points<S, G>,
@@ -5288,6 +5353,7 @@ impl Pass {
         self.give_points(points, mut uses)
         self.draw_meshes(mut uses, indices, draws)
     }
+
     fn draw_meshes(mut self, mut uses: Uses, indices: Buffer<u32>, draws: Draws)
         needs Foreign
     {
@@ -5325,6 +5391,7 @@ impl Pass {
             ))
         }
     }
+
     fn need_colors(self, wanted: bool) {
         if wanted != (self.format != Deep) {
             panic(if wanted {
@@ -5334,16 +5401,19 @@ impl Pass {
             })
         }
     }
+
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
         self.send_drawn(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, vertices, copies)
     }
+
     pub fn strip(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
         self.send_drawn(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, vertices, copies)
     }
+
     pub fn end(move self) -> Commands from self
         needs Foreign
     {
@@ -5369,6 +5439,7 @@ impl Work {
         if items.len * size_of<T>() == 0 { return }
         self.raw.set_buffer(at, self.commands.put(items), 0)
     }
+
     pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
@@ -5377,6 +5448,7 @@ impl Work {
         let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
         self.raw.set_buffer(at, info, buffer.block)
     }
+
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
@@ -5386,6 +5458,7 @@ impl Work {
         }
         self.raw.set_canvas(at, texture.block)
     }
+
     fn set_kernel(mut self, ready: Ready)
         needs Foreign
     {
@@ -5398,6 +5471,7 @@ impl Work {
             at
         ))
     }
+
     pub fn run<G>(mut self, what: Run<G>)
         needs Foreign
     {
@@ -5431,6 +5505,7 @@ impl Work {
         bind(c, slot, mut self.given, true)
         calls_of(c).vkCmdDispatch.call((list, across, down, 1u32))
     }
+
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign
     {
@@ -5452,6 +5527,7 @@ impl Work {
         bind(c, slot, mut self.given, true)
         calls_of(c).vkCmdDispatch.call((list, groups as u32, 1u32, 1u32))
     }
+
     pub fn zero<T: Wordwise>(mut self, mut buffer: Buffer<T>)
         needs Foreign
     {
@@ -5464,6 +5540,7 @@ impl Work {
         let whole = block_at(block).buffer
         calls_of(c).vkCmdFillBuffer.call((list, whole, 0u64, u64.MAX, 0u32))
     }
+
     pub fn clear(mut self, mut draws: Draws)
         needs Foreign
     {
@@ -5481,6 +5558,7 @@ impl Work {
             addr_of(part)
         ))
     }
+
     fn copies_from(self, block: usize)
         needs Foreign
     {
@@ -5491,6 +5569,7 @@ impl Work {
             c.slots[self.commands.slot].tells |= 1 << BY_COPY as u32
         })
     }
+
     pub fn read<T: Wordwise>(mut self, buffer: Buffer<T>) -> Reading<T>
         needs Foreign
     {
@@ -5510,6 +5589,7 @@ impl Work {
         is_made(c)
         Reading { chunk, core: c, serial, len: buffer.len, of: [] }
     }
+
     pub fn read_texture(mut self, texture: Texture) -> Reading<u8>
         needs Foreign
     {
@@ -5533,6 +5613,7 @@ impl Work {
         is_made(c)
         Reading { chunk, core: c, serial, len: bytes, of: [], turns }
     }
+
     pub fn end(move self) -> Commands from self
         needs Foreign
     {

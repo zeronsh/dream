@@ -15,6 +15,7 @@ fn store() -> Store
 impl Store {
     @noinline
     fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
 }
@@ -40,6 +41,7 @@ struct Kept { all: mut Store }
 impl Kept {
     @noinline
     fn list(self) -> [Big] { self.all.bigs[..] }
+
     @noinline
     fn item(self, n: u32) -> view Big { self.all.bigs[n as usize] }
 }
@@ -53,8 +55,10 @@ fn takes(b: Big, turn: fn() -> u32) -> u32 { let n = turn(); shown(b, n) }
 impl Src for Kept {
     @noinline
     fn give(self, n: u32) -> Big { self.all.bigs[n as usize] }
+
     @noinline
     fn turn(self, n: u32) -> u32 { self.all.change(n) }
+
     @noinline
     fn tried(self, way: u32) -> u32 {
         match way {
@@ -70,6 +74,7 @@ impl Src for Kept {
             }
         }
     }
+
     @noinline
     fn called(self, way: u32) -> u32 {
         match way {
@@ -79,6 +84,7 @@ impl Src for Kept {
             _ => closures(|| self.item(1), || self.turn(1)),
         }
     }
+
     @noinline
     fn at_once(self, way: u32) -> u32 {
         let turn = || self.all.change(1)

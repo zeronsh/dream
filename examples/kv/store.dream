@@ -402,17 +402,20 @@ impl Fs for Failing {
         if self.bytes_left == 0 && !(mode is Read) { fail NoSpace }
         Fs.open(path, mode)?
     }
+
     fn close(self, move file: File)
         needs Fs
     {
         Fs.close(move file)
     }
+
     fn read(self, file: File, mut into: [u8]) -> usize
         needs Fs
         fails IoError
     {
         Fs.read(file, mut into)?
     }
+
     fn write(mut self, file: File, bytes: [u8]) -> usize
         needs Fs
         fails IoError
@@ -422,30 +425,35 @@ impl Fs for Failing {
         self.bytes_left -= n
         n
     }
+
     fn seek(self, file: File, position: u64)
         needs Fs
         fails IoError
     {
         Fs.seek(file, position)?
     }
+
     fn info(self, path: str) -> Info
         needs Fs
         fails IoError
     {
         Fs.info(path)?
     }
+
     fn size(self, file: File) -> u64
         needs Fs
         fails IoError
     {
         Fs.size(file)?
     }
+
     fn sync(self, file: File)
         needs Fs
         fails IoError
     {
         Fs.sync(file)?
     }
+
     fn remove(self, path: str)
         needs Fs
         fails IoError
@@ -453,6 +461,7 @@ impl Fs for Failing {
         if self.bytes_left == 0 { fail NoSpace }
         Fs.remove(path)?
     }
+
     fn rename(self, from: str, to: str)
         needs Fs
         fails IoError
@@ -460,18 +469,21 @@ impl Fs for Failing {
         if self.bytes_left == 0 { fail NoSpace }
         Fs.rename(from, to)?
     }
+
     fn create_dir(self, path: str)
         needs Fs
         fails IoError
     {
         Fs.create_dir(path)?
     }
+
     fn remove_dir(self, path: str)
         needs Fs
         fails IoError
     {
         Fs.remove_dir(path)?
     }
+
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc, Fs
         fails IoError

@@ -85,7 +85,9 @@ fn main(args: [str])
     let secure = Net.listen_secure(Address.local(args[2].to_u16() else { 8443 }))?
     defer Net.unlisten(move secure)
     Io.both(
-        || { try serve(listener, settings, |request, mut reply| answer(request, mut reply, blocks)?) },
+        || {
+            try serve(listener, settings, |request, mut reply| answer(request, mut reply, blocks)?)
+        },
         || { try serve(secure, settings, |request, mut reply| answer(request, mut reply, blocks)?) }
     )
 }

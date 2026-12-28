@@ -9,13 +9,16 @@ impl Alloc for Counted {
         self.made += 1
         self.heap.alloc(size, align)
     }
+
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         self.made += 1
         self.heap.alloc_zeroed(size, align)
     }
+
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         self.heap.grow(p, old, new, align)
     }
+
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) { self.heap.free(p, size, align) }
 }
 

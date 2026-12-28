@@ -9,8 +9,10 @@ use std.task.TaskIo
 foreign "c" {
     fn usleep(micros: u32) -> i32
         needs Io
+
     fn pipe(mut ends: [i32]) -> i32
     fn write(fd: i32, text: CStr, size: usize) -> isize
+
     fn poll(mut asked: [Asked], count: usize, most_millis: i32) -> i32
         needs Io
 }

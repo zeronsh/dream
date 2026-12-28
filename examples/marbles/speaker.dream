@@ -19,6 +19,7 @@ foreign "AudioToolbox.framework" {
     type Component
     type Unit
     struct Wanted { kind: u32, exact: u32, maker: u32, flags: u32, mask: u32 }
+
     struct Format {
         rate: f64
         format: u32
@@ -30,13 +31,16 @@ foreign "AudioToolbox.framework" {
         bits: u32
         unused: u32
     }
+
     struct Callback {
         code: foreign fn(ptr<Player>, ptr<u32>, ptr<u8>, u32, u32, ptr<Sounds>?) -> i32,
         player: ptr<Player>
     }
+
     struct Sounds { count: u32, channels: u32, bytes: u32, samples: ptr<f32>? }
     fn AudioComponentFindNext(after: ptr<Component>?, wanted: view Wanted) -> ptr<Component>?
     fn AudioComponentInstanceNew(component: ptr<Component>, out unit: ptr<Unit>?) -> i32
+
     @symbol("AudioUnitSetProperty")
     fn set_format(
         unit: ptr<Unit>,
@@ -46,6 +50,7 @@ foreign "AudioToolbox.framework" {
         format: view Format,
         size: u32
     ) -> i32
+
     @symbol("AudioUnitSetProperty")
     fn set_callback(
         unit: ptr<Unit>,
@@ -55,6 +60,7 @@ foreign "AudioToolbox.framework" {
         callback: view Callback,
         size: u32
     ) -> i32
+
     fn AudioUnitInitialize(unit: ptr<Unit>) -> i32
     fn AudioOutputUnitStart(unit: ptr<Unit>) -> i32
     fn AudioOutputUnitStop(unit: ptr<Unit>) -> i32
@@ -145,16 +151,19 @@ impl Speaker {
         }
         Some(Speaker { unit, post })
     }
+
     pub fn start(self)
         needs Foreign
     {
         AudioOutputUnitStart(self.unit)
     }
+
     pub fn stop(self)
         needs Foreign
     {
         AudioOutputUnitStop(self.unit)
     }
+
     pub fn strike(self, radius: f32, strength: f32) {
         let written = atomic_load(self.post.written)
         if written - atomic_load(self.post.played) == MOST_NOTES { return }

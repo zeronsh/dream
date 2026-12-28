@@ -2,6 +2,7 @@ struct Kept<F> { body: F }
 
 fn keep<F: move fn() -> String>(move body: F) -> Kept<F> { Kept { move body } }
 fn call<F: move fn() -> String>(move body: F) -> String { body() }
+
 fn push<F: move fn() -> usize>(move body: F, mut all: Vec<move fn() -> usize>)
     needs Alloc
 {

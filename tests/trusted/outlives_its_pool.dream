@@ -28,7 +28,9 @@ impl Pool {
         }
         Pool { words }
     }
+
     fn block(self) -> Block { Block { at: self.words.add(3) } }
+
     fn close(move self)
         needs Alloc
     {

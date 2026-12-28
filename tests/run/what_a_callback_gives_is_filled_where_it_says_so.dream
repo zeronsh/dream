@@ -13,9 +13,11 @@ fn made() -> Ref<S>
 {
     Ref.new(S { v: "new" })
 }
+
 fn ones(c: Ref<S>) -> Iter<Ref<S>> { yield c }
 
 fn lent(f: (fn() -> Ref<S>) from v, v: str) -> usize { let c = f(); c.v = v; c.v.len }
+
 fn moved(move f: (move fn() -> Ref<S> needs Alloc) from v, v: str) -> usize
     needs Alloc
 {
@@ -23,15 +25,19 @@ fn moved(move f: (move fn() -> Ref<S> needs Alloc) from v, v: str) -> usize
     c.v = v
     c.v.len
 }
+
 fn changing(mut f: (fn() -> Ref<S>) from v, v: str) { f().v = v }
 fn seen(f: (fn() -> view Ref<S>) from v, v: str) { f().v = v }
 fn within(f: (fn() -> move fn() -> Ref<S>) from v, v: str) { f()().v = v }
+
 fn filled(mut f: fn(mut Ref<S>?) from v, v: str) {
     var a: Ref<S>? = None
     f(mut a)
     if a is Some(p) { p.v = v }
 }
+
 fn each(mut f: (fn() -> Iter<Ref<S>>) from v, v: str) { for p in f() { p.v = v } }
+
 fn field(m: M from v, v: str) -> usize
     needs Alloc
 {
@@ -39,16 +45,19 @@ fn field(m: M from v, v: str) -> usize
     c.v = v
     c.v.len
 }
+
 fn deep(m: Two from v, v: str) -> usize
     needs Alloc
 {
     field(m.m, v) + m.n
 }
+
 fn listed(all: [move fn() -> Ref<S>] from v, v: str) { for i in 0..all.len { (all[i])().v = v } }
 fn some(f: (move fn() -> Ref<S>)? from v, v: str) { if f is Some(g) { g().v = v } }
 fn bound<X: G>(x: X from v, v: str) { x.give().v = v }
 fn handed_on<X: G>(x: X from v, v: str) { bound(x, v) }
 fn hidden(x: any G from v, v: str) { x.give().v = v }
+
 fn boxed(m: Box<M> from v, v: str) -> usize
     needs Alloc
 {

@@ -2,6 +2,7 @@ service Div {
     fn div(a: i64, b: i64) -> i64
         requires b != 0
         ensures b == 1 implies result == a
+
     fn half(a: i64) -> i64
         fails Odd
 }
@@ -15,6 +16,7 @@ impl Div for D {
         if b == -1 { return 0 -% a }
         a / b
     }
+
     fn half(mut self, a: i64) -> i64
         fails Odd
     {

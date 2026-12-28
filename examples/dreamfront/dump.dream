@@ -86,14 +86,17 @@ impl Tree {
         self.out.push('\n')
         self.depth += 1
     }
+
     fn open_at(mut self, span: Span, text: str)
         needs Alloc
     {
         self.open("{text} {(span.lo -% self.base) as i32}..{(span.hi -% self.base) as i32}")
     }
+
     fn close(mut self) {
         self.depth -= 1
     }
+
     fn optional_expr(mut self, name: str, e: ExprId)
         needs Alloc, Names
     {
@@ -102,6 +105,7 @@ impl Tree {
         self.expr(e)
         self.close()
     }
+
     fn optional_type(mut self, name: str, t: TypeId)
         needs Alloc, Names
     {
@@ -110,6 +114,7 @@ impl Tree {
         self.type_node(t)
         self.close()
     }
+
     fn types(mut self, name: str, list: List<TypeId>)
         needs Alloc, Names
     {
@@ -118,16 +123,19 @@ impl Tree {
         for t in self.ast.type_lists.of(list) { self.type_node(t) }
         self.close()
     }
+
     fn exprs(mut self, list: List<ExprId>)
         needs Alloc, Names
     {
         for e in self.ast.expr_lists.of(list) { self.expr(e) }
     }
+
     fn path_args(mut self, path: Path)
         needs Alloc, Names
     {
         for s in self.ast.segments.of(path.segments) { self.generic_args(s.args) }
     }
+
     fn generic_args(mut self, list: List<GenericArg>)
         needs Alloc, Names
     {
@@ -143,6 +151,7 @@ impl Tree {
             }
         }
     }
+
     fn macro_call(mut self, path: Path, tokens: TokenRange)
         needs Alloc, Names
     {
@@ -160,6 +169,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn generics(mut self, generics: Generics)
         needs Alloc, Names
     {
@@ -176,6 +186,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn params(mut self, list: List<Param>)
         needs Alloc, Names
     {
@@ -187,6 +198,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn origins(mut self, list: List<Name>)
         needs Alloc, Names
     {
@@ -195,6 +207,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn fields(mut self, list: List<Field>)
         needs Alloc, Names
     {
@@ -208,6 +221,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn use_tree(mut self, tree: UseTree)
         needs Alloc, Names
     {
@@ -223,11 +237,13 @@ impl Tree {
         for c in self.ast.uses.of(tree.children) { self.use_tree(c) }
         self.close()
     }
+
     fn items(mut self, list: List<ItemId>)
         needs Alloc, Names
     {
         for id in self.ast.item_lists.of(list) { self.item(id) }
     }
+
     fn item(mut self, id: ItemId)
         needs Alloc, Names
     {
@@ -390,6 +406,7 @@ impl Tree {
     {
         for p in self.ast.pattern_lists.of(list) { self.pattern(p) }
     }
+
     fn pattern(mut self, id: PatternId)
         needs Alloc, Names
     {
@@ -492,6 +509,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn arms(mut self, list: List<Arm>)
         needs Alloc, Names
     {
@@ -503,6 +521,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn args(mut self, list: List<Arg>)
         needs Alloc, Names
     {
@@ -512,6 +531,7 @@ impl Tree {
             self.close()
         }
     }
+
     fn specs(mut self, list: List<LoopSpec>)
         needs Alloc, Names
     {
@@ -522,6 +542,7 @@ impl Tree {
             }
         }
     }
+
     fn word(self, kind: ExprKind) -> String
         needs Alloc, Names
     {
@@ -579,6 +600,7 @@ impl Tree {
                 "{if all { "forall" } else { "exists" }} {Names.text(name.symbol)}"
         }
     }
+
     fn expr(mut self, id: ExprId)
         needs Alloc, Names
     {
@@ -587,6 +609,7 @@ impl Tree {
         self.operands(e.kind)
         self.close()
     }
+
     fn operands(mut self, kind: ExprKind)
         needs Alloc, Names
     {

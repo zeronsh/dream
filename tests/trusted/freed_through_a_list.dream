@@ -16,6 +16,7 @@ impl Two {
         p.add(1).store(2)
         Two { p }
     }
+
     fn close(move self)
         needs Alloc
     {

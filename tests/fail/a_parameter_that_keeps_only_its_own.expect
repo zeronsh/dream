@@ -14,17 +14,17 @@ error[E0505]: this stores a view from `body` in `self`, which the caller keeps
   = try: fn change(mut self from body, text: str, body: once fn(mut Vec<str>)) { body(mut self.texts) }
 
 error[E0505]: this stores a view from `text` in `self`, which the caller keeps
- --> tests/fail/a_parameter_that_keeps_only_its_own.dream:9:9
-  |
-9 |         self.texts.push(text)
-  |         ^^^^^^^^^^^^^^^^^^^^^
-  = the signature has to say it: `from text` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-  = try: fn steals(mut self from text, text: str)
+  --> tests/fail/a_parameter_that_keeps_only_its_own.dream:10:9
+   |
+10 |         self.texts.push(text)
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn steals(mut self from text, text: str)
 
 error[E0254]: `self` always keeps what it holds, `from` lists the other parameters
-  --> tests/fail/a_parameter_that_keeps_only_its_own.dream:11:28
+  --> tests/fail/a_parameter_that_keeps_only_its_own.dream:13:28
    |
-11 |     fn both(mut self from (self, text), text: str)
+13 |     fn both(mut self from (self, text), text: str)
    |                            ^^^^
    = its own name alone says that nothing else is stored in it
 

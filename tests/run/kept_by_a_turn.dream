@@ -30,6 +30,7 @@ impl<T: Owned> Common<T> {
         at.store(Kept { turn: 0, value: move value })
         Common { at }
     }
+
     fn change<R>(self, body: once fn(mut T) -> R) -> R {
         let turn = addr_of(self.at.place().turn)
         take_turn(turn)

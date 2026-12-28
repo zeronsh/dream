@@ -5,10 +5,13 @@ use std.intrinsics.{addr_of_mut, slice_ptr}
 
 foreign "c" {
     fn _longjmp(buffer: ptr<u8>, value: i32)
+
     fn strcmp(a: CStr, b: CStr) -> i32
         needs ()
+
     fn strlen(text: CStr) -> usize
         needs ()
+
     fn bsearch(
         key: CStr,
         base: [u8],

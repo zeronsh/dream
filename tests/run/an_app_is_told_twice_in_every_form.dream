@@ -3,12 +3,14 @@ use std.task.TaskIo
 trait App {
     fn hear(mut self, n: i32)
         needs Io, Alloc
+
     fn said(mut self, mut t: Vec<u8>)
         needs Io, Alloc
     {
         t.push(1)
         self.hear(1)
     }
+
     fn all_said(mut self, mut t: Vec<u8>)
         needs Io, Alloc
     {
@@ -36,6 +38,7 @@ impl<A: App> Game<A> {
         self.t.push(2)
         self.app.hear(2)
     }
+
     fn all(mut self)
         needs Io, Alloc
     {
@@ -54,6 +57,7 @@ impl Screen {
         self.t.push(3)
         app.hear(3)
     }
+
     fn all<A: App>(mut self, mut app: A)
         needs Io, Alloc
     {

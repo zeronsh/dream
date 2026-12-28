@@ -5,11 +5,13 @@ pub struct Hand { kernel: Kernel? }
 
 impl Hand {
     pub fn is_there(self) -> bool { self.kernel is Some(_) }
+
     pub fn run(self, mut work: Work, count: usize)
         needs Foreign
     {
         if self.kernel is Some(k) { work.dispatch(k, count) }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -52,12 +54,14 @@ impl Row {
     pub fn new(name: str, count: usize, only: str, has_hand: bool) -> Row {
         Row { name, count, least: [u64.MAX; 2], is_right: [true; 2], only, has_hand }
     }
+
     pub fn skips(self, turn: usize) -> bool {
         if turn & 1 == 1 && !self.has_hand { return true }
         let way = if turn & 1 == 0 { "dream" } else { "hand" }
         self.only != "" && !self.only.contains(way) && !self.only.contains(self.name) ||
             self.only.contains("only") && !self.only.contains(way)
     }
+
     pub fn take(mut self, gpu: Gpu, turn: usize, mut run: fn(mut Work))
         needs Foreign, Alloc, Clock
     {
@@ -69,9 +73,11 @@ impl Row {
         let time = Clock.now().since(start).as_micros() as u64
         if turn > 1 { self.least[turn & 1] = self.least[turn & 1].min(time) }
     }
+
     pub fn check(mut self, turn: usize, holds: bool) {
         if !holds { self.is_right[turn & 1] = false }
     }
+
     pub fn show(self)
         needs Out, Alloc
     {

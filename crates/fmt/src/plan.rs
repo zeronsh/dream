@@ -19,6 +19,7 @@ pub mod flag {
     pub const RAW: u16 = 1 << 10;
     pub const MACRO: u16 = 1 << 11;
     pub const LABEL: u16 = 1 << 12;
+    pub const ITEM: u16 = 1 << 13;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,12 +114,12 @@ pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
     let sound = |s: Span| spans.is_empty() || !spans.iter().any(|r| r.lo <= s.lo && s.lo < r.hi);
     for at in [ast.trusted, ast.small].into_iter().flatten() {
         let first = ast.tokens.partition_point(|t| t.lo < at.lo);
-        p.plan.owner[first] = ROOT;
+        p.starts(first, ROOT);
         p.plan.marks += 1;
     }
     for item in &ast.root {
         let at = ast.items[*item].tokens.start as usize;
-        p.plan.owner[at] = ROOT;
+        p.starts(at, ROOT);
     }
     for i in ast.items.raw.iter().rev().filter(|i| sound(i.span)) {
         p.item(i);
@@ -179,6 +180,10 @@ impl Planner<'_> {
     }
     fn own(&mut self, i: usize, group: u32) {
         self.plan.owner[i] = group;
+    }
+    fn starts(&mut self, i: usize, group: u32) {
+        self.own(i, group);
+        self.set(i, flag::ITEM);
     }
     fn element(&mut self, lo: u32) -> usize {
         let mut i = self.at(lo);
@@ -407,7 +412,7 @@ impl Planner<'_> {
                 }
                 let group = self.braces(open);
                 for item in &ast.item_lists[items] {
-                    self.own(ast.items[*item].tokens.start as usize, group);
+                    self.starts(ast.items[*item].tokens.start as usize, group);
                 }
             }
             ItemKind::Law { params, body } => {
@@ -886,7 +891,7 @@ impl Planner<'_> {
         for r in raw {
             self.set(r.start, flag::RAW | flag::HARD);
             if self.plan.owner[r.start] == NONE {
-                self.own(r.start, ROOT);
+                self.starts(r.start, ROOT);
             }
         }
         let toks = self.toks.all;

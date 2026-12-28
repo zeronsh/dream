@@ -12,6 +12,7 @@ impl Sum {
         self.calls += 1
         self.total
     }
+
     fn heard(mut self, note: view NSNotification) { self.calls += 100 }
     fn scale(self) -> f64 { self.total as f64 / 2.0 }
 }
@@ -82,6 +83,7 @@ objc! {
 foreign "objc selector" {
     @symbol("heard:")
     let heard: ptr<Selector>
+
     @symbol("new")
     let new: ptr<Selector>
 }

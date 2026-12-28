@@ -3,6 +3,7 @@ use std.alloc.Arena
 trait Parse {
     fn parse(text: str) -> Self
         needs Alloc
+
     fn sum(self) -> i64
 }
 

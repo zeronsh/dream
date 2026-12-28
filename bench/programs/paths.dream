@@ -33,6 +33,7 @@ impl Heap {
         }
         self.keys[i] = key
     }
+
     fn pop(mut self) -> u64? {
         let last = self.keys.pop()?
         let keys = mut self.keys
@@ -116,6 +117,7 @@ impl World {
         }
         w
     }
+
     fn free_near(mut self, x: usize, y: usize, reach: usize) -> u32 {
         loop {
             let nx = x + self.dice.next(2 * reach)
@@ -127,6 +129,7 @@ impl World {
             }
         }
     }
+
     fn search(mut self, start: u32, goal: u32) -> bool
         needs Alloc
     {
@@ -170,6 +173,7 @@ impl World {
         self.opened += count as u64
         false
     }
+
     fn frame(mut self)
         needs Alloc
     {

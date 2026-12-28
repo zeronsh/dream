@@ -8,6 +8,7 @@ impl Json for Early {
     {
         out.raw("[]")
     }
+
     fn read(mut from: Reader) -> Early
         needs Alloc
         fails JsonError
@@ -26,6 +27,7 @@ impl Json for Deaf {
     {
         out.raw("[]")
     }
+
     fn read(mut from: Reader) -> Deaf
         needs Alloc
         fails JsonError
@@ -50,6 +52,7 @@ impl Json for Mixed {
     {
         out.raw("[]")
     }
+
     fn read(mut from: Reader) -> Mixed
         needs Alloc
         fails JsonError

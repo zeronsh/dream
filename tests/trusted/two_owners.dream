@@ -13,7 +13,9 @@ impl Room {
     {
         Room { at: Alloc.alloc(64, 8) }
     }
+
     fn twin(mut self) -> Room { Room { at: self.at } }
+
     fn close(move self)
         needs Alloc
     {

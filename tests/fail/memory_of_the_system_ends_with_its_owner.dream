@@ -9,6 +9,7 @@ fn show(bytes: [u8])
 {
     Out.println(str.from_utf8_prefix(bytes[..4]))
 }
+
 fn through(code: Code) -> [u8] { code.bytes() }
 fn part(code: Code) -> Part { Part { bytes: code.bytes()[1..] } }
 
@@ -21,6 +22,7 @@ fn freed()
     code.free()
     show(bytes)
 }
+
 fn freed_through_a_function()
     needs Out, Foreign
     fails CodeError
@@ -30,6 +32,7 @@ fn freed_through_a_function()
     code.free()
     show(bytes)
 }
+
 fn freed_with_a_part()
     needs Out, Foreign
     fails CodeError
@@ -39,6 +42,7 @@ fn freed_with_a_part()
     code.free()
     show(some.bytes)
 }
+
 fn freed_out_of_a_struct()
     needs Out, Foreign
     fails CodeError
@@ -49,6 +53,7 @@ fn freed_out_of_a_struct()
     code.free()
     show(bytes)
 }
+
 fn freed_at_the_end()
     needs Out, Foreign
     fails CodeError
@@ -61,6 +66,7 @@ fn freed_at_the_end()
     }
     show(bytes)
 }
+
 fn freed_behind_a_text()
     needs Out, Foreign
     fails CodeError
@@ -70,6 +76,7 @@ fn freed_behind_a_text()
     code.free()
     Out.println(text)
 }
+
 fn handed_out() -> [u8]
     needs Foreign
     fails CodeError
@@ -78,4 +85,5 @@ fn handed_out() -> [u8]
     defer code.free()
     code.bytes()
 }
+
 fn main() {}

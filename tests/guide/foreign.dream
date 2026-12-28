@@ -5,21 +5,26 @@ use std.c.{CStr, Errno, Foreign}
 foreign "c" {
     type Stream
     struct Division { quotient: i32, rest: i32 }
+
     fn tmpfile() -> ptr<Stream>?
         needs Foreign, Io
+
     fn fputs(text: CStr, to: ptr<Stream>) -> i32
         fails Errno when result < 0
+
     fn rewind(of: ptr<Stream>)
     fn fgetc(from: ptr<Stream>) -> i32
     fn fclose(stream: ptr<Stream>) -> i32
     fn frexp(x: f64, out power: i32) -> f64
     fn div(a: i32, b: i32) -> Division
+
     fn qsort(
         mut list: [i32],
         count: usize,
         size: usize,
         order: foreign fn(view i32, view i32) -> i32
     )
+
     fn snprintf(mut to: [u8], size: usize, format: CStr, ...) -> i32
 }
 
@@ -33,18 +38,21 @@ impl Scratch {
     {
         Some(Scratch { stream: tmpfile()? })
     }
+
     pub fn write(mut self, text: str)
         needs Foreign
         fails Errno
     {
         fputs("{text}", self.stream)?
     }
+
     pub fn first_byte(mut self) -> i32
         needs Foreign
     {
         rewind(self.stream)
         fgetc(self.stream)
     }
+
     pub fn close(move self)
         needs Foreign
     {

@@ -217,6 +217,7 @@ test "ignored" {
 trait Eats {
     fn eat(mut self, move it: String)
         needs Alloc;
+
     fn count(self) -> usize
 }
 
@@ -228,6 +229,7 @@ impl Eats for Plain {
     {
         self.n += it.len
     }
+
     fn count(self) -> usize { self.n }
 }
 
@@ -257,11 +259,13 @@ impl<T> Slot<T> {
     {
         self.it = Some(move it)
     }
+
     fn clear(mut self)
         needs Alloc
     {
         self.it = None
     }
+
     fn swap(mut self, move it: T) -> T?
         needs Alloc
     {
@@ -269,6 +273,7 @@ impl<T> Slot<T> {
         self.it = Some(move it);
         old
     }
+
     fn into(move self) -> T?
         needs Alloc
     {

@@ -30,6 +30,7 @@ impl Stats {
         self.count += 1
         self.seen.push(amount)
     }
+
     fn mean(self) -> f64 { self.seen.iter().sum() as f64 / self.count as f64 }
 }
 

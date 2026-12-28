@@ -12,9 +12,12 @@ pub struct Room {
 
 pub service Terminal {
     fn room() -> Room
+
     fn take_over()
         fails IoError
+
     fn give_back()
+
     fn read(mut into: [u8], wait: Duration) -> usize
         fails IoError
         ensures result <= into.len
@@ -107,6 +110,7 @@ impl Terminal for PretendTerminal {
     fn room(self) -> Room { Room { rows: self.rows, columns: self.columns } }
     fn take_over(mut self) {}
     fn give_back(mut self) {}
+
     fn read(mut self, mut into: [u8], wait: Duration) -> usize
         fails IoError
     {

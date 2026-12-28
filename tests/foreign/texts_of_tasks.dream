@@ -4,8 +4,10 @@ use std.c.{CStr, Foreign}
 
 foreign "c" {
     fn pipe(mut ends: [i32]) -> i32
+
     fn write(fd: i32, text: CStr, size: usize) -> isize
         needs Io
+
     fn read(fd: i32, mut into: [u8], size: usize) -> isize
         needs Io
 }

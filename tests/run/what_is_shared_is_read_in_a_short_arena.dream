@@ -13,6 +13,7 @@ impl Walk {
     {
         if self.seen.insert(x.n) { self.work.push(x) }
     }
+
     fn next(mut self) -> Ref<Node>? { self.work.pop() }
 }
 
@@ -23,6 +24,7 @@ impl Shared {
         self.hits.change(|mut n| n += 1)
         self.names.read(|x| x.clone())
     }
+
     fn count(self, w: str) -> usize
         needs Alloc
     {

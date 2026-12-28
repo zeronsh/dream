@@ -187,6 +187,7 @@ pub struct Taken {}
 
 impl Rand for Taken {
     fn next(self) -> u64 { take_number(64, false) }
+
     fn below(self, limit: u64) -> u64 {
         let x = take_below(limit)
         if x < limit { x } else { 0 }

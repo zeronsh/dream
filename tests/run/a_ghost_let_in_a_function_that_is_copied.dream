@@ -17,38 +17,55 @@ impl Table {
 
 @noinline
 fn f0(mut t: Table, n: u32) { t.put(0, n + 0) }
+
 @noinline
 fn f1(mut t: Table, n: u32) { t.put(1, n + 1) }
+
 @noinline
 fn f2(mut t: Table, n: u32) { t.put(2, n + 2) }
+
 @noinline
 fn f3(mut t: Table, n: u32) { t.put(3, n + 3) }
+
 @noinline
 fn f4(mut t: Table, n: u32) { t.put(0, n + 4) }
+
 @noinline
 fn f5(mut t: Table, n: u32) { t.put(1, n + 5) }
+
 @noinline
 fn f6(mut t: Table, n: u32) { t.put(2, n + 6) }
+
 @noinline
 fn f7(mut t: Table, n: u32) { t.put(3, n + 7) }
+
 @noinline
 fn f8(mut t: Table, n: u32) { t.put(0, n + 8) }
+
 @noinline
 fn f9(mut t: Table, n: u32) { t.put(1, n + 9) }
+
 @noinline
 fn f10(mut t: Table, n: u32) { t.put(2, n + 10) }
+
 @noinline
 fn f11(mut t: Table, n: u32) { t.put(3, n + 11) }
+
 @noinline
 fn f12(mut t: Table, n: u32) { t.put(0, n + 12) }
+
 @noinline
 fn f13(mut t: Table, n: u32) { t.put(1, n + 13) }
+
 @noinline
 fn f14(mut t: Table, n: u32) { t.put(2, n + 14) }
+
 @noinline
 fn f15(mut t: Table, n: u32) { t.put(3, n + 15) }
+
 @noinline
 fn f16(mut t: Table, n: u32) { t.put(0, n + 16) }
+
 @noinline
 fn f17(mut t: Table, n: u32) { t.put(1, n + 17) }
 

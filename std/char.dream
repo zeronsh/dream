@@ -7,30 +7,37 @@ impl char {
     pub fn from_u32(code: u32) -> Option<char> {
         if code < 0xd800 || code > 0xdfff && code < 0x110000 { Some(code as char) } else { None }
     }
+
     @inline
     pub fn is_ascii(self) -> bool {
         self as u32 < 0x80
     }
+
     @inline
     pub fn is_digit(self) -> bool {
         self as u32 -% 48 < 10
     }
+
     @inline
     pub fn is_ascii_alpha(self) -> bool {
         (self as u32 | 32) -% 97 < 26
     }
+
     @inline
     pub fn is_ascii_alnum(self) -> bool {
         self.is_digit() || self.is_ascii_alpha()
     }
+
     @inline
     pub fn is_ascii_upper(self) -> bool {
         self as u32 -% 65 < 26
     }
+
     @inline
     pub fn is_ascii_lower(self) -> bool {
         self as u32 -% 97 < 26
     }
+
     pub fn is_space(self) -> bool {
         match self {
             ' ' | '\t'..='\r' => true
@@ -39,14 +46,17 @@ impl char {
             _ => false
         }
     }
+
     @inline
     pub fn to_ascii_upper(self) -> char {
         if self.is_ascii_lower() { (self as u32 - 32) as char } else { self }
     }
+
     @inline
     pub fn to_ascii_lower(self) -> char {
         if self.is_ascii_upper() { (self as u32 + 32) as char } else { self }
     }
+
     pub fn digit(self, radix: u32 = 10) -> Option<u32> {
         let x = self as u32
         let d = if x -% 48 < 10 {
@@ -65,38 +75,47 @@ impl u8 {
     pub fn is_digit(self) -> bool {
         self -% 48 < 10
     }
+
     @inline
     pub fn is_alpha(self) -> bool {
         (self | 32) -% 97 < 26
     }
+
     @inline
     pub fn is_alnum(self) -> bool {
         self.is_digit() || self.is_alpha()
     }
+
     @inline
     pub fn is_space(self) -> bool {
         is_space_byte(self)
     }
+
     @inline
     pub fn to_lower(self) -> u8 {
         if self -% 65 < 26 { self | 32 } else { self }
     }
+
     @inline
     pub fn to_upper(self) -> u8 {
         if self -% 97 < 26 { self & 0xdf } else { self }
     }
+
     @inline
     pub fn is_upper(self) -> bool {
         self -% 65 < 26
     }
+
     @inline
     pub fn is_lower(self) -> bool {
         self -% 97 < 26
     }
+
     @inline
     pub fn is_ascii(self) -> bool {
         self < 0x80
     }
+
     @inline
     pub fn digit(self, radix: u32 = 10) -> Option<u32> {
         (self as char).digit(radix)

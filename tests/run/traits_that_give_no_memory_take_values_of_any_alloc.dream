@@ -20,11 +20,14 @@ struct Words {
 impl Count for Words {
     fn count(self) -> usize { self.all.len }
     fn names(self) -> [String] { self.all }
+
     fn step(mut self) -> u64 {
         self.n += 1
         self.n
     }
+
     fn set(mut self, mut to: u64) { swap(mut self.n, mut to) }
+
     fn each(self, f: fn(str)) {
         for word in self.all { f(word) }
     }
@@ -58,18 +61,22 @@ fn keyed<E: Twin>(mut e: E) -> usize
 
 trait Meets<T> {
     fn is_like(self, other: T) -> bool
+
     fn first_of<R: Clone + Eq>(self, all: [R]) -> R
         needs Alloc
+
     fn made<R>(self, make: fn(u64) -> R) -> R
 }
 
 impl Meets<Vec<String>> for Words {
     fn is_like(self, other: Vec<String>) -> bool { self.all == other }
+
     fn first_of<R: Clone + Eq>(self, all: [R]) -> R
         needs Alloc
     {
         all[self.all.len - self.all.len].clone()
     }
+
     fn made<R>(self, make: fn(u64) -> R) -> R { make(self.n) }
 }
 

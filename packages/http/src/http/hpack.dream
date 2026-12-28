@@ -219,6 +219,7 @@ fn turn(mark: u32, word: u64) -> u32 {
 
 impl Table {
     pub fn len(self) -> usize { self.entries.len - self.first }
+
     pub fn get(self, index: usize) -> Option<([u8], [u8])> from self {
         if index == 0 { return None }
         if index <= STATIC_ENTRIES {
@@ -231,10 +232,12 @@ impl Table {
         let (at, name) = (e.at as usize, e.name as usize)
         Some((self.bytes[at..at + name], self.bytes[at + name..at + name + e.value as usize]))
     }
+
     pub fn resize(mut self, most: usize) {
         self.most = most
         self.leave_room(0)
     }
+
     fn leave_room(mut self, wanted: usize) {
         while self.first < self.entries.len && self.size + wanted > self.most {
             let e = self.entries[self.first]
@@ -247,6 +250,7 @@ impl Table {
             self.first = 0
         }
     }
+
     pub fn add(mut self, name: [u8], value: [u8])
         needs Alloc
     {
@@ -265,6 +269,7 @@ impl Table {
         })
         self.size += wanted
     }
+
     fn move_down(mut self) {
         let from = self.entries[self.first].at
         let count = self.bytes.len - from as usize
@@ -276,6 +281,7 @@ impl Table {
         for i in 0..left { self.entries[i].at -= from }
         self.first = 0
     }
+
     fn find(self, name: [u8], value: [u8]) -> Option<usize> {
         let mark = mark_of(name, value)
         for back in 1..self.len() + 1 {
@@ -318,6 +324,7 @@ impl Reading {
         }
         fail Malformed
     }
+
     fn text(mut self, mut into: Vec<u8>)
         needs Alloc
         fails Trouble
@@ -347,6 +354,7 @@ impl Fields {
         self.fields.clear()
         self.is_cut = false
     }
+
     pub fn name(self, f: Field) -> [u8] { self.bytes[f.name as usize..f.name_end as usize] }
     pub fn value(self, f: Field) -> [u8] { self.bytes[f.value as usize..f.value_end as usize] }
 }

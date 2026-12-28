@@ -10,9 +10,11 @@ trait Serialize {
 trait SeqWriter {
     type Ok
     type Error
+
     fn element<T: Serialize>(mut self, value: T)
         needs Alloc
         fails Self.Error
+
     fn end(move self) -> Self.Ok
         needs Alloc
         fails Self.Error
@@ -22,12 +24,15 @@ trait Serializer {
     type Ok
     type Error
     type Seq: SeqWriter<Ok = Self.Ok, Error = Self.Error>
+
     fn number(move self, value: i64) -> Self.Ok
         needs Alloc
         fails Self.Error
+
     fn text(move self, value: str) -> Self.Ok
         needs Alloc
         fails Self.Error
+
     fn seq(move self, len: usize) -> Self.Seq
         needs Alloc
         fails Self.Error
@@ -70,18 +75,21 @@ impl Serializer for Json {
     type Ok = String
     type Error = Wrong
     type Seq = JsonSeq
+
     fn number(move self, value: i64) -> String
         needs Alloc
         fails Wrong
     {
         "{value}"
     }
+
     fn text(move self, value: str) -> String
         needs Alloc
         fails Wrong
     {
         "{value:?}"
     }
+
     fn seq(move self, len: usize) -> JsonSeq
         needs Alloc
         fails Wrong
@@ -94,6 +102,7 @@ impl Serializer for Json {
 impl SeqWriter for JsonSeq {
     type Ok = String
     type Error = Wrong
+
     fn element<T: Serialize>(mut self, value: T)
         needs Alloc
         fails Wrong
@@ -101,6 +110,7 @@ impl SeqWriter for JsonSeq {
         if self.out.len > 1 { self.out.push(',') }
         self.out.push_str(value.put(Json { depth: self.depth })?)
     }
+
     fn end(move self) -> String
         needs Alloc
         fails Wrong
@@ -127,11 +137,13 @@ impl Serializer for Count {
 impl SeqWriter for CountSeq {
     type Ok = usize
     type Error = never
+
     fn element<T: Serialize>(mut self, value: T)
         needs Alloc
     {
         self.sum += value.put(Count {})
     }
+
     fn end(move self) -> usize { self.sum }
 }
 

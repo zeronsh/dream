@@ -35,6 +35,7 @@ impl Object {
     {
         Object { names: List.new(), values: List.new() }
     }
+
     fn add(mut self, move name: String, move value: Value)
         needs Alloc
     {
@@ -42,6 +43,7 @@ impl Object {
         self.names.append(move name)
         self.values.append(move value)
     }
+
     fn get(self, name: str) -> view Value? {
         let index = (self.table.hash_table[slot_for(name)] & 0xff) - 1
         if index == -1 { return None }
@@ -74,6 +76,7 @@ impl Parser {
         if !self.is_end_of_text() { fail self.expected("end") }
         result
     }
+
     fn read_value(mut self) -> Value
         needs Alloc
         fails ParseError
@@ -98,6 +101,7 @@ impl Parser {
             _ => fail self.expected("value")
         }
     }
+
     fn read_word(mut self, rest: str)
         fails ParseError
     {
@@ -106,6 +110,7 @@ impl Parser {
             if !self.read_char(rest[i..i + 1]) { fail self.expected("a word") }
         }
     }
+
     fn read_array(mut self) -> Value
         needs Alloc
         fails ParseError
@@ -124,6 +129,7 @@ impl Parser {
         if !self.read_char("]") { fail self.expected("',' or ']'") }
         Array(move array)
     }
+
     fn read_object(mut self) -> Value
         needs Alloc
         fails ParseError
@@ -147,6 +153,7 @@ impl Parser {
         if !self.read_char("\}") { fail self.expected("',' or '\}'") }
         Object(move object)
     }
+
     fn read_string_internal(mut self) -> String
         needs Alloc
         fails ParseError
@@ -167,6 +174,7 @@ impl Parser {
         self.read()
         text
     }
+
     fn read_escape(mut self)
         needs Alloc
         fails ParseError
@@ -184,6 +192,7 @@ impl Parser {
         self.capture_buffer.push_str(meant)
         self.read()
     }
+
     fn read_number(mut self) -> Value
         needs Alloc
         fails ParseError
@@ -199,6 +208,7 @@ impl Parser {
         self.read_exponent()?
         Number(self.end_capture())
     }
+
     fn read_fraction(mut self) -> bool
         fails ParseError
     {
@@ -207,6 +217,7 @@ impl Parser {
         while self.read_digit() {}
         true
     }
+
     fn read_exponent(mut self) -> bool
         fails ParseError
     {
@@ -216,19 +227,23 @@ impl Parser {
         while self.read_digit() {}
         true
     }
+
     fn read_char(mut self, ch: str) -> bool {
         if self.current != ch { return false }
         self.read()
         true
     }
+
     fn read_digit(mut self) -> bool {
         if !self.is_digit() { return false }
         self.read()
         true
     }
+
     fn skip_white_space(mut self) {
         while self.is_white_space() { self.read() }
     }
+
     fn read(mut self) {
         if self.current == "\n" {
             self.line += 1
@@ -241,12 +256,15 @@ impl Parser {
             ""
         }
     }
+
     fn start_capture(mut self) { self.capture_start = self.index }
+
     fn pause_capture(mut self)
         needs Alloc
     {
         self.capture_buffer.push_str(self.input[self.capture_start..self.index])
     }
+
     fn end_capture(mut self) -> String
         needs Alloc
     {
@@ -258,13 +276,16 @@ impl Parser {
         self.capture_buffer.clear()
         captured
     }
+
     fn expected(self, what: str) -> ParseError {
         if self.is_end_of_text() { return UnexpectedEnd { line: self.line, column: self.column } }
         Expected { what, line: self.line, column: self.column }
     }
+
     fn is_white_space(self) -> bool {
         self.current == " " || self.current == "\t" || self.current == "\n" || self.current == "\r"
     }
+
     fn is_digit(self) -> bool {
         self.current == "0" ||
             self.current == "1" ||
@@ -277,6 +298,7 @@ impl Parser {
             self.current == "8" ||
             self.current == "9"
     }
+
     fn is_end_of_text(self) -> bool { self.current.is_empty() }
 }
 

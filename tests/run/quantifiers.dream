@@ -19,6 +19,7 @@ impl Dirty {
             Height => self.height
         }
     }
+
     fn clean(mut self)
         ensures forall f in Field: !self.has(f)
     {
@@ -26,6 +27,7 @@ impl Dirty {
         self.width = false
         self.height = false
     }
+
     fn mark(mut self, what: Field)
         ensures self.has(what)
         ensures forall f in Field: f != what implies self.has(f) == old(self).has(f)

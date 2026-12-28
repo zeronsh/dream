@@ -12,6 +12,7 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         (self.state >> 33) as u32 % below
     }
+
     fn part(mut self) -> f32 { self.next(4096) as i32 as f32 / 4096.0 }
 }
 
@@ -36,6 +37,7 @@ impl Filter {
         self.a1 = 2.0 * (k * k - 1.0) * norm
         self.a2 = (1.0 - k / sharpness + k * k) * norm
     }
+
     fn run(mut self, mut xs: [f32]) {
         let Filter { b0, b1, b2, a1, a2, .. } = self
         var (z1, z2) = (self.z1, self.z2)
@@ -155,6 +157,7 @@ impl Mixer {
             dice
         }
     }
+
     fn block(mut self) {
         self.left.fill(0.0)
         self.right.fill(0.0)

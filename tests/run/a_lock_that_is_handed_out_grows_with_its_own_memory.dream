@@ -11,17 +11,21 @@ fn held<E: Holds>(e: E)
     let l = e.lock()
     l.change(|mut all| all.push(1))
 }
+
 fn hidden(e: any Holds)
     needs Alloc
 {
     e.lock().change(|mut all| all.push(3))
 }
+
 fn seen(f: (fn() -> view Lock<Vec<usize>>) from Alloc)
     needs Alloc
 {
     f().change(|mut all| all.push(4))
 }
+
 fn told(l: view Lock<Vec<usize>>, f: fn(view Lock<Vec<usize>>)) { f(l) }
+
 fn new_one(m: Mk) -> usize
     needs Alloc
 {

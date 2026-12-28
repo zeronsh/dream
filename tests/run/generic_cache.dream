@@ -12,12 +12,14 @@ struct Cache<K: Eq, V> {
 
 impl<K: Eq, V> Cache<K, V> {
     fn new(room: usize) -> Cache<K, V> { Cache { entries: [], room } }
+
     fn at(self, key: view K) -> usize? {
         for (i, e) in self.entries.iter().enumerate() {
             if e.key == key { return Some(i) }
         }
         None
     }
+
     fn get<E>(mut self, move key: K, load: fn(view K) -> V fails E) -> view V
         needs Alloc
         fails E
@@ -37,6 +39,7 @@ impl<K: Eq, V> Cache<K, V> {
         self.entries[i].used = self.clock
         self.entries[i].value
     }
+
     fn forget_the_oldest(mut self) {
         var oldest = 0
         for i in 1..self.entries.len {

@@ -25,18 +25,21 @@ impl Bus {
     {
         self.lines.send(move s)?
     }
+
     fn count(self, n: u32)
         needs Io, Alloc
         fails SendError
     {
         self.lines.send("{n}".to_string())?
     }
+
     fn e0505_view_of_an_argument(self, s: str)
         needs Io
         fails SendError
     {
         self.words.send(s)?
     }
+
     fn next(self) -> Option<String>
         needs Io
         fails Cancelled

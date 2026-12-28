@@ -16,10 +16,13 @@ foreign "kernel32" {
         security: ptr<u8>?
     ) -> isize
         fails WinError when result == -1
+
     fn WriteFile(pipe: isize, bytes: [u8], count: u32, out written: u32, at: ptr<u8>?) -> i32
         fails WinError when result == 0
+
     fn DisconnectNamedPipe(pipe: isize) -> i32
         fails WinError when result == 0
+
     fn CloseHandle(handle: isize) -> i32
 }
 

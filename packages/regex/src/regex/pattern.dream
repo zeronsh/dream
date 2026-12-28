@@ -1602,10 +1602,12 @@ fn last_byte(bytes: [u8], from: usize, to: usize, wanted: u8) -> Option<usize> {
 
 impl Cache {
     pub fn reached_end(self) -> bool { self.reached_end }
+
     pub fn gave_up(mut self) -> bool {
         if self.trails.is_empty() { return false }
         replace(mut self.trails[0].gave_up, false)
     }
+
     pub fn flushes(self) -> usize { self.forward.flushes + self.backward.flushes }
 }
 

@@ -6,9 +6,30 @@ type Four = Simd<f64, 4>
 const PRIMES: [f64; 3] = [1125899437080577.0, 1125899302862849.0, 1125899286085633.0]
 
 const ROOTS: [[f64; 23]; 3] = [
-    [299440011418357.0, 144783129396726.0, -126983338525567.0, -38048317951287.0, -310963500258694.0, 118830254432435.0, -486996971695751.0, -554284596416533.0, 69773172212857.0, 295962228945732.0, -548524214954051.0, -405346649287384.0, 418036527720084.0, -76694404458581.0, 36043686336808.0, -160473659670851.0, 180207115478215.0, 413096517241853.0, 64397904271797.0, -228755581729432.0, -410307210575311.0, 246330078034315.0, 333047468223681.0],
-    [-87506685661221.0, 323126419655204.0, -423331430703707.0, 365362048154928.0, 290663123699389.0, 287951513871083.0, -164869876267457.0, -166837455823247.0, 135760949265582.0, 116073510707582.0, 114798269639249.0, 178685412282221.0, -160927137314028.0, -562506462684098.0, 195237430286983.0, -562430279590737.0, 6776384201488.0, 363469002943918.0, -130173017102517.0, -158495077052263.0, -89861283905861.0, 289465001164053.0, -541207994650235.0],
-    [559289089192015.0, -353159054147007.0, 66326251459285.0, -435195060039455.0, 299488797499405.0, -45236652168924.0, -370561695443107.0, -461272523393513.0, 319017654957858.0, -311058952754485.0, 250990854377706.0, -235573835103041.0, -471760802921424.0, 531123608367192.0, 401890779271672.0, -234360758582824.0, 498529652398.0, -441772047803912.0, -557892986258328.0, 261365187979871.0, 547396941637115.0, -5172104047405.0, -504717112651409.0],
+    [
+        299440011418357.0, 144783129396726.0, -126983338525567.0, -38048317951287.0,
+        -310963500258694.0, 118830254432435.0, -486996971695751.0, -554284596416533.0,
+        69773172212857.0, 295962228945732.0, -548524214954051.0, -405346649287384.0,
+        418036527720084.0, -76694404458581.0, 36043686336808.0, -160473659670851.0,
+        180207115478215.0, 413096517241853.0, 64397904271797.0, -228755581729432.0,
+        -410307210575311.0, 246330078034315.0, 333047468223681.0
+    ],
+    [
+        -87506685661221.0, 323126419655204.0, -423331430703707.0, 365362048154928.0,
+        290663123699389.0, 287951513871083.0, -164869876267457.0, -166837455823247.0,
+        135760949265582.0, 116073510707582.0, 114798269639249.0, 178685412282221.0,
+        -160927137314028.0, -562506462684098.0, 195237430286983.0, -562430279590737.0,
+        6776384201488.0, 363469002943918.0, -130173017102517.0, -158495077052263.0,
+        -89861283905861.0, 289465001164053.0, -541207994650235.0
+    ],
+    [
+        559289089192015.0, -353159054147007.0, 66326251459285.0, -435195060039455.0,
+        299488797499405.0, -45236652168924.0, -370561695443107.0, -461272523393513.0,
+        319017654957858.0, -311058952754485.0, 250990854377706.0, -235573835103041.0,
+        -471760802921424.0, 531123608367192.0, 401890779271672.0, -234360758582824.0,
+        498529652398.0, -441772047803912.0, -557892986258328.0, 261365187979871.0,
+        547396941637115.0, -5172104047405.0, -504717112651409.0
+    ],
 ]
 
 const FIRST_IN_SECOND: f64 = 562949643042821.0
@@ -52,6 +73,7 @@ impl Field {
     {
         Field { p: Simd.splat(PRIMES[k]), inverse: Simd.splat(1.0 / PRIMES[k]) }
     }
+
     @inline
     fn times(self, a: Four, b: Four) -> Four {
         let high = a * b
@@ -59,6 +81,7 @@ impl Field {
         let q = (high * self.inverse).round()
         (-q).mul_add(self.p, high) + low
     }
+
     @inline
     fn small(self, a: Four) -> Four {
         let q = (a * self.inverse).round()
@@ -99,7 +122,16 @@ fn turned(a: Four, b: Four, c: Four, d: Four) -> (Four, Four, Four, Four) {
 }
 
 @inline
-fn apart(f: Field, x0: Four, x1: Four, x2: Four, x3: Four, w: Four, u: Four, v: Four) -> (Four, Four, Four, Four) {
+fn apart(
+    f: Field,
+    x0: Four,
+    x1: Four,
+    x2: Four,
+    x3: Four,
+    w: Four,
+    u: Four,
+    v: Four
+) -> (Four, Four, Four, Four) {
     let y0 = f.small(x0)
     let (y2, y3) = (f.times(x2, w), f.times(x3, w))
     let (a, c) = (y0 + y2, y0 - y2)
@@ -108,7 +140,14 @@ fn apart(f: Field, x0: Four, x1: Four, x2: Four, x3: Four, w: Four, u: Four, v: 
 }
 
 @inline
-fn apart_first(f: Field, x0: Four, x1: Four, x2: Four, x3: Four, i: Four) -> (Four, Four, Four, Four) {
+fn apart_first(
+    f: Field,
+    x0: Four,
+    x1: Four,
+    x2: Four,
+    x3: Four,
+    i: Four
+) -> (Four, Four, Four, Four) {
     let (y0, y2) = (f.small(x0), f.small(x2))
     let (a, c) = (y0 + y2, y0 - y2)
     let (b, d) = (f.small(x1 + x3), f.times(x1 - x3, i))
@@ -116,14 +155,30 @@ fn apart_first(f: Field, x0: Four, x1: Four, x2: Four, x3: Four, i: Four) -> (Fo
 }
 
 @inline
-fn together(f: Field, y0: Four, y1: Four, y2: Four, y3: Four, w: Four, u: Four, v: Four) -> (Four, Four, Four, Four) {
+fn together(
+    f: Field,
+    y0: Four,
+    y1: Four,
+    y2: Four,
+    y3: Four,
+    w: Four,
+    u: Four,
+    v: Four
+) -> (Four, Four, Four, Four) {
     let (a, c) = (y0 + y1, y2 + y3)
     let (b, d) = (f.times(y1 - y0, u), f.times(y3 - y2, v))
     (f.small(a + c), f.small(b + d), f.times(c - a, w), f.times(d - b, w))
 }
 
 @inline
-fn together_first(f: Field, y0: Four, y1: Four, y2: Four, y3: Four, i: Four) -> (Four, Four, Four, Four) {
+fn together_first(
+    f: Field,
+    y0: Four,
+    y1: Four,
+    y2: Four,
+    y3: Four,
+    i: Four
+) -> (Four, Four, Four, Four) {
     let (a, c) = (y0 + y1, y2 + y3)
     let (b, d) = (y0 - y1, f.times(y3 - y2, i))
     (f.small(a + c), f.small(b + d), f.small(a - c), f.small(b - d))
@@ -146,7 +201,14 @@ fn split(f: Field, mut x: [f64], j: usize, w: [f64])
     if j == 0 {
         let t: Four = Simd.splat(w[1])
         while i < q {
-            let (a, b, c, d) = apart_first(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), t)
+            let (a, b, c, d) = apart_first(
+                f,
+                four(x, i),
+                four(x, q + i),
+                four(x, 2 * q + i),
+                four(x, 3 * q + i),
+                t
+            )
             put(mut x, i, a)
             put(mut x, q + i, b)
             put(mut x, 2 * q + i, c)
@@ -155,9 +217,14 @@ fn split(f: Field, mut x: [f64], j: usize, w: [f64])
         }
         return
     }
-    let (r, s, t): (Four, Four, Four) = (Simd.splat(w[j]), Simd.splat(w[2 * j]), Simd.splat(w[2 * j + 1]))
+    let (r, s, t): (Four, Four, Four) = (
+        Simd.splat(w[j]),
+        Simd.splat(w[2 * j]),
+        Simd.splat(w[2 * j + 1])
+    )
     while i < q {
-        let (a, b, c, d) = apart(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), r, s, t)
+        let (a, b, c, d) =
+            apart(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), r, s, t)
         put(mut x, i, a)
         put(mut x, q + i, b)
         put(mut x, 2 * q + i, c)
@@ -175,7 +242,14 @@ fn join(f: Field, mut x: [f64], j: usize, w: [f64])
     if j == 0 {
         let t: Four = Simd.splat(w[1])
         while i < q {
-            let (a, b, c, d) = together_first(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), t)
+            let (a, b, c, d) = together_first(
+                f,
+                four(x, i),
+                four(x, q + i),
+                four(x, 2 * q + i),
+                four(x, 3 * q + i),
+                t
+            )
             put(mut x, i, a)
             put(mut x, q + i, b)
             put(mut x, 2 * q + i, c)
@@ -185,9 +259,14 @@ fn join(f: Field, mut x: [f64], j: usize, w: [f64])
         return
     }
     let m = mirrored(j)
-    let (r, s, t): (Four, Four, Four) = (Simd.splat(w[m]), Simd.splat(w[2 * m + 1]), Simd.splat(w[2 * m]))
+    let (r, s, t): (Four, Four, Four) = (
+        Simd.splat(w[m]),
+        Simd.splat(w[2 * m + 1]),
+        Simd.splat(w[2 * m])
+    )
     while i < q {
-        let (a, b, c, d) = together(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), r, s, t)
+        let (a, b, c, d) =
+            together(f, four(x, i), four(x, q + i), four(x, 2 * q + i), four(x, 3 * q + i), r, s, t)
         put(mut x, i, a)
         put(mut x, q + i, b)
         put(mut x, 2 * q + i, c)
@@ -275,7 +354,16 @@ fn join_last(f: Field, mut x: [f64], first: usize, w: [f64])
             together_first(f, a, b, c, d, Simd.splat(w[1]))
         } else {
             let m = mirrored(j)
-            together(f, a, b, c, d, Simd.splat(w[m]), Simd.splat(w[2 * m + 1]), Simd.splat(w[2 * m]))
+            together(
+                f,
+                a,
+                b,
+                c,
+                d,
+                Simd.splat(w[m]),
+                Simd.splat(w[2 * m + 1]),
+                Simd.splat(w[2 * m])
+            )
         }
         put(mut x, i, a)
         put(mut x, i + 4, b)
@@ -350,6 +438,7 @@ impl Shape {
         while parts > 5 && each * (parts - 1) >= n { parts -= 1 }
         Shape { parts, each }
     }
+
     fn len(self) -> usize { self.parts * self.each }
 }
 
@@ -390,14 +479,29 @@ fn fold(f: Field, mut x: [f64], s: Shape, w: [f64]) {
     if s.parts == 5 {
         let u3 = f.times(u, i)
         while at < e {
-            let (c0, c1, c2, c3, c4) = (four(x, at), four(x, e + at), four(x, 2 * e + at), four(x, 3 * e + at), four(x, 4 * e + at))
+            let (c0, c1, c2, c3, c4) = (
+                four(x, at),
+                four(x, e + at),
+                four(x, 2 * e + at),
+                four(x, 3 * e + at),
+                four(x, 4 * e + at)
+            )
             put(mut x, at, c0 + c4)
-            put(mut x, 4 * e + at, f.small(c0 - c4 + f.times(c1, u) + f.times(c2, i) + f.times(c3, u3)))
+            put(
+                mut x,
+                4 * e + at,
+                f.small(c0 - c4 + f.times(c1, u) + f.times(c2, i) + f.times(c3, u3))
+            )
             at += 4
         }
     } else if s.parts == 6 {
         while at < e {
-            let (c0, c1, c2, c3) = (four(x, at), four(x, e + at), four(x, 2 * e + at), four(x, 3 * e + at))
+            let (c0, c1, c2, c3) = (
+                four(x, at),
+                four(x, e + at),
+                four(x, 2 * e + at),
+                four(x, 3 * e + at)
+            )
             let (c4, c5) = (four(x, 4 * e + at), four(x, 5 * e + at))
             put(mut x, at, c0 + c4)
             put(mut x, e + at, c1 + c5)
@@ -407,7 +511,12 @@ fn fold(f: Field, mut x: [f64], s: Shape, w: [f64]) {
         }
     } else if s.parts == 7 {
         while at < e {
-            let (c0, c1, c2, c3) = (four(x, at), four(x, e + at), four(x, 2 * e + at), four(x, 3 * e + at))
+            let (c0, c1, c2, c3) = (
+                four(x, at),
+                four(x, e + at),
+                four(x, 2 * e + at),
+                four(x, 3 * e + at)
+            )
             let (c4, c5, c6) = (four(x, 4 * e + at), four(x, 5 * e + at), four(x, 6 * e + at))
             put(mut x, at, c0 + c4)
             put(mut x, e + at, c1 + c5)
@@ -430,8 +539,15 @@ fn unfold(f: Field, mut x: [f64], s: Shape, w: [f64]) {
     if s.parts == 5 {
         let u3 = f.times(u, i)
         while at < e {
-            let (a0, a1, a2, a3, b) = (four(x, at), four(x, e + at), four(x, 2 * e + at), four(x, 3 * e + at), four(x, 4 * e + at))
-            let c4 = f.times(f.small(a0 - b) + f.times(a1, u) + f.times(a2, i) + f.times(a3, u3), half)
+            let (a0, a1, a2, a3, b) = (
+                four(x, at),
+                four(x, e + at),
+                four(x, 2 * e + at),
+                four(x, 3 * e + at),
+                four(x, 4 * e + at)
+            )
+            let c4 =
+                f.times(f.small(a0 - b) + f.times(a1, u) + f.times(a2, i) + f.times(a3, u3), half)
             put(mut x, at, a0 - c4)
             put(mut x, 4 * e + at, c4)
             at += 4
@@ -439,14 +555,21 @@ fn unfold(f: Field, mut x: [f64], s: Shape, w: [f64]) {
     } else if s.parts < 8 {
         let quarter = f.times(f.times(half, half), -i)
         while at < e {
-            let (a0, a1, a2, a3) = (four(x, at), four(x, e + at), four(x, 2 * e + at), four(x, 3 * e + at))
+            let (a0, a1, a2, a3) = (
+                four(x, at),
+                four(x, e + at),
+                four(x, 2 * e + at),
+                four(x, 3 * e + at)
+            )
             let (b0, b1) = (four(x, 4 * e + at), four(x, 5 * e + at))
             var c4 = f.times(a0 - b0 + f.times(a2, i), half)
             let c5 = f.times(a1 - b1 + f.times(a3, i), half)
             var c0 = a0 - c4
             let c1 = a1 - c5
             if s.parts == 7 {
-                let have = f.small(c0 - c4) - f.times(a2, i) + f.times(f.small(c1 - c5) - f.times(a3, i), v)
+                let have = f.small(c0 - c4) -
+                    f.times(a2, i) +
+                    f.times(f.small(c1 - c5) - f.times(a3, i), v)
                 let c6 = f.times(four(x, 6 * e + at) - have, quarter)
                 let y = f.times(c6, i)
                 c4 = c4 - y
@@ -520,7 +643,11 @@ fn gathered(mut r: [u64], x: [f64], y: [f64], z: [f64])
     requires x.len == y.len && x.len == z.len && x.len % 4 == 0 && r.len <= x.len
 {
     let (f, g, h) = (Field.of(0), Field.of(1), Field.of(2))
-    let (m, n, o): (Four, Four, Four) = (Simd.splat(FIRST_IN_SECOND), Simd.splat(BOTH_IN_THIRD), Simd.splat(SECOND_IN_THIRD))
+    let (m, n, o): (Four, Four, Four) = (
+        Simd.splat(FIRST_IN_SECOND),
+        Simd.splat(BOTH_IN_THIRD),
+        Simd.splat(SECOND_IN_THIRD)
+    )
     var (k0, k1) = (0u64, 0u64)
     var i = 0
     while i < r.len {

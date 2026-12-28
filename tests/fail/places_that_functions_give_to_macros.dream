@@ -5,6 +5,7 @@ fn changed() -> i32
     if all.last_mut() is Some(mut x) { x = 9 }
     all[2]
 }
+
 macro early(input: Tokens) -> Code {
     let x = changed()
     quote { $x }

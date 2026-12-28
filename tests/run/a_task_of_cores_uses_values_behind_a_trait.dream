@@ -6,12 +6,15 @@ use std.sync.Atomic
 trait Count {
     fn up(self) -> i64
 }
+
 trait Total {
     fn total(self) -> i64
 }
+
 struct Local {
     n: Ref<i64>
 }
+
 struct Safe {
     n: Atomic<i64>
 }
@@ -22,9 +25,11 @@ impl Count for Local {
         self.n.get()
     }
 }
+
 impl Total for Local {
     fn total(self) -> i64 { self.n.get() }
 }
+
 impl Count for Safe {
     fn up(self) -> i64 { self.n.add(1) }
 }

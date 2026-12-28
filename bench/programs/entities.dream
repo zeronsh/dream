@@ -38,9 +38,11 @@ impl Random {
         self.state ^= self.state << 17
         (self.state >> 32) as u32
     }
+
     fn below(mut self, limit: usize) -> usize {
         (self.next() as u64 *% limit as u64 >> 32) as usize
     }
+
     fn unit(mut self) -> f32 { (self.next() >> 8) as f32 * 0.000000059604645 }
 }
 
@@ -56,15 +58,18 @@ impl Registry {
         place.at = (row as u32) << 2 | kind
         Handle { slot, generation: place.generation }
     }
+
     fn destroy(mut self, handle: Handle)
         needs Alloc
     {
         self.places[handle.slot as usize].generation +%= 1
         self.free.push(handle.slot)
     }
+
     fn move_to(mut self, handle: Handle, kind: u32, row: usize) {
         self.places[handle.slot as usize].at = (row as u32) << 2 | kind
     }
+
     fn find(self, handle: Handle) -> u32? {
         let place = self.places[handle.slot as usize]
         if place.generation == handle.generation { Some(place.at) } else { None }
@@ -192,6 +197,7 @@ impl World {
         self.units.me.push(me)
         self.spawned += 1
     }
+
     fn add_turret(mut self)
         needs Alloc
     {
@@ -204,6 +210,7 @@ impl World {
         self.turrets.me.push(me)
         self.spawned += 1
     }
+
     fn add_shot(mut self, x: f32, y: f32, target: Handle)
         needs Alloc
     {
@@ -218,6 +225,7 @@ impl World {
         self.shots.me.push(me)
         self.spawned += 1
     }
+
     fn position(self, handle: Handle) -> (f32, f32)? {
         let at = self.registry.find(handle)?
         let row = (at >> 2) as usize
@@ -227,11 +235,13 @@ impl World {
             Some((self.turrets.x[row], self.turrets.y[row]))
         }
     }
+
     fn any_target(mut self) -> Handle {
         let units = self.units.me.len
         let pick = self.random.below(units + self.turrets.me.len)
         if pick < units { self.units.me[pick] } else { self.turrets.me[pick - units] }
     }
+
     fn steer(mut self) {
         for i in 0..self.units.me.len {
             if self.position(self.units.target[i]) is Some((x, y)) {
@@ -245,6 +255,7 @@ impl World {
             }
         }
     }
+
     fn units_fire(mut self)
         needs Alloc
     {
@@ -256,6 +267,7 @@ impl World {
             }
         }
     }
+
     fn turrets_fire(mut self)
         needs Alloc
     {
@@ -268,6 +280,7 @@ impl World {
             }
         }
     }
+
     fn guide(mut self)
         needs Alloc
     {
@@ -288,6 +301,7 @@ impl World {
             }
         }
     }
+
     fn hurt(mut self, target: Handle)
         needs Alloc
     {
@@ -300,6 +314,7 @@ impl World {
         }
         if killed { self.dead.push(target) }
     }
+
     fn end_shots(mut self)
         needs Alloc
     {
@@ -321,6 +336,7 @@ impl World {
             self.removed += 1
         }
     }
+
     fn bury(mut self)
         needs Alloc
     {
@@ -355,6 +371,7 @@ impl World {
             self.removed += 1
         }
     }
+
     fn frame(mut self)
         needs Alloc
     {

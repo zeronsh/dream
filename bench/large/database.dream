@@ -30,6 +30,7 @@ impl Texts {
             self.own[at - self.base.len..][..s.len as usize]
         }
     }
+
     fn add(mut self, text: str) -> Span
         needs Alloc
     {
@@ -37,13 +38,17 @@ impl Texts {
         self.own.push_str(text)
         Span { at: at as u32, len: text.len as u32 }
     }
+
     fn since(self, at: usize) -> Span {
         Span { at: (self.base.len + at) as u32, len: (self.own.len - at) as u32 }
     }
+
     fn same(self, a: Span, b: Span) -> bool {
         a.len == b.len && (a.at == b.at || self.get(a) == self.get(b))
     }
+
     fn is(self, a: Span, text: str) -> bool { self.get(a) == text }
+
     fn string(self, a: Span) -> String
         needs Alloc
     {
@@ -139,7 +144,9 @@ impl Value {
             Truth(_) => Some(Kind.Truth)
         }
     }
+
     fn is_null(self) -> bool { self is Null }
+
     fn real(self) -> f64 {
         match self {
             Whole(x) => x as f64
@@ -147,6 +154,7 @@ impl Value {
             _ => 0.0
         }
     }
+
     fn key(self) -> i64? {
         match self {
             Whole(x) => Some(x)
@@ -154,6 +162,7 @@ impl Value {
             _ => None
         }
     }
+
     fn rank(self) -> u32 {
         match self {
             Null => 0
@@ -164,6 +173,7 @@ impl Value {
             Text(_) => 4
         }
     }
+
     fn order(self, other: Value, texts: Texts) -> Ordering {
         match (self, other) {
             (Whole(a), Whole(b)) => a.cmp(b)
@@ -181,7 +191,9 @@ impl Value {
             (a, b) => a.rank().cmp(b.rank())
         }
     }
+
     fn same(self, other: Value, texts: Texts) -> bool { self.order(other, texts) is Equal }
+
     fn hash(self, texts: Texts) -> u64 {
         match self {
             Null => 0x9e37_79b9
@@ -196,6 +208,7 @@ impl Value {
             Text(x) => hash_text(texts.get(x))
         }
     }
+
     fn show(self, texts: Texts, mut out: String)
         needs Alloc
     {
@@ -260,12 +273,14 @@ impl Tree {
         leaves.push(Leaf { count: 0, next: NONE, keys: [0; 32], rows: [0; 32] })
         Tree { leaves: move leaves, branches: [], root: 0, depth: 0, len: 0 }
     }
+
     fn descend(self, at: u32, key: i64, row: u32) -> usize {
         let b = self.branches[at as usize]
         var k = 0usize
         while k < b.count && !precedes(key, row, b.keys[k], b.firsts[k]) { k += 1 }
         k
     }
+
     fn leaf_for(self, key: i64, row: u32) -> u32 {
         var at = self.root
         for _ in 0..self.depth {
@@ -273,6 +288,7 @@ impl Tree {
         }
         at
     }
+
     fn insert(mut self, key: i64, row: u32)
         needs Alloc
     {
@@ -289,6 +305,7 @@ impl Tree {
             self.depth += 1
         }
     }
+
     fn insert_below(mut self, at: u32, depth: u32, key: i64, row: u32) -> (i64, u32, u32)?
         needs Alloc
     {
@@ -323,6 +340,7 @@ impl Tree {
         }
         Some((up_key, up_row, made as u32))
     }
+
     fn put_in_branch(mut self, at: usize, k: usize, key: i64, row: u32, right: u32) {
         var i = self.branches[at].count
         while i > k {
@@ -336,6 +354,7 @@ impl Tree {
         self.branches[at].children[k + 1] = right
         self.branches[at].count += 1
     }
+
     fn insert_in_leaf(mut self, at: usize, key: i64, row: u32) -> (i64, u32, u32)?
         needs Alloc
     {
@@ -361,6 +380,7 @@ impl Tree {
         }
         Some((self.leaves[made].keys[0], self.leaves[made].rows[0], made as u32))
     }
+
     fn put_in_leaf(mut self, at: usize, key: i64, row: u32) {
         var i = self.leaves[at].count
         while i > 0 &&
@@ -374,6 +394,7 @@ impl Tree {
         self.leaves[at].rows[i] = row
         self.leaves[at].count += 1
     }
+
     fn remove(mut self, key: i64, row: u32) -> bool {
         let at = self.leaf_for(key, row) as usize
         let count = self.leaves[at].count
@@ -390,6 +411,7 @@ impl Tree {
         }
         false
     }
+
     fn range(self, low: i64, high: i64, mut found: Vec<u32>)
         needs Alloc
     {
@@ -433,9 +455,11 @@ impl Table {
     fn width(self) -> usize { self.columns.len }
     fn row(self, at: usize) -> [Value] { self.cells[at * self.columns.len..][..self.columns.len] }
     fn find(self, name: str) -> usize? { self.columns.iter().position(|c| c.name == name) }
+
     fn index_on(self, column: usize) -> usize? {
         self.indexes.iter().position(|i| i.column == column)
     }
+
     fn add(mut self, row: [Value])
         needs Alloc
     {
@@ -447,6 +471,7 @@ impl Table {
             if row[i.column].key() is Some(key) { i.tree.insert(key, at) }
         }
     }
+
     fn drop_row(mut self, at: usize) {
         if !self.alive[at] { return }
         self.alive[at] = false
@@ -458,6 +483,7 @@ impl Table {
             }
         }
     }
+
     fn change(mut self, at: usize, column: usize, value: Value)
         needs Alloc
     {
@@ -471,6 +497,7 @@ impl Table {
             }
         }
     }
+
     fn add_index(mut self, column: usize)
         needs Alloc
     {
@@ -746,17 +773,20 @@ fn compare(op: BinaryOp, a: Value, b: Value, texts: Texts) -> Value {
 
 impl Nodes {
     fn new() -> Nodes { Nodes { list: [], parts: [] } }
+
     fn add(mut self, e: Expr) -> u32
         needs Alloc
     {
         self.list.push(e)
         self.list.len as u32 - 1
     }
+
     fn holds(self, e: u32, row: [Value], mut texts: Texts) -> bool
         needs Alloc
     {
         self.eval(e, row, mut texts) is Truth(true)
     }
+
     fn eval(self, e: u32, row: [Value], mut texts: Texts) -> Value
         needs Alloc
     {
@@ -816,6 +846,7 @@ impl Nodes {
                 self.call(function, self.parts[first as usize..][..count as usize], row, mut texts)
         }
     }
+
     fn binary(self, op: BinaryOp, a: u32, b: u32, row: [Value], mut texts: Texts) -> Value
         needs Alloc
     {
@@ -847,6 +878,7 @@ impl Nodes {
             _ => arithmetic(op, self.eval(a, row, mut texts), self.eval(b, row, mut texts))
         }
     }
+
     fn call(self, function: Function, given: [u32], row: [Value], mut texts: Texts) -> Value
         needs Alloc
     {
@@ -886,6 +918,7 @@ impl Nodes {
             _ => Null
         }
     }
+
     fn same(self, a: u32, b: u32, texts: Texts) -> bool {
         if a == b { return true }
         if a == NONE || b == NONE { return false }
@@ -912,12 +945,14 @@ impl Nodes {
             _ => false
         }
     }
+
     fn same_parts(self, x: u32, n: u32, y: u32, m: u32, texts: Texts) -> bool {
         n == m &&
             (0..n as usize).all(
                 |k| self.same(self.parts[x as usize + k], self.parts[y as usize + k], texts)
             )
     }
+
     fn children(self, e: u32, mut out: Vec<u32>)
         needs Alloc
     {
@@ -939,6 +974,7 @@ impl Nodes {
             Aggregate { a, .. } => if a != NONE { out.push(a) }
         }
     }
+
     fn has_aggregate(self, e: u32) -> bool
         needs Alloc
     {
@@ -947,6 +983,7 @@ impl Nodes {
         self.children(e, mut below)
         below.iter().any(|c| self.has_aggregate(c))
     }
+
     fn highest_slot(self, e: u32) -> i64
         needs Alloc
     {
@@ -957,6 +994,7 @@ impl Nodes {
         for c in below { top = max(top, self.highest_slot(c)) }
         top
     }
+
     fn lowest_slot(self, e: u32) -> i64
         needs Alloc
     {
@@ -967,6 +1005,7 @@ impl Nodes {
         for c in below { bottom = min(bottom, self.lowest_slot(c)) }
         bottom
     }
+
     fn show(self, e: u32, texts: Texts, mut out: String)
         needs Alloc
     {
@@ -1074,6 +1113,7 @@ impl Nodes {
             }
         }
     }
+
     fn show_parts(self, first: u32, count: u32, texts: Texts, mut out: String)
         needs Alloc
     {
@@ -1145,29 +1185,35 @@ struct Parser {
 impl Parser {
     fn token(self) -> Token { self.tokens[self.at] }
     fn text(self, t: Token) -> str { self.source[t.from..t.to] }
+
     fn span(self, t: Token) -> Span {
         Span { at: (self.base + t.from) as u32, len: (t.to - t.from) as u32 }
     }
+
     fn advance(mut self) -> Token {
         let t = self.tokens[self.at]
         if self.at + 1 < self.tokens.len { self.at += 1 }
         t
     }
+
     fn is_word(self, word: str) -> bool {
         let t = self.token()
         t.kind == Word && self.text(t).eq_ignore_case(word)
     }
+
     fn take_word(mut self, word: str) -> bool {
         let found = self.is_word(word)
         if found { self.advance() }
         found
     }
+
     fn take_symbol(mut self, symbol: str) -> bool {
         let t = self.token()
         let found = t.kind == Symbol && self.text(t) == symbol
         if found { self.advance() }
         found
     }
+
     fn wrong(self, wanted: str) -> SqlError
         needs Alloc
     {
@@ -1178,18 +1224,21 @@ impl Parser {
             wanted: wanted.to_string()
         }
     }
+
     fn expect_word(mut self, word: str)
         needs Alloc
         fails SqlError
     {
         if !self.take_word(word) { fail self.wrong(word) }
     }
+
     fn expect_symbol(mut self, symbol: str)
         needs Alloc
         fails SqlError
     {
         if !self.take_symbol(symbol) { fail self.wrong(symbol) }
     }
+
     fn name(mut self) -> Span
         needs Alloc
         fails SqlError
@@ -1199,6 +1248,7 @@ impl Parser {
         self.advance()
         self.span(t)
     }
+
     fn count(mut self) -> usize
         needs Alloc
         fails SqlError
@@ -1208,6 +1258,7 @@ impl Parser {
         self.advance()
         n
     }
+
     fn statement(mut self) -> Statement
         needs Alloc
         fails SqlError
@@ -1275,6 +1326,7 @@ impl Parser {
         let filter = if self.take_word("where") { self.expression()? } else { NONE }
         Delete { table, filter }
     }
+
     fn kind(mut self) -> Kind
         needs Alloc
         fails SqlError
@@ -1291,6 +1343,7 @@ impl Parser {
         self.advance()
         kind
     }
+
     fn select(mut self) -> Select
         needs Alloc
         fails SqlError
@@ -1353,6 +1406,7 @@ impl Parser {
         if self.take_word("offset") { s.offset = self.count()? }
         s
     }
+
     fn source(mut self) -> Source
         needs Alloc
         fails SqlError
@@ -1363,12 +1417,14 @@ impl Parser {
         let alias = if t.kind == Word && !is_keyword(self.text(t)) { self.name()? } else { table }
         Source { table, alias, on: NONE }
     }
+
     fn end(self)
         needs Alloc
         fails SqlError
     {
         if self.token().kind != End { fail self.wrong("the end") }
     }
+
     fn expression(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1380,6 +1436,7 @@ impl Parser {
         }
         a
     }
+
     fn conjunction(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1391,6 +1448,7 @@ impl Parser {
         }
         a
     }
+
     fn negation(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1401,6 +1459,7 @@ impl Parser {
         }
         self.comparison()?
     }
+
     fn comparison(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1444,6 +1503,7 @@ impl Parser {
         let b = self.sum()?
         self.nodes.add(Binary { op, a, b })
     }
+
     fn list(mut self) -> (u32, u32)
         needs Alloc
         fails SqlError
@@ -1460,6 +1520,7 @@ impl Parser {
         self.nodes.parts.extend(parts)
         (first, parts.len as u32)
     }
+
     fn sum(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1479,6 +1540,7 @@ impl Parser {
             a = self.nodes.add(Binary { op, a, b })
         }
     }
+
     fn product(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1498,6 +1560,7 @@ impl Parser {
             a = self.nodes.add(Binary { op, a, b })
         }
     }
+
     fn factor(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1534,6 +1597,7 @@ impl Parser {
             End => fail self.wrong("an expression")
         }
     }
+
     fn word(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1558,6 +1622,7 @@ impl Parser {
         }
         self.nodes.add(Name { table: EMPTY, column: name })
     }
+
     fn choice(mut self) -> u32
         needs Alloc
         fails SqlError
@@ -1574,6 +1639,7 @@ impl Parser {
         self.nodes.parts.extend(parts)
         self.nodes.add(Case { first, count: parts.len as u32 / 2, other })
     }
+
     fn call(mut self, called: Span) -> u32
         needs Alloc
         fails SqlError
@@ -1676,6 +1742,7 @@ impl Planner {
             self.slots.push(Slot { alias, column, kind: c.kind })
         }
     }
+
     fn resolve(mut self, e: u32)
         needs Alloc
         fails SqlError
@@ -1698,6 +1765,7 @@ impl Planner {
         self.nodes.children(e, mut below)
         for c in below { self.resolve(c)? }
     }
+
     fn kind_of(self, e: u32) -> Kind?
         needs Alloc
         fails SqlError
@@ -1822,6 +1890,7 @@ impl Planner {
             }
         }
     }
+
     fn truth(self, e: u32)
         needs Alloc
         fails SqlError
@@ -1830,6 +1899,7 @@ impl Planner {
             fail WrongKinds { what: "a condition".to_string() }
         }
     }
+
     fn fold(mut self, e: u32)
         needs Alloc
     {
@@ -1842,6 +1912,7 @@ impl Planner {
             self.nodes.list[e as usize] = Constant(v)
         }
     }
+
     fn prepare(mut self, e: u32)
         needs Alloc
         fails SqlError
@@ -1850,6 +1921,7 @@ impl Planner {
         self.kind_of(e)?
         self.fold(e)
     }
+
     fn split(self, e: u32, mut out: Vec<u32>)
         needs Alloc
     {
@@ -1860,6 +1932,7 @@ impl Planner {
             out.push(e)
         }
     }
+
     fn replace_groups(mut self, e: u32, groups: [u32], mut totals: Vec<u32>) -> u32
         needs Alloc
         fails SqlError
@@ -1931,6 +2004,7 @@ impl Planner {
             Aggregate { .. } => e
         }
     }
+
     fn replace_parts(mut self, first: u32, count: u32, groups: [u32], mut totals: Vec<u32>) -> u32
         needs Alloc
         fails SqlError
@@ -1947,6 +2021,7 @@ impl Planner {
         self.nodes.parts.extend(made)
         at
     }
+
     fn bounds(self, e: u32, slot: usize) -> (i64, i64)? {
         match self.nodes.list[e as usize] {
             Between { a, low, high, negated: false } => {
@@ -1970,9 +2045,11 @@ impl Planner {
             _ => None
         }
     }
+
     fn constant(self, e: u32) -> i64? {
         if self.nodes.list[e as usize] is Constant(v) { v.key() } else { None }
     }
+
     fn access(self, table: Table, base: usize, filters: [u32]) -> Access
         needs Alloc
     {
@@ -2014,6 +2091,7 @@ impl Planner {
         }
         Scan
     }
+
     fn plan(mut self, move s: Select, tables: [Table]) -> Plan
         needs Alloc
         fails SqlError
@@ -2149,7 +2227,9 @@ impl Rows {
     {
         Rows { width, cells: [], hashes: [], buckets: [NONE; 64], next: [] }
     }
+
     fn len(self) -> usize { self.hashes.len }
+
     fn find(self, row: [Value], hash: u64, texts: Texts) -> u32 {
         var at = self.buckets[hash as usize & (self.buckets.len - 1)]
         while at != NONE {
@@ -2163,6 +2243,7 @@ impl Rows {
         }
         NONE
     }
+
     fn place(mut self, row: [Value], texts: Texts) -> (u32, bool)
         needs Alloc
     {
@@ -2179,6 +2260,7 @@ impl Rows {
         self.buckets[bucket] = at
         (at, true)
     }
+
     fn widen(mut self)
         needs Alloc
     {
@@ -2572,6 +2654,7 @@ impl Database {
             fail UnknownTable { name: name.to_string() }
         }
     }
+
     fn change(mut self, text: str, mut out: String)
         needs Alloc
         fails SqlError

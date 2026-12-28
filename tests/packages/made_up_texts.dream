@@ -488,6 +488,7 @@ impl Dice {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         self.state ^ self.state >> 29
     }
+
     fn roll(mut self, sides: usize) -> usize { (self.next() >> 20) as usize % sides }
 }
 
@@ -504,12 +505,14 @@ impl Made {
     {
         self.text.push_str(BLANKS[d.roll(6)])
     }
+
     fn both(mut self, s: str)
         needs Alloc
     {
         self.text.push_str(s)
         self.plain.push_str(s)
     }
+
     fn string(mut self, mut d: Dice)
         needs Alloc
     {
@@ -534,6 +537,7 @@ impl Made {
         }
         self.both("\"")
     }
+
     fn value(mut self, mut d: Dice, depth: usize)
         needs Alloc
     {
@@ -724,6 +728,7 @@ impl Made {
         self.both(":")
         self.blank(mut d)
     }
+
     fn noise(mut self, mut d: Dice, mut count: usize)
         needs Alloc
     {
@@ -733,6 +738,7 @@ impl Made {
             self.value(mut d, 2 + d.roll(4))
         }
     }
+
     fn record(mut self, mut d: Dice)
         needs Alloc
     {
@@ -793,6 +799,7 @@ impl Made {
         self.both("\}")
         self.blank(mut d)
     }
+
     fn records(mut self, mut d: Dice)
         needs Alloc
     {

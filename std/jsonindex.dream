@@ -128,12 +128,14 @@ struct Table<T, const N: usize> { held: Space<T, N> }
 impl<T: Copy, const N: usize> Table<T, N> {
     @inline
     fn new() -> Table<T, N> { Table { held: Space.new() } }
+
     @inline
     fn get(self, i: usize) -> T
         requires i < N
     {
         self.held.filled(N)[i]
     }
+
     @inline
     fn set(mut self, i: usize, x: T)
         requires i < N
@@ -1022,13 +1024,16 @@ impl Index {
 
     @inline
     pub fn tokens_of(self, block: usize) -> u64 { self.tokens.get(block % BLOCKS) }
+
     @inline
     pub fn next_busy(self, block: usize) -> usize {
         let rest = self.busy >> (block & 63) as u32
         if rest == 0 || block > 63 { BLOCKS } else { block + ctz(rest) as usize }
     }
+
     @inline
     pub fn valued_of(self, block: usize) -> u64 { self.valued.get(block % BLOCKS) }
+
     @inline
     pub fn slashes_of(self, block: usize) -> u64 { self.slashes.get(block % BLOCKS) }
 
@@ -1051,6 +1056,7 @@ impl Index {
 
     @inline
     pub fn is_shut(self) -> bool { self.blocks == 0 && self.ended }
+
     pub fn shut(mut self) {
         self.blocks = 0
         self.ended = true
@@ -1309,18 +1315,23 @@ impl Cell {
     @internal
     @inline
     pub fn null() -> Cell { Cell { head: NULL, body: 0, of: [] } }
+
     @internal
     @inline
     pub fn bool(x: bool) -> Cell { Cell { head: BOOL, body: x as u64, of: [] } }
+
     @internal
     @inline
     pub fn int(x: i64) -> Cell { Cell { head: INT, body: x as u64, of: [] } }
+
     @internal
     @inline
     pub fn led(self, by_colon: u64) -> Cell { Cell { head: self.head | by_colon, ..self } }
+
     @internal
     @inline
     pub fn number(x: f64) -> Cell { Cell { head: NUMBER, body: x.to_bits(), of: [] } }
+
     @internal
     @inline
     pub fn text(x: str, is_plain: bool) -> Cell {
@@ -1330,25 +1341,31 @@ impl Cell {
             of: []
         }
     }
+
     @internal
     @inline
     pub fn frame(is_object: bool, by_colon: u64, before: usize) -> Cell {
         Cell { head: LIST + is_object as u64 | by_colon, body: before as u64, of: [] }
     }
+
     @internal
     @inline
     pub fn frame_before(self) -> usize { self.body as usize }
+
     @internal
     @inline
     pub fn closes(self, is_object: bool) -> bool { self.head & 7 == LIST + is_object as u64 }
+
     @internal
     @inline
     pub fn filled(self, at: usize, count: usize) -> Cell {
         Cell { head: count as u64 << 8 | self.head, body: at as u64, of: [] }
     }
+
     @internal
     @inline
     pub fn as_text(self) -> str { str_from_bytes(self.bytes()) }
+
     @inline
     fn quoted(self) -> [u8]
         ensures result.len == (self.head >> 8) as usize + AFTER_PLAIN
@@ -1356,6 +1373,7 @@ impl Cell {
         let count = (self.head >> 8) as usize + AFTER_PLAIN
         slice_from_raw(kept_at<u8>(self.body as usize -% 1, count), count)
     }
+
     @inline
     fn bytes(self) -> [u8]
         ensures result.len == (self.head >> 8) as usize
@@ -1363,6 +1381,7 @@ impl Cell {
         let count = (self.head >> 8) as usize
         slice_from_raw(kept_at<u8>(self.body as usize, count), count)
     }
+
     @inline
     fn cells(self) -> [Cell]
         ensures result.len == (self.head >> 8) as usize
@@ -1370,6 +1389,7 @@ impl Cell {
         let count = (self.head >> 8) as usize
         slice_from_raw(kept_at<Cell>(self.body as usize, count), count)
     }
+
     @internal
     @inline
     pub fn open(self) -> Value {
@@ -1383,10 +1403,13 @@ impl Cell {
             _ => Object(Fields { group: self })
         }
     }
+
     @inline
     fn count(self) -> usize { (self.head >> 8) as usize }
+
     @inline
     fn shown(self) -> Cell from self { Cell { head: self.head & ~OWNER, ..self } }
+
     @inline
     fn give_back(self)
         needs Alloc
@@ -1412,17 +1435,21 @@ impl Value {
 impl Items {
     @inline
     pub fn len(self) -> usize { self.group.count() }
+
     @inline
     pub fn is_empty(self) -> bool { self.group.count() == 0 }
+
     @inline
     pub fn at(self, index: usize) -> Option<Value> from self {
         let cells = self.group.cells()
         if index < cells.len { Some(cells[index].open()) } else { None }
     }
+
     @inline
     pub fn iter(self) -> Iter<Value> from self {
         for c in self.group.cells() { yield c.open() }
     }
+
     @gives_back
     @inline
     fn give_back(move self)
@@ -1435,8 +1462,10 @@ impl Items {
 impl Fields {
     @inline
     pub fn len(self) -> usize { self.group.count() / 2 }
+
     @inline
     pub fn is_empty(self) -> bool { self.group.count() < 2 }
+
     @inline
     pub fn at(self, index: usize) -> Option<(str, Value)> from self {
         let cells = self.group.cells()
@@ -1446,6 +1475,7 @@ impl Fields {
             None
         }
     }
+
     pub fn get(self, name: str) -> Option<Value> from self {
         let cells = self.group.cells()
         var i = 1usize
@@ -1455,6 +1485,7 @@ impl Fields {
         }
         None
     }
+
     @inline
     pub fn iter(self) -> Iter<(str, Value)> from self {
         let cells = self.group.cells()
@@ -1464,6 +1495,7 @@ impl Fields {
             i += 2
         }
     }
+
     @gives_back
     @inline
     fn give_back(move self)
@@ -1635,9 +1667,11 @@ impl Block {
         at.store(Room { head: before as u64, body: rooms as u64 << USERS | 1 })
         Block { at }
     }
+
     fn found(address: usize) -> Block { Block { at: kept_at<Room>(address, 1) } }
     fn before(self) -> usize { self.at.peek().head as usize }
     fn join(self) { join_at(self.at) }
+
     fn leave(self)
         needs Alloc
     {
@@ -1734,6 +1768,7 @@ impl Shelf {
         let next = dangling<Room>()
         Shelf { next, left: 0, step: min(FIRST_SHELF, most + 1), from: next.address() }
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
@@ -1741,6 +1776,7 @@ impl Shelf {
         leave_blocks(self.block, self.full + 1)
         leave_blocks(self.large, usize.MAX)
     }
+
     @noinline
     fn refill(mut self, count: usize)
         needs Alloc
@@ -1761,6 +1797,7 @@ impl Shelf {
         self.left = rooms - 1
         self.from = self.next.address()
     }
+
     @noinline
     fn alone(mut self, count: usize) -> ptr<Room> from Alloc
         needs Alloc
@@ -1770,6 +1807,7 @@ impl Shelf {
         self.large = block.at.address()
         block.at.add(1)
     }
+
     @internal
     @inline
     pub fn text(
@@ -1793,6 +1831,7 @@ impl Shelf {
         }
         Some(Cell { head: count as u64 << 8 | TEXT, body: to.address() as u64, of: [] })
     }
+
     fn copy_cells(mut self, mut stack: Vec<Cell> from (group, Alloc), group: Cell)
         needs Alloc
     {
@@ -1819,6 +1858,7 @@ impl Shelf {
             stack.push(own)
         }
     }
+
     @internal
     pub fn keep_root(mut self, frame: Cell, cells: [Cell], is_object: bool) -> Option<Cell>
         needs Alloc
@@ -1839,6 +1879,7 @@ impl Shelf {
         let root = frame.filled(at, cells.len)
         Some(Cell { head: root.head | OWNER, ..root })
     }
+
     @noinline
     fn keep_many(mut self, cells: [Cell], is_object: bool) -> Option<usize>
         needs Alloc
@@ -1866,6 +1907,7 @@ impl Shelf {
         }
         Some(to.address())
     }
+
     @internal
     @inline
     pub fn keep(mut self, cells: [Cell], is_object: bool) -> Option<usize>
@@ -2046,10 +2088,12 @@ impl Level {
             _ => None
         }
     }
+
     @internal
     pub fn brackets(self) -> (u8, u8) {
         if self.after_key == NO_KEY { (b'[', b']') } else { (b'\{', b'\}') }
     }
+
     @internal
     pub fn next_text(mut self) -> (str, Option<u8>) from self {
         if self.rest.len == 0 { return ("", None) }

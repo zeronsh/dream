@@ -1,6 +1,7 @@
 trait Shape {
     fn sides() -> u32
     fn area(self) -> f64
+
     fn describe(self) -> String
         needs Alloc
     {
@@ -19,6 +20,7 @@ impl Shape for Square {
 impl Shape for Tri {
     fn sides() -> u32 { 3 }
     fn area(self) -> f64 { 0.5 * self.base * self.height }
+
     fn describe(self) -> String
         needs Alloc
     {

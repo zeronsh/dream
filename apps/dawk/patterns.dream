@@ -89,6 +89,7 @@ impl Patterns {
         if self.all[which].uses < OFTEN { self.give_room(which as usize, OFTEN)? }
         which
     }
+
     pub fn let_go(mut self, which: u32)
         needs Alloc
         fails PatternProblem
@@ -98,6 +99,7 @@ impl Patterns {
         self.give_room(which as usize, 1)?
         self.passing.push(which)
     }
+
     @inline
     pub fn add(mut self, text: [u8]) -> u32
         needs Alloc
@@ -111,6 +113,7 @@ impl Patterns {
         self.last = which as usize
         which
     }
+
     @noinline
     fn count_use(mut self)
         needs Alloc
@@ -119,6 +122,7 @@ impl Patterns {
         self.all[self.last].uses += 1
         if self.all[self.last].uses == OFTEN { self.give_room(self.last, OFTEN)? }
     }
+
     fn give_room(mut self, i: usize, uses: u32)
         needs Alloc
         fails PatternProblem
@@ -130,6 +134,7 @@ impl Patterns {
         replace(mut self.all[i].cache, move cache).free()
         self.all[i].uses = uses
     }
+
     fn find_known(mut self, text: [u8]) -> u32
         needs Alloc
         fails PatternProblem
@@ -173,8 +178,10 @@ impl Patterns {
         }
         which
     }
+
     pub fn source(self, which: u32) -> [u8] { self.all[which].text }
     pub fn reached_end(self, which: u32) -> bool { self.all[which].cache.reached_end() }
+
     pub fn groups(mut self, which: u32, text: [u8], from: usize) -> [usize]
         needs Alloc
         fails PatternProblem
@@ -195,11 +202,13 @@ impl Patterns {
             None => []
         }
     }
+
     @inline
     pub fn test(mut self, which: u32, text: [u8]) -> bool {
         let i = which as usize
         self.all[i].matcher.is_match(mut self.all[i].cache, text, 0)
     }
+
     @inline
     pub fn find(mut self, which: u32, text: [u8], from: usize) -> Option<(usize, usize)> {
         let i = which as usize

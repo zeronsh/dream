@@ -16,53 +16,62 @@ impl<T, E> Result<T, E> {
     {
         self is Ok(_)
     }
+
     pub fn is_err(self) -> bool
         ensures result == (self is Err(_))
     {
         self is Err(_)
     }
+
     pub fn unwrap(move self) -> T {
         match move self {
             Ok(x) => x
             Err(_) => panic("unwrap of Err")
         }
     }
+
     pub fn or(move self, move other: T) -> T {
         match move self {
             Ok(x) => x
             Err(_) => other
         }
     }
+
     pub fn or_else(move self, other: once fn(move E) -> T) -> T {
         match move self {
             Ok(x) => x
             Err(e) => other(move e)
         }
     }
+
     pub fn ok(move self) -> Option<T> {
         match move self {
             Ok(x) => Some(move x)
             Err(_) => None
         }
     }
+
     pub fn err(move self) -> Option<E> {
         match move self {
             Ok(_) => None
             Err(e) => Some(move e)
         }
     }
+
     pub fn map<U>(move self, f: once fn(move T) -> U) -> Result<U, E> {
         match move self {
             Ok(x) => Ok(f(move x))
             Err(e) => Err(move e)
         }
     }
+
     pub fn map_err<F>(move self, f: once fn(move E) -> F) -> Result<T, F> {
         match move self {
             Ok(x) => Ok(move x)
             Err(e) => Err(f(move e))
         }
     }
+
     pub fn and_then<U>(move self, f: once fn(move T) -> Result<U, E>) -> Result<U, E> {
         match move self {
             Ok(x) => f(move x)

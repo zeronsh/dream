@@ -6,6 +6,7 @@ impl<M: Clone> Ui<M> {
     {
         inside(mut self)
     }
+
     fn boxed(mut self, inside: fn(mut Ui<M>))
         needs Alloc
     {

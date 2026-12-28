@@ -11,16 +11,8 @@ impl Dice {
 }
 
 const NAMES: [str; 10] = [
-    "build",
-    "hit in order",
-    "hit",
-    "hit, one by one",
-    "miss",
-    "iterate",
-    "change",
-    "remove and insert",
-    "remove all",
-    "build, room given"
+    "build", "hit in order", "hit", "hit, one by one", "miss", "iterate", "change",
+    "remove and insert", "remove all", "build, room given"
 ]
 
 struct Times { least: [u64; 10] }
@@ -35,17 +27,29 @@ impl Times {
 }
 
 trait Key: Hash + Eq + Clone {
-    fn made(x: u64) -> Self needs Alloc
+    fn made(x: u64) -> Self
+        needs Alloc
+
     fn number(self) -> u64
 }
 
 impl Key for u64 {
-    fn made(x: u64) -> u64 needs Alloc { x }
+    fn made(x: u64) -> u64
+        needs Alloc
+    {
+        x
+    }
+
     fn number(self) -> u64 { self }
 }
 
 impl Key for String {
-    fn made(x: u64) -> String needs Alloc { "key {x}" }
+    fn made(x: u64) -> String
+        needs Alloc
+    {
+        "key {x}"
+    }
+
     fn number(self) -> u64 { self.len as u64 }
 }
 

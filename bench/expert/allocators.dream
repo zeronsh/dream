@@ -37,6 +37,7 @@ impl Pool {
         self.at = p + size
         Block { at: p as u32 }
     }
+
     @inline
     fn give(mut self, b: Block, class: Class) {
         self.words[b.at as usize] = self.lists[class.n as usize].at as u64

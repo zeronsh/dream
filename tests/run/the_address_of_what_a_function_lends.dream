@@ -14,9 +14,11 @@ impl<T> Own<T> {
 
 impl<T> Kept<T> {
     fn at(self, i: usize) -> view T { self.all[i] }
+
     fn near(self, i: usize) -> bool {
         addr_of(self.at(i)).address() == addr_of(self.all[i]).address()
     }
+
     fn next(self, i: usize) -> usize {
         addr_of(self.at(i + 1)).address() - addr_of(self.at(i)).address() - size_of<T>()
     }

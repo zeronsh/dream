@@ -12,6 +12,7 @@ struct Bag<W: Owned> {
 
 @exclusive
 struct Tagged<T> { at: ptr<T> }
+
 impl<T> Copy for Tagged<T> {}
 
 impl<W: Owned> Bag<W> {
@@ -22,6 +23,7 @@ impl<W: Owned> Bag<W> {
         at.store(Slot { run: move run })
         Bag { at, world: move world }
     }
+
     fn put(mut self, move run: move fn(mut Bag<W>)) { self.at.store(Slot { run: move run }) }
     fn tag(self) -> Tagged<Slot<W>> { Tagged { at: self.at } }
 }
@@ -32,25 +34,31 @@ fn leaves() -> Bag<i64> {
     provide Alloc = Arena {}
     Bag.new(1, move |mut b| b.world += 1)
 }
+
 fn tagged() -> Tagged<Slot<i64>> {
     provide Alloc = Arena {}
     Bag.new(1, move |mut b| b.world += 1).tag()
 }
+
 fn kept(mut told: Told) {
     provide Alloc = Arena {}
     told.tag = Some(Bag.new(1, move |mut b| b.world += 1).tag())
 }
+
 fn put(mut bag: Bag<i64>) {
     provide Alloc = Arena {}
     let name = "a".to_string()
     bag.put(move |mut b| b.world += name.len as i64)
 }
+
 fn lent(mut bag: Bag<i64>, name: String)
     needs Alloc
 {
     bag.put(move |mut b| b.world += name.len as i64)
 }
+
 fn said(x: view i64) -> Tagged<i64> {
     Tagged { at: addr_of(x) }
 }
+
 fn main() {}

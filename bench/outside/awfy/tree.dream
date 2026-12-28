@@ -47,6 +47,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
     {
         Tree { top: Ref.new(Top {}) }
     }
+
     fn hang(self, old: Ref<Node<K, V>>, new: Ref<Node<K, V>>?) {
         if old.parent is Some(p) {
             if p.left == Some(old) { p.left = new } else { p.right = new }
@@ -54,6 +55,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
             self.top.root = new
         }
     }
+
     fn left_rotate(self, x: Ref<Node<K, V>>) {
         let y = sure(x.right)
         x.right = y.left
@@ -63,6 +65,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         y.left = Some(x)
         x.parent = Some(y)
     }
+
     fn right_rotate(self, y: Ref<Node<K, V>>) {
         let x = sure(y.left)
         y.left = x.right
@@ -72,6 +75,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         x.right = Some(y)
         y.parent = Some(x)
     }
+
     pub fn put(self, key: K, value: V) -> V?
         needs Alloc
     {
@@ -100,6 +104,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         self.insert_fixup()
         None
     }
+
     fn insert_fixup(self) {
         var x = sure(self.top.fresh)
         while x.parent is Some(first) && first.red {
@@ -130,6 +135,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         }
         sure(self.top.root).red = false
     }
+
     pub fn remove(self, key: K) -> V? {
         var at = self.top.root
         while at is Some(n) {
@@ -157,6 +163,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         }
         Some(z.value)
     }
+
     fn remove_fixup(self, from: Ref<Node<K, V>>?, from_parent: Ref<Node<K, V>>?) {
         var (x, x_parent) = (from, from_parent)
         while x != self.top.root && !is_red(x) {
@@ -203,6 +210,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         }
         if x is Some(n) { n.red = false }
     }
+
     pub fn get(self, key: K) -> V? {
         var at = self.top.root
         while at is Some(n) {
@@ -212,6 +220,7 @@ impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
         }
         Some(at?.value)
     }
+
     pub fn for_each(self, f: fn(K, V)) {
         let root = self.top.root else { return }
         var current = Some(minimum(root))

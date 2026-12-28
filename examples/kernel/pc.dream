@@ -99,10 +99,12 @@ impl Board for Pc {
     fn now(self) -> u64 {
         scaled(cycle_count() -% self.rates.from, 1_000_000_000, self.rates.cycles)
     }
+
     fn wake_after(self, nanos: u64) {
         let ticks = scaled(min(nanos, 1_000_000_000), self.rates.apic, 1_000_000_000)
         self.apic.start.write(ticks.clamp(1, u32.MAX as u64) as u32)
     }
+
     @parallel
     fn answer(self, mut lines: Lines from (self, tick, packet), tick: fn(), packet: fn()) {
         lines.on<TIMER_LINE>(|| {
@@ -115,6 +117,7 @@ impl Board for Pc {
         })
         lines.on<SPURIOUS_LINE>(|| {})
     }
+
     fn find_net(self) -> Option<Net> { Some(Net.on_pci(find_card()?)) }
 }
 
@@ -145,8 +148,10 @@ impl Function {
         self.pci.address.write(0x8000_0000 | self.slot << 11 | offset & 0xfc)
         self.pci.data
     }
+
     fn read(self, offset: u32) -> u32 { self.at(offset).read() }
     fn byte(self, offset: u32) -> u32 { self.read(offset) >> 8 * (offset & 3) & 0xff }
+
     fn bar(self, index: u32) -> usize {
         let low = self.read(0x10 + 4 * index)
         let high = if low & 6 == 4 { self.read(0x14 + 4 * index) } else { 0 }

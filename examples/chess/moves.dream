@@ -112,6 +112,7 @@ pub struct MoveList {
 
 impl MoveList {
     pub fn new() -> MoveList { MoveList { items: [NO_MOVE; MOST_MOVES], len: 0 } }
+
     @inline
     fn add(mut self, from: u8, to: u8, kind: Kind) {
         if self.len < MOST_MOVES {
@@ -119,6 +120,7 @@ impl MoveList {
             self.len += 1
         }
     }
+
     pub fn moves(self) -> [Move] { self.items[..min(self.len, MOST_MOVES)] }
 }
 

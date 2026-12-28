@@ -25,12 +25,15 @@ trait Coded {
     const CODE: i32
     const UPTO: i32
 }
+
 struct A
 struct B
+
 impl Coded for A {
     const CODE: i32 = triple(1) as i32
     const UPTO: i32 = -(triple(2) as i32)
 }
+
 impl Coded for B {
     const CODE: i32 = 7
     const UPTO: i32 = 9

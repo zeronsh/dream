@@ -18,6 +18,7 @@ pub const MOST_HELPERS: usize = 16
 
 const OFFICE_BYTES: usize = 4096
 const NAPS: u32 = 1
+
 @internal
 pub const HEARS_BELL: u32 = 2
 
@@ -116,6 +117,7 @@ impl Slip {
     @raw
     @inline
     pub fn new(owner: usize) -> Slip { Slip { owner } }
+
     @raw
     @inline
     pub fn of(owner: usize) -> Slip { Slip { owner } }
@@ -247,6 +249,7 @@ impl Line {
         }
         self.last = at
     }
+
     fn take_first(mut self) -> usize {
         let at = self.first
         if at == 0 { return 0 }
@@ -255,6 +258,7 @@ impl Line {
         if next == 0 { self.last = 0 }
         at
     }
+
     fn take_out(mut self, at: usize) -> bool {
         var before = 0usize
         var here = self.first

@@ -18,8 +18,10 @@ foreign "objc" {
     pub type Object
     pub type Selector
     type Protocol
+
     @symbol("objc_msgSendSuper")
     fn to_the_base(to: ptr<Super>, selector: ptr<Selector>)
+
     fn objc_retain(object: ptr<Object>) -> ptr<Object>
     fn objc_release(object: ptr<Object>)
     fn objc_claimAutoreleasedReturnValue(object: ptr<Object>?) -> ptr<Object>?
@@ -32,12 +34,14 @@ foreign "objc" {
     fn objc_allocateClassPair(base: ptr<Object>, name: CStr, extra: usize) -> ptr<Object>?
     fn objc_registerClassPair(class: ptr<Object>)
     fn object_getClass(object: ptr<Object>) -> ptr<Object>
+
     fn class_addMethod(
         class: ptr<Object>,
         selector: ptr<Selector>,
         code: ptr<u8>,
         types: CStr
     ) -> bool
+
     fn class_addProtocol(class: ptr<Object>, protocol: ptr<Protocol>) -> bool
     fn class_createInstance(class: ptr<Object>, extra: usize) -> ptr<Object>?
     fn objc_getAssociatedObject(object: ptr<Object>, key: ptr<u8>) -> ptr<First>?
@@ -61,8 +65,10 @@ impl<T> Own<T> {
     {
         Own { at: as_object(object) }
     }
+
     @inline
     pub fn get(self) -> view T { self.at.cast<T>().peek() }
+
     @inline
     pub fn release(move self)
         needs Foreign
@@ -70,6 +76,7 @@ impl<T> Own<T> {
         let Own { at } = move self
         objc_release(at)
     }
+
     @inline
     pub fn give_up(move self) -> ptr<T> {
         let Own { at } = move self
@@ -197,6 +204,7 @@ impl NSString {
             "initWithBytes:length:encoding:"
         )
     }
+
     pub fn text(self) -> String
         needs Foreign, Alloc
     {
@@ -227,10 +235,13 @@ foreign "c"
     let _NSConcreteGlobalBlock: u8
     let _NSConcreteMallocBlock: u8
     fn sched_yield() -> i32
+
     @symbol("malloc")
     fn room_for_later(bytes: usize) -> ptr<Later>?
+
     @symbol("malloc")
     fn room_for_first(bytes: usize) -> ptr<First>?
+
     fn memcpy(to: ptr<u8>, from: ptr<u8>, bytes: usize) -> ptr<u8>
     fn _Block_release(block: ptr<Object>)
 }
@@ -678,8 +689,10 @@ foreign fn made_by_the_system(
 foreign "objc" {
     @symbol("objc_msgSend")
     fn init(object: ptr<Object>, selector: ptr<Selector>) -> ptr<Object>?
+
     @symbol("objc_msgSend")
     fn itself(object: ptr<Object>, selector: ptr<Selector>) -> ptr<Object>
+
     fn objc_alloc(class: ptr<Object>) -> ptr<Object>?
 }
 

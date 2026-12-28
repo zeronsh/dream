@@ -151,6 +151,7 @@ fn new_boxes() -> Boxes
 
 impl Boxes {
     fn area(self, i: usize) -> Area { self.areas[i] }
+
     fn arrange(mut self, size: Size, rows: usize)
         needs Alloc
     {
@@ -228,12 +229,14 @@ impl Page {
         page.arrange()
         page
     }
+
     pub fn close(move self)
         needs Foreign
     {
         let Page { fonts, .. } = move self
         fonts.close()
     }
+
     pub fn add_item(mut self, words: str, is_done: bool = false)
         needs Alloc
     {
@@ -241,12 +244,14 @@ impl Page {
         self.items.push(Item { words: words.trim().to_string(), is_done })
         self.arrange()
     }
+
     pub fn clear_finished(mut self)
         needs Alloc
     {
         self.items.retain(|i| !i.is_done)
         self.arrange()
     }
+
     pub fn list(self) -> Vec<usize>
         needs Alloc
     {
@@ -261,15 +266,18 @@ impl Page {
             .map(|(i, _)| i)
             .collect()
     }
+
     pub fn arrange(mut self)
         needs Alloc
     {
         self.boxes.arrange(self.state.size, self.list().len)
         self.scrolled = self.scrolled.clamp(0.0, self.farthest())
     }
+
     fn count(self, show: Show) -> usize {
         self.items.iter().filter(|i| show == All || i.is_done == (show == Finished)).count()
     }
+
     fn view_of_list(self) -> Area {
         let a = self.boxes.area(LIST)
         Area.of(
@@ -279,22 +287,27 @@ impl Page {
             max(self.state.size.height - a.at.y, 0.0)
         )
     }
+
     fn farthest(self) -> f64 {
         let content = self.boxes.area(LIST).size.height + 20.0
         max(content - self.view_of_list().size.height, 0.0)
     }
+
     fn row(self, i: usize) -> Area {
         let a = self.boxes.area(ROWS + i)
         Area.of(a.at.x, a.at.y - self.scrolled, a.size.width, a.size.height)
     }
+
     fn check(self, i: usize) -> Area {
         let r = self.row(i)
         Area.of(r.at.x + 14.0, r.at.y + (r.size.height - 20.0) / 2.0, 20.0, 20.0)
     }
+
     fn remove(self, i: usize) -> Area {
         let r = self.row(i)
         Area.of(r.at.x + r.size.width - 36.0, r.at.y + (r.size.height - 24.0) / 2.0, 24.0, 24.0)
     }
+
     fn under(self, at: Place) -> Under
         needs Alloc
     {
@@ -310,6 +323,7 @@ impl Page {
         }
         Nothing
     }
+
     fn toggle(mut self, i: usize)
         needs Alloc
     {
@@ -317,7 +331,9 @@ impl Page {
         self.items[item].is_done = !self.items[item].is_done
         self.arrange()
     }
+
     fn words_start(self) -> f64 { self.boxes.area(FIELD_BOX).at.x + 14.0 }
+
     fn turn_to(mut self, i: usize)
         needs Alloc
     {
@@ -325,6 +341,7 @@ impl Page {
         self.scrolled = 0.0
         self.arrange()
     }
+
     pub fn caret(mut self) -> Area?
         needs Foreign, Alloc
     {
@@ -338,6 +355,7 @@ impl Page {
             a.size.height - 22.0
         ))
     }
+
     pub fn take(mut self, event: Event) -> Answer
         needs Foreign, Alloc
     {
@@ -439,6 +457,7 @@ impl Page {
             _ => Answer {}
         }
     }
+
     fn say(mut self, mut p: Painter, font: Font, text: str, x: f64, area: Area, color: Color) -> f64
         needs Foreign, Alloc
     {
@@ -446,6 +465,7 @@ impl Page {
         p.text(self.fonts, line, Place { x, y: middle(area, line) }, color)
         line.width
     }
+
     fn paint_side(mut self, mut p: Painter, c: Colors)
         needs Foreign, Alloc
     {
@@ -467,6 +487,7 @@ impl Page {
             self.say(mut p, self.small, number, a.at.x + a.size.width - 12.0 - width, a, c.faint)
         }
     }
+
     fn paint_field(mut self, mut p: Painter, c: Colors)
         needs Foreign, Alloc
     {
@@ -508,6 +529,7 @@ impl Page {
         }
         p.clip(None)
     }
+
     fn paint_rows(mut self, mut p: Painter, c: Colors)
         needs Foreign, Alloc
     {
@@ -562,6 +584,7 @@ impl Page {
         }
         p.clip(None)
     }
+
     pub fn paint(mut self, mut p: Painter, gpu: Gpu) -> bool
         needs Foreign, Alloc
     {
@@ -592,10 +615,12 @@ impl Page {
         self.paint_rows(mut p, c)
         self.done_part != wanted
     }
+
     pub fn background(self) -> [f64; 4] {
         let b = colors(self.state.is_dark).back
         [b.red as f64, b.green as f64, b.blue as f64, 1.0]
     }
+
     pub fn nodes(self) -> Vec<Node> from self
         needs Alloc
     {

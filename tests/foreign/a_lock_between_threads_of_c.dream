@@ -13,6 +13,7 @@ foreign "c" {
         start: foreign fn(ptr<Lock<u64>>) -> ptr<Lock<u64>>,
         given: ptr<Lock<u64>>
     ) -> i32
+
     fn pthread_join(thread: ThreadId, result: ptr<ptr<u8>>?) -> i32
         needs Io
 }

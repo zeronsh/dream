@@ -10,9 +10,11 @@ impl Log {
         self.entries.push(Entry { name: name.to_string(), number: self.entries.len as u32 })
         self.last = Some(name.to_string())
     }
+
     fn clear(mut self) { self.entries.clear() }
     fn forget_last(mut self) { self.last = None }
     fn drop_one(mut self) { self.entries.pop() }
+
     fn cut(mut self, most: usize)
         needs Alloc
     {

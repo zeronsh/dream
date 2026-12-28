@@ -11,6 +11,7 @@ impl Account {
     {
         self.amount -= n
     }
+
     pub fn put(mut self, n: u32)
         requires n <= 1000 && self.amount <= 1000000
         ensures self.amount == old(self.amount) + n

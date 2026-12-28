@@ -25,18 +25,23 @@ pub struct Group {
 
 pub service Users {
     fn me() -> u32
+
     fn my_groups() -> Vec<u32>
         needs Alloc
         fails IoError
+
     fn user(id: u32) -> Option<User>
         needs Alloc
         fails IoError
+
     fn user_named(name: str) -> Option<User>
         needs Alloc
         fails IoError
+
     fn group(id: u32) -> Option<Group>
         needs Alloc
         fails IoError
+
     fn group_named(name: str) -> Option<Group>
         needs Alloc
         fails IoError
@@ -53,6 +58,7 @@ const ROOM: usize = 16384
 @root
 impl Users for OsUsers {
     fn me(self) -> u32 { sys.own_user() }
+
     fn my_groups(self) -> Vec<u32>
         needs Alloc
         fails IoError
@@ -65,6 +71,7 @@ impl Users for OsUsers {
         if !found.contains(sys.own_group()) { found.push(sys.own_group()) }
         found
     }
+
     fn user(self, id: u32) -> Option<User>
         needs Alloc
         fails IoError
@@ -73,6 +80,7 @@ impl Users for OsUsers {
         if on_windows() { return this_user(|u| u.id == id)? }
         user_in(file("/etc/passwd")?, |u| u.id == id)
     }
+
     fn user_named(self, name: str) -> Option<User>
         needs Alloc
         fails IoError
@@ -84,6 +92,7 @@ impl Users for OsUsers {
         if on_windows() { return this_user(|u| u.name == name)? }
         user_in(file("/etc/passwd")?, |u| u.name == name)
     }
+
     fn group(self, id: u32) -> Option<Group>
         needs Alloc
         fails IoError
@@ -92,6 +101,7 @@ impl Users for OsUsers {
         if by_libc() { return group_of_libc(2, id as usize)? }
         group_in(file("/etc/group")?, |g| g.id == id)
     }
+
     fn group_named(self, name: str) -> Option<Group>
         needs Alloc
         fails IoError

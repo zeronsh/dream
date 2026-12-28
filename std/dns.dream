@@ -361,6 +361,7 @@ impl Resolver {
     {
         Resolver.parse(small_file(settings), small_file(hosts), port)
     }
+
     pub fn parse(settings: str, hosts: str, port: u16) -> Resolver
         needs Alloc
     {
@@ -398,6 +399,7 @@ impl Resolver {
         if r.servers.len == 0 { r.servers.push(Address { ip: Ip.LOCAL, port }) }
         r
     }
+
     pub fn lookup(self, name: str) -> Vec<Ip>
         needs Net, Io, Alloc
         fails IoError, Failure
@@ -422,6 +424,7 @@ impl Resolver {
         }
         fail NoSuchName
     }
+
     pub fn records(self, name: str, kind: RecordKind) -> Vec<Record>
         needs Net, Io, Alloc
         fails IoError, Failure
@@ -434,12 +437,14 @@ impl Resolver {
             _ => []
         }
     }
+
     fn addresses(self, name: str, kind: u16) -> Vec<Ip>
         needs Net, Io, Alloc
         fails IoError, Failure
     {
         if self.ask(name, kind)? is Found(ips) { ips } else { [] }
     }
+
     fn answers(self, name: str) -> Option<Vec<Ip>>
         needs Net, Io, Alloc
         fails IoError, Failure
@@ -460,6 +465,7 @@ impl Resolver {
             (Err(e), Err(_)) => fail e
         }
     }
+
     fn ask(self, name: str, kind: u16) -> Reply
         needs Net, Io, Alloc
         fails IoError, Failure

@@ -16,10 +16,12 @@ impl Reader {
             shift += 7
         }
     }
+
     fn signed(mut self) -> i64 {
         let x = self.number() as i64
         if x & 1 == 0 { x >> 1 } else { 0 - (x >> 1) - 1 }
     }
+
     fn count(mut self) -> usize { self.number() as usize }
 }
 

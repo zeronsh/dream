@@ -48,6 +48,7 @@ impl Packer {
             sums: Sums.new(gpu, groups)
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -55,6 +56,7 @@ impl Packer {
         self.starts.close()
         self.sums.close()
     }
+
     pub fn pack(mut self, mut work: Work, values: Buffer<u32>, mut out: Buffer<u32>)
         needs Foreign, Alloc
     {

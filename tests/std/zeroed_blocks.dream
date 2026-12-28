@@ -4,6 +4,7 @@ struct Chance { state: u64 }
 
 impl Chance {
     fn new(seed: u64) -> Chance { Chance { state: seed *% 0x9e37_79b9_7f4a_7c15 +% 1 } }
+
     fn below(mut self, end: usize) -> usize {
         self.state = self.state *% 6364136223846793005 +% 1442695040888963407
         ((self.state >> 33) % end as u64) as usize

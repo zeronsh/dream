@@ -36,6 +36,7 @@ impl Lru {
         self.entries[before.at].after = after
         self.entries[after.at].before = before
     }
+
     @inline
     fn link_newest(mut self, e: Place) {
         let newest = self.entries[ENDS.at].after
@@ -44,6 +45,7 @@ impl Lru {
         self.entries[newest.at].before = e
         self.entries[ENDS.at].after = e
     }
+
     @inline
     fn find(self, key: u64) -> Place? {
         var e = self.table[slot_of(key)]
@@ -53,6 +55,7 @@ impl Lru {
         }
         None
     }
+
     fn free_oldest(mut self) -> Place {
         let e = self.entries[ENDS.at].before
         self.unlink(e)
@@ -67,12 +70,14 @@ impl Lru {
         self.entries[at.at].chain = after
         e
     }
+
     fn unused(mut self) -> Place? {
         if self.used == 20001 { return None }
         let e = Place { at: self.used }
         self.used += 1
         Some(e)
     }
+
     fn put(mut self, key: u64, value: u64) {
         let e = self.unused() else { self.free_oldest() }
         let slot = slot_of(key)

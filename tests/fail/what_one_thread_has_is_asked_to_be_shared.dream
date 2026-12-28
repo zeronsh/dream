@@ -48,6 +48,7 @@ impl Pass for A {
 service Names {
     fn all(xs: [u64]) -> Vec<String>
         needs Alloc
+
     fn few() -> usize
 }
 
@@ -59,6 +60,7 @@ impl Names for Kept {
     {
         squares(xs)
     }
+
     fn few(self) -> usize { 1 }
 }
 

@@ -31,6 +31,7 @@ impl Shelf {
     {
         Shelf { name: name.to_upper() }
     }
+
     fn apply(mut self, event: Change)
         needs Alloc
     {
@@ -54,23 +55,28 @@ impl Shelf {
             }
         }
     }
+
     fn alarm(self) -> Option<Time> { self.recheck }
     fn ring(mut self) { self.apply(Looked) }
+
     fn count(self, what: str) -> u32 {
         for (kept, count) in self.stock { if kept == what { return count } }
         0
     }
+
     fn take_all(mut self, what: str)
         needs Alloc
     {
         while self.count(what) > 0 { self.apply(Took(what.to_string())) }
     }
+
     pub fn bring(mut self, what: str, count: u32 = 1) -> u32
         needs Alloc
     {
         self.apply(Brought { what: what.to_string(), count })
         self.count(what)
     }
+
     pub fn take(mut self, what: str) -> u32
         needs Alloc
         fails No
@@ -79,18 +85,22 @@ impl Shelf {
         self.apply(Took(what.to_string()))
         self.count(what)
     }
+
     pub fn clear(mut self, what: str)
         needs Alloc
     {
         self.take_all(what)
     }
+
     pub fn look_later(mut self)
         needs Alloc, Clock
     {
         self.apply(WillLook(Clock.time().after(millis(50))))
     }
+
     pub fn stock(self) -> usize { self.stock.len }
     pub fn card(self) -> u32 { self.card }
+
     pub fn title(self) -> String
         needs Alloc
     {

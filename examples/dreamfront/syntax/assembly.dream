@@ -125,6 +125,7 @@ impl Parser {
             self.token_at(i + 1).kind == Ident &&
             self.token_at(i + 2).kind == KwFn
     }
+
     fn place(mut self, machine: Machine) -> u32
         needs Alloc, Names, Report
         fails Syntax
@@ -139,17 +140,20 @@ impl Parser {
         if place == NOWHERE { self.wrong(17, name.span, "`{text}` is not a register")? }
         place
     }
+
     fn bound(mut self, machine: Machine) -> u32
         needs Alloc, Names, Report
         fails Syntax
     {
         if self.eat(KwIn) { self.place(machine)? } else { NOWHERE }
     }
+
     fn is_text(self, id: TypeId) -> bool {
         let Named(path) = self.ast.types.at(id).kind else { return false }
         let all = self.ast.segments.of(path.segments)
         all.len == 1 && all[0].name.symbol == STR && all[0].args.is_empty()
     }
+
     pub fn assembly(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -283,6 +287,7 @@ impl Parser {
         }
         (name, Function(f))
     }
+
     fn changes(mut self, mut operands: Vec<Operand>, machine: Machine)
         needs Alloc, Names, Report
         fails Syntax

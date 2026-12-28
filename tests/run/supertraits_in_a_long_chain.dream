@@ -1,6 +1,7 @@
 trait T0 {
     type Item
     fn bump(mut self)
+
     fn item(self) -> Self.Item
         needs Alloc
 }
@@ -48,6 +49,7 @@ trait T39: T38 {}
 impl T0 for i64 {
     type Item = String
     fn bump(mut self) { self += 1 }
+
     fn item(self) -> String
         needs Alloc
     {

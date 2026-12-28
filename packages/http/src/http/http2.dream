@@ -229,6 +229,7 @@ impl Line {
         line.start()
         line
     }
+
     fn start(mut self)
         needs Alloc
     {
@@ -248,12 +249,14 @@ impl Line {
         }
         self.put_word(WINDOW, 0, (LINE_WINDOW - FIRST_WINDOW) as u32)
     }
+
     fn put_word(mut self, kind: u8, id: u32, word: u32)
         needs Alloc
     {
         put_head(mut self.out, 4, kind, 0, id)
         self.out.extend(word.to_be_bytes())
     }
+
     pub fn leave(mut self, code: u32)
         needs Alloc
     {
@@ -264,10 +267,12 @@ impl Line {
         self.out.extend((if self.serves { self.last_id } else { 0 }).to_be_bytes())
         self.out.extend(code.to_be_bytes())
     }
+
     pub fn place_of(self, id: u32) -> Option<usize> {
         for i in 0..self.on.len { if self.on[i].id == id { return Some(i) } }
         None
     }
+
     fn free_place(mut self) -> usize
         needs Alloc
     {
@@ -275,6 +280,7 @@ impl Line {
         self.on.push(Stream {})
         self.on.len - 1
     }
+
     pub fn begin(mut self, id: u32) -> usize
         needs Alloc
     {
@@ -301,6 +307,7 @@ impl Line {
         self.open += 1
         at
     }
+
     pub fn release(mut self, at: usize)
         needs Alloc
     {
@@ -323,6 +330,7 @@ impl Line {
         self.open -= 1
         if !self.gathers { self.give_back(left) }
     }
+
     fn give_back(mut self, count: usize)
         needs Alloc
     {
@@ -332,6 +340,7 @@ impl Line {
         self.given += self.credit
         self.credit = 0
     }
+
     fn give_back_to(mut self, at: usize, count: usize)
         needs Alloc
     {
@@ -343,6 +352,7 @@ impl Line {
         stream.credit = 0
         self.put_word(WINDOW, id, credit as u32)
     }
+
     pub fn reset(mut self, at: usize, code: u32)
         needs Alloc
     {
@@ -353,10 +363,12 @@ impl Line {
         self.remember(id)
         self.put_word(RESET, id, code)
     }
+
     fn remember(mut self, id: u32) {
         self.own_resets[self.next_reset % REMEMBERED] = id
         self.next_reset += 1
     }
+
     fn refuse(mut self, id: u32, code: u32) -> Event
         needs Alloc
         fails Fault
@@ -372,6 +384,7 @@ impl Line {
         }
         Nothing
     }
+
     fn after_cut(mut self, at: usize) -> Event
         needs Alloc
     {
@@ -383,12 +396,14 @@ impl Line {
         self.release(at)
         Nothing
     }
+
     fn count_reset(mut self)
         fails Fault
     {
         self.resets += 1
         if self.serves && self.resets > MOST_RESETS { fail Fault { code: TOO_MUCH } }
     }
+
     fn count_idle(mut self)
         fails Fault
     {
@@ -434,9 +449,11 @@ impl Line {
             }
         }
     }
+
     fn is_idle(self, id: u32) -> bool {
         if (id & 1 == 1) == self.serves { id > self.last_id } else { id >= self.next_id }
     }
+
     fn take_data(mut self, id: u32, flags: u8, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -511,13 +528,16 @@ impl Line {
         }
         Moved(at)
     }
+
     fn is_inside_a_head(self) -> bool { self.block_id != 0 || !self.settled }
+
     fn make_ready(mut self, at: usize) -> Event {
         if !self.serves || self.on[at].running { return Moved(at) }
         self.awaiting = self.awaiting -| 1
         self.on[at].running = true
         Ready(at)
     }
+
     pub fn read(mut self, at: usize, mut into: [u8]) -> usize
         needs Alloc
         ensures result <= into.len
@@ -532,6 +552,7 @@ impl Line {
         }
         n
     }
+
     fn take_headers(mut self, id: u32, flags: u8, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -555,6 +576,7 @@ impl Line {
         self.check_block()?
         Nothing
     }
+
     fn check_block(self)
         fails Fault
     {
@@ -562,6 +584,7 @@ impl Line {
             fail Fault { code: TOO_MUCH }
         }
     }
+
     fn take_continuation(mut self, id: u32, flags: u8, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -577,6 +600,7 @@ impl Line {
         self.block = move block
         event?
     }
+
     fn take_block(mut self, id: u32, flags: u8, block: [u8], is_circular: bool) -> Event
         needs Alloc
         fails Fault
@@ -640,6 +664,7 @@ impl Line {
         self.on[at].there_ended = true
         if self.gathers { self.make_ready(at) } else { Moved(at) }
     }
+
     fn take_answer(mut self, at: usize, block: [u8], ends: bool) -> Event
         needs Alloc
         fails Fault
@@ -658,6 +683,7 @@ impl Line {
         if ends { stream.there_ended = true }
         Moved(at)
     }
+
     fn skip_block(mut self, block: [u8])
         needs Alloc
         fails Fault
@@ -665,6 +691,7 @@ impl Line {
         var nothing = Fields {}
         read_block(block, mut self.hears, mut nothing, self.limits)?
     }
+
     fn take_rank(mut self, id: u32, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -681,6 +708,7 @@ impl Line {
         }
         Nothing
     }
+
     fn take_reset(mut self, id: u32, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -698,6 +726,7 @@ impl Line {
         self.on[at].cut = true
         self.after_cut(at)
     }
+
     fn take_settings(mut self, id: u32, flags: u8, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -744,6 +773,7 @@ impl Line {
         put_head(mut self.out, 0, SETTINGS, ANSWERS, 0)
         Opened
     }
+
     fn take_ping(mut self, id: u32, flags: u8, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -757,6 +787,7 @@ impl Line {
         }
         Nothing
     }
+
     fn take_leave(mut self, id: u32, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -776,6 +807,7 @@ impl Line {
         }
         Opened
     }
+
     fn take_window(mut self, id: u32, body: [u8]) -> Event
         needs Alloc
         fails Fault
@@ -806,6 +838,7 @@ impl Line {
         write_status(mut self.out, 100)
         set_len(mut self.out, start)
     }
+
     fn settle_table(mut self)
         needs Alloc
     {
@@ -815,6 +848,7 @@ impl Line {
             write_limit(mut self.out, mut self.speaks, last)
         }
     }
+
     pub fn answer(mut self, at: usize, status: u16, lines: [u8], length: Option<u64>, ends: bool)
         needs Alloc
     {
@@ -828,6 +862,7 @@ impl Line {
         self.split_head(start)
         if ends { self.on[at].here_ended = true }
     }
+
     pub fn begin_asking(
         mut self,
         method: str,
@@ -854,6 +889,7 @@ impl Line {
         write_field(mut self.out, mut self.speaks, b":path", target.bytes(), Passing)
         Some(Asking { place, start })
     }
+
     pub fn end_asking(mut self, asking: Asking, length: Option<u64>, ends: bool)
         needs Alloc
     {
@@ -864,6 +900,7 @@ impl Line {
         }
         self.split_head(asking.start)
     }
+
     fn put_length(mut self, length: u64)
         needs Alloc
     {
@@ -878,6 +915,7 @@ impl Line {
         }
         write_field(mut self.out, mut self.speaks, b"content-length", digits[from..], Passing)
     }
+
     fn put_lines(mut self, lines: [u8])
         needs Alloc
     {
@@ -890,6 +928,7 @@ impl Line {
             self.put_named(line[..colon], line[min(colon + 2, line.len)..])
         }
     }
+
     pub fn put_named(mut self, name: [u8], value: [u8])
         needs Alloc
     {
@@ -902,12 +941,14 @@ impl Line {
             self.put_field(long, value)
         }
     }
+
     pub fn put_field(mut self, name: [u8], value: [u8])
         needs Alloc
     {
         if is_own_affair(name) { return }
         write_field(mut self.out, mut self.speaks, name, value, keep_for(name))
     }
+
     fn split_head(mut self, start: usize)
         needs Alloc
     {
@@ -936,7 +977,9 @@ impl Line {
             at += n
         }
     }
+
     pub fn has_room(self) -> bool { self.out.len < MOST_WAITING }
+
     pub fn send(mut self, at: usize, bytes: [u8], ends: bool) -> usize
         needs Alloc
         ensures result <= bytes.len
@@ -962,7 +1005,9 @@ impl Line {
         }
         sent
     }
+
     pub fn is_done(self) -> bool { self.is_over && self.open == 0 && self.out.len == 0 }
+
     pub fn next_batch(mut self) -> bool {
         self.sending.clear()
         if self.out.len == 0 { return false }

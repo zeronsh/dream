@@ -46,6 +46,7 @@ impl Diary {
     {
         Diary { note: "" }
     }
+
     fn apply(mut self, event: Entry)
         needs Alloc
     {
@@ -64,18 +65,22 @@ impl Diary {
             }
         }
     }
+
     fn alarm(self) -> Option<Time> { self.due }
+
     fn ring(mut self)
         needs Alloc
     {
         self.apply(Rang)
     }
+
     pub fn write(mut self, id: u32) -> Vec<u32>
         needs Alloc
     {
         self.apply(Wrote { id, note: note_for(id) })
         self.ids.clone()
     }
+
     pub fn write_two(mut self, id: u32, wait: Duration, refuses: bool) -> Vec<u32>
         needs Alloc, Io
         fails No
@@ -86,16 +91,19 @@ impl Diary {
         self.apply(Wrote { id: id + 1, note: note_for(id + 1) })
         self.ids.clone()
     }
+
     pub fn arm(mut self, time: Time)
         needs Alloc
     {
         self.apply(Armed(time))
     }
+
     pub fn read(self) -> (Vec<u32>, String)
         needs Alloc
     {
         (self.ids.clone(), self.note.clone())
     }
+
     pub fn alarms(self) -> (bool, u32, u32) { (self.due is Some(_), self.armed, self.rung) }
 }
 

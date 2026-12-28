@@ -9,6 +9,7 @@ impl<T> Named for Same<T>
 {
     fn name(self) -> i64 { 1 }
 }
+
 impl<T> Named for Endless<T>
     where Endless<Other<T>>: Named
     where Endless<Endless<T>>: Named

@@ -20,6 +20,7 @@ impl String {
     {
         String { bytes: Vec.new() }
     }
+
     pub fn with_capacity(cap: usize) -> String
         needs Alloc
         ensures result.len == 0
@@ -27,19 +28,23 @@ impl String {
     {
         String { bytes: Vec.with_capacity(cap) }
     }
+
     pub fn from_str(text: str) -> String
         needs Alloc
     {
         String { bytes: text.bytes().to_vec() }
     }
+
     pub fn from_utf8(move bytes: Vec<u8>) -> Option<String> {
         if str.from_utf8(bytes) is None { return None }
         Some(String { bytes: move bytes })
     }
+
     @inline
     pub fn as_str(self) -> str {
         str_from_bytes(self.bytes)
     }
+
     @lang("String.push_str")
     @inline
     pub fn push_str(mut self, text: str)
@@ -48,6 +53,7 @@ impl String {
     {
         self.bytes.extend(text.bytes())
     }
+
     @inline
     @checked
     pub fn push_byte(mut self, b: u8)
@@ -57,6 +63,7 @@ impl String {
     {
         self.bytes.push(b)
     }
+
     @inline
     @internal
     pub fn push_between(mut self, before: u8, text: str, after: u8)
@@ -71,6 +78,7 @@ impl String {
         self.bytes.spare().store(after)
         self.bytes.len +%= 1
     }
+
     pub fn push(mut self, c: char)
         needs Alloc
     {
@@ -79,11 +87,13 @@ impl String {
         let n = encode_utf8(c, self.bytes.spare())
         self.bytes.len +%= n
     }
+
     pub fn pop(mut self) -> Option<char> {
         let (start, c) = self.as_str().char_indices_rev().first()?
         self.bytes.truncate(start)
         Some(c)
     }
+
     @checked
     pub fn insert_str(mut self, at: usize, text: str)
         needs Alloc
@@ -96,6 +106,7 @@ impl String {
         p.copy_from(slice_ptr(text.bytes()), text.len)
         self.bytes.len +%= text.len
     }
+
     @checked
     pub fn insert(mut self, at: usize, c: char)
         needs Alloc
@@ -105,6 +116,7 @@ impl String {
         let n = encode_utf8(c, addr_of_mut(mut encoded).cast<u8>())
         self.insert_str(at, str_from_bytes(encoded[..n]))
     }
+
     @checked
     pub fn remove(mut self, from: usize, to: usize)
         requires from <= to
@@ -116,6 +128,7 @@ impl String {
         p.add(from).move_from(p.add(to), self.bytes.len - to)
         self.bytes.len -= to - from
     }
+
     @checked
     pub fn replace_range(mut self, from: usize, to: usize, text: str)
         needs Alloc
@@ -126,11 +139,13 @@ impl String {
         self.remove(from, to)
         self.insert_str(from, text)
     }
+
     pub fn extend(mut self, move items: Iter<char>)
         needs Alloc
     {
         for c in move items { self.push(c) }
     }
+
     pub fn from_chars(move items: Iter<char>) -> String
         needs Alloc
     {
@@ -138,12 +153,14 @@ impl String {
         s.extend(move items)
         s
     }
+
     @inline
     pub fn clear(mut self)
         ensures self.len == 0
     {
         self.bytes.clear()
     }
+
     @inline
     @checked
     pub fn truncate(mut self, len: usize)
@@ -151,18 +168,22 @@ impl String {
     {
         self.bytes.truncate(len)
     }
+
     pub fn reserve(mut self, extra: usize)
         needs Alloc
     {
         self.bytes.reserve(extra)
     }
+
     pub fn leak(move self) -> str {
         str_from_bytes(self.into_bytes().leak())
     }
+
     pub fn into_bytes(move self) -> Vec<u8> {
         let String { bytes } = move self
         bytes
     }
+
     @lang("String.free")
     @internal
     @inline
@@ -173,11 +194,13 @@ impl String {
     {
         self.bytes.spare_slice()
     }
+
     @internal
     @inline
     pub fn fill(mut self, count: usize) {
         self.bytes.set_len(min(self.bytes.cap, self.bytes.len + count))
     }
+
     pub fn free(move self)
         needs Alloc
     {
@@ -221,8 +244,10 @@ impl Eq for String {
 impl Ord for String {
     @inline
     fn is_text() -> bool { true }
+
     @inline
     fn sort_text(self) -> str { self.as_str() }
+
     @inline
     fn cmp(self, other: String) -> Ordering { self.as_str().cmp(other.as_str()) }
 }
@@ -230,6 +255,7 @@ impl Ord for String {
 impl Hash for String {
     @inline
     fn hash(self, mut h: Hasher) { self.as_str().hash(mut h) }
+
     @inline
     fn text(self) -> str { self.as_str() }
 }
@@ -237,12 +263,16 @@ impl Hash for String {
 impl Pattern for String {
     @inline
     fn matches_in(self, text: str) -> Iter<(usize, usize)> { self.as_str().matches_in(text) }
+
     @inline
     fn find_in(self, text: str) -> Option<(usize, usize)> { self.as_str().find_in(text) }
+
     @inline
     fn rfind_in(self, text: str) -> Option<(usize, usize)> { self.as_str().rfind_in(text) }
+
     @inline
     fn prefix_len(self, text: str) -> Option<usize> { self.as_str().prefix_len(text) }
+
     @inline
     fn suffix_len(self, text: str) -> Option<usize> { self.as_str().suffix_len(text) }
 }
@@ -264,9 +294,11 @@ impl Display for String {
     fn fmt(self, mut out: Fmt) {
         out.write(self)
     }
+
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         self.as_str().fmt_with(mut out, spec)
     }
+
     fn to_string(self) -> String
         needs Alloc
     {

@@ -36,6 +36,7 @@ impl Tree {
         self.nodes.push(Leaf { keys: [UNUSED; 31], values: [0; 31], count: 0, kids })
         self.nodes.len as u32 - 1
     }
+
     fn split(mut self, p: u32, at: usize)
         needs Alloc
     {
@@ -62,6 +63,7 @@ impl Tree {
         self.kids[pk][at + 1] = r
         self.nodes[p as usize].count += 1
     }
+
     fn insert(mut self, key: u64, value: u64)
         needs Alloc
     {
@@ -100,6 +102,7 @@ impl Tree {
             n = self.kids[k as usize][i]
         }
     }
+
     fn find(self, key: u64) -> u64? {
         var n = self.root
         loop {

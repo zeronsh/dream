@@ -12,12 +12,14 @@ impl<T> Pair<T> {
 impl Named {
     fn edit(mut self) -> mut String { self.name }
     fn me(mut self) -> mut Named { self }
+
     fn tried(mut self, ok: bool) -> mut String
         fails Bad
     {
         if !ok { fail Bad.No }
         self.name
     }
+
     fn may(mut self, ok: bool) -> Option<mut String> { if ok { Some(mut self.name) } else { None } }
 }
 

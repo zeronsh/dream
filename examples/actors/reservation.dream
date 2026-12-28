@@ -27,8 +27,10 @@ impl Reservation {
             }
         }
     }
+
     fn alarm(self) -> Option<Time> { self.until }
     fn ring(mut self) { self.apply(Released) }
+
     pub fn hold(mut self, guest: str, how_long: Duration) -> bool
         needs Alloc, Clock
     {

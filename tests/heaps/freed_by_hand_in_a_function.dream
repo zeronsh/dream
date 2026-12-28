@@ -11,6 +11,7 @@ impl Shelf {
     {
         self.names.push(name.to_string())
     }
+
     fn close(self)
         needs Alloc
     {
@@ -23,11 +24,13 @@ fn give_back(shelf: Shelf)
 {
     dispose(shelf)
 }
+
 fn pass_on(shelf: Shelf, depth: u32)
     needs Alloc
 {
     if depth > 0 { back(shelf, depth - 1) } else { give_back(shelf) }
 }
+
 fn back(shelf: Shelf, depth: u32)
     needs Alloc
 {
@@ -46,6 +49,7 @@ trait Ends {
     fn end(self)
         needs Alloc
 }
+
 impl Ends for Shelf {
     fn end(self)
         needs Alloc
@@ -53,6 +57,7 @@ impl Ends for Shelf {
         give_back(self)
     }
 }
+
 fn end_it<T: Ends>(x: T)
     needs Alloc
 {

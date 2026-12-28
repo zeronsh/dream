@@ -94,6 +94,7 @@ impl System {
         bodies[0].vz = -(pz / SOLAR_MASS)
         System { bodies }
     }
+
     fn advance(mut self, dt: f64) {
         for i in 0..5usize {
             for j in i + 1..5 {
@@ -117,6 +118,7 @@ impl System {
             b.z += dt * b.vz
         }
     }
+
     fn energy(self) -> f64 {
         var e = 0.0
         for i in 0..5usize {

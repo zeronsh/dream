@@ -12,6 +12,7 @@ fn shelf() -> Shelf
 impl Shelf {
     @noinline
     fn at(self, n: usize) -> view Big { self.bigs[n] }
+
     @noinline
     fn first(self) -> view Big { self.one }
 }

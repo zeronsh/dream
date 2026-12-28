@@ -15,58 +15,71 @@ impl<T> ptr<T> {
     @raw
     pub fn load(self) -> T
         requires ready(self, 1)
+
     @intrinsic("ptr_peek")
     @raw
     pub fn peek(self) -> view T
         requires ready(self, 1)
+
     @intrinsic("ptr_load")
     @raw
     pub fn place(self) -> mut T
         requires ready(self, 1)
         requires alone(self, 1)
+
     @intrinsic("ptr_store")
     @raw
     pub fn store(self, move value: T)
         requires inside(self, 1)
+
     @intrinsic("held_load")
     @internal
     @raw
     pub fn load_held(self) -> T
         requires ready(self, 1)
+
     @intrinsic("volatile_load")
     @raw
     pub fn load_volatile(self) -> T
         requires ready(self, 1)
+
     @intrinsic("volatile_store")
     @raw
     pub fn store_volatile(self, value: T)
         requires inside(self, 1)
+
     @intrinsic("ptr_add")
     @raw
     pub fn add(self, count: usize) -> ptr<T>
         requires within(self, count)
+
     @intrinsic("ptr_cast")
     @raw
     pub fn cast<U>(self) -> ptr<U>
         requires aligned<U>(self.address())
+
     @intrinsic("ptr_to_int")
     @raw
     pub fn address(self) -> usize
+
     @intrinsic("ptr_copy")
     @raw
     pub fn copy_from(self, from: ptr<T>, count: usize)
         requires inside(self, count)
         requires ready(from, count)
         requires apart(self, from, count)
+
     @intrinsic("ptr_move")
     @raw
     pub fn move_from(self, from: ptr<T>, count: usize)
         requires inside(self, count)
         requires ready(from, count)
+
     @internal
     @raw
     @inline
     pub fn at(self, address: usize) -> ptr<T> { int_to_ptr<T>(address) }
+
     @internal
     @raw
     @inline
@@ -76,6 +89,7 @@ impl<T> ptr<T> {
     {
         f(mut self.place())
     }
+
     @raw
     @inline
     pub fn container<W>(self, part: fn(ptr<W>) -> ptr<T>) -> ptr<W> {

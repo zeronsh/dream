@@ -3,6 +3,7 @@ struct Node<K, V> { key: K, value: V, left: u32?, right: u32? }
 
 impl<K: Ord, V> Tree<K, V> {
     fn new() -> Tree<K, V> { Tree { nodes: [], root: None } }
+
     fn insert(mut self, move key: K, move value: V)
         needs Alloc
     {
@@ -38,6 +39,7 @@ impl<K: Ord, V> Tree<K, V> {
         }
         self.nodes.push(Node { key: move key, value: move value, left: None, right: None })
     }
+
     fn get(self, key: view K) -> view V? {
         var at = self.root
         while at is Some(i) {
@@ -50,6 +52,7 @@ impl<K: Ord, V> Tree<K, V> {
         }
         None
     }
+
     fn walk(self, at: u32?, visit: fn(K, V)) {
         let i = at else { return }
         let n = self.nodes[i as usize]

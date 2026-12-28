@@ -11,6 +11,7 @@ fn unsaid(words: [u32]) -> str { text(words) }
 trait Reads {
     fn said(self, words: [u32]) -> str from words
     fn unsaid(self, words: [u32]) -> str
+
     fn listed(self, words: [u32]) -> Vec<str>
         needs Alloc
 }
@@ -18,6 +19,7 @@ trait Reads {
 impl Reads for Page {
     fn said(self, words: [u32]) -> str from words { text(words) }
     fn unsaid(self, words: [u32]) -> str { text(words) }
+
     fn listed(self, words: [u32]) -> Vec<str>
         needs Alloc
     {
@@ -28,8 +30,10 @@ impl Reads for Page {
 service Texts {
     fn said(words: [u32]) -> str from words
     fn unsaid(words: [u32]) -> Option<str>
+
     fn refused(words: [u32])
         fails Line from words
+
     fn put(words: [u32], mut into: Line from words)
 }
 
@@ -38,11 +42,13 @@ struct Plainly { times: u32 }
 impl Texts for Plainly {
     fn said(self, words: [u32]) -> str from words { text(words) }
     fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
+
     fn refused(self, words: [u32])
         fails Line from words
     {
         fail Line { text: text(words) }
     }
+
     fn put(self, words: [u32], mut into: Line from words) { into.text = text(words) }
 }
 

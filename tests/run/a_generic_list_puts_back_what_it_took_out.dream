@@ -4,6 +4,7 @@ impl Weigh for Load { fn weight(self) -> u64 { self.left } }
 impl Weigh for str { fn weight(self) -> u64 { self.len as u64 } }
 
 struct Heap<T> { items: Vec<T>, moves: u64 }
+
 impl<T: Weigh> Heap<T> {
     fn put(mut self, move item: T)
         needs Alloc
@@ -27,6 +28,7 @@ fn behind_the_last<T>(mut items: Vec<T>, move item: T)
     items.push(move item)
     if move last is Some(x) { items.push(move x) }
 }
+
 fn turned<T>(mut items: Vec<T>, move item: T)
     needs Alloc
 {

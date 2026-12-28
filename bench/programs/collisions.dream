@@ -59,6 +59,7 @@ impl Random {
         self.seed = self.seed ^ self.seed << 17
         self.seed
     }
+
     fn between(mut self, low: f32, up: f32) -> f32 {
         low + (up - low) * ((self.draw() >> 40) as f32 / 16777216.0)
     }
@@ -88,6 +89,7 @@ impl Bodies {
             }
         }
     }
+
     fn circle_meets_box(self, circle: usize, other: usize) -> bool {
         let dx = (self.x[circle] - self.x[other]).abs() - self.wide[other]
         let dy = (self.y[circle] - self.y[other]).abs() - self.high[other]
@@ -95,6 +97,7 @@ impl Bodies {
         let dy = if dy > 0.0 { dy } else { 0.0 }
         dx * dx + dy * dy <= self.wide[circle] * self.wide[circle]
     }
+
     fn shapes_meet(self, a: usize, b: usize) -> bool {
         match (self.round[a], self.round[b]) {
             (true, true) => {
@@ -110,6 +113,7 @@ impl Bodies {
             (false, false) => true
         }
     }
+
     fn add_pair(self, mut pairs: Vec<Pair>, a: u32, b: u32)
         needs Alloc
     {
@@ -141,6 +145,7 @@ impl Grid {
             self.bounds[to] = bodies.bounds[i]
         }
     }
+
     fn compare_range(
         self,
         bodies: Bodies,
@@ -159,6 +164,7 @@ impl Grid {
             }
         }
     }
+
     fn pairs(self, bodies: Bodies, mut pairs: Vec<Pair>)
         needs Alloc
     {
@@ -197,6 +203,7 @@ impl Axis {
             self.keys[to] = key
         }
     }
+
     fn pairs(mut self, bodies: Bodies, mut pairs: Vec<Pair>)
         needs Alloc
     {

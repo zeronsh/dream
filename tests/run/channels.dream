@@ -10,6 +10,7 @@ impl Board {
     {
         self.jobs.send(Job { id, name: "job {id}".to_string() })?
     }
+
     fn next(self) -> Option<Job>
         needs Io
         fails Cancelled

@@ -64,6 +64,7 @@ impl Shelf {
         self.count -= 1
         self.places[self.count] = None
     }
+
     fn put(mut self, owner: [u8; 32], host: [u8], ticket: [u8], certificate: [u8], terms: Terms) {
         let place = Place {
             owner,
@@ -89,6 +90,7 @@ impl Shelf {
         self.count += 1
         self.used = at
     }
+
     fn take(mut self, owner: [u8; 32], host: [u8], now: i64) -> Option<Saved>
         needs Alloc
     {

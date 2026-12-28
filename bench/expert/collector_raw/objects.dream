@@ -19,12 +19,14 @@ pub struct Object {
     at: ptr<Cell>
     invariant ready(at, 1) && inside(at, 1)
 }
+
 impl Copy for Object {}
 
 pub struct Value {
     bits: u64
     heap: Keeps<Cell>
 }
+
 impl Copy for Value {}
 
 pub struct Heap {
@@ -41,12 +43,15 @@ pub struct Heap {
 impl Value {
     @inline
     pub fn number(x: f64) -> Value { Value { bits: x.to_bits(), heap: Keeps {} } }
+
     @inline
     pub fn nil() -> Value { Value { bits: NIL, heap: Keeps {} } }
+
     @inline
     pub fn to_number(self) -> f64? {
         if self.bits & TAG == TAG { None } else { Some(f64.from_bits(self.bits)) }
     }
+
     @inline
     pub fn to_object(self) -> Object? {
         if self.bits & TAG != TAG { return None }
@@ -59,12 +64,14 @@ impl Object {
     pub fn value(self) -> Value {
         Value { bits: TAG | self.at.address() as u64, heap: Keeps.of(self.at) }
     }
+
     @inline
     pub fn get(self, slot: usize) -> Value
         requires slot < 4
     {
         self.at.peek().slots[slot]
     }
+
     @inline
     pub fn set(self, slot: usize, value: Value)
         requires slot < 4
@@ -90,6 +97,7 @@ impl Heap {
         }
         Heap { cells, stack, count, free: if count == 0 { LAST } else { 0 } }
     }
+
     @inline
     fn push(mut self, v: Value, mut top: usize)
         requires top <= self.count
@@ -101,6 +109,7 @@ impl Heap {
             top += 1
         }
     }
+
     @noinline
     fn collect(mut self, roots: [Value]) {
         var top = 0usize
@@ -134,6 +143,7 @@ impl Heap {
         self.free = free
         self.collections += 1
     }
+
     @inline
     pub fn allocate(mut self, roots: [Value], kind: u32) -> Object {
         if self.free as usize >= self.count {

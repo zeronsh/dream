@@ -10,18 +10,21 @@ impl Parser {
     fn skip(mut self) {
         while self.pos < self.src.len() && self.src.bytes()[self.pos] == b' ' { self.pos += 1 }
     }
+
     fn word(mut self) -> str {
         self.skip()
         let from = self.pos
         while self.pos < self.src.len() && self.src.bytes()[self.pos].is_alnum() { self.pos += 1 }
         self.src[from..self.pos]
     }
+
     fn eat(mut self, c: u8) -> bool {
         self.skip()
         let is_there = self.pos < self.src.len() && self.src.bytes()[self.pos] == c
         if is_there { self.pos += 1 }
         is_there
     }
+
     fn part(mut self) -> Expr from self
         needs Alloc
         fails Trouble from self
@@ -40,6 +43,7 @@ impl Parser {
         }
         Expr.Call { name: w, move args }
     }
+
     fn sum(mut self) -> Expr from self
         needs Alloc
         fails Trouble from self

@@ -193,7 +193,9 @@ impl Parser {
         self.nodes.push(node)
         self.nodes.len as u32 - 1
     }
+
     fn is(self, c: char) -> bool { self.at < self.text.len && self.text[self.at] == c as u32 }
+
     fn take(mut self, c: char) -> bool {
         if self.is(c) {
             self.at += 1
@@ -201,6 +203,7 @@ impl Parser {
         }
         false
     }
+
     fn starts(self, s: str) -> bool {
         var i = self.at
         for c in s.chars() {
@@ -347,6 +350,7 @@ impl Parser {
         }
         self.add(Set(self.any))
     }
+
     fn any_char(mut self) -> u32
         needs Alloc
     {
@@ -356,6 +360,7 @@ impl Parser {
         }
         self.add(Set(self.any_all))
     }
+
     fn set(mut self, move ranges: Vec<Range>, negative: bool) -> u32
         needs Alloc
     {

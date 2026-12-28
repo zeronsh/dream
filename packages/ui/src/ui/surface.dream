@@ -43,22 +43,30 @@ pub fn surface(window: Window) -> Surface
     } else if on_windows() {
         Surface.of(at, again_on_windows)
     } else if on_android() {
-        Surface.of(at, androidscreen.ask_frame, sheets: Some(Sheets {
-            make: new_sheet,
-            buffer: androidscreen.buffer_of,
-            is_busy: androidscreen.is_busy,
-            take_fence: androidscreen.take_fence,
-            show: show_sheet,
-            drop: drop_sheet
-        }))
+        Surface.of(
+            at,
+            androidscreen.ask_frame,
+            sheets: Some(Sheets {
+                make: new_sheet,
+                buffer: androidscreen.buffer_of,
+                is_busy: androidscreen.is_busy,
+                take_fence: androidscreen.take_fence,
+                show: show_sheet,
+                drop: drop_sheet
+            })
+        )
     } else {
-        Surface.of(at, linuxscreen.ask_frame, files: Some(Files {
-            has_layout: linuxscreen.has_layout,
-            of_card: linuxscreen.gpu_buffer,
-            of_memory: linuxscreen.plain_buffer,
-            is_busy: linuxscreen.is_busy,
-            show: linuxscreen.show,
-            drop: linuxscreen.drop_buffer
-        }))
+        Surface.of(
+            at,
+            linuxscreen.ask_frame,
+            files: Some(Files {
+                has_layout: linuxscreen.has_layout,
+                of_card: linuxscreen.gpu_buffer,
+                of_memory: linuxscreen.plain_buffer,
+                is_busy: linuxscreen.is_busy,
+                show: linuxscreen.show,
+                drop: linuxscreen.drop_buffer
+            })
+        )
     }
 }

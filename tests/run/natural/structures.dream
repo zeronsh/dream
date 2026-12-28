@@ -6,12 +6,14 @@ struct Ring {
 
 impl Ring {
     fn new() -> Ring { Ring { items: [0; 8], start: 0, len: 0 } }
+
     fn push(mut self, x: i64) -> bool {
         if self.len >= 8 { return false }
         self.items[(self.start +% self.len) % 8] = x
         self.len += 1
         true
     }
+
     fn pop(mut self) -> Option<i64> {
         if self.len == 0 { return None }
         let x = self.items[self.start % 8]
@@ -44,6 +46,7 @@ impl Heap {
             i = parent
         }
     }
+
     fn pop(mut self) -> Option<i64> {
         if self.items.is_empty { return None }
         let top = self.items[0]
@@ -70,12 +73,14 @@ impl Bits {
     fn has(self, i: usize) -> bool {
         i / 64 < self.words.len && self.words[i / 64] >> (i % 64) as u32 & 1 == 1
     }
+
     fn set(mut self, i: usize)
         needs Alloc
     {
         while self.words.len <= i / 64 { self.words.push(0) }
         self.words[i / 64] |= 1 << (i % 64) as u32
     }
+
     fn count(self) -> usize {
         var n = 0
         for w in self.words { n +%= w.count_ones() as usize }

@@ -1,6 +1,7 @@
 service Fmtr {
     fn show<T: Display>(x: T) -> String
         needs Alloc
+
     fn pick<T>(xs: [T], i: usize) -> T?
         where T: Copy
 }
@@ -14,6 +15,7 @@ impl Fmtr for Br {
         self.uses += 1
         "{self.l}{x}{self.r}{self.uses}"
     }
+
     fn pick<T>(self, xs: [T], i: usize) -> T?
         where T: Copy
     {

@@ -74,6 +74,7 @@ impl Product {
     fn none() -> Product {
         Product { low: Pair.splat(0), high: Pair.splat(0), middle: Pair.splat(0) }
     }
+
     @inline
     fn add(self, a: Pair, by: Pair, folded: Pair) -> Product
         requires on_cpu_with(CARRYLESS)
@@ -84,6 +85,7 @@ impl Product {
             middle: self.middle ^ carryless_low(a ^ arranged(a, HALVES_SWAPPED), folded)
         }
     }
+
     @inline
     fn reduced(self) -> Pair
         requires on_cpu_with(CARRYLESS)
@@ -186,6 +188,7 @@ impl Counted {
         }
         made
     }
+
     @inline
     fn power(self, n: usize) -> Pair
         requires n >= 1 && n <= POWERS
@@ -193,6 +196,7 @@ impl Counted {
         let at = 2 * (POWERS - n)
         Pair.load(self.powers[at..at + 2])
     }
+
     @inline
     fn keep(mut self, n: usize, power: Pair)
         requires n >= 1 && n <= POWERS
@@ -201,6 +205,7 @@ impl Counted {
         power.store(mut self.powers[at..at + 2])
         self.folded[at] = power.lane(0) ^ power.lane(1)
     }
+
     @inline
     fn times(self, all: Product, x: Pair, left: usize) -> Product
         requires left < POWERS && on_cpu_with(CARRYLESS)
@@ -589,15 +594,18 @@ impl Sum {
             pad: [key.read<u64>(16), key.read<u64>(24)]
         }
     }
+
     @inline
     fn key_in_words(self) -> [u64; 2] {
         let [r0, r1, r2] = self.r
         [r0 | r1 << 44, r1 >> 20 | r2 << 24]
     }
+
     @inline
     fn keep(mut self, h: [u64; 3]) {
         self.h = [h[0] & LOW44, (h[0] >> 44 | h[1] << 20) & LOW44, h[1] >> 24 | h[2] << 40]
     }
+
     fn add(mut self, data: [u8]) {
         var at = 0usize
         if data.len >= WORTH_LANES && takes_newer_cpu() {
@@ -618,6 +626,7 @@ impl Sum {
         }
         self.keep(h)
     }
+
     @newer_cpu
     @noinline
     fn add_abreast(mut self, data: [u8]) {
@@ -656,6 +665,7 @@ impl Sum {
         let c = c +% (b >> 44)
         self.h = [(a & LOW44) +% (c >> 42) *% 5, b & LOW44, c & LOW42]
     }
+
     fn finish(self) -> [u8; 16] {
         var [h0, h1, h2] = self.h
         for _ in 0..2 {
@@ -874,6 +884,7 @@ impl Streamed {
         for i in 0..8usize { words[i] = key.read<u32>(i * 4) }
         Streamed { key: words }
     }
+
     fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
         let words = [nonce[..].read<u32>(0), nonce[..].read<u32>(4), nonce[..].read<u32>(8)]
         if data.len >= WORTH_LANES && takes_newer_cpu() {
@@ -913,6 +924,7 @@ impl Streamed {
         if seals { sum.add(data[at..]) }
         self.ended(mut sum, extra.len, data.len)
     }
+
     fn ended(self, mut sum: Sum, extra: usize, len: usize) -> [u8; 16] {
         var lengths = [0u8; 16]
         lengths[..].write<u64>(0, extra as u64)
@@ -954,6 +966,7 @@ impl SealKey {
             }
         }
     }
+
     fn run(self, nonce: [u8; 12], extra: [u8], from: [u8], mut data: [u8], seals: bool) -> [u8; 16]
         requires from.len <= data.len
     {
@@ -965,18 +978,22 @@ impl SealKey {
             }
         }
     }
+
     pub fn seal(self, nonce: [u8; 12], extra: [u8], mut data: [u8]) -> [u8; 16] {
         self.seal_from(nonce, extra, [], mut data)
     }
+
     pub fn open(self, nonce: [u8; 12], extra: [u8], mut data: [u8], tag: [u8]) -> bool {
         self.open_from(nonce, extra, [], mut data, tag)
     }
+
     pub fn seal_from(self, nonce: [u8; 12], extra: [u8], from: [u8], mut data: [u8]) -> [u8; 16]
         requires from.len <= data.len
     {
         assert data.len as u64 <= LONGEST
         self.run(nonce, extra, from, mut data, true)
     }
+
     pub fn open_from(
         self,
         nonce: [u8; 12],

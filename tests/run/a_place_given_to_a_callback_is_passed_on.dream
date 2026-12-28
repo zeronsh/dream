@@ -9,11 +9,13 @@ impl<K: Hash + Eq + Clone + Owned, V: Owned> Table<K, V> {
         self.changes += by
         edit(mut self.rows)
     }
+
     fn forget(mut self, by: usize, key: K) -> bool
         needs Alloc
     {
         self.change(by, |mut all| without(mut all, key))
     }
+
     fn begin(mut self, by: usize, key: K)
         needs Alloc
     {
@@ -39,6 +41,7 @@ impl<K: Hash + Eq + Owned> Shard<K> {
     fn change<R>(self, edit: fn(mut Map<K, u64>) -> R) -> R {
         self.all.change(|mut all| edit(mut all))
     }
+
     fn count_of(self, key: K) -> u64 {
         self.change(|mut all| taken(mut all, key))
     }

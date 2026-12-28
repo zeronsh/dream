@@ -3,6 +3,7 @@ use std.lock.Lock
 pub service Kinds {
     fn taken() -> Vec<u32>
         needs Alloc
+
     fn all() -> Vec<u32>
         needs Alloc
 }
@@ -17,6 +18,7 @@ impl Kinds for Interner {
     {
         self.all.change |mut all| { take(mut all) }
     }
+
     fn all(self) -> Vec<u32>
         needs Alloc
     {

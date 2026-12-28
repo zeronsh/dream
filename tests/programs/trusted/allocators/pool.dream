@@ -23,6 +23,7 @@ pub struct Pool {
 impl Block {
     @inline
     pub fn first(self) -> u64 { self.at.load() }
+
     @inline
     pub fn second(self) -> u64 { self.at.add(1).load() }
 }
@@ -40,6 +41,7 @@ impl Pool {
         }
         Pool { words, count }
     }
+
     @inline
     fn block(self, start: usize, class: usize, first: u64, second: u64) -> Block
         requires start < self.count && self.count - start >= 2 && class < 17
@@ -49,6 +51,7 @@ impl Pool {
         at.add(1).store(second)
         Block { at, class }
     }
+
     @inline
     pub fn take(mut self, class: usize, first: u64, second: u64) -> Block
         requires class >= 1 && class < 17
@@ -63,13 +66,16 @@ impl Pool {
         self.used = start + class * 2
         self.block(start, class, first, second)
     }
+
     @inline
     pub fn give(mut self, move b: Block) {
         b.at.store(self.lists[b.class])
         self.lists[b.class] = (b.at.address() -% self.words.address()) as u64 / 8
     }
+
     @inline
     pub fn used(self) -> usize { self.used }
+
     @inline
     pub fn back_to(mut self, used: usize) { self.used = used }
 }

@@ -91,6 +91,7 @@ impl Sheet {
         }
         Sheet { across, down, move tiles, move marks }
     }
+
     fn area_of(self, s: Shape) -> Area {
         let place = |at: f32, count: usize| min((at.max(0.0) / TILE as f32) as usize, count - 1)
         Area {
@@ -100,6 +101,7 @@ impl Sheet {
             bottom: place(s.at.y + s.half.y + 1.0, self.down)
         }
     }
+
     fn mark(mut self, tile: usize)
         needs Alloc
     {
@@ -107,6 +109,7 @@ impl Sheet {
         self.marks[tile] = self.now
         self.changed.push(tile as u32)
     }
+
     pub fn insert(mut self, index: u32, s: Shape)
         needs Alloc
     {
@@ -120,6 +123,7 @@ impl Sheet {
             }
         }
     }
+
     pub fn remove(mut self, index: u32, s: Shape)
         needs Alloc
     {
@@ -133,10 +137,12 @@ impl Sheet {
             }
         }
     }
+
     pub fn begin(mut self) {
         self.now += 1
         self.changed.clear()
     }
+
     pub fn pieces(self, mut all: Vec<Piece>)
         needs Alloc
     {

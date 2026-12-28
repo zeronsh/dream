@@ -21,6 +21,7 @@ impl Parser {
         let callee = self.ast.exprs.push(Expr { kind: Named(path), span })
         self.ast.exprs.push(Expr { kind: Call { callee, args: List.empty() }, span })
     }
+
     pub fn at_foreign(self, i: usize) -> bool {
         let t = self.token_at(i)
         let next = self.token_at(i + 1)
@@ -33,6 +34,7 @@ impl Parser {
                 next.kind == LBrace ||
                 self.at_type_of_c(i + 1))
     }
+
     fn at_type_of_c(self, i: usize) -> bool {
         let t = self.token_at(i)
         t.kind == KwStruct ||
@@ -40,6 +42,7 @@ impl Parser {
             t.kind == KwType ||
             t.kind == Ident && t.name() == UNION && self.token_at(i + 1).kind == Ident
     }
+
     fn at_kept_type(self) -> bool {
         let after = self.token_at(self.i + 2)
         self.at(KwType) &&
@@ -47,6 +50,7 @@ impl Parser {
             !after.first_on_line &&
             (after.kind == LBrace || after.kind == Lt)
     }
+
     pub fn foreign_item(
         mut self,
         start: Span,
@@ -98,6 +102,7 @@ impl Parser {
             Foreign { library, items: self.ast.item_lists.add(all) }
         )
     }
+
     fn member_of_c(mut self) -> ItemId
         needs Alloc, Names, Report
         fails Syntax
@@ -116,6 +121,7 @@ impl Parser {
             tokens: TokenRange { start: first, end: self.i as u32 }
         })
     }
+
     fn member_kind(mut self, start: Span, attributes: List<Attribute>) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -194,6 +200,7 @@ impl Parser {
             _ => self.unexpected("what C has")?
         }
     }
+
     fn bits(mut self, fields: List<Field>)
         needs Alloc, Names, Report
         fails Syntax
@@ -219,6 +226,7 @@ impl Parser {
             }
         }
     }
+
     fn bits_of_number(self, id: TypeId) -> u64?
         needs Names
     {
@@ -233,6 +241,7 @@ impl Parser {
             _ => return None
         })
     }
+
     fn numbers(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -262,11 +271,13 @@ impl Parser {
         let segments = self.ast.segments.add([Segment { name, args: List.empty() }])
         self.ast.types.push(TypeNode { kind: Named(Path { segments, span }), span })
     }
+
     fn is_named(self, id: TypeId, name: Symbol) -> bool {
         let Named(path) = self.ast.types.at(id).kind else { return false }
         let all = self.ast.segments.of(path.segments)
         all.len == 1 && all[0].name.symbol == name && all[0].args.is_empty()
     }
+
     fn imported(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax

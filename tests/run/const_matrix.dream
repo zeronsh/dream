@@ -2,6 +2,7 @@ struct Matrix<const R: usize, const C: usize> { cells: [[f64; C]; R] }
 
 impl<const R: usize, const C: usize> Matrix<R, C> {
     fn zero() -> Matrix<R, C> { Matrix { cells: [[0.0; C]; R] } }
+
     fn transpose(self) -> Matrix<C, R> {
         var m = Matrix<C, R>.zero()
         for r in 0..R { for c in 0..C { m.cells[c][r] = self.cells[r][c] } }
@@ -26,6 +27,7 @@ fn mul<const A: usize, const B: usize, const C: usize>(
 
 impl<const N: usize> Add for Matrix<N, N> {
     type Output = Matrix<N, N>
+
     fn add(self, o: Matrix<N, N>) -> Matrix<N, N> {
         var m = Matrix<N, N>.zero()
         for i in 0..N { for j in 0..N { m.cells[i][j] = self.cells[i][j] + o.cells[i][j] } }

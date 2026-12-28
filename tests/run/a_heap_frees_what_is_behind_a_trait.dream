@@ -1,6 +1,7 @@
 trait Node {
     fn sum(self) -> i64
     fn into_sum(move self) -> i64
+
     fn grown(move self) -> Self
         needs Alloc
 }
@@ -23,10 +24,12 @@ impl Node for Text {
 
 impl Node for Pair {
     fn sum(self) -> i64 { self.l.sum() + self.r.sum() }
+
     fn into_sum(move self) -> i64 {
         let Pair { l, r } = move self
         l.into_sum() + r.into_sum()
     }
+
     fn grown(move self) -> Pair
         needs Alloc
     {

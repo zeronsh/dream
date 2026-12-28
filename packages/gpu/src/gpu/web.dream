@@ -64,70 +64,98 @@ pub service Gpu {
     fn open()
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn buffer(size: usize, kind: u32, name: str) -> i32
+
     @internal
     fn write(buffer: i32, offset: usize, bytes: [u8])
+
     @internal
     fn read(buffer: i32, offset: usize, mut into: [u8])
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn destroy(object: i32)
+
     @internal
     fn drop(object: i32)
+
     @internal
     fn texture(width: u32, height: u32, pixels: [u8]) -> i32
+
     @internal
     fn sampler(smooth: bool, repeats: bool) -> i32
+
     @internal
     fn pipeline(settings: str, computes: bool) -> i32
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn bind(pipeline: i32, group: u32, objects: [i32]) -> i32
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn begin(clear: (f32, f32, f32, f32), samples: u32, depth: bool)
+
     @internal
     fn begin_computing()
+
     @internal
     fn set_pipeline(pipeline: i32)
+
     @internal
     fn set_bindings(group: u32, bindings: i32)
+
     @internal
     fn set_vertices(slot: u32, buffer: i32)
+
     @internal
     fn set_indices(buffer: i32)
+
     @internal
     fn draw(vertices: Range<u32>, instances: Range<u32>)
+
     @internal
     fn draw_indexed(indices: Range<u32>, instances: Range<u32>)
+
     @internal
     fn dispatch(x: u32, y: u32, z: u32)
+
     @internal
     fn run(what: [u32; ASKED], across: u32, down: u32)
+
     @internal
     fn paint(points: [u32; ASKED], colors: [u32; ASKED], how: u32, vertices: u32, copies: u32)
+
     @internal
     fn end()
+
     @internal
     fn picture(width: u32, height: u32, format: u32, painted: bool) -> i32
+
     @internal
     fn read_picture(texture: i32, row: usize, mut into: [u8])
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn wait(behind: u32)
         needs Io, Alloc
         fails GpuError
+
     @internal
     fn zero(buffer: i32)
+
     @internal
     fn copy(from: i32, to: i32, size: usize)
+
     @internal
     fn begin_in(colors: [i32], depth: i32, clear: [f64; 4], how: u32)
+
     @internal
     fn paint_told(
         points: [u32; ASKED],
@@ -258,6 +286,7 @@ impl Note {
         self.end +%= 4
         if is_new { self.is_new = true }
     }
+
     fn say(self, kind: u32) {
         let said = kind | self.end << 14
         let is_new = self.is_new || words_at(self.at, 1)[0] & ~IS_NEW != said
@@ -267,6 +296,7 @@ impl Note {
             h.changes +%= is_new as u32
         })
     }
+
     @noinline
     fn put_call(mut self, what: [u32; ASKED]) {
         for i in 0..5usize { self.put(what[i]) }
@@ -292,10 +322,12 @@ impl PageGpu {
         if room > 0 && look(head).used + room > look(head).room { gpu_room(room) }
         head
     }
+
     fn note(self, room: u32 = 0) -> Note {
         let head = self.ready(room)
         Note { head, at: look(head).next, end: 4 }
     }
+
     @noinline
     fn say(self, kind: u32, words: [u32], more: [u32] = []) {
         var note = self.note()
@@ -303,6 +335,7 @@ impl PageGpu {
         for word in more { note.put(word) }
         note.say(kind)
     }
+
     @noinline
     fn paints(self, points: [u32; ASKED], colors: [u32; ASKED], how: [u32; 5]) {
         let has_colors = colors[0] != 0
@@ -349,9 +382,11 @@ impl Gpu for PageGpu {
         has_near(gpu_near())
         self.head = head as u32 as usize
     }
+
     fn buffer(self, size: usize, kind: u32, name: str) -> i32 {
         gpu_buffer(size, kind, slice_ptr(str_bytes(name)), name.len)
     }
+
     @noinline
     fn write(self, buffer: i32, offset: usize, bytes: [u8]) {
         let from = slice_ptr(bytes)
@@ -362,6 +397,7 @@ impl Gpu for PageGpu {
         let words = words_at(from.address() as u32, bytes.len / 4)
         self.say(WRITE, [buffer as u32, offset as u32], words)
     }
+
     fn read(self, buffer: i32, offset: usize, mut into: [u8])
         needs Io, Alloc
         fails GpuError
@@ -371,14 +407,18 @@ impl Gpu for PageGpu {
         if copy == 0 { fail refused() }
         gpu_take(copy, slice_ptr(into), size)
     }
+
     fn destroy(self, object: i32) { gpu_destroy(object) }
     fn drop(self, object: i32) { gpu_drop(object) }
+
     fn texture(self, width: u32, height: u32, pixels: [u8]) -> i32 {
         gpu_texture(width, height, slice_ptr(pixels), pixels.len)
     }
+
     fn sampler(self, smooth: bool, repeats: bool) -> i32 {
         gpu_sampler(smooth as i32, repeats as i32)
     }
+
     fn pipeline(self, settings: str, computes: bool) -> i32
         needs Io, Alloc
         fails GpuError
@@ -394,6 +434,7 @@ impl Gpu for PageGpu {
         if made == 0 { fail Wrong(problem()) }
         made
     }
+
     fn bind(self, pipeline: i32, group: u32, objects: [i32]) -> i32
         needs Io, Alloc
         fails GpuError
@@ -404,23 +445,29 @@ impl Gpu for PageGpu {
         if made == 0 { fail Wrong(problem()) }
         made
     }
+
     @noinline
     fn begin(self, clear: (f32, f32, f32, f32), samples: u32, depth: bool) {
         let (red, green) = (clear.0.to_bits(), clear.1.to_bits())
         self.say(BEGIN, [red, green, clear.2.to_bits(), clear.3.to_bits(), samples, depth as u32])
     }
+
     fn begin_computing(self) { self.say(BEGIN_COMPUTING, []) }
     fn set_pipeline(self, pipeline: i32) { self.say(USE, [pipeline as u32]) }
     fn set_bindings(self, group: u32, bindings: i32) { self.say(BIND, [group, bindings as u32]) }
     fn set_vertices(self, slot: u32, buffer: i32) { self.say(VERTICES, [slot, buffer as u32]) }
     fn set_indices(self, buffer: i32) { self.say(INDICES, [buffer as u32]) }
+
     fn draw(self, vertices: Range<u32>, instances: Range<u32>) {
         self.say(DRAW, [count(vertices), count(instances), start(vertices), start(instances)])
     }
+
     fn draw_indexed(self, indices: Range<u32>, instances: Range<u32>) {
         self.say(DRAW_INDEXED, [count(indices), count(instances), start(indices), start(instances)])
     }
+
     fn dispatch(self, x: u32, y: u32, z: u32) { self.say(DISPATCH, [x, y, z]) }
+
     @noinline
     fn run(self, what: [u32; ASKED], across: u32, down: u32) {
         var note = self.note(room_of(what))
@@ -429,6 +476,7 @@ impl Gpu for PageGpu {
         note.put_call(what)
         note.say(RUN)
     }
+
     fn paint(
         self,
         points: [u32; ASKED],
@@ -439,10 +487,13 @@ impl Gpu for PageGpu {
     ) {
         self.paints(points, colors, [how, vertices, copies, 0, 0])
     }
+
     fn end(self) { self.say(END, []) }
+
     fn picture(self, width: u32, height: u32, format: u32, painted: bool) -> i32 {
         gpu_picture(width, height, format, painted as i32)
     }
+
     fn read_picture(self, texture: i32, row: usize, mut into: [u8])
         needs Io, Alloc
         fails GpuError
@@ -451,16 +502,20 @@ impl Gpu for PageGpu {
         if copy == 0 { fail refused() }
         gpu_take_picture(copy, slice_ptr(into), row, into.len / row)
     }
+
     fn wait(self, behind: u32)
         needs Io, Alloc
         fails GpuError
     {
         if wait_for_page(|ticket| gpu_wait(behind, ticket)) == 0 { fail refused() }
     }
+
     fn zero(self, buffer: i32) { self.say(ZERO, [buffer as u32]) }
+
     fn copy(self, from: i32, to: i32, size: usize) {
         self.say(COPY, [from as u32, to as u32, size as u32])
     }
+
     @noinline
     fn begin_in(self, colors: [i32], depth: i32, clear: [f64; 4], how: u32) {
         var words = [0u32; 10]
@@ -475,6 +530,7 @@ impl Gpu for PageGpu {
         for i in 0..colors.len { into[i] = colors[i] as u32 }
         self.say(BEGIN_IN, words, into[..colors.len])
     }
+
     fn paint_told(
         self,
         points: [u32; ASKED],
@@ -515,22 +571,28 @@ impl Gpu for FakeGpu {
     fn sampler(mut self, smooth: bool, repeats: bool) -> i32 { self.next() }
     fn pipeline(mut self, settings: str, computes: bool) -> i32 { self.next() }
     fn bind(mut self, pipeline: i32, group: u32, objects: [i32]) -> i32 { self.next() }
+
     fn begin(mut self, clear: (f32, f32, f32, f32), samples: u32, depth: bool) {
         self.frames += 1
     }
+
     fn begin_computing(self) {}
     fn set_pipeline(self, pipeline: i32) {}
     fn set_bindings(self, group: u32, bindings: i32) {}
     fn set_vertices(self, slot: u32, buffer: i32) {}
     fn set_indices(self, buffer: i32) {}
+
     fn draw(mut self, vertices: Range<u32>, instances: Range<u32>) {
         self.drawn += (instances.end - instances.start) as usize
     }
+
     fn draw_indexed(mut self, indices: Range<u32>, instances: Range<u32>) {
         self.drawn += (instances.end - instances.start) as usize
     }
+
     fn dispatch(self, x: u32, y: u32, z: u32) {}
     fn run(self, what: [u32; ASKED], across: u32, down: u32) {}
+
     fn paint(
         mut self,
         points: [u32; ASKED],
@@ -541,6 +603,7 @@ impl Gpu for FakeGpu {
     ) {
         self.drawn += copies as usize
     }
+
     fn end(self) {}
     fn picture(mut self, width: u32, height: u32, format: u32, painted: bool) -> i32 { self.next() }
     fn read_picture(self, texture: i32, row: usize, mut into: [u8]) { into.fill(0) }
@@ -548,6 +611,7 @@ impl Gpu for FakeGpu {
     fn zero(self, buffer: i32) {}
     fn copy(self, from: i32, to: i32, size: usize) {}
     fn begin_in(mut self, colors: [i32], depth: i32, clear: [f64; 4], how: u32) { self.frames += 1 }
+
     fn paint_told(
         mut self,
         points: [u32; ASKED],
@@ -585,16 +649,19 @@ impl<T: Wordwise> Buffer<T> {
         if bytes.len > 0 { Gpu.write(handle, 0, bytes) }
         Buffer { handle, kind, len: items.len, of: [] }
     }
+
     pub fn vertices(items: [T], name: str = "vertices") -> Buffer<T>
         needs Gpu
     {
         Buffer.new(items, VERTEX | STORAGE, name)
     }
+
     pub fn storage(items: [T], name: str = "storage") -> Buffer<T>
         needs Gpu
     {
         Buffer.new(items, STORAGE | VERTEX, name)
     }
+
     @checked
     pub fn write(self, items: [T], at: usize = 0)
         needs Gpu
@@ -602,6 +669,7 @@ impl<T: Wordwise> Buffer<T> {
     {
         Gpu.write(self.handle, at * size_of<T>(), items.as_bytes())
     }
+
     @checked
     pub fn set(self, value: T)
         needs Gpu
@@ -609,6 +677,7 @@ impl<T: Wordwise> Buffer<T> {
     {
         Gpu.write(self.handle, 0, [value].as_bytes())
     }
+
     pub fn destroy(move self)
         needs Gpu
     {
@@ -623,6 +692,7 @@ impl<T: Plain> Buffer<T> {
     {
         Buffer.new([value], UNIFORM, name)
     }
+
     @checked
     pub fn read(self, mut into: [T], at: usize = 0)
         needs Gpu, Io, Alloc
@@ -632,6 +702,7 @@ impl<T: Plain> Buffer<T> {
         let from = at * size_of<T>()
         into.change_bytes(|mut bytes| Gpu.read(self.handle, from, mut bytes)?)?
     }
+
     pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
 }
 
@@ -650,6 +721,7 @@ impl<T> Held<T> for Buffer<T> {
         }
         Place.on_card(self.handle as usize, self.len * size_of<T>())
     }
+
     fn count_on_card(self) -> usize { self.len }
 }
 
@@ -751,6 +823,7 @@ impl Format {
             Numbers => 6
         }
     }
+
     fn bytes(self) -> usize {
         match self {
             Color => 4
@@ -760,6 +833,7 @@ impl Format {
             Exact | Numbers => 16
         }
     }
+
     fn is_whole(self) -> bool { self == Number || self == Numbers }
     fn is_blended(self) -> bool { self is Color | Coverage | Wide }
     fn kind(self) -> usize { if self == Deep { 1 } else if self.is_whole() { 2 } else { 0 } }
@@ -795,6 +869,7 @@ impl Draws {
             end
         }
     }
+
     pub fn destroy(move self)
         needs Gpu
     {
@@ -812,6 +887,7 @@ impl Texture {
     {
         Texture { handle: Gpu.texture(width, height, rgba), width, height }
     }
+
     pub fn new(
         width: usize,
         height: usize,
@@ -835,6 +911,7 @@ impl Texture {
             painted
         }
     }
+
     pub fn read(self) -> Vec<u8>
         needs Gpu, Io, Alloc
         fails GpuError
@@ -844,7 +921,9 @@ impl Texture {
         Gpu.read_picture(self.handle, row, mut all)?
         all
     }
+
     pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
+
     pub fn destroy(move self)
         needs Gpu
     {
@@ -864,7 +943,9 @@ impl Sampler {
     {
         Sampler { handle: Gpu.sampler(smooth, repeats) }
     }
+
     pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
+
     pub fn release(move self)
         needs Gpu
     {
@@ -1032,6 +1113,7 @@ impl Slot {
     pub fn vertices<T: Vertex>() -> Slot {
         Slot { formats: T.formats(), size: size_of<T>(), per_instance: false }
     }
+
     pub fn instances<T: Vertex>() -> Slot {
         Slot { formats: T.formats(), size: size_of<T>(), per_instance: true }
     }
@@ -1122,12 +1204,14 @@ impl DrawPipeline {
         Gpu.open()?
         DrawPipeline { handle: Gpu.pipeline(settings_of(drawing), false)? }
     }
+
     pub fn bind(self, objects: [Binding], group: u32 = 0) -> Bindings from objects
         needs Gpu, Io, Alloc
         fails GpuError
     {
         bound(self.handle, group, objects)?
     }
+
     pub fn release(move self)
         needs Gpu
     {
@@ -1145,12 +1229,14 @@ impl ComputePipeline {
         let settings = "\{\"shader\":{shader.to_json()},\"entry\":{entry.to_json()}\}"
         ComputePipeline { handle: Gpu.pipeline(settings, true)? }
     }
+
     pub fn bind(self, objects: [Binding], group: u32 = 0) -> Bindings from objects
         needs Gpu, Io, Alloc
         fails GpuError
     {
         bound(self.handle, group, objects)?
     }
+
     pub fn release(move self)
         needs Gpu
     {
@@ -1205,22 +1291,26 @@ impl DrawPass {
         self.has_pipeline = true
         Gpu.set_pipeline(pipeline.handle)
     }
+
     pub fn bind(self, bindings: Bindings)
         needs Gpu
     {
         Gpu.set_bindings(bindings.group, bindings.handle)
     }
+
     pub fn vertices<T: Vertex>(self, buffer: Buffer<T>, slot: u32 = 0)
         needs Gpu
     {
         Gpu.set_vertices(slot, buffer.handle)
     }
+
     pub fn indices(mut self, buffer: Buffer<u32>)
         needs Gpu
     {
         self.indices = buffer.len
         Gpu.set_indices(buffer.handle)
     }
+
     fn asks<S, G, F>(mut self, points: Points<S, G>, colors: Colors<S, F>, blend: Blend) {
         colors.shader.check_targets(self.count, self.whole, self.mixed, self.has_depth, blend)
         let (given, own) = (addr_of(points.given).address(), addr_of(colors.given).address())
@@ -1228,6 +1318,7 @@ impl DrawPass {
         ask(mut self.first, points.shader, points.places, given, size_of<G>())
         ask(mut self.second, colors.shader, colors.places, own, size_of<F>())
     }
+
     fn asks_depths<S, G>(mut self, points: Points<S, G>) {
         self.has_pipeline = false
         ask(
@@ -1239,6 +1330,7 @@ impl DrawPass {
         )
         self.second[0] = 0
     }
+
     fn has_all(self, indices: Buffer<u32>, draws: Draws) {
         if indices.kind & INDEX == 0 {
             panic("meshes take their corners from `Buffer.indices`")
@@ -1247,6 +1339,7 @@ impl DrawPass {
             panic("the meshes use {draws.end} indices, there are {indices.len}")
         }
     }
+
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -1265,6 +1358,7 @@ impl DrawPass {
         let how = look_of(shape, blend, culls, depth)
         Gpu.paint(self.first, self.second, how, vertices as u32, copies as u32)
     }
+
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -1280,6 +1374,7 @@ impl DrawPass {
         let how = look_of(shape, Replace, culls, Writes)
         Gpu.paint(self.first, self.second, how, vertices as u32, copies as u32)
     }
+
     pub fn paint_meshes<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -1298,6 +1393,7 @@ impl DrawPass {
         let count = draws.len as u32
         Gpu.paint_told(self.first, self.second, how, indices.handle, draws.words.handle, count)
     }
+
     pub fn paint_depth_meshes<S, G>(
         mut self,
         points: Points<S, G>,
@@ -1313,6 +1409,7 @@ impl DrawPass {
         let count = draws.len as u32
         Gpu.paint_told(self.first, self.second, how, indices.handle, draws.words.handle, count)
     }
+
     @checked
     pub fn draw(self, vertices: Range<u32>, instances: Range<u32> = 0..1)
         needs Gpu
@@ -1320,6 +1417,7 @@ impl DrawPass {
     {
         Gpu.draw(vertices, instances)
     }
+
     @checked
     pub fn draw_indexed(self, indices: Range<u32>, instances: Range<u32> = 0..1)
         needs Gpu
@@ -1336,11 +1434,13 @@ impl ComputePass {
         self.has_pipeline = true
         Gpu.set_pipeline(pipeline.handle)
     }
+
     pub fn bind(self, bindings: Bindings)
         needs Gpu
     {
         Gpu.set_bindings(bindings.group, bindings.handle)
     }
+
     pub fn run<G>(mut self, what: Run<G>)
         needs Gpu
     {
@@ -1355,18 +1455,21 @@ impl ComputePass {
         self.what[CANVAS + 1] = what.canvas.place.first as u32
         Gpu.run(self.what, across, down)
     }
+
     pub fn zero<T: Wordwise>(mut self, mut _buffer: Buffer<T>)
         needs Gpu
     {
         self.has_pipeline = false
         Gpu.zero(_buffer.handle)
     }
+
     pub fn clear(mut self, mut _draws: Draws)
         needs Gpu
     {
         self.has_pipeline = false
         Gpu.copy(_draws.whole.handle, _draws.words.handle, _draws.len * WORDS_OF_DRAW * 4)
     }
+
     @checked
     pub fn dispatch(self, x: u32, y: u32 = 1, z: u32 = 1)
         needs Gpu

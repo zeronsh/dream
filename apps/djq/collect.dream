@@ -22,6 +22,7 @@ impl Marks {
         m.bits.resize((len - min(base, len)) / (GRAIN * 64) + 1, 0)
         m
     }
+
     fn mark(mut self, from: usize, n: usize) {
         if n == 0 || from < self.base { return }
         let (first, last) = ((from - self.base) / GRAIN, (from - self.base + n - 1) / GRAIN)
@@ -31,6 +32,7 @@ impl Marks {
         }
         for g in first..last + 1 { self.bits[g / 64] |= 1 << g as u32 % 64 }
     }
+
     fn count(mut self) -> usize
         needs Alloc
     {
@@ -41,6 +43,7 @@ impl Marks {
         }
         total * GRAIN
     }
+
     fn free(move self)
         needs Alloc
     {
@@ -48,12 +51,14 @@ impl Marks {
         bits.free()
         before.free()
     }
+
     fn moved(self, from: usize) -> usize {
         let g = (from - self.base) / GRAIN
         let below = self.bits[g / 64] & (1u64 << g as u32 % 64) - 1
         (self.before[g / 64] as usize + below.count_ones() as usize) * GRAIN +
             (from - self.base) % GRAIN
     }
+
     fn runs(self, each: fn(usize, usize)) {
         var start = usize.MAX
         for g in 0..self.bits.len * 64 {

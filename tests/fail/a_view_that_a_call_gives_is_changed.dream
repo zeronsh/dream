@@ -8,6 +8,7 @@ impl Part {
 
 impl Box {
     fn clear(mut self) { self.n = 0 }
+
     fn take(mut self) -> i32 {
         let was = self.n
         self.n = 0
@@ -18,6 +19,7 @@ impl Box {
 impl Table {
     fn one(self) -> view Box { self.all[self.now] }
     fn numbers(self) -> view [i32; 3] { self.xs }
+
     fn may(self) -> view Box
         fails str
     {

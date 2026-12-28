@@ -49,6 +49,7 @@ impl Deque {
         self.items.at(b as usize & (SIZE - 1)).put(x)
         self.bottom.publish(b + 1)
     }
+
     @inline
     fn pop(self) -> u64? {
         let b = self.bottom.peek() - 1
@@ -64,6 +65,7 @@ impl Deque {
         self.bottom.put(b + 1)
         if won { Some(x) } else { None }
     }
+
     @inline
     fn steal(self) -> u64? {
         let t = self.top.load()

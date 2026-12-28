@@ -1,6 +1,7 @@
 service Keep {
     fn keep(move text: String)
         needs Alloc
+
     fn count() -> usize
 }
 
@@ -13,6 +14,7 @@ impl Keep for Store {
         self.by.insert(text.clone(), 1);
         self.all.push(move text)
     }
+
     fn count(self) -> usize { self.all.len }
 }
 

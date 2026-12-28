@@ -5,8 +5,10 @@ service Shelf {
     fn put(move s: String)
     fn take() -> String?
     fn label(n: u32) -> String
+
     fn find(n: usize) -> String
         fails Gone
+
     fn first(mut into: String?)
 }
 
@@ -18,17 +20,20 @@ impl Shelf for Held {
     {
         self.all.push(move s)
     }
+
     fn take(mut self) -> String?
         needs Alloc
     {
         self.log.push(self.all.len)
         self.all.pop()
     }
+
     fn label(self, n: u32) -> String
         needs Alloc
     {
         "{n} of {self.all.len}, {self.log:?}"
     }
+
     fn find(self, n: usize) -> String
         needs Alloc
         fails Gone
@@ -36,6 +41,7 @@ impl Shelf for Held {
         if n >= self.all.len { fail Gone { name: "number {n}" } }
         "found {self.all[n]}"
     }
+
     fn first(mut self, mut into: String?)
         needs Alloc
     {

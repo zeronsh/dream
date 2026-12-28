@@ -13,6 +13,7 @@ impl Span {
         if other.is_none() { return self }
         Span { lo: min(self.lo, other.lo), hi: max(self.hi, other.hi) }
     }
+
     @inline
     pub fn is_none(self) -> bool {
         self.hi == 0
@@ -32,9 +33,11 @@ impl Source {
     pub fn text(self) -> str {
         self.padded[..self.len]
     }
+
     pub fn slice(self, span: Span) -> str {
         self.padded[(span.lo - self.base) as usize..(span.hi - self.base) as usize]
     }
+
     pub fn place(self, position: u32) -> Place {
         let at = min((position -| self.base) as usize, self.len)
         let before = self.padded[..at]
@@ -44,6 +47,7 @@ impl Source {
         }
         Place { line: before.count('\n') + 1, column: at - start + 1, start }
     }
+
     pub fn line_at(self, start: usize) -> str {
         let rest = self.text()[start..]
         let end = rest.find('\n') else { rest.len }
@@ -66,6 +70,7 @@ impl Sources {
     pub fn new() -> Sources {
         Sources { files: [] }
     }
+
     pub fn add(mut self, path: str, module: str, move text: String) -> usize
         needs Alloc
     {
@@ -85,6 +90,7 @@ impl Sources {
         })
         self.files.len - 1
     }
+
     pub fn holding(self, position: u32) -> Option<usize> {
         var (lo, hi) = (0usize, self.files.len)
         while lo < hi

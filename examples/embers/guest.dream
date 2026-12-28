@@ -31,13 +31,16 @@ impl Guest {
     {
         Guest { states: [], look: look.clone() }
     }
+
     pub fn start_again(mut self)
         needs Alloc
     {
         self.states.clear()
         self.visit += 1
     }
+
     pub fn now(self) -> Option<view View> { self.states.last() }
+
     pub fn hear(mut self, bytes: [u8]) -> bool
         needs Alloc
     {
@@ -68,9 +71,11 @@ impl Guest {
         }
         true
     }
+
     pub fn pace(self) -> f32 {
         1.0 - max(-0.1, min(0.1, (self.waiting - WANTED_WAITING) * 0.05))
     }
+
     pub fn act(mut self, step: Step)
         needs Alloc
     {
@@ -78,6 +83,7 @@ impl Guest {
         if self.steps.len >= MOST_STEPS { self.steps.remove(0) }
         self.steps.push((self.last, step))
     }
+
     pub fn say(self) -> Vec<u8>
         needs Alloc
     {
@@ -94,7 +100,9 @@ impl Guest {
             steps: self.steps.iter().map(|s| s.1).collect()
         })
     }
+
     pub fn mine(self) -> Option<view Known> { self.now()?.player(self.me.id) }
+
     pub fn ahead(self) -> Option<Ahead>
         needs Alloc
     {

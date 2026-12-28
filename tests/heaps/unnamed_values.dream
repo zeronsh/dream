@@ -44,6 +44,7 @@ struct Table { all: Vec<String> }
 impl Table {
     fn get(self, k: str) -> str? { find(self.all, k) }
     fn first(self) -> str { self.all[0] }
+
     fn set(mut self, k: str)
         needs Alloc
     {

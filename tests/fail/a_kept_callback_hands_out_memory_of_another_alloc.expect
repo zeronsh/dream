@@ -1,143 +1,143 @@
 error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
-  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:18:44
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:20:44
    |
-18 |     fn fill(self, mut out: Vec<String>) { (self.f)(mut out) }
+20 |     fn fill(self, mut out: Vec<String>) { (self.f)(mut out) }
    |                                            ^^^^^^
    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `push` may grow or free the memory of `s`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
-  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:74:5
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:84:5
    |
-72 |     provide Alloc = Heap {}
+82 |     provide Alloc = Heap {}
    |                     ------- the current `Alloc`
-73 |     var s = m.make()
-74 |     s.push('b')
+83 |     var s = m.make()
+84 |     s.push('b')
    |     ^
    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `push` may grow or free the memory of `t`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
-  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:76:5
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:86:5
    |
-72 |     provide Alloc = Heap {}
+82 |     provide Alloc = Heap {}
    |                     ------- the current `Alloc`
 ...
-76 |     t.push('b')
+86 |     t.push('b')
    |     ^
    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `t` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
-  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:83:13
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:93:13
    |
-83 |     move || own()
+93 |     move || own()
    |             ^^^^^
    = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
 
 error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
-  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:89:20
-   |
-89 |     move |mut out| out.push(own())
-   |                    ^^^^^^^^^^^^^^^
-   = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:100:20
+    |
+100 |     move |mut out| out.push(own())
+    |                    ^^^^^^^^^^^^^^^
+    = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
 
 error[E0519]: `h` and `grows` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:102:19
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:113:19
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
-102 |     let _ = grows(h)
+113 |     let _ = grows(h)
     |                   ^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `list` and `grows_one_of` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:103:26
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:114:26
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
-102 |     let _ = grows(h)
-103 |     let _ = grows_one_of(list)
+113 |     let _ = grows(h)
+114 |     let _ = grows_one_of(list)
     |                          ^^^^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `list` and `grows_a_view` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:104:26
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:115:26
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-104 |     let _ = grows_a_view(list)
+115 |     let _ = grows_a_view(list)
     |                          ^^^^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `sink` and `grows_what_comes` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:105:30
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:116:30
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-105 |     let _ = grows_what_comes(sink)
+116 |     let _ = grows_what_comes(sink)
     |                              ^^^^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `sink` and `lets_it_grow` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:107:18
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:118:18
     |
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
     |                     |
     |                     the memory is from here
 ...
-107 |     lets_it_grow(sink, mut mine)
+118 |     lets_it_grow(sink, mut mine)
     |                  ^^^^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `failing` and `grows_an_error` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:108:28
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:119:28
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-108 |     let _ = grows_an_error(failing)
+119 |     let _ = grows_an_error(failing)
     |                            ^^^^^^^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `h` and `grows_through` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:109:27
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:120:27
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-109 |     let _ = grows_through(h)
+120 |     let _ = grows_through(h)
     |                           ^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `h` and `grows_hidden` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
-   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:110:26
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:121:26
     |
- 95 |     provide Alloc = Arena {}
+106 |     provide Alloc = Arena {}
     |                     -------- the memory is from here
 ...
-101 |     provide Alloc = Heap {}
+112 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-110 |     let _ = grows_hidden(h)
+121 |     let _ = grows_hidden(h)
     |                          ^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 

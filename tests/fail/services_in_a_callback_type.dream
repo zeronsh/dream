@@ -1,18 +1,22 @@
 struct Button {
     press: move fn(i64) needs Out
 }
+
 fn twice(f: fn(i64) needs Out)
     needs Out
 {
     f(1)
     f(2)
 }
+
 fn say()
     needs Out
 {
     Out.println("said")
 }
+
 fn keep(move f: move fn()) {}
+
 fn main()
     needs Out, Alloc
 {

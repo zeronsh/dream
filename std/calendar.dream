@@ -83,6 +83,7 @@ impl Moment {
             nanos: self.nanos
         }
     }
+
     pub fn week(self) -> (i64, i64) {
         let monday = (self.weekday + 6).rem_floor(7)
         let week = (self.yearday - monday + 10) / 7
@@ -119,6 +120,7 @@ impl Time {
             offset
         }
     }
+
     pub fn format(self, pattern: str, zone: Zone) -> String
         needs Alloc
     {
@@ -126,11 +128,13 @@ impl Time {
         self.write(mut out, pattern.bytes(), zone)
         String.from_utf8_lossy(move out)
     }
+
     pub fn write(self, mut out: Vec<u8>, pattern: [u8], zone: Zone)
         needs Alloc
     {
         write_time(mut out, pattern, self.moment(zone), self.seconds, zone.name(self), Style {})
     }
+
     pub fn parse_as(text: str, pattern: str, zone: Zone) -> Option<Time> {
         var m = Moment { offset: i64.MIN }
         let rest = m.read(text.bytes(), pattern.bytes(), zone)?
@@ -147,11 +151,13 @@ impl Zone {
     {
         Zone { usual: Kind { offset, name: name.to_string() } }
     }
+
     pub fn utc() -> Zone
         needs Alloc
     {
         Zone.fixed("UTC", 0)
     }
+
     pub fn local() -> Zone
         needs Alloc, Env, Fs
     {
@@ -164,6 +170,7 @@ impl Zone {
         let name = name.strip_prefix(':').or(name)
         Zone.named(name) else { Zone.rules(name) else { Zone.utc() } }
     }
+
     pub fn named(name: str) -> Option<Zone>
         needs Alloc, Fs
     {
@@ -175,6 +182,7 @@ impl Zone {
         }
         Zone.kept_in("/usr/share/zoneinfo/{name}")
     }
+
     fn kept_among(all: str, name: str) -> Option<Zone>
         needs Alloc, Fs
     {
@@ -206,6 +214,7 @@ impl Zone {
         }
         None
     }
+
     fn kept_in(path: str) -> Option<Zone>
         needs Alloc, Fs
     {
@@ -213,12 +222,14 @@ impl Zone {
         defer bytes.free()
         Zone.read(bytes)
     }
+
     pub fn rules(text: str) -> Option<Zone>
         needs Alloc
     {
         var zone = Zone {}
         if zone.read_rules(text.bytes()) { Some(move zone) } else { None }
     }
+
     pub fn read(b: [u8]) -> Option<Zone>
         needs Alloc
     {
@@ -268,6 +279,7 @@ impl Zone {
         }
         Some(move zone)
     }
+
     fn read_rules(mut self, text: [u8]) -> bool
         needs Alloc
     {
@@ -297,6 +309,7 @@ impl Zone {
         self.summers = Some((from, until))
         true
     }
+
     fn kind(self, seconds: i64) -> view Kind {
         let n = self.changes.len
         if n > 0 && seconds < self.changes[n - 1].0 {
@@ -315,6 +328,7 @@ impl Zone {
         }
         self.usual
     }
+
     pub fn free(move self)
         needs Alloc
     {
@@ -325,8 +339,10 @@ impl Zone {
         usual.name.free()
         summer.name.free()
     }
+
     pub fn offset(self, time: Time) -> i64 { self.kind(time.seconds).offset }
     pub fn name(self, time: Time) -> str { self.kind(time.seconds).name }
+
     pub fn time(self, local: Moment) -> Time {
         let seconds = Moment { offset: 0, ..local }.time().seconds
         let early = self.kind(seconds - DAY).offset
@@ -380,6 +396,7 @@ impl Letters {
         self.at += 1
         true
     }
+
     fn name(mut self) -> [u8] {
         let start = self.at
         if self.take(b'<') {
@@ -391,11 +408,13 @@ impl Letters {
         while self.at < self.text.len && self.text[self.at].is_alpha() { self.at += 1 }
         self.text[start..self.at]
     }
+
     fn number(mut self) -> Option<i64> {
         let (x, rest) = self.text[self.at..].first_int<u16>()?
         self.at = self.text.len - rest.len
         Some(x as i64)
     }
+
     fn offset(mut self) -> Option<i64> {
         let negative = self.take(b'-')
         if !negative { self.take(b'+') }
@@ -404,6 +423,7 @@ impl Letters {
         if self.take(b':') { x += self.number()? }
         Some(if negative { -x } else { x })
     }
+
     fn rule(mut self) -> Option<Rule> {
         var r = Rule {}
         if self.take(b'M') {
@@ -620,11 +640,13 @@ impl Reading {
     fn blanks(mut self) {
         while self.at < self.text.len && self.text[self.at].is_space() { self.at += 1 }
     }
+
     fn next_is(mut self, b: u8) -> bool {
         if self.at >= self.text.len || self.text[self.at] != b { return false }
         self.at += 1
         true
     }
+
     fn number(mut self, low: i64, high: i64, digits: usize) -> Option<i64> {
         while self.at < self.text.len && self.text[self.at] == b' ' { self.at += 1 }
         let start = self.at
@@ -638,6 +660,7 @@ impl Reading {
         if x < low || x > high { return None }
         Some(x)
     }
+
     fn name(mut self, names: [str]) -> Option<i64> {
         let rest = self.text[self.at..]
         for (i, name) in names.iter().enumerate() {
@@ -650,6 +673,7 @@ impl Reading {
         }
         None
     }
+
     fn run(mut self, form: [u8], zone: Zone) -> bool {
         var i = 0usize
         while i < form.len {
@@ -670,6 +694,7 @@ impl Reading {
         }
         true
     }
+
     fn field(mut self, kind: u8, zone: Zone) -> bool {
         let inner = whole_form(kind)
         if inner.len > 0 { return self.run(inner, zone) }
@@ -712,6 +737,7 @@ impl Reading {
         }
         true
     }
+
     fn counted(mut self, kind: u8) -> Option<i64> {
         let (low, high, digits): (i64, i64, usize) = match kind {
             b'C' | b'g' | b'y' => (0, 99, 2)
@@ -774,6 +800,7 @@ impl Reading {
         if b"CdemyY".contains(kind) { self.has_date = true }
         Some(x)
     }
+
     fn offset(mut self) -> bool {
         self.blanks()
         if self.next_is(b'Z') {
@@ -797,6 +824,7 @@ impl Reading {
         self.m.offset = if negative { -offset } else { offset }
         true
     }
+
     fn finish(mut self) {
         if self.is_twelve && self.is_afternoon { self.m.hour += 12 }
         if self.century >= 0 {

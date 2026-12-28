@@ -187,6 +187,7 @@ impl Scanner {
         self.at += wanted.len
         true
     }
+
     fn one(mut self, test: fn(u8) -> bool) -> bool {
         if self.at >= self.text.len || !test(self.text[self.at]) { return false }
         self.at += 1

@@ -36,6 +36,7 @@ impl Timer {
         apic.place<Writes<u32>>(0xf0).write(0x1ff)
         Timer { window: apic, other: apic }
     }
+
     fn again(self, answered: u64) {
         let ticks = EVERY + EVERY / 16 * answered.min(1000) as u32
         if on_arm() {
@@ -45,6 +46,7 @@ impl Timer {
             self.window.place<Writes<u32>>(0x380).write(ticks)
         }
     }
+
     fn answered(self, count: u64) {
         if on_arm() {
             let taken = self.window.place<Reads<u32>>(0xc).read()

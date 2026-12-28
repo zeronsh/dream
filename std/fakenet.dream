@@ -154,6 +154,7 @@ impl<T> Kept<T> {
     {
         int_to_ptr<T>(self.address)
     }
+
     fn change<R>(self, body: once fn(mut T) -> R) -> R { self.at().change(body) }
     fn see(self) -> view T from self { self.at().peek() }
 }
@@ -216,9 +217,11 @@ impl Pipe {
             drained: Channel.new(1)
         }
     }
+
     fn held(self) -> usize {
         self.bytes.len - self.taken
     }
+
     fn arrived_by(self, now: u64) -> usize {
         let first = self.sent - self.held() as u64
         var end = first
@@ -227,6 +230,7 @@ impl Pipe {
         }
         (end - first) as usize
     }
+
     fn next_arrival(self) -> Option<u64> {
         let first = self.sent - self.held() as u64
         for mark in self.marks[self.marks_taken..] {
@@ -234,9 +238,11 @@ impl Pipe {
         }
         if self.ended { Some(self.ended_at) } else { None }
     }
+
     fn latest(self) -> u64 {
         if self.marks.last() is Some(m) { m.at } else { 0 }
     }
+
     fn push(mut self, bytes: [u8], at: u64)
         needs Alloc
     {
@@ -248,6 +254,7 @@ impl Pipe {
         self.sent += bytes.len as u64
         self.marks.push(Mark { end: self.sent, at: max(at, self.latest()) })
     }
+
     fn take(mut self, mut into: [u8]) {
         into.copy_from(self.bytes[self.taken..self.taken + into.len])
         self.taken += into.len
@@ -271,10 +278,12 @@ impl World {
         }
         None
     }
+
     fn size(mut self, most: usize) -> usize {
         if !self.weather.random_sizes || most <= 1 { return most }
         1 + self.roll(most as u64) as usize
     }
+
     fn roll(mut self, sides: u64) -> u64
         requires sides > 0
         ensures result < sides
@@ -283,31 +292,39 @@ impl World {
         let number = self.random.next()
         number % sides
     }
+
     fn chance(mut self, p: f64) -> bool {
         if p <= 0.0 { return false }
         if self.dice != 0 { return chance_at(self.dice, p) }
         (self.random.next() >> 11) as f64 * 1.1102230246251565e-16 < p
     }
+
     fn crossing(mut self, now: u64) -> u64 {
         let spread = max(self.weather.jitter.nanos, 0) as u64
         now +
             max(self.weather.delay.nanos, 0) as u64 +
             if spread == 0 || spread == u64.MAX { 0 } else { self.roll(spread + 1) }
     }
+
     fn free_port(mut self) -> u16 {
         self.next_port = if self.next_port == u16.MAX { 49152 } else { self.next_port + 1 }
         self.next_port
     }
+
     fn has_host(self, ip: Ip) -> bool { self.hosts.iter().any(|h| h.ip == ip) }
+
     fn is_off(self, ip: Ip, now: u64) -> bool {
         self.hosts.iter().any(|h| h.ip == ip && h.ends_at <= now)
     }
+
     fn is_cut(self, a: Ip, b: Ip) -> bool {
         self.cuts.iter().any(|c| c.0 == a && c.1 == b || c.0 == b && c.1 == a)
     }
+
     fn reaches(self, from: Ip, to: Ip, now: u64) -> bool {
         !self.is_cut(from, to) && !self.is_off(from, now) && !self.is_off(to, now)
     }
+
     fn hears(self, host: Ip, at: Address, from: Ip, to: Address) -> bool {
         if at.port != to.port { return false }
         let is_any = at.ip == Ip.ANY || at.ip == Ip.ANY_V6
@@ -316,6 +333,7 @@ impl World {
         }
         host == host_of(from, to.ip) && (is_any || at.ip == to.ip)
     }
+
     fn door_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.doors.len {
             let d: view Door = self.doors[i].see()
@@ -323,6 +341,7 @@ impl World {
         }
         None
     }
+
     fn box_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.boxes.len {
             let b: view Box = self.boxes[i].see()
@@ -330,6 +349,7 @@ impl World {
         }
         None
     }
+
     fn place_for(mut self, host: Ip, at: Address) -> Address
         fails IoError
     {
@@ -337,6 +357,7 @@ impl World {
         if host != Ip.LOCAL && !is_own { fail AddressNotAvailable }
         if at.port == 0 { Address { ip: at.ip, port: self.free_port() } } else { at }
     }
+
     fn drop_in(mut self, from: Ip, to: Address, move datagram: Datagram, now: u64) -> Option<usize>
         needs Alloc
     {
@@ -350,6 +371,7 @@ impl World {
         }
         None
     }
+
     fn close_box(mut self, i: usize, now: u64)
         needs Alloc
     {
@@ -368,6 +390,7 @@ impl World {
             }
         }
     }
+
     fn collect_strays(mut self, i: usize, now: u64)
         needs Alloc
     {
@@ -393,6 +416,7 @@ impl FakeNet {
     {
         FakeNet.driven_by(0, weather)
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
@@ -404,6 +428,7 @@ impl FakeNet {
         dispose(w)
         Alloc.free(self.world.cast<u8>(), size_of<World>(), 16)
     }
+
     @internal
     pub fn driven_by(dice: usize, weather: Weather) -> FakeNet
         needs Alloc
@@ -426,20 +451,24 @@ impl FakeNet {
             }).at()
         }
     }
+
     pub fn handler(self) -> FakeNetHandler {
         FakeNetHandler { net: self, ip: Ip.LOCAL }
     }
+
     pub fn host(self, ip: Ip) -> FakeNetHandler
         needs Alloc
     {
         self.world.change(|mut w| if !w.has_host(ip) { w.hosts.push(Host { ip }) })
         FakeNetHandler { net: self, ip }
     }
+
     pub fn cut(self, a: Ip, b: Ip)
         needs Alloc
     {
         self.world.change(|mut w| if !w.is_cut(a, b) { w.cuts.push((a, b)) })
     }
+
     pub fn heal(self)
         needs Io
     {
@@ -449,29 +478,37 @@ impl FakeNet {
             signal(p.at().peek().drained)
         }
     }
+
     pub fn fail_at(self, step: Step, after: u32, error: IoError)
         needs Alloc
     {
         self.world.change(|mut w| w.faults.push(Fault { step, left: after, error }))
     }
+
     pub fn stop_failing(self) {
         self.world.change(|mut w| w.faults.clear())
     }
+
     pub fn add_name(self, name: str, ip: Ip)
         needs Alloc
     {
         self.world.change(|mut w| w.names.push((name.to_string(), ip)))
     }
+
     pub fn cut_after(self, bytes: u64) {
         self.world.change(|mut w| w.cut_after = bytes)
     }
+
     pub fn change_byte(self, at: u64) {
         self.world.change(|mut w| w.changed_at = if at == u64.MAX { at } else { w.written + at })
     }
+
     pub fn written(self) -> u64 { self.world.peek().written }
+
     pub fn change_weather(self, weather: Weather) {
         self.world.change(|mut w| w.weather = weather)
     }
+
     pub fn open_sockets(self) -> usize {
         let w = self.world.peek()
         var count = 0usize
@@ -484,12 +521,15 @@ impl FakeNet {
 
 impl FakeNetHandler {
     pub fn ip(self) -> Ip { self.ip }
+
     pub fn lose_power_at(self, moment: Instant) {
         self.net.world.change(
             |mut w| for mut h in mut w.hosts { if h.ip == self.ip { h.ends_at = moment.nanos } }
         )
     }
+
     pub fn stay_on(self) { self.lose_power_at(Instant { nanos: i64.MAX as u64 }) }
+
     pub fn start_again(self)
         needs Io, Alloc
     {
@@ -513,15 +553,18 @@ impl FakeNetHandler {
             if self.pipe(world.ends[i].incoming).peek().held() > 0 { self.break_off(i) }
         }
     }
+
     fn is_off(self) -> bool
         needs Io
     {
         self.net.world.peek().is_off(self.ip, Io.now().nanos)
     }
+
     fn near_ip(self, to: Ip) -> Ip {
         if self.ip != Ip.LOCAL && !to.is_loopback() { return self.ip }
         if to is V4(_) { Ip.LOCAL } else { Ip.LOCAL_V6 }
     }
+
     fn break_off(self, i: usize)
         needs Io
     {
@@ -531,10 +574,12 @@ impl FakeNetHandler {
             signal(self.pipe(p).peek().drained)
         }
     }
+
     fn is_cut(self, i: usize) -> bool {
         let w = self.net.world.peek()
         w.cuts.len > 0 && w.is_cut(w.ends[i].host, w.ends[i ^ 1].host)
     }
+
     fn shut(self, i: usize)
         needs Io
     {
@@ -550,21 +595,25 @@ impl FakeNetHandler {
             self.hang_up(i)
         }
     }
+
     fn pipe(self, i: usize) -> ptr<Pipe>
         ensures lasting(result, 1)
     {
         self.net.world.peek().pipes[i].at()
     }
+
     fn door(self, i: usize) -> ptr<Door>
         ensures lasting(result, 1)
     {
         self.net.world.peek().doors[i].at()
     }
+
     fn box(self, i: usize) -> ptr<Box>
         ensures lasting(result, 1)
     {
         self.net.world.peek().boxes[i].at()
     }
+
     fn end_after(self, i: usize)
         needs Io
     {
@@ -578,6 +627,7 @@ impl FakeNetHandler {
         })
         signal(self.pipe(i).peek().arrived)
     }
+
     fn begin(self, step: Step)
         needs Io
         fails IoError
@@ -586,6 +636,7 @@ impl FakeNetHandler {
         if self.ip != Ip.LOCAL && self.is_off() { fail IoError.Cancelled }
         if self.net.world.change(|mut w| w.trip(step)) is Some(e) { fail e }
     }
+
     fn hang_up(self, i: usize)
         needs Io
     {
@@ -617,6 +668,7 @@ fn until(at: u64)
 
 impl Net for FakeNetHandler {
     fn only_fills(self) -> bool { true }
+
     fn listen(self, at: Address, shared: bool) -> Listener
         needs Io, Alloc
         fails IoError
@@ -630,6 +682,7 @@ impl Net for FakeNetHandler {
         })?
         Listener { fd: number_of(made) }
     }
+
     fn accept(self, listener: Listener) -> Socket
         needs Io
         fails IoError
@@ -638,6 +691,7 @@ impl Net for FakeNetHandler {
         let i = self.door(place_of(listener.fd)).peek().waiting.receive()? else { fail Other(22) }
         Socket { fd: number_of(i) }
     }
+
     fn connect(self, to: Address, limit: Duration) -> Socket
         needs Io, Alloc
         fails IoError
@@ -702,6 +756,7 @@ impl Net for FakeNetHandler {
         }
         Socket { fd: number_of(i) }
     }
+
     fn read(self, socket: Socket, mut into: [u8]) -> usize
         needs Io
         fails IoError
@@ -735,6 +790,7 @@ impl Net for FakeNetHandler {
             }
         }
     }
+
     fn write(self, socket: Socket, bytes: [u8]) -> usize
         needs Io, Alloc
         fails IoError
@@ -793,24 +849,28 @@ impl Net for FakeNetHandler {
             wait_for(p.peek().drained)?
         }
     }
+
     fn finish(self, socket: Socket)
         needs Io
         fails IoError
     {
         self.end_after(self.net.world.peek().ends[place_of(socket.fd)].outgoing)
     }
+
     fn close(self, move socket: Socket)
         needs Io
     {
         let Socket { fd, .. } = move socket
         self.hang_up(place_of(fd))
     }
+
     fn unlisten(self, move listener: Listener)
         needs Io
     {
         let Listener { fd, .. } = move listener
         self.shut(place_of(fd))
     }
+
     fn bind(self, at: Address, shared: bool) -> Post
         needs Io, Alloc
         fails IoError
@@ -832,6 +892,7 @@ impl Net for FakeNetHandler {
         })?
         Post { fd: number_of(made) }
     }
+
     fn send(self, post: Post, bytes: [u8], to: Address)
         needs Io, Alloc
         fails IoError
@@ -855,6 +916,7 @@ impl Net for FakeNetHandler {
         })
         for target in targets { if target is Some(i) { signal(self.box(i).peek().arrived) } }
     }
+
     fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
         needs Io, Alloc
         fails IoError
@@ -886,6 +948,7 @@ impl Net for FakeNetHandler {
             return (n, from)
         }
     }
+
     fn unbind(self, move post: Post)
         needs Io, Alloc
     {
@@ -893,26 +956,31 @@ impl Net for FakeNetHandler {
         let now = Io.now().nanos
         self.net.world.change(|mut w| w.close_box(place_of(fd), now))
     }
+
     fn listens_at(self, listener: Listener) -> Address
         fails IoError
     {
         self.door(place_of(listener.fd)).peek().at
     }
+
     fn bound_at(self, post: Post) -> Address
         fails IoError
     {
         self.box(place_of(post.fd)).peek().at
     }
+
     fn near(self, socket: Socket) -> Address
         fails IoError
     {
         self.net.world.peek().ends[place_of(socket.fd)].near
     }
+
     fn far(self, socket: Socket) -> Address
         fails IoError
     {
         self.net.world.peek().ends[place_of(socket.fd)].far
     }
+
     fn lookup(self, name: str) -> Vec<Ip>
         needs Io, Alloc
         fails IoError

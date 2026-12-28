@@ -1,6 +1,7 @@
 service Store {
     fn size() -> usize
     fn read(at: usize) -> u8
+
     fn load(at: usize, mut into: [u8]) -> usize
         requires at < 1000
         ensures result <= into.len
@@ -10,9 +11,11 @@ struct Honest { bytes: [u8; 64] }
 
 impl Store for Honest {
     fn size(self) -> usize { 64 }
+
     fn read(self, at: usize) -> u8 {
         if at < 64 { self.bytes[at] } else { 0 }
     }
+
     fn load(self, at: usize, mut into: [u8]) -> usize {
         let n = min(into.len, 64)
         for i in 0..n { into[i] = self.bytes[i] }
@@ -33,6 +36,7 @@ struct Picky {}
 impl Store for Picky {
     fn size(self) -> usize { 64 }
     fn read(self, at: usize) -> u8 { 0 }
+
     fn load(self, at: usize, mut into: [u8]) -> usize
         requires at < 10
     {
@@ -57,6 +61,7 @@ fn far(mut buffer: [u8]) -> usize
 trait Shape {
     fn area(self) -> u32
         ensures result <= 10000
+
     fn scaled(self, by: u32) -> u32
         requires by <= 100
     {

@@ -794,6 +794,7 @@ impl Walker {
         self.visited.free()
         self.ways.free()
     }
+
     pub fn new(program: Program) -> Walker
         needs Alloc
     {

@@ -110,6 +110,7 @@ impl Parser {
             }
         }
     }
+
     @cold
     pub fn recover_item(mut self, at: usize) {
         self.cx = Context { newlines: true, head: false }
@@ -136,6 +137,7 @@ impl Parser {
     pub fn at_item(self) -> bool {
         self.item_starts_at(self.i)
     }
+
     fn item_starts_at(self, i: usize) -> bool {
         let t = if i == self.i { self.cur } else { self.token_at(i) }
         match t.kind {
@@ -181,6 +183,7 @@ impl Parser {
             tokens: TokenRange { start: first, end: self.i as u32 }
         })
     }
+
     pub fn attributes(mut self) -> List<Attribute>
         needs Alloc, Names, Report
         fails Syntax
@@ -207,6 +210,7 @@ impl Parser {
         }
         self.ast.attributes.add(all)
     }
+
     fn attribute_name(mut self) -> Name
         needs Alloc, Names, Report
         fails Syntax
@@ -342,6 +346,7 @@ impl Parser {
         self.seek(close + 1)
         range
     }
+
     fn item_block(mut self) -> List<ItemId>
         needs Alloc, Names, Report
         fails Syntax
@@ -354,6 +359,7 @@ impl Parser {
         self.expect_token(RBrace)?
         self.ast.item_lists.add(all)
     }
+
     fn use_tree(mut self) -> UseTree
         needs Alloc, Names, Report
         fails Syntax
@@ -385,6 +391,7 @@ impl Parser {
         self.expect_token(KwStruct)?
         self.shape(linear)?
     }
+
     pub fn shape(mut self, linear: bool) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -409,6 +416,7 @@ impl Parser {
         let invariants = self.ast.expr_lists.add(invariants)
         (name, Struct { generics, fields, invariants, linear, tuple: false })
     }
+
     fn record_fields(mut self, mut invariants: Vec<ExprId>) -> List<Field>
         needs Alloc, Names, Report
         fails Syntax
@@ -431,6 +439,7 @@ impl Parser {
         })?
         self.ast.fields.commit(mut self.fields, from)
     }
+
     fn tuple_fields(mut self) -> List<Field>
         needs Alloc, Names, Report
         fails Syntax
@@ -452,6 +461,7 @@ impl Parser {
         })?
         self.ast.fields.commit(mut self.fields, first)
     }
+
     fn enumeration(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -514,6 +524,7 @@ impl Parser {
         self.cx = saved
         Generics { params: self.ast.generic_params.add(params), wheres: List.empty() }
     }
+
     pub fn wheres(mut self, mut generics: Generics)
         needs Alloc, Names, Report
         fails Syntax
@@ -539,6 +550,7 @@ impl Parser {
         both.extend(self.ast.type_lists.of(b))
         self.ast.type_lists.add(both)
     }
+
     pub fn function(mut self, flavor: Flavor) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
@@ -598,6 +610,7 @@ impl Parser {
         }
         (name, Function(f))
     }
+
     fn parameters(mut self) -> List<Param>
         needs Alloc, Names, Report
         fails Syntax
@@ -621,6 +634,7 @@ impl Parser {
         })?
         self.ast.params.commit(mut self.params, from)
     }
+
     fn law(mut self) -> ItemKind
         needs Alloc, Names, Report
         fails Syntax

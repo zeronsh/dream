@@ -2,8 +2,10 @@ use std.refs.Ref
 
 trait Maker {
     type Out
+
     fn make(self) -> Self.Out
         needs Alloc
+
     fn hit(self, it: Self.Out)
 }
 
@@ -22,11 +24,13 @@ struct Chain<T> { item: [T; 0] }
 
 impl Maker for Counts {
     type Out = Ref<u64>
+
     fn make(self) -> Ref<u64>
         needs Alloc
     {
         Ref.new(0)
     }
+
     fn hit(self, it: Ref<u64>) { it.set(it.get() + 1) }
 }
 

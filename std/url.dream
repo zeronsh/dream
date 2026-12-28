@@ -142,7 +142,9 @@ impl Url {
         }
         Url { scheme, has_place: true, user, host, port, path, query, fragment }
     }
+
     pub fn has_scheme(self, name: str) -> bool { self.scheme.eq_ignore_case(name) }
+
     pub fn known_port(self) -> Option<u16> {
         if self.port is Some(p) { return Some(p) }
         for (name, port) in [
@@ -156,6 +158,7 @@ impl Url {
         }
         None
     }
+
     pub fn fields(self) -> Iter<(str, str)> {
         for part in self.query.or("").split('&') {
             if part.len > 0 { yield part.split_once('=').or((part, "")) }

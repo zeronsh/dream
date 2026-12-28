@@ -79,9 +79,9 @@ error[E0504]: this keeps an address in `x`, which is only lent here
    = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
 
 error[E0504]: this keeps an address in `y`, which is only lent here
-  --> tests/fail/an_address_of_a_number_is_only_lent.dream:19:18
+  --> tests/fail/an_address_of_a_number_is_only_lent.dream:20:18
    |
-19 |     Tagged { at: addr_of(y) }
+20 |     Tagged { at: addr_of(y) }
    |                  ^^^^^^^^^^
    |                          |
    |                          borrowed here
@@ -89,9 +89,9 @@ error[E0504]: this keeps an address in `y`, which is only lent here
    = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
 
 error[E0504]: this keeps an address in `y`, which is only lent here
-  --> tests/fail/an_address_of_a_number_is_only_lent.dream:23:18
+  --> tests/fail/an_address_of_a_number_is_only_lent.dream:25:18
    |
-23 |     Tagged { at: addr_of(y) }
+25 |     Tagged { at: addr_of(y) }
    |                  ^^^^^^^^^^
    |                          |
    |                          borrowed here
@@ -99,19 +99,19 @@ error[E0504]: this keeps an address in `y`, which is only lent here
    = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
 
 error[E0504]: this keeps an address in `x`, which is only lent here
-  --> tests/fail/an_address_of_a_number_is_only_lent.dream:25:48
+  --> tests/fail/an_address_of_a_number_is_only_lent.dream:28:48
    |
-25 | fn l(x: bool?) -> Tagged<bool?> { Tagged { at: addr_of(x) } }
+28 | fn l(x: bool?) -> Tagged<bool?> { Tagged { at: addr_of(x) } }
    |                                                ^^^^^^^^^^
    = a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan
    = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
 
 error[E0504]: this keeps an address in `x`, which is only lent here
-  --> tests/fail/an_address_of_a_number_is_only_lent.dream:28:18
+  --> tests/fail/an_address_of_a_number_is_only_lent.dream:32:18
    |
-27 |     let p = addr_of(x)
+31 |     let p = addr_of(x)
    |                     - borrowed here
-28 |     Tagged { at: p }
+32 |     Tagged { at: p }
    |                  ^
    = a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan
    = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`

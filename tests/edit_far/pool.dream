@@ -22,10 +22,12 @@ impl Block {
         }
         Block { at, count }
     }
+
     pub fn get(self, i: usize) -> u64
         requires i < self.count
     {
         self.at.add(i).load()
     }
+
     pub fn half(self) -> Block { Block { at: self.at, count: self.count / 2 } }
 }

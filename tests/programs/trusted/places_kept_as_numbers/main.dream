@@ -11,6 +11,7 @@ impl Ord for Big { fn cmp(self, other: Big) -> Ordering { self.k.cmp(other.k) } 
 impl Add for Big { fn add(self, other: Big) -> Big { big(self.k + other.k) } }
 impl Debug for Big { fn debug(self, mut out: Fmt) { self.k.debug(mut out) } }
 impl Display for Big { fn fmt(self, mut out: Fmt) { self.k.fmt(mut out) } }
+
 @noinline
 fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
 
@@ -23,8 +24,10 @@ fn deep(k: i32) -> Deep
 impl Deep {
     @noinline
     fn part(self) -> view Big { self.one }
+
     @noinline
     fn part_mut(mut self) -> mut Big { self.one }
+
     @noinline
     fn change(mut self) -> i32 {
         self.one = big(900);
@@ -38,12 +41,16 @@ impl Deep {
 impl Big {
     @noinline
     fn poked(self, at: u64) -> i32 { let n = poke(at); self.k + n }
+
     @noinline
     fn plus(self, n: i32) -> Big { big(self.k + n) }
+
     @noinline
     fn sees(self, n: i32) -> i32 { self.k + n }
+
     @noinline
     fn itself(self) -> view Big { self }
+
     @noinline
     fn sees_big(self, o: Big) -> i32 { self.k + o.k }
 }
@@ -69,6 +76,7 @@ fn fine(n: i32) -> i32
 }
 
 fn id(b: Big) -> view Big { b }
+
 @noinline
 fn id_far(b: Big) -> view Big { b }
 
@@ -90,6 +98,7 @@ impl Spot for Where { fn spotted(self) -> mut Big { held_at<Big>(self.at) } }
 fn any_spot<T: Spot>(w: T) -> mut Big { w.spotted() }
 service Spots { fn held() -> mut Big }
 impl Spots for Where { fn held(self) -> mut Big { held_at<Big>(self.at) } }
+
 @noinline
 fn pick(b: Big, n: i32) -> Big { if n > 5 { big(n) } else { b } }
 
@@ -116,6 +125,7 @@ fn pokes_slice(b: [i64], at: u64) -> i32 { let n = poke(at); b[3] as i32 + n }
 
 struct Pokes { at: u64 }
 impl Display for Pokes { fn fmt(self, mut out: Fmt) { poke(self.at).fmt(mut out) } }
+
 @noinline
 fn opt2(b: (Big, i32)) -> i32 { b.0.k + b.1 }
 

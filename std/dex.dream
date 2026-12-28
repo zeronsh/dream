@@ -68,6 +68,7 @@ fn words_of(kind: str) -> usize { if kind == "J" || kind == "D" { 2 } else { 1 }
 impl Book {
     fn text(self, text: str) -> usize { self.texts.iter().position(|t| t == text).unwrap() }
     fn kind(self, name: str) -> usize { place(self.types, self.text(name)) }
+
     fn proto(self, gives: str, takes: [str]) -> usize {
         let gives = self.kind(gives)
         self.protos
@@ -92,12 +93,14 @@ impl Out {
         self.bytes.push(n as u8)
         self.bytes.push((n >> 8) as u8)
     }
+
     fn word(mut self, n: usize)
         needs Alloc
     {
         self.half(n & 0xffff)
         self.half(n >> 16 & 0xffff)
     }
+
     fn small(mut self, n: usize)
         needs Alloc
     {
@@ -108,14 +111,17 @@ impl Out {
         }
         self.bytes.push(n as u8)
     }
+
     fn round(mut self)
         needs Alloc
     {
         while self.bytes.len % 4 != 0 { self.bytes.push(0) }
     }
+
     fn put(mut self, at: usize, n: usize) {
         for i in 0..4usize { self.bytes[at + i] = (n >> (i * 8) as u32) as u8 }
     }
+
     fn list(mut self, kinds: [usize]) -> usize
         needs Alloc
     {

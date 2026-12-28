@@ -14,9 +14,12 @@ foreign "png16" {
         warning_or_error: u32
         message: [u8; 64]
     }
+
     @flags
     enum Format: u32 { GRAY = 0, ALPHA = 1, COLOR = 2, LINEAR = 4 }
+
     const PNG_IMAGE_VERSION: u32 = 1
+
     fn png_image_write_to_memory(
         mut image: Image,
         memory: ptr<u8>?,
@@ -26,7 +29,9 @@ foreign "png16" {
         row_stride: i32,
         colormap: ptr<u8>?
     ) -> i32
+
     fn png_image_begin_read_from_memory(mut image: Image, memory: [u8], size: usize) -> i32
+
     fn png_image_finish_read(
         mut image: Image,
         background: ptr<u8>?,
@@ -34,6 +39,7 @@ foreign "png16" {
         row_stride: i32,
         colormap: ptr<u8>?
     ) -> i32
+
     fn png_image_free(mut image: Image)
 }
 

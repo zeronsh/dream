@@ -128,6 +128,7 @@ impl<T: Plain> Shared<T> {
         if now & SEATS == seat { atomic_cas(state, now, now & AWAITED | ABANDONED) }
         shared
     }
+
     fn attach(file: File, start: T) -> (usize, u32)
         needs Fs
         fails IoError, SharedError
@@ -148,6 +149,7 @@ impl<T: Plain> Shared<T> {
         sys.tell_of_cut_files()
         (at, seat)
     }
+
     pub fn close(move self) {
         let Shared { head, value, seat, fd } = move self
         sys.unmap_file(head.address(), HEAD + gap_before<T>() + size_of<T>())
@@ -187,11 +189,13 @@ impl<T: Plain> Shared<T> {
             }
         }
     }
+
     @inline
     fn enter(self) -> bool {
         if unlikely(!atomic_cas(self.state(), 0u32, self.seat).1) { return self.wait_to_enter() }
         true
     }
+
     @inline
     fn leave(self, mark: u32) {
         let state = self.state()
@@ -199,6 +203,7 @@ impl<T: Plain> Shared<T> {
             sys.wake_among(state.address(), 1, true)
         }
     }
+
     @inline
     fn enter_whole(self)
         fails SharedError
@@ -208,6 +213,7 @@ impl<T: Plain> Shared<T> {
             fail Abandoned
         }
     }
+
     @inline
     fn leave_after_change(self) {
         let watched = addr_of(self.head.place().watched)
@@ -218,6 +224,7 @@ impl<T: Plain> Shared<T> {
         self.leave(0)
         sys.wake_among(changes.address(), EVERYONE, true)
     }
+
     fn is_ready(self, ready: fn(T) -> bool) -> bool {
         var answered = false
         defer { if !answered { self.leave(0) } }
@@ -227,6 +234,7 @@ impl<T: Plain> Shared<T> {
         answered = true
         answer
     }
+
     fn wait_until(self, ready: fn(T) -> bool, end: u64) -> bool
         fails SharedError
     {
@@ -259,6 +267,7 @@ impl<T: Plain> Shared<T> {
         self.leave_after_change()
         result?
     }
+
     @raw
     @inline
     pub fn change_in_place<R, E>(self, body: once fn(mut T) -> R fails E) -> R
@@ -270,6 +279,7 @@ impl<T: Plain> Shared<T> {
         self.leave_after_change()
         result?
     }
+
     @raw
     @inline
     pub fn read_in_place<R, E>(self, body: once fn(T) -> R fails E) -> R
@@ -281,6 +291,7 @@ impl<T: Plain> Shared<T> {
         self.leave(0)
         result?
     }
+
     @inline
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E, SharedError
@@ -288,6 +299,7 @@ impl<T: Plain> Shared<T> {
         self.enter_whole()?
         self.change_here(body)?
     }
+
     @inline
     pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
         fails E, SharedError
@@ -299,12 +311,14 @@ impl<T: Plain> Shared<T> {
         self.leave(0)
         result?
     }
+
     pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
         fails E, SharedError
     {
         self.wait_until(ready, FOREVER)?
         self.change_here(body)?
     }
+
     pub fn change_within<R, E>(
         self,
         limit: Duration,
@@ -317,6 +331,7 @@ impl<T: Plain> Shared<T> {
         if !self.wait_until(ready, end)? { return None }
         Some(self.change_here(body)?)
     }
+
     pub fn repair<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
     {

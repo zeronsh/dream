@@ -169,6 +169,7 @@ impl Chains {
     {
         Chains { heads: [NOWHERE; 1 << CHAIN_BITS], links: [NOWHERE; WINDOW + 1], filled: 0 }
     }
+
     fn fill_to(mut self, data: [u8], end: usize)
         requires end + 4 <= data.len
     {
@@ -180,6 +181,7 @@ impl Chains {
             self.filled += 1
         }
     }
+
     fn longest(mut self, data: [u8], at: usize, end: usize, attempts: u32) -> Option<Match>
         requires at + 8 <= end && end <= data.len
     {
@@ -259,6 +261,7 @@ impl Input {
         self.at += 1
         b
     }
+
     fn length(mut self, nibble: usize) -> usize
         fails LzError
     {
@@ -270,6 +273,7 @@ impl Input {
             if b != 255 { return total }
         }
     }
+
     fn bytes(mut self, count: usize) -> [u8]
         fails LzError
         ensures result.len == count
@@ -279,6 +283,7 @@ impl Input {
         self.at += count
         part
     }
+
     fn u32(mut self) -> u32
         fails LzError
     {

@@ -4,11 +4,13 @@ impl In for Nosy {
     fn only_fills(self) -> bool {
         true
     }
+
     fn read(self, mut into: [u8]) -> usize
         fails IoError
     {
         into.len
     }
+
     fn read_line(self, mut line: String) -> bool
         needs Alloc
         fails IoError

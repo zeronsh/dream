@@ -1,63 +1,63 @@
 error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:103:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:107:5
     |
-103 |     one_further(Outer {}, xs)
+107 |     one_further(Outer {}, xs)
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:104:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:108:5
     |
-104 |     one_further(Counts {}, xs)
+108 |     one_further(Counts {}, xs)
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:105:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:109:5
     |
-105 |     at_once(Counts {}, xs)
+109 |     at_once(Counts {}, xs)
     |     ^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:106:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:110:5
     |
-106 |     unmarked(Counts {}, xs)
+110 |     unmarked(Counts {}, xs)
     |     ^^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: a value of type `Chain<u8>` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:107:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:111:5
     |
-107 |     without_end(Chain { item: [0u8; 0] }, xs)
+111 |     without_end(Chain { item: [0u8; 0] }, xs)
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `Chain<u8>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: `seen` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:113:5
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:117:5
     |
-113 |     xs.par_each(|x| (pair.0)(x))
+117 |     xs.par_each(|x| (pair.0)(x))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
-
-error[E0518]: `seen` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:114:5
-    |
-114 |     xs.par_each(pair.0)
-    |     ^^^^^^^^^^^^^^^^^^^
-    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
-
-error[E0518]: `seen` cannot be shared by several threads
-   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:116:5
-    |
-116 |     xs.par_each(|x| (holder.run)())
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0518]: `seen` cannot be shared by several threads
    --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:118:5
     |
-118 |     xs.par_each(|x| { if perhaps is Some(f) { f(x) } })
+118 |     xs.par_each(pair.0)
+    |     ^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:120:5
+    |
+120 |     xs.par_each(|x| (holder.run)())
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:122:5
+    |
+122 |     xs.par_each(|x| { if perhaps is Some(f) { f(x) } })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `Ref<u64>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 

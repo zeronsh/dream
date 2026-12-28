@@ -48,27 +48,32 @@ pub struct FakeTime {
 
 impl World {
     pub fn seed(self) -> u64 { self.seed }
+
     pub fn roll(self, sides: u64) -> u64
         requires sides > 0
         ensures result < sides
     {
         roll_at(self.dice, sides)
     }
+
     pub fn chance(self, p: f64) -> bool { chance_at(self.dice, p) }
     pub fn dice(self) -> Dice { Dice { at: self.dice } }
     pub fn tasks(self) -> TaskIo { TaskIo.by_chance(self.dice) }
     pub fn clock(self) -> FakeTime { FakeTime {} }
     pub fn random(self) -> Random { Random.new(self.seed ^ 0x5bd1_e995_9e37_79b9) }
+
     pub fn disk(self, wear: Wear = Wear {}) -> FakeDisk
         needs Alloc
     {
         FakeDisk.driven_by(self.dice, wear)
     }
+
     pub fn net(self, weather: Weather = Weather.ROUGH) -> FakeNet
         needs Alloc
     {
         FakeNet.driven_by(self.dice, weather)
     }
+
     pub fn machine(self, net: FakeNet, ip: Ip, wear: Wear = Wear {}) -> Machine
         needs Alloc
     {
@@ -84,11 +89,13 @@ pub struct Machine {
 
 impl Machine {
     pub fn files(self) -> FakeFiles { self.disk.files() }
+
     pub fn host(self) -> FakeNetHandler
         needs Alloc
     {
         self.net.host(self.ip)
     }
+
     pub fn until_power_fails<T, E>(
         self,
         within: Duration,
@@ -177,11 +184,13 @@ impl Clock for FakeTime {
     {
         Io.now()
     }
+
     fn time(self) -> Time
         needs Io
     {
         self.start.after(nanos(Io.now().nanos as i64))
     }
+
     fn pause(self, wait: Duration)
         needs Io
     {

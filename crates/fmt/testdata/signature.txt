@@ -25,6 +25,7 @@ pub fn a_function_with_a_long_name<T: Ord>(
 trait A {
     fn a(self)
         needs X
+
     fn b()
 }
 

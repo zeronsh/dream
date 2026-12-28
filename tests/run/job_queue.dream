@@ -5,6 +5,7 @@ use std.time.Duration
 
 trait Job: Json + Owned {
     type Answer: Owned
+
     fn work(self, attempt: u32) -> Self.Answer
         needs Io, Alloc
         fails Again
@@ -27,6 +28,7 @@ struct Queue<J: Job> {
 
 trait Place {
     type Item
+
     fn put(self, move item: Self.Item)
         needs Io, Alloc
         fails SendError
@@ -34,6 +36,7 @@ trait Place {
 
 impl<J: Job> Place for Queue<J> {
     type Item = J
+
     fn put(self, move item: J)
         needs Io, Alloc
         fails SendError
@@ -66,6 +69,7 @@ impl<J: Job> Queue<J> {
     {
         Queue { waiting: Channel.new(room), finished: Channel.new(room), retries }
     }
+
     fn serve(self)
         needs Io, Alloc
         fails SendError
@@ -90,6 +94,7 @@ struct Count { text: String, failing: u32 }
 
 impl Job for Count {
     type Answer = Vec<String>
+
     fn work(self, attempt: u32) -> Vec<String>
         needs Io, Alloc
         fails Again

@@ -69,6 +69,7 @@ impl Hands {
             _ => {}
         }
     }
+
     fn press(mut self, p: Pointer, button: Button) {
         if p.tool == Mouse {
             self.mouse = Some((p.x, p.y))
@@ -82,6 +83,7 @@ impl Hands {
             self.third = p.id
         }
     }
+
     fn release(mut self, p: Pointer, button: Button) {
         if p.tool == Mouse {
             if button == Right { self.dashes = false } else { self.fires = false }
@@ -94,6 +96,7 @@ impl Hands {
             self.third = 0
         }
     }
+
     fn step(self, frame: Frame, pad: Option<Gamepad>) -> Step {
         var (x, y) = (0.0f32, 0.0f32)
         var acts = 0u8

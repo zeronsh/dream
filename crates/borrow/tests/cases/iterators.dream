@@ -217,6 +217,7 @@ struct Heap<T> { items: Vec<T> }
 
 impl<T> Heap<T> {
     fn iter(self) -> Iter<view T> { for x in self.items { yield x } }
+
     fn into_iter(move self) -> Iter<T> {
         var all = move self
         while all.items.pop() is Some(x) { yield x }
@@ -237,6 +238,7 @@ impl Heap<String> {
     {
         self.iter().map(|s| s.len).collect()
     }
+
     fn e0504_collected_views(self) -> Vec<str>
         needs Alloc
     {

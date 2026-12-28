@@ -15,15 +15,20 @@ use http.websocket.{SocketSettings, connect}
 foreign "./later.js" {
     fn later(ms: i32, answer: f64) -> f64
         needs Io
+
     fn wide_later(ms: i32, answer: i64) -> i64
         needs Io
+
     fn unsigned_later(answer: u32) -> u32
         needs Io
+
     fn nothing_later(ms: i32)
         needs Io
+
     fn fails_later(ms: i32) -> i32
         needs Io
         fails Thrown
+
     fn text_later(text: str) -> i32
         needs Io
 }

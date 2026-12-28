@@ -16,21 +16,25 @@ pub trait Iter<T> {
     fn map<U>(move self, f: fn(move T) -> U) -> Iter<U> {
         for x in move self { yield f(move x) }
     }
+
     fn filter(move self, keep: fn(T) -> bool) -> Iter<T> {
         for x in move self {
             if keep(x) { yield x }
         }
     }
+
     fn filter_map<U>(move self, f: fn(move T) -> Option<U>) -> Iter<U> {
         for x in move self {
             if f(move x) is Some(y) { yield y }
         }
     }
+
     fn flat_map<U, I: Iter<U>>(move self, f: fn(move T) -> I) -> Iter<U> {
         for x in move self {
             for y in f(move x) { yield y }
         }
     }
+
     fn take(move self, count: usize) -> Iter<T> {
         var left = count
         if left == 0 { return }
@@ -40,18 +44,21 @@ pub trait Iter<T> {
             if left == 0 { break }
         }
     }
+
     fn skip(move self, count: usize) -> Iter<T> {
         var left = count
         for x in move self {
             if left == 0 { yield x } else { left -= 1 }
         }
     }
+
     fn take_while(move self, keep: fn(T) -> bool) -> Iter<T> {
         for x in move self {
             if !keep(x) { break }
             yield x
         }
     }
+
     fn skip_while(move self, drop: fn(T) -> bool) -> Iter<T> {
         var dropping = true
         for x in move self {
@@ -60,6 +67,7 @@ pub trait Iter<T> {
             yield x
         }
     }
+
     @checked
     fn step_by(move self, step: usize) -> Iter<T>
         requires step > 0
@@ -73,6 +81,7 @@ pub trait Iter<T> {
             wait -= 1
         }
     }
+
     fn enumerate(move self) -> Iter<(usize, T)> {
         var i = 0usize
         for x in move self {
@@ -80,10 +89,12 @@ pub trait Iter<T> {
             i += 1
         }
     }
+
     fn chain(move self, move other: Iter<T>) -> Iter<T> {
         for x in move self { yield x }
         for x in move other { yield x }
     }
+
     fn zip<U>(move self, move other: Iter<U>) -> Iter<(T, U)> {
         var rest = move other
         for x in move self {
@@ -91,12 +102,14 @@ pub trait Iter<T> {
             yield (move x, move y)
         }
     }
+
     fn inspect(move self, look: fn(T)) -> Iter<T> {
         for x in move self {
             look(x)
             yield x
         }
     }
+
     fn scan<S, U>(move self, move state: S, f: fn(mut S, move T) -> Option<U>) -> Iter<U> {
         var current = move state
         for x in move self {
@@ -104,6 +117,7 @@ pub trait Iter<T> {
             yield y
         }
     }
+
     fn dedup(move self) -> Iter<T>
         where T: Eq + Copy
     {
@@ -114,6 +128,7 @@ pub trait Iter<T> {
             yield x
         }
     }
+
     fn peekable(move self) -> Peekable<T, Self> {
         Peekable { inner: move self, held: None, done: false }
     }
@@ -123,20 +138,24 @@ pub trait Iter<T> {
         for _ in move self { n += 1 }
         n
     }
+
     fn each(move self, f: fn(move T)) {
         for x in move self { f(move x) }
     }
+
     fn fold<A>(move self, move start: A, f: fn(move A, move T) -> A) -> A {
         var acc = move start
         for x in move self { acc = f(move acc, move x) }
         acc
     }
+
     fn reduce(move self, f: fn(move T, move T) -> T) -> Option<T> {
         var it = move self
         var acc = it.next()?
         for x in move it { acc = f(move acc, move x) }
         Some(move acc)
     }
+
     fn sum(move self) -> T
         where T: Num
     {
@@ -144,6 +163,7 @@ pub trait Iter<T> {
         for x in move self { total = total + x }
         total
     }
+
     fn product(move self) -> T
         where T: Num
     {
@@ -151,6 +171,7 @@ pub trait Iter<T> {
         for x in move self { total = total * x }
         total
     }
+
     fn min(move self) -> Option<T>
         where T: Ord
     {
@@ -161,6 +182,7 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn max(move self) -> Option<T>
         where T: Ord
     {
@@ -171,6 +193,7 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn min_by_key<K: Ord>(move self, key: fn(T) -> K) -> Option<T> {
         var it = move self
         var best = it.next()?
@@ -184,6 +207,7 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn max_by_key<K: Ord>(move self, key: fn(T) -> K) -> Option<T> {
         var it = move self
         var best = it.next()?
@@ -197,6 +221,7 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn min_by(move self, order: fn(T, T) -> Ordering) -> Option<T> {
         var it = move self
         var best = it.next()?
@@ -205,6 +230,7 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn max_by(move self, order: fn(T, T) -> Ordering) -> Option<T> {
         var it = move self
         var best = it.next()?
@@ -213,24 +239,28 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+
     fn any(move self, test: fn(T) -> bool) -> bool {
         for x in move self {
             if test(x) { return true }
         }
         false
     }
+
     fn all(move self, test: fn(T) -> bool) -> bool {
         for x in move self {
             if !test(x) { return false }
         }
         true
     }
+
     fn find(move self, test: fn(T) -> bool) -> Option<T> {
         for x in move self {
             if test(x) { return Some(move x) }
         }
         None
     }
+
     fn position(move self, test: fn(T) -> bool) -> Option<usize> {
         var i = 0usize
         for x in move self {
@@ -239,18 +269,22 @@ pub trait Iter<T> {
         }
         None
     }
+
     fn first(move self) -> Option<T> {
         for x in move self { return Some(move x) }
         None
     }
+
     fn last(move self) -> Option<T> {
         var held: Option<T> = None
         for x in move self { held = Some(move x) }
         held
     }
+
     fn nth(move self, index: usize) -> Option<T> {
         self.skip(index).first()
     }
+
     fn contains(move self, wanted: T) -> bool
         where T: Eq
     {
@@ -259,6 +293,7 @@ pub trait Iter<T> {
         }
         false
     }
+
     fn cmp(move self, move other: Iter<T>) -> Ordering
         where T: Ord
     {
@@ -270,6 +305,7 @@ pub trait Iter<T> {
         }
         if rest.next() is Some(_) { Less } else { Equal }
     }
+
     fn eq(move self, move other: Iter<T>) -> bool
         where T: Eq
     {
@@ -279,6 +315,7 @@ pub trait Iter<T> {
         }
         rest.next() is None
     }
+
     fn is_sorted(move self) -> bool
         where T: Ord
     {
@@ -291,6 +328,7 @@ pub trait Iter<T> {
         }
         true
     }
+
     @checked
     fn chunks(move self, size: usize) -> Iter<Vec<T>>
         needs Alloc
@@ -303,6 +341,7 @@ pub trait Iter<T> {
         }
         if held.len > 0 { yield held }
     }
+
     fn join(move self, separator: str) -> String
         needs Alloc
         where T: Display
@@ -316,6 +355,7 @@ pub trait Iter<T> {
         }
         text
     }
+
     fn collect(move self) -> Vec<T>
         needs Alloc
     {
@@ -323,6 +363,7 @@ pub trait Iter<T> {
         for x in move self { v.push(move x) }
         v
     }
+
     fn partition(move self, test: fn(T) -> bool) -> (Vec<T>, Vec<T>)
         needs Alloc
     {
@@ -361,6 +402,7 @@ impl<T, I: Iter<T>> Peekable<T, I> {
         }
         self.held.as_view()
     }
+
     pub fn next_if(mut self, test: fn(T) -> bool) -> Option<T> {
         match self.peek() {
             Some(x) if test(x) => self.held.take()

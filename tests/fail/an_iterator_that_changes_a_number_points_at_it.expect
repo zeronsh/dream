@@ -1,16 +1,16 @@
 error[E0510]: `it` has already started and cannot move
-  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:17:5
+  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:19:5
    |
-17 |     it
+19 |     it
    |     ^^
    = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 error[E0504]: the result would point into `c`, which ends here
-  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:23:5
+  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:27:5
    |
-22 |     var c = 1u64
+26 |     var c = 1u64
    |         - local variable
-23 |     counts(mut c)
+27 |     counts(mut c)
    |     ^^^^^^^^^^^^^
    |                |
    |                borrowed here

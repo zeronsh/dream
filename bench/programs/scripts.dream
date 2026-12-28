@@ -197,6 +197,7 @@ impl Scene {
             }
         }
     }
+
     fn deliver(mut self, now: f32) {
         for at in 0..self.inbox.count {
             let Message { to, event } = self.inbox.items[at]
@@ -253,6 +254,7 @@ impl Scene {
         }
         self.inbox.count = 0
     }
+
     fn frame(mut self, now: f32) {
         swap(mut self.inbox, mut self.outbox)
         self.deliver(now)

@@ -51,6 +51,7 @@ impl Copy for Guards {}
 
 impl Guards {
     pub fn all() -> Guards { Guards { are_set: true } }
+
     @raw
     pub fn none() -> Guards { Guards { are_set: false } }
 }
@@ -668,6 +669,7 @@ impl Lines {
     {
         int_to_ptr<Handlers>(self.handlers)
     }
+
     @parallel
     @keeps
     pub fn on<const LINE: u32>(mut self, handler: fn()) {
@@ -691,6 +693,7 @@ impl Lines {
         self.held().place().count = count + 1
         held_back(|| set_line(LINE, interrupt_addr(call, LINE), environment))
     }
+
     fn keep(self, from: usize, bytes: usize) -> usize {
         let words = (bytes + 7) / 8
         let used = self.held().peek().used
@@ -702,6 +705,7 @@ impl Lines {
         self.held().place().used = used + words
         to.address()
     }
+
     pub fn let_through(self) { let_through() }
 }
 
@@ -790,11 +794,14 @@ impl Bell {
         rings.store(0)
         Bell { rings }
     }
+
     pub fn ring(self) {
         atomic_add(self.rings, 1u32)
         atomic_store(addr_of(state().place().rung), 1u32)
     }
+
     pub fn take(self) -> u32 { atomic_xchg(self.rings, 0u32) }
+
     pub fn wait(self) -> u32
         needs Io
         fails Cancelled
@@ -828,6 +835,7 @@ impl<T: Owned> Held<T> {
         room.store(Room { busy: false, value: move value })
         Held { room }
     }
+
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
     {

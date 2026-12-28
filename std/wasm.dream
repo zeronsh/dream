@@ -10,6 +10,7 @@ const PAGE: usize = 65536
 const MOST_PAGES: usize = 65535
 const STEP: usize = 4096
 const HEADER: usize = 64
+
 @internal
 pub const USED_PLACE: usize = 2
 
@@ -35,6 +36,7 @@ const LAST_STACK: usize = 16384
 const MESSAGE_WORD: usize = 224
 const ROOM_FOR_MESSAGES: usize = 65536
 const TOLD_WORD: usize = 225
+
 @internal
 pub const LEFT_OVER: usize = 131072
 
@@ -617,7 +619,9 @@ impl Letters {
         self.at.add(self.len).copy_from(slice_ptr(bytes), n)
         self.len +%= n
     }
+
     fn text(mut self, text: str) { self.put(str_bytes(text)) }
+
     fn number(mut self, x: u32) {
         if x >= 10 { self.number(x / 10) }
         let digit = [b'0' + (x % 10) as u8]

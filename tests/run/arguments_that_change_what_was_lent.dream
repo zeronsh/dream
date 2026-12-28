@@ -18,10 +18,12 @@ fn shelf() -> Shelf
 impl Shelf {
     @noinline
     fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn trio(self, n: u32) -> view Trio {
         if n < 2 { self.trios[n as usize] } else { Trio { all: [big(n), big(n + 1), big(n + 2)] } }
     }
+
     @noinline
     fn change(mut self, n: u32) -> u32 {
         self.bigs[n as usize] = big(90)
@@ -70,6 +72,7 @@ fn a_length_changes_it(mut s: Shelf) -> u32 {
 }
 
 fn one_more(n: u32) -> u32 { n + 1 }
+
 @noinline
 fn doubled(b: Big) -> u32 { b.k * 2 }
 

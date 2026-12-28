@@ -57,15 +57,18 @@ impl Field {
     pub fn low(self) -> usize { min(self.from, self.to) }
     pub fn high(self) -> usize { max(self.from, self.to) }
     pub fn selected(self) -> str { self.text[self.low()..self.high()] }
+
     pub fn shown(self) -> String
         needs Alloc
     {
         if self.composing.is_empty() { return self.text.clone() }
         "{self.text[..self.low()]}{self.composing}{self.text[self.high()..]}"
     }
+
     pub fn caret(self) -> usize {
         if self.composing.is_empty() { self.to } else { self.low() + self.caret_in }
     }
+
     pub fn put(mut self, words: str)
         needs Alloc
     {
@@ -76,6 +79,7 @@ impl Field {
         self.composing.clear()
         self.caret_in = 0
     }
+
     pub fn set(mut self, words: str)
         needs Alloc
     {
@@ -83,11 +87,13 @@ impl Field {
         self.to = self.text.len
         self.put(words)
     }
+
     fn go(mut self, at: usize, selects: bool) -> Change {
         self.to = at
         if !selects { self.from = at }
         Looks
     }
+
     fn delete_to(mut self, at: usize) -> Change
         needs Alloc
     {
@@ -96,6 +102,7 @@ impl Field {
         self.put("")
         Words
     }
+
     fn edit(mut self, what: Edit, selects: bool) -> Change
         needs Alloc
     {
@@ -124,6 +131,7 @@ impl Field {
             Tab | BackTab | Copy | Cut | Paste | Undo | Redo => Wants(what)
         }
     }
+
     pub fn take(mut self, event: Event) -> Change
         needs Alloc
     {

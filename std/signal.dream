@@ -21,13 +21,18 @@ pub linear struct Watched {
 pub service Signals {
     fn watch(signals: [Signal]) -> Watched
         fails IoError
+
     fn next(watched: Watched) -> Signal
         fails IoError
+
     fn unwatch(move watched: Watched)
+
     @internal
     fn insist(watched: Watched, signal: Signal, grace: Duration) -> usize
+
     @internal
     fn relent(insisting: usize)
+
     fn until_stopped<T, E>(
         body: once fn() -> T fails E,
         grace: Duration = seconds(10),
@@ -87,6 +92,7 @@ impl Signals for OsSignals {
         let fd = check(sys.watch_signals(mask))?
         Watched { signals: mask, fd: fd as i32 }
     }
+
     fn next(self, watched: Watched) -> Signal
         fails IoError
     {
@@ -100,11 +106,13 @@ impl Signals for OsSignals {
             }
         }
     }
+
     fn unwatch(self, move watched: Watched) {
         let Watched { signals, fd } = move watched
         sys.answer_signals_as_usual(signals)
         close_file(fd)
     }
+
     fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize {
         let (nanos, number) = (max(grace.nanos, 1) as u64, signal.number() as usize)
         if on_macos() {
@@ -115,6 +123,7 @@ impl Signals for OsSignals {
         sys.let_signals_end(watched.signals)
         timer
     }
+
     fn relent(self, insisting: usize) {
         if on_macos() { never_mind(insisting) } else { sys.stop_waiting_for_end(insisting) }
     }
@@ -130,11 +139,13 @@ impl FakeSignals {
     {
         FakeSignals { sent: Channel.new(64) }
     }
+
     pub fn send(self, signal: Signal)
         needs Io
     {
         self.sent.send(signal) else {}
     }
+
     pub fn handler(self) -> FakeSignalsHandler { FakeSignalsHandler { signals: self } }
 }
 
@@ -148,6 +159,7 @@ impl Signals for FakeSignalsHandler {
     {
         Watched { signals: mask_of(signals)? }
     }
+
     fn next(self, watched: Watched) -> Signal
         needs Io
         fails IoError
@@ -157,6 +169,7 @@ impl Signals for FakeSignalsHandler {
             if watched.signals >> (signal.number() - 1) as u32 & 1 != 0 { return signal }
         }
     }
+
     fn unwatch(self, move watched: Watched) { let Watched { .. } = move watched }
     fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize { 0 }
     fn relent(self, insisting: usize) {}

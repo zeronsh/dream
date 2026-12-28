@@ -24,10 +24,12 @@ impl Account {
             Refused(_) => self.refused += 1
         }
     }
+
     pub fn deposit(mut self, amount: u64) -> u64 {
         self.apply(Deposited(amount))
         self.balance
     }
+
     pub fn withdraw(mut self, amount: u64) -> Result<u64, No> {
         if amount > self.balance {
             self.apply(Refused(amount))
@@ -36,6 +38,7 @@ impl Account {
         self.apply(Withdrawn(amount))
         Ok(self.balance)
     }
+
     pub fn balance(self) -> u64 { self.balance }
 }
 

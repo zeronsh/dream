@@ -12,6 +12,7 @@ impl Source {
         let line = self.text[..self.at].count("\n") + 1
         MacroError { msg: "{self.file}:{line}: {why}", span: self.span }
     }
+
     comptime fn until(mut self, end: str) -> str
         fails MacroError
     {

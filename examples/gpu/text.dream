@@ -7,6 +7,7 @@ foreign "CoreFoundation.framework" {
     type CFString
     let kCFStringTransformToLatin: ptr<CFString>
     let kCFStringTransformStripCombiningMarks: ptr<CFString>
+
     fn CFStringTransform(
         text: view NSMutableString,
         range: ptr<u8>?,

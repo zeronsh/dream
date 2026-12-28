@@ -16,6 +16,7 @@ impl Ball {
             y_vel: random.next() % 300 - 150
         }
     }
+
     fn bounce(mut self) -> bool {
         let (x_limit, y_limit) = (500, 500)
         var bounced = false

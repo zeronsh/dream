@@ -29,6 +29,7 @@ impl Ledger {
     {
         Ledger { note: "" }
     }
+
     fn apply(mut self, event: Entry)
         needs Alloc
     {
@@ -46,8 +47,10 @@ impl Ledger {
             }
         }
     }
+
     fn alarm(self) -> Option<Time> { self.due }
     fn ring(mut self) { self.apply(Rang) }
+
     pub fn add(mut self) -> u64
         needs Alloc, Clock
     {
@@ -56,6 +59,7 @@ impl Ledger {
         if line % 7 == 0 { self.apply(WillRing(Clock.time().after(millis(5)))) }
         line
     }
+
     pub fn lines(self) -> u64 {
         let line = self.lines
         if self.sum != line * (line + 1) / 2 * 3 { panic("the sum of {line} lines is {self.sum}") }

@@ -8,11 +8,14 @@ impl S {
     {
         S { all: [1; n] }
     }
+
     fn seen(self) -> usize { self.all.len }
+
     fn step(mut self) -> usize {
         self.id += 1
         self.id
     }
+
     fn grow(mut self) -> usize
         needs Alloc
     {

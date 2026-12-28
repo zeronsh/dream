@@ -12,6 +12,7 @@ fn alone<T>(move x: T) -> Iter<T> { yield move x }
 fn two<T>(move x: T, move y: T) -> Iter<T> { yield move x; yield move y }
 fn held(move h: Held) -> Iter<Held> { yield move h }
 fn longer(move x: Vec<u64>, k: usize) -> Iter<usize> { if k > 2 { yield x.len }; yield k }
+
 @noinline
 fn drops<T>(move it: Iter<T>, n: usize) -> usize { n }
 
@@ -137,6 +138,7 @@ fn long_rows(move v: Vec<Vec<u64>>) -> Iter<Vec<u64>> { v.into_iter().filter(|x|
 fn numbers(move v: Vec<u64>) -> Iter<u64> { v.into_iter().map(|x| x + 1) }
 fn from_there(move v: Vec<Vec<u64>>, k: usize) -> Iter<Vec<u64>> { rows(move v).skip(k) }
 fn single<T>(move x: T) -> Iter<T> { [move x].into_iter() }
+
 @noinline
 fn count<T>(move it: Iter<T>) -> usize { var n = 0usize; for x in it { n += 1 }; n }
 

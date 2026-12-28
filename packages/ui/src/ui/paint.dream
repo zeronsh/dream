@@ -170,7 +170,9 @@ impl Color {
             alpha
         }
     }
+
     pub fn fade(self, by: f32) -> Color { Color { alpha: self.alpha * by, ..self } }
+
     fn numbers(self) -> [f32; 4] {
         [self.red * self.alpha, self.green * self.alpha, self.blue * self.alpha, self.alpha]
     }
@@ -333,7 +335,9 @@ impl Sheet {
         self.row = max(self.row, height + 1)
         Some(at)
     }
+
     fn can_grow(self) -> bool { self.is_full && self.side < LARGEST_SIDE }
+
     fn close(move self)
         needs Foreign
     {
@@ -365,6 +369,7 @@ impl Painter {
             scale: 1.0
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -373,6 +378,7 @@ impl Painter {
         letters.close()
         pictures.close()
     }
+
     pub fn begin(mut self, gpu: Gpu, size: Size, scale: f64)
         needs Foreign, Alloc
     {
@@ -393,11 +399,13 @@ impl Painter {
         self.batches.clear()
         self.batches.push(Batch { from: 0, area: None })
     }
+
     pub fn clip(mut self, area: Area?)
         needs Alloc
     {
         self.batches.push(Batch { from: self.quads.len, area })
     }
+
     pub fn fill(mut self, area: Area, look: Look)
         needs Alloc
     {
@@ -412,6 +420,7 @@ impl Painter {
             soft: (look.soft * k) as f32
         })
     }
+
     pub fn text(mut self, fonts: Fonts, line: Line, at: Place, color: Color)
         needs Foreign, Alloc
     {
@@ -477,6 +486,7 @@ impl Painter {
             })
         }
     }
+
     pub fn finish(self, mut pass: Pass) -> bool
         needs Foreign
     {

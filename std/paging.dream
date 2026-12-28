@@ -292,10 +292,13 @@ impl Mapped {
         map(at, from, len, Data)
         Mapped { at, from, len }
     }
+
     pub fn bytes(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.len) }
+
     pub fn bytes_mut(mut self) -> mut [u8] {
         mut_slice_from_raw(int_to_ptr<u8>(self.at), self.len)
     }
+
     pub fn unmap(move self) {
         let Mapped { at, from, len } = move self
         map(at, at, len, Nothing)

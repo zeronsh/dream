@@ -1,6 +1,7 @@
 struct Row { f: move fn(i64) -> i64 }
 fn first(xs: Vec<Row>) -> view Row { xs[0] }
 fn pick(xs: Vec<Row>) -> view (move fn(i64) -> i64) { xs[1].f }
+
 fn main()
     needs Alloc, Out
 {

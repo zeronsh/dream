@@ -1,6 +1,7 @@
 const LOW: i32 = -2147483648
 const A: usize = 7
 struct Of<const N: i32> { x: i32 }
+
 impl<const N: i32> Of<N> {
     fn n(self) -> i32 { N }
 }

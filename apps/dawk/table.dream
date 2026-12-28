@@ -87,12 +87,15 @@ fn as_short(k: i64) -> i64 { k ^ 0x5bd1_e995_7f4a_7c15 }
 impl Entry {
     @inline
     fn is_whole(self, k: i64) -> bool { self.key == k && self.state == Whole }
+
     @inline
     fn is_short(self, k: i64) -> bool { self.key == k && self.state == Short }
+
     @inline
     fn is_word(self, texts: Texts, word: [u8]) -> bool {
         self.state == Word && texts.get(self.key as u32) == word
     }
+
     fn hash_again(self, texts: Texts, mut h: Hasher) {
         match self.state {
             Word => h.bytes(texts.get(self.key as u32))
@@ -108,6 +111,7 @@ impl Table {
         let at = self.index.find(k, |n| self.entries[n].is_whole(k))?
         Some(at as usize)
     }
+
     @inline
     fn find_word(self, texts: Texts, word: [u8]) -> Option<usize> {
         let at = if short_key(word) is Some(k) {
@@ -117,6 +121,7 @@ impl Table {
         }
         Some(at as usize)
     }
+
     pub fn len(self) -> usize { self.live }
 
     @inline
@@ -129,6 +134,7 @@ impl Table {
             None => Absent
         }
     }
+
     @inline
     pub fn get_word(self, texts: Texts, word: [u8]) -> Cell {
         match self.find_word(texts, word) {
@@ -136,6 +142,7 @@ impl Table {
             None => Absent
         }
     }
+
     @inline
     pub fn place_whole(mut self, texts: Texts, k: i64) -> usize
         needs Alloc
@@ -150,6 +157,7 @@ impl Table {
         }
         self.place_far(texts, k)
     }
+
     @noinline
     fn place_far(mut self, texts: Texts, k: i64) -> usize
         needs Alloc
@@ -165,6 +173,7 @@ impl Table {
         }
         self.add(texts, Entry { value: Empty, key: k, state: Whole }) | FAR
     }
+
     fn gather(mut self)
         needs Alloc
     {
@@ -178,11 +187,13 @@ impl Table {
             self.gone += 1
         }
     }
+
     @inline
     pub fn find_place(self, texts: Texts, word: [u8]) -> Option<usize> {
         let at = self.find_word(texts, word) else { return None }
         Some(at | FAR)
     }
+
     @inline
     pub fn place_word(mut self, mut texts: Texts, word: [u8]) -> usize
         needs Alloc
@@ -195,6 +206,7 @@ impl Table {
         let key = texts.make(word)
         self.add(texts, Entry { value: Empty, key: key as i64, state: Word }) | FAR
     }
+
     @noinline
     fn add(mut self, texts: Texts, e: Entry) -> usize
         needs Alloc
@@ -205,6 +217,7 @@ impl Table {
         self.index.insert(at as u32, |n, mut h| self.entries[n].hash_again(texts, mut h))
         at
     }
+
     fn close_ranks(mut self, texts: Texts)
         needs Alloc
     {
@@ -215,10 +228,12 @@ impl Table {
             self.index.insert(at as u32, |n, mut h| self.entries[n].hash_again(texts, mut h))
         }
     }
+
     @inline
     pub fn at(self, place: usize) -> Cell {
         if place & FAR == 0 { self.dense[place] } else { self.entries[place & ~FAR].value }
     }
+
     @inline
     pub fn put(mut self, place: usize, value: Cell) {
         if place & FAR == 0 {
@@ -227,6 +242,7 @@ impl Table {
             self.entries[place & ~FAR].value = value
         }
     }
+
     pub fn remove_whole(mut self, mut texts: Texts, k: i64) {
         let i = (k -% 1) as usize
         if i < self.dense.len {
@@ -240,6 +256,7 @@ impl Table {
         let at = self.index.remove(k, |n| self.entries[n].is_whole(k)) else { return }
         self.forget(mut texts, at as usize)
     }
+
     pub fn remove_word(mut self, mut texts: Texts, word: [u8]) {
         let at = if short_key(word) is Some(k) {
             self.index.remove(as_short(k), |n| self.entries[n].is_short(k))
@@ -248,6 +265,7 @@ impl Table {
         } else { return }
         self.forget(mut texts, at as usize)
     }
+
     fn forget(mut self, mut texts: Texts, at: usize) {
         let e = self.entries[at]
         texts.drop_cell(e.value)
@@ -262,6 +280,7 @@ impl Table {
             self.gone = 0
         }
     }
+
     pub fn clear(mut self, mut texts: Texts) {
         for c in self.dense { texts.drop_cell(c) }
         for e in self.entries {
@@ -274,6 +293,7 @@ impl Table {
         self.live = 0
         self.gone = 0
     }
+
     pub fn keys(self, mut into: Vec<Cell>, mut texts: Texts)
         needs Alloc
     {
@@ -298,6 +318,7 @@ impl Table {
             }
         }
     }
+
     pub fn values(self, mut into: Vec<Cell>)
         needs Alloc
     {

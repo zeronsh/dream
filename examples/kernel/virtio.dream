@@ -48,6 +48,7 @@ impl Device {
             InMemory(s) => s.status.write(status)
         }
     }
+
     fn agree(self) {
         const NAMES_ITSELF: u32 = 1 << 5
         const VERSION_1: u32 = 1
@@ -66,6 +67,7 @@ impl Device {
             }
         }
     }
+
     fn add_queue(self, number: u32, places: [usize; 3]) -> Writes<u16> {
         match self {
             OnPci(c, card) => {
@@ -140,7 +142,9 @@ impl Queue {
             seen: 0
         }
     }
+
     fn buffer(self, id: usize) -> Window { self.buffers.part(id * BUFFER, BUFFER) }
+
     fn give(mut self, id: usize, len: usize, flags: u16) {
         let d = self.rings.descriptors.at(id)
         d.place.write(self.buffer(id).address() as u64)
@@ -152,6 +156,7 @@ impl Queue {
         self.rings.given_count.write(self.given)
         order()
     }
+
     fn take(mut self) -> Option<(usize, usize)> {
         if self.rings.used_count.read() == self.seen { return None }
         order()
@@ -173,9 +178,11 @@ impl Net {
     pub fn on_pci(card: Card) -> Net {
         Net.new(OnPci(card.common.place(0), card), card.config)
     }
+
     pub fn in_memory(window: Window) -> Net {
         Net.new(InMemory(window.place(0)), window.part(0x100, 256))
     }
+
     fn new(device: Device, config: Window) -> Net {
         const SEEN: u32 = 1
         const KNOWN: u32 = 2
@@ -198,6 +205,7 @@ impl Net {
         net.notify(0)
         net
     }
+
     fn notify(self, queue: u32) {
         match self.device {
             OnPci(..) => {
@@ -207,6 +215,7 @@ impl Net {
             InMemory(s) => s.notify.write(queue)
         }
     }
+
     pub fn receive(mut self, mut into: [u8; 2048]) -> Option<usize> {
         let Some((id, len)) = self.incoming.take() else { return None }
         let frame = min(len -| HEADER, BUFFER - HEADER)
@@ -215,10 +224,12 @@ impl Net {
         self.notify(0)
         Some(frame)
     }
+
     pub fn unsent(mut self) -> usize {
         while self.outgoing.take() is Some(_) { self.sent -= 1 }
         self.sent
     }
+
     pub fn send(mut self, frame: [u8]) -> bool {
         if self.unsent() == ENTRIES || frame.len > BUFFER - HEADER { return false }
         let id = self.outgoing.given as usize % ENTRIES

@@ -5,6 +5,7 @@ use std.sys
 @lang("Rand")
 pub service Rand {
     fn next() -> u64
+
     fn below(limit: u64) -> u64
         requires limit > 0
         ensures result < limit
@@ -16,6 +17,7 @@ pub service Rand {
         }
         wide.1
     }
+
     fn between(low: i64, high: i64) -> i64
         requires low <= high
     {
@@ -23,12 +25,15 @@ pub service Rand {
         if span == u64.MAX { return Rand.next() as i64 }
         low +% Rand.below(span + 1) as i64
     }
+
     fn float() -> f64 {
         (Rand.next() >> 11) as f64 * 1.1102230246251565e-16
     }
+
     fn chance(p: f64) -> bool {
         Rand.float() < p
     }
+
     fn normal() -> f64 {
         loop {
             let x = 2.0 * Rand.float() - 1.0
@@ -37,6 +42,7 @@ pub service Rand {
             if s > 0.0 && s < 1.0 { return x * (-2.0 * s.ln() / s).sqrt() }
         }
     }
+
     fn fill(mut bytes: [u8]) {
         var x = 0u64
         for i in 0..bytes.len {
@@ -133,6 +139,7 @@ impl<T> [T] {
     {
         for i in (1..self.len).rev() { self.swap(i, Rand.below(i as u64 + 1) as usize) }
     }
+
     pub fn choose(self) -> Option<view T>
         needs Rand
     {

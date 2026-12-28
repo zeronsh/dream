@@ -4,11 +4,14 @@ enum Said { Of { text: String } }
 
 trait Part {
     type View
+
     fn build(self, n: u32) -> Self.View
         needs Alloc
+
     fn tries(self, n: u32) -> Self.View
         needs Alloc
         fails Said
+
     fn weigh(v: Self.View) -> u64
 }
 
@@ -16,17 +19,20 @@ struct Plain { n: u32 }
 
 impl Part for Plain {
     type View = u32
+
     fn build(self, n: u32) -> u32
         needs Alloc
     {
         self.n +% n
     }
+
     fn tries(self, n: u32) -> u32
         needs Alloc
         fails Said
     {
         checked(n)?
     }
+
     fn weigh(v: u32) -> u64 { v as u64 }
 }
 

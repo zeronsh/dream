@@ -10,6 +10,7 @@ pub struct Dice { state: u64 }
 impl Dice {
     @inline
     pub fn new(me: usize) -> Dice { Dice { state: 88172645463325252 +% me as u64 *% 7919 } }
+
     @inline
     pub fn next(mut self) -> u64 {
         self.state ^= self.state << 13

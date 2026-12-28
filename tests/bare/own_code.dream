@@ -24,6 +24,7 @@ fn product(a: u64, b: u64) -> (u64, u64) {
 }
 
 foreign let count: u64 = 40
+
 @align(4096)
 foreign let table: [u32; 1024] = [0; 1024]
 

@@ -22,6 +22,7 @@ impl Area {
     pub fn of(x: f64, y: f64, width: f64, height: f64) -> Area {
         Area { at: Place { x, y }, size: Size { width, height } }
     }
+
     pub fn has(self, p: Place) -> bool {
         p.x >= self.at.x &&
             p.y >= self.at.y &&

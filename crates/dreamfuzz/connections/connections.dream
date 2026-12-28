@@ -20,6 +20,7 @@ impl Rnd {
         z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
         z ^ (z >> 31)
     }
+
     fn below(mut self, n: usize) -> usize {
         if n == 0 { 0 } else { (self.bits() >> 1) as usize % n }
     }

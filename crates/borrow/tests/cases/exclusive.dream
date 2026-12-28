@@ -15,11 +15,13 @@ impl Bag {
         self.items.push(x)
         self.count += 1
     }
+
     fn add_all(mut self, xs: [u32])
         needs Alloc
     {
         for x in xs { self.add(x) }
     }
+
     fn size(self) -> usize { self.count }
 }
 

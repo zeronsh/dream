@@ -8,6 +8,7 @@ pub enum Kind {
 
 pub service Kinds {
     fn make(kind: Kind) -> u32
+
     fn kind(id: u32) -> Kind
         needs Alloc
 }
@@ -26,6 +27,7 @@ impl Kinds for Interner {
             (all.len - 1) as u32
         }
     }
+
     fn kind(self, id: u32) -> Kind
         needs Alloc
     {

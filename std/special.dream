@@ -52,12 +52,15 @@ impl Pair {
         let u = normal(s.hi, s.lo + t.hi)
         normal(u.hi, u.lo + t.lo)
     }
+
     fn negated(self) -> Pair { Pair { hi: -self.hi, lo: -self.lo } }
     fn minus(self, b: Pair) -> Pair { self.plus(b.negated()) }
+
     fn times(self, b: Pair) -> Pair {
         let p = exact_product(self.hi, b.hi)
         normal(p.hi, p.lo + self.hi * b.lo + self.lo * b.hi)
     }
+
     fn over(self, b: Pair) -> Pair {
         let q = self.hi / b.hi
         let r = self.minus(b.times(whole(q)))
@@ -65,10 +68,12 @@ impl Pair {
         let s = r.minus(b.times(whole(q2)))
         normal(q, q2).plus(whole(s.hi / b.hi))
     }
+
     fn cut(self, k: f64) -> Pair {
         let q = self.hi / k
         normal(q, (q.mul_add(-k, self.hi) + self.lo) / k)
     }
+
     fn scaled(self, n: i64) -> Pair {
         var x = self
         var left = n
@@ -82,8 +87,10 @@ impl Pair {
         }
         x.by(f64.from_bits(((1023 + left) as u64) << 52))
     }
+
     fn by(self, x: f64) -> Pair { Pair { hi: self.hi * x, lo: self.lo * x } }
     fn value(self) -> f64 { self.hi + self.lo }
+
     fn root(self) -> Pair {
         if self.hi <= 0.0 { return ZERO }
         let r = self.hi.sqrt()

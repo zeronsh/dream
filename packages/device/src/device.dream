@@ -22,8 +22,10 @@ pub trait Word {
 impl Word for u8 {
     @inline
     fn of_bits(bits: u64) -> u8 { bits as u8 }
+
     @inline
     fn bits(self) -> u64 { self as u64 }
+
     fn named() -> u64 { u64.MAX }
     fn bytes() -> usize { 1 }
 }
@@ -31,8 +33,10 @@ impl Word for u8 {
 impl Word for u16 {
     @inline
     fn of_bits(bits: u64) -> u16 { bits as u16 }
+
     @inline
     fn bits(self) -> u64 { self as u64 }
+
     fn named() -> u64 { u64.MAX }
     fn bytes() -> usize { 2 }
 }
@@ -40,8 +44,10 @@ impl Word for u16 {
 impl Word for u32 {
     @inline
     fn of_bits(bits: u64) -> u32 { bits as u32 }
+
     @inline
     fn bits(self) -> u64 { self as u64 }
+
     fn named() -> u64 { u64.MAX }
     fn bytes() -> usize { 4 }
 }
@@ -49,8 +55,10 @@ impl Word for u32 {
 impl Word for u64 {
     @inline
     fn of_bits(bits: u64) -> u64 { bits }
+
     @inline
     fn bits(self) -> u64 { self }
+
     fn named() -> u64 { u64.MAX }
     fn bytes() -> usize { 8 }
 }
@@ -109,6 +117,7 @@ impl Window {
         paging.set(first, paging.whole(at + bytes - first), Device)
         Window { at, len: bytes }
     }
+
     @raw
     pub fn claim_ports(first: u16, count: usize) -> Window
         requires agreed()
@@ -117,26 +126,33 @@ impl Window {
         if count > 0x10000 - first as usize { panic("there are 65536 ports") }
         Window { at: IS_PORT | first as usize, len: count }
     }
+
     pub fn of_memory(bytes: usize) -> Window {
         Window { at: map_memory(paging.whole(bytes)), len: bytes }
     }
+
     pub fn len(self) -> usize { self.len }
+
     pub fn address(self) -> usize {
         if self.at & IS_PORT != 0 { return self.at & 0xffff }
         let Some((place, _)) = paging.look_up(self.at) else { panic("a window is gone") }
         place
     }
+
     @inline
     pub fn part(self, from: usize, bytes: usize) -> Window {
         if from > self.len || bytes > self.len - from { outside(from, bytes, self.len) }
         Window { at: self.at + from, len: bytes }
     }
+
     @inline
     pub fn place<P: Registers>(self, from: usize) -> P { P.placed(self.part(from, P.bytes())) }
+
     pub fn copy_from(self, bytes: [u8]) {
         let into = self.part(0, bytes.len)
         for i in 0..bytes.len { write_at(into.at + i, 1, bytes[i] as u64) }
     }
+
     pub fn copy_to(self, mut bytes: [u8]) {
         let from = self.part(0, bytes.len)
         for i in 0..bytes.len { bytes[i] = read_at(from.at + i, 1) as u8 }
@@ -195,18 +211,21 @@ impl<T: Word> Copy for Both<T> {}
 impl<T: Word> Registers for Reads<T> {
     @inline
     fn placed(window: Window) -> Reads<T> { Reads { at: register_in<T>(window) } }
+
     fn bytes() -> usize { T.bytes() }
 }
 
 impl<T: Word> Registers for Writes<T> {
     @inline
     fn placed(window: Window) -> Writes<T> { Writes { at: register_in<T>(window) } }
+
     fn bytes() -> usize { T.bytes() }
 }
 
 impl<T: Word> Registers for Both<T> {
     @inline
     fn placed(window: Window) -> Both<T> { Both { at: register_in<T>(window) } }
+
     fn bytes() -> usize { T.bytes() }
 }
 
@@ -223,8 +242,10 @@ impl<T: Word> Writes<T> {
 impl<T: Word> Both<T> {
     @inline
     pub fn read(self) -> T { T.of_bits(read_at(self.at, T.bytes())) }
+
     @inline
     pub fn write(self, value: T) { write_at(self.at, T.bytes(), value.bits()) }
+
     @inline
     pub fn change(self, work: once fn(mut T)) {
         let before = read_at(self.at, T.bytes())
@@ -245,6 +266,7 @@ impl<P: Registers, const N: usize> Copy for Row<P, N> {}
 impl<P: Registers, const N: usize> Registers for Row<P, N> {
     @inline
     fn placed(window: Window) -> Row<P, N> { Row { window: window.part(0, N * P.bytes()) } }
+
     fn bytes() -> usize { N * P.bytes() }
 }
 

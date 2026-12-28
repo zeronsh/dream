@@ -10,15 +10,18 @@ foreign "expat" {
     fn XML_ParserCreate(encoding: CStr?) -> ptr<Parser>?
     fn XML_ParserFree(parser: ptr<Parser>)
     fn XML_SetUserData(parser: ptr<Parser>, data: ptr<Callback<Event>>)
+
     fn XML_SetElementHandler(
         parser: ptr<Parser>,
         start: foreign fn(ptr<Callback<Event>>, CStr, ptr<CStr?>),
         end: foreign fn(ptr<Callback<Event>>, CStr)
     )
+
     fn XML_SetCharacterDataHandler(
         parser: ptr<Parser>,
         text: foreign fn(ptr<Callback<Event>>, ptr<u8>, i32)
     )
+
     fn XML_Parse(parser: ptr<Parser>, text: [u8], len: i32, is_final: i32) -> Status
     fn XML_GetErrorCode(parser: ptr<Parser>) -> i32
     fn XML_ErrorString(code: i32) -> CStr

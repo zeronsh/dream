@@ -9,6 +9,7 @@ impl G {
         self.kept.push(1);
         "name".to_string().bytes().to_vec()
     }
+
     fn tell(self) -> Vec<u8>
         needs Alloc
     {

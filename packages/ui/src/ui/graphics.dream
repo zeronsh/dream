@@ -97,6 +97,7 @@ impl Gpu {
             Some(Gpu { vulkan: Some(vulkan.Gpu.open()?) })
         }
     }
+
     pub fn name(self) -> String
         needs Foreign, Alloc
     {
@@ -111,6 +112,7 @@ impl Gpu {
             g.name()
         }
     }
+
     pub fn wait(self)
         needs Foreign
     {
@@ -125,6 +127,7 @@ impl Gpu {
             g.wait()
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -148,6 +151,7 @@ impl Gpu {
             g.close()
         }
     }
+
     pub fn pipeline(self, program: Program) -> Pipeline
         needs Foreign, Alloc
         fails Problem
@@ -175,6 +179,7 @@ impl Gpu {
             }
         }
     }
+
     pub fn texture(self, width: usize, height: usize, format: Format = Color) -> Texture
         needs Foreign
     {
@@ -204,6 +209,7 @@ impl Gpu {
             Texture { vulkan: Some(move made) }
         }
     }
+
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
     {
@@ -221,6 +227,7 @@ impl Gpu {
             g.read_texture(t)
         }
     }
+
     pub fn layer(self, window: Window) -> Layer
         needs Foreign, Screen
     {
@@ -235,6 +242,7 @@ impl Gpu {
             Layer { vulkan: Some(g.layer(surface(window))) }
         }
     }
+
     pub fn begin(self) -> Commands from self
         needs Foreign
     {
@@ -336,6 +344,7 @@ impl Texture {
             }
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -382,6 +391,7 @@ impl Layer {
             }
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -434,6 +444,7 @@ impl Commands {
             Pass { vulkan: Some(c.draw(t, clear)) }
         }
     }
+
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
@@ -460,6 +471,7 @@ impl Commands {
             Pass { vulkan: Some(c.draw_picture(p, clear)) }
         }
     }
+
     pub fn send(move self)
         needs Foreign
     {
@@ -483,6 +495,7 @@ impl Commands {
             c.send()
         }
     }
+
     pub fn show(move self, move picture: Picture)
         needs Foreign
     {
@@ -544,6 +557,7 @@ impl Pass {
             }
         }
     }
+
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
     {
@@ -564,6 +578,7 @@ impl Pass {
             }
         }
     }
+
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
@@ -587,6 +602,7 @@ impl Pass {
             }
         }
     }
+
     pub fn only_in(mut self, x: usize, y: usize, width: usize, height: usize)
         needs Foreign
     {
@@ -607,6 +623,7 @@ impl Pass {
             }
         }
     }
+
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
@@ -627,6 +644,7 @@ impl Pass {
             }
         }
     }
+
     pub fn strip(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
@@ -647,6 +665,7 @@ impl Pass {
             }
         }
     }
+
     pub fn end(move self) -> Commands from self
         needs Foreign
     {

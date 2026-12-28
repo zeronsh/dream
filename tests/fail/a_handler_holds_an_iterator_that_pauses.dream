@@ -3,9 +3,11 @@ use std.time.millis
 service Source {
     fn next() -> i64
 }
+
 struct Steps<I: Iter<i64>> {
     of: I
 }
+
 impl<I: Iter<i64>> Source for Steps<I> {
     fn next(mut self) -> i64 { self.of.next().unwrap() }
 }

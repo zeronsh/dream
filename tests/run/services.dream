@@ -1,5 +1,6 @@
 service Log {
     fn warn(msg: str)
+
     fn note(msg: str) {
         Log.warn("note: {msg}")
     }
@@ -8,6 +9,7 @@ service Log {
 service Store {
     fn get(key: u32) -> u32
         fails Missing
+
     fn put(key: u32, value: u32)
 }
 
@@ -49,6 +51,7 @@ impl Store for Table {
         if key >= 4 { fail Missing { key } }
         self.slots[key as usize]
     }
+
     fn put(mut self, key: u32, value: u32) {
         self.slots[key as usize] = value
     }

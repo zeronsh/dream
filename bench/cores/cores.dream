@@ -40,7 +40,7 @@ fn rounds_of_a_micro() -> u64
     var least = i64.MAX
     for _ in 0..20 {
         let start = Clock.now()
-        assert(compute(1_000_000) != 0)
+        assert (compute(1_000_000) != 0)
         least = min(least, Clock.now().since(start).nanos)
     }
     (1_000_000_000 / least) as u64
@@ -81,10 +81,13 @@ fn trip()
     fails Cancelled, SendError
 {
     let (there, back) = (Channel<u64>.new(1), Channel<u64>.new(1))
-    Io.both(|| {
-        for i in 0..TRIPS as u64 { there.send(i)?; back.receive()? }
-        there.close()
-    }, || { while there.receive()? is Some(x) { back.send(x)? } })?
+    Io.both(
+        || {
+            for i in 0..TRIPS as u64 { there.send(i)?; back.receive()? }
+            there.close()
+        },
+        || { while there.receive()? is Some(x) { back.send(x)? } }
+    )?
 }
 
 fn late(micro: u64, cores: usize)
@@ -96,7 +99,7 @@ fn late(micro: u64, cores: usize)
     Io.scope(|mut tasks| {
         for _ in 0..2 * cores {
             tasks.spawn(|| {
-                while over.load() == 0 { assert(compute(3000 * micro) != 0); Io.yield()? }
+                while over.load() == 0 { assert (compute(3000 * micro) != 0); Io.yield()? }
             })
         }
         for i in 0..waited.len {
@@ -136,14 +139,14 @@ fn main(args: [str])
             }
         })
     }
-    if wants("tree") { measure("spawn as a tree", 1 << 16, || { assert(tree(16) == 1 << 16) }) }
+    if wants("tree") { measure("spawn as a tree", 1 << 16, || { assert (tree(16) == 1 << 16) }) }
     if wants("handles") {
         measure("spawn as a tree of handles", 1 << 16, || {
-            assert(tree_of_handles(16) == 1 << 16)
+            assert (tree_of_handles(16) == 1 << 16)
         })
     }
     if wants("halves") {
-        measure("halves down to 64 numbers", 1 << 15, || { assert(halves(0, NUMBERS) != 0) })
+        measure("halves down to 64 numbers", 1 << 15, || { assert (halves(0, NUMBERS) != 0) })
     }
     if wants("switch") {
         measure("switch, times cores", 4 * TURNS, || {
@@ -158,7 +161,7 @@ fn main(args: [str])
     if wants("mixed") {
         measure("few long and many short", 1000, || {
             Io.each((0..MIXED).iter(), 1000, |i| {
-                assert(compute(if i % 100 == 0 { 2000 * micro } else { 5 * micro }) != 0)
+                assert (compute(if i % 100 == 0 { 2000 * micro } else { 5 * micro }) != 0)
             })?
         })?
     }

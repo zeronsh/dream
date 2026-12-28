@@ -3311,6 +3311,7 @@ pub struct ReadyList {
 impl ReadyList {
     pub fn new() -> ReadyList { ReadyList {} }
     pub fn len(self) -> usize { self.count }
+
     pub fn push(mut self, move task: Ready) {
         let Ready { at } = move task
         link(at, 0)
@@ -3318,6 +3319,7 @@ impl ReadyList {
         self.last = at
         self.count += 1
     }
+
     pub fn pop(mut self) -> Option<Ready> {
         let at = self.first
         if at == 0 { return None }
@@ -3339,9 +3341,11 @@ pub struct ReadyHeap {
 impl ReadyHeap {
     pub fn new() -> ReadyHeap { ReadyHeap {} }
     pub fn len(self) -> usize { self.count }
+
     pub fn first(self) -> Option<u64> {
         if self.top == 0 { None } else { Some(mover_at(self.top).peek().key) }
     }
+
     pub fn push(mut self, move task: Ready, key: u64) {
         let Ready { at } = move task
         let m = mover_at(at)
@@ -3352,6 +3356,7 @@ impl ReadyHeap {
         self.top = joined(self.top, at)
         self.count += 1
     }
+
     pub fn pop(mut self) -> Option<Ready> {
         let at = self.top
         if at == 0 { return None }
@@ -3470,16 +3475,19 @@ pub struct Cores {
 
 impl Cores {
     pub fn all() -> Cores { Cores { count: min(cpu_count(), MOST_CORES) } }
+
     pub fn new(count: usize) -> Cores
         requires count > 0
     {
         Cores { count: min(count, MOST_CORES) }
     }
+
     pub fn with_fake_time(count: usize) -> FakeCores
         requires count > 0
     {
         FakeCores { cores: Cores { count: min(count, MOST_CORES), is_virtual: true } }
     }
+
     pub fn ordered_by<O: Order>(move self, move order: O) -> Cores
         needs Alloc
     {
@@ -3501,6 +3509,7 @@ impl FakeCores {
         let cores = Cores { count: min(count, MOST_CORES), is_virtual: true, dice: dice.at }
         FakeCores { cores: move cores }
     }
+
     pub fn ordered_by<O: Order>(move self, move order: O) -> FakeCores
         needs Alloc
     {
@@ -4157,7 +4166,9 @@ impl Model {
     fn worker(self, i: usize) -> ptr<Worker> {
         worker_at(atomic_load(addr_of(shelf_of(self.floor, i).place().holder)))
     }
+
     fn task(self, i: usize) -> usize { self.movers + i * 4096 }
+
     fn close(self, tasks: usize)
         requires lasting(self.floor, 1)
     {

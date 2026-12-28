@@ -11,6 +11,7 @@ impl Log for Console {
     {
         Out.println("{self.prefix}{text}")
     }
+
     fn level(self) -> i32 { 1 }
 }
 
@@ -26,6 +27,7 @@ impl Log for Memory {
         self.lines.push(text.to_string())
         self.count += 1
     }
+
     fn level(self) -> i32 { self.count }
 }
 

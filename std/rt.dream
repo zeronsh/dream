@@ -569,6 +569,7 @@ const MOST_TEST_WORKERS: usize = 64
 const POINTS_FILE: usize = 200
 const RESULTS_FILE: i32 = 201
 const MOST_TEST_OUTPUT: usize = 16384
+
 @internal
 pub const NAME_WORD: usize = 223
 
@@ -1051,6 +1052,7 @@ impl Line {
             }
         }
     }
+
     fn write(mut self, text: str) {
         for (at, c) in text.char_indices() {
             let columns = columns_of(c)
@@ -1062,6 +1064,7 @@ impl Line {
             self.unseen(text[at..at + utf8_len(c)])
         }
     }
+
     fn number(mut self, n: usize) {
         if n >= 10 { self.number(n / 10) }
         if self.left > 0 && self.len < self.bytes.len {
@@ -1108,6 +1111,7 @@ impl Watcher {
         let at = slice_ptr(left).address()
         sys.sleep(at, at)
     }
+
     fn look(mut self, all: Tests) {
         let now = sys.nanos(Steady)
         if now -| self.began < FIRST_WORD || now -| self.drawn < BETWEEN_WORDS { return }
@@ -1149,6 +1153,7 @@ impl Watcher {
         }
         self.draw(all, passed, failed, longest)
     }
+
     fn draw(self, all: Tests, passed: usize, failed: usize, longest: (usize, u64)) {
         var line = Line { left: self.columns -| ROOM_FOR_AN_ECHOED_KEY }
         line.unseen("\r")
@@ -1192,6 +1197,7 @@ impl Watcher {
         line.unseen("\u{1b}[K")
         write_bytes(2, line.bytes[..line.len])
     }
+
     fn wipe(self) { if self.drawn > 0 { write_err(WIPES_THE_LINE) } }
 }
 

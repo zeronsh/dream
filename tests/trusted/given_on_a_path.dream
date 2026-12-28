@@ -25,6 +25,7 @@ impl Block {
         }
         Block { at }
     }
+
     fn mark(mut self, p: ptr<u64>)
         requires lasting(p, 1)
     {
@@ -42,6 +43,7 @@ fn end(p: ptr<u8>)
 
 impl Pair {
     fn count(mut self) { self.n +%= 1 }
+
     fn marked(mut self, turns: usize, p: ptr<u64>, some: bool, more: bool)
         requires lasting(p, 1)
     {
@@ -56,6 +58,7 @@ impl Pair {
         }
         self.count()
     }
+
     fn free_one(mut self, first: bool, both: bool)
         needs Alloc
     {

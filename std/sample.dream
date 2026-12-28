@@ -47,6 +47,7 @@ const CRASHED: usize = 0x5341_4d50_4c45_0007 as usize
 pub trait Sample {
     fn sample(size: usize) -> Self
         needs Alloc, Rand
+
     fn sample_many(size: usize) -> Vec<Self>
         needs Alloc, Rand
     {
@@ -60,11 +61,13 @@ pub trait Sample {
         while Rand.below(often) != 0 { all.push(Self.sample(size / 3)) }
         all
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
         out.push_str("_")
     }
+
     fn write_many(items: [Self], mut out: String)
         needs Alloc
     {
@@ -144,6 +147,7 @@ impl Sample for bool {
     {
         Rand.below(2) == 1
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -157,6 +161,7 @@ impl Sample for () {
     {
         ()
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -178,6 +183,7 @@ impl Sample for char {
         if n < 56 { return LIKELY.chars().nth((n - 32) as usize).or('a') }
         char.from_u32(number(21, false) as u32).or('b')
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -202,6 +208,7 @@ impl Sample for f64 {
         if kind == 5 { return i64.sample(size) as f64 / 1024.0 }
         f64.from_bits(Rand.next())
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -223,6 +230,7 @@ impl Sample for f32 {
         }
         f64.sample(size) as f32
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -239,6 +247,7 @@ impl<T: Sample> Sample for Option<T> {
         }
         if Rand.below(4) == 0 { None } else { Some(T.sample(size)) }
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -259,6 +268,7 @@ impl<T: Sample> Sample for Vec<T> {
     {
         T.sample_many(size)
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -273,6 +283,7 @@ impl<T: Sample, const N: usize> Sample for [T; N] {
         let all = (0..N).iter().map(|_| T.sample(size)).collect()
         int_to_ptr<[T; N]>(slice_ptr(all.leak()).address()).load()
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -289,6 +300,7 @@ impl Sample for String {
         for c in Vec<char>.sample(size) { text.push(c) }
         text
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -303,6 +315,7 @@ impl<A: Sample, B: Sample> Sample for (A, B) {
     {
         (A.sample(size), B.sample(size))
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -320,6 +333,7 @@ impl<A: Sample, B: Sample, C: Sample> Sample for (A, B, C) {
     {
         (A.sample(size), B.sample(size), C.sample(size))
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -339,6 +353,7 @@ impl<A: Sample, B: Sample, C: Sample, D: Sample> Sample for (A, B, C, D) {
     {
         (A.sample(size), B.sample(size), C.sample(size), D.sample(size))
     }
+
     fn write_code(self, mut out: String)
         needs Alloc
     {
@@ -525,6 +540,7 @@ impl Rand for Choices {
         let choice = place.load() as u64
         if size_of<usize>() == 4 { choice << 32 | choice } else { choice }
     }
+
     fn below(mut self, limit: u64) -> u64 { mul_wide(self.next(), limit).1 }
 }
 
@@ -607,6 +623,7 @@ impl Trial {
         self.block.add(IN_CODE).store(1)
         law()
     }
+
     fn draw(self, law: fn()) {
         let cases = self.block.add(CASES)
         let said = self.block.add(SAID)
@@ -625,6 +642,7 @@ impl Trial {
         }
         self.block.store(DONE)
     }
+
     fn works(self, work: usize, law: fn())
         needs Alloc
     {
@@ -643,6 +661,7 @@ impl Trial {
             known => self.play(known, law)
         }
     }
+
     fn starts(self, quiet: bool, work: usize) -> isize {
         if !on_windows() { return fork() }
         if self.section == 0 { return -1 }
@@ -650,12 +669,14 @@ impl Trial {
         self.block.add(QUIET).store(quiet as usize)
         windows.start_seat(self.section, windows.FOR_A_LAW * windows.SEATS_OF_KIND, 2)
     }
+
     fn ends(self, child: isize) -> i32 {
         if on_windows() { return windows.wait_for_worker([child]).1 }
         var code = 0i32
         while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
         code
     }
+
     fn outcome(self, quiet: bool, work: usize, law: fn()) -> usize
         needs Alloc
     {
@@ -678,6 +699,7 @@ impl Trial {
         if self.ends(child) == 0 { return self.block.load() }
         if self.block.add(IN_CODE).load() == 0 { LEFT_OUT } else { CRASHED }
     }
+
     fn fails(self, draws: [u64], wanted: usize, here: bool, law: fn()) -> bool
         needs Alloc
     {
@@ -690,19 +712,23 @@ impl Trial {
         }
         self.outcome(true, known, law) == wanted
     }
+
     fn keep(self, best: [u64]) {
         self.write(HEADER + MOST_CHOICES, best)
         self.block.add(KEPT).store(best.len)
     }
+
     fn kept(self) -> Vec<u64>
         needs Alloc
     {
         self.copy(HEADER + MOST_CHOICES, self.block.add(KEPT).load())
     }
+
     fn write(self, from: usize, all: [u64]) {
         assert (from <= WORDS && all.len <= WORDS - from)
         for i in 0..all.len { self.block.add(from + i).store(all[i] as usize) }
     }
+
     fn copy(self, from: usize, count: usize) -> Vec<u64>
         needs Alloc
     {
@@ -711,6 +737,7 @@ impl Trial {
         for i in 0..count { all.push(self.block.add(from + i).load() as u64) }
         all
     }
+
     fn made(self) -> Vec<u64>
         needs Alloc
     {
@@ -759,6 +786,7 @@ impl Shrinking {
         self.steps += 1
         true
     }
+
     fn without_parts(mut self, law: fn())
         needs Alloc
     {
@@ -774,6 +802,7 @@ impl Shrinking {
             }
         }
     }
+
     fn with_less_at(mut self, i: usize, law: fn())
         needs Alloc
     {
@@ -787,6 +816,7 @@ impl Shrinking {
             if !self.attempt(with(self.best, i, middle), law) { low = middle + 1 }
         }
     }
+
     fn run(mut self, law: fn())
         needs Alloc
     {

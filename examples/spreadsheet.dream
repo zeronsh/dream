@@ -60,6 +60,7 @@ impl Reference {
             fixed_row
         })
     }
+
     fn shift(self, rows: i64, columns: i64) -> Option<Reference> {
         let row = self.to.row as i64 + if self.fixed_row { 0 } else { rows }
         let column = self.to.column as i64 + if self.fixed_column { 0 } else { columns }
@@ -107,6 +108,7 @@ struct Names {
 
 impl Names {
     fn new() -> Names { Names { list: [], index: Map.new() } }
+
     fn id(mut self, text: str) -> u32
         needs Alloc
     {
@@ -116,7 +118,9 @@ impl Names {
         self.index.insert(text.to_string(), id)
         id
     }
+
     fn text(self, id: u32) -> str { self.list[id as usize] }
+
     fn order(self, a: Value, b: Value) -> Ordering {
         match (a, b) {
             (Text(x), Text(y)) => self.text(x).cmp(self.text(y))
@@ -296,21 +300,25 @@ fn parse_formula(text: str, mut names: Names) -> Formula
 
 impl Parser {
     fn rest(self) -> str { self.text[min(self.at, self.text.len)..] }
+
     fn skip_spaces(mut self) {
         while self.rest().starts_with(' ') { self.at += 1 }
     }
+
     fn eat(mut self, wanted: str) -> bool {
         self.skip_spaces()
         let found = self.rest().starts_with(wanted)
         if found { self.at += wanted.len }
         found
     }
+
     fn add(mut self, node: Node) -> u32
         needs Alloc
     {
         self.nodes.push(node)
         self.nodes.len as u32 - 1
     }
+
     fn operator(self) -> Option<(str, Operator, u8)> {
         OPERATORS.iter().find(|o| self.rest().starts_with(o.0))
     }

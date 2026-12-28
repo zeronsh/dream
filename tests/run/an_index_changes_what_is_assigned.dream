@@ -10,6 +10,7 @@ impl Ord for Big { fn cmp(self, other: Big) -> Ordering { self.k.cmp(other.k) } 
 impl Add for Big { fn add(self, other: Big) -> Big { big(self.k + other.k) } }
 impl Debug for Big { fn debug(self, mut out: Fmt) { self.k.debug(mut out) } }
 impl Display for Big { fn fmt(self, mut out: Fmt) { self.k.fmt(mut out) } }
+
 @noinline
 fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
 
@@ -22,8 +23,10 @@ fn deep(k: i32) -> Deep
 impl Deep {
     @noinline
     fn part(self) -> view Big { self.one }
+
     @noinline
     fn part_mut(mut self) -> mut Big { self.one }
+
     @noinline
     fn change(mut self) -> i32 {
         self.one = big(900);
@@ -37,10 +40,13 @@ impl Deep {
 impl Big {
     @noinline
     fn plus(self, n: i32) -> Big { big(self.k + n) }
+
     @noinline
     fn sees(self, n: i32) -> i32 { self.k + n }
+
     @noinline
     fn itself(self) -> view Big { self }
+
     @noinline
     fn sees_big(self, o: Big) -> i32 { self.k + o.k }
 }
@@ -63,6 +69,7 @@ fn fine(n: i32) -> i32
 }
 
 fn id(b: Big) -> view Big { b }
+
 @noinline
 fn id_far(b: Big) -> view Big { b }
 

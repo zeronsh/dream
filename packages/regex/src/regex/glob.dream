@@ -517,6 +517,7 @@ impl Table {
             same(self.entries[n].of(self.text), text, ignore_case)
         })
     }
+
     fn add(mut self, text: [u8], rule: usize, only_folders: bool, ignore_case: bool)
         needs Alloc
     {

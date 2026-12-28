@@ -70,8 +70,10 @@ impl Args {
         self.at += 4
         if at + 4 > self.bytes.len { 0 } else { self.bytes.read<u32>(at) }
     }
+
     fn i(mut self) -> i32 { self.u() as i32 }
     fn f(mut self) -> f64 { self.u() as i32 as f64 / 256.0 }
+
     fn a(mut self) -> [u8] {
         let len = self.u() as usize
         let from = min(self.at, self.bytes.len)
@@ -79,6 +81,7 @@ impl Args {
         self.at = from + ((to - from + 3) & ~3)
         self.bytes[from..to]
     }
+
     fn s(mut self) -> str {
         let b = self.a()
         str.from_utf8_prefix(if b.len > 0 { b[..b.len - 1] } else { b })
@@ -340,6 +343,7 @@ impl Wayland {
     }
 
     pub fn is_settled(self) -> bool { self.awaited == 0 || self.is_gone() }
+
     pub fn is_usable(self) -> bool {
         !self.is_gone() &&
             self.globals.compositor != 0 &&
@@ -1183,6 +1187,7 @@ impl Wayland {
     pub fn has_layout(self, format: u32, layout: u64) -> bool {
         self.layouts.contains((format, layout))
     }
+
     pub fn layouts(self) -> [(u32, u64)] { self.layouts }
 
     pub fn gpu_buffer(

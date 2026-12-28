@@ -1,12 +1,12 @@
 error[E0504]: the result would point into `text`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:18:9
+  --> tests/fail/owned_would_solve_it.dream:19:9
    |
 12 | trait Named {
    |       ----- write `Named: Owned` here
 ...
-17 |         let text = "a{1}".to_string()
+18 |         let text = "a{1}".to_string()
    |             ---- local variable
-18 |         self.named(text)
+19 |         self.named(text)
    |         ^^^^^^^^^^^^^^^^
    |                    |
    |                    borrowed here
@@ -14,14 +14,14 @@ error[E0504]: the result would point into `text`, which ends here
    = a `Self` may be a type that borrows: the bound `Owned` asks for one that does not
 
 error[E0504]: the result would point into `line`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:38:5
+  --> tests/fail/owned_would_solve_it.dream:40:5
    |
  7 |     type Event: Parse
    |          ------------ add `+ Owned` here
 ...
-37 |     let line = "a{1}".to_string()
+39 |     let line = "a{1}".to_string()
    |         ---- local variable
-38 |     parsed<A.Event>(line)
+40 |     parsed<A.Event>(line)
    |     ^^^^^^^^^^^^^^^^^^^^^
    |                     |
    |                     borrowed here
@@ -29,27 +29,27 @@ error[E0504]: the result would point into `line`, which ends here
    = a `A.Event` may be a type that borrows: the bound `Owned` asks for one that does not
 
 error[E0505]: this stores a view into `line` in `all`, which the caller keeps
-  --> tests/fail/owned_would_solve_it.dream:45:5
+  --> tests/fail/owned_would_solve_it.dream:47:5
    |
-41 | fn both<T: Parse, U: Parse>(mut all: Vec<T>) -> U
+43 | fn both<T: Parse, U: Parse>(mut all: Vec<T>) -> U
    |         -------- add `+ Owned` here
 ...
-45 |     all.push(T.parse(line))
+47 |     all.push(T.parse(line))
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    = `line` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `line` and hand it in
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
    = try: fn both<T: Parse + Owned, U: Parse>(mut all: Vec<T>) -> U
 
 error[E0504]: the result would point into `line`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:46:5
+  --> tests/fail/owned_would_solve_it.dream:48:5
    |
-41 | fn both<T: Parse, U: Parse>(mut all: Vec<T>) -> U
+43 | fn both<T: Parse, U: Parse>(mut all: Vec<T>) -> U
    |                   -------- add `+ Owned` here
 ...
-44 |     let line = "a{1}".to_string()
+46 |     let line = "a{1}".to_string()
    |         ---- local variable
-45 |     all.push(T.parse(line))
-46 |     U.parse(line)
+47 |     all.push(T.parse(line))
+48 |     U.parse(line)
    |     ^^^^^^^^^^^^^
    |             |
    |             borrowed here
@@ -58,14 +58,14 @@ error[E0504]: the result would point into `line`, which ends here
    = try: fn both<T: Parse, U: Parse + Owned>(mut all: Vec<T>) -> U
 
 error[E0504]: the result would point into `e`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:60:5
+  --> tests/fail/owned_would_solve_it.dream:62:5
    |
  8 |     type Note
    |          ---- write `Note: Owned` here
 ...
-59 |     let e = last_owned<A>()
+61 |     let e = last_owned<A>()
    |         - local variable
-60 |     a.note(e)
+62 |     a.note(e)
    |     ^^^^^^^^^
    |            |
    |            borrowed here
@@ -73,14 +73,14 @@ error[E0504]: the result would point into `e`, which ends here
    = a `A.Note` may be a type that borrows: the bound `Owned` asks for one that does not
 
 error[E0504]: the result would point into `line`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:76:9
+  --> tests/fail/owned_would_solve_it.dream:78:9
    |
-24 |     fn load<T: Parse>(self) -> T
+26 |     fn load<T: Parse>(self) -> T
    |             -------- add `+ Owned` here
 ...
-75 |         let line = "a{1}".to_string()
+77 |         let line = "a{1}".to_string()
    |             ---- local variable
-76 |         T.parse(line)
+78 |         T.parse(line)
    |         ^^^^^^^^^^^^^
    |                 |
    |                 borrowed here
@@ -88,16 +88,16 @@ error[E0504]: the result would point into `line`, which ends here
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
 
 error[E0502]: `t` points into something that has changed
-  --> tests/fail/owned_would_solve_it.dream:89:30
+  --> tests/fail/owned_would_solve_it.dream:91:30
    |
-82 | impl<T: Parse> Shelf<T> {
+84 | impl<T: Parse> Shelf<T> {
    |      -------- add `+ Owned` here
 ...
-87 |         let t = T.parse(line)
+89 |         let t = T.parse(line)
    |                         ---- `t` points into `line` since here
-88 |         line.push_str("b")
+90 |         line.push_str("b")
    |         ---- `push_str` may change `line` here
-89 |         self.items.push(move t)
+91 |         self.items.push(move t)
    |                              ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
@@ -105,20 +105,20 @@ error[E0502]: `t` points into something that has changed
    = try: impl<T: Parse + Owned> Shelf<T> {
 
 error[E0504]: the result would point into `t`, which ends here
-  --> tests/fail/owned_would_solve_it.dream:97:5
+  --> tests/fail/owned_would_solve_it.dream:99:5
    |
-96 |     let t = T.parse("a")
+98 |     let t = T.parse("a")
    |         - local variable
-97 |     t
+99 |     t
    |     ^
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
 error[E0504]: the result would point into `line`, which ends here
-   --> tests/fail/owned_would_solve_it.dream:104:5
+   --> tests/fail/owned_would_solve_it.dream:106:5
     |
-103 |     let line = "a{1}".to_string()
+105 |     let line = "a{1}".to_string()
     |         ---- local variable
-104 |     line
+106 |     line
     |     ^^^^
     = write `-> String`: what is made here belongs to the caller then
     = try: fn first(all: Vec<String>) -> String

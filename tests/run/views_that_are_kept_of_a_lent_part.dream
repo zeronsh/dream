@@ -11,6 +11,7 @@ fn store() -> Store
 impl Store {
     @noinline
     fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
 }

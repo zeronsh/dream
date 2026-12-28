@@ -61,6 +61,7 @@ impl Sorter {
             sums: Sums.new(gpu, counts)
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -69,6 +70,7 @@ impl Sorter {
         self.other.close()
         self.sums.close()
     }
+
     pub fn sort(mut self, mut work: Work, mut keys: Buffer<u32>)
         needs Foreign, Alloc
     {

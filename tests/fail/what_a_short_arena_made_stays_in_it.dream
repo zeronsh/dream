@@ -24,6 +24,7 @@ struct Fresh {
 
 impl Iter<Ref<Node>> for Fresh {
     fn next(mut self) -> Ref<Node>? { None }
+
     fn collect(move self) -> Vec<Ref<Node>>
         needs Alloc
     {
@@ -34,6 +35,7 @@ impl Iter<Ref<Node>> for Fresh {
 trait Fills {
     fn one(self) -> Ref<Node>
         needs Alloc
+
     fn both(self) -> Vec<Ref<Node>>
         needs Alloc
     {

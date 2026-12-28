@@ -1,9 +1,11 @@
 comptime fn size() -> usize { 4 * 2 }
+
 fn next_power(n: usize) -> usize {
     var p = 1usize
     while p < n { p *= 2 }
     p
 }
+
 const NAMES: [str; 3] = ["a", "bc", "def"]
 const LIMITS: [u32] = [4, 9, 2]
 const N: usize = comptime size()
@@ -16,6 +18,7 @@ struct Table { cells: [u8; N], more: [u32; next_power(M * 2)] }
 struct Ring<T, const CAP: usize> { items: [T; CAP] }
 fn first(r: Ring<u8, { next_power(5) }>) -> usize { r.items.len }
 fn kept() -> [i64; NAMES.len + LIMITS.len] { [7; NAMES.len + LIMITS.len] }
+
 fn main()
     needs Out
 {
@@ -35,6 +38,7 @@ fn main()
     let i: [u8; LOCAL * 2] = [0; 8]
     Out.println("{i.len}")
 }
+
 const A0: usize = 1
 const A1: usize = A0 + A0
 const A2: usize = A1 + A1

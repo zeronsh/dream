@@ -8,13 +8,16 @@ type ThreadId = u64
 
 foreign "c" {
     fn usleep(micros: u32) -> i32
+
     fn pthread_create(
         out thread: ThreadId,
         attributes: ptr<u8>?,
         start: foreign fn(ptr<u32>) -> ptr<u32>,
         given: ptr<u32>
     ) -> i32
+
     fn pthread_join(thread: ThreadId, result: usize) -> i32
+
     fn qsort(
         mut base: [i32],
         count: usize,

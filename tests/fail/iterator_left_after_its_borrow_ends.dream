@@ -5,11 +5,13 @@ fn reads(s: [i64]) -> Iter<i64>
     yield 1
     yield 2
 }
+
 fn around(s: [i64]) -> Iter<i64>
     needs Out
 {
     for x in reads(s) { yield x }
 }
+
 fn plain(s: [i64]) -> Iter<i64> {
     yield s[0]
     yield 2
@@ -23,6 +25,7 @@ fn changed_before_break(mut t: Vec<i64>)
         break
     }
 }
+
 fn changed_before_return(mut t: Vec<i64>)
     needs Out, Alloc
 {
@@ -31,6 +34,7 @@ fn changed_before_return(mut t: Vec<i64>)
         return
     }
 }
+
 fn changed_before_leaving_two(mut t: Vec<i64>)
     needs Out, Alloc
 {
@@ -41,6 +45,7 @@ fn changed_before_leaving_two(mut t: Vec<i64>)
         }
     }
 }
+
 fn changed_before_failing(mut t: Vec<i64>)
     needs Out, Alloc
     fails No
@@ -50,7 +55,9 @@ fn changed_before_failing(mut t: Vec<i64>)
         fail No {}
     }
 }
+
 struct No {}
+
 fn through_an_adapter(mut t: Vec<i64>)
     needs Out, Alloc
 {
@@ -59,6 +66,7 @@ fn through_an_adapter(mut t: Vec<i64>)
         break
     }
 }
+
 fn through_another_generator(mut t: Vec<i64>)
     needs Out, Alloc
 {
@@ -67,6 +75,7 @@ fn through_another_generator(mut t: Vec<i64>)
         break
     }
 }
+
 fn kept_in_a_variable(mut t: Vec<i64>)
     needs Out, Alloc
 {
@@ -74,6 +83,7 @@ fn kept_in_a_variable(mut t: Vec<i64>)
     it.next()
     t.push(3)
 }
+
 fn reads_what_ends_first()
     needs Out
 {
@@ -83,7 +93,9 @@ fn reads_what_ends_first()
     it = reads(b)
     it.next()
 }
+
 fn eat(move it: Iter<i64>) {}
+
 fn moved_while_it_runs(t: Vec<i64>)
     needs Out
 {
@@ -91,6 +103,7 @@ fn moved_while_it_runs(t: Vec<i64>)
     it.next()
     eat(move it)
 }
+
 fn nothing_runs_when_these_are_left(mut t: Vec<i64>)
     needs Alloc
 {

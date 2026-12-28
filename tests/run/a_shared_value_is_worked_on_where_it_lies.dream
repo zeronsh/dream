@@ -13,23 +13,28 @@ fn push(mut t: Table, x: u32) {
     t.words[(t.next % 64) as usize] = x
     t.next += 1
 }
+
 fn raise(mut t: Table, by: u32) { for i in 0..64 { t.words[i] = t.words[i] +% by *% (i as u32) } }
+
 fn sum(t: Table) -> u64 {
     var all = 0u64
     for w in t.words { all += w as u64 }
     all
 }
+
 fn largest(t: Table) -> (u32, usize) {
     var (most, at) = (0, 0)
     for i in 0..64 { if t.words[i] > most { (most, at) = (t.words[i], i) } }
     (most, at)
 }
+
 fn both(t: Table) -> u64 {
     var (all, odd) = (0u64, 0u64)
     for w in t.words { all += w as u64 }
     for w in t.words { odd ^= w as u64 *% 31 }
     all ^ odd
 }
+
 fn followed(t: Table) -> u32 {
     var (at, seen) = (0usize, 0u32)
     for _ in 0..20 {
@@ -38,18 +43,22 @@ fn followed(t: Table) -> u32 {
     }
     seen
 }
+
 fn slide(mut t: Table) { for i in 1..64 { t.words[i] = t.words[i] +% t.words[i - 1] } }
+
 fn turn(mut t: Table) {
     let last = t.words[63]
     for i in 1..64 { t.words[64 - i] = t.words[63 - i] }
     t.words[0] = last
 }
+
 fn note(mut t: Table) {
     let (most, _) = largest(t)
     t.most = most
     t.count += 1
     for i in 0..40 { t.bytes[i] = (most >> (i as u32 % 4 * 8)) as u8 ^ t.bytes[39 - i] }
 }
+
 fn small(mut t: Table, limit: u32) -> u32
     fails SharedError
 {
@@ -62,6 +71,7 @@ fn small(mut t: Table, limit: u32) -> u32
     }
     n
 }
+
 fn is_same(a: Table, b: Table) -> bool {
     a.next == b.next &&
         a.count == b.count &&

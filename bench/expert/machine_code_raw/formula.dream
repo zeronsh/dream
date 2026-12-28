@@ -53,6 +53,7 @@ fn strength(op: Op) -> u32 {
 
 impl Formula {
     fn next(self) -> u8 { self.text.at(self.at) else { 0 } }
+
     fn operator(self) -> Op? {
         Some(match self.next() {
             b'|' => Or
@@ -74,6 +75,7 @@ impl Compiler {
     {
         Compiler { code: Vec.with_capacity(room) }
     }
+
     pub fn add(mut self, text: str) -> usize
         needs Alloc
         fails FormulaError
@@ -92,6 +94,7 @@ impl Compiler {
         }
         start
     }
+
     fn sum(mut self, mut f: Formula, least: u32, depth: u8) -> Place
         needs Alloc
         fails FormulaError
@@ -105,6 +108,7 @@ impl Compiler {
         }
         left
     }
+
     fn leaf(mut self, mut f: Formula, depth: u8) -> Place
         needs Alloc
         fails FormulaError
@@ -130,12 +134,14 @@ impl Compiler {
         }
         Number(n)
     }
+
     @inline
     fn word(mut self, w: u32)
         needs Alloc
     {
         self.code.extend(w.to_le_bytes())
     }
+
     fn number(mut self, to: u8, n: u64)
         needs Alloc
     {
@@ -154,6 +160,7 @@ impl Compiler {
             self.code.extend(n.to_le_bytes())
         }
     }
+
     fn bring(mut self, from: Place, depth: u8) -> Place
         needs Alloc
     {
@@ -173,12 +180,14 @@ impl Compiler {
         }
         Made(depth)
     }
+
     @inline
     fn pair(mut self, code: u8, to: u8, from: u8)
         needs Alloc
     {
         self.code.extend([0x48 | from >> 3 << 2 | to >> 3, code, 0xc0 | (from & 7) << 3 | to & 7])
     }
+
     fn apply(mut self, op: Op, depth: u8, right: Place)
         needs Alloc
     {
@@ -246,6 +255,7 @@ impl Compiler {
             }
         }
     }
+
     fn bring_number(mut self, p: Place, depth: u8) -> Place
         needs Alloc
     {

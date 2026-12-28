@@ -1,5 +1,6 @@
 trait Source {
     fn parts(self) -> Iter<usize>
+
     fn total(self) -> usize {
         var n = 0usize
         for _ in self.parts() { n += 1 }

@@ -148,9 +148,11 @@ impl Lexer {
         }
         Token { kind: Symbol, text: self.source[start..self.at], line }
     }
+
     fn skip(mut self, wanted: fn(u8) -> bool) {
         while self.at < self.source.len && wanted(self.source[self.at]) { self.at += 1 }
     }
+
     fn skip_blanks(mut self) {
         while self.at < self.source.len {
             match self.source[self.at] {
@@ -216,7 +218,9 @@ impl Compiler {
         self.token = self.lexer.next()?
         self.last
     }
+
     fn at(self, text: str) -> bool { self.token.text == text && self.token.kind != Text }
+
     fn eat(mut self, text: str) -> bool
         fails SyntaxError
     {
@@ -224,16 +228,19 @@ impl Compiler {
         self.advance()?
         true
     }
+
     fn wanted(self, what: str) -> never
         fails SyntaxError
     {
         fail Unexpected { line: self.token.line, found: self.token.text, wanted: what }
     }
+
     fn need(mut self, text: str)
         fails SyntaxError
     {
         if !self.eat(text)? { self.wanted(text)? }
     }
+
     fn name(mut self) -> str
         fails SyntaxError
     {
@@ -250,7 +257,9 @@ impl Compiler {
         self.functions[self.current].lines.push(line)
         at
     }
+
     fn here(self) -> usize { self.functions[self.current].code.len }
+
     fn land(mut self, jump: usize)
         fails SyntaxError
     {
@@ -265,6 +274,7 @@ impl Compiler {
             other => other
         }
     }
+
     fn distance(self, from: usize, to: usize) -> i16
         fails SyntaxError
     {
@@ -272,6 +282,7 @@ impl Compiler {
         if by < -32768 || by > 32767 { fail TooBig { line: self.token.line, what: "a jump" } }
         by as i16
     }
+
     fn register(mut self) -> u8
         fails SyntaxError
     {
@@ -279,6 +290,7 @@ impl Compiler {
         self.next += 1
         (self.next - 1) as u8
     }
+
     fn target(mut self, into: Option<u8>) -> u8
         fails SyntaxError
     {
@@ -287,9 +299,11 @@ impl Compiler {
             None => self.register()?
         }
     }
+
     fn find(self, name: str) -> Option<u8> {
         self.locals.rev().find(|l| l.name == name).map(|l| l.register)
     }
+
     fn finish(mut self)
         needs Alloc
         fails SyntaxError
@@ -298,6 +312,7 @@ impl Compiler {
         self.emit(LoadNothing { to: r })
         self.emit(Return { a: r })
     }
+
     fn constant(mut self, value: Value) -> u16
         needs Alloc
         fails SyntaxError

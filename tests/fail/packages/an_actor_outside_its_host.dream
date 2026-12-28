@@ -13,6 +13,7 @@ impl Account {
     fn apply(mut self, event: Booking) {
         match event { Deposited(amount) => self.balance += amount }
     }
+
     pub fn deposit(mut self, amount: u64) { self.apply(Deposited(amount)) }
     pub fn balance(self) -> u64 { self.balance }
 }

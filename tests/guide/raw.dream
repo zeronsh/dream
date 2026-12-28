@@ -20,12 +20,14 @@ impl<T: Copy> Stack<T> {
         let items = Alloc.alloc(room * size_of<T>(), align_of<T>()).cast<T>()
         Stack { items, len: 0, room }
     }
+
     pub fn push(mut self, value: T) -> bool {
         if self.len == self.room { return false }
         self.items.add(self.len).store(value)
         self.len += 1
         true
     }
+
     pub fn pop(mut self) -> T? {
         if self.len == 0 { return None }
         self.len -= 1

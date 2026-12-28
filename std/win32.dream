@@ -608,11 +608,15 @@ foreign "advapi32" {
         mut ReturnLength: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetUserNameW(lpBuffer: ptr<u16>?, mut pcbBuffer: u32) -> i32
         fails WinError when result == 0
+
     pub fn OpenProcessToken(ProcessHandle: isize, DesiredAccess: u32, mut TokenHandle: isize) -> i32
         fails WinError when result == 0
+
     pub fn RegCloseKey(hKey: ptr<HKEY>?) -> u32
+
     pub fn RegCreateKeyExW(
         hKey: ptr<HKEY>?,
         lpSubKey: WStr,
@@ -624,7 +628,9 @@ foreign "advapi32" {
         mut phkResult: ptr<HKEY>?,
         lpdwDisposition: ptr<u32>?
     ) -> u32
+
     pub fn RegDeleteValueW(hKey: ptr<HKEY>?, lpValueName: WStr?) -> u32
+
     pub fn RegEnumKeyExW(
         hKey: ptr<HKEY>?,
         dwIndex: u32,
@@ -635,6 +641,7 @@ foreign "advapi32" {
         lpcchClass: ptr<u32>?,
         lpftLastWriteTime: ptr<FILETIME>?
     ) -> u32
+
     pub fn RegOpenKeyExW(
         hKey: ptr<HKEY>?,
         lpSubKey: WStr?,
@@ -642,6 +649,7 @@ foreign "advapi32" {
         samDesired: u32,
         mut phkResult: ptr<HKEY>?
     ) -> u32
+
     pub fn RegQueryValueExW(
         hKey: ptr<HKEY>?,
         lpValueName: WStr?,
@@ -650,6 +658,7 @@ foreign "advapi32" {
         lpData: ptr<u8>?,
         lpcbData: ptr<u32>?
     ) -> u32
+
     pub fn RegSetValueExW(
         hKey: ptr<HKEY>?,
         lpValueName: WStr?,
@@ -673,6 +682,7 @@ foreign "api-ms-win-core-synch-l1-2-0" {
         dwMilliseconds: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn WakeByAddressAll(Address: ptr<u8>)
     pub fn WakeByAddressSingle(Address: ptr<u8>)
 }
@@ -694,8 +704,10 @@ foreign "gdi32" {
         rop: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn CreateCompatibleBitmap(hdc: ptr<HDC>?, cx: i32, cy: i32) -> ptr<HBITMAP>?
     pub fn CreateCompatibleDC(hdc: ptr<HDC>?) -> ptr<HDC>?
+
     pub fn CreateDIBSection(
         hdc: ptr<HDC>?,
         pbmi: view BITMAPINFO,
@@ -704,6 +716,7 @@ foreign "gdi32" {
         hSection: isize,
         offset: u32
     ) -> ptr<HBITMAP>?
+
     pub fn CreateFontW(
         cHeight: i32,
         cWidth: i32,
@@ -720,6 +733,7 @@ foreign "gdi32" {
         iPitchAndFamily: u32,
         pszFaceName: WStr?
     ) -> ptr<HFONT>?
+
     pub fn CreatePen(iStyle: i32, cWidth: i32, color: u32) -> ptr<HPEN>?
     pub fn CreateSolidBrush(color: u32) -> ptr<HBRUSH>?
     pub fn DeleteDC(hdc: ptr<HDC>?) -> i32
@@ -730,6 +744,7 @@ foreign "gdi32" {
     pub fn SelectObject(hdc: ptr<HDC>?, h: ptr<HGDIOBJ>?) -> ptr<HGDIOBJ>?
     pub fn SetBkMode(hdc: ptr<HDC>?, mode: i32) -> i32
     pub fn SetTextColor(hdc: ptr<HDC>?, color: u32) -> u32
+
     pub fn StretchDIBits(
         hdc: ptr<HDC>?,
         xDest: i32,
@@ -745,6 +760,7 @@ foreign "gdi32" {
         iUsage: u32,
         rop: u32
     ) -> i32
+
     pub fn TextOutW(hdc: ptr<HDC>?, x: i32, y: i32, lpString: WStr, c: i32) -> i32
 }
 
@@ -761,13 +777,18 @@ foreign "iphlpapi" {
 foreign "kernel32" {
     pub fn CancelIoEx(hFile: isize, lpOverlapped: ptr<OVERLAPPED>?) -> i32
         fails WinError when result == 0
+
     pub fn CancelSynchronousIo(hThread: isize) -> i32
         fails WinError when result == 0
+
     pub fn ChangeTimerQueueTimer(TimerQueue: isize, Timer: isize, DueTime: u32, Period: u32) -> i32
         fails WinError when result == 0
+
     pub fn CloseHandle(hObject: isize) -> i32
         fails WinError when result == 0
+
     pub fn ClosePseudoConsole(hPC: ptr<HPCON>?)
+
     pub fn CreateEventW(
         lpEventAttributes: ptr<SECURITY_ATTRIBUTES>?,
         bManualReset: i32,
@@ -775,6 +796,7 @@ foreign "kernel32" {
         lpName: WStr?
     ) -> isize
         fails WinError when result == 0
+
     pub fn CreateFileMappingW(
         hFile: isize,
         lpFileMappingAttributes: ptr<SECURITY_ATTRIBUTES>?,
@@ -784,6 +806,7 @@ foreign "kernel32" {
         lpName: WStr?
     ) -> isize
         fails WinError when result == 0
+
     pub fn CreateFileW(
         lpFileName: WStr,
         dwDesiredAccess: u32,
@@ -794,6 +817,7 @@ foreign "kernel32" {
         hTemplateFile: isize
     ) -> isize
         fails WinError when result == -1
+
     pub fn CreateIoCompletionPort(
         FileHandle: isize,
         ExistingCompletionPort: isize,
@@ -801,8 +825,10 @@ foreign "kernel32" {
         NumberOfConcurrentThreads: u32
     ) -> isize
         fails WinError when result == 0
+
     pub fn CreateJobObjectW(lpJobAttributes: ptr<SECURITY_ATTRIBUTES>?, lpName: WStr?) -> isize
         fails WinError when result == 0
+
     pub fn CreateNamedPipeW(
         lpName: WStr,
         dwOpenMode: u32,
@@ -813,6 +839,7 @@ foreign "kernel32" {
         nDefaultTimeOut: u32,
         lpSecurityAttributes: ptr<SECURITY_ATTRIBUTES>?
     ) -> isize
+
     pub fn CreatePipe(
         mut hReadPipe: isize,
         mut hWritePipe: isize,
@@ -820,6 +847,7 @@ foreign "kernel32" {
         nSize: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn CreateProcessW(
         lpApplicationName: WStr?,
         lpCommandLine: ptr<u16>?,
@@ -833,6 +861,7 @@ foreign "kernel32" {
         mut lpProcessInformation: PROCESS_INFORMATION
     ) -> i32
         fails WinError when result == 0
+
     pub fn CreatePseudoConsole(
         size: COORD,
         hInput: isize,
@@ -840,7 +869,9 @@ foreign "kernel32" {
         dwFlags: u32,
         mut phPC: ptr<HPCON>?
     ) -> i32
+
     pub fn CreateSymbolicLinkW(lpSymlinkFileName: WStr, lpTargetFileName: WStr, dwFlags: u32) -> u8
+
     pub fn CreateThread(
         lpThreadAttributes: ptr<SECURITY_ATTRIBUTES>?,
         dwStackSize: usize,
@@ -850,6 +881,7 @@ foreign "kernel32" {
         lpThreadId: ptr<u32>?
     ) -> isize
         fails WinError when result == 0
+
     pub fn CreateTimerQueueTimer(
         mut phNewTimer: isize,
         TimerQueue: isize,
@@ -860,6 +892,7 @@ foreign "kernel32" {
         Flags: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn CreateWaitableTimerExW(
         lpTimerAttributes: ptr<SECURITY_ATTRIBUTES>?,
         lpTimerName: WStr?,
@@ -867,9 +900,12 @@ foreign "kernel32" {
         dwDesiredAccess: u32
     ) -> isize
         fails WinError when result == 0
+
     pub fn DeleteProcThreadAttributeList(lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?)
+
     pub fn DeleteTimerQueueTimer(TimerQueue: isize, Timer: isize, CompletionEvent: isize) -> i32
         fails WinError when result == 0
+
     pub fn DeviceIoControl(
         hDevice: isize,
         dwIoControlCode: u32,
@@ -881,6 +917,7 @@ foreign "kernel32" {
         lpOverlapped: ptr<OVERLAPPED>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn DuplicateHandle(
         hSourceProcessHandle: isize,
         hSourceHandle: isize,
@@ -891,16 +928,22 @@ foreign "kernel32" {
         dwOptions: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn ExitProcess(uExitCode: u32)
     pub fn FlsAlloc(lpCallback: foreign fn(ptr<u8>?)?) -> u32
+
     pub fn FlsFree(dwFlsIndex: u32) -> i32
         fails WinError when result == 0
+
     pub fn FlsSetValue(dwFlsIndex: u32, lpFlsData: ptr<u8>?) -> i32
         fails WinError when result == 0
+
     pub fn FlushFileBuffers(hFile: isize) -> i32
         fails WinError when result == 0
+
     pub fn FlushInstructionCache(hProcess: isize, lpBaseAddress: ptr<u8>?, dwSize: usize) -> i32
         fails WinError when result == 0
+
     pub fn FormatMessageW(
         dwFlags: u32,
         lpSource: ptr<u8>?,
@@ -910,26 +953,36 @@ foreign "kernel32" {
         nSize: u32,
         Arguments: ptr<ptr<i8>?>?
     ) -> u32
+
     pub fn FreeEnvironmentStringsW(penv: ptr<u16>) -> i32
         fails WinError when result == 0
+
     pub fn FreeLibrary(hLibModule: ptr<HMODULE>?) -> i32
         fails WinError when result == 0
+
     pub fn GenerateConsoleCtrlEvent(dwCtrlEvent: u32, dwProcessGroupId: u32) -> i32
         fails WinError when result == 0
+
     pub fn GetActiveProcessorCount(GroupNumber: u16) -> u32
     pub fn GetCommandLineW() -> ptr<u16>?
+
     pub fn GetComputerNameExW(NameType: i32, lpBuffer: ptr<u16>?, mut nSize: u32) -> i32
         fails WinError when result == 0
+
     pub fn GetComputerNameW(lpBuffer: ptr<u16>?, mut nSize: u32) -> i32
         fails WinError when result == 0
+
     pub fn GetConsoleCP() -> u32
+
     pub fn GetConsoleMode(hConsoleHandle: isize, mut lpMode: u32) -> i32
         fails WinError when result == 0
+
     pub fn GetConsoleScreenBufferInfo(
         hConsoleOutput: isize,
         mut lpConsoleScreenBufferInfo: CONSOLE_SCREEN_BUFFER_INFO
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetCurrentDirectoryW(nBufferLength: u32, lpBuffer: ptr<u16>?) -> u32
     pub fn GetCurrentProcess() -> isize
     pub fn GetCurrentProcessId() -> u32
@@ -937,28 +990,36 @@ foreign "kernel32" {
     pub fn GetCurrentThreadStackLimits(mut LowLimit: usize, mut HighLimit: usize)
     pub fn GetEnvironmentStringsW() -> ptr<u16>?
     pub fn GetEnvironmentVariableW(lpName: WStr?, lpBuffer: ptr<u16>?, nSize: u32) -> u32
+
     pub fn GetExitCodeProcess(hProcess: isize, mut lpExitCode: u32) -> i32
         fails WinError when result == 0
+
     pub fn GetFileAttributesW(lpFileName: WStr) -> u32
+
     pub fn GetFileSizeEx(hFile: isize, mut lpFileSize: i64) -> i32
         fails WinError when result == 0
+
     pub fn GetFileType(hFile: isize) -> u32
+
     pub fn GetFinalPathNameByHandleW(
         hFile: isize,
         lpszFilePath: ptr<u16>,
         cchFilePath: u32,
         dwFlags: u32
     ) -> u32
+
     pub fn GetFullPathNameW(
         lpFileName: WStr,
         nBufferLength: u32,
         lpBuffer: ptr<u16>?,
         lpFilePart: ptr<ptr<u16>?>?
     ) -> u32
+
     pub fn GetLastError() -> u32
     pub fn GetModuleFileNameW(hModule: ptr<HMODULE>?, lpFilename: ptr<u16>, nSize: u32) -> u32
     pub fn GetModuleHandleA(lpModuleName: CStr?) -> ptr<HMODULE>?
     pub fn GetModuleHandleW(lpModuleName: WStr?) -> ptr<HMODULE>?
+
     pub fn GetOverlappedResult(
         hFile: isize,
         lpOverlapped: view OVERLAPPED,
@@ -966,15 +1027,19 @@ foreign "kernel32" {
         bWait: i32
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetProcAddress(hModule: ptr<HMODULE>?, lpProcName: CStr) -> (foreign fn() -> isize)?
+
     pub fn GetProcessAffinityMask(
         hProcess: isize,
         mut lpProcessAffinityMask: usize,
         mut lpSystemAffinityMask: usize
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetProcessHeap() -> isize
         fails WinError when result == 0
+
     pub fn GetProcessTimes(
         hProcess: isize,
         mut lpCreationTime: FILETIME,
@@ -983,6 +1048,7 @@ foreign "kernel32" {
         mut lpUserTime: FILETIME
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetQueuedCompletionStatusEx(
         CompletionPort: isize,
         lpCompletionPortEntries: ptr<OVERLAPPED_ENTRY>,
@@ -992,8 +1058,10 @@ foreign "kernel32" {
         fAlertable: i32
     ) -> i32
         fails WinError when result == 0
+
     pub fn GetStdHandle(nStdHandle: u32) -> isize
         fails WinError when result == 0
+
     pub fn GetSystemInfo(mut lpSystemInfo: SYSTEM_INFO)
     pub fn GetSystemTimeAsFileTime(mut lpSystemTimeAsFileTime: FILETIME)
     pub fn GetSystemTimePreciseAsFileTime(mut lpSystemTimeAsFileTime: FILETIME)
@@ -1002,13 +1070,18 @@ foreign "kernel32" {
     pub fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> ptr<HGLOBAL>?
     pub fn GlobalFree(hMem: ptr<HGLOBAL>?) -> ptr<HGLOBAL>?
     pub fn GlobalLock(hMem: ptr<HGLOBAL>?) -> ptr<u8>?
+
     pub fn GlobalMemoryStatusEx(mut lpBuffer: MEMORYSTATUSEX) -> i32
         fails WinError when result == 0
+
     pub fn GlobalUnlock(hMem: ptr<HGLOBAL>?) -> i32
         fails WinError when result == 0
+
     pub fn HeapAlloc(hHeap: isize, dwFlags: u32, dwBytes: usize) -> ptr<u8>?
+
     pub fn HeapFree(hHeap: isize, dwFlags: u32, lpMem: ptr<u8>?) -> i32
         fails WinError when result == 0
+
     pub fn InitializeProcThreadAttributeList(
         lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?,
         dwAttributeCount: u32,
@@ -1016,20 +1089,24 @@ foreign "kernel32" {
         mut lpSize: usize
     ) -> i32
         fails WinError when result == 0
+
     pub fn K32EnumProcessModules(
         hProcess: isize,
         lphModule: ptr<ptr<HMODULE>?>,
         cb: u32,
         mut lpcbNeeded: u32
     ) -> i32
+
     pub fn K32GetProcessMemoryInfo(
         Process: isize,
         ppsmemCounters: ptr<PROCESS_MEMORY_COUNTERS>,
         cb: u32
     ) -> i32
+
     pub fn LoadLibraryExW(lpLibFileName: WStr, hFile: isize, dwFlags: u32) -> ptr<HMODULE>?
     pub fn LoadLibraryW(lpLibFileName: WStr) -> ptr<HMODULE>?
     pub fn LocalFree(hMem: ptr<HLOCAL>?) -> ptr<HLOCAL>?
+
     pub fn LockFileEx(
         hFile: isize,
         dwFlags: u32,
@@ -1039,6 +1116,7 @@ foreign "kernel32" {
         mut lpOverlapped: OVERLAPPED
     ) -> i32
         fails WinError when result == 0
+
     pub fn MapViewOfFile(
         hFileMappingObject: isize,
         dwDesiredAccess: u32,
@@ -1046,9 +1124,12 @@ foreign "kernel32" {
         dwFileOffsetLow: u32,
         dwNumberOfBytesToMap: usize
     ) -> MEMORY_MAPPED_VIEW_ADDRESS
+
     pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize
         fails WinError when result == 0
+
     pub fn OutputDebugStringW(lpOutputString: WStr?)
+
     pub fn PeekConsoleInputW(
         hConsoleInput: isize,
         lpBuffer: ptr<INPUT_RECORD>,
@@ -1056,6 +1137,7 @@ foreign "kernel32" {
         mut lpNumberOfEventsRead: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn PostQueuedCompletionStatus(
         CompletionPort: isize,
         dwNumberOfBytesTransferred: u32,
@@ -1063,10 +1145,13 @@ foreign "kernel32" {
         lpOverlapped: ptr<OVERLAPPED>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn QueryPerformanceCounter(mut lpPerformanceCount: i64) -> i32
         fails WinError when result == 0
+
     pub fn QueryPerformanceFrequency(mut lpFrequency: i64) -> i32
         fails WinError when result == 0
+
     pub fn ReadConsoleInputW(
         hConsoleInput: isize,
         lpBuffer: ptr<INPUT_RECORD>,
@@ -1074,6 +1159,7 @@ foreign "kernel32" {
         mut lpNumberOfEventsRead: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn ReadConsoleW(
         hConsoleInput: isize,
         lpBuffer: ptr<u8>,
@@ -1082,6 +1168,7 @@ foreign "kernel32" {
         pInputControl: ptr<CONSOLE_READCONSOLE_CONTROL>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn ReadDirectoryChangesW(
         hDirectory: isize,
         lpBuffer: ptr<u8>,
@@ -1093,6 +1180,7 @@ foreign "kernel32" {
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?)?
     ) -> i32
         fails WinError when result == 0
+
     pub fn ReadFile(
         hFile: isize,
         lpBuffer: ptr<u8>?,
@@ -1101,6 +1189,7 @@ foreign "kernel32" {
         lpOverlapped: ptr<OVERLAPPED>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn RegisterWaitForSingleObject(
         mut phNewWaitObject: isize,
         hObject: isize,
@@ -1110,20 +1199,29 @@ foreign "kernel32" {
         dwFlags: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn ResetEvent(hEvent: isize) -> i32
         fails WinError when result == 0
+
     pub fn ResizePseudoConsole(hPC: ptr<HPCON>?, size: COORD) -> i32
+
     pub fn SetConsoleCtrlHandler(HandlerRoutine: (foreign fn(u32) -> i32)?, Add: i32) -> i32
         fails WinError when result == 0
+
     pub fn SetConsoleMode(hConsoleHandle: isize, dwMode: u32) -> i32
         fails WinError when result == 0
+
     pub fn SetCurrentDirectoryW(lpPathName: WStr) -> i32
+
     pub fn SetEnvironmentVariableW(lpName: WStr, lpValue: WStr?) -> i32
         fails WinError when result == 0
+
     pub fn SetEvent(hEvent: isize) -> i32
         fails WinError when result == 0
+
     pub fn SetFileCompletionNotificationModes(FileHandle: isize, Flags: u8) -> i32
         fails WinError when result == 0
+
     pub fn SetFileInformationByHandle(
         hFile: isize,
         FileInformationClass: i32,
@@ -1131,6 +1229,7 @@ foreign "kernel32" {
         dwBufferSize: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn SetFilePointerEx(
         hFile: isize,
         liDistanceToMove: i64,
@@ -1138,6 +1237,7 @@ foreign "kernel32" {
         dwMoveMethod: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn SetInformationJobObject(
         hJob: isize,
         JobObjectInformationClass: i32,
@@ -1145,19 +1245,26 @@ foreign "kernel32" {
         cbJobObjectInformationLength: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn SetLastError(dwErrCode: u32)
+
     pub fn SetStdHandle(nStdHandle: u32, hHandle: isize) -> i32
         fails WinError when result == 0
+
     pub fn SetThreadDescription(hThread: isize, lpThreadDescription: WStr) -> i32
+
     pub fn SetThreadErrorMode(dwNewMode: u32, lpOldMode: ptr<u32>?) -> i32
         fails WinError when result == 0
+
     pub fn SetThreadGroupAffinity(
         hThread: isize,
         GroupAffinity: view GROUP_AFFINITY,
         PreviousGroupAffinity: ptr<GROUP_AFFINITY>?
     ) -> i32
+
     pub fn SetThreadStackGuarantee(mut StackSizeInBytes: u32) -> i32
         fails WinError when result == 0
+
     pub fn SetWaitableTimer(
         hTimer: isize,
         lpDueTime: view i64,
@@ -1167,12 +1274,16 @@ foreign "kernel32" {
         fResume: i32
     ) -> i32
         fails WinError when result == 0
+
     pub fn Sleep(dwMilliseconds: u32)
     pub fn SwitchToThread() -> i32
+
     pub fn TerminateJobObject(hJob: isize, uExitCode: u32) -> i32
         fails WinError when result == 0
+
     pub fn TerminateProcess(hProcess: isize, uExitCode: u32) -> i32
         fails WinError when result == 0
+
     pub fn UnlockFileEx(
         hFile: isize,
         dwReserved: u32,
@@ -1181,10 +1292,13 @@ foreign "kernel32" {
         mut lpOverlapped: OVERLAPPED
     ) -> i32
         fails WinError when result == 0
+
     pub fn UnmapViewOfFile(lpBaseAddress: MEMORY_MAPPED_VIEW_ADDRESS) -> i32
         fails WinError when result == 0
+
     pub fn UnregisterWaitEx(WaitHandle: isize, CompletionEvent: isize) -> i32
         fails WinError when result == 0
+
     pub fn UpdateProcThreadAttribute(
         lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?,
         dwFlags: u32,
@@ -1195,14 +1309,17 @@ foreign "kernel32" {
         lpReturnSize: ptr<usize>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn VirtualAlloc(
         lpAddress: ptr<u8>?,
         dwSize: usize,
         flAllocationType: u32,
         flProtect: u32
     ) -> ptr<u8>?
+
     pub fn VirtualFree(lpAddress: ptr<u8>, dwSize: usize, dwFreeType: u32) -> i32
         fails WinError when result == 0
+
     pub fn VirtualProtect(
         lpAddress: ptr<u8>,
         dwSize: usize,
@@ -1210,13 +1327,16 @@ foreign "kernel32" {
         mut lpflOldProtect: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn WaitForMultipleObjects(
         nCount: u32,
         lpHandles: ptr<isize>,
         bWaitAll: i32,
         dwMilliseconds: u32
     ) -> u32
+
     pub fn WaitForSingleObject(hHandle: isize, dwMilliseconds: u32) -> u32
+
     pub fn WriteConsoleW(
         hConsoleOutput: isize,
         lpBuffer: WStr,
@@ -1225,6 +1345,7 @@ foreign "kernel32" {
         lpReserved: ptr<u8>?
     ) -> i32
         fails WinError when result == 0
+
     pub fn WriteFile(
         hFile: isize,
         lpBuffer: ptr<u8>?,
@@ -1256,6 +1377,7 @@ foreign "ole32" {
         riid: view GUID,
         mut ppv: ptr<u8>?
     ) -> i32
+
     pub fn CoInitializeEx(pvReserved: ptr<u8>?, dwCoInit: u32) -> i32
     pub fn CoTaskMemFree(pv: ptr<u8>?)
     pub fn CoUninitialize()
@@ -1268,6 +1390,7 @@ foreign "shell32" {
         hToken: isize,
         mut ppszPath: ptr<u16>?
     ) -> i32
+
     pub fn ShellExecuteW(
         hwnd: ptr<HWND>?,
         lpOperation: WStr?,
@@ -1281,10 +1404,13 @@ foreign "shell32" {
 foreign "user32" {
     pub fn AdjustWindowRectEx(mut lpRect: RECT, dwStyle: u32, bMenu: i32, dwExStyle: u32) -> i32
         fails WinError when result == 0
+
     pub fn BeginPaint(hWnd: ptr<HWND>?, mut lpPaint: PAINTSTRUCT) -> ptr<HDC>?
     pub fn ClientToScreen(hWnd: ptr<HWND>?, mut lpPoint: POINT) -> i32
+
     pub fn CloseClipboard() -> i32
         fails WinError when result == 0
+
     pub fn CreateWindowExW(
         dwExStyle: u32,
         lpClassName: WStr?,
@@ -1299,33 +1425,46 @@ foreign "user32" {
         hInstance: ptr<HINSTANCE>?,
         lpParam: ptr<u8>?
     ) -> ptr<HWND>?
+
     pub fn DefWindowProcW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> isize
+
     pub fn DestroyWindow(hWnd: ptr<HWND>?) -> i32
         fails WinError when result == 0
+
     pub fn DispatchMessageW(lpMsg: view MSG) -> isize
+
     pub fn EmptyClipboard() -> i32
         fails WinError when result == 0
+
     pub fn EndPaint(hWnd: ptr<HWND>?, lpPaint: view PAINTSTRUCT) -> i32
+
     pub fn EnumDisplayMonitors(
         hdc: ptr<HDC>?,
         lprcClip: ptr<RECT>?,
         lpfnEnum: foreign fn(ptr<HMONITOR>?, ptr<HDC>?, ptr<RECT>?, isize) -> i32,
         dwData: isize
     ) -> i32
+
     pub fn EnumWindows(lpEnumFunc: foreign fn(ptr<HWND>?, isize) -> i32, lParam: isize) -> i32
         fails WinError when result == 0
+
     pub fn FillRect(hDC: ptr<HDC>?, lprc: view RECT, hbr: ptr<HBRUSH>?) -> i32
     pub fn GetAsyncKeyState(vKey: i32) -> i16
+
     pub fn GetClientRect(hWnd: ptr<HWND>?, mut lpRect: RECT) -> i32
         fails WinError when result == 0
+
     pub fn GetClipboardData(uFormat: u32) -> isize
         fails WinError when result == 0
+
     pub fn GetCursorPos(mut lpPoint: POINT) -> i32
         fails WinError when result == 0
+
     pub fn GetDC(hWnd: ptr<HWND>?) -> ptr<HDC>?
     pub fn GetDpiForWindow(hwnd: ptr<HWND>?) -> u32
     pub fn GetForegroundWindow() -> ptr<HWND>?
     pub fn GetKeyState(nVirtKey: i32) -> i16
+
     pub fn GetMessageW(
         mut lpMsg: MSG,
         hWnd: ptr<HWND>?,
@@ -1333,20 +1472,26 @@ foreign "user32" {
         wMsgFilterMax: u32
     ) -> i32
         fails WinError when result == -1
+
     pub fn GetMonitorInfoW(hMonitor: ptr<HMONITOR>?, mut lpmi: MONITORINFO) -> i32
     pub fn GetSystemMetrics(nIndex: i32) -> i32
     pub fn GetWindowLongPtrW(hWnd: ptr<HWND>?, nIndex: i32) -> isize
+
     pub fn GetWindowRect(hWnd: ptr<HWND>?, mut lpRect: RECT) -> i32
         fails WinError when result == 0
+
     pub fn GetWindowTextW(hWnd: ptr<HWND>?, lpString: ptr<u16>, nMaxCount: i32) -> i32
     pub fn InvalidateRect(hWnd: ptr<HWND>?, lpRect: ptr<RECT>?, bErase: i32) -> i32
     pub fn IsWindow(hWnd: ptr<HWND>?) -> i32
+
     pub fn KillTimer(hWnd: ptr<HWND>?, uIDEvent: usize) -> i32
         fails WinError when result == 0
+
     pub fn LoadCursorW(hInstance: ptr<HINSTANCE>?, lpCursorName: WStr) -> ptr<HCURSOR>?
     pub fn LoadIconW(hInstance: ptr<HINSTANCE>?, lpIconName: WStr) -> ptr<HICON>?
     pub fn MessageBoxW(hWnd: ptr<HWND>?, lpText: WStr?, lpCaption: WStr?, uType: u32) -> i32
     pub fn MonitorFromWindow(hwnd: ptr<HWND>?, dwFlags: u32) -> ptr<HMONITOR>?
+
     pub fn MoveWindow(
         hWnd: ptr<HWND>?,
         X: i32,
@@ -1356,8 +1501,10 @@ foreign "user32" {
         bRepaint: i32
     ) -> i32
         fails WinError when result == 0
+
     pub fn OpenClipboard(hWndNewOwner: ptr<HWND>?) -> i32
         fails WinError when result == 0
+
     pub fn PeekMessageW(
         mut lpMsg: MSG,
         hWnd: ptr<HWND>?,
@@ -1365,31 +1512,42 @@ foreign "user32" {
         wMsgFilterMax: u32,
         wRemoveMsg: u32
     ) -> i32
+
     pub fn PostMessageW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> i32
         fails WinError when result == 0
+
     pub fn PostQuitMessage(nExitCode: i32)
+
     pub fn RegisterClassExW(param0: view WNDCLASSEXW) -> u16
         fails WinError when result == 0
+
     pub fn ReleaseCapture() -> i32
         fails WinError when result == 0
+
     pub fn ReleaseDC(hWnd: ptr<HWND>?, hDC: ptr<HDC>?) -> i32
     pub fn ScreenToClient(hWnd: ptr<HWND>?, mut lpPoint: POINT) -> i32
     pub fn SendMessageW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> isize
     pub fn SetCapture(hWnd: ptr<HWND>?) -> ptr<HWND>?
+
     pub fn SetClipboardData(uFormat: u32, hMem: isize) -> isize
         fails WinError when result == 0
+
     pub fn SetCursor(hCursor: ptr<HCURSOR>?) -> ptr<HCURSOR>?
     pub fn SetFocus(hWnd: ptr<HWND>?) -> ptr<HWND>?
     pub fn SetForegroundWindow(hWnd: ptr<HWND>?) -> i32
+
     pub fn SetProcessDpiAwarenessContext(value: ptr<DPI_AWARENESS_CONTEXT>?) -> i32
         fails WinError when result == 0
+
     pub fn SetTimer(
         hWnd: ptr<HWND>?,
         nIDEvent: usize,
         uElapse: u32,
         lpTimerFunc: foreign fn(ptr<HWND>?, u32, usize, u32)?
     ) -> usize
+
     pub fn SetWindowLongPtrW(hWnd: ptr<HWND>?, nIndex: i32, dwNewLong: isize) -> isize
+
     pub fn SetWindowPos(
         hWnd: ptr<HWND>?,
         hWndInsertAfter: ptr<HWND>?,
@@ -1400,12 +1558,16 @@ foreign "user32" {
         uFlags: u32
     ) -> i32
         fails WinError when result == 0
+
     pub fn SetWindowTextW(hWnd: ptr<HWND>?, lpString: WStr?) -> i32
         fails WinError when result == 0
+
     pub fn ShowWindow(hWnd: ptr<HWND>?, nCmdShow: i32) -> i32
     pub fn TranslateMessage(lpMsg: view MSG) -> i32
+
     pub fn UnregisterClassW(lpClassName: WStr, hInstance: ptr<HINSTANCE>?) -> i32
         fails WinError when result == 0
+
     pub fn UpdateWindow(hWnd: ptr<HWND>?) -> i32
 }
 
@@ -1413,6 +1575,7 @@ foreign "ws2_32" {
     pub fn FreeAddrInfoExW(pAddrInfoEx: ptr<ADDRINFOEXW>?)
     pub fn GetAddrInfoExCancel(lpHandle: view isize) -> i32
     pub fn GetAddrInfoExOverlappedResult(lpOverlapped: view OVERLAPPED) -> i32
+
     pub fn GetAddrInfoExW(
         pName: WStr?,
         pServiceName: WStr?,
@@ -1425,7 +1588,9 @@ foreign "ws2_32" {
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?)?,
         lpHandle: ptr<isize>?
     ) -> i32
+
     pub fn WSAGetLastError() -> i32
+
     pub fn WSAIoctl(
         s: usize,
         dwIoControlCode: u32,
@@ -1437,6 +1602,7 @@ foreign "ws2_32" {
         lpOverlapped: ptr<OVERLAPPED>?,
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
     ) -> i32
+
     pub fn WSARecv(
         s: usize,
         lpBuffers: ptr<WSABUF>,
@@ -1446,6 +1612,7 @@ foreign "ws2_32" {
         lpOverlapped: ptr<OVERLAPPED>?,
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
     ) -> i32
+
     pub fn WSARecvFrom(
         s: usize,
         lpBuffers: ptr<WSABUF>,
@@ -1457,6 +1624,7 @@ foreign "ws2_32" {
         lpOverlapped: ptr<OVERLAPPED>?,
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
     ) -> i32
+
     pub fn WSASend(
         s: usize,
         lpBuffers: ptr<WSABUF>,
@@ -1466,6 +1634,7 @@ foreign "ws2_32" {
         lpOverlapped: ptr<OVERLAPPED>?,
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
     ) -> i32
+
     pub fn WSASendTo(
         s: usize,
         lpBuffers: ptr<WSABUF>,
@@ -1477,6 +1646,7 @@ foreign "ws2_32" {
         lpOverlapped: ptr<OVERLAPPED>?,
         lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
     ) -> i32
+
     pub fn WSASocketW(
         af: i32,
         type_: i32,
@@ -1485,6 +1655,7 @@ foreign "ws2_32" {
         g: u32,
         dwFlags: u32
     ) -> usize
+
     pub fn WSAStartup(wVersionRequested: u16, mut lpWSAData: WSADATA) -> i32
 }
 

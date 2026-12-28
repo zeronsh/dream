@@ -16,11 +16,13 @@ impl Machine {
         self.at += a as usize
         p.0 + a
     }
+
     fn all(mut self, b: Big) -> i64 {
         self.big.a[0] = 77
         self.big.n = 88
         b.a[0] + b.n
     }
+
     fn more(mut self, b: Big)
         needs Alloc
     {

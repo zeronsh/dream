@@ -6,9 +6,11 @@ use std.traits.Copy
 @lang("Hash")
 pub trait Hash {
     fn hash(self, mut h: Hasher)
+
     @inline
     @internal
     fn text(self) -> str { "" }
+
     @inline
     @internal
     fn hash_all(items: [Self], mut h: Hasher) {
@@ -227,10 +229,12 @@ fn hash_of_long(data: [u8], seed: u64, is_wide: bool) -> u64
 impl Hasher {
     @inline
     pub fn seeded(seed: u64) -> Hasher { Hasher { state: seed } }
+
     @inline
     pub fn word(mut self, x: u64) {
         self.state = mix(self.state ^ x, K1)
     }
+
     pub fn bytes(mut self, data: [u8]) {
         let n = data.len
         let p = slice_ptr(data)
@@ -280,6 +284,7 @@ impl Hasher {
         }
         self.state = closed(a, b, n, start, seed)
     }
+
     @inline
     pub fn finish(self) -> u64 {
         self.state

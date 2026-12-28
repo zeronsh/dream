@@ -1,7 +1,7 @@
 error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
-  --> tests/fail/effects/handler_keeps_callers_memory.dream:13:9
+  --> tests/fail/effects/handler_keeps_callers_memory.dream:14:9
    |
-13 |         self.items.push(x)
+14 |         self.items.push(x)
    |         ^^^^^^^^^^^^^^^^^^
    = the memory is from the `Alloc` of whoever calls the service, which may end before the handler: leave `needs Alloc` out of the service and write it only here, then it is the `Alloc` that the handler is provided under
 

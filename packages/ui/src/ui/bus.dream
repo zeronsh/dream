@@ -19,17 +19,20 @@ impl Words {
     {
         pad(mut self.bytes, to)
     }
+
     pub fn u(mut self, value: u32)
         needs Alloc
     {
         self.align(4)
         self.bytes.extend([value].as_bytes())
     }
+
     pub fn i(mut self, value: i32)
         needs Alloc
     {
         self.u(value as u32)
     }
+
     pub fn s(mut self, text: str)
         needs Alloc
     {
@@ -37,6 +40,7 @@ impl Words {
         self.bytes.extend(text.bytes())
         self.bytes.push(0)
     }
+
     pub fn g(mut self, kind: str)
         needs Alloc
     {
@@ -44,6 +48,7 @@ impl Words {
         self.bytes.extend(kind.bytes())
         self.bytes.push(0)
     }
+
     pub fn array(mut self, each: usize, fill: once fn(mut Words))
         needs Alloc
     {
@@ -55,6 +60,7 @@ impl Words {
         let len = (self.bytes.len - from) as u32
         self.bytes[at - 4..at].copy_from([len].as_bytes())
     }
+
     pub fn option(mut self, name: str, kind: str)
         needs Alloc
     {
@@ -72,38 +78,45 @@ pub struct Reader {
 impl Reader {
     pub fn is_over(self) -> bool { self.at >= self.bytes.len }
     pub fn align(mut self, to: usize) { self.at = (self.at + to - 1) / to * to }
+
     pub fn part(mut self, len: usize) -> [u8] {
         let from = min(self.at, self.bytes.len)
         let to = min(from +| len, self.bytes.len)
         self.at = to
         self.bytes[from..to]
     }
+
     pub fn y(mut self) -> u8 {
         let b = self.part(1)
         if b.len == 1 { b[0] } else { 0 }
     }
+
     pub fn u(mut self) -> u32 {
         self.align(4)
         let b = self.part(4)
         if b.len == 4 { b.read<u32>(0) } else { 0 }
     }
+
     pub fn s(mut self) -> str {
         let len = self.u() as usize
         let text = str.from_utf8_prefix(self.part(len))
         self.part(1)
         text
     }
+
     pub fn g(mut self) -> str {
         let len = self.y() as usize
         let text = str.from_utf8_prefix(self.part(len))
         self.part(1)
         text
     }
+
     pub fn list(mut self, each: usize) -> usize {
         let len = self.u() as usize
         self.align(each)
         min(self.at +| len, self.bytes.len)
     }
+
     pub fn skip(mut self, kind: str) { skip_all(mut self, kind.bytes(), 0) }
 }
 

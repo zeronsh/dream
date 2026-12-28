@@ -6,6 +6,7 @@ fn raised() -> Vec<i32>
     for mut x in all[0..2].iter_mut() { x *= 2 }
     all
 }
+
 macro raised_early(input: Tokens) -> Code {
     let all = raised()
     let sum = all.iter().sum()

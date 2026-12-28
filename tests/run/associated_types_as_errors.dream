@@ -1,5 +1,6 @@
 trait Work {
     type Bad
+
     fn go(self) -> u32
         fails Self.Bad
 }
@@ -10,6 +11,7 @@ struct W { n: u32 }
 
 impl Work for W {
     type Bad = Oops
+
     fn go(self) -> u32
         fails Oops
     {
@@ -23,6 +25,7 @@ struct V {}
 
 impl Work for V {
     type Bad = Other
+
     fn go(self) -> u32
         fails Other
     {

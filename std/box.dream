@@ -25,12 +25,15 @@ impl<T> Box<T> {
         at.store(move value)
         Box { at }
     }
+
     @lang("Box.contents")
     @inline
     pub fn contents(self) -> view T { self.at.peek() }
+
     @inline
     @never_loses("T")
     pub fn contents_mut(mut self) -> mut T { self.at.place() }
+
     @lang("Box.unbox")
     @inline
     @never_loses("T")

@@ -146,6 +146,7 @@ impl Wide {
         self.block[..data.len - i].copy_from(data[i..])
         self.used = data.len - i
     }
+
     fn finish(self) -> [u8; 64] {
         var last = self
         assert last.used < 128
@@ -177,7 +178,9 @@ impl HashKind {
     {
         match self { Sha256 => 32, Sha384 => 48, Sha512 => 64 }
     }
+
     fn block(self) -> usize { if self is Sha256 { 64 } else { 128 } }
+
     pub fn of(self, data: [u8]) -> Digest {
         var hasher = Hasher.new(self)
         hasher.add(data)
@@ -214,9 +217,11 @@ impl Hasher {
         }
         Hasher { kind, inner }
     }
+
     pub fn add(mut self, data: [u8]) {
         match mut self.inner { Narrow(mut h) => h.add(data), Wider(mut h) => h.add(data) }
     }
+
     pub fn finish(self) -> Digest {
         var whole = [0u8; 64]
         match self.inner {
@@ -250,7 +255,9 @@ impl Hmac {
         outer.add(block[..size])
         Hmac { inner, outer }
     }
+
     pub fn add(mut self, data: [u8]) { self.inner.add(data) }
+
     pub fn finish(self) -> Digest {
         var outer = self.outer
         outer.add(self.inner.finish().bytes())

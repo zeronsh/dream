@@ -19,6 +19,7 @@ impl Name {
     pub fn none() -> Name {
         Name { symbol: EMPTY, span: Span {} }
     }
+
     @inline
     pub fn is_none(self) -> bool {
         self.symbol == EMPTY
@@ -349,7 +350,13 @@ pub enum ExprKind {
     ToResult(ExprId)
     Catch { value: ExprId, arms: List<Arm> }
     OrElse { value: ExprId, block: ExprId }
-    Closure { params: List<ClosureParam>, returned: TypeId, body: ExprId, owned: bool, trailing: bool }
+    Closure {
+        params: List<ClosureParam>,
+        returned: TypeId,
+        body: ExprId,
+        owned: bool,
+        trailing: bool
+    }
     Comptime(ExprId)
     Quote(TokenRange)
     MacroCall { path: Path, tokens: TokenRange }
@@ -481,9 +488,11 @@ impl BinaryOp {
     pub fn text(self) -> str {
         BINARY_TEXTS[self as usize]
     }
+
     pub fn compares(self) -> bool {
         self as u8 >= BinaryOp.Equal as u8 && self as u8 <= BinaryOp.GreaterEqual as u8
     }
+
     pub fn is_logic(self) -> bool {
         self as u8 >= BinaryOp.And as u8
     }
@@ -527,6 +536,7 @@ impl Ast {
             names: Pool.new()
         }
     }
+
     pub fn same_tree(self, other: Ast) -> bool {
         self.is_trusted == other.is_trusted &&
             self.is_small == other.is_small &&
@@ -559,11 +569,13 @@ impl Ast {
             self.uses.rows == other.uses.rows &&
             self.names.rows == other.names.rows
     }
+
     @inline
     pub fn single_name(self, path: Path) -> Option<Name> {
         let segments = self.segments.of(path.segments)
         if segments.len == 1 && segments[0].args.is_empty() { Some(segments[0].name) } else { None }
     }
+
     pub fn path_text(self, path: Path) -> String
         needs Alloc, Names
     {

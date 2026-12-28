@@ -74,13 +74,16 @@ impl Box2 {
         self.all.push("another long text for this list {k}".to_string());
         self.n += 1
     }
+
     fn with(mut self, k: u32) -> u32
         needs Alloc
     {
         self.add(k);
         self.n
     }
+
     fn first(mut self) -> str { self.n += 1; self.all[0] }
+
     fn clear(mut self)
         needs Alloc
     {
@@ -175,12 +178,14 @@ test "fails" {
 
 trait Named {
     fn name(self) -> str;
+
     fn rename(mut self, k: u32) -> usize
         needs Alloc
 }
 
 impl Named for One {
     fn name(self) -> str { self.t }
+
     fn rename(mut self, k: u32) -> usize
         needs Alloc
     {

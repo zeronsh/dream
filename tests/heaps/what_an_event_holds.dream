@@ -10,6 +10,7 @@ impl R {
             Released => { self.guest = None }
         }
     }
+
     fn see(mut self, event: Change) {
         match event { Held { guest, n } => { self.k = n }, Released => { self.k = 0 } }
     }

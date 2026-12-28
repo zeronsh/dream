@@ -18,6 +18,7 @@ impl Log for Lines {
         self.all.push(text.to_string())
         self.n += 1
     }
+
     fn sum(self) -> usize {
         var n = 0
         for x in self.all { n = n * 31 % 1000003 + x.len + x.bytes()[0] as usize }

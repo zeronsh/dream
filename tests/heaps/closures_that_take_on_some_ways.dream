@@ -14,6 +14,7 @@ fn eat(move s: String) -> usize { s.len }
 fn run(f: once fn() -> usize) -> usize { f() }
 
 fn here(f: once fn() -> usize) -> usize { f() }
+
 @noinline
 fn yes(n: usize) -> bool { n % 2 == 0 }
 

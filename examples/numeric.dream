@@ -10,10 +10,13 @@ struct Complex {
 impl Complex {
     @inline
     fn unit(angle: f64) -> Complex { Complex { re: angle.cos(), im: angle.sin() } }
+
     @inline
     fn conjugate(self) -> Complex { Complex { re: self.re, im: -self.im } }
+
     @inline
     fn scale(self, by: f64) -> Complex { Complex { re: self.re * by, im: self.im * by } }
+
     @inline
     fn norm(self) -> f64 { self.re * self.re + self.im * self.im }
 }
@@ -69,6 +72,7 @@ impl Fft {
         }
         Fft { size, twiddles: move twiddles, swaps: move swaps }
     }
+
     fn forward(self, mut data: [Complex]) {
         if data.len != self.size { panic("the data does not have the size of the transform") }
         for (i, j) in self.swaps {
@@ -87,6 +91,7 @@ impl Fft {
             half *= 2
         }
     }
+
     fn inverse(self, mut data: [Complex]) {
         for mut x in mut data { x = x.conjugate() }
         self.forward(mut data)
@@ -177,6 +182,7 @@ impl Sparse {
         for r in 0..rows { m.starts[r + 1] += m.starts[r] }
         m
     }
+
     fn laplacian(side: usize) -> Sparse
         needs Alloc
     {
@@ -194,6 +200,7 @@ impl Sparse {
         }
         Sparse.from_entries(side * side, side * side, move entries)
     }
+
     fn apply(self, x: [f64], mut y: [f64]) {
         if x.len != self.columns || y.len != self.rows {
             panic("the vectors do not fit the matrix")
@@ -208,6 +215,7 @@ impl Sparse {
             y[r] = sum
         }
     }
+
     fn solve(self, b: [f64], tolerance: f64, limit: u32) -> Solution
         needs Alloc
     {

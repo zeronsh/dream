@@ -13,12 +13,16 @@ use wide.{over, resident, Rnd, wide_rounds}
 trait Item: Clone + Eq + Ord + Hash + Owned {
     fn made(n: u32) -> Self
         needs Alloc
+
     fn number(self) -> u32
     fn cut(n: u32) -> u32
+
     fn resized(mut v: Vec<Self>, n: usize, move x: Self)
         needs Alloc
+
     fn extended(mut v: Vec<Self>, at: usize, items: [Self])
         needs Alloc
+
     fn within(mut v: Vec<Self>, from: usize, to: usize)
         needs Alloc
 }
@@ -29,18 +33,22 @@ impl Item for u8 {
     {
         n as u8
     }
+
     fn number(self) -> u32 { self as u32 }
     fn cut(n: u32) -> u32 { n & 255 }
+
     fn resized(mut v: Vec<u8>, n: usize, move x: u8)
         needs Alloc
     {
         v.resize(n, x)
     }
+
     fn extended(mut v: Vec<u8>, at: usize, items: [u8])
         needs Alloc
     {
         if at == v.len { v.extend(items) } else { v.insert_all(at, items) }
     }
+
     fn within(mut v: Vec<u8>, from: usize, to: usize)
         needs Alloc
     {
@@ -54,18 +62,22 @@ impl Item for u32 {
     {
         n
     }
+
     fn number(self) -> u32 { self }
     fn cut(n: u32) -> u32 { n }
+
     fn resized(mut v: Vec<u32>, n: usize, move x: u32)
         needs Alloc
     {
         v.resize(n, x)
     }
+
     fn extended(mut v: Vec<u32>, at: usize, items: [u32])
         needs Alloc
     {
         if at == v.len { v.extend(items) } else { v.insert_all(at, items) }
     }
+
     fn within(mut v: Vec<u32>, from: usize, to: usize)
         needs Alloc
     {
@@ -79,22 +91,27 @@ impl Item for u64 {
     {
         n as u64 << 32 | (n ^ 0x5a5a5a5a) as u64
     }
+
     fn number(self) -> u32 {
         let n = (self >> 32) as u32;
         if self as u32 != n ^ 0x5a5a5a5a { panic("half of a number is wrong: {self}") };
         n
     }
+
     fn cut(n: u32) -> u32 { n }
+
     fn resized(mut v: Vec<u64>, n: usize, move x: u64)
         needs Alloc
     {
         v.resize(n, x)
     }
+
     fn extended(mut v: Vec<u64>, at: usize, items: [u64])
         needs Alloc
     {
         if at == v.len { v.extend(items) } else { v.insert_all(at, items) }
     }
+
     fn within(mut v: Vec<u64>, from: usize, to: usize)
         needs Alloc
     {
@@ -111,23 +128,28 @@ impl Item for Three {
     {
         Three { a: n as u64, b: n ^ 77, c: ~(n as u64) }
     }
+
     fn number(self) -> u32 {
         if self.b != self.a as u32 ^ 77 || self.c != ~self.a {
             panic("a record is torn: {self.a} {self.b} {self.c}")
         };
         self.a as u32
     }
+
     fn cut(n: u32) -> u32 { n }
+
     fn resized(mut v: Vec<Three>, n: usize, move x: Three)
         needs Alloc
     {
         v.resize(n, x)
     }
+
     fn extended(mut v: Vec<Three>, at: usize, items: [Three])
         needs Alloc
     {
         if at == v.len { v.extend(items) } else { v.insert_all(at, items) }
     }
+
     fn within(mut v: Vec<Three>, from: usize, to: usize)
         needs Alloc
     {
@@ -143,19 +165,23 @@ impl Item for String {
         for _ in 0..(n >> 7) % 7 { s.push_str(" and more") }
         move s
     }
+
     fn number(self) -> u32 {
         var n = 0u32
         for b in self.bytes() { if b < 48 || b > 57 { break }; n = n *% 10 +% (b - 48) as u32 }
         if self.len < ((n >> 7) % 7) as usize * 9 + 1 { panic("a text is too short: {self}") }
         n
     }
+
     fn cut(n: u32) -> u32 { n }
+
     fn resized(mut v: Vec<String>, n: usize, move x: String)
         needs Alloc
     {
         v.truncate(n);
         while v.len < n { v.push(x.clone()) }
     }
+
     fn extended(mut v: Vec<String>, at: usize, items: [String])
         needs Alloc
     {
@@ -163,6 +189,7 @@ impl Item for String {
         for x in items { v.push(x.clone()) }
         v.append(mut back)
     }
+
     fn within(mut v: Vec<String>, from: usize, to: usize)
         needs Alloc
     {
@@ -179,17 +206,21 @@ impl Item for Worded {
     {
         Worded { n, text: String.made(n) }
     }
+
     fn number(self) -> u32 {
         if self.text.number() != self.n { panic("a record is torn: {self.n} {self.text}") };
         self.n
     }
+
     fn cut(n: u32) -> u32 { n }
+
     fn resized(mut v: Vec<Worded>, n: usize, move x: Worded)
         needs Alloc
     {
         v.truncate(n);
         while v.len < n { v.push(x.clone()) }
     }
+
     fn extended(mut v: Vec<Worded>, at: usize, items: [Worded])
         needs Alloc
     {
@@ -197,6 +228,7 @@ impl Item for Worded {
         for x in items { v.push(x.clone()) }
         v.append(mut back)
     }
+
     fn within(mut v: Vec<Worded>, from: usize, to: usize)
         needs Alloc
     {
@@ -211,8 +243,10 @@ fn same(what: str, step: str, got: usize, want: usize) {
 trait Thing {
     fn step(mut self, mut r: Rnd)
         needs Alloc
+
     fn check(self)
     fn bytes(self) -> usize
+
     fn finish(mut self)
         needs Alloc
 }
@@ -430,8 +464,10 @@ impl<T: Item> Thing for Listed<T> {
             }
         }
     }
+
     fn check(self) { compared("list", self.last, self.v, self.m) }
     fn bytes(self) -> usize { self.v.capacity() * size_of<T>() }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -456,6 +492,7 @@ impl<K, V> Mapped<K, V> {
         if self.m.get(i) == 0 { self.held += 1 };
         self.m.set(i, x + 1)
     }
+
     fn take(mut self, i: usize) -> bool {
         let had = self.m.get(i) != 0;
         if had { self.held -= 1 };
@@ -611,8 +648,10 @@ impl<K: Item, V: Item> Thing for Mapped<K, V> {
         same("map", self.last, self.map.len, self.held)
         for _ in 0..20 { self.look(r.below(room)) }
     }
+
     fn check(self) { for i in 0..self.m.room { self.look(i) } }
     fn bytes(self) -> usize { self.map.len * (size_of<K>() + size_of<V>()) }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -642,6 +681,7 @@ impl<T: Item> Queued<T> {
         let at = self.from + i;
         if at >= self.m.room { at - self.m.room } else { at }
     }
+
     fn nth(self, i: usize) -> u32 { self.m.get(self.place(i)) }
 }
 
@@ -744,6 +784,7 @@ impl<T: Item> Thing for Queued<T> {
             }
         }
     }
+
     fn check(self) {
         same("queue", self.last, self.q.len, self.m.len)
         for (i, x) in self.q.iter().enumerate() {
@@ -754,7 +795,9 @@ impl<T: Item> Thing for Queued<T> {
         let (a, b) = self.q.as_slices()
         same("parts of a queue", self.last, a.len + b.len, self.m.len)
     }
+
     fn bytes(self) -> usize { self.q.len * size_of<T>() }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -866,6 +909,7 @@ impl Thing for Text {
         }
         same("text", self.last, self.s.len, self.m.len)
     }
+
     fn check(self) {
         same("text", self.last, self.s.len, self.m.len);
         for (i, b) in self.s.bytes().iter().enumerate() {
@@ -874,7 +918,9 @@ impl Thing for Text {
             }
         }
     }
+
     fn bytes(self) -> usize { self.s.len }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -955,6 +1001,7 @@ impl<K: Item> Thing for Ordered<K> {
         }
         same("tree", self.last, self.t.len, self.held)
     }
+
     fn check(self) {
         same("tree", self.last, self.t.len, self.held)
         for i in 0..self.m.room {
@@ -972,7 +1019,9 @@ impl<K: Item> Thing for Ordered<K> {
         }
         same("entries of a tree", self.last, seen, self.held)
     }
+
     fn bytes(self) -> usize { self.held * size_of<K>() }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -1019,8 +1068,10 @@ impl Thing for Blocks {
             }
         }
     }
+
     fn check(self) { for b in self.all { b.check() } }
     fn bytes(self) -> usize { self.held }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -1045,6 +1096,7 @@ impl<K: Item> Chosen<K> {
         if is_new { self.held += 1 }
         self.m.set(i, 1)
     }
+
     fn take(mut self, i: usize)
         needs Alloc
     {
@@ -1107,6 +1159,7 @@ impl<K: Item> Thing for Chosen<K> {
         same("set", self.last, self.s.len(), self.held)
         same("sorted set", self.last, self.t.len(), self.held)
     }
+
     fn check(self) {
         provide Alloc = Arena {}
         var n = 0usize
@@ -1121,7 +1174,9 @@ impl<K: Item> Thing for Chosen<K> {
         same("set", self.last, n, self.held)
         same("sorted set in order", self.last, self.t.iter().count(), self.held)
     }
+
     fn bytes(self) -> usize { self.held * size_of<K>() * 2 }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -1203,6 +1258,7 @@ impl<T: Item + Ord> Thing for Ranked<T> {
         }
         same("heap", self.last, self.h.len(), self.held)
     }
+
     fn check(self) {
         var seen = Flat.new(self.m.room)
         for x in self.h.iter() { let i = x.number() as usize; seen.set(i, seen.get(i) + 1) }
@@ -1213,7 +1269,9 @@ impl<T: Item + Ord> Thing for Ranked<T> {
         }
         seen.end()
     }
+
     fn bytes(self) -> usize { self.held * size_of<T>() }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -1281,6 +1339,7 @@ impl<T: Item> Thing for Placed<T> {
         }
         same("slab", self.last, self.s.len, self.held)
     }
+
     fn check(self) {
         var n = 0usize
         for (i, x) in self.s.iter() {
@@ -1291,7 +1350,9 @@ impl<T: Item> Thing for Placed<T> {
         }
         same("slab", self.last, n, self.held)
     }
+
     fn bytes(self) -> usize { self.held * size_of<T>() }
+
     fn finish(mut self)
         needs Alloc
     {
@@ -1491,8 +1552,10 @@ impl Thing for Loaded {
         }
         self.v = Fs.load(self.path) catch { e => panic("cannot read: {e}") }
     }
+
     fn check(self) { if self.v.as_slice().as_items<u32>() is Some(all) { check_list(all) } }
     fn bytes(self) -> usize { self.v.len }
+
     fn finish(mut self)
         needs Alloc
     {}

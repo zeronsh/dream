@@ -40,6 +40,7 @@ impl Head {
             _ => 1
         }
     }
+
     fn is_known(self) -> bool {
         let fits = match self.kind {
             0 => [1u32, 2, 4, 8, 16].contains(self.depth)
@@ -49,6 +50,7 @@ impl Head {
         }
         fits && self.width - 1 < 16384 && self.height - 1 < 16384
     }
+
     fn row(self, width: usize) -> usize { (width * self.parts() * self.depth as usize + 7) / 8 }
 }
 

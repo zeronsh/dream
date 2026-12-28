@@ -33,12 +33,15 @@ impl Region {
     pub fn around(x: i32, y: i32) -> Region {
         Region { left: first_cell(x, COLUMNS), top: first_cell(y, ROWS) }
     }
+
     pub fn cell(self, i: usize) -> usize {
         (self.top as usize + i / COLUMNS) * ACROSS as usize + self.left as usize + i % COLUMNS
     }
+
     pub fn has_cell(self, cell: usize) -> bool {
         self.has(cell as i32 % ACROSS * CELL, cell as i32 / ACROSS * CELL)
     }
+
     pub fn has(self, x: i32, y: i32) -> bool {
         let (column, row) = (x / CELL - self.left as i32, y / CELL - self.top as i32)
         0 <= column && column < COLUMNS as i32 && 0 <= row && row < ROWS as i32
@@ -95,6 +98,7 @@ impl View {
             cells: (0..SEEN).iter().map(|_| Vec.new()).collect()
         }
     }
+
     pub fn of(world: World, from: usize) -> View
         needs Alloc
         requires from < PLAYERS
@@ -127,6 +131,7 @@ impl View {
         }
         view
     }
+
     pub fn after(self, news: Update) -> Option<View>
         needs Alloc
     {
@@ -157,6 +162,7 @@ impl View {
         for n in news.cells { next.hear_of_cell(n)? }
         Some(move next)
     }
+
     pub fn place_of(self, cell: usize) -> Option<usize> {
         if !self.region.has_cell(cell) { return None }
         let (column, row) = (
@@ -165,6 +171,7 @@ impl View {
         )
         Some(row * COLUMNS + column)
     }
+
     fn hear_of_player(mut self, news: PlayerNews) -> Option<()>
         needs Alloc
     {
@@ -184,6 +191,7 @@ impl View {
         })
         Some(())
     }
+
     fn hear_of_cell(mut self, news: CellNews) -> Option<()>
         needs Alloc
     {
@@ -203,6 +211,7 @@ impl View {
         }
         Some(())
     }
+
     pub fn player(self, id: u8) -> Option<view Known> {
         self.players.iter().find(|p| p.id == id)
     }

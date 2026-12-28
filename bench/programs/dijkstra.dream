@@ -29,6 +29,7 @@ impl Graph {
         g.first.push(g.edges.len as u32)
         g
     }
+
     fn distances(self, start: usize) -> Vec<u64>
         needs Alloc
     {

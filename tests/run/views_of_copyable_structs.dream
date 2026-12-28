@@ -8,10 +8,12 @@ impl<T> Table<T> {
     fn pair(self, i: usize) -> (view T, usize) { (self.rows[i], i) }
     fn all(self) -> Iter<view T> { for i in 0..self.rows.len { yield self.rows[i] } }
     fn both(self) -> Iter<(usize, view T)> { for i in 0..self.rows.len { yield (i, self.rows[i]) } }
+
     fn pick(self, f: fn(view T) -> bool) -> view T? {
         for x in self.rows { if f(x) { return Some(x) } }
         None
     }
+
     fn via(self, f: fn(Table<T>) -> view T) -> view T { f(self) }
 }
 

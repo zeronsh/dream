@@ -413,9 +413,11 @@ impl X11 {
     pub fn file(self) -> i32 { self.wire.fd }
     pub fn flush(mut self) { self.wire.flush() }
     pub fn wakes_at(self) -> u64 { self.typist.next_at }
+
     pub fn is_settled(self) -> bool {
         self.stage == 3 && !self.expects.iter().any(|e| e.1 == Settled) || self.is_gone()
     }
+
     pub fn is_usable(self) -> bool {
         !self.is_gone() && self.extensions[SHM].version >= (1, 2) && self.extensions[XI].major != 0
     }
@@ -780,9 +782,11 @@ impl X11 {
             None => None
         }
     }
+
     fn change_in(mut self, number: u32, act: once fn(mut Shown)) {
         self.change(number, |mut s| act(mut s))
     }
+
     fn tell(mut self, number: u32, move event: Event)
         needs Alloc
     {
@@ -791,13 +795,16 @@ impl X11 {
 
     pub fn windows(self) -> usize { self.shown.len }
     pub fn has_window(self, number: usize) -> bool { self.shown[number] is Some(_) }
+
     pub fn pane(self, number: u32) -> view Pane {
         let Some(s) = self.shown[number] else { panic("the window is closed") }
         s.pane
     }
+
     pub fn change_pane<R>(mut self, number: u32, act: once fn(mut Pane) -> R) -> R {
         self.change(number, |mut s| act(mut s.pane)) else { panic("the window is closed") }
     }
+
     fn window_of(self, number: u32) -> u32 {
         if number as usize < self.shown.len && self.shown[number] is Some(s) {
             s.window
@@ -1953,6 +1960,7 @@ impl X11 {
         self.has_dropped = false
         Some((self.drop_over, self.drop_at, self.drop_from))
     }
+
     pub fn kinds_of(self, offer: u32) -> Vec<String>
         needs Alloc
     {

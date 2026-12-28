@@ -8,6 +8,7 @@ impl Comment {
     pub fn is_line(self) -> bool {
         self.text.starts_with("//")
     }
+
     pub fn ends_line(self) -> bool {
         self.own_line || self.is_line() || self.text.contains('\n')
     }

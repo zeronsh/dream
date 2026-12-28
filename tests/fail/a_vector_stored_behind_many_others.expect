@@ -3,9 +3,9 @@ error[E0700]: cannot prove what `store` requires
    |
 14 |     x.store(mut frame[192..207])
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  --> std/simd.dream:28:18
+  --> std/simd.dream:30:18
    |
-28 |         requires xs.len >= N
+30 |         requires xs.len >= N
    |                  ----------- required here
    = missing: `frame[192..207].len >= N`
    = the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step

@@ -11,6 +11,7 @@ impl<K, V> Held<K, V> {
 
 impl<K: Owned, V: Owned> Held<K, V> {
     fn through(mut self, load: fn(view K) -> V) -> view V { self.renew(|k| load(k)) }
+
     fn twice(mut self, load: fn(view K) -> V) -> view V {
         self.renew(|k| load(k))
         self.renew(|k| load(k))

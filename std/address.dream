@@ -21,6 +21,7 @@ impl Ip {
     pub fn parse(text: str) -> Option<Ip> {
         if text.contains(':') { Some(V6(parse_v6(text)?)) } else { Some(V4(parse_v4(text)?)) }
     }
+
     pub fn is_loopback(self) -> bool {
         match self {
             V4(b) => b[0] == 127
@@ -156,6 +157,7 @@ impl Debug for Ip { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 impl Address {
     pub fn new(ip: Ip, port: u16) -> Address { Address { ip, port } }
     pub fn local(port: u16) -> Address { Address { ip: Ip.LOCAL, port } }
+
     pub fn parse(text: str) -> Option<Address> {
         let (host, port) = split_port(text)?
         Some(Address { ip: Ip.parse(host)?, port })

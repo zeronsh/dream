@@ -55,6 +55,7 @@ const VISITS_AT: usize = PLACES_AT + MOST_PLACES * 32
 const KEYS_AT: usize = VISITS_AT + MOST_STATES * 4
 const CODE_AT: usize = KEYS_AT + MOST_STATES * 8
 const CODE_BYTES: usize = 1 << 20
+
 @internal
 pub const ARCHIVE_BYTES: usize = CODE_AT + CODE_BYTES
 

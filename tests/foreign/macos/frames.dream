@@ -9,6 +9,7 @@ use ui.window.{Screen, ScreenError, Wish}
 foreign "objc" {
     fn objc_getClass(name: CStr) -> usize
     fn sel_registerName(name: CStr) -> ptr<Selector>
+
     fn class_replaceMethod(
         class: usize,
         name: ptr<Selector>,

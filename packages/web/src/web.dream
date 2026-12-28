@@ -22,6 +22,7 @@ foreign "dream"
     fn canvas_discs(canvas: i32, at: ptr<Disc>, count: usize)
     fn canvas_line(canvas: i32, x: f32, y: f32, to_x: f32, to_y: f32, width: f32, color: u32)
     fn canvas_shape(canvas: i32, at: ptr<(f32, f32)>, count: usize, color: u32, width: f32)
+
     fn canvas_text(
         canvas: i32,
         at: ptr<u8>,
@@ -32,6 +33,7 @@ foreign "dream"
         color: u32,
         align: i32
     )
+
     fn canvas_text_width(canvas: i32, at: ptr<u8>, len: usize, size: f32) -> f32
 }
 
@@ -48,9 +50,11 @@ impl Color {
     pub const BLACK: Color = Color { bits: 0x000000ff }
     pub const CLEAR: Color = Color { bits: 0 }
     pub fn hex(rgb: u32) -> Color { Color { bits: rgb << 8 | 0xff } }
+
     pub fn rgb(red: f32, green: f32, blue: f32) -> Color {
         Color { bits: part(red) << 24 | part(green) << 16 | part(blue) << 8 | 0xff }
     }
+
     pub fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
         let turn = hue - hue.floor()
         let reach = saturation * min(lightness, 1.0 - lightness)
@@ -60,10 +64,12 @@ impl Color {
         }
         Color.rgb(at(0.0), at(8.0), at(4.0))
     }
+
     pub fn parts(self) -> (f32, f32, f32, f32) {
         let at = |shift: u32| (self.bits >> shift & 0xff) as f32 / 255.0
         (at(24), at(16), at(8), at(0))
     }
+
     pub fn alpha(self, alpha: f32) -> Color { Color { bits: self.bits & 0xffffff00 | part(alpha) } }
 }
 
@@ -251,6 +257,7 @@ impl Gamepad {
 pub service Screen {
     fn next_frame() -> Option<Frame>
         needs Io
+
     fn next_event() -> Option<Event>
     fn gamepad(player: u32) -> Option<Gamepad>
     fn set_title(text: str)
@@ -278,9 +285,11 @@ pub service Canvas {
     fn rect(x: f32, y: f32, width: f32, height: f32, color: Color)
     fn round_rect(x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color)
     fn disc(x: f32, y: f32, radius: f32, color: Color)
+
     fn discs(all: [Disc]) {
         for d in all { Canvas.disc(d.x, d.y, d.radius, d.color) }
     }
+
     fn line(from: (f32, f32), to: (f32, f32), width: f32, color: Color)
     fn polygon(corners: [(f32, f32)], color: Color)
     fn path(points: [(f32, f32)], width: f32, color: Color)
@@ -371,6 +380,7 @@ impl Screen for PageScreen {
             ratio: size[2] as f32
         })
     }
+
     fn next_event(mut self) -> Option<Event> {
         loop {
             if self.at == self.end {
@@ -391,6 +401,7 @@ impl Screen for PageScreen {
             }
         }
     }
+
     fn gamepad(self, player: u32) -> Option<Gamepad> {
         var seen = [0.0f64; 7]
         if screen_pad(player as i32, addr_of_mut(mut seen).cast<f64>()) == 0 { return None }
@@ -401,7 +412,9 @@ impl Screen for PageScreen {
             buttons: seen[6] as u32
         })
     }
+
     fn set_title(self, text: str) { screen_title(slice_ptr(str_bytes(text)), text.len) }
+
     fn set_cursor(mut self, name: str) {
         screen_cursor(self.screen(), slice_ptr(str_bytes(name)), name.len)
     }
@@ -422,25 +435,33 @@ impl PageCanvas {
 @root
 impl Canvas for PageCanvas {
     fn clear(mut self, color: Color) { canvas_clear(self.canvas(), color.bits) }
+
     fn rect(mut self, x: f32, y: f32, width: f32, height: f32, color: Color) {
         canvas_rect(self.canvas(), x, y, width, height, color.bits)
     }
+
     fn round_rect(mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color) {
         canvas_round(self.canvas(), x, y, width, height, radius, color.bits)
     }
+
     fn disc(mut self, x: f32, y: f32, radius: f32, color: Color) {
         canvas_disc(self.canvas(), x, y, radius, color.bits)
     }
+
     fn discs(mut self, all: [Disc]) { canvas_discs(self.canvas(), slice_ptr(all), all.len) }
+
     fn line(mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
         canvas_line(self.canvas(), from.0, from.1, to.0, to.1, width, color.bits)
     }
+
     fn polygon(mut self, corners: [(f32, f32)], color: Color) {
         canvas_shape(self.canvas(), slice_ptr(corners), corners.len, color.bits, 0.0)
     }
+
     fn path(mut self, points: [(f32, f32)], width: f32, color: Color) {
         canvas_shape(self.canvas(), slice_ptr(points), points.len, color.bits, max(width, 0.01))
     }
+
     fn text(mut self, text: str, x: f32, y: f32, size: f32, color: Color, align: Align) {
         let side = match align {
             Start => 0
@@ -458,6 +479,7 @@ impl Canvas for PageCanvas {
             side
         )
     }
+
     fn text_width(mut self, text: str, size: f32) -> f32 {
         canvas_text_width(self.canvas(), slice_ptr(str_bytes(text)), text.len, size)
     }
@@ -489,12 +511,14 @@ impl Screen for FakeScreen {
             ratio: 1.0
         })
     }
+
     fn next_event(mut self) -> Option<Event> {
         let (frame, event) = self.script.at(self.given)?
         if frame > self.number { return None }
         self.given += 1
         Some(event)
     }
+
     fn gamepad(self, player: u32) -> Option<Gamepad> { self.pads.at(player as usize) }
     fn set_title(self, text: str) {}
     fn set_cursor(self, name: str) {}
@@ -522,40 +546,48 @@ impl Canvas for DrawInto {
         self.into.clear()
         self.into.push(Clear(color))
     }
+
     fn rect(mut self, x: f32, y: f32, width: f32, height: f32, color: Color)
         needs Alloc
     {
         self.into.push(Rect { x, y, width, height, radius: 0.0, color })
     }
+
     fn round_rect(mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color)
         needs Alloc
     {
         self.into.push(Rect { x, y, width, height, radius, color })
     }
+
     fn disc(mut self, x: f32, y: f32, radius: f32, color: Color)
         needs Alloc
     {
         self.into.push(Drawn.Disc(Disc { x, y, radius, color }))
     }
+
     fn line(mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color)
         needs Alloc
     {
         self.into.push(Line { from, to, width, color })
     }
+
     fn polygon(mut self, corners: [(f32, f32)], color: Color)
         needs Alloc
     {
         self.into.push(Polygon { corners: corners.to_vec(), color })
     }
+
     fn path(mut self, points: [(f32, f32)], width: f32, color: Color)
         needs Alloc
     {
         self.into.push(Path { points: points.to_vec(), width, color })
     }
+
     fn text(mut self, text: str, x: f32, y: f32, size: f32, color: Color, align: Align)
         needs Alloc
     {
         self.into.push(Text { text: text.to_string(), x, y, size, color })
     }
+
     fn text_width(self, text: str, size: f32) -> f32 { text.char_count() as f32 * size * 0.5 }
 }

@@ -26,6 +26,7 @@ impl App {
     {
         self.world.count += self.clock.load() as usize
     }
+
     fn handed_on(mut self) -> u32 {
         self.world.count += 1
         shown(self)

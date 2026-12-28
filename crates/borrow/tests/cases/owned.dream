@@ -473,6 +473,7 @@ impl<T: Owned + Parse + Named> Shelf<T> {
         let own = text.to_string()
         self.items.push(parsed<T>(own))
     }
+
     fn e0504_name_of_a_new_one(self) -> str
         needs Alloc
     {
@@ -480,7 +481,9 @@ impl<T: Owned + Parse + Named> Shelf<T> {
         let t = parsed<T>(own)
         t.name()
     }
+
     fn name_of_the_first(self) -> str { self.items[0].name() }
+
     fn e0502_name_outlives_a_put(mut self) -> usize
         needs Alloc
     {
@@ -488,6 +491,7 @@ impl<T: Owned + Parse + Named> Shelf<T> {
         self.put("b")
         name.len
     }
+
     fn e0505_from_an_arena(mut self) {
         provide Alloc = Arena(1.kib)
         self.last = Some(parsed<T>("a"))
@@ -497,6 +501,7 @@ impl<T: Owned + Parse + Named> Shelf<T> {
 service Loader {
     fn load<T: Parse + Owned>(name: str) -> T
         needs Alloc
+
     fn show<T: Parse>(name: str) -> T
         needs Alloc
 }

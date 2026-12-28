@@ -21,8 +21,10 @@ foreign "jni"
 {
     @symbol("machine")
     let machine_cell: usize
+
     @symbol("loader")
     let loader_cell: usize
+
     @symbol("ends")
     let ends_cell: usize
 }
@@ -204,15 +206,18 @@ fn call_by_name(env: usize, object: usize, name: CStr, signature: CStr) -> usize
 impl<T> Own<T> {
     @inline
     pub fn get(self) -> view T { int_to_ptr<T>(self.at).peek() }
+
     pub fn release(move self)
         needs Foreign
     {
         forget(environment(), self.give_up().address())
     }
+
     pub fn give_up(move self) -> ptr<T> {
         let Own { at, .. } = move self
         int_to_ptr<T>(at)
     }
+
     @raw
     pub fn of(object: ptr<T>) -> Own<T>
         requires agreed()

@@ -38,6 +38,7 @@ impl Tree {
         self.ids.insert(name.to_string(), id)
         id
     }
+
     pub fn cut(mut self, nodes: usize, children: usize) {
         self.nodes.truncate(nodes)
         self.lines.truncate(nodes)
@@ -72,8 +73,10 @@ impl Parser {
         p.step()?
         p
     }
+
     fn word(self) -> str { self.text[self.from..self.to] }
     fn is(self, word: str) -> bool { self.kind != Text && self.word() == word }
+
     fn step(mut self)
         fails Unread
     {
@@ -108,6 +111,7 @@ impl Parser {
         }
         self.to = at
     }
+
     fn eat(mut self, word: str) -> bool
         fails Unread
     {
@@ -115,12 +119,15 @@ impl Parser {
         self.step()?
         true
     }
+
     fn want(mut self, word: str)
         fails Unread
     {
         if !self.eat(word)? { fail self.wrong() }
     }
+
     fn wrong(self) -> Unread { if self.kind == End { Ended } else { Unexpected } }
+
     fn name(mut self, mut t: Tree) -> u32
         needs Alloc
         fails Unread
@@ -130,6 +137,7 @@ impl Parser {
         self.step()?
         name
     }
+
     fn add(self, mut t: Tree, move node: Node, line: u32) -> u32
         needs Alloc
     {
@@ -137,6 +145,7 @@ impl Parser {
         t.nodes.push(move node)
         t.nodes.len as u32 - 1
     }
+
     fn list(self, mut t: Tree, all: [u32]) -> u32
         needs Alloc
     {
@@ -144,12 +153,14 @@ impl Parser {
         t.children.extend(all)
         first
     }
+
     pub fn script(mut self, mut t: Tree) -> u32
         needs Alloc
         fails Unread
     {
         self.block(mut t, "")?
     }
+
     fn block(mut self, mut t: Tree, end: str) -> u32
         needs Alloc
         fails Unread
@@ -161,6 +172,7 @@ impl Parser {
         let first = self.list(mut t, all)
         self.add(mut t, Block { first, count: all.len as u32 }, line)
     }
+
     fn braces(mut self, mut t: Tree) -> u32
         needs Alloc
         fails Unread
@@ -168,6 +180,7 @@ impl Parser {
         self.want("\{")?
         self.block(mut t, "\}")?
     }
+
     fn statement(mut self, mut t: Tree) -> u32
         needs Alloc
         fails Unread
@@ -223,6 +236,7 @@ impl Parser {
         }
         self.add(mut t, move set, line)
     }
+
     fn operator(self) -> Option<(Op, u32)> {
         if self.kind == Text { return None }
         Some(match self.word() {
@@ -242,6 +256,7 @@ impl Parser {
             _ => return None
         })
     }
+
     fn expr(mut self, mut t: Tree, above: u32) -> u32
         needs Alloc
         fails Unread
@@ -255,6 +270,7 @@ impl Parser {
         }
         left
     }
+
     fn atom(mut self, mut t: Tree) -> u32
         needs Alloc
         fails Unread
@@ -300,6 +316,7 @@ impl Parser {
         }
         self.add(mut t, move node, line)
     }
+
     fn named(mut self, mut t: Tree, name: u32) -> Node
         needs Alloc
         fails Unread

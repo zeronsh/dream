@@ -41,6 +41,7 @@ impl Marks {
         self.done = 0
         self.quotes = Quotes {}
     }
+
     @inline
     fn update(mut self, bytes: [u8], filled: usize, test: fn(Simd<u8, 32>) -> Simd<u8, 32>)
         needs Alloc
@@ -55,6 +56,7 @@ impl Marks {
         }
         self.done = filled
     }
+
     @noinline
     pub fn find_byte(mut self, bytes: [u8], filled: usize, by: u8)
         needs Alloc
@@ -62,6 +64,7 @@ impl Marks {
         let wanted: Simd<u8, 32> = Simd.splat(by)
         self.update(bytes, filled, |v| v.lanes_eq(wanted))
     }
+
     @noinline
     pub fn find_outside_quotes(mut self, bytes: [u8], filled: usize, by: u8)
         needs Alloc
@@ -104,7 +107,9 @@ impl Marks {
         }
         self.done = filled
     }
+
     pub fn odd_quotes(self) -> bool { self.quotes.odd }
+
     @noinline
     pub fn find_edges(mut self, bytes: [u8], filled: usize)
         needs Alloc
@@ -128,6 +133,7 @@ impl Marks {
             before = blanks >> 63
         }
     }
+
     @inline
     pub fn next(self, from: usize, end: usize) -> usize {
         var i = from / WORD
@@ -140,6 +146,7 @@ impl Marks {
         }
         min(i * WORD + bits.trailing_zeros() as usize, end)
     }
+
     pub fn last(self, from: usize, end: usize) -> Option<usize> {
         if end <= from { return None }
         var i = end / WORD
@@ -153,6 +160,7 @@ impl Marks {
         let at = i * WORD + 63 - bits.leading_zeros() as usize
         if at < from { None } else { Some(at) }
     }
+
     pub fn count(self, from: usize, end: usize) -> usize {
         if end <= from { return 0 }
         var i = from / WORD
@@ -167,6 +175,7 @@ impl Marks {
         }
         n + (bits & (u64.MAX >> (63 - ((end - 1) as u32 & 63)))).count_ones() as usize
     }
+
     pub fn skip(self, from: usize, end: usize, count: usize) -> Option<usize> {
         var i = from / WORD
         if from >= end || i >= self.words.len { return None }

@@ -45,11 +45,13 @@ foreign "c"
     let environ: ptr<ptr<usize>>?
     fn getauxval(kind: usize) -> usize
     fn elf_aux_info(kind: i32, at: ptr<usize>, bytes: i32) -> i32
+
     fn __cxa_thread_atexit_impl(
         release: foreign fn(ptr<usize>),
         value: ptr<usize>,
         image: ptr<u8>
     ) -> i32
+
     fn _tlv_atexit(release: foreign fn(ptr<usize>), value: ptr<usize>)
 }
 

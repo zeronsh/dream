@@ -11,6 +11,7 @@ impl Counter {
     {
         self.n += 1
     }
+
     fn drift(mut self)
         ensures self.limit == old(self.limit)
     {

@@ -27,11 +27,13 @@ impl<T: Copy + Owned> Vector<T> {
     {
         Vector.with_room(INITIAL_SIZE)
     }
+
     pub fn with_room(room: usize) -> Vector<T>
         needs Alloc
     {
         Vector { body: Ref.new(Body { storage: None, room }) }
     }
+
     pub fn with(item: T) -> Vector<T>
         needs Alloc
     {
@@ -39,12 +41,15 @@ impl<T: Copy + Owned> Vector<T> {
         v.append(item)
         v
     }
+
     pub fn size(self) -> usize { self.body.last - self.body.first }
     pub fn is_empty(self) -> bool { self.body.last == self.body.first }
+
     pub fn at(self, index: usize) -> T? {
         if index >= self.size() { return None }
         Some(self.body.storage?.at(self.body.first + index).get())
     }
+
     pub fn at_put(self, index: usize, item: T)
         needs Alloc
     {
@@ -53,6 +58,7 @@ impl<T: Copy + Owned> Vector<T> {
         if self.body.storage is Some(cells) { cells.at(at).set(item) }
         self.body.last = max(self.body.last, at + 1)
     }
+
     pub fn append(self, item: T)
         needs Alloc
     {
@@ -61,6 +67,7 @@ impl<T: Copy + Owned> Vector<T> {
         if self.body.storage is Some(cells) { cells.at(at).set(item) }
         self.body.last = at + 1
     }
+
     fn reserve(self, index: usize, filler: T)
         needs Alloc
     {
@@ -74,10 +81,12 @@ impl<T: Copy + Owned> Vector<T> {
             for i in 0..self.body.last { to.at(i).set(from.at(i).get()) }
         }
     }
+
     pub fn for_each(self, f: fn(T)) {
         let cells = self.body.storage else { return }
         for i in self.body.first..self.body.last { f(cells.at(i).get()) }
     }
+
     pub fn has_some(self, f: fn(T) -> bool) -> bool {
         let cells = self.body.storage else { return false }
         for i in self.body.first..self.body.last {
@@ -85,12 +94,14 @@ impl<T: Copy + Owned> Vector<T> {
         }
         false
     }
+
     pub fn remove_first(self) -> T? {
         if self.is_empty() { return None }
         let first = self.body.first
         self.body.first = first + 1
         Some(self.body.storage?.at(first).get())
     }
+
     pub fn remove(self, item: T) -> bool
         where T: Eq
     {
@@ -109,9 +120,11 @@ impl<T: Copy + Owned> Vector<T> {
         self.body.last = end
         found
     }
+
     pub fn sort(self, compare: fn(T, T) -> i32) {
         if self.size() > 0 { self.sort_range(self.body.first, self.body.last - 1, compare) }
     }
+
     fn sort_range(self, i: usize, j: usize, compare: fn(T, T) -> i32) {
         let cells = self.body.storage else { return }
         let n = j + 1 - i
@@ -147,6 +160,7 @@ impl<T: Copy + Owned> Vector<T> {
         self.sort_range(i, l, compare)
         self.sort_range(k, j, compare)
     }
+
     fn swap(self, i: usize, j: usize) {
         let cells = self.body.storage else { return }
         let kept = cells.at(i).get()
@@ -163,9 +177,11 @@ impl<T: Copy + Eq + Owned> Set<T> {
     {
         Set { items: Vector.new() }
     }
+
     pub fn size(self) -> usize { self.items.size() }
     pub fn for_each(self, f: fn(T)) { self.items.for_each(f) }
     pub fn contains(self, item: T) -> bool { self.items.has_some(|x| x == item) }
+
     pub fn add(self, item: T)
         needs Alloc
     {
@@ -197,10 +213,12 @@ impl<K: Copy + CustomHash + Owned, V: Copy + Owned> Dictionary<K, V> {
     {
         Dictionary { table: Ref.new(Table { buckets: Cells.new(INITIAL_CAPACITY, None) }) }
     }
+
     fn hash(self, key: K) -> u32 {
         let h = key.custom_hash()
         h ^ h >> 16
     }
+
     fn find(self, key: K) -> Ref<Entry<K, V>>? {
         let hash = self.hash(key)
         var at = self.table.buckets.at(hash as usize & self.table.buckets.len - 1).get()
@@ -210,10 +228,12 @@ impl<K: Copy + CustomHash + Owned, V: Copy + Owned> Dictionary<K, V> {
         }
         None
     }
+
     pub fn at(self, key: K) -> V? {
         let e = self.find(key)?
         Some(e.value)
     }
+
     pub fn at_put(self, key: K, value: V)
         needs Alloc
     {
@@ -235,6 +255,7 @@ impl<K: Copy + CustomHash + Owned, V: Copy + Owned> Dictionary<K, V> {
         self.table.size += 1
         if self.table.size > self.table.buckets.len { self.resize() }
     }
+
     fn resize(self)
         needs Alloc
     {
@@ -265,6 +286,7 @@ impl<K: Copy + CustomHash + Owned, V: Copy + Owned> Dictionary<K, V> {
             }
         }
     }
+
     pub fn keys(self) -> Vector<K>
         needs Alloc
     {
@@ -288,11 +310,14 @@ impl<T> List<T> {
     {
         List { storage: Vec.with_capacity(INITIAL_SIZE) }
     }
+
     pub fn size(self) -> usize { self.storage.len }
+
     pub fn at(self, index: usize) -> view T? {
         if index >= self.storage.len { return None }
         Some(self.storage[index])
     }
+
     pub fn append(mut self, move item: T)
         needs Alloc
     {

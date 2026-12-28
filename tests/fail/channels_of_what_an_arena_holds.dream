@@ -10,36 +10,42 @@ fn text(c: Channel<String>)
 {
     c.send("abc")?
 }
+
 fn in_a_struct(t: Two)
     needs Io, Alloc
     fails SendError
 {
     t.b.send("abc")?
 }
+
 fn in_an_enum(m: Maybe)
     needs Io, Alloc
     fails SendError
 {
     if m is Just(c) { c.send([1])? }
 }
+
 fn channels(c: Channel<Channel<u32>>)
     needs Io, Alloc
     fails SendError
 {
     c.send(Channel.new(1))?
 }
+
 fn anything<T>(c: Channel<T>, move x: T)
     needs Io, Alloc
     fails SendError
 {
     c.send(move x)?
 }
+
 fn view(c: Channel<str>, s: str)
     needs Io
     fails SendError
 {
     c.send(s)?
 }
+
 fn view_behind(n: Node, s: str)
     needs Io
     fails SendError
@@ -54,6 +60,7 @@ fn a(c: Channel<String>)
     provide Alloc = Arena(1.kib)
     text(c)?
 }
+
 fn b()
     needs Io, Alloc
     fails SendError
@@ -64,6 +71,7 @@ fn b()
         in_a_struct(t)?
     }
 }
+
 fn c()
     needs Io, Alloc
     fails SendError
@@ -74,6 +82,7 @@ fn c()
         in_an_enum(m)?
     }
 }
+
 fn d()
     needs Io, Alloc
     fails SendError
@@ -84,6 +93,7 @@ fn d()
         channels(c)?
     }
 }
+
 fn e()
     needs Io, Alloc
     fails SendError

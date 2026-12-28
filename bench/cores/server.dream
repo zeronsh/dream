@@ -23,7 +23,7 @@ fn answer(move socket: Socket)
             if n == 0 { return }
             got += n
         }
-        assert(compute(block[..].read<u32>(0)) != 0)
+        assert (compute(block[..].read<u32>(0)) != 0)
         Net.write_all(socket, block)?
     }
 }

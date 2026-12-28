@@ -264,6 +264,7 @@ impl Format {
             Numbers => 123
         }
     }
+
     fn bytes(self) -> usize {
         match self {
             Color => 4
@@ -273,6 +274,7 @@ impl Format {
             Exact | Numbers => 16
         }
     }
+
     fn is_whole(self) -> bool { self == Number || self == Numbers }
     fn is_blended(self) -> bool { self is Color | Coverage | Wide }
 }
@@ -313,12 +315,14 @@ impl Settled {
         self.blend = blend
         true
     }
+
     @inline
     fn takes(mut self, at: usize, what: usize) -> bool {
         if self.places[at] == what { return false }
         self.places[at] = what
         true
     }
+
     @inline
     fn takes_values(mut self, side: usize, at: usize, bytes: [u8]) -> bool {
         let is_there = !self.takes(side * SIDE + at, ITS_VALUES)
@@ -336,6 +340,7 @@ impl Settled {
         self.values[side].len = bytes.len
         true
     }
+
     fn forgets(mut self, at: usize) {
         if at >= SIDE { return }
         self.places[at] = 0
@@ -949,6 +954,7 @@ impl Gpu {
         keeps_near(near, near)
         Some(Gpu { device: move device, queue: move queue, core: at.address() })
     }
+
     pub fn name(self) -> String
         needs Foreign, Alloc
     {
@@ -956,11 +962,13 @@ impl Gpu {
         defer name.release()
         name.text()
     }
+
     pub fn wait(self)
         needs Foreign
     {
         for i in 0..IN_FLIGHT { finish(self.core, i) }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -992,6 +1000,7 @@ impl Gpu {
         queue.release()
         device.release()
     }
+
     pub fn shaders(self, source: str) -> Shaders
         needs Foreign, Alloc
         fails Problem
@@ -1004,6 +1013,7 @@ impl Gpu {
         is_made(self.core)
         Shaders { library: move library, core: self.core }
     }
+
     pub fn pipeline(self, shaders: Shaders, plan: Plan) -> Pipeline
         needs Foreign, Alloc
         fails Problem
@@ -1018,6 +1028,7 @@ impl Gpu {
         is_made(self.core)
         Pipeline { state: move state, core: self.core }
     }
+
     fn drawn_by(
         self,
         vertex: view MTLFunction,
@@ -1056,6 +1067,7 @@ impl Gpu {
         }
         self.device.newRenderPipelineStateWithDescriptor(description.get())?
     }
+
     pub fn kernel(self, shaders: Shaders, name: str) -> Kernel
         needs Foreign, Alloc
         fails Problem
@@ -1067,6 +1079,7 @@ impl Gpu {
         is_made(self.core)
         Kernel { state: move state, core: self.core }
     }
+
     fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
@@ -1079,6 +1092,7 @@ impl Gpu {
         })
         Buffer { block, len: count, of: [] }
     }
+
     pub fn buffer<T: Wordwise>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
@@ -1086,6 +1100,7 @@ impl Gpu {
         int_to_ptr<T>(block_at(buffer.block).at).copy_from(slice_ptr(items), items.len)
         buffer
     }
+
     pub fn zeros<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
@@ -1094,6 +1109,7 @@ impl Gpu {
         mut_slice_from_raw(int_to_ptr<u8>(b.at), b.bytes).fill(0)
         buffer
     }
+
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
@@ -1106,6 +1122,7 @@ impl Gpu {
             end
         }
     }
+
     pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
@@ -1113,6 +1130,7 @@ impl Gpu {
         wait_until(self.core, b.used)
         into.copy_from(slice_from_raw(int_to_ptr<T>(b.at), buffer.len))
     }
+
     pub fn write<T: Wordwise>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
         needs Foreign
     {
@@ -1122,9 +1140,11 @@ impl Gpu {
         let size = size_of<T>()
         fill(self.core, buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
+
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
     pub fn lost(self) -> usize { look(self.core).lost }
     pub fn last_time(self) -> Duration? { look(self.core).took.map(|nanos| Duration { nanos }) }
+
     pub fn texture(
         self,
         width: usize,
@@ -1158,6 +1178,7 @@ impl Gpu {
         })
         Texture { block, format, width, height, painted }
     }
+
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
     {
@@ -1168,6 +1189,7 @@ impl Gpu {
         answer.take(mut out)
         out
     }
+
     pub fn layer(self, surface: Surface) -> Layer
         needs Foreign
     {
@@ -1181,6 +1203,7 @@ impl Gpu {
         is_made(self.core)
         Layer { own: move own, view: keep(v), core: self.core, surface, seen: seen.address() }
     }
+
     pub fn run<G>(self, what: Run<G>)
         needs Foreign
     {
@@ -1188,6 +1211,7 @@ impl Gpu {
         work.run(what)
         work.end().send()
     }
+
     pub fn draw<S, G, F>(
         self,
         into: Texture,
@@ -1205,6 +1229,7 @@ impl Gpu {
         pass.paint(points, colors, vertices, copies, shape, blend)
         pass.end().send()
     }
+
     pub fn begin(self) -> Commands from self
         needs Foreign
     {
@@ -1235,7 +1260,9 @@ impl<T: Wordwise> Reading<T> {
     {
         is_done(self.core, self.serial)
     }
+
     pub fn len(self) -> usize { self.len }
+
     pub fn take(move self, mut into: [T])
         needs Foreign
     {
@@ -1262,6 +1289,7 @@ impl Shaders {
             panic("the shaders have no function `{name}`")
         }
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -1346,6 +1374,7 @@ impl Texture {
         )
         is_uploaded(core, self.block)
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -1376,6 +1405,7 @@ impl Layer {
         is_made(self.core)
         Some(Picture { own: move own, core: self.core, in_step })
     }
+
     pub fn close(move self)
         needs Foreign
     {
@@ -1413,6 +1443,7 @@ impl Commands {
         int_to_ptr<u8>(ring.at + at).copy_from(slice_ptr(items), items.len)
         (object<MTLBuffer>(ring.object), at)
     }
+
     fn watch(self, shader: Shader) -> (view MTLBuffer, usize)
         needs Foreign
     {
@@ -1436,6 +1467,7 @@ impl Commands {
         })
         (troubles, count * 16)
     }
+
     fn starts_drawing(
         move self,
         plan: view MTLRenderPassDescriptor,
@@ -1465,6 +1497,7 @@ impl Commands {
             set: Settled {}
         }
     }
+
     fn colors_into(
         self,
         plan: view MTLRenderPassDescriptor,
@@ -1485,6 +1518,7 @@ impl Commands {
             None => color.setLoadAction(LOADS)
         }
     }
+
     fn target(self, block: usize, is_cleared: bool) -> view MTLTexture
         needs Foreign
     {
@@ -1496,6 +1530,7 @@ impl Commands {
         }
         object<MTLTexture>(show_block(self.gpu.core, self.slot, block))
     }
+
     fn depths_into(self, plan: view MTLRenderPassDescriptor, block: usize, clear: f64?, keeps: bool)
         needs Foreign
     {
@@ -1510,6 +1545,7 @@ impl Commands {
             None => depth.setLoadAction(LOADS)
         }
     }
+
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
@@ -1526,6 +1562,7 @@ impl Commands {
             true
         )
     }
+
     pub fn draw_with(
         move self,
         into: Texture,
@@ -1538,6 +1575,7 @@ impl Commands {
     {
         (move self).draw_all([into], Some(depth), clear, clear_depth, keeps_depth)
     }
+
     pub fn draw_all(
         move self,
         into: [view Texture],
@@ -1594,6 +1632,7 @@ impl Commands {
         pass.rest = rest
         pass
     }
+
     pub fn draw_depth(move self, depth: Texture, clear: f64? = Some(1.0)) -> Pass from self
         needs Foreign
     {
@@ -1610,6 +1649,7 @@ impl Commands {
             true
         )
     }
+
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
@@ -1621,11 +1661,13 @@ impl Commands {
         let size = (texture.width(), texture.height())
         (move self).starts_drawing(plan.get(), size, Color, 0, 0, true)
     }
+
     pub fn compute(move self) -> Work from self
         needs Foreign
     {
         Work { commands: move self }
     }
+
     pub fn send(move self)
         needs Foreign
     {
@@ -1634,6 +1676,7 @@ impl Commands {
         own.commit()
         was_sent(gpu.core, slot, own.give_up().address())
     }
+
     pub fn show(move self, move picture: Picture)
         needs Foreign
     {
@@ -1952,6 +1995,7 @@ impl Pass {
         self.set.first = 0
         self.encoder.setRenderPipelineState(pipeline.state.get())
     }
+
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
     {
@@ -1968,6 +2012,7 @@ impl Pass {
         self.encoder.setVertexBuffer(room, from, at)
         self.encoder.setFragmentBuffer(room, from, at)
     }
+
     pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
@@ -1977,6 +2022,7 @@ impl Pass {
         self.encoder.setVertexBuffer(own, 0, at)
         self.encoder.setFragmentBuffer(own, 0, at)
     }
+
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
@@ -1984,6 +2030,7 @@ impl Pass {
         self.set.forgets(at + PICTURES)
         self.encoder.setFragmentTexture(object<MTLTexture>(self.shown(texture.block)), at)
     }
+
     pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
         needs Foreign
     {
@@ -1992,6 +2039,7 @@ impl Pass {
         }
         self.encoder.setScissorRect(Scissor { x, y, width, height })
     }
+
     fn shown(self, block: usize) -> usize
         needs Foreign
     {
@@ -2003,6 +2051,7 @@ impl Pass {
         }
         show_block(self.commands.gpu.core, self.commands.slot, block)
     }
+
     fn set_buffer(self, side: usize, buffer: view MTLBuffer, from: usize, at: usize)
         needs Foreign
     {
@@ -2012,6 +2061,7 @@ impl Pass {
             self.encoder.setFragmentBuffer(buffer, from, at)
         }
     }
+
     fn give_all<G>(mut self, shader: Shader, places: [Place; 8], given: G, side: usize)
         needs Foreign
     {
@@ -2059,6 +2109,7 @@ impl Pass {
             if self.set.takes(side * SIDE + at, from + 1) { self.set_buffer(side, room, from, at) }
         }
     }
+
     fn give_bytes(self, bytes: [u8], at: usize, side: usize)
         needs Foreign
     {
@@ -2074,6 +2125,7 @@ impl Pass {
         let all = padded<BY_VALUE>(bytes)
         give(slice_ptr(all), max(bytes.len + 15 & ~15, 16))
     }
+
     fn set_look(
         mut self,
         points: Shader,
@@ -2099,6 +2151,7 @@ impl Pass {
             self.encoder.setCullMode(if culls { BACK } else { 0 })
         }
     }
+
     fn need_colors(self, wanted: bool) {
         if wanted != (self.format != Deep) {
             panic(if wanted {
@@ -2108,6 +2161,7 @@ impl Pass {
             })
         }
     }
+
     fn go(self, kind: usize, vertices: usize, copies: usize)
         needs Foreign
     {
@@ -2117,6 +2171,7 @@ impl Pass {
             self.encoder.drawPrimitives(kind, 0, vertices, copies)
         }
     }
+
     fn go_told(self, indices: Buffer<u32>, draws: Draws)
         needs Foreign
     {
@@ -2129,6 +2184,7 @@ impl Pass {
             self.encoder.draw_told(TRIANGLES, 1, own, 0, words, 4 + i * WORDS_OF_DRAW * 4)
         }
     }
+
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -2149,6 +2205,7 @@ impl Pass {
         self.give_all(colors.shader, colors.places, colors.given, 1)
         self.go(kind_of(shape), vertices, copies)
     }
+
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -2165,6 +2222,7 @@ impl Pass {
         self.give_all(points.shader, points.places, points.given, 0)
         self.go(kind_of(shape), vertices, copies)
     }
+
     pub fn paint_meshes<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -2183,6 +2241,7 @@ impl Pass {
         self.give_all(colors.shader, colors.places, colors.given, 1)
         self.go_told(indices, draws)
     }
+
     pub fn paint_depth_meshes<S, G>(
         mut self,
         points: Points<S, G>,
@@ -2197,16 +2256,19 @@ impl Pass {
         self.give_all(points.shader, points.places, points.given, 0)
         self.go_told(indices, draws)
     }
+
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
         if vertices > 0 && copies > 0 { drawn(mut self).go(TRIANGLES, vertices, copies) }
     }
+
     pub fn strip(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
         if vertices > 0 && copies > 0 { drawn(mut self).go(STRIP, vertices, copies) }
     }
+
     pub fn end(move self) -> Commands from self
         needs Foreign
     {
@@ -2241,6 +2303,7 @@ impl Work {
             self.copier = 0
         }
     }
+
     fn computing(mut self) -> usize
         needs Foreign
     {
@@ -2266,6 +2329,7 @@ impl Work {
         }
         self.computer
     }
+
     fn copying(mut self) -> usize
         needs Foreign
     {
@@ -2277,11 +2341,13 @@ impl Work {
         self.copier = encoder.give_up().address()
         self.copier
     }
+
     fn shown(self, block: usize) -> usize
         needs Foreign
     {
         show_block(self.commands.gpu.core, self.commands.slot, block)
     }
+
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
     {
@@ -2290,12 +2356,14 @@ impl Work {
         let (room, from) = self.commands.put(items.as_bytes())
         self.give_raw(at, addr_of(room).address(), from)
     }
+
     pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         in_reach(at, RAW)
         self.give_raw(at, self.shown(buffer.block), 0)
     }
+
     fn give_raw(mut self, at: usize, buffer: usize, from: usize)
         needs Foreign
     {
@@ -2305,6 +2373,7 @@ impl Work {
         self.has_raw = true
         encoder.setBuffer(object<MTLBuffer>(buffer), from, at)
     }
+
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
@@ -2316,6 +2385,7 @@ impl Work {
         self.has_raw = true
         encoder.setTexture(object<MTLTexture>(own), at)
     }
+
     pub fn run<G>(mut self, what: Run<G>)
         needs Foreign
     {
@@ -2327,6 +2397,7 @@ impl Work {
         keeps_near(0, 0)
         what.kept_apart(|shader, given| self.run_as(shader, given, what))
     }
+
     fn run_as<G>(mut self, shader: Shader, given: G, what: Run<G>)
         needs Foreign
     {
@@ -2406,6 +2477,7 @@ impl Work {
             depth: 1
         })
     }
+
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign
     {
@@ -2420,6 +2492,7 @@ impl Work {
             depth: 1
         })
     }
+
     pub fn zero<T: Wordwise>(mut self, mut buffer: Buffer<T>)
         needs Foreign
     {
@@ -2428,6 +2501,7 @@ impl Work {
         let own = object<MTLBuffer>(self.shown(block))
         copier.fillBuffer(own, Range { from: 0, count: block_at(block).bytes }, 0)
     }
+
     pub fn clear(mut self, mut draws: Draws)
         needs Foreign
     {
@@ -2440,6 +2514,7 @@ impl Work {
             draws.len * WORDS_OF_DRAW * 4
         )
     }
+
     pub fn read<T: Wordwise>(mut self, buffer: Buffer<T>) -> Reading<T>
         needs Foreign
     {
@@ -2453,6 +2528,7 @@ impl Work {
         is_made(core)
         Reading { chunk, core, serial, len: buffer.len, of: [] }
     }
+
     pub fn read_texture(mut self, texture: Texture) -> Reading<u8>
         needs Foreign
     {
@@ -2476,6 +2552,7 @@ impl Work {
         is_made(core)
         Reading { chunk, core, serial, len: row * height, of: [] }
     }
+
     pub fn end(move self) -> Commands from self
         needs Foreign
     {

@@ -6,6 +6,7 @@ enum Shape {
 
 trait Area {
     fn area(self) -> f64
+
     fn describe(self) -> String
         needs Alloc
     {
@@ -34,6 +35,7 @@ impl<T: Copy, const W: usize> Grid<T, W> {
     {
         Grid { cells: [start; W * height] }
     }
+
     fn get(self, x: usize, y: usize) -> T? { self.cells.at(y * W + x) }
     fn set(mut self, x: usize, y: usize, value: T) { self.cells[y * W + x] = value }
 }
@@ -50,6 +52,7 @@ struct Plot { side: f64, owner: String }
 
 impl Area for Plot {
     fn area(self) -> f64 { self.side * self.side }
+
     fn describe(self) -> String
         needs Alloc
     {

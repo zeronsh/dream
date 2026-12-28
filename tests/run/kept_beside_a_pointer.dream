@@ -18,6 +18,7 @@ impl World {
         self.places[self.count] = x
         self.count += 1
     }
+
     fn total(self) -> u32 {
         var sum = 0u32
         for x in self.places[..self.count] { sum += x % 100 }

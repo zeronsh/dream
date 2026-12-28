@@ -73,12 +73,14 @@ impl Sums {
         let blocks = count.div_ceil(BLOCK)
         Sums { blocks, sums: empty(gpu, blocks), before: empty(gpu, blocks) }
     }
+
     pub fn close(move self)
         needs Foreign
     {
         self.sums.close()
         self.before.close()
     }
+
     pub fn scan(mut self, mut work: Work, values: Buffer<u32>, mut out: Buffer<u32>)
         needs Foreign, Alloc
     {

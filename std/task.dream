@@ -142,6 +142,7 @@ pub struct Fiber {
 impl Fiber {
     @internal
     pub fn is_mover(self) -> bool { self.class & OF_CORES != 0 }
+
     @internal
     pub fn at_rest(home: usize) -> Fiber {
         Fiber {
@@ -427,6 +428,7 @@ impl Loop {
     fn now(self) -> u64 {
         if self.is_virtual { self.virtual_nanos } else { now_nanos() }
     }
+
     fn soon(mut self) -> u64 {
         if self.is_virtual { return self.virtual_nanos }
         if on_wasm() { return now_nanos() }
@@ -437,6 +439,7 @@ impl Loop {
         }
         self.clock
     }
+
     fn disarm(mut self, at: usize)
         requires lasting(timer_at(at), 1)
     {
@@ -454,6 +457,7 @@ impl Loop {
         }
         addr_of(t.place().deadline).store(0)
     }
+
     fn arm(mut self, at: usize, deadline: u64)
         requires lasting(timer_at(at), 1) && at != 0
     {
@@ -468,6 +472,7 @@ impl Loop {
         self.timers = top
         if top != 0 { addr_of(timer_at(top).place().up).store(0) }
     }
+
     fn stop_counting(mut self, at: usize)
         requires lasting(timer_at(at), 1) && at != 0
     {
@@ -489,6 +494,7 @@ impl Loop {
         addr_of(t.place().deadline).store(0)
         self.timed -= 1
     }
+
     fn drop_timer(mut self, at: usize)
         requires lasting(timer_at(at), 1) && at != 0
     {
@@ -498,6 +504,7 @@ impl Loop {
         let fiber = t.peek().fiber
         if self.is_virtual && fiber != 0 { self.go_off(fiber, 0) }
     }
+
     fn go_off(mut self, fiber: usize, now: u64)
         requires lasting(fiber_at(fiber), 1) && fiber != 0
     {
@@ -522,6 +529,7 @@ impl Loop {
         if f.peek().timed != 0 { self.arm(alarm, first) }
         if any && self.is_waiting(fiber) { self.wake(fiber) }
     }
+
     fn wake(mut self, at: usize)
         requires lasting(fiber_at(at), 1) && at != 0
     {
@@ -533,11 +541,13 @@ impl Loop {
             push_back(addr_of(int_to_ptr<Loop>(home).place().ready), at)
         }
     }
+
     fn wake_all(mut self, q: ptr<Queue>)
         requires lent(q, 1)
     {
         while q.peek().first != 0 { self.wake(q.peek().first) }
     }
+
     fn is_waiting(self, at: usize) -> bool
         requires lasting(fiber_at(at), 1)
     {
@@ -546,6 +556,7 @@ impl Loop {
         queue != addr_of(home.place().ready).address() &&
             queue != addr_of(home.place().later).address()
     }
+
     fn cut(mut self, at: usize, depth: u32)
         requires lasting(fiber_at(at), 1)
     {
@@ -553,13 +564,16 @@ impl Loop {
         note(at, true)
         addr_of(f.place().cut).store(min(f.peek().cut, depth))
     }
+
     fn cancel(mut self, at: usize, depth: u32)
         requires lasting(fiber_at(at), 1) && at != 0
     {
         self.cut(at, depth)
         if at != current() && self.is_waiting(at) { self.wake(at) }
     }
+
     fn first_deadline(self) -> u64 { timer_at(self.timers).peek().deadline }
+
     @noinline
     fn wait_for_work(mut self) {
         while self.ready.first == 0 && self.later.first == 0 {
@@ -567,12 +581,14 @@ impl Loop {
             self.looked_at = sys.cycles()
         }
     }
+
     fn poll(mut self) {
         if self.timed == 0 && self.watching == 0 && (self.resting == 0 || !has_started_others()) {
             panic("every task is waiting for another one")
         }
         if self.timed == 0 { self.look(FOREVER) } else { wait_for_first_timer(mut self) }
     }
+
     fn pick_by_rank(mut self) -> usize {
         let order = order_at(self.dice)
         var (best, highest) = (0usize, 0u64)
@@ -592,6 +608,7 @@ impl Loop {
         unlink(best)
         best
     }
+
     @noinline
     fn pick(mut self) -> usize {
         if has_order_at(self.dice) { return self.pick_by_rank() }
@@ -623,6 +640,7 @@ impl Loop {
         unlink(at)
         at
     }
+
     fn glance(mut self) {
         if self.inbox != 0 { hear_others(mut self) }
         if self.ready.first == 0 && self.later.first == 0 { return }
@@ -632,6 +650,7 @@ impl Loop {
         if self.watching > 0 { self.look(0) }
         expire(mut self)
     }
+
     @inline
     fn has_run_for_long(mut self) -> bool {
         let cycles = sys.cycles()
@@ -639,6 +658,7 @@ impl Loop {
         if long && self.watching == 0 && self.timed == 0 { self.looked_at = cycles }
         long
     }
+
     fn look(mut self, limit: u64) -> bool {
         if on_wasm() {
             if limit != 0 && !self.hear_page() { wasm.rest(limit) }
@@ -663,6 +683,7 @@ impl Loop {
         wait_for_files(mut self, limit, mut any)
         any
     }
+
     fn look_at_files(mut self, limit: u64) -> bool {
         self.start_driver()
         if self.inbox != 0 {
@@ -685,6 +706,7 @@ impl Loop {
         wakes_up(self.inbox)
         self.collect() || any
     }
+
     fn look_at_events(mut self, limit: u64) -> bool {
         match self.driver {
             Completion => self.take_completions(limit)
@@ -692,6 +714,7 @@ impl Loop {
             Undecided => false
         }
     }
+
     fn listen(mut self) -> bool {
         for _ in 0..patience(self.ears) {
             hold_on()
@@ -699,12 +722,14 @@ impl Loop {
         }
         false
     }
+
     fn rest_for(mut self, limit: u64) {
         let from = cycle_count()
         nap(self.inbox, limit)
         let short = cycle_count() -% from < sys.patience() / 4
         self.ears = if short { min(self.ears * 2 + 8, MOST_EARS) } else { self.ears / 2 }
     }
+
     fn collect(mut self) -> bool {
         var at = take_all(self.inbox)
         let any = at != 0
@@ -721,11 +746,13 @@ impl Loop {
         }
         any
     }
+
     fn hear_bells(mut self) -> bool {
         let any = bare.has_rung()
         if any { self.wake_all(addr_of_mut(mut self.hearers)) }
         any
     }
+
     fn hear_page(mut self) -> bool {
         var any = false
         loop {
@@ -735,6 +762,7 @@ impl Loop {
             any = true
         }
     }
+
     fn complete(mut self, at: usize, result: isize)
         requires at != 0 && lasting(fiber_at(at), 1)
     {
@@ -744,11 +772,13 @@ impl Loop {
         self.watching -= 1
         self.wake(at)
     }
+
     fn call_back(mut self, at: usize)
         requires at != 0 && lasting(fiber_at(at), 1)
     {
         if fiber_at(at).peek().resting && self.is_waiting(at) { self.wake(at) }
     }
+
     fn hear_bell(mut self) -> bool {
         if self.bell_is_heard { return true }
         if !has_bell(self.inbox, self.port) { return false }
@@ -761,10 +791,12 @@ impl Loop {
         self.bell_is_heard = true
         true
     }
+
     fn send_out(mut self, at: usize) -> bool {
         if self.inbox == 0 { self.inbox = new_inbox() }
         has_bell(self.inbox, self.port) && send_errand(self.inbox, at)
     }
+
     fn take_from_port(mut self, limit: u64) -> bool {
         var arrivals: [usize; MOST_ARRIVALS * 4] = blank()
         let at = addr_of_mut(mut arrivals).address()
@@ -787,6 +819,7 @@ impl Loop {
         }
         any
     }
+
     fn take_completions(mut self, limit: u64) -> bool {
         if on_windows() { return self.take_from_port(limit) }
         self.ring.exchange(limit, self.watching)
@@ -821,6 +854,7 @@ impl Loop {
         }
         any
     }
+
     fn ask_to_stop(mut self, at: usize, operation: usize)
         requires at != 0 && lasting(fiber_at(at), 1)
     {
@@ -831,6 +865,7 @@ impl Loop {
         self.watching += 1
         self.ring.cancel(operation, at | STOP)
     }
+
     fn take_events(mut self, limit: u64) -> bool {
         var events = [0u8; sys.EVENTS_BYTES]
         let base = addr_of_mut(mut events).address()
@@ -851,6 +886,7 @@ impl Loop {
         }
         n > 0
     }
+
     fn release_waiters(mut self, q: ptr<Queue>)
         requires lent(q, 1)
     {
@@ -861,14 +897,17 @@ impl Loop {
             self.wake(first)
         }
     }
+
     @inline
     fn start_driver(mut self) {
         if self.driver is Undecided { choose_driver(mut self) }
     }
+
     fn has_driver(mut self) -> bool {
         self.start_driver()
         !(self.driver is Undecided)
     }
+
     fn watch_of(self, fd: usize) -> ptr<Watch>
         ensures lasting(result, 1)
     {
@@ -877,6 +916,7 @@ impl Loop {
         }
         int_to_ptr<Watch>(self.watches + fd * 64)
     }
+
     fn release(mut self) {
         leave_others(mut self)
         close_cells(self.cells)
@@ -895,6 +935,7 @@ impl Loop {
         self.stacks = 0
         self.free_stacks = [0; 32]
     }
+
     fn stack_for(mut self, need: usize) -> (usize, u32) {
         let known = need > 0
         let wanted = if known { need + room_beyond_need() } else { UNKNOWN_STACK }
@@ -919,6 +960,7 @@ impl Loop {
         }
         (block, class)
     }
+
     fn new_stack(mut self) -> usize {
         let page = sys.guard_bytes()
         if self.uncut[0] == self.uncut[1] {
@@ -939,6 +981,7 @@ impl Loop {
         }
         stack
     }
+
     fn guard_stacks(mut self, start: usize, count: usize)
         requires count <= STACKS_IN_A_BLOCK
     {
@@ -951,12 +994,14 @@ impl Loop {
         self.way_to_guard = sys.guard_all(pieces[0..2 * count], self.way_to_guard)
         if self.way_to_guard == sys.NO_GUARD { panic(NO_MORE_GUARDS) }
     }
+
     fn keep_block(mut self, header: usize, start: usize, bytes: usize) {
         int_to_ptr<usize>(header).store(self.blocks)
         int_to_ptr<usize>(header).add(1).store(start)
         int_to_ptr<usize>(header).add(2).store(bytes)
         self.blocks = header
     }
+
     fn free_stack(mut self, memory: usize, tag: u32) {
         let class = tag & 63
         let slot = (class - 12 + if tag & 64 == 0 { 0 } else { 16 }) as usize
@@ -1084,6 +1129,7 @@ fn pick_by_chance(mut me: Loop, mut found: usize) { found = me.pick() }
 impl Loop {
     @inline
     fn is_quiet(self) -> bool { self.others == 0 && self.timed == 0 }
+
     @inline
     fn is_alone_in_real_time(self) -> bool { self.others == 0 && !self.is_virtual }
 }
@@ -1506,6 +1552,7 @@ impl Loop {
         }
         carry_out(mut self, me)
     }
+
     fn carry_out(mut self, me: usize)
         requires me != 0 && lasting(fiber_at(me), 1)
     {
@@ -1556,6 +1603,7 @@ impl Loop {
         }
         if !self.send_out(errand.address()) { self.complete(me, request.act()) }
     }
+
     fn use_kept_text(self, f: ptr<Fiber>, errand: ptr<Errand>)
         requires lent(f, 1)
         requires lent(errand, 1)
@@ -1569,12 +1617,14 @@ impl Loop {
             part.store(kept_place(f, part.load()))
         }
     }
+
     fn waits_by_readiness(self, request: Request) -> bool {
         if !(self.driver is Readiness) || !request.waits_for_others() { return false }
         let fd = request.fd as u32 as usize
         let is_known = fd < HIGHEST_FD && self.watch_of(fd).peek().state & REGISTERED != 0
         is_known || !has_an_end(request)
     }
+
     fn wait_until_ready(mut self, f: ptr<Fiber>, request: Request)
         requires lasting(f, 1) && f.address() != 0 && lasting(fiber_at(f.address()), 1)
     {
@@ -1599,6 +1649,7 @@ impl Loop {
             push_back(addr_of(watch.place().readers), f.address())
         }
     }
+
     fn stop(mut self, me: usize, errand: ptr<Errand>)
         requires lasting(fiber_at(me), 1) && lent(errand, 1)
     {
@@ -2607,6 +2658,7 @@ pub service Io {
         suspend()
         stop_if_cancelled()?
     }
+
     fn share()
         fails Cancelled
     {
@@ -2615,6 +2667,7 @@ pub service Io {
         stop_if_cancelled()?
         if work_on(active_loop(), |mut s| s.has_run_for_long()) { Io.yield()? }
     }
+
     fn sleep(wait: Duration)
         fails Cancelled
     {
@@ -2622,16 +2675,19 @@ pub service Io {
         if by_cores() { return cores.sleep_a_while(wait)? }
         pause(max(wait.nanos, 1) as u64)?
     }
+
     fn now() -> Instant {
         Io.start()
         if by_cores() { return Instant { nanos: cores.clock() } }
         Instant { nanos: active_loop().peek().now() }
     }
+
     fn roughly_now() -> Instant {
         Io.start()
         if by_cores() { return Instant { nanos: cores.rough_clock() } }
         Instant { nanos: work_on(active_loop(), |mut s| s.soon()) }
     }
+
     @lang("Io.both")
     @overlapping
     fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
@@ -2668,6 +2724,7 @@ pub service Io {
             (Err(e), Err(f)) => { if interrupted { fail e } else { fail f } }
         }
     }
+
     @lang("Io.race")
     @overlapping
     fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
@@ -2705,6 +2762,7 @@ pub service Io {
         if is_second { return second? }
         slot.load().unwrap()?
     }
+
     @lang("Io.race_each")
     @overlapping
     fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
@@ -2740,6 +2798,7 @@ pub service Io {
         stop_if_cancelled()?
         slot.load().unwrap()?
     }
+
     @lang("Io.spawn")
     @overlapping
     @keeps
@@ -2769,10 +2828,12 @@ pub service Io {
         )
         Task { fiber, borrows: [] }
     }
+
     fn cancel<T, E>(task: Task<T, E>) {
         if by_cores() { return cores.cancel(task.fiber, 0) }
         work_on(active_loop(), |mut s| s.cancel(task.fiber, 0))
     }
+
     @never_loses("T", "E")
     fn wait<T, E>(move task: Task<T, E>) -> T
         fails E
@@ -2798,6 +2859,7 @@ pub service Io {
             Err(e) => fail e
         }
     }
+
     @lang("Io.scope")
     fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
         fails E, F
@@ -2830,6 +2892,7 @@ pub service Io {
             Err(f) => fail f
         }
     }
+
     @never_loses("T")
     fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
         fails E, Cancelled
@@ -2862,6 +2925,7 @@ pub service Io {
             }
         }
     }
+
     @overlapping
     @never_loses("T")
     fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
@@ -2900,6 +2964,7 @@ pub service Io {
         if slot.load() is Some(e) { fail e }
         stop_if_cancelled()?
     }
+
     @lang("Io.map")
     @overlapping
     fn map<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) -> Vec<U>
@@ -2952,6 +3017,7 @@ impl<E> Tasks<E> {
             borrows: []
         }
     }
+
     @lang("Tasks.spawn")
     @overlapping
     @keeps
@@ -3037,12 +3103,15 @@ impl TaskIo {
     pub fn new() -> TaskIo {
         TaskIo {}
     }
+
     pub fn on_epoll() -> TaskIo {
         TaskIo { manner: OnEpoll }
     }
+
     pub fn with_fake_time() -> TaskIo {
         TaskIo { manner: WithFakeTime }
     }
+
     @internal
     pub fn by_chance(dice: usize) -> TaskIo {
         TaskIo { manner: WithFakeTime, dice: by_dice(dice) }
@@ -3197,6 +3266,7 @@ impl<T> Channel<T> {
         })
         Channel { state }
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
@@ -3206,9 +3276,11 @@ impl<T> Channel<T> {
         Alloc.free(s.items.cast<u8>(), s.capacity * size_of<T>(), align_of<T>())
         Alloc.free(self.state.cast<u8>(), size_of<ChannelState<T>>(), 8)
     }
+
     pub fn len(self) -> usize {
         self.state.peek().len
     }
+
     pub fn send(self, move value: T)
         needs Io
         fails SendError
@@ -3236,6 +3308,7 @@ impl<T> Channel<T> {
         addr_of(s.place().len).store(s.peek().len + 1)
         wake_one(addr_of(s.place().receivers))
     }
+
     @moves
     pub fn receive(self) -> Option<T>
         needs Io
@@ -3262,6 +3335,7 @@ impl<T> Channel<T> {
         }
         self.receive_now()
     }
+
     @moves
     pub fn receive_now(self) -> Option<T>
         needs Io
@@ -3286,12 +3360,14 @@ impl<T> Channel<T> {
         wake_one(addr_of(s.place().senders))
         Some(move value)
     }
+
     @inline
     fn put_last(self, move value: T) {
         let s = self.state
         s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
         addr_of(s.place().len).store(s.peek().len + 1)
     }
+
     @inline
     @moves
     fn take_one(self) -> T {
@@ -3302,6 +3378,7 @@ impl<T> Channel<T> {
         addr_of(s.place().len).store(s.peek().len - 1)
         move value
     }
+
     fn enter_for(self, sending: bool)
         needs Io
         fails Cancelled
@@ -3320,6 +3397,7 @@ impl<T> Channel<T> {
             if !wait_in_line(line, turn) { fail Cancelled }
         }
     }
+
     pub fn close(self)
         needs Io
     {
@@ -4060,6 +4138,7 @@ impl Loop {
         if self.ready.first == 0 && self.later.first == 0 { return true }
         self.soon() -% self.turns_began > TURNS_AT_ONCE
     }
+
     fn begin_turns(mut self, events_came: bool) {
         if self.inbox != 0 { wake_for_others(mut self) }
         if events_came && self.watching > 0 { self.look(0) }
@@ -4067,12 +4146,14 @@ impl Loop {
         expire(mut self)
         self.turns_began = self.soon()
     }
+
     fn may_rest(mut self) -> bool {
         if self.ready.first != 0 || self.later.first != 0 { return false }
         var rests = true
         if self.inbox != 0 { sleep_beside_others(mut self, mut rests) }
         rests
     }
+
     fn rest_or_go_on(mut self) -> Rest? {
         if !self.may_rest() {
             if self.soon() -% self.turns_began <= TURNS_AT_ONCE { return None }
@@ -4083,6 +4164,7 @@ impl Loop {
         let watches = self.watching > 0 || self.bell_is_heard
         Some(Rest { wait, events: if watches { self.events as isize - 1 } else { -1 } })
     }
+
     fn take_guest(mut self, at: usize, memory: usize) {
         if self.outer != 0 { not_in_a_task() }
         self.guest = at

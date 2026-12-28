@@ -8,6 +8,7 @@ fn ones(n: usize) -> Vec<u64>
 
 fn lost(move l: Vec<u64>) -> usize { l.len }
 fn here(f: once fn() -> usize) -> usize { f() }
+
 @noinline
 fn apart(f: once fn() -> usize) -> usize { f() }
 

@@ -88,7 +88,9 @@ impl World {
             }
         }
     }
+
     pub fn count(self) -> usize { self.count }
+
     pub fn touch(mut self, id: usize, x: f32, y: f32) {
         self.lift(id)
         var free = MOST_FINGERS
@@ -107,6 +109,7 @@ impl World {
         if grows && !self.add(x, y, SMALLEST) { return }
         self.fingers[free] = Finger { id, x, y, marble: below, grows }
     }
+
     pub fn drag(mut self, id: usize, x: f32, y: f32) {
         for mut f in mut self.fingers {
             if f.id == id {
@@ -115,11 +118,13 @@ impl World {
             }
         }
     }
+
     pub fn lift(mut self, id: usize) {
         for mut f in mut self.fingers {
             if f.id == id { f = Finger {} }
         }
     }
+
     pub fn advance(mut self, seconds: f32) {
         self.heard = 0
         let time = seconds.max(0.0).min(LONGEST_FRAME) / STEPS_A_FRAME as f32
@@ -133,7 +138,9 @@ impl World {
             }
         }
     }
+
     pub fn chimes(self) -> [Chime] { self.chimes[..self.heard] }
+
     pub fn draw(self, mut to: [Sprite]) -> usize {
         var drawn = 0usize
         for f in self.fingers {
@@ -169,6 +176,7 @@ impl World {
         }
         drawn
     }
+
     fn chance(mut self) -> f32 {
         var n = self.seed
         n ^= n << 13
@@ -177,6 +185,7 @@ impl World {
         self.seed = n
         (n >> 8) as f32 / 16777216.0
     }
+
     fn add(mut self, x: f32, y: f32, radius: f32) -> bool {
         if self.count == MOST_MARBLES { return false }
         let vx = (self.chance() - 0.5) * 300.0
@@ -192,6 +201,7 @@ impl World {
         self.count += 1
         true
     }
+
     fn follow(mut self, time: f32) {
         for f in self.fingers {
             if f.id == NO_FINGER || f.marble >= self.count { continue }
@@ -204,6 +214,7 @@ impl World {
             }
         }
     }
+
     fn fall(mut self, time: f32) {
         let (width, height) = (self.width, self.height)
         for i in 0..self.count {
@@ -235,6 +246,7 @@ impl World {
             self.marbles[i] = m
         }
     }
+
     fn collide(mut self) {
         for i in 0..self.count {
             for k in i + 1..self.count {
@@ -246,6 +258,7 @@ impl World {
             }
         }
     }
+
     fn bounce(mut self, i: usize, k: usize, distance: f32) {
         var (a, b) = (self.marbles[i], self.marbles[k])
         let (nx, ny) = ((b.x - a.x) / distance, (b.y - a.y) / distance)
@@ -273,6 +286,7 @@ impl World {
         self.marbles[i] = a
         self.marbles[k] = b
     }
+
     fn ring(mut self, radius: f32, speed: f32) {
         if self.heard == MOST_CHIMES { return }
         self.chimes[self.heard] = Chime { radius, strength: (speed / 1400.0).min(1.0) }

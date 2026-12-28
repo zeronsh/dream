@@ -22,12 +22,14 @@ struct Table {
 impl Table {
     @newer_cpu
     fn largest_newer(self) -> u32 { self.largest_plain() }
+
     @inline
     fn largest_plain(self) -> u32 {
         var most = 0u32
         for r in self.rows { most = max(most, r) }
         most
     }
+
     fn largest(self) -> u32 {
         let known = has_newer_cpu_for(self.rows.len * 4)
         if known { self.largest_newer() } else { self.largest_plain() }

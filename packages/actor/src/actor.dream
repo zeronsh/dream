@@ -166,25 +166,31 @@ struct Found { secret: u64, written: Vec<Shapes>, shards: usize, is_new: bool }
 
 pub trait Actor: Pack + Owned {
     type Event: Pack + Owned
+
     fn new(name: str) -> Self
         needs Alloc
+
     fn apply(mut self, event: Self.Event)
         needs Alloc
+
     fn alarm(self) -> Option<Time> { None }
     fn has_alarm() -> bool { false }
     fn version() -> u32 { 1 }
+
     fn event_of(version: u32, mut from: Unpacker) -> Self.Event
         needs Alloc
         fails PackError
     {
         unpack_as(mut from)?
     }
+
     fn state_of(version: u32, mut from: Unpacker) -> Self
         needs Alloc
         fails PackError
     {
         unpack_as(mut from)?
     }
+
     fn shapes(version: u32) -> Shapes
         needs Alloc
     {
@@ -1247,7 +1253,9 @@ pub struct Turn<A: Actor> {
 impl<A: Actor> Turn<A> {
     @inline
     pub fn state(self) -> view A from self { state_of<A>(self.card).peek() }
+
     pub fn name(self) -> str { name_of(self.card) }
+
     pub fn apply(mut self from (), event: A.Event) {
         let (s, c, is_carried) = (self.shard, self.card, self.is_carried)
         if !is_carried { enter(s) }
@@ -1291,6 +1299,7 @@ impl Door {
     fn shard_of(self, hash: u64) -> usize {
         self.first + ((hash >> 32) * self.shards as u64 >> 32) as usize * stride()
     }
+
     fn sum(self, of: fn(usize) -> u64) -> u64 {
         var all = 0u64
         for i in 0..self.shards {
@@ -1325,6 +1334,7 @@ impl<A: Actor> Actors<A> {
     pub fn of(self, name: str) -> One<A> {
         One { door: self.door, name, hash: hash_name(self.door.secret, name) }
     }
+
     pub fn awake(self) -> usize { self.door.sum(|s| shard_at(s).peek().awake as u64) as usize }
     pub fn count(self) -> usize { self.door.sum(|s| roster_of(s).peek().len as u64) as usize }
     pub fn bytes_on_disk(self) -> u64 { self.door.sum(|s| held(book_of(s))) }
@@ -1336,6 +1346,7 @@ impl<A: Actor> One<A> {
     pub fn unless_full(self) -> One<A> {
         One { door: self.door, name: self.name, hash: self.hash, refuses: true }
     }
+
     @keeps
     pub fn act<T, E>(self, work: once fn(mut Turn<A>) -> T fails E) -> T
         needs Io

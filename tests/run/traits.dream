@@ -3,6 +3,7 @@ use std.traits.{Add, Mul}
 trait Shape {
     fn area(self) -> f64
     fn name(self) -> str { "shape" }
+
     fn describe(self) -> String
         needs Alloc
     {

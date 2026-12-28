@@ -332,6 +332,7 @@ impl KemSecret {
         made.public[VECTOR..].copy_from(rho)
         made
     }
+
     @internal
     pub fn open(self, sealed: [u8]) -> Option<[u8; 32]> {
         if sealed.len != SEALED { return None }

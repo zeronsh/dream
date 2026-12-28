@@ -20,9 +20,9 @@ error[E0234]: `Second` contains itself through `First`, so its size would be inf
   = put a `Box` around the inner one, or keep an index of it
 
 error[E0234]: `Same` contains itself, so its size would be infinite
- --> tests/fail/foreign/types_of_c_in_circles.dream:7:11
+ --> tests/fail/foreign/types_of_c_in_circles.dream:8:11
   |
-7 |     union Same {
+8 |     union Same {
   |           ^^^^
   = put a `Box` around the inner one, or keep an index of it
 

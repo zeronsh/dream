@@ -18,6 +18,7 @@ impl Shelf {
         for m in more { names.push(m.clone()) }
         Shelf { names: move names, last: NSString.of("nothing") }
     }
+
     fn put(mut self, this: view Row, name: view NSString) -> usize
         needs Foreign, Alloc
     {
@@ -26,7 +27,9 @@ impl Shelf {
         self.seen = addr_of(this).address()
         self.names.len
     }
+
     fn count(self) -> usize { self.names.len }
+
     fn dealloc(move self)
         needs Foreign, Out, Alloc
     {
@@ -44,6 +47,7 @@ impl Words {
     {
         Words { all: "from the start".to_string() }
     }
+
     fn more(mut self) -> usize
         needs Alloc
     {

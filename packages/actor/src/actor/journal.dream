@@ -122,9 +122,11 @@ impl Journal {
         desk.store(Desk { settled: position, end: position })
         Journal { file: move file, desk }
     }
+
     pub fn file(self) -> view File { self.file }
     pub fn end(self) -> u64 { self.desk.peek().end }
     pub fn settled(self) -> u64 { self.desk.peek().settled }
+
     pub fn add(self, record: [u8]) -> u64 {
         let d = self.desk
         let b = addr_of(d.place().collecting)
@@ -135,6 +137,7 @@ impl Journal {
         addr_of(d.place().end).store(end)
         end
     }
+
     pub fn sync(self, upto: u64)
         needs Fs, Io
         fails IoError
@@ -148,6 +151,7 @@ impl Journal {
             if d.peek().is_led { self.wait(wanted)? } else { self.lead()? }
         }
     }
+
     pub fn append(self, record: [u8]) -> u64
         needs Fs, Io
         fails IoError
@@ -156,6 +160,7 @@ impl Journal {
         self.sync(end)?
         end
     }
+
     pub fn close(move self)
         needs Fs, Io
         fails IoError
@@ -169,6 +174,7 @@ impl Journal {
         unmap_memory(desk.address(), size_of<Desk>())
         outcome?
     }
+
     fn lead(self)
         needs Fs
         fails IoError
@@ -202,6 +208,7 @@ impl Journal {
             }
         }
     }
+
     fn wait(self, upto: u64)
         needs Io
         fails IoError

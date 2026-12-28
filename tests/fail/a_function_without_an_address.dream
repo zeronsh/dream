@@ -5,6 +5,7 @@ fn prints(x: u64)
 {
     Out.println("{x}")
 }
+
 fn each(xs: [u64], f: fn(u64)) { for x in xs { f(x) } }
 fn items(n: u64) -> Iter<u64> { for i in 0..n { yield i } }
 fn plain(x: u64) -> u64 { x }

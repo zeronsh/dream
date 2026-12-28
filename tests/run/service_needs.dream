@@ -1,11 +1,13 @@
 service Names {
     fn full(first: str) -> String
         needs Alloc
+
     fn twice(first: str) -> String
         needs Alloc
     {
         "{Names.full(first)}+{Names.full(first)}"
     }
+
     fn count() -> usize
 }
 
@@ -21,6 +23,7 @@ impl Names for Log {
         Out.println("asked for {first}")
         "{first} Smith"
     }
+
     fn count(self) -> usize { self.seen }
 }
 

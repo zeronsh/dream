@@ -34,6 +34,7 @@ impl Draw for Group {
         for p in self.parts { all +%= p.width() }
         all
     }
+
     fn name(self) -> str { self.title }
 }
 

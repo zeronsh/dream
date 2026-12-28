@@ -1,12 +1,12 @@
 error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
- --> tests/fail/a_callback_called_through_a_view.dream:8:5
+ --> tests/fail/a_callback_called_through_a_view.dream:9:5
   |
-5 |     provide Alloc = Arena {}
+6 |     provide Alloc = Arena {}
   |                     -------- the current `Alloc`
   |                     |
   |                     the memory is from here
 ...
-8 |     f(mut w, "a")
+9 |     f(mut w, "a")
   |     ^
   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 

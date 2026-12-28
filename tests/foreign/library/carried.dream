@@ -154,10 +154,12 @@ impl Hands {
         provide Foreign = Outside {}
         call_back(self.nap)
     }
+
     fn wait_until(self, n: u32) {
         while self.d.met.load() < n { self.rest() }
         for _ in 0..5 { self.rest() }
     }
+
     fn wait_a_while_for(self, n: u32) {
         for _ in 0..PATIENCE {
             if self.d.met.load() >= n { break }
@@ -165,6 +167,7 @@ impl Hands {
         }
         for _ in 0..5 { self.rest() }
     }
+
     fn come_and_panic(self, why: str) {
         self.d.met.add(1)
         panic(why)

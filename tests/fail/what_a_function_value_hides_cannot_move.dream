@@ -5,12 +5,15 @@ use std.refs.Ref
 struct Job {
     f: move fn(i64) -> i64
 }
+
 struct Quiet {
     f: move fn(u8) -> u8
 }
+
 trait Runs {
     fn run(self) -> i64
 }
+
 impl Runs for Job {
     fn run(self) -> i64 { (self.f)(3) }
 }

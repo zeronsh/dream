@@ -9,6 +9,7 @@ struct Account { balance: u64 = 0 }
 @actor
 impl Account {
     fn apply(mut self, event: u64) { self.balance += event }
+
     pub fn deposit(mut self, amount: u64) -> u64 {
         self.apply(amount)
         self.balance

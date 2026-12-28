@@ -15,6 +15,7 @@ impl Dice {
 trait Item: Ord {
     fn made(key: usize, id: usize) -> Self
         needs Alloc
+
     fn key(self) -> usize
     fn id(self) -> usize
 }
@@ -37,7 +38,9 @@ impl Item for Wide {
     fn made(key: usize, id: usize) -> Wide {
         Wide { key: key as u32, rest: [id as u64; 5], id: id as u32 }
     }
+
     fn key(self) -> usize { self.key as usize }
+
     fn id(self) -> usize {
         assert self.rest == [self.id as u64; 5]
         self.id as usize
@@ -63,6 +66,7 @@ impl Item for Named {
     {
         Named { name: "x".repeat(key % 50), id }
     }
+
     fn key(self) -> usize { self.name.len }
     fn id(self) -> usize { self.id }
 }
@@ -83,6 +87,7 @@ impl Item for Small {
     fn made(key: usize, id: usize) -> Small {
         Small { both: (key % 1000) as u32 << 16 | id as u32 }
     }
+
     fn key(self) -> usize { (self.both >> 16) as usize }
     fn id(self) -> usize { (self.both & 0xffff) as usize }
 }

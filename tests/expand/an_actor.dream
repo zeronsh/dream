@@ -10,6 +10,7 @@ struct Paid { amount: u64 }
 @actor
 impl Account {
     fn apply(mut self, event: Paid) { self.balance += event.amount }
+
     pub fn pay(mut self, amount: u64 = 1) -> u64 {
         self.apply(Paid { amount })
         self.balance

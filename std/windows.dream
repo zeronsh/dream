@@ -1523,6 +1523,7 @@ impl Clock {
         windows_call("SetWaitableTimer@kernel32", [self.timer, at, 0, 0, 0, 0])
         tie(self.packet, port, self.timer, OF_CLOCK, 0) == 0
     }
+
     @internal
     pub fn end(mut self) {
         if self.timer != 0 { close(self.timer) }
@@ -1727,8 +1728,10 @@ impl Transfer {
         let event = windows_call("CreateEventW@kernel32", [0, 1, 0, 0]) as usize
         Transfer { words: [0, 0, 0, event], fd }
     }
+
     @internal
     pub fn event(self) -> usize { self.words[3] }
+
     @internal
     pub fn start(mut self, writing: bool, at: usize, len: usize) -> isize {
         const PENDING: u32 = 997
@@ -1747,6 +1750,7 @@ impl Transfer {
         self.is_under_way = true
         NOT_YET
     }
+
     @internal
     pub fn finish(mut self) -> isize {
         const UNFINISHED: u32 = 996
@@ -1766,6 +1770,7 @@ impl Transfer {
         self.is_under_way = false
         error_of(code)
     }
+
     @internal
     pub fn end(mut self) {
         if self.is_under_way {
@@ -2122,6 +2127,7 @@ impl Known {
     fn links(self) -> u64 { self.words[8] & 0xffff_ffff }
     fn device(self) -> u64 { self.words[10] & 0xffff_ffff }
     fn is_link(self) -> bool { is_link(self.attributes(), self.tag()) }
+
     fn mode(self) -> u64 {
         const FOLDER: u64 = 0o040755
         const LINK: u64 = 0o120777

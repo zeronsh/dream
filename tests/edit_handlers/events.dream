@@ -22,11 +22,13 @@ impl Bus {
     {
         self.handlers.push(move f)
     }
+
     pub fn then(mut self, move f: move fn(u32) -> u32)
         needs Alloc
     {
         self.after.push(move f)
     }
+
     pub fn send(self, e: Event) -> u32 {
         var sum = 0u32
         for h in self.handlers { sum +%= h(e) }

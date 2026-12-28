@@ -6,6 +6,7 @@ impl<const R: usize, const C: usize> Matrix<R, C> {
         for i in 0..R { for j in 0..C { out[j][i] = self.cells[i][j] } }
         Matrix { cells: out }
     }
+
     fn times<const K: usize>(self, o: Matrix<C, K>) -> Matrix<R, K> {
         var out = [[0; K]; R]
         for i in 0..R {

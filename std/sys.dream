@@ -548,6 +548,7 @@ impl Told {
             if self.len == self.bytes.len { self.show() }
         }
     }
+
     @cold
     @noinline
     fn say_address(mut self, x: usize) {
@@ -556,6 +557,7 @@ impl Told {
             self.say([if digit < 10 { 48 + digit } else { 87 + digit }])
         }
     }
+
     @cold
     @noinline
     fn say_distance(mut self, x: usize) {
@@ -568,6 +570,7 @@ impl Told {
             shift -= 4
         }
     }
+
     fn show(mut self) {
         write(2, slice_ptr(self.bytes).address(), self.len)
         self.len = 0
@@ -593,6 +596,7 @@ fn digit_of(b: u8) -> usize { (if b < 58 { b - 48 } else { b - 87 }) as usize }
 
 impl Place {
     fn holds(self, address: usize) -> bool { self.from <= address && address < self.to }
+
     fn take(mut self, b: u8) {
         if self.words == 0 && b != b' ' {
             if b == b'-' {
@@ -613,6 +617,7 @@ impl Place {
         if b == b' ' && !self.was_space { self.words += 1 }
         self.was_space = b == b' '
     }
+
     fn is_name(self, b: u8) -> bool {
         self.words >= 5 && b != b' ' || self.words >= 5 && !self.was_space
     }

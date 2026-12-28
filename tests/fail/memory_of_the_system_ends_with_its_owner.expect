@@ -1,77 +1,77 @@
 error[E0502]: `bytes` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:22:10
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:23:10
    |
-20 |     let bytes = code.bytes()
+21 |     let bytes = code.bytes()
    |                 ---- `bytes` points into `code` since here
-21 |     code.free()
+22 |     code.free()
    |     ---- `code` is moved away here
-22 |     show(bytes)
+23 |     show(bytes)
    |          ^^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0502]: `bytes` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:31:10
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:33:10
    |
-29 |     let bytes = through(code)
+31 |     let bytes = through(code)
    |                         ---- `bytes` points into `code` since here
-30 |     code.free()
+32 |     code.free()
    |     ---- `code` is moved away here
-31 |     show(bytes)
+33 |     show(bytes)
    |          ^^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0502]: `some` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:40:10
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:43:10
    |
-38 |     let some = part(code)
+41 |     let some = part(code)
    |                     ---- `some` points into `code` since here
-39 |     code.free()
+42 |     code.free()
    |     ---- `code` is moved away here
-40 |     show(some.bytes)
+43 |     show(some.bytes)
    |          ^^^^^^^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0502]: `bytes` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:50:10
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:54:10
    |
-47 |     let bytes = kept.all()
+51 |     let bytes = kept.all()
    |                 ---- `bytes` points into `kept` since here
-48 |     let Kept { code } = move kept
+52 |     let Kept { code } = move kept
    |                              ---- `kept` is moved away here
-49 |     code.free()
-50 |     show(bytes)
+53 |     code.free()
+54 |     show(bytes)
    |          ^^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0502]: `bytes` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:62:10
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:67:10
    |
-59 |         defer code.free()
+64 |         defer code.free()
    |               ---- `code` is moved away here
-60 |         bytes = code.bytes()
+65 |         bytes = code.bytes()
    |                 ---- `bytes` points into `code` since here
-61 |     }
-62 |     show(bytes)
+66 |     }
+67 |     show(bytes)
    |          ^^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0502]: `text` points into a value that has moved
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:71:17
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:77:17
    |
-69 |     let text = str.from_utf8_prefix(code.bytes())
+75 |     let text = str.from_utf8_prefix(code.bytes())
    |                                     ---- `text` points into `code` since here
-70 |     code.free()
+76 |     code.free()
    |     ---- `code` is moved away here
-71 |     Out.println(text)
+77 |     Out.println(text)
    |                 ^^^^
    = finish using the view before the move, or keep an owned copy
 
 error[E0503]: this value changes while the expression around it is still being evaluated
-  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:79:5
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:86:5
    |
-78 |     defer code.free()
+85 |     defer code.free()
    |           ---- `code` is moved away here
-79 |     code.bytes()
+86 |     code.bytes()
    |     ^^^^^^^^^^^^
    |     |
    |     this value points into `code` since here

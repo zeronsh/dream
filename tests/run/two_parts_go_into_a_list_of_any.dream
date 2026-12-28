@@ -26,6 +26,7 @@ fn chained<A: Owned + Part, B: Owned + Part>(mut store: Store, move a: A, move b
     for p in store.parts { sum += p.size() }
     sum
 }
+
 struct Text { s: String }
 impl Part for Text { fn size(self) -> usize { self.s.len } }
 struct Room { n: usize }

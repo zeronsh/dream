@@ -14,6 +14,7 @@ struct SumLast {}
 
 impl Step for Add {
     fn operands() -> usize { 3 }
+
     fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
         let x = r.get(at.operand(first + 1)) +% r.get(at.operand(first + 2))
         r.set(at.operand(first), x)
@@ -23,6 +24,7 @@ impl Step for Add {
 
 impl Step for Mix {
     fn operands() -> usize { 2 }
+
     fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
         let x = r.get(at.operand(first)) ^ r.get(at.operand(first + 1))
         r.set(at.operand(first), x)
@@ -32,6 +34,7 @@ impl Step for Mix {
 
 impl Step for Sum {
     fn operands() -> usize { 2 }
+
     fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
         let x = r.get(at.operand(first)) +% r.get(at.operand(first + 1))
         r.set(at.operand(first), x)
@@ -41,6 +44,7 @@ impl Step for Sum {
 
 impl Step for MixLast {
     fn operands() -> usize { 1 }
+
     fn step(at: At, first: usize, r: Registers, last: u64) -> u64 {
         let x = r.get(at.operand(first)) ^ last
         r.set(at.operand(first), x)
@@ -50,6 +54,7 @@ impl Step for MixLast {
 
 impl Step for SumLast {
     fn operands() -> usize { 1 }
+
     fn step(at: At, first: usize, r: Registers, last: u64) -> u64 {
         let x = r.get(at.operand(first)) +% last
         r.set(at.operand(first), x)

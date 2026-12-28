@@ -87,6 +87,7 @@ impl Parser {
         self.token = self.lexer.next()?
         self.line = self.lexer.line - if self.token is Newline { 1 } else { 0 }
     }
+
     fn mark(self) -> Mark {
         Mark {
             at: self.lexer.at,
@@ -96,6 +97,7 @@ impl Parser {
             token_line: self.line
         }
     }
+
     fn back_to(mut self, m: Mark) {
         self.lexer.at = m.at
         self.lexer.start = m.start
@@ -103,6 +105,7 @@ impl Parser {
         self.token = m.token
         self.line = m.token_line
     }
+
     fn wrong(self, problem: Problem) -> SyntaxError {
         SyntaxError {
             line: self.line,
@@ -111,6 +114,7 @@ impl Parser {
             to: self.lexer.at as u32
         }
     }
+
     fn eat(mut self, token: Token) -> bool
         fails SyntaxError
     {
@@ -118,31 +122,37 @@ impl Parser {
         self.advance()?
         true
     }
+
     fn need(mut self, token: Token)
         fails SyntaxError
     {
         if self.token != token { fail self.wrong(Unexpected) }
         self.advance()?
     }
+
     fn lines(mut self)
         fails SyntaxError
     {
         while self.token is Newline { self.advance()? }
     }
+
     fn separators(mut self)
         fails SyntaxError
     {
         while self.token is Newline || self.token is Semicolon { self.advance()? }
     }
+
     fn expr(mut self, e: Expr) -> u32
         needs Alloc
     {
         let line = self.line
         self.tree.expr(e, line)
     }
+
     fn word(self, from: u32, to: u32) -> str {
         str.from_utf8(self.lexer.source[from as usize..to as usize]) else { "" }
     }
+
     fn text(mut self, from: u32, to: u32, in_pattern: bool) -> u32
         needs Alloc
     {
@@ -151,6 +161,7 @@ impl Parser {
         self.tree.texts.push(move bytes)
         self.tree.texts.len as u32 - 1
     }
+
     fn name(mut self, from: u32, to: u32) -> Name
         needs Alloc
     {
@@ -161,6 +172,7 @@ impl Parser {
         let name = word.to_string()
         Name { id: self.tree.global(name), local: false }
     }
+
     fn function_named(mut self, from: u32, to: u32) -> u32
         needs Alloc
     {
@@ -210,6 +222,7 @@ impl Parser {
             if !separated && !self.closed { fail self.wrong(Unexpected) }
         }
     }
+
     fn rule(mut self)
         needs Alloc
         fails SyntaxError
@@ -227,6 +240,7 @@ impl Parser {
         self.closed = body.is_some()
         self.tree.rules.push(Rule { when, body })
     }
+
     fn function(mut self)
         needs Alloc
         fails SyntaxError
@@ -286,18 +300,21 @@ impl Parser {
         let list = self.tree.list_of(items)
         self.tree.statement(Block(list))
     }
+
     fn ends(self) -> bool {
         match self.token {
             Newline | Semicolon | CloseBrace | Finish => true
             _ => false
         }
     }
+
     fn finish_simple(mut self)
         fails SyntaxError
     {
         if !self.ends() { fail self.wrong(Unexpected) }
         if self.token is Semicolon || self.token is Newline { self.advance()? }
     }
+
     fn body(mut self) -> u32
         needs Alloc
         fails SyntaxError
@@ -306,6 +323,7 @@ impl Parser {
         if self.eat(Semicolon)? { return self.tree.statement(Nothing) }
         self.statement()?
     }
+
     fn loop_body(mut self) -> u32
         needs Alloc
         fails SyntaxError
@@ -315,6 +333,7 @@ impl Parser {
         self.loops -= 1
         body
     }
+
     fn statement(mut self) -> u32
         needs Alloc
         fails SyntaxError
@@ -367,6 +386,7 @@ impl Parser {
         self.finish_simple()?
         self.tree.statement(s)
     }
+
     fn for_loop(mut self) -> u32
         needs Alloc
         fails SyntaxError
@@ -406,6 +426,7 @@ impl Parser {
         let body = self.loop_body()?
         self.tree.statement(For { start, test, step, body })
     }
+
     fn optional(mut self) -> Option<u32>
         needs Alloc
         fails SyntaxError
@@ -413,6 +434,7 @@ impl Parser {
         if self.ends() { return None }
         Some(self.expression()?)
     }
+
     fn simple(mut self) -> Statement
         needs Alloc
         fails SyntaxError
@@ -468,6 +490,7 @@ impl Parser {
             _ => Evaluate(self.expression()?)
         }
     }
+
     fn printed(mut self) -> (List, Direction, u32)
         needs Alloc
         fails SyntaxError
@@ -502,11 +525,13 @@ impl Parser {
         self.no_greater = outer
         (given, direction, to)
     }
+
     fn reach_out(self)
         fails SyntaxError
     {
         if self.confined { fail self.wrong(Confined) }
     }
+
     fn keys(mut self) -> List
         needs Alloc
         fails SyntaxError
@@ -532,12 +557,14 @@ impl Parser {
     {
         self.choice(true)?
     }
+
     fn expression(mut self) -> u32
         needs Alloc
         fails SyntaxError
     {
         self.choice(false)?
     }
+
     fn choice(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -552,6 +579,7 @@ impl Parser {
         let no = self.choice(false)?
         self.expr(Choose { test, yes, no })
     }
+
     fn either(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -564,6 +592,7 @@ impl Parser {
         }
         a
     }
+
     fn both(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -576,6 +605,7 @@ impl Parser {
         }
         a
     }
+
     fn contained(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -594,6 +624,7 @@ impl Parser {
         }
         a
     }
+
     fn matched(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -607,6 +638,7 @@ impl Parser {
         }
         a
     }
+
     fn compared(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -625,6 +657,7 @@ impl Parser {
         let b = self.joined()?
         self.expr(Compare { a, b, how })
     }
+
     fn starts_operand(self) -> bool {
         match self.token {
             Number(_) | Text { .. } | Name { .. } | Called { .. } | Own(_) => true
@@ -632,12 +665,14 @@ impl Parser {
             _ => false
         }
     }
+
     fn joined(mut self) -> u32
         needs Alloc
         fails SyntaxError
     {
         self.joined_or_list(false)?
     }
+
     fn joined_or_list(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -662,6 +697,7 @@ impl Parser {
             a = self.expr(Join { a, b })
         }
     }
+
     fn sum(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -678,6 +714,7 @@ impl Parser {
             a = self.expr(Binary { a, b, how })
         }
     }
+
     fn product(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -695,6 +732,7 @@ impl Parser {
             a = self.expr(Binary { a, b, how })
         }
     }
+
     fn unary(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -718,6 +756,7 @@ impl Parser {
             _ => self.power(list)?
         }
     }
+
     fn power(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -731,12 +770,14 @@ impl Parser {
         }
         self.expr(Binary { a, b, how: Arith.Pow })
     }
+
     fn is_target(self, e: u32) -> bool {
         match self.tree.exprs[e] {
             Variable(_) | Field(_) | Element { .. } => true
             _ => false
         }
     }
+
     fn operand(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -757,6 +798,7 @@ impl Parser {
             Some(how) => self.expr(Change { target: a, value, how })
         }
     }
+
     fn optional_target(mut self) -> Option<u32>
         needs Alloc
         fails SyntaxError
@@ -766,6 +808,7 @@ impl Parser {
             _ => None
         }
     }
+
     fn given(mut self) -> List
         needs Alloc
         fails SyntaxError
@@ -788,6 +831,7 @@ impl Parser {
         self.need(Close)?
         self.tree.list_of(items)
     }
+
     fn group(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError
@@ -819,6 +863,7 @@ impl Parser {
         let list = self.tree.list_of(items)
         self.expr(Many(list))
     }
+
     fn primary(mut self, list: bool) -> u32
         needs Alloc
         fails SyntaxError

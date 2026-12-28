@@ -152,6 +152,7 @@ impl Shared {
     {
         int_to_ptr<Board>(self.table)
     }
+
     fn new() -> Shared {
         let n = round(coverage().len, 64) + 64
         let head = round(BOARD_BYTES + n + SITES, 4096)
@@ -165,6 +166,7 @@ impl Shared {
         shared.board().store(Board { section })
         shared
     }
+
     fn lying_at(at: usize) -> Shared
         requires lasting(int_to_ptr<Board>(at), 1)
     {
@@ -180,25 +182,32 @@ impl Shared {
             log: index + MOST_ENTRIES * 64
         }
     }
+
     fn forget(self) {
         if on_windows() { windows.forget_board(self.table, self.board().peek().section) }
     }
+
     fn slot(self, i: usize) -> ptr<Tape> { int_to_ptr<Tape>(self.slots + i * SLOT_BYTES) }
     fn words(self, i: usize) -> usize { self.slots + i * SLOT_BYTES + 256 }
+
     fn first_words(self, i: usize, n: usize) -> Vec<u64>
         needs Alloc
     {
         (0..n).iter().map(|k| int_to_ptr<u64>(self.words(i)).add(k).load()).collect()
     }
+
     fn entry(self, i: usize) -> ptr<Entry> { int_to_ptr<Entry>(self.index).add(i) }
+
     fn known(self, i: usize) -> Entry {
         var e = self.entry(i).peek()
         e.at += self.log
         e
     }
+
     fn count(self) -> usize {
         min(atomic_load(addr_of(self.board().place().entries)), MOST_ENTRIES)
     }
+
     fn add(self, words: usize, len: usize, found: usize, from_disk: bool) -> usize {
         let at = atomic_add(addr_of(self.board().place().log), len * 8)
         if at + len * 8 > LOG_BYTES { return NONE }
@@ -505,11 +514,13 @@ impl Worker {
     fn clear(self) {
         if self.cover.len > 0 { ptr_set(int_to_ptr<u8>(self.cover.at), 0, self.cover.len) }
     }
+
     fn note_done(mut self) {
         let done = addr_of(self.shared.board().place().done[self.me % MOST_WORKERS])
         done.store(done.load() + self.done - self.noted)
         self.noted = self.done
     }
+
     fn wind_up(mut self) {
         let t = now()
         self.often = if t - self.looked > 1_000_000 {
@@ -527,6 +538,7 @@ impl Worker {
             self.rung = t
         }
     }
+
     fn play(mut self) {
         if self.done & (self.often - 1) == 0 { self.wind_up() }
         let t = self.shared.slot(self.me)
@@ -544,6 +556,7 @@ impl Worker {
             exit(FOUND)
         }
     }
+
     fn news(mut self) -> usize {
         var found = 0usize
         let n = self.cover.len
@@ -561,6 +574,7 @@ impl Worker {
         }
         found
     }
+
     fn summary(mut self) -> u64 {
         var hash = 0u64
         let counters = int_to_ptr<u64>(self.cover.at)
@@ -572,6 +586,7 @@ impl Worker {
         }
         hash
     }
+
     fn set(mut self, words: usize, len: usize, fresh: bool) {
         let t = self.shared.slot(self.me)
         let own = self.shared.words(self.me)
@@ -580,6 +595,7 @@ impl Worker {
         addr_of(t.place().is_fresh).store(fresh)
         if fresh { addr_of(t.place().random).store(Random.new(self.random.next())) }
     }
+
     fn consider(mut self) -> usize {
         self.clear()
         self.play()
@@ -587,6 +603,7 @@ impl Worker {
         if found == 0 { return NONE }
         self.keep_shorter(found)
     }
+
     fn keep_shorter(mut self, found: usize) -> usize {
         let used = self.shared.slot(self.me).peek().used
         let words = self.shared.words(self.me)
@@ -594,6 +611,7 @@ impl Worker {
         let used = self.shared.slot(self.me).peek().used
         self.shared.add(words, used, found, false)
     }
+
     fn shorten(mut self, words: usize, used: usize) {
         self.set(words, used, false)
         self.clear()
@@ -639,11 +657,13 @@ impl Worker {
         self.set(backup, best, false)
         addr_of(self.shared.slot(self.me).place().used).store(best)
     }
+
     fn take_scratch(mut self, words: usize) -> usize {
         let at = self.scratch + self.used * 8
         self.used += words
         at
     }
+
     fn unpack(mut self, words: usize, len: usize) {
         self.used = 0
         self.count = 0
@@ -655,6 +675,7 @@ impl Worker {
             at += words_of(int_to_ptr<u64>(words + at * 8).load())
         }
     }
+
     fn pack(mut self) {
         let out = self.shared.words(self.me)
         var at = 0usize
@@ -671,6 +692,7 @@ impl Worker {
         addr_of(t.place().is_fresh).store(fresh)
         if fresh { addr_of(t.place().random).store(Random.new(self.random.next())) }
     }
+
     fn choose(mut self) -> usize {
         let n = self.shared.count()
         if n == 0 { return NONE }
@@ -695,12 +717,14 @@ impl Worker {
         if best != NONE { atomic_add(addr_of(self.shared.entry(best).place().chosen), 1usize) }
         best
     }
+
     fn mutate(mut self, e: Entry) {
         self.unpack(e.at, e.len)
         let rounds = 1usize << below(mut self.random, 5)
         for _ in 0..rounds { self.change_something() }
         self.pack()
     }
+
     fn change_something(mut self) {
         if self.count == 0 { return }
         if self.count > 1 && below(mut self.random, 3) == 0 { return self.change_order() }
@@ -708,6 +732,7 @@ impl Worker {
         let head = int_to_ptr<u64>(self.pieces.add(i).load()).load()
         if is_bytes(head) { self.change_bytes(i) } else { self.change_number(i) }
     }
+
     fn change_order(mut self) {
         let n = self.count
         let from = below(mut self.random, n)
@@ -757,6 +782,7 @@ impl Worker {
             }
         }
     }
+
     fn change_number(mut self, i: usize)
         requires i < self.count
     {
@@ -791,6 +817,7 @@ impl Worker {
         }
         new.add(2).store(y)
     }
+
     fn change_bytes(mut self, i: usize)
         requires i < self.count
     {
@@ -810,6 +837,7 @@ impl Worker {
         len = self.change_text(data, len, self.open_room)
         head.store(head_of_bytes(len))
     }
+
     fn change_text(mut self, data: ptr<u8>, len: usize, room: usize) -> usize
         requires lent(data, room) && len <= room
         ensures lent(data, room) && result <= room
@@ -903,6 +931,7 @@ impl Worker {
             _ => self.cross(data, len, room)
         }
     }
+
     fn cross(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
         let i = self.choose()
         if i == NONE { return len }
@@ -926,6 +955,7 @@ impl Worker {
             len + n
         }
     }
+
     fn some_byte(mut self) -> u8 {
         const LIKELY: [u8; 32] = [
             0, 1, 255, 127, 128, b' ', b'\n', b'0', b'1', b'9', b'a', b'z', b'A', b'"', b'\'',
@@ -935,6 +965,7 @@ impl Worker {
         let x = self.random.next()
         if x & 1 == 0 { (x >> 8) as u8 } else { LIKELY[(x >> 8) as usize % 32] }
     }
+
     fn change_digits(mut self, data: ptr<u8>, len: usize, room: usize) -> usize
         requires lent(data, room) && len <= room
     {
@@ -964,6 +995,7 @@ impl Worker {
         put_digits(data.add(at), y, size)
         at + size + rest
     }
+
     fn remember(mut self, bytes: ptr<u8>, size: usize) {
         if size == 0 || size > 32 { return }
         let at = if self.word_count < MOST_WORDS {
@@ -978,6 +1010,7 @@ impl Worker {
         self.words.add(at).store(word)
         self.word_count = max(self.word_count, at + 1)
     }
+
     fn read_words(mut self) {
         let table = cover_table()
         if table.address() == 0 { return }
@@ -990,6 +1023,7 @@ impl Worker {
         }
         self.given = self.word_count
     }
+
     fn learn(mut self, i: usize, list: ptr<Told>)
         requires lent(list, 1)
     {
@@ -1013,6 +1047,7 @@ impl Worker {
         }
         self.climb(e, list)
     }
+
     fn climb(mut self, e: Entry, list: ptr<Told>)
         requires lent(list, 1)
     {
@@ -1058,6 +1093,7 @@ impl Worker {
         }
         thread_ptr().add(TOLD_WORD).store(0)
     }
+
     fn least_worn(mut self, list: ptr<Told>, count: usize, skipped: u64) -> usize
         requires lent(list, 1)
     {
@@ -1078,6 +1114,7 @@ impl Worker {
         }
         best
     }
+
     fn note_climbed(mut self, list: ptr<Told>)
         requires lent(list, 1)
     {
@@ -1094,6 +1131,7 @@ impl Worker {
             self.climbed
         )
     }
+
     fn follow_both(mut self, e: Entry, pair: ptr<Pair>) {
         self.follow(
             e,
@@ -1110,6 +1148,7 @@ impl Worker {
             pair.peek().is_text
         )
     }
+
     fn meets(mut self, list: ptr<Told>) -> usize
         requires lent(list, 1)
     {
@@ -1126,6 +1165,7 @@ impl Worker {
         }
         found
     }
+
     fn try_told(mut self) {
         let asks = cover_table().add(ASKS)
         self.clear()
@@ -1142,6 +1182,7 @@ impl Worker {
             self.shared.add(self.shared.words(self.me), t.used, met, false)
         }
     }
+
     fn follow(
         mut self,
         e: Entry,
@@ -1195,6 +1236,7 @@ impl Worker {
             piece += words_of(head.load())
         }
     }
+
     fn swap_numbers(
         mut self,
         e: Entry,
@@ -1228,6 +1270,7 @@ impl Worker {
             }
         }
     }
+
     fn swap_text(
         mut self,
         e: Entry,
@@ -1251,6 +1294,7 @@ impl Worker {
             self.put_text(e, piece, data, len, at, n, wanted, m)
         }
     }
+
     fn with_length(mut self, e: Entry, piece: usize, data: ptr<u8>, len: usize, new: u64) {
         if new > len as u64 + LONGEST_FILLING as u64 { return }
         let new = new as usize
@@ -1266,6 +1310,7 @@ impl Worker {
             new - min(len, new)
         )
     }
+
     fn put_text(
         mut self,
         e: Entry,
@@ -1637,6 +1682,7 @@ impl Shrinking {
         self.steps += 1
         true
     }
+
     fn pieces(self) -> Vec<usize>
         needs Alloc
     {
@@ -1649,6 +1695,7 @@ impl Shrinking {
         all.push(self.best.len)
         all
     }
+
     fn without_pieces(mut self)
         needs Alloc
     {
@@ -1672,12 +1719,14 @@ impl Shrinking {
             size = if size <= 6 { size - 1 } else { size / 2 }
         }
     }
+
     fn bytes_at(self, at: usize) -> Vec<u8>
         needs Alloc
     {
         let from = slice_ptr(self.best[at + 1..]).cast<u8>()
         slice_from_raw(from, (self.best[at] >> 8) as usize).to_vec()
     }
+
     fn with_bytes(self, at: usize, bytes: [u8]) -> Vec<u64>
         needs Alloc
     {
@@ -1691,6 +1740,7 @@ impl Shrinking {
         next.extend(self.best[at + words_of(self.best[at])..])
         next
     }
+
     fn less_bytes(mut self, at: usize)
         needs Alloc
     {
@@ -1728,6 +1778,7 @@ impl Shrinking {
             i += 1
         }
     }
+
     fn less_number(mut self, at: usize)
         needs Alloc
     {
@@ -1743,6 +1794,7 @@ impl Shrinking {
             if !self.attempt(self.with_number(at, middle)) { low = middle + 1 }
         }
     }
+
     fn less_together(mut self, one: usize, two: usize)
         needs Alloc
     {
@@ -1760,6 +1812,7 @@ impl Shrinking {
             if two + 2 >= self.best.len { return }
         }
     }
+
     fn with_number(self, at: usize, x: u64) -> Vec<u64>
         needs Alloc
     {
@@ -1767,6 +1820,7 @@ impl Shrinking {
         next[at + 2] = x
         next
     }
+
     fn run(mut self)
         needs Alloc
     {

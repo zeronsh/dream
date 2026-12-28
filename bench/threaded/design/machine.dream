@@ -33,12 +33,16 @@ impl Copy for Registers {}
 impl At {
     @inline
     pub fn operand(self, k: usize) -> u8 { self.op.peek().operands[k % 8] }
+
     @inline
     pub fn run(self) -> Run { self.op.peek().run }
+
     @inline
     pub fn next(self) -> At { At { op: self.op.add(1) } }
+
     @inline
     pub fn skip(self, n: u8) -> At { At { op: self.op.add(n as usize) } }
+
     @inline
     pub fn back(self, n: u8) -> At {
         At { op: self.op.at(self.op.address() -% n as usize *% size_of<Op>()) }
@@ -48,6 +52,7 @@ impl At {
 impl Registers {
     @inline
     pub fn get(self, i: u8) -> u64 { self.at.add(i as usize).load() }
+
     @inline
     pub fn set(self, i: u8, value: u64) { self.at.add(i as usize).store(value) }
 }

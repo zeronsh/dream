@@ -4,6 +4,7 @@ struct Look { all: [u32], n: u32 }
 struct Deep { look: Look }
 fn big(k: u32) -> Big { Big { a: [k; 50], k } }
 impl Shelf { @noinline fn at(self, n: usize) -> view Big { self.bigs[n] } }
+
 @noinline
 fn keep(b: Big, mut o: Look from b) { o.all = b.a[..] }
 

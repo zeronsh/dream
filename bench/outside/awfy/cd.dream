@@ -28,6 +28,7 @@ impl Vector2D {
     fn plus(self, other: Vector2D) -> Vector2D {
         Vector2D { x: self.x + other.x, y: self.y + other.y }
     }
+
     fn minus(self, other: Vector2D) -> Vector2D {
         Vector2D { x: self.x - other.x, y: self.y - other.y }
     }
@@ -50,12 +51,15 @@ impl Vector3D {
     fn plus(self, o: Vector3D) -> Vector3D {
         Vector3D { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
     }
+
     fn minus(self, o: Vector3D) -> Vector3D {
         Vector3D { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
     }
+
     fn dot(self, o: Vector3D) -> f64 { self.x * o.x + self.y * o.y + self.z * o.z }
     fn squared_magnitude(self) -> f64 { self.dot(self) }
     fn magnitude(self) -> f64 { self.squared_magnitude().sqrt() }
+
     fn times(self, amount: f64) -> Vector3D {
         Vector3D { x: self.x * amount, y: self.y * amount, z: self.z * amount }
     }
@@ -88,6 +92,7 @@ struct Motion {
 
 impl Motion {
     fn delta(self) -> Vector3D { self.pos_two.minus(self.pos_one) }
+
     fn find_intersection(self, other: Motion) -> Vector3D? {
         let (init1, init2) = (self.pos_one, other.pos_one)
         let (vec1, vec2) = (self.delta(), other.delta())

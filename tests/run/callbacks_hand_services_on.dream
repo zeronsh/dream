@@ -1,15 +1,19 @@
 use std.io.Out
+
 struct Missing {
     at: i64
 }
+
 service Names {
     fn name(at: i64) -> String
         needs Alloc
         fails Missing
 }
+
 struct Fixed {
     all: Vec<String>
 }
+
 impl Names for Fixed {
     fn name(self, at: i64) -> String
         needs Alloc
@@ -19,6 +23,7 @@ impl Names for Fixed {
         self.all[at as usize].clone()
     }
 }
+
 fn upto(n: i64) -> Iter<String>
     needs Names, Alloc
 {
@@ -26,11 +31,13 @@ fn upto(n: i64) -> Iter<String>
         yield Names.name(i) else { "?".to_string() }
     }
 }
+
 struct Row<T> {
     show: move fn(T) -> String needs Alloc, Names fails Missing
     maybe: Option<move fn(i64) -> i64>
     many: Map<i64, move fn(i64) -> i64>
 }
+
 impl<T> Row<T> {
     fn shown(self, x: T) -> String
         needs Alloc, Names
@@ -38,6 +45,7 @@ impl<T> Row<T> {
     {
         (self.show)(x)?
     }
+
     fn maybe(self, x: i64) -> i64 {
         var n = 0
         if self.maybe is Some(f) { n += f(x) }
@@ -45,6 +53,7 @@ impl<T> Row<T> {
         n
     }
 }
+
 fn both() -> move fn(i64) -> String needs Alloc, Names fails Missing
     needs Alloc
 {
@@ -64,6 +73,7 @@ fn both() -> move fn(i64) -> String needs Alloc, Names fails Missing
         s
     }
 }
+
 fn main()
     needs Out
 {

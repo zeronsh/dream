@@ -11,6 +11,7 @@ impl Gate {
     fn at_mut(mut self) -> usize { addr_of_mut(mut self.turn).address() }
     fn whole(self) -> usize { addr_of(self).address() }
 }
+
 impl Around { fn at(self) -> usize { addr_of(self.gate.turn).address() } }
 impl Placed for Gate { fn where_(self) -> usize { addr_of(self.turn).address() } }
 fn behind(p: any Placed) -> usize { p.where_() }

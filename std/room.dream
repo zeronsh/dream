@@ -22,9 +22,11 @@ impl<T, const N: usize> Space<T, N> {
     @raw
     @inline
     pub fn new() -> Space<T, N> { Space { held: blank<Blank<T, N>>() } }
+
     @raw
     @inline
     pub fn start(mut self) -> ptr<T> { loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.held)) }
+
     @raw
     @inline
     pub fn spare(mut self) -> mut [T]
@@ -32,6 +34,7 @@ impl<T, const N: usize> Space<T, N> {
     {
         mut_slice_from_raw(self.start(), N)
     }
+
     @raw
     @inline
     pub fn filled(self, count: usize) -> [T]
@@ -55,24 +58,28 @@ impl<T, const N: usize> Room<T, N> {
     {
         Room { places: blank<Blank<T, N>>(), count: 0 }
     }
+
     @inline
     pub fn len(self) -> usize
         ensures result == self.count
     {
         self.count
     }
+
     @inline
     pub fn is_empty(self) -> bool
         ensures result == (self.count == 0)
     {
         self.count == 0
     }
+
     @inline
     pub fn left(self) -> usize
         ensures result == N - self.count
     {
         N - self.count
     }
+
     @inline
     fn from(mut self, at: usize) -> ptr<T>
         requires at <= N
@@ -80,6 +87,7 @@ impl<T, const N: usize> Room<T, N> {
     {
         loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.places)).add(at)
     }
+
     @inline
     @checked
     pub fn push(mut self, move value: T)
@@ -89,6 +97,7 @@ impl<T, const N: usize> Room<T, N> {
         self.from(self.count).store(move value)
         self.count += 1
     }
+
     @inline
     pub fn pop(mut self) -> T?
         ensures result is Some(_) implies self.count == old(self.count) - 1
@@ -97,6 +106,7 @@ impl<T, const N: usize> Room<T, N> {
         self.count -= 1
         Some(self.from(self.count).load())
     }
+
     @internal
     @inline
     pub fn take_all(mut self) -> [T; N]
@@ -110,6 +120,7 @@ impl<T, const N: usize> Room<T, N> {
         }
         all
     }
+
     @lang("Room.clear")
     @inline
     pub fn clear(mut self)
@@ -117,6 +128,7 @@ impl<T, const N: usize> Room<T, N> {
     {
         self.count = 0
     }
+
     @lang("Room.truncate")
     @inline
     pub fn truncate(mut self, len: usize)
@@ -124,6 +136,7 @@ impl<T, const N: usize> Room<T, N> {
     {
         if len < self.count { self.count = len }
     }
+
     @inline
     @checked
     pub fn extend(mut self, items: [T])
@@ -134,12 +147,14 @@ impl<T, const N: usize> Room<T, N> {
         self.from(self.count).copy_from(slice_ptr(items), items.len)
         self.count += items.len
     }
+
     @gives_back
     fn give_back(move self)
         needs Alloc
     {
         for x in self.as_slice() { dispose(x) }
     }
+
     fn copied(self) -> Room<T, N>
         where T: Clone
         needs Alloc
@@ -148,12 +163,14 @@ impl<T, const N: usize> Room<T, N> {
         for x in self.as_slice() { out.push(x.clone()) }
         out
     }
+
     @inline
     pub fn as_slice(self) -> [T]
         ensures result.len == self.count
     {
         slice_from_raw(loose_cast<Blank<T, N>, T>(addr_of(self.places)), self.count)
     }
+
     @inline
     pub fn change_slice(mut self) -> mut [T]
         ensures result.len == old(self.count)

@@ -6,11 +6,13 @@ struct Lexer { text: str, at: usize }
 
 impl Lexer {
     fn peek(self) -> u8? { if self.at < self.text.len { Some(self.text[self.at]) } else { None } }
+
     fn take_while(mut self, ok: fn(u8) -> bool) -> str {
         let from = self.at
         while self.peek() is Some(b) && ok(b) { self.at += 1 }
         self.text[from..self.at]
     }
+
     fn next_token(mut self) -> Token?
         fails LexError
         needs Alloc

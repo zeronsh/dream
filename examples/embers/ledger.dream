@@ -29,6 +29,7 @@ ghost fn none_changed(before: [u32], after: [u32])
 
 impl Ledger {
     pub ghost fn total(self) -> i64 { sum(self.held) }
+
     pub fn new(accounts: usize, first: usize, points: u32) -> Ledger
         needs Alloc
         requires first < accounts
@@ -37,8 +38,10 @@ impl Ledger {
         held[first] = points
         Ledger { move held }
     }
+
     pub fn len(self) -> usize { self.held.len }
     pub fn of(self, account: usize) -> u32 { self.held.at(account).or(0) }
+
     pub fn pay(mut self, from: usize, to: usize, points: u32)
         ensures self.total() == old(self).total()
         ensures self.held.len == old(self).held.len

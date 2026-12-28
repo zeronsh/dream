@@ -1,4 +1,5 @@
 @trusted
+
 use std.os.Mapped
 use std.shared.{Shared, SharedError}
 

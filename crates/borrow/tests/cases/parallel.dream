@@ -92,6 +92,7 @@ fn e0514_named(xs: [u32])
 fn forwards(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
 
 fn e0513_unmarked_on_several_threads(xs: [u32], f: fn(u32)) { xs.par_each(f) }
+
 @overlapping
 fn overlapping_and_found_elsewhere(xs: [u32], f: fn(u32)) { xs.par_each(f) }
 
@@ -161,6 +162,7 @@ fn e0518_channel_in_named_closure(xs: [u32])
 
 fn found_any_type<T>(xs: [T]) { xs.par_each(|x| {}) }
 fn e0518_through_found_any_type(xs: [Channel<u32>]) { found_any_type(xs) }
+
 @parallel
 fn any_type<T>(xs: [T], f: fn(T)) { xs.par_each(|x| f(x)) }
 

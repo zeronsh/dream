@@ -19,6 +19,7 @@ impl Cell {
         at.store(value)
         Cell { at }
     }
+
     fn get(self) -> u32 { self.at.load() }
 }
 
@@ -150,10 +151,12 @@ struct Pool { cells: ptr<Cell>, count: usize }
 
 impl Pool {
     fn collect(mut self, roots: [Cell]) { for c in roots { self.cells.store(c) } }
+
     fn first(mut self, roots: [Cell]) -> Cell {
         self.collect(roots)
         self.cells.load()
     }
+
     fn found(roots: [Cell], shown: [(Cell, str)]) -> Cell {
         for c in roots { if c.get() > 1 { return Cell { at: c.at } } }
         Cell { at: shown[0].0.at }

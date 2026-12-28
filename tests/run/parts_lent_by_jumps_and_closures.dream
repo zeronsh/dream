@@ -17,10 +17,13 @@ fn store() -> Store
 impl Store {
     @noinline
     fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn all(self) -> [Big] { self.bigs[..] }
+
     @noinline
     fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
+
     @noinline
     fn turned(self, n: u32) -> view Big {
         if n > 0 { become self.turned(n - 1) } else { self.bigs[1] }

@@ -138,6 +138,7 @@ impl Strict {
         self.stack[n - 1] = h.push(self.stack[n - 1], self.next)
         self.next = ABSENT
     }
+
     fn add_field(mut self, mut h: Heap)
         needs Alloc
     {

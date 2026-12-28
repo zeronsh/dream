@@ -22,7 +22,9 @@ impl<T> Giver<T> {
         addr_of(self.at.place().value).store(Some(move value))
         switch(addr_of(self.at.place().mine), addr_of(self.at.place().caller))
     }
+
     pub fn index(self) -> usize { addr_of(self.at.place().index).load() }
+
     fn end(self) -> never {
         addr_of(self.at.place().is_done).store(true)
         loop { switch(addr_of(self.at.place().mine), addr_of(self.at.place().caller)) }
@@ -39,6 +41,7 @@ impl<T> Flow<T> {
             index
         }
     }
+
     @inline
     pub fn next(mut self) -> T? {
         if self.is_done { return None }
@@ -52,16 +55,19 @@ pub linear struct Rooms { free: Vec<Room> }
 
 impl Rooms {
     pub fn new() -> Rooms { Rooms { free: [] } }
+
     fn take(mut self) -> Room
         fails NoRoom
     {
         if self.free.pop() is Some(r) { return r }
         Room.new(STACK)?
     }
+
     pub fn free(move self) {
         let Rooms { free } = move self
         for r in free { r.free() }
     }
+
     pub fn flow<T, R>(mut self, body: fn(mut Giver<T>), use_it: fn(mut Flow<T>) -> R) -> R
         needs Alloc
         fails NoRoom
@@ -77,6 +83,7 @@ impl Rooms {
         self.free.push(move room)
         result
     }
+
     pub fn flows<T, R>(
         mut self,
         count: usize,

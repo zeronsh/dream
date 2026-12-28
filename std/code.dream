@@ -47,6 +47,7 @@ impl Code {
         }
         code
     }
+
     pub fn with_room(size: usize) -> Code
         needs Foreign
         fails CodeError
@@ -65,8 +66,10 @@ impl Code {
         }
         code
     }
+
     pub fn len(self) -> usize { self.room }
     pub fn bytes(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.place), self.room) }
+
     pub fn change<R, E>(mut self, f: fn(mut [u8]) -> R fails E) -> R
         needs Foreign
         fails CodeError, E
@@ -76,7 +79,9 @@ impl Code {
         if !self.seal() { fail Forbidden }
         result?
     }
+
     fn seal(self) -> bool { !sys.failed(sys.make_executable(self.place, self.room)) }
+
     @raw
     @inline
     pub fn entry<A, R>(self, at: usize = 0) -> Entry<A, R>
@@ -85,6 +90,7 @@ impl Code {
         if at >= self.room { panic("a function begins behind the end of the code") }
         Entry { of: self, place: self.place + at, takes: [], gives: [] }
     }
+
     pub fn free(move self) {
         let Code { place, room } = move self
         sys.unmap(place, room)
@@ -98,6 +104,7 @@ impl<A, R> Entry<A, R> {
     {
         foreign_pointer<A, R>(int_to_ptr<u8>(self.place), args)
     }
+
     @inline
     pub fn address(self) -> usize { self.place }
 }

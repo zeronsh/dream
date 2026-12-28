@@ -1,28 +1,28 @@
 error[E0525]: `job` cannot move to another core with this task
-  --> tests/fail/what_a_function_value_hides_cannot_move.dream:21:29
+  --> tests/fail/what_a_function_value_hides_cannot_move.dream:24:29
    |
-18 | fn both(job: Job) -> i64
+21 | fn both(job: Job) -> i64
    |         --- held from here
 ...
-21 |     let (a, b) = Io.both(|| (job.f)(1), || (job.f)(2))
+24 |     let (a, b) = Io.both(|| (job.f)(1), || (job.f)(2))
    |                             ^^^^^^^^^^
    = the program puts a `closure in main`, which holds a `Ref<i64>`, behind `move fn(i64) -> i64`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
 
 error[E0525]: `deep` cannot move to another core with this task
-  --> tests/fail/what_a_function_value_hides_cannot_move.dream:39:20
+  --> tests/fail/what_a_function_value_hides_cannot_move.dream:42:20
    |
-38 |     let deep: move fn(str, i32) -> usize = move |t, n| of_text(t) + n as usize
+41 |     let deep: move fn(str, i32) -> usize = move |t, n| of_text(t) + n as usize
    |         ---- held from here
-39 |     _ = Io.both(|| deep("a", 1), || 2)
+42 |     _ = Io.both(|| deep("a", 1), || 2)
    |                    ^^^^^^^^^^^^
    = the program puts a `closure in main`, which holds a `Ref<i64>`, behind `move fn(str) -> usize`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
 
 error[E0525]: `hidden` cannot move to another core with this task
-  --> tests/fail/what_a_function_value_hides_cannot_move.dream:41:20
+  --> tests/fail/what_a_function_value_hides_cannot_move.dream:44:20
    |
-40 |     let hidden: any Runs = Job { f: move |x| x }
+43 |     let hidden: any Runs = Job { f: move |x| x }
    |         ------ held from here
-41 |     _ = Io.race(|| hidden.run(), || hidden.run())
+44 |     _ = Io.race(|| hidden.run(), || hidden.run())
    |                    ^^^^^^^^^^^^
    = the program puts a `closure in main`, which holds a `Ref<i64>`, behind `move fn(i64) -> i64`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
 

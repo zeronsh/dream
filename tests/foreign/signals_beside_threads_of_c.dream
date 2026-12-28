@@ -16,6 +16,7 @@ foreign "c" {
     fn signal(number: i32, run: foreign fn(i32)) -> usize
     fn pause() -> i32
     fn usleep(micros: u32) -> i32
+
     fn pthread_create(
         out thread: ThreadId,
         attributes: ptr<u8>?,

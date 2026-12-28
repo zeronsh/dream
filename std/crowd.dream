@@ -16,6 +16,7 @@ const RAISED_WORD: usize = 169
 const NOBODY: usize = usize.MAX
 const LATER: usize = 1 << (usize.BITS as usize - 2)
 const AFTER_ANOTHER: usize = 1
+
 @internal
 pub const BODY: usize = LATER - 1
 
@@ -206,16 +207,19 @@ impl Waiting {
         self.root = thread_ptr().add(CROWD_WORD).load()
         if self.root != 0 { change(self.root, -1, 1) }
     }
+
     @internal
     @inline
     pub fn end(mut self) {
         if in_library() && self.root != 0 { self.go_on() }
     }
+
     @noinline
     fn go_on(mut self) {
         change(self.root, 1, -1)
         self.root = 0
     }
+
     fn is_for_ever(mut self) -> bool {
         let r = root_at(self.root)
         let turn = addr_of(r.place().turn)
@@ -232,6 +236,7 @@ impl Waiting {
         end_turn(turn)
         atomic_load(addr_of(r.place().stopped)) != 0
     }
+
     @internal
     @noinline
     pub fn wait_on(mut self, at: usize, seen: u32) -> bool {
@@ -240,6 +245,7 @@ impl Waiting {
         sys.wait_on_for(at, seen, POLL_NANOS)
         atomic_load(int_to_ptr<u32>(at)) == seen && self.is_for_ever()
     }
+
     @internal
     pub fn is_long(self) -> bool { self.polls % 10 == 0 }
 }

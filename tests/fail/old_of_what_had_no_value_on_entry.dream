@@ -22,4 +22,5 @@ fn changed(mut xs: [i64], n: i64) {
         i += 1
     }
 }
+
 fn main() {}

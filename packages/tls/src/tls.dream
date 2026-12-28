@@ -222,8 +222,10 @@ impl Suite {
             _ => None
         }
     }
+
     fn number(self) -> u16 { match self { Aes128 => 0x1301, Aes256 => 0x1302, ChaCha => 0x1303 } }
     fn kind(self) -> HashKind { if self is Aes256 { HashKind.Sha384 } else { HashKind.Sha256 } }
+
     fn name(self) -> str {
         match self {
             Aes128 => "TLS_AES_128_GCM_SHA256"
@@ -246,7 +248,9 @@ impl Secret {
         made.bytes[..n].copy_from(from[..n])
         made
     }
+
     fn all(self) -> [u8] { self.bytes[..min(self.kind.size(), 48)] }
+
     fn expand(self, label: str, about: [u8], mut into: [u8])
         requires into.len <= 48
     {
@@ -264,30 +268,37 @@ impl Secret {
         put(mut at, mut text, about[..min(about.len, 48)])
         hkdf_expand(self.kind, self.all(), text[..min(at, 84)], mut into)
     }
+
     fn derive(self, label: str, messages: Digest) -> Secret {
         var made = Secret { bytes: [0; 48], kind: self.kind }
         self.expand(label, messages.bytes(), mut made.bytes[..min(self.kind.size(), 48)])
         made
     }
+
     fn after(self, input: [u8]) -> Secret {
         let salt = self.derive("derived", self.kind.of([]))
         Secret.of(hkdf_extract(self.kind, salt.all(), input), self.kind)
     }
+
     fn first(kind: HashKind) -> Secret {
         let nothing = [0u8; 48]
         Secret.early(kind, nothing[..min(kind.size(), 48)])
     }
+
     fn early(kind: HashKind, shared: [u8]) -> Secret {
         Secret.of(hkdf_extract(kind, [], shared), kind)
     }
+
     fn for_next_time(self, nonce: [u8]) -> Secret {
         var made = Secret { bytes: [0; 48], kind: self.kind }
         self.expand("resumption", nonce, mut made.bytes[..min(self.kind.size(), 48)])
         made
     }
+
     fn binder(self, messages: Digest) -> Digest {
         Secret.early(self.kind, self.all()).derive("res binder", self.kind.of([])).proof(messages)
     }
+
     fn proof(self, messages: Digest) -> Digest {
         var key = [0u8; 48]
         let size = min(self.kind.size(), 48)
@@ -325,11 +336,13 @@ impl Flow {
         }
         Flow { suite, secret, key: made, start, count: 0 }
     }
+
     fn nonce(self, count: u64) -> [u8; 12] {
         var nonce = self.start
         for i in 0..8usize { nonce[11 - i] ^= (count >> (i * 8) as u32) as u8 }
         nonce
     }
+
     fn roll(mut self) {
         var next = Secret { bytes: [0; 48], kind: self.secret.kind }
         self.secret.expand("traffic upd", [], mut next.bytes[..min(next.kind.size(), 48)])
@@ -640,6 +653,7 @@ struct Reading {
 
 impl Reading {
     fn ended(self) -> bool { self.at >= self.data.len }
+
     fn take(mut self, count: usize) -> Option<[u8]>
         ensures match result { Some(bytes) => bytes.len == count, None => true }
     {
@@ -648,6 +662,7 @@ impl Reading {
         self.at += count
         Some(self.data[from..from + count])
     }
+
     fn number(mut self, size: usize) -> Option<usize>
         requires size <= 3
     {
@@ -655,12 +670,14 @@ impl Reading {
         for b in self.take(size)? { n = n << 8 | b as usize }
         Some(n)
     }
+
     fn block(mut self, size: usize) -> Option<[u8]>
         requires size <= 3
     {
         let len = self.number(size)?
         self.take(len)
     }
+
     fn rest(mut self) -> [u8] {
         if self.at > self.data.len { return [] }
         let from = self.at
@@ -754,6 +771,7 @@ impl Chance {
             }
         }
     }
+
     fn exchange(mut self, group: u16) -> Exchange {
         var made = Exchange { group }
         if group == X25519 || group == HYBRID {
@@ -773,6 +791,7 @@ impl Chance {
         made.size = size * 2 + 1
         made
     }
+
     fn offer(mut self, group: u16) -> Exchange {
         var made = self.exchange(group)
         if group == HYBRID {
@@ -782,6 +801,7 @@ impl Chance {
         }
         made
     }
+
     fn answer(mut self, group: u16, share: [u8], mut into: Vec<u8>) -> Option<Agreed>
         needs Alloc
     {
@@ -813,6 +833,7 @@ impl Agreed {
 
 impl Exchange {
     fn share(self) -> [u8] { self.public[..min(self.size, 97)] }
+
     fn agree(self, other: [u8]) -> Option<Agreed> {
         var out = Agreed { bytes: [0; 80], size: 32 }
         if self.group == X25519 || self.group == HYBRID {
@@ -831,6 +852,7 @@ impl Exchange {
         }
         Some(out)
     }
+
     fn finish(self, group: usize, other: [u8]) -> Option<Agreed> {
         if group == HYBRID as usize && self.kem is Some(kem) {
             if other.len != SEALED + 32 { return None }
@@ -838,6 +860,7 @@ impl Exchange {
         }
         self.agree(other)
     }
+
     fn offers(self, group: usize) -> bool {
         group == self.group as usize ||
             group == X25519 as usize && self.group == HYBRID && !self.alone
@@ -1091,6 +1114,7 @@ impl Shaking {
             None => kind.of([])
         }
     }
+
     fn start_again(mut self, kind: HashKind)
         needs Alloc
     {
@@ -1099,6 +1123,7 @@ impl Shaking {
         self.log.push(MESSAGE_HASH)
         put_block(mut self.log, 3, first.bytes())
     }
+
     fn say(mut self, message: [u8])
         needs Alloc
     {
@@ -1126,6 +1151,7 @@ impl Shaking {
             }
         }
     }
+
     fn send(mut self)
         needs Net
         fails IoError
@@ -1133,6 +1159,7 @@ impl Shaking {
         Net.write_all(below(self.at), self.out)?
         self.out.clear()
     }
+
     fn hear(mut self) -> Vec<u8>
         needs Net, Alloc
         fails IoError, TlsError
@@ -1171,6 +1198,7 @@ impl Shaking {
             }
         }
     }
+
     fn expect_kind(mut self, kind: u8) -> Vec<u8>
         needs Net, Alloc
         fails IoError, TlsError
@@ -1179,6 +1207,7 @@ impl Shaking {
         if message[0] != kind { fail OutOfPlace }
         message
     }
+
     fn hears_with(self, flow: Flow)
         fails TlsError
     {
@@ -1187,6 +1216,7 @@ impl Shaking {
         }
         change(self.at, |mut s| s.hears = Some(flow))
     }
+
     fn speaks_with(self, flow: Flow) { change(self.at, |mut s| s.speaks = Some(flow)) }
 
     fn check_signature(mut self, message: [u8], chain: [Vec<u8>], by_server: bool, kind: HashKind)
@@ -1213,6 +1243,7 @@ impl Shaking {
             fail NotItsKey
         }
     }
+
     fn say_certificate(mut self, identity: Identity, request: [u8], by_server: bool, kind: HashKind)
         needs Alloc
         fails TlsError
@@ -1236,6 +1267,7 @@ impl Shaking {
         })
         self.say(message)
     }
+
     fn say_finished(mut self, secret: Secret)
         needs Alloc
     {
@@ -1244,6 +1276,7 @@ impl Shaking {
         put_block(mut message, 3, proof.bytes())
         self.say(message)
     }
+
     fn hear_finished(mut self, secret: Secret)
         needs Net, Alloc
         fails IoError, TlsError
@@ -1431,12 +1464,14 @@ impl Tls {
     {
         min(self.read(from, mut into[..min(most, into.len)])?, min(most, into.len))
     }
+
     fn wanted(self, at: usize) -> Vec<String>
         needs Alloc
     {
         if self.protocols.len > 0 || !ask(at, |s| s.is_web) { return self.protocols.clone() }
         ["h2".to_string(), "http/1.1".to_string()]
     }
+
     fn offers(self, at: usize, protocol: [u8]) -> bool
         needs Alloc
     {
@@ -2333,12 +2368,14 @@ impl Net for Tls {
     {
         Net.is_of_page()
     }
+
     fn glance(self, socket: Socket, mut into: [u8]) -> Option<Option<usize>>
         needs Net
         fails IoError
     {
         if is_plain(socket) { Net.glance(socket, mut into)? } else { None }
     }
+
     fn speaks(self, socket: Socket) -> Option<str>
         needs Net, Io, Clock
         fails IoError
@@ -2352,6 +2389,7 @@ impl Net for Tls {
         let (from, len, split) = ask(at, |s| (s.notes_at, s.notes_len, s.protocol_len))
         if split == b"h2".len && kept(from, len)[..split] == b"h2" { Some("h2") } else { None }
     }
+
     fn secure_web(self, move socket: Socket, host: str) -> Socket
         needs Net, Io, Clock
         fails IoError
@@ -2370,6 +2408,7 @@ impl Net for Tls {
         }
         made
     }
+
     fn secure(self, move socket: Socket, host: Option<str>) -> Socket
         needs Net, Io, Clock
         fails IoError
@@ -2388,6 +2427,7 @@ impl Net for Tls {
         }
         made
     }
+
     fn listen_secure(self, at: Address, shared: bool) -> Listener
         needs Net
         fails IoError
@@ -2397,6 +2437,7 @@ impl Net for Tls {
         say_secure(mut listener)
         listener
     }
+
     fn security(self, socket: Socket) -> Option<Security>
         needs Alloc
     {
@@ -2415,6 +2456,7 @@ impl Net for Tls {
             resumed: ask(at, |s| s.resumed)
         })
     }
+
     fn accept(self, listener: Listener) -> Socket
         needs Net
         fails IoError
@@ -2422,6 +2464,7 @@ impl Net for Tls {
         let socket = Net.accept(listener)?
         if listener.secure { begin(move socket, true, "") } else { move socket }
     }
+
     fn read(self, socket: Socket, mut into: [u8]) -> usize
         needs Net, Io, Clock
         fails IoError
@@ -2434,6 +2477,7 @@ impl Net for Tls {
         defer change(at, |mut s| s.reading = false)
         self.read_some(at, mut into)?
     }
+
     fn write(self, socket: Socket, bytes: [u8]) -> usize
         needs Net, Io, Clock
         fails IoError
@@ -2447,6 +2491,7 @@ impl Net for Tls {
         if ask(at, |s| s.finished) { fail BrokenPipe }
         self.write_some(at, [], bytes)?
     }
+
     fn write_both(self, socket: Socket, first: [u8], second: [u8])
         needs Net, Io, Clock
         fails IoError
@@ -2463,6 +2508,7 @@ impl Net for Tls {
         var sent = self.write_some(at, first[early..], second)?
         while sent < second.len { sent += self.write_some(at, [], second[sent..])? }
     }
+
     fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         needs Net, Io, Clock
         fails IoError
@@ -2485,6 +2531,7 @@ impl Net for Tls {
         self.hand_over(at, bytes, mut sent, into.len > 0)?
         self.read_some(at, mut into)?
     }
+
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Net, Io, Clock, Fs
         fails IoError
@@ -2504,6 +2551,7 @@ impl Net for Tls {
         }
         sent
     }
+
     fn relay(self, from: Socket, to: Socket, most: u64) -> u64
         needs Net, Io, Clock
         fails IoError
@@ -2524,11 +2572,13 @@ impl Net for Tls {
         }
         sent
     }
+
     fn inherited(self, place: usize) -> Option<Listener>
         needs Net
     {
         Net.inherited(place)
     }
+
     fn finish(self, socket: Socket)
         needs Net
         fails IoError
@@ -2536,6 +2586,7 @@ impl Net for Tls {
         if !is_plain(socket) { self.finish_session(socket.session) }
         Net.finish(plain(socket))?
     }
+
     fn close(self, move socket: Socket)
         needs Net
     {
@@ -2546,100 +2597,117 @@ impl Net for Tls {
             Net.close(end(move socket))
         }
     }
+
     fn listen(self, at: Address, shared: bool) -> Listener
         needs Net
         fails IoError
     {
         Net.listen(at, shared)?
     }
+
     fn connect(self, to: Address, limit: Duration) -> Socket
         needs Net
         fails IoError
     {
         Net.connect(to, limit)?
     }
+
     fn unlisten(self, move listener: Listener)
         needs Net
     {
         Net.unlisten(move listener)
     }
+
     fn bind(self, at: Address, shared: bool) -> Post
         needs Net
         fails IoError
     {
         Net.bind(at, shared)?
     }
+
     fn send(self, post: Post, bytes: [u8], to: Address)
         needs Net
         fails IoError
     {
         Net.send(post, bytes, to)?
     }
+
     fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
         needs Net
         fails IoError
     {
         Net.receive(post, mut into)?
     }
+
     fn unbind(self, move post: Post)
         needs Net
     {
         Net.unbind(move post)
     }
+
     fn listens_at(self, listener: Listener) -> Address
         needs Net
         fails IoError
     {
         Net.listens_at(listener)?
     }
+
     fn bound_at(self, post: Post) -> Address
         needs Net
         fails IoError
     {
         Net.bound_at(post)?
     }
+
     fn near(self, socket: Socket) -> Address
         needs Net
         fails IoError
     {
         Net.near(plain(socket))?
     }
+
     fn far(self, socket: Socket) -> Address
         needs Net
         fails IoError
     {
         Net.far(plain(socket))?
     }
+
     fn lookup(self, name: str) -> Vec<Ip>
         needs Net, Alloc
         fails IoError
     {
         Net.lookup(name)?
     }
+
     fn listen_at(self, path: str, permissions: u32) -> Listener
         needs Net
         fails IoError
     {
         Net.listen_at(path, permissions)?
     }
+
     fn connect_at(self, path: str) -> Socket
         needs Net
         fails IoError
     {
         Net.connect_at(path)?
     }
+
     fn pair(self) -> (Socket, Socket)
         needs Net
         fails IoError
     {
         Net.pair()?
     }
+
     fn peer(self, socket: Socket) -> Peer
         needs Net
         fails IoError
     {
         Net.peer(plain(socket))?
     }
+
     fn pass(self, socket: Socket, file: File, note: [u8])
         needs Net
         fails IoError
@@ -2647,6 +2715,7 @@ impl Net for Tls {
         if !is_plain(socket) { fail NotSupported }
         Net.pass(socket, file, note)?
     }
+
     fn take_passed(self, socket: Socket, mut note: [u8]) -> (usize, Option<File>)
         needs Net
         fails IoError
@@ -2654,6 +2723,7 @@ impl Net for Tls {
         if !is_plain(socket) { fail NotSupported }
         Net.take_passed(socket, mut note)?
     }
+
     fn set(self, of: Handle, setting: Setting)
         needs Net
         fails IoError
@@ -2663,36 +2733,42 @@ impl Net for Tls {
             _ => Net.set(of, setting)?
         }
     }
+
     fn receive_many(self, post: Post, mut letters: Letters)
         needs Alloc, Net
         fails IoError
     {
         Net.receive_many(post, mut letters)?
     }
+
     fn send_many(self, post: Post, mut letters: Letters)
         needs Alloc, Net
         fails IoError
     {
         Net.send_many(post, mut letters)?
     }
+
     fn join(self, post: Post, group: Ip, interface: u32)
         needs Net
         fails IoError
     {
         Net.join(post, group, interface)?
     }
+
     fn leave(self, post: Post, group: Ip, interface: u32)
         needs Net
         fails IoError
     {
         Net.leave(post, group, interface)?
     }
+
     fn interfaces(self) -> Vec<Interface>
         needs Net, Alloc
         fails IoError
     {
         Net.interfaces()?
     }
+
     fn records(self, name: str, kind: RecordKind) -> Vec<Record>
         needs Net, Alloc
         fails IoError

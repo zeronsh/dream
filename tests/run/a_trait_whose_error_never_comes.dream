@@ -1,6 +1,7 @@
 trait Source {
     type Error
     type Item
+
     fn next(mut self) -> Option<Self.Item>
         fails Self.Error
 }
@@ -22,6 +23,7 @@ struct Lines { all: Vec<str>, at: usize = 0 }
 impl Source for Upto {
     type Error = never
     type Item = i64
+
     fn next(mut self) -> Option<i64> {
         if self.at == self.end { return None }
         self.at += 1
@@ -32,6 +34,7 @@ impl Source for Upto {
 impl Source for Lines {
     type Error = Broken
     type Item = i64
+
     fn next(mut self) -> Option<i64>
         fails Broken
     {

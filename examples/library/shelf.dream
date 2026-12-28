@@ -51,10 +51,13 @@ pub enum Lending {
 
 pub service Shelf {
     fn add(draft: Draft) -> u64
+
     fn find(id: u64) -> Option<Book>
         needs Alloc
+
     fn search(word: str, after: u64, most: usize) -> Vec<Book>
         needs Alloc
+
     fn lend(id: u64, reader: str) -> Lending
     fn take_back(id: u64) -> bool
     fn remove(id: u64) -> bool
@@ -86,11 +89,13 @@ impl Shelf for InMemory {
         })
         self.last_id
     }
+
     fn find(self, id: u64) -> Option<Book>
         needs Alloc
     {
         Some(self.books[self.place(id)?].clone())
     }
+
     fn search(self, word: str, after: u64, most: usize) -> Vec<Book>
         needs Alloc
     {
@@ -107,6 +112,7 @@ impl Shelf for InMemory {
         }
         found
     }
+
     fn lend(mut self, id: u64, reader: str) -> Lending
         needs Alloc
     {
@@ -115,6 +121,7 @@ impl Shelf for InMemory {
         self.books[i].lent_to = Some(reader.to_string())
         Done
     }
+
     fn take_back(mut self, id: u64) -> bool
         needs Alloc
     {
@@ -122,6 +129,7 @@ impl Shelf for InMemory {
         self.books[i].lent_to = None
         true
     }
+
     fn remove(mut self, id: u64) -> bool
         needs Alloc
     {
@@ -129,5 +137,6 @@ impl Shelf for InMemory {
         self.books.remove(i)
         true
     }
+
     fn count(self) -> usize { self.books.len }
 }

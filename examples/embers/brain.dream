@@ -48,6 +48,7 @@ impl Brain {
         self.way = self.richest(view, me)
         step_to(self.way, 0)
     }
+
     fn richest(self, view: View, me: Known) -> usize
         needs Rand
     {

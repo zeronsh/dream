@@ -25,6 +25,7 @@ impl Pass for B {
 service Names {
     fn all(xs: [u64]) -> Vec<String>
         needs shared Alloc
+
     fn longest(xs: [u64]) -> usize
 }
 
@@ -36,6 +37,7 @@ impl Names for Kept {
     {
         xs.par_map(|x| "{x}")
     }
+
     fn longest(self, xs: [u64]) -> usize
         needs shared Alloc
     {

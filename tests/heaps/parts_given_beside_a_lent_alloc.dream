@@ -14,18 +14,22 @@ fn store() -> Store
 impl Store {
     @noinline
     fn at(self, n: usize) -> view Big { self.bigs[n] }
+
     @noinline
     fn at_after(self, move name: String, n: usize) -> view Big {
         if name.len == 3 { self.at(n) } else { self.bigs[0] }
     }
+
     fn near_after(self, move name: String, n: usize) -> view Big {
         if name.len == 3 { self.at(n) } else { self.bigs[0] }
     }
+
     @noinline
     fn cleared(mut self, n: usize) -> view Big {
         self.log = []
         self.bigs[n]
     }
+
     @noinline
     fn built(self, n: usize) -> view Big
         needs Alloc
@@ -34,6 +38,7 @@ impl Store {
         let name = "{n}"
         if name.len == 1 { self.bigs[t[0]] } else { self.at(t[1]) }
     }
+
     @noinline
     fn change(mut self, n: usize) -> u32 {
         self.bigs[n] = big(90)

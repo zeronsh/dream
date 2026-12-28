@@ -23,6 +23,7 @@ foreign "CoreFoundation.framework" {
     fn CFRunLoopRunInMode(mode: ptr<u8>, seconds: f64, once: bool) -> i32
     fn CFRunLoopGetMain() -> ptr<RunLoop>
     fn CFRunLoopStop(which: ptr<RunLoop>)
+
     fn CFRunLoopTimerCreate(
         allocator: ptr<u8>?,
         first: f64,
@@ -32,6 +33,7 @@ foreign "CoreFoundation.framework" {
         run: foreign fn(ptr<Timer>, ptr<u8>?),
         context: ptr<Timing>
     ) -> ptr<Timer>
+
     fn CFRunLoopAddTimer(to: ptr<RunLoop>, timer: ptr<Timer>, mode: ptr<u8>)
     fn CFAbsoluteTimeGetCurrent() -> f64
 }

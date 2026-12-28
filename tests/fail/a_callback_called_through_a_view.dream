@@ -1,4 +1,5 @@
 struct Row { f: move fn(mut Vec<str>, str) }
+
 fn grown(rows: Vec<Row>)
     needs Alloc
 {
@@ -7,6 +8,7 @@ fn grown(rows: Vec<Row>)
     let f = rows[0].f
     f(mut w, "a")
 }
+
 fn stays(rows: Vec<Row>, mut w: Vec<str>)
     needs Alloc
 {
@@ -14,4 +16,5 @@ fn stays(rows: Vec<Row>, mut w: Vec<str>)
     let f = rows[0].f
     f(mut w, t)
 }
+
 fn main() {}

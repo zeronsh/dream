@@ -21,6 +21,7 @@ pub const TALL: u16 = 256
 pub const QUOTED: u16 = 512
 pub const MACRO: u16 = 1024
 pub const LABEL: u16 = 2048
+pub const ITEM: u16 = 4096
 
 @derive(Eq)
 enum Body {
@@ -128,8 +129,8 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         given: [0; ast.exprs.rows.len]
     }
     p.plan.marks = ast.is_trusted as usize + ast.is_small as usize
-    for mark in 0..p.plan.marks { p.plan.owner[2 * mark] = ROOT as u32 }
-    for id in ast.root { p.own(ast.items.at(id).tokens.start as usize, ROOT) }
+    for mark in 0..p.plan.marks { p.starts(2 * mark, ROOT) }
+    for id in ast.root { p.starts(ast.items.at(id).tokens.start as usize, ROOT) }
     for i in (0..ast.items.rows.len).rev() { p.item(ast.items.rows[i]) }
     for i in (0..ast.exprs.rows.len).rev() { p.expr(Id { index: i as u32 }) }
     for s in ast.statements.rows { p.statement(s) }
@@ -144,9 +145,11 @@ impl Planner {
     fn kind(self, i: usize) -> Kind {
         self.tokens[i].kind
     }
+
     fn at(mut self, position: u32) -> usize {
         self.finger.find(self.tokens, position)
     }
+
     fn first_of(mut self, e: ExprId) -> usize {
         let node = self.ast.exprs.at(e)
         let at = self.at(node.span.lo)
@@ -156,18 +159,28 @@ impl Planner {
             self.kind(at - 1) == KwMove
         if after_move { at - 1 } else { at }
     }
+
     fn end_of(mut self, e: ExprId) -> usize {
         self.at(self.ast.exprs.at(e).span.hi)
     }
+
     fn set(mut self, i: usize, flag: u16) {
         self.plan.flags[i] |= flag
     }
+
     fn give(mut self, to: ExprId, group: usize) {
         self.given[to.index as usize] = group as u32
     }
+
     fn own(mut self, i: usize, group: usize) {
         self.plan.owner[i] = group as u32
     }
+
+    fn starts(mut self, i: usize, group: usize) {
+        self.own(i, group)
+        self.set(i, ITEM)
+    }
+
     fn open(mut self, form: Form, start: usize, end: usize) -> usize
         needs Alloc
     {
@@ -187,6 +200,7 @@ impl Planner {
         self.set(start, OPENS)
         id
     }
+
     fn element(mut self, position: u32) -> usize {
         var i = self.at(position)
         while i > 0 &&
@@ -198,6 +212,7 @@ impl Planner {
         }
         i
     }
+
     fn bracket(mut self, form: Form, open: usize) -> usize
         needs Alloc
     {
@@ -210,6 +225,7 @@ impl Planner {
         }
         group
     }
+
     fn braces(mut self, open: usize) -> usize
         needs Alloc
     {
@@ -217,6 +233,7 @@ impl Planner {
         self.keep_open(open)
         group
     }
+
     fn keep_open(mut self, open: usize) {
         if self.tokens[open + 1].first_on_line && !self.kind(open + 1).is_close() {
             self.set(open + 1, HARD)
@@ -260,6 +277,7 @@ impl Planner {
             if always { self.set(after, HARD) }
         }
     }
+
     fn elements(mut self, list: List<ExprId>, group: usize) {
         for e in self.ast.expr_lists.of(list) { self.own(self.first_of(e), group) }
     }
@@ -310,13 +328,16 @@ impl Planner {
         }
         found
     }
+
     fn close_clause(mut self, clause: usize, end: usize) {
         if clause != NONE { self.plan.groups[clause].end = end }
     }
+
     fn after_clauses(mut self, open: usize) {
         self.set(open, HARD)
         if !self.kind(open + 1).is_close() { self.set(open + 1, HARD) }
     }
+
     fn body(mut self, open: usize, head: usize) {
         self.plan.groups[head].end = open
         self.own(open, head)
@@ -424,7 +445,7 @@ impl Planner {
                 if item.kind is Impl { .. } { self.impl_head(after, open) }
                 let group = self.braces(open)
                 for id in ast.item_lists.of(items) {
-                    self.own(ast.items.at(id).tokens.start as usize, group)
+                    self.starts(ast.items.at(id).tokens.start as usize, group)
                 }
             }
             Law { params, body } => {
@@ -449,6 +470,7 @@ impl Planner {
             Alias { .. } | MacroCall { .. } => {}
         }
     }
+
     fn is_machine_clause(self, i: usize) -> bool {
         let t = self.tokens[i]
         if t.kind != Ident { return false }
@@ -460,6 +482,7 @@ impl Planner {
             _ => true
         }
     }
+
     fn machine(mut self, params: usize, start: usize, end: usize)
         needs Alloc
     {
@@ -483,6 +506,7 @@ impl Planner {
             i = if self.kind(i).is_open() { self.tokens[i].closing() + 1 } else { i + 1 }
         }
     }
+
     fn impl_head(mut self, start: usize, open: usize)
         needs Alloc
     {
@@ -493,6 +517,7 @@ impl Planner {
             if self.roles[i - 1] == ImplClose || self.kind(i) == KwFor { self.own(i, group) }
         }
     }
+
     fn fields(mut self, list: List<Field>, group: usize) {
         for f in self.ast.fields.of(list) {
             let position = match self.ast.attributes.of(f.attributes).first() {
@@ -504,6 +529,7 @@ impl Planner {
             self.own(at, group)
         }
     }
+
     fn import(mut self, tree: UseTree)
         needs Alloc
     {
@@ -530,6 +556,7 @@ impl Planner {
             _ => {}
         }
     }
+
     fn value(mut self, value: ExprId)
         needs Alloc
     {
@@ -543,6 +570,7 @@ impl Planner {
         self.plan.groups[group].hugs = self.hangs(value)
         self.own(start, group)
     }
+
     fn hangs(mut self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Comptime(inner) | Move(inner) | Place(inner) | ToResult(inner) => self.hangs(inner)
@@ -552,6 +580,7 @@ impl Planner {
             _ => self.huggable(e)
         }
     }
+
     fn huggable(mut self, e: ExprId) -> bool {
         let node = self.ast.exprs.at(unwrapped(self.ast, e))
         match node.kind {
@@ -565,10 +594,12 @@ impl Planner {
             _ => false
         }
     }
+
     fn start_of_field(mut self, f: FieldValue) -> usize {
         let name = self.at(f.name.span.lo)
         if self.kind(name - 1) == KwMove { name - 1 } else { name }
     }
+
     fn spans_lines(mut self, span: Span) -> bool {
         var i = self.at(span.lo)
         while self.kind(i) != Eof && self.tokens[i].lo < span.hi {
@@ -577,10 +608,12 @@ impl Planner {
         }
         false
     }
+
     fn is_tall(self, t: Token) -> bool {
         t.kind is Str | StrHead | StrMid | StrTail | ByteStr &&
             self.text[(t.lo - self.base) as usize..(t.hi - self.base) as usize].contains('\n')
     }
+
     fn ends_huggable(mut self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Call { args, .. } | Method { args, .. } => match self.ast.args.of(args).last() {
@@ -591,6 +624,7 @@ impl Planner {
             _ => self.huggable(e)
         }
     }
+
     fn is_call(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Call { callee: of, args } | Method { receiver: of, args, .. } =>
@@ -599,6 +633,7 @@ impl Planner {
             _ => false
         }
     }
+
     fn calls(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Call { .. } | Method { .. } => true
@@ -681,6 +716,7 @@ impl Planner {
             _ => {}
         }
     }
+
     fn arms(mut self, list: List<Arm>, open: usize)
         needs Alloc
     {
@@ -691,6 +727,7 @@ impl Planner {
             self.own(at, group)
         }
     }
+
     fn arguments(mut self, list: List<Arg>)
         needs Alloc
     {
@@ -716,15 +753,18 @@ impl Planner {
             text || self.huggable(last) || args.len == 1 && self.is_call(last)
         self.plan.groups[group].moves = self.ast.exprs.at(last).kind is If { .. }
     }
+
     fn is_number(self, e: ExprId) -> bool {
         self.ast.exprs.at(e).kind is Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_)
     }
+
     fn is_atom(self, e: ExprId) -> bool {
         let node = self.ast.exprs.at(e)
         self.is_number(e) ||
             node.kind is Named(_) | Member(_, _) | Str(_) | Unary(_, _) &&
                 node.span.hi - node.span.lo <= LONGEST_FILLED
     }
+
     fn array(mut self, list: List<ExprId>, position: u32)
         needs Alloc
     {
@@ -747,6 +787,7 @@ impl Planner {
         }
         if filled { self.rows(all, group) }
     }
+
     fn rows(mut self, all: [ExprId], group: usize) {
         var row = 0usize
         var length = 0usize
@@ -761,6 +802,7 @@ impl Planner {
         self.plan.groups[group].hugs = true
         for k in 1..all.len { if k % length == 0 { self.set(self.first_of(all[k]), ROW) } }
     }
+
     fn operators(mut self, id: ExprId, given: usize, left: ExprId, right: ExprId)
         needs Alloc
     {
@@ -787,6 +829,7 @@ impl Planner {
             }
         }
     }
+
     fn chain(mut self, top: ExprId)
         needs Alloc
     {

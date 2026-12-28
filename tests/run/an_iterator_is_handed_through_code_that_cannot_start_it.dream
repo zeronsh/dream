@@ -11,6 +11,7 @@ fn swapped<T>(mut a: T, mut b: T) { swap(mut a, mut b) }
 trait Named { fn name(self) -> str }
 impl<A, B> Named for Pair<A, B> { fn name(self) -> str { "pair" } }
 fn shown<T: Named>(x: T) -> str { x.name() }
+
 fn main()
     needs Out, Alloc
 {

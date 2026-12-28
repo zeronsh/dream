@@ -4,8 +4,10 @@ trait Step: Display {
     fn run(self, x: i64) -> i64
         needs Out
         fails Broken
+
     fn map<T>(self, f: fn(i64) -> T) -> T { f(self.base()) }
     fn base(self) -> i64 { 40 }
+
     fn copy(self) -> Self
         needs Alloc
 }
@@ -27,6 +29,7 @@ impl Step for A {
         Out.println("run {self}")
         x + self.n
     }
+
     fn copy(self) -> A { A { n: self.n + 1 } }
 }
 
@@ -39,7 +42,9 @@ impl Step for B {
         if x > 10 { fail Broken { code: x } }
         x * 2
     }
+
     fn base(self) -> i64 { self.s.len as i64 }
+
     fn copy(self) -> B
         needs Alloc
     {

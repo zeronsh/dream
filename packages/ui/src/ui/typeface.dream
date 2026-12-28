@@ -98,6 +98,7 @@ impl List {
         }
         min(n, b.len)
     }
+
     fn part(self, b: [u8], i: usize) -> [u8] from b {
         if i >= self.count { return b[..0] }
         let from = min(self.data + self.place(b, i), b.len)
@@ -699,12 +700,15 @@ impl Pen {
             self.count += 1
         }
     }
+
     fn get(self, i: usize) -> f32 { if i < self.count { self.stack[i] } else { 0.0 } }
+
     fn drop_width(mut self, expected: usize) -> usize {
         if self.has_width { return 0 }
         self.has_width = true
         if self.count > expected { self.count - expected } else { 0 }
     }
+
     fn hint(mut self) {
         if !self.has_width {
             self.has_width = true
@@ -712,6 +716,7 @@ impl Pen {
         self.hints += self.count / 2
         self.count = 0
     }
+
     fn go(mut self, dx: f32, dy: f32, mut steps: Vec<Step>)
         needs Alloc
     {
@@ -720,6 +725,7 @@ impl Pen {
         steps.push(Move(self.x, self.y))
         self.count = 0
     }
+
     fn line(mut self, dx: f32, dy: f32, mut steps: Vec<Step>)
         needs Alloc
     {
@@ -727,6 +733,7 @@ impl Pen {
         self.y += dy
         steps.push(Line(self.x, self.y))
     }
+
     fn bend(mut self, d: [f32; 6], mut steps: Vec<Step>)
         needs Alloc
     {

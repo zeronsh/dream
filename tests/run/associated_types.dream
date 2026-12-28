@@ -45,6 +45,7 @@ struct Size {}
 
 impl Small for Size {
     type Unit = u8
+
     fn small(self) -> i64 {
         let x: Self.Unit = 44
         (x +% 212) as i64
@@ -53,6 +54,7 @@ impl Small for Size {
 
 impl Large for Size {
     type Unit = u16
+
     fn large(self) -> i64 {
         let x: Self.Unit = 44
         (x +% 212) as i64

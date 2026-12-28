@@ -9,6 +9,7 @@ foreign "kernel32" {
 
     fn Sleep(millis: u32)
         needs Io
+
     fn CreateThread(
         security: ptr<u8>?,
         stack: usize,
@@ -17,19 +18,24 @@ foreign "kernel32" {
         flags: u32,
         out number: u32
     ) -> ptr<Handle>?
+
     fn WaitForSingleObject(handle: ptr<Handle>, millis: u32) -> u32
         needs Io
+
     fn GetExitCodeThread(handle: ptr<Handle>, out code: u32) -> i32
     fn CloseHandle(handle: ptr<Handle>) -> i32
+
     fn GetFileAttributesA(name: CStr) -> u32
         needs Io
         fails WinError when result == 0xffff_ffff
+
     fn CreatePipe(
         out from: ptr<Handle>,
         out into: ptr<Handle>,
         security: ptr<u8>?,
         size: u32
     ) -> i32
+
     fn WriteFile(
         file: ptr<Handle>,
         text: CStr,
@@ -38,6 +44,7 @@ foreign "kernel32" {
         overlapped: ptr<u8>?
     ) -> i32
         needs Io
+
     fn ReadFile(
         file: ptr<Handle>,
         mut into: [u8],

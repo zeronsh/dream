@@ -67,6 +67,7 @@ impl Host {
         }
         Host { move world, move seats }
     }
+
     pub fn welcome(mut self, bytes: [u8]) -> usize
         needs Alloc, Rand
         fails Refusal
@@ -79,6 +80,7 @@ impl Host {
         if seat < self.seats.len { self.seats[seat].visit = visit }
         seat
     }
+
     pub fn join(mut self, look: Look) -> usize
         needs Alloc, Rand
         fails Refusal
@@ -88,11 +90,13 @@ impl Host {
         if seat < self.seats.len { self.seats[seat] = Seat {} }
         seat
     }
+
     pub fn leave(mut self, seat: usize)
         needs Alloc, Rand
     {
         self.world.leave(seat)
     }
+
     pub fn hear(mut self, seat: usize, bytes: [u8])
         needs Alloc
         fails Refusal
@@ -118,9 +122,11 @@ impl Host {
             self.seats[seat].take(number, steps[i])
         }
     }
+
     pub fn steer(mut self, seat: usize, step: Step) {
         if seat < PLAYERS { self.world.players[seat].step = step }
     }
+
     pub fn advance(mut self)
         needs Alloc, Rand
     {
@@ -132,12 +138,14 @@ impl Host {
         }
         self.world.advance()
     }
+
     pub fn tell(mut self, seat: usize) -> Vec<u8>
         needs Alloc
         requires seat < PLAYERS
     {
         to_bytes(self.news_for(seat))
     }
+
     fn news_for(mut self, seat: usize) -> Update
         needs Alloc
         requires seat < PLAYERS
@@ -217,6 +225,7 @@ impl Host {
         self.seats[seat].sent.push(move sent)
         news
     }
+
     fn news_of_cell(self, at: u8, cell: usize, was_seen: bool, known_tick: u32) -> Option<CellNews>
         needs Alloc
     {
@@ -240,6 +249,7 @@ impl Host {
         }
         if motes.len == 0 { None } else { Some(CellNews { at, is_whole: false, move motes }) }
     }
+
     fn board(self) -> Board
         needs Alloc
     {
@@ -276,6 +286,7 @@ impl Seat {
         self.acked = Some(self.sent[at].clone())
         self.sent.drain_front(at + 1)
     }
+
     fn take(mut self, number: u32, step: Step)
         needs Alloc
     {

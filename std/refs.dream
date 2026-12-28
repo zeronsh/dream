@@ -25,10 +25,13 @@ impl<T: Copy> Ref<T> {
         cell.store(value)
         Ref { cell }
     }
+
     @inline
     pub fn get(self) -> T { self.cell.load() }
+
     @inline
     pub fn set(self, value: T) { self.cell.store(value) }
+
     @inline
     pub fn prefetch(self) { prefetch(self.cell) }
 }
@@ -66,6 +69,7 @@ impl<T: Copy> Cells<T> {
         }
         Cells { first: Ref { cell: first }, len }
     }
+
     @inline
     @checked
     pub fn at(self, index: usize) -> Ref<T>
@@ -73,12 +77,14 @@ impl<T: Copy> Cells<T> {
     {
         Ref { cell: self.first.cell.add(index) }
     }
+
     @inline
     pub fn index_of(self, cell: Ref<T>) -> Option<usize> {
         let away = cell.cell.address() -% self.first.cell.address()
         let index = away / max(size_of<T>(), 1)
         if index < self.len { Some(index) } else { None }
     }
+
     pub fn iter(self) -> Iter<Ref<T>> {
         for i in 0..self.len { yield self.at(i) }
     }
@@ -125,8 +131,10 @@ pub struct Slots<T> {
 
 impl<T> Slots<T> {
     pub fn new() -> Slots<T> { Slots {} }
+
     @inline
     pub fn is_empty(self) -> bool { self.len == 0 }
+
     @never_loses("T")
     pub fn insert(mut self, move value: T) -> Key<T>
         needs Alloc
@@ -143,6 +151,7 @@ impl<T> Slots<T> {
         self.slots[at as usize].value = Some(move value)
         Key { at, generation: self.slots[at as usize].generation }
     }
+
     @never_loses("T")
     pub fn remove(mut self, key: Key<T>) -> Option<T> {
         if !self.contains(key) { return None }
@@ -156,14 +165,17 @@ impl<T> Slots<T> {
         self.slots[at].generation = key.generation +| 1
         was
     }
+
     @inline
     pub fn contains(self, key: Key<T>) -> bool { self.get(key) is Some(_) }
+
     @inline
     pub fn get(self, key: Key<T>) -> Option<view T> {
         let at = key.at as usize
         if at >= self.slots.len || self.slots[at].generation != key.generation { return None }
         if self.slots[at].value is Some(x) { Some(x) } else { None }
     }
+
     @inline
     @never_loses("T")
     pub fn get_mut(mut self, key: Key<T>) -> Option<mut T> {
@@ -174,6 +186,7 @@ impl<T> Slots<T> {
             None => None
         }
     }
+
     @inline
     pub fn change(mut self, key: Key<T>, change: once fn(mut T)) -> bool {
         let at = key.at as usize
@@ -183,6 +196,7 @@ impl<T> Slots<T> {
             None => false
         }
     }
+
     pub fn into_values(move self) -> Vec<T>
         needs Alloc
     {
@@ -192,6 +206,7 @@ impl<T> Slots<T> {
         }
         all
     }
+
     pub fn iter(self) -> Iter<(Key<T>, view T)> {
         for i in 0..self.slots.len {
             let slot = self.slots[i]
@@ -204,6 +219,7 @@ impl<T> Slots<T> {
 
 impl<T> Index<Key<T>> for Slots<T> {
     type Item = T
+
     @inline
     fn index(self, key: Key<T>) -> view T {
         self.get(key) else { panic("what this key named has been removed") }

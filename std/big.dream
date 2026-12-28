@@ -45,7 +45,13 @@ impl Natural {
 
     @inline
     pub fn limbs(self) -> [u64] from self {
-        if self.far.len > 0 { self.far } else if self.near[0] == 0 { self.near[..0] } else { self.near }
+        if self.far.len > 0 {
+            self.far
+        } else if self.near[0] == 0 {
+            self.near[..0]
+        } else {
+            self.near
+        }
     }
 
     @inline
@@ -102,7 +108,13 @@ impl Natural {
         needs Alloc
     {
         let mask = 1u64 << (index % 64) as u32
-        if value { self.widen(index / 64 + 1) } else if index / 64 >= self.limbs().len { return } else { self.widen(1) }
+        if value {
+            self.widen(index / 64 + 1)
+        } else if index / 64 >= self.limbs().len {
+            return
+        } else {
+            self.widen(1)
+        }
         if value { self.far[index / 64] |= mask } else { self.far[index / 64] &= ~mask }
         self.settle()
     }
@@ -201,7 +213,10 @@ impl Natural {
         var q: Vec<u64> = [0; a.len - n + 1]
         if n == 2 && d[1] > 0 {
             let (low, high) = limbs.divide_two_limbs(mut q, a, d)
-            return (Natural.from_limbs(move q), if high > 0 { Natural { near: [0], far: [low, high] } } else { Natural.of(low) })
+            return (
+                Natural.from_limbs(move q),
+                if high > 0 { Natural { near: [0], far: [low, high] } } else { Natural.of(low) }
+            )
         }
         let s = d[n - 1].leading_zeros()
         var u: Vec<u64> = [0; a.len + 1]
@@ -346,7 +361,9 @@ impl Natural {
         needs Alloc
     {
         var v: Vec<u64> = [0; (bytes.len + 7) / 8]
-        for i in 0..bytes.len { v[i / 8] |= (bytes[bytes.len - 1 - i] as u64) << (i % 8 * 8) as u32 }
+        for i in 0..bytes.len {
+            v[i / 8] |= (bytes[bytes.len - 1 - i] as u64) << (i % 8 * 8) as u32
+        }
         Natural.from_limbs(move v)
     }
 
@@ -439,12 +456,18 @@ fn root_and_rest(mut root: [u64], mut v: [u64], mut spare: [u64], wants_rest: bo
         limbs.divide(mut spare[..l], mut v[l..l + n], root[l..])
     }
     let odd = spare[0] & 1 == 1
-    if l == 1 { root[0] = spare[0] >> 1 } else { _ = limbs.shift_down(mut root[..l], spare[..l], 1) }
+    if l == 1 {
+        root[0] = spare[0] >> 1
+    } else {
+        _ = limbs.shift_down(mut root[..l], spare[..l], 1)
+    }
     root[l - 1] |= top << 63
     let whole = top >> 1 == 1
     let over = odd && limbs.add_to(mut v[l..l + h], root[l..])
     if !wants_rest && !whole {
-        if over || h > l && v[2 * l] != 0 || limbs.compare(v[l..2 * l], root[..l]) != Less { return false }
+        if over || h > l && v[2 * l] != 0 || limbs.compare(v[l..2 * l], root[..l]) != Less {
+            return false
+        }
     }
     limbs.square(mut v[n..n + 2 * l], root[..l])
     var rest = over as i64
@@ -621,7 +644,11 @@ impl Add<Natural> for Natural {
             let (s, c) = add_carry(self.near[0], other.near[0], false)
             return if c { Natural { near: [0], far: [s, 1] } } else { Natural.of(s) }
         }
-        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        let (a, b) = if self.far.len >= other.far.len {
+            (self.limbs(), other.limbs())
+        } else {
+            (other.limbs(), self.limbs())
+        }
         let (n, m) = (a.len, b.len)
         var r: Vec<u64> = vec_with_len(n + 1)
         let c = limbs.add(mut r[..m], a[..m], b)
@@ -768,6 +795,7 @@ impl Natural {
         }
         Natural.from_limbs(move r)
     }
+
     fn lowered(self, count: usize) -> Natural
         needs Alloc
     {
@@ -802,7 +830,11 @@ impl BitOr<Natural> for Natural {
     fn bit_or(self, other: Natural) -> Natural
         needs Alloc
     {
-        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        let (a, b) = if self.far.len >= other.far.len {
+            (self.limbs(), other.limbs())
+        } else {
+            (other.limbs(), self.limbs())
+        }
         if a.len <= 1 { return Natural.of(self.near[0] | other.near[0]) }
         var r = a.to_vec()
         for i in 0..b.len { r[i] |= b[i] }
@@ -814,7 +846,11 @@ impl BitXor<Natural> for Natural {
     fn bit_xor(self, other: Natural) -> Natural
         needs Alloc
     {
-        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        let (a, b) = if self.far.len >= other.far.len {
+            (self.limbs(), other.limbs())
+        } else {
+            (other.limbs(), self.limbs())
+        }
         if a.len <= 1 { return Natural.of(self.near[0] ^ other.near[0]) }
         var r = a.to_vec()
         for i in 0..b.len { r[i] ^= b[i] }
@@ -839,6 +875,7 @@ impl Base {
         }
         Base { base, digits, whole, by: Divisor.of(whole) }
     }
+
     fn powers(self, count: usize) -> Vec<Natural>
         needs Alloc
     {
@@ -876,7 +913,9 @@ fn write_digits(mut out: [u8], move value: Natural, b: Base, powers: [Natural])
     if x.limbs().len > TEXT_IN_HALVES && powers.len > 0 {
         let last = powers.len - 1
         let low = b.digits << last as u32
-        if low >= out.len || x < powers[last] { return write_digits(mut out, move x, b, powers[..last]) }
+        if low >= out.len || x < powers[last] {
+            return write_digits(mut out, move x, b, powers[..last])
+        }
         let (q, r) = x.divide(powers[last])
         let at = out.len - low
         write_digits(mut out[..at], move q, b, powers[..last])
@@ -922,7 +961,13 @@ fn digits_of(x: Natural, base: u32) -> Vec<u8>
     var out: Vec<u8> = []
     if x.is_zero() { return [48] }
     if base & base - 1 == 0 {
-        power_of_two_digits(x.limbs(), x.bit_length(), base.trailing_zeros() as usize, mut out, false)
+        power_of_two_digits(
+            x.limbs(),
+            x.bit_length(),
+            base.trailing_zeros() as usize,
+            mut out,
+            false
+        )
         return out
     }
     let b = Base.of(base)
@@ -1016,8 +1061,18 @@ fn write_with(mut out: Fmt, x: Natural, negative: bool, spec: Spec) {
     let start = out.mark()
     if negative { out.byte(b'-') } else if spec.plus() { out.byte(b'+') }
     let kind = spec.kind()
-    let each = if kind == b'x' || kind == b'X' { 4 } else if kind == b'o' { 3 } else if kind == b'b' { 1 } else { 0usize }
-    if each > 0 && spec.alternate() { out.write(if each == 4 { "0x" } else if each == 3 { "0o" } else { "0b" }) }
+    let each = if kind == b'x' || kind == b'X' {
+        4
+    } else if kind == b'o' {
+        3
+    } else if kind == b'b' {
+        1
+    } else {
+        0usize
+    }
+    if each > 0 && spec.alternate() {
+        out.write(if each == 4 { "0x" } else if each == 3 { "0o" } else { "0b" })
+    }
     let digits = out.mark()
     if each == 0 {
         write_natural(mut out, x)
@@ -1049,19 +1104,27 @@ pub struct Integer {
 }
 
 @inline
-fn signed(negative: bool, move size: Natural) -> Integer { Integer { negative: negative && !size.is_zero(), size: move size } }
+fn signed(negative: bool, move size: Natural) -> Integer {
+    Integer { negative: negative && !size.is_zero(), size: move size }
+}
 
 fn joined(a: Integer, b: Integer, flips: bool) -> Integer
     needs Alloc
 {
     let sign = b.negative != flips
     if a.negative == sign { return signed(sign, a.size + b.size) }
-    if a.size >= b.size { signed(a.negative, a.size - b.size) } else { signed(sign, b.size - a.size) }
+    if a.size >= b.size {
+        signed(a.negative, a.size - b.size)
+    } else {
+        signed(sign, b.size - a.size)
+    }
 }
 
 impl Integer {
     @inline
-    pub fn of(value: i64) -> Integer { Integer { negative: value < 0, size: Natural.of(value.magnitude()) } }
+    pub fn of(value: i64) -> Integer {
+        Integer { negative: value < 0, size: Natural.of(value.magnitude()) }
+    }
 
     pub fn new(negative: bool, move size: Natural) -> Integer { signed(negative, move size) }
 
@@ -1069,7 +1132,9 @@ impl Integer {
 
     pub fn is_negative(self) -> bool { self.negative }
 
-    pub fn sign(self) -> i32 { if self.negative { -1 } else if self.size.is_zero() { 0 } else { 1 } }
+    pub fn sign(self) -> i32 {
+        if self.negative { -1 } else if self.size.is_zero() { 0 } else { 1 }
+    }
 
     pub fn magnitude(self) -> Natural
         needs Alloc
@@ -1169,9 +1234,16 @@ impl Clone for Integer {
 impl Default for Integer { fn default() -> Integer { Integer.of(0) } }
 impl From<i64> for Integer { fn from(move value: i64) -> Integer { Integer.of(value) } }
 impl From<i32> for Integer { fn from(move value: i32) -> Integer { Integer.of(value as i64) } }
-impl From<Natural> for Integer { fn from(move value: Natural) -> Integer { Integer { negative: false, size: move value } } }
 
-impl Eq for Integer { fn eq(self, other: Integer) -> bool { self.negative == other.negative && self.size == other.size } }
+impl From<Natural> for Integer {
+    fn from(move value: Natural) -> Integer { Integer { negative: false, size: move value } }
+}
+
+impl Eq for Integer {
+    fn eq(self, other: Integer) -> bool {
+        self.negative == other.negative && self.size == other.size
+    }
+}
 
 impl Ord for Integer {
     fn cmp(self, other: Integer) -> Ordering {
@@ -1357,7 +1429,11 @@ impl Shr<u32> for Integer {
     fn shr(self, count: u32) -> Integer
         needs Alloc
     {
-        if self.negative { signed(true, (self.size - 1 >> count) + 1) } else { signed(false, self.size >> count) }
+        if self.negative {
+            signed(true, (self.size - 1 >> count) + 1)
+        } else {
+            signed(false, self.size >> count)
+        }
     }
 }
 
@@ -1366,7 +1442,10 @@ impl Display for Integer {
         if self.negative { out.byte(b'-') }
         write_natural(mut out, self.size)
     }
-    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_with(mut out, self.size, self.negative, spec) }
+
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        write_with(mut out, self.size, self.negative, spec)
+    }
 }
 
 impl Debug for Integer { fn debug(self, mut out: Fmt) { Display.fmt(self, mut out) } }
@@ -1458,7 +1537,11 @@ fn gcd_of_two(first: [u64], second: [u64]) -> (u64, u64)
     requires first.len == 2 && second.len == 2
 {
     var (u0, u1, v0, v1) = (first[0], first[1], second[0], second[1])
-    let zeros = if u0 | v0 != 0 { (u0 | v0).trailing_zeros() } else { 64 + (u1 | v1).trailing_zeros() }
+    let zeros = if u0 | v0 != 0 {
+        (u0 | v0).trailing_zeros()
+    } else {
+        64 + (u1 | v1).trailing_zeros()
+    }
     (u0, u1) = without_zeros(u0, u1)
     (v0, v1) = without_zeros(v0, v1)
     while u1 | v1 != 0 {
@@ -1485,14 +1568,18 @@ fn without_zeros(low: u64, high: u64) -> (u64, u64) {
     (low >> by | high <<% 1 <<% 63 - by, high >> by)
 }
 
-fn turn_for(n: usize, top: (u64, u64, u64, u64)) -> Turn { if n >= WIDE_TURN { turn_of(top) } else { turn_of_one(top) } }
+fn turn_for(n: usize, top: (u64, u64, u64, u64)) -> Turn {
+    if n >= WIDE_TURN { turn_of(top) } else { turn_of_one(top) }
+}
 
 fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
     var (xh, xl, yh, yl) = top
     var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
     var odd = false
     while yh >= 2 {
-        if xh < 1 << 32 { return turn_of_rest(xh << 32 | xl >> 32, yh << 32 | yl >> 32, Turn { a, b, c, d, odd }) }
+        if xh < 1 << 32 {
+            return turn_of_rest(xh << 32 | xl >> 32, yh << 32 | yl >> 32, Turn { a, b, c, d, odd })
+        }
         let (l, f) = xl.borrowing_sub(yl, false)
         var (rh, low) = (xh - yh - f as u64, l)
         var q = 1u64
@@ -1503,7 +1590,8 @@ fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
             q += 1
         }
         if rh > yh || rh == yh && low >= yl {
-            let guess = (rh as f64 * 18446744073709551616.0 + low as f64) / (yh as f64 * 18446744073709551616.0 + yl as f64)
+            let guess = (rh as f64 * 18446744073709551616.0 + low as f64) /
+                (yh as f64 * 18446744073709551616.0 + yl as f64)
             if guess >= 1099511627776.0 { break }
             var p = guess as u64
             loop {
@@ -1570,7 +1658,9 @@ fn turn_of_rest(first: u64, second: u64, before: Turn) -> Turn {
     Turn { a, b, c, d, odd }
 }
 
-fn word_at(a: [u64], i: usize, below: usize) -> u64 { if i >= below && i - below < a.len { a[i - below] } else { 0 } }
+fn word_at(a: [u64], i: usize, below: usize) -> u64 {
+    if i >= below && i - below < a.len { a[i - below] } else { 0 }
+}
 
 fn top_of(a: [u64], n: usize, shift: u32) -> (u64, u64) {
     let (x2, x1, x0) = (word_at(a, n + 1, 2), word_at(a, n + 1, 3), word_at(a, n + 1, 4))
@@ -1601,8 +1691,18 @@ struct Halved {
 }
 
 impl Matrix {
-    fn one() -> Matrix { Matrix { a: Natural.of(1), b: Natural.of(0), c: Natural.of(0), d: Natural.of(1), odd: false } }
+    fn one() -> Matrix {
+        Matrix {
+            a: Natural.of(1),
+            b: Natural.of(0),
+            c: Natural.of(0),
+            d: Natural.of(1),
+            odd: false
+        }
+    }
+
     fn is_one(self) -> bool { self.b.is_zero() && self.c.is_zero() }
+
     fn times(self, other: Matrix) -> Matrix
         needs Alloc
     {
@@ -1614,6 +1714,7 @@ impl Matrix {
             odd: self.odd != other.odd,
         }
     }
+
     fn step(mut self, q: Natural)
         needs Alloc
     {
@@ -1623,11 +1724,13 @@ impl Matrix {
         self.d = replace(mut self.c, move c)
         self.odd = !self.odd
     }
+
     fn exchange(mut self) {
         swap(mut self.a, mut self.b)
         swap(mut self.c, mut self.d)
         self.odd = !self.odd
     }
+
     fn turn(mut self, w: Turn)
         needs Alloc
     {
@@ -1645,11 +1748,16 @@ impl Matrix {
         self.d = move d
         self.odd = self.odd != w.odd
     }
+
     fn undone(self, x: Natural, y: Natural) -> Option<(Natural, Natural)>
         needs Alloc
     {
         let (p, q, r, t) = (self.d * x, self.b * y, self.a * y, self.c * x)
-        if self.odd { Some((q.checked_sub(p)?, t.checked_sub(r)?)) } else { Some((p.checked_sub(q)?, r.checked_sub(t)?)) }
+        if self.odd {
+            Some((q.checked_sub(p)?, t.checked_sub(r)?))
+        } else {
+            Some((p.checked_sub(q)?, r.checked_sub(t)?))
+        }
     }
 }
 
@@ -1772,7 +1880,9 @@ impl Natural {
     pub fn gcd(self, other: Natural) -> Natural
         needs Alloc
     {
-        if self.is_small() && other.is_small() { return Natural.of(gcd_of_words(self.near[0], other.near[0])) }
+        if self.is_small() && other.is_small() {
+            return Natural.of(gcd_of_words(self.near[0], other.near[0]))
+        }
         if self.is_zero() { return other.clone() }
         if other.is_zero() { return self.clone() }
         var u = if self >= other { self.clone() } else { other.clone() }
@@ -1840,7 +1950,8 @@ impl Natural {
         if other.is_zero() { return (self.clone(), Integer.of(1), Integer.of(0)) }
         let (g, s, negative) = extended(self, other)
         let x = signed(negative, move s)
-        let y = (Integer.from(g.clone()) - x * Integer.from(self.clone())) / Integer.from(other.clone())
+        let y =
+            (Integer.from(g.clone()) - x * Integer.from(self.clone())) / Integer.from(other.clone())
         (move g, move x, move y)
     }
 
@@ -1868,7 +1979,13 @@ impl Natural {
         if m == Natural.of(1) { return Natural.of(0) }
         let bits = exponent.bit_length()
         if bits == 0 { return Natural.of(1) }
-        if m.is_small() { return Natural.of(power_of_word(limbs.remainder_one(self.limbs(), Divisor.of(m.near[0])), exponent, m.near[0])) }
+        if m.is_small() {
+            return Natural.of(power_of_word(
+                limbs.remainder_one(self.limbs(), Divisor.of(m.near[0])),
+                exponent,
+                m.near[0]
+            ))
+        }
         if m.is_odd() { return power_of_odd(self % m, exponent, m) }
         let zeros = m.trailing_zeros()
         let low = low_power(self, exponent, zeros)
@@ -2002,11 +2119,13 @@ impl Factors {
         self.x.resize(more, 0)
         self.y.resize(more, 0)
     }
+
     fn exchange(mut self) {
         swap(mut self.u, mut self.v)
         swap(mut self.su, mut self.sv)
         self.negative = !self.negative
     }
+
     fn divided(mut self)
         needs Alloc
     {
@@ -2020,6 +2139,7 @@ impl Factors {
         self.sv[..k].copy_from(next.limbs())
         if k > self.len { self.len = k }
     }
+
     fn undone(mut self, m: Matrix)
         needs Alloc
     {
@@ -2035,23 +2155,28 @@ impl Factors {
         self.len = max(k, 1)
         if m.odd { self.negative = !self.negative }
     }
+
     fn ended(mut self, w: Turn)
         needs Alloc
     {
         self.room(self.len + 2)
         let n = self.len
-        self.x[n] = limbs.times(mut self.x[..n], self.su[..n], w.a) + limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
+        self.x[n] = limbs.times(mut self.x[..n], self.su[..n], w.a) +
+            limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
         self.len = n + 1
         swap(mut self.su, mut self.x)
         if w.odd { self.negative = !self.negative }
     }
+
     fn turned(mut self, w: Turn)
         needs Alloc
     {
         self.room(self.len + 2)
         let n = self.len
-        let hx = limbs.times(mut self.x[..n], self.su[..n], w.a) + limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
-        let hy = limbs.times(mut self.y[..n], self.su[..n], w.c) + limbs.add_times(mut self.y[..n], self.sv[..n], w.d)
+        let hx = limbs.times(mut self.x[..n], self.su[..n], w.a) +
+            limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
+        let hy = limbs.times(mut self.y[..n], self.su[..n], w.c) +
+            limbs.add_times(mut self.y[..n], self.sv[..n], w.d)
         self.x[n] = hx
         self.y[n] = hy
         if hx != 0 || hy != 0 { self.len = n + 1 }
@@ -2065,7 +2190,16 @@ fn extended(a: Natural, b: Natural) -> (Natural, Natural, bool)
     needs Alloc
 {
     let room = max(a.limbs().len, b.limbs().len) + 2
-    var f = Factors { u: a.clone(), v: b.clone(), su: [0; room], sv: [0; room], x: [0; room], y: [0; room], len: 1, negative: false }
+    var f = Factors {
+        u: a.clone(),
+        v: b.clone(),
+        su: [0; room],
+        sv: [0; room],
+        x: [0; room],
+        y: [0; room],
+        len: 1,
+        negative: false
+    }
     f.su[0] = 1
     if f.u < f.v { f.exchange() }
     var s: Vec<u64> = [0; f.u.limbs().len + 1]
@@ -2214,7 +2348,17 @@ fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
     if n == 0 { by_zero() }
     let inverse = negated_inverse(v[0])
     let bits = exponent.bit_length()
-    let window = if bits < 24 { 1 } else if bits < 80 { 3 } else if bits < 240 { 4 } else if bits < 700 { 5 } else { 6usize }
+    let window = if bits < 24 {
+        1
+    } else if bits < 80 {
+        3
+    } else if bits < 240 {
+        4
+    } else if bits < 700 {
+        5
+    } else {
+        6usize
+    }
     var t: Vec<u64> = [0; 2 * n]
     let first = base.raised(64 * n) % m
     var powers: Vec<u64> = [0; n << (window - 1) as u32]
@@ -2293,7 +2437,8 @@ test "laws of a ring, division and order" {
         let most = if round % 25 == 0 { 90u64 } else { 9 }
         let (a, b, c) = (nasty(mut seed, most), nasty(mut seed, most), nasty(mut seed, 6))
         expect a + b == b + a && a * b == b * a && (a + b) + c == a + (b + c)
-        expect (a + b) * c == a * c + b * c && (a + b).square() == a.square() + a * b * 2 + b.square()
+        expect (a + b) * c == a * c + b * c &&
+            (a + b).square() == a.square() + a * b * 2 + b.square()
         expect (a + b) - b == a && a.distance(b) == b.distance(a) && a <= a + b
         if !b.is_zero() {
             let (q, r) = a.divide(b)
@@ -2318,7 +2463,8 @@ test "roots, powers and common factors" {
         let r = a.root(k)
         expect r.pow(k as u64) <= a && a < (r + 1).pow(k as u64)
         let (g, x, y) = a.gcd_with_factors(b)
-        expect g == a.gcd(b) && x * Integer.from(a.clone()) + y * Integer.from(b.clone()) == Integer.from(g.clone())
+        expect g == a.gcd(b) &&
+            x * Integer.from(a.clone()) + y * Integer.from(b.clone()) == Integer.from(g.clone())
         expect (a * c).gcd(b * c) == g * c && a.lcm(b) * g == a * b
         if b > Natural.of(1) {
             match a.inverse_modulo(b) {
@@ -2335,7 +2481,12 @@ test "roots, powers and common factors" {
 test "roots next to squares" {
     provide Alloc = Arena(1.mib)
     for n in 1..40usize {
-        for x in [Natural.power_of_two(32 * n), Natural.power_of_two(32 * n) - 1, Natural.power_of_two(32 * n) + 1, Natural.power_of_two(64 * n) - Natural.power_of_two(24 * n)] {
+        for x in [
+            Natural.power_of_two(32 * n),
+            Natural.power_of_two(32 * n) - 1,
+            Natural.power_of_two(32 * n) + 1,
+            Natural.power_of_two(64 * n) - Natural.power_of_two(24 * n)
+        ] {
             let square = x.square()
             expect square.sqrt() == x && (square - 1).sqrt() == x - 1
             expect (square + x * 2).sqrt() == x && (square + x * 2 + 1).sqrt() == x + 1
@@ -2349,9 +2500,11 @@ test "factors that fill their words" {
         for k in [1usize, 63, 64, 65, 97, 128] {
             let (a, b) = (Natural.power_of_two(64 * n + k) - 1, Natural.power_of_two(64 * n) + 1)
             let (g, x, y) = a.gcd_with_factors(b)
-            expect x * Integer.from(a.clone()) + y * Integer.from(b.clone()) == Integer.from(g.clone()) && g == a.gcd(b)
+            expect x * Integer.from(a.clone()) + y * Integer.from(b.clone()) ==
+                Integer.from(g.clone()) && g == a.gcd(b)
             let (h, z, w) = b.gcd_with_factors(a)
-            expect z * Integer.from(b.clone()) + w * Integer.from(a.clone()) == Integer.from(h.clone()) && h == g
+            expect z * Integer.from(b.clone()) + w * Integer.from(a.clone()) ==
+                Integer.from(h.clone()) && h == g
         }
     }
 }
@@ -2369,7 +2522,8 @@ test "texts, bytes and floats" {
         let a = nasty(mut seed, if round % 20 == 0 { 70 } else { 8 })
         let base = (next_of(mut seed) % 35 + 2) as u32
         expect Natural.parse(a.to_text(base), base) == Some(a.clone())
-        expect Natural.from_bytes(a.to_bytes()) == a && Natural.from_bytes_big_endian(a.to_bytes_big_endian()) == a
+        expect Natural.from_bytes(a.to_bytes()) == a &&
+            Natural.from_bytes_big_endian(a.to_bytes_big_endian()) == a
         let f = a.to_f64()
         if f.is_finite() {
             let Some(back) = Natural.from_f64(f) else { panic("no number for {f}") }
@@ -2379,7 +2533,8 @@ test "texts, bytes and floats" {
     expect Natural.parse("") == None && Natural.parse("12a") == None && Natural.parse("-1") == None
     expect Integer.parse("-ff", 16) == Some(Integer.of(-255)) && Integer.parse("-") == None
     expect "{Integer.of(-1) << 64}" == "-18446744073709551616"
-    expect "{Integer.of(i64.MIN)}" == "-9223372036854775808" && Integer.of(i64.MIN).to_i64() == Some(i64.MIN)
+    expect "{Integer.of(i64.MIN)}" == "-9223372036854775808" &&
+        Integer.of(i64.MIN).to_i64() == Some(i64.MIN)
 }
 
 test "division of signed numbers rounds as that of i64" {

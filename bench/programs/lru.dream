@@ -22,6 +22,7 @@ impl Lru {
             oldest: NONE
         }
     }
+
     fn unlink(mut self, at: u32) {
         let Entry { before, after, .. } = self.entries[at as usize]
         if before == NONE {
@@ -35,6 +36,7 @@ impl Lru {
             self.entries[after as usize].before = before
         }
     }
+
     fn link_newest(mut self, at: u32) {
         self.entries[at as usize].before = NONE
         self.entries[at as usize].after = self.newest
@@ -45,6 +47,7 @@ impl Lru {
         }
         self.newest = at
     }
+
     fn get(mut self, key: u64) -> u64? {
         let at = self.places.get(key)?
         if at != self.newest {
@@ -53,6 +56,7 @@ impl Lru {
         }
         Some(self.entries[at as usize].value)
     }
+
     fn put(mut self, key: u64, value: u64)
         needs Alloc
     {

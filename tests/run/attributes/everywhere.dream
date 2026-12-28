@@ -1,6 +1,7 @@
 trait Named {
     fn title(self) -> String
         needs Alloc
+
     fn twice(self) -> String
         needs Alloc
     {

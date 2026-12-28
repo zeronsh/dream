@@ -13,6 +13,7 @@ impl Time for Fixed {
 trait App {
     fn hear(mut self, mut out: Vec<u8>)
         needs Time, Alloc
+
     fn heard(self) -> i64
 }
 
@@ -25,6 +26,7 @@ impl App for Sums {
         self.all.push(Time.now())
         out.push(1)
     }
+
     fn heard(self) -> i64 { self.all.iter().sum() }
 }
 
@@ -36,6 +38,7 @@ impl App for Lent {
     {
         self.at += self.seen[0] + Time.now()
     }
+
     fn heard(self) -> i64 { self.at }
 }
 
@@ -47,6 +50,7 @@ impl App for Waits {
     {
         self.n += Time.now()
     }
+
     fn heard(self) -> i64 { self.n }
 }
 
@@ -60,6 +64,7 @@ impl<A: App, B: App> App for Both<A, B> {
         say(mut out, mut self.b)
         say(mut out, mut self.b)
     }
+
     fn heard(self) -> i64 { self.a.heard() + self.b.heard() }
 }
 
@@ -139,6 +144,7 @@ impl<A: App> Game<A> {
         say(mut self.out, mut self.app)
         say(mut self.out, mut self.app)
     }
+
     fn run(mut self) -> i64
         needs Alloc
     {
@@ -153,6 +159,7 @@ impl<A: App> Game<A> {
 trait Lends {
     fn slot(mut self) -> mut Vec<Task<i64, never>>
     fn first(mut self) -> Option<mut Vec<Task<i64, never>>>
+
     fn take(mut self, move t: Task<i64, never>)
         needs Alloc
 }
@@ -160,6 +167,7 @@ trait Lends {
 impl Lends for Waits {
     fn slot(mut self) -> mut Vec<Task<i64, never>> { self.tasks }
     fn first(mut self) -> Option<mut Vec<Task<i64, never>>> { Some(mut self.tasks) }
+
     fn take(mut self, move t: Task<i64, never>)
         needs Alloc
     {

@@ -91,12 +91,14 @@ impl SystemPath {
         if !ends_it(path, mut p.space.spare()) { fail refused(path) }
         p
     }
+
     @raw
     pub fn inside(folder: [u8], name: [u8]) -> SystemPath
         fails IoError
     {
         SystemPath.joined(folder, name, b"/")?
     }
+
     @internal
     pub fn joined(first: [u8], last: [u8], between: [u8] = b"") -> SystemPath
         fails IoError
@@ -108,6 +110,7 @@ impl SystemPath {
         if !joins(first, between, last, mut p.space.spare()) { fail BadPath }
         p
     }
+
     @raw
     @inline
     pub fn address(self) -> usize { addr_of(self.space).address() }

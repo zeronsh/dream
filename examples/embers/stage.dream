@@ -139,6 +139,7 @@ impl Stage {
         self.delay = LEAST_DELAY
         self.streak = 0.0
     }
+
     pub fn mine(self, guest: Guest) -> Option<(f32, f32)>
         needs Alloc
     {
@@ -148,6 +149,7 @@ impl Stage {
             mix(px(ahead.before.y), px(ahead.body.y), self.clock)
         ))
     }
+
     pub fn hear(mut self, mut guest: Guest, bytes: [u8]) -> bool
         needs Alloc, Sound
     {
@@ -167,11 +169,13 @@ impl Stage {
         }
         true
     }
+
     fn hear_at(self, x: f32, y: f32) -> (f32, f32) {
         let (away, down) = (x - self.camera.0, y - self.camera.1)
         let far = (away * away + down * down).sqrt()
         (max(0.0, 1.0 - far / 1000.0), max(-0.8, min(0.8, away / 800.0)))
     }
+
     fn compare(mut self, old: View, new: View, me: u8)
         needs Alloc, Sound
     {
@@ -246,12 +250,14 @@ impl Stage {
             if k < old.cells.len && i < new.cells.len { self.compare_motes(old, k, new, i, me) }
         }
     }
+
     fn compare_motes(mut self, old: View, was: usize, new: View, at: usize, me: u8)
         needs Alloc, Sound
         requires was < old.cells.len && at < new.cells.len
     {
         self.compare_lists(old, was, old.cells[was], new, at, new.cells[at], me)
     }
+
     fn compare_lists(
         mut self,
         old: View,
@@ -303,11 +309,13 @@ impl Stage {
             }
         }
     }
+
     fn fly(mut self, flight: Flight)
         needs Alloc
     {
         if self.flights.len < MOST_FLIGHTS { self.flights.push(flight) }
     }
+
     fn sing(mut self, worth: u8)
         needs Sound
     {
@@ -319,6 +327,7 @@ impl Stage {
         let volume = min(0.22, 0.09 + worth as f32 * 0.02)
         Sound.tone(Tone { from: 440.0 * 2.0f32.pow(step / 12.0), seconds: 0.12, volume })
     }
+
     fn burst(mut self, x: f32, y: f32, hue: f32, count: usize, speed: f32)
         needs Alloc
     {
@@ -337,6 +346,7 @@ impl Stage {
             })
         }
     }
+
     pub fn pass(mut self, step: f32, newest: u32) {
         self.time += step
         self.arrived += step
@@ -369,6 +379,7 @@ impl Stage {
         for mut f in mut self.flights { f.age += step }
         self.flights.retain(|f| f.age < FLIGHT)
     }
+
     fn put(
         mut self,
         kind: Kind,
@@ -392,6 +403,7 @@ impl Stage {
             heat
         })
     }
+
     fn light(mut self, x: f32, y: f32, radius: f32, power: f32, hue: f32)
         needs Alloc
     {
@@ -410,6 +422,7 @@ impl Stage {
         }
         if most > away + down && farthest < self.lights.len { self.lights[farthest] = light }
     }
+
     pub fn compose(mut self, guest: Guest, frame: Frame)
         needs Alloc
     {
@@ -488,6 +501,7 @@ impl Stage {
         self.put_shots(guest, view, me)
         self.put_players(guest, view, me)
     }
+
     fn put_mote(mut self, x: f32, y: f32, mote: u16, worth: f32)
         needs Alloc
     {
@@ -496,6 +510,7 @@ impl Stage {
         let hue = 0.055 + 0.075 * seed + if worth > 3.0 { 0.42 } else { 0.0 }
         self.put(Mote, x, y, size * 2.4, paint(hue, 1.0, 0.6, 0.95), seed)
     }
+
     fn put_shot(mut self, shot: Shot, age: f32, hue: f32)
         needs Alloc
     {
@@ -509,6 +524,7 @@ impl Stage {
         ])
         self.light(x, y, 210.0, 0.8 * fades, hue)
     }
+
     fn put_shots(mut self, guest: Guest, view: View, me: u8)
         needs Alloc
     {
@@ -528,6 +544,7 @@ impl Stage {
             }
         }
     }
+
     fn spot_between(self, guest: Guest, p: Known) -> (f32, f32, f32, f32)
         needs Alloc
     {
@@ -561,6 +578,7 @@ impl Stage {
             px(spot.vy)
         )
     }
+
     fn put_players(mut self, guest: Guest, view: View, me: u8)
         needs Alloc
     {
@@ -596,6 +614,7 @@ impl Stage {
             self.light(x, y, 260.0 + wide * 9.0, if p.id == me { 1.25 } else { 1.0 }, hue)
         }
     }
+
     fn trail(mut self, x: f32, y: f32, axis: [f32; 2], wide: f32, hue: f32, heat: f32)
         needs Alloc
     {
@@ -613,12 +632,14 @@ impl Stage {
             hue: hue - 0.04 + 0.08 * swing(seed + 0.4)
         })
     }
+
     pub fn on_screen(self, x: f32, y: f32, frame: Frame) -> (f32, f32) {
         (
             (x - self.camera.0) * self.scale + frame.width * 0.5,
             (y - self.camera.1) * self.scale + frame.height * 0.5
         )
     }
+
     pub fn write_names(self, guest: Guest, frame: Frame)
         needs Canvas, Alloc
     {

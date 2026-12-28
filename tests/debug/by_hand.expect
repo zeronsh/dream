@@ -1,18 +1,18 @@
 $ test --accept-assume by_hand.dream
 FAILED what a function read through a pointer stays where it is
-  by_hand.dream:43: 3 blocks made here and never given back, 71 bytes
+  by_hand.dream:48: 3 blocks made here and never given back, 71 bytes
 3 passed, 1 failed
 --- exit status 1
 $ test -O --accept-assume by_hand.dream
 4 passed, 0 failed
 --- exit status 0
 $ check --accept-assume by_hand.dream
-by_hand.dream:35:13: warning W0526: the memory of `v`, a `Vec<u8>`, is not given back to the `Heap` before that ends
-by_hand.dream:43:9: warning W0526: the memory of `names`, a `Vec<String>`, is not given back to the `Heap` before that ends
-by_hand.dream:45:13: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
-by_hand.dream:46:13: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
-by_hand.dream:47:40: warning W0526: the memory of this value, a `String`, is not given back to the `Heap` before that ends
-by_hand.dream:49:9: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
-by_hand.dream:50:5: warning W0526: what `look_into` drops here is not given back to the `Heap` before that ends
+by_hand.dream:40:13: warning W0526: the memory of `v`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+by_hand.dream:48:9: warning W0526: the memory of `names`, a `Vec<String>`, is not given back to the `Heap` before that ends
+by_hand.dream:50:13: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
+by_hand.dream:51:13: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
+by_hand.dream:52:40: warning W0526: the memory of this value, a `String`, is not given back to the `Heap` before that ends
+by_hand.dream:54:9: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
+by_hand.dream:55:5: warning W0526: what `look_into` drops here is not given back to the `Heap` before that ends
 7 warnings
 --- exit status 0

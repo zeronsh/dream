@@ -5,9 +5,9 @@ error[E0903]: this constant cannot be computed
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0900]: `std.package.Package.tokens` runs only in a macro and in what a macro calls: constants and `comptime` know no tokens and no code
-  --> std/package.dream:46:12
+  --> std/package.dream:48:12
    |
-46 |     pub fn tokens(path: str, at: Span = NOWHERE) -> Tokens
+48 |     pub fn tokens(path: str, at: Span = NOWHERE) -> Tokens
    |            ^^^^^^
 
 2 errors; `dream explain E0903` tells more

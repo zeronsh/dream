@@ -9,11 +9,13 @@ impl<W> Graph<W> {
     {
         body(mut self)
     }
+
     fn keep(mut self, move body: move fn(mut W))
         needs Alloc
     {
         self.keeps.push(move body)
     }
+
     fn end(mut self) { while self.keeps.pop() is Some(body) { body(mut self.world) } }
 }
 

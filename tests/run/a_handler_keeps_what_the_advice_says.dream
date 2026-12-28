@@ -2,6 +2,7 @@ use std.alloc.Arena
 
 service Notes {
     fn put(s: str)
+
     fn all() -> String
         needs Alloc
 }
@@ -17,6 +18,7 @@ impl Notes for Copies {
     {
         self.all.push_str(s)
     }
+
     fn all(self) -> String
         needs Alloc
     {

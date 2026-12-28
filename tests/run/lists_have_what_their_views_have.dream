@@ -11,6 +11,7 @@ impl Json for Packed {
     {
         self.bytes.write(mut out)
     }
+
     fn read(mut from: Reader) -> Packed
         needs Alloc
         fails JsonError

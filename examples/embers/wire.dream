@@ -28,6 +28,7 @@ impl Pack for Spot {
                 (self.vy as u64 & 0x1fff) << 51
         )
     }
+
     fn unpack(mut from: Unpacker) -> Spot
         fails PackError
     {
@@ -39,6 +40,7 @@ impl Pack for Spot {
             vy: signed(bits >> 51)
         }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -87,6 +89,7 @@ impl Pack for PlayerNews {
         if self.state is Some(state) { out.put(state) }
         if self.look is Some(look) { look.pack(mut out) }
     }
+
     fn unpack(mut from: Unpacker) -> PlayerNews
         needs Alloc
         fails PackError
@@ -102,6 +105,7 @@ impl Pack for PlayerNews {
             look: if has & 8 != 0 { Some(unpack_as(mut from)?) } else { None }
         }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -128,6 +132,7 @@ impl ShotNews {
             from: Spot { x: shot.x, y: shot.y, vx: shot.vx, vy: shot.vy }
         }
     }
+
     pub fn shot(self, tick: u32) -> Shot {
         let Spot { x, y, vx, vy } = self.from
         Shot {
@@ -172,6 +177,7 @@ impl Pack for MoteNews {
             Fades(mote) => out.put(mote | FADES)
         }
     }
+
     fn unpack(mut from: Unpacker) -> MoteNews
         fails PackError
     {
@@ -184,6 +190,7 @@ impl Pack for MoteNews {
             worth: from.take<u8>(1)?
         })
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -205,6 +212,7 @@ impl Pack for CellNews {
         out.put(self.at | (self.is_whole as u8) << 7)
         self.motes.pack(mut out)
     }
+
     fn unpack(mut from: Unpacker) -> CellNews
         needs Alloc
         fails PackError
@@ -212,6 +220,7 @@ impl Pack for CellNews {
         let at = from.take<u8>(1)?
         CellNews { at: at & 127, is_whole: at > 127, motes: unpack_as(mut from)? }
     }
+
     fn shape(mut out: Shape)
         needs Alloc
     {

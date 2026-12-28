@@ -94,6 +94,7 @@ impl Compiler {
             self.global_tables[name.id]
         }
     }
+
     fn mark_table(mut self, owner: u32, name: Name) -> bool {
         if self.is_table(owner, name) { return false }
         if name.local {
@@ -103,6 +104,7 @@ impl Compiler {
         }
         true
     }
+
     fn infer(mut self)
         needs Alloc
         fails SyntaxError
@@ -164,6 +166,7 @@ impl Compiler {
         self.lines.push(self.line)
         self.code.len - 1
     }
+
     fn joined(mut self, op: Op) -> Op {
         if self.code.len == 0 || self.landed == self.code.len { return op }
         let both = match (self.code[self.code.len - 1], op) {
@@ -192,10 +195,13 @@ impl Compiler {
         self.lines.pop()
         self.joined(both)
     }
+
     fn counts(self, to: u16, x: u16, one: u16, a: u16) -> bool {
         to == x && to == a && self.numbers.get((1.0).to_bits()) == Some(one)
     }
+
     fn here(self) -> usize { self.code.len }
+
     fn temp(mut self) -> u16
         fails SyntaxError
     {
@@ -204,11 +210,13 @@ impl Compiler {
         self.most = max(self.most, self.next)
         self.next - 1 | LOCAL
     }
+
     fn target(mut self, into: Option<u16>) -> u16
         fails SyntaxError
     {
         match into { Some(to) => to, None => self.temp()? }
     }
+
     fn constant(mut self, c: Constant) -> u16
         needs Alloc
         fails SyntaxError
@@ -218,6 +226,7 @@ impl Compiler {
         self.constants.push(c)
         at as u16
     }
+
     fn number(mut self, x: f64) -> u16
         needs Alloc
         fails SyntaxError
@@ -227,6 +236,7 @@ impl Compiler {
         self.numbers.insert(x.to_bits(), at)
         at
     }
+
     fn is_temp(self, a: u16) -> bool {
         if a & LOCAL == 0 { return false }
         let own = if self.owner == MAIN {
@@ -236,13 +246,17 @@ impl Compiler {
         }
         (a & ~LOCAL) as usize >= own
     }
+
     fn is_constant(self, a: u16) -> bool { a & LOCAL == 0 && a as usize >= self.tree.globals.len }
+
     fn address(self, name: Name) -> u16 {
         if name.local { name.id as u16 | LOCAL } else { name.id as u16 }
     }
+
     fn special_of(self, name: Name) -> Special {
         if name.local { Plain } else { special_name(self.tree.globals[name.id]) }
     }
+
     fn table(self, name: Name) -> u16
         fails SyntaxError
     {
@@ -256,6 +270,7 @@ impl Compiler {
         let here = self.here()
         for at in jumps { self.land_at(at, here)? }
     }
+
     fn land_at(mut self, at: usize, here: usize)
         fails SyntaxError
     {
@@ -302,6 +317,7 @@ impl Compiler {
             }
         }
     }
+
     fn any_touches(self, items: [u32]) -> bool { items.iter().any(|e| self.touches(e)) }
 
     fn guard(mut self, a: u16, later: bool) -> u16
@@ -317,6 +333,7 @@ impl Compiler {
         self.emit(Set { to, from: a })
         to
     }
+
     fn pair(mut self, a: u32, b: u32) -> (u16, u16)
         needs Alloc
         fails SyntaxError
@@ -325,6 +342,7 @@ impl Compiler {
         let x = self.guard(x, self.touches(b))?
         (x, self.value(b)?)
     }
+
     fn many(mut self, items: [u32]) -> Vec<u16>
         needs Alloc
         fails SyntaxError
@@ -336,6 +354,7 @@ impl Compiler {
         }
         found
     }
+
     fn operands(mut self, items: [u16])
         needs Alloc
     {
@@ -353,6 +372,7 @@ impl Compiler {
         while self.tree.exprs[at] is Group(inner) { at = inner }
         at
     }
+
     fn is_plain(self, e: u32) -> Option<u16> {
         if self.tree.exprs[e] is Variable(name) && self.special_of(name) == Plain {
             return Some(self.address(name))
@@ -366,6 +386,7 @@ impl Compiler {
     {
         self.compute(e, None)?
     }
+
     fn value_into(mut self, e: u32, to: u16)
         needs Alloc
         fails SyntaxError
@@ -377,6 +398,7 @@ impl Compiler {
         let from = self.value(e)?
         if from != to || self.is_temp(to) { self.emit(Set { to, from }) }
     }
+
     fn is_clean(self, e: u32) -> bool {
         match self.tree.exprs[e] {
             Binary { .. } | Join { .. } | Compare { .. } | Matches { .. } | Minus(_) | Plus(_) |
@@ -389,6 +411,7 @@ impl Compiler {
             _ => false
         }
     }
+
     fn arithmetic(mut self, how: Arith, to: u16, a: u16, b: u16)
         needs Alloc
     {
@@ -401,6 +424,7 @@ impl Compiler {
             Pow => Op.Pow { to, a, b }
         })
     }
+
     fn whole(mut self) -> u16
         needs Alloc
         fails SyntaxError
@@ -409,6 +433,7 @@ impl Compiler {
         self.emit(Whole { to })
         to
     }
+
     fn pattern(mut self, e: u32) -> u16
         needs Alloc
         fails SyntaxError
@@ -419,6 +444,7 @@ impl Compiler {
         }
         self.value(e)?
     }
+
     fn key(mut self, keys: List) -> u16
         needs Alloc
         fails SyntaxError
@@ -458,6 +484,7 @@ impl Compiler {
             _ => fail self.wrong(NotATarget)
         }
     }
+
     fn load(mut self, p: Place) -> u16
         needs Alloc
         fails SyntaxError
@@ -489,6 +516,7 @@ impl Compiler {
             }
         }
     }
+
     fn save(mut self, p: Place, value: u16)
         needs Alloc
     {
@@ -675,6 +703,7 @@ impl Compiler {
             Many(_) => fail self.wrong(Unexpected)
         }
     }
+
     fn leaves(self, e: u32, mut into: Vec<u32>)
         needs Alloc
     {
@@ -685,6 +714,7 @@ impl Compiler {
             into.push(e)
         }
     }
+
     fn assign(mut self, target: u32, value: u32) -> u16
         needs Alloc
         fails SyntaxError
@@ -710,6 +740,7 @@ impl Compiler {
         self.save(place, from)
         from
     }
+
     fn call(mut self, function: u32, given: List) -> u16
         needs Alloc
         fails SyntaxError
@@ -753,12 +784,14 @@ impl Compiler {
         self.next = mark
         to
     }
+
     fn table_argument(self, e: u32) -> Option<u16> {
         if self.tree.exprs[e] is Variable(name) && self.is_table(self.owner, name) {
             return Some(self.address(name))
         }
         None
     }
+
     fn getline(mut self, source: Source, target: Option<u32>) -> u16
         needs Alloc
         fails SyntaxError
@@ -979,6 +1012,7 @@ impl Compiler {
         self.branch_to(e, when, mut jumps)?
         jumps
     }
+
     fn branch_to(mut self, e: u32, when: bool, mut jumps: Vec<usize>)
         needs Alloc
         fails SyntaxError
@@ -1097,12 +1131,14 @@ impl Compiler {
             _ => { self.value(e)? }
         }
     }
+
     fn step_before(mut self, e: u32) -> u32 {
         if self.tree.exprs[e] is Step { target, up, .. } {
             self.tree.exprs[e] = Expr.Step { target, up, after: false }
         }
         e
     }
+
     fn output(mut self, given: List, direction: Direction, to: u32) -> (Vec<u16>, u16)
         needs Alloc
         fails SyntaxError
@@ -1117,11 +1153,13 @@ impl Compiler {
         }
         (move parts, self.value(to)?)
     }
+
     fn end_walks(mut self, down_to: u32)
         needs Alloc
     {
         for _ in down_to..self.walks { self.emit(EndWalk) }
     }
+
     fn repeat(mut self, body: u32) -> Loop
         needs Alloc
         fails SyntaxError
@@ -1130,6 +1168,7 @@ impl Compiler {
         self.statement(body)?
         self.loops.pop() else { fail self.wrong(OutsideLoop) }
     }
+
     fn statement(mut self, s: u32)
         needs Alloc
         fails SyntaxError

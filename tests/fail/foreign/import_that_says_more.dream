@@ -6,8 +6,10 @@ foreign "c" {
     fn abs(n: i32) -> i32
         needs ()
         requires n > i32.MIN
+
     fn frexp(x: f64, out power: i32) -> f64
         needs ()
+
     fn labs(n: i64) -> i64
         needs ()
 }

@@ -11,6 +11,7 @@ impl Cache<u32, u64> for Table {
         self.hits += 1
         Some(v)
     }
+
     fn save(mut self, move key: u32, move value: u64)
         needs Alloc
     {

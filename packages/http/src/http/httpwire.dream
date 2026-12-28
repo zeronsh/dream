@@ -168,6 +168,7 @@ impl Head {
         self.keeps = false
         self.waits = false
     }
+
     pub fn read(mut self, bytes: [u8], limits: Limits) -> bool
         needs Alloc
         fails Refused
@@ -217,6 +218,7 @@ impl Head {
             }
         }
     }
+
     fn version(mut self, bytes: [u8])
         fails Refused
     {
@@ -232,6 +234,7 @@ impl Head {
         }
         fail Refused { status: 400, why: "the version is malformed" }
     }
+
     fn request_line(mut self, bytes: [u8], from: usize, to: usize, limits: Limits)
         fails Refused
     {
@@ -276,6 +279,7 @@ impl Head {
         self.host_end = (from + start + after) as u32
         self.path = (from + start + after) as u32
     }
+
     fn status_line(mut self, bytes: [u8], from: usize, to: usize)
         fails Refused
     {
@@ -294,6 +298,7 @@ impl Head {
         }
         self.status = status
     }
+
     fn field(mut self, bytes: [u8], from: usize, to: usize)
         needs Alloc
         fails Refused
@@ -364,6 +369,7 @@ impl Head {
             _ => {}
         }
     }
+
     fn check(self)
         fails Refused
     {
@@ -380,6 +386,7 @@ impl Head {
             fail Refused { status: 400, why: "the host is missing" }
         }
     }
+
     pub fn stays_open(self) -> bool {
         !self.closes && (self.minor == 1 || self.keeps)
     }
@@ -443,20 +450,25 @@ impl Body {
     pub fn sized(length: u64) -> Body {
         Body { left: length, place: if length == 0 { Done } else { Data } }
     }
+
     pub fn chunked(most: u64 = u64.MAX) -> Body {
         Body { framing: Chunked, place: Size, room: most }
     }
+
     pub fn until_end() -> Body {
         Body { framing: UntilEnd, left: u64.MAX, place: Data }
     }
+
     @inline
     pub fn ended(self) -> bool { self.place == Done }
+
     pub fn skip(mut self, count: usize)
         requires self.framing != Chunked && self.left >= count as u64
     {
         if self.framing != UntilEnd { self.left -= count as u64 }
         if self.left == 0 { self.place = Done }
     }
+
     fn count_extra(mut self)
         fails Refused
     {
@@ -465,6 +477,7 @@ impl Body {
             fail Refused { status: 431, why: "chunks carry too much beside their data" }
         }
     }
+
     pub fn read(mut self, from: [u8], mut into: [u8]) -> (usize, usize)
         fails Refused
         ensures result.0 <= from.len && result.1 <= into.len

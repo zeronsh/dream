@@ -151,10 +151,12 @@ impl Statement {
     comptime fn error_at(self, msg: str, from: usize, to: usize) -> MacroError {
         MacroError { msg, span: self.span.part(from, max(to, from + 1)) }
     }
+
     comptime fn error(self, msg: str) -> MacroError {
         let p = self.parts[self.at]
         self.error_at(msg, p.from, p.to)
     }
+
     comptime fn expected(self, what: str) -> MacroError {
         let p = self.parts[self.at]
         if p.kind is End { return self.error("expected {what}, but the statement ends here") }
@@ -330,32 +332,40 @@ impl Statement {
     }
 
     comptime fn at_word(self, word: str) -> bool { self.word_at(0, word) }
+
     comptime fn word_at(self, ahead: usize, word: str) -> bool {
         let i = self.at + ahead
         i < self.parts.len && self.parts[i].kind is Word && self.parts[i].text.eq_ignore_case(word)
     }
+
     comptime fn at_any(self, words: [str]) -> bool { words.iter().any(|w| self.at_word(w)) }
+
     comptime fn at_symbol(self, text: str) -> bool {
         self.parts[self.at].kind is Punct && self.parts[self.at].text == text
     }
+
     comptime fn eat(mut self, word: str) -> bool {
         let found = self.at_word(word) || self.at_symbol(word)
         if found { self.at += 1 }
         found
     }
+
     comptime fn need(mut self, word: str)
         fails MacroError
     {
         if !self.eat(word) { fail self.expected("`{word.to_upper()}`") }
     }
+
     comptime fn is_reserved(self) -> bool {
         self.parts[self.at].kind is Word &&
             RESERVED.contains(self.parts[self.at].text.to_lower().as_str())
     }
+
     comptime fn at_name(self) -> bool {
         self.parts[self.at].kind is Quoted ||
             self.parts[self.at].kind is Word && !self.is_reserved()
     }
+
     comptime fn name(mut self, what: str)
         fails MacroError
     {
@@ -365,12 +375,14 @@ impl Statement {
         if !self.at_name() { fail self.expected(what) }
         self.at += 1
     }
+
     comptime fn dotted(mut self, what: str)
         fails MacroError
     {
         self.name(what)?
         while self.eat(".") { self.name(what)? }
     }
+
     comptime fn names(mut self, what: str) -> usize
         fails MacroError
     {
@@ -426,11 +438,13 @@ impl Statement {
             fail self.expected("a statement like `SELECT`, `INSERT`, `UPDATE` or `DELETE`")
         }
     }
+
     comptime fn meant(self, words: [str]) -> str {
         let have = self.parts[self.at].text.to_lower()
         for w in words { if distance(have, w) <= 2 { return "; did you mean `{w.to_upper()}`?" } }
         ""
     }
+
     comptime fn ending(mut self)
         fails MacroError
     {
@@ -438,11 +452,13 @@ impl Statement {
         self.returning()?
         if self.eat("limit") { self.expression()? }
     }
+
     comptime fn returning(mut self)
         fails MacroError
     {
         if self.eat("returning") { self.outputs()? }
     }
+
     comptime fn assignments(mut self)
         fails MacroError
     {
@@ -457,6 +473,7 @@ impl Statement {
             if !self.eat(",") { break }
         }
     }
+
     comptime fn common_tables(mut self)
         fails MacroError
     {
@@ -473,6 +490,7 @@ impl Statement {
             if !self.eat(",") { break }
         }
     }
+
     comptime fn insert(mut self)
         fails MacroError
     {
@@ -533,6 +551,7 @@ impl Statement {
         }
         self.returning()?
     }
+
     comptime fn row(mut self) -> usize
         fails MacroError
     {
@@ -546,6 +565,7 @@ impl Statement {
         self.need(")")?
         n
     }
+
     comptime fn other(mut self)
         fails MacroError
     {
@@ -603,6 +623,7 @@ impl Statement {
             fail self.error("`{self.parts[self.at].text.to_upper()}` comes too late here; the order is SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT")
         }
     }
+
     comptime fn query_part(mut self)
         fails MacroError
     {
@@ -645,6 +666,7 @@ impl Statement {
             }
         }
     }
+
     comptime fn outputs(mut self)
         fails MacroError
     {
@@ -669,6 +691,7 @@ impl Statement {
             if !self.eat(",") { break }
         }
     }
+
     comptime fn followed_by_name(self) -> bool {
         self.at + 1 < self.parts.len &&
             (self.parts[self.at + 1].kind is Word || self.parts[self.at + 1].kind is Quoted)
@@ -708,6 +731,7 @@ impl Statement {
             }
         }
     }
+
     comptime fn source(mut self)
         fails MacroError
     {
@@ -743,6 +767,7 @@ impl Statement {
             if self.at_symbol("(") { self.names("a column name")? }
         }
     }
+
     comptime fn ordering(mut self)
         fails MacroError
     {
@@ -755,6 +780,7 @@ impl Statement {
             if !self.eat(",") { break }
         }
     }
+
     comptime fn window(mut self)
         fails MacroError
     {
@@ -789,6 +815,7 @@ impl Statement {
             if !self.eat(",") { return n }
         }
     }
+
     comptime fn expression(mut self)
         fails MacroError
     {
@@ -798,6 +825,7 @@ impl Statement {
             if !self.eat("and") && !self.eat("or") { return }
         }
     }
+
     comptime fn comparison(mut self)
         fails MacroError
     {
@@ -863,6 +891,7 @@ impl Statement {
             }
         }
     }
+
     comptime fn sum(mut self)
         fails MacroError
     {
@@ -894,6 +923,7 @@ impl Statement {
             self.at += 1
         }
     }
+
     comptime fn type_name(mut self)
         fails MacroError
     {
@@ -905,6 +935,7 @@ impl Statement {
         }
         if self.eat("[") { self.need("]")? }
     }
+
     comptime fn primary(mut self)
         fails MacroError
     {

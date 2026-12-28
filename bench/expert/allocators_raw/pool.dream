@@ -8,6 +8,7 @@ pub struct Block {
 impl Block {
     @inline
     pub fn none() -> Block { Block { start: 0, class: 0 } }
+
     @inline
     pub fn there(self) -> bool { self.class != 0 }
 }
@@ -26,16 +27,20 @@ impl Pool {
         words.resize(count, 0)
         Pool { move words }
     }
+
     @inline
     pub fn first(self, b: Block) -> u64 { self.words[b.start as usize] }
+
     @inline
     pub fn second(self, b: Block) -> u64 { self.words[b.start as usize + 1] }
+
     @inline
     fn block(mut self, start: usize, class: usize, first: u64, second: u64) -> Block {
         self.words[start] = first
         self.words[start + 1] = second
         Block { start: start as u32, class: class as u32 }
     }
+
     @inline
     pub fn take(mut self, class: usize, first: u64, second: u64) -> Block {
         let free = self.lists[class]
@@ -45,19 +50,23 @@ impl Pool {
         }
         self.fresh(class, first, second)
     }
+
     @inline
     pub fn fresh(mut self, class: usize, first: u64, second: u64) -> Block {
         let start = self.used
         self.used = start + class * 2
         self.block(start, class, first, second)
     }
+
     @inline
     pub fn give(mut self, b: Block) {
         self.words[b.start as usize] = self.lists[b.class as usize] as u64
         self.lists[b.class as usize] = b.start
     }
+
     @inline
     pub fn used(self) -> usize { self.used }
+
     @inline
     pub fn back_to(mut self, used: usize) { self.used = used }
 }

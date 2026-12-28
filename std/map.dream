@@ -209,6 +209,7 @@ impl<K, V> Map<K, V> {
             shift: shift_for(0)
         }
     }
+
     @never_loses("V")
     pub fn with_capacity(count: usize) -> Map<K, V>
         needs Alloc
@@ -216,12 +217,14 @@ impl<K, V> Map<K, V> {
     {
         if count == 0 { Map.new() } else { Map.sized(count, START) }
     }
+
     fn sized(count: usize, seed: u64) -> Map<K, V>
         needs Alloc
         ensures result.len == 0 && result.room >= count
     {
         Map.shaped(shape_for(count, size_of<Slot<K, V>>()), seed)
     }
+
     fn shaped(shape: Shape, seed: u64) -> Map<K, V>
         needs Alloc
         ensures result.len == 0 && result.room == shape.room && result.mask == shape.mask
@@ -242,6 +245,7 @@ impl<K, V> Map<K, V> {
             shift: shift_for(mask)
         }
     }
+
     @inline
     fn whole(self) -> usize
         requires self.room != 0
@@ -254,6 +258,7 @@ impl<K, V> Map<K, V> {
     {
         slots_size<K, V>(self.mask, self.room) + side_for(self.mask)
     }
+
     fn release_block(self)
         needs Alloc
     {
@@ -261,22 +266,26 @@ impl<K, V> Map<K, V> {
             Alloc.free(self.slots.cast<u8>(), self.whole(), align_for<K, V>())
         }
     }
+
     @inline
     pub fn is_empty(self) -> bool {
         self.len == 0
     }
+
     @inline
     fn home(self, hash: u64) -> usize
         ensures result <= self.mask
     {
         self.guess(hash) & self.mask
     }
+
     @inline
     fn after(self, at: usize, hash: u64) -> usize
         ensures result <= self.mask
     {
         (at +% ((hash >> 12) as usize & 0xff) *% 32 +% GROUP) & self.mask
     }
+
     @inline
     fn side(self, at: usize, count: usize) -> ptr<u8>
         requires self.mask < MOST && at + count <= side_for(self.mask)
@@ -284,6 +293,7 @@ impl<K, V> Map<K, V> {
     {
         self.tags.cast<u8>().add(at)
     }
+
     @inline
     fn last(self) -> usize
         ensures result == self.mask && self.mask < MOST
@@ -291,6 +301,7 @@ impl<K, V> Map<K, V> {
         assume self.mask < MOST
         self.mask
     }
+
     @inline
     fn group(self, at: usize) -> ptr<u8>
         requires at <= self.mask
@@ -299,6 +310,7 @@ impl<K, V> Map<K, V> {
         let _ = self.last()
         self.side(at, GROUP)
     }
+
     @inline
     fn tag(self, seat: usize) -> ptr<u8>
         requires seat < self.mask + GROUP
@@ -307,6 +319,7 @@ impl<K, V> Map<K, V> {
         let _ = self.last()
         self.side(seat, 1)
     }
+
     @inline
     fn passed(self, at: usize) -> ptr<u8>
         requires at <= self.mask
@@ -314,6 +327,7 @@ impl<K, V> Map<K, V> {
     {
         self.side(self.last() + GROUP, self.last() / GROUP + 1).add(at / GROUP)
     }
+
     @inline
     fn taken(self, at: usize) -> ptr<u16>
         requires at <= self.mask
@@ -322,6 +336,7 @@ impl<K, V> Map<K, V> {
         let last = self.last()
         self.side(((last + last / GROUP + 18) & ~1) + at / GROUP * 2, 2).cast<u16>()
     }
+
     @inline
     fn lanes_taken(self, at: usize) -> u32
         requires at <= self.mask
@@ -329,6 +344,7 @@ impl<K, V> Map<K, V> {
     {
         simd_mask(simd_gt(simd_load<u8, 16>(self.group(at)), simd_splat<u8, 16>(0)))
     }
+
     @inline
     fn lanes_taken_of_four(self, at: usize) -> u64
         requires at + 3 * GROUP <= self.mask
@@ -337,6 +353,7 @@ impl<K, V> Map<K, V> {
         let tags = simd_load<u8, 64>(self.side(at, 4 * GROUP))
         ~simd_mask_wide(simd_eq(tags, simd_splat<u8, 64>(0)))
     }
+
     @inline
     fn slot(self, seat: usize) -> ptr<Slot<K, V>>
         requires seat < seats_for(self.mask, self.room)
@@ -344,6 +361,7 @@ impl<K, V> Map<K, V> {
     {
         self.slots.add(seat)
     }
+
     @inline
     fn known(self, seat: usize) -> usize
         ensures result == seat &&
@@ -353,30 +371,36 @@ impl<K, V> Map<K, V> {
         assume seat < self.mask + GROUP && seat < seats_for(self.mask, self.room)
         seat
     }
+
     @inline
     fn entry(self, seat: usize) -> ptr<Slot<K, V>>
         ensures inside(result, 1) && ready(result, 1)
     {
         self.slot(self.known(seat))
     }
+
     @inline
     fn slot_view(self, seat: usize) -> view Slot<K, V> {
         self.entry(seat).peek()
     }
+
     @inline
     fn is_far(self) -> bool {
         self.mask > FAR / max(size_of<Slot<K, V>>(), 1)
     }
+
     @inline
     fn guess(self, hash: u64) -> usize {
         (hash >> (self.shift & 63)) as usize
     }
+
     @inline
     fn first_lane(self, hash: u64) -> u32
         ensures result < 16
     {
         self.guess(hash) as u32 & (GROUP - neighbours<Slot<K, V>>()) as u32
     }
+
     @inline
     fn fetch(self, hash: u64) {
         if unlikely(self.is_far()) {
@@ -385,6 +409,7 @@ impl<K, V> Map<K, V> {
             ))
         }
     }
+
     @inline
     fn seats(self) -> Iter<usize> {
         let last = self.last()
@@ -403,18 +428,22 @@ impl<K, V> Map<K, V> {
             at += if many { 4 * GROUP } else { GROUP }
         }
     }
+
     pub fn iter(self) -> Iter<(view K, view V)> {
         for i in self.seats() {
             let s = self.slot_view(i)
             yield (s.key, s.value)
         }
     }
+
     pub fn keys(self) -> Iter<view K> {
         for i in self.seats() { yield self.slot_view(i).key }
     }
+
     pub fn values(self) -> Iter<view V> {
         for i in self.seats() { yield self.slot_view(i).value }
     }
+
     @lang("Map.into_iter")
     @never_loses("V")
     pub fn into_iter(move self) -> Iter<(K, V)> {
@@ -423,19 +452,23 @@ impl<K, V> Map<K, V> {
             yield (move key, move value)
         }
     }
+
     pub fn iter_mut(mut self) -> Iter<(view K, mut V)> {
         for i in self.seats() {
             let p = self.entry(i)
             yield (p.peek().key, mut p.place().value)
         }
     }
+
     pub fn values_mut(mut self) -> Iter<mut V> {
         for (_, mut v) in self.iter_mut() { yield v }
     }
+
     @never_loses("V")
     pub fn each_mut(mut self, change: fn(K, mut V)) {
         for (k, mut v) in self.iter_mut() { change(k, mut v) }
     }
+
     @lang("Map.clear")
     @empties
     pub fn clear(mut self) {
@@ -458,6 +491,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let hash = hash_with(slot.key, self.seed)
         (hash, hash)
     }
+
     @inline
     fn same(self, s: view Slot<K, V>, key: view K, word: u64) -> bool {
         if has_word<K>() {
@@ -472,11 +506,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         s.key == key
     }
+
     @inline
     fn look(self, key: view K) -> Option<usize> {
         let (hash, word) = hashed(key, self.seed)
         self.find(key, hash, word)
     }
+
     @inline
     fn among(self, at: usize, hash: u64, key: view K, word: u64) -> Option<usize>
         requires at <= self.mask
@@ -489,6 +525,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         None
     }
+
     @inline
     fn find(self, key: view K, hash: u64, word: u64) -> Option<usize> {
         let at = self.home(hash)
@@ -497,6 +534,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         if likely(self.passed(at).load() == 0) { return None }
         self.find_far(key, hash, word)
     }
+
     @noinline
     fn find_far(self, key: view K, hash: u64, word: u64) -> Option<usize> {
         var at = self.after(self.home(hash), hash)
@@ -509,6 +547,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         None
     }
+
     fn crowded(self, hash: u64) -> bool {
         if self.mask < FARTHEST * GROUP { return false }
         var at = self.home(hash)
@@ -520,6 +559,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         true
     }
+
     @inline
     fn take(mut self, at: usize, free: u32, hash: u64) -> usize
         requires at <= self.mask && free != 0 && free < 1 << GROUP
@@ -537,6 +577,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.tag(at + lane).store(tag_of(hash))
         at + lane
     }
+
     @inline
     fn pass(self, at: usize)
         requires at <= self.mask
@@ -545,6 +586,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let passed = count.load()
         if passed != COUNTLESS { count.store(passed +% 1) }
     }
+
     @inline
     fn seat(mut self, hash: u64) -> usize
         ensures result < self.mask + GROUP
@@ -562,6 +604,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             at = self.after(at, hash)
         }
     }
+
     @noinline
     fn rebuild(mut self, to: Shape, seed: u64)
         needs Alloc
@@ -589,6 +632,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.strayed = 0
         self.settle(had - GROUP, old)
     }
+
     @cold
     @noinline
     fn give_way(self, last: usize)
@@ -600,6 +644,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let end = first +% slots_size<K, V>(last, 0) +% side_for(last) +% LONG
         let _ = Alloc.forget(first +% last *% size, min(end, first +% last *% 2 *% size))
     }
+
     @inline
     fn settle(mut self, last: usize, old: u64)
         needs Alloc
@@ -654,6 +699,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         vec_drop(apart)
     }
+
     @inline
     fn receive(self, seat: usize, from: ptr<Slot<K, V>>)
         requires inside(from, 1) && ready(from, 1)
@@ -661,11 +707,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let to = self.slot(self.known(seat))
         to.copy_from(from, 1)
     }
+
     fn grow(mut self)
         needs Alloc
     {
         self.widen(if self.room < GROUP { max(self.room * 4, FEW) } else { self.room * 2 })
     }
+
     fn widen(mut self, count: usize)
         needs Alloc
     {
@@ -675,6 +723,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             self.seed
         )
     }
+
     @cold
     @noinline
     fn scatter(mut self)
@@ -685,6 +734,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let seed = hash_with(from as u64, self.seed) & ~TURNS | turn
         self.rebuild(Shape { mask: self.mask, room: self.room }, seed)
     }
+
     @inline
     fn put(mut self, seat: usize, move key: K, move value: V, word: u64) {
         let slot = self.slot(self.known(seat))
@@ -692,10 +742,12 @@ impl<K: Hash + Eq, V> Map<K, V> {
         put_beside(slot, word)
         self.len +%= 1
     }
+
     @inline
     fn strays(self) -> bool {
         self.strayed > self.len / STRAY && self.len > groups_for(self.mask) * FULL
     }
+
     @cold
     @noinline
     fn admit_far(mut self, first: u64, move key: K, move value: V, beside: u64) -> usize
@@ -711,6 +763,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.put(seat, move key, move value, word)
         seat
     }
+
     @inline
     fn admit(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
         needs Alloc
@@ -726,25 +779,30 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         self.admit_far(hash, move key, move value, word)
     }
+
     @inline
     fn value_at(mut self, seat: usize) -> mut V {
         let p = self.entry(seat)
         p.place().value
     }
+
     @inline
     fn alter(mut self, seat: usize, change: once fn(mut V)) {
         change(mut self.value_at(seat))
     }
+
     @inline
     fn exchange(mut self, seat: usize, move value: V) -> V {
         replace(mut self.value_at(seat), move value)
     }
+
     @inline
     fn erase(mut self, seat: usize, hash: u64) {
         self.tag(self.known(seat)).store(0)
         self.len -%= 1
         if unlikely(seat & self.mask != self.home(hash)) { self.unpass(seat, hash) }
     }
+
     @noinline
     fn unpass(mut self, seat: usize, hash: u64) {
         self.strayed -%= 1
@@ -759,6 +817,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             at = self.after(at, hash)
         }
     }
+
     @inline
     fn erase_at(mut self, seat: usize) {
         if self.strayed == 0 {
@@ -768,17 +827,20 @@ impl<K: Hash + Eq, V> Map<K, V> {
             self.erase(seat, self.hash_again(self.slot_view(seat), self.seed).0)
         }
     }
+
     pub fn get(self, key: view K) -> Option<view V> from self {
         match self.look(key) {
             Some(seat) => Some(self.slot_view(seat).value)
             None => None
         }
     }
+
     @never_loses("V")
     pub fn get_mut(mut self, key: view K) -> Option<mut V> from self {
         let seat = self.look(key)?
         Some(mut self.value_at(seat))
     }
+
     @inline
     pub fn get_or_insert(mut self, move key: K, move start: V) -> mut V
         needs Alloc
@@ -794,9 +856,11 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         self.value_at(seat)
     }
+
     pub fn contains(self, key: view K) -> bool {
         self.look(key) is Some(_)
     }
+
     @never_loses("V")
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
@@ -816,6 +880,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
         self.insert_far(hash, word, move key, move value)
     }
+
     @noinline
     fn insert_far(mut self, hash: u64, word: u64, move key: K, move value: V) -> Option<V>
         needs Alloc
@@ -829,6 +894,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.admit(hash, move key, move value, word)
         None
     }
+
     @lang("Map.remove")
     @never_loses("V")
     pub fn remove(mut self, key: view K) -> Option<V> {
@@ -838,6 +904,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.erase(seat, hash)
         Some(move value)
     }
+
     @lang("Map.retain")
     pub fn retain(mut self, keep: fn(K, V) -> bool) {
         var at = 0usize
@@ -852,24 +919,28 @@ impl<K: Hash + Eq, V> Map<K, V> {
             at += GROUP
         }
     }
+
     @inline
     pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
         needs Alloc
     {
         change(mut self.get_or_insert(move key, move start))
     }
+
     @never_loses("V")
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
         let Some(seat) = self.look(key) else { return false }
         self.alter(seat, change)
         true
     }
+
     @never_loses("V")
     pub fn reserve(mut self, extra: usize)
         needs Alloc
     {
         if extra > 0 && self.room < self.len + extra { self.widen(self.len + extra) }
     }
+
     pub fn from_iter(move items: Iter<(K, V)>) -> Map<K, V>
         needs Alloc
     {
@@ -1057,17 +1128,21 @@ impl<K> Set<K> {
     pub fn new() -> Set<K> {
         Set { map: Map.new() }
     }
+
     @inline
     pub fn len(self) -> usize {
         self.map.len
     }
+
     @inline
     pub fn is_empty(self) -> bool {
         self.map.len == 0
     }
+
     pub fn iter(self) -> Iter<view K> {
         for k in self.map.keys() { yield k }
     }
+
     @lang("Set.clear")
     @empties
     pub fn clear(mut self) {
@@ -1081,13 +1156,16 @@ impl<K: Hash + Eq> Set<K> {
     {
         self.map.insert(move key, ()).is_none()
     }
+
     pub fn contains(self, key: view K) -> bool {
         self.map.contains(key)
     }
+
     @lang("Set.remove")
     pub fn remove(mut self, key: view K) -> bool {
         self.map.remove(key).is_some()
     }
+
     pub fn from_iter(move items: Iter<K>) -> Set<K>
         needs Alloc
     {
@@ -1095,6 +1173,7 @@ impl<K: Hash + Eq> Set<K> {
         for k in move items { s.insert(move k) }
         s
     }
+
     pub fn union(self, other: Set<K>) -> Set<K>
         needs Alloc
         where K: Clone
@@ -1104,6 +1183,7 @@ impl<K: Hash + Eq> Set<K> {
         for k in other.iter() { if !s.contains(k) { s.insert(k.clone()) } }
         s
     }
+
     pub fn difference(self, other: Set<K>) -> Set<K>
         needs Alloc
         where K: Clone
@@ -1112,17 +1192,21 @@ impl<K: Hash + Eq> Set<K> {
         for k in self.iter() { if !other.contains(k) { s.insert(k.clone()) } }
         s
     }
+
     pub fn contains_all(self, other: Set<K>) -> bool {
         other.len() <= self.len() && other.iter().all(|k| self.contains(k))
     }
+
     pub fn into_iter(move self) -> Iter<K> {
         let Set { map } = move self
         for (k, _) in map.into_iter() { yield k }
     }
+
     @lang("Set.retain")
     pub fn retain(mut self, keep: fn(K) -> bool) {
         self.map.retain(|k, _| keep(k))
     }
+
     pub fn intersect(self, other: Set<K>) -> Set<K>
         needs Alloc
         where K: Clone

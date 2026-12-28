@@ -173,6 +173,7 @@ impl Heap {
     pub fn freeze(mut self) {
         self.fixed = Mark { words: self.words.len, text: self.text.len }
     }
+
     @inline
     pub fn reset(mut self) {
         self.words.truncate(self.fixed.words)
@@ -188,6 +189,7 @@ impl Heap {
         self.text_limit = (1 << 22) + self.text.len * 2
         self.wants_room = false
     }
+
     pub fn spare(mut self) {
         self.is_sparing = true
         self.limit = (1 << 15) + self.words.len * 2
@@ -195,6 +197,7 @@ impl Heap {
         self.window_limit = max(1 << 19, self.words.len * 8 + self.text.len)
         self.wants_room = false
     }
+
     @inline
     pub fn is_full(self) -> bool {
         self.words.len > self.limit || self.text.len > self.text_limit || self.wants_room
@@ -206,6 +209,7 @@ impl Heap {
         let n = self.text.len - from
         self.span(TAG_TEXT, from, n)
     }
+
     @inline
     pub fn span(mut self, tag: u64, from: usize, n: usize) -> u64
         needs Alloc
@@ -213,6 +217,7 @@ impl Heap {
         if n < LONG { return tag << 48 | from as u64 << 12 | n as u64 }
         self.long_span(tag, from, n)
     }
+
     @noinline
     fn long_span(mut self, tag: u64, from: usize, n: usize) -> u64
         needs Alloc
@@ -222,6 +227,7 @@ impl Heap {
         self.words.push(n as u64)
         tag << 48 | at as u64 << 12 | LONG as u64
     }
+
     @inline
     pub fn extent(self, v: u64) -> (usize, usize) {
         let n = v as usize & LONG
@@ -229,6 +235,7 @@ impl Heap {
         if n != LONG { return (at, n) }
         (self.words[at] as usize, self.words[at + 1] as usize)
     }
+
     @inline
     pub fn bytes(self, v: u64) -> [u8] {
         let (at, n) = self.extent(v)
@@ -239,11 +246,14 @@ impl Heap {
             self.window[at - self.shift..at - self.shift + n]
         }
     }
+
     @inline
     pub fn text_len(self, v: u64) -> usize { self.extent(v).1 }
+
     pub fn name(self, from: usize, n: usize) -> u64 {
         TAG_TEXT << 48 | from as u64 << 12 | n as u64
     }
+
     pub fn new_text(mut self, b: [u8]) -> u64
         needs Alloc
     {
@@ -251,6 +261,7 @@ impl Heap {
         self.text.extend(b)
         self.text_value(from)
     }
+
     pub fn copy_text(mut self, v: u64, from: usize, to: usize)
         needs Alloc
     {
@@ -261,12 +272,14 @@ impl Heap {
             self.text.extend_within(at + from, at + to)
         }
     }
+
     pub fn part_of(mut self, v: u64, from: usize, to: usize) -> u64
         needs Alloc
     {
         let (at, _) = self.extent(v)
         self.span(tag(v), at + from, to - from)
     }
+
     pub fn join_texts(mut self, a: u64, b: u64) -> u64
         needs Alloc
     {
@@ -293,10 +306,12 @@ impl Heap {
         self.words.push(digits)
         TAG_LITERAL << 48 | at as u64
     }
+
     @inline
     pub fn to_f64(self, v: u64) -> f64 {
         if is_plain(v) { f64.from_bits(v) } else { f64.from_bits(self.words[place(v)]) }
     }
+
     @inline
     pub fn literal_text(self, v: u64) -> u64 { self.words[place(v) + 1] }
 
@@ -308,6 +323,7 @@ impl Heap {
         self.words[at] = (cap as u64) << 32
         TAG_ARRAY << 48 | OWNED | at as u64
     }
+
     pub fn array_of(mut self, items: [u64]) -> u64
         needs Alloc
     {
@@ -316,6 +332,7 @@ impl Heap {
         self.extend(items)
         TAG_ARRAY << 48 | OWNED | at as u64
     }
+
     @inline
     fn extend(mut self, words: [u64])
         needs Alloc
@@ -326,6 +343,7 @@ impl Heap {
             self.words.extend(words)
         }
     }
+
     pub fn object_of(mut self, pairs: [u64]) -> u64
         needs Alloc
     {
@@ -336,6 +354,7 @@ impl Heap {
         self.extend(pairs)
         TAG_OBJECT << 48 | OWNED | at as u64
     }
+
     pub fn new_object(mut self, cap: usize) -> u64
         needs Alloc
     {
@@ -345,38 +364,50 @@ impl Heap {
         self.words[at + 1] = 0
         TAG_OBJECT << 48 | OWNED | at as u64
     }
+
     @inline
     pub fn len(self, v: u64) -> usize { self.words[place(v)] as u32 as usize }
+
     @inline
     fn cap(self, v: u64) -> usize { (self.words[place(v)] >> 32) as usize }
+
     @inline
     pub fn items(self, v: u64) -> [u64] {
         let at = place(v)
         self.words[at + 1..at + 1 + self.words[at] as u32 as usize]
     }
+
     @inline
     pub fn pairs(self, v: u64) -> [u64] {
         let at = place(v)
         self.words[at + 2..at + 2 + 2 * self.words[at] as u32 as usize]
     }
+
     @inline
     pub fn lend(mut self, at: usize) -> u64 {
         let v = shared(self.words[at])
         self.words[at] = v
         v
     }
+
     @inline
     pub fn item(mut self, v: u64, i: usize) -> u64 { self.lend(place(v) + 1 + i) }
+
     @inline
     pub fn key(self, v: u64, i: usize) -> u64 { self.words[place(v) + 2 + 2 * i] }
+
     @inline
     pub fn value(mut self, v: u64, i: usize) -> u64 { self.lend(place(v) + 3 + 2 * i) }
+
     @inline
     pub fn peek_value(self, v: u64, i: usize) -> u64 { self.words[place(v) + 3 + 2 * i] }
+
     @inline
     pub fn set_item(mut self, v: u64, i: usize, x: u64) { self.words[place(v) + 1 + i] = x }
+
     @inline
     pub fn set_value(mut self, v: u64, i: usize, x: u64) { self.words[place(v) + 3 + 2 * i] = x }
+
     @inline
     pub fn take_item(mut self, v: u64, i: usize) -> u64 {
         let at = place(v) + 1 + i
@@ -384,6 +415,7 @@ impl Heap {
         self.words[at] = NULL
         x
     }
+
     @inline
     pub fn take_value(mut self, v: u64, i: usize) -> u64 {
         let at = place(v) + 3 + 2 * i
@@ -412,12 +444,14 @@ impl Heap {
         }
         tag(v) << 48 | OWNED | at as u64
     }
+
     pub fn own(mut self, v: u64) -> u64
         needs Alloc
     {
         if is_owned(v) { return v }
         self.moved(v, self.len(v))
     }
+
     fn room(mut self, v: u64, extra: usize) -> u64
         needs Alloc
     {
@@ -434,6 +468,7 @@ impl Heap {
         }
         self.moved(v, max(n + extra, 2 * n + 4))
     }
+
     pub fn push(mut self, v: u64, x: u64) -> u64
         needs Alloc
     {
@@ -444,7 +479,9 @@ impl Heap {
         self.words[at] += 1
         v
     }
+
     pub fn drop_last(mut self, v: u64, n: usize) { self.words[place(v)] -= n as u64 }
+
     pub fn append(mut self, a: u64, b: u64) -> u64
         needs Alloc
     {
@@ -458,6 +495,7 @@ impl Heap {
         self.words[at] += m as u64
         a
     }
+
     pub fn slice(mut self, v: u64, from: usize, to: usize) -> u64
         needs Alloc
     {
@@ -468,6 +506,7 @@ impl Heap {
         self.words.extend_within(at + from, at + to)
         TAG_ARRAY << 48 | OWNED | start as u64
     }
+
     pub fn resize(mut self, v: u64, n: usize) -> u64
         needs Alloc
     {
@@ -484,16 +523,19 @@ impl Heap {
         if (a ^ b) as usize & LONG != 0 { return false }
         self.bytes(a) == self.bytes(b)
     }
+
     pub fn find(mut self, v: u64, key: u64) -> usize?
         needs Alloc
     {
         self.find_near(v, key, 0)
     }
+
     @inline
     pub fn is_near(self, v: u64, key: u64, hint: usize) -> bool {
         let at = place(v)
         hint < self.words[at] as u32 as usize && self.words[at + 2 + 2 * hint] == key
     }
+
     pub fn find_near(mut self, v: u64, key: u64, hint: usize) -> usize?
         needs Alloc
     {
@@ -505,12 +547,14 @@ impl Heap {
         }
         None
     }
+
     pub fn find_plain(self, v: u64, key: u64) -> usize? {
         for i in 0..self.len(v) {
             if self.same_text(self.key(v, i), key) { return Some(i) }
         }
         None
     }
+
     fn find_indexed(mut self, v: u64, key: u64) -> usize?
         needs Alloc
     {
@@ -525,15 +569,18 @@ impl Heap {
             i = i + 1 & mask
         }
     }
+
     @inline
     fn slot(self, table: usize, i: usize) -> u32 {
         (self.words[table + 1 + i / 2] >> (i & 1) as u32 * 32) as u32
     }
+
     fn set_slot(mut self, table: usize, i: usize, e: u32) {
         let shift = (i & 1) as u32 * 32
         let at = table + 1 + i / 2
         self.words[at] = self.words[at] & ~(0xffff_ffffu64 << shift) | e as u64 << shift
     }
+
     @noinline
     fn build_index(mut self, v: u64)
         needs Alloc
@@ -546,12 +593,14 @@ impl Heap {
         self.words[place(v) + 1] = table as u64
         for e in 0..n { self.index_entry(table, self.key(v, e), e) }
     }
+
     fn index_entry(mut self, table: usize, key: u64, e: usize) {
         let mask = self.words[table] as usize
         var i = hash_bytes(self.bytes(key)) as usize & mask
         while self.slot(table, i) != EMPTY_SLOT { i = i + 1 & mask }
         self.set_slot(table, i, e as u32)
     }
+
     pub fn add_pair(mut self, v: u64, key: u64, x: u64) -> u64
         needs Alloc
     {
@@ -571,6 +620,7 @@ impl Heap {
         }
         v
     }
+
     pub fn set(mut self, v: u64, key: u64, x: u64) -> u64
         needs Alloc
     {
@@ -581,11 +631,13 @@ impl Heap {
         }
         self.add_pair(v, key, x)
     }
+
     pub fn get(mut self, v: u64, key: u64) -> u64
         needs Alloc
     {
         if self.find(v, key) is Some(i) { self.value(v, i) } else { NULL }
     }
+
     pub fn remove_at(mut self, v: u64, i: usize) -> u64
         needs Alloc
     {
@@ -628,6 +680,7 @@ impl Heap {
         keys.sort_by(|a, b| self.bytes(a).cmp(self.bytes(b)))
         keys
     }
+
     pub fn order_of_keys(self, v: u64) -> Vec<u32>
         needs Alloc
     {
@@ -679,6 +732,7 @@ impl Heap {
             _ => 0
         }
     }
+
     pub fn order(self, v: u64, depth: u32) -> u64 { rank(v) as u64 << 61 | self.payload(v, depth) }
 
     pub fn is_told(self, v: u64) -> bool {
@@ -701,6 +755,7 @@ impl Heap {
         if x == y { return Equal }
         if x != x { Less } else { Greater }
     }
+
     pub fn compare(self, a: u64, b: u64, depth: u32) -> Ordering
         needs Alloc
         fails TooDeep
@@ -745,6 +800,7 @@ impl Heap {
             }
         }
     }
+
     pub fn equal(mut self, a: u64, b: u64, depth: u32) -> bool
         needs Alloc
         fails TooDeep
@@ -807,11 +863,13 @@ fn decimal(t: [u8]) -> Decimal {
 impl Decimal {
     fn len(self) -> usize { self.digits.len - (self.whole < self.digits.len) as usize }
     fn at(self, i: usize) -> u8 { self.digits[if i < self.whole { i } else { i + 1 }] }
+
     fn lead(self) -> usize {
         var i = 0usize
         while i < self.len() && self.at(i) == b'0' { i += 1 }
         i
     }
+
     fn magnitude(self) -> i64 { self.whole as i64 - self.lead() as i64 + self.exponent }
 }
 

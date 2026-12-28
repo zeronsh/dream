@@ -15,11 +15,13 @@ impl Lines {
     fn name(mut self, move title: String) { self.title = move title }
     fn keep(mut self, move last: Vec<u8>) { self.last = Some(move last) }
     fn shorten(mut self) -> usize { if self.list.pop() is Some(s) { s.len } else { 0 } }
+
     fn all_of_it(mut self, move title: String) {
         self.name(move title)
         self.shorten()
         self.clear()
     }
+
     fn into_title(move self) -> String { move self.title }
 }
 

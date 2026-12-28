@@ -52,6 +52,7 @@ struct Stats { count: u64 = 0, max_ms: u32 = 0 }
 impl Stats {
     const LIMIT: u32 = 100
     fn new() -> Stats { Stats { count: 1 } }
+
     fn add(mut self, ms: u32) {
         self.count += 1
         self.max_ms = max(self.max_ms, min(ms, Self.LIMIT))

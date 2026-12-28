@@ -286,10 +286,13 @@ pub linear struct Window {
 pub service Screen {
     fn open(wish: Wish = Wish {}) -> Window
         fails ScreenError
+
     fn close(move window: Window)
+
     fn next(window: Window) -> Event
         needs Alloc
         fails Cancelled
+
     fn state(window: Window) -> State
     fn ask_frame(window: Window)
     fn set_title(window: Window, title: str)
@@ -302,18 +305,24 @@ pub service Screen {
     fn pop_up(window: Window, at: Place, choices: [Choice])
     fn describe(window: Window, nodes: [Node])
     fn copy(clip: Clip, to: Board = Shared)
+
     fn paste(from: Board = Shared) -> Clip
         needs Alloc
+
     fn take_drops(window: Window, takes: bool)
     fn drag(window: Window, clip: Clip)
+
     fn ask(window: Window, question: str, about: str, answers: [str]) -> usize
         fails Cancelled
+
     fn pick_files(window: Window, pick: Pick = Pick {}) -> Vec<String>
         needs Alloc
         fails Cancelled
+
     fn pick_place(window: Window, name: str = "") -> String?
         needs Alloc
         fails Cancelled
+
     @raw
     fn surface(window: Window) -> ptr<u8>
 }
@@ -329,6 +338,7 @@ pub struct Waiting {
 
 impl Waiting {
     pub fn is_empty(self) -> bool { self.taken == self.events.len && self.frame is None }
+
     pub fn add(mut self, move event: Event)
         needs Alloc
     {
@@ -454,6 +464,7 @@ impl Screen for SystemScreen {
         if on_windows() { return window_at(winscreen.open(self.desk(), wish)?) }
         fail NoScreen
     }
+
     fn close(self, move window: Window)
         needs Foreign
     {
@@ -470,6 +481,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn next(self, window: Window) -> Event
         needs Alloc
         fails Cancelled
@@ -483,6 +495,7 @@ impl Screen for SystemScreen {
         if on_windows() { return winscreen.next(pane_of(window))? }
         no_screen()
     }
+
     fn state(self, window: Window) -> State
         needs Foreign
     {
@@ -498,6 +511,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn ask_frame(self, window: Window)
         needs Foreign
     {
@@ -513,6 +527,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn set_title(self, window: Window, title: str)
         needs Foreign
     {
@@ -528,6 +543,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn set_size(self, window: Window, size: Size)
         needs Foreign
     {
@@ -543,6 +559,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn set_full(self, window: Window, full: bool)
         needs Foreign
     {
@@ -558,11 +575,13 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn set_unsaved(self, window: Window, unsaved: bool)
         needs Foreign
     {
         if has_appkit() { appkit.set_unsaved(pane_of(window), unsaved) }
     }
+
     fn set_cursor(self, window: Window, cursor: Cursor)
         needs Foreign
     {
@@ -578,6 +597,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn take_text(self, window: Window, caret: Area?)
         needs Foreign
     {
@@ -593,6 +613,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn set_menus(self, menus: [Menu])
         needs Foreign
     {
@@ -608,6 +629,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn pop_up(self, window: Window, at: Place, choices: [Choice])
         needs Foreign
     {
@@ -623,11 +645,13 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn describe(self, window: Window, nodes: [Node])
         needs Foreign
     {
         if has_appkit() { appkit.describe(pane_of(window), nodes) }
     }
+
     fn copy(self, clip: Clip, to: Board)
         needs Foreign
     {
@@ -643,6 +667,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn paste(self, from: Board) -> Clip
         needs Alloc, Foreign
     {
@@ -658,6 +683,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn take_drops(self, window: Window, takes: bool)
         needs Foreign
     {
@@ -673,6 +699,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn drag(self, window: Window, clip: Clip)
         needs Foreign
     {
@@ -688,6 +715,7 @@ impl Screen for SystemScreen {
             no_screen()
         }
     }
+
     fn ask(self, window: Window, question: str, about: str, answers: [str]) -> usize
         needs Foreign
         fails Cancelled
@@ -698,6 +726,7 @@ impl Screen for SystemScreen {
         if on_android() { return androidscreen.ask(pane_of(window), question, about, answers)? }
         no_screen()
     }
+
     fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
         needs Alloc, Foreign
         fails Cancelled
@@ -708,6 +737,7 @@ impl Screen for SystemScreen {
         if on_android() { return [] }
         no_screen()
     }
+
     fn pick_place(self, window: Window, name: str) -> String?
         needs Alloc, Foreign
         fails Cancelled
@@ -718,6 +748,7 @@ impl Screen for SystemScreen {
         if on_android() { return None }
         no_screen()
     }
+
     fn surface(self, window: Window) -> ptr<u8> {
         if has_appkit() {
             appkit.surface(pane_of(window))
@@ -770,8 +801,10 @@ impl FakeScreen {
         room.store(Room {})
         FakeScreen { room }
     }
+
     pub fn handler(self) -> FakeScreenHandler { FakeScreenHandler { screen: self } }
     fn heap(self) -> usize { addr_of(self.room.place().heap).address() }
+
     fn sheet(self, number: usize) -> ptr<Sheet>
         ensures lasting(result, 1)
     {
@@ -779,15 +812,18 @@ impl FakeScreen {
         if number == 0 || number > all.len { panic("there is no window {number}") }
         all[number - 1]
     }
+
     pub fn count(self) -> usize {
         self.room.peek().sheets.iter().filter(|s| s.peek().is_open).count()
     }
+
     pub fn send(self, number: usize, event: Event) {
         let sheet = self.sheet(number)
         if !sheet.peek().is_open { return }
         provide Alloc = in_heap(self.heap())
         sheet.change(|mut s| s.waiting.add(event.clone()))
     }
+
     pub fn type_text(self, number: usize, text: str) {
         provide Alloc = Arena {}
         for c in text.chars() {
@@ -796,15 +832,18 @@ impl FakeScreen {
             self.send(number, Up(Press { key: Char(c) }))
         }
     }
+
     pub fn click(self, number: usize, at: Place) {
         self.send(number, Moved { at, held: Held {} })
         self.send(number, Pushed { at, button: Main, clicks: 1, held: Held {} })
         self.send(number, Released { at, button: Main, held: Held {} })
     }
+
     pub fn resize(self, number: usize, size: Size) {
         let state = State { size, ..self.sheet(number).peek().waiting.state }
         self.send(number, Changed(state))
     }
+
     pub fn tick(self, number: usize) -> bool
         needs Io
     {
@@ -815,22 +854,27 @@ impl FakeScreen {
         self.send(number, Frame(Frame { shown_at: Io.now().after(every), every }))
         true
     }
+
     pub fn will_answer(self, answer: usize) {
         provide Alloc = in_heap(self.heap())
         self.room.change(|mut r| r.answers.push(answer))
     }
+
     pub fn will_pick(self, files: [str]) {
         provide Alloc = in_heap(self.heap())
         self.room.change(|mut r| r.files = files.iter().map(|f| f.to_string()).collect())
     }
+
     pub fn title(self, number: usize) -> String
         needs Alloc
     {
         self.sheet(number).peek().title.to_string()
     }
+
     pub fn takes_text(self, number: usize) -> bool { self.sheet(number).peek().takes_text }
     pub fn is_unsaved(self, number: usize) -> bool { self.sheet(number).peek().is_unsaved }
     pub fn cursor(self, number: usize) -> Cursor { self.sheet(number).peek().cursor }
+
     pub fn told(self, number: usize) -> Vec<String>
         needs Alloc
     {
@@ -854,9 +898,11 @@ impl Screen for FakeScreenHandler {
         self.screen.room.change(|mut r| r.sheets.push(at))
         window_at(at.address())
     }
+
     fn close(self, move window: Window) {
         int_to_ptr<Sheet>(end_of(move window)).change(|mut s| s.is_open = false)
     }
+
     fn next(self, window: Window) -> Event
         needs Alloc, Io
         fails Cancelled
@@ -865,47 +911,60 @@ impl Screen for FakeScreenHandler {
         let waiting = int_to_ptr<Waiting>(addr_of(sheet_of(window).place().waiting).address())
         wait_for(waiting, self.screen.heap())?
     }
+
     fn state(self, window: Window) -> State { sheet_of(window).peek().waiting.state }
     fn ask_frame(self, window: Window) { sheet_of(window).change(|mut s| s.wants_frame = true) }
+
     fn set_title(self, window: Window, title: str) {
         provide Alloc = in_heap(self.screen.heap())
         sheet_of(window).change(|mut s| s.title = title.to_string())
     }
+
     fn set_size(self, window: Window, size: Size) {
         provide Alloc = in_heap(self.screen.heap())
         sheet_of(window).change(|mut s| s.waiting.add(Changed(State { size, ..s.waiting.state })))
     }
+
     fn set_full(self, window: Window, full: bool) {
         provide Alloc = in_heap(self.screen.heap())
         sheet_of(window)
             .change(|mut s| s.waiting.add(Changed(State { is_full: full, ..s.waiting.state })))
     }
+
     fn set_unsaved(self, window: Window, unsaved: bool) {
         sheet_of(window).change(|mut s| s.is_unsaved = unsaved)
     }
+
     fn set_cursor(self, window: Window, cursor: Cursor) {
         sheet_of(window).change(|mut s| s.cursor = cursor)
     }
+
     fn take_text(self, window: Window, caret: Area?) {
         sheet_of(window).change(|mut s| s.takes_text = caret is Some(_))
     }
+
     fn set_menus(self, menus: [Menu]) {}
     fn pop_up(self, window: Window, at: Place, choices: [Choice]) {}
+
     fn describe(self, window: Window, nodes: [Node]) {
         provide Alloc = in_heap(self.screen.heap())
         sheet_of(window).change(|mut s| s.told = nodes.iter().map(|n| told(n)).collect())
     }
+
     fn copy(self, clip: Clip, to: Board) {
         provide Alloc = in_heap(self.screen.heap())
         self.screen.room.change(|mut r| r.clip = clip.clone())
     }
+
     fn paste(self, from: Board) -> Clip
         needs Alloc
     {
         self.screen.room.peek().clip.clone()
     }
+
     fn take_drops(self, window: Window, takes: bool) {}
     fn drag(self, window: Window, clip: Clip) {}
+
     fn ask(self, window: Window, question: str, about: str, answers: [str]) -> usize
         fails Cancelled
     {
@@ -913,12 +972,14 @@ impl Screen for FakeScreenHandler {
         if known == 0 { panic("nobody answers the question {question:?}") }
         self.screen.room.change(|mut r| r.answers.remove(0))
     }
+
     fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
         needs Alloc
         fails Cancelled
     {
         self.screen.room.peek().files.clone()
     }
+
     fn pick_place(self, window: Window, name: str) -> String?
         needs Alloc
         fails Cancelled
@@ -928,6 +989,7 @@ impl Screen for FakeScreenHandler {
             None => None
         }
     }
+
     fn surface(self, window: Window) -> ptr<u8> { panic("a made up window has no surface") }
 }
 

@@ -1,9 +1,11 @@
 trait Sized {
     ghost fn weight(self) -> i64
 }
+
 trait Steps {
     ghost fn steps(self, n: usize) -> i64
 }
+
 trait Both {
     ghost fn one(self) -> i64 { self.two() + 1 }
     ghost fn two(self) -> i64
@@ -19,9 +21,11 @@ ghost fn again<A: Sized>(a: A) -> i64 { a.weight() + 1 }
 impl Sized for Leaf {
     ghost fn weight(self) -> i64 { again(self) }
 }
+
 impl<A: Sized> Sized for Same<A> {
     ghost fn weight(self) -> i64 { self.a.weight() }
 }
+
 impl Sized for Grows {
     ghost fn weight(self) -> i64 { again(Same { a: self }) }
 }

@@ -23,6 +23,7 @@ impl Pile {
         if self.runs > 100 { return }
         self.run_as(3, what)
     }
+
     fn run_as<T: Display>(mut self, by: usize, what: T)
         needs Tell
     {
@@ -40,6 +41,7 @@ impl Pile {
         }
         self.runs += 1
     }
+
     fn within(mut self, by: usize)
         needs Tell
     {
@@ -52,6 +54,7 @@ impl Pile {
         twice(2)
         self.runs += 1
     }
+
     fn held(mut self, by: usize)
         needs Tell
     {
@@ -62,6 +65,7 @@ impl Pile {
         if some is Some(f) { f(2) }
         self.runs += 1
     }
+
     fn cleared(mut self, by: usize)
         needs Tell
     {

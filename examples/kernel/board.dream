@@ -4,7 +4,9 @@ use virtio.Net
 pub trait Board {
     fn now(self) -> u64
     fn wake_after(self, nanos: u64)
+
     @parallel
     fn answer(self, mut lines: Lines from (self, tick, packet), tick: fn(), packet: fn())
+
     fn find_net(self) -> Option<Net>
 }

@@ -10,6 +10,7 @@ fn deep(n: usize, mut f: fn() -> usize) -> usize {
 }
 
 fn twice(mut f: fn() -> usize) -> usize { f() + f() }
+
 @noinline
 fn once_only(f: once fn() -> usize) -> usize { f() }
 

@@ -18,6 +18,7 @@ impl Random {
         self.state ^= self.state << 5
         (self.state >> 8) as f32 * 0.000000059604645
     }
+
     fn around(mut self, width: f32) -> f32 { (self.unit() * 2.0 - 1.0) * width }
 }
 

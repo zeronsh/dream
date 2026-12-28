@@ -182,19 +182,23 @@ impl Pattern for Regex {
             }
         }
     }
+
     fn find_in(self, text: str) -> Option<(usize, usize)> {
         whole(text, self.find_from(text, 0)?)
     }
+
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
         var last: Option<(usize, usize)> = None
         for found in self.matches_in(text) { last = Some(found) }
         whole(text, last?)
     }
+
     fn prefix_len(self, text: str) -> Option<usize> {
         let n = self.run_forward(str_bytes(text), 0, 1, false)?
         assert text.is_boundary(n)
         Some(n)
     }
+
     fn suffix_len(self, text: str) -> Option<usize> {
         let start = self.suffix_from(text, 0) else { return None }
         assert start <= text.len && text.is_boundary(start)
@@ -358,21 +362,26 @@ impl Reader {
     comptime fn peek(self) -> char {
         if self.at < self.chars.len { self.chars[self.at] } else { '\0' }
     }
+
     comptime fn done(self) -> bool { self.at >= self.chars.len }
+
     comptime fn eat(mut self, c: char) -> bool {
         if self.done() || self.chars[self.at] != c { return false }
         self.at += 1
         true
     }
+
     comptime fn error(self, msg: str, from: usize) -> MacroError {
         let offset =
             |to: usize| self.chars[..min(to, self.chars.len)].iter().map(|c| c.utf8_len()).sum()
         MacroError { msg, span: self.span.part(offset(from), offset(max(self.at, from + 1))) }
     }
+
     comptime fn part(mut self, p: Part) -> usize {
         self.parts.push(p)
         self.parts.len - 1
     }
+
     comptime fn set(mut self, move ranges: Vec<(u32, u32)>, flags: Flags) -> usize {
         self.sets.push(if flags.fold { folded(ranges) } else { ranges })
         self.part(Part.Set(self.sets.len - 1))
@@ -477,6 +486,7 @@ impl Reader {
         self.at = start
         None
     }
+
     comptime fn number(mut self) -> Option<usize> {
         if self.done() || !self.peek().is_digit() { return None }
         var n = 0usize
@@ -586,6 +596,7 @@ impl Reader {
             }
         }
     }
+
     comptime fn number_escape(mut self, c: char, from: usize) -> u32
         fails MacroError
     {
@@ -643,6 +654,7 @@ impl Reader {
         let set = if fold { folded(ranges) } else { tidy(move ranges) }
         if negated { inverted(set) } else { set }
     }
+
     comptime fn class_member(mut self) -> Vec<(u32, u32)>
         fails MacroError
     {
@@ -652,6 +664,7 @@ impl Reader {
         if c != '\\' { return just(c as u32) }
         if self.eat('b') { just(8) } else { self.escape(from)? }
     }
+
     comptime fn named_class(mut self) -> Option<Vec<(u32, u32)>> {
         if self.at + 1 >= self.chars.len ||
             self.chars[self.at] != '[' ||
@@ -745,13 +758,16 @@ impl Nfa {
         self.nodes.push(n)
         self.nodes.len - 1
     }
+
     comptime fn bytes(mut self, move ranges: Vec<(u32, u32)>, next: usize) -> usize {
         self.sets.push(move ranges)
         self.node(Node.Bytes(self.sets.len - 1, next))
     }
+
     comptime fn choice(mut self, again: usize, leave: usize, lazy: bool) -> usize {
         self.node(if lazy { Node.Split(leave, again) } else { Node.Split(again, leave) })
     }
+
     comptime fn add(mut self, pattern: Reader, part: usize, next: usize) -> usize {
         if self.nodes.len > 20000 { return next }
         match pattern.parts[part] {
@@ -790,6 +806,7 @@ impl Nfa {
             }
         }
     }
+
     comptime fn set(mut self, ranges: [(u32, u32)], next: usize) -> usize {
         var single: Vec<(u32, u32)> = []
         var longer: Vec<Vec<(u32, u32)>> = []
@@ -875,6 +892,7 @@ impl Alphabet {
         let count = sample.len
         Alphabet { class: move class, count, sample: move sample }
     }
+
     comptime fn leaving(self, row: [usize], state: usize) -> Vec<(u32, u32)> {
         var out: Vec<(u32, u32)> = []
         for i in 0..self.count {
@@ -930,6 +948,7 @@ impl Closure {
         self.list.clear()
         self.matched = false
     }
+
     comptime fn enter(mut self, nfa: Nfa, from: usize) -> Option<usize> {
         var node = from
         while self.exploring[node] == self.round {
@@ -940,6 +959,7 @@ impl Closure {
         self.seen[node] = self.round
         Some(node)
     }
+
     comptime fn follow(mut self, nfa: Nfa, from: usize) {
         let node = self.enter(nfa, from) else { return }
         match nfa.nodes[node] {
@@ -956,6 +976,7 @@ impl Closure {
             _ => self.list.push(node)
         }
     }
+
     comptime fn settle(mut self, nfa: Nfa, from: usize, before: u32, after: u32, first: bool) {
         if self.matched && first { return }
         let node = self.enter(nfa, from) else { return }
@@ -981,6 +1002,7 @@ impl Closure {
             Bytes(_, _) => self.list.push(node)
         }
     }
+
     comptime fn arrive(mut self, nfa: Nfa, node: usize) {
         if !nfa.looks {
             self.follow(nfa, node)
@@ -1144,11 +1166,13 @@ impl Dense {
         for row in self.starts { out.starts.push(through(row, block)) }
         out
     }
+
     comptime fn resting(self) -> Option<usize> {
         let first = self.starts[0].as_slice()
         let s = first[0]
         if s == 0 || self.accepts[s] || first.iter().any(|x| x != s) { None } else { Some(s) }
     }
+
     comptime fn code(self, resting: Option<usize>, span: Span) -> Code
         fails MacroError
     {

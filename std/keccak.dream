@@ -11,10 +11,13 @@ pub trait Lane: Copy {
 impl Lane for u64 {
     @inline
     fn both(self, other: u64) -> u64 { self ^ other }
+
     @inline
     fn mixed(self, next: u64, last: u64) -> u64 { self ^ ~next & last }
+
     @inline
     fn turned(self, by: u32) -> u64 { self.rotate_left(by) }
+
     @inline
     fn with(self, bits: u64) -> u64 { self ^ bits }
 }
@@ -22,12 +25,15 @@ impl Lane for u64 {
 impl Lane for Simd<u64, 4> {
     @inline
     fn both(self, other: Simd<u64, 4>) -> Simd<u64, 4> { self ^ other }
+
     @inline
     fn mixed(self, next: Simd<u64, 4>, last: Simd<u64, 4>) -> Simd<u64, 4> {
         self ^ last.and_not(next)
     }
+
     @inline
     fn turned(self, by: u32) -> Simd<u64, 4> { self << by | self >> 64 - by }
+
     @inline
     fn with(self, bits: u64) -> Simd<u64, 4> { self ^ Simd.splat(bits) }
 }
@@ -154,6 +160,7 @@ impl Sponge {
     {
         Sponge { state: [0; 25], rate, at: 0 }
     }
+
     pub fn add(mut self, bytes: [u8]) {
         var done = 0usize
         while self.at % 8 == 0 && bytes.len - done >= 8 {
@@ -174,6 +181,7 @@ impl Sponge {
             self.at += 1
         }
     }
+
     fn end(mut self, mark: u8) {
         if self.at == self.rate {
             permute(mut self.state)
@@ -183,6 +191,7 @@ impl Sponge {
         self.state[(self.rate - 1) / 8] ^= 0x80 << ((self.rate - 1) % 8 * 8) as u32
         self.at = self.rate
     }
+
     pub fn take(mut self, mut into: [u8]) {
         var done = 0usize
         while self.at % 8 == 0 && into.len - done >= 8 {

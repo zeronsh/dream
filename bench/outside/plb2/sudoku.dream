@@ -57,6 +57,7 @@ impl Board {
         }
         best
     }
+
     fn revert(mut self, aux: Matrix, r: usize) {
         for c in aux.c[r] { self.sc[c as usize] &= 0x7f }
         for c in aux.c[r] {

@@ -17,51 +17,63 @@ impl<T> [T] {
     pub fn prefetch(self, index: usize) {
         prefetch(slice_ptr(self).add(index))
     }
+
     @inline
     pub fn is_empty(self) -> bool
         ensures result == (self.len == 0)
     {
         self.len == 0
     }
+
     @inline
     pub fn at(self, index: usize) -> Option<view T>
         ensures result is Some(_) implies index < self.len
     {
         if index < self.len { Some(self[index]) } else { None }
     }
+
     @inline
     pub fn at_mut(mut self, index: usize) -> Option<mut T> {
         if index < self.len { Some(mut self[index]) } else { None }
     }
+
     @inline
     pub fn first(self) -> Option<view T> {
         self.at(0)
     }
+
     @inline
     pub fn first_mut(mut self) -> Option<mut T> {
         self.at_mut(0)
     }
+
     @inline
     pub fn last(self) -> Option<view T> {
         if self.len == 0 { None } else { Some(self[self.len - 1]) }
     }
+
     @inline
     pub fn last_mut(mut self) -> Option<mut T> {
         if self.len == 0 { None } else { Some(mut self[self.len - 1]) }
     }
+
     pub fn split_first(self) -> Option<(view T, [T])> {
         if self.len == 0 { None } else { Some((self[0], self[1..])) }
     }
+
     pub fn split_last(self) -> Option<(view T, [T])> {
         if self.len == 0 { None } else { Some((self[self.len - 1], self[..self.len - 1])) }
     }
+
     pub fn iter(self) -> Iter<view T> {
         for x in self { yield x }
     }
+
     @inline
     pub fn iter_mut(mut self) -> Iter<mut T> {
         for mut x in mut self { yield x }
     }
+
     pub fn rev(self) -> Iter<view T> {
         var i = self.len
         while i > 0
@@ -71,6 +83,7 @@ impl<T> [T] {
             yield self[i]
         }
     }
+
     @checked
     pub fn windows(self, size: usize) -> Iter<[T]>
         requires size > 0
@@ -79,6 +92,7 @@ impl<T> [T] {
             for i in 0..self.len - size + 1 { yield self[i..i + size] }
         }
     }
+
     @checked
     pub fn chunks(self, size: usize) -> Iter<[T]>
         requires size > 0
@@ -90,6 +104,7 @@ impl<T> [T] {
             at = end
         }
     }
+
     @inline
     @checked
     pub fn split_at(self, index: usize) -> ([T], [T])
@@ -97,6 +112,7 @@ impl<T> [T] {
     {
         (self[..index], self[index..])
     }
+
     @inline
     pub fn split_at_mut(mut self, index: usize) -> (mut [T], mut [T])
         requires index <= self.len
@@ -104,6 +120,7 @@ impl<T> [T] {
         let p = slice_ptr(self)
         (mut mut_slice_from_raw(p, index), mut mut_slice_from_raw(p.add(index), self.len - index))
     }
+
     @inline
     pub fn split_change<R>(mut self, index: usize, f: once fn(mut [T], mut [T]) -> R) -> R
         requires index <= self.len
@@ -111,6 +128,7 @@ impl<T> [T] {
         let (mut low, mut high) = self.split_at_mut(index)
         f(mut low, mut high)
     }
+
     pub fn split_by(self, separates: fn(T) -> bool) -> Iter<[T]> {
         var start = 0usize
         for i in 0..self.len {
@@ -121,6 +139,7 @@ impl<T> [T] {
         }
         yield self[start..]
     }
+
     pub fn split(self, separator: T, limit: usize = usize.MAX) -> Iter<[T]> from self
         where T: Eq
     {
@@ -134,33 +153,39 @@ impl<T> [T] {
         }
         yield self[start..]
     }
+
     pub fn split_once(self, separator: T) -> Option<([T], [T])> from self
         where T: Eq
     {
         let i = self.find(separator)?
         Some((self[..i], self[i + 1..]))
     }
+
     pub fn rsplit_once(self, separator: T) -> Option<([T], [T])> from self
         where T: Eq
     {
         let i = self.rfind(separator)?
         Some((self[..i], self[i + 1..]))
     }
+
     pub fn strip_prefix(self, prefix: [T]) -> Option<[T]> from self
         where T: Eq
     {
         if self.starts_with(prefix) { Some(self[prefix.len..]) } else { None }
     }
+
     pub fn strip_suffix(self, suffix: [T]) -> Option<[T]> from self
         where T: Eq
     {
         if self.ends_with(suffix) { Some(self[..self.len - suffix.len]) } else { None }
     }
+
     pub fn contains(self, wanted: T) -> bool
         where T: Eq
     {
         wanted.first_place(self) < self.len
     }
+
     @inline
     pub fn find(self, wanted: T) -> Option<usize>
         where T: Eq
@@ -174,6 +199,7 @@ impl<T> [T] {
             None
         }
     }
+
     pub fn rfind(self, wanted: T) -> Option<usize>
         where T: Eq
         ensures result is Some(i) implies i < self.len && self[i] == wanted
@@ -181,21 +207,25 @@ impl<T> [T] {
         let end = wanted.end_of_last_place(self)
         if end > 0 && self[end - 1] == wanted { Some(end - 1) } else { None }
     }
+
     pub fn count(self, wanted: T) -> usize
         where T: Eq
     {
         wanted.count_places(self)
     }
+
     pub fn starts_with(self, prefix: [T]) -> bool
         where T: Eq
     {
         prefix.len <= self.len && self[..prefix.len] == prefix
     }
+
     pub fn ends_with(self, suffix: [T]) -> bool
         where T: Eq
     {
         suffix.len <= self.len && self[self.len - suffix.len..] == suffix
     }
+
     @lang("Slice.to_vec")
     pub fn to_vec(self) -> Vec<T>
         needs Alloc
@@ -206,6 +236,7 @@ impl<T> [T] {
         v.ptr.copy_from(slice_ptr(self), self.len)
         v
     }
+
     pub fn clone_all(self) -> Vec<T>
         needs Alloc
         where T: Clone
@@ -215,6 +246,7 @@ impl<T> [T] {
         for i in 0..self.len { v.ptr.add(i).store(self[i].clone()) }
         v
     }
+
     pub fn concat(self, other: [T]) -> Vec<T>
         needs Alloc
         where T: Copy
@@ -225,6 +257,7 @@ impl<T> [T] {
         v.ptr.add(self.len).copy_from(slice_ptr(other), other.len)
         v
     }
+
     pub fn repeat(self, count: usize) -> Vec<T>
         needs Alloc
         where T: Copy
@@ -233,6 +266,7 @@ impl<T> [T] {
         for _ in 0..count { v.extend(self) }
         v
     }
+
     @inline
     @checked
     @never_loses("T")
@@ -247,16 +281,19 @@ impl<T> [T] {
         p.add(j).store(move held)
         assume permutation(old(self), self)
     }
+
     pub fn reverse(mut self) {
         let n = self.len
         for i in 0..n / 2 { self.swap(i, n - 1 - i) }
     }
+
     pub fn fill(mut self, value: T)
         where T: Copy
     {
         let p = slice_ptr(self)
         for i in 0..self.len { p.add(i).store(value) }
     }
+
     @checked
     pub fn copy_from(mut self, from: [T])
         where T: Copy
@@ -264,6 +301,7 @@ impl<T> [T] {
     {
         slice_ptr(self).copy_from(slice_ptr(from), self.len)
     }
+
     @checked
     pub fn copy_within(mut self, from: Range<usize>, to: usize)
         where T: Copy
@@ -273,12 +311,14 @@ impl<T> [T] {
         let p = slice_ptr(self)
         p.add(to).move_from(p.add(from.start), from.end - from.start)
     }
+
     @checked
     pub fn rotate_right(mut self, count: usize)
         requires count <= self.len
     {
         self.rotate_left(self.len - count)
     }
+
     @checked
     pub fn rotate_left(mut self, count: usize)
         requires count <= self.len
@@ -314,6 +354,7 @@ impl [u8] {
         if size == 0 || self.len % size != 0 || p.address() % align_of<T>() != 0 { return None }
         Some(slice_from_raw<T>(ptr_cast<u8, T>(p), self.len / size))
     }
+
     @inline
     @checked
     pub fn read<T: Plain>(self, at: usize) -> T
@@ -321,6 +362,7 @@ impl [u8] {
     {
         loose_cast<u8, T>(slice_ptr(self).add(at)).load()
     }
+
     @inline
     @checked
     pub fn write<T: Plain>(mut self, at: usize, value: T)
@@ -328,6 +370,7 @@ impl [u8] {
     {
         loose_cast<u8, T>(slice_ptr(self).add(at)).store(value)
     }
+
     @inline
     @checked
     pub fn read_be<T: Int + Plain>(self, at: usize) -> T
@@ -335,6 +378,7 @@ impl [u8] {
     {
         self.read<T>(at).swap_bytes()
     }
+
     @inline
     @checked
     pub fn write_be<T: Int + Plain>(mut self, at: usize, value: T)
@@ -342,6 +386,7 @@ impl [u8] {
     {
         self.write(at, value.swap_bytes())
     }
+
     @inline
     pub fn read_padded(self, at: usize) -> u64 {
         if self.len >= 8 && at <= self.len - 8 { self.read<u64>(at) } else { last_bytes(self, at) }

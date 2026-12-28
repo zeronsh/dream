@@ -9,6 +9,7 @@ impl Table {
     fn two(self) -> (view Box, i32) { (self.all[0], 1) }
     fn may(self) -> view Box? { self.all.first() }
     fn each(self) -> Iter<view Box> { for b in self.all { yield b } }
+
     fn pairs(self) -> Vec<(i32, view Box)>
         needs Alloc
     {

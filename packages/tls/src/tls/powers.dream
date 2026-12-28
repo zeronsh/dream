@@ -347,6 +347,7 @@ impl Powers {
             _ => product<10>(self, mut x, by)
         }
     }
+
     fn reduced(self, x: Digits, n: [u64], mut into: [u64]) {
         let over = words_of(x, mut into)
         below(mut into, over, n)
@@ -364,12 +365,14 @@ impl Powers {
         }
         self.reduced(y, n, mut into)
     }
+
     @internal
     pub fn entered(self, x: [u64]) -> Digits {
         var y = digits_of(x, 0, 80)
         self.multiply(mut y, self.square)
         y
     }
+
     @internal
     pub fn times(self, x: [u64], by: Digits, n: [u64], mut into: [u64]) {
         var y = digits_of(x, 0, 80)

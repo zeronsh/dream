@@ -30,6 +30,7 @@ struct Maker { make: move fn() -> String }
 
 impl Maker {
     fn length(self) -> usize { (self.make)().len }
+
     fn length_by_name(self) -> usize {
         let made = (self.make)()
         made.len

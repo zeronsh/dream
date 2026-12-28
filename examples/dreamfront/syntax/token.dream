@@ -159,18 +159,22 @@ impl Kind {
     pub fn code(self) -> usize {
         self as usize
     }
+
     @inline
     pub fn is_keyword(self) -> bool {
         self as u32 < KEYWORD_COUNT
     }
+
     @inline
     pub fn is_open(self) -> bool {
         self == LParen || self == LBracket || self == LBrace
     }
+
     @inline
     pub fn is_close(self) -> bool {
         self == RParen || self == RBracket || self == RBrace
     }
+
     pub fn closer(self) -> Kind {
         match self {
             LParen => RParen
@@ -178,6 +182,7 @@ impl Kind {
             _ => RBrace
         }
     }
+
     pub fn text(self) -> str {
         TEXTS[self as usize]
     }
@@ -202,10 +207,12 @@ impl Token {
     pub fn span(self) -> Span {
         Span { lo: self.lo, hi: self.hi }
     }
+
     @inline
     pub fn name(self) -> Symbol {
         Symbol { id: self.value }
     }
+
     @inline
     pub fn closing(self) -> usize {
         self.value as usize

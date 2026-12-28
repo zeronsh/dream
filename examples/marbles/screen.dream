@@ -205,11 +205,13 @@ impl Painter {
             started: 0
         }
     }
+
     fn is_free(self) -> bool
         needs Foreign
     {
         self.started - self.finished.peek().state().frames < FRAMES_AT_ONCE
     }
+
     fn draw(mut self, world: World, shown: Shown)
         needs Foreign
     {
@@ -284,6 +286,7 @@ impl App {
             last: 0.0
         })
     }
+
     fn hide(mut self)
         needs Foreign
     {
@@ -295,6 +298,7 @@ impl App {
         away(old.board)
         away(old.window)
     }
+
     fn frame(mut self, clock: view CADisplayLink)
         needs Foreign
     {
@@ -326,6 +330,7 @@ impl App {
         }
         self.shown = Some(shown)
     }
+
     fn active(mut self, yes: bool)
         needs Foreign
     {
@@ -334,6 +339,7 @@ impl App {
             if yes { speaker.start() } else { speaker.stop() }
         }
     }
+
     fn touched(mut self, touches: view NSSet, what: fn(mut World, usize, f32, f32))
         needs Foreign
     {
@@ -350,6 +356,7 @@ impl Link {
         let app = self.app
         addr_of(app).cast<ptr<App>>().load()
     }
+
     fn application(
         self,
         application: view UIApplication,
@@ -364,6 +371,7 @@ impl Link {
         made.setDelegateClass(self.app().peek().delegate)
         made.give_up()
     }
+
     fn scene(
         self,
         scene: view UIWindowScene,
@@ -377,43 +385,52 @@ impl Link {
             a.show(scene, self)
         })
     }
+
     fn sceneDidBecomeActive(self, scene: view UIWindowScene)
         needs Foreign
     {
         self.app().change(|mut a| a.active(true))
     }
+
     fn sceneWillResignActive(self, scene: view UIWindowScene)
         needs Foreign
     {
         self.app().change(|mut a| a.active(false))
     }
+
     fn sceneDidDisconnect(self, scene: view UIWindowScene)
         needs Foreign
     {
         self.app().change(|mut a| a.hide())
     }
+
     fn prefersStatusBarHidden(self) -> bool { true }
     fn prefersHomeIndicatorAutoHidden(self) -> bool { true }
+
     fn touchesBegan(self, touches: view NSSet, event: view UIEvent?)
         needs Foreign
     {
         self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.touch(id, x, y)))
     }
+
     fn touchesMoved(self, touches: view NSSet, event: view UIEvent?)
         needs Foreign
     {
         self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.drag(id, x, y)))
     }
+
     fn touchesEnded(self, touches: view NSSet, event: view UIEvent?)
         needs Foreign
     {
         self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.lift(id)))
     }
+
     fn touchesCancelled(self, touches: view NSSet, event: view UIEvent?)
         needs Foreign
     {
         self.touchesEnded(touches, event)
     }
+
     fn tick(self, clock: view CADisplayLink)
         needs Foreign
     {

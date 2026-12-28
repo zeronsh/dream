@@ -1,6 +1,7 @@
 service Bag {
     fn put(x: i32)
         needs Alloc
+
     fn total() -> i32
 }
 
@@ -12,6 +13,7 @@ impl Bag for B {
     {
         self.items.push(x)
     }
+
     fn total(self) -> i32 {
         var t = 0
         for x in self.items { t += x }

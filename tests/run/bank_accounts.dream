@@ -9,6 +9,7 @@ struct Bank { accounts: Map<u32, Account>, next: u32 }
 
 impl Bank {
     fn new() -> Bank { Bank { accounts: Map.new(), next: 1 } }
+
     fn open(mut self, owner: str, cents: i64) -> u32
         needs Alloc
     {
@@ -17,12 +18,14 @@ impl Bank {
         self.accounts.insert(id, Account { id, owner: owner.to_string(), cents })
         id
     }
+
     fn balance(self, id: u32) -> i64
         fails BankError
     {
         let a = self.accounts.get(id) else { fail NoAccount(id) }
         a.cents
     }
+
     fn withdraw(mut self, id: u32, cents: i64)
         fails BankError
     {
@@ -30,6 +33,7 @@ impl Bank {
         if have < cents { fail Short { need: cents, have } }
         self.accounts.change(id) |a| { a.cents -= cents }
     }
+
     fn transfer(mut self, from: u32, to: u32, cents: i64)
         fails BankError
     {

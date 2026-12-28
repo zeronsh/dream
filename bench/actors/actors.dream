@@ -19,10 +19,12 @@ impl Account {
             Withdrawn(amount) => self.balance -= amount
         }
     }
+
     pub fn deposit(mut self, amount: u64) -> u64 {
         self.apply(Deposited(amount))
         self.balance
     }
+
     pub fn owns(self) -> u64 { self.balance }
 }
 

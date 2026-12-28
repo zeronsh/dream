@@ -4,15 +4,19 @@ struct Unknown { cell: str }
 
 impl Sheet {
     fn cell(self, r: usize, c: usize) -> Option<str> { self.rows.at(r)?.cells.at(c) }
+
     fn title(self, name: str) -> str from self {
         self.titles.get(name).map(|x| x[0]) else { "none" }
     }
+
     fn last(self) -> Option<str> { self.rows.last()?.cells.last() }
+
     fn first_cells(self) -> Iter<str> {
         for i in 0..self.rows.len {
             if self.rows.at(i) is Some(r) && r.cells.at(0) is Some(c) { yield c }
         }
     }
+
     fn refused(self) -> usize
         fails Unknown
     {

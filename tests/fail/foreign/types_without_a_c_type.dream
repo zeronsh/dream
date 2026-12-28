@@ -10,10 +10,12 @@ enum Shape {
 foreign "x" {
     type Handle
     struct Empty {}
+
     union Bits {
         flag: bool
         byte: u8
     }
+
     struct Named { name: String }
     struct Pair { both: (i32, i32) }
     fn takes_shape(shape: Shape)

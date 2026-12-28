@@ -52,6 +52,7 @@ impl Fields {
         self.total = usize.MAX
         self.far = usize.MAX
     }
+
     @inline
     pub fn split_marked(mut self, page: [u8], marks: Marks, by: Separator, wanted: usize)
         needs Alloc
@@ -62,6 +63,7 @@ impl Fields {
             self.split_at_bytes(marks, wanted)
         }
     }
+
     fn split_at_bytes(mut self, marks: Marks, wanted: usize)
         needs Alloc
     {
@@ -93,6 +95,7 @@ impl Fields {
             bits &= bits -% 1
         }
     }
+
     fn split_at_edges(mut self, page: [u8], marks: Marks, wanted: usize)
         needs Alloc
     {
@@ -129,6 +132,7 @@ impl Fields {
             inside = !inside
         }
     }
+
     pub fn count_marked(mut self, page: [u8], marks: Marks, by: Separator) -> usize {
         if self.complete { return self.count }
         if self.total != usize.MAX { return self.total }
@@ -147,6 +151,7 @@ impl Fields {
         }
         self.total
     }
+
     pub fn seek(mut self, page: [u8], marks: Marks, by: Separator, n: usize) -> Option<Span> {
         if n == self.far { return Some(self.far_span) }
         let (from, end) = (self.scan, self.end)
@@ -185,6 +190,7 @@ impl Fields {
         self.far_span = Span { from: start as u32, to: stop as u32 }
         Some(self.far_span)
     }
+
     @inline
     fn add(mut self, from: usize, to: usize)
         needs Alloc
@@ -197,6 +203,7 @@ impl Fields {
         }
         self.count += 1
     }
+
     pub fn split_to(mut self, page: [u8], how: Splitting, mut patterns: Patterns, wanted: usize)
         needs Alloc
     {
@@ -208,6 +215,7 @@ impl Fields {
             Csv => self.split_quoted(page, wanted)
         }
     }
+
     fn split_blanks(mut self, page: [u8], wanted: usize)
         needs Alloc
     {
@@ -225,6 +233,7 @@ impl Fields {
         }
         self.scan = i
     }
+
     fn split_byte(mut self, page: [u8], by: u8, lines: bool, wanted: usize)
         needs Alloc
     {
@@ -245,6 +254,7 @@ impl Fields {
             self.scan = i + 1
         }
     }
+
     fn split_quoted(mut self, page: [u8], wanted: usize)
         needs Alloc
     {
@@ -279,6 +289,7 @@ impl Fields {
             self.scan = i + 1
         }
     }
+
     fn split_each(mut self, page: [u8], utf8: bool, wanted: usize)
         needs Alloc
     {
@@ -294,6 +305,7 @@ impl Fields {
             self.scan += size
         }
     }
+
     fn split_pattern(mut self, page: [u8], which: u32, mut patterns: Patterns)
         needs Alloc
     {

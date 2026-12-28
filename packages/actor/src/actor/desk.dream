@@ -28,6 +28,7 @@ const NEXT: usize = 8
 const LEAST_GROUP: usize = 64
 const LONGEST_STEP: u64 = 10_000
 const LINES_BYTES: usize = 128
+
 @internal
 pub const MOST_PILES: usize = 64
 

@@ -19,7 +19,9 @@ impl Own {
     {
         Own { at: node_new() }
     }
+
     fn inside(self) -> view Node { self.at.peek() }
+
     fn free(move self)
         needs Foreign
     {

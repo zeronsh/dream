@@ -9,16 +9,22 @@ trait Has { fn at(self, n: u32) -> view Big }
 impl Store {
     @noinline
     fn far(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @inline
     fn near(self, n: u32) -> view Big { self.bigs[n as usize] }
+
     @noinline
     fn twice(self, n: u32) -> view Big { self.far(n) }
+
     @noinline
     fn pair(self, n: u32) -> view Pair { self.pairs[n as usize] }
+
     @noinline
     fn next(self, mut n: u32) -> view Big { n += 1; self.bigs[n as usize] }
+
     @noinline
     fn after_next(self) -> view Big { var n = 0u32; self.next(mut n) }
+
     @noinline
     fn change(mut self, n: u32) -> u32 { self.bigs[n as usize].k += 1; n }
 }

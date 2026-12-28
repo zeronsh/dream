@@ -5,12 +5,14 @@ struct Stack<T, const N: usize> {
 
 impl<T: Copy, const N: usize> Stack<T, N> {
     fn new() -> Stack<T, N> { Stack { items: [None; N], len: 0 } }
+
     fn push(mut self, x: T) -> bool {
         if self.len == N { return false }
         self.items[self.len] = Some(x)
         self.len += 1
         true
     }
+
     fn pop(mut self) -> Option<T> {
         if self.len == 0 { return None }
         self.len -= 1
@@ -29,6 +31,7 @@ struct Counter<K> { seen: Vec<(K, u32)> }
 
 impl<K: Eq + Copy> Counter<K> {
     fn new() -> Counter<K> { Counter { seen: [] } }
+
     fn add(mut self, k: K)
         needs Alloc
     {
@@ -40,6 +43,7 @@ impl<K: Eq + Copy> Counter<K> {
         }
         self.seen.push((k, 1))
     }
+
     fn count(self, k: K) -> u32 {
         for (key, n) in self.seen { if key == k { return n } }
         0

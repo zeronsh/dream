@@ -5,15 +5,19 @@ use std.task.Channel
 trait Read {
     fn read(text: str) -> Self
         needs Alloc
+
     fn size(self) -> usize
+
     fn more(mut self)
         needs Alloc
 }
 
 trait Folds {
     type State: Read + Owned
+
     fn fold(mut self, move s: Self.State)
         needs Alloc
+
     fn state(mut self) -> Self.State
 }
 
