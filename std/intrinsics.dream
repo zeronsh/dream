@@ -720,6 +720,9 @@ pub fn for_debug() -> bool
 @intrinsic("closes_what_ended")
 pub fn closes_what_ended() -> bool
 
+@intrinsic("interpreted")
+pub fn interpreted() -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)

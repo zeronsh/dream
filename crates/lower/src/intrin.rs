@@ -724,6 +724,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
                 self.b.iconst(Type::B1, self.cx.opts.closes_what_ended as i64)
             }
+            I::Interpreted => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.b.iconst(Type::B1, !self.cx.opts.inline as i64)
+            }
             I::ForSize => {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
                 if self.cx.opts.for_debug {

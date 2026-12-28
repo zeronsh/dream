@@ -1,0 +1,23 @@
+@derive(Eq)
+enum Place {
+    Near([u8; 4])
+    Far([u8; 16])
+}
+
+@noinline
+fn keeps(a: Place, b: Place) -> usize
+    needs Alloc
+{
+    var pairs: Vec<(Place, Place)> = []
+    pairs.push((a, b))
+    if pairs[0] == (b, a) { pairs.len } else { 0 }
+}
+
+fn main()
+    needs Out
+{
+    let near = Place.Near([1; 4])
+    { provide Alloc = Heap {}; Out.println("{keeps(near, near)} in a heap") }
+    { provide Alloc = Arena {}; Out.println("{keeps(near, near)} in an arena") }
+    { provide Alloc = SharedHeap {}; Out.println("{keeps(near, near)} in a shared heap") }
+}

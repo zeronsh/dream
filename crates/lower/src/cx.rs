@@ -433,6 +433,7 @@ impl<'a> Cx<'a> {
                 Intrinsic::ForSize => self.opts.for_debug.then_some(true),
                 Intrinsic::ForDebug => Some(self.opts.for_debug),
                 Intrinsic::ClosesWhatEnded => Some(self.opts.closes_what_ended),
+                Intrinsic::Interpreted => Some(!self.opts.inline),
                 _ => crate::expr::on_target(op, self.target_of(of), self.opts.card),
             };
             is.inspect(|_| self.asks_for_the_target(of))
