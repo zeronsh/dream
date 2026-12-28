@@ -23,6 +23,7 @@ FOLDERS = ["tests/run", "tests/std", "tests/heaps", "examples", "packages"]
 LONGEST = 10
 MOST_WRITTEN = 64 << 20
 MOST_MEMORY = 3 << 30
+MOST_FOR_CORES = 8 << 30
 BESIDE = "zz_changed.dream"
 HELPERS = {
     "zz_yes": "@noinline\nfn zz_yes(n: usize) -> bool { n % 2 == 1 }\n",
@@ -569,9 +570,9 @@ fn lent(n: usize, mut f: fn(usize) -> String) -> Iter<String> needs Alloc {{ for
 """
 
 
-def limited():
+def limited(memory):
     resource.setrlimit(resource.RLIMIT_FSIZE, (MOST_WRITTEN, MOST_WRITTEN))
-    resource.setrlimit(resource.RLIMIT_DATA, (MOST_MEMORY, MOST_MEMORY))
+    resource.setrlimit(resource.RLIMIT_DATA, (memory, memory))
 
 
 class Judge:
@@ -583,16 +584,17 @@ class Judge:
         if std:
             env["DREAM_STD"] = std
         program = path.with_suffix(f".{threading.get_ident()}.out")
+        memory = MOST_FOR_CORES if re.search(r"\bCores\b", path.read_text(errors="replace")) else MOST_MEMORY
         try:
             if mode == "--interp" and not self.is_test(path):
-                return self.finished([dream, "run", mode, "--no-cache", path.name], path.parent, env, seconds, False)
+                return self.finished([dream, "run", mode, "--no-cache", path.name], path.parent, env, seconds, False, memory)
             if self.is_test(path):
-                return self.finished([dream, "test", mode, "-j1", "--no-cache", path.name], path.parent, env, seconds, True)
+                return self.finished([dream, "test", mode, "-j1", "--no-cache", path.name], path.parent, env, seconds, True, memory)
             built = self.finished([dream, "build", mode, "-j1", "--no-cache", path.name, "-o", str(program)], path.parent, env, 60, False)
             if built[0] != 0:
                 return ("refuses", built[0] if built[0] != "takes too long" else -1, (built[1] if isinstance(built[1], bytes) else b"") + built[2])
             try:
-                return self.finished([str(program)], path.parent, env, seconds, False)
+                return self.finished([str(program)], path.parent, env, seconds, False, memory)
             except OSError as e:
                 return ("cannot run", e.errno, b"")
         finally:
@@ -601,9 +603,9 @@ class Judge:
     def is_test(self, path):
         return not re.search(r"^(?:pub )?fn main\b", path.read_text(errors="replace"), re.M)
 
-    def finished(self, command, folder, env, seconds, is_test):
+    def finished(self, command, folder, env, seconds, is_test, memory=MOST_MEMORY):
         with tempfile.TemporaryFile() as told, tempfile.TemporaryFile() as failed:
-            p = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=told, stderr=failed, start_new_session=True, preexec_fn=limited)
+            p = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=told, stderr=failed, start_new_session=True, preexec_fn=lambda: limited(memory))
             try:
                 p.wait(seconds)
             except subprocess.TimeoutExpired:
@@ -619,6 +621,11 @@ class Judge:
         return (p.returncode, out if len(out) < 100000 else hashlib.sha256(out).digest(), err[-3000:] if p.returncode else b"")
 
     def differs(self, path, spoils, interprets=False):
+        verdict, found = self.compared(path, spoils, interprets)
+        is_short = found and any(isinstance(x, bytes) and b"cannot reserve memory" in x for ran in found[2:] for x in ran)
+        return (TOO_LITTLE_MEMORY, None) if is_short else (verdict, found)
+
+    def compared(self, path, spoils, interprets):
         right = self.ran(self.old, "--debug", path, LONGEST)
         good = right[:2] == ("test", 0) or right[0] == 0
         if not good:
@@ -701,7 +708,8 @@ def kind_of(found):
 
 
 NOTHING_TO_WRITE = "nothing to write otherwise"
-NOT_COMPARED = ("refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
+TOO_LITTLE_MEMORY = "more memory than this search gives"
+NOT_COMPARED = (TOO_LITTLE_MEMORY, "refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
 
 
 def seeds_of(folder):
