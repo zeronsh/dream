@@ -6,6 +6,7 @@ use dream_base::sha256::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Debug)]
 pub enum Content {
@@ -67,6 +68,11 @@ pub struct Store {
     place: PathBuf,
 }
 
+pub(crate) fn unfinished(folder: &Path) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    folder.with_extension(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+}
+
 fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(path, bytes)?;
@@ -94,7 +100,7 @@ impl Store {
             return Ok(found);
         }
         let folder = self.place.join(hex(&digest));
-        let new = folder.with_extension(std::process::id().to_string());
+        let new = unfinished(&folder);
         let put = || -> std::io::Result<()> {
             let _ = std::fs::remove_dir_all(&new);
             std::fs::create_dir_all(new.join("content"))?;
@@ -109,5 +115,32 @@ impl Store {
         };
         put().map_err(|e| format!("cannot keep a package in {}: {e}", self.place.display()))?;
         self.open(digest)?.ok_or_else(|| format!("a package was written to {} and is not there", folder.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_that_many_threads_keep_at_the_same_time_is_there_as_a_whole() {
+        let place = std::env::temp_dir().join(format!("dream-kept-at-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        for round in 0..20 {
+            let files: BTreeMap<String, Vec<u8>> = (0..30).map(|n| (format!("src/{n}.dream"), format!("{round} {n}").into_bytes())).collect();
+            let store = Store::at(place.join(round.to_string()));
+            let all_begin = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        all_begin.wait();
+                        let kept = store.keep(&files).unwrap();
+                        files.iter().for_each(|(path, bytes)| assert_eq!(kept.read(path).unwrap().as_ref(), Some(bytes), "{path}"));
+                    });
+                }
+            });
+            assert_eq!(std::fs::read_dir(&store.place).unwrap().count(), 1);
+        }
+        std::fs::remove_dir_all(&place).unwrap();
     }
 }

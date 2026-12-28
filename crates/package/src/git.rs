@@ -136,7 +136,7 @@ impl Repository {
         let folder = place.join(dream_base::content::hex(&dream_base::sha256::sha256(address.as_str().as_bytes())));
         if !folder.join("HEAD").is_file() {
             std::fs::create_dir_all(place).map_err(|e| format!("cannot make {}: {e}", place.display()))?;
-            let new = folder.with_extension(std::process::id().to_string());
+            let new = crate::store::unfinished(&folder);
             let _ = std::fs::remove_dir_all(&new);
             run(command().args(["init", "--quiet", "--bare", "--template="]).arg(&new))?;
             if std::fs::rename(&new, &folder).is_err() {
