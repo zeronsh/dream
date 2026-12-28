@@ -51,8 +51,10 @@ fn through<T: Copy>(x: T) -> T from x { x }
 fn pick<T: Copy>(x: T, y: T, w: bool) -> T from (x, y) { if w { x } else { y } }
 """
 
-EXTRA = """use std.lock.Lock
-use std.task.{Cancelled, Channel, TaskIo, Tasks}
+EXTRA = """use std.io.OsOut
+use std.lock.Lock
+use std.task.{Cancelled, Channel, Task, TaskIo, Tasks}
+use std.thread.{Threads, threads}
 struct Q<T> { q: Channel<T> }
 struct Board { t: str }
 service Names { fn name() -> str from self }
@@ -60,6 +62,7 @@ impl Names for Board { fn name(self) -> str { self.t } }
 trait Sends<T> { fn way(self) -> view Channel<T> from self }
 impl<T> Sends<T> for Q<T> { fn way(self) -> view Channel<T> { self.q } }
 fn note(t: str) needs Out { Out.println("|{t}") }
+fn tell(t: str) { provide Out = OsOut {}; Out.println("|{t}") }
 struct B<T> { o: any Gives<T> }
 trait Gets<T> { fn get(self) -> T }
 trait Each<T> { fn each(self, f: fn(T)) }
@@ -113,10 +116,19 @@ PLACES |= {
     "lock": ("Lock<String>", "", "c.change(|mut p| { p = (E).to_string() })", 'let h = Lock.new("start".to_string())', "h", "h.read(|p| p.clone())"),
     "lock of a list": ("Lock<Vec<String>>", "", "c.change(|mut p| { p.push((E).to_string()) })", 'let l: Vec<String> = ["start".to_string()]; let h = Lock.new(move l)', "h", "h.read(|p| p[p.len - 1].clone())"),
     "tasks": ("mut Tasks<Cancelled>", "", "c.spawn(|| note(E))", "", "mut h", '"-"'),
+    "list of tasks": ("mut Vec<Task<(), Cancelled>>", "", "c.push(Io.spawn(|| note(E)))", "var h: Vec<Task<(), Cancelled>> = []", "mut h", '{ for t in move h { Io.wait(move t) else {} }; "-" }'),
+    "list of tasks with results": ("mut Vec<Task<V, Cancelled>>", "", "c.push(Io.spawn(|| E))", "var h: Vec<Task<str, Cancelled>> = []", "mut h", '{ var o = "none"; for t in move h { o = Io.wait(move t) else { "none" } }; o }'),
+    "callback that keeps it": ("fn(V)", "", "c(E)", 'var h = "start"', "|k| { h = k }", "h"),
+    "callback that stores it": ("fn(V)", "", "c(E)", "var h: Vec<str> = []", "|k| { h.push(k) }", "h[h.len - 1]"),
+    "callback that puts it in a cell": ("fn(V)", "", "c(E)", 'let h = Ref.new("start")', "|k| { h.set(k) }", "h.get()"),
+    "callback that fills": ("fn(mut V)", "", "{ var q = E; c(mut q) }", 'var h = "start"', "|mut k| { h = k }", "h"),
+    "threads": ("mut Threads<never>", "", "c.start(|| tell(E))", "", "mut h", '"-"'),
 }
 COPIES = {"own text", "list of own texts", "channel of own texts", "lock", "lock of a list"}
 ONLY_OPEN = {"object shows"}
-ONLY_TEXT = COPIES | {"tasks"}
+RUNNING = {"tasks", "threads"}
+SPAWNED = RUNNING | {"list of tasks", "list of tasks with results"}
+ONLY_TEXT = COPIES | RUNNING | {"list of tasks"}
 LENT = {"cell of a trait", "self cell", "cell of an object", "channel", "channel in a struct", "channel of a trait", "channel of own texts", "lock", "lock of a list"}
 HOLDER = 'var h: K<str> = K { r: Ref.new("start"), l: ["start"], t: "start" }'
 
@@ -248,21 +260,23 @@ FILLED = {
 AIMED_WAYS = ["task", "here", "named", "each of a loop", "closure", "closure gives", "function", "two functions"]
 CALLS = ("function", "two functions", "function that yields")
 BY_DESIGN = {"closure argument"}
+SHOWS_ITS_CALLER = {p for p, x in PLACES.items() if x[0].startswith("fn(")}
 TOLD = ["right", "both", "other", "none"]
 NOT_YET = [
     "Lock and Once of a type that borrows: the type rules it out",
     "what a service lends as an open T, and a cell that a service hands out: texts_of_services.py",
-    "a task that is still running when the function ends, other than through a parameter `Tasks`",
     "raw memory in trusted code",
 ]
 
 
 def parts(place):
-    return re.match(r"(.*?)(\.set\(.*|\.send\(.*|\.change\(.*|\.spawn\(.*|\.push\(.*|\.insert\(.*|\.take\(.*| = .*)$", PLACES[place][2]).groups()
+    return re.match(r"(.*?)(\.set\(.*|\.send\(.*|\.change\(.*|\.spawn\(.*|\.start\(.*|\.push\(.*|\.insert\(.*|\.take\(.*| = .*)$", PLACES[place][2]).groups()
 
 
 def targets(place):
     ty = PLACES[place][0]
+    if ty.startswith("fn("):
+        return
     found, rest = parts(place)
     if not ty.startswith("mut ") and ty != "self mut":
         lent = place in LENT
@@ -308,7 +322,7 @@ def is_made(place, origin, way, told, open_):
     kind, bound = kind_of(place, origin), ORIGINS[origin][2]
     if not open_ and origin in ONLY_OPEN or origin == "result of a task" and place in ("lock", "lock of a list") or origin == "in a lock" and way == "task that is waited for":
         return False
-    return not (open_ and (bound == "str" or place in ONLY_TEXT) or kind == NEVER and told == "both" or place == "tasks" and way in ("task", "function that yields") or way in CALLS and place.startswith("self"))
+    return not (open_ and (bound == "str" or place in ONLY_TEXT) or kind == NEVER and told == "both" or place in SPAWNED and way in ("task", "function that yields") or way in CALLS and place.startswith("self"))
 
 
 def cases():
@@ -324,9 +338,9 @@ def kind_of(place, origin):
 
 def needs_of(place, origin, way):
     needs = ["Alloc"]
-    if "channel" in place or place == "tasks" or origin in ("received", "result of a task") or "task" in way:
+    if "channel" in place or place in SPAWNED - {"threads"} or origin in ("received", "result of a task") or "task" in way:
         needs.append("Io")
-    if place == "tasks":
+    if place in ("tasks", "list of tasks"):
         needs.append("Out")
     if origin == "service":
         needs.append("Names")
@@ -394,9 +408,9 @@ def program(case, ends):
         work = f'{setup}; {{ let own = "abc and more {{n}}".to_string(); let x = own[..]; {call} }}'
     else:
         work = f"{text}; {setup}; {{ provide Alloc = Arena(1.kib); {call} }}"
-    if place == "tasks":
+    if place in RUNNING:
         begin = f"{text}; " if not ends or kind == MADE else ""
-        work = begin + f"Io.scope(|mut h| {{ {work.removeprefix(begin).removeprefix('; ')}; {junk} }}) else {{}}; let z = \"zzzz {{n}}\".to_string()"
+        work = begin + f"{'threads' if place == 'threads' else 'Io.scope'}(|mut h| {{ {work.removeprefix(begin).removeprefix('; ')}; {junk} }}){'' if place == 'threads' else ' else {}'}; let z = \"zzzz {{n}}\".to_string()"
         junk = "{}"
     whole = HEAD + (EXTRA if is_extra else "") + MORE.get(origin, "") + low + fn
     has_io = "Io" in needs or "receive_now" in read
@@ -410,7 +424,7 @@ def program(case, ends):
 def run(text, name, how):
     path = KEEP / name
     path.write_text(text)
-    got = subprocess.run([DREAM, *how, str(path)], capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "NO_COLOR": "1"})
+    got = subprocess.run([DREAM, *how, str(path)], capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "NO_COLOR": "1", "DREAM_CLOSES": "always"})
     path.unlink()
     said = (got.stdout + got.stderr).decode(errors="replace")
     codes = re.findall(r"\.dream:\d+:\d+: error (E\d+): (.*)", said)
@@ -424,8 +438,9 @@ def run(text, name, how):
 
 def one(job):
     i, case = job
-    good = run(program(case, False), f"{i}-good.dream", ["run", "--interp", "--no-cache"])
-    bad = run(program(case, True), f"{i}-bad.dream", ["run", "--interp", "--no-cache"]) if good[0] != "no program" else good
+    how = ["run", "--debug" if case[0] == "threads" else "--interp", "--no-cache"]
+    good = run(program(case, False), f"{i}-good.dream", how)
+    bad = run(program(case, True), f"{i}-bad.dream", how) if good[0] != "no program" else good
     return i, case, good, bad
 
 
@@ -441,7 +456,7 @@ def main():
     all_seen = []
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         for i, case, good, bad in pool.map(one, jobs):
-            place, origin, way, told, *_ = case
+            place, origin, way, told, open_, _ = case
             kind = kind_of(place, origin)
             seen["combinations"] += 1
             all_seen.append((i, case, good[0], good[1], bad[0]))
@@ -455,7 +470,7 @@ def main():
                 open_ones.append((i, case, bad[0], bad[1]))
             if good[0] == "wrong" or kind == NEVER and good[0] != "refused":
                 open_ones.append((i, case, good[0], good[1]))
-            elif told in ("right", "both") and kind not in (NEVER, SERVICE) and good[0] == "refused" and way not in BY_DESIGN:
+            elif told in ("right", "both") and kind not in (NEVER, SERVICE) and good[0] == "refused" and way not in BY_DESIGN and (open_ or place not in SHOWS_ITS_CALLER):
                 refused.append((i, case, good[1]))
     if os.environ.get("KEEP_ALL"):
         json.dump(all_seen, open(os.environ["KEEP_ALL"], "w"))

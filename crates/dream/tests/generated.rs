@@ -290,6 +290,12 @@ fn what_a_method_lends_a_callback_lives_as_long_as_its_callers_may_keep_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_std_was_given_ends_and_std_does_not_look_at_it() {
+    part_of_a_table("std_calls", 8);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);
