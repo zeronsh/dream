@@ -1,0 +1,89 @@
+struct Holds<T> { c: move fn(mut Option<T>, T) }
+struct Says<T> { c: move fn(mut l: Option<T> from k, k: T) }
+
+fn made<T: Copy>() -> Holds<T>
+    needs Alloc
+{
+    Holds { c: move |mut l: Option<T>, k: T| { l = Some(k) } }
+}
+
+fn said<T: Copy>() -> Says<T>
+    needs Alloc
+{
+    Says { c: move |mut l: Option<T>, k: T| { l = Some(k) } }
+}
+
+fn forgets<T: Copy>() -> Holds<T>
+    needs Alloc
+{
+    Holds { c: move |mut l: Option<T>, k: T| { l = None } }
+}
+
+fn around<T: Copy>(move h: Holds<T>) -> Holds<T>
+    needs Alloc
+{
+    Holds { c: move |mut l: Option<T>, k: T| (h.c)(mut l, k) }
+}
+
+fn last<T: Copy>(all: [T]) -> T?
+    needs Alloc
+{
+    let h: Holds<T> = made()
+    var l: Option<T> = None
+    for x in all {
+        (h.c)(mut l, x)
+    }
+    l
+}
+
+fn folded<T: Copy>(all: [T]) -> Vec<T>
+    needs Alloc
+{
+    let keep = |mut to: Vec<T>, x: T| to.push(x)
+    var to: Vec<T> = []
+    for x in all {
+        keep(mut to, x)
+    }
+    to
+}
+
+trait Makes<T> {
+    fn makes(self) -> Holds<T>
+        needs Alloc
+}
+struct Maker { n: usize }
+impl<T: Copy> Makes<T> for Maker {
+    fn makes(self) -> Holds<T>
+        needs Alloc
+    {
+        made()
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let a = "{1}!"
+    let s: Says<str> = said()
+    var l: Option<str> = None
+    (s.c)(mut l, a)
+    Out.println(l.or("none"))
+
+    let n: Holds<usize> = made()
+    var m: Option<usize> = None
+    (n.c)(mut m, 7)
+    Out.println("{m.or(0)}")
+
+    let f: Holds<str> = around(forgets())
+    (f.c)(mut l, "{2}!")
+    Out.println(l.or("none"))
+
+    let by: any Makes<usize> = Maker { n: 1 }
+    let g = by.makes()
+    (g.c)(mut m, 8)
+    Out.println("{m.or(0)}")
+
+    let texts = ["a", "b", "c"]
+    Out.println("{last(texts).or("")} {folded(texts).len}")
+}

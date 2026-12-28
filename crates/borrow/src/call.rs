@@ -428,7 +428,10 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         let of_arguments = if matches!(callee, Callee::Fn { .. }) && !homes.is_empty() { self.homes_of_arguments(callee, sig, list, first, wide) } else { homes };
         let shared = if of_arguments != homes && self.fills_cells_on_its_own(callee) { of_arguments } else { homes };
+        self.check_what_its_callbacks_keep(callee, targs, Some(first), self.span(e));
+        let before = std::mem::replace(&mut self.fills_by_a_value, matches!(callee, Callee::Value(_)) && contract.says_nothing_of_what_it_fills());
         let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
+        self.fills_by_a_value = before;
         if let Some(places) = self.known_places_behind(e, callee, sig, out.0) {
             out.0 = Val { top: places, ..out.0 };
             self.lent.takes_all();
@@ -2302,6 +2305,7 @@ impl<'a> Checker<'a> {
         let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
         let is_called_here = std::mem::take(&mut self.called_here) == Some(c);
         let owned = closure.moves;
+        let given = given.filter(|_| !self.is_told_apart(c));
         if passed.is_none() {
             self.take_copies(c);
         }
@@ -2955,15 +2959,19 @@ impl<'a> Checker<'a> {
         let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if run.is_some_and(|r| self.born_since(handler.0, r))));
         let is_told = !in_closure && self.flow.and_then(|f| f.sources(own as u32)).is_some_and(|from| from & Origin::ALLOC == 0);
         let views = if is_told { any & !PARAMETRIC } else { any };
+        let is_forbidden = |c: &Self, t: u32, mask: Sources, is_owned: bool| {
+            let is_home = lies_at_home.is_some_and(|home| t == home || is_owned && c.lies_with(t, home));
+            !is_home && match run {
+                None => !c.stays_in_its_type(t, sink[DEEP]) && !c.may_keep(t, mask, own, checked_at_the_end, of_handler),
+                Some(r) => !c.was_handed(t, own, mask, r) && (c.is_of_a_closure_inside(t, r) || !c.permitted_outside(t, mask, r) && !c.permitted_in_callback(t, mask, r) && !(checked_at_the_end && c.ends_with_run(t, r))),
+            }
+        };
+        if self.tells_cells && run.is_some_and(|r| self.runs[r].body.sources(own as u32).is_none()) {
+            let itself = (OWNED..=PLACE).fold(0, |all, slot| all | source(own.min(flow::MAX_PARAMS - 1), slot));
+            self.note_what_is_kept(l, [v.top, v.deep], |c, t| is_forbidden(c, t, views & itself, false));
+        }
         for (set, mask, is_owned) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP), true), (v.top, views, false), (v.deep, views, false)] {
-            let forbidden = |t: &u32| {
-                let is_home = lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home));
-                !is_home && match run {
-                    None => !self.stays_in_its_type(*t, sink[DEEP]) && !self.may_keep(*t, mask, own, checked_at_the_end, of_handler),
-                    Some(r) => !self.was_handed(*t, own, mask, r) && (self.is_of_a_closure_inside(*t, r) || !self.permitted_outside(*t, mask, r) && !self.permitted_in_callback(*t, mask, r) && !(checked_at_the_end && self.ends_with_run(*t, r))),
-                }
-            };
-            let mut refused: Vec<u32> = self.s.sets.get(set).iter().copied().filter(forbidden).collect();
+            let mut refused: Vec<u32> = self.s.sets.get(set).iter().copied().filter(|t| is_forbidden(self, *t, mask, is_owned)).collect();
             if !in_closure && !is_owned && !refused.is_empty() {
                 let content = match self.b.locals[l].ty.kind() {
                     TyKind::Slice(x) => x,

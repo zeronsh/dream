@@ -34,7 +34,10 @@ impl<'a> Checker<'a> {
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => Val::NONE,
             ExprKind::Const(..) | ExprKind::Comptime(_) if !self.is_copy(x.ty) => self.place_value(e),
-            ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
+            ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => {
+                self.check_what_a_constant_keeps(e);
+                Val::NONE
+            }
             ExprKind::FnItem(def, args) => {
                 let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);
                 let callee = if of_trait { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
@@ -42,6 +45,8 @@ impl<'a> Checker<'a> {
                 self.check_starts(callee, u64::MAX, x.span);
                 self.check_shared_arguments(callee, x.span);
                 self.check_mixing_value(callee, self.p.sig(def), args, x.span);
+                self.check_what_its_callbacks_keep(callee, args, None, x.span);
+                self.check_what_an_address_keeps(callee, x.ty, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 let sig = self.p.sig(def);
                 let given = self.flows.given(self.p, callee);
@@ -695,6 +700,7 @@ impl<'a> Checker<'a> {
     fn check_map(&mut self, map: ErrorMap, span: Span) {
         if let ErrorMap::From { def, args } = map {
             self.check_starts(Callee::Fn { def, args }, u64::MAX, span);
+            self.check_what_its_callbacks_keep(Callee::Fn { def, args }, args, None, span);
         }
     }
     fn assign(&mut self, e: ExprId, place: ExprId, span: Span) -> Val {
@@ -1282,6 +1288,7 @@ impl<'a> Checker<'a> {
                     let callee = Callee::Fn { def: method, args };
                     self.check_starts(callee, u64::MAX, self.span(iter));
                     self.check_slices_kept(callee, self.p.sig(method), args, self.span(iter));
+                    self.check_what_its_callbacks_keep(callee, args, None, self.span(iter));
                 }
                 let v = if mode == Mode::Mut {
                     let pl = self.place_or_temp(iter);

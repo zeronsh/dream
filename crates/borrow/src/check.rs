@@ -7,6 +7,7 @@ use crate::props::{self, LENDS, Props, is_scalar};
 use crate::regions::Leaving;
 use crate::runs::once_params;
 use crate::sets::{Set, Sets};
+use crate::keeps::Kept;
 use crate::shown::Shown;
 use crate::state::{Cell, Delta, Mark, State, Val};
 use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token, Tokens};
@@ -231,6 +232,10 @@ pub struct Checker<'a> {
     pub ran: Vec<Span>,
     pub skipped: u64,
     pub shown: Shown,
+    pub keeps: Kept,
+    pub fills_by_a_value: bool,
+    pub hands_on_callbacks: u8,
+    pub lets_callbacks_out: bool,
     pub followed: Vec<ExprId>,
     pub tells_cells: bool,
     pub tasks_run: bool,
@@ -388,6 +393,10 @@ impl<'a> Checker<'a> {
             tells_cells: false,
             tasks_run: false,
             knows_more_to_tell: false,
+            keeps: Kept::default(),
+            fills_by_a_value: false,
+            hands_on_callbacks: 0,
+            lets_callbacks_out: false,
             stored_by_a_call: false,
             fills_only_itself: false,
             stores_in: None,

@@ -40,7 +40,10 @@ impl<'a> Checker<'a> {
     pub fn place(&mut self, e: ExprId) -> Place {
         match self.b.exprs[e].kind {
             ExprKind::Local(l) => self.local_place(l, e),
-            ExprKind::Const(..) => self.static_place(e),
+            ExprKind::Const(..) => {
+                self.check_what_a_constant_keeps(e);
+                self.static_place(e)
+            }
             ExprKind::Comptime(x) => {
                 self.at_compile_time(x);
                 self.static_place(e)

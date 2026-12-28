@@ -241,7 +241,7 @@ fn filled(p: &Program, method: DefId, known: &[Ty], other: Ty) -> Tys {
 fn is_chosen_elsewhere(t: Ty, args: Tys) -> bool {
     !t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if args.get(i as usize).is_some_and(|a| *a != CHOSEN_ELSEWHERE)))
 }
-fn callee_of(p: &Program, def: DefId, args: Tys) -> Callee {
+pub fn callee_of(p: &Program, def: DefId, args: Tys) -> Callee {
     if p.traits.contains_key(&p.defs[def].parent) && !args.is_empty() { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } }
 }
 

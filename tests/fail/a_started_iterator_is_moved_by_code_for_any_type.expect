@@ -56,6 +56,13 @@ error[E0510]: `release` moves an iterator in `Held<Iter from views_itself>` that
     |                         ^^^^^^^^^^
     = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
 
+error[E0505]: `crossed` may store one of its arguments in another, and the type of the address does not say so
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:131:24
+    |
+131 |     Out.println("{told(crossed, mut c, mut d)}")
+    |                        ^^^^^^^
+    = callers only know what the type says: write it as `static fn(mut a: Held<Iter from views_itself> from b, mut b: Held<Iter from views_itself>) -> u64`
+
 error[E0510]: `crossed` moves an iterator in `Held<Iter from views_itself>` that has already started
    --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:131:24
     |
@@ -86,4 +93,4 @@ error[E0510]: `both` moves an iterator in `Held<Iter from views_itself>` that ha
     |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
 
-10 errors; `dream explain E0510` tells more
+11 errors; `dream explain E0510` tells more

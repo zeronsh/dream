@@ -1,4 +1,5 @@
 use crate::check::Checker;
+use crate::keeps::Kept;
 use crate::flow::{self, ALLOC, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, Sink, TOP, callback_type, narrowed, source};
 use crate::linear::is_by_hand;
 use crate::props;
@@ -9,7 +10,7 @@ use crate::unseen::bodies_of;
 use crate::{Asks, Borrow};
 use dream_base::par::par_map;
 use dream_base::{FxHashSet, FxHashMap, Symbol};
-use dream_thir::reads::{Read, What, replay, separately, tracked};
+use dream_thir::reads::{Read, What, note, replay, separately, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -46,9 +47,11 @@ pub struct Shown {
     pub lends: u32,
     pub grown: [u32; GROWN],
     pub lent: [Lent; GROWN],
+    pub keeps: Kept,
+    pub hands_on: u8,
 }
 
-const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, lends: u32::MAX, grown: [u32::MAX; GROWN], lent: [Lent::OPEN; GROWN] };
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, lends: u32::MAX, grown: [u32::MAX; GROWN], lent: [Lent::OPEN; GROWN], keeps: Kept::OPEN, hands_on: u8::MAX };
 
 #[derive(Clone, Copy)]
 pub enum Asked {
@@ -56,7 +59,7 @@ pub enum Asked {
     ToTell,
 }
 impl Asked {
-    fn ask<R>(self, ask: impl FnOnce() -> R) -> R {
+    pub fn ask<R>(self, ask: impl FnOnce() -> R) -> R {
         match self {
             Asked::ForItself => ask(),
             Asked::ToTell => aside(ask),
@@ -127,8 +130,11 @@ pub fn without_open_answers<R>(find: impl FnOnce() -> R) -> (R, bool) {
 }
 
 impl Shown {
+    pub fn puts_nothing_of(self, from: usize, into: usize) -> bool {
+        self.grown.get(into).is_some_and(|all| all >> from & 1 == 0)
+    }
     fn with(self, other: Shown) -> Shown {
-        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own, lends: self.lends | other.lends, grown: std::array::from_fn(|i| self.grown[i] | other.grown[i]), lent: std::array::from_fn(|i| self.lent[i].with(other.lent[i])) }
+        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own, lends: self.lends | other.lends, grown: std::array::from_fn(|i| self.grown[i] | other.grown[i]), lent: std::array::from_fn(|i| self.lent[i].with(other.lent[i])), keeps: self.keeps.with(other.keeps), hands_on: self.hands_on | other.hands_on }
     }
 }
 
@@ -174,7 +180,7 @@ fn left_open(p: &Program, def: DefId, body: &Body, followed: &[ExprId]) -> Shown
     let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty, &sig.generics)).fold(0, |a, (i, _)| a | 1 << i);
     let kept = kept_or_handed_on(p, def, body, followed);
     let lent = |i: usize| if by_hand || kept >> i & 1 != 0 { Lent::OPEN } else { Lent::default() };
-    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0, lends: if by_hand { u32::MAX } else { kept_or_handed_on(p, def, body, &[]) }, grown: [if by_hand { u32::MAX } else { of_callbacks }; GROWN], lent: std::array::from_fn(lent) }
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0, lends: if by_hand { u32::MAX } else { kept_or_handed_on(p, def, body, &[]) }, grown: [if by_hand { u32::MAX } else { of_callbacks }; GROWN], lent: std::array::from_fn(lent), keeps: Kept::default(), hands_on: 0 }
 }
 
 const BY_HAND: u32 = 1;
@@ -186,7 +192,7 @@ const OWN: u32 = 4;
 fn known_of_std(p: &Program, def: DefId) -> Option<Shown> {
     let all = &p.library.shown;
     let [result, error, k] = all[all.binary_search_by_key(&def, |x| x.0).ok()?].1;
-    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN, lends: u32::MAX, grown: ALL.grown, lent: ALL.lent })
+    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN, lends: u32::MAX, grown: ALL.grown, lent: ALL.lent, keeps: Kept::default(), hands_on: 0 })
 }
 
 pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
@@ -212,6 +218,32 @@ impl Flows<'_> {
     }
     pub fn shown_by(&self, p: &Program, def: DefId) -> Shown {
         if tells_by_its_body(p, def) { self.shown_in_its_body(p, def) } else { ALL }
+    }
+    fn kept_by_a_constant(&self, p: &Program, def: DefId) -> Kept {
+        let parent = p.defs[def].parent;
+        if p.traits.contains_key(&parent) && self.bodies.body(def).is_none() {
+            note(Read::around(parent));
+            let is_given = |d: &DefId| p.defs[*d].name == p.defs[def].name && p.impls.get(&p.defs[*d].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == parent));
+            return if p.consts.keys().copied().filter(is_given).any(|d| !self.kept_by_a_constant(p, d).is_none()) { Kept::OPEN } else { Kept::default() };
+        }
+        if let Some(known) = self.shown(def) {
+            return known.keeps;
+        }
+        let Some(body) = self.bodies.body(def) else { return Kept::default() };
+        let ((shown, reads), is_sure) = without_open_answers(|| tracked(|| self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() })).shown));
+        if is_sure {
+            self.set_shown(def, shown, reads);
+        } else {
+            replay(&reads);
+        }
+        shown.keeps
+    }
+    pub fn kept_by(&self, p: &Program, def: DefId) -> (Kept, u8) {
+        if p.consts.contains_key(&def) {
+            return (self.kept_by_a_constant(p, def), 0);
+        }
+        let Shown { keeps, hands_on, .. } = if p.fns.get(&def).is_some_and(is_plain) { self.shown_in_its_body(p, def) } else { ALL };
+        (if keeps.is_open && !crate::keeps::may_give_out(p, def) { Kept::default() } else { keeps }, hands_on)
     }
     pub fn links_by_its_body(&self, p: &Program, def: DefId) -> bool {
         if !p.sig(def).has_body {

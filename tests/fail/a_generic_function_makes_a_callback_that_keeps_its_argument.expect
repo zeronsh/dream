@@ -1,0 +1,64 @@
+error[E0505]: a callback that `made` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:74:25
+   |
+74 |     let a: Holds<str> = made()
+   |                         ^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `listed` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:76:41
+   |
+76 |     let b: move fn(mut Vec<str>, str) = listed()
+   |                                         ^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `passed_on` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:77:25
+   |
+77 |     let c: Holds<Two> = passed_on()
+   |                         ^^^^^^^^^^^
+   = with `Two` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `lent` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:78:5
+   |
+78 |     lent(|g: move fn(mut Option<str>, str)| g(mut l, "{2}!"))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `filled` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:80:5
+   |
+80 |     filled(mut all)
+   |     ^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `makes` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:81:25
+   |
+81 |     let d: Holds<str> = Maker { n: 1 }.makes()
+   |                         ^^^^^^^^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `makes` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:83:25
+   |
+83 |     let f: Holds<str> = e.makes()
+   |                         ^^^^^^^^^
+   = with `any Makes<str>` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `handed` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:84:5
+   |
+84 |     handed(Maker { n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: `set` may store one of its arguments in another, and the type of the address does not say so
+  --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:85:49
+   |
+85 |     let make: static fn(mut Option<str>, str) = set
+   |                                                 ^^^
+   = callers only know what the type says: write it as `static fn(mut a: Option<str> from b, b: str)`
+
+9 errors; `dream explain E0505` tells more

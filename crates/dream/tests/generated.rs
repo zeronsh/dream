@@ -599,3 +599,9 @@ fn numbers_are_the_same_on_arm() {
 fn numbers_are_the_same_in_webassembly() {
     numbers_agree("wasm", 300);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_callback_of_a_generic_function_says_what_it_keeps() {
+    part_of_a_table("promises_of_generics", 23);
+}
