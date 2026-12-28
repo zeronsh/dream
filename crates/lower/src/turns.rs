@@ -396,6 +396,7 @@ impl<'a> Cx<'a> {
     fn owned_by(&self, t: Ty, open: &mut Vec<(Ty, Owns)>) -> Owns {
         let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
         match t.kind() {
+            TyKind::Array(_, n) if n.as_const() == Some(0) => Owns::Nothing,
             TyKind::Array(x, _) => nested(self.owned_by(x, open)),
             TyKind::Tuple(ts) => nested(self.most(ts, open)),
             TyKind::ErrorSet(ts) => nested(self.most(ts, open)),
@@ -422,7 +423,8 @@ impl<'a> Cx<'a> {
                 }
                 let at = open.len();
                 open.push((t, Owns::Nested));
-                let mut most = if self.p.gives_back.contains_key(&d) { Owns::Nested } else { Owns::Nothing };
+                let keeps_its_items_in_place = || a.variants.iter().flat_map(|v| &v.fields).any(|f| f.ty.has(flags::PARAM));
+                let mut most = if self.p.gives_back.contains_key(&d) && !keeps_its_items_in_place() { Owns::Nested } else { Owns::Nothing };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     most = most.max(if matches!(f.ty.kind(), TyKind::Ptr(_)) { Owns::Nested } else { self.owned_by(self.mono(f.ty, args), open) });
                 }

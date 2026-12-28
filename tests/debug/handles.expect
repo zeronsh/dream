@@ -1,0 +1,16 @@
+$ check --leaks handles.dream
+handles.dream:9:17: warning W0526: the memory of this `Atomic<u32>` is not given back to the `Heap` before that ends
+  also at 17:5, 23:30
+handles.dream:39:15: warning W0526: the memory of this `Atomics<u32>` is not given back to the `Heap` before that ends
+4 warnings
+--- exit status 0
+$ check handles.dream
+--- exit status 0
+$ test handles.dream
+FAILED handles stay, what shows a part of a row does not
+  handles.dream:39: 1 block made here and never given back, 16 bytes
+  handles.dream:9: 1 block made here and never given back, 8 bytes
+  handles.dream:17: 1 block made here and never given back, 8 bytes
+  handles.dream:23: 1 block made here and never given back, 8 bytes
+0 passed, 1 failed
+--- exit status 1

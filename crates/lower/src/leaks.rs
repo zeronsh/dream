@@ -233,7 +233,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Local(l) => depth < 4 && self.is_only_shown(l, depth + 1),
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => {
                 let sig = self.cx.p.sig(def);
-                !sig.from.is_empty() && sig.needs.is_empty() && sig.params.iter().all(|q| q.mode == Mode::Read && !matches!(q.ty.kind(), TyKind::Fn(_) | TyKind::Param(..)))
+                let is_a_handle = matches!(sig.ret.kind(), TyKind::Adt(d, _) if self.stays_until_the_heap_ends(d, sig.ret));
+                (is_a_handle || !sig.from.is_empty()) && sig.needs.is_empty() && sig.params.iter().all(|q| q.mode == Mode::Read && !matches!(q.ty.kind(), TyKind::Fn(_) | TyKind::Param(..)))
             }
             ExprKind::Adt { fields, base, .. } => base.is_none() && self.body().field_inits[fields].iter().all(|f| self.is_nothing_or_shown(f.value, depth)),
             ExprKind::Tuple(xs) | ExprKind::Array(xs) => self.body().expr_lists[xs].iter().all(|x| self.is_nothing_or_shown(*x, depth)),
@@ -541,8 +542,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn makes_what_is_copied(&self, def: DefId) -> bool {
         let p = self.cx.p;
-        let has_an_address = |d: DefId| p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_))));
-        p.fns.get(&def).is_some_and(|s| matches!(s.ret.kind(), TyKind::Adt(d, _) if has_an_address(d) && dream_sema::resolve::is_copy(p, s.ret)))
+        p.fns.get(&def).is_some_and(|s| matches!(s.ret.kind(), TyKind::Adt(d, _) if self.has_an_address(d) && dream_sema::resolve::is_copy(p, s.ret) || self.stays_until_the_heap_ends(d, s.ret)))
+    }
+    fn has_an_address(&self, d: DefId) -> bool {
+        self.cx.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_))))
+    }
+    fn stays_until_the_heap_ends(&self, d: DefId, t: Ty) -> bool {
+        let lang = &self.cx.lang;
+        let goes_back = [lang.string, lang.vec, lang.map, lang.deque, lang.boxed].contains(&d) || self.cx.p.gives_back.contains_key(&d);
+        !goes_back && self.cx.p.is_std(d) && self.has_an_address(d) && self.cx.p.adts.get(&d).is_some_and(|a| !a.linear && !a.is_enum) && !dream_sema::resolve::is_copy(self.cx.p, t)
     }
     fn is_never_owned(&self, ty: Ty) -> bool {
         self.cx.owns(ty) == Owns::Nothing || dream_sema::resolve::is_copy(self.cx.p, ty)

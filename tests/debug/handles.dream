@@ -1,0 +1,42 @@
+use std.alloc.Heap
+use std.sync.{Atomic, Atomics}
+
+struct Both { count: Atomic<u32>, by: u32 }
+
+fn counted(n: u32) -> u32
+    needs Alloc
+{
+    let count = Atomic.new(n)
+    count.add(1)
+    count.load()
+}
+
+fn at_once(n: u32) -> u32
+    needs Alloc
+{
+    Atomic.new(n).load()
+}
+
+fn inside(n: u32) -> u32
+    needs Alloc
+{
+    let both = Both { count: Atomic.new(n), by: 3 }
+    both.count.load() + both.by
+}
+
+fn seen(row: Atomics<u32>) -> u32 {
+    row.at(0).add(1)
+    let one = row.at(1)
+    one.add(2)
+    if Some(row.at(2)) is Some(two) { two.add(3) }
+    let (three, k) = (row.at(3), 4u32)
+    three.add(k)
+    row.at(0).load() + one.load()
+}
+
+test "handles stay, what shows a part of a row does not" {
+    provide Alloc = Heap {}
+    let row = Atomics.new(4, 1u32)
+    expect seen(row) == 5
+    expect counted(3) + at_once(4) + inside(5) == 16
+}

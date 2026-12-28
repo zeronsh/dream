@@ -1,0 +1,52 @@
+use std.alloc.Heap
+use std.room.Room
+
+struct Marked<A> { at: usize, kept: [A; 0] = [] }
+
+struct Digits { places: Room<u8, 400> }
+
+impl<A> Marked<A> {
+    @noinline
+    fn count(mut self) { self.at += 1 }
+}
+
+@noinline
+fn write(mut out: Room<u8, 400>, n: usize) {
+    for i in 0..n { if out.left() > 0 { out.push(i as u8) } }
+}
+
+@noinline
+fn write_all(mut out: Digits, n: usize) { write(mut out.places, n) }
+
+@noinline
+fn fill(mut out: Room<String, 4>, n: usize)
+    needs Alloc
+{
+    for i in 0..n { if out.left() > 0 { out.push("{n} and {i}".to_string()) } }
+}
+
+fn numbers(n: usize) -> usize {
+    var out: Room<u8, 400> = Room.new()
+    write(mut out, n)
+    var all = Digits { places: Room.new() }
+    write_all(mut all, n + 1)
+    var marked: Marked<String> = Marked { at: n }
+    marked.count()
+    out.len() + all.places.len() + marked.at
+}
+
+test "what holds numbers in place owns nothing" {
+    provide Alloc = Heap {}
+    expect numbers(3) == 11
+}
+
+test "what holds texts in place gives them back" {
+    provide Alloc = Heap {}
+    var out: Room<String, 4> = Room.new()
+    fill(mut out, 3)
+    var list: Vec<Room<String, 4>> = []
+    list.push(out.clone())
+    expect out.len() == 3 && list[0].as_slice()[1] == "3 and 1"
+}
+
+fn main() {}
