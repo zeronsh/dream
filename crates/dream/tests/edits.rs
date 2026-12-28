@@ -1017,6 +1017,48 @@ fn a_type_of_a_program_changes_nothing_in_a_package() {
 }
 
 #[test]
+fn an_edit_of_one_item_that_a_macro_writes_leaves_its_neighbours_alone() {
+    let macros = "macro kept(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Of{item.name}\")\n    let name = Code.ident(item.name)\n    item.beside(quote {\n        struct $table {}\n        impl $table {\n            fn answer() -> u64 { $name(3) }\n        }\n    })\n}\n\n";
+    let one = |i: usize| format!("@kept\nfn first{i}(n: u64) -> u64 {{\n    n +% {}\n}}\n\n", i + 10);
+    let main = |names: &[usize]| format!("fn main()\n    needs Out\n{{\n{}}}\n", names.iter().map(|i| format!("    Out.println(\"{{Offirst{i}.answer()}}\")\n")).collect::<String>());
+    let all: Vec<usize> = (0..12).collect();
+    let text = |of: &[usize]| format!("{macros}{}{}", of.iter().map(|i| one(*i)).collect::<String>(), main(of));
+    let whole = text(&all);
+    let steps = [
+        (whole.clone(), None),
+        (whole.replace("+% 15", "*% 15"), Some(1)),
+        (whole.replace("+% 10\n", "*% 10\n").replace("+% 21\n", "*% 21\n"), Some(2)),
+        (whole.replace("@kept\nfn first4(n: u64)", "// kept\n@inline\n@kept\nfn first4(n: u64)"), None),
+        (whole.replace("{\n    n +% 13\n}", "{ n +% 13 +% 1 }"), Some(2)),
+        (text(&all[1..]), None),
+        (whole.replace(&one(6), &format!("{}{}", one(20), one(6))), None),
+        (whole.replace(&format!("{}{}", one(7), one(8)), &format!("{}{}", one(8), one(7))), Some(4)),
+        (whole.replace("n +% 17", "m +% 17"), None),
+        (whole.replace("@kept\nfn first9", "@kept fn first9"), None),
+        (whole.replace(&one(5), ""), None),
+    ];
+    let dir = fresh("edits-beside-macros");
+    let save = |text: &str| save(&dir, &vec![("main.dream".into(), text.to_owned())]);
+    for how in MODES {
+        for (i, (text, most)) in steps.iter().enumerate() {
+            save(text);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            save(&whole);
+            build(&dir, how, "--cache=store", "program");
+            wait_for_new_states(&dir);
+            let Some(most) = most.filter(|_| how[0] == "check") else { continue };
+            save(text);
+            let said = String::from_utf8(command(&COMPILER, &dir, &["check", "--cache=store", "--time", "main.dream"]).output().unwrap().stderr).unwrap();
+            let bodies = said.lines().filter(|l| l.starts_with("check ")).filter_map(|l| l.split(" bodies").next()?.split_whitespace().last()?.parse::<usize>().ok()).sum::<usize>();
+            assert!(bodies <= most + 1, "step {i}: {bodies} bodies\n{said}");
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_function_that_gave_closures_away_is_replaced() {
     let dir = fresh("edits-given-away");
     let text = "struct Pair {\n    left: String\n    n: u32\n}\n\nfn long(p: Pair) -> bool { p.left.len + p.n as usize > 2 }\n\nfn main()\n    needs Alloc, Out\n{\n    let limit = \"a\".to_string()\n    var tests: Vec<move fn(Pair) -> bool> = [move |p| long(p)]\n    tests.push(move |p| p.left == limit)\n    for t in tests { Out.println(\"{t(Pair { left: \"abc\".to_string(), n: 1 })}\") }\n}\n";
@@ -1107,6 +1149,14 @@ fn builds_after_edits_of_programs_that_give_memory_back_equal_clean_builds() {
     assert!(corpus.len() > 20);
     campaign("edits-heap", 40, 12, &ITEM_MODES, in_a_file(edit_body), |i| corpus[i % corpus.len()].clone());
     campaign("edits-heap-items", 20, 12, &ITEM_MODES, edit_items, |i| corpus[i % corpus.len()].clone());
+}
+
+#[test]
+fn builds_after_edits_of_what_macros_write_equal_clean_builds() {
+    let corpus: Vec<Sources> = corpus_files().iter().map(|p| alone(p)).filter(|s| ["macro ", "\n@shader.", "use actor"].iter().any(|w| s[0].1.contains(w))).collect();
+    assert!(corpus.len() > 20);
+    campaign("edits-macros", 40, 12, &ITEM_MODES, in_a_file(edit_body), |i| corpus[i % corpus.len()].clone());
+    campaign("edits-macros-items", 20, 12, &ITEM_MODES, edit_items, |i| corpus[i % corpus.len()].clone());
 }
 
 const NO_LINUX: &str = "this system runs no programs for x86_64-linux";

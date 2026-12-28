@@ -10,7 +10,7 @@ use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_units, package_of};
 use crate::packages::{self, Access};
 use crate::proofs::{Trailed, as_they_are};
-use crate::outline::{Change, Edited, Outline};
+use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::{diagnostics, generate, tested};
@@ -165,6 +165,7 @@ struct Taken {
     regions: Vec<Span>,
     next: u32,
     numbers: Option<Vec<u32>>,
+    reproduced: Vec<Reproduced>,
 }
 
 impl Taken {
@@ -193,12 +194,13 @@ fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<T
     for i in *first_file..files.len() {
         let new_index = asts.len() + out.asts.len();
         let edited = Edited { id: FileId(i as u32), outline: &outlines[i - *first_file], old: &sources.files[i], old_ast: &asts[i], old_index: i, new_index, diags: &found.parsed, new: files[i].text.clone(), new_base: files[i].base };
-        let (Change { ast, bodies, edits, diags, regions, units }, end) = edited.change(next, &mut moves, by_units)?;
+        let (Change { ast, bodies, edits, diags, regions, units, reproduced }, end) = edited.change(next, &mut moves, by_units)?;
         next = end;
         out.edits.extend(edits);
         let is_read = !bodies.is_empty() || units.is_some() || !diags.is_empty();
         out.parsed.extend(diags);
         out.regions.extend(regions);
+        out.reproduced.extend(reproduced);
         out.bodies.extend(bodies.into_iter().map(|w| Rewritten { def: w.def, ast: new_index, item: w.item, header: w.header }));
         out.shape[i - *first_file] = units;
         if is_read {
@@ -229,7 +231,11 @@ fn matters_to_macros(macros: &Macros, a: &Ast, item: ItemId) -> bool {
     names.iter().any(|n| macros.called.contains(n) || macros.read.contains(n) || n.as_str().starts_with("derive_"))
 }
 
-fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
+fn made_before<'a>(asts: &'a [Sheet], r: &Reproduced) -> &'a [ItemId] {
+    &asts[r.old].root[r.made.0 as usize..r.made.1 as usize]
+}
+
+fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) -> bool {
     let asts = &state.loaded.asts;
     let mut stays: FxHashSet<(usize, ItemId)> = FxHashSet::default();
     let (mut all, mut gone) = (vec![], vec![]);
@@ -241,6 +247,7 @@ fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
                 Was::New | Was::Extended(..) => all.push((u.ast, u.item)),
             }
         }
+        stays.extend(reproduced.iter().filter(|r| r.old == i).flat_map(|r| made_before(asts, r).iter().map(|item| (i, *item))));
         gone.extend(asts[i].root.iter().map(|item| (i, *item)).filter(|at| !stays.contains(at)));
     }
     let is_named = |macro_: Symbol| shape.iter().enumerate().any(|(i, units)| {
@@ -264,8 +271,8 @@ fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
     is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
 
-fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape) -> Option<()> {
-    let State { loaded, first_file, names, .. } = state;
+fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape, reproduced: &[Reproduced]) -> Option<()> {
+    let State { loaded, checked, first_file, names, macros, .. } = state;
     let asts = &mut loaded.asts;
     if asts[old..].iter().all(|a| a.sites.is_empty()) {
         return Some(());
@@ -313,10 +320,28 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
                 }
             }
             let (at, by) = (u.ast, u.item);
-            if at < old || rooted.contains(&(at, by)) {
+            let more = made.remove(&(at, by)).into_iter().flatten();
+            let is_there = at < old || rooted.contains(&(at, by));
+            if let Some(r) = reproduced.iter().find(|r| (r.ast, r.item) == (at, by)) {
+                let items: Vec<ItemId> = is_there.then_some(by).into_iter().chain(more).collect();
+                let found = made_again(r, asts, sources, &items, |item| checked.def_of(r.old, item));
+                let units = found.unwrap_or_else(|| items.iter().map(|item| Unit { ast: at, item: *item, was: Was::New, members: vec![] }).collect());
+                let stays = |old: ItemId| units.iter().any(|u| match u.was {
+                    Was::Same(_, item) => item == old,
+                    Was::Rewritten(d) => checked.def_of(r.old, old) == Some(d),
+                    _ => false,
+                });
+                let gone = made_before(asts, r).iter().filter(|old| !stays(**old)).map(|old| (r.old, *old));
+                let fresh = units.iter().filter(|u| u.was == Was::New).map(|u| (u.ast, u.item));
+                if gone.chain(fresh).any(|(a, item)| matters_to_macros(macros, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
+                    return None;
+                }
+                all.extend(units);
+                continue;
+            }
+            if is_there {
                 all.push(u);
             }
-            let more = made.remove(&(at, by)).into_iter().flatten();
             all.extend(more.map(|item| Unit { ast: at, item, was: Was::New, members: vec![] }));
         }
         if let Some(a) = asts[old..].iter().position(|a| all.iter().any(|u| u.ast >= old && asts[u.ast].file == a.file)) {
@@ -467,6 +492,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
         m.to = after.get(numbers[file] as usize).map_or(GONE, |f| f.base) + (m.to - before[file].base);
     }
     let count = added.len();
+    taken.reproduced.clear();
     let shift = |at: &mut usize| *at += if *at >= first_piece { count } else { 0 };
     for u in taken.shape.iter_mut().flatten().flatten() {
         shift(&mut u.ast);
@@ -553,12 +579,12 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
             }
         }
         let is_reshaped = taken.is_by_units();
-        if is_reshaped && !leaves_macros_alone(state, &taken.shape) {
+        if is_reshaped && !leaves_macros_alone(state, &taken.shape, &taken.reproduced) {
             return None;
         }
         taken.sources.made = std::mem::take(&mut made);
         taken.sources.moves.push(Move { from: taken.next, to: GONE });
-        timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape))?;
+        timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape, &taken.reproduced))?;
         state.loaded.sources = std::mem::take(&mut taken.sources);
         let noting = state.read.is_some().then(|| asking.uses(&state.loaded.sources));
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;

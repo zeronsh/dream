@@ -142,15 +142,23 @@ struct Edited {
     with_the_whole_state: u64,
 }
 
-const EDITED: [Edited; 7] = [
+const EDITED: [Edited; 8] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 1_740, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 4_200, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_890_000, after_an_edit: 36_000, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_700_000, after_an_edit: 185_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 21_500, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
+    Edited { name: "kernels", mode: "--debug", cold: 85_500, after_an_edit: 18_700, with_the_whole_state: 30_000 },
     Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 3_850, with_the_whole_state: 10_300 },
 ];
+
+fn kernels(count: usize) -> String {
+    let kernel = |k: usize| format!("@shader.kernel(64)\nfn moved{k}(mut star: Star, step: f32) {{\n    star.place += star.speed * step\n    star.age += step * {k}.25\n    star.speed = star.speed * 0.5\n}}\n\n");
+    let shown = |k: usize| format!("    Out.println(\"{{moved{k}.code().code.len}}\")\n");
+    let all = |f: &dyn Fn(usize) -> String| (0..count).map(f).collect::<String>();
+    format!("use std.shader\n\nstruct Star {{ place: [f32; 3], age: f32, speed: [f32; 3], seed: u32 }}\n\n{}fn main()\n    needs Out\n{{\n{}}}\n", all(&kernel), all(&shown))
+}
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
     const LINE_OF_DGREP: &str = "        if b & 0xc0 == 0x80 { continue }\n";
@@ -179,6 +187,10 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
             assert!(Command::new(env!("CARGO_BIN_EXE_dream")).args(["add", "tls"]).current_dir(at).output().unwrap().status.success());
             main
         }
+        "kernels" => {
+            std::fs::write(&main, kernels(10)).unwrap();
+            main
+        }
         _ => {
             std::fs::write(&main, many_functions(1000)).unwrap();
             main
@@ -186,6 +198,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
     };
     let edit: fn(&str, usize) -> String = match name {
         "hello" => |text, n| text.replace("hello", &format!("hello {n}")),
+        "kernels" => |text, n| text.replace("step * 3.25", &format!("step * {}.75", 3 + n)),
         "curve" => |text, n| text.replace("7u8", &format!("{}u8", 7 + n)),
         "dgrep" => |text, n| text.replacen(LINE_OF_DGREP, &format!("{LINE_OF_DGREP}        if b == {} {{ return end }}\n", 200 + n), 1),
         _ => |text, n| text.replacen("fn step500(state: u32, input: u32) -> u32 {\n    match state % 5 {", &format!("fn step500(state: u32, input: u32) -> u32 {{\n    match state % {} {{", 6 + n), 1),

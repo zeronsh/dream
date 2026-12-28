@@ -1,6 +1,6 @@
-use dream_base::Text;
+use dream_base::{Symbol, Text};
 use dream_ast::attribute::is_of_the_language;
-use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenKind, TokenRange};
+use dream_ast::{Ast, FnFlavor, Item, Sheet, ItemId, ItemKind, Token, TokenKind, TokenRange};
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, sym};
 use dream_link::Edit;
 use dream_sema::{Unit, Was};
@@ -68,6 +68,23 @@ fn is_closed(ast: &Ast, item: ItemId) -> bool {
     braced && ends(TokenKind::RBrace)
 }
 
+fn apart<'t>(tokens: &'t [Token], items: &[Span]) -> Option<Vec<&'t [Token]>> {
+    let items = &items[items.partition_point(|i| i.lo < tokens[0].lo)..];
+    let mut rest = tokens;
+    let mut out = vec![];
+    for item in items {
+        let Some(first) = rest.first() else { break };
+        let end = rest.partition_point(|t| t.lo < item.hi);
+        if first.lo != item.lo || rest[end - 1].hi != item.hi {
+            return None;
+        }
+        let (one, more) = rest.split_at(end);
+        out.push(one);
+        rest = more;
+    }
+    rest.is_empty().then_some(out)
+}
+
 impl Outline {
     pub fn new(ast: &Ast, sources: &SourceMap, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
         let mut items: Vec<(u32, u32, ItemId)> = vec![];
@@ -123,6 +140,9 @@ impl Outline {
         let mut done = 0;
         let written = std::mem::take(&mut self.root);
         let mut replaced = 0;
+        let is_replaced = |i: &&Item| i.tokens.start as usize >= ast.written && !i.span.is_none();
+        let mut replaced_items: Vec<Span> = ast.root.iter().map(|i| &ast.items[*i]).filter(is_replaced).map(|i| i.span).collect();
+        replaced_items.sort_unstable_by_key(|s| s.lo);
         for slot in written.into_iter().map(Some).chain([None]) {
             let start = slot.map_or(ast.written as u32, |s| ast.items[s.item].tokens.start);
             if start < replaced {
@@ -139,8 +159,15 @@ impl Outline {
                 continue;
             }
             if has_site {
-                let (first, last) = (&ast.tokens[done as usize], &ast.tokens[start as usize - 1]);
-                all.push(Slot { lo: first.lo, hi: last.hi, inside: first.lo, item: ItemId::NONE, made: (0, 0), is_closed: last.kind == TokenKind::RBrace, what: What::Fixed });
+                let slot_of = |tokens: &[Token]| {
+                    let (first, last) = (&tokens[0], &tokens[tokens.len() - 1]);
+                    Slot { lo: first.lo, hi: last.hi, inside: first.lo, item: ItemId::NONE, made: (0, 0), is_closed: last.kind == TokenKind::RBrace, what: What::Fixed }
+                };
+                let tokens = &ast.tokens[done as usize..start as usize];
+                match apart(tokens, &replaced_items) {
+                    Some(each) => all.extend(each.into_iter().map(slot_of)),
+                    None => all.push(slot_of(tokens)),
+                }
             }
             let Some(mut slot) = slot else { break };
             done = end_of(&slot);
@@ -199,6 +226,15 @@ pub struct Change {
     pub diags: Vec<Diag>,
     pub regions: Vec<Span>,
     pub units: Option<Vec<Unit>>,
+    pub reproduced: Vec<Reproduced>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Reproduced {
+    pub ast: usize,
+    pub item: ItemId,
+    pub old: usize,
+    pub made: (u32, u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -293,7 +329,7 @@ impl Edited<'_> {
         let (lo, hi) = (base + same as u32, base + (old.len() - rest) as u32);
         moves.push(Move { from: base, to: self.new_base });
         if lo == hi && old.len() == new.len() {
-            return Some((Change { ast: Ast::default(), bodies: vec![], edits: vec![], diags: vec![], regions: vec![], units: None }, from));
+            return Some((Change { ast: Ast::default(), bodies: vec![], edits: vec![], diags: vec![], regions: vec![], units: None, reproduced: vec![] }, from));
         }
         let hunks = self.hunks();
         if hunks.len() > 1 {
@@ -419,7 +455,7 @@ impl Edited<'_> {
         let blocks: Vec<Span> = dream_sema::blocks_with_items(&ast).map(|b| b.0).collect();
         let before = moves.len();
         let places: Vec<(u32, u32)> = starts.iter().zip(hunks).map(|(from, h)| (*from, h.start as u32)).collect();
-        let mut pairs = Pairs { of: self, ast: &ast, places: &places, moves: &mut *moves, bodies: vec![], blocks: &blocks };
+        let mut pairs = Pairs { of: self, ast: &ast, places: &places, moves: &mut *moves, bodies: vec![], reproduced: vec![], blocks: &blocks };
         let is_paired = hunks.iter().zip(&roots).all(|(h, root)| pairs.pair(&slots[h.slots.clone()], &ast.root[root.clone()]).is_some());
         let mut units = None;
         if !is_paired || by_units && !pairs.bodies.is_empty() {
@@ -442,7 +478,7 @@ impl Edited<'_> {
             all.extend(self.old_ast.root[self.outline.imports as usize..].iter().map(|i| self.same(*i, None)));
             units = Some(all);
         }
-        let bodies = pairs.bodies;
+        let (bodies, reproduced) = (pairs.bodies, pairs.reproduced);
         let (old, new, base) = (self.old.text.as_bytes(), self.new.as_bytes(), self.old.base);
         let mut lines = 0;
         let mut edits = vec![];
@@ -453,7 +489,7 @@ impl Edited<'_> {
             moves.push(Move { from: *start, to: self.new_base + h.start as u32 });
         }
         let regions = hunks.iter().map(|h| Span::new(h.left, h.right)).collect();
-        Some((Change { ast, bodies, edits, diags: vec![], regions, units }, next))
+        Some((Change { ast, bodies, edits, diags: vec![], regions, units, reproduced }, next))
     }
 
     fn damaged(&self) -> Span {
@@ -587,7 +623,7 @@ impl Edited<'_> {
         let Parsed { ast, diags, own } = self.parse(region, slots, from)?;
         let before = moves.len();
         let blocks: Vec<Span> = dream_sema::blocks_with_items(&ast).map(|b| b.0).collect();
-        let mut pairs = Pairs { of: self, ast: &ast, places: &[(from, region.start as u32)], moves, bodies: vec![], blocks: &blocks };
+        let mut pairs = Pairs { of: self, ast: &ast, places: &[(from, region.start as u32)], moves, bodies: vec![], reproduced: vec![], blocks: &blocks };
         let old = &slots[region.slots.clone()];
         let mut units = None;
         if pairs.pair(old, &ast.root[..own]).is_none() || by_units && !pairs.bodies.is_empty() {
@@ -601,13 +637,13 @@ impl Edited<'_> {
             let imports = self.old_ast.root[self.outline.imports as usize..].iter().map(|i| self.same(*i, None));
             units = Some(slots[..region.slots.start].iter().flat_map(same).chain(found).chain(slots[region.slots.end..].iter().flat_map(same)).chain(imports).collect());
         }
-        let bodies = pairs.bodies;
+        let (bodies, reproduced) = (pairs.bodies, pairs.reproduced);
         let end = from + (region.end - region.start) as u32;
         moves.push(Move { from: region.right, to: self.new_base + region.end as u32 });
         moves.push(Move { from, to: self.new_base + region.start as u32 });
         let long = ast.tokens.last().map_or(end, |t| t.hi.max(end));
         let edit = if units.is_some() { Edit { start: edit.start.min(region.left), end: edit.end.max(region.right), ..edit } } else { edit };
-        Some((Change { ast, bodies, edits: vec![edit], diags, regions: vec![Span::new(region.left, region.right)], units }, long + 1))
+        Some((Change { ast, bodies, edits: vec![edit], diags, regions: vec![Span::new(region.left, region.right)], units, reproduced }, long + 1))
     }
 }
 
@@ -617,6 +653,7 @@ struct Pairs<'e> {
     places: &'e [(u32, u32)],
     moves: &'e mut Vec<Move>,
     bodies: Vec<Written>,
+    reproduced: Vec<Reproduced>,
     blocks: &'e [Span],
 }
 impl Pairs<'_> {
@@ -728,10 +765,25 @@ impl Pairs<'_> {
                 let head = self.text((lo, self.offset(self.ast.tokens[open].lo)));
                 by_head.get_mut(head)?.pop()
             });
-            let (was, members) = old.and_then(|s| self.rewritten(&slots[s], *i, (lo, hi))).unwrap_or((Was::New, vec![]));
-            out.push(vec![unit(was, members)]);
+            let (was, inner) = old.and_then(|s| self.rewritten(&slots[s], *i, (lo, hi))).unwrap_or((Was::New, vec![]));
+            out.push(vec![unit(was, inner)]);
+            if was == Was::New && !members {
+                self.find_what_was_made(slots, &mut taken, *i, (lo, hi));
+            }
         }
         out
+    }
+
+    fn find_what_was_made(&mut self, slots: &[Slot], taken: &mut [bool], item: ItemId, (lo, hi): (u32, u32)) {
+        let Some(open) = braces(self.ast, item) else { return };
+        let head = self.text((lo, self.offset(self.ast.tokens[open].hi)));
+        let is_replaced = |s: &Slot| s.what == What::Fixed && s.inside == s.lo && s.made.0 < s.made.1;
+        let Some(at) = slots.iter().zip(&*taken).position(|(s, is_taken)| !is_taken && is_replaced(s) && self.of.old_text(s.lo, s.hi).starts_with(head)) else { return };
+        let s = &slots[at];
+        taken[at] = true;
+        self.moves.push(Move { from: s.lo, to: self.of.new_base + lo });
+        self.moves.push(Move { from: s.hi - 1, to: self.of.new_base + hi - 1 });
+        self.reproduced.push(Reproduced { ast: self.of.new_index, item, old: self.of.old_index, made: s.made });
     }
 
     fn rewritten(&mut self, s: &Slot, item: ItemId, (lo, hi): (u32, u32)) -> Option<(Was, Vec<Unit>)> {
@@ -748,6 +800,52 @@ impl Pairs<'_> {
         self.moves.push(Move { from: s.hi - 1, to: self.of.new_base + hi - 1 });
         Some(was)
     }
+}
+
+pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[ItemId], def_of: impl Fn(ItemId) -> Option<DefId>) -> Option<Vec<Unit>> {
+    let (old, new) = (&asts[r.old], &asts[r.ast]);
+    let before = &old.root[r.made.0 as usize..r.made.1 as usize];
+    if before.len() != made.len() {
+        return None;
+    }
+    let imports = |a: &Ast| -> FxHashMap<Symbol, Vec<Symbol>> {
+        let trees = a.root.iter().filter_map(|i| if let ItemKind::Use(u) = a.items[*i].kind { Some(u) } else { None });
+        trees.filter(|u| u.alias.sym.as_str().contains('#')).map(|u| (u.alias.sym, a.idents[u.path].iter().map(|i| i.sym).collect())).collect()
+    };
+    let (brought, brings) = (imports(old), imports(new));
+    let is_alike = |a: TokenRange, b: TokenRange| {
+        let mut marks: FxHashMap<&str, &str> = FxHashMap::default();
+        let mut marked = FxHashSet::default();
+        let mut is_same = |a: &Token, b: &Token| {
+            if a.kind != b.kind || a.kind.is_open() || !a.kind.can_be_a_name() {
+                return a.kind == b.kind && (a.kind.is_open() || a.val == b.val);
+            }
+            let (from, to) = (brought.get(&a.sym()), brings.get(&b.sym()));
+            let marked_names = a.sym().as_str().split_once('#').zip(b.sym().as_str().split_once('#'));
+            let Some(((name, was), (same, is))) = marked_names.filter(|_| from.is_none() && to.is_none()) else { return a.val == b.val && from == to };
+            let is_number = |mark: &str| mark.starts_with(|c: char| c.is_ascii_digit());
+            name == same && (was == is || is_number(was) && is_number(is)) && *marks.entry(was).or_insert_with(|| if marked.insert(is) { is } else { "" }) == is
+        };
+        let (a, b) = (&old.tokens[a.range()], &new.tokens[b.range()]);
+        a.iter().zip(b).all(|(a, b)| is_same(a, b)) && sources.are_alike(a, b)
+    };
+    let blocks: Vec<Span> = dream_sema::blocks_with_items(new).map(|b| b.0).collect();
+    let rewritten = |was: ItemId, is: ItemId| {
+        let (Some(open), Some(brace)) = (braces(old, was), braces(new, is)) else { return None };
+        let (a, b) = (&old.items[was], &new.items[is]);
+        let is_plain = |a: &Ast, i: ItemId| has_plain_body(a, i) && a.items.iter().filter(|x| x.tokens.start >= a.items[i].tokens.start && x.tokens.end <= a.items[i].tokens.end).count() == 1;
+        let has_blocks = blocks.iter().any(|s| b.span.lo <= s.lo && s.hi <= b.span.hi);
+        let is_kept = is_plain(old, was) && is_plain(new, is) && !has_blocks && yields(old, a.tokens) == yields(new, b.tokens);
+        let heads = (TokenRange { end: open as u32 + 1, ..a.tokens }, TokenRange { end: brace as u32 + 1, ..b.tokens });
+        def_of(was).filter(|_| is_kept && is_alike(heads.0, heads.1))
+    };
+    let unit = |was: ItemId, is: ItemId| {
+        if is_alike(old.items[was].tokens, new.items[is].tokens) {
+            return Unit { ast: r.old, item: was, was: Was::Same(r.old, was), members: vec![] };
+        }
+        Unit { ast: r.ast, item: is, was: rewritten(was, is).map_or(Was::New, Was::Rewritten), members: vec![] }
+    };
+    Some(before.iter().zip(made).map(|(was, is)| unit(*was, *is)).collect())
 }
 
 #[cfg(test)]

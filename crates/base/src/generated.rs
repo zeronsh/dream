@@ -1,6 +1,6 @@
 use crate::diag::Diag;
 use crate::source::{Fragment, MADE, SourceMap, Span, is_made};
-use crate::token::Token;
+use crate::token::{Token, TokenKind};
 use crate::written::{base_name, render, write_token};
 use std::borrow::Cow;
 
@@ -76,6 +76,33 @@ impl Fragment {
 }
 
 impl SourceMap {
+    pub fn are_alike(&self, a: &[Token], b: &[Token]) -> bool {
+        let mut line = (u32::MAX, u32::MAX);
+        a.len() == b.len() && a.iter().zip(b).all(|(s, t)| match (self.line_around(s.lo), self.line_around(t.lo)) {
+            (None, None) => !is_made(s.lo) && !is_made(t.lo) && self.settled(s.lo) == self.settled(t.lo) && s.hi.wrapping_sub(s.lo) == t.hi.wrapping_sub(t.lo),
+            (Some((f, before)), Some((g, after))) => {
+                let starts = (f.start + before.start as u32, g.start + after.start as u32);
+                let is_there = s.lo - starts.0 == t.lo - starts.1 && (line == starts || self.is_line_alike((f, before), (g, after)));
+                line = starts;
+                is_there
+            }
+            _ => false,
+        })
+    }
+    fn line_around(&self, at: u32) -> Option<(&Fragment, std::ops::Range<usize>)> {
+        let f = self.fragment_of(at).filter(|f| ((at - f.start) as usize) < f.tokens.len())?;
+        Some((f, f.line((at - f.start) as usize)))
+    }
+    fn is_line_alike(&self, (f, a): (&Fragment, std::ops::Range<usize>), (g, b): (&Fragment, std::ops::Range<usize>)) -> bool {
+        let place = |at: u32| (at & QUOTED, self.settled(at & !QUOTED));
+        let is_name = |t: &Token| matches!(t.kind, TokenKind::Ident | TokenKind::Label);
+        let is_same = |(s, t): (&Token, &Token)| {
+            let says_the_same = s.kind.is_open() || s.val == t.val || is_name(s) && is_name(t) && base_name(s.sym()) == base_name(t.sym());
+            (s.kind, s.nl, s.ws) == (t.kind, t.nl, t.ws) && says_the_same && s.hi.wrapping_sub(s.lo) == t.hi.wrapping_sub(t.lo) && (s.lo | t.lo) & MADE == 0 && place(s.lo) == place(t.lo)
+        };
+        let is_called_there = f.by == g.by && self.settled(f.maker) == self.settled(g.maker) && self.settled_span(f.site) == self.settled_span(g.site);
+        !is_made(f.site.lo) && !is_made(g.site.lo) && is_called_there && a.len() == b.len() && f.tokens[a].iter().zip(&g.tokens[b]).all(is_same)
+    }
     fn made_range(&self, s: Span) -> Option<Range<'_>> {
         let mut lo = s.lo;
         while let Some(piece) = self.fragment_of(lo) {
