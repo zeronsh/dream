@@ -100,14 +100,14 @@ SITES = {
 }
 
 
-def make(seed):
+def make(seed, apart):
     r = random.Random(seed)
     kind = r.choice(['two', 'two', 'two', 'deep', 'deep', 'pair', 'option', 'list'])
     made, uses = VALUES[kind]
     uses = r.sample(uses, r.randint(2, min(4, len(uses))))
     of = {'option': ': Option<Two>'}.get(kind, '')
     made = f'{r.choice(["let", "let", "var"])} x{of} = {made}'
-    site, how = r.choice(list(SITES)), r.choice(['||', 'move ||', 'move ||'])
+    site, how = r.choice([s for s in SITES if apart or s not in IO and s != 'thread']), r.choice(['||', 'move ||', 'move ||'])
     text, times = SITES[site]
     body = Maker(r, uses).body(r.choice([1, 1, 2, 2, 3]))
     io = site in IO
@@ -140,7 +140,7 @@ def run(args, f):
 def verdict(item):
     seed, size = item
     f = D / f'{seed}.dream'
-    names = [make(seed * 1000 + k) for k in range(size)]
+    names = [make(seed * 1000 + k, seed % 2 == 0) for k in range(size)]
     left = [(k, shape(k, one)) for k, one in enumerate(names)]
     out, refused = [], collections.Counter()
     while left:

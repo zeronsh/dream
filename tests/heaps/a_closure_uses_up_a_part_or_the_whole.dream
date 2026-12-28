@@ -1,0 +1,266 @@
+use std.alloc.Heap
+
+struct Two {
+    a: String
+    l: Vec<u8>
+}
+
+struct Deep {
+    a: Two
+    b: Two
+}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n { v.push(i as u8) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+fn deep(n: usize) -> Deep
+    needs Alloc
+{
+    Deep { a: two(n), b: two(n + 1) }
+}
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn eats_text(move v: String) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { sum(v.l) + v.a.len }
+
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { 0 } }
+
+@case(3)
+@case(8)
+@case(9)
+test "a part"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(move || eats(move x.l))
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part where it may not run"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = may(move || eats(move x.l), k)
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part or nothing"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(move || if k == 3 { 1 } else { eats(move x.l) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part or the whole"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(move || if k == 3 { eats(move x.l) } else { eats_two(move x) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part or the whole without move"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(|| if k == 3 { eats(move x.l) } else { eats_two(move x) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part or the whole that may not run"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = may(move || if k % 2 == 1 { eats(move x.l) } else { eats_two(move x) }, k)
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "one part or the other"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = gives(move || match k { 3 => eats(move x.l), 8 => eats_text(move x.a), _ => 1 })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part of a part"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let got = runs(move || if k == 3 { eats(move x.a.l) } else { eats_two(move x.b) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part or a part of it"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let got = runs(|| if k == 3 { eats(move x.a.l) } else { eats_two(move x.a) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "leaves early"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(move || { if k == 3 { return eats_text(move x.a) }; eats_two(move x) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "leaves a loop"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got = runs(move || {
+            for i in 0..5usize { if i == k { return eats(move x.l) } };
+            eats_two(move x)
+        })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a closure inside"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got =
+            runs(move || if k == 3 { runs(move || eats(move x.l)) } else { eats_text(move x.a) })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a closure inside of one without move"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let got =
+            runs(|| { let f = move || if k == 3 { eats(move x.l) } else { eats_two(move x) }; f() })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a list that is only read"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        var x = list(k)
+        let got = { x.push(1); runs(move || sum(x)) }
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a list that is only read where it may not run"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        var x = list(k)
+        let got = { x.push(1); may(move || sum(x), k) }
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+test "called where it was made"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = two(k)
+        let f = move || if k == 3 { eats(move x.l) } else { eats_two(move x) }
+        let got = f()
+        assert got < 999
+    }
+}

@@ -703,6 +703,9 @@ impl Checker<'_> {
             if self.is_copy(b.locals[q.local].ty) || taken.any(|m| self.s.tokens.gone[m.1 as usize].path.is_root()) {
                 continue;
             }
+            if is_taken && b.closures[c].moves && self.homes.as_ref().unwrap().over_with.iter().filter(|x| (x.0, x.1) == (c, q.local)).all(|x| x.3) {
+                continue;
+            }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
             let is_ours = shows_nobody && !is_taken && self.is_home(home) && !self.may_write(c, q.local);
             let homes = self.homes.as_mut().unwrap();

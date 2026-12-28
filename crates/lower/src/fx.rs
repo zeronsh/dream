@@ -238,6 +238,7 @@ pub enum Action {
     GiveBack(Bind),
     Dispose(Bind),
     EndIfMade { made: Var, value: Bind },
+    EndWhatIsLeft { of: LocalId, whole: bool },
     DisposeUnlessBegun { mark: Bind, closure: Bind },
     DisposeRest { list: Bind, from: Var },
     DisposeTaken { by: ClosureId },

@@ -2160,7 +2160,7 @@ impl<'a> Checker<'a> {
                 let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
                 let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
                 self.note_used_up(c, &missing, &over);
-                if owned && passed.is_none() && r.returns.is_some() {
+                if owned && (passed.is_none() || closure.kind == FnKind::Once) && r.returns.is_some() {
                     self.note_never_taken(c, &missing);
                 }
             }
