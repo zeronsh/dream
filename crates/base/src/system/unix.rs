@@ -51,6 +51,9 @@ pub fn own_files() -> std::fs::OpenOptions {
 pub fn new_own_file(path: &Path) -> Result<File> {
     own_files().write(true).create(true).truncate(true).open(path)
 }
+pub fn lock_for_writers(file: &File) -> Result<()> {
+    file.lock()
+}
 
 pub fn give_way() {
     const THIS_PROCESS: i32 = 0;

@@ -56,6 +56,13 @@ struct Region {
     kind: u32,
 }
 #[repr(C)]
+#[derive(Default)]
+struct Overlapped {
+    state: [usize; 2],
+    place: [u32; 2],
+    event: usize,
+}
+#[repr(C)]
 struct StartUp {
     size: u32,
     texts: [*mut u16; 3],
@@ -91,6 +98,7 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(file: Handle, into: *mut HandleInfo) -> Bool;
     fn GetFileInformationByHandleEx(file: Handle, class: i32, into: *mut c_void, len: u32) -> Bool;
     fn GetFileType(file: Handle) -> u32;
+    fn LockFileEx(file: Handle, how: u32, reserved: u32, low: u32, high: u32, place: *mut Overlapped) -> Bool;
     fn SetHandleInformation(handle: Handle, what: u32, flags: u32) -> Bool;
     fn GetCommandLineW() -> *const u16;
     fn CreateProcessW(program: *const u16, line: *mut u16, process: *const c_void, thread: *const c_void, inherits: Bool, flags: u32, environment: *const c_void, folder: *const u16, how: *const StartUp, into: *mut Started) -> Bool;
@@ -434,6 +442,12 @@ pub fn own_files() -> std::fs::OpenOptions {
 }
 pub fn new_own_file(path: &Path) -> Result<File> {
     File::create(path)
+}
+pub fn lock_for_writers(file: &File) -> Result<()> {
+    const EXCLUSIVE: u32 = 2;
+    const NO_FILE_REACHES: u32 = 1 << 30;
+    let mut place = Overlapped { place: [0, NO_FILE_REACHES], ..Overlapped::default() };
+    check(unsafe { LockFileEx(file.as_raw_handle(), EXCLUSIVE, 0, 1, 0, &mut place) })
 }
 
 impl Facts {

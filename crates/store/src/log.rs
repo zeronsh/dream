@@ -1,5 +1,5 @@
 use crate::file::{self, Commit, HEADER_SIZE, Segment};
-use dream_base::system::{Facts, Positioned, is_own, make_own_folder, new_own_file};
+use dream_base::system::{Facts, Positioned, is_own, lock_for_writers, make_own_folder, new_own_file};
 use dream_base::{FxHashSet, Hash128, Mapping};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, IoSlice, Result, Seek, SeekFrom, Write};
@@ -147,7 +147,7 @@ impl Store {
                 Err(e) => return Err(e),
             },
         };
-        file.lock()?;
+        lock_for_writers(&file)?;
         if !is_at(&file, &path) {
             return Ok(());
         }
@@ -455,6 +455,29 @@ mod tests {
             assert!((0..8).all(|t| s.get(key(t)) == Some(&payload(t)[..])));
             assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
         }
+    }
+
+    #[test]
+    fn a_store_is_read_while_another_one_writes() {
+        let dir = Dir::new("while_written");
+        let of_user = || Store::of_user(&dir.0, Hash128(1, 2)).unwrap();
+        let s = of_user();
+        s.put(key(1), &payload(1));
+        s.commit().unwrap();
+        let writes = OpenOptions::new().read(true).write(true).open(of_user().path()).unwrap();
+        lock_for_writers(&writes).unwrap();
+        assert_eq!(of_user().get(key(1)), Some(&payload(1)[..]));
+        let another = OpenOptions::new().read(true).write(true).open(of_user().path()).unwrap();
+        let has_ended = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                lock_for_writers(&another).unwrap();
+                assert!(has_ended.load(Ordering::SeqCst), "two write at once");
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            has_ended.store(true, Ordering::SeqCst);
+            drop(writes);
+        });
     }
 
     #[test]
