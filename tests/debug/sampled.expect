@@ -96,6 +96,8 @@ in most_is_one_of_them at sampled.dream:28:44
 in law_most_is_one_of_them.closure0
 in law_most_is_one_of_them at sampled.dream:25:2
     @sampled
---- exit status 101
+FAILED law most_is_one_of_them
+0 passed, 1 failed
+--- exit status 1
 $ check sampled.dream
 --- exit status 0

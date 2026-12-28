@@ -140,7 +140,7 @@ struct Alloc {
     front: u64,
     data: Vec<u8>,
     undef: Vec<u8>,
-    plain: Vec<bool>,
+    plain: Vec<u8>,
     provs: BTreeMap<u32, u32>,
     nans: BTreeMap<u32, u32>,
     stamps: Vec<u64>,
@@ -862,14 +862,16 @@ impl Memory {
     pub fn mark_plain(&mut self, p: &impl Pointer, off: i64, len: u64) -> Res<()> {
         let (id, at) = self.locate(p, off, len, 0)?;
         let a = &mut self.allocs.all[id];
-        a.plain.resize(a.data.len(), false);
-        a.plain[at..at + len as usize].fill(true);
+        if a.plain.is_empty() {
+            a.plain = zeros(a.data.len());
+        }
+        a.plain[at..at + len as usize].fill(1);
         Ok(())
     }
     pub fn is_plain(&self, p: &impl Pointer, off: i64, len: u64) -> Res<bool> {
         let (id, at) = self.locate(p, off, len, 0)?;
         let a = &self.allocs.all[id];
-        Ok(!a.plain.is_empty() && a.plain[at..at + len as usize].contains(&true))
+        Ok(!a.plain.is_empty() && a.plain[at..at + len as usize].contains(&1))
     }
     pub fn copy(&mut self, dst: &impl Pointer, src: &impl Pointer, len: u64, align_log2: u8, overlap_ok: bool) -> Res<()> {
         if len == 0 {
@@ -1030,7 +1032,7 @@ fn nans_among(a: &Alloc, at: usize, n: usize) -> impl Iterator<Item = (u32, u32)
 #[inline]
 fn overwritten(a: &mut Alloc, at: usize, n: usize, word: u32) -> bool {
     if !a.plain.is_empty() {
-        a.plain[at..at + n].fill(false);
+        a.plain[at..at + n].fill(0);
     }
     let mut split = false;
     if !a.nans.is_empty() {

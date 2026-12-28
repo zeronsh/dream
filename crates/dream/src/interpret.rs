@@ -109,6 +109,7 @@ const UNDEFINED: u8 = 102;
 const MOST_CALLS: usize = 10;
 const MAP_SHARED: i64 = 1;
 const WRITABLE: i64 = 2;
+const NOT_FOR_TESTS: u64 = u64::MAX;
 const SHARED_ROOM: usize = 4096;
 const SHARED_PER_TEST: usize = 32;
 const SHARED_HEAD: usize = 64;
@@ -134,7 +135,6 @@ struct Terminal {
     args: Vec<String>,
 }
 
-#[derive(Default)]
 struct Shared {
     at: u64,
     bytes: Vec<u8>,
@@ -143,7 +143,7 @@ struct Shared {
 impl Shared {
     fn go_on(&mut self, machine: &Machine) -> bool {
         let Some(tests) = self.bytes.len().checked_sub(SHARED_ROOM).map(|n| n / SHARED_PER_TEST) else { return false };
-        let Ok(now) = machine.read(Val::ptr(self.at), self.bytes.len() as u64) else { return false };
+        let Ok(now) = machine.read(Val::ptr(std::mem::take(&mut self.at)), self.bytes.len() as u64) else { return false };
         self.bytes = now.0;
         let first = SHARED_HEAD + tests * SHARED_LOGS;
         let states = &mut self.bytes[first..first + tests];
@@ -397,9 +397,11 @@ impl Host for Terminal {
                     into(mem, at as i64, b, |to| really(PREAD, &[e, to, b, f]))?;
                 } else if d & MAP_SHARED != 0 {
                     let mut shared = self.shared.borrow_mut();
-                    shared.bytes.resize(b as usize, 0);
-                    mem.write(at, &shared.bytes)?;
-                    shared.at = at;
+                    if shared.at == 0 {
+                        shared.at = at;
+                        shared.bytes.resize(b as usize, 0);
+                        mem.write(at, &shared.bytes)?;
+                    }
                 }
                 at as i64
             }
@@ -528,7 +530,7 @@ fn calls(machine: &Machine, module: &Module, sources: &SourceMap, name: &dyn Fn(
 }
 
 pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], tests: bool, name: &dyn Fn(Span) -> Option<String>) -> Result<ExitCode, String> {
-    let shared = Rc::new(RefCell::new(Shared::default()));
+    let shared = Rc::new(RefCell::new(Shared { at: if tests { 0 } else { NOT_FOR_TESTS }, bytes: vec![] }));
     let mut undefined = false;
     loop {
         let (status, goes_on) = run_once(module, sources, args, &shared, name)?;

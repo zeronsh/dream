@@ -208,3 +208,30 @@ fn no_more_tests_and_cases_run_at_once_than_asked_for() {
     let (said, passed) = ran(&dir, &["test", "-j", "2", "--fuzz=5", "alone.dream"]);
     assert!(!passed && said.contains("a number"), "two at once are not seen: {said}");
 }
+
+#[cfg(target_os = "linux")]
+fn most_kilobytes_of_a_child() -> i64 {
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut i64) -> i32;
+    }
+    const CHILDREN: i32 = -1;
+    let mut usage = [0i64; 18];
+    assert_eq!(unsafe { getrusage(CHILDREN, usage.as_mut_ptr()) }, 0);
+    usage[4]
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn interpreted_tests_go_on_after_made_up_values_and_give_their_memory_back() {
+    let dir = place("interpreted", "some_end_it.dream");
+    let compiled = ran(&dir, &["test", "--debug", "some_end_it.dream"]);
+    let interpreted = ran(&dir, &["test", "--interp", "some_end_it.dream"]);
+    for ((said, passed), case) in [(compiled, "@case(1)"), (interpreted, "a case fails, found after 1 cases:\n    @case(")] {
+        assert!(!passed && said.contains("6 passed, 2 failed"), "{said}");
+        for wanted in ["FAILED an index is out of bounds", "FAILED a case is wrong", case] {
+            assert!(said.contains(wanted), "{wanted}\n{said}");
+        }
+    }
+    let most = most_kilobytes_of_a_child();
+    assert!(most < 1 << 20, "{most} KB");
+}

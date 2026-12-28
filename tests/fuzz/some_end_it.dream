@@ -1,0 +1,13 @@
+test "a value is made up"(a: u64) { expect a == a }
+
+test "an index is out of bounds" {
+    let none: Vec<u8> = Vec.new()
+    expect none[3] == 0
+}
+
+test "a case is wrong"(a: u64) { expect a < 1 }
+test "a text is made up"(a: String) { expect a.len >= 0 }
+test "a list is made up"(a: [u64]) { expect a.len >= 0 }
+test "a pair is made up"(a: u64, b: bool) { expect b || a >= 0 }
+test "a byte is made up"(a: u8) { expect a <= 255 }
+test "the last one runs" { expect 1 + 1 == 2 }
