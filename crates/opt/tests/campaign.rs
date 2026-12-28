@@ -124,6 +124,31 @@ fn generated_corners_survive_the_optimizer() {
 }
 
 #[test]
+fn generated_guarded_programs_survive_the_optimizer() {
+    let c = Campaign::guarded(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 4000));
+    c.expect_clean(&|c| {
+        check_transform(c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
+fn generated_guarded_programs_are_worth_running() {
+    let c = Campaign::guarded(0, 1000);
+    let (mut trapped, mut returned) = (0, 0);
+    for seed in 0..c.count {
+        let case = c.case(seed);
+        match run(&case.module, case.entry, &case.mem, FUZZ_LIMITS).outcome {
+            dream_interp::Outcome::Trapped(..) => trapped += 1,
+            dream_interp::Outcome::Returned(_) => returned += 1,
+            other => panic!("seed {seed}: {other:?}"),
+        }
+    }
+    assert!(trapped > 250 && returned > 400, "{trapped} trapped, {returned} returned");
+}
+
+#[test]
 fn variants_of_hard_programs_survive_the_optimizer() {
     let known = programs_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness")).into_iter().map(|p| p.1).collect();
     let c = Campaign { source: Source::Mutants, known, ..programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 4000)) };

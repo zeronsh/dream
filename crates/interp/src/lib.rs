@@ -7,6 +7,7 @@ pub mod edges;
 pub mod explore;
 pub mod fast;
 pub mod fuzz;
+pub mod guarded;
 pub mod kernels;
 pub mod lawful;
 pub mod narrow;
