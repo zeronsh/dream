@@ -144,6 +144,9 @@ impl<'a> Fcx<'a> {
         for (c, l) in self.copied_captures(&all).into_iter().chain(self.captures_kept_by_callee(&all)) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
+        for (c, l) in self.captures_taken_within(&all) {
+            all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
+        }
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
         }
@@ -426,6 +429,22 @@ impl<'a> Fcx<'a> {
             for c in returned {
                 let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && self.owners[q.local.0 as usize] == maker);
                 out.extend(read.filter(|q| self.is_fixed(q.local, maker) && self.is_copy(q.ty)).map(|q| (c, q.local)));
+            }
+        }
+        out
+    }
+    fn captures_taken_within(&self, all: &[Vec<Capture>]) -> Vec<(ClosureId, LocalId)> {
+        let b = &self.body;
+        let mut out = vec![];
+        for inner in b.closures.ids().filter(|k| b.closures[*k].moves) {
+            for q in all[inner.0 as usize].iter().filter(|q| !q.ghost && !self.is_copy(q.ty) && matches!(b.locals[q.local].kind, LocalKind::Var | LocalKind::Param(Mode::Move))) {
+                let mut c = self.closure_parents[inner.0 as usize];
+                while c.is_some() && !self.inside(self.owners[q.local.0 as usize], c) {
+                    if all[c.0 as usize].iter().any(|k| k.local == q.local && k.mode == Mode::Read && !k.ghost) {
+                        out.push((c, q.local));
+                    }
+                    c = self.closure_parents[c.0 as usize];
+                }
             }
         }
         out

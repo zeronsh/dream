@@ -321,11 +321,15 @@ impl Homes {
     pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was, was_looked_at }: Look, runs: bool) -> bool {
         let i = l.0 as usize;
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
+        let is_given_back_there = {
+            let mut ways = self.over_with.iter().filter(|x| (x.0, x.1) == (c, l)).peekable();
+            ways.peek().is_some() && ways.all(|x| x.3)
+        };
         if may_stay && !is_taken {
             self.looked_at.insert(i);
-        } else if may_stay && !runs || is_assigned {
+        } else if may_stay && !runs || is_assigned && !is_given_back_there {
             self.lasting.insert(i);
-        } else if may_stay {
+        } else if may_stay || is_assigned && !self.later.contains(i) {
             self.lasting.remove(i);
         }
         if waits {

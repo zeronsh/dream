@@ -1,0 +1,204 @@
+use std.alloc.Heap
+
+struct Two { a: String, l: Vec<u8> }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8 % 7 + 1) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn runs_here(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+@noinline
+fn may(f: once fn() -> usize, n: usize) -> usize { if n % 2 == 0 { f() } else { n } }
+
+@noinline
+fn always(f: once fn() -> usize, n: usize) -> usize { f() + n }
+
+fn apart(n: usize)
+    needs Alloc
+{
+    var (a, b) = (list(n), list(n))
+    a[0] = 77
+    b[0] = 5
+    expect a[0] == 77 && b[0] == 5
+}
+
+test "looked at" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        x = two(n + 1)
+        expect y + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "used up" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || eats(move x.l))
+        x = two(n + 1)
+        expect y + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "in a loop" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        var all = 0usize
+        for k in 0..4usize {
+            all += runs(move || sum(x.l))
+            x = two(k)
+        }
+        expect all > 0
+        apart(n)
+    }
+}
+
+test "on one way" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        if n % 2 == 0 {
+            expect runs(move || sum(x.l)) > 0
+            x = two(n + 1)
+        }
+        expect sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "the closure may not be called" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = may(move || sum(x.l), n + 1)
+        x = two(n + 1)
+        expect y + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "taken by two closures" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        x = two(n + 1)
+        expect y + runs(move || sum(x.l)) > 0
+        apart(n)
+    }
+}
+
+test "a later argument fills it again" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        expect y + always(|| n, { x = two(n + 2); n }) + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "used up by a closure without move" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(|| eats(move x.l))
+        x = two(n + 1)
+        expect y + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "only a part is filled again" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        x = two(n + 1)
+        x.l = list(n + 3)
+        expect y + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "filled again in a closure" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        x = two(n)
+        let z = runs(|| {
+            x = two(n + 1)
+            sum(x.l)
+        })
+        expect y + z + sum(x.l) > 0
+        apart(n)
+    }
+}
+
+test "never filled again" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        x.l.push(3)
+        expect runs(move || sum(x.l)) > 0
+        apart(n)
+    }
+}
+
+test "filled again on one way only" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        let y = runs(move || sum(x.l))
+        if n % 2 == 0 {
+            x = two(n + 1)
+            expect sum(x.l) > 0
+        }
+        expect y > 0
+        apart(n)
+    }
+}
+
+test "a list of its own" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = list(n)
+        let y = runs(move || sum(x))
+        x = list(n + 1)
+        expect y + runs(move || eats(move x)) > 0
+        apart(n)
+    }
+}

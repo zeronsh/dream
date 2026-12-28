@@ -1,0 +1,153 @@
+use std.alloc.Heap
+
+struct Two { a: String, l: Vec<u8> }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8 % 7 + 1) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn runs_here(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+@noinline
+fn may(f: once fn() -> usize, n: usize) -> usize { if n % 2 == 0 { f() } else { n } }
+
+@noinline
+fn always(f: once fn() -> usize, n: usize) -> usize { f() + n }
+
+fn apart(n: usize)
+    needs Alloc
+{
+    var (a, b) = (list(n), list(n))
+    a[0] = 77
+    b[0] = 5
+    expect a[0] == 77 && b[0] == 5
+}
+
+test "it may not be called" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(|| runs(move || sum(x.l)), n + 1) > 0
+        apart(n)
+    }
+}
+
+test "two closures in" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(|| runs(move || runs(move || sum(x.l))), n + 1) > 0
+        apart(n)
+    }
+}
+
+test "the closure within may not be called either" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(|| may(move || sum(x.l), n / 2 + 1), n + 1) > 0
+        apart(n)
+    }
+}
+
+test "the closure within runs in place" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(|| runs_here(move || sum(x.l)), n + 1) > 0
+        apart(n)
+    }
+}
+
+test "the closure within has a name" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(
+            || {
+                let g = move || sum(x.l)
+                g()
+            },
+            n + 1
+        ) > 0
+        apart(n)
+    }
+}
+
+test "a closure with a name is called on one way" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        let g = || gives(move || sum(x.l))
+        if n % 2 == 0 { expect g() > 0 }
+        apart(n)
+    }
+}
+
+test "a closure with a name leaves early" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        let g = || {
+            if n % 3 == 0 { return 1usize }
+            gives(move || sum(x.l))
+        }
+        expect g() > 0
+        apart(n)
+    }
+}
+
+test "a closure around one that takes may not be called" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = two(n)
+        expect may(|| may(|| runs(move || sum(x.l)), n / 2 + 1), n + 1) > 0
+        apart(n)
+    }
+}
+
+test "a var that a later argument fills again" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        var x = two(n)
+        expect may(|| runs(move || sum(x.l)), { x = two(n + 2); n + 1 }) > 0
+        apart(n)
+    }
+}
+
+test "a var of the closure around" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        expect runs(|| {
+            let x = two(n)
+            may(|| runs(move || sum(x.l)), n + 1)
+        }) > 0
+        apart(n)
+    }
+}
