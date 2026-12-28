@@ -1,5 +1,7 @@
 import collections, concurrent.futures as cf, os, pathlib, random, re, subprocess, sys, tempfile, time
 
+from apart import ODD, apart, layers
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 D = pathlib.Path(tempfile.gettempdir()) / 'part_or_whole'
@@ -109,7 +111,7 @@ def make(seed, apart):
     made = f'{r.choice(["let", "let", "var"])} x{of} = {made}'
     site, how = r.choice([s for s in SITES if apart or s not in IO and s != 'thread']), r.choice(['||', 'move ||', 'move ||'])
     text, times = SITES[site]
-    body = Maker(r, uses).body(r.choice([1, 1, 2, 2, 3]))
+    body = layers(r, Maker(r, uses).body(r.choice([1, 1, 2, 2, 3])), ['runs', 'runs_apart', 'gives'])
     io = site in IO
     text = text.replace('HOW', how).replace('B', '{ ' + body + ' }')
     text = text.replace('MAKE', made) if 'MAKE' in text else made + '; ' + text if site != 'plain' else text
@@ -142,11 +144,12 @@ def verdict(item):
     f = D / f'{seed}.dream'
     names = [make(seed * 1000 + k, seed % 2 == 0) for k in range(size)]
     left = [(k, shape(k, one)) for k, one in enumerate(names)]
+    head = apart(HEAD, seed) + ODD
     out, refused = [], collections.Counter()
     while left:
-        f.write_text(HEAD + ''.join(s for _, s in left))
+        f.write_text(head + ''.join(s for _, s in left))
         r = run(['--debug'], f)
-        lines, at = len(HEAD.splitlines()), []
+        lines, at = len(head.splitlines()), []
         for k, s in left:
             at.append((lines + 1, lines + len(s.splitlines()), k))
             lines += len(s.splitlines())

@@ -135,6 +135,7 @@ pub(crate) struct Look {
     pub waits: bool,
     is_assigned: bool,
     was: [bool; 3],
+    was_looked_at: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -307,15 +308,17 @@ impl Homes {
     pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool, waits: bool, is_assigned: bool) -> Look {
         let i = l.0 as usize;
         let was = [&self.left, &self.lasting, &self.in_closures].map(|set| set.contains(i));
+        let was_looked_at = self.looked_at.contains(i);
         self.left.remove(i);
         self.in_closures.remove(i);
+        self.looked_at.remove(i);
         self.moving = may_stay || !is_assigned;
         if may_stay || waits {
             self.lasting.remove(i);
         }
-        Look { l, may_stay, waits, is_assigned, was }
+        Look { l, may_stay, waits, is_assigned, was, was_looked_at }
     }
-    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was }: Look, runs: bool) -> bool {
+    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was, was_looked_at }: Look, runs: bool) -> bool {
         let i = l.0 as usize;
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         if may_stay && !is_taken {
@@ -334,6 +337,10 @@ impl Homes {
         let is_kept = !may_stay || is_taken;
         if is_kept {
             self.in_closures.insert(i);
+            self.looked_at.remove(i);
+        }
+        if was_looked_at {
+            self.looked_at.insert(i);
         }
         let known = if is_kept { &mut self.takes } else { &mut self.looks };
         if !known.contains(&(c, l)) {
@@ -682,6 +689,12 @@ impl Checker<'_> {
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
                     Some(x) => x.3 &= is_ours,
                     None => homes.over_with.push((c, l, way, is_ours)),
+                }
+                if is_ours && !self.b.closures[c].moves {
+                    homes.left.insert(*cell as usize);
+                    if path.is_root() {
+                        homes.looked_at.remove(*cell as usize);
+                    }
                 }
             }
             if self.b.closures[c].moves {

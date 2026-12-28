@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import leaves
+from apart import ODD, apart
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
@@ -641,7 +642,7 @@ def program(seed):
 def judge(seed):
     text, expected = program(seed)
     path = KEEP / f"{seed}.dream"
-    path.write_text(text)
+    path.write_text(apart(text, seed) + ODD)
     for mode in MODES:
         if mode == "--interp" and "threads(|" in text:
             continue

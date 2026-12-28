@@ -1,0 +1,42 @@
+use std.alloc.Heap
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8) }
+    v
+}
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn gives(f: once fn() -> usize) -> usize { f() }
+
+fn one(n: usize) -> usize
+    needs Alloc
+{
+    let x = list(n)
+    runs(move || {
+        let g = || gives(move || sum(x))
+        g()
+    })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let s = one(3)
+    var a = list(3)
+    var b = list(3)
+    a[0] = 77
+    b[0] = 5
+    Out.println("{s} {a[0]} {b[0]}")
+}

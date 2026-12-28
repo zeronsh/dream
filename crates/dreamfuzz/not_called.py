@@ -1,5 +1,7 @@
 import collections, concurrent.futures as cf, itertools, os, pathlib, random, re, subprocess, sys, tempfile
 
+from apart import ODD, apart, layers
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 D = pathlib.Path(tempfile.gettempdir()) / 'not_called'
@@ -24,6 +26,8 @@ fn eats_two(move v: Two) -> usize { sum(v.l) + v.a.len }
 @noinline
 fn eats_box(move v: Box<Two>) -> usize { sum(v.l) + v.a.len }
 fn same(k: usize) -> usize { k }
+fn runs(f: once fn() -> usize) -> usize { f() }
+fn gives<T>(f: once fn() -> T) -> T { f() }
 fn faults(k: usize) -> usize fails Bad { if k == 3 { fail Bad.No }; k }
 fn more(mut v: Vec<u8>) -> usize needs Alloc { for i in 0..20usize { v.push(i as u8) }; v.len }
 fn more_text(mut v: String) -> usize needs Alloc { for i in 0..9usize { v.push_str("more") }; v.len }
@@ -101,12 +105,15 @@ BESIDE = {
 }
 CALLED = {'method': 'C_not(2).run(F, L)', 'trait': '3usize.C_run(F, L)', 'a later closure': '{ let z = list(n); C_two(F, L, || eats(move z)) }'}
 MODES = [['--debug'], ['--release'], ['--interp']]
+LEVELS = random.Random(5)
 
 
 def all_programs():
     for (h, (made, body)), (c, take), (u, use), how in itertools.product(HELD.items(), TAKES.items(), USES.items(), ('||', 'move ||')):
+        body = layers(LEVELS, body, ['runs', 'gives'])
         yield f'{h}, {c}, {u}, {how}', take, '    ' + use.replace('|| B', how + ' ' + body).replace('H;', made + ';'), ''
     for (h, (made, body)), (c, take), (u, use), how in itertools.product(HELD.items(), TELLS.items(), FAULTS.items(), ('||', 'move ||')):
+        body = layers(LEVELS, body, ['runs', 'gives'])
         if use == 'fn':
             yield f'{h}, {c}, {u}, {how}', take + '\nfn C_out(n: usize, yes: bool) -> usize fails Bad needs Alloc { %s; let k = C(%s %s, yes)?; k + 1 }' % (made, how, body), '    s += C_out(n, yes) catch { _ => 7 }', ''
         else:
@@ -115,6 +122,7 @@ def all_programs():
 
 def all_beside():
     for (h, (made, body, new, change, more, other)), (l, later), (c, take), how in itertools.product(KEPT.items(), LATER.items(), BESIDE.items(), ('||', 'move ||')):
+        body = layers(LEVELS, body, ['runs', 'gives'])
         look = {'text': 'eats_text(x.clone())', 'struct': 'x.a.len', 'a field': 'x.a.len', 'a part': 'x.a.len', 'box': 'x.a.len', 'option': '(if x is Some(v) { sum(v) } else { 1 })', 'lists': 'x.len'}.get(h, 'sum(x)')
         later = later.replace('NEW', new).replace('CHANGE', change).replace('MORE', more).replace('OTHER', other).replace('LOOK', look)
         call = CALLED.get(c, 'C(F, L)').replace('F', how + ' ' + body)
@@ -131,17 +139,19 @@ def run(args, f):
 def verdict(item):
     i, group = item
     f = D / ('%05d.dream' % i)
+    head = apart(HEAD, i) + ODD
     out, left, refused = [], [], collections.Counter()
     for k, (name, take, use, io) in enumerate(group):
+        take = apart(take, i * 100 + k)
         take, use = (re.sub(r'\bC(_\w+)?\b(?!\.)', lambda m: 'c%d%s' % (k, m[1] or ''), s) for s in (take, use))
         left.append((name, '%s\nfn t%d(n: usize, yes: bool) -> usize needs Alloc%s {\n    var s = 0usize\n%s\n    s\n}\ntest "t%d" {\n    provide Alloc = Heap {}\n%s    let k = t%d(3, true) * 1000 + t%d(4, false)\n    expect k == 0\n}\n' % (take, k, io, use, k, '    provide Io = Cores.new(2)\n' * bool(io), k, k)))
     while left:
-        f.write_text(HEAD + ''.join(s for _, s in left))
+        f.write_text(head + ''.join(s for _, s in left))
         r = run(MODES[0], f)
         errors = [(int(x), c) for x, c in re.findall(r'\.dream:(\d+):\d+: error (\w+: .*)', r.stderr)] + [(int(x), 'also') for l in re.findall(r'also at (.*)', r.stderr) for x in re.findall(r'(\d+):\d+', l) if 'error' in r.stderr]
         if not any(c != 'also' for _, c in errors):
             break
-        at, lines = [], len(HEAD.splitlines())
+        at, lines = [], len(head.splitlines())
         for name, s in left:
             at.append((lines + 1, lines + len(s.splitlines())))
             lines += len(s.splitlines())
