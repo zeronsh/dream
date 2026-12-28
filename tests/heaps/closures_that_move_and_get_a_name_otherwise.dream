@@ -1,0 +1,149 @@
+use std.alloc.Heap
+use std.sync.Atomic
+use std.task.TaskIo
+use std.thread.{Threads, threads}
+
+struct Pair { a: Vec<usize>, b: Vec<usize> }
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [1; n + 3]
+}
+
+@noinline
+fn eats(move l: Vec<usize>) -> usize {
+    for x in l { if x != 1 { panic("given back too early") } }
+    l.len
+}
+
+@noinline
+fn elsewhere() -> usize {
+    provide Alloc = Heap {}
+    var many: Vec<Vec<usize>> = []
+    for i in 0..60usize { many.push([7; 3 + i % 13]) }
+    many.len
+}
+
+@noinline
+fn out_of_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = loop { break move || eats(move v) }
+    g()
+}
+
+@noinline
+fn out_of_an_if(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = if n > 99 { panic("too many") } else { move || eats(move v) }
+    g()
+}
+
+@noinline
+fn out_of_a_pair(n: usize) -> usize
+    needs Alloc
+{
+    let v = Pair { a: list(n), b: list(n) }
+    let (g, k) = (move || eats(move v.a), 1)
+    g() * k
+}
+
+@noinline
+fn of_another_heap(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = {
+        provide Alloc = Heap {}
+        let k = list(n)
+        if k.len > 2 { move || eats(move v) } else { panic("too few") }
+    }
+    let k = elsewhere()
+    g() + k
+}
+
+@noinline
+fn called_by_another(n: usize) -> usize
+    needs Alloc
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let f = loop { break || g() }
+    if n > 2 { f() } else { n + 3 }
+}
+
+@noinline
+fn in_a_task(n: usize) -> usize
+    needs Alloc, Io
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let t = Io.spawn(g)
+    let k = elsewhere()
+    Io.wait(move t) + k
+}
+
+@noinline
+fn in_a_task_by_another(n: usize) -> usize
+    needs Alloc, Io
+{
+    let v = list(n)
+    let g = move || eats(move v)
+    let (f, _) = (move || g(), 1)
+    let t = Io.spawn(f)
+    let k = elsewhere()
+    Io.wait(move t) + k
+}
+
+@noinline
+fn in_threads(n: usize, got: view Atomic<usize>) -> usize
+    needs Alloc
+{
+    var kept: Vec<Vec<usize>> = []
+    threads(|mut ts: Threads<never>| {
+        for _ in 0..8usize {
+            let v = list(n)
+            let g = loop { break move || eats(move v) }
+            ts.start(move || { got.add(g()) })
+            for i in 0..40usize {
+                let q = list(n)
+                if i % 9 == 0 { kept.push(move q) }
+            }
+        }
+    })
+    for q in kept { got.add(eats(q.clone()) - q.len) }
+    got.load()
+}
+
+test "a closure that moves gives back what it uses up however it got its name" {
+    provide Alloc = Heap {}
+    for n in 0..5usize {
+        expect out_of_a_loop(n) == n + 3
+        expect out_of_an_if(n) == n + 3
+        expect out_of_a_pair(n) == n + 3
+        expect of_another_heap(n) == n + 63
+        expect called_by_another(n) == n + 3
+    }
+}
+
+test "a closure that moves gives back what it uses up in a task, and only once" {
+    provide Alloc = Heap {}
+    for n in 0..5usize {
+        expect in_a_task(n) == n + 63
+        expect in_a_task_by_another(n) == n + 63
+    }
+}
+
+test "a closure that moves gives back what it uses up in another thread" {
+    let got = Atomic.new(0usize)
+    provide Alloc = Heap {}
+    for n in 0..20usize {
+        got.store(0)
+        expect in_threads(n, got) == 8 * (n + 3)
+    }
+}

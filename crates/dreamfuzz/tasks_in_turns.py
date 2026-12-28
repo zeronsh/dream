@@ -29,6 +29,19 @@ fn text(n: usize) -> String needs Alloc { "{list(n, 1):?}" }
 fn whole(n: usize) -> Pair needs Alloc { Pair { a: list(n, 1), b: list(n, 1) } }
 fn sum(l: [usize]) -> usize { var s = 0usize; for x in l { s +%= x }; s }
 fn lost(move l: Vec<usize>) -> usize { sum(l) }
+@noinline
+fn eats(move l: Vec<usize>) -> usize { sum(l) / l.len }
+@noinline
+fn eats_text(move l: String) -> usize { if ones(l) == l.len { 0 } else { 1 } }
+@noinline
+fn same<F>(move f: F) -> F { f }
+@noinline
+fn run<F: move fn() -> usize>(move f: F) -> usize { f() }
+struct Holds<F> { it: F }
+@noinline
+fn may(move f: move fn() -> usize, k: usize) -> usize { if k > 4 { f() } else { 1 } }
+@noinline
+fn may_once(f: once fn() -> usize, k: usize) -> usize { if k > 4 { f() } else { 1 } }
 fn ones(s: str) -> usize { var k = 0usize; for b in s.bytes() { if b == b'1' { k += 1 } }; k }
 @noinline
 fn elsewhere() -> usize {
@@ -96,14 +109,65 @@ IN_A_SCOPE = {
 }
 BETWEEN = {"nothing": "", "another Heap": "k += elsewhere()", "the same Heap": "k += beside(n)", "a wait": "Io.sleep(millis(1)) catch { _ => {} }; k += elsewhere()"}
 
+HELD = {
+    "a list": ("let v = list(n, 1)", "eats(move v)"),
+    "a text": ("let v = text(n)", "eats_text(move v)"),
+    "a part": ("let v = whole(n)", "eats(move v.a)"),
+    "a var": ("var v = list(n, 2); v = list(n, 1)", "eats(move v)"),
+    "another name": ("let v = list(n, 1)", "{ let w = move v; eats(move w) }"),
+    "one way": ("let v = list(n, 1)", "if n > 4 { eats(move v) } else { 1 }"),
+    "two": ("let v = list(n, 1); let u = text(n)", "{ let q = eats(move v); q * eats_text(move u) }"),
+    "a closure": ("let u = list(n, 1); let v = move || eats(move u)", "v()"),
+    "only looks": ("let v = list(n, 1)", "v[0]"),
+}
+NAMES = {
+    "let": "let g = C",
+    "loop": "let g = loop { break C }",
+    "block": "let g = { let k = 3; C }",
+    "if": "let g = if n > 100 { panic(\"no\") } else { C }",
+    "a pair": "let (g, _) = (C, 1)",
+    "another name": "let h = C; let g = move h",
+    "a type": "let g: move fn() -> usize = C",
+    "a type and a loop": "let g: move fn() -> usize = loop { break C }",
+    "an option": "let o = Some(C); let g = o.unwrap()",
+    "a Heap that is gone": "let g = { provide Alloc = Heap {}; C }",
+    "a Heap that is gone and was used": "let g = { provide Alloc = Heap {}; let k = list(9, 1); if sum(k) == 9 { C } else { panic(\"no\") } }",
+    "a loop with a Heap": "let g = loop { provide Alloc = Heap {}; break C }",
+    "a function": "let g = same(C)",
+    "a struct": "let g = { let h = Holds { it: C }; let Holds { it } = move h; move it }",
+}
+USES = {
+    "a call": "g()",
+    "one way": "if n > 4 { g() } else { 1 }",
+    "never": "1",
+    "after another Heap": "{ let k = elsewhere(); g() + k - elsewhere() }",
+    "a closure": "{ let f = || g(); f() }",
+    "a move closure": "{ let f = move || g(); f() }",
+    "a closure out of a loop": "{ let f = loop { break move || g() }; if n > 3 { f() } else { 1 } }",
+    "handed on": "may(move g, n)",
+    "handed on once": "may_once(g, n)",
+    "a task": "Io.wait(Io.spawn(g))",
+    "a task one way": "if n > 3 { Io.wait(Io.spawn(g)) } else { 1 }",
+    "a thread": "{ threads(|mut ts: Threads<never>| { ts.start(move || { got.add(g()) }) }); got.load() }",
+    "a scope": "{ Io.scope(|mut ts: Tasks<never>| { ts.spawn(move || { got.add(g()) }) }); got.load() }",
+    "a function of any": "run(move g)",
+    "in another Heap": "{ provide Alloc = Heap {}; let k = list(4, 1); g() * k[0] }",
+}
+CLOSURES = {"move": "move || ", "lent": "|| "}
+
 
 def cases():
+    yield from (("closure", *c, "") for c in itertools.product(HELD, NAMES, USES, CLOSURES))
     yield from (("task", *c) for c in itertools.product(VALUES, PLACES, ENDS, STARTS, BETWEEN))
     yield from (("scope", *c) for c in itertools.product(VALUES, PLACES, IN_A_SCOPE, SCOPES, BETWEEN))
 
 
 def program(i, case):
     how, value, place, end, start, between = case
+    if how == "closure":
+        setup, gives = HELD[value]
+        code = f"@noinline fn case{i}(n: usize, got: view Atomic<usize>) -> usize needs Alloc, Io {{ {setup}; {NAMES[place].replace('C', CLOSURES[start] + gives)}; {USES[end]} }}"
+        return code, f'test "{i}" {{ let got = Atomic.new(0usize); provide Alloc = Heap {{}}; for n in 3..7usize {{ got.store(0); expect case{i}(n, got) == 1 }} }}'
     setup, gives, _ = VALUES[value]
     before, turn = (x.replace("V", setup) for x in PLACES[place])
     gives += " + sum(y)" if place == "both" else ""

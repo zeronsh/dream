@@ -350,6 +350,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, provided: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: of_closures(b, vec![]), closure_alloc: of_closures(b, None), given_within: of_closures(b, 0), provides_for: of_closures(b, Provider::Other), outer_allocs: of_closures(b, vec![]), ..Info::default() }, given: 0 };
     s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
+    s.info.emptied_closures = crate::refill::emptied_closures(p, b).into();
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
     }
@@ -410,7 +411,6 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     s.hold_until_the_end();
     s.info.refilled = crate::refill::refilled(p, b).into();
-    s.info.emptied_closures = crate::refill::emptied_closures(p, b).into();
     s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
     s.info
 }
@@ -929,13 +929,20 @@ impl Scan<'_> {
         let named = b.exprs.raw.iter().filter(|x| matches!(x.kind, ExprKind::Local(l) if l == local)).count();
         sub.is_none() && called == named && !b.closures.iter().any(|x| x.captures.iter().any(|q| q.local == local))
     }
+    fn may_go_away(&self, c: ClosureId) -> bool {
+        let b = self.b;
+        let is_it = |t: Ty| matches!(t.kind(), TyKind::Closure(_, id, _) if id == c.0);
+        b.closures[c].kind == FnKind::Owned && (!self.info.emptied_closures.contains(c.0 as usize) || b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Coerce(Coercion::Closure | Coercion::Boxed, y) if is_it(b.exprs[y].ty))))
+    }
     fn may_take_memory_out(&self, c: ClosureId) -> bool {
+        let goes_away = self.may_go_away(c);
         let c = &self.b.closures[c];
         let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
-        !is_known && c.kind != FnKind::Owned && c.captures.iter().any(|q| !q.ghost && matches!(self.b.locals[q.local].ty.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)))
+        !is_known && !goes_away && c.captures.iter().any(|q| !q.ghost && matches!(self.b.locals[q.local].ty.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)))
     }
     fn gets_memory(&self, c: ClosureId) -> bool {
         let b = self.b;
+        let goes_away = self.may_go_away(c);
         let c = &b.closures[c];
         let may_own = |t: Ty| !dream_sema::resolve::is_copy(self.program, t);
         let gives = |t: Ty| match t.erase_views().kind() {
@@ -946,7 +953,7 @@ impl Scan<'_> {
         };
         let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
         let takes_over = c.params.iter().map(|q| (q.mode, q.local)).chain(c.captures.iter().filter(|q| !q.ghost).map(|q| (q.mode, q.local))).any(|(mode, l)| mode == Mode::Move && may_own(b.locals[l].ty));
-        !is_known && (c.kind != FnKind::Owned && takes_over || c.captures.iter().any(|q| gives(b.locals[q.local].ty)))
+        !is_known && (!goes_away && takes_over || c.captures.iter().any(|q| gives(b.locals[q.local].ty)))
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)

@@ -10,6 +10,7 @@ struct Refill<'a> {
     moved: BitSet,
     refilled: BitSet,
     open: Vec<Turnings>,
+    used_up: BitSet,
 }
 
 #[derive(Default)]
@@ -20,7 +21,7 @@ struct Turnings {
 }
 
 pub fn refilled(program: &Program, b: &Body) -> BitSet {
-    let mut s = Refill { b, program, assigned: BitSet::default(), moved: BitSet::default(), refilled: BitSet::default(), open: vec![] };
+    let mut s = Refill { b, program, assigned: BitSet::default(), moved: BitSet::default(), refilled: BitSet::default(), open: vec![], used_up: BitSet::default() };
     let mut any = false;
     for x in &b.exprs.raw {
         if let ExprKind::Assign { place, .. } = x.kind
@@ -38,16 +39,25 @@ pub fn refilled(program: &Program, b: &Body) -> BitSet {
 
 pub fn emptied_closures(program: &Program, b: &Body) -> BitSet {
     let mut emptied = BitSet::default();
-    for (id, c) in b.closures.raw.iter().enumerate() {
-        let mut assigned = BitSet::default();
-        c.captures.iter().for_each(|x| _ = assigned.insert(x.local.0 as usize));
-        let mut s = Refill { b, program, assigned, moved: BitSet::default(), refilled: BitSet::default(), open: vec![] };
-        s.expr(c.body, false);
-        if c.captures.iter().any(|x| s.moved.contains(x.local.0 as usize)) {
-            emptied.insert(id);
+    loop {
+        let mut more = false;
+        for (id, c) in b.closures.raw.iter().enumerate() {
+            if emptied.contains(id) {
+                continue;
+            }
+            let mut assigned = BitSet::default();
+            c.captures.iter().for_each(|x| _ = assigned.insert(x.local.0 as usize));
+            let mut s = Refill { b, program, assigned, moved: BitSet::default(), refilled: BitSet::default(), open: vec![], used_up: emptied.clone() };
+            s.expr(c.body, false);
+            if c.captures.iter().any(|x| s.moved.contains(x.local.0 as usize)) {
+                emptied.insert(id);
+                more = true;
+            }
+        }
+        if !more || b.closures.raw.len() < 2 {
+            return emptied;
         }
     }
-    emptied
 }
 
 impl Refill<'_> {
@@ -171,7 +181,7 @@ impl Refill<'_> {
             ExprKind::Interp { parts, .. } => order::parts(&b.interp[parts], &mut |_, _, x| self.expr(x, true)),
             ExprKind::Call { callee, args, .. } => {
                 if let Callee::Value(v) = callee {
-                    self.expr(v, true);
+                    self.expr(v, !matches!(b.exprs[v].ty.kind(), TyKind::Closure(_, id, _) if self.used_up.contains(id as usize)));
                 }
                 b.args[args].iter().for_each(|a| self.expr(a.value, a.mode != Mode::Move));
             }
