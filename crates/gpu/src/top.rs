@@ -31,8 +31,8 @@ pub fn holds_at_first(f: &Function, cfg: &Cfg, pre: Block, cc: Cc, init: Value, 
     if let (Some(a), Some(b)) = (f.as_iconst(init), f.as_iconst(limit)) {
         return if matches!(cc, Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge) { cc.holds(a as u32 as i64, b as u32 as i64) } else { cc.holds(a, b) };
     }
-    let more = (cc == Cc::Ult).then(|| is_the_sum_with(f, limit, init)).flatten();
-    let (mut is_more, mut is_whole) = (false, false);
+    let more = matches!(cc, Cc::Ult | Cc::Ne).then(|| is_the_sum_with(f, limit, init)).flatten();
+    let (mut is_more, mut is_whole) = (false, cc == Cc::Ne);
     let mut b = pre;
     while b != Function::ENTRY {
         if let [from] = cfg.preds[b][..]

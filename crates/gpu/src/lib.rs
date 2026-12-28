@@ -37,6 +37,7 @@ mod needs;
 mod near;
 mod numbers;
 mod odd;
+mod onward;
 mod own;
 mod past;
 mod places;
@@ -593,6 +594,9 @@ impl Ready {
         let by_own = if let Target::Text(tongue) = to { own::reads(&self.own, self, *tongue, &face.inputs)? } else { vec![] };
         let mut f = self.with_own_elements_at_once(face, &by_own).unwrap_or_else(|| self.function().clone());
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
+        if *to == Target::Text(Tongue::Metal) {
+            onward::count_from_the_first_place(&mut f);
+        }
         top::ask_at_the_top(&mut f);
         if *to == Target::Text(Tongue::Metal) {
             behind::tell_behind_loops(&self.module, &mut f);

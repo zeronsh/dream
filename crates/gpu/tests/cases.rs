@@ -1355,6 +1355,50 @@ declare @gpu.min(f32, f32) -> f32 pure
 }
 
 #[test]
+fn a_loop_over_a_part_of_a_list_counts_the_places_themselves() {
+    let program = |turn: &str| {
+        format!(
+            "
+func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i32 v0 + 192 align 4
+  v2 = load.i32 v0 + 196 align 4
+  v3 = iconst.i32 7
+  v4 = and v1, v3
+  v5 = and v2, v3
+  v6 = iconst.i32 0
+  v7 = cmp.ne v5, v6
+  br v7, b1, b3(v6)
+b1:
+  jump b2(v6, v6)
+b2(v10: i32, v11: i32):
+  v12 = add v4, v10
+  v13 = zext.i64 v12
+  v14 = addr v0 + v13 * 4 + 0
+  v15 = load.i32 v14 + 0 align 4
+{turn}  v18 = iconst.i32 1
+  v19 = add v10, v18
+  v20 = cmp.ult v19, v5
+  br v20, b2(v19, v16), b3(v16)
+b3(v21: i32):
+  store v21, v0 + 8 align 4
+  v22 = iconst.i64 0
+  ret v22
+}}
+"
+        )
+    };
+    let simple = program("  v16 = xor v11, v15\n");
+    let reads_its_number = program("  v17 = mul v10, v15\n  v16 = xor v11, v17\n");
+    for (text, sums) in [(&simple, 1), (&reads_its_number, 2)] {
+        let Code::Text(made) = common::written(text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+        let inside = &made[made.find("while (true)").or(made.find("do {")).unwrap()..];
+        assert_eq!(inside.matches(" + ").count(), sums, "{made}");
+        agrees(text);
+    }
+}
+
+#[test]
 fn a_pair_read_at_once_stays_when_two_vectors_are_made_of_it() {
     agrees(
         "func @main(v0: ptr) export {
