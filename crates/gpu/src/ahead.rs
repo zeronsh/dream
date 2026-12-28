@@ -291,7 +291,7 @@ impl Ahead<'_> {
         let op = match op {
             Inst::Iconst(..) => op,
             Inst::Bin(o, x, y) if !o.is_div() && !matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr) => Inst::Bin(o, of(self, x)?, of(self, y)?),
-            Inst::Bin(o @ (BinOp::Shl | BinOp::LShr), x, y) if self.known(y).is_some_and(|k| (0..32).contains(&k)) => Inst::Bin(o, of(self, x)?, of(self, y)?),
+            Inst::Bin(o @ (BinOp::Shl | BinOp::LShr), x, y) => Inst::Bin(o, of(self, x)?, of(self, y)?),
             Inst::Cmp(cc, x, y) => Inst::Cmp(cc, of(self, x)?, of(self, y)?),
             Inst::Select(c, x, y) => Inst::Select(of(self, c)?, of(self, x)?, of(self, y)?),
             _ => return None,
@@ -373,6 +373,15 @@ impl Ahead<'_> {
                 self.sum_of(Sub, a, one(by), false)
             }
             Inst::Bin(op @ (Add | Sub | Mul), x, y) => self.sums(op, x, y, signed),
+            Inst::Bin(Shl, x, y) if self.known(y).is_none() => {
+                let by = self.range(y, false).filter(|by| by.lo == by.hi && by.needs.is_empty())?.lo;
+                let mut r = self.range(x, false)?;
+                let hi = self.ins(Inst::Bin(Shl, r.hi, by));
+                let back = self.ins(Inst::Bin(LShr, hi, by));
+                self.need(Cc::Eq, back, r.hi, &mut r.needs)?;
+                let lo = if r.lo == r.hi { hi } else { self.ins(Inst::Bin(Shl, r.lo, by)) };
+                self.seen(Some(Range { lo, hi, ..r }), false, signed)
+            }
             Inst::Bin(Shl, x, y) => {
                 let k = self.known(y).filter(|k| (0..31).contains(k))?;
                 let by = self.int(1 << k);
@@ -427,8 +436,22 @@ impl Ahead<'_> {
                 self.seen(Some(r), true, signed)
             }
             Inst::Bin(And, x, y) => {
-                let k = self.known(y).or(self.known(x)).filter(|k| (0..=i32::MAX as i64).contains(k))?;
-                Some(Range { lo: self.int(0), hi: self.int(k), needs: vec![] })
+                let zero = self.int(0);
+                if let Some(k) = self.known(y).or(self.known(x)).filter(|k| (0..=i32::MAX as i64).contains(k)) {
+                    return Some(Range { lo: zero, hi: self.int(k), needs: vec![] });
+                }
+                let r = match (self.range(x, false), self.range(y, false)) {
+                    (Some(a), Some(b)) if a.needs.is_empty() && b.needs.is_empty() => Range { hi: self.bin(UMin, a.hi, b.hi), ..a },
+                    (Some(a), Some(b)) => if a.needs.len() < b.needs.len() { a } else { b },
+                    (a, b) => a.or(b)?,
+                };
+                self.seen(Some(Range { lo: zero, ..r }), false, signed)
+            }
+            Inst::Bin(Or, x, y) => {
+                let mut r = self.both(UMax, UMax, x, y, false)?;
+                let (a, b) = (self.range(x, false)?, self.range(y, false)?);
+                r.hi = self.exact(CkOp::UAdd, a.hi, b.hi, &mut r.needs)?;
+                self.seen(Some(r), false, signed)
             }
             Inst::Bin(op @ (UMin | UMax | SMin | SMax), x, y) => {
                 let own = matches!(op, SMin | SMax);

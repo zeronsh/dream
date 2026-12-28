@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 47] = ["pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 48] = ["cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -220,6 +220,18 @@ fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
     let without: Vec<_> = texts.iter().flat_map(|t| t.split("#include <metal_stdlib>")).filter(|t| !t.contains("simd_") && t.contains("= lane;")).collect();
     assert_eq!(without.len(), 1, "{without:?}");
     assert_eq!(without[0].matches("= b0[").count(), 2, "{}", without[0]);
+}
+
+#[test]
+fn whether_a_table_holds_every_cell_of_a_grid_is_asked_once_for_all() {
+    let dir = folder("card-cells", &repository().join("tests/foreign/linux"));
+    let text = std::fs::read_to_string(dir.join("cells_of_a_grid.dream")).unwrap();
+    std::fs::write(dir.join("on_a_mac.dream"), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+    good(dream(&dir, &["build", "-O", "--accept-assume", "--target=aarch64-macos", "on_a_mac.dream", "-o", "on_a_mac"]), "on_a_mac.dream");
+    let program = std::fs::read(dir.join("on_a_mac")).unwrap();
+    let texts: Vec<_> = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void")).collect();
+    let fails: Vec<_> = texts.iter().flat_map(|t| t.split("#include <metal_stdlib>")).filter(|t| t.contains("kernel void")).map(|t| t.matches("atomic_store_explicit(trouble").count()).collect();
+    assert_eq!(fails, [1, 3], "{texts:?}");
 }
 
 const TAPS: &str = "use std.shader

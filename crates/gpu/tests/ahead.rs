@@ -68,7 +68,8 @@ impl Made<'_, '_> {
             return self.leaf();
         }
         let x = self.expr(depth - 1);
-        let v = match self.r.below(16) {
+        let v = match self.r.below(18) {
+            16 | 17 => self.cell(x),
             0..=5 => {
                 let y = self.expr(depth - 1);
                 let op = self.one_of(&[CkOp::UAdd, CkOp::UAdd, CkOp::USub, CkOp::UMul, CkOp::SAdd, CkOp::SSub, CkOp::SMul]);
@@ -102,6 +103,26 @@ impl Made<'_, '_> {
         };
         self.pool.push(v);
         v
+    }
+    fn mask(&mut self) -> (Value, Value) {
+        let v = self.small();
+        let most = self.int(3);
+        let bits = self.b.bin(BinOp::And, v, most);
+        let one = self.int(1);
+        let end = self.b.bin(BinOp::Shl, one, bits);
+        let mask = if self.chance(4) { self.small() } else { self.b.bin(BinOp::Sub, end, one) };
+        (mask, if self.chance(6) { self.small() } else { bits })
+    }
+    fn cell(&mut self, x: Value) -> Value {
+        let (mask, bits) = self.mask();
+        let mut all = self.b.bin(BinOp::And, x, mask);
+        for _ in 0..self.r.below(3) {
+            let y = self.leaf();
+            let part = if self.chance(5) { y } else { self.b.bin(BinOp::And, mask, y) };
+            let part = self.b.bin(BinOp::Shl, part, bits);
+            all = self.b.bin(BinOp::Or, all, part);
+        }
+        all
     }
     fn cond(&mut self) -> Value {
         let (x, y) = (self.leaf(), self.leaf());

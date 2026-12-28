@@ -1,0 +1,68 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+fn cell(x: u32, y: u32, z: u32, bits: u32) -> u32 {
+    let mask = (1u32 << (bits & 7)) - 1
+    x & mask | (y & mask) << (bits & 7) | (z & mask) << (bits & 7) * 2
+}
+
+@shader.kernel(64)
+fn summed(at: At, places: [[u32; 4]], starts: [u32], values: [f32], bits: u32, mut out: f32) {
+    let p = places[at.index]
+    var sum = 0.0f32
+    for i in 0u32..27 {
+        let c = cell(p.x +% i % 3 -% 1, p.y +% i / 3 % 3 -% 1, p.z +% i / 9 -% 1, bits)
+        for k in starts[c]..starts[c + 1] { sum += values[k] }
+    }
+    out = sum
+}
+
+fn on_cpu(p: [u32; 4], starts: [u32], values: [f32], bits: u32) -> f32 {
+    var sum = 0.0f32
+    for i in 0u32..27 {
+        let c = cell(p.x +% i % 3 -% 1, p.y +% i / 3 % 3 -% 1, p.z +% i / 9 -% 1, bits)
+        for k in starts[c]..starts[c + 1] { sum += values[k] }
+    }
+    sum
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    let places: Vec<[u32; 4]> = (0u32..500).map(|i| [i *% 7919, i *% 104729, i / 3 -% 2, 0]).collect()
+    let values: Vec<f32> = (0..9000).map(|i| (i % 17) as f32).collect()
+    let (at, of) = (gpu.buffer(places), gpu.buffer(values))
+    defer at.close()
+    defer of.close()
+    var out = gpu.zeros<f32>(places.len)
+    defer out.close()
+    for bits in [0u32, 1, 2, 3, 4, 9] {
+        let cells = 1usize << (bits & 7) * 3
+        let starts: Vec<u32> = (0..cells + 1).map(|c| (c * values.len / cells) as u32).collect()
+        let from = gpu.buffer(starts)
+        defer from.close()
+        gpu.run(summed.times(places.len, at, from, of, bits, mut out))
+        var got: Vec<f32> = [0.0; places.len]
+        gpu.read(out, mut got)
+        let fits = (0..places.len).all(|i| got[i] == on_cpu(places[i], starts, values, bits))
+        Out.println("{bits} bits: {if fits { "every sum is right" } else { "WRONG" }}")
+    }
+    let short: Vec<u32> = (0u32..44).map(|c| c * 3).collect()
+    let table = gpu.buffer(short)
+    defer table.close()
+    var few = gpu.zeros<f32>(1)
+    defer few.close()
+    for place in [1u32, 0] {
+        let one = [place, place, place, 0]
+        let near = gpu.buffer([one])
+        defer near.close()
+        gpu.run(summed.times(1, near, table, of, 2, mut few))
+        var got = [0.0f32; 1]
+        gpu.read(few, mut got)
+        Out.println("a table that ends before the last cell, from {place}: {got[0] == on_cpu(one, short, values, 2)}")
+    }
+}
