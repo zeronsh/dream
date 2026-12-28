@@ -346,6 +346,7 @@ impl<'a> Checker<'a> {
             return self.load(pl, e);
         }
         self.note_moving(pl, e);
+        self.check_callback_put_away(pl, e);
         let v = self.move_out(pl, t, self.span(e));
         if let Some(homes) = self.homes.as_mut() {
             homes.moving = false;
@@ -977,6 +978,7 @@ impl<'a> Checker<'a> {
         }
         match self.b.pats[pat].kind {
             PatKind::Bind { local, sub } if sub.is_none() => {
+                self.hands_on = self.callback_named_by(init);
                 let val = self.expr(init);
                 self.declare(local, Cell { val, ..Cell::default() });
             }

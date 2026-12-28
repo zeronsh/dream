@@ -780,10 +780,11 @@ impl<'a> Checker<'a> {
         let d = self.lead_to_a_silent_type(d, t, true);
         self.report(d);
     }
-    pub fn report_handed_on(&mut self, callee: Callee, given: ExprId, ft: &FnTy, j: usize) {
+    pub fn report_handed_on(&mut self, callee: Option<Callee>, given: ExprId, ft: &FnTy, j: usize) {
         let by = match callee {
-            Callee::Fn { def, .. } => format!("`{}`", self.p.defs[def].name),
-            _ => "this call".to_string(),
+            Some(Callee::Fn { def, .. }) => format!("`{}`", self.p.defs[def].name),
+            Some(_) => "this call".to_string(),
+            None => "whoever gets it here".to_string(),
         };
         let t = self.p.ty_str(ft.params[j].1);
         let d = Diag::error("E0504", self.span(given), format!("{by} may lend this callback a `{t}` that ends with the call, and the trait lets its callers keep what the callback is lent"));

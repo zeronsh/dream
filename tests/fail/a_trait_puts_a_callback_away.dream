@@ -1,0 +1,109 @@
+use std.alloc.Heap
+
+trait Tells {
+    type Piece
+
+    fn run(self, move say: move fn(Self.Piece) -> bool)
+        needs Alloc
+
+    fn once_more(self, say: fn(Self.Piece) -> bool)
+        needs Alloc
+}
+
+struct Kept { f: move fn(str) -> bool }
+
+enum Maybe { No, Yes(move fn(str) -> bool) }
+
+fn lends(a: String, k: Kept)
+    needs Alloc
+{
+    let own: String = "{a}, lent"
+    _ = (k.f)(own)
+}
+
+struct InAStruct { a: String }
+
+impl Tells for InAStruct {
+    type Piece = str
+
+    fn run(self, move say: move fn(str) -> bool)
+        needs Alloc
+    {
+        lends(self.a, Kept { f: move say })
+    }
+
+    fn once_more(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        _ = say("text")
+    }
+}
+
+struct InAList { a: String }
+
+impl Tells for InAList {
+    type Piece = str
+
+    fn run(self, move say: move fn(str) -> bool)
+        needs Alloc
+    {
+        var all: Vec<move fn(str) -> bool> = []
+        all.push(move say)
+        let own: String = "{self.a}, lent"
+        for f in all { _ = f(own) }
+    }
+
+    fn once_more(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        let own: String = "{self.a}, lent"
+        let named = say
+        _ = named(own)
+    }
+}
+
+struct Renamed { a: String }
+
+impl Tells for Renamed {
+    type Piece = str
+
+    fn run(self, move say: move fn(str) -> bool)
+        needs Alloc
+    {
+        let named = move say
+        let own: String = "{self.a}, lent"
+        _ = named(own)
+    }
+
+    fn once_more(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        let named = say
+        _ = named("text")
+    }
+}
+
+struct RenamedAndPut { a: String }
+
+impl Tells for RenamedAndPut {
+    type Piece = str
+
+    fn run(self, move say: move fn(str) -> bool)
+        needs Alloc
+    {
+        let named = move say
+        let there = Maybe.Yes(move named)
+        if there is Yes(f) {
+            let own: String = "{self.a}, lent"
+            _ = f(own)
+        }
+    }
+
+    fn once_more(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        _ = say("text")
+    }
+}
+
+fn main() {}

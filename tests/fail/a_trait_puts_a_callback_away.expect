@@ -1,0 +1,59 @@
+error[E0504]: whoever gets it here may lend this callback a `str` that ends with the call, and the trait lets its callers keep what the callback is lent
+  --> tests/fail/a_trait_puts_a_callback_away.dream:32:38
+   |
+32 |         lends(self.a, Kept { f: move say })
+   |                                      ^^^
+   = the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`
+
+error[E0504]: whoever gets it here may lend this callback a `str` that ends with the call, and the trait lets its callers keep what the callback is lent
+  --> tests/fail/a_trait_puts_a_callback_away.dream:51:23
+   |
+51 |         all.push(move say)
+   |                       ^^^
+   = the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+  --> tests/fail/a_trait_puts_a_callback_away.dream:53:30
+   |
+52 |         let own: String = "{self.a}, lent"
+   |             --- local variable
+53 |         for f in all { _ = f(own) }
+   |                              ^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+  --> tests/fail/a_trait_puts_a_callback_away.dream:61:19
+   |
+59 |         let own: String = "{self.a}, lent"
+   |             --- local variable
+60 |         let named = say
+61 |         _ = named(own)
+   |                   ^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+  --> tests/fail/a_trait_puts_a_callback_away.dream:75:19
+   |
+74 |         let own: String = "{self.a}, lent"
+   |             --- local variable
+75 |         _ = named(own)
+   |                   ^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: whoever gets it here may lend this callback a `str` that ends with the call, and the trait lets its callers keep what the callback is lent
+  --> tests/fail/a_trait_puts_a_callback_away.dream:95:36
+   |
+95 |         let there = Maybe.Yes(move named)
+   |                                    ^^^^^
+   = the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+  --> tests/fail/a_trait_puts_a_callback_away.dream:98:19
+   |
+97 |             let own: String = "{self.a}, lent"
+   |                 --- local variable
+98 |             _ = f(own)
+   |                   ^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+7 errors; `dream explain E0504` tells more
