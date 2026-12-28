@@ -1,7 +1,7 @@
 mod common;
 use common::slices::{Chosen, Said, Whole, chosen, generate, strictly};
 use common::Engine;
-use common::slices::{Kernel, Use, kernel, on_a_card, strictly_as};
+use common::slices::{Kernel, Use, kernel, on_a_card, strictly_as, strictly_by_direct};
 use dream_gpu::{Target, Tongue, Vulkan};
 use dream_interp::rng::Rng;
 use std::collections::BTreeMap;
@@ -106,6 +106,16 @@ fn kernels_do_what_is_defined_by_direct() {
         all_end_as_defined(500, &|seed| {
             let (before, k) = of_any_kind(seed);
             on_a_card(Engine::Direct, &before, &k)
+        });
+    }
+}
+
+#[test]
+fn a_text_for_direct_reads_and_writes_nothing_outside() {
+    if common::has_card(Engine::Direct) {
+        all_end_as_defined(500, &|seed| {
+            let (before, k) = of_any_kind(seed);
+            strictly_by_direct(&before, &k)
         });
     }
 }

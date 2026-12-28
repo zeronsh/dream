@@ -96,6 +96,7 @@ struct Code<'a> {
     functions: HashMap<u32, (usize, Vec<u32>)>,
     start: usize,
     size: u32,
+    told_at: Option<u32>,
 }
 
 pub fn settled(words: &[u32], given: &[(u32, u32)]) -> Result<Vec<u32>, String> {
@@ -139,7 +140,16 @@ pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2
 }
 
 pub fn run_near(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2], width: u32) -> Result<(), String> {
-    let code = Code::read(words)?;
+    runs(Code::read(words)?, pushed, buffers, groups, width)
+}
+
+pub fn run_and_tell_plainly(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2], told_at: u32) -> Result<(), String> {
+    let mut code = Code::read(words)?;
+    code.told_at = Some(told_at);
+    runs(code, pushed, buffers, groups, 4)
+}
+
+fn runs(code: Code, pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2], width: u32) -> Result<(), String> {
     if code.builtin.values().any(|b| matches!(b, 36 | 38 | 40 | 41)) && code.size % width != 0 {
         return Err(format!("a group of {} runs in parts of {width}", code.size));
     }
@@ -219,7 +229,7 @@ pub fn run_near(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u
         }
     }
     for b in buffers {
-        if let Some((id, _)) = code.binding.iter().find(|x| *x.1 == b.place)
+        if let Some((id, ..)) = code.vars.iter().find(|v| code.binding.get(&v.0) == Some(&b.place))
             && let Some(room) = shared.get(id)
         {
             let all: Vec<u8> = room.words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -243,7 +253,7 @@ fn fresh(class: u32, size: u64) -> Room {
 impl<'a> Code<'a> {
     fn read(w: &'a [u32]) -> Result<Code<'a>, String> {
         let bound = w[3] as usize;
-        let mut c = Code { w, types: vec![Ty::None; bound], ty_of: vec![0; bound], stride: HashMap::new(), offset: HashMap::new(), locked: HashMap::new(), binding: HashMap::new(), builtin: HashMap::new(), vars: vec![], consts: vec![V::default(); bound], parts: HashMap::new(), labels: HashMap::new(), functions: HashMap::new(), start: 0, size: 1 };
+        let mut c = Code { w, types: vec![Ty::None; bound], ty_of: vec![0; bound], stride: HashMap::new(), offset: HashMap::new(), locked: HashMap::new(), binding: HashMap::new(), builtin: HashMap::new(), vars: vec![], consts: vec![V::default(); bound], parts: HashMap::new(), labels: HashMap::new(), functions: HashMap::new(), start: 0, size: 1, told_at: None };
         let (mut at, mut entry, mut inside) = (5, 0, 0);
         while at < w.len() {
             let (n, op) = ((w[at] >> 16) as usize, w[at] & 0xffff);
@@ -304,8 +314,9 @@ impl<'a> Code<'a> {
             at += n;
         }
         c.start = c.functions[&entry].0;
-        for (id, ..) in &c.vars {
-            c.consts[*id as usize] = V { w: [*id, 0, 0, 0], no: [0; 4] };
+        for &(id, ..) in &c.vars {
+            let first = c.vars.iter().map(|v| v.0).find(|v| c.binding.contains_key(&id) && c.binding.get(v) == c.binding.get(&id));
+            c.consts[id as usize] = V { w: [first.unwrap_or(id), 0, 0, 0], no: [0; 4] };
         }
         Ok(c)
     }
@@ -544,7 +555,13 @@ impl<'a> Code<'a> {
                 let all = touched.entry((id, w as u64)).or_default();
                 let kinds = |a: Kind, b: Kind| (a == Kind::Write || b == Kind::Write) || (a != b && (a == Kind::Atomic || b == Kind::Atomic) && new.is_some());
                 let told = all.iter().find(|t| t.run != l.run && (t.group != group || t.epoch == epoch && (t.near.0 != l.near.0 || t.near.1 == l.turn)) && kinds(t.kind, kind));
-                if let Some(t) = told {
+                let is_told = self.told_at.is_some() && self.binding.get(&id).copied() == self.told_at;
+                let as_direct_allows = |t: &Touch| match (t.kind, kind) {
+                    (Kind::Write, Kind::Write) => is_told,
+                    (Kind::Atomic, Kind::Read) | (Kind::Read, Kind::Atomic) => self.told_at.is_some(),
+                    _ => false,
+                };
+                if let Some(t) = told.filter(|t| !as_direct_allows(t)) {
                     return Err(format!("race: {kind:?} of run {} and {:?} of run {} at word {w} of {}", l.run, t.kind, t.run, self.called(id)));
                 }
                 let same = all.iter().filter(|t| t.group == group && t.epoch == epoch && t.near == (l.near.0, l.turn) && t.kind == kind);

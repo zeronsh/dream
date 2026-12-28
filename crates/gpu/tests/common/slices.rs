@@ -1329,6 +1329,25 @@ pub fn strictly_as(before: &Kernel, k: &Kernel) -> Result<Said, String> {
     }
 }
 
+pub fn strictly_by_direct(before: &Kernel, k: &Kernel) -> Result<Said, String> {
+    let e = match expected(before) {
+        Ok(e) => e,
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let w = match Whole::of(k, &Target::Direct { exact: false }) {
+        Ok(w) => w,
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let (s, given) = w.given(&k.given)?;
+    let words = super::by_direct(&s.bytes, given.len())?;
+    let mut buffers: Vec<strict::Buffer> = k.slices.iter().enumerate().map(|(n, s)| strict::Buffer { place: n as u32, bytes: s.bytes.clone() }).collect();
+    buffers.push(strict::Buffer { place: 9, bytes: vec![0; 4] });
+    strict::run_and_tell_plainly(&words, &given, &mut buffers, [k.count.div_ceil(k.group), 1], 9)?;
+    let trouble = u32::from_le_bytes(buffers.pop().unwrap().bytes.try_into().unwrap());
+    judged(k, &e, s, buffers.into_iter().map(|b| b.bytes).collect(), trouble)?;
+    Ok(Said::Same)
+}
+
 pub fn on_a_card(which: super::Engine, before: &Kernel, k: &Kernel) -> Result<Said, String> {
     let e = match expected(before) {
         Ok(e) => e,
