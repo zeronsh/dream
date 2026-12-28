@@ -264,3 +264,64 @@ test "called where it was made"(k: u8) {
         assert got < 999
     }
 }
+
+@case(3)
+@case(8)
+test "a part here, and what lies in that part by a closure"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let got = if k == 3 { eats_two(move x.a) } else { runs(|| eats(move x.a.l)) }
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+@case(9)
+test "a part by one closure, and what lies in it by another"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let got = may(
+            move || {
+                if k == 8 { runs(|| eats_two(move x.a)) } else { runs(|| eats(move x.a.l)) }
+            },
+            k
+        )
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+test "a part, and what lies in it, three closures in"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let got = runs(move || {
+            gives(|| if k == 3 {
+                eats_two(move x.b)
+            } else {
+                gives(|| eats(move x.b.l)) + eats_text(move x.b.a)
+            })
+        })
+        assert got < 999
+    }
+}
+
+@case(3)
+@case(8)
+test "what lies in a part first, and then the rest of the part"(k: u8) {
+    provide Alloc = Heap {}
+    let k = k as usize % 10
+    for _ in 0..3usize {
+        let x = deep(k)
+        let first = runs(|| eats(move x.a.l))
+        let got = if k == 3 { runs(|| eats_text(move x.a.a)) } else { runs(|| eats_two(move x.b)) }
+        assert first + got < 999
+    }
+}

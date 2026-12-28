@@ -108,11 +108,14 @@ test "a closure with a Heap of its own may not be called" {
     provide Alloc = Heap {}
     for k in 0..8usize {
         let x = list(k)
-        expect may_run(|| {
-            provide Alloc = Heap {}
-            let own = list(k)
-            eats(move x) + eats(move own)
-        }, k) < 1000
+        expect may_run(
+            || {
+                provide Alloc = Heap {}
+                let own = list(k)
+                eats(move x) + eats(move own)
+            },
+            k
+        ) < 1000
     }
 }
 
@@ -159,4 +162,33 @@ test "a task on another core and a thread have a Heap of their own" {
             let _ = eats(move y) + eats(move own)
         })
     })
+}
+
+test "a closure in a variable has a Heap, and one inside uses up what lies outside" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let (x, y) = (list(n), two(n))
+        let g = move || {
+            provide Alloc = Heap {}
+            let own = list(n)
+            runs(move || eats(move x)) + may_run(move || eats(move y.l), n) + eats(move own)
+        }
+        expect g() > 1
+    }
+}
+
+test "two closures in variables, and the one inside has a Heap" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        let x = list(n)
+        let g = move || {
+            let h = move || {
+                provide Alloc = Heap {}
+                let own = list(n)
+                runs(move || eats(move x)) + eats(move own)
+            }
+            h()
+        }
+        expect g() > 1
+    }
 }

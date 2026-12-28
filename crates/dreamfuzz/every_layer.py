@@ -14,6 +14,7 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix
 MODES = (os.environ.get("DREAM_FUZZ_MODES") or "--debug").split()
 JOBS = int(os.environ.get("DREAM_FUZZ_JOBS") or 2)
 FUNCTIONS = 100
+CHECK = (os.environ.get("DREAM_FUZZ_CHECK") or "").split()
 HEAPS = bool(os.environ.get("DREAM_FUZZ_HEAPS"))
 
 PRELUDE = """use std.alloc.Heap
@@ -91,7 +92,7 @@ def look_at(name, bodies):
         text = [f"fn m{i}(n: usize) -> usize needs Alloc {{ {b} }}\n" for i, b in enumerate(bodies)]
         text += [f'test "m{i}" {{ provide Alloc = Heap {{}}; var s = 0usize; for n in 0..6usize {{ s += m{i}(n) }}; expect s > 0 }}\n' for i in range(len(bodies))]
         path.write_text(PRELUDE + "".join(text))
-        code, said = dream("check", "--no-cache", str(path))
+        code, said = dream("check", *CHECK, "--no-cache", str(path))
         refused = named_in(said, "error E", len(bodies))
         if not refused:
             break

@@ -831,13 +831,18 @@ impl Scan<'_> {
         if !gets_memory && !self.may_take_memory_out(c) {
             return;
         }
-        let mut across = vec![(c, self.alloc_from_here())];
-        for (e, provided, src) in self.within.iter().rev() {
+        self.hand_it_across(vec![(c, self.alloc_from_here())], (self.within.len(), self.provides.len()), gets_memory);
+    }
+    fn stays_out_of_reach(&self, c: ClosureId) -> bool {
+        self.b.closures[c].kind == FnKind::Owned && !self.info.closure_alloc[c.0 as usize].as_ref().is_some_and(|g| g.gets_memory) && !self.is_only_called(c)
+    }
+    fn hand_it_across(&mut self, mut across: Vec<(ClosureId, EnvSource)>, (within, provided_here): (usize, usize), gets_memory: bool) {
+        for (e, provided, src) in self.within[..within].iter().rev() {
             let outer = &self.b.closures[*e];
-            if self.provides[*provided..].iter().any(|p| self.is_alloc(p.0)) || outer.needs.iter().any(|n| self.is_alloc(*n)) {
+            if self.provides[*provided..provided_here].iter().any(|p| self.is_alloc(p.0)) || outer.needs.iter().any(|n| self.is_alloc(*n)) {
                 break;
             }
-            if outer.kind == FnKind::Owned && !self.info.closure_alloc[e.0 as usize].as_ref().is_some_and(|g| g.gets_memory) && !self.is_only_called(*e) {
+            if self.stays_out_of_reach(*e) {
                 return;
             }
             across.push((*e, src.clone()));
@@ -849,6 +854,13 @@ impl Scan<'_> {
                 Some(g) => g.gets_memory |= gets_memory,
                 none => *none = Some(GivenAlloc { from, io: io.clone(), across: across[i..].iter().map(|x| x.0).collect(), gets_memory, may_change_io: false }),
             }
+        }
+    }
+    fn hand_on(&mut self, by: Provider) {
+        let Some(at) = self.within.iter().rposition(|w| self.info.provides_for[w.0.0 as usize] == by) else { return };
+        let (e, provided, from) = self.within[at].clone();
+        if !self.b.closures[e].needs.iter().any(|n| self.is_alloc(*n)) && !self.stays_out_of_reach(e) {
+            self.hand_it_across(vec![(e, from)], (at, provided), true);
         }
     }
     fn hand_outer_allocs_to(&mut self, c: ClosureId) {
@@ -879,7 +891,11 @@ impl Scan<'_> {
             let across: Vec<ClosureId> = [c].into_iter().chain(around).collect();
             let given = GivenAlloc { from, io: None, across, gets_memory: false, may_change_io: true };
             let through = given.across.get(1).copied();
-            self.info.outer_allocs[c.0 as usize].push(OuterAlloc { given, by: handler.map_or(Provider::Caller, Provider::Handler), through, takes });
+            let by = handler.map_or(Provider::Caller, Provider::Handler);
+            self.info.outer_allocs[c.0 as usize].push(OuterAlloc { given, by, through, takes });
+            if through.is_some() {
+                self.hand_on(by);
+            }
         }
     }
     fn is_only_called(&self, c: ClosureId) -> bool {

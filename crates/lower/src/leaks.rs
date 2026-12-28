@@ -399,7 +399,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn gets_the_alloc_of(&self, id: ClosureId, whose: Whose) -> bool {
+    pub fn gets_the_alloc_of(&self, id: ClosureId, whose: Whose) -> bool {
         let f = &self.frames[self.fr];
         let by = match whose {
             Whose::Caller => Provider::Caller,

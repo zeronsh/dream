@@ -1,15 +1,10 @@
 $ check --leaks used_up_by_tasks.dream
 used_up_by_tasks.dream:27:9: warning W0526: the memory of a closure in `f` is not given back to the `Heap` before that ends
-used_up_by_tasks.dream:45:22: warning W0526: the memory of `e`, a `Vec<u8>`, is not given back to the `Heap` before that ends
-  also at 58:35
-used_up_by_tasks.dream:58:38: warning W0526: what `drops` drops here is not given back to the `Heap` before that ends
-4 warnings
+1 warning
 --- exit status 0
 $ run used_up_by_tasks.dream
 used_up_by_tasks.dream:27:9: warning W0526: the memory of a closure in `f` is not given back to the `Heap` before that ends
-used_up_by_tasks.dream:58:35: warning W0526: the memory of `e`, a `Vec<u8>`, is not given back to the `Heap` before that ends
-used_up_by_tasks.dream:58:38: warning W0526: what `drops` drops here is not given back to the `Heap` before that ends
-3 warnings
+1 warning
 --- output
 10
 11

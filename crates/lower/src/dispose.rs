@@ -340,7 +340,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if way.is_empty() {
                 self.note_alive(l, false);
             }
-            let parts: Vec<Var> = self.frames[self.fr].parts.iter().filter(|p| p.local == l && (p.path.starts_with(way) || way.starts_with(&p.path))).map(|p| p.alive).collect();
+            let of_it = || self.frames[self.fr].parts.iter().filter(|p| p.local == l);
+            let is_followed = of_it().any(|p| p.path == *way);
+            let parts: Vec<Var> = of_it().filter(|p| p.path.starts_with(way) || !is_followed && way.starts_with(&p.path)).map(|p| p.alive).collect();
             for alive in parts {
                 let now = self.b.iconst(Type::B1, 0);
                 self.b.set(alive, now);
@@ -1019,7 +1021,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for q in c.captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && homes.is_captured_from_elsewhere(id, q.local)) {
             let local = &self.body().locals[q.local];
             let ty = self.mono(local.ty);
-            if self.cx.owns(ty) != Owns::Nothing {
+            let gets_its_alloc = homes.whose_captured(id, q.local).is_some_and(|w| self.gets_the_alloc_of(id, w));
+            if !gets_its_alloc && self.cx.owns(ty) != Owns::Nothing {
                 self.beside_an_alloc_that_takes_back(|s| s.tell_kept(local.span, &format!("`{}`", local.name), ty));
             }
         }
