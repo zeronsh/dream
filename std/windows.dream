@@ -648,6 +648,9 @@ pub fn stop_waiting(block: usize) -> bool
 }
 
 @internal
+pub fn stop_reads(fd: usize) { windows_call("CancelIoEx@kernel32", [handle_of(fd), 0]) }
+
+@internal
 pub fn is_pipe(fd: usize) -> bool {
     const PIPE: u32 = 3
     fd < HIGHEST_FILE &&

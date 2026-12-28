@@ -369,7 +369,7 @@ fn leave_waiting(crew: usize, helper: usize, at: usize) -> bool
         left += is_left_waiting(atomic_load(doing_of(c, i))) as usize
     }
     while left > MOST_LEFT_WAITING && atomic_load(doing) == waiting {
-        stop_helper(crew, helper)
+        stop_awaiting(crew, helper, waiting)
     }
     true
 }
@@ -381,6 +381,12 @@ fn stop_helper(crew: usize, helper: usize) -> bool
     if thread != 0 && windows.stop_waiting(thread) { return true }
     sys.give_way()
     false
+}
+
+fn stop_awaiting(crew: usize, helper: usize, waiting: usize)
+    requires helper < MOST_HELPERS
+{
+    if !stop_helper(crew, helper) { windows.stop_reads(waiting >> 3) }
 }
 
 @internal
@@ -481,7 +487,11 @@ fn dismiss(crew: usize) {
     atomic_add(posted, 1u32)
     futex_wake(posted, MOST_HELPERS)
     for i in 0..MOST_HELPERS {
-        while on_windows() && is_left_waiting(atomic_load(doing_of(c, i))) { stop_helper(crew, i) }
+        loop {
+            let state = if on_windows() { atomic_load(doing_of(c, i)) } else { 0 }
+            if !is_left_waiting(state) { break }
+            stop_awaiting(crew, i, state)
+        }
     }
     for i in 0..c.peek().count { end_of_thread(c.peek().threads[i]) }
 }

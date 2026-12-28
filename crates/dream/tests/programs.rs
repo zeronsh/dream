@@ -1037,6 +1037,58 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
 }
 
 #[test]
+#[cfg(windows)]
+fn a_task_stops_waiting_for_a_pipe_that_was_opened_to_answer_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateNamedPipeW(name: *const u16, way: u32, kind: u32, most: u32, out: u32, into: u32, wait: u32, security: *const u8) -> RawHandle;
+    }
+    const TO_WRITE: u32 = 2;
+    const ANSWERS_LATER: u32 = 0x4000_0000;
+    let program = waits_for_a_silent_end("waits_for_a_later_answer");
+    let pipe = |name: &str| {
+        let name = format!(r"\\.\pipe\dream-later-{}-{name}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let ours = unsafe { CreateNamedPipeW(wide.as_ptr(), TO_WRITE, 0, 1, 65536, 65536, 0, std::ptr::null()) };
+        assert_ne!(ours as isize, -1, "{}", std::io::Error::last_os_error());
+        (unsafe { std::fs::File::from_raw_handle(ours) }, std::fs::File::options().read(true).custom_flags(ANSWERS_LATER).open(name).unwrap())
+    };
+    for words in ["small", "large", "line"].into_iter().flat_map(|wait| [[wait, "cores"], [wait, "loop"]]) {
+        let (silent, theirs) = pipe(&words.concat());
+        let mut run = Command::new(&program).args(words).stdin(theirs).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let began = std::time::Instant::now();
+        while run.try_wait().unwrap().is_none() {
+            if began.elapsed().as_secs() > 20 {
+                run.kill().unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let done = run.wait_with_output().unwrap();
+        drop(silent);
+        assert_eq!((String::from_utf8_lossy(&done.stdout).trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
+    }
+    let lines = numbered_lines();
+    for (way, tasks) in [("pieces", "loop"), ("pieces", "cores")] {
+        let (mut ours, theirs) = pipe(way);
+        let run = Command::new(&program).args([way, tasks]).stdin(theirs).stdout(Stdio::piped()).spawn().unwrap();
+        let seen = std::thread::scope(|s| {
+            s.spawn(|| {
+                for piece in lines.join("\n").as_bytes().chunks(7919) {
+                    ours.write_all(piece).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                }
+                drop(ours);
+            });
+            run.wait_with_output().unwrap()
+        });
+        let seen: Vec<String> = String::from_utf8(seen.stdout).unwrap().lines().map(String::from).collect();
+        assert!(seen == lines, "{way} {tasks}: {} of {} lines", seen.len(), lines.len());
+    }
+}
+
+#[test]
 fn many_reads_of_silent_ends_are_given_up_at_once() {
     let program = waits_for_a_silent_end("many_silent_ends");
     for tasks in ["loop", "cores"] {
