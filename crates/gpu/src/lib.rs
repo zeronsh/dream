@@ -235,11 +235,13 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     } else {
         tell_runs_apart(&mut out, id, inputs)?;
     }
+    let mut is_at_rest = false;
     if let Some(given) = inputs.iter().position(|i| *i == Input::Given).filter(|_| *to != Target::Text(Tongue::Wgsl)) {
+        out.bodies[id].as_mut().unwrap().attrs.near = true;
         optimize_with(&mut out, &Opts::default(), BEFORE);
-        given::read_first(out.bodies[id].as_mut().unwrap(), given);
+        is_at_rest = !given::read_first(out.bodies[id].as_mut().unwrap(), given);
     }
-    simplified(&mut out);
+    simplify_further(&mut out, is_at_rest);
     if !kept.is_empty() {
         if own::write_out_what_is_told(&mut out, id, &kept) {
             optimize_with(&mut out, &Opts::default(), BEFORE);
@@ -316,14 +318,20 @@ fn answer_what_is_sure(m: &mut Module) {
 }
 
 pub fn simplified(m: &mut Module) {
+    simplify_further(m, false);
+}
+
+fn simplify_further(m: &mut Module, mut is_at_rest: bool) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     for id in m.bodies.ids().collect::<Vec<_>>() {
         if let Some(mut f) = m.bodies[id].take() {
-            near::ask_once(m, &mut f);
+            is_at_rest &= !near::ask_once(m, &mut f);
             m.bodies[id] = Some(f);
         }
     }
-    optimize_with(m, &Opts::default(), BEFORE);
+    if !is_at_rest {
+        optimize_with(m, &Opts::default(), BEFORE);
+    }
     without_unused(m);
     let limits: Vec<ahead::Limits> = m.bodies.iter().flatten().map(ahead::limits).collect();
     let known: Vec<bool> = m.decls.iter().map(|d| d.name == KNOWN).collect();
@@ -348,9 +356,8 @@ pub fn simplified(m: &mut Module) {
     optimize_with(m, &Opts::default(), MIDDLE);
     m.bodies.iter_mut().flatten().zip(&limits).for_each(|(f, l)| ahead::ask_for_all(f, l));
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
-    for _ in 0..ahead::LEVELS_WRITTEN_OUT {
-        optimize_with(m, &Opts::default(), &[WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
-    }
+    const EACH_LEVEL: [Pass; 7] = [WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
+    optimize_with(m, &Opts::default(), &[EACH_LEVEL; ahead::LEVELS_WRITTEN_OUT].concat());
     if m.bodies.iter_mut().flatten().fold(false, |any, f| row::ask_once_for_a_row(f) | any) {
         optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }

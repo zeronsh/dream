@@ -344,7 +344,7 @@ pub fn settle_for_metal(m: &Module, f: &mut Function) {
 const MOST_TOGETHER: usize = 4096;
 pub const LEVELS_TOGETHER: usize = 4;
 
-pub fn ask_once(m: &mut Module, f: &mut Function) {
+pub fn ask_once(m: &mut Module, f: &mut Function) -> bool {
     let mut first: Vec<(&str, FuncId, Vec<Value>)> = vec![];
     for b in f.blocks.ids().collect::<Vec<_>>() {
         for i in f.blocks[b].insts.clone() {
@@ -357,12 +357,14 @@ pub fn ask_once(m: &mut Module, f: &mut Function) {
             }
         }
     }
+    let is_any = !first.is_empty();
     for (which, g, all) in first {
         let gives = if which == "packed" { Type::B1 } else { Type::I32 };
         let one = at_the_top(f, |b| b.call(Callee::Func(g), &[gives], &[])[0]);
         let new: Subst = all.into_iter().map(|v| (v, one)).collect();
         replace_uses(f, f.blocks.ids().collect::<Vec<_>>(), &new);
     }
+    is_any
 }
 
 pub fn write_out(m: &Module, f: &mut Function) -> bool {

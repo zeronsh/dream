@@ -5,7 +5,7 @@ use dream_opt::loops::edit::{Emit, Subst, replace_uses};
 
 const MOST: usize = 16;
 
-pub fn read_first(f: &mut Function, given: usize) {
+pub fn read_first(f: &mut Function, given: usize) -> bool {
     let mut reads: Vec<(i32, Type, Value)> = vec![];
     for (b, block) in f.blocks.iter_enumerated() {
         for i in &block.insts {
@@ -22,7 +22,7 @@ pub fn read_first(f: &mut Function, given: usize) {
     first.sort_by_key(|r| (r.0, r.1 == Type::F32));
     first.truncate(MOST);
     if first.is_empty() {
-        return;
+        return false;
     }
     let block = f.blocks[Function::ENTRY].params[given];
     let mut e = Emit::new(f, Span::NONE);
@@ -41,4 +41,5 @@ pub fn read_first(f: &mut Function, given: usize) {
     }
     let blocks: Vec<_> = f.blocks.ids().collect();
     replace_uses(f, blocks, &same);
+    true
 }
