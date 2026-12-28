@@ -7,7 +7,7 @@ use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol, par::par_map};
 use dream_sema::resolve;
-use dream_borrow::{Homes, Leaving, Noticed, Outlives, RunsBeside, Whose};
+use dream_borrow::{EndsWith, Homes, Leaving, Noticed, Outlives, RunsBeside, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
@@ -59,7 +59,7 @@ pub trait Regions: Send + Sync {
     fn closures_that_run_beside(&self, def: DefId) -> Vec<RunsBeside>;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn noticed(&self, def: DefId) -> Noticed;
-    fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>;
+    fn texts_that_end_with(&self, def: DefId, asked: &[(EndsWith, Vec<ExprId>)]) -> Vec<EndsWith>;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn may_go_to_no_task(&self, callee: Callee, param: usize) -> bool;
@@ -97,7 +97,7 @@ impl Regions for Lazily<'_> {
     fn noticed(&self, def: DefId) -> Noticed {
         self.checker().noticed(def)
     }
-    fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+    fn texts_that_end_with(&self, def: DefId, asked: &[(EndsWith, Vec<ExprId>)]) -> Vec<EndsWith> {
         self.checker().texts_that_end_with(def, asked)
     }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
@@ -510,7 +510,7 @@ impl<'a> Cx<'a> {
             None => once_for(&self.turns.noticed, d, || self.turns.regions.noticed(d)),
         }
     }
-    pub fn texts_that_end_with(&self, d: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+    pub fn texts_that_end_with(&self, d: DefId, asked: &[(EndsWith, Vec<ExprId>)]) -> Vec<EndsWith> {
         self.turns.regions.texts_that_end_with(d, asked)
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {

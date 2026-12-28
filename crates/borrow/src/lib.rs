@@ -62,7 +62,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use apart::Undisturbed;
 pub use beside::RunsBeside;
-pub use regions::{GivenBack, Homes, Leaving, Noticed, Outlives, VARIANT, Whose};
+pub use regions::{EndsWith, GivenBack, Homes, Leaving, Noticed, Outlives, VARIANT, Whose};
 
 pub fn is_linear(p: &Program, t: Ty) -> bool {
     props::Props::for_a_few().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0
@@ -277,7 +277,7 @@ struct Asks<'a> {
     lent_alloc: bool,
     cells: bool,
     tasks_run: bool,
-    texts: &'a [(LocalId, Vec<ExprId>)],
+    texts: &'a [(regions::EndsWith, Vec<ExprId>)],
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {

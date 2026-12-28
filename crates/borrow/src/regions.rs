@@ -86,9 +86,9 @@ impl Borrow<'_> {
         let Some(body) = self.flows.bodies.body(def) else { return Noticed::default() };
         Noticed::of(&mut self.asked(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
     }
-    pub fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+    pub fn texts_that_end_with(&self, def: DefId, asked: &[(EndsWith, Vec<ExprId>)]) -> Vec<EndsWith> {
         let Some(body) = self.flows.bodies.body(def) else { return vec![] };
-        let is_fine = |texts: &[(LocalId, Vec<ExprId>)]| {
+        let is_fine = |texts: &[(EndsWith, Vec<ExprId>)]| {
             let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { texts, ..Asks::default() }));
             !out.diags.iter().any(|d| d.is_error() && d.code != "E0519")
         };
@@ -98,7 +98,7 @@ impl Borrow<'_> {
         if asked.len() < 2 {
             return vec![];
         }
-        let alone: Vec<(LocalId, Vec<ExprId>)> = asked.iter().take(MOST_TRIED).filter(|x| is_fine(std::slice::from_ref(*x))).cloned().collect();
+        let alone: Vec<(EndsWith, Vec<ExprId>)> = asked.iter().take(MOST_TRIED).filter(|x| is_fine(std::slice::from_ref(*x))).cloned().collect();
         if alone.len() < 2 || is_fine(&alone) { alone.into_iter().map(|x| x.0).collect() } else { vec![] }
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
@@ -137,6 +137,12 @@ impl Borrow<'_> {
 }
 
 const MOST_TRIED: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EndsWith {
+    Name(LocalId),
+    BlockOf { root: ExprId, text: ExprId },
+}
 
 pub(crate) struct Look {
     pub l: LocalId,
