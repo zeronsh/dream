@@ -96,6 +96,40 @@ fn more_groups_than_a_card_starts_are_refused() {
     assert!(said == wanted("expect") && !o.status.success() && wrong.contains(wanted("panic").trim()), "{said}{wrong}");
 }
 
+#[test]
+fn a_large_kernel_refuses_what_is_too_short() {
+    let dir = folder("card-large", &repository().join("tests/foreign/linux"));
+    let file = "a_large_kernel_asks_once.dream";
+    if cfg!(target_os = "macos") {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+    }
+    good(dream(&dir, &["build", "-O", "--accept-assume", file, "-o", "program"]), file);
+    for (given, wanted) in [
+        ("3 0 3072 766 3072", Ok("3072 of 3072")),
+        ("3 5 3077 766 3072", Ok("3072 of 3072")),
+        ("0 0 0 0 0", Ok("0 of 0")),
+        ("3 0 3071 766 3072", Err(":44: index out of bounds")),
+        ("3 5 3076 766 3072", Err(":44: index out of bounds")),
+        ("3 0 2048 766 3072", Err(":44: index out of bounds")),
+        ("1 0 0 766 1024", Err(":44: index out of bounds")),
+        ("3 0 3072 765 3072", Err(":26: index out of bounds")),
+        ("1 0 1024 0 1024", Err(":24: index out of bounds")),
+        ("3 0 3072 766 3071", Err(":48: `put` requires")),
+        ("1 4294967295 1024 766 1024", Err(":44: integer overflow")),
+    ] {
+        let o = on_a_card(dir.join("program")).args(given.split(' ')).current_dir(&dir).output().unwrap();
+        let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        if said.starts_with("skipped") {
+            return println!("{file}: {said}");
+        }
+        match wanted {
+            Ok(all) => assert!(o.status.success() && said.trim() == all, "{given}: {said}{wrong}"),
+            Err(why) => assert!(!o.status.success() && wrong.contains(why) && said.is_empty(), "{given}: {said}{wrong}"),
+        }
+    }
+}
+
 const A_LIST_OF_PLACES: &str = "use std.c.Foreign
 use std.shader
 use std.shader.Spot

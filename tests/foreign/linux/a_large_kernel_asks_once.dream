@@ -1,0 +1,73 @@
+use std.shader
+use std.shader.{Group, Lane, Scatter, Shared}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+type Complex = [f32; 2]
+type Held = Shared<Complex, 1024>
+
+fn times(a: Complex, b: Complex) -> Complex { [a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x] }
+
+fn four(x: [Complex; 4]) -> [Complex; 4] {
+    let (a, b, c) = (x[0] + x[2], x[0] - x[2], x[1] + x[3])
+    let d = x[1] - x[3]
+    let e = [d.y, -d.x]
+    [a + c, b + e, a - c, b - e]
+}
+
+fn part<const SPAN: u32>(k: Lane<256>, held: Held, roots: [Complex]) -> [Complex; 4]
+    requires SPAN > 0 && SPAN <= 256
+{
+    let turn = k.index % SPAN * (256 / SPAN)
+    four([
+        held.at(k.index),
+        times(held.at(k.index + 256), roots[turn]),
+        times(held.at(k.index + 512), roots[turn * 2]),
+        times(held.at(k.index + 768), roots[turn * 3])
+    ])
+}
+
+@parallel
+fn stage<const SPAN: u32>(group: Group<256>, x: fn(Lane<256>) -> [Complex; 4]) -> Held
+    requires SPAN > 0 && SPAN <= 64
+{
+    group.deal<Complex, 1024>(|k, own| {
+        for (i, y) in x(k).iter().enumerate() {
+            own.put(k.index / SPAN * SPAN * 4 + k.index % SPAN + i as u32 * SPAN, y)
+        }
+    })
+}
+
+@shader.kernel(256)
+fn transformed(group: Group<256>, away: u32, values: [Complex], roots: [Complex], out: Scatter<Complex>) {
+    let row = group.index * 1024 + away
+    let a = stage<1>(group, |k| four([values[row + k.index], values[row + k.index + 256], values[row + k.index + 512], values[row + k.index + 768]]))
+    let b = stage<4>(group, |k| part<4>(k, a, roots))
+    let c = stage<16>(group, |k| part<16>(k, b, roots))
+    let d = stage<64>(group, |k| part<64>(k, c, roots))
+    group.run(|k| for (i, y) in part<256>(k, d, roots).iter().enumerate() { out.put(group.index * 1024 + k.index + i as u32 * 256, y) })
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let number = |k: usize| args.at(k).and_then(|a| a.to_usize()).or(0)
+    let (rows, away, values, roots, out) = (number(1), number(2), number(3), number(4), number(5))
+    let from: Vec<Complex> = (0..values).map(|k| [if k >= away && (k - away) % 1024 == 0 { 1.0f32 } else { 0.0 }, 0.0]).collect()
+    let from = gpu.buffer(from)
+    defer from.close()
+    let turns: Vec<Complex> = (0..roots).map(|k| [1.0f32, 0.0]).collect()
+    let turns = gpu.buffer(turns)
+    defer turns.close()
+    let nothing: Vec<Complex> = (0..out).map(|_| [7.0f32, 7.0]).collect()
+    var to = gpu.buffer(nothing)
+    defer to.close()
+    gpu.run(transformed.times(rows * 256, away as u32, from, turns, mut to))
+    var got: Vec<Complex> = (0..out).map(|_| [9.0f32, 9.0]).collect()
+    gpu.read(to, mut got)
+    var ones = 0usize
+    for z in got[..rows * 1024] { if z.x == 1.0 && z.y == 0.0 { ones += 1 } }
+    Out.println("{ones} of {rows * 1024}")
+}

@@ -13,6 +13,7 @@ use dream_opt::loops::small::in_two_versions;
 const MOST_WRITTEN_OUT: usize = 512;
 pub const LEVELS_WRITTEN_OUT: usize = 3;
 const MOST_COPIED: usize = 400;
+const MOST_LOOKED_AT: usize = 4000;
 const MOST_ASKED: usize = 24;
 const MOST_ASKED_FOR_ALL: usize = 80;
 const MOST_LOOKS: usize = 3000;
@@ -850,7 +851,7 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
     let n = k.take(f);
     let asked_at: Vec<Block> = n.cfg.rpo.iter().copied().filter(|b| f.blocks[*b].insts.iter().any(|i| is_asked(&f.insts[*i].op))).collect();
     let size: usize = n.cfg.rpo.iter().map(|b| f.blocks[*b].insts.len()).sum();
-    if asked_at.is_empty() || size > MOST_COPIED {
+    if asked_at.is_empty() || size > MOST_LOOKED_AT {
         return;
     }
     let (pre, at) = start(f, &n);
