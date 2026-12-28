@@ -4424,8 +4424,9 @@ impl Fields {
         self.count_taken(field, at, count)
         let block = field +% at *% PAGE
         let head = place_at<BlockHead>(block)
-        if addr_of(head.place().field).load() != field {
+        if interpreted() || addr_of(head.place().field).load() != field {
             place_at<usize>(block).add(TRIED_MARK).store(0)
+            if interpreted() { place_at<usize>(block).add(WIPED_MARK).store(0) }
         }
         addr_of(head.place().field).store(field)
         addr_of(head.place().bytes).store(count *% PAGE +% 1)

@@ -34,7 +34,10 @@ const NOT_IN_RECORDS: [&str; 4] = ["testing/", "judge/", "trails.rs", "report.rs
 const RENEW: &str = "`DREAM_RENEW_PROOFS=1 cargo test --profile fastrel -p dream --test proofs the_records_of_std`, a build and `DREAM=target/fastrel/dream python3 crates/dreamfuzz/refreshed.py` write them anew";
 const COUNTED: &str = "dream.budget";
 
+const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
+
 const CHECKS: &[Check] = &[
+    Check { program: "dream.programs", tests: &["programs_with_much_memory_run_in_every_state_of_closing", "no_late_use_of_memory_is_right_by_luck", "an_interpreted_heap_asks_nothing_of_what_a_program_left_in_its_blocks"], of: Below(&CLOSED), work: 55.0 },
     Check { program: "dream.wasm", tests: &["programs_run_on_wasm"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["every_program_to_run_says_what_it_prints", "programs", "programs_to_debug", "small_programs"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["rejected_programs", "a_build_refuses_a_program_with_the_words_of_a_check"], of: Programs(&["tests/fail/"]), work: 0.0 },
@@ -228,6 +231,13 @@ mod tests {
     fn a_word_of_a_thread_is_looked_at_after_a_change_of_std_or_of_a_package() {
         for file in ["std/thread.dream", "packages/tls/src/tls/tickets.dream"] {
             assert!(names(&after(&[file])).contains(&"every_word_of_a_thread_has_one_name"), "{file}");
+        }
+    }
+
+    #[test]
+    fn memory_that_is_closed_is_looked_at_after_a_change_of_who_gives_it_and_who_computes_with_it() {
+        for file in ["std/alloc.dream", "std/gone.dream", "std/sys.dream", "crates/lower/src/consts.rs", "crates/lower/src/turns.rs"] {
+            assert!(names(&after(&[file])).contains(&"programs_with_much_memory_run_in_every_state_of_closing"), "{file}");
         }
     }
 

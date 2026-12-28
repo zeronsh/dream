@@ -1,0 +1,33 @@
+enum Often {
+    Nothing
+    All([u64; 7])
+}
+
+fn long_and_unwritten(turns: usize) -> usize {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    var stays: Vec<u8> = Vec.with_capacity(40_000)
+    stays.push(1)
+    for i in 0..turns {
+        var wide: Vec<Often> = Vec.with_capacity(5_000)
+        for _ in 0..5_000 { wide.push(if i == 99 { All([1; 7]) } else { Nothing }) }
+        sum += wide.len / 5_000
+        wide.free()
+        var kept: Vec<Vec<u8>> = []
+        for k in 0..6usize {
+            var part: Vec<u8> = Vec.with_capacity(33_000 + i * 5000)
+            part.push(k as u8)
+            sum += part.len
+            kept.push(move part)
+        }
+        let zeros = [0u8; 270_000]
+        for k in (0..zeros.len).step_by(4096) { sum += zeros[k] as usize }
+    }
+    sum + stays.len
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{long_and_unwritten(3)}")
+}

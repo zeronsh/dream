@@ -181,6 +181,7 @@ fn compiler_that_is_told(set: &[&str], args: &[&str]) -> Ran {
 }
 
 const CLOSES: &str = "DREAM_CLOSES=always";
+const RESTS: &str = "DREAM_CLOSES=rests";
 
 #[test]
 fn programs_whose_memory_is_closed_when_it_ends() {
@@ -190,6 +191,29 @@ fn programs_whose_memory_is_closed_when_it_ends() {
 #[test]
 fn debug_programs_whose_memory_is_closed_when_it_ends() {
     programs_run("debug programs whose memory is closed when it ends", &format!("--debug {CLOSES}"));
+}
+
+const WITH_MUCH_MEMORY: &[&str] = &["a_callback_gives_memory_on_another_thread", "a_closure_in_a_function_with_a_heap_of_its_own_keeps_to_its_allocs", "a_closure_takes_values_on_another_thread", "a_comparison_leaves_at_any_step", "a_function_gives_back_the_large_block_it_was_handed", "a_heap_frees_only_what_is_its_own", "a_heap_gets_back_only_what_it_made", "a_list_with_items_of_a_heap_further_out_leaves_them_there", "a_long_list_of_values_with_padding_grows", "a_map_grows_where_it_lies", "a_text_outgrows_the_blocks_of_its_heap", "a_tree_with_an_order_that_contradicts_itself", "an_iterator_kept_below_another_alloc", "buffers_a_handler_may_read", "closures_with_values_of_an_outer_alloc", "collection_models", "failing_callbacks", "floats_with_few_places", "heap_beside_an_arena", "iterators_of_one_function_below_two_allocs", "laws_at_work", "lists_of_records_that_are_all_zeros", "long_blocks_where_values_with_gaps_lay", "map_models", "memory_that_ends_while_compiling", "no_text_out_of_bytes_that_are_none", "numbers_nearly_in_order", "numbers_out_of_range_in_loops", "pairs_of_variants", "parallel_reduce", "pile_of_threads", "records_in_order_of_several_numbers", "records_nearly_in_order", "released_buffers", "text_is_cut_between_characters", "texts_in_order", "tree_models", "twenty_thousand_tasks_that_keep_a_value", "what_a_call_leaves_in_a_lent_value", "what_a_closure_gets_from_a_heap_further_out_stays_there", "what_a_closure_holds_goes_back_to_the_heap_of_its_turn"];
+
+#[test]
+fn programs_with_much_memory_run_in_every_state_of_closing() {
+    let all: Vec<PathBuf> = WITH_MUCH_MEMORY.iter().map(|name| repository().join(format!("tests/run/{name}.dream"))).collect();
+    let rests = format!("--debug {RESTS}");
+    let always = format!("--debug {CLOSES}");
+    summarize("programs with much memory", &all, |path| runs_in_every_mode(path, &["build"], &[&always, &rests]));
+    let modules: Vec<PathBuf> = ["alloc", "gone", "collections", "btree"].iter().map(|m| repository().join(format!("std/{m}.dream"))).collect();
+    for told in [CLOSES, RESTS] {
+        summarize(&format!("modules with much memory and {told}"), &modules, |path| tests_pass_in(&modes(&["--debug"]), path, Some(told)));
+    }
+}
+
+#[test]
+fn an_interpreted_heap_asks_nothing_of_what_a_program_left_in_its_blocks() {
+    let program = repository().join("tests/run/long_blocks_where_values_with_gaps_lay.dream");
+    for closes in ["DREAM_CLOSES=never", CLOSES, RESTS] {
+        let ran = compiler_that_is_told(&[closes], &["run", "--interp", program.to_str().unwrap()]);
+        assert!(ran.exit == 0 && ran.stdout == "22\n", "{closes}: {}{}", ran.stdout, ran.stderr);
+    }
 }
 
 fn modules_pass_when_told(mode: &str, told: &'static str) {
@@ -217,7 +241,7 @@ fn no_late_use_of_memory_is_right_by_luck() {
     std::fs::write(&program, &text).unwrap();
     let names: Vec<&str> = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0)).collect();
     assert!(names.len() == 22, "{names:?}");
-    let states = [CLOSES, "DREAM_CLOSES=rests"];
+    let states = [CLOSES, RESTS];
     for (mode, closes) in modes(&["--debug", "--release", "--small"]).into_iter().flat_map(|mode| states.map(|closes| (mode.clone(), closes))) {
         let output = folder.join(format!("late{mode}"));
         let built = compiler_that_is_told(&[closes], &["build", &mode, program.to_str().unwrap(), "--accept-assume", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
