@@ -226,8 +226,12 @@ impl<'a> Checker<'a> {
         }
     }
     fn homes_behind(&mut self, op: &Operand) -> Set {
-        if self.props(op.ty) & (props::V0 | props::V1) == 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) {
+        if matches!(op.ty.kind(), TyKind::Ptr(_)) {
             return Set::EMPTY;
+        }
+        if self.props(op.ty) & (props::V0 | props::V1) == 0 {
+            let lent = op.place.filter(|pl| pl.root == NOWHERE && op.val.owned.is_empty()).map_or(Set::EMPTY, |pl| pl.lent);
+            return self.regions(lent);
         }
         let only_itself = Operand { val: Val { top: Set::EMPTY, deep: Set::EMPTY, ..op.val }, ..*op };
         let op = if !op.val.owned.is_empty() && (self.fills_only_itself || self.is_a_cell_of_something_generic(op.ty)) { &only_itself } else { op };
@@ -309,6 +313,7 @@ impl<'a> Checker<'a> {
             Callee::Service { method, args, service } => (method, args, Some(service)),
             Callee::Value(_) => return,
         };
+        self.check_what_a_call_hides(callee, span);
         if !self.reach || !targs.iter().any(|t| self.is_shared_with_others(*t) != 0) {
             return;
         }
@@ -325,12 +330,6 @@ impl<'a> Checker<'a> {
             let d = Diag::error("E0505", span, format!("`{}` may put `{shared}` behind `{}`", self.p.defs[def].name, self.p.ty_str(any)));
             self.diags.push(self.hides_nothing(d, any));
         }
-    }
-    fn is_shared_with_others(&mut self, t: Ty) -> u32 {
-        let count = self.p.fns.get(&self.def).map_or(0, |f| f.generics.params.len());
-        let open = t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. }));
-        let known = if open { t } else { t.subst(&vec![Ty::UNIT; count]) };
-        self.props(known) & (props::REFS | props::RAW | props::SHARED | props::CHANNELS)
     }
     pub fn hides_what_is_shared(&mut self, from: Ty, to: Ty) -> bool {
         let from = crate::shared::content(from);
@@ -355,7 +354,7 @@ impl<'a> Checker<'a> {
             self.diags.push(self.hides_nothing(d, any));
         }
     }
-    fn hides_nothing(&self, d: Diag, any: Ty) -> Diag {
+    pub fn hides_nothing(&self, d: Diag, any: Ty) -> Diag {
         let TyKind::Any(ts) = any.kind() else { return d };
         let names = dream_sema::any::parts(ts).map(|x| self.p.defs[x.0].name);
         let asks = names.filter(|n| *n != sym::OWNED).find(|n| dream_sema::any::parts(ts).any(|x| self.p.defs[x.0].name == *n && dream_sema::owned::asks(self.p, x.0)));

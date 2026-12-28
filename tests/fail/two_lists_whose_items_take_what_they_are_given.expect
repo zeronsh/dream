@@ -13,13 +13,13 @@ warning[W0521]: `cells` is `mut` but never changed
   |                                                            ^^^^^
   = a plain parameter `cells` lets callers keep using it
 
-warning[W0523]: nothing stores in `cells` a view of `page` and `text`
+warning[W0523]: nothing stores in `cells` a view of `page`
  --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:8:71
   |
 8 | fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
   |                                                                       ^^^^^^^^^^^^^^^^^
   = callers have to keep what `from` lists unchanged as long as they use the result
-  = try: fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A], text: str) {
+  = try: fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from text, text: str) {
 
 error[E0505]: this stores a view into `page` in `page`, which the caller keeps
   --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:14:5
@@ -28,4 +28,16 @@ error[E0505]: this stores a view into `page` in `page`, which the caller keeps
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = `page` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)
 
-1 error, 3 warnings; `dream explain E0505` tells more
+error[E0520]: this puts a view into `page` in a cell behind a `A`, and both may not live equally long
+  --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:14:5
+   |
+13 | fn passed<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+   |           -------- add `+ Owned` here
+14 |     turned(mut page, mut cells, text)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `page` as a parameter
+   = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn passed<A: Keeps + Owned>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+
+2 errors, 3 warnings; `dream explain E0505` tells more

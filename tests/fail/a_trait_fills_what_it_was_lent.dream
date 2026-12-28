@@ -1,0 +1,60 @@
+use std.box.Box
+use std.lock.Lock
+
+trait Part: Owned { type View: Owned
+    fn make(self) -> Self.View needs Alloc
+    fn fill(self, view: Self.View from Alloc, n: usize) needs Alloc }
+trait Given<V>: Owned { fn make(self) -> V needs Alloc
+    fn fill(self, view: V from Alloc) needs Alloc }
+trait Above: Owned { type View: Owned }
+trait Below: Above { fn make(self) -> Self.View needs Alloc
+    fn fill(self, view: Self.View from Alloc) needs Alloc }
+trait Program { fn go(self from Alloc) needs Alloc }
+struct Hosted<C: Part> { part: C, view: C.View }
+struct Kept<T> { x: T }
+struct One { n: u32 }
+
+impl Part for One { type View = Lock<String>
+    fn make(self) -> Lock<String> needs Alloc { Lock.new("abc".to_string()) }
+    fn fill(self, view: Lock<String> from Alloc, n: usize) needs Alloc { view.change(|mut p| { p = "abc and {n}".to_string() }) } }
+impl<C: Part> Program for Hosted<C> { fn go(self from Alloc) needs Alloc { self.part.fill(self.view, 1) } }
+
+fn direct<C: Part>(part: C, view: C.View) {
+    provide Alloc = Heap {}
+    part.fill(view, 5)
+}
+fn listed<C: Part>(part: C, views: Vec<C.View>) {
+    provide Alloc = Heap {}
+    for v in views { part.fill(v, 5) }
+}
+fn boxed<C: Part>(part: C, view: Box<Kept<C.View>>) {
+    provide Alloc = Heap {}
+    part.fill(view.x, 5)
+}
+fn chosen<C: Part>(part: C, view: C.View?) {
+    provide Alloc = Heap {}
+    if view is Some(v) { part.fill(v, 5) }
+}
+fn given<V: Owned, C: Given<V>>(part: C, view: V) {
+    provide Alloc = Heap {}
+    part.fill(view)
+}
+fn below<C: Below>(part: C, view: C.View) {
+    provide Alloc = Heap {}
+    part.fill(view)
+}
+fn made_outside<C: Part>(part: C) needs Alloc {
+    let view = part.make()
+    {
+        provide Alloc = Heap {}
+        part.fill(view, 5)
+    }
+}
+fn silent<C: Part>(part: C, view: C.View) needs Alloc { part.fill(view, 5) }
+fn closed<C: Part>(part: C, view: C.View) {
+    provide Alloc = Heap {}
+    let f = || part.fill(view, 5)
+    f()
+}
+
+fn main() needs Alloc { direct(One { n: 1 }, One { n: 1 }.make()) }

@@ -1,0 +1,84 @@
+use std.box.Box
+use std.lock.Lock
+
+trait Part: Owned { type View: Owned
+    fn make(self) -> Self.View needs Alloc }
+trait Program: Owned { fn number(self) -> usize }
+struct Same<C: Part> { view: C.View }
+struct Listed<C: Part> { views: Vec<C.View> }
+struct Boxed<C: Part> { view: Box<C.View> }
+struct Mapped<C: Part> { views: Map<u32, C.View> }
+struct Paired<C: Part> { view: (u32, C.View) }
+struct Maker { n: u32 }
+struct Harmless { n: u32 }
+struct Itself { n: u32, held: Lock<String> }
+trait Below: Part { fn n(self) -> u32 }
+trait Loose { fn number(self) -> usize }
+
+impl<C: Part> Program for Same<C> { fn number(self) -> usize { 1 } }
+impl<C: Part> Program for Listed<C> { fn number(self) -> usize { self.views.len } }
+impl<C: Part> Program for Boxed<C> { fn number(self) -> usize { 1 } }
+impl<C: Part> Program for Mapped<C> { fn number(self) -> usize { self.views.len } }
+impl<C: Part> Program for Paired<C> { fn number(self) -> usize { 1 } }
+impl<C: Part> Loose for Same<C> { fn number(self) -> usize { 1 } }
+impl Below for Maker { fn n(self) -> u32 { self.n } }
+impl Below for Harmless { fn n(self) -> u32 { self.n } }
+impl Part for Itself { type View = Itself
+    fn make(self) -> Itself needs Alloc { Itself { n: self.n, held: Lock.new("abc".to_string()) } } }
+impl Part for Maker { type View = Lock<String>
+    fn make(self) -> Lock<String> needs Alloc { Lock.new("abc".to_string()) } }
+impl Part for Harmless { type View = Vec<u32>
+    fn make(self) -> Vec<u32> { [] } }
+
+fn same<C: Part>(part: C) -> any Program needs Alloc { Same<C> { view: part.make() } }
+fn listed<C: Part>(part: C) -> any Program
+    needs Alloc
+{
+    var views: Vec<C.View> = []
+    views.push(part.make())
+    Listed<C> { move views }
+}
+fn boxed<C: Part>(part: C) -> any Program needs Alloc { Boxed<C> { view: Box.new(part.make()) } }
+fn mapped<C: Part>(part: C) -> any Program
+    needs Alloc
+{
+    var views: Map<u32, C.View> = Map.new()
+    views.insert(1, part.make())
+    Mapped<C> { move views }
+}
+fn paired<C: Part>(part: C) -> any Program needs Alloc { Paired<C> { view: (1, part.make()) } }
+fn within<C: Part>(part: C) -> usize
+    needs Alloc
+{
+    let all: Vec<any Program> = [Same<C> { view: part.make() }]
+    all[0].number()
+}
+fn further<C: Part>(part: C) -> usize needs Alloc { within(part) }
+
+fn all<C: Part>(part: C) needs Alloc { _ = listed(part) }
+
+fn loose<C: Part>(part: C) -> any Loose needs Alloc { Same<C> { view: part.make() } }
+fn owned<C: Part>(part: C) -> any Loose + Owned needs Alloc { Same<C> { view: part.make() } }
+fn below<C: Below>(part: C) -> any Program needs Alloc { Same<C> { view: part.make() } }
+
+fn main()
+    needs Alloc
+{
+    _ = same(Maker { n: 1 })
+    _ = listed(Maker { n: 1 })
+    _ = boxed(Maker { n: 1 })
+    _ = mapped(Maker { n: 1 })
+    _ = paired(Maker { n: 1 })
+    _ = within(Maker { n: 1 })
+    _ = further(Maker { n: 1 })
+    all(Maker { n: 1 })
+    _ = owned(Maker { n: 1 })
+    _ = below(Maker { n: 1 })
+    _ = same(Itself { n: 1, held: Lock.new("abc".to_string()) })
+    _ = loose(Maker { n: 1 })
+    _ = loose(Itself { n: 1, held: Lock.new("abc".to_string()) })
+    _ = same(Harmless { n: 1 })
+    _ = owned(Harmless { n: 1 })
+    _ = below(Harmless { n: 1 })
+    all(Harmless { n: 1 })
+}

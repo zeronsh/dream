@@ -34,6 +34,7 @@ pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
 const MOST_SIGNATURES: u32 = 8;
+const MOST_BOUNDS: usize = 64;
 const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | VIEWS_BEHIND | GROWS | RAW;
 
 #[derive(Clone, Copy)]
@@ -54,6 +55,7 @@ pub struct Props {
     pub linear_runs_to_its_end: bool,
     pub asked: Vec<DefId>,
     bounds: Vec<Bound>,
+    is_hollow: bool,
     among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
     pub stored: FxHashMap<Ty, Ty>,
     pub led_to: FxHashMap<DefId, Vec<Ty>>,
@@ -86,6 +88,9 @@ fn behind_ptr(content: u32) -> u32 {
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
         Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::for_a_few() }
+    }
+    pub fn hollow(bounds: Vec<Bound>) -> Props {
+        Props { bounds, is_hollow: true, ..Props::for_a_few() }
     }
     pub fn for_a_few() -> Props {
         Props { few: Some(FxHashMap::default()), ..Props::default() }
@@ -213,7 +218,7 @@ impl Props {
                 let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
                 let links = if hidden == 0 { REFS | LINKS | MAY_BE_TASKS } else { 0 };
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                UNKNOWN_CONTENT & !hidden | links | shared | CONFINED | self.behind_bounds(p, t)
+                UNKNOWN_CONTENT & !hidden | links | shared | CONFINED | self.behind_bounds(p, t) | self.filled_by_bounds(p, t)
             }
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE | HOLDS_RUNS,
             TyKind::Opaque(f, args) => {
@@ -222,13 +227,14 @@ impl Props {
                 (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS | REFS | LINKS | CHANNELS) | if item & (REFS | CHANNELS) != 0 { SHARED } else { 0 } | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
+            TyKind::Param(..) | TyKind::Assoc { .. } if self.is_hollow => if t.has(flags::PARAM) { 0 } else { UNKNOWN_CONTENT | REFS },
             TyKind::Param(..) | TyKind::Assoc { .. } => {
                 let is_owned = dream_sema::owned::is_owned_in(p, &self.bounds, t);
                 let memory = if is_owned && dream_sema::resolve::is_copy_in(p, &self.bounds, t) { O | GROWS } else { 0 };
                 let views = if is_owned { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | memory } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                UNKNOWN_CONTENT & !views | GENERIC | if is_owned { 0 } else { MAY_BE_TASKS } | shared | self.behind_bounds(p, t) | if linear { LINEAR } else { 0 }
+                UNKNOWN_CONTENT & !views | GENERIC | if is_owned { 0 } else { MAY_BE_TASKS } | shared | self.behind_bounds(p, t) | self.filled_by_bounds(p, t) | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
@@ -257,6 +263,36 @@ impl Props {
             _ => self.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_.def).chain(dream_sema::resolve::promised(p, t).map(|b| b.def)).collect(),
         };
         self.of_traits(p, traits)
+    }
+    fn filled_by_bounds(&self, p: &Program, t: Ty) -> u32 {
+        let own = match t.kind() {
+            TyKind::Any(any) => dream_sema::any::parts(any).map(|(def, args)| Bound { ty: t, trait_: TraitRef { def, args } }).collect(),
+            _ => vec![],
+        };
+        let mut all: Vec<Bound> = own;
+        all.extend(self.bounds.iter().copied());
+        let mut next = 0;
+        while let Some(b) = all.get(next).copied().filter(|_| next < MOST_BOUNDS) {
+            next += 1;
+            let Some(tr) = p.traits.get(&b.trait_.def) else { continue };
+            let given: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
+            let known = |x: Ty| dream_sema::resolve::normalize_in(p, &self.bounds, x.subst(&given));
+            if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(q, &|x| known(x) == t)) {
+                return REFS | LINKS;
+            }
+            let supers = tr.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } });
+            let promised = tr.promises.iter().map(|(name, s)| {
+                let ty = known(Ty::new(TyKind::Assoc { of: Ty::param(0, sym::SELF_TYPE), trait_: b.trait_.def, args: intern_tys(&(1..given.len()).map(|i| Ty::param(i as u32, sym::SELF_TYPE)).collect::<Vec<_>>()), name: *name }));
+                Bound { ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } }
+            });
+            let more: Vec<Bound> = supers.chain(promised).collect();
+            for b in more {
+                if !all.contains(&b) {
+                    all.push(b);
+                }
+            }
+        }
+        0
     }
     pub fn of_traits(&mut self, p: &Program, mut traits: Vec<DefId>) -> u32 {
         let (mut next, mut bits) = (0, 0);
@@ -333,6 +369,34 @@ impl Props {
             _ => self.of(p, t),
         }
     }
+}
+
+pub fn lent_and_filled(sig: &FnSig) -> impl Iterator<Item = Ty> + '_ {
+    let filled = |i: usize| sig.from.iter().any(|o| o.is_filled() && o.into as usize == i);
+    sig.params.iter().enumerate().filter(move |(i, q)| q.mode != Mode::Mut && q.ty.has(flags::PARAM) && filled(*i)).map(|(_, q)| q.ty)
+}
+fn holds(t: Ty, is: &dyn Fn(Ty) -> bool) -> bool {
+    match t.kind() {
+        TyKind::Param(..) | TyKind::Assoc { .. } => is(t),
+        TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) | TyKind::Array(x, _) => holds(x, is),
+        TyKind::Tuple(all) | TyKind::ErrorSet(all) | TyKind::Adt(_, all) => all.iter().any(|x| holds(*x, is)),
+        _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) && is(x)),
+    }
+}
+pub fn fills_what_it_is_lent(p: &Program, trait_: DefId) -> bool {
+    let (mut all, mut next) = (vec![trait_], 0);
+    while let Some(t) = all.get(next).and_then(|d| p.traits.get(d)) {
+        next += 1;
+        if t.methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|sig| lent_and_filled(sig).next().is_some()) {
+            return true;
+        }
+        for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|b| b.1.def)) {
+            if !all.contains(&d) && p.traits.contains_key(&d) {
+                all.push(d);
+            }
+        }
+    }
+    false
 }
 
 fn is_alloc(p: &Program, service: Ty) -> bool {

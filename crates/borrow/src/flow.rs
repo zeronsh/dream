@@ -1936,6 +1936,7 @@ pub struct Flows<'p> {
     looks: Slots<Mutex<Option<(crate::Outcome, Reads)>>>,
     keeps_looks_at: BitSet,
     makers: Slots<(bool, Reads)>,
+    hides: Slots<(Arc<crate::hides::Hides>, Reads)>,
     beside: Slots<(Option<Beside>, Reads)>,
     hands: Slots<(Arc<Hands>, Reads)>,
     handlers: OnceLock<Handlers>,
@@ -1948,7 +1949,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
         self.keeps_looks_at = BitSet::new(self.shown.len());
@@ -1965,7 +1966,7 @@ impl<'p> Flows<'p> {
         Some(look)
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
-        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::for_a_few().of_traits(p, vec![*t]) != 0;
+        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || props::fills_what_it_is_lent(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::for_a_few().of_traits(p, vec![*t]) != 0;
         bounds.iter().any(|b| self.telling.get_or_init(|| p.traits.keys().copied().filter(tells).collect()).contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
@@ -2019,6 +2020,18 @@ impl<'p> Flows<'p> {
     }
     pub fn set_makes(&self, d: DefId, makes: bool, reads: Reads) {
         self.makers.set(d.0 as usize, (makes, reads));
+    }
+    pub fn has_body(&self, d: DefId) -> bool {
+        self.bodies.body(d).is_some()
+    }
+    pub fn known_to_hide(&self, d: DefId) -> Option<Arc<crate::hides::Hides>> {
+        self.hides.get(d.0 as usize).map(|(found, reads)| {
+            replay(reads);
+            found.clone()
+        })
+    }
+    pub fn set_hides(&self, d: DefId, found: Arc<crate::hides::Hides>, reads: Reads) {
+        self.hides.set(d.0 as usize, (found, reads));
     }
     pub fn known_beside(&self, d: DefId) -> Option<Option<Beside>> {
         self.beside.get(d.0 as usize).map(|(found, reads)| {

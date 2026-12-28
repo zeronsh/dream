@@ -1,6 +1,6 @@
 use crate::check::{Checker, Operand};
 use crate::path::{Path, Step};
-use crate::flow::{self, Builder, Flows};
+use crate::flow::{self, Builder, Flows, Sources, source};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
@@ -42,6 +42,31 @@ impl Flows<'_> {
 }
 
 impl Checker<'_> {
+    pub fn never_given_out_by_a_body(&mut self, callee: Callee, result: u32) -> Sources {
+        const SHARED: u32 = props::COPIED_OWNERS | props::SHARED | props::CHANNELS | props::LINKS;
+        let Callee::Trait { method, self_ty, .. } = callee else { return 0 };
+        if result & props::O == 0 || result & (props::REFS | props::CHANNELS) == 0 || result & (props::REFS | props::GENERIC) == props::REFS {
+            return 0;
+        }
+        let params = self.p.sig(method).params.iter().take(flow::MAX_PARAMS).enumerate();
+        let mut never = params.filter(|(_, q)| q.mode == Mode::Read).fold(0, |all, (i, _)| all | source(i, flow::OWNED));
+        for d in bodies_of(self.p, method, Some(self_ty)) {
+            if d == method {
+                never = if self.flows.has_body(d) { 0 } else { never };
+                continue;
+            }
+            let sig = self.p.sig(d);
+            if never == 0 || self.s.props.of(self.p, sig.ret) & SHARED == 0 {
+                continue;
+            }
+            for (i, q) in sig.params.iter().take(flow::MAX_PARAMS).enumerate() {
+                if self.s.props.of(self.p, q.ty) & SHARED != 0 {
+                    never &= !source(i, flow::OWNED);
+                }
+            }
+        }
+        never
+    }
     pub fn hands_cells_on(&mut self, callee: Callee, mode: Mode, i: usize) -> bool {
         match callee {
             Callee::Trait { .. } if i == 0 && mode != Mode::Mut => false,

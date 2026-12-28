@@ -499,6 +499,7 @@ impl<'a> Checker<'a> {
                 let v = self.expr(a);
                 let v = Val { home: self.with_what_closures_hold(v.home, self.ty(a)), ..v };
                 self.check_hides_nothing_shared(self.ty(a), self.ty(e), self.span(a));
+                self.check_what_an_object_hides(self.ty(a), self.ty(e), self.span(a));
                 if self.reach && self.is_linear(self.ty(a)) {
                     self.report_hidden(a);
                 }

@@ -1,0 +1,96 @@
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:20:76
+   |
+20 | impl<C: Part> Program for Hosted<C> { fn go(self from Alloc) needs Alloc { self.part.fill(self.view, 1) } }
+   |                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:24:5
+   |
+23 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+24 |     part.fill(view, 5)
+   |     ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:28:22
+   |
+27 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+28 |     for v in views { part.fill(v, 5) }
+   |                      ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:32:5
+   |
+31 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+32 |     part.fill(view.x, 5)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:36:26
+   |
+35 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+36 |     if view is Some(v) { part.fill(v, 5) }
+   |                          ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `V`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:40:5
+   |
+39 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+40 |     part.fill(view)
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:44:5
+   |
+43 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+44 |     part.fill(view)
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:50:9
+   |
+49 |         provide Alloc = Heap {}
+   |                         ------- freed when this block ends
+50 |         part.fill(view, 5)
+   |         ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0505]: this stores memory of `Alloc` in `view`, which the caller keeps
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:53:57
+   |
+53 | fn silent<C: Part>(part: C, view: C.View) needs Alloc { part.fill(view, 5) }
+   |                                                         ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `view`
+   = try: fn silent<C: Part>(part: C, view: C.View from Alloc) needs Alloc { part.fill(view, 5) }
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `C.View`, and both may not live equally long
+  --> tests/fail/a_trait_fills_what_it_was_lent.dream:56:16
+   |
+55 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+56 |     let f = || part.fill(view, 5)
+   |                ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+10 errors; `dream explain E0505` tells more

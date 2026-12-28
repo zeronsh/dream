@@ -1,0 +1,133 @@
+use std.box.Box
+use std.lock.Lock
+
+trait Shown: Owned { fn size(self) -> usize }
+trait Part: Owned {
+    type View: Owned
+    fn make(self) -> Self.View needs Alloc
+    fn fill(self, view: Self.View from Alloc, n: usize) needs Alloc
+    fn size(self, view: Self.View) -> usize
+}
+trait Deep: Owned { type In: Part
+    fn part(self) -> Self.In }
+trait Usual: Owned { type View: Owned = Vec<u32>
+    fn make(self) -> Self.View needs Alloc }
+trait Loose: Owned { type View
+    fn make(self) -> Self.View needs Alloc }
+trait Program: Owned { fn number(self) -> usize }
+
+struct Hosted<C: Part> { part: C, view: C.View }
+struct Paired<C: Part> { part: C, view: (u32, C.View) }
+struct Within<C: Part> { part: C, inner: Hosted<C> }
+enum Maybe<C: Part> { Nothing, Some(C.View) }
+struct Chosen<C: Part> { part: C, view: Maybe<C> }
+struct Further<C: Deep> { view: C.In.View, part: C.In }
+struct Usually<C: Usual> { part: C, view: C.View }
+struct Loosely<C: Loose> where C.View: Owned { part: C, view: C.View }
+
+impl<C: Part> Program for Hosted<C> { fn number(self) -> usize { self.part.size(self.view) } }
+impl<C: Part> Program for Paired<C> { fn number(self) -> usize { self.part.size(self.view.1) } }
+impl<C: Part> Program for Within<C> { fn number(self) -> usize { self.inner.number() } }
+impl<C: Part> Program for Chosen<C> {
+    fn number(self) -> usize {
+        match self.view {
+            Nothing => 0
+            Some(v) => self.part.size(v)
+        }
+    }
+}
+impl<C: Deep> Program for Further<C> { fn number(self) -> usize { self.part.size(self.view) } }
+impl<C: Usual> Program for Usually<C> { fn number(self) -> usize { 6 } }
+impl<C: Loose> Program for Loosely<C> where C.View: Owned { fn number(self) -> usize { 7 } }
+
+struct One { n: usize }
+struct Locked { n: usize }
+
+impl Part for One {
+    type View = Vec<u32>
+    fn make(self) -> Vec<u32> needs Alloc { var all: Vec<u32> = []; for i in 0..self.n { all.push(i as u32) }; all }
+    fn fill(self, view: Vec<u32> from Alloc, n: usize) needs Alloc {}
+    fn size(self, view: Vec<u32>) -> usize { view.len }
+}
+impl Part for Locked {
+    type View = Lock<String>
+    fn make(self) -> Lock<String> needs Alloc { Lock.new("abc".to_string()) }
+    fn fill(self, view: Lock<String> from Alloc, n: usize) needs Alloc { view.change(|mut p| { p = "abc and more {n}".to_string() }) }
+    fn size(self, view: Lock<String>) -> usize { view.read(|t| t.len) }
+}
+impl Deep for One { type In = One
+    fn part(self) -> One { One { n: self.n + 1 } } }
+impl Usual for One { fn make(self) -> Vec<u32> { [] } }
+impl Loose for One { type View = u64
+    fn make(self) -> u64 { 1 } }
+
+fn put<C: Part>(mut all: Vec<any Program>, move part: C)
+    needs Alloc
+{
+    let view = part.make()
+    all.push(Hosted { move part, move view })
+}
+fn put_deep<C: Deep>(mut all: Vec<any Program>, part: C)
+    needs Alloc
+{
+    let inner = part.part()
+    let view = inner.make()
+    let further: Further<C> = Further { move view, part: move inner }
+    all.push(further)
+}
+fn put_usual<C: Usual>(mut all: Vec<any Program>, move part: C)
+    needs Alloc
+{
+    let view = part.make()
+    all.push(Usually { move part, move view })
+}
+fn put_loose<C: Loose>(mut all: Vec<any Program>, move part: C) where C.View: Owned
+    needs Alloc
+{
+    let view = part.make()
+    all.push(Loosely { move part, move view })
+}
+fn put_others<C: Part + Copy>(mut all: Vec<any Program>, part: C)
+    needs Alloc
+{
+    all.push(Paired<C> { part, view: (1, part.make()) })
+    all.push(Within<C> { part, inner: Hosted { part, view: part.make() } })
+    all.push(Chosen<C> { part, view: Maybe.Some(part.make()) })
+}
+
+fn filled<C: Part>(part: C) -> usize {
+    provide Alloc = Heap {}
+    let view = part.make()
+    part.fill(view, 5)
+    part.size(view)
+}
+fn given<C: Part>(part: C, view: C.View from Alloc) needs Alloc { part.fill(view, 6) }
+fn handed_out<C: Part>(part: C) -> C.View
+    needs Alloc
+{
+    let view = part.make()
+    part.fill(view, 7)
+    view
+}
+fn boxed<C: Part>(part: C, view: Box<Hosted<C>> from Alloc) needs Alloc { part.fill(view.view, 12345) }
+
+fn main()
+    needs Out, Alloc
+{
+    var all: Vec<any Program> = []
+    put(mut all, One { n: 2 })
+    put_deep(mut all, One { n: 3 })
+    put_usual(mut all, One { n: 1 })
+    put_loose(mut all, One { n: 1 })
+    put_others(mut all, One { n: 5 })
+    for p in all { Out.println("{p.number()}") }
+    let locked = Locked { n: 1 }
+    Out.println("{filled(locked)} {filled(One { n: 9 })}")
+    let view = locked.make()
+    given(locked, view)
+    view.read(|t| Out.println(t))
+    handed_out(locked).read(|t| Out.println(t))
+    let box = Box.new(Hosted { part: Locked { n: 1 }, view: locked.make() })
+    boxed(locked, box)
+    box.view.read(|t| Out.println(t))
+}

@@ -253,6 +253,30 @@ fn stays_until_done(script: &str, programs: usize) {
 }
 
 #[cfg(target_os = "linux")]
+fn part_of_a_table(script: &str, parts: usize) {
+    let seed = seed_of_this_commit();
+    let part = std::env::var("DREAM_FUZZ_PART").unwrap_or_else(|_| format!("{}/{parts}", seed % parts));
+    let folder = std::env::temp_dir().join(format!("dream-{script}-{}", std::process::id()));
+    let mut python = python();
+    python.arg(format!("{}/../dreamfuzz/{script}.py", env!("CARGO_MANIFEST_DIR")));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("PART", &part).env("DREAM_FUZZ_KEEP", &folder);
+    run(python, &format!("a wrong program is accepted or a right one refused, again with DREAM_FUZZ_PART={part}"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_object_hides_nothing_that_an_associated_type_shares() {
+    part_of_a_table("behind_objects", 7);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_trait_fills_lives_as_long_as_what_it_puts_in() {
+    part_of_a_table("filled_through_traits", 7);
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();

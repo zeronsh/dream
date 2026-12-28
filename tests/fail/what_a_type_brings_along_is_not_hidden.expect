@@ -1,0 +1,89 @@
+error[E0505]: `same` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:67:9
+   |
+67 |     _ = same(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `listed` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:68:9
+   |
+68 |     _ = listed(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `boxed` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:69:9
+   |
+69 |     _ = boxed(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `mapped` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:70:9
+   |
+70 |     _ = mapped(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `paired` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:71:9
+   |
+71 |     _ = paired(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `within` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:72:9
+   |
+72 |     _ = within(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `further` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:73:9
+   |
+73 |     _ = further(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `all` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:74:5
+   |
+74 |     all(Maker { n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `owned` may put `Lock<String>` behind `any Owned + Loose`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:75:9
+   |
+75 |     _ = owned(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `+ Owned` says that `any Owned + Loose` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `below` may put `Lock<String>` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:76:9
+   |
+76 |     _ = below(Maker { n: 1 })
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `same` may put `Itself` behind `any Program`
+  --> tests/fail/what_a_type_brings_along_is_not_hidden.dream:77:9
+   |
+77 |     _ = same(Itself { n: 1, held: Lock.new("abc".to_string()) })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Program: Owned` says that `any Program` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+11 errors; `dream explain E0505` tells more
