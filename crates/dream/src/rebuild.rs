@@ -282,6 +282,14 @@ fn stand_as_before(state: &State, file: usize, units: &[Unit], reproduced: &[Rep
     units.iter().filter_map(place).is_sorted()
 }
 
+fn missed_by_macros<'a>(macros: &Macros, asts: &'a [Sheet], sources: &'a SourceMap) -> impl Fn(usize) -> bool + use<'a> {
+    let (packages, worlds) = (&sources.packages, &sources.worlds);
+    let home = move |a: usize| sources.files.get(asts[a].file.0.0 as usize).and_then(|f| worlds.of_std.get(&f.module).copied().or_else(|| packages.number_of(&f.module).map(|n| n as u32)));
+    let mut missed: Vec<Option<u32>> = macros.missed.iter().map(|f| home(*f as usize)).collect();
+    missed.dedup();
+    move |a| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)))
+}
+
 fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) -> bool {
     let asts = &state.loaded.asts;
     let mut stays: FxHashSet<(usize, ItemId)> = FxHashSet::default();
@@ -311,12 +319,9 @@ fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) 
         let item = &asts[at.0].items[at.1];
         !is_macro(&asts[at.0], at.1) || item.name.sym.as_str().starts_with("derive_") || is_named(item.name.sym)
     };
-    let (packages, worlds) = (&state.loaded.sources.packages, &state.loaded.sources.worlds);
-    let home = |a: usize| state.loaded.sources.files.get(asts[a].file.0.0 as usize).and_then(|f| worlds.of_std.get(&f.module).copied().or_else(|| packages.number_of(&f.module).map(|n| n as u32)));
-    let mut missed: Vec<Option<u32>> = state.macros.missed.iter().map(|f| home(*f as usize)).collect();
-    missed.dedup();
-    let is_missed = |a: usize| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)));
-    let is_unseen = !all.iter().chain(&gone).any(|(a, _)| is_missed(*a));
+    let is_reproduced = |at: &(usize, ItemId)| reproduced.iter().any(|r| (r.ast, r.item) == *at);
+    let is_missed = missed_by_macros(&state.macros, asts, &state.loaded.sources);
+    let is_unseen = !all.iter().filter(|at| !is_reproduced(at)).chain(&gone).any(|(a, _)| is_missed(*a));
     all.extend(gone.into_iter().filter(is_needed));
     is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, asts, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
@@ -358,6 +363,7 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
             }
         }
     }
+    let is_missed = missed_by_macros(macros, asts, sources);
     let rooted: FxHashSet<(usize, ItemId)> = asts.iter().enumerate().skip(old).flat_map(|(i, a)| a.root.iter().map(move |item| (i, *item))).collect();
     for units in shape.iter_mut().flatten() {
         let mut all = Vec::with_capacity(units.len());
@@ -383,7 +389,7 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
                 });
                 let gone = made_before(asts, r).iter().filter(|old| !stays(**old)).map(|old| (r.old, *old));
                 let fresh = units.iter().filter(|u| u.was == Was::New).map(|u| (u.ast, u.item));
-                if gone.chain(fresh).any(|(a, item)| matters_to_macros(macros, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
+                if gone.chain(fresh).any(|(a, item)| is_missed(a) || matters_to_macros(macros, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
                     return None;
                 }
                 all.extend(units);

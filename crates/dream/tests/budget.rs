@@ -160,7 +160,7 @@ fn kernels(count: usize) -> String {
     let kernel = |k: usize| format!("@shader.kernel(64)\nfn moved{k}(mut star: Star, step: f32) {{\n    star.place += star.speed * step\n    star.age += step * {k}.25\n    star.speed = star.speed * 0.5\n}}\n\n");
     let shown = |k: usize| format!("    Out.println(\"{{moved{k}.code().code.len}}\")\n");
     let all = |f: &dyn Fn(usize) -> String| (0..count).map(f).collect::<String>();
-    format!("use std.shader\n\nstruct Star {{ place: [f32; 3], age: f32, speed: [f32; 3], seed: u32 }}\n\n{}fn main()\n    needs Out\n{{\n{}}}\n", all(&kernel), all(&shown))
+    format!("use std.shader\nuse std.shader.{{Corner, Placed}}\n\nstruct Seen {{ shade: f32 }}\n\n@shader.vertex\nfn corners(corner: Corner, wide: f32) -> Placed<Seen> {{\n    Placed {{ at: [corner.vertex as f32 * wide, 0.0, 0.0, 1.0], seen: Seen {{ shade: wide }} }}\n}}\n\n@shader.fragment\nfn colored(seen: Seen) -> [f32; 4] {{ [seen.shade, 0.0, 0.0, 1.0] }}\n\nstruct Star {{ place: [f32; 3], age: f32, speed: [f32; 3], seed: u32 }}\n\n{}fn main()\n    needs Out\n{{\n{}}}\n", all(&kernel), all(&shown))
 }
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {

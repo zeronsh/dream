@@ -1211,6 +1211,29 @@ fn an_edit_beside_tests_with_parameters_takes_over_the_last_build() {
 }
 
 #[test]
+fn an_edited_body_reaches_a_macro_that_reads_it_and_no_macro_that_reads_only_names() {
+    let text = "use std.macros.{Code, Item, Module, Tokens}\n\nstruct Seen { shade: u64 }\n\nmacro kept(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Of{item.name}\")\n    let name = Code.ident(item.name)\n    let home = item.params[0].ty.unwrap().module\n    let body: String = \"{item.body.unwrap()}\"\n    let made = Code.ident({made})\n    item.beside(quote {\n        struct $table {}\n        struct $made {}\n        impl $table {\n            fn told() -> str { $(Code.str(home)) }\n            fn answer() -> u64 { $name(Seen { shade: 3 }, 4) }\n        }\n    })\n}\n\nmacro items(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.here().items() { {read} }\n    Code.str(all)\n}\n\n@kept\nfn one(seen: Seen, n: u64) -> u64 {\n    seen.shade * n +% {by}\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Ofone.answer()} {Ofone.told()} {items! {}}\")\n}\n";
+    const NAMES: &str = "all.push_str(\"{i.name} \")";
+    let reads = [("\"Made\"", NAMES, true), ("\"Made\"", "if i.body is Some(b) { all.push_str(\"{b} \") }", false), ("\"Made{body.len}\"", NAMES, false)];
+    let root = fresh("edits-read-by-macros");
+    for (k, (made, read, stays)) in reads.into_iter().enumerate() {
+        for how in MODES {
+            let dir = root.join(format!("{k}-{}", how.join("")));
+            std::fs::create_dir_all(&dir).unwrap();
+            for by in [1, 22, 333] {
+                save(&dir, &vec![("main.dream".into(), text.replace("{made}", made).replace("{read}", read).replace("{by}", &by.to_string()))]);
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(always_with_a_new_state(&dir), &dir, how, "--cache=store", "program"));
+                assert!(clean.code == Some(0), "{}", clean.describe());
+                assert!(reused == clean, "{how:?} of {made}, {read} after {by}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                assert!(reused.quick || by == 1 || !stays, "{how:?} of {made}, {read} after {by} was built anew");
+                wait_for_new_states(&dir);
+            }
+        }
+    }
+    remove(&root);
+}
+
+#[test]
 fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
     let dir = fresh("edits-told-apart");
     let text = "type Act = move fn(u64) -> u64\n\n{const}@noinline\nfn act(kind: u64, n: u64) -> Act\n    needs Alloc\n{\n    let name = \"the name of {n} is long\"\n    let list = [n, n + 1]\n{arms}    move |x| x + 9\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var sum = 0u64\n    for turn in 0..40u64 {\n        var all: Vec<Act> = (0..12u64).map(|i| act(i, turn)).collect()\n        all.remove(turn as usize % 12)\n        for f in all { sum = sum * 7 % 1_000_003 + f(sum % 100) }\n    }\n    Out.println(\"{{first}}\")\n}\n";
@@ -3823,13 +3846,15 @@ const WITH_SHADERS: &str = include_str!("data/with_shaders.dream");
 
 #[test]
 fn programs_with_shaders_are_rebuilt_as_clean_ones() {
-    let steps: [(&str, &str, bool); 9] = [
+    let steps: [(&str, &str, bool); 11] = [
         ("STEP: u32 = 3", "STEP: u32 = 5", false),
         ("x *% STEP", "x *% STEP +% 1", true),
         ("x * 0.5", "x * 0.25", true),
         ("x == 7", "x == 8", true),
         ("fn third(", "// one line more\n\nfn third(", true),
-        ("fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }", "fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) -% by }", false),
+        ("fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }", "fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) -% by }", true),
+        ("[shade(seen.shade), 0.0, 0.0, 1.0]", "[shade(seen.shade), 0.5, 0.0, 1.0]", true),
+        ("let x = if corner.vertex == 1 { wide } else { -1.0 }", "let far = wide\n    let x = if corner.vertex == 1 { far } else { -1.0 }", true),
         ("@shader.kernel(64)\nfn divided", "@shader.kernel(32)\nfn divided", false),
         ("struct Seen { shade: f32 }", "struct Seen { shade: f32, other: f32 = 1.0 }", false),
         ("var sum = of", "var sum = 1 + of", true),
