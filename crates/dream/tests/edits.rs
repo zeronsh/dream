@@ -4,7 +4,7 @@ mod states;
 use dream_base::json::Json;
 use dream_base::par::par_for;
 use dream_interp::rng::Rng;
-use states::{wait_for_new_states, wait_until_nobody_writes};
+use states::{states_kept_for_the_user, wait_for_new_states, wait_until_nobody_writes};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,7 @@ fn fresh(name: &str) -> PathBuf {
     let dir = std::env::var_os("DREAM_FUZZ_ROOT").map_or(env!("CARGO_TARGET_TMPDIR").into(), PathBuf::from).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    states_kept_for_the_user(&dir).iter().for_each(|states| remove(states));
     dir
 }
 

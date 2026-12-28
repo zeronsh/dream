@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[allow(dead_code)]
@@ -20,10 +20,21 @@ pub fn wait_until_nobody_writes(states: &Path) {
     }
 }
 
+fn cache_of_the_user() -> Option<PathBuf> {
+    let set = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let usual = || if cfg!(windows) { set("LOCALAPPDATA") } else { Some(set("HOME")?.join(".cache")) };
+    set("XDG_CACHE_HOME").filter(|p| p.is_absolute()).or_else(usual)
+}
+
+pub fn states_kept_for_the_user(dir: &Path) -> Vec<PathBuf> {
+    let Ok(project) = dir.canonicalize() else { return vec![] };
+    let caches = dir.parent().map(|root| root.join("of_all")).into_iter().chain(cache_of_the_user());
+    let folders = caches.flat_map(|cache| std::fs::read_dir(cache.join("dream/states"))).flatten().flatten().map(|e| e.path());
+    folders.filter(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| Path::new(&p) == project)).collect()
+}
+
 pub fn wait_for_new_states(dir: &Path) {
-    let of_all = dir.parent().into_iter().flat_map(|root| std::fs::read_dir(root.join("of_all/dream/states"))).flatten().flatten().map(|e| e.path());
-    let of_user = of_all.filter(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| dir.canonicalize().is_ok_and(|d| Path::new(&p) == d)));
-    let folders = ["store", ".dream"].iter().map(|d| dir.join(d)).chain(of_user);
+    let folders = ["store", ".dream"].iter().map(|d| dir.join(d)).chain(states_kept_for_the_user(dir));
     let files = folders.flat_map(|d| [d.join("editor"), d]).flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
         if !cfg!(windows) {

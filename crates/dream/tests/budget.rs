@@ -11,6 +11,7 @@ mod measured;
 #[path = "common/taken.rs"]
 mod taken;
 #[path = "common/states.rs"]
+#[allow(dead_code)]
 mod states;
 
 struct Budget {
