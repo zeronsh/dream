@@ -130,7 +130,7 @@ fn compiling_stays_within_its_budget() {
     if table.contains('?') {
         println!("executed instructions are only counted on Linux and x86-64");
     }
-    assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
+    assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less)\n{table}{over}", file!());
 }
 
 struct Edited {
@@ -231,7 +231,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
     }
     println!("{table}");
-    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it; after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
+    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
 }
 
 #[test]
