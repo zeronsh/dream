@@ -103,6 +103,7 @@ pub struct Flow {
     pub are_views: u32,
     pub fresh: u64,
     pub built: u64,
+    pub shown: u64,
     pub hands_out: bool,
     pub places_as_views: bool,
     pub held: Sources,
@@ -182,6 +183,9 @@ pub struct Argument {
 #[derive(Clone, Copy, Default)]
 struct Need {
     explicit: bool,
+    asked: bool,
+    shown: bool,
+    opened: bool,
     callbacks: bool,
     ambient: bool,
     generics: u64,
@@ -495,6 +499,7 @@ impl Builder<'_> {
         }
         cx.producers.push(Producer { makes, from: Need { ambient: true, ..Need::default() } });
         for sig in sv.methods.iter().filter_map(|(_, m)| self.p.fns.get(m)) {
+            self.producers_of_shown(cx, sig, args);
             self.producers_of_filled(cx, sig, args);
         }
     }
@@ -509,12 +514,14 @@ impl Builder<'_> {
             for q in &sig.params {
                 let s = self.shape(cx, q.ty.subst(&args));
                 from.explicit |= s.explicit != 0;
+                from.asked |= s.explicit != 0;
                 from.callbacks |= takes_callbacks(self.p, q.ty, args.len());
                 from.generics |= s.generics();
             }
             if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
                 cx.producers.push(Producer { makes, from });
             }
+            self.producers_of_shown(cx, sig, &args);
             self.producers_of_filled(cx, sig, &args);
             self.producers_of_what_is_put_in(cx, sig, &args, stated);
         }
@@ -540,6 +547,23 @@ impl Builder<'_> {
         }
     }
 
+    fn producers_of_shown(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
+        for (into, out) in [(Origin::RESULT, std::slice::from_ref(&sig.ret)), (Origin::ERROR, &sig.fails[..])] {
+            let Some(set) = Origin::of(&sig.from, into) else { continue };
+            let out: Vec<Ty> = out.iter().map(|t| t.subst(args)).collect();
+            let makes = self.shape_of_all(cx, &out).generics();
+            let mut from = Need::default();
+            for q in bits((set & !Origin::ALLOC) as u64).filter_map(|j| sig.params.get(j)).filter(|q| q.mode != Mode::Move && !is_scalar(q.ty)) {
+                let s = self.shape(cx, q.ty.subst(args));
+                from.generics |= s.generics();
+                from.shown |= s.generics() != 0;
+                from.opened |= s.generics() == 0 && s.explicit & VIEWS == 0;
+            }
+            if makes != 0 && (from.shown || from.opened) {
+                cx.producers.push(Producer { makes, from });
+            }
+        }
+    }
     fn producers_of_filled(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
         for (i, q) in sig.params.iter().enumerate().filter(|(_, q)| q.mode == Mode::Mut) {
             let Some(set) = Origin::of(&sig.from, i as u32) else { continue };
@@ -1172,11 +1196,11 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open, held: 0 }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -1193,6 +1217,7 @@ impl Builder<'_> {
                 let s = self.shape(&cx, if is_shown { Ty::view(*t) } else { *t });
                 let is_named = named.is_some_and(|set| set >> j & 1 != 0);
                 from.explicit |= s.explicit & VIEWS != 0 || is_named && s.explicit != 0;
+                from.asked |= is_named && s.explicit & VIEWS != 0;
                 from.generics |= s.generics();
                 let filled = *m == Mode::Mut || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
                 makes |= if filled { s.generics() } else { 0 };
@@ -1307,7 +1332,16 @@ impl Builder<'_> {
                 silent |= source(i, PLACE) | source(i, OWNED) | source(i, TOP) | source(i, DEEP);
             }
         }
-        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, silent, sig.ambient, &mut made)).collect();
+        let is_declared = generics.params.iter().any(|q| q.name == sym::SELF_TYPE);
+        let mut inside = Made::default();
+        if is_declared {
+            for g in 0..generics.params.len() {
+                generic_sink(g, &cx, &shapes, all, (0, 0), sig.ambient, &mut inside);
+            }
+            cx.producers.retain(|pr| !pr.from.shown && !pr.from.opened);
+        }
+        let looked_through = if is_declared { 0 } else { (0..n).filter(|i| sig.params[*i].0 == Mode::Read && matches!(sig.params[*i].1.kind(), TyKind::View(_))).fold(0, |a, i| a | source(i, PLACE)) };
+        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, (silent, looked_through), sig.ambient, &mut made)).collect();
         let unsaid = if sig.in_callback || sig.keeps || sig.from.is_empty() { 0 } else { ALLOC };
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
@@ -1344,14 +1378,14 @@ impl Builder<'_> {
                 (Mode::Mut, TyKind::Slice(x)) => {
                     let s = sink(&self.shape(&cx, x), Some(i), [0; 3], true);
                     let own = source(i, DEEP);
-                    [s[OWNED] | own, 0, (s[TOP] | s[DEEP] | own) & !source(i, TOP)]
+                    [s[OWNED] | own, 0, (s[TOP] | s[DEEP] | own) & !(source(i, TOP) | source(i, PLACE))]
                 }
                 (Mode::Mut, _) => {
                     let mut s = sink(&shapes[i], Some(i), [0; 3], true);
                     if !shapes[i].viewed {
                         s[OWNED] &= !source(i, DEEP);
-                        s[TOP] &= !source(i, OWNED);
-                        s[DEEP] &= !source(i, OWNED);
+                        s[TOP] &= !(source(i, OWNED) | source(i, PLACE));
+                        s[DEEP] &= !(source(i, OWNED) | source(i, PLACE));
                     }
                     if self.is_handle(*t) {
                         s[OWNED] &= !source(i, TOP);
@@ -1538,7 +1572,7 @@ impl Builder<'_> {
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
         let are_views = shapes.iter().enumerate().skip(sig.handler.is_some() as usize).fold(0, |a, (i, s)| a | ((s.explicit >> TOP & 1) as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, are_views, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
+        Flow { result, error, item, params, callbacks, wraps, are_views, fresh: made.fresh | inside.fresh, built: made.built | inside.built, shown: made.shown | inside.shown, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
     }
 }
 
@@ -1606,33 +1640,46 @@ struct BesideRefs {
 struct Made {
     fresh: u64,
     built: u64,
+    shown: u64,
 }
 
-fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, silent: Sources, ambient: Sources, made: &mut Made) -> Sink {
+fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, (silent, looked_through): (Sources, Sources), ambient: Sources, made: &mut Made) -> Sink {
     let everything = [all & REGIONS, all & !PLACES, all & !PLACES];
     if g >= 64 {
         return everything;
     }
     let mut need = Need { generics: 1 << g, ..Need::default() };
     loop {
-        let before = (need.explicit, need.callbacks, need.generics, need.callee, need.ambient);
+        let before = (need.explicit, need.callbacks, need.generics, need.callee, need.ambient, need.shown, need.opened, need.asked);
         for pr in cx.producers.iter().filter(|pr| pr.makes & before.2 != 0) {
             need.explicit |= pr.from.explicit;
+            need.shown |= pr.from.shown;
+            need.opened |= pr.from.opened;
+            need.asked |= pr.from.asked;
             need.callbacks |= pr.from.callbacks;
             need.generics |= pr.from.generics;
             need.callee |= pr.from.callee;
             need.ambient |= pr.from.ambient;
         }
-        if before == (need.explicit, need.callbacks, need.generics, need.callee, need.ambient) {
+        if before == (need.explicit, need.callbacks, need.generics, need.callee, need.ambient, need.shown, need.opened, need.asked) {
             break;
         }
     }
-    if need.explicit || need.callee != 0 {
+    if need.explicit || need.shown || need.opened || need.callee != 0 {
         made.fresh |= 1 << g;
+    }
+    if need.shown || need.opened {
+        made.built |= 1 << g;
+        made.shown |= (!need.explicit as u64) << g;
     }
     if need.explicit {
         made.built |= 1 << g;
+        let through = if need.asked && !need.callbacks { all & looked_through } else { 0 };
+        let everything = [everything[OWNED], everything[TOP] | through, everything[DEEP] | through];
         return if need.callbacks { everything } else { everything.map(|s| s & !silent) };
+    }
+    if need.opened {
+        return if need.callbacks { [all & REGIONS, all, all] } else { [all & REGIONS, all, all].map(|s| s & !silent) };
     }
     let mut r = [need.callee & ALL_OWNED, need.callee & !ALL_OWNED, need.callee & !ALL_OWNED];
     for (i, s) in shapes.iter().enumerate() {
@@ -1654,6 +1701,11 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, silent: 
             r[TOP] |= source(i, DEEP);
             r[DEEP] |= source(i, DEEP);
         }
+    }
+    if need.shown {
+        let open = shapes.iter().enumerate().take(MAX_PARAMS).filter(|(_, s)| s.generics() & need.generics != 0).fold(0, |a, (i, _)| a | sources_of(1 << i));
+        let open = open & all & !silent;
+        r = [r[OWNED] | open & REGIONS, r[TOP] | open, r[DEEP] | open];
     }
     if need.generics != 1 << g {
         r[TOP] |= r[DEEP];
@@ -1995,7 +2047,7 @@ impl<'p> Flows<'p> {
             let mut flow = builder.of_fn(p.sig(contract), &p.sig(d).from, handler, allocates, tells);
             if contract != d {
                 let own = builder.of_fn(p.sig(d), &p.sig(d).from, None, false, tells);
-                (flow.fresh, flow.built) = (own.fresh, own.built);
+                (flow.fresh, flow.built, flow.shown) = (own.fresh, own.built, own.shown);
             }
             flow.tells = if is_handler { tells.of_handler() } else { tells };
             Box::new(flow)

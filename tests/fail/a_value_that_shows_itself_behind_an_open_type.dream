@@ -1,0 +1,80 @@
+use std.refs.Ref
+
+enum Text { Own(String), Lent(str) }
+struct V { a: [u8; 4], s: [u8] }
+struct M<T> { x: T }
+struct Q<T> { c: Ref<T> }
+
+trait Short { fn short(self) -> Self from self }
+impl Short for Text {
+    fn short(self) -> Text from self {
+        match self {
+            Own(s) => Text.Lent(s[..2]),
+            Lent(s) => Text.Lent(s[..2]),
+        }
+    }
+}
+impl Short for V { fn short(self) -> V { V { a: self.a, s: self.a[..] } } }
+
+trait Said: Short {
+    fn shorter(self) -> Self { self.short() }
+    fn of_a_list(l: Vec<Self>) -> Self { l[0].short() }
+    fn kept(self, mut l: Vec<Self>) needs Alloc { l.push(self.short()) }
+}
+trait Gives<U> { fn give(self) -> U from self }
+impl Gives<V> for V { fn give(self) -> V { V { a: self.a, s: self.a[..] } } }
+trait Maybe { fn maybe(self) -> Option<Self> from self
+    fn pair(self) -> (Self, u8) from self }
+impl Maybe for V {
+    fn maybe(self) -> Option<V> { Some(V { a: self.a, s: self.a[..] }) }
+    fn pair(self) -> (V, u8) { (V { a: self.a, s: self.a[..] }, 1) }
+}
+trait Made { fn made(c: [u8; 4]) -> Self from c }
+impl Made for V { fn made(c: [u8; 4]) -> V { V { a: c, s: c[..] } } }
+
+fn one<T: Short>(b: T) -> T { b.short() }
+fn through_another<T: Short>(b: T) -> T { one(b) }
+fn all<T: Short>(l: Vec<T>) -> Vec<T> needs Alloc { l.iter().map(|x| x.short()).collect() }
+fn push<T: Short>(mut l: Vec<T>, b: T) needs Alloc { l.push(b.short()) }
+fn field<T: Short>(mut m: M<T>, b: T) { m.x = b.short() }
+fn whole<T: Short>(mut m: T, b: T) { m = b.short() }
+fn cell<T: Copy + Short>(c: Ref<T>, b: T) { c.set(b.short()) }
+fn cells<T: Copy + Short>(c: Vec<Ref<T>>, b: T) { c[0].set(b.short()) }
+fn cell_of_a_box<T: Copy + Short>(c: Ref<M<T>>, b: T) { c.set(M { x: b.short() }) }
+fn cell_in_a_struct<T: Copy + Short>(q: Q<T>, b: T) { q.c.set(b.short()) }
+fn given<T, G: Gives<T>>(b: G) -> T { b.give() }
+fn maybe<T: Maybe>(b: T) -> Option<T> { b.maybe() }
+fn pair<T: Maybe + Short>(b: T) -> T { b.pair().0 }
+fn made<T: Made>(c: [u8; 4]) -> T { T.made(c) }
+fn handed<T: Short>(l: [T], f: fn(T)) { for x in l { f(x.short()) } }
+impl<T: Short> M<T> {
+    fn inner(self) -> T { self.x.short() }
+    fn put(mut self, b: T) { self.x = b.short() }
+}
+
+fn own() -> Text needs Alloc { Text.Own("a text".to_string()) }
+fn seven() -> V { V { a: [7; 4], s: [] } }
+
+fn bad1() -> Text needs Alloc { let t = own(); one(t) }
+fn bad2() -> V { let v = seven(); through_another(v) }
+fn bad3() -> Vec<Text> needs Alloc { let l: Vec<Text> = [own()]; all(l) }
+fn bad4(mut l: Vec<Text>) needs Alloc { let t = own(); push(mut l, t) }
+fn bad5(mut m: M<V>) { let v = seven(); field(mut m, v) }
+fn bad6(mut m: V) { whole(mut m, seven()) }
+fn bad7(c: Ref<V>) { let v = seven(); cell(c, v) }
+fn bad8(c: Vec<Ref<V>>) { let v = seven(); cells(c, v) }
+fn bad9(c: Ref<M<V>>) { let v = seven(); cell_of_a_box(c, v) }
+fn bad10(q: Q<V>) { cell_in_a_struct(q, seven()) }
+fn bad11() -> V { let v = seven(); given(v) }
+fn bad12() -> Option<V> { let v = seven(); maybe(v) }
+fn bad13() -> V { let v = seven(); pair(v) }
+fn bad14() -> V { let c = [7u8; 4]; made(c) }
+fn bad15() -> V { let m = M { x: seven() }; m.inner() }
+fn bad16(mut m: M<V>) { let v = seven(); m.put(v) }
+fn bad17() -> u8 { let x = { let v = seven(); one(v) }; x.s[0] }
+fn bad18() -> V { var o = seven(); { let l = [seven()]; handed(l, |x| o = x) }; o }
+fn bad19<T: Copy + Short>(b: T) -> T from b { let x = b; x.short() }
+fn bad20<T: Copy + Short>(mut l: Vec<T>, b: T) needs Alloc { let x = b; l.push(x.short()) }
+fn bad21<T: Short>(move b: T) -> T { b.short() }
+fn bad22<T: Copy + Short>(c: Ref<T> from b, b: T) { let x = b; c.set(x.short()) }
+fn main() {}

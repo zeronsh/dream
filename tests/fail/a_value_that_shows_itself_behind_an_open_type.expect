@@ -1,0 +1,245 @@
+error[E0504]: the result holds a view from `self`, which the signature does not say
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:20:32
+   |
+19 | trait Said: Short {
+   |       ----------- add `+ Owned` here
+20 |     fn shorter(self) -> Self { self.short() }
+   |                                ^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `Self` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn shorter(self) -> Self from self { self.short() }
+
+error[E0504]: the result holds a view from `l`, which the signature does not say
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:21:42
+   |
+19 | trait Said: Short {
+   |       ----------- add `+ Owned` here
+20 |     fn shorter(self) -> Self { self.short() }
+21 |     fn of_a_list(l: Vec<Self>) -> Self { l[0].short() }
+   |                                          ^^^^^^^^^^^^
+   = the signature has to say it: `from l` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `Self` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_a_list(l: Vec<Self>) -> Self from l { l[0].short() }
+
+error[E0505]: this stores a view from `self` in `l`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:22:51
+   |
+19 | trait Said: Short {
+   |       ----------- add `+ Owned` here
+...
+22 |     fn kept(self, mut l: Vec<Self>) needs Alloc { l.push(self.short()) }
+   |                                                   ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of `l`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `Self` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn kept(self, mut l: Vec<Self> from self) needs Alloc { l.push(self.short()) }
+
+error[E0504]: the result would point into `t`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:58:48
+   |
+58 | fn bad1() -> Text needs Alloc { let t = own(); one(t) }
+   |                                     -          ^^^^^^
+   |                                     |              |
+   |                                     |              borrowed here
+   |                                     local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:59:35
+   |
+59 | fn bad2() -> V { let v = seven(); through_another(v) }
+   |                      -            ^^^^^^^^^^^^^^^^^^
+   |                      |                            |
+   |                      |                            borrowed here
+   |                      local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:60:66
+   |
+60 | fn bad3() -> Vec<Text> needs Alloc { let l: Vec<Text> = [own()]; all(l) }
+   |                                          -                       ^^^^^^
+   |                                          |                           |
+   |                                          |                           borrowed here
+   |                                          local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `t` in `l`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:61:56
+   |
+61 | fn bad4(mut l: Vec<Text>) needs Alloc { let t = own(); push(mut l, t) }
+   |                                                        ^^^^^^^^^^^^^^
+   = `t` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `t` and hand it in
+
+error[E0505]: this stores a view into `v` in `m`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:62:41
+   |
+62 | fn bad5(mut m: M<V>) { let v = seven(); field(mut m, v) }
+   |                                         ^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0505]: this stores a view into `this temporary value` in `m`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:63:21
+   |
+63 | fn bad6(mut m: V) { whole(mut m, seven()) }
+   |                     ^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:64:39
+   |
+64 | fn bad7(c: Ref<V>) { let v = seven(); cell(c, v) }
+   |                                       ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Vec<Ref<V>>`, and both may not live equally long
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:65:44
+   |
+65 | fn bad8(c: Vec<Ref<V>>) { let v = seven(); cells(c, v) }
+   |                                            ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<M<V>>`, and both may not live equally long
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:66:42
+   |
+66 | fn bad9(c: Ref<M<V>>) { let v = seven(); cell_of_a_box(c, v) }
+   |                                          ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Q<V>`, and both may not live equally long
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:67:21
+   |
+67 | fn bad10(q: Q<V>) { cell_in_a_struct(q, seven()) }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:68:36
+   |
+68 | fn bad11() -> V { let v = seven(); given(v) }
+   |                       -            ^^^^^^^^
+   |                       |                  |
+   |                       |                  borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:69:44
+   |
+69 | fn bad12() -> Option<V> { let v = seven(); maybe(v) }
+   |                               -            ^^^^^^^^
+   |                               |                  |
+   |                               |                  borrowed here
+   |                               local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:70:36
+   |
+70 | fn bad13() -> V { let v = seven(); pair(v) }
+   |                       -            ^^^^^^^
+   |                       |                 |
+   |                       |                 borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `c`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:71:37
+   |
+71 | fn bad14() -> V { let c = [7u8; 4]; made(c) }
+   |                       -             ^^^^^^^
+   |                       |                  |
+   |                       |                  borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `m`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:72:45
+   |
+72 | fn bad15() -> V { let m = M { x: seven() }; m.inner() }
+   |                       -                     ^^^^^^^^^
+   |                       |                     |
+   |                       |                     borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `v` in `m`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:73:42
+   |
+73 | fn bad16(mut m: M<V>) { let v = seven(); m.put(v) }
+   |                                          ^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:74:47
+   |
+74 | fn bad17() -> u8 { let x = { let v = seven(); one(v) }; x.s[0] }
+   |                                               ^^^^^^
+   |                                               |   |
+   |                                               |   this value points into `v` since here
+   |                                               `v` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `o` points into memory that no longer exists
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:75:81
+   |
+75 | fn bad18() -> V { var o = seven(); { let l = [seven()]; handed(l, |x| o = x) }; o }
+   |                                                         --------------------    ^
+   |                                                         |      |
+   |                                                         |      `o` points into `l` since here
+   |                                                         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:75:81
+   |
+75 | fn bad18() -> V { var o = seven(); { let l = [seven()]; handed(l, |x| o = x) }; o }
+   |                                          -                     -                ^
+   |                                          |                     |
+   |                                          |                     borrowed here
+   |                                          local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:76:58
+   |
+76 | fn bad19<T: Copy + Short>(b: T) -> T from b { let x = b; x.short() }
+   |                                                   -      ^^^^^^^^^
+   |                                                   |      |
+   |                                                   |      borrowed here
+   |                                                   local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Text`, which implements `Short` and borrows
+
+error[E0505]: this stores a view into `x` in `l`, which the caller keeps
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:77:73
+   |
+77 | fn bad20<T: Copy + Short>(mut l: Vec<T>, b: T) needs Alloc { let x = b; l.push(x.short()) }
+   |                                                                         ^^^^^^^^^^^^^^^^^
+   = `x` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `x` and hand it in
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Text`, which implements `Short` and borrows
+
+error[E0504]: the result would point into `b`, which ends here
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:78:38
+   |
+78 | fn bad21<T: Short>(move b: T) -> T { b.short() }
+   |                         -            ^^^^^^^^^
+   |                         |            |
+   |                         |            borrowed here
+   |                         owned by this function
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Text`, which implements `Short` and borrows
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_value_that_shows_itself_behind_an_open_type.dream:79:64
+   |
+79 | fn bad22<T: Copy + Short>(c: Ref<T> from b, b: T) { let x = b; c.set(x.short()) }
+   |                                                                ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Text`, which implements `Short` and borrows
+
+26 errors; `dream explain E0504` tells more

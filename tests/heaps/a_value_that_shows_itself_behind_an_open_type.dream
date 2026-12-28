@@ -1,0 +1,81 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+enum Text { Own(String), Lent(str) }
+struct M<T> { x: T }
+
+trait Short { fn short(self) -> Self from self }
+impl Short for Text {
+    fn short(self) -> Text from self {
+        match self {
+            Own(s) => Text.Lent(s[..2]),
+            Lent(s) => Text.Lent(s[..2]),
+        }
+    }
+}
+impl Short for str { fn short(self) -> str from self { self[..1] } }
+impl Short for u32 { fn short(self) -> u32 { self / 2 } }
+trait Gives<U> { fn give(self) -> U from self }
+impl Gives<str> for String { fn give(self) -> str { self } }
+
+fn one<T: Short>(b: T) -> T { b.short() }
+fn through_another<T: Short>(b: T) -> T { one(b) }
+fn beside<T: Short>(name: String, b: T) -> T { if name.len > 0 { b.short() } else { b.short() } }
+fn all<T: Short>(l: Vec<T>) -> Vec<T> needs Alloc { l.iter().map(|x| x.short()).collect() }
+fn push<T: Short>(mut l: Vec<T>, b: T) needs Alloc { l.push(b.short()) }
+fn field<T: Short>(mut m: M<T>, b: T) { m.x = b.short() }
+fn cell<T: Copy + Short>(c: Ref<T> from b, b: T) { c.set(b.short()) }
+fn cell_unsaid<T: Copy + Short>(c: Ref<T>, b: T) { let x = b.short(); c.set(x) }
+fn cell_from<T: Copy, G: Gives<T>>(c: Ref<T> from b, b: G) { c.set(b.give()) }
+
+fn told(t: Text) -> str from t {
+    match t {
+        Own(s) => s,
+        Lent(s) => s,
+    }
+}
+fn of_a_caller(t: Text) -> Text from t needs Alloc {
+    let name = "a name".to_string()
+    beside(name, t)
+}
+fn into_a_list(t: Text, mut l: Vec<Text> from t) needs Alloc { push(mut l, t) }
+
+test "a value lives as long as what it shows" {
+    let t = Text.Own("a text".to_string())
+    assert told(one(t)) == "a " && told(through_another(t)) == "a " && told(of_a_caller(t)) == "a "
+    let many = [Text.Own("one".to_string()), Text.Own("two".to_string())]
+    let short = all(many)
+    assert told(short[0]) == "on" && told(short[1]) == "tw"
+    var l: Vec<Text> = []
+    into_a_list(t, mut l)
+    push(mut l, many[1])
+    assert told(l[0]) == "a " && told(l[1]) == "tw"
+    var m = M { x: Text.Lent("none") }
+    field(mut m, t)
+    assert told(m.x) == "a "
+}
+
+fn cells(own: String) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let c = Ref.new("")
+    cell(c, own[..])
+    assert c.get() == "a"
+    cell_unsaid(c, own[2..])
+    assert c.get() == "t"
+}
+
+test "numbers and texts keep nothing of what they came from" {
+    let half = { let n = 8u32; one(n) }
+    assert half == 4
+    let halves = { let n: Vec<u32> = [2, 4]; all(n) }
+    assert halves[0] == 1 && halves[1] == 2
+    var l: Vec<u32> = []
+    for i in 0u32..4 { push(mut l, i) }
+    assert l.len == 4 && l[3] == 1
+    let c = Ref.new(0u32)
+    { let n = 6u32; cell(c, n) }
+    assert c.get() == 3
+    let first = { let word = "xyz"; one(word) }
+    assert first == "x"
+    cells("a text".to_string())
+}
