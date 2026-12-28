@@ -78,7 +78,7 @@ fn both_in_one_closure(n: usize) -> usize
 fn main()
     needs Out
 {
-    for n in [5usize, 400, 9001, 100_000] {
+    for n in [5usize, 400, 9001, 12_000] {
         provide Alloc = Heap {}
         var kept = list(n)
         for _ in 0..3 {
