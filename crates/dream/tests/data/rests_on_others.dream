@@ -1,0 +1,259 @@
+const LIMIT: usize = 4
+const ROOM: usize = LIMIT * 2
+const TABLE: [u32; 4] = [3, 1, 4, 1]
+
+enum Fault {
+    Empty
+    Far(usize)
+}
+
+trait Named {
+    fn name(self) -> String
+        needs Alloc
+    fn place(self) -> usize
+}
+
+trait Sized: Named {
+    fn size(self) -> usize { 1 }
+    fn both(self) -> usize { self.size() +% self.place() }
+}
+
+service Log {
+    fn put(line: str)
+    fn count() -> usize
+}
+
+struct Loud { by: usize }
+
+impl Log for Loud {
+    fn put(self, line: str)
+        needs Out
+    {
+        Out.println("{line} {self.by}")
+    }
+    fn count(self) -> usize {
+        self.by
+    }
+}
+
+struct Few {
+    xs: [u32; 4]
+    len: usize
+    invariant len <= 4
+}
+
+impl Few {
+    fn of(n: u32) -> Few {
+        Few { xs: [n, 1, 2, 3], len: 3 }
+    }
+    fn last(self) -> u32
+        requires self.len > 0
+    {
+        self.xs[self.len - 1]
+    }
+    fn sum(self) -> u32 {
+        var all = 0u32
+        for i in 0..self.len {
+            all = all +% self.xs[i]
+        }
+        all
+    }
+}
+
+struct Dog { age: usize }
+
+impl Named for Dog {
+    fn name(self) -> String
+        needs Alloc
+    {
+        "dog {self.age}"
+    }
+    fn place(self) -> usize {
+        self.age % LIMIT
+    }
+}
+
+impl Sized for Dog {
+    fn size(self) -> usize {
+        clamped(self.age)
+    }
+}
+
+struct Cat { lives: Vec<u32> }
+
+impl Named for Cat {
+    fn name(self) -> String
+        needs Alloc
+    {
+        "cat {self.lives.len}"
+    }
+    fn place(self) -> usize {
+        self.lives.len % LIMIT
+    }
+}
+
+impl Sized for Cat {}
+
+impl Eq for Dog {
+    fn eq(self, other: Dog) -> bool {
+        self.age == other.age
+    }
+}
+
+fn clamped(n: usize) -> usize
+    ensures result < 4
+{
+    if n < LIMIT { n } else { LIMIT - 1 }
+}
+
+fn at(xs: [u32], i: usize) -> u32
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn of_table(n: usize) -> u32 {
+    at(TABLE, clamped(n))
+}
+
+fn named<T: Named>(x: T, xs: [u32]) -> u32 {
+    if xs.len > 2 { at(xs, 2) +% xs[1] } else { 0 }
+}
+
+fn sized<T: Sized>(x: T, xs: [u32; 4]) -> u32 {
+    at(xs, x.size() % 4) +% xs[x.place() % LIMIT]
+}
+
+fn oldest<T: Sized>(xs: [T]) -> usize {
+    var most = 0usize
+    for i in 0..xs.len {
+        if i > 0 && xs[i].size() > xs[i - 1].size() { most = i }
+    }
+    if most < xs.len { xs[most].place() } else { most }
+}
+
+fn said<T: Named>(x: T) -> usize
+    needs Alloc
+{
+    let text = x.name()
+    var all = text.len % 100
+    for i in 0..LIMIT { all += TABLE[i] as usize }
+    all +% x.place()
+}
+
+fn same<T: Eq>(a: T, b: T, few: Few) -> u32 {
+    if a == b { few.sum() } else { few.xs[few.len / 2] }
+}
+
+fn picked(xs: [u32], n: usize) -> u32
+    fails Fault
+{
+    if xs.len == 0 { fail Empty }
+    if n >= xs.len { fail Far(n) }
+    at(xs, n)
+}
+
+fn tried(xs: [u32]) -> u32 {
+    picked(xs, 1) catch {
+        Fault.Empty => 0
+        Fault.Far(n) => n as u32
+    }
+}
+
+fn even(n: u32) -> bool
+{
+    if n == 0 { true } else { odd(n - 1) }
+}
+
+fn odd(n: u32) -> bool
+{
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn applied(f: fn(usize) -> u32, n: usize) -> u32 {
+    f(n) +% f(0)
+}
+
+fn closures(xs: [u32]) -> u32 {
+    if xs.len < 3 { return 0 }
+    applied(|i| at(xs, i % 3), 5)
+}
+
+fn logged(xs: [u32]) -> usize
+    needs Log
+{
+    if xs.len > 0 && at(xs, 0) > 2 { Log.put("big") }
+    Log.count()
+}
+
+fn list(n: usize) -> Vec<u32>
+    needs Alloc
+{
+    var all: Vec<u32> = []
+    for i in 0..n % ROOM { all.push(i as u32) }
+    all
+}
+
+fn eaten(move xs: Vec<u32>) -> usize {
+    xs.len
+}
+
+fn handed(n: usize) -> usize
+    needs Alloc
+{
+    let xs = list(n)
+    let first = if xs.len > 0 { at(xs, 0) } else { 0 }
+    eaten(move xs) +% first as usize
+}
+
+fn sorted(xs: [u32; 4]) -> [u32; 4] {
+    var all = xs
+    all.sort()
+    all
+}
+
+fn worked() -> [u32; 4] {
+    var all = [0u32; 4]
+    for i in 0..4usize { all[i] = of_table(i) *% 2 }
+    all
+}
+
+const WORKED: [u32; 4] = worked()
+
+fn odds(xs: [u32]) -> Iter<u32> {
+    xs.iter().filter(|x| x % 2 == 1)
+}
+
+ghost fn turned(n: u32) -> u32 {
+    n ^ 77
+}
+
+law turns_back {
+    any n: u32
+    turned(turned(n)) == n
+}
+
+macro twice(input: Tokens) -> Code {
+    quote { ($input) +% ($input) }
+}
+
+fn shown(n: usize) -> usize {
+    let xs = [1usize, 2, 3]
+    if n < 3 { xs[n] } else { twice! { clamped(n) } }
+}
+
+test "all" {
+    assert of_table(9) < 9
+    assert(even(4))
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Log = Loud { by: 3 }
+    let (dog, cat) = (Dog { age: 5 }, Cat { lives: [1, 2, 3] })
+    Out.println("{named(dog, TABLE)} {named(cat, [1, 2])} {sized(dog, TABLE)} {sized(cat, TABLE)}")
+    Out.println("{said(dog)} {said(cat)} {same(dog, Dog { age: 5 }, Few.of(8))} {Few.of(2).last()}")
+    Out.println("{tried(TABLE)} {tried([])} {odd(7)} {closures(TABLE)} {logged(TABLE)} {handed(6)}")
+    Out.println("{sorted(TABLE):?} {of_table(2)} {dog.both()} {cat.both()} {WORKED[2]} {odds(TABLE).sum()} {shown(dog.age)} {oldest([dog, Dog { age: 9 }])}")
+}

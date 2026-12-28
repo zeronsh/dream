@@ -708,7 +708,13 @@ const FAILURES: usize = 8;
 const CHANCE_OF_ANOTHER_TREE: usize = 20;
 const CHANCE_OF_ANOTHER_MODE: usize = 40;
 
+const CHANCE_OF_THE_LAST: usize = 40;
+
 fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
+    campaign_that_goes_on(CHANCE_OF_THE_LAST, name, cases, steps, modes, edit, start)
+}
+
+fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
     let only = std::env::var("DREAM_FUZZ_ONLY").ok();
     if only.as_ref().is_some_and(|o| o != name) {
@@ -733,7 +739,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             let another = |last: &[&str]| modes.iter().copied().find(|m| m[0] == "build" && last[0] == "build" && *m != last);
             let another_mode = built_last.and_then(another).filter(|_| moves.chance(CHANCE_OF_ANOTHER_MODE));
             let in_another_mode = another_mode.is_some();
-            let mut now = if in_another_mode || r.chance(40) { last } else { good.clone() };
+            let mut now = if in_another_mode || r.chance(chance_of_the_last) { last } else { good.clone() };
             if in_another_mode {
                 wait_for_new_states(&dir);
                 states_kept_for_the_user(&dir).iter().chain([&dir.join("store")]).filter(|f| f.is_dir()).for_each(|f| wait_until_nobody_writes(f));
@@ -850,6 +856,104 @@ fn in_a_file(edit: impl Fn(&mut Rng, &str) -> String + Sync) -> impl Fn(&mut Rng
         let file = r.below(sources.len());
         sources[file].1 = edit(r, &sources[file].1);
     }
+}
+
+const FAULT: &str = "//~";
+const FAULT_MODES: [&[&str]; 5] = [MODES[0], MODES[1], MODES[2], ITEM_MODES[3], EDITOR];
+const RESTS_ON_OTHERS: &str = include_str!("data/rests_on_others.dream");
+
+const FAULTS_IN_A_BODY: [&str; 12] = [
+    "let fault_#: u32 = \"a\"",
+    "missing_#()",
+    "assert 2 < #",
+    "let fault_#: Vec<u8> = []; let taken_# = fault_#; let again_# = fault_#",
+    "Out.println(\"#\")",
+    "let fault_#: Vec<u64> = [#]",
+    "let = #",
+    "return \"#\"",
+    "for i in 0..4usize { let fault_# = [1u32, 2][i] }",
+    "fail Missing#",
+    "var fault_# = #",
+    "}",
+];
+const FAULTS_BESIDE_ITEMS: [&str; 9] = [
+    "fn fault_#() -> u32 { \"a\" }",
+    "const FAULT_#: u32 = missing_#",
+    "use missing_#.{Thing}",
+    "struct Fault# { a: Missing# }",
+    "impl Missing# for u32 {}",
+    "fn fault_#(n: u32) { assert n > # }",
+    "enum Fault# { A, A }",
+    "@missing_#",
+    "fn fault_#(",
+];
+
+fn break_a_line(r: &mut Rng, lines: &mut Vec<String>) {
+    let opens = |l: &str| l == "{" || l == "    {" || l.ends_with('{') && l.trim_start().trim_start_matches("pub ").starts_with("fn ");
+    let whole: Vec<usize> = (0..lines.len()).filter(|i| !lines[*i].contains(FAULT) && !lines[*i].trim().is_empty()).collect();
+    if whole.is_empty() {
+        return;
+    }
+    let written = |r: &mut Rng, all: &[&str]| all[r.below(all.len())].replace('#', &r.below(4).to_string());
+    let bodies: Vec<usize> = whole.iter().copied().filter(|i| opens(&lines[*i])).collect();
+    match r.below(10) {
+        0..5 if !bodies.is_empty() => {
+            let at = bodies[r.below(bodies.len())];
+            let fault = written(r, &FAULTS_IN_A_BODY);
+            lines.insert(at + 1, format!("        {fault} {FAULT}"));
+        }
+        5 => {
+            let starts: Vec<usize> = whole.iter().copied().filter(|i| (*i == 0 || lines[i - 1].is_empty()) && !lines[*i].starts_with([' ', '}'])).collect();
+            let at = if starts.is_empty() { 0 } else { starts[r.below(starts.len())] };
+            let fault = written(r, &FAULTS_BESIDE_ITEMS);
+            lines.insert(at, format!("{fault} {FAULT}"));
+        }
+        6 => {
+            let inside: Vec<usize> = whole.iter().copied().filter(|i| lines[*i].starts_with("    ")).collect();
+            let at = r.pick(if inside.is_empty() { &whole } else { &inside });
+            lines[at].insert_str(0, FAULT);
+        }
+        kind => {
+            let is_head = |l: &str| ["fn ", "requires", "ensures", "invariant", "impl", "trait", "struct", "enum"].iter().any(|w| l.contains(w));
+            let heads: Vec<usize> = whole.iter().copied().filter(|i| kind != 9 || is_head(&lines[*i])).collect();
+            let at = r.pick(if heads.is_empty() { &whole } else { &heads });
+            let line = lines[at].clone();
+            let mut changes: Vec<(usize, usize, String)> = words(&line).into_iter().filter_map(|(lo, hi)| Some((lo, hi, replacement(r, &line[lo..hi])?))).filter(|(lo, hi, new)| line[*lo..*hi] != **new).collect();
+            changes.extend(words(&line).into_iter().filter(|w| line[w.0..w.1].starts_with(|c: char| c.is_alphabetic())).map(|(lo, hi)| (lo, hi, format!("{}x", &line[lo..hi]))));
+            if changes.is_empty() {
+                lines[at].insert_str(0, FAULT);
+                return;
+            }
+            let (lo, hi, new) = &changes[r.below(changes.len())];
+            lines[at] = format!("{}{new}{} {FAULT}{line}", &line[..*lo], &line[*hi..]);
+        }
+    }
+}
+
+fn break_or_repair(r: &mut Rng, sources: &mut Sources) {
+    let mut files: Vec<Vec<String>> = sources.iter().map(|s| s.1.split('\n').map(str::to_owned).collect()).collect();
+    let faults: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, lines)| lines.iter().enumerate().filter(|(_, l)| l.contains(FAULT)).map(move |(i, _)| (f, i))).collect();
+    if faults.is_empty() {
+        for _ in 0..r.range(2, 4) {
+            let file = r.below(files.len());
+            break_a_line(r, &mut files[file]);
+        }
+    } else if r.chance(8) {
+        let file = r.below(files.len());
+        break_a_line(r, &mut files[file]);
+    } else {
+        let (file, at) = r.pick(&faults);
+        let before = files[file][at].split_once(FAULT).unwrap().1.to_owned();
+        if before.is_empty() { _ = files[file].remove(at) } else { files[file][at] = before };
+    }
+    sources.iter_mut().zip(files).for_each(|(s, lines)| s.1 = lines.join("\n"));
+}
+
+fn with_faults(seed: usize, mut sources: Sources) -> Sources {
+    if seed % 4 != 0 {
+        break_or_repair(&mut Rng::new(seed as u64 ^ 0xfa), &mut sources);
+    }
+    sources
 }
 
 struct Change {
@@ -1197,6 +1301,14 @@ fn a_name_that_other_modules_have_too_is_looked_for_only_where_it_can_be_meant()
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     let corpus = corpus_files();
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
+}
+
+#[test]
+fn several_faults_repaired_one_after_another_are_told_as_in_clean_builds() {
+    let corpus = corpus_files();
+    campaign_that_goes_on(92, "edits-faults", 40, 14, &FAULT_MODES, break_or_repair, |i| with_faults(i, alone(&corpus[i % corpus.len()])));
+    campaign_that_goes_on(92, "edits-faults-dense", 80, 12, &FAULT_MODES, break_or_repair, |i| with_faults(i, vec![("main.dream".into(), RESTS_ON_OTHERS.into())]));
+    campaign_that_goes_on(92, "edits-faults-modules", 12, 12, &FAULT_MODES, break_or_repair, |i| with_faults(i, if i % 2 == 0 { several_modules() } else { by_name(&corpus, i) }));
 }
 
 #[test]
