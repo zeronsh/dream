@@ -226,7 +226,7 @@ fn one_error_among_thousands_of_implementations_that_many_functions_lead_to() {
 }
 
 fn checked(name: &str, text: &str) -> String {
-    let file = std::env::temp_dir().join(format!("dream-growth-{}-{name}.dream", std::process::id()));
+    let file = std::env::temp_dir().join(format!("dream-growth-{}-checked-{name}.dream", std::process::id()));
     std::fs::write(&file, text).unwrap();
     let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&file).output().unwrap();
     std::fs::remove_file(&file).unwrap();
