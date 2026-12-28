@@ -290,6 +290,18 @@ fn what_a_method_lends_a_callback_lives_as_long_as_its_callers_may_keep_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_name_that_was_empty_is_filled_like_one_that_was_not() {
+    part_of_a_table("empty_names", 9);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_place_is_read_as_it_is_after_something_else_changed_it() {
+    part_of_a_table("seen_while_changed", 9);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_std_was_given_ends_and_std_does_not_look_at_it() {
     part_of_a_table("std_calls", 8);
 }
