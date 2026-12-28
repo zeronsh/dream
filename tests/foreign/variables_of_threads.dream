@@ -41,11 +41,15 @@ fn in_threads() -> usize
 }
 
 @noinline
-fn is_shared() -> usize {
-    let own = index_here() + 1
-    let before = mine().load()
-    if before == 0 { mine().store(own) }
-    if before == 0 || before == own { 0 } else { 1 }
+fn is_shared(turn: usize) -> usize {
+    var wrong = 0usize
+    if mine().load() == 0 && filled().load() != [7, 8, 9] { wrong += 1 }
+    filled().store([turn as u32; 3])
+    mine().store(turn)
+    var sum = turn
+    for n in 0..2000usize { sum = sum *% 31 +% n }
+    if sum == 1 || mine().load() != turn || filled().load() != [turn as u32; 3] { wrong += 1 }
+    wrong
 }
 
 fn on_cores() -> (usize, usize)
@@ -59,7 +63,7 @@ fn on_cores() -> (usize, usize)
             for i in 0..16usize {
                 tasks.spawn || {
                     for k in 0..400usize {
-                        wrong.add(is_shared())
+                        wrong.add(is_shared(i * 400 + k + 1))
                         places.or(1 << index_here())
                         let turn = if k % 40 == i {
                             try Io.sleep(micros(50))
@@ -67,16 +71,13 @@ fn on_cores() -> (usize, usize)
                             try Io.yield()
                         }
                         if turn is Err(_) { return }
-                        var sum = k
-                        for n in 0..2000usize { sum = sum *% 31 +% n }
-                        if sum == 1 { return }
                     }
                 }
             }
         }
-        wrong.add(is_shared())
+        wrong.add(is_shared(8000))
     }
-    if mine().address() != at || mine().load() != 1 { wrong.add(1) }
+    if mine().address() != at || mine().load() == 0 { wrong.add(1) }
     (wrong.load(), places.load().count_ones() as usize)
 }
 
