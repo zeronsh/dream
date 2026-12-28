@@ -1,0 +1,40 @@
+@derive(Eq)
+struct Named { name: String, n: u32 }
+@derive(Eq)
+enum Kind { Bare, Called(String) }
+
+fn named(name: str, n: u32) -> Named needs Alloc { Named { name: name.to_string(), n } }
+fn shown(s: view Named) -> view Named { s }
+
+fn views(k: Named, v: view Named, w: view Named, b: bool) -> bool { k == (if b { v } else { w }) }
+fn names(k: view Named, v: Named, w: Named, b: bool) -> bool { k == (if b { v } else { w }) }
+fn open<T: Eq>(k: T, v: view T, w: view T, b: bool) -> bool { k == (if b { v } else { w }) }
+fn maybe(k: Option<String>, v: view Option<String>, w: view Option<String>, b: bool) -> bool { k == (if b { v } else { w }) }
+fn kinds(k: Kind, v: view Kind, w: view Kind, b: bool) -> bool { k != (if b { v } else { w }) }
+fn calls(k: Named, v: Named, w: Named, b: bool) -> bool { k == (if b { shown(v) } else { shown(w) }) }
+fn pairs(k: (String, u32), v: view (String, u32), w: view (String, u32), b: bool) -> bool { k == (if b { v } else { w }) }
+fn places(k: Named, v: Vec<Named>, b: bool) -> bool { k == (if b { v[0] } else { v[1] }) }
+fn ways(k: Named, v: view Named, w: view Named, b: bool) -> bool { k == (match b { true => v, false => w }) }
+fn early(k: Named, v: Vec<Named>) -> bool { k == (v.first() else { return false }) }
+
+test "structs" {
+    let (a, b, c) = (named("a", 1), named("b", 2), named("a", 1))
+    assert views(a, c, b, true) && !views(a, c, b, false)
+    assert names(a, c, b, true) && !names(a, c, b, false)
+    assert open(a, c, b, true) && !open(a, c, b, false)
+    assert calls(a, c, b, true) && !calls(a, c, b, false)
+    assert ways(a, c, b, true) && !ways(a, c, b, false)
+}
+
+test "enums, tuples and lists" {
+    let l = [named("a", 1), named("b", 2)]
+    let a = named("a", 1)
+    assert places(a, l, true) && !places(a, l, false)
+    assert early(a, l) && !early(a, [])
+    let (x, y) = (Some("x".to_string()), Some("y".to_string()))
+    assert maybe(x, x, y, true) && !maybe(x, y, None, true) && !maybe(x, y, None, false)
+    let k = Kind.Called("k".to_string())
+    assert !kinds(k, k, Kind.Bare, true) && kinds(k, k, Kind.Bare, false)
+    let p = ("p".to_string(), 1u32)
+    assert pairs(p, p, ("p".to_string(), 2), true) && !pairs(p, p, ("p".to_string(), 2), false)
+}

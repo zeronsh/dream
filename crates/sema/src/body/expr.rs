@@ -598,7 +598,7 @@ impl<'a> Fcx<'a> {
                 return self.operator(op, view, b, span);
             }
             let hint = if matches!(ta.kind(), TyKind::Infer(_)) { NO } else { ta };
-            let b = self.expr(r, hint);
+            let b = if hint != NO && self.chooses(r) { self.lent_to(r, hint) } else { self.expr(r, hint) };
             let b = self.compared(op, b);
             let tb = self.shallow_ty(b);
             if matches!(ta.kind(), TyKind::Slice(_) | TyKind::Str)

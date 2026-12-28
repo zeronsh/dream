@@ -1150,7 +1150,7 @@ impl<'a> Fcx<'a> {
         }
         read
     }
-    fn chooses(&self, mut e: ast::ExprId) -> bool {
+    pub fn chooses(&self, mut e: ast::ExprId) -> bool {
         while let ast::ExprKind::Paren(x) = self.ast.exprs[e].kind {
             e = x;
         }

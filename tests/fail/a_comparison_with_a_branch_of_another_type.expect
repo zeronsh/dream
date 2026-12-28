@@ -1,0 +1,40 @@
+error[E0200]: expected `str`, found `u32`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:2:79
+  |
+2 | fn a(k: String, v: view String, w: u32) -> bool { k == (if yes() { v } else { w }) }
+  |                                                                               ^
+  = put the value into a string
+  = try: fn a(k: String, v: view String, w: u32) -> bool { k == (if yes() { v } else { "{w}" }) }
+
+error[E0200]: expected `str`, found `Vec<u32>`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:3:70
+  |
+3 | fn b(k: String, v: Vec<u32>, w: Vec<u32>) -> bool { k == (if yes() { v } else { w }) }
+  |                                                                      ^
+
+error[E0200]: expected `str`, found `Vec<u32>`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:3:81
+  |
+3 | fn b(k: String, v: Vec<u32>, w: Vec<u32>) -> bool { k == (if yes() { v } else { w }) }
+  |                                                                                 ^
+
+error[E0200]: expected `u32`, found `String`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:4:63
+  |
+4 | fn c(k: u32, v: String, w: String) -> bool { k == (if yes() { v } else { w }) }
+  |                                                               ^
+
+error[E0200]: expected `u32`, found `String`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:4:74
+  |
+4 | fn c(k: u32, v: String, w: String) -> bool { k == (if yes() { v } else { w }) }
+  |                                                                          ^
+
+error[E0200]: expected `str`, found `()`
+ --> tests/fail/a_comparison_with_a_branch_of_another_type.dream:5:49
+  |
+5 | fn d(k: String, v: view String) -> bool { k == (if yes() { v }) }
+  |                                                 ^^^^^^^^^^^^^^
+  = this expression gives no value
+
+6 errors; `dream explain E0200` tells more

@@ -1,0 +1,6 @@
+fn yes() -> bool { true }
+fn a(k: String, v: view String, w: u32) -> bool { k == (if yes() { v } else { w }) }
+fn b(k: String, v: Vec<u32>, w: Vec<u32>) -> bool { k == (if yes() { v } else { w }) }
+fn c(k: u32, v: String, w: String) -> bool { k == (if yes() { v } else { w }) }
+fn d(k: String, v: view String) -> bool { k == (if yes() { v }) }
+fn main() {}
