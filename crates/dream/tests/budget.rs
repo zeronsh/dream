@@ -444,6 +444,19 @@ fn a_function_eight_times_as_long_takes_about_eight_times_the_work() {
 }
 
 #[cfg(unix)]
+fn without_huge_pages(compiler: &mut Command) -> &mut Command {
+    if cfg!(target_os = "linux") {
+        unsafe extern "C" {
+            fn prctl(what: i32, ...) -> i32;
+        }
+        const SET_THP_DISABLE: i32 = 41;
+        let ask = || if unsafe { prctl(SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+        unsafe { std::os::unix::process::CommandExt::pre_exec(compiler, ask) };
+    }
+    compiler
+}
+
+#[cfg(unix)]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {
         fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
@@ -643,15 +656,20 @@ fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("main.dream"), many_functions(1500)).unwrap();
+    let states = directory.join(".dream/of_user/dream/states");
     for how in [&["check"][..], &["build", "--debug", "-o", "program"]] {
         let build = |more: &[&str]| {
+            if states.is_dir() {
+                states::wait_until_nobody_writes(&states);
+            }
             let _ = std::fs::remove_dir_all(directory.join(".dream"));
-            pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").args(more).env("DREAM_VERIFY", "0").env("XDG_CACHE_HOME", directory.join(".dream/of_user")).current_dir(&directory))
+            pages_touched(without_huge_pages(Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").args(more).env("DREAM_VERIFY", "0").env("XDG_CACHE_HOME", directory.join(".dream/of_user")).current_dir(&directory)))
         };
         build(&[]);
         let (alone, keeps) = (build(&["--no-cache"]), build(&[]));
-        assert!(directory.join(".dream/of_user/dream/states").is_dir(), "{how:?} keeps no state");
-        assert!(keeps < alone * 2, "{how:?} touches {keeps} pages when it keeps its state and {alone} when it does not");
+        assert!(states.is_dir(), "{how:?} keeps no state");
+        let allowed = if cfg!(target_os = "linux") { alone + alone / 10 } else { alone * 2 };
+        assert!(keeps < allowed, "{how:?} touches {keeps} pages when it keeps its state and {alone} when it does not");
         println!("{how:?}: {keeps} pages touched, {alone} without a state");
     }
 }
