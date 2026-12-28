@@ -143,6 +143,7 @@ impl Machine for Rv64 {
     type Vop = Code;
     type Asm = Asm;
     type Notes = lanes::Lanes;
+    type Word = u128;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0 | VECTORS.0);

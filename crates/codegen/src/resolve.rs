@@ -1,6 +1,6 @@
 use crate::color::Coloring;
 use crate::live::Live;
-use crate::machine::Bits;
+use crate::machine::{Bits, Word};
 use crate::mir::*;
 use crate::spill::{MEM, Plan, StoreAt};
 use std::cmp::Reverse;
@@ -139,14 +139,14 @@ pub fn tie<M: Machine>(ins: &MInst<M>, ops: &[Opnd], locs: &[Loc]) -> Tie {
 struct Resolver<'a, M: Machine> {
     f: &'a MFunc<M>,
     p: &'a mut Plan,
-    c: &'a Coloring,
+    c: &'a Coloring<M>,
     out: Allocation,
     slot: Vec<u32>,
     incoming: Vec<u32>,
     temp: Option<u32>,
 }
 
-pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &mut Plan, c: &Coloring) -> Allocation {
+pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &mut Plan, c: &Coloring<M>) -> Allocation {
     let mut r = Resolver { f, p, c, out: Allocation::default(), slot: vec![u32::MAX; f.vregs.len()], incoming: vec![u32::MAX; f.vregs.len()], temp: None };
     for &(v, o) in &f.in_homes {
         r.incoming[v.0 as usize] = o;
@@ -395,10 +395,10 @@ impl<M: Machine> Resolver<'_, M> {
             }
             let mut busy = 0;
             if at > 0 {
-                busy |= self.c.occ[2 * at as usize - 1];
+                busy |= self.c.occ[2 * at as usize - 1].set().0;
             }
             if (at as usize) < n {
-                busy |= self.c.occ[2 * at as usize];
+                busy |= self.c.occ[2 * at as usize].set().0;
             }
             let fixed = |i: usize| f.opnds(&f.insts[i]).iter().filter(|o| o.con == Con::Fixed).fold(0, |s, o| s | 1 << o.preg().0);
             busy |= if at > 0 { fixed(at as usize - 1) } else { 0 } | if (at as usize) < n { fixed(at as usize) } else { 0 };
@@ -469,7 +469,7 @@ impl<M: Machine> Resolver<'_, M> {
             }
             let next = f.succs.raw[from].block;
             let start = 2 * f.blocks[next].insts.start;
-            let read = self.p.entry[next.0 as usize].iter().fold(self.c.occ[start as usize], |m, e| m | 1 << self.c.at(e.1, start).0);
+            let read = self.p.entry[next.0 as usize].iter().fold(self.c.occ[start as usize].set().0, |m, e| m | 1 << self.c.at(e.1, start).0);
             let first = made[into].len();
             let mut all = std::mem::take(&mut made[into]);
             all.append(&mut made[from]);
@@ -508,7 +508,7 @@ impl<M: Machine> Resolver<'_, M> {
                 group.push(self.step(p, self.memory(p), locate(a)));
             }
         }
-        let busy = self.c.occ[end as usize] | self.c.occ[start as usize];
+        let busy = (self.c.occ[end as usize] | self.c.occ[start as usize]).set().0;
         let from = self.out.steps.len();
         self.sequence(group.clone(), busy);
         EdgeMoves { succ: k, steps: self.out.steps.split_off(from), wanted: group }

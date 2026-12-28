@@ -1,3 +1,4 @@
+use crate::machine::Word;
 use crate::color::{Coloring, FixedUse, Groups, Piece, SPLIT, UNSET};
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
@@ -32,22 +33,22 @@ fn all_at(regs: &[u8], wanted: u8, mut found: impl FnMut(usize)) {
     }
 }
 
-struct Room {
+struct Room<W> {
     first: u32,
     last: u32,
     start: u32,
-    busy: Vec<u128>,
+    busy: Vec<W>,
 }
 
 struct Turner<'a, M: Machine> {
     f: &'a MFunc<M>,
     p: &'a Plan,
-    out: &'a mut Coloring,
+    out: &'a mut Coloring<M>,
     links: &'a Groups<(u32, f32)>,
     fixed: &'a [FixedUse],
     fixed_of: Groups<u32>,
-    halves_lost: &'a [(u32, u128)],
-    rooms: Vec<Room>,
+    halves_lost: &'a [(u32, M::Word)],
+    rooms: Vec<Room<M::Word>>,
     room_of: Vec<u32>,
     turned: Vec<bool>,
     changed: Vec<u32>,
@@ -56,13 +57,16 @@ struct Turner<'a, M: Machine> {
     pull: Vec<f32>,
     pulled: Pulled,
     hope: f32,
-    vain: Vec<u128>,
-    closed: Vec<u128>,
+    vain: Vec<M::Word>,
+    closed: Vec<M::Word>,
+    seen: Vec<u32>,
+    looks: u32,
+    to_save: M::Word,
     wanted: Vec<(f32, u8)>,
 }
 
 struct Pulled {
-    waits: u128,
+    waits: [u64; 2],
     last: [u32; STEPS],
     all: Vec<(u32, u32)>,
 }
@@ -73,18 +77,20 @@ fn step(w: f32) -> u32 {
 
 impl Pulled {
     fn push(&mut self, step: u32, frag: u32) {
-        let before = if self.waits >> step & 1 != 0 { self.last[step as usize] } else { CLOSED };
-        self.waits |= 1 << step;
+        let (waits, bit) = (&mut self.waits[step as usize / 64], 1 << (step % 64));
+        let before = if *waits & bit != 0 { self.last[step as usize] } else { CLOSED };
+        *waits |= bit;
         self.last[step as usize] = self.all.len() as u32;
         self.all.push((frag, before));
     }
 
     fn pop(&mut self) -> Option<(u32, u32)> {
-        let step = self.waits.checked_ilog2()?;
+        let word = (self.waits[1] != 0) as usize;
+        let step = 64 * word as u32 + self.waits[word].checked_ilog2()?;
         let (frag, before) = self.all[self.last[step as usize] as usize];
         self.last[step as usize] = before;
         if before == CLOSED {
-            self.waits ^= 1 << step;
+            self.waits[word] ^= 1 << (step % 64);
         }
         Some((step, frag))
     }
@@ -95,7 +101,7 @@ struct Turn {
     from: u8,
 }
 
-pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Groups<(u32, f32)>, fixed: &[FixedUse], halves_lost: &[(u32, u128)], cpu: &Cpu) {
+pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring<M>, links: &Groups<(u32, f32)>, fixed: &[FixedUse], halves_lost: &[(u32, M::Word)], cpu: &Cpu) {
     let n = p.frags.len();
     let mut again = vec![true; n];
     let fixed_of = Groups::new(n, fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (x.frag, k as u32)));
@@ -104,11 +110,12 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
     if wishing.is_empty() && chains.is_empty() {
         return;
     }
-    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pull: vec![0.0; n], pulled: Pulled { waits: 0, last: [0; STEPS], all: vec![] }, hope: 0.0, vain: vec![0; n], closed: vec![0; n], wanted: vec![] };
+    let to_save = M::Word::of(f.kept().minus(out.used));
+    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pull: vec![0.0; n], pulled: Pulled { waits: [0; 2], last: [0; STEPS], all: vec![] }, hope: 0.0, vain: vec![M::Word::NONE; n], closed: vec![M::Word::NONE; n], seen: vec![0; n], looks: 0, to_save, wanted: vec![] };
     for _ in 0..ROUNDS {
         wishing.iter().for_each(|(_, i)| t.improve(*i));
         again.fill(false);
-        t.vain.fill(0);
+        t.vain.fill(M::Word::NONE);
         for i in std::mem::take(&mut t.changed) {
             again[i as usize] = true;
             links.at(i).iter().for_each(|(j, _)| again[*j as usize] = true);
@@ -187,18 +194,18 @@ impl<M: Machine> Turner<'_, M> {
         let last = self.p.frags.partition_point(|x| x.block <= b) as u32;
         let insts = self.f.blocks[b].insts.clone();
         let start = 2 * insts.start;
-        let mut busy = vec![0u128; 2 * insts.len()];
+        let mut busy = vec![M::Word::NONE; 2 * insts.len()];
         for i in insts.clone() {
-            busy[(2 * i + 1 - start) as usize] = self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED).0;
+            busy[(2 * i + 1 - start) as usize] = M::Word::of(self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED));
         }
         let from = self.fixed.partition_point(|x| x.point < start);
         for x in self.fixed[from..].iter().take_while(|x| x.point < 2 * insts.end) {
-            (x.point..x.point + x.points as u32).for_each(|q| busy[(q - start) as usize] |= 1 << x.reg);
+            (x.point..x.point + x.points as u32).for_each(|q| busy[(q - start) as usize] |= M::Word::one(x.reg));
         }
         for i in (first..last).filter(|i| !self.movable(*i)) {
             let x = self.frag(i);
             for q in x.start..x.end {
-                busy[(q - start) as usize] |= 1 << self.out.at(i, q).0;
+                busy[(q - start) as usize] |= M::Word::one(self.out.at(i, q).0);
             }
         }
         self.left = self.left.saturating_sub(busy.len() + (last - first) as usize);
@@ -211,51 +218,63 @@ impl<M: Machine> Turner<'_, M> {
     fn close(&mut self, room: usize) {
         let room = &self.rooms[room];
         let quiet = self.out.quiet.as_ref().is_some_and(|q| room.first < room.last && q[self.frag(room.first).block.0 as usize]);
-        let kept = if quiet { self.f.kept().0 } else { 0 };
+        let kept = if quiet { M::Word::of(self.f.kept()) } else { M::Word::NONE };
+        let avail = M::Word::of(self.p.avail);
         for i in room.first..room.last {
+            if !self.movable(i) {
+                self.closed[i as usize] = M::Word::ALL;
+                continue;
+            }
             let x = self.frag(i);
-            let mut closed = !self.p.avail.inter(self.f.registers(x.v)).0 | (kept & !self.f.arrives(x.v).0);
+            let mut closed = !(avail & M::Word::of(self.f.registers(x.v)));
+            if quiet {
+                closed |= kept & !M::Word::of(self.f.arrives(x.v));
+            }
             let own = self.fixed_of.at(i);
             let busy = &room.busy[(x.start - room.start) as usize..(x.end - room.start) as usize];
             if own.is_empty() {
-                closed |= busy.iter().fold(0, |all, b| all | b);
+                closed |= busy.iter().fold(M::Word::NONE, |all, b| all | *b);
             } else {
                 for (q, b) in (x.start..x.end).zip(busy) {
                     let of_it = own.iter().map(|k| &self.fixed[*k as usize]).filter(|u| (u.point..u.point + u.points as u32).contains(&q));
-                    closed |= b & !of_it.fold(0, |all, u| all | 1 << u.reg);
+                    closed |= *b & !of_it.fold(M::Word::NONE, |all, u| all | M::Word::one(u.reg));
                 }
             }
             if self.f.is_wide(x.v) && self.f.class(x.v) != Class::Gpr {
                 let from = self.halves_lost.partition_point(|h| h.0 < x.start + 1);
-                closed |= self.halves_lost[from..].iter().take_while(|h| h.0 < x.end).fold(0, |all, h| all | h.1);
+                closed |= self.halves_lost[from..].iter().take_while(|h| h.0 < x.end).fold(M::Word::NONE, |all, h| all | h.1);
             }
             self.closed[i as usize] = closed;
         }
     }
 
     fn fits(&self, i: u32, to: u8) -> bool {
-        self.closed[i as usize] >> to & 1 == 0
+        !self.closed[i as usize].has(to)
     }
 
     fn swap(&mut self, i: u32, to: u8, trail: &mut Vec<Turn>) -> bool {
         let room = self.open(self.frag(i).block);
         let from = self.reg(i);
+        self.looks += 1;
+        self.seen[i as usize] = self.looks;
         let (room, begun) = (&self.rooms[room], trail.len());
         trail.push(Turn { frag: i, from });
         let mut k = begun;
         while let Some(&Turn { frag: i, from: own }) = trail.get(k) {
             k += 1;
             let other = if own == from { to } else { from };
-            if self.turned[i as usize] || !self.movable(i) || !self.fits(i, other) {
+            if self.turned[i as usize] || !self.fits(i, other) {
                 trail.truncate(begun);
                 return false;
             }
             let x = *self.frag(i);
             self.left = self.left.saturating_sub((room.last - room.first) as usize);
+            let (p, seen, looks) = (self.p, &mut self.seen, self.looks);
             all_at(&self.out.reg[room.first as usize..room.last as usize], other, |k| {
                 let j = room.first + k as u32;
-                let y = self.frag(j);
-                if y.start < x.end && x.start < y.end && trail[begun..].iter().all(|t| t.frag != j) {
+                let y = &p.frags[j as usize];
+                if y.start < x.end && x.start < y.end && seen[j as usize] != looks {
+                    seen[j as usize] = looks;
                     trail.push(Turn { frag: j, from: other });
                 }
             });
@@ -288,7 +307,7 @@ impl<M: Machine> Turner<'_, M> {
             for x in self.fixed_of.at(t.frag).iter().map(|k| &self.fixed[*k as usize]) {
                 gain += if x.reg == to { x.weight } else if x.reg == from { -x.weight } else { 0.0 };
             }
-            if self.f.kept().has(Reg(to)) && !self.out.used.has(Reg(to)) && !self.f.arrives_in(self.frag(t.frag).v, Reg(to)) {
+            if self.to_save.has(to) && !self.f.arrives_in(self.frag(t.frag).v, Reg(to)) {
                 gain -= TO_SAVE;
             }
             self.out.reg[t.frag as usize] = to;
@@ -322,7 +341,7 @@ impl<M: Machine> Turner<'_, M> {
         }
         wanted.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         for &(w, to) in &wanted {
-            let vain = self.vain[i as usize] >> (self.reg(i) ^ to) & 1 != 0;
+            let vain = self.vain[i as usize].has(self.reg(i) ^ to);
             if self.left == 0 || !vain && self.follow(i, to, w) {
                 break;
             }
@@ -360,13 +379,13 @@ impl<M: Machine> Turner<'_, M> {
             }
         }
         self.pulled.all.drain(..).for_each(|x| self.pull[x.0 as usize] = 0.0);
-        self.pulled.waits = 0;
+        self.pulled.waits = [0; 2];
         self.hope = 0.0;
         for t in &trail {
             self.turned[t.frag as usize] = false;
         }
         if best.1 == 0 {
-            trail.iter().for_each(|t| self.vain[t.frag as usize] |= 1 << both);
+            trail.iter().for_each(|t| self.vain[t.frag as usize] |= M::Word::one(both));
         }
         for t in trail.drain(best.1..) {
             self.out.reg[t.frag as usize] = t.from;
@@ -386,7 +405,7 @@ impl<M: Machine> Turner<'_, M> {
         let known = self.open(whole.block);
         let room = &self.rooms[known];
         let leaves = |j: u32| self.p.exit[whole.block.0 as usize].iter().any(|e| e.1 == j);
-        let free = |q: u32| room.busy[(q - room.start) as usize] & (1 << a | 1 << b) == 0;
+        let free = |q: u32| (room.busy[(q - room.start) as usize] & (M::Word::one(a) | M::Word::one(b))).is_none();
         let mut moved = vec![(x, a, at, whole.end), (d, b, at, self.frag(d).end)];
         let mut k = 0;
         while let Some(&(j, own, start, end)) = moved.get(k) {
@@ -405,7 +424,7 @@ impl<M: Machine> Turner<'_, M> {
             });
         }
         let taken = (room.first..room.last).any(|j| j != d && self.reg(j) == b && self.movable(j) && (self.frag(j).start..self.frag(j).end).contains(&(at - 1)));
-        let lost = self.halves_lost.iter().any(|h| (at..whole.end).contains(&h.0) && h.1 >> b & 1 != 0);
+        let lost = self.halves_lost.iter().any(|h| (at..whole.end).contains(&h.0) && h.1.has(b));
         if taken || lost || !(at - 1..whole.end).all(free) {
             return;
         }
@@ -417,9 +436,9 @@ impl<M: Machine> Turner<'_, M> {
         self.out.pieces.splice(place..place, [Piece { frag: x, start: whole.start, end: at, reg: Reg(a) }, Piece { frag: x, start: at, end: whole.end, reg: Reg(b) }]);
         let room = &mut self.rooms[known];
         for q in whole.start..whole.end {
-            room.busy[(q - room.start) as usize] |= 1 << if q < at { a } else { b };
+            room.busy[(q - room.start) as usize] |= M::Word::one(if q < at { a } else { b });
         }
-        room.busy[(at - 1 - room.start) as usize] |= 1 << b;
+        room.busy[(at - 1 - room.start) as usize] |= M::Word::one(b);
         self.close(known);
     }
 
@@ -430,7 +449,7 @@ impl<M: Machine> Turner<'_, M> {
             for i in room.first..room.last {
                 let x = *self.frag(i);
                 if self.movable(i) {
-                    let bit = 1 << self.reg(i);
+                    let bit = M::Word::one(self.reg(i));
                     self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o |= bit);
                 }
             }

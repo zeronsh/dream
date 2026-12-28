@@ -7,6 +7,7 @@ use dream_ir::{Conv, FuncDecl, Function, Inst, Module, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
+use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Not};
 use std::thread::LocalKey;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -55,6 +56,66 @@ impl RegSet {
         })
     }
 }
+
+pub trait Word: Copy + Default + PartialEq + Debug + Not<Output = Self> + BitAnd<Output = Self> + BitOr<Output = Self> + BitXor<Output = Self> + BitAndAssign + BitOrAssign {
+    const NONE: Self;
+    const ALL: Self;
+    fn of(all: RegSet) -> Self;
+    fn one(r: u8) -> Self;
+    fn has(self, r: u8) -> bool;
+    fn count(self) -> u32;
+    fn first(self) -> Option<Reg>;
+    fn without_first(self) -> Self;
+    fn set(self) -> RegSet;
+    fn is_none(self) -> bool {
+        self == Self::NONE
+    }
+    fn regs(mut self) -> impl Iterator<Item = Reg> {
+        std::iter::from_fn(move || {
+            let r = self.first();
+            self = self.without_first();
+            r
+        })
+    }
+}
+macro_rules! word {
+    ($bits: ty) => {
+        impl Word for $bits {
+            const NONE: Self = 0;
+            const ALL: Self = <$bits>::MAX;
+            #[inline]
+            fn of(all: RegSet) -> Self {
+                all.0 as $bits
+            }
+            #[inline]
+            fn one(r: u8) -> Self {
+                1 << r
+            }
+            #[inline]
+            fn has(self, r: u8) -> bool {
+                self >> r & 1 != 0
+            }
+            #[inline]
+            fn count(self) -> u32 {
+                self.count_ones()
+            }
+            #[inline]
+            fn first(self) -> Option<Reg> {
+                (self != 0).then(|| Reg(self.trailing_zeros() as u8))
+            }
+            #[inline]
+            fn without_first(self) -> Self {
+                self & self.wrapping_sub(1)
+            }
+            #[inline]
+            fn set(self) -> RegSet {
+                RegSet(self as Bits)
+            }
+        }
+    };
+}
+word!(u64);
+word!(u128);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
@@ -122,6 +183,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     type Vop: Copy + PartialEq + Debug + Default;
     type Asm: Assembler;
     type Notes: Default;
+    type Word: Word;
     const GPRS: RegSet;
     const VECS: RegSet;
     const CALLER_SAVED: RegSet;

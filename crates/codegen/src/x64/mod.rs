@@ -179,6 +179,7 @@ impl Machine for X64 {
     type Vop = Vop;
     type Asm = Asm;
     type Notes = constants::Notes;
+    type Word = u64;
     const GPRS: RegSet = RegSet(0xffff);
     const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits() as u128);
     const HIGH_VECS: RegSet = RegSet(abi::RegSet::HIGH_VECTORS.bits() as u128);

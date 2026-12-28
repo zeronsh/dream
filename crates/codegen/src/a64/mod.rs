@@ -167,6 +167,7 @@ impl Machine for A64 {
     type Vop = Code;
     type Asm = Asm;
     type Notes = emit::Notes;
+    type Word = u64;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0);

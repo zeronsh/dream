@@ -1,6 +1,6 @@
 use crate::flow::{Flow, NO_LOOP};
 use crate::frame::quiet_blocks;
-use crate::machine::Bits;
+use crate::machine::{Bits, Word};
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan, SELDOM};
 use crate::turns;
@@ -18,12 +18,11 @@ pub struct Piece {
     pub reg: Reg,
 }
 
-#[derive(Default)]
-pub struct Coloring {
+pub struct Coloring<M: Machine> {
     pub quiet: Option<Vec<bool>>,
     pub reg: Vec<u8>,
     pub pieces: Vec<Piece>,
-    pub occ: Vec<Bits>,
+    pub occ: Vec<M::Word>,
     pub used: RegSet,
 }
 pub const SPLIT: u8 = 0xff;
@@ -35,7 +34,7 @@ const ROOM: f32 = 0.1;
 const ROOM_IN_SMALL: f32 = 1.0;
 pub const UNSET: u8 = 0xfe;
 
-impl Coloring {
+impl<M: Machine> Coloring<M> {
     pub fn at(&self, frag: u32, point: u32) -> Reg {
         let r = self.reg[frag as usize];
         if r < UNSET {
@@ -113,7 +112,7 @@ struct Colorer<'a, M: Machine> {
     fl: &'a Flow,
     p: &'a Plan,
     room: f32,
-    out: Coloring,
+    out: Coloring<M>,
     parent: Vec<u32>,
     lists: Vec<Vec<u32>>,
     fixed: Vec<FixedUse>,
@@ -121,33 +120,33 @@ struct Colorer<'a, M: Machine> {
     hot: Vec<f32>,
     rank: Vec<u32>,
     stuck: Vec<u32>,
-    halves_lost: Vec<(u32, Bits)>,
+    halves_lost: Vec<(u32, M::Word)>,
     calls: Vec<u32>,
     clobbered: RegSet,
 }
 
-struct Resident {
+struct Resident<W> {
     frag: u32,
     reg: u8,
-    calm: Bits,
-    allowed: Bits,
+    calm: W,
+    allowed: W,
     spots: u8,
 }
 
-fn seat(here: &[Resident], stay: bool) -> Option<Vec<u8>> {
-    fn go(here: &[Resident], k: usize, taken: [Bits; 2], stay: bool, left: &mut u32, out: &mut Vec<u8>) -> bool {
+fn seat<W: Word>(here: &[Resident<W>], stay: bool) -> Option<Vec<u8>> {
+    fn go<W: Word>(here: &[Resident<W>], k: usize, taken: [W; 2], stay: bool, left: &mut u32, out: &mut Vec<u8>) -> bool {
         let Some(r) = here.get(k) else { return true };
-        let old = if r.reg == UNSET { 0 } else { (1 as Bits) << r.reg };
-        let mut free = r.allowed & !(0..2).filter(|s| r.spots >> s & 1 != 0).fold(0, |m, s| m | taken[s]);
-        if stay && old & r.allowed != 0 {
+        let old = if r.reg == UNSET { W::NONE } else { W::one(r.reg) };
+        let mut free = r.allowed & !(0..2).filter(|s| r.spots >> s & 1 != 0).fold(W::NONE, |m, s| m | taken[s]);
+        if stay && !(old & r.allowed).is_none() {
             free &= old;
         }
-        while free != 0 && *left > 0 {
+        while !free.is_none() && *left > 0 {
             *left -= 1;
-            let best = [free & old, free & r.calm, free].into_iter().find(|m| *m != 0).unwrap();
-            let bit = best & best.wrapping_neg();
+            let best = [free & old, free & r.calm, free].into_iter().find_map(|m| m.first()).unwrap();
+            let bit = W::one(best.0);
             free &= !bit;
-            out[k] = bit.trailing_zeros() as u8;
+            out[k] = best.0;
             let with = std::array::from_fn(|s| if r.spots >> s & 1 != 0 { taken[s] | bit } else { taken[s] });
             if go(here, k + 1, with, stay, left, out) {
                 return true;
@@ -157,7 +156,7 @@ fn seat(here: &[Resident], stay: bool) -> Option<Vec<u8>> {
     }
     let mut out = vec![UNSET; here.len()];
     let mut left = SEARCH;
-    go(here, 0, [0; 2], stay, &mut left, &mut out).then_some(out)
+    go(here, 0, [W::NONE; 2], stay, &mut left, &mut out).then_some(out)
 }
 
 fn find(p: &mut [u32], mut x: u32) -> u32 {
@@ -181,7 +180,7 @@ const SEARCH: u32 = 4096;
 const MOST_REGS: usize = Bits::BITS as usize;
 type Score = [f32; MOST_REGS];
 
-pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bool) -> Option<Coloring> {
+pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bool) -> Option<Coloring<M>> {
     let n = p.frags.len();
     let mut c = Colorer {
         f,
@@ -191,8 +190,9 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bo
         out: Coloring {
             quiet: if p.avail.inter(f.kept()).is_empty() { None } else { quiet_blocks(f, small) },
             reg: vec![UNSET; n],
-            occ: vec![0; 2 * f.insts.len()],
-            ..Default::default()
+            occ: vec![M::Word::NONE; 2 * f.insts.len()],
+            pieces: vec![],
+            used: RegSet::default(),
         },
         parent: (0..n as u32).collect(),
         lists: vec![vec![]; n],
@@ -235,10 +235,10 @@ impl<M: Machine> Colorer<'_, M> {
                 let ops = f.opnds(ins);
                 let base = ins.ops as usize;
                 let clobbers = f.clobbers(ins);
-                self.out.occ[2 * i as usize + 1] |= clobbers.minus(M::HALF_SAVED).0;
+                self.out.occ[2 * i as usize + 1] |= M::Word::of(clobbers.minus(M::HALF_SAVED));
                 self.clobbered = self.clobbered.union(clobbers);
                 if !clobbers.inter(M::HALF_SAVED).is_empty() {
-                    self.halves_lost.push((2 * i + 1, clobbers.inter(M::HALF_SAVED).0));
+                    self.halves_lost.push((2 * i + 1, M::Word::of(clobbers.inter(M::HALF_SAVED))));
                 }
                 for (k, o) in ops.iter().enumerate() {
                     let frag = self.p.op_frag[base + k];
@@ -465,12 +465,12 @@ impl<M: Machine> Colorer<'_, M> {
         let mut fixed_of: Vec<(u32, u32)> = fixed.clone().map(|k| (self.fixed[k].frag, k as u32)).filter(|x| x.0 != MEM).collect();
         fixed_of.sort_unstable();
         let fixed_in = |frags: &[u32]| -> Vec<u32> { frags.iter().flat_map(|&i| fixed_of[fixed_of.partition_point(|x| x.0 < i)..].iter().take_while(move |x| x.0 == i)).map(|x| x.1).collect() };
-        let clobbering: Vec<(u32, Bits)> = insts.clone().map(|i| (2 * i, f.clobbers(&f.insts[i as usize]).minus(M::HALF_SAVED).0)).filter(|c| c.1 != 0).collect();
+        let clobbering: Vec<(u32, M::Word)> = insts.clone().map(|i| (2 * i, M::Word::of(f.clobbers(&f.insts[i as usize]).minus(M::HALF_SAVED)))).filter(|c| !c.1.is_none()).collect();
         let homes: Vec<u32> = (first..last)
             .map(|i| {
                 let x = &p.frags[i as usize];
                 let crossed = clobbering[clobbering.partition_point(|c| c.0 < x.start)..].iter().take_while(|c| c.0 + 2 <= x.end);
-                (self.class_mask(i) & !crossed.fold(0, |m, c| m | c.1) & !self.halves_lost(i, x.start, x.end)).count_ones()
+                (self.class_mask(i) & !crossed.fold(M::Word::NONE, |m, c| m | c.1) & !self.halves_lost(i, x.start, x.end)).count()
             })
             .collect();
         for round in 0..ROUNDS {
@@ -488,7 +488,7 @@ impl<M: Machine> Colorer<'_, M> {
                 let fx = fixed_in(&g);
                 let old = before[(g[0] - first) as usize];
                 let same = old < UNSET && g.iter().all(|i| before[(i - first) as usize] == old);
-                if same && self.free_mask(&g, &fx) >> old & 1 != 0 {
+                if same && self.free_mask(&g, &fx).has(old) {
                     self.settle(&g, Reg(old));
                 } else if !self.place(&g, &fx) {
                     g.iter().for_each(|&i| self.place_one(i, &fixed_in(&[i])));
@@ -507,8 +507,8 @@ impl<M: Machine> Colorer<'_, M> {
 
     fn vacate(&mut self, insts: Range<u32>, fixed: Range<usize>) {
         for i in insts {
-            self.out.occ[2 * i as usize] = 0;
-            self.out.occ[2 * i as usize + 1] = self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED).0;
+            self.out.occ[2 * i as usize] = M::Word::NONE;
+            self.out.occ[2 * i as usize + 1] = M::Word::of(self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED));
         }
         for k in fixed {
             let x = self.fixed[k];
@@ -521,14 +521,14 @@ impl<M: Machine> Colorer<'_, M> {
         let mut coming: Vec<u32> = frags.filter(|&i| self.frag(i).start < self.frag(i).end).collect();
         coming.sort_by_key(|&i| (self.frag(i).start, i));
         let (mut next, mut at) = (0, fixed.start);
-        let mut here: Vec<Resident> = vec![];
+        let mut here: Vec<Resident<M::Word>> = vec![];
         let mut path: Vec<Piece> = vec![];
         for i in insts.clone() {
             here.retain(|r| self.frag(r.frag).end > 2 * i);
             while next < coming.len() && self.frag(coming[next]).start < 2 * i + 2 {
                 let fr = *self.frag(coming[next]);
                 let calm = self.class_mask(coming[next]) & !self.busy_for(coming[next], fr.start, fr.end);
-                here.push(Resident { frag: coming[next], reg: UNSET, calm, allowed: 0, spots: 0 });
+                here.push(Resident { frag: coming[next], reg: UNSET, calm, allowed: M::Word::NONE, spots: 0 });
                 next += 1;
             }
             let from = at;
@@ -542,11 +542,11 @@ impl<M: Machine> Colorer<'_, M> {
                 for spot in (0..2).filter(|s| r.spots >> s & 1 != 0) {
                     let point = 2 * i + spot;
                     let own = self.fixed[from..at].iter().filter(|x| x.frag == r.frag && (x.point..x.point + x.points as u32).contains(&point));
-                    r.allowed &= !(self.out.occ[point as usize] & !own.fold(0, |m, x| m | (1 as Bits) << x.reg));
+                    r.allowed &= !(self.out.occ[point as usize] & !own.fold(M::Word::NONE, |m, x| m | M::Word::one(x.reg)));
                     r.allowed &= !self.halves_lost(r.frag, point, point + 1);
                 }
             }
-            here.sort_by_key(|r| (r.allowed.count_ones(), r.frag));
+            here.sort_by_key(|r| (r.allowed.count(), r.frag));
             let regs = seat(&here, true).or_else(|| seat(&here, false))?;
             for (r, reg) in here.iter_mut().zip(regs) {
                 r.reg = reg;
@@ -583,31 +583,38 @@ impl<M: Machine> Colorer<'_, M> {
 
     fn busy_at(&mut self, point: u32, points: u8, reg: u8) {
         for q in point..point + points as u32 {
-            self.out.occ[q as usize] |= (1 as Bits) << reg;
+            self.out.occ[q as usize] |= M::Word::one(reg);
         }
     }
 
-    fn halves_lost(&self, frag: u32, a: u32, b: u32) -> Bits {
+    fn halves_lost(&self, frag: u32, a: u32, b: u32) -> M::Word {
         let fr = self.frag(frag);
         if M::HALF_SAVED.is_empty() || self.halves_lost.is_empty() || !self.f.is_wide(fr.v) || self.f.class(fr.v) == Class::Gpr {
-            return 0;
+            return M::Word::NONE;
         }
         let from = self.halves_lost.partition_point(|x| x.0 < a.max(fr.start + 1));
-        self.halves_lost[from..].iter().take_while(|x| x.0 < b).fold(0, |m, x| m | x.1)
+        self.halves_lost[from..].iter().take_while(|x| x.0 < b).fold(M::Word::NONE, |m, x| m | x.1)
     }
-    fn busy_for(&self, frag: u32, a: u32, b: u32) -> Bits {
+    fn busy_for(&self, frag: u32, a: u32, b: u32) -> M::Word {
         self.busy(a, b) | self.halves_lost(frag, a, b)
     }
-    fn busy(&self, a: u32, b: u32) -> Bits {
-        self.out.occ[a as usize..b as usize].iter().fold(0, |m, o| m | o)
+    fn busy(&self, a: u32, b: u32) -> M::Word {
+        self.out.occ[a as usize..b as usize].iter().fold(M::Word::NONE, |m, o| m | *o)
     }
     fn occupy(&mut self, a: u32, b: u32, r: Reg) {
+        let bit = M::Word::one(r.0);
         for o in &mut self.out.occ[a as usize..b as usize] {
-            *o |= 1 << r.0;
+            *o |= bit;
         }
     }
 
+    #[inline]
     fn exempt(&mut self, frags: &[u32], fixed: &[u32], on: bool) {
+        if !fixed.is_empty() {
+            self.exempt_some(frags, fixed, on);
+        }
+    }
+    fn exempt_some(&mut self, frags: &[u32], fixed: &[u32], on: bool) {
         for &k in fixed {
             let x = self.fixed[k as usize];
             if x.frag == MEM {
@@ -618,7 +625,7 @@ impl<M: Machine> Colorer<'_, M> {
                 let i = frags.partition_point(|&j| self.frag(j).end <= q);
                 let other = frags.get(i).is_some_and(|&j| self.frag(j).start <= q && self.frag(j).v != v);
                 if !other {
-                    let bit = (1 as Bits) << x.reg;
+                    let bit = M::Word::one(x.reg);
                     if on {
                         self.out.occ[q as usize] &= !bit;
                     } else {
@@ -629,14 +636,18 @@ impl<M: Machine> Colorer<'_, M> {
         }
     }
 
-    fn class_mask(&self, frag: u32) -> Bits {
-        self.p.avail.inter(self.f.registers(self.frag(frag).v)).0
+    fn class_mask(&self, frag: u32) -> M::Word {
+        M::Word::of(self.p.avail.inter(self.f.registers(self.frag(frag).v)))
     }
 
-    fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> Bits {
+    fn common_mask(&self, frags: &[u32]) -> M::Word {
+        frags.iter().fold(M::Word::ALL, |m, &i| m & self.class_mask(i))
+    }
+
+    fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> M::Word {
+        let mut m = M::Word::NONE;
+        let want = self.common_mask(frags);
         self.exempt(frags, fixed, true);
-        let mut m = 0;
-        let want = frags.iter().fold(Bits::MAX, |m, &i| m & self.class_mask(i));
         for &i in frags {
             let fr = *self.frag(i);
             m |= self.busy_for(i, fr.start, fr.end);
@@ -674,20 +685,22 @@ impl<M: Machine> Colorer<'_, M> {
         frags.iter().find_map(of)
     }
 
-    fn best(&self, score: &Score, free: Bits, arrival: Option<Reg>) -> Reg {
+    fn best(&self, score: &Score, free: M::Word, arrival: Option<Reg>) -> Reg {
+        let kept = M::Word::of(self.f.kept());
+        let begun = kept & M::Word::of(self.out.used);
         let mut best = (f32::NEG_INFINITY, Reg(0));
         let mut left = free;
         for &r in M::ORDER {
-            if left == 0 {
+            if left.is_none() {
                 break;
             }
-            if left >> r & 1 == 0 {
+            if !left.has(r) {
                 continue;
             }
-            left &= !(1 << r);
+            left &= !M::Word::one(r);
             let mut s = score[r as usize];
-            if self.f.kept().has(Reg(r)) && arrival != Some(Reg(r)) {
-                s -= if self.out.used.has(Reg(r)) { 0.001 } else { 2.0 };
+            if kept.has(r) && arrival != Some(Reg(r)) {
+                s -= if begun.has(r) { 0.001 } else { 2.0 };
             }
             if s > best.0 {
                 best = (s, Reg(r));
@@ -710,7 +723,7 @@ impl<M: Machine> Colorer<'_, M> {
         frags.iter().map(|i| self.hot[*i as usize]).fold(0.0, f32::max) * RENT
     }
 
-    fn choose(&self, frags: &[u32], fixed: &[u32], free: Bits) -> Reg {
+    fn choose(&self, frags: &[u32], fixed: &[u32], free: M::Word) -> Reg {
         let mut score: Score = [0.0; MOST_REGS];
         self.wishes(frags, fixed, |r, w| score[r as usize] += w);
         let rent = self.rent(frags);
@@ -722,7 +735,7 @@ impl<M: Machine> Colorer<'_, M> {
 
     fn place(&mut self, frags: &[u32], fixed: &[u32]) -> bool {
         let free = self.free_mask(frags, fixed);
-        if free == 0 {
+        if free.is_none() {
             return false;
         }
         let r = self.choose(frags, fixed, free);
@@ -747,12 +760,15 @@ impl<M: Machine> Colorer<'_, M> {
         }
     }
 
-    fn follow_uses(&mut self, frags: &[u32], fixed: &[u32], free: Bits, r: Reg) -> bool {
-        let class = frags.iter().fold(Bits::MAX, |m, &i| m & self.class_mask(i));
+    fn follow_uses(&mut self, frags: &[u32], fixed: &[u32], free: M::Word, r: Reg) -> bool {
+        if fixed.is_empty() {
+            return false;
+        }
+        let class = self.common_mask(frags);
         let mut wanted = (0.0f32, u32::MAX);
         for &k in fixed {
             let x = &self.fixed[k as usize];
-            if class & !free & 1 << x.reg != 0 && x.weight > wanted.0 {
+            if (class & !free).has(x.reg) && x.weight > wanted.0 {
                 wanted = (x.weight, k);
             }
         }
@@ -778,7 +794,7 @@ impl<M: Machine> Colorer<'_, M> {
         let kept_in = shares.iter().find_map(|&share| {
             let (near, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| within(self.frag(i).block, share));
             let near_fixed = self.fixed_in(&near, fixed);
-            (!rest.is_empty() && self.free_mask(&near, &near_fixed) >> reg & 1 != 0).then_some((near, rest, near_fixed))
+            (!rest.is_empty() && self.free_mask(&near, &near_fixed).has(reg)).then_some((near, rest, near_fixed))
         });
         let Some((near, rest, near_fixed)) = kept_in else { return false };
         let weight = |to: u8| near_fixed.iter().map(|&k| &self.fixed[k as usize]).filter(|x| x.reg == to).map(|x| x.weight).sum::<f32>();
@@ -793,15 +809,16 @@ impl<M: Machine> Colorer<'_, M> {
         true
     }
 
-    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: Bits, r: Reg) -> bool {
+    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: M::Word, r: Reg) -> bool {
         let Some(quiet) = &self.out.quiet else { return false };
-        let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize] && !self.f.arrives_in(self.frag(i).v, r));
-        if calm.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
+        let is_calm = |i: &&u32| quiet[self.frag(**i).block.0 as usize] && !self.f.arrives_in(self.frag(**i).v, r);
+        if !frags.iter().any(|i| is_calm(&i)) || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
             return false;
         }
+        let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(is_calm);
         let calm_fixed = self.fixed_in(&calm, fixed);
-        let scratch = self.free_mask(&calm, &calm_fixed) & !self.f.kept().0;
-        if scratch == 0 {
+        let scratch = self.free_mask(&calm, &calm_fixed) & !M::Word::of(self.f.kept());
+        if scratch.is_none() {
             return false;
         }
         let r = self.choose(&calm, &calm_fixed, scratch);
@@ -819,28 +836,28 @@ impl<M: Machine> Colorer<'_, M> {
             return None;
         }
         self.exempt(frags, fixed, true);
-        let free: Vec<Bits> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
+        let free: Vec<M::Word> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
         self.exempt(frags, fixed, false);
         let hottest = frags.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max);
         let mut apart: Score = [0.0; MOST_REGS];
-        let mut some = 0;
+        let mut some = M::Word::NONE;
         for (&i, own) in frags.iter().zip(&free) {
-            some |= own;
+            some |= *own;
             for &(j, w) in self.links.at(i).iter().filter(|x| x.0 > i) {
                 if let Ok(k) = frags.binary_search_by_key(&(self.frag(j).start, self.frag(j).end, j), |&x| (self.frag(x).start, self.frag(x).end, x)) {
-                    RegSet(own ^ free[k]).iter().for_each(|r| apart[r.0 as usize] += w);
+                    (*own ^ free[k]).regs().for_each(|r| apart[r.0 as usize] += w);
                 }
             }
         }
-        let holds = |r: u8| frags.iter().zip(&free).all(|(&i, m)| m >> r & 1 != 0 || self.f.blocks[self.frag(i).block].freq <= hottest * RARE);
-        let cheap = RegSet(some).iter().filter(|r| apart[r.0 as usize] <= hottest * RARE && holds(r.0)).fold(0, |m, r| m | (1 as Bits) << r.0);
-        if cheap == 0 {
+        let holds = |r: u8| frags.iter().zip(&free).all(|(&i, m)| m.has(r) || self.f.blocks[self.frag(i).block].freq <= hottest * RARE);
+        let cheap = some.regs().filter(|r| apart[r.0 as usize] <= hottest * RARE && holds(r.0)).fold(M::Word::NONE, |m, r| m | M::Word::one(r.0));
+        if cheap.is_none() {
             return None;
         }
         let mut score: Score = [0.0; MOST_REGS];
         self.wishes(frags, fixed, |r, w| score[r as usize] += w);
         let r = self.best(&std::array::from_fn(|r| score[r] - 2.0 * apart[r]), cheap, self.arrival(frags));
-        let (near, rest): (Vec<(u32, Bits)>, Vec<(u32, Bits)>) = frags.iter().copied().zip(free).partition(|x| x.1 >> r.0 & 1 != 0);
+        let (near, rest): (Vec<(u32, M::Word)>, Vec<(u32, M::Word)>) = frags.iter().copied().zip(free).partition(|x| x.1.has(r.0));
         let [near, rest] = [near, rest].map(|l| l.into_iter().map(|x| x.0).collect::<Vec<u32>>());
         self.settle(&near, r);
         let rest_fixed = self.fixed_in(&rest, fixed);
@@ -853,9 +870,9 @@ impl<M: Machine> Colorer<'_, M> {
         if self.out.pieces.iter().any(|p| p.reg == r) || self.fixed.iter().any(|x| x.reg == r.0 && (x.frag == MEM || is_foreign(x.frag))) {
             return;
         }
-        let open = self.p.avail.minus(self.f.kept()).0;
-        let free = written.iter().fold(open, |m, &i| if m == 0 { 0 } else { m & self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end) });
-        if free == 0 {
+        let open = M::Word::of(self.p.avail.minus(self.f.kept()));
+        let free = written.iter().fold(open, |m, &i| if m.is_none() { m } else { m & self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end) });
+        if free.is_none() {
             return;
         }
         let mut score: Score = [0.0; MOST_REGS];
@@ -865,7 +882,7 @@ impl<M: Machine> Colorer<'_, M> {
             }
         }
         let known = self.out.used.union(self.clobbered);
-        RegSet(free).minus(known).iter().for_each(|r| score[r.0 as usize] -= NEW_TO_CALLERS);
+        (free & !M::Word::of(known)).regs().for_each(|r| score[r.0 as usize] -= NEW_TO_CALLERS);
         let to = self.best(&score, free, None);
         let gain = 2.0 * (written.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max).min(1.0) + self.room);
         if score[r.0 as usize] - score[to.0 as usize] >= gain {
@@ -873,7 +890,7 @@ impl<M: Machine> Colorer<'_, M> {
         }
         for &i in &written {
             let x = *self.frag(i);
-            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !(1 << r.0));
+            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !M::Word::one(r.0));
         }
         self.settle(&written, to);
         self.out.used = self.out.used.minus(RegSet(1 << r.0));
@@ -885,7 +902,7 @@ impl<M: Machine> Colorer<'_, M> {
 
     fn spread(&mut self, frags: &[u32], fixed: &[u32]) {
         self.exempt(frags, fixed, true);
-        let free: Vec<Bits> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
+        let free: Vec<M::Word> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
         self.exempt(frags, fixed, false);
         let place: FxHashMap<u32, u32> = frags.iter().zip(0..).map(|(i, k)| (*i, k)).collect();
         let mut fixed_of: Vec<(u32, u32)> = fixed.iter().map(|&k| (place[&self.fixed[k as usize].frag], k)).collect();
@@ -907,24 +924,24 @@ impl<M: Machine> Colorer<'_, M> {
             own.push(wishes);
         }
         let mut chosen = vec![UNSET; frags.len()];
-        let mut left = free.iter().filter(|m| **m != 0).count();
+        let mut left = free.iter().filter(|m| !m.is_none()).count();
         while left > 0 {
             let mut score: Score = [0.0; MOST_REGS];
-            let mut any = 0;
+            let mut any = M::Word::NONE;
             for k in (0..frags.len()).filter(|k| chosen[*k] == UNSET) {
                 any |= free[k];
-                RegSet(free[k]).iter().for_each(|r| score[r.0 as usize] += own[k][r.0 as usize]);
+                free[k].regs().for_each(|r| score[r.0 as usize] += own[k][r.0 as usize]);
             }
             for &(a, b, w) in &inner {
                 let (a, b) = (a as usize, b as usize);
-                let of = |k: usize| if chosen[k] == UNSET { free[k] } else { (1 as Bits) << chosen[k] };
+                let of = |k: usize| if chosen[k] == UNSET { free[k] } else { M::Word::one(chosen[k]) };
                 if chosen[a] == UNSET || chosen[b] == UNSET {
-                    RegSet(of(a) & of(b)).iter().for_each(|r| score[r.0 as usize] += w);
+                    (of(a) & of(b)).regs().for_each(|r| score[r.0 as usize] += w);
                 }
             }
             let r = self.best(&score, any, None);
             for k in 0..frags.len() {
-                if chosen[k] == UNSET && free[k] >> r.0 & 1 != 0 {
+                if chosen[k] == UNSET && free[k].has(r.0) {
                     chosen[k] = r.0;
                     left -= 1;
                 }
@@ -933,11 +950,11 @@ impl<M: Machine> Colorer<'_, M> {
         let around = Groups::new(frags.len(), inner.iter().flat_map(|&(a, b, w)| [(a, (b, w)), (b, (a, w))]));
         for _ in 0..TOUCHES {
             let mut same = true;
-            for k in (0..frags.len()).filter(|k| free[*k] != 0) {
+            for k in (0..frags.len()).filter(|k| !free[*k].is_none()) {
                 let mut score = own[k];
                 around.at(k as u32).iter().filter(|x| chosen[x.0 as usize] < UNSET).for_each(|x| score[chosen[x.0 as usize] as usize] += x.1);
                 let (mut best, mut most) = (chosen[k], score[chosen[k] as usize]);
-                for r in RegSet(free[k]).iter().filter(|r| !self.f.kept().has(*r) || self.out.used.has(*r)) {
+                for r in free[k].regs().filter(|r| !self.f.kept().has(*r) || self.out.used.has(*r)) {
                     if score[r.0 as usize] > most {
                         (best, most) = (r.0, score[r.0 as usize]);
                     }
@@ -977,22 +994,22 @@ impl<M: Machine> Colorer<'_, M> {
         for &j in &beside {
             let x = self.frag(j);
             let within = x.start.max(fr.start) - fr.start..x.end.min(fr.end) - fr.start;
-            by_others[within.start as usize..within.end as usize].iter_mut().for_each(|o| *o &= !(1 << self.out.reg[j as usize]));
+            by_others[within.start as usize..within.end as usize].iter_mut().for_each(|o| *o &= !M::Word::one(self.out.reg[j as usize]));
         }
         for x in fixed.iter().map(|k| &self.fixed[*k as usize]) {
-            (x.point..x.point + x.points as u32).filter(|q| (fr.start..fr.end).contains(q)).for_each(|q| by_others[(q - fr.start) as usize] &= !(1 << x.reg));
+            (x.point..x.point + x.points as u32).filter(|q| (fr.start..fr.end).contains(q)).for_each(|q| by_others[(q - fr.start) as usize] &= !M::Word::one(x.reg));
         }
-        let open = self.class_mask(i) & !self.halves_lost(i, fr.start, fr.end) & !by_others.iter().fold(0, |m, o| m | o);
+        let open = self.class_mask(i) & !self.halves_lost(i, fr.start, fr.end) & !by_others.iter().fold(M::Word::NONE, |m, o| m | *o);
         let mut own: Score = [0.0; MOST_REGS];
         self.wishes(&[i], fixed, |r, w| own[r as usize] += w);
         let mut best: (f32, u8, Vec<(u32, Reg)>) = (cost, UNSET, vec![]);
-        for r in RegSet(open).iter() {
+        for r in open.regs() {
             let mut lost = -own[r.0 as usize];
             let mut moved = vec![];
             for &j in beside.iter().filter(|j| self.out.reg[**j as usize] == r.0) {
                 let x = *self.frag(j);
                 let free = self.class_mask(j) & !self.busy_for(j, x.start, x.end);
-                if free == 0 {
+                if free.is_none() {
                     lost = f32::INFINITY;
                     break;
                 }
@@ -1012,7 +1029,7 @@ impl<M: Machine> Colorer<'_, M> {
         }
         for (j, to) in moved {
             let x = *self.frag(j);
-            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !(1 << reg));
+            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !M::Word::one(reg));
             self.settle(&[j], to);
         }
         self.settle(&[i], Reg(reg));
@@ -1032,7 +1049,7 @@ impl<M: Machine> Colorer<'_, M> {
             while p < fr.end {
                 let next = ((p | 1) + 1).min(fr.end);
                 let m = free & !self.busy_for(i, p, next);
-                if m == 0 {
+                if m.is_none() {
                     break;
                 }
                 free = m;
