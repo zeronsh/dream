@@ -265,3 +265,35 @@ fn groups_do_in_a_browser_what_they_do_on_a_processor() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn no_kernel_takes_more_instructions_on_an_amd_card_than_are_written_down() {
+    const DRIVER: &str = "/usr/share/vulkan/icd.d/radeon_icd.json";
+    const HEADER: &str = "/usr/include/vulkan/vulkan.h";
+    const WRITTEN: &str = include_str!("data/instructions_on_amd.txt");
+    if let Some(missing) = [DRIVER, HEADER].into_iter().find(|f| !Path::new(f).exists()) {
+        return foreign::skipped("the instructions on an AMD card", &format!("{missing} is not here"));
+    }
+    let dir = folder("groups-amd", &repository().join("bench/shaders/together"));
+    let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "table.dream", "-o", "table"]), "table");
+    let shaders: Vec<String> = built.lines().filter_map(|l| l.strip_prefix("global ")?.split_once(" x").map(|x| x.1.trim_end()).filter(|x| x.starts_with("03022307"))).enumerate().map(|(k, hex)| {
+        let name = format!("{k}.spv");
+        let code: Vec<u8> = (0..hex.len() / 2).map(|at| u8::from_str_radix(&hex[at * 2..][..2], 16).unwrap()).collect();
+        std::fs::write(dir.join(&name), code).unwrap();
+        name
+    }).collect();
+    std::fs::write(dir.join("instructions.c"), include_str!("data/instructions.c")).unwrap();
+    good(Command::new("cc").args(["-O1", "instructions.c", "-o", "instructions", "-lvulkan"]).current_dir(&dir).output().unwrap(), "instructions.c");
+    let mut count = Command::new(dir.join("instructions"));
+    count.args(&shaders).current_dir(&dir).env("VK_DRIVER_FILES", DRIVER).env("RADV_FORCE_FAMILY", "navi31").env("XDG_RUNTIME_DIR", &dir).env("MESA_SHADER_CACHE_DISABLE", "true");
+    let said = good(count.output().unwrap(), "instructions");
+    let ((card, now), (known, before)) = (said.split_once('\n').unwrap(), WRITTEN.split_once('\n').unwrap());
+    if card.split('-').next() != Some(known) {
+        return foreign::skipped("the instructions on an AMD card", &format!("they are written down for {known}, here is {card}"));
+    }
+    let numbers = |t: &str| t.lines().map(|l| l.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    let (now, before) = (numbers(now), numbers(before));
+    let more: Vec<String> = now.iter().zip(&before).enumerate().filter(|(_, (now, before))| now > before).map(|(k, (now, before))| format!("{}: {now} instead of {before}", dir.join(&shaders[k]).display())).collect();
+    assert!(more.is_empty() && now.len() == before.len(), "{} kernels, {} are written down\n{}\n{said}", now.len(), before.len(), more.join("\n"));
+}
