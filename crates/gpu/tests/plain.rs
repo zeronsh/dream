@@ -283,6 +283,26 @@ fn what_a_run_that_failed_left_is_no_place_to_read_from() {
     assert!(std::env::var_os("FUZZ_COUNT").is_some() || first == 0 || ran == 0 || stopped.load(Relaxed) > 20);
 }
 
+#[test]
+fn the_furthest_of_a_row_is_asked_for_alone() {
+    let (alone, all) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("rows", 1200, 120, &|seed| {
+        let before = common::rows::generate(seed);
+        let mut k = before.clone();
+        if seed % 3 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)? {
+            all.fetch_add(text.contains("atomic_store") as u64, Relaxed);
+            alone.fetch_add((text.contains("atomic_store") && !text.contains("max(")) as u64, Relaxed);
+        }
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {} ask for one place alone", alone.load(Relaxed), all.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || alone.load(Relaxed) * 2 > all.load(Relaxed));
+}
+
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
 const WOVEN_OF_THE_SAME_VALUES: [u64; 2] = [1229278, 1241555];
 const TELLS_THE_FIRST_OF_TWO_ASSERTIONS: [u64; 1] = [1443340];
