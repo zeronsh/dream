@@ -209,6 +209,13 @@ fn a_variable_that_two_closures_use_is_one_variable() {
     agrees("used_twice", seed, &[seed, number("DREAM_FUZZ", 120)]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn heaps_that_lie_in_frames_give_what_heaps_with_pages_of_their_own_give() {
+    let seed = seed_of_this_commit();
+    agrees("heaps_in_frames", seed, &[seed, number("DREAM_FUZZ", 24)]);
+}
+
 #[test]
 fn closures_that_are_kept_in_one_place_change_the_same_variable() {
     let seed = seed_of_this_commit();
