@@ -1,7 +1,7 @@
 use crate::ops::{Key, Ops, Proj};
 use crate::shared::Shared;
 use crate::term::{Arena, Op, T, int_bounds};
-use dream_base::{FxHashMap, StableHasher, Symbol, sym};
+use dream_base::{FxHashMap, StrongHasher, Symbol, sym};
 use dream_lower::KnownValue as Known;
 use dream_thir::reads::separately;
 use dream_thir::*;
@@ -93,12 +93,12 @@ fn size(k: &Known, left: usize) -> Option<usize> {
 }
 
 impl Table {
-    pub fn note(&self, h: &mut StableHasher) {
-        fn each(all: &[Known], h: &mut StableHasher) {
+    pub fn note(&self, h: &mut StrongHasher) {
+        fn each(all: &[Known], h: &mut StrongHasher) {
             h.u64(all.len() as u64);
             all.iter().for_each(|k| note(k, h));
         }
-        fn note(k: &Known, h: &mut StableHasher) {
+        fn note(k: &Known, h: &mut StrongHasher) {
             match k {
                 Known::Int(v) => _ = h.u32(0).u64(*v as u64).u64((*v >> 64) as u64),
                 Known::Bool(b) => _ = h.u32(1 + *b as u32),

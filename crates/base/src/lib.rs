@@ -24,6 +24,7 @@ pub mod progress;
 pub mod sha256;
 pub mod slots;
 pub mod source;
+pub mod strong;
 pub mod symbol;
 pub mod system;
 pub mod token;
@@ -37,6 +38,7 @@ pub const SYSTEMS: [&str; 9] = ["linux", "android", "macos", "ios", "windows", "
 
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
+pub use strong::StrongHasher;
 pub use index::{BitSet, IndexVec, List, Pool};
 pub use map::Mapping;
 pub use slots::{Opened, Slots};

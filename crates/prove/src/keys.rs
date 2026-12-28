@@ -1,7 +1,7 @@
 use crate::shared::{FnInfo, Several, Shared};
 use crate::visit::children;
 use dream_sema::resolve;
-use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, StrongHasher, Symbol, par::par_map};
 use dream_thir::reads::{Read, Reads, What, note, separately, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
@@ -29,7 +29,7 @@ const KINDS: u64 = 3;
 
 pub struct ByPath<'a> {
     paths: &'a [Hash128],
-    defs: OnceLock<FxHashMap<u64, DefId>>,
+    defs: OnceLock<Option<FxHashMap<u64, DefId>>>,
 }
 impl<'a> ByPath<'a> {
     pub fn new(sh: &'a Shared, closures: &'a Closures) -> ByPath<'a> {
@@ -59,7 +59,11 @@ impl<'a> ByPath<'a> {
             return Some((None, data));
         }
         let (all, data) = data.split_at_checked(count as usize * 8)?;
-        let defs = self.defs.get_or_init(|| self.paths.iter().enumerate().map(|(i, p)| (p.0 & !KINDS, DefId(i as u32))).collect());
+        let apart = || {
+            let defs: FxHashMap<u64, DefId> = self.paths.iter().enumerate().map(|(i, p)| (p.0 & !KINDS, DefId(i as u32))).collect();
+            (defs.len() == self.paths.len()).then_some(defs)
+        };
+        let defs = self.defs.get_or_init(apart).as_ref()?;
         let one = |x: &[u8]| {
             let x = u64::from_le_bytes(x.try_into().unwrap());
             let d = *defs.get(&(x & !KINDS))?;
@@ -117,13 +121,14 @@ struct Keys<'a, 'p> {
     paths: Cow<'a, [Hash128]>,
     types: Slots<Shape>,
 }
-const LATELY: usize = 32;
+const LATELY: usize = 16;
 
 struct Digest<'a, 'p> {
     keys: &'a Keys<'a, 'p>,
-    h: StableHasher,
+    h: StrongHasher,
     mentions: Vec<DefId>,
     lately: [Ty; LATELY],
+    met: usize,
 }
 
 fn names_alone(p: &Program) -> FxHashMap<Symbol, Symbol> {
@@ -140,33 +145,48 @@ fn names_alone(p: &Program) -> FxHashMap<Symbol, Symbol> {
     outermost.iter().filter_map(alone).collect()
 }
 
-fn paths(p: &Program) -> Vec<Hash128> {
-    let mut twins: FxHashMap<(DefId, Symbol, DefKind), u32> = FxHashMap::default();
-    let own_name = names_alone(p);
-    let steps: Vec<Hash128> = p
-        .defs
-        .iter()
-        .map(|d| {
-            let twin = twins.entry((d.parent, d.name, d.kind)).or_default();
-            *twin += 1;
-            let name = if d.parent.is_none() { own_name.get(&d.name).copied().unwrap_or(d.name) } else { d.name };
-            StableHasher::default().u32(d.kind as u32).u64(name.stable_hash()).u32(*twin).finish()
-        })
-        .collect();
-    let path = |mut d: DefId| {
-        let mut h = StableHasher::default();
-        while d.is_some() {
-            h.hash(steps[d.0 as usize]);
-            d = p.defs[d].parent;
+struct Paths<'p> {
+    p: &'p Program,
+    twins: Vec<u32>,
+    alone: FxHashMap<Symbol, Symbol>,
+    made: Vec<Hash128>,
+}
+impl Paths<'_> {
+    fn of(&mut self, d: DefId) -> Hash128 {
+        if d.is_none() {
+            return Hash128::default();
         }
-        h.finish()
+        if self.made[d.0 as usize] != Hash128::default() {
+            return self.made[d.0 as usize];
+        }
+        let def = &self.p.defs[d];
+        let (above, twin) = (self.of(def.parent), self.twins[d.0 as usize]);
+        let made = if self.p.std_is_built_in && self.p.is_std(d) {
+            StableHasher::default().hash(above).u32(def.kind as u32).u64(def.name.stable_hash()).u32(twin).finish()
+        } else {
+            let name = if def.parent.is_none() { self.alone.get(&def.name).copied().unwrap_or(def.name) } else { def.name };
+            StrongHasher::default().hash(above).u32(def.kind as u32).str(name.as_str()).u32(twin).finish()
+        };
+        self.made[d.0 as usize] = made;
+        made
+    }
+}
+
+fn paths(p: &Program) -> Vec<Hash128> {
+    let mut met: FxHashMap<(DefId, Symbol, DefKind), u32> = FxHashMap::default();
+    let number = |d: &Def| {
+        let twin = met.entry((d.parent, d.name, d.kind)).or_default();
+        *twin += 1;
+        *twin
     };
-    (0..p.defs.len()).map(|d| path(DefId(d as u32))).collect()
+    let mut paths = Paths { p, twins: p.defs.iter().map(number).collect(), alone: names_alone(p), made: vec![Hash128::default(); p.defs.len()] };
+    (0..p.defs.len()).for_each(|d| _ = paths.of(DefId(d as u32)));
+    paths.made
 }
 
 impl<'a, 'p> Keys<'a, 'p> {
     fn digest(&'a self) -> Digest<'a, 'p> {
-        Digest { keys: self, h: StableHasher::default(), mentions: vec![], lately: [Ty::ERROR; LATELY] }
+        Digest { keys: self, h: StrongHasher::default(), mentions: vec![], lately: [Ty::ERROR; LATELY], met: 0 }
     }
     fn shape(&'a self, t: Ty) -> Cow<'a, Shape> {
         let new = || {
@@ -243,8 +263,11 @@ impl<'a, 'p> Keys<'a, 'p> {
         }
         if let Some(t) = p.traits.get(&def) {
             d.generics(&t.generics);
+            d.n(t.supers.len() as u32);
             t.supers.iter().for_each(|s| d.bound(s));
+            d.n(t.assoc.len() as u32);
             t.assoc.iter().for_each(|s| d.sym(*s));
+            d.n(t.promises.len() as u32);
             t.promises.iter().for_each(|b| {
                 d.sym(b.0);
                 d.bound(&b.1);
@@ -404,13 +427,13 @@ fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(N
     let alone: Vec<Alone> = par_map(nodes.len(), 64, |i| {
         let (n, at) = nodes[i];
         let Own { hash, impls, .. } = &own[at as usize].1;
-        let met = impls.iter().filter(|i| with_all_implementations && sh.meets(**i)).map(|i| StableHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
+        let met = impls.iter().filter(|i| with_all_implementations && sh.meets(**i)).map(|i| StrongHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
         if !sh.p.fns.contains_key(&n.0) || is_fixed(sh, n.0) {
             return Alone { hash: *hash, met };
         }
         let info = sh.info(n.0);
         let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7 | (info.steps as u32) << 8 | (info.steady_in_all as u32) << 9;
-        Alone { hash: StableHasher::default().hash(*hash).u32(known).finish(), met }
+        Alone { hash: Hash128(hash.0 ^ known as u64, hash.1), met }
     });
     const CLOSED: u32 = u32::MAX;
     let mut low = vec![0u32; nodes.len()];
@@ -452,12 +475,16 @@ fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(N
                 }
                 parts.sort_unstable();
                 parts.dedup();
-                let mut h = StableHasher::default();
+                let mut h = StrongHasher::default();
                 parts.iter().for_each(|p| _ = h.hash(*p));
                 let all = h.finish();
+                if let [one] = group[..] {
+                    (low[one as usize], closed[one as usize]) = (CLOSED, all);
+                    continue;
+                }
                 for g in group.iter().map(|g| *g as usize) {
                     low[g] = CLOSED;
-                    closed[g] = StableHasher::default().hash(all).hash(alone[g].hash).finish();
+                    closed[g] = StrongHasher::default().hash(all).hash(alone[g].hash).finish();
                 }
             }
         }
@@ -587,15 +614,15 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
     let mut hashes = vec![(Hash128::default(), Hash128::default()); roots.len()];
     for ((w, home), all) in &groups {
         let sh = worlds[*w as usize].sh;
-        let settings = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost as u64) << 2 | ((dream_base::word::bits() == 32) as u64) << 62).finish();
-        let mut around = StableHasher::default();
+        let settings = StrongHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost as u64) << 2 | ((dream_base::word::bits() == 32) as u64) << 62).finish();
+        let mut around = StrongHasher::default();
         let is_around = |of: &Option<u32>| p.homes.is_empty() || of.is_none_or(|m| p.worlds.is_of_std(m) || home.is_none_or(|h| p.worlds.met_by(h as usize).contains(m as usize)));
         impls.iter().zip(&homes).filter(|(_, of)| is_around(of)).for_each(|(i, _)| _ = around.hash(i.1));
         let around = around.finish();
         for i in all {
             let at = starts[*i].1 as usize;
-            let of_course = for_courses.get(*w as usize).map(|c| StableHasher::default().hash(settings).hash(c[at]).finish());
-            hashes[*i] = (StableHasher::default().hash(settings).hash(around).hash(closed[*w as usize][at]).finish(), of_course.unwrap_or_default());
+            let of_course = for_courses.get(*w as usize).map(|c| StrongHasher::default().hash(settings).hash(c[at]).finish());
+            hashes[*i] = (StrongHasher::default().hash(settings).hash(around).hash(closed[*w as usize][at]).finish(), of_course.unwrap_or_default());
         }
     }
     let lead_there: Vec<BitSet> = par_map(if there.is_empty() { 0 } else { worlds.len() }, 1, |w| worlds[w].what_leads(there));
@@ -620,7 +647,7 @@ impl Digest<'_, '_> {
         self.h.u64(v as u64).u64((v >> 64) as u64);
     }
     fn sym(&mut self, s: Symbol) {
-        self.h.u64(s.stable_hash());
+        self.h.str(s.as_str());
     }
     fn def(&mut self, d: DefId) {
         if d.is_none() {
@@ -633,11 +660,15 @@ impl Digest<'_, '_> {
         self.h.hash(self.keys.paths.get(d.0 as usize).copied().unwrap_or_default());
     }
     fn ty(&mut self, t: Ty) {
-        let s = self.keys.shape(t);
-        self.h.hash(s.0);
-        if std::mem::replace(&mut self.lately[t.place() % LATELY], t) != t {
-            self.mentions.extend_from_slice(&s.1);
+        if let Some(at) = self.lately[..self.met.min(LATELY)].iter().position(|l| *l == t) {
+            return self.n(at as u32);
         }
+        let s = self.keys.shape(t);
+        self.n(LATELY as u32);
+        self.h.hash(s.0);
+        self.mentions.extend_from_slice(&s.1);
+        self.lately[self.met % LATELY] = t;
+        self.met += 1;
     }
     fn tys(&mut self, ts: &[Ty]) {
         self.n(ts.len() as u32);
@@ -693,7 +724,9 @@ impl Digest<'_, '_> {
                 self.ty(f.ret);
                 self.tys(f.needs);
                 self.tys(f.fails);
+                self.n(f.from.len() as u32);
                 f.from.iter().for_each(|c| self.ids(&[c.into, c.from]));
+                self.n(f.like.is_some() as u32);
                 if f.like.is_some() {
                     self.applied(23, f.like, &[]);
                 }
@@ -753,7 +786,7 @@ impl Digest<'_, '_> {
     fn implementation(&mut self, i: &Impl) {
         self.generics(&i.generics);
         match i.of {
-            ImplOf::Inherent => self.n(0),
+            ImplOf::Inherent => self.n(2),
             ImplOf::Trait(t) => self.bound(&t),
             ImplOf::Service(d, ts) => self.applied(1, d, ts),
         }
@@ -761,9 +794,13 @@ impl Digest<'_, '_> {
         let mut ms: Vec<(Symbol, DefId)> = i.methods.iter().map(|m| (*m.0, *m.1)).collect();
         ms.sort_by_key(|m| m.1);
         match i.of {
-            ImplOf::Inherent => ms.iter().for_each(|m| self.path(m.1)),
+            ImplOf::Inherent => {
+                self.n(ms.len() as u32);
+                ms.iter().for_each(|m| self.path(m.1));
+            }
             _ => self.methods(&ms),
         }
+        self.n(i.assoc.len() as u32);
         for (s, t) in &i.assoc {
             self.sym(*s);
             self.ty(*t);
@@ -780,6 +817,7 @@ impl Digest<'_, '_> {
         s.generator.iter().for_each(|t| self.ty(*t));
         self.tys(&s.needs);
         self.tys(&s.fails);
+        self.n(s.from.len() as u32);
         s.from.iter().for_each(|c| self.ids(&[c.into, c.from]));
         self.n(s.callbacks.0 as u32);
         self.n(s.intrinsic.map_or(u32::MAX, |i| i as u32));
@@ -788,6 +826,7 @@ impl Digest<'_, '_> {
 
     fn contracts(&mut self, b: &Body) {
         self.n(b.requires.len() as u32 * 2 | !b.raw_requires.is_empty() as u32);
+        self.n(b.ensures.len() as u32);
         let mut stack: Vec<ExprId> = b.requires.iter().chain(&b.ensures).copied().collect();
         let mut seen = FxHashSet::default();
         while let Some(e) = stack.pop() {
@@ -797,6 +836,7 @@ impl Digest<'_, '_> {
                 children(b, e, &mut |c| stack.push(c));
             }
         }
+        self.n(u32::MAX);
         if !seen.is_empty() {
             self.frame(b);
             self.patterns(b);
@@ -804,7 +844,7 @@ impl Digest<'_, '_> {
     }
     fn body(&mut self, b: &Body) {
         self.frame(b);
-        for l in [&b.requires, &b.ensures] {
+        for l in [&b.requires, &b.ensures, &b.raw_requires, &b.raw_ensures] {
             self.n(l.len() as u32);
             l.iter().for_each(|e| self.n(e.0));
         }
@@ -825,6 +865,7 @@ impl Digest<'_, '_> {
                 LocalKind::Quant => self.n(8),
             }
         }
+        self.n(b.closures.len() as u32);
         for c in b.closures.iter() {
             self.n(c.kind as u32);
             self.n(c.params.len() as u32);
@@ -838,6 +879,7 @@ impl Digest<'_, '_> {
                 self.ids(&[x.local.0, x.mode as u32]);
                 self.ty(x.ty);
             }
+            self.n(c.copies.len() as u32);
             for x in &c.copies {
                 self.ids(&[x.0.0, x.1.0]);
             }
@@ -931,8 +973,12 @@ impl Digest<'_, '_> {
                 self.n(b.interp[parts].len() as u32);
                 for p in &b.interp[parts] {
                     match *p {
-                        InterpPart::Lit(s) => self.sym(s),
+                        InterpPart::Lit(s) => {
+                            self.n(0);
+                            self.sym(s);
+                        }
                         InterpPart::Expr { value, spec, method } => {
+                            self.n(1);
                             self.n(value.0);
                             self.sym(spec);
                             self.callee(method);

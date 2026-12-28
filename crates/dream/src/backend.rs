@@ -169,9 +169,7 @@ fn tuned_for(target: Target, cpu: &Cpu, small: bool) -> u64 {
 
 fn cached(module: &Module, id: FuncId, f: &Function, tuned_for: u64, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce() -> Code) -> Code {
     let Some(store) = store else { return generate() };
-    let given = &module.decls[id].given;
-    let configuration = if given.is_empty() { tuned_for } else { StableHasher::default().u64(tuned_for).bytes(given).finish().0 };
-    let key = FunctionKey::new(module, f, configuration, |callee| clobbers(callee).unwrap_or(u64::MAX));
+    let key = FunctionKey::new(module, f, tuned_for, &module.decls[id].given, |callee| clobbers(callee).unwrap_or(u64::MAX));
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
         return code;
     }

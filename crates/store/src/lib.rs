@@ -18,9 +18,7 @@ pub enum Kind {
 }
 
 pub fn key(kind: Kind, content: Hash128) -> Hash128 {
-    let mut h = StableHasher::default();
-    h.u64(kind as u64).hash(content);
-    h.finish()
+    Hash128(content.0 ^ kind as u64, content.1)
 }
 
 pub fn compiler_identity() -> Option<Hash128> {

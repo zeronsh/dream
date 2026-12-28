@@ -1,10 +1,10 @@
 use crate::{Kind, key};
-use dream_base::{FxHashMap, Hash128, Span, StableHasher};
+use dream_base::{FxHashMap, Hash128, Span, StrongHasher};
 use dream_ir::{BlockData, Callee, FuncAttrs, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
 use dream_x64::obj::{Code, End, Endings, Height, Jump, Reloc, RelocKind, RelocTarget};
 use std::hash::{Hash, Hasher};
 
-struct Words(StableHasher);
+struct Words(StrongHasher);
 impl Hasher for Words {
     fn write(&mut self, bytes: &[u8]) {
         self.0.bytes(bytes);
@@ -141,11 +141,12 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
 }
 
 impl FunctionKey {
-    pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
+    pub fn new(module: &Module, f: &Function, configuration: u64, given: &[u8], callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
         let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
         let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, grows: _, align_log2, block: _, laws: _ } = *attrs;
-        let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
+        let mut d = Describe { module, callee_facts, out: Words(StrongHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
         d.out.write_u64(configuration);
+        d.out.write(given);
         sig.hash(&mut d.out);
         d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7 | (small as u64) << 10 | (align_log2 as u64) << 16);
         for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
@@ -345,7 +346,7 @@ entry @main
 ";
 
     fn main_key(m: &Module) -> FunctionKey {
-        FunctionKey::new(m, m.bodies[m.find("main").unwrap()].as_ref().unwrap(), 0, |_| 0)
+        FunctionKey::new(m, m.bodies[m.find("main").unwrap()].as_ref().unwrap(), 0, &[], |_| 0)
     }
 
     #[test]
@@ -366,7 +367,7 @@ entry @main
         assert_ne!(spread, same);
         m.bodies[id].as_mut().unwrap().spans.iter_mut().for_each(|s| *s = Span::new(s.lo + 100, s.hi + 100));
         assert_eq!(main_key(&m).key, spread);
-        let with_facts = FunctionKey::new(&m, m.bodies[id].as_ref().unwrap(), 0, |_| 1);
+        let with_facts = FunctionKey::new(&m, m.bodies[id].as_ref().unwrap(), 0, &[], |_| 1);
         assert_ne!(with_facts.key, spread);
     }
 
