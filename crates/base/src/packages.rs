@@ -295,7 +295,15 @@ impl Packages {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).flat_map(Package::stamps).collect()
     }
     pub fn lists_the_same(&self, other: &Packages) -> bool {
-        (&self.name, &self.uses, self.gives_back, &self.programs, self.members.len()) == (&other.name, &other.uses, other.gives_back, &other.programs, other.members.len()) && self.members.iter().zip(&other.members).all(|(a, b)| a.is_the_same(b))
+        self.lists_alike(other, Package::is_at_the_place_of)
+    }
+    pub fn move_to(&mut self, mut now: Packages) -> bool {
+        let is_alike = self.lists_alike(&now, Package::is_the_same_elsewhere) && self.own.is_the_same_elsewhere(&now.own);
+        self.stamps = now.stamps;
+        is_alike && self.own.move_to(&mut now.own) && self.members.iter_mut().zip(&mut now.members).all(|(m, now)| m.files.move_to(&mut now.files))
+    }
+    fn lists_alike(&self, other: &Packages, is_there: fn(&Package, &Package) -> bool) -> bool {
+        (&self.name, &self.uses, self.gives_back, &self.programs, self.members.len()) == (&other.name, &other.uses, other.gives_back, &other.programs, other.members.len()) && self.members.iter().zip(&other.members).all(|(a, b)| a.is_the_same(b, is_there))
     }
     pub fn forget_contents(&self) {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).for_each(Package::forget_contents);
@@ -303,9 +311,9 @@ impl Packages {
 }
 
 impl Member {
-    fn is_the_same(&self, other: &Member) -> bool {
+    fn is_the_same(&self, other: &Member, is_there: fn(&Package, &Package) -> bool) -> bool {
         let known = |m: &Member| [&m.name, &m.global, &m.version, &m.from, m.sources].map(str::to_owned);
-        known(self) == known(other) && (&self.uses, &self.public, &self.accepted) == (&other.uses, &other.public, &other.accepted) && self.files.is_at_the_place_of(&other.files) && (self.is_ours, self.is_chosen, self.gives_back, self.is_experimental, self.is_vouched_for, &self.program) == (other.is_ours, other.is_chosen, other.gives_back, other.is_experimental, other.is_vouched_for, &other.program)
+        known(self) == known(other) && (&self.uses, &self.public, &self.accepted) == (&other.uses, &other.public, &other.accepted) && is_there(&self.files, &other.files) && (self.is_ours, self.is_chosen, self.gives_back, self.is_experimental, self.is_vouched_for, &self.program) == (other.is_ours, other.is_chosen, other.gives_back, other.is_experimental, other.is_vouched_for, &other.program)
     }
     pub fn shows(&self, module: &str) -> bool {
         if self.program.is_some() {

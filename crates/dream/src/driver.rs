@@ -468,7 +468,14 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let mut library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     timings.note(library.missed.take());
     let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
-    let place = library.made.zip(build_key).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let state_key = || {
+        let of_user = project.states(o).filter(|d| cached::are_of_user(d));
+        match of_user.and_then(|_| cached::within(&project.directory)) {
+            Some(here) => fingerprint::key_from(o, &here, &project.file, &output).map(asks_for),
+            None => build_key,
+        }
+    };
+    let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made)).map(|p| p.or_of_other_trees(&files));
     let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -501,6 +508,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
             Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
             Loading::State(state) => {
                 std::mem::forget(library);
+                if state.is_from_elsewhere && !timings.phase("move", || rebuild::move_here(&project, &texts, state)) {
+                    return Err(process::start_over(WHOLE_BUILD));
+                }
                 ledgers.extend(proofs::Trailed::new(o, &project, &state.loaded.sources).files);
                 let read = stamps_of(&ledgers);
                 let mut stamps = vec![];

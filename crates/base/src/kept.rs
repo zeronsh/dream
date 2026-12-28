@@ -39,8 +39,9 @@ struct Header {
     near: usize,
     seed: u64,
     is_tight: u64,
+    roots: Hash128,
 }
-const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0, is_tight: 0 };
+const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0, is_tight: 0, roots: Hash128(0, 0) };
 
 const TIGHT: u16 = 1 << 15;
 
@@ -163,7 +164,7 @@ fn write_rest(file: &File, header: Header, table: u64, turns: &[Turn], changed: 
     Ok(near)
 }
 
-pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Written> {
+pub fn write_state(file: &File, belongs: &Belongs, roots: Hash128, root: usize) -> Result<Written> {
     assert!(Zone::of(root as *const u8) == Zone::Kept, "the state is outside the image");
     within(Zone::System, || {
         let original = ORIGINAL.get().ok_or(Error::other("std was not read from an image"))?;
@@ -215,7 +216,7 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
         })?;
         let mut turns: Vec<Turn> = parts.into_iter().flatten().collect();
         turns.sort_unstable_by_key(|t| t.first);
-        let header = Header { magic: MAGIC, identity: belongs.identity, library: belongs.library, key: belongs.key, boot: boot_identity(), root, kept, seed, ..NO_HEADER };
+        let header = Header { magic: MAGIC, identity: belongs.identity, library: belongs.library, key: belongs.key, boot: boot_identity(), root, kept, seed, roots, ..NO_HEADER };
         let near = write_rest(file, header, end.into_inner(), &turns, &changed)?;
         Ok(Written { near_at: near, layout: Layout { kept, changed } })
     })
@@ -270,6 +271,14 @@ impl Written {
 pub enum Form {
     Fast,
     Tight,
+}
+
+pub fn begins_alike(file: &File, belongs: &Belongs, roots: Hash128) -> bool {
+    read(file, 0, NO_HEADER).is_ok_and(|h: Header| h.magic == MAGIC && (h.identity, h.library, h.key, h.roots) == (belongs.identity, belongs.library, belongs.key, roots))
+}
+
+pub fn is_of_this_boot(file: &File) -> bool {
+    read(file, 0, NO_HEADER).is_ok_and(|h: Header| h.magic == MAGIC && h.boot == boot_identity())
 }
 
 pub fn form_of(file: &File) -> Option<Form> {

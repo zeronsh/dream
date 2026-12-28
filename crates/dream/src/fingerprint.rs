@@ -12,6 +12,10 @@ use std::time::Duration;
 const ASKED_OF_THE_SYSTEM: [&str; 11] = ["DREAM_STD", "DREAM_PACKAGES", "DREAM_SEARCH_PROOFS", "DREAM_SKIP_PASS", "DREAM_OPT_LEVEL", "DREAM_CPU", "DREAM_VERIFY", "DREAM_PRINT_AFTER", "DREAM_PRINT_FUNC", "DREAM_TIME_PASSES", "SDKROOT"];
 
 pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
+    key_from(o, &std::env::current_dir().ok()?, root, output)
+}
+
+pub fn key_from(o: &Options, here: &Path, root: &Path, output: &Path) -> Option<Hash128> {
     let Options {
         command, engine, cpu, target, library_path, rpath, debug_info,
         strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, no_assume, locked, accept, of_packages, exports_of_std,
@@ -29,7 +33,7 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     for folder in library_path.iter().map(|p| p.as_os_str()).chain(rpath.iter().map(OsStr::new)) {
         h.bytes(folder.as_encoded_bytes());
     }
-    for path in [std::env::current_dir().ok()?.as_path(), root, output] {
+    for path in [here, root, output] {
         h.bytes(path.as_os_str().as_encoded_bytes());
     }
     for name in ASKED_OF_THE_SYSTEM {

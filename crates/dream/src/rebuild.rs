@@ -57,13 +57,19 @@ struct Changed {
     unread: Option<Arc<Unread>>,
 }
 
-fn listed_alike(job: &Job, before: &Packages) -> Option<Packages> {
-    let root = &job.project.modules_root;
-    let now = match job.project.merged() {
-        Some(m) => packages::merged(m, Access::Look, job.texts),
-        None => packages::open(package_of(root), root, &before.roots, Package::default(), Access::Look),
+fn listed_now(project: &Project, texts: &Texts, before: &Packages, own: Package) -> Option<Packages> {
+    let root = &project.modules_root;
+    let now = match project.merged() {
+        Some(m) => packages::merged(m, Access::Look, texts),
+        None => packages::open(package_of(root), root, &before.roots, own, Access::Look),
     };
-    now.ok().filter(|now| now.lists_the_same(before))
+    now.ok()
+}
+
+pub fn move_here(project: &Project, texts: &Texts, state: &mut State) -> bool {
+    let sources = &mut state.loaded.sources;
+    let own = Package::new(package_of(&project.modules_root), std::iter::empty());
+    listed_now(project, texts, &sources.packages, own).is_some_and(|now| Arc::get_mut(&mut sources.packages).is_some_and(|p| p.move_to(now)))
 }
 
 fn is_named_otherwise(file: &Path) -> bool {
@@ -75,11 +81,12 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     let packages = &state.loaded.sources.packages;
     let (read, of_descriptions) = (packages.read_while_compiling(), packages.stamps_of_descriptions());
     let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
-    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) || of_descriptions.iter().any(is_given) {
+    let has_changed = |s: &Stamp| if state.is_from_elsewhere { !s.is_current() } else { state.may_have_changed(s) };
+    if read.iter().any(|s| has_changed(s) || is_given(s)) || of_descriptions.iter().any(is_given) {
         return None;
     }
     if of_descriptions.iter().any(|s| state.may_have_changed(s)) {
-        packages.take_stamps_of(listed_alike(job, packages)?);
+        packages.take_stamps_of(listed_now(job.project, job.texts, packages, Package::default()).filter(|now| now.lists_the_same(packages))?);
     }
     if state.is_partly_read {
         return changed_views(state, job, stamps);

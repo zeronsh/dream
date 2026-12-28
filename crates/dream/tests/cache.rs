@@ -272,6 +272,56 @@ fn a_build_that_is_stopped_in_the_middle_leaves_nothing_wrong_to_others() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_new_tree_begins_with_the_state_of_another_and_keeps_one_when_it_is_edited() {
+    let t = Trees::new("begun-elsewhere");
+    let settled = || states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+    let description = "[dependencies]\npart = { path = \"part\" }\n";
+    let of_part = "[package]\nname = \"part\"\nversion = \"1.0.0\"\n";
+    let main = |by: u32| format!("use aside\nuse part.piece\nuse part.inner\n\nfn main() needs Out {{ Out.println(\"{{piece({by})}} {{aside.note()}} {{inner()}}\") }}\n");
+    let reads = |name: &str, file: &str| format!("pub fn {name}() -> str {{ file_text! {{ \"{file}\" }} }}\n");
+    let part = |by: u32| format!("pub fn piece(n: u32) -> u32 {{ n % 1000 + {by} }}\n\npub fn other(n: u32) -> u32 {{ piece(n) }}\n{}", reads("inner", "note.txt"));
+    let write = |tree: &str, file: &str, text: &str| {
+        let at = t.root.join(tree).join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    let notes = ["note.txt", "other.txt", "part/note.txt"].map(|file| (file, file));
+    let fill = |tree: &str| notes.iter().chain(&[("dream.toml", description), ("part/dream.toml", of_part), ("part/src/part.dream", &part(1)), ("aside.dream", &reads("note", "note.txt")), ("main.dream", &main(1))]).for_each(|(file, text)| write(tree, file, text));
+    let is_begun = |tree: &str, how: &str| {
+        let (made, said) = t.built(tree, &[how, "--time"]);
+        assert!(made == t.built(tree, &[how, "--no-cache"]).0, "{tree} {how}");
+        said.contains("\ncompare ")
+    };
+    for how in ["--debug", "--release"] {
+        let [first, same, edited, later, other, noted, part_noted, reader] = ["first", "same", "edited", "later", "other", "noted", "part-noted", "reader"].map(|name| format!("{name}{how}"));
+        let begun = |tree: &str| {
+            std::thread::sleep(SETTLED);
+            let is_begun = is_begun(tree, how);
+            settled();
+            (is_begun, t.states(tree).len())
+        };
+        [&first, &same, &edited, &later, &other, &noted, &part_noted, &reader].iter().for_each(|tree| fill(tree));
+        write(&edited, "part/src/part.dream", &part(2));
+        write(&other, "main.dream", &main(2));
+        write(&noted, "note.txt", "another note");
+        write(&part_noted, "part/note.txt", "another note");
+        write(&reader, "aside.dream", &reads("note", "other.txt"));
+        assert_eq!(begun(&first), (false, 1), "{how}: nothing is there to begin with");
+        assert_eq!([begun(&same), begun(&same)], [(true, 0); 2], "{how}: an equal tree keeps nothing");
+        std::fs::remove_dir_all(t.root.join(&first)).unwrap();
+        assert_eq!(begun(&later), (true, 0), "{how}: what a tree left that is gone serves others for a day");
+        assert_eq!(begun(&edited), (true, 1), "{how}: a tree somebody works on has a state of its own");
+        write(&edited, "part/src/part.dream", &part(3));
+        assert_eq!(begun(&edited), (true, 1), "{how}: and goes on with it");
+        assert_eq!(begun(&other), (false, 1), "{how}: a program that begins otherwise is not taken for the same one");
+        assert_eq!([begun(&noted), begun(&part_noted)], [(false, 1); 2], "{how}: a file that was read while compiling holds something else here");
+        assert_eq!(begun(&reader).1, 1, "{how}: a file is read from this tree");
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn states_of_all_projects_have_one_limit_and_go_with_their_project() {
     const WEEK: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60 + 60);
     let t = Trees::new("states-of-all");
@@ -300,7 +350,8 @@ fn states_of_all_projects_have_one_limit_and_go_with_their_project() {
     t.built("last", &["--debug"]);
     settled();
     assert_eq!(names.map(|tree| t.states(tree).len()), [1, 0, 1, 1]);
-    t.states("gone").iter().for_each(|s| std::fs::File::open(s).unwrap().set_modified(std::time::SystemTime::now() - WEEK / 3).unwrap());
+    std::fs::write(t.folder_of_states("used").unwrap().join("state-of-another-boot"), "x").unwrap();
+    ["gone", "used"].iter().flat_map(|tree| t.states(tree)).for_each(|s| std::fs::File::open(s).unwrap().set_modified(std::time::SystemTime::now() - WEEK / 3).unwrap());
     t.write("last", &pieces(3, 7));
     t.states("last").iter().for_each(|s| std::fs::remove_file(s).unwrap());
     t.built("last", &["--debug"]);
@@ -316,7 +367,7 @@ fn states_of_all_projects_have_one_limit_and_go_with_their_project() {
 #[test]
 fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
     let t = Trees::new("cleaned-for-the-user");
-    ["one", "two"].iter().for_each(|tree| t.write(tree, &pieces(0, 2)));
+    ["one", "two"].iter().enumerate().for_each(|(i, tree)| t.write(tree, &pieces(i, 2)));
     let clean = |more: &[&str]| {
         let o = Command::new(env!("CARGO_BIN_EXE_dream")).arg("clean").args(more).current_dir(&t.root).env("XDG_CACHE_HOME", t.root.join("cache")).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

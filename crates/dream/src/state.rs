@@ -1,4 +1,4 @@
-use crate::cached::{STATE, make_room};
+use crate::cached::{STATE, are_of_user, make_room, of_other_trees};
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
 use crate::foreign;
@@ -6,7 +6,7 @@ use crate::outline::Outline;
 use crate::process::{go_on_apart, start_beside};
 use crate::rebuild::{Pretended, Typical};
 use dream_base::alloc::with_room;
-use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
+use dream_base::{Diag, FxHashSet, Hash128, StrongHasher, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
 use dream_base::system::{FORKS, Facts, is_own, own_files};
@@ -76,6 +76,7 @@ pub struct State {
     pub given: Vec<PathBuf>,
     pub trails: Hash128,
     pub read: Option<Read>,
+    pub is_from_elsewhere: bool,
 }
 
 pub struct Read {
@@ -187,7 +188,11 @@ impl State {
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
         let not_checked = loaded.sources.unread.not_checked;
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read, is_from_elsewhere: false }
+    }
+    fn begins_with(&self) -> Hash128 {
+        let text = self.roots.first().and_then(|(path, _)| self.loaded.sources.files.iter().find(|f| f.path == *path)).map(|f| &*f.text);
+        begins_with(&self.roots, text.unwrap_or_default())
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
@@ -220,8 +225,8 @@ impl State {
         if self.is_broken { "" } else { SUCCESS }
     }
     pub fn is_far(&self, now: Duration, succeeded: bool) -> bool {
-        let pays = now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
-        let is_far = self.edited.items > MANY_ITEMS || self.edited.bytes > MANY_BYTES;
+        let pays = self.is_from_elsewhere || now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
+        let is_far = self.edited.items > if self.is_from_elsewhere { 0 } else { MANY_ITEMS } || self.edited.bytes > MANY_BYTES;
         pays && if succeeded { is_far || self.is_broken } else { is_far && self.is_broken }
     }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
@@ -247,6 +252,13 @@ pub enum Loading {
 pub struct Place {
     path: PathBuf,
     belongs: Belongs,
+    others_begin_with: Option<Hash128>,
+}
+
+fn begins_with(roots: &[(PathBuf, String)], text: &str) -> Hash128 {
+    let mut h = StrongHasher::default();
+    roots.iter().for_each(|(path, module)| _ = h.bytes(path.as_os_str().as_encoded_bytes()).str(module));
+    h.str(text).finish()
 }
 
 pub struct First(PathBuf, File);
@@ -264,7 +276,18 @@ pub fn number_of(only: DefId) -> u64 {
 impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
-        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key } })
+        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key }, others_begin_with: None })
+    }
+
+    pub fn or_of_other_trees(self, roots: &[(PathBuf, String)]) -> Place {
+        let is_alone = !self.is_taken() && self.path.parent().is_some_and(are_of_user);
+        let text = roots.first().filter(|_| is_alone).and_then(|r| std::fs::read_to_string(&r.0).ok());
+        Place { others_begin_with: text.map(|text| begins_with(roots, &text)), ..self }
+    }
+
+    fn of_another_tree(&self) -> Option<File> {
+        let begin = self.others_begin_with?;
+        of_other_trees(&self.path).iter().filter_map(|path| File::open(path).ok()).find(|f| f.lock_shared().is_ok() && kept::begins_alike(f, &self.belongs, begin))
     }
 
     pub fn is_taken(&self) -> bool {
@@ -273,7 +296,9 @@ impl Place {
 
     pub fn load(&self, restart: Restart) -> Loading {
         let _ = std::fs::remove_file(self.tighter());
-        let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
+        let own = File::open(&self.path).ok();
+        let is_from_elsewhere = own.is_none();
+        let Some(file) = own.or_else(|| self.of_another_tree()) else { return Loading::Nothing };
         if file.lock_shared().is_err() || !is_own(&file) {
             return Loading::Nothing;
         }
@@ -281,7 +306,11 @@ impl Place {
             let _ = own_files().append(true).open(&self.path).and_then(|f| f.set_modified(SystemTime::now()));
         }
         match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
-            Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
+            Ok(at) => {
+                let state = unsafe { &mut *(at as *mut State) };
+                state.is_from_elsewhere = is_from_elsewhere;
+                Loading::State(state)
+            }
             Err(_) if image::is_untouched() => Loading::Nothing,
             Err(_) => Loading::Broken,
         }
@@ -320,7 +349,7 @@ impl Place {
         state.settle();
         dream_base::alloc::wipe_freed();
         make_room(path);
-        match kept::write_state(file, &self.belongs, &raw const *state as usize) {
+        match kept::write_state(file, &self.belongs, state.begins_with(), &raw const *state as usize) {
             Ok(written) => {
                 if path == self.path {
                     let _ = file.unlock();

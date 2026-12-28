@@ -2,7 +2,7 @@ use crate::cli::{Cache, Options};
 use crate::library::cache_directory;
 use crate::modules;
 use dream_base::StrongHasher;
-use dream_base::kept::{Form, form_of};
+use dream_base::kept::{Form, form_of, is_of_this_boot};
 use dream_base::system::{is_own, make_own_folder, new_own_file, shown, whole};
 use std::fs::File;
 use std::io::{ErrorKind, Write};
@@ -68,10 +68,28 @@ fn delete_folder(folder: &Path) {
     let _ = std::fs::remove_dir(folder);
 }
 
+pub fn are_of_user(states: &Path) -> bool {
+    all_states().is_some_and(|all| states.parent() == Some(&all))
+}
+
+pub fn of_other_trees(state: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (state.parent(), state.file_name()) else { return vec![] };
+    let Some(all) = all_states().filter(|all| folder.parent() == Some(all)) else { return vec![] };
+    let mut found: Vec<Entry> = entries(&all, |_| true).iter().flat_map(|f| entries(&f.path, |n| Some(n) == name.to_str())).filter(|e| e.path != state).collect();
+    found.sort_unstable_by_key(|e| e.unused);
+    found.into_iter().map(|e| e.path).collect()
+}
+
+pub fn within(project: &Path) -> Option<PathBuf> {
+    let project = whole(if project.as_os_str().is_empty() { Path::new(".") } else { project }).ok()?;
+    let here = whole(Path::new(".")).ok()?;
+    Some(here.strip_prefix(&project).map(Path::to_owned).unwrap_or_default())
+}
+
 fn keep_the_newest(mut states: Vec<Entry>, current: &Path, mut left: u64) {
     states.sort_unstable_by_key(|s| (s.path != current, s.unused));
     for s in &states {
-        let is_left_over = s.path.extension().is_some() && s.unused > DAY;
+        let is_left_over = s.unused > DAY && (s.path.extension().is_some() || !File::open(&s.path).is_ok_and(|f| is_of_this_boot(&f)));
         if s.path == current || s.unused < KEPT_UNUSED && !is_left_over && s.len <= left {
             left = left.saturating_sub(s.len);
         } else {

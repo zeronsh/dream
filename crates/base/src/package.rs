@@ -1,5 +1,6 @@
 use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
+use crate::strong::StrongHasher;
 use crate::FxHashMap;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, VecDeque};
@@ -202,8 +203,30 @@ enum Content {
     Bytes(Arc<[u8]>),
     Names(Arc<[String]>),
 }
+impl Content {
+    fn hash(&self) -> Hash128 {
+        let mut h = StrongHasher::default();
+        match self {
+            Content::Bytes(b) => _ = h.bytes(b),
+            Content::Names(names) => names.iter().for_each(|n| _ = h.str(n)),
+        }
+        h.finish()
+    }
+}
+#[derive(PartialEq)]
+enum Held {
+    Something(bool),
+    Exactly(Hash128),
+    Error,
+}
+impl Held {
+    fn by(content: &Result<Content, String>) -> Held {
+        content.as_ref().map_or(Held::Error, |c| Held::Exactly(c.hash()))
+    }
+}
 struct Seen {
     stamp: Stamp,
+    held: Held,
     content: Option<Result<Content, String>>,
 }
 
@@ -219,6 +242,28 @@ pub struct Package {
 impl Package {
     pub fn is_at_the_place_of(&self, other: &Package) -> bool {
         (&self.root, &self.folder, self.kept.is_some()) == (&other.root, &other.folder, other.kept.is_some())
+    }
+    pub fn is_the_same_elsewhere(&self, other: &Package) -> bool {
+        (&self.folder, self.kept.is_some()) == (&other.folder, other.kept.is_some()) && (self.kept.is_none() || self.root == other.root)
+    }
+    pub fn move_to(&mut self, other: &mut Package) -> bool {
+        let from = std::mem::replace(&mut self.root, other.root.take());
+        let seen = std::mem::take(self.seen.get_mut().unwrap());
+        let seen = seen.into_iter().map(|((at, as_folder), before)| {
+            let at = self.root.as_ref()?.join(at.strip_prefix(from.as_ref()?).ok()?);
+            let (stamp, held) = match before.held {
+                Held::Something(_) => self.is_there(&at),
+                _ => {
+                    let (stamp, content) = self.read("", &at, as_folder);
+                    (stamp, Held::by(&content))
+                }
+            };
+            let is_as_before = held == before.held && held != Held::Error && stamp.state != Some(FileState::Unreadable);
+            is_as_before.then_some(((at, as_folder), Seen { stamp, held, content: None }))
+        }).collect::<Option<_>>();
+        let is_as_before = seen.is_some();
+        self.seen = Mutex::new(seen.unwrap_or_default());
+        is_as_before
     }
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
@@ -355,7 +400,7 @@ impl Package {
             return content.clone();
         }
         let (stamp, content) = self.read(path, &key.0, as_folder);
-        seen.insert(key, Seen { stamp, content: Some(content.clone()) });
+        seen.insert(key, Seen { stamp, held: Held::by(&content), content: Some(content.clone()) });
         content
     }
     pub fn bytes(&self, source: &Path, path: &str) -> Result<Arc<[u8]>, String> {
@@ -388,11 +433,16 @@ impl Package {
             let within = self.within(&at);
             return Ok(kept.listing.0.contains_key(&within) || kept.listing.below(&within).is_some());
         }
-        let stamp = Stamp::of(&at);
-        let is_inside = crate::system::whole(&at).is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
-        let found = is_inside && matches!(stamp.state, Some(FileState::File { .. } | FileState::Folder(_)));
-        self.seen.lock().unwrap().entry((at, false)).or_insert(Seen { stamp, content: None });
+        let (stamp, held) = self.is_there(&at);
+        let found = held == Held::Something(true);
+        self.seen.lock().unwrap().entry((at, false)).or_insert(Seen { stamp, held, content: None });
         Ok(found)
+    }
+    fn is_there(&self, at: &Path) -> (Stamp, Held) {
+        let stamp = Stamp::of(at);
+        let is_inside = crate::system::whole(at).is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
+        let found = is_inside && matches!(stamp.state, Some(FileState::File { .. } | FileState::Folder(_)));
+        (stamp, Held::Something(found))
     }
 
     pub fn stamps(&self) -> Vec<Stamp> {
