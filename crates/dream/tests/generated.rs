@@ -357,6 +357,12 @@ fn what_the_head_of_a_loop_makes_lives_as_long_as_a_closure_that_is_kept_shows_i
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_a_closure_makes_above_a_heap_never_goes_back_to_the_one_below() {
+    part_of_a_table("made_above", 120);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
     part_of_a_table("callbacks_by_name", 6);
 }

@@ -104,7 +104,7 @@ impl<K: Hash + Eq + Clone, V> Kept<K, V> {
 }
 @noinline fn trees<K: Ord>(move all: Vec<K>, k: K) -> usize needs Alloc { var s = SortedSet.from_iter(all.into_iter()); s.remove(k); s.len() }
 """
-KNOWN = {("SILENT", "a clone"), ("FALSE", "a list handed back")}
+KNOWN = {("FALSE", "a list handed back")}
 TYPES = {"String": "text", "Vec<usize>": "list", "Rec": "rec", "(String, usize)": "pair"}
 SOURCES = {"outer": "far(n)", "here": "MAKE(n)", "both": "if even(n) { far(n) } else { MAKE(n) }"}
 THREE = "(0..3usize).map(|i| v(i))"
