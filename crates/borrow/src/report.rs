@@ -764,7 +764,7 @@ impl<'a> Checker<'a> {
                 if self.closure_param(local).is_some() {
                     let is_unsaid = what == "the closure's result" && self.kind_of(local.0) == Some(LocalKind::Param(Mode::Read));
                     let d = Diag::error("E0504", span, format!("{what} would keep a view of `{name}`, which only lives during this call of the closure"));
-                    d.note(if is_unsaid { "return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`" } else { "return an owned copy (`.clone()`, `.to_string()`)" })
+                    d.note(if is_unsaid { "return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`" } else if what == "the callback's argument" { "what this closure is given ends with its call; what it captures may be handed on: `|| f(x)` instead of `|x| f(x)`, or call the callback outside of the closure. Where the callback takes an owned value, a copy does too (`.clone()`, `.to_string()`)" } else { "return an owned copy (`.clone()`, `.to_string()`)" })
                 } else if self.is_handler_self(local) && held as usize == flow::PLACE {
                     Diag::error("E0504", span, format!("{what} would point into the handler, whose next call may change it")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`")
                 } else if self.is_handler_self(local) {

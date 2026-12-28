@@ -28,7 +28,7 @@ error[E0504]: the callback's argument would keep a view of `p`, which only lives
    |
 74 |         lends(self.a, |p| say(p))
    |                               ^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = what this closure is given ends with its call; what it captures may be handed on: `|| f(x)` instead of `|x| f(x)`, or call the callback outside of the closure. Where the callback takes an owned value, a copy does too (`.clone()`, `.to_string()`)
 
 error[E0504]: the callback's argument would hand out what belongs to `self`
   --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:86:38
