@@ -2982,7 +2982,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 55] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 56] = [(
+    "a type is an error only for a function that is left out for the errors around it",
+    "fn many<T>(move one: Maker<T>) -> Maker<Vec<T>>\n{\n    Maker { run: move |n: usize| {\n        var out: Vec<T> = []\n        move out\n    } }\n}\nfn longer(move one: Maker<String>) -> Maker<String>\n{\n    Maker { run: move |n: usize| {\n    } }\n}\nstruct Miss { at: usize }\nstruct Maker<T> { run: move fn(usize) -> T needs Alloc fails Miss }\n",
+    "fn many<T>(move one: Maker<T>) -> Maker<Vec<T>>\n{\n    Maker { run: move |n: usize| {\n        var out: Vec<T> = []\n        move out\n    } }\n}\nfn longer(move one: Maker<String>) -> Maker<String>\n    fn more(self) -> u32 { 1 }\n{\n    Maker { run: move |n: usize| {\n    } }\n}\nstruct Miss { at: usize }\nstruct Maker<T> { run: move fn(usize) -> T needs Alloc fails Miss }\n",
+), (
     "a function lacks what it must prove, which is told once an error in a function it rests on is gone",
     "trait Card {\n    fn made(key: u64) -> Self\n        needs Alloc\n    fn key(self) -> u64\n}\nimpl Card for Vec<u64> {\n    fn made(key: u64) -> Vec<u64>\n        needs Alloc\n    {\n    }\n    fn key(self) -> u64 { 3 }\n}\nfn at(xs: [u64], i: usize) -> u64\n    requires i < xs.len\n{\n    xs[i]\n}\nfn nth<T: Card>(x: T, xs: [u64], i: usize) -> u64 {\n    at(xs, i) + x.key() % 3\n}\nfn main()\n    needs Alloc, Out\n{\n    let v: Vec<u64> = [3]\n    let n = nth<Vec<u64>>(v, [1, 2, 3], 7)\n    Out.println(\"{n}\")\n}\n",
     "trait Card {\n    fn made(key: u64) -> Self\n        needs Alloc\n    fn key(self) -> u64\n}\nimpl Card for Vec<u64> {\n    fn made(key: u64) -> Vec<u64>\n        needs Alloc\n    {\n        [key, 1]\n    }\n    fn key(self) -> u64 { 3 }\n}\nfn at(xs: [u64], i: usize) -> u64\n    requires i < xs.len\n{\n    xs[i]\n}\nfn nth<T: Card>(x: T, xs: [u64], i: usize) -> u64 {\n    at(xs, i) + x.key() % 3\n}\nfn main()\n    needs Alloc, Out\n{\n    let v: Vec<u64> = [3]\n    let n = nth<Vec<u64>>(v, [1, 2, 3], 7)\n    Out.println(\"{n}\")\n}\n",

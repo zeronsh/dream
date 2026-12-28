@@ -305,8 +305,9 @@ fn colors(program: &Program, first: DefId, sources: &SourceMap, read: &Read, bef
     let now = names_now(program, first, sources, read, before, Some(inside.clone()));
     let as_before = read.moves.iter().filter(|m| !is_gone(&m.0) && borrowed.binary_search(&m.0).is_err());
     let moves: Vec<Span> = as_before.chain(moves).filter(|m| !is_made(m.1.lo)).map(|m| sources.settled_span(m.1)).filter(|m| inside.contains(&m.lo)).collect();
-    let is_known = |d: &DefId| !is_gone(d) && changed.binary_search(d).is_err();
-    let failures: Vec<(DefId, DefId)> = read.errors.iter().filter(|f| is_known(&f.1)).copied().chain(dream_highlight::failures(program, changed.iter().copied())).collect();
+    let is_known = |d: &DefId| !is_gone(d) && changed.binary_search(d).is_err() && !program.left_out.contains(d);
+    let looked_at_again = changed.iter().chain(&program.left_out).copied();
+    let failures: Vec<(DefId, DefId)> = read.errors.iter().filter(|f| is_known(&f.1)).copied().chain(dream_highlight::failures(program, looked_at_again)).collect();
     let (ast, _) = dream_parse::parse_file(id, file);
     dream_highlight::highlight(file, &ast, Some(&Meanings::new(program, &now, &moves, first, &failures)))
 }
