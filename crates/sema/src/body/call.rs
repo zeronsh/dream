@@ -374,8 +374,8 @@ impl<'a> Fcx<'a> {
         let mut open: Vec<(u32, u32)> = vec![];
         let receiver = recv.filter(|_| sig.params[0].mode == Mode::Mut);
         let mut later: Vec<usize> = vec![];
-        for pass in 0..3 {
-            if pass == 1 && later.is_empty() && open.is_empty() {
+        for pass in 0..4 {
+            if pass == 1 && later.is_empty() && open.is_empty() || pass == 3 && later.is_empty() {
                 continue;
             }
             if pass == 1 && !open.is_empty() {
@@ -386,12 +386,23 @@ impl<'a> Fcx<'a> {
                 let p = &sig.params[i];
                 let implicit = self.implicit_bound(sig, p.ty);
                 let is_callback = matches!(implicit.map(|b| b.1.kind()), Some(TyKind::Fn(_)));
-                if is_callback != (pass == 2) || pass == 1 && !later.contains(&i) {
+                let in_turn = match pass {
+                    0 => !is_callback,
+                    2 => is_callback,
+                    _ => later.contains(&i),
+                };
+                if !in_turn {
                     continue;
                 }
-                if pass == 0 && implicit.is_none() && self.waits(p.ty.subst(&inst)) {
-                    later.push(i);
+                let asked = if is_callback { implicit.map(|b| b.1) } else { implicit.is_none().then_some(p.ty) };
+                if pass < 3 && asked.is_some_and(|t| self.waits(t.subst(&inst))) {
+                    if pass != 1 {
+                        later.push(i);
+                    }
                     continue;
+                }
+                if pass == 1 {
+                    later.retain(|k| *k != i);
                 }
                 if at == given.len() && is_open {
                     ids[i] = self.any_number(more, inst[inst.len() - 1], span);
@@ -415,7 +426,7 @@ impl<'a> Fcx<'a> {
                 let written = self.diags.len();
                 ids[i] = match implicit {
                     Some((slot, bound)) if is_callback => {
-                        let bound = self.normalize(bound.subst(&inst));
+                        let bound = self.settled_later(bound.subst(&inst), gspan);
                         let TyKind::Fn(ft) = bound.kind() else { unreachable!() };
                         self.callback(g.value, ft, inst[slot], &mut hidden, receiver)
                     }
@@ -425,8 +436,7 @@ impl<'a> Fcx<'a> {
                         self.iterator_arg(v, inst[slot], bound, gspan)
                     }
                     None => {
-                        let pt = p.ty.subst(&inst);
-                        let pt = self.normalize(pt);
+                        let pt = self.settled_later(p.ty.subst(&inst), gspan);
                         if let TyKind::Param(k, _) = p.ty.kind()
                             && p.mode == Mode::Read
                             && !sig.generics.bounds.is_empty()
@@ -472,6 +482,18 @@ impl<'a> Fcx<'a> {
             let t = self.normalize(t);
             t.has(flags::ASSOC) && t.has(flags::INFER)
         }
+    }
+    pub fn settled_later(&mut self, t: Ty, span: Span) -> Ty {
+        let t = self.normalize(t);
+        if !t.has(flags::ASSOC) || !t.has(flags::INFER) {
+            return t;
+        }
+        if !matches!(t.kind(), TyKind::Assoc { .. }) {
+            return t.map(&mut |x| self.settled_later(x, span));
+        }
+        let is = self.s.infer.fresh(Kind::Any, span);
+        self.require_same(t, TraitRef { def: self.cx.lang.is, args: intern_tys(&[is]) }, span);
+        is
     }
     fn one_value_for_a_list(&mut self, def: DefId, want: Ty, name_span: Span) {
         if self.is_lang(want, self.cx.lang.vec)
@@ -864,8 +886,7 @@ impl<'a> Fcx<'a> {
             }
             Ty::error_set(&all)
         };
-        let ret = sig.ret.subst(&inst);
-        let ret = self.normalize(ret);
+        let ret = self.settled_later(sig.ret.subst(&inst), span);
         let ret = if trait_ || !self.tells_handlers { ret } else { self.with_its_handlers(def, sig, &inst, ret) };
         if let Some(op) = sig.intrinsic {
             let args = self.body.expr_lists.extend(ids.iter().copied());
@@ -1067,7 +1088,7 @@ impl<'a> Fcx<'a> {
         let (now, later): (Vec<usize>, Vec<usize>) = (0..given.len()).partition(|i| !self.waits(v.fields[*i].ty.subst(inst)));
         for i in now.into_iter().chain(later) {
             let (g, f) = (&given[i], &v.fields[i]);
-            let ft = self.normalize(f.ty.subst(inst));
+            let ft = self.settled_later(f.ty.subst(inst), self.ast.exprs[g.value].span);
             let value = if g.mode == ast::Mode::Mut {
                 self.lent_part(g.value, ft)
             } else if let TyKind::MutRef(_) = self.s.infer.shallow(ft).kind() {

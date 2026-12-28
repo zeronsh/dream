@@ -1,0 +1,79 @@
+struct Name { s: String }
+struct Page { n: u8 }
+struct Pair<T: Has> { o: T.Out, b: T }
+struct List<T: Has> { out: Vec<T.Out>, f: static fn(T.Out) -> bool, b: T }
+struct Case<T: Has>(T.Out, T)
+trait Has { type Out
+    fn out(self) -> Self.Out from self }
+impl Has for Name { type Out = str
+    fn out(self) -> str { self.s } }
+impl Has for Page { type Out = String
+    fn out(self) -> String { String.new() } }
+impl Has for u32 { type Out = u32
+    fn out(self) -> u32 { self + 1 } }
+impl Has for i64 { type Out = i64
+    fn out(self) -> i64 { self + 2 } }
+impl Has for f64 { type Out = bool
+    fn out(self) -> bool { self > 1.0 } }
+
+fn put<T: Has>(mut l: Vec<T.Out> from b, b: T) needs Alloc { l.push(b.out()) }
+fn put_if<T: Has>(mut l: Vec<T.Out> from b, f: fn(T.Out) -> bool, b: T) needs Alloc { if f(b.out()) { l.push(b.out()) } }
+fn put_made<U: Owned, T: Has<Out = U>>(mut l: Vec<T.Out>, f: fn(T.Out) -> bool, g: fn() -> T) -> bool { let b = g(); let _ = f(b.out()); l.len == 0 }
+fn by<T: Has>(o: T.Out, f: fn() -> T) -> bool { let b = f(); let _ = b.out(); true }
+fn moved<T: Has>(move o: T.Out, f: fn() -> T) -> T.Out { let _ = f(); o }
+fn of<T: Has>(b: T) -> T.Out { b.out() }
+fn page() -> Page { Page { n: 1 } }
+fn is_long(s: str) -> bool { s.len > 2 }
+
+test "a list is given before what says its type" {
+    let n = Name { s: "a name".to_string() }
+    var l: Vec<str> = []
+    put(mut l, n)
+    put_if(mut l, |s| s.len > 2, n)
+    put_if(mut l, is_long, Name { s: String.new() })
+    assert l.len == 2 && l[1] == "a name"
+}
+
+test "a number takes the type whose `Out` fits" {
+    var small: Vec<u32> = []
+    var large: Vec<i64> = []
+    var said: Vec<bool> = []
+    put(mut small, 5)
+    put(mut large, 5)
+    put(mut said, 1.5)
+    let k = 7
+    put(mut small, k)
+    put_if(mut small, |x| x == 9, 8)
+    assert small.len == 3 && small[0] == 6 && small[1] == 8 && small[2] == 9
+    assert large[0] == 7 && said[0]
+    let same: u32 = k
+    let x: u32 = of(1)
+    let y: i64 = of(1)
+    assert same == 7 && x == 2 && y == 3
+}
+
+test "a closure says the type" {
+    let s = "a text".to_string()
+    let n = Name { s: "a name".to_string() }
+    assert by(s, page) && by(s, || Page { n: 2 }) && by("b", || Name { s: String.new() }) && by(1u32, || 1)
+    assert s == "a text"
+    let back = moved(move s, || page())
+    assert back == "a text"
+    var k: Vec<String> = []
+    let first = put_made(mut k, |x| x == "", page)
+    let second = put_made(mut k, |x| x.len == 0, || page())
+    assert first && second
+    assert n.s.len == 6
+}
+
+test "fields are given before what says their type" {
+    let a = Pair { o: 4u32, b: 5 }
+    let b = Pair { o: "word", b: Name { s: String.new() } }
+    let c = List { out: ["one", "two"], f: is_long, b: Name { s: String.new() } }
+    let d = Case(3u32, 4)
+    let e = Case("text".to_string(), page())
+    assert a.o == 4 && a.b == 5 && b.o.len == 4 && c.out.len == 2 && (c.f)(c.out[1]) && d.1 == 4 && e.0 == "text"
+    let Case(three, four) = Case(3u32, 4)
+    let Pair { o, b: five } = Pair { o: 4u32, b: 5 }
+    assert three + four == 7 && o + five == 9
+}

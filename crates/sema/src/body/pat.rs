@@ -444,7 +444,7 @@ impl<'a> Fcx<'a> {
         }
         let mut fields = vec![];
         for (k, (p, f)) in ps.iter().zip(&v.fields).enumerate() {
-            let ft = self.normalize(f.ty.subst(args));
+            let ft = self.settled_later(f.ty.subst(args), span);
             let ft = self.part(ft, viewed);
             fields.push((k as u32, self.pattern_or_rest(*p, ft, by, span)));
         }
@@ -465,7 +465,7 @@ impl<'a> Fcx<'a> {
                     }
                     self.check_field_access(d, f.name);
                     self.cx.note(f.name, crate::uses::Meaning::Field(d, i, k as u32));
-                    let ft = self.normalize(v.fields[k].ty.subst(args));
+                    let ft = self.settled_later(v.fields[k].ty.subst(args), span);
                     let ft = self.part(ft, viewed);
                     fields.push((k as u32, self.pattern(f.pat, ft, by)));
                 }

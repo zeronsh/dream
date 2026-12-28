@@ -14,7 +14,9 @@ impl<'a> Fcx<'a> {
         self.unbind(0);
         self.settle();
         self.run_deferred();
-        self.literals_by_bounds();
+        while self.literals_by_bounds() {
+            self.settle();
+        }
         self.s.infer.default_literals();
         self.settle();
         self.run_deferred();
@@ -177,26 +179,36 @@ impl<'a> Fcx<'a> {
         }
     }
 
-    fn literals_by_bounds(&mut self) {
+    fn literals_by_bounds(&mut self) -> bool {
+        let mut found = false;
         const INTS: [Ty; 10] = [Ty::I64, Ty::I32, Ty::USIZE, Ty::U64, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
         const FLOATS: [Ty; 2] = [Ty::F64, Ty::F32];
+        let about = |s: &Self, o: &Obligation| {
+            let t = s.s.infer.shallow(o.ty);
+            if let TyKind::Assoc { of, .. } = t.kind() { s.s.infer.shallow(of) } else { t }
+        };
         for at in 0..self.pending.len() {
-            let v = self.s.infer.shallow(self.pending[at].ty);
+            let v = about(self, &self.pending[at]);
             let options: &[Ty] = match self.s.infer.kind(v) {
                 Some(Kind::Int) => &INTS,
                 Some(Kind::Float) => &FLOATS,
                 _ => continue,
             };
             let mut fits = options.iter().copied().filter(|t| {
-                self.pending.iter().filter(|o| self.s.infer.shallow(o.ty) == v).all(|o| {
+                self.pending.iter().filter(|o| about(self, o) == v).all(|o| {
                     let args = o.trait_.args.iter().map(|a| self.s.infer.zonk(*a)).collect::<Vec<_>>();
+                    if let TyKind::Assoc { trait_, args: of, name, .. } = self.s.infer.shallow(o.ty).kind() {
+                        let is = Ty::new(TyKind::Assoc { of: *t, trait_, args: self.zonk_tys(of), name });
+                        return args[0].has(flags::INFER) || is.has(flags::INFER) || crate::resolve::normalize_in(&self.cx.p, &self.generics.bounds, is) == args[0];
+                    }
                     args.iter().any(|a| a.has(flags::INFER)) || crate::resolve::holds(&self.cx.p, &self.generics.bounds, *t, TraitRef { def: o.trait_.def, args: intern_tys(&args) })
                 })
             });
             if let (Some(t), None) = (fits.next(), fits.next()) {
-                self.s.infer.unify(v, t);
+                found |= self.s.infer.unify(v, t);
             }
         }
+        found
     }
     fn forget_dropped(&mut self) {
         for t in std::mem::take(&mut self.dropped) {

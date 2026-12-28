@@ -1,0 +1,134 @@
+error[E0200]: expected `Vec<str>`, found `Vec<u32>`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:28:57
+   |
+28 | fn bad1(mut l: Vec<u32>, n: Name) needs Alloc { put(mut l, n) }
+   |                                                         ^
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:29:48
+   |
+29 | fn bad2(mut l: Vec<str>) needs Alloc { put(mut l, 5) }
+   |                                                ^
+
+error[E0240]: `Out` of `i64` is `i64`, but `u8` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:30:47
+   |
+30 | fn bad3(mut l: Vec<u8>) needs Alloc { put(mut l, 5) }
+   |                                               ^
+
+error[E0200]: expected `Vec<i64>`, found `Vec<u32>`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:31:48
+   |
+31 | fn bad4(mut l: Vec<u32>) needs Alloc { put(mut l, 5i64) }
+   |                                                ^
+
+error[E0240]: `f64` does not implement `Has`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:32:40
+   |
+32 | fn bad5(mut l: Vec<u32>) needs Alloc { put(mut l, 1.5) }
+   |                                        ^^^
+
+error[E0200]: expected `str`, found `u32`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:33:24
+   |
+33 | fn bad6() -> bool { by(1u32, || Name { s: String.new() }) }
+   |                        ^^^^
+   = put the value into a string
+   = try: fn bad6() -> bool { by("{1u32}", || Name { s: String.new() }) }
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:34:24
+   |
+34 | fn bad7() -> bool { by("b", || 5) }
+   |                        ^^^
+
+error[E0205]: `String` is not copyable: write `move s` to hand it over
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:36:41
+   |
+36 | fn bad9(move s: String) -> bool { moved(s, page) }
+   |                                         ^
+   = or `s.clone()` to keep the original
+   = try: fn bad9(move s: String) -> bool { moved(move s, page) }
+
+error[E0200]: this callback is given `u32`, not `str`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:37:32
+   |
+37 | fn bad10() -> bool { takes(|x: str| true, 5u32) }
+   |                                ^^^
+   = the function it is passed to decides that, so the type can be left out
+   = try: fn bad10() -> bool { takes(|x| true, 5u32) }
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:38:28
+   |
+38 | fn bad11() -> bool { takes(|x: str| true, 5) }
+   |                            ^^^^^^^^^^^^^
+
+error[E0200]: this callback is given `String`, not `u32`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:39:37
+   |
+39 | fn bad12() -> bool { takes_made(|x: u32| true, page) }
+   |                                     ^^^
+   = the function it is passed to decides that, so the type can be left out
+   = try: fn bad12() -> bool { takes_made(|x| true, page) }
+
+error[E0200]: expected `str`, found an integer
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:40:42
+   |
+40 | fn bad13() -> usize { takes_made(|x| x > 1, page) as usize }
+   |                                          ^
+   = put the value into a string
+   = try: fn bad13() -> usize { takes_made(|x| x > "{1}", page) as usize }
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:41:39
+   |
+41 | fn bad14() -> i64 { let r = Pair { o: "a", b: 5 }; r.b }
+   |                                       ^^^
+
+error[E0200]: expected `u32`, found `str`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:42:54
+   |
+42 | fn bad15() -> u32 needs Alloc { let r = List { out: ["a"], b: 5u32 }; r.b }
+   |                                                      ^^^
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:43:35
+   |
+43 | fn bad16() -> bool { let r = Case("a", 5); true }
+   |                                   ^^^
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:44:21
+   |
+44 | fn bad17() -> str { of(5) }
+   |                     ^^^^^
+
+error[E0240]: `Out` of `i64` is `i64`, but `u32` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:45:67
+   |
+45 | fn bad18(mut l: Vec<u32>) -> i64 needs Alloc { let k = 7; put(mut l, k); k }
+   |                                                                   ^
+
+error[E0240]: `Out` of `i64` is `i64`, but `str` is asked for here
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:46:30
+   |
+46 | fn bad19(c: Ref<str>) { cell(c, 5) }
+   |                              ^
+
+error[E0240]: `Option<_>` does not implement `Has`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:47:41
+   |
+47 | fn bad20(mut l: Vec<u32>) needs Alloc { put(mut l, None) }
+   |                                         ^^^
+   = write `impl Has for Option`
+
+error[E0200]: expected `i64`, found `u32`
+  --> tests/fail/a_type_settled_by_a_later_argument.dream:48:40
+   |
+48 | fn bad21() -> bool { by(1, || 1) && by(1u32, || 1i64) }
+   |                                        ^^^^
+   = convert it explicitly with `as i64`
+   = try: fn bad21() -> bool { by(1, || 1) && by(1u32 as i64, || 1i64) }
+
+20 errors; `dream explain E0200` tells more

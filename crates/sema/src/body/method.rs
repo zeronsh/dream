@@ -320,7 +320,7 @@ impl<'a> Fcx<'a> {
                     if let TyKind::MutRef(x) = ty.kind() {
                         ty = x;
                     }
-                    let ty = self.normalize(ty);
+                    let ty = self.settled_later(ty, span);
                     let ty = self.part(ty, viewed);
                     let v = self.push(ExprKind::Field(b, i), ty, span);
                     return self.unveiled(v, name.sym);
@@ -640,6 +640,7 @@ impl<'a> Fcx<'a> {
             let ty = a.variants[0].fields[i as usize].ty.subst(targs2);
             if matches!(ty.kind(), TyKind::Fn(_)) {
                 self.cx.note(name, crate::uses::Meaning::Field(d, 0, i));
+                let ty = self.settled_later(ty, span);
                 let f = self.push(ExprKind::Field(r, i as u32), ty, span);
                 return self.call_value(f, args, want, span);
             }

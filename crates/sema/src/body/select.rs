@@ -293,23 +293,31 @@ impl<'a> Fcx<'a> {
         self.cause = span;
         match self.select(named, trait_) {
             Sel::Unknown => self.pending.push(Obligation { ty: named, trait_, span, depth: 0 }),
-            Sel::None => {
-                let [given, want] = [named, trait_.args[0]].map(|t| self.normalize(t));
-                if given.has(flags::ERROR) || want.has(flags::ERROR) {
-                    return;
-                }
-                let TyKind::Assoc { of, trait_: from, name, .. } = named.kind() else { return self.unsatisfied(given, trait_, span) };
-                if given == named {
-                    let (of, from, want) = (self.show(of), self.cx.name(from), self.show(want));
-                    let d = Diag::error("E0240", span, format!("nothing says that `{name}` of `{}` is `{}`", shortened(of.clone()), shortened(want.clone())));
-                    self.diags.push(d.note(format!("write the bound `{of}: {from}<{name} = {want}>`")));
-                    return;
-                }
-                let (of, given, want) = (self.show(of), self.show(given), self.show(want));
-                self.diags.push(Diag::error("E0240", span, format!("`{name}` of `{}` is `{}`, but `{}` is asked for here", shortened(of), shortened(given), shortened(want))));
-            }
+            Sel::None => self.not_the_same(named, trait_, span),
             _ => {}
         }
+    }
+    fn not_the_same(&mut self, named: Ty, trait_: TraitRef, span: Span) {
+        let [given, want] = [named, trait_.args[0]].map(|t| self.normalize(t));
+        if given.has(flags::ERROR) || want.has(flags::ERROR) {
+            return;
+        }
+        let TyKind::Assoc { of, trait_: from, args, name } = named.kind() else {
+            let (given, want) = (self.show(given), self.show(want));
+            self.diags.push(Diag::error("E0240", span, format!("expected `{}` here, found `{}`", shortened(want), shortened(given))).note("the bound says what the associated type has to be"));
+            return;
+        };
+        if given == named {
+            if !of.has(flags::PARAM) && matches!(self.select(of, TraitRef { def: from, args }), Sel::None) {
+                return;
+            }
+            let (of, from, want) = (self.show(of), self.cx.name(from), self.show(want));
+            let d = Diag::error("E0240", span, format!("nothing says that `{name}` of `{}` is `{}`", shortened(of.clone()), shortened(want.clone())));
+            self.diags.push(d.note(format!("write the bound `{of}: {from}<{name} = {want}>`")));
+            return;
+        }
+        let (of, given, want) = (self.show(of), self.show(given), self.show(want));
+        self.diags.push(Diag::error("E0240", span, format!("`{name}` of `{}` is `{}`, but `{}` is asked for here", shortened(of), shortened(given), shortened(want))));
     }
     pub fn well_formed(&mut self, t: Ty, span: Span) {
         let mut found = vec![];
@@ -340,9 +348,7 @@ impl<'a> Fcx<'a> {
             return;
         }
         if t.def == self.cx.lang.is {
-            let (ty, is) = (self.show(ty), self.show(args[0]));
-            self.diags.push(Diag::error("E0240", span, format!("expected `{}` here, found `{}`", shortened(is), shortened(ty))).note("the bound says what the associated type has to be"));
-            return;
+            return self.not_the_same(ty, t, span);
         }
         let name = self.cx.name(t.def);
         let last = args.iter().rposition(|a| *a != ty && !matches!(a.kind(), TyKind::Infer(_))).map_or(0, |k| k + 1).max(args.len().min(1));

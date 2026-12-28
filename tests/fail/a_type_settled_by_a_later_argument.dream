@@ -1,0 +1,49 @@
+use std.refs.Ref
+
+struct Name { s: String }
+struct Page { n: u8 }
+struct Pair<T: Has> { o: T.Out, b: T }
+struct List<T: Has> { out: Vec<T.Out>, b: T }
+struct Case<T: Has>(T.Out, T)
+trait Has { type Out
+    fn out(self) -> Self.Out from self }
+impl Has for Name { type Out = str
+    fn out(self) -> str { self.s } }
+impl Has for Page { type Out = String
+    fn out(self) -> String { String.new() } }
+impl Has for u32 { type Out = u32
+    fn out(self) -> u32 { self } }
+impl Has for i64 { type Out = i64
+    fn out(self) -> i64 { self } }
+
+fn put<T: Has>(mut l: Vec<T.Out> from b, b: T) needs Alloc { l.push(b.out()) }
+fn cell<T: Has>(c: Ref<T.Out>, b: T) {}
+fn by<T: Has>(o: T.Out, f: fn() -> T) -> bool { let _ = f(); true }
+fn moved<T: Has>(move o: T.Out, f: fn() -> T) -> bool { let _ = f(); true }
+fn takes<T: Has>(f: fn(T.Out) -> bool, b: T) -> bool { f(b.out()) }
+fn takes_made<T: Has>(f: fn(T.Out) -> bool, g: fn() -> T) -> bool { let _ = g(); true }
+fn of<T: Has>(b: T) -> T.Out { b.out() }
+fn page() -> Page { Page { n: 1 } }
+
+fn bad1(mut l: Vec<u32>, n: Name) needs Alloc { put(mut l, n) }
+fn bad2(mut l: Vec<str>) needs Alloc { put(mut l, 5) }
+fn bad3(mut l: Vec<u8>) needs Alloc { put(mut l, 5) }
+fn bad4(mut l: Vec<u32>) needs Alloc { put(mut l, 5i64) }
+fn bad5(mut l: Vec<u32>) needs Alloc { put(mut l, 1.5) }
+fn bad6() -> bool { by(1u32, || Name { s: String.new() }) }
+fn bad7() -> bool { by("b", || 5) }
+fn bad8() -> bool needs Alloc { by("b", page) }
+fn bad9(move s: String) -> bool { moved(s, page) }
+fn bad10() -> bool { takes(|x: str| true, 5u32) }
+fn bad11() -> bool { takes(|x: str| true, 5) }
+fn bad12() -> bool { takes_made(|x: u32| true, page) }
+fn bad13() -> usize { takes_made(|x| x > 1, page) as usize }
+fn bad14() -> i64 { let r = Pair { o: "a", b: 5 }; r.b }
+fn bad15() -> u32 needs Alloc { let r = List { out: ["a"], b: 5u32 }; r.b }
+fn bad16() -> bool { let r = Case("a", 5); true }
+fn bad17() -> str { of(5) }
+fn bad18(mut l: Vec<u32>) -> i64 needs Alloc { let k = 7; put(mut l, k); k }
+fn bad19(c: Ref<str>) { cell(c, 5) }
+fn bad20(mut l: Vec<u32>) needs Alloc { put(mut l, None) }
+fn bad21() -> bool { by(1, || 1) && by(1u32, || 1i64) }
+fn main() {}

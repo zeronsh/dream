@@ -1601,7 +1601,7 @@ impl<'a> Fcx<'a> {
             if std::mem::replace(&mut seen[i], true) {
                 self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is given twice", f.name.sym)));
             }
-            let ft = self.normalize(v.fields[i].ty.subst(inst));
+            let ft = self.settled_later(v.fields[i].ty.subst(inst), self.ast.exprs[f.value].span);
             let mut mode = crate::types::mode(f.mode);
             let found = self.diags.len();
             let value = if let TyKind::MutRef(x) = ft.kind() {
