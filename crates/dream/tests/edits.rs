@@ -2829,7 +2829,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 51] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 54] = [(
     "the check of trusted code asks for a constant that was left out for its errors",
     "@trusted\n\nfn first() {}\n\n@trusted\nconst ROOM: usize = 1 << 25\n\nfn main()\n    needs Out, Alloc\n{\n    let p = Alloc.alloc(ROOM, 16)\n    p.add(20_000_000).store(5)\n    Out.println(\"{p.add(20_000_001).load()}\")\n}\n",
     "@trusted\n\nfn first() {}\n\nconst ROOM: usize = 1 << 25\n\nfn main()\n    needs Out, Alloc\n{\n    let p = Alloc.alloc(ROOM, 16)\n    p.add(20_000_000).store(5)\n    Out.println(\"{p.add(20_000_001).load()}\")\n}\n",
@@ -3154,6 +3154,18 @@ fn main() {}
     "a handler with another number behind a call of a closure",
     "struct Missing {\n    at: i64\n}\nservice Names {\n    fn name(at: i64) -> String\n        needs Alloc\n        fails Missing\n}\nstruct Fixed {}\nimpl Names for Fixed {\n    fn name(self, at: i64) -> String\n        needs Alloc\n        fails Missing\n    {\n        \"x\"\n    }\n}\nfn upto(n: i64) -> Iter<String>\n    needs Names, Alloc\n{\n    for i in 0..n {\n        yield Names.name(i) else { \"?\".to_string() }\n    }\n}\nstruct Row {\n    show: move fn(i64) -> String needs Alloc, Names fails Missing\n    maybe: Option<move fn(i64) -> i64>\n    many: Map<i64, move fn(i64) -> i64>\n}\nimpl Row {\n    fn shown(self, x: i64) -> String\n        needs Alloc, Names\n        fails Missing\n    {\n        (self.show)(x)?\n    }\n}\nfn both() -> move fn(i64) -> String needs Alloc, Names fails Missing\n    needs Alloc\n{\n    move |x| {\n        var s: String = \"\"\n        for n in upto(x) {\n        }\n        s\n    }\n}\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let row = Row { show: both(), maybe: Some(move |x| x * 2), many: Map.new() }\n    provide Names = Fixed {}\n    Out.println(\"{row.shown(1) else { \"missing\".to_string() }}\")\n}",
     "struct Missing {\n    at: i64\n}\nservice Names {\n    fn name(at: i64) -> String\n        needs Alloc\n        fails Missing\n}\nstruct Fixed {}\nimpl Names for Fixed {\n    fn name(self, at: i64) -> String\n        needs Alloc\n        fails Missing\n        fails Missing\n    {\n        \"x\"\n    }\n}\nfn upto(n: i64) -> Iter<String>\n    needs Names, Alloc\n{\n    for i in 0..n {\n        yield Names.name(i) else { \"?\".to_string() }\n    }\n}\nstruct Row {\n    show: move fn(i64) -> String needs Alloc, Names fails Missing\n    maybe: Option<move fn(i64) -> i64>\n    many: Map<i64, move fn(i64) -> i64>\n}\nimpl Row {\n    fn shown(self, x: i64) -> String\n        needs Alloc, Names\n        fails Missing\n    {\n        (self.show)(x)?\n    }\n}\nfn both() -> move fn(i64) -> String needs Alloc, Names fails Missing\n    needs Alloc\n{\n    move |x| {\n        var s: String = \"\"\n        for n in upto(x) {\n        }\n        s\n    }\n}\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let row = Row { show: both(), maybe: Some(move |x| x * 2), many: Map.new() }\n    provide Names = Fixed {}\n    Out.println(\"{row.shown(1) else { \"missing\".to_string() }}\")\n}",
+), (
+    "a macro shows a value whose type has its own `Debug` only now",
+    "fn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\nstruct Own { a: i32 }\nfn text() -> String\n    needs Alloc\n{\n    \"{Own { a: 1 }:?}\"\n}\n",
+    "fn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\nstruct Own { a: i32 }\nimpl Debug for Own { fn debug(self, mut out: Fmt) { out.write(\"own\") } }\nfn text() -> String\n    needs Alloc\n{\n    \"{Own { a: 1 }:?}\"\n}\n",
+), (
+    "a macro compares values whose type has its own `Eq` only now",
+    "fn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\nstruct Own { a: i32 }\nfn text() -> String\n    needs Alloc\n{\n    \"{Own { a: 1 } == Own { a: 2 }}\"\n}\n",
+    "fn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\nstruct Own { a: i32 }\nimpl Eq for Own { fn eq(self, _o: Own) -> bool { true } }\nfn text() -> String\n    needs Alloc\n{\n    \"{Own { a: 1 } == Own { a: 2 }}\"\n}\n",
+), (
+    "a macro compares imported variants that change places",
+    "use Kind.{A, B}\nfn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\n@derive(Eq, Ord)\nenum Kind { A, B }\nfn text() -> String\n    needs Alloc\n{\n    \"{A < B}\"\n}\n",
+    "use Kind.{A, B}\nfn main() needs Out, Alloc { Out.println(early! {}) }\nmacro early(_input: Tokens) -> Code { let s = text(); quote { $s } }\n@derive(Eq, Ord)\nenum Kind { B, A }\nfn text() -> String\n    needs Alloc\n{\n    \"{A < B}\"\n}\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {

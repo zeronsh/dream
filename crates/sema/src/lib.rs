@@ -70,8 +70,8 @@ impl Known {
     pub fn files(&self) -> usize {
         self.0.item_defs.len()
     }
-    pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], &[u32]) {
-        (&self.0.looked_into.0, &self.0.looked_into.1)
+    pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], &[u32], &[dream_expand::InVain]) {
+        (&self.0.looked_into.0, &self.0.looked_into.1, &self.0.looked_into.2)
     }
     pub fn prepare_for_more(&mut self, asts: &[Sheet], sm: &SourceMap) {
         let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut self.0) };

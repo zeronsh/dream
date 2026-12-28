@@ -11,16 +11,16 @@ use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_u
 use crate::packages::{self, Access};
 use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
-use crate::state::{Generated, Lowered, Macros, Renewed, State};
+use crate::state::{Generated, Lowered, Macros, Renewed, State, names_in};
 use crate::timing::Timings;
 use crate::{diagnostics, generate, tested};
-use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
+use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind, TyId, TyKind, UseTree};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
 use dream_base::source::TEXTS;
 use dream_base::unread::Unread;
-use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, List, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
 use dream_prove::trails::Trails;
@@ -220,11 +220,48 @@ fn is_macro(a: &Ast, item: ItemId) -> bool {
     matches!(a.items[item].kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime))
 }
 
-fn matters_to_macros(macros: &Macros, a: &Ast, item: ItemId) -> bool {
+fn gives_what_macros_missed(macros: &Macros, asts: &[Sheet], a: &Ast, item: ItemId) -> bool {
+    if macros.in_vain.is_empty() {
+        return false;
+    }
+    let is_of = |name: Symbol| macros.in_vain.iter().any(|v| v.of == name);
+    let (of, ty, items) = match a.items[item].kind {
+        ItemKind::Impl { of, ty, items, .. } => (of, ty, items),
+        ItemKind::TypeAlias { .. } => return names_in(a, item).any(is_of),
+        ItemKind::Use(tree) => return renames(a, &tree, &is_of),
+        _ => return false,
+    };
+    let last = |ty: TyId| if let TyKind::Path(p) = a.tys[ty].kind { a.segs[p.segs].last().map(|s| s.name.sym) } else { None };
+    let is_declared = |name: Symbol| asts.iter().any(|a| a.root.iter().any(|i| a.items[*i].name.sym == name && matches!(a.items[*i].kind, ItemKind::Struct { .. } | ItemKind::Enum { .. })));
+    let of_type = last(ty).filter(|n| is_of(*n) || is_declared(*n));
+    let is_missed = |a: &Ast, items: List<ItemId>| a.item_lists[items].iter().any(|m| macros.in_vain.iter().any(|v| v.method == a.items[*m].name.sym && of_type.is_none_or(|n| n == v.of)));
+    if of.is_none() || is_missed(a, items) || of_type.is_some_and(|n| !is_of(n)) {
+        return is_missed(a, items);
+    }
+    let Some(name) = last(of) else { return true };
+    let defaults = |a: &Ast, item: ItemId| match a.items[item].kind {
+        ItemKind::Trait { items, .. } if a.items[item].name.sym == name => Some(is_missed(a, items)),
+        _ => None,
+    };
+    let mut found = asts.iter().flat_map(|a| a.root.iter().filter_map(|item| defaults(a, *item))).peekable();
+    found.peek().is_none() || found.any(|is_missed| is_missed)
+}
+
+fn renames(a: &Ast, tree: &UseTree, is_of: &impl Fn(Symbol) -> bool) -> bool {
+    if tree.braced {
+        return a.uses[tree.children].iter().any(|t| renames(a, t, is_of));
+    }
+    a.idents[tree.path].last().is_some_and(|i| i.sym != tree.alias.sym && is_of(i.sym))
+}
+
+fn matters_to_macros(macros: &Macros, asts: &[Sheet], a: &Ast, item: ItemId) -> bool {
+    if gives_what_macros_missed(macros, asts, a, item) {
+        return true;
+    }
     let mut names = vec![];
     match a.items[item].kind {
         ItemKind::Use(u) => dream_sema::aliases(a, &u, &mut names),
-        ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } if a.item_lists[items].iter().any(|m| matters_to_macros(macros, a, *m)) => return true,
+        ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } if a.item_lists[items].iter().any(|m| matters_to_macros(macros, asts, a, *m)) => return true,
         ItemKind::Impl { .. } => {}
         _ => names.push(a.items[item].name.sym),
     }
@@ -281,7 +318,7 @@ fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) 
     let is_missed = |a: usize| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)));
     let is_unseen = !all.iter().chain(&gone).any(|(a, _)| is_missed(*a));
     all.extend(gone.into_iter().filter(is_needed));
-    is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
+    is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, asts, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
 
 fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape, reproduced: &[Reproduced]) -> Option<()> {
@@ -346,7 +383,7 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
                 });
                 let gone = made_before(asts, r).iter().filter(|old| !stays(**old)).map(|old| (r.old, *old));
                 let fresh = units.iter().filter(|u| u.was == Was::New).map(|u| (u.ast, u.item));
-                if gone.chain(fresh).any(|(a, item)| matters_to_macros(macros, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
+                if gone.chain(fresh).any(|(a, item)| matters_to_macros(macros, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
                     return None;
                 }
                 all.extend(units);

@@ -94,6 +94,12 @@ struct ImplIn {
     members: Vec<(Symbol, ItemRef)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InVain {
+    pub method: Symbol,
+    pub of: Symbol,
+}
+
 pub struct World<'a> {
     pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
@@ -103,6 +109,7 @@ pub struct World<'a> {
     pub is_settled: bool,
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
+    in_vain: Mutex<Vec<InVain>>,
     wanted: Mutex<BTreeMap<(PathBuf, String), Text>>,
 }
 
@@ -144,7 +151,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -164,7 +171,7 @@ impl<'a> World<'a> {
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
@@ -211,6 +218,24 @@ impl<'a> World<'a> {
         if !all.contains(&by.0) {
             all.push(by.0);
         }
+    }
+    pub fn found_none(&self, of: InVain) {
+        let mut all = self.in_vain.lock().unwrap();
+        if !all.contains(&of) {
+            all.push(of);
+        }
+    }
+    pub fn named_head(&self, head: Head) -> Option<Symbol> {
+        match head {
+            Head::Adt(a) => Some(self.adt(a).name),
+            Head::Prim(name) => Some(name),
+            Head::Slice => Some(Symbol::intern("[]")),
+            Head::Tuple => Some(Symbol::intern("()")),
+            Head::Any => None,
+        }
+    }
+    pub fn looked_for_in_vain(&self) -> Vec<InVain> {
+        self.in_vain.lock().unwrap().clone()
     }
     pub fn want(&self, path: PathBuf, module: String, text: Text) {
         self.wanted.lock().unwrap().insert((path, module), text);

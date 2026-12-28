@@ -4,10 +4,10 @@ use crate::iter::{Generator, IterState};
 use crate::native::{Nat, StaticTy};
 use crate::settle::MarkMap;
 use crate::value::*;
-use crate::world::{Head, ItemRef, ModId, World};
+use crate::world::{Head, InVain, ItemRef, ModId, World};
 use dream_ast::{BinOp, Mode};
 use dream_base::{Diag, FxHashMap, Span, Symbol, sym, vocabulary};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,6 +58,7 @@ pub struct Evaluator<'w> {
     services: Vec<(ItemRef, Value)>,
     pub sinks: Vec<Sink>,
     pub trap: Option<Diag>,
+    found_none: Cell<Option<InVain>>,
     pub where_: Span,
     stack_floor: usize,
     pub nesting: u32,
@@ -149,6 +150,7 @@ impl<'w> Evaluator<'w> {
             services: vec![],
             sinks: vec![],
             trap: None,
+            found_none: Cell::new(None),
             where_: Span::NONE,
             stack_floor: 0,
             nesting: 0,
@@ -1571,7 +1573,17 @@ impl<'w> Evaluator<'w> {
                 return Some(*m);
             }
         }
-        self.heads_of(v).find_map(|h| self.world.trait_default(h, name))
+        let found = self.heads_of(v).find_map(|h| self.world.trait_default(h, name));
+        if found.is_none() {
+            self.heads_of(v).for_each(|h| self.note_in_vain(h, name));
+        }
+        found
+    }
+    fn note_in_vain(&self, head: Head, method: Symbol) {
+        let Some(of) = self.world.named_head(head).map(|of| InVain { method, of }) else { return };
+        if self.found_none.replace(Some(of)) != Some(of) {
+            self.world.found_none(of);
+        }
     }
     pub fn is_builtin(v: &Value) -> bool {
         match v {
@@ -1732,6 +1744,7 @@ impl<'w> Evaluator<'w> {
             let func = self.function(*m);
             return self.call_nodes(f, &Value::Func(func), None, args);
         }
+        head.into_iter().for_each(|h| self.note_in_vain(h, name));
         let mut vals = self.arguments(f, args)?;
         self.where_ = f.spans[n as usize];
         self.fallible = false;

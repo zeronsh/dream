@@ -2,7 +2,7 @@ use crate::Options;
 use crate::compile::{Compiler, TyLite};
 use crate::eval::{Evaluator, Limits, STACK_SIZE};
 use crate::value::{IntTy, Value};
-use crate::world::{Layer, ModId, World};
+use crate::world::{InVain, Layer, ModId, World};
 use dream_ast::{Ast, Sheet, ExprId, ItemId};
 use dream_base::{Diag, FxHashMap, SourceMap, Symbol};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,7 @@ pub struct Numbers {
     names: OnceLock<Layer>,
     looked_into: Mutex<Vec<(u32, ItemId)>>,
     missed: Mutex<Vec<u32>>,
+    in_vain: Mutex<Vec<InVain>>,
     found: Mutex<FxHashMap<(u32, ExprId), Result<i128, Diag>>>,
     whole: bool,
     refused: AtomicBool,
@@ -21,13 +22,13 @@ pub struct Numbers {
 
 impl Numbers {
     pub fn new(whole: bool) -> Numbers {
-        Numbers { names: OnceLock::new(), looked_into: Mutex::default(), missed: Mutex::default(), found: Mutex::default(), whole, refused: AtomicBool::new(false) }
+        Numbers { names: OnceLock::new(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), found: Mutex::default(), whole, refused: AtomicBool::new(false) }
     }
     pub fn refused(&self) -> bool {
         self.refused.load(Ordering::Relaxed)
     }
-    pub fn looked_into(self) -> (Vec<(u32, ItemId)>, Vec<u32>) {
-        (self.looked_into.into_inner().unwrap(), self.missed.into_inner().unwrap())
+    pub fn looked_into(self) -> (Vec<(u32, ItemId)>, Vec<u32>, Vec<InVain>) {
+        (self.looked_into.into_inner().unwrap(), self.missed.into_inner().unwrap(), self.in_vain.into_inner().unwrap())
     }
 
     pub fn integer(&self, asts: &[Sheet], sm: &SourceMap, ast: &Ast, e: ExprId, ty: Symbol) -> Result<i128, Diag> {
@@ -68,6 +69,7 @@ impl Numbers {
         });
         self.looked_into.lock().unwrap().extend(world.noted());
         self.missed.lock().unwrap().extend(world.missed());
+        self.in_vain.lock().unwrap().extend(world.looked_for_in_vain());
         self.found.lock().unwrap().insert(key, n.clone());
         n
     }

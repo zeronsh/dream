@@ -31,6 +31,7 @@ use world::{Layer, World};
 pub use eval::Limits;
 pub use formats::{Functions, Piece, with_functions};
 pub use numbers::Numbers;
+pub use world::InVain;
 
 pub const MAX_DEPTH: u32 = 128;
 pub const MAX_EXPANSIONS: usize = 1 << 20;
@@ -68,6 +69,7 @@ pub struct Expanded {
     pub looked_into: Vec<(u32, ItemId)>,
     pub missed: Vec<u32>,
     pub looked_up: FxHashSet<Symbol>,
+    pub in_vain: FxHashSet<InVain>,
 }
 
 pub fn expand(asts: &mut [Sheet], sm: &mut SourceMap) -> Vec<Diag> {
@@ -123,6 +125,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             }
             let is_too_much = !round.run(&world, &o);
             out.missed.extend(world.missed());
+            out.in_vain.extend(world.looked_for_in_vain());
             let wanted = world.wanted();
             if wanted.is_empty() {
                 let results = if is_too_much { None } else { Some(round.finish(&world)) };

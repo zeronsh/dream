@@ -176,7 +176,7 @@ pub struct State {
     pub old: Extent,
     pub knows_impls: bool,
     pub mentions: crate::mentions::Mentions,
-    pub looked_into: (Vec<(u32, ItemId)>, Vec<u32>),
+    pub looked_into: (Vec<(u32, ItemId)>, Vec<u32>, Vec<dream_expand::InVain>),
     pub proof_scopes: FxHashMap<DefId, ScopeId>,
     pub held: Option<FxHashMap<DefId, Vec<bool>>>,
     pub declared: FxHashMap<DefId, Declared>,
