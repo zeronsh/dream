@@ -363,6 +363,12 @@ fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from() {
+    part_of_a_table("heaps_in_turns", 360);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves() {
     part_of_a_table("left_in_hand", 280);
 }

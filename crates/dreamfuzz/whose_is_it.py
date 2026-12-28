@@ -54,7 +54,7 @@ use std.map.{Map, Set}
 use std.btree.{BTree, SortedSet}
 use std.collections.{Deque, MinHeap, Slab}
 use std.lock.{Lock, Once}
-use std.iter.{once, unzip}
+use std.iter.{from_fn, once, unzip}
 use std.mem.{replace, swap}
 use std.refs.Slots
 use std.task.{Channel, TaskIo}
@@ -83,6 +83,13 @@ enum Bad { Off }
 @noinline fn handed_back<T>(move v: T) -> T needs Alloc { let more = Box.new(1usize); v }
 @noinline fn or_that<T>(move v: T, move w: T, c: bool) -> T needs Alloc { if c { v } else { w } }
 @noinline fn in_a_pair<T, U>(move v: T, move w: U) -> (U, T) needs Alloc { (move w, move v) }
+@noinline fn writes<T>(mut to: T, move v: T) needs Alloc { to = move v }
+trait Size { fn size(self) -> usize }
+impl Size for String { fn size(self) -> usize { self.len } }
+impl Size for Vec<usize> { fn size(self) -> usize { self.len } }
+impl Size for Rec { fn size(self) -> usize { self.name.len } }
+impl Size for (String, usize) { fn size(self) -> usize { self.0.len } }
+@noinline fn size<T: Size>(v: T) -> usize { v.size() }
 trait Eats<T> {
     fn eats(self, move v: T) -> usize needs Alloc { let kept: Vec<T> = [move v]; kept.len }
     fn asks(self, f: fn(usize) -> T) -> usize needs Alloc { self.eats(f(3)) + self.eats(f(4)) }
@@ -184,6 +191,34 @@ USES = {
     "Option.insert": ("", "var k: Option<T> = Some(v(0)); let was = k.insert(v(1)); (was is Some(_)) as usize"),
     "Option.zip": ("", "let k = Some(v(0)).zip(Some(v(1))); (k is Some(_)) as usize"),
     "Option.take": ("", "var k: Option<T> = Some(v(0)); let t = k.take(); (t is Some(_)) as usize"),
+    "Option.or_try": ("", "let k = Some(v(0)).filter(|x| x == far(5)).or_try(Some(v(1))); (k is Some(_)) as usize"),
+    "Option.and_then": ("", "let k = Some(v(0)).and_then(|move x| if x == far(0) { Some(v(1)) } else { None }); (k is Some(_)) as usize"),
+    "Option.unwrap": ("", "let k = Some(v(0)).unwrap(); (k == far(0)) as usize"),
+    "Option.ok_or": ("", "let k = Some(v(0)).filter(|x| x == far(5)).ok_or(v(1)); (k is Err(_)) as usize"),
+    "Result.map_err": ("", "let r: Result<T, T> = Err(v(0)); let k = r.map_err(|move x| [move x, v(1)]); (k is Err(_)) as usize"),
+    "Result.and_then": ("", "let r: Result<T, T> = Ok(v(0)); let k = r.and_then(|move x| if x == far(0) { Err(v(1)) } else { Ok(move x) }); (k is Err(_)) as usize"),
+    "Result.ok": ("", "let r: Result<T, T> = Ok(v(0)); let q: Result<T, T> = Err(v(0)); let (a, b) = (r.ok(), q.ok()); (a is Some(_)) as usize * 2 + (b is Some(_)) as usize"),
+    "Result.err": ("", "let r: Result<T, T> = Ok(v(0)); let q: Result<T, T> = Err(v(0)); let (a, b) = (r.err(), q.err()); (a is Some(_)) as usize * 2 + (b is Some(_)) as usize"),
+    "from_fn": ("", "var i = 0usize; let l: Vec<T> = from_fn(|| { i += 1; if i < 4 { Some(v(i)) } else { None } }).collect(); l.len"),
+    "Peekable.next_if": ("", f"var it = {THREE}.peekable(); let a = it.next_if(|x| x == far(0)); let b = it.next_if(|x| x == far(0)); (a is Some(_)) as usize * 2 + (b is Some(_)) as usize"),
+    "Vec.with_capacity": ("", "var l: Vec<T> = Vec.with_capacity(1); l.push(v(0)); l.push(v(1)); l.reserve(9); l.shrink_to_fit(); l.len"),
+    "a place of a Map": ("", "var m: Map<usize, T> = Map.new(); m.insert(1, v(0)); if m.get_mut(1) is Some(mut x) { x = v(1) }; m.len"),
+    "Map.each_mut": ("", "var m: Map<usize, T> = Map.new(); m.insert(1, v(0)); m.each_mut(|k, mut x| { x = v(k) }); m.len"),
+    "Map.values_mut": ("", "var m: Map<usize, T> = Map.new(); m.insert(1, v(0)); for mut x in m.values_mut() { x = v(2) }; m.len"),
+    "Map.reserve": ("", "var m: Map<T, T> = Map.with_capacity(2); m.insert(v(0), v(1)); m.reserve(99); m.insert(v(2), v(1)); m.len"),
+    "a place of a tree": ("", "var m: BTree<usize, T> = BTree.new(); m.insert(1, v(0)); if m.get_mut(1) is Some(mut x) { x = v(1) }; m.len"),
+    "BTree.each_mut": ("", "var m: BTree<usize, T> = BTree.new(); m.insert(1, v(0)); m.each_mut(|k, mut x| { x = v(k) }); m.len"),
+    "Lock.try_change": ("", "let b = Lock.new(v(0)); b.try_change(|mut x| { x = v(1) }); b.read(|x| (x == far(1)) as usize)"),
+    "Lock.change_when": ("", "let b = Lock.new(v(0)); b.change_when(|x| x == far(0), |mut x| { x = v(1) }); b.read(|x| (x == far(1)) as usize)"),
+    "Channel.receive_now": ("", "let c: Channel<T> = Channel.new(4); try c.send(v(0)); try c.send(v(1)); let x = c.receive_now(); (x is Some(_)) as usize"),
+    "Io.spawn": ("", "let t = Io.spawn(|| 1usize); let x = v(0); Io.wait(move t) + (x == far(0)) as usize"),
+    "a closure": ("", "let x = v(0); let f = move || (x == far(0)) as usize; f()"),
+    "a closure, replaced": ("", "let x = v(0); var f: move fn() -> usize = move || size(x); let was = replace(mut f, move || 1usize); was() * 0 + f()"),
+    "a closure that replaces": ("", "let x = v(0); var f: move fn() -> usize = move || 1usize; let was = replace(mut f, move || size(x)); was() + f() * 0"),
+    "two closures swapped": ("", "let (x, y) = (v(0), MAKE(1)); var f: move fn() -> usize = move || size(x); var g: move fn() -> usize = move || size(y); swap(mut f, mut g); (f() == g()) as usize"),
+    "a closure written over by a generic": ("", "let x = v(0); var f: move fn() -> usize = move || size(x); writes(mut f, move || 2usize); f()"),
+    "a closure a generic writes": ("", "let x = v(0); var f: move fn() -> usize = move || 2usize; writes(mut f, move || size(x)); f() * 0 + 1"),
+    "a closure taken out of an Option": ("", "let x = v(0); var f: Option<move fn() -> usize> = Some(move || size(x)); let was = f.take(); if was is Some(g) { g() * 0 + 1 } else { 0 }"),
     "a match": ("", "match Some(v(0)) { Some(x) => (x == far(0)) as usize, None => 7 }"),
     "a clone": ("", "let l = [v(0)].clone(); l.len"),
     "Channel.send": ("", "let c: Channel<T> = Channel.new(4); try c.send(v(0)); try c.send(v(1)); let x = try c.receive(); (x is Ok(Some(_))) as usize"),
@@ -223,6 +258,9 @@ USES = {
     "Set.union": ("let a: Set<T> = Set.from_iter([far(0), far(1)].into_iter())", "let b: Set<T> = Set.from_iter([MAKE(1), MAKE(2)].into_iter()); a.union(b).len()"),
     "Slab.clear": ("var d: Slab<T> = Slab.new(); d.insert(far(1))", "d.clear(); d.len"),
     "Deque.pop": ("var d: Deque<T> = Deque.new(); d.push_back(far(1)); d.push_back(far(2))", "d.pop_front(); d.len"),
+    "BTree.pop_first": ("var m: BTree<T, T> = BTree.new(); m.insert(far(1), far(2)); m.insert(far(2), far(0))", "let x = m.pop_first(); let y = m.pop_last(); (x is Some(_)) as usize + (y is Some(_)) as usize + m.len"),
+    "SortedSet.pop_first": ("var m: SortedSet<T> = SortedSet.new(); m.insert(far(1)); m.insert(far(2))", "let x = m.pop_last(); (x is Some(_)) as usize + m.len()"),
+    "Set.difference": ("let a: Set<T> = Set.from_iter([far(0), far(1)].into_iter())", "let b: Set<T> = Set.from_iter([MAKE(1), MAKE(2)].into_iter()); a.difference(b).len() * 10 + a.intersect(b).len()"),
     "MinHeap.pop": ("var d: MinHeap<T> = MinHeap.new(); d.push(far(1)); d.push(far(2))", "d.pop(); d.len()"),
 }
 
@@ -323,4 +361,5 @@ def main():
     sys.exit(bool(counts["WRONG"] or counts["BROKEN"] or unlike))
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
     fn goes_with_what_it_holds(&self, op: &Operand, mode: Mode) -> bool {
-        self.homes.is_some() && mode == Mode::Move && match op.ty.kind() {
+        self.homes.is_some() && mode != Mode::Read && match op.ty.kind() {
             TyKind::Fn(f) => f.kind == FnKind::Owned,
             TyKind::Closure(d, ..) => d.is_some(),
             _ => false,
