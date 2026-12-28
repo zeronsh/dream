@@ -302,6 +302,7 @@ pub struct AllocOfEnv {
     pub takes_back: bool,
     pub is_of_std: bool,
     pub an_outer_one_takes_back: bool,
+    pub is_the_callers: bool,
 }
 
 pub struct Fx<'a, 'c> {
@@ -1311,7 +1312,7 @@ where
     pub fn env_find(&self, service: Ty) -> EnvNode {
         self.env_look(service).unwrap_or_else(|| panic!("no handler for {} in scope", self.cx.p.ty_str(service)))
     }
-    fn env_look(&self, service: Ty) -> Option<EnvNode> {
+    pub fn env_look(&self, service: Ty) -> Option<EnvNode> {
         let mut e = self.frames[self.fr].env;
         while e != NO_ENV {
             let n = self.envs[e as usize];

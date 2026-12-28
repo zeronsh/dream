@@ -1436,10 +1436,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if last == env { known } else { self.find_alloc_of(env) }
     }
     fn find_alloc_of(&self, env: u32) -> AllocOfEnv {
-        let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))).filter(|t| *t != Ty::UNIT);
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        let record = self.env_type(alloc).filter(|t| *t != Ty::UNIT);
         let takes_back = record.is_some_and(|r| self.cx.takes_single_values_back(r));
         let is_of_std = takes_back && record.and_then(|r| self.cx.allocator(r)).is_some_and(|d| self.cx.p.is_std(d));
-        let found = AllocOfEnv { record, takes_back, is_of_std, an_outer_one_takes_back: self.finds_an_outer_alloc_that_takes_back(env) };
+        let is_the_callers = self.env_look(alloc).is_some_and(|n| n.by == Provider::Caller);
+        let found = AllocOfEnv { record, takes_back, is_of_std, an_outer_one_takes_back: self.finds_an_outer_alloc_that_takes_back(env), is_the_callers };
         self.alloc_of_env.set((env, found));
         found
     }

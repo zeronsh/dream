@@ -1,0 +1,91 @@
+use std.alloc.{Arena, Heap, SharedHeap}
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n + 1; n + 3]
+}
+
+@noinline
+fn sum(v: [usize]) -> usize {
+    var s = 0usize
+    for x in v { s += x }
+    s
+}
+
+@noinline
+fn runs(f: fn() -> usize) -> usize { f() }
+
+@noinline
+fn once_over(f: once fn() -> usize) -> usize { f() }
+
+fn below_a_heap(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    provide Alloc = Heap {}
+    let own = list(n)
+    let s = runs(|| {
+        let l = g()
+        l.len
+    })
+    s + sum(own) + sum(list(n))
+}
+
+fn below_a_shared_heap(n: usize) -> usize
+    needs Alloc
+{
+    let g = move || list(n)
+    provide Alloc = SharedHeap {}
+    let r = || {
+        let l = if n % 2 == 0 { g() } else { g() }
+        sum(l)
+    }
+    r() + r()
+}
+
+fn below_two(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    provide Alloc = Arena {}
+    let h = || list(n + 1)
+    provide Alloc = Heap {}
+    once_over(|| {
+        var s = 0usize
+        for k in 0..3usize {
+            let l = g()
+            let m = h()
+            s += sum(l) + sum(m) + k
+        }
+        s
+    })
+}
+
+fn both_in_one_closure(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    provide Alloc = Heap {}
+    runs(|| {
+        let (l, m) = (g(), list(n))
+        let h = move || sum(l) + sum(m)
+        h() + h()
+    })
+}
+
+fn main()
+    needs Out
+{
+    for n in [5usize, 400, 9001, 12_000] {
+        provide Alloc = Heap {}
+        var kept = list(n)
+        for _ in 0..3 {
+            let s = [below_a_heap(n), below_a_shared_heap(n), below_two(n), both_in_one_closure(n)]
+            let more = list(n)
+            Out.println("{n}: {s:?} {sum(kept) == sum(more)}")
+            kept.push(0)
+        }
+    }
+}
