@@ -41,7 +41,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["a_first_quarter_is_told_alike_without_a_prepared_std", "a_second_quarter_is_told_alike_without_a_prepared_std", "a_third_quarter_is_told_alike_without_a_prepared_std", "a_last_quarter_is_told_alike_without_a_prepared_std"], of: Programs(&["tests/", "examples/", "packages/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["expansions"], of: Programs(&["tests/expand/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["emitted_code"], of: Programs(&["tests/emit/"]), work: 0.0 },
-    Check { program: "dream.programs", tests: &["std_modules"], of: Programs(&MODULES), work: 0.0 },
+    Check { program: "dream.programs", tests: &["std_modules", "modules_whose_ended_memory_stays_open_with_debug", "modules_whose_ended_memory_is_closed_with_release"], of: Programs(&MODULES), work: 0.0 },
     Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },

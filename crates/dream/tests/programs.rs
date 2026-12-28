@@ -163,15 +163,19 @@ fn debug_programs_whose_memory_is_closed_when_it_ends() {
     programs_run("debug programs whose memory is closed when it ends", &format!("--debug {CLOSES}"));
 }
 
+fn modules_pass_when_told(mode: &str, told: &'static str) {
+    let all: Vec<PathBuf> = ["std", "tests/std", "tests/heaps", "packages", "tests/packages"].into_iter().flat_map(|d| cases(d, "dream", false)).collect();
+    summarize(&format!("modules with {mode} and {told}"), &all, |path| tests_pass_in(&modes(&[mode]), path, Some(told)));
+}
+
 #[test]
-fn heaps_whose_memory_is_closed_when_they_end() {
-    summarize("heaps whose memory is closed when they end", &cases("tests/heaps", "dream", false), |path| {
-        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-        let output = scratch().join(format!("{}-closed", relative.replace('/', "-")));
-        let ran = compiler_that_is_told(&[CLOSES], &["test", relative, "--release", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
-        let _ = std::fs::remove_file(&output);
-        if ran.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
-    });
+fn modules_whose_ended_memory_stays_open_with_debug() {
+    modules_pass_when_told("--debug", if cfg!(target_os = "linux") { "DREAM_CLOSES=never" } else { CLOSES });
+}
+
+#[test]
+fn modules_whose_ended_memory_is_closed_with_release() {
+    modules_pass_when_told("--release", CLOSES);
 }
 
 #[cfg(target_os = "linux")]
@@ -517,23 +521,25 @@ fn modules_that_fail_together(mode: &str) -> (Vec<PathBuf>, Vec<String>) {
 const FEW_WORLDS_IN_DEBUG: [&str; 3] = ["tests/packages/actors.dream", "tests/packages/actors_on_simulated_cores.dream", "examples/embers/games.dream"];
 
 fn tests_pass(path: &Path) -> Verdict {
+    tests_pass_in(&modes(&["--debug", "--release"]), path, None)
+}
+fn tests_pass_in(modes: &[String], path: &Path, told: Option<&str>) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-    let modes = modes(&["--debug", "--release"]);
     let release_tries_all = modes.iter().any(|m| m == "--release") && FEW_WORLDS_IN_DEBUG.iter().any(|p| path.ends_with(p));
     let names = tests_that_can_run(path);
-    for mode in &modes {
-        let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
+    for mode in modes {
+        let output = scratch().join(format!("{}{mode}-tests{}", relative.replace('/', "-"), told.map_or("", |_| "-other-way")));
         let proven = proven(relative);
         let cache = proven.iter().map(|p| p.cache.as_str());
         let fewer = (release_tries_all && mode == "--debug").then_some("--seeds=50");
-        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
+        let ran = compiler_that_is_told(told.as_slice(), &["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
         drop(proven);
         let _ = std::fs::remove_file(&output);
         if let Some(skipped) = needs_cards(&ran) {
             return skipped;
         }
         if ran.exit != 0 {
-            return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));
+            return Verdict::Failed(format!("{} {relative} {mode}: exit status {}\n{}{}", told.unwrap_or_default(), ran.exit, ran.stdout, ran.stderr));
         }
     }
     Verdict::Passed
