@@ -13,6 +13,7 @@ wasi tests/run/a_closure_takes_values_on_another_thread.dream: threads
 wasi tests/run/a_connection_within_almost_a_second.dream: Net
 wasi tests/run/a_crowd_at_one_lock.dream: threads
 wasi tests/run/a_limit_of_an_answer_longer_than_the_system_counts.dream: Net
+wasi tests/run/a_moved_closure_uses_up_a_part_or_the_whole.dream: tasks that move between cores
 wasi tests/run/a_scope_of_threads_is_passed_on.dream: threads
 wasi tests/run/a_shared_value_is_worked_on_where_it_lies.dream: what a page cannot do
 wasi tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
