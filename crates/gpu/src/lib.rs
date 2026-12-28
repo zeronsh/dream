@@ -651,7 +651,7 @@ impl Ready {
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
         tree::ask_nothing_in_vain(&mut f);
-        if *to == (Target::Direct { exact: false }) {
+        if matches!(to, Target::Direct { exact: false } | Target::Vulkan(Vulkan { exact: false, keeps_nan: false, .. })) {
             fused::leave_out_nothing(&mut f);
             fused::add_products_to_what_is_there(&mut f);
         }
