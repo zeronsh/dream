@@ -1195,6 +1195,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let node = self.env_find(service);
         if when == When::Apart {
             let addr = self.make_record(service, node.ty, |s, at| s.default_handler(node.ty, at));
+            if let Some(at) = addr.filter(|_| self.cx.is_heap(node.ty)) {
+                self.give_a_first_piece(node.ty, at);
+            }
             self.frames[self.fr].env = self.env_push_by(Provider::Turn, self.frames[self.fr].env, service, node.ty, addr);
             return;
         }

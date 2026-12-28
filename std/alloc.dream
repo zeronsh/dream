@@ -4666,6 +4666,16 @@ impl Heap {
         int_to_ptr<u8>(p)
     }
 
+    @lang("Heap.starts_in")
+    @internal
+    @inline
+    pub fn starts_in(mut self, piece: ptr<u8>, bytes: usize)
+        requires mine(piece, bytes) && piece.address() % 16 == 0 && bytes % 16 == 0
+    {
+        if closes_what_ended() { return }
+        self.open(piece.address(), piece.address() + bytes)
+    }
+
     @inline
     fn open(mut self, from: usize, to: usize) {
         self.pages.pos = from
@@ -4695,7 +4705,7 @@ impl Heap {
         requires power_of_two(align)
     {
         let (from, end) = (self.pages.pos, self.pages.end)
-        self.lay_by(from, end)
+        if self.pages.chunk.at != 0 { self.lay_by(from, end) }
         self.count_events(8)
         if self.enter_any(bytes) ||
             self.left_until_gathered == 0 && self.gather() && self.enter_any(bytes) ||
@@ -4824,6 +4834,7 @@ impl Heap {
     @cold
     @noinline
     fn gather(mut self) -> bool {
+        if self.pages.chunk.at == 0 { return false }
         var (count, whole) = (0usize, 0usize)
         var chunk = self.pages.chunk
         while chunk.at != 0 {

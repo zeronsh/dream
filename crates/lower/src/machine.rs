@@ -110,6 +110,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let mut cache = Cache::default();
     let mut fx = Fx::new(cx, &mut cache, abi);
     fx.in_memory = in_memory;
+    fx.frame_moves = true;
     fx.keeps_homes = false;
     let hl: Lay = Box::leak(Box::new(head(cx, ty, def, args)));
     let me = Addr::ptr(fx.b.param(abi.params[0].at as usize));

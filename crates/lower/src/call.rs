@@ -1714,8 +1714,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
         if let Some(at) = addr.filter(|_| self.cx.is_heap(record)) {
             self.note_that_a_heap_begins(at);
+            if matches!(self.kind(value), ExprKind::Adt { .. }) {
+                self.give_a_first_piece(record, at);
+            }
         }
         self.frames[self.fr].env = self.env_push_by(Provider::Handler(handler), env, service, record, addr);
+    }
+    pub fn give_a_first_piece(&mut self, record: Ty, at: Addr) {
+        const BYTES: i64 = 384;
+        const ALIGN: u32 = 16;
+        if self.b.dead() || self.frame_moves || self.cx.opts.small || self.cx.opts.target.is_wasm() {
+            return;
+        }
+        let heap = &self.lay(record).fields()[0];
+        let piece = Addr::slot(self.b.slot(BYTES as u64, ALIGN));
+        let (from, bytes) = (self.pointer(piece), self.b.size(BYTES));
+        let heap = Operand { place: Place::Mem(at.add(heap.off)), lay: heap.lay, mode: Mode::Mut };
+        let from = Operand { place: Place::Val(Vals::of(&[from])), lay: self.lay(Ty::ptr(Ty::U8)), mode: Mode::Read };
+        let bytes = Operand { place: Place::Val(Vals::of(&[bytes])), lay: self.lay(Ty::USIZE), mode: Mode::Read };
+        let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
+        self.call_def(self.cx.lang.heap_starts_in, &[], vec![heap, from, bytes], unit, None, out);
     }
     pub fn env_type(&self, service: Ty) -> Option<Ty> {
         let mut e = self.frames[self.fr].env;

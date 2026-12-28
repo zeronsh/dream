@@ -1,0 +1,162 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.task.TaskIo
+use std.time.millis
+
+@noinline
+fn list(n: usize, k: usize) -> Vec<usize>
+    needs Alloc
+{
+    var v: Vec<usize> = []
+    for i in 0..n { v.push(k + i) }
+    v
+}
+
+fn is_whole(v: [usize], n: usize, k: usize) -> bool {
+    if v.len != n { return false }
+    for i in 0..n { if v[i] != k + i { return false } }
+    true
+}
+
+fn sums(k: usize) -> Iter<usize> {
+    provide Alloc = Heap {}
+    let a = list(3, k)
+    let b = list(5, k * 100)
+    for i in 0..4usize {
+        let c = list(2 + i, i)
+        yield if is_whole(a, 3, k) && is_whole(b, 5, k * 100) && is_whole(c, 2 + i, i) {
+            i
+        } else {
+            1000
+        }
+    }
+}
+
+struct Holds<I> {
+    before: [usize; 9]
+    it: I
+}
+
+@noinline
+fn overwritten(n: usize) -> usize {
+    var room = [n; 400]
+    for i in 1..room.len { room[i] = room[i - 1] ^ i * 0x9E37 }
+    room[n % 400]
+}
+
+@noinline
+fn moved<I: Iter<usize>>(move it: I) -> usize {
+    var held = Holds { before: [7; 9], move it }
+    let first = held.it.next() else { 50 }
+    overwritten(first)
+    var sum = first
+    for x in mut held.it { sum += x + overwritten(x) * 0 }
+    sum
+}
+
+test "an iterator with a Heap of its own is moved before it runs" {
+    for k in 1..50usize {
+        let it = sums(k)
+        overwritten(k)
+        expect moved(move it) == 6
+    }
+}
+
+@noinline
+fn deep(n: usize) -> usize {
+    provide Alloc = Heap {}
+    let v = list(4 + n % 60, n)
+    let below = if n == 0 { 0 } else { deep(n - 1) }
+    if is_whole(v, 4 + n % 60, n) { below + 1 } else { 0 }
+}
+
+test "each of many calls inside of each other has a Heap" {
+    expect deep(300) == 301
+}
+
+@noinline
+fn grown(n: usize, k: usize) -> bool {
+    provide Alloc = Heap {}
+    let small = list(2, k)
+    let v = list(n, k)
+    let other = list(n / 2 + 1, k)
+    is_whole(small, 2, k) && is_whole(v, n, k) && is_whole(other, n / 2 + 1, k)
+}
+
+test "a Heap goes on in pages of its own when the piece is full" {
+    for n in 0..200usize { expect grown(n, n * 3) }
+    for n in [1000usize, 5000, 70000, 300000] { expect grown(n, n) }
+}
+
+@noinline
+fn turned(n: usize) -> usize {
+    provide Alloc = Heap {}
+    var blocks: Vec<Vec<usize>> = []
+    for i in 0..n { blocks.push(list(1 + i % 7, i)) }
+    var i = 0usize
+    while i < n * 50 {
+        blocks[i % n] = list(1 + i % 90, i)
+        i += 1
+    }
+    var right = 0usize
+    for k in i - n..i { right += is_whole(blocks[k % n], 1 + k % 90, k) as usize }
+    right
+}
+
+test "blocks of the piece are given back and taken again" {
+    for n in [1usize, 3, 40, 300] { expect turned(n) == n }
+}
+
+@noinline
+fn of_text(k: usize) -> String
+    needs Alloc
+{
+    let inner = {
+        provide Alloc = Heap {}
+        let t = "text number {k}"
+        t.len + overwritten(k) * 0
+    }
+    "text of {inner} letters"
+}
+
+test "what is made after the end of a Heap lies elsewhere" {
+    for k in 0..100usize {
+        let t = of_text(k)
+        overwritten(k)
+        expect t == if k < 10 { "text of 13 letters" } else { "text of 14 letters" }
+    }
+}
+
+test "tasks begin with a Heap in their own frames" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    var tasks = Vec.new()
+    for k in 0..40usize {
+        tasks.push(Io.spawn(move || {
+            provide Alloc = Heap {}
+            let v = list(1 + k, k)
+            Io.sleep(millis(1)) else {}
+            is_whole(v, 1 + k, k) as usize
+        }))
+    }
+    var right = 0usize
+    for t in move tasks { right += Io.wait(move t) }
+    expect right == 40
+}
+
+test "tasks on several cores have Heaps in their own frames" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(4)
+    var tasks = Vec.new()
+    for k in 0..200usize {
+        tasks.push(Io.spawn(move || {
+            provide Alloc = Heap {}
+            let v = list(1 + k % 70, k)
+            Io.sleep(millis(1)) else {}
+            is_whole(v, 1 + k % 70, k) as usize
+        }))
+    }
+    var right = 0usize
+    for t in move tasks { right += Io.wait(move t) }
+    expect right == 200
+}
