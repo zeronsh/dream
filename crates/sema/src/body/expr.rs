@@ -1707,7 +1707,7 @@ impl<'a> Fcx<'a> {
         } else {
             let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
             let env = self.env();
-            if matches!(self.cx.type_path(self.ast, env, head, &mut vec![]), crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_)) {
+            if matches!(self.cx.type_if_known(self.ast, env, head), Some(crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_))) {
                 let t = self.path_type(head);
                 if t == Ty::ERROR {
                     return None;

@@ -300,7 +300,7 @@ impl<'a> Fcx<'a> {
         let last = segs[segs.len() - 1];
         let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
         let env = self.env();
-        if let TypeRes::Def(_) | TypeRes::Ty(_) = self.cx.type_path(self.ast, env, head, &mut vec![]) {
+        if let Some(TypeRes::Def(_) | TypeRes::Ty(_)) = self.cx.type_if_known(self.ast, env, head) {
             let t = self.path_type(head);
             if self.cx.asks(last.name) {
                 self.offer_statics(Base::Ty(t));

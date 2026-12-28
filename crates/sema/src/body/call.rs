@@ -23,8 +23,8 @@ impl<'a> Fcx<'a> {
             let last = segs[segs.len() - 1];
             let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
             let env = self.env();
-            let b = match self.cx.type_path(self.ast, env, head, &mut vec![]) {
-                crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_) => Base::Ty(self.path_type(head)),
+            let b = match self.cx.type_if_known(self.ast, env, head) {
+                Some(crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_)) => Base::Ty(self.path_type(head)),
                 _ => match self.cx.module_path(self.scope, segs, &mut self.diags) {
                     Some((n, _)) if n.val.is_some() => return self.def_call(n.val, last.args, args, want, span, last.name.span),
                     _ => Base::Bad,

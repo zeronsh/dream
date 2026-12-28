@@ -566,9 +566,9 @@ impl<'a> Fcx<'a> {
         let last = segs[segs.len() - 1].name;
         if segs.len() > 1 || self.variant_among(set, last.sym).is_none() {
             let env = self.env();
-            let named = match self.cx.type_path(self.ast, env, path, &mut vec![]) {
-                crate::types::TypeRes::Def(d) => set.iter().copied().find(|t| t.as_adt().is_some_and(|x| x.0 == d)),
-                crate::types::TypeRes::Ty(x) => set.iter().copied().find(|t| *t == x),
+            let named = match self.cx.type_if_known(self.ast, env, path) {
+                Some(crate::types::TypeRes::Def(d)) => set.iter().copied().find(|t| t.as_adt().is_some_and(|x| x.0 == d)),
+                Some(crate::types::TypeRes::Ty(x)) => set.iter().copied().find(|t| *t == x),
                 _ => None,
             };
             if let Some(e) = named {

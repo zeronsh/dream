@@ -86,7 +86,7 @@ impl Fcx<'_> {
             _ => {
                 let env = self.env();
                 let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
-                if let TypeRes::Def(_) | TypeRes::Ty(_) = self.cx.type_path(self.ast, env, head, &mut vec![]) {
+                if let Some(TypeRes::Def(_) | TypeRes::Ty(_)) = self.cx.type_if_known(self.ast, env, head) {
                     return None;
                 }
                 let (n, _) = self.cx.module_path(self.scope, segs, &mut vec![])?;

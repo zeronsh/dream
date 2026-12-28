@@ -260,39 +260,41 @@ impl Cx<'_> {
         env.generics.params.iter().rposition(|g| g.name == name && g.is_named).map(|i| i as u32)
     }
 
+    fn named_type(&self, env: TyEnv, name: ast::Ident) -> Option<TypeRes> {
+        if self.asks(name) {
+            self.offer_types(env);
+        }
+        if name.sym == sym::SELF_TYPE {
+            return env.self_ty.map(TypeRes::Ty);
+        }
+        if let Some(i) = self.param_index(env, name.sym) {
+            self.note(name, Meaning::TypeParam);
+            return Some(TypeRes::Ty(Ty::param(i, name.sym)));
+        }
+        let n = self.lookup(env.scope, name.sym, TY);
+        if n.ty.is_some() {
+            self.note_def(name, n.ty);
+            return Some(TypeRes::Def(n.ty));
+        }
+        let is_builtin = name.sym == sym::PTR || name.sym == sym::SIMD;
+        primitive(name.sym).map(TypeRes::Ty).or_else(|| is_builtin.then_some(TypeRes::Builtin(name.sym)))
+    }
+    pub fn type_if_known(&self, a: &Ast, env: TyEnv, p: ast::Path) -> Option<TypeRes> {
+        let known = match &a.segs[p.segs] {
+            [only] => self.named_type(env, only.name)?,
+            _ => self.type_path(a, env, p, &mut vec![]),
+        };
+        (!matches!(known, TypeRes::Error)).then_some(known)
+    }
     pub fn type_path(&self, a: &Ast, env: TyEnv, p: ast::Path, diags: &mut Vec<Diag>) -> TypeRes {
         let segs = &a.segs[p.segs];
         let first = segs[0].name;
         if segs.len() == 1 {
-            if self.asks(first) {
-                self.offer_types(env);
-            }
-            if first.sym == sym::SELF_TYPE {
-                return match env.self_ty {
-                    Some(t) => TypeRes::Ty(t),
-                    None => {
-                        diags.push(Diag::error("E0214", first.span, "`Self` is only available inside a trait or an impl"));
-                        TypeRes::Error
-                    }
-                };
-            }
-            if let Some(i) = self.param_index(env, first.sym) {
-                self.note(first, Meaning::TypeParam);
-                return TypeRes::Ty(Ty::param(i, first.sym));
-            }
-            let n = self.lookup(env.scope, first.sym, TY);
-            if n.ty.is_some() {
-                self.note_def(first, n.ty);
-                return TypeRes::Def(n.ty);
-            }
-            if let Some(t) = primitive(first.sym) {
-                return TypeRes::Ty(t);
-            }
-            if first.sym == sym::PTR || first.sym == sym::SIMD {
-                return TypeRes::Builtin(first.sym);
-            }
-            diags.push(self.unknown_type(env, first));
-            return TypeRes::Error;
+            return self.named_type(env, first).unwrap_or_else(|| {
+                let of_self = || Diag::error("E0214", first.span, "`Self` is only available inside a trait or an impl");
+                diags.push(if first.sym == sym::SELF_TYPE { of_self() } else { self.unknown_type(env, first) });
+                TypeRes::Error
+            });
         }
         let head = if first.sym == sym::SELF_TYPE { env.self_ty } else { self.param_index(env, first.sym).map(|i| Ty::param(i, first.sym)) };
         if let Some(t) = head {
