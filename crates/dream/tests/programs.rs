@@ -130,6 +130,35 @@ fn programs() {
     programs_run("programs", "--release");
 }
 
+#[cfg(target_os = "macos")]
+const NOT_INTERPRETED: [(&str, &str); 4] = [("tests/run/frames_past_the_guard_page.dream", NO_GUARD), ("tests/run/frames_beyond_the_stack.dream", NO_GUARD), ("tests/run/twenty_thousand_tasks_at_once.dream", TOO_MANY_STACKS), ("tests/run/twenty_thousand_tasks_that_keep_a_value.dream", TOO_MANY_STACKS)];
+#[cfg(target_os = "macos")]
+const TOO_MANY_STACKS: &str = "each of its tasks has a stack, and all of them need more than the 4 GB of the interpreter";
+#[cfg(target_os = "macos")]
+const NO_GUARD: &str = "its stack ends at a page nobody may use, and the interpreter has no such page";
+
+#[cfg(target_os = "macos")]
+fn says_the_same_when_it_is_interpreted(path: &Path) -> Verdict {
+    const REFUSED: [&str; 2] = ["which the interpreter does not have", "`--interp` has only one"];
+    let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+    let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+    if let Some((_, why)) = NOT_INTERPRETED.iter().find(|(name, _)| relative == *name) {
+        return Verdict::Skipped((*why).into());
+    }
+    let args: Vec<&str> = ["run", "--interp", relative].into_iter().chain(e.args.iter().map(String::as_str)).collect();
+    let ran = execute(Path::new(env!("CARGO_BIN_EXE_dream")), &args, &e.stdin);
+    if let Some(line) = ran.stderr.lines().find(|l| REFUSED.iter().any(|r| l.contains(r))) {
+        return Verdict::Skipped(line.into());
+    }
+    compare(&format!("{relative} --interp"), &ran, &e).map_or_else(Verdict::Failed, |()| Verdict::Passed)
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn interpreted_programs() {
+    summarize("interpreted programs", &cases("tests/run", "dream", true), says_the_same_when_it_is_interpreted);
+}
+
 #[test]
 fn programs_to_debug() {
     programs_run("programs to debug", "--debug");

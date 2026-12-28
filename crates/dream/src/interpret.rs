@@ -561,7 +561,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     }
     let stopped = match outcome {
         Outcome::Trapped(code, at) => {
-            let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| is_of_program(sources, *at)).unwrap_or(at);
+            let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| !at.is_none()).unwrap_or(at);
             let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
             let said = if open_line.get() { String::new() } else { format!("panic: {}", said_by(&machine, thread.w[0]).as_deref().unwrap_or(code.reason())) };
             eprint!("{said}{place}\n{where_from}");
