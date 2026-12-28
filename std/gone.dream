@@ -1,0 +1,146 @@
+use std.host.gives_memory
+use std.intrinsics.{addr_of, atomic_cas, atomic_load, int_to_ptr, ptr_set, size_of, watch_table}
+use std.memory.lasting
+use std.rt.{map_memory, unmap_memory}
+use std.sync.{end_turn, take_turn}
+use std.sys
+use std.thread.first_block
+use std.watch
+
+const GONE_WORD: usize = 174
+const MOST_CLOSED: usize = 1024
+const MOST_OPEN_BYTES: usize = 4194304
+const LEAST_AT_REST: usize = 8
+const MOST_AT_REST: usize = 16
+const SPOILED: u8 = 0xa5
+
+@internal
+pub const VEIL: usize = usize.MAX / 255 * 0xa5
+
+struct Closed {
+    at: usize
+    bytes: usize
+}
+
+impl Copy for Closed {}
+
+struct Gone {
+    turn: u32
+    first: usize
+    count: usize
+    open_bytes: usize
+    first_at_rest: usize
+    at_rest: usize
+    closed: [Closed; MOST_CLOSED]
+    rests: [usize; MOST_AT_REST]
+}
+
+fn gone() -> ptr<Gone>
+    ensures lasting(result, 1)
+{
+    let word = first_block().add(GONE_WORD)
+    let known = atomic_load(word)
+    if known != 0 { return int_to_ptr<Gone>(known) }
+    let fresh = map_memory(size_of<Gone>())
+    sys.wipe_on_fork(fresh, size_of<Gone>())
+    let (was, is_first) = atomic_cas(word, 0usize, fresh)
+    if is_first { return int_to_ptr<Gone>(fresh) }
+    unmap_memory(fresh, size_of<Gone>())
+    int_to_ptr<Gone>(was)
+}
+
+@internal
+@inline
+pub fn spoil(at: usize, bytes: usize) { ptr_set(int_to_ptr<u8>(at), SPOILED, bytes) }
+
+@internal
+pub const STACKS_AT_REST: usize = 4
+
+@internal
+@cold
+@noinline
+pub fn spoil_stack(from: usize, to: usize) {
+    const MOST_FILLED: usize = 16384
+    if to - from <= MOST_FILLED { return spoil(from, to - from) }
+    sys.forget_pages(from, to - MOST_FILLED - from)
+    spoil(to - MOST_FILLED, MOST_FILLED)
+}
+
+@internal
+@cold
+@noinline
+pub fn is_spoiled(at: usize, bytes: usize) -> bool {
+    for i in 0..bytes / size_of<usize>() {
+        if int_to_ptr<usize>(at + i * size_of<usize>()).load() != VEIL { return false }
+    }
+    true
+}
+
+@internal
+@cold
+@noinline
+pub fn close(at: usize, bytes: usize) {
+    let is_closed = !gives_memory() && sys.close_for_good(at, bytes)
+    if !is_closed { spoil(at, bytes) }
+    if watch_table().address() != 0 { watch.give_back(at, bytes) }
+    let g = gone()
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    let open = if is_closed { 0 } else { bytes }
+    while g.peek().count == MOST_CLOSED ||
+        g.peek().count != 0 && g.peek().open_bytes + open > MOST_OPEN_BYTES
+    {
+        let oldest = addr_of(g.place().closed[g.peek().first]).load()
+        g.place().first = (g.peek().first + 1) % MOST_CLOSED
+        g.place().count = g.peek().count - 1
+        g.place().open_bytes = g.peek().open_bytes -| oldest.bytes
+        give_to_the_system(oldest)
+    }
+    let last = (g.peek().first + g.peek().count) % MOST_CLOSED
+    addr_of(g.place().closed[last]).store(Closed { at, bytes })
+    g.place().count = g.peek().count + 1
+    g.place().open_bytes = g.peek().open_bytes + open
+    end_turn(turn)
+}
+
+fn give_to_the_system(old: Closed) {
+    if gives_memory() { return unmap_memory(old.at, old.bytes) }
+    sys.unmap(old.at, old.bytes)
+}
+
+@internal
+@cold
+@noinline
+pub fn lay_to_rest(chunk: usize) -> usize {
+    let g = gone()
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    var oldest = 0usize
+    if g.peek().at_rest == MOST_AT_REST { oldest = take_oldest(g) }
+    let last = (g.peek().first_at_rest + g.peek().at_rest) % MOST_AT_REST
+    addr_of(g.place().rests[last]).store(chunk)
+    g.place().at_rest = g.peek().at_rest + 1
+    end_turn(turn)
+    oldest
+}
+
+fn take_oldest(g: ptr<Gone>) -> usize
+    requires lasting(g, 1)
+{
+    let chunk = addr_of(g.place().rests[g.peek().first_at_rest]).load()
+    g.place().first_at_rest = (g.peek().first_at_rest + 1) % MOST_AT_REST
+    g.place().at_rest = g.peek().at_rest - 1
+    chunk
+}
+
+@internal
+@cold
+@noinline
+pub fn take_rested() -> usize {
+    let g = gone()
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    let chunk = if g.peek().at_rest > LEAST_AT_REST { take_oldest(g) } else { 0 }
+    end_turn(turn)
+    chunk
+}

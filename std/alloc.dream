@@ -1,10 +1,12 @@
 use std.wasm
+use std.gone
+use std.gone.{VEIL, spoil}
 use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, atomic_xchg, for_debug, for_size, int_to_ptr, on_bsd, on_cores,
-    on_bare, on_macos, on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr,
-    watch_table
+    atomic_store, atomic_sub, atomic_xchg, closes_what_ended, for_debug, for_size, int_to_ptr,
+    on_bsd, on_cores, on_bare, on_macos, on_wasm, on_windows, order_table, ptr_set, size_of,
+    slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
@@ -98,6 +100,8 @@ const STEADY: usize = 81
 const LEAST_ASKED: usize = 262144
 const BYTES_MARK: usize = 1
 const LINE: usize = 64
+const WAITING_IN_CHUNK: usize = 16384
+const FEWEST_WAITING: usize = 4
 const PAGE: usize = 4096
 const PLACES: usize = 13
 const FARTHEST: usize = 1024
@@ -132,6 +136,7 @@ const CHUNKS_REMEMBERED: usize = 65536
 const TIMES_TO_LEARN: usize = 4
 const LARGEST_WITH_ROOM: usize = 1048576
 const FIRST_GATHERED: usize = 524288
+const WAITING_BYTES: usize = FIRST_GATHERED
 const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
 const MOST_RUNS: usize = 4
@@ -210,6 +215,96 @@ struct Kept {
     hole: Hole
     step: usize
     used: usize
+}
+
+struct Waiting {
+    first: usize = 0
+    last: usize = 0
+    bytes: usize = 0
+    highest: usize = 0
+    count: usize = 0
+}
+
+struct Veiled {
+    next: usize
+    size: usize
+}
+
+@inline
+fn before_blocks() -> usize {
+    if closes_what_ended() { 2 * CHUNK_HEADER } else { CHUNK_HEADER }
+}
+
+@inline
+fn veiled(at: usize, size: usize) -> usize { size ^ VEIL ^ at *% (usize.MAX / 1000 * 618 | 1) }
+
+fn let_wait(line: ptr<Waiting>, at: usize, bytes: usize, size: usize)
+    requires lasting(line, 1)
+{
+    let mark = place_at<Veiled>(at).load().size
+    if mark == veiled(at, size) &&
+        gone.is_spoiled(at + size_of<Veiled>(), bytes - size_of<Veiled>())
+    {
+        given_back_twice(at, bytes)
+    }
+    spoil(at, bytes)
+    place_at<Veiled>(at).store(Veiled { next: VEIL, size: veiled(at, size) })
+    if line.peek().first == 0 {
+        line.place().first = at
+    } else {
+        place_at<usize>(line.peek().last).store(at ^ VEIL)
+    }
+    line.place().last = at
+    line.place().bytes = line.peek().bytes + bytes
+    line.place().count = line.peek().count + 1
+    line.place().highest = max(line.peek().highest, at)
+}
+
+@cold
+@noinline
+fn forget_waiting(line: ptr<Waiting>, from: usize)
+    requires lasting(line, 1)
+{
+    var kept = Waiting {}
+    while line.peek().first != 0 {
+        let (at, size) = waited_longest(line)
+        if at < from {
+            let_wait(addr_of_mut(mut kept), at, size, size)
+        }
+    }
+    line.store(kept)
+}
+
+fn waited_longest(line: ptr<Waiting>) -> (usize, usize)
+    requires lasting(line, 1)
+{
+    let at = line.peek().first
+    let block = place_at<Veiled>(at).load()
+    line.place().first = block.next ^ VEIL
+    line.place().count = line.peek().count - 1
+    spoil(at, size_of<Veiled>())
+    (at, veiled(at, block.size))
+}
+
+fn take_out(line: ptr<Waiting>, at: usize, bytes: usize)
+    requires lasting(line, 1)
+{
+    line.place().bytes = line.peek().bytes - bytes
+    if !gone.is_spoiled(at + size_of<Veiled>(), bytes - size_of<Veiled>()) {
+        written_too_late(at, bytes)
+    }
+}
+
+@cold
+@noinline
+fn given_back_twice(at: usize, bytes: usize) {
+    panic("memory was given back twice: the block of {bytes} bytes at {at}")
+}
+
+@cold
+@noinline
+fn written_too_late(at: usize, bytes: usize) {
+    panic("memory was written after it was given back: the block of {bytes} bytes at {at}")
 }
 
 struct Linked {
@@ -377,11 +472,14 @@ impl Arena {
     {
         if size > LARGEST || align > PAGE { out_of_memory(size) }
         let taken = room_for(size)
-        let needed = size + align + CHUNK_HEADER
+        let needed = size + align + before_blocks()
         if on_windows() && size > LARGEST_KEPT && self.chunk.at == 0 { self.enter_first() }
         if stands_alone(size, align) && self.chunk.at != 0 {
             self.added += 1
             return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
+        }
+        if closes_what_ended() && needed <= FIRST_CHUNK && self.is_marked() {
+            return self.take_for_a_turn(taken, align)
         }
         let step = self.step & ~1
         let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
@@ -389,9 +487,100 @@ impl Arena {
         self.added += 1
         let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
-        let p = (chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1)
+        let p = (chunk.at + before_blocks() + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
+    }
+
+    @inline
+    fn is_marked(self) -> bool {
+        self.chunk.at != 0 && self.end != self.chunk.at + self.chunk.bytes()
+    }
+
+    @cold
+    @noinline
+    fn take_for_a_turn(mut self, taken: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
+        ensures mine(result, taken) && result.address() % 8 == 0
+    {
+        let rested = gone.take_rested()
+        let (at, bytes) = if rested != 0 {
+            mark_used(rested)
+            (rested, FIRST_CHUNK)
+        } else {
+            take_chunk(FIRST_CHUNK, FIRST_CHUNK, true)
+        }
+        self.added += 1
+        let step = self.step
+        self.enter(write_header(at, self.chunk, bytes, 0, self.added), bytes)
+        self.step = step
+        let p = (at + before_blocks() + align - 1) & ~(align - 1)
+        self.pos = p + taken
+        int_to_ptr<u8>(p)
+    }
+
+    @cold
+    @noinline
+    fn close_added(mut self, at: usize, added: usize) {
+        var link = addr_of_mut(mut self.chunk)
+        var passed = 0
+        var used = self.pos
+        while link.load().at != 0 && passed < 2
+            invariant ready(link, 1) && inside(link, 1)
+        {
+            let chunk = link.load()
+            let header = int_to_ptr<Header>(chunk.at)
+            if addr_of(header.place().added).load() <= added {
+                link = chunk.link()
+                passed += 1
+                continue
+            }
+            link.store(chunk.next())
+            let bytes = chunk.bytes()
+            if chunk.kind() != 0 {
+                close(chunk.at, bytes)
+                continue
+            }
+            let kept = chunk.kept()
+            self.hole = addr_of(kept.place().hole).load()
+            self.step = addr_of(kept.place().step).load()
+            if bytes == FIRST_CHUNK {
+                spoil(chunk.at, min(used -% chunk.at, bytes))
+                used = 0
+                if watch_table().address() != 0 { forget(chunk.at, bytes) }
+                let oldest = gone.lay_to_rest(chunk.at)
+                if oldest != 0 { close(oldest, FIRST_CHUNK) }
+            } else {
+                close(chunk.at, bytes)
+            }
+        }
+        self.added = added
+        self.end = if self.chunk.at == 0 { 64 } else { self.chunk.at + self.chunk.bytes() }
+        self.pos = at
+    }
+
+    @noinline
+    fn free_later(mut self, p: ptr<u8>, taken: usize)
+        requires taken >= SMALLEST_HOLE && taken % 8 == 0
+        requires mine(p, taken) && p.address() % 8 == 0
+    {
+        let at = p.address()
+        if self.chunk.at == 0 || at <= self.chunk.at || at >= self.pos {
+            if stands_alone(taken, 4096) && self.find_dedicated(p) is Some(found) {
+                return drop_dedicated(found)
+            }
+            return spoil(at, taken)
+        }
+        let line = place_at<Waiting>(self.chunk.at + CHUNK_HEADER)
+        let_wait(line, at, taken, taken)
+        while line.peek().bytes > WAITING_IN_CHUNK && line.peek().count > FEWEST_WAITING {
+            let (oldest, size) = waited_longest(line)
+            take_out(line, oldest, size)
+            if size >= SMALLEST_HOLE && size % 8 == 0 {
+                self.free_here(int_to_ptr<u8>(oldest), size)
+            }
+        }
     }
 
     fn enter_first(mut self) {
@@ -418,11 +607,24 @@ impl Arena {
     @lang("Arena.mark")
     @internal
     @inline
-    pub fn mark(self) -> usize { self.pos }
+    pub fn mark(mut self) -> usize {
+        if closes_what_ended() { self.mark_apart() } else { self.pos }
+    }
+
+    @noinline
+    fn mark_apart(mut self) -> usize {
+        let is_closed = self.is_marked()
+        self.end = self.pos
+        self.pos + is_closed as usize
+    }
+
+    @lang("Arena.mark_in_line")
+    @internal
+    pub fn mark_in_line(self) -> usize { self.pos + 2 + self.is_marked() as usize }
 
     @lang("Arena.mark_alone")
     @internal
-    pub fn mark_alone(self) -> usize { if has_company() { 0 } else { self.pos } }
+    pub fn mark_alone(mut self) -> usize { if has_company() { 0 } else { self.mark() } }
 
     @lang("Arena.chunks_so_far")
     @internal
@@ -433,6 +635,7 @@ impl Arena {
     @internal
     @inline
     pub fn take_back(mut self, at: usize, added: usize) {
+        if closes_what_ended() { return self.take_back_closed(at, added) }
         if watch_table().address() != 0 { return self.take_back_wiped(at, added, false) }
         if self.added != added { return self.drop_added(at, added, false) }
         if self.hole.to > at { self.drop_holes(at) }
@@ -450,7 +653,25 @@ impl Arena {
     @noinline
     pub fn take_back_spoiled(mut self, at: usize, added: usize, whenever: bool) {
         if at == 0 || !whenever && has_company() { return }
+        if closes_what_ended() { return self.take_back_closed(at, added) }
         self.take_back_wiped(at, added, true)
+    }
+
+    @noinline
+    fn take_back_closed(mut self, mark: usize, added: usize) {
+        let at = mark & ~7
+        var used = self.pos
+        if self.added != added {
+            self.close_added(at, added)
+            used = if mark & 2 != 0 { self.end } else { at }
+        }
+        if self.hole.to > at { self.drop_holes(at) }
+        self.pos = at
+        if self.chunk.at == 0 { return }
+        let line = place_at<Waiting>(self.chunk.at + CHUNK_HEADER)
+        if line.peek().highest >= at { forget_waiting(line, at) }
+        if used > at { spoil(at, used - at) }
+        self.end = if mark & 1 != 0 { at } else { self.chunk.at + self.chunk.bytes() }
     }
 
     @cold
@@ -535,7 +756,10 @@ impl Arena {
         addr_of(kept.place().step).store(self.step)
         self.chunk = chunk
         self.end = chunk.at + bytes
-        self.pos = chunk.at + CHUNK_HEADER
+        self.pos = chunk.at + before_blocks()
+        if closes_what_ended() {
+            place_at<Waiting>(chunk.at + CHUNK_HEADER).store(Waiting {})
+        }
         self.hole = Hole { from: 0, to: 0 }
         let step = self.step & ~1
         if step < LARGEST_STEP { self.step += step }
@@ -718,7 +942,13 @@ impl Alloc for Arena {
         requires mine(p, room_for(size)) && p.address() % 8 == 0
     {
         let taken = room_for(size)
-        if for_size() { self.free_apart(p, taken) } else { self.free_here(p, taken) }
+        if closes_what_ended() {
+            self.free_later(p, taken)
+        } else if for_size() {
+            self.free_apart(p, taken)
+        } else {
+            self.free_here(p, taken)
+        }
     }
 
     @noinline
@@ -1694,6 +1924,7 @@ fn enter_cache() -> Cache
 fn lay_to_rest(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
+    if closes_what_ended() { return close(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
     if on_wasm() {
         note(0, bytes)
@@ -1751,6 +1982,7 @@ fn keep_chunk(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
     requires aligned_to(chunk, CHUNK_HEADER)
 {
+    if closes_what_ended() { return close(chunk, bytes) }
     if bytes > LARGEST_KEPT && has_chunk(bytes) {
         note(0, bytes)
         unmap_memory(chunk, bytes)
@@ -1834,10 +2066,17 @@ fn wipe_bytes(from: usize, to: usize, spoils: bool)
     if watch_table().address() != 0 { forget(from, to - from) }
 }
 
+@noinline
+fn close(chunk: usize, bytes: usize) {
+    note(0, bytes)
+    gone.close(chunk, bytes)
+}
+
 fn give_chunk(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
     requires aligned_to(chunk, CHUNK_HEADER)
 {
+    if closes_what_ended() { return close(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
     if on_wasm() {
         note(0, bytes)
@@ -2125,6 +2364,8 @@ struct Table {
     wait: u64
     next: usize
     previous: usize
+    waiting: Waiting
+    waiting_turn: u32
     slots: [Slot; SHARED_SLOTS + 1]
     stocks: [Stock; SHARED_CLASSES]
 }
@@ -3070,7 +3311,9 @@ impl SharedArena {
         let sum = addr_of(self.table.place().spare_bytes)
         take_long_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
-        let rests = spares.load() < MOST_SPARES && sum.load() + bytes <= LARGEST_SPARE
+        let rests = !closes_what_ended() &&
+            spares.load() < MOST_SPARES &&
+            sum.load() + bytes <= LARGEST_SPARE
         if rests {
             add_large(addr_of(self.table.place().resting), chunk, bytes)
             chunk.mark_of_use().store(1)
@@ -3226,6 +3469,33 @@ impl SharedArena {
         self.stands()
         if is_apart(size, align) { return self.give_apart(p, align) }
         if size == 0 { return }
+        if closes_what_ended() { return self.give_later(p, size, align) }
+        self.give_now(p, size, align)
+    }
+
+    @noinline
+    fn give_later(self, p: ptr<u8>, size: usize, align: usize)
+        requires lasting(self.table, 1)
+    {
+        let (line, turn) = (
+            addr_of(self.table.place().waiting),
+            addr_of(self.table.place().waiting_turn)
+        )
+        take_long_turn(turn)
+        let_wait(line, p.address(), shared_room(size, align), size * 2 + (align > 8) as usize)
+        while line.peek().bytes > WAITING_BYTES && line.peek().count > FEWEST_WAITING {
+            let (oldest, packed) = waited_longest(line)
+            let (size, align) = (packed / 2, if packed % 2 == 1 { LINE } else { 8 })
+            take_out(line, oldest, shared_room(size, align))
+            self.give_now(int_to_ptr<u8>(oldest), size, align)
+        }
+        end_long_turn(turn)
+    }
+
+    @inline
+    fn give_now(self, p: ptr<u8>, size: usize, align: usize)
+        requires lasting(self.table, 1)
+    {
         let me = self.me()
         let slot = self.likely_slot(me)
         if atomic_load(addr_of(slot.place().owner)) == me {
@@ -3331,6 +3601,7 @@ fn next_of(batch: usize) -> usize { batch +% size_of<usize>() }
 fn arena_at(at: usize) -> SharedArena { SharedArena { table: place_at<Table>(at) } }
 
 fn give_back(chunk: usize, bytes: usize) {
+    if closes_what_ended() { return close(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
     note(0, bytes)
     unmap_memory(chunk, bytes)
@@ -3591,7 +3862,11 @@ impl Release for SharedArena {
         } else {
             unmap_chunks(self.table.peek().first)
         }
-        unmap_memory(self.table.address(), SHARED_BYTES)
+        if closes_what_ended() {
+            gone.close(self.table.address(), SHARED_BYTES)
+        } else {
+            unmap_memory(self.table.address(), SHARED_BYTES)
+        }
         self.table = int_to_ptr<Table>(0)
     }
 }
@@ -3757,6 +4032,7 @@ impl Heap {
         let class = size_class(size, align)
         if class == 0 { return }
         let (all, at) = (addr_of(self.came_back), p.address())
+        if closes_what_ended() && class < SIZE_CLASSES { spoil(at, class_size(class)) }
         var next = atomic_load(all)
         loop {
             place_at<CameBack>(at).store(CameBack { next, class })
@@ -4271,6 +4547,9 @@ fn not_to_adopt(at: usize, size: usize) {
     panic("a Heap cannot adopt the {size} bytes at {at} of another: only blocks of up to {LARGEST_TO_ADOPT} bytes lie in lists")
 }
 
+@inline
+fn is_simple() -> bool { for_size() || closes_what_ended() }
+
 impl Heap {
     @raw
     @inline
@@ -4286,6 +4565,34 @@ impl Heap {
         if head.at == 0 { return self.take_page(class) }
         self.lists[class] = int_to_ptr<Spare>(head.at).load()
         int_to_ptr<u8>(head.at)
+    }
+
+    @inline
+    fn leave_block(mut self, class: usize, p: ptr<u8>)
+        requires class < SIZE_CLASSES
+    {
+        if closes_what_ended() { self.give_later(class, p) } else { self.give_block(class, p) }
+    }
+
+    @noinline
+    fn give_later(mut self, class: usize, p: ptr<u8>)
+        requires class < SIZE_CLASSES
+    {
+        var line = Waiting {
+            first: self.fresh.from,
+            last: self.fresh.to,
+            bytes: FIRST_GATHERED - self.left_until_gathered,
+            count: WAITING_BYTES
+        }
+        let waits = addr_of_mut(mut line)
+        let_wait(waits, p.address(), max(class_size(class), UNIT), class)
+        while waits.peek().bytes > WAITING_BYTES {
+            let (oldest, class) = waited_longest(waits)
+            take_out(waits, oldest, max(class_size(class), UNIT))
+            self.give_block(min(class, SIZE_CLASSES - 1), int_to_ptr<u8>(oldest))
+        }
+        self.fresh = Run { from: waits.peek().first, to: waits.peek().last }
+        self.left_until_gathered = FIRST_GATHERED - waits.peek().bytes
     }
 
     @inline
@@ -4323,7 +4630,7 @@ impl Heap {
         while at != 0 {
             let CameBack { next, class } = place_at<CameBack>(at).load()
             if class < SIZE_CLASSES {
-                self.give_block(class, int_to_ptr<u8>(at))
+                self.leave_block(class, int_to_ptr<u8>(at))
             } else {
                 self.free_large(int_to_ptr<u8>(at))
             }
@@ -4335,14 +4642,14 @@ impl Heap {
         requires class < SIZE_CLASSES
     {
         let bytes = max(class_size(class), UNIT)
-        let align = if bytes >= LONG && !for_size() {
+        let align = if bytes >= LONG && !is_simple() {
             LINE
         } else if bytes.is_power_of_two() {
             min(bytes, LINE)
         } else {
             UNIT
         }
-        if for_size() {
+        if is_simple() {
             let first = self.take_what_came_back(class)
             if first != 0 { return int_to_ptr<u8>(first) }
             return self.pages.alloc(bytes, align)
@@ -4614,8 +4921,8 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
-        if !for_size() { self.count_events(1) }
-        if !for_size() && size <= most_in_field() && align <= LINE {
+        if !is_simple() { self.count_events(1) }
+        if !is_simple() && size <= most_in_field() && align <= LINE {
             return self.fields.take(size, false, false)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
@@ -4641,7 +4948,7 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
-        if !for_size() && size <= most_in_field() && align <= LINE {
+        if !is_simple() && size <= most_in_field() && align <= LINE {
             return self.fields.take_to_grow(size)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
@@ -4699,7 +5006,7 @@ impl Heap {
     @noinline
     fn free_large(mut self, p: ptr<u8>) {
         let chunk = header_of(p)
-        if !for_size() && chunk.bytes() % 2 == 1 { return self.fields.give(chunk.at) }
+        if !is_simple() && chunk.bytes() % 2 == 1 { return self.fields.give(chunk.at) }
         self.unlink(chunk)
         keep_chunk(chunk.at, chunk.bytes())
     }
@@ -4712,7 +5019,7 @@ impl Heap {
         let chunk = header_of(p)
         let offset = p.address() -% chunk.at
         let bytes = chunk.bytes()
-        let is_in_field = !for_size() && bytes % 2 == 1
+        let is_in_field = !is_simple() && bytes % 2 == 1
         if is_in_field && self.fields.grow(p, chunk.at, new) { return p }
         if !is_in_field && new <= bytes - offset {
             use_more_of(chunk.at, new + offset, bytes)
@@ -4767,7 +5074,7 @@ impl Alloc for Heap {
         if class != 0 && wanted == class { return p }
         let q = self.take_longer(wanted, new, align)
         q.copy_from(p, old)
-        if class != 0 { self.give_block(class, p) }
+        if class != 0 { self.leave_block(class, p) }
         q
     }
 
@@ -4776,7 +5083,7 @@ impl Alloc for Heap {
         let class = size_class(size, align)
         if class == 0 { return }
         if class >= SIZE_CLASSES { return self.free_large(p) }
-        self.give_block(class, p)
+        self.leave_block(class, p)
     }
 
     @lang("Heap.alloc_zeroed")
@@ -4786,7 +5093,7 @@ impl Alloc for Heap {
         let is_large = size_class(size, align) >= SIZE_CLASSES
         if is_large && header_of(p).mark_of_use().load() == 0 { return p }
         let chunk = header_of(p)
-        if is_large && (for_size() || chunk.bytes() % 2 == 0 || size >= least_asked()) {
+        if is_large && (is_simple() || chunk.bytes() % 2 == 0 || size >= least_asked()) {
             wipe_block(chunk.at, p, size, true)
         } else {
             ptr_set(p, 0, size)
@@ -4836,6 +5143,10 @@ impl Release for Heap {
             self.fresh = Run { from: 0, to: 0 }
             self.left_until_gathered = FIRST_GATHERED
             self.next_look = 0
+        }
+        if closes_what_ended() {
+            self.fresh = Run { from: 0, to: 0 }
+            self.left_until_gathered = FIRST_GATHERED
         }
     }
 }
@@ -5041,6 +5352,7 @@ fn columns_lie_apart()
 }
 
 test "an arena takes the whole place of a long block back" {
+    if closes_what_ended() { return }
     for size in [4096usize, 65536, 1048576] {
         var arena = Arena {}
         let small = arena.alloc(100, 8)
@@ -5097,6 +5409,7 @@ test "size classes grow tightly" {
 }
 
 test "heap reuses freed blocks" {
+    if closes_what_ended() { return }
     provide Alloc = Heap {}
     let a = Alloc.alloc(40, 8)
     Alloc.free(a, 40, 8)
@@ -5166,6 +5479,7 @@ fn all_kept() -> usize {
 }
 
 test "what a thread keeps after a peak is bounded, what it needs again and again stays" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     for round in 0..4usize {
@@ -5190,6 +5504,7 @@ test "what a thread keeps after a peak is bounded, what it needs again and again
 }
 
 test "a thread forgets the peaks that it had to serve long ago" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     for _ in 0..4 {
@@ -5206,6 +5521,7 @@ test "a thread forgets the peaks that it had to serve long ago" {
 }
 
 test "large blocks go back to the system when they were wanted only once" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     {
@@ -5228,6 +5544,7 @@ test "large blocks go back to the system when they were wanted only once" {
 }
 
 test "an arena takes a longer chunk as it is" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     for size in [1.mib, 64.mib] {
@@ -5248,6 +5565,7 @@ fn at_rest() -> (usize, usize) {
 }
 
 test "the last large block that was given back serves the next one, whatever its size" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     var last = 0usize
@@ -5277,6 +5595,7 @@ test "the last large block that was given back serves the next one, whatever its
 }
 
 test "a heap gives the memory of blocks of old sizes to new ones" {
+    if closes_what_ended() { return }
     let phase = 8000000usize
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
@@ -5385,6 +5704,7 @@ test "threads give blocks back to the Heap of another while that one takes new o
 }
 
 test "all orders of two threads that give blocks back to the Heap of another" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     orders.every_order(|| {
         var heap = Heap {}
@@ -5412,7 +5732,7 @@ test "a Heap takes no more memory for what others give back to it" {
         last = max(last, p.address())
         place_at<HeapElsewhere>(at).place().free(p, 24 + i % 5 * 100, 8)
     }
-    expect last - first < 2.mib
+    expect closes_what_ended() || last - first < 2.mib
     for i in 0..200usize {
         let p = heap.alloc(3000000 + i, 8)
         place_at<HeapElsewhere>(at).place().free(p, 3000000 + i, 8)
@@ -5468,6 +5788,7 @@ fn count_fields(fields: Fields) -> usize {
 }
 
 test "blocks of 32 KB to 1 MB share fields and never overlap" {
+    if closes_what_ended() { return }
     if for_size() { return }
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
@@ -5514,6 +5835,7 @@ test "blocks of 32 KB to 1 MB share fields and never overlap" {
 }
 
 test "what an arena gave back waits for the next one, not for a list that needs less" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     let (chunk, bytes) = take_chunk(8.mib, 8.mib, false)
@@ -5568,6 +5890,7 @@ test "a heap uses pages again that it left to the system" {
 }
 
 test "neighbours in a field join when they are free" {
+    if closes_what_ended() { return }
     if for_size() || !is_only_reserved() { return }
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
@@ -5589,6 +5912,7 @@ test "neighbours in a field join when they are free" {
 }
 
 test "lists that grow by turns get room behind them, in the next heap too" {
+    if closes_what_ended() { return }
     if for_size() || !is_only_reserved() { return }
     empty_cache()
     var moves = [0usize; 4]
@@ -5640,6 +5964,7 @@ test "lists that grow one after the other lie close together" {
 }
 
 test "a Heap adopts blocks of another that lie in lists, and both end in any order" {
+    if closes_what_ended() { return }
     for is_first in [false, true] {
         var (one, two) = (Heap {}, Heap {})
         for size in [1usize, 24, 353, 4096, LARGEST_TO_ADOPT] {
@@ -5819,6 +6144,7 @@ test "zeros for one block leave the blocks beside it as they are" {
 }
 
 test "pages of blocks that are not filled stay with the system" {
+    if closes_what_ended() { return }
     if for_size() || !is_only_reserved() || on_bsd() { return }
     if !tells_pages() { return }
     empty_cache()
@@ -5959,6 +6285,7 @@ test "a chunk that ends on small pages takes no more than what is used, and keep
 }
 
 test "a heap gives back what lies free after a peak, and only that" {
+    if closes_what_ended() { return }
     if for_size() || !is_only_reserved() || on_windows() || on_bsd() { return }
     let place = map_plain(PAGE)
     ptr_set(int_to_ptr<u8>(place), 1, PAGE)
@@ -6147,6 +6474,7 @@ test "long blocks of shared arenas and arenas never overlap" {
 }
 
 test "an arena takes back what died in any order" {
+    if closes_what_ended() { return }
     provide Alloc = Arena(1.kib)
     let first = Alloc.alloc(96, 8)
     let a = Alloc.alloc(96, 8)
@@ -6264,6 +6592,7 @@ fn exercise_large_zeroed()
 }
 
 test "a large block rests until memory of another size comes from the system" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     empty_cache()
     for _ in 0..3 {
@@ -6297,6 +6626,7 @@ test "a large block that rested is zero when zeros are asked for" {
 }
 
 test "an arena uses a longer chunk that another left behind" {
+    if closes_what_ended() { return }
     empty_cache()
     let left = leaves_a_long_chunk()
     provide Alloc = Arena(1.kib)
@@ -6328,6 +6658,7 @@ test "a long block grows step by step and keeps its bytes" {
 }
 
 test "an arena takes back what it skipped to align a long block" {
+    if closes_what_ended() { return }
     for before in 1..100usize {
         provide Alloc = Arena(1.kib)
         let small = Alloc.alloc(8 * before, 8)
@@ -6341,6 +6672,7 @@ test "an arena takes back what it skipped to align a long block" {
 }
 
 test "an arena takes back every pair of blocks of any size and alignment" {
+    if closes_what_ended() { return }
     for first in 1..70usize {
         for second in 1..70usize {
             for align in [1usize, 2, 4, 8, 16, 32, 64] {
@@ -6365,6 +6697,7 @@ test "an arena takes back every pair of blocks of any size and alignment" {
 }
 
 test "small blocks stay inside their chunk" {
+    if closes_what_ended() { return }
     empty_cache()
     for left in 0..12usize {
         for size in 1..=17usize {
@@ -6387,6 +6720,7 @@ test "small blocks stay inside their chunk" {
 }
 
 test "an arena takes back what died under a younger hole" {
+    if closes_what_ended() { return }
     provide Alloc = Arena(1.kib)
     var all: Vec<ptr<u8>> = Vec.with_capacity(8)
     for _ in 0..8 { all.push(Alloc.alloc(64, 8)) }
@@ -6422,6 +6756,7 @@ test "a long block that was used in part moves as a whole" {
 }
 
 test "an arena that starts over forgets what died in it" {
+    if closes_what_ended() { return }
     var arena = Arena(1.kib)
     for _ in 0..12 {
         arena.alloc(96, 8)
@@ -6524,6 +6859,24 @@ fn chunks_of(arena: ptr<Arena>) -> (usize, usize)
     (count, sum)
 }
 
+test "what an arena took back to a mark is filled, and not handed out at once" {
+    if !closes_what_ended() { return }
+    var a = Arena {}
+    let _ = a.alloc(80, 8)
+    for size in [8usize, 800, 30000] {
+        var before = 0usize
+        for _ in 0..4 {
+            let (at, added) = (a.mark(), a.added)
+            let p = a.alloc(size, 8)
+            ptr_set(p, 7, size)
+            a.take_back(at, added)
+            expect p.load() == SPOILED && p.add(size - 1).load() == SPOILED && p.address() != before
+            before = p.address()
+        }
+    }
+    a.release()
+}
+
 test "an arena goes back to a mark, whatever was added behind it" {
     var arena = Arena(1.kib)
     let a = addr_of_mut(mut arena)
@@ -6535,7 +6888,7 @@ test "an arena goes back to a mark, whatever was added behind it" {
         let state = [
             a.peek().pos, a.peek().end, a.peek().chunk.at, a.peek().hole.from, a.peek().hole.to
         ]
-        let at = (a.peek().mark(), a.peek().chunks_so_far())
+        let at = (a.place().mark(), a.peek().chunks_so_far())
         var last = filled(a, 24, 4)
         for i in 0..round * 3 {
             let size = 16 << (i % 14)
@@ -6566,7 +6919,7 @@ test "what was there before a mark may be freed behind it" {
     var arena = Arena(1.kib)
     let a = addr_of_mut(mut arena)
     let old = filled(a, 64, 1)
-    let at = (a.peek().mark(), a.peek().chunks_so_far())
+    let at = (a.place().mark(), a.peek().chunks_so_far())
     let young = filled(a, 64, 2)
     filled(a, 64, 3)
     a.change(|mut a| a.free(old, 64, 8))
@@ -6606,7 +6959,7 @@ test "blocks never overlap, whatever is freed between marks" {
                 ptr_set(bigger, with, size * 2)
                 live.push((bigger.address(), size * 2, with, marks.len))
             } else if what % 20 < 18 {
-                marks.push((a.peek().mark(), a.peek().chunks_so_far()))
+                marks.push((a.place().mark(), a.peek().chunks_so_far()))
             } else if marks.pop() is Some((at, added)) {
                 a.change(|mut a| a.take_back(at, added))
                 live.retain(|(_, _, _, depth)| depth <= marks.len)
@@ -6621,20 +6974,20 @@ test "blocks never overlap, whatever is freed between marks" {
 test "marks lie inside of each other and at the end of a chunk" {
     var arena = Arena(1.kib)
     let a = addr_of_mut(mut arena)
-    let empty = (a.peek().mark(), a.peek().chunks_so_far())
+    let empty = (a.place().mark(), a.peek().chunks_so_far())
     filled(a, 5000, 1)
     a.change(|mut a| a.take_back(empty.0, empty.1))
     for room in 0..12usize {
         let first = filled(a, 8, 7)
         let left = a.peek().end - a.peek().pos
         if left > room * 8 { filled(a, left - room * 8, 1) }
-        let outer = (a.peek().mark(), a.peek().chunks_so_far())
+        let outer = (a.place().mark(), a.peek().chunks_so_far())
         let own = filled(a, 48, 8)
         for _ in 0..3 {
-            let inner = (a.peek().mark(), a.peek().chunks_so_far())
+            let inner = (a.place().mark(), a.peek().chunks_so_far())
             filled(a, 3000, 2)
             filled(a, 200000, 2)
-            let deepest = (a.peek().mark(), a.peek().chunks_so_far())
+            let deepest = (a.place().mark(), a.peek().chunks_so_far())
             filled(a, 70000, 3)
             a.change(|mut a| a.take_back(deepest.0, deepest.1))
             a.change(|mut a| a.take_back(inner.0, inner.1))
@@ -6646,12 +6999,13 @@ test "marks lie inside of each other and at the end of a chunk" {
 }
 
 test "a hole that reaches over a mark by a few bytes is forgotten with what died" {
+    if closes_what_ended() { return }
     var arena = Arena(1.kib)
     let a = addr_of_mut(mut arena)
     let lowest = filled(a, 64, 1)
     let between = filled(a, 16, 2)
     let old = filled(a, 64, 3)
-    let at = (a.peek().mark(), a.peek().chunks_so_far())
+    let at = (a.place().mark(), a.peek().chunks_so_far())
     a.change(|mut a| a.free(lowest, 64, 8))
     a.change(|mut a| a.free(old, 64, 8))
     filled(a, 56, 4)
@@ -6767,10 +7121,12 @@ fn exercise_sweeps(each: usize, rounds: usize) {
 }
 
 test "a shared heap gives back whole runs of dead blocks, and what lives beside them stays as it was" {
+    if closes_what_ended() { return }
     exercise_sweeps(1000, 6)
 }
 
 test "a shared heap with a block alive in each place gives back what lies between" {
+    if closes_what_ended() { return }
     exercise_sweeps(60, 4)
 }
 
@@ -6843,6 +7199,7 @@ test "a run handed to a shared heap is taken piece by piece, and a sweep keeps o
 }
 
 test "a sweep gives back the large blocks that a shared heap keeps" {
+    if closes_what_ended() { return }
     let heap = SharedHeap {}
     let arena = arena_here(heap)
     provide Alloc = heap
@@ -6861,6 +7218,7 @@ test "a sweep gives back the large blocks that a shared heap keeps" {
 }
 
 test "a shared heap that lies idle for a second gives back at the next rest" {
+    if closes_what_ended() { return }
     let heap = SharedHeap {}
     let arena = arena_here(heap)
     provide Alloc = heap
@@ -7047,7 +7405,7 @@ test "blocks of any size live on whatever is freed and grown between marks" {
                 ptr_set(p, (turn % 251) as u8, had + size)
                 live.push((p.address(), had + size, edge, turn * 64 + marks.len))
             } else if what < 29 && marks.len < 60 {
-                marks.push((a.peek().mark(), a.peek().chunks_so_far()))
+                marks.push((a.place().mark(), a.peek().chunks_so_far()))
             } else if marks.pop() is Some((at, added)) {
                 if what == 29 {
                     a.change(|mut a| a.take_back_spoiled(at, added, true))
@@ -7169,6 +7527,7 @@ test "all orders of a chunk that goes from one thread to another" {
 }
 
 test "what a thread gives back when it rests is no longer held in the book" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     orders.every_order(|| {
         open_new_book()
@@ -7259,6 +7618,7 @@ test "all orders of an arena that ends while a thread leaves it" {
 }
 
 test "chunks that nobody needed while many others were taken go back" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     open_new_book()
     turn_of_chunks(8)
@@ -7270,6 +7630,7 @@ test "chunks that nobody needed while many others were taken go back" {
 }
 
 test "a thread keeps what it needed again and again, until it rests" {
+    if closes_what_ended() { return }
     if on_wasm() { return }
     open_new_book()
     let (own, all) = (cache_or_new(), book_keeper())
@@ -7296,6 +7657,7 @@ test "a thread keeps what it needed again and again, until it rests" {
 }
 
 test "a list that was alone and outgrew its field grows in one place the next time" {
+    if closes_what_ended() { return }
     if for_size() || !is_only_reserved() { return }
     empty_cache()
     var h = Heap {}

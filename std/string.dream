@@ -1,7 +1,7 @@
 use std.alloc.{Alloc, Heap}
 use std.fmt.{Debug, Display, Fmt, Spec, encode_utf8}
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{addr_of_mut, slice_ptr, str_from_bytes}
+use std.intrinsics.{addr_of_mut, closes_what_ended, slice_ptr, str_from_bytes}
 use std.option.Option
 use std.str.Pattern
 use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
@@ -321,6 +321,7 @@ test "building strings" {
 }
 
 test "a string gives its memory back" {
+    if closes_what_ended() { return }
     provide Alloc = Heap {}
     let first: String = "{12345} is a number of five digits"
     let at = slice_ptr(first.bytes()).address()

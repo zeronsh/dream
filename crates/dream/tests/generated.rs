@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const SHARE_OF_PLACES: usize = 160;
-#[cfg(target_os = "linux")]
 const PARTS_OF_THE_WAYS_IN: usize = 64;
 
 fn number(name: &str, otherwise: usize) -> usize {
@@ -17,13 +16,17 @@ fn number(name: &str, otherwise: usize) -> usize {
 
 fn run(mut command: Command, what: &str) -> Output {
     let out = command.output().unwrap();
-    assert!(out.status.success(), "{what}\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let closes = command.get_envs().find(|(name, _)| *name == "DREAM_CLOSES").and_then(|(_, value)| value?.to_str()).map(|how| format!("DREAM_CLOSES={how}\n")).unwrap_or_default();
+    assert!(out.status.success(), "{what}\n{closes}{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out
 }
 
 fn python() -> Command {
     let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
     python.env("PYTHONUTF8", "1");
+    if cfg!(target_os = "linux") && std::env::var_os("DREAM_CLOSES").is_none() {
+        python.env("DREAM_CLOSES", if seed_of_this_commit() / PARTS_OF_THE_WAYS_IN % 2 == 0 { "always" } else { "never" });
+    }
     python
 }
 
@@ -66,11 +69,11 @@ fn packages_of_many_modules_give_what_their_model_gives() {
 }
 
 fn model(name: &str, programs: usize) {
-    checked(name, programs, None);
+    checked(name, programs, None, None);
 }
 
-fn checked(name: &str, programs: usize, below: Option<&str>) {
-    let folder = std::env::temp_dir().join(format!("dream-{name}-{}-{}", below.unwrap_or("alone"), std::process::id()));
+fn checked(name: &str, programs: usize, below: Option<&str>, closes: Option<&str>) {
+    let folder = std::env::temp_dir().join(format!("dream-{name}-{}-{}", below.or(closes).unwrap_or("alone"), std::process::id()));
     let mut python = python();
     let tools = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz"));
     if let Some(below) = below {
@@ -79,6 +82,7 @@ fn checked(name: &str, programs: usize, below: Option<&str>) {
     python.arg(tools.join(name).with_extension("py"));
     python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", programs).to_string());
     python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
+    python.envs(closes.map(|how| ("DREAM_CLOSES", how)));
     run(python, "a program differs from its model");
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -121,7 +125,7 @@ fn what_patterns_ignore_goes_back() {
 
 #[test]
 fn what_was_given_back_is_not_read_again() {
-    checked("refilled", 4, Some("out_of_reach.py"));
+    checked("refilled", 4, None, Some("always"));
 }
 
 #[cfg(target_os = "linux")]
@@ -173,8 +177,8 @@ fn every_block_goes_back_to_its_own_heap() {
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    checked("ignored", 4, Some("own_blocks.py"));
-    checked("refilled", 4, Some("own_blocks.py"));
+    checked("ignored", 4, Some("own_blocks.py"), None);
+    checked("refilled", 4, Some("own_blocks.py"), None);
 }
 
 fn seed_of_this_commit() -> usize {
@@ -401,6 +405,9 @@ fn large_amounts(kinds: &str, programs: usize) {
     let mut python = python();
     python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/large.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
     python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("KINDS", kinds).env("LARGEST", "30000000").env("JOBS", "3");
+    if kinds.contains("over") {
+        python.env("DREAM_CLOSES", "never");
+    }
     let done = run(python, &format!("large amounts of values are not what their model holds, or the memory grows, again with DREAM_FUZZ_FROM={seed}"));
     let said = String::from_utf8(done.stdout).unwrap();
     assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");

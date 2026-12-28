@@ -1153,7 +1153,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let l = self.lay_of(e);
         let (depth, env) = (self.scopes.len(), self.frames[self.fr].env);
         if turn.fails {
-            let from = self.mark_arena(turn.when);
+            if self.cx.opts.closes_what_ended && turn.when != When::Always {
+                return self.eval(e, dst);
+            }
+            let from = self.mark_arena(turn.when, self.cx.opts.closes_what_ended);
             self.defer(Action::TakeBack { from, when: turn.when, fails: true });
             let r = self.eval(e, dst);
             self.close_scopes(depth);
@@ -1181,7 +1184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.frames[self.fr].env = self.env_push_by(Provider::Turn, self.frames[self.fr].env, service, node.ty, addr);
             return;
         }
-        let from = self.mark_arena(when);
+        let from = self.mark_arena(when, false);
         let at = from.at;
         self.defer(Action::TakeBack { from, when, fails: false });
         let (When::Alone, true, Some(outer)) = (when, is_loop, node.addr) else { return };
@@ -1223,13 +1226,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (place, lay) = self.handler_value(node);
         Operand { place, lay, mode: Mode::Mut }
     }
-    fn mark_arena(&mut self, when: When) -> Stand {
+    fn mark_arena(&mut self, when: When, stays_open: bool) -> Stand {
         let lang = &self.cx.lang;
-        let mark = if when == When::Always { lang.arena_mark } else { lang.arena_mark_alone };
-        Stand { at: self.ask_arena(mark), chunks: self.ask_arena(self.cx.lang.arena_chunks) }
+        let mark = if stays_open { lang.arena_mark_in_line } else if when == When::Always { lang.arena_mark } else { lang.arena_mark_alone };
+        Stand { at: self.ask_arena(mark, Mode::Mut), chunks: self.ask_arena(self.cx.lang.arena_chunks, Mode::Read) }
     }
-    fn ask_arena(&mut self, def: DefId) -> Value {
-        let (arena, word, out) = (Operand { mode: Mode::Read, ..self.arena_operand() }, self.lay(Ty::USIZE), self.frames[self.fr].out);
+    fn ask_arena(&mut self, def: DefId, mode: Mode) -> Value {
+        let (arena, word, out) = (Operand { mode, ..self.arena_operand() }, self.lay(Ty::USIZE), self.frames[self.fr].out);
         let apart = std::mem::take(&mut self.apart);
         let at = self.call_def(def, &[], vec![arena], word, None, out);
         self.apart = apart;

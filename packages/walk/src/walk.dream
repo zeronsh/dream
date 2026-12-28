@@ -4,8 +4,9 @@ use std.alloc.{Alloc, Arena, Heap, LARGEST_TO_ADOPT, SharedArena}
 use std.fmt.{Debug, Display, Fmt}
 use walk.ignore.{Rules, Verdict}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
-    int_to_ptr, on_android, on_macos, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub,
+    closes_what_ended, fence, int_to_ptr, on_android, on_macos, on_windows, ptr_set, size_of,
+    slice_from_raw, slice_ptr
 }
 use std.memory.{aligned, lasting, lent, ready, standing}
 use std.option.Option
@@ -2413,7 +2414,7 @@ test "all orders in which two workers leave the folders they share" {
                 if node.address() == at { given_back[k] += 1 }
             }
         }
-        expect given_back == [1, 1, 1]
+        expect given_back == if closes_what_ended() { [0; 3] } else { [1; 3] }
         me.peek().path.free()
         other.peek().path.free()
         me.place().heap.release()

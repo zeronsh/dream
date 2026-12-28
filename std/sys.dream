@@ -928,6 +928,20 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
     }
 }
 
+pub fn close_for_good(at: usize, bytes: usize) -> bool {
+    const IN_ITS_PLACE: usize = 0x4032
+    if on_wasm() || on_bare() { return false }
+    if on_windows() {
+        windows.forget_pages(at, bytes)
+        return true
+    }
+    if on_bsd() {
+        forget_pages(at, bytes)
+        return forbid(at, bytes) == 0
+    }
+    linux(9, at, bytes, 0, IN_ITS_PLACE, NO_FILE, 0) as usize == at
+}
+
 @inline
 pub fn forget_pages(at: usize, bytes: usize) {
     if on_wasm() || on_bare() { return }

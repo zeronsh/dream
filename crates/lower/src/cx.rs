@@ -57,6 +57,7 @@ pub struct Opts {
     pub exports_of_std: bool,
     pub before_avx: bool,
     pub for_debug: bool,
+    pub closes_what_ended: bool,
     pub heap: OwnHeap,
     pub only_uses: bool,
     pub splices_small: bool,
@@ -70,7 +71,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
     }
 }
 
@@ -86,7 +87,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_heap = "SharedHeap", lent = "Lent", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", heap_elsewhere = "HeapElsewhere", heap_elsewhere_free = "HeapElsewhere.free", heap_elsewhere_free_spoiled = "HeapElsewhere.free_spoiled", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_mark_in_line = "Arena.mark_in_line", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_heap = "SharedHeap", lent = "Lent", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", heap_elsewhere = "HeapElsewhere", heap_elsewhere_free = "HeapElsewhere.free", heap_elsewhere_free_spoiled = "HeapElsewhere.free_spoiled", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fused_single = "float.fused_single", fused_double = "float.fused_double", fused_singles = "float.fused_singles", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_texts = "fmt.texts", outside = "thread.outside", threads_start = "Threads.start", threads = "Threads", tasks = "Tasks", tasks_spawn = "Tasks.spawn", io_spawn = "Io.spawn", io_race = "Io.race", io_both = "Io.both", io_race_each = "Io.race_each", io_map = "Io.map", io_scope = "Io.scope", race_and_drop = "race_and_drop", both_or_drop = "both_or_drop", race_each_and_drop = "race_each_and_drop", map_or_drop = "map_or_drop", scope_or_drop = "scope_or_drop", task = "Task", kept_until_over = "kept_until_over", fmt_check_room = "fmt.check_room", fmt_append = "fmt.append", fmt_append_few = "fmt.append_few", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -431,6 +432,7 @@ impl<'a> Cx<'a> {
             let is = match op {
                 Intrinsic::ForSize => self.opts.for_debug.then_some(true),
                 Intrinsic::ForDebug => Some(self.opts.for_debug),
+                Intrinsic::ClosesWhatEnded => Some(self.opts.closes_what_ended),
                 _ => crate::expr::on_target(op, self.target_of(of), self.opts.card),
             };
             is.inspect(|_| self.asks_for_the_target(of))

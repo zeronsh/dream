@@ -869,6 +869,8 @@ std.alloc.Arena.bury: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` whe
 std.alloc.Arena.bury: aligned(from)
 std.alloc.Arena.bury: invariant ready(link, 1) && inside(link, 1) && ready(above, 1) && inside(above, 1)
 std.alloc.Arena.bury: ready(link, 1)
+std.alloc.Arena.close_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.close_added: invariant ready(link, 1) && inside(link, 1)
 std.alloc.Arena.drop_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.drop_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.drop_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
@@ -886,6 +888,10 @@ std.alloc.Arena.enter: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 &
 std.alloc.Arena.free: mine(p, room_for(size)) && ptr_to_int(p) % 8 == 0
 std.alloc.Arena.free_inside: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.free_inside: ready(int_to_ptr(self.hole.from), 1)
+std.alloc.Arena.free_later: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
+std.alloc.Arena.free_later: lasting(line, 1)
+std.alloc.Arena.free_later: mine(int_to_ptr(oldest), size) && ptr_to_int(int_to_ptr(oldest)) % 8 == 0
+std.alloc.Arena.free_later: what a turn of this loop gives away is its own again in the next
 std.alloc.Arena.grow: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.grow: ensures inside(result, new)
 std.alloc.Arena.grow: ensures inside(result, new)
@@ -908,8 +914,16 @@ std.alloc.Arena.reset: chunk.at != 0 && mine(int_to_ptr(chunk.at), bytes) && byt
 std.alloc.Arena.reset: chunk.at != 0 && mine(int_to_ptr(chunk.at), bytes) && bytes >= FIRST_CHUNK
 std.alloc.Arena.reset: what a turn of this loop gives away is its own again in the next
 std.alloc.Arena.take_back: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.take_back_closed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.take_back_closed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.take_back_closed: lasting(line, 1)
 std.alloc.Arena.take_back_wiped: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.take_back_wiped: self.pos <= at || inside(int_to_ptr(at), self.pos - at)
+std.alloc.Arena.take_for_a_turn: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.take_for_a_turn: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
+std.alloc.Arena.take_for_a_turn: at != 0 && mine(int_to_ptr(at), 1)
+std.alloc.Arena.take_for_a_turn: ensures mine(result, taken) && ptr_to_int(result) % 8 == 0
+std.alloc.Arena.take_for_a_turn: rested != 0 && aligned_to(rested, CHUNK_HEADER)
 std.alloc.Cache.put: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.Cache.put: inside(int_to_ptr(chunk), 1)
 std.alloc.Cache.slot: aligned(ptr_to_int(ptr_add(int_to_ptr(self.at), at)))
@@ -933,6 +947,7 @@ std.alloc.Heap.give_block: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 ==
 std.alloc.Heap.give_block: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.Heap.give_block: aligned(ptr_to_int(p))
 std.alloc.Heap.give_block: inside(ptr_cast(p), 1)
+std.alloc.Heap.give_later: lasting(waits, 1)
 std.alloc.Heap.grow: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.Heap.grow: ensures carried(result, p, old)
 std.alloc.Heap.grow: ensures carried(result, p, old)
@@ -987,6 +1002,7 @@ std.alloc.empty_cache_in: mine(int_to_ptr(table), CACHE_BYTES)
 std.alloc.exercise_blocks: owned(old.at, old.size)
 std.alloc.exercise_blocks: ready(ptr_add(at, i), 1)
 std.alloc.filled: alone(arena, 1)
+std.alloc.forget_waiting: lasting(addr_of(kept), 1)
 std.alloc.give_all: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.give_back: mine(int_to_ptr(chunk), bytes)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
@@ -1861,6 +1877,15 @@ std.fuzz.to_file: ready(ptr_cast(ptr_add(slice_ptr(words), 1)), (words[0] >> 8) 
 std.fuzz.told: aligned(ptr_load(ptr_add(thread_ptr(), TOLD_WORD)))
 std.fuzz.try_inside: ready(w.status, 1)
 std.fuzz.work: ready(addr_of(ptr_load(shared.board()).0[who]), 1)
+std.gone.give_to_the_system: mine(int_to_ptr(old.at), old.bytes)
+std.gone.give_to_the_system: mine(int_to_ptr(old.at), old.bytes)
+std.gone.gone: aligned(known)
+std.gone.gone: aligned(was)
+std.gone.gone: ensures lasting(result, 1)
+std.gone.gone: ensures lasting(result, 1)
+std.gone.is_spoiled: aligned(at + i * size_of())
+std.gone.is_spoiled: ready(int_to_ptr(at + i * size_of()), 1)
+std.gone.spoil: inside(int_to_ptr(at), bytes)
 std.host.begin: aligned(at)
 std.host.begin: inside(int_to_ptr(at), 1)
 std.host.begin_guarded: aligned(with)

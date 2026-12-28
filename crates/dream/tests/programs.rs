@@ -25,10 +25,10 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     }
     for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
-        let options: Vec<&str> = mode.split(' ').collect();
+        let (set, options): (Vec<&str>, Vec<&str>) = mode.split(' ').partition(|word| word.starts_with("DREAM_"));
         let proven = proven(relative);
         let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
-        let built = compiler(&[command, &options, &[relative, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
+        let built = compiler_that_is_told(&set, &[command, &options, &[relative, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
         drop(proven);
         if built.exit != 0 {
             return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}{}", built.stdout, built.stderr));
@@ -143,6 +143,57 @@ fn programs_for_this_processor() {
 #[test]
 fn small_programs() {
     programs_run("small programs", "--small");
+}
+
+fn compiler_that_is_told(set: &[&str], args: &[&str]) -> Ran {
+    execute_with(Path::new(env!("CARGO_BIN_EXE_dream")), args, "", |command| {
+        command.envs(set.iter().filter_map(|s| s.split_once('=')));
+    })
+}
+
+const CLOSES: &str = "DREAM_CLOSES=always";
+
+#[test]
+fn programs_whose_memory_is_closed_when_it_ends() {
+    programs_run("programs whose memory is closed when it ends", &format!("--release {CLOSES}"));
+}
+
+#[test]
+fn heaps_whose_memory_is_closed_when_they_end() {
+    summarize("heaps whose memory is closed when they end", &cases("tests/heaps", "dream", false), |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let output = scratch().join(format!("{}-closed", relative.replace('/', "-")));
+        let ran = compiler_that_is_told(&[CLOSES], &["test", relative, "--release", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
+        let _ = std::fs::remove_file(&output);
+        if ran.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_late_use_of_memory_is_right_by_luck() {
+    let text = std::fs::read_to_string(repository().join("tests/promises/late_uses.dream")).unwrap();
+    let folder = scratch().join("late-uses");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("late_uses.dream");
+    std::fs::write(&program, &text).unwrap();
+    let names: Vec<&str> = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0)).collect();
+    assert!(names.len() == 17, "{names:?}");
+    for mode in modes(&["--debug", "--release", "--small"]) {
+        let output = folder.join(format!("late{mode}"));
+        let built = compiler_that_is_told(&[CLOSES], &["build", &mode, program.to_str().unwrap(), "--accept-assume", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
+        assert!(built.exit == 0, "{}{}", built.stdout, built.stderr);
+        for (name, size) in names.iter().flat_map(|name| ["1", "100", "5000", "100000"].map(|size| (*name, size))) {
+            if name.contains(" in an arena") && size.len() > 3 {
+                continue;
+            }
+            let ran = execute(&output, &[name, size], "");
+            let (is_right, has_ended) = (ran.stdout == "reads 7\n", ran.exit != 0);
+            let is_as_it_should = if name == "nothing" { is_right && !has_ended } else { has_ended || ran.stdout.starts_with("reads ") && !is_right };
+            assert!(is_as_it_should, "{name} of {size} words {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr);
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

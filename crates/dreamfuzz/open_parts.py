@@ -233,7 +233,7 @@ def program(seed):
     return head + HEAD + '\n' + '\n'.join(i.text() for i in impls) + '\n' + fns + main, expected
 
 def run(command, at):
-    return subprocess.run(command, cwd=at, capture_output=True, text=True, timeout=300, env={**os.environ, 'DREAM_DIAGNOSTICS': 'text'})
+    return subprocess.run(command, cwd=at, capture_output=True, text=True, timeout=300, env={**os.environ, 'DREAM_DIAGNOSTICS': 'text', 'DREAM_CLOSES': 'never'})
 
 def one(seed):
     at = D / str(seed)

@@ -1,13 +1,14 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_publish, blank, by_cores, call_addr, call_code,
-    crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare, on_bsd, on_cores,
-    on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of,
-    slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
+    closes_what_ended, crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare,
+    on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch,
+    publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
 }
 use std.alloc.before_a_rest
 use std.bare
 use std.cells.close_cells
+use std.gone
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
 use std.orders
 use std.os.{IoError, OsFs, place_for_test}
@@ -942,11 +943,12 @@ impl Loop {
         let class = max(usize.BITS - (wanted - 1).leading_zeros(), 12)
         let slot = (class - 12 + if known { 0 } else { 16 }) as usize
         let size = 1usize << class
-        if self.free_stacks[slot] != 0 {
-            let memory = self.free_stacks[slot]
-            self.free_stacks[slot] = link_in(memory + size).load()
-            return (memory, class | if known { 0 } else { 64 })
+        let rested = if closes_what_ended() {
+            self.longest_at_rest(slot, size)
+        } else {
+            self.first_at_rest(slot, size)
         }
+        if rested != 0 { return (rested, class | if known { 0 } else { 64 }) }
         if !known { return (self.new_stack(), class | 64) }
         let page = sys.guard_bytes()
         let bytes = page + size * STACKS_AT_ONCE
@@ -959,6 +961,25 @@ impl Loop {
             self.free_stacks[slot] = memory
         }
         (block, class)
+    }
+
+    @inline
+    fn first_at_rest(mut self, slot: usize, size: usize) -> usize {
+        let memory = self.free_stacks[slot]
+        if memory != 0 { self.free_stacks[slot] = link_in(memory + size).load() }
+        memory
+    }
+
+    fn longest_at_rest(self, slot: usize, size: usize) -> usize {
+        var before = self.free_stacks[slot]
+        for _ in 1..gone.STACKS_AT_REST {
+            if before == 0 { return 0 }
+            before = link_in(before + size).load()
+        }
+        if before == 0 { return 0 }
+        let memory = link_in(before + size).load()
+        if memory != 0 { link_in(before + size).store(link_in(memory + size).load()) }
+        memory
     }
 
     fn new_stack(mut self) -> usize {
@@ -1005,6 +1026,7 @@ impl Loop {
     fn free_stack(mut self, memory: usize, tag: u32) {
         let class = tag & 63
         let slot = (class - 12 + if tag & 64 == 0 { 0 } else { 16 }) as usize
+        if closes_what_ended() { gone.spoil_stack(memory, memory + (1usize << class) - 8) }
         link_in(memory + (1usize << class)).store(self.free_stacks[slot])
         self.free_stacks[slot] = memory
     }
@@ -3644,7 +3666,7 @@ test "a task that ended before it is waited for leaves its memory to the next" {
         if i % 3 == 0 { Io.yield()? }
         if Io.wait(move task) == first { sum += 1 }
     }
-    expect sum == 10_000
+    expect if closes_what_ended() { sum < 10_000 } else { sum == 10_000 }
 }
 
 test "tasks can be waited for in any order, finished or not" {
@@ -3795,6 +3817,7 @@ test "a task that ends keeps to its stack while it looks for the next one" {
         }
         expect sys.write(into, slice_ptr(b"1").address(), 1) == 1
         finish_group(g)
+        if closes_what_ended() { return }
         let words = (1usize << taken[0].1) / 8
         for memory in stacks {
             var free = 0

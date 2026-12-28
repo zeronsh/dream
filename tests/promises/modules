@@ -1,6 +1,7 @@
 internal std.attached
 internal std.dex
 internal std.dice
+internal std.gone
 internal std.leaks
 internal std.pow10
 internal std.tape

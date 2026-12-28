@@ -1,12 +1,14 @@
 use std.alloc.{SharedArena, empty_cache, give_bytes, take_bytes, until_given_back}
 use std.cells.close_cells
 use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
+use std.gone
 use std.dice.{Dice, roll_at}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or,
     atomic_peek, atomic_put, atomic_publish, atomic_store, atomic_sub, atomic_xchg, blank,
-    call_addr, crosses_cores, cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm,
-    on_windows, pause, prefetch, publish, size_of, stack_need, switch_task, thread_ptr
+    call_addr, closes_what_ended, crosses_cores, cycle_count, fn_addr, int_to_ptr, on_cores,
+    on_libc, on_wasm, on_windows, pause, prefetch, publish, size_of, stack_need, switch_task,
+    thread_ptr
 }
 use std.line.{Line, call, first_in, is_called, line_up, waiting_here}
 use std.memory.{lasting, lent, ready}
@@ -2839,6 +2841,8 @@ fn take_stack_back(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     requires at != 0 && lasting(mover_at(at), 1)
 {
     let kind = (fiber_in(at).peek().class & (RECORDS as u32 - 1)) as usize
+    let memory = fiber_in(at).peek().memory
+    if closes_what_ended() && memory != 0 { gone.spoil_stack(memory, mover_at(at).peek().block) }
     lay_to_rest(w, f, kind, mover_at(at).peek().block)
 }
 
@@ -2872,7 +2876,23 @@ fn take_at_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize) -> usize
     if free.load() == 0 { take_hoard(f, kind, free, count) }
     let at = free.load()
     if at == 0 { return 0 }
+    if closes_what_ended() && kind < RECORDS { return longest_at_rest(at, kind, count) }
     free.store(next_at_rest(at, kind).load())
+    count.store(count.load() - 1)
+    at
+}
+
+fn longest_at_rest(first: usize, kind: usize, count: ptr<u32>) -> usize
+    requires lent(count, 1)
+{
+    var before = first
+    for _ in 1..gone.STACKS_AT_REST {
+        before = next_at_rest(before, kind).load()
+        if before == 0 { return 0 }
+    }
+    let at = next_at_rest(before, kind).load()
+    if at == 0 { return 0 }
+    next_at_rest(before, kind).store(next_at_rest(at, kind).load())
     count.store(count.load() - 1)
     at
 }

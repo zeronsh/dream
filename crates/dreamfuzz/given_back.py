@@ -15,15 +15,12 @@ os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = since.ROOT
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/given_back")
-KNOWN = {"A": 'Out.println("A")', "165": 'Out.println("{p.load()}")', "panic: twice": "Alloc.free(p, 24, 8)"}
+KNOWN = {"A": 'Out.println("A")', "165": 'Out.println("{p.load()}")', "given back twice": "Alloc.free(p, 24, 8)"}
 MODES = ["--debug", "-O"]
 PROGRAMS = int(os.environ.get("PROGRAMS") or sys.maxsize)
 WAYS = float(os.environ.get("WAYS") or 0.5)
 WITHOUT = os.environ.get("WITHOUT")
 CHAINS = float(os.environ.get("CHAINS") or 0)
-FREES = rb"        if class >= SIZE_CLASSES \{ return self\.free_large\(p\) \}\n        self\.give_block\(class, p\)\n"
-GROWS = rb"        if class != 0 \{ self\.give_block\(class, p\) \}\n"
-CHUNKS = rb"(?<=\nfn NAME\(chunk: usize, bytes: usize)[^{]*\n\{\n(.*?\n)\}\n"
 FILLED = 165
 HEAD = """use std.lock.Lock
 use std.refs.Ref
@@ -72,22 +69,8 @@ fn noise(n: usize) -> usize needs Alloc {
 
 def compiler_that_fills(compiler, folder):
     folder.mkdir()
-    text = pathlib.Path(compiler).read_bytes()
-
-    def put(found, new):
-        nonlocal text
-        places = list(re.finditer(found, text, re.S))
-        if len(places) != 1 or len(new) > places[0].end(places[0].lastindex or 0) - places[0].start(places[0].lastindex or 0):
-            sys.exit(f"the std in {compiler} is not of the kind this program changes: {len(places)} places of {found[:60]}")
-        start, end = places[0].span(places[0].lastindex or 0)
-        text = text[:start] + new[:-1] + b" " * (end - start - len(new)) + b"\n" + text[end:]
-
-    put(FREES, f"if p.load()=={FILLED}&&p.add(size-1).load()=={FILLED}{{panic(\"twice\")}}\nptr_set(p,{FILLED},size)\n".encode())
-    put(GROWS, f"        ptr_set(p, {FILLED}, old)\n".encode())
-    for name in [b"keep_chunk", b"give_chunk", b"share_chunk"]:
-        put(CHUNKS.replace(b"NAME", name), b"    sys.guard(chunk, bytes)\n")
     filling = folder / pathlib.Path(compiler).name
-    filling.write_bytes(text)
+    filling.write_text(f'#!/bin/sh\nDREAM_CLOSES=always exec "{compiler}" "$@"\n')
     filling.chmod(0o755)
     return str(filling)
 
@@ -797,10 +780,10 @@ def main():
                 return (f"refused {code[1].decode()}", None) if code else ("REFUSED WITHOUT A CODE", {"filled": first})
             ways = {"filled": first} | {mode: judge.ran(new, mode, path, since.LONGEST) for mode in MODES}
             same = len({w[:2] for w in ways.values()}) == 1
-            if same and first[0] == 101 and b"panic: twice" not in first[2]:
+            if same and first[0] == 101 and b"given back twice" not in first[2]:
                 return "stops by itself", None
             if first[0] != 0 or bytes([FILLED]) in first[1] or "\ufffd".encode() in first[1]:
-                return "GIVEN BACK TWICE" if b"panic: twice" in first[2] else "READS WHAT WAS GIVEN BACK", ways
+                return "GIVEN BACK TWICE" if b"given back twice" in first[2] else "READS WHAT WAS GIVEN BACK", ways
             return ("right", None) if same else ("DIFFERS", ways)
 
         for told, again in KNOWN.items():

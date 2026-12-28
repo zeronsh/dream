@@ -581,7 +581,7 @@ class Judge:
         self.old, self.new, self.folder, self.spoiled = old, new, folder, spoiled
 
     def ran(self, dream, mode, path, seconds, std=None):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "text"}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "text", "DREAM_CLOSES": "never"}
         if std:
             env["DREAM_STD"] = std
         program = path.with_suffix(f".{threading.get_ident()}.out")

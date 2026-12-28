@@ -126,6 +126,7 @@ struct Terminal {
     exit: Rc<Cell<Option<u8>>>,
     open_line: Rc<Cell<bool>>,
     shared: Rc<RefCell<Shared>>,
+    closed: std::collections::HashSet<i64>,
     args: Vec<String>,
 }
 
@@ -366,6 +367,12 @@ impl Host for Terminal {
             }
             CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCHOWN | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
             MMAP if b >= MOST_OF_A_BLOCK => NO_MEMORY,
+            MMAP if a != 0 && c == 0 => {
+                mem.unmap(a as u64, b as u64)?;
+                self.closed.insert(a);
+                a
+            }
+            MUNMAP if self.closed.remove(&a) => 0,
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
                 if e as i32 != -1 {
@@ -514,7 +521,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     let open_line = Rc::new(Cell::new(false));
     let limits = Limits { fuel: u64::MAX, memory: 1 << 32, ..Limits::default() };
     let failed = |e: Stop| format!("cannot set up the interpreter: {e:?}");
-    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone(), shared: shared.clone(), args: std::iter::once("program".into()).chain(args.iter().map(|a| a.to_string_lossy().into_owned())).collect() })).map_err(failed)?;
+    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone(), shared: shared.clone(), closed: Default::default(), args: std::iter::once("program".into()).chain(args.iter().map(|a| a.to_string_lossy().into_owned())).collect() })).map_err(failed)?;
     let given = match module.decls[entry].sig.params.len() {
         0 => vec![],
         _ => vec![machine.buffer(&[0; 64], 16).map_err(failed)?],

@@ -1,5 +1,6 @@
 import collections, concurrent.futures, os, pathlib, random, re, shutil, subprocess, sys, tempfile, time
 os.environ.setdefault("DREAM_VERIFY", "1")
+os.environ.setdefault("DREAM_CLOSES", "never")
 
 HERE = pathlib.Path(__file__).resolve().parent / "large"
 OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas together arenatogether apart handed sent growing".split()]
@@ -60,7 +61,7 @@ def over(command, folder, kind, mode):
             return code, said, most, rounds
         second, last = (sorted(rounds[i:i + 9])[4] for i in (9, 27))
         still = last > 2048 + 1.15 * second if kind in WIDE else max(rounds[27:]) - max(rounds[18:27]) > (512 if kind in WITH_THREADS else 32)
-        if not still or times > 1 and not grows(kind, mode, rounds):
+        if not still or os.environ.get("DREAM_CLOSES") == "always" or times > 1 and not grows(kind, mode, rounds):
             return code, said, most, rounds
     return "memory grows without end", said, most, rounds
 

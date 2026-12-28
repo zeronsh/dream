@@ -1,0 +1,100 @@
+@trusted
+
+use std.alloc.{SharedArena, SharedHeap}
+use std.cores.Cores
+use std.intrinsics.{addr_of, black_box, int_to_ptr, slice_ptr}
+use std.task.TaskIo
+
+fn at_of(l: [usize]) -> usize { slice_ptr(l).address() }
+
+fn look(at: usize) -> usize { int_to_ptr<usize>(black_box(at)).load() }
+
+@noinline
+fn sevens(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [7; n]
+}
+
+fn freed(n: usize) -> usize
+    needs Alloc
+{
+    let l = sevens(n)
+    let at = at_of(l)
+    l.free()
+    sevens(n).free()
+    at
+}
+
+@noinline
+fn deep(n: usize) -> usize {
+    let room = black_box([7usize; 200])
+    if n == 0 { addr_of(room).address() } else { deep(n - 1) }
+}
+
+fn late(how: str, n: usize) -> usize
+    needs Alloc
+{
+    match how {
+        "a block of a heap" => { provide Alloc = Heap {}; return look(freed(n)) }
+        "a block of an arena" => { provide Alloc = Arena {}; return look(freed(n)) }
+        "a block of a shared heap" => { provide Alloc = SharedHeap {}; return look(freed(n)) }
+        "a block of a shared arena" => { provide Alloc = SharedArena.new(); return look(freed(n)) }
+        _ => {}
+    }
+    var at = 0usize
+    match how {
+        "a heap that ended" => { provide Alloc = Heap {}; at = at_of(sevens(n)) }
+        "an arena that ended" => { provide Alloc = Arena {}; at = at_of(sevens(n)) }
+        "a shared heap that ended" => { provide Alloc = SharedHeap {}; at = at_of(sevens(n)) }
+        "a shared arena that ended" => { provide Alloc = SharedArena.new(); at = at_of(sevens(n)) }
+        "the stack of a task" => {
+            provide Io = TaskIo.new()
+            at = Io.wait(Io.spawn(|| deep(1)))
+            for _ in 0..3 { _ = Io.wait(Io.spawn(|| 1)) }
+            return look(at + 800)
+        }
+        "the stack of a task on cores" => {
+            provide Io = Cores.new(2)
+            at = Io.wait(Io.spawn(|| deep(1)))
+            for _ in 0..3 { _ = Io.wait(Io.spawn(|| 1)) }
+            return look(at + 800)
+        }
+        _ => panic("there is no late use of this name")
+    }
+    look(at)
+}
+
+fn write_late(n: usize)
+    needs Alloc
+{
+    let at = freed(n)
+    int_to_ptr<usize>(black_box(at + n * 8 - 8)).store(5)
+    for _ in 0..100_000usize { sevens(n).free() }
+}
+
+fn free_twice(n: usize)
+    needs Alloc
+{
+    let at = freed(n)
+    Alloc.free(int_to_ptr<u8>(black_box(at)), n * 8, 8)
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let (how, n) = (args[1], args[2].to_usize().unwrap())
+    match how {
+        "nothing" => {
+            let l = sevens(n)
+            Out.println("reads {look(at_of(l))}")
+        }
+        "written in a heap" => { provide Alloc = Heap {}; write_late(n) }
+        "written in an arena" => { provide Alloc = Arena {}; write_late(n) }
+        "written in a shared heap" => { provide Alloc = SharedHeap {}; write_late(n) }
+        "twice in a heap" => { provide Alloc = Heap {}; free_twice(n) }
+        "twice in an arena" => { provide Alloc = Arena {}; free_twice(n) }
+        "twice in a shared heap" => { provide Alloc = SharedHeap {}; free_twice(n) }
+        _ => Out.println("reads {late(how, n)}")
+    }
+}
