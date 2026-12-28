@@ -1,0 +1,30 @@
+const LAST: u32 = 0xffffffff
+
+ghost fn less(a: u32, b: u32) -> u32
+    ensures result == if a < b { a } else { b }
+{
+    if a < b { a } else { b }
+}
+
+ghost fn more(a: u32, b: u32) -> u32
+    ensures result == if a > b { a } else { b }
+{
+    if a > b { a } else { b }
+}
+
+ghost fn a_place_is_held_between_two(t: u32, k: u32, most: u32)
+    ensures less(more(t, k) - k, most) == less(more(t, k), less(most, LAST - k) + k) - k
+    ensures less(t - less(t, k), most) == less(more(t, k), less(most, LAST - k) + k) - k
+{}
+
+ghost fn what_is_taken_away_comes_off_the_first(h: u32, k: u32, base: u32)
+    requires h >= k
+    ensures base +% (h - k) == (base -% k) +% h
+{}
+
+ghost fn also_as_a_product(h: u32, k: u32, by: u32, base: u32)
+    requires h >= k
+    ensures base +% (h - k) *% by == (base -% k *% by) +% h *% by
+{}
+
+fn main() {}

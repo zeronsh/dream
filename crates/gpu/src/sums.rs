@@ -160,7 +160,7 @@ fn settle_order(f: &mut Function, b: Block, old: &[InstId]) {
     f.blocks[b].insts = out;
 }
 
-fn sweep(f: &mut Function) {
+pub fn sweep(f: &mut Function) {
     let mut is_needed = vec![false; f.values.len()];
     let mut open: Vec<Value> = vec![];
     for b in f.blocks.iter() {

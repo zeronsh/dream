@@ -10,37 +10,37 @@ const ASKS_AGAIN: u32 = 5;
 const CHOOSES_WHERE: u32 = 6;
 const KINDS: usize = 7;
 
-struct Text {
-    text: String,
-    next: u32,
+pub struct Text {
+    pub text: String,
+    pub next: u32,
 }
 
 impl Text {
-    fn line(&mut self, text: String) -> String {
+    pub fn line(&mut self, text: String) -> String {
         self.next += 1;
         self.text += &format!("  v{} = {text}\n", self.next);
         format!("v{}", self.next)
     }
-    fn whole(&mut self, k: u32) -> String {
+    pub fn whole(&mut self, k: u32) -> String {
         self.line(format!("iconst.i32 {}", k as i32))
     }
-    fn put(&mut self, text: &str) {
+    pub fn put(&mut self, text: &str) {
         self.text += text;
         self.text += "\n";
     }
-    fn block(&mut self) -> u32 {
+    pub fn block(&mut self) -> u32 {
         self.next += 1;
         self.next
     }
-    fn place(&mut self, of: &str, at: &str) -> String {
+    pub fn place(&mut self, of: &str, at: &str) -> String {
         let wide = self.line(format!("zext.i64 {at}"));
         self.line(format!("addr {of} + {wide} * 4 + 0"))
     }
-    fn load(&mut self, of: &str, at: &str) -> String {
+    pub fn load(&mut self, of: &str, at: &str) -> String {
         let p = self.place(of, at);
         self.line(format!("load.i32 {p} + 0 align 4"))
     }
-    fn less(&mut self, a: &str, b: &str) {
+    pub fn less(&mut self, a: &str, b: &str) {
         let fits = self.line(format!("cmp.ult {a}, {b}"));
         self.put(&format!("  check.bounds {fits}"));
     }

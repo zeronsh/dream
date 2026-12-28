@@ -25,6 +25,7 @@ pub mod lists;
 pub mod names;
 pub mod trees;
 pub mod turns;
+pub mod clamped;
 pub mod corners;
 pub mod rows;
 pub mod plain;

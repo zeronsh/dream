@@ -292,6 +292,29 @@ fn nothing_is_written_that_nobody_reads() {
 }
 
 #[test]
+fn a_place_held_between_two_ends_is_worked_out_in_two_steps_and_a_sum() {
+    let (short, plain) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("clamped", 1600, 100, &|seed| {
+        let before = common::clamped::generate(seed);
+        let mut k = before.clone();
+        if seed % 5 != 4 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)?
+            && common::clamped::is_plain(seed)
+            && text.contains("while (true)")
+        {
+            plain.fetch_add(1, Relaxed);
+            short.fetch_add(text.lines().all(|l| !l.contains("min(") || !l.contains(" - ") && !l.contains("+ 429496729")) as u64, Relaxed);
+        }
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {} take nothing away in the loop, {ran} ran", short.load(Relaxed), plain.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || short.load(Relaxed) * 10 > plain.load(Relaxed) * 7);
+}
+
+#[test]
 fn what_a_run_that_failed_left_is_no_place_to_read_from() {
     let left = |seed: u64| -> Result<(common::slices::Kernel, Vec<u8>, bool), String> {
         let k = common::last::generate(seed * 2);

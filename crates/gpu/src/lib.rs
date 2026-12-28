@@ -14,6 +14,7 @@ mod brief;
 mod capped;
 mod carried;
 mod chosen;
+mod clamped;
 mod doubts;
 mod dropped;
 mod drops;
@@ -616,6 +617,7 @@ impl Ready {
             behind::tell_behind_loops(&self.module, &mut f);
             guards::let_the_loop_ask_first(&names, &self.own, &mut f);
         }
+        clamped::hold_once(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
