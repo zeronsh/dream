@@ -1,7 +1,7 @@
 use std.host.gives_memory
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, int_to_ptr, on_wasm, on_windows, ptr_set,
-    size_of, watch_table
+    addr_of, addr_of_mut, atomic_cas, atomic_load, int_to_ptr, interpreted, on_wasm, on_windows,
+    ptr_set, size_of, slice_from_raw, watch_table
 }
 use std.memory.{aligned_to, lasting, mine}
 use std.rt.{exit, map_memory, unmap_memory}
@@ -13,9 +13,10 @@ use std.watch
 const GONE_WORD: usize = 174
 const MOST_CLOSED: usize = 1024
 const MOST_OPEN_BYTES: usize = 4194304
-const LEAST_AT_REST: usize = 8
-const MOST_AT_REST: usize = 16
+const MOST_AT_REST: usize = 96
 const BYTES_AT_REST: usize = 65536
+const MOST_MOVED: usize = 32
+const MOST_MOVED_BYTES: usize = 33554432
 const SPOILED: u8 = 0xa5
 
 @internal
@@ -28,15 +29,32 @@ struct Closed {
 
 impl Copy for Closed {}
 
+struct Rest {
+    at: usize
+    used: usize
+}
+
+impl Copy for Rest {}
+
+const NO_REST: Rest = Rest { at: 0, used: 0 }
+
+struct Line {
+    first: usize
+    count: usize
+    unseen: usize
+    rests: [Rest; MOST_AT_REST]
+}
+
 struct Gone {
     turn: u32
     first: usize
     count: usize
     open_bytes: usize
-    first_at_rest: usize
-    at_rest: usize
     closed: [Closed; MOST_CLOSED]
-    rests: [usize; MOST_AT_REST]
+    lines: [Line; 2]
+    moved: usize
+    moved_bytes: usize
+    pages: [Closed; MOST_MOVED]
 }
 
 fn gone_at(at: usize) -> ptr<Gone>
@@ -76,21 +94,38 @@ pub fn spoil_stack(from: usize, to: usize) {
     spoil(to - MOST_FILLED, MOST_FILLED)
 }
 
+fn bytes_at(at: usize, bytes: usize) -> [u8] { slice_from_raw(int_to_ptr<u8>(at), bytes) }
+
 @internal
 @cold
 @noinline
 pub fn is_spoiled(at: usize, bytes: usize) -> bool {
-    for i in 0..bytes / size_of<usize>() {
-        if int_to_ptr<usize>(at + i * size_of<usize>()).load() != VEIL { return false }
-    }
-    true
+    let all = bytes_at(at, bytes)
+    if all.len == 0 { return true }
+    all[0] == SPOILED && all[..all.len - 1] == all[1..]
+}
+
+fn handed_out(at: usize, bytes: usize) -> usize
+    ensures result == at
+    ensures at == 0 || aligned_to(at, 64) && mine(int_to_ptr<u8>(at), bytes)
+{
+    at
 }
 
 @internal
 @cold
 @noinline
 pub fn close(at: usize, bytes: usize) {
+    let moved = if gives_memory() || interpreted() || bytes > MOST_MOVED_BYTES / 4 {
+        0
+    } else {
+        sys.pages_moved_away(at, bytes)
+    }
     let is_closed = !gives_memory() && sys.close_for_good(at, bytes)
+    if moved != 0 {
+        spoil_what_is_there(moved, bytes)
+        keep_moved(Closed { at: moved, bytes })
+    }
     if !is_closed { spoil(at, bytes) }
     if watch_table().address() != 0 { watch.give_back(at, bytes) }
     let g = gone()
@@ -116,48 +151,188 @@ pub fn close(at: usize, bytes: usize) {
 @internal
 pub fn forget_what_is_closed() { first_block().add(GONE_WORD).store(0) }
 
+fn spoil_what_is_there(at: usize, bytes: usize) {
+    const PIECE: usize = sys.PAGES_ASKED * 4096
+    for from in (0..bytes).step_by(PIECE) {
+        let pages = (min(bytes - from, PIECE) + 4095) / 4096
+        var marks = [0u8; sys.PAGES_ASKED]
+        if !sys.which_pages_are_there(at + from, pages * 4096, mut marks) {
+            return spoil(at, bytes)
+        }
+        var first = 0usize
+        for i in 1..=pages {
+            if i < pages && (marks[i] ^ marks[first]) & 1 == 0 { continue }
+            let (part, long) = (at + from + first * 4096, (i - first) * 4096)
+            if marks[first] & 1 != 0 { spoil(part, long) } else { sys.forget_pages(part, long) }
+            first = i
+        }
+    }
+}
+
+fn keep_moved(pages: Closed) {
+    let g = gone()
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    while g.peek().moved == MOST_MOVED || g.peek().moved_bytes + pages.bytes > MOST_MOVED_BYTES {
+        give_to_the_system(take_moved_at(g, 0))
+    }
+    addr_of(g.place().pages[g.peek().moved]).store(pages)
+    g.place().moved = g.peek().moved + 1
+    g.place().moved_bytes = g.peek().moved_bytes + pages.bytes
+    end_turn(turn)
+}
+
+@internal
+@cold
+@noinline
+pub fn leave_moved() {
+    let g = gone()
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    while g.peek().moved != 0 {
+        give_to_the_system(take_moved_at(g, 0))
+    }
+    end_turn(turn)
+}
+
+fn take_moved_at(g: ptr<Gone>, i: usize) -> Closed
+    requires lasting(g, 1)
+{
+    let found = addr_of(g.place().pages[i]).load()
+    let last = g.peek().moved - 1
+    for k in i..last {
+        addr_of(g.place().pages[k]).store(addr_of(g.place().pages[k + 1]).load())
+    }
+    g.place().moved = last
+    g.place().moved_bytes = g.peek().moved_bytes - found.bytes
+    found
+}
+
+@internal
+@cold
+@noinline
+pub fn take_moved(bytes: usize) -> usize
+    ensures result == 0 || aligned_to(result, 64) && mine(int_to_ptr<u8>(result), bytes)
+{
+    let known = atomic_load(first_block().add(GONE_WORD))
+    if known == 0 || interpreted() { return 0 }
+    let g = gone_at(known)
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    var at = 0usize
+    for k in 0..g.peek().moved {
+        let i = g.peek().moved - 1 - k
+        if addr_of(g.place().pages[i]).load().bytes == bytes {
+            at = take_moved_at(g, i).at
+            break
+        }
+    }
+    end_turn(turn)
+    handed_out(at, bytes)
+}
+
 fn give_to_the_system(old: Closed) {
     if gives_memory() { return unmap_memory(old.at, old.bytes) }
     sys.unmap(old.at, old.bytes)
 }
 
 @internal
+pub const OF_A_TURN: usize = 0
+
+@internal
+pub const OF_AN_END: usize = 1
+
+fn line_at(g: ptr<Gone>, which: usize) -> ptr<Line>
+    requires lasting(g, 1)
+    ensures lasting(result, 1)
+{
+    addr_of(g.place().lines[which])
+}
+
+fn least_at_rest(which: usize) -> usize { if which == OF_A_TURN { 8 } else { 64 } }
+
+@internal
 @cold
 @noinline
-pub fn lay_to_rest(chunk: usize) -> usize {
+pub fn lay_to_rest(chunk: usize, used: usize, which: usize) {
     let g = gone()
     let turn = addr_of(g.place().turn)
     take_turn(turn)
-    var oldest = 0usize
-    if g.peek().at_rest == MOST_AT_REST { oldest = take_oldest(g) }
-    let last = (g.peek().first_at_rest + g.peek().at_rest) % MOST_AT_REST
-    addr_of(g.place().rests[last]).store(chunk)
-    g.place().at_rest = g.peek().at_rest + 1
+    let line = line_at(g, which)
+    let is_full = line.peek().count >= least_at_rest(which) * 3 / 2
+    let oldest = if is_full { take_oldest(line) } else { NO_REST }
+    let last = (line.peek().first + line.peek().count) % MOST_AT_REST
+    addr_of(line.place().rests[last]).store(Rest { at: chunk, used })
+    line.place().count = line.peek().count + 1
+    line.place().unseen = line.peek().unseen + 1
     end_turn(turn)
-    oldest
+    if oldest.at == 0 { return }
+    look_at_rest(oldest)
+    close(oldest.at, BYTES_AT_REST)
 }
 
-fn take_oldest(g: ptr<Gone>) -> usize
-    requires lasting(g, 1)
+fn take_oldest(line: ptr<Line>) -> Rest
+    requires lasting(line, 1)
 {
-    let chunk = addr_of(g.place().rests[g.peek().first_at_rest]).load()
-    g.place().first_at_rest = (g.peek().first_at_rest + 1) % MOST_AT_REST
-    g.place().at_rest = g.peek().at_rest - 1
+    let chunk = addr_of(line.place().rests[line.peek().first]).load()
+    line.place().first = (line.peek().first + 1) % MOST_AT_REST
+    line.place().count = line.peek().count - 1
+    line.place().unseen = min(line.peek().unseen, line.peek().count)
     chunk
 }
 
 @internal
 @cold
 @noinline
-pub fn take_rested() -> usize
+pub fn take_rested(which: usize) -> usize
     ensures result == 0 || aligned_to(result, 64) && mine(int_to_ptr<u8>(result), BYTES_AT_REST)
 {
     let g = gone()
     let turn = addr_of(g.place().turn)
     take_turn(turn)
-    let chunk = if g.peek().at_rest > LEAST_AT_REST { take_oldest(g) } else { 0 }
+    let line = line_at(g, which)
+    let chunk = if line.peek().count > least_at_rest(which) {
+        take_oldest(line)
+    } else {
+        NO_REST
+    }
     end_turn(turn)
-    chunk
+    if chunk.at != 0 { look_at_rest(chunk) }
+    handed_out(chunk.at, BYTES_AT_REST)
+}
+
+@noinline
+fn look_at_rest(chunk: Rest) {
+    if is_spoiled(chunk.at, chunk.used) { return }
+    var at = chunk.at
+    for byte in bytes_at(chunk.at, chunk.used) {
+        if byte != SPOILED { break }
+        at += 1
+    }
+    panic("memory was written after it was given back: the byte at {at}, of a Heap or an Arena that had ended")
+}
+
+@internal
+@cold
+@noinline
+pub fn look_at_new_rests() {
+    let known = atomic_load(first_block().add(GONE_WORD))
+    if known == 0 { return }
+    let g = gone_at(known)
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    var written = NO_REST
+    for which in 0..2usize {
+        let line = line_at(g, which)
+        for i in line.peek().count - line.peek().unseen..line.peek().count {
+            let place = (line.peek().first + i) % MOST_AT_REST
+            let chunk = addr_of(line.place().rests[place]).load()
+            if !is_spoiled(chunk.at, chunk.used) { written = chunk }
+        }
+        line.place().unseen = 0
+    }
+    end_turn(turn)
+    if written.at != 0 { look_at_rest(written) }
 }
 
 test "a child of a fork closes memory although its parent was about to" {

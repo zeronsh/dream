@@ -48,6 +48,14 @@ fn late(how: str, n: usize) -> usize
         "an arena that ended" => { provide Alloc = Arena {}; at = at_of(sevens(n)) }
         "a shared heap that ended" => { provide Alloc = SharedHeap {}; at = at_of(sevens(n)) }
         "a shared arena that ended" => { provide Alloc = SharedArena.new(); at = at_of(sevens(n)) }
+        "a heap that ended before 60 others" => {
+            { provide Alloc = Heap {}; at = at_of(sevens(n)) }
+            for _ in 0..60 { provide Alloc = Heap {}; sevens(n).free() }
+        }
+        "an arena that ended before 60 others" => {
+            { provide Alloc = Arena {}; at = at_of(sevens(n)) }
+            for _ in 0..60 { provide Alloc = Arena {}; sevens(n).free() }
+        }
         "the stack of a task" => {
             provide Io = TaskIo.new()
             at = Io.wait(Io.spawn(|| deep(1)))
@@ -73,6 +81,18 @@ fn write_late(n: usize)
     for _ in 0..100_000usize { sevens(n).free() }
 }
 
+fn write_after_the_end(which: usize, n: usize)
+    needs Alloc
+{
+    var at = 0usize
+    match which {
+        0 => { provide Alloc = Heap {}; at = at_of(sevens(n)) }
+        1 => { provide Alloc = Arena {}; at = at_of(sevens(n)) }
+        _ => { provide Alloc = SharedHeap {}; at = at_of(sevens(n)) }
+    }
+    int_to_ptr<usize>(black_box(at + n * 8 - 8)).store(5)
+}
+
 fn free_twice(n: usize)
     needs Alloc
 {
@@ -92,6 +112,9 @@ fn main(args: [str])
         "written in a heap" => { provide Alloc = Heap {}; write_late(n) }
         "written in an arena" => { provide Alloc = Arena {}; write_late(n) }
         "written in a shared heap" => { provide Alloc = SharedHeap {}; write_late(n) }
+        "written in a heap that ended" => write_after_the_end(0, n)
+        "written in an arena that ended" => write_after_the_end(1, n)
+        "written in a shared heap that ended" => write_after_the_end(2, n)
         "twice in a heap" => { provide Alloc = Heap {}; free_twice(n) }
         "twice in an arena" => { provide Alloc = Arena {}; free_twice(n) }
         "twice in a shared heap" => { provide Alloc = SharedHeap {}; free_twice(n) }

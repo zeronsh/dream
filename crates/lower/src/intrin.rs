@@ -727,6 +727,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
                 self.b.iconst(Type::B1, self.cx.opts.closes_what_ended as i64)
             }
+            I::ClosesEveryPage => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.b.iconst(Type::B1, self.cx.opts.closes_every_page as i64)
+            }
             I::Interpreted => {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
                 self.b.iconst(Type::B1, self.cx.opts.interpreted as i64)

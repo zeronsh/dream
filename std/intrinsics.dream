@@ -720,6 +720,9 @@ pub fn for_debug() -> bool
 @intrinsic("closes_what_ended")
 pub fn closes_what_ended() -> bool
 
+@intrinsic("closes_every_page")
+pub fn closes_every_page() -> bool
+
 @intrinsic("interpreted")
 pub fn interpreted() -> bool
 

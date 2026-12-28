@@ -928,6 +928,13 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
     }
 }
 
+pub fn pages_moved_away(at: usize, bytes: usize) -> usize {
+    const MOVED_AND_STILL_MAPPED: usize = 5
+    if on_wasm() || on_bare() || on_windows() || on_bsd() { return 0 }
+    let moved = linux(25, at, bytes, bytes, MOVED_AND_STILL_MAPPED, 0, 0)
+    if failed(moved) { 0 } else { moved as usize }
+}
+
 pub fn close_for_good(at: usize, bytes: usize) -> bool {
     const IN_ITS_PLACE: usize = 0x4032
     if on_wasm() || on_bare() { return false }
@@ -1164,13 +1171,19 @@ pub fn lend_pages(at: usize, bytes: usize) {
 }
 
 pub fn pages_there(at: usize, bytes: usize) -> usize {
-    if on_wasm() || on_bare() || on_windows() || on_bsd() { return 0 }
-    var marks = [0u8; 1024]
-    if bytes > 1024 * 4096 { return 0 }
-    if linux(27, at, bytes, addr_of_mut(mut marks).address(), 0, 0, 0) != 0 { return 0 }
+    var marks = [0u8; PAGES_ASKED]
+    if bytes > PAGES_ASKED * 4096 || !which_pages_are_there(at, bytes, mut marks) { return 0 }
     var sum = 0usize
     for m in marks { sum +%= (m & 1) as usize }
     sum
+}
+
+pub const PAGES_ASKED: usize = 1024
+
+pub fn which_pages_are_there(at: usize, bytes: usize, mut marks: [u8; PAGES_ASKED]) -> bool {
+    if on_wasm() || on_bare() || on_windows() || on_bsd() { return false }
+    bytes <= PAGES_ASKED * 4096 &&
+        linux(27, at, bytes, addr_of_mut(mut marks).address(), 0, 0, 0) == 0
 }
 
 @inline

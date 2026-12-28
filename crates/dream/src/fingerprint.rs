@@ -38,7 +38,7 @@ fn key_of(o: &Options, here: &Path, root: &Path, output: Option<&Path>) -> Optio
     }
     let chosen = [fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, locked, accept, of_packages, exports_of_std];
     h.u64(chosen.iter().fold(0, |all, is_chosen| all << 1 | **is_chosen as u64));
-    h.u64(diagnostics::style()).u64(crate::driver::returning(o) as u64).u64(crate::driver::tells_of_the_rest(o) as u64).u64(crate::driver::closes_what_ended(o) as u64);
+    h.u64(diagnostics::style()).u64(crate::driver::returning(o) as u64).u64(crate::driver::tells_of_the_rest(o) as u64).u64(crate::driver::closes_what_ended(o) as u64).u64(crate::driver::closes_every_page(o) as u64);
     h.u64(no_assume.as_ref().map_or(0, |all| all.len() as u64 + 1));
     no_assume.iter().flatten().for_each(|m| _ = h.str(m));
     h.u64(library_path.len() as u64);

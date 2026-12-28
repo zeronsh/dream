@@ -216,10 +216,11 @@ fn no_late_use_of_memory_is_right_by_luck() {
     let program = folder.join("late_uses.dream");
     std::fs::write(&program, &text).unwrap();
     let names: Vec<&str> = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0)).collect();
-    assert!(names.len() == 17, "{names:?}");
-    for mode in modes(&["--debug", "--release", "--small"]) {
+    assert!(names.len() == 22, "{names:?}");
+    let states = [CLOSES, "DREAM_CLOSES=rests"];
+    for (mode, closes) in modes(&["--debug", "--release", "--small"]).into_iter().flat_map(|mode| states.map(|closes| (mode.clone(), closes))) {
         let output = folder.join(format!("late{mode}"));
-        let built = compiler_that_is_told(&[CLOSES], &["build", &mode, program.to_str().unwrap(), "--accept-assume", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
+        let built = compiler_that_is_told(&[closes], &["build", &mode, program.to_str().unwrap(), "--accept-assume", "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
         assert!(built.exit == 0, "{}{}", built.stdout, built.stderr);
         for (name, size) in names.iter().flat_map(|name| ["1", "100", "5000", "100000"].map(|size| (*name, size))) {
             if name.contains(" in an arena") && size.len() > 3 {
@@ -228,7 +229,7 @@ fn no_late_use_of_memory_is_right_by_luck() {
             let ran = execute(&output, &[name, size], "");
             let (is_right, has_ended) = (ran.stdout == "reads 7\n", ran.exit != 0);
             let is_as_it_should = if name == "nothing" { is_right && !has_ended } else { has_ended || ran.stdout.starts_with("reads ") && !is_right };
-            assert!(is_as_it_should, "{name} of {size} words {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr);
+            assert!(is_as_it_should, "{name} of {size} words {mode} {closes}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr);
         }
     }
     std::fs::remove_dir_all(folder).unwrap();

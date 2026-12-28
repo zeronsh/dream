@@ -160,7 +160,7 @@ impl Checked {
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: self.target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), closes_what_ended: closes_what_ended(), interpreted: closes_what_ended(), hands_out_code: relies, ..Default::default() };
+        let options = dream_lower::Opts { target: self.target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), closes_what_ended: closes_what_ended(), closes_every_page: closes_what_ended(), interpreted: closes_what_ended(), hands_out_code: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));

@@ -112,6 +112,7 @@ impl Host for Sandbox<'_> {
         const MMAP: i64 = 9;
         const MUNMAP: i64 = 11;
         const MREMAP: i64 = 25;
+        const STAYS_MAPPED: i64 = 4;
         const MADVISE: i64 = 28;
         const CLOCK: i64 = 228;
         const ONLY_FOR_MEMORY: i64 = 4;
@@ -125,6 +126,7 @@ impl Host for Sandbox<'_> {
                 mem.write(a[4] as u64, &[0xff; 16])?;
                 Ok(0)
             }
+            MREMAP if a[4] & STAYS_MAPPED != 0 => Ok(-22),
             MREMAP => {
                 let (at, old, new) = (a[1] as u64, a[2] as u64, a[3] as u64);
                 let p = mem.alloc(new, 4096)?;

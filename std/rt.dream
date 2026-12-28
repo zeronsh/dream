@@ -2,6 +2,7 @@ use std.android
 use std.bare
 use std.fmt.{Debug, Display, utf8_len}
 use std.freebsd
+use std.gone
 use std.host.{
     give_back_to_the_host, gives_memory, host_hears, is_told_by_the_host, memory_moved_by_the_host,
     memory_of_the_host
@@ -9,9 +10,10 @@ use std.host.{
 use std.io.{write_what_is_kept}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg,
-    cover_table, ctz, fn_addr, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios,
-    on_macos, on_wasm, on_web, on_windows, own_place, ptr_set, simd_eq, simd_load, simd_mask,
-    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
+    closes_what_ended, cover_table, ctz, fn_addr, int_to_ptr, on_android, on_arm, on_bare, on_bsd,
+    on_freebsd, on_ios, on_macos, on_wasm, on_web, on_windows, own_place, ptr_set, simd_eq,
+    simd_load, simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap,
+    watch_table
 }
 use std.leaks.MAKER_WORD
 use std.memory.{aligned_to, inside, lasting, mine, ready}
@@ -38,6 +40,7 @@ pub trait ReleaseAtEnd { fn release_at_end(mut self) }
 @cold
 @noinline
 pub fn exit(code: i32) -> never {
+    if closes_what_ended() && code == 0 { gone.look_at_new_rests() }
     write_what_is_kept()
     if on_android() { android.leaves(code as u32 as usize) }
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
@@ -789,6 +792,7 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         status.store(TEST_RUNNING)
         if on_windows() { windows.note_test(i, all.names.len) }
         run(i)
+        if closes_what_ended() { gone.look_at_new_rests() }
         place.add(2).store(end_of_file(log))
         atomic_cas(status, TEST_RUNNING, TEST_PASSED)
         if only != 0 { return }

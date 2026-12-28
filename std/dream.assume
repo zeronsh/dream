@@ -885,14 +885,11 @@ std.alloc.Arena.drop_added: oldest.at != 0 && mine(int_to_ptr(oldest.at), bytes)
 std.alloc.Arena.drop_added: oldest.at != 0 && mine(int_to_ptr(oldest.at), oldest.bytes()) && oldest.bytes() >= FIRST_CHUNK
 std.alloc.Arena.drop_added: self.end <= at || inside(int_to_ptr(at), self.end - at)
 std.alloc.Arena.drop_added: what a turn of this loop gives away is its own again in the next
-std.alloc.Arena.drop_holes: ready(int_to_ptr(self.hole.from), 1)
-std.alloc.Arena.drop_holes: what a turn of this loop gives away is its own again in the next
 std.alloc.Arena.enter: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.free: mine(p, room_for(size)) && ptr_to_int(p) % 8 == 0
 std.alloc.Arena.free_inside: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
-std.alloc.Arena.free_inside: ready(int_to_ptr(self.hole.from), 1)
-std.alloc.Arena.free_later: mine(int_to_ptr(oldest), size) && ptr_to_int(int_to_ptr(oldest)) % 8 == 0
-std.alloc.Arena.free_later: what a turn of this loop gives away is its own again in the next
+std.alloc.Arena.free_what_waited: mine(int_to_ptr(at), size) && ptr_to_int(int_to_ptr(at)) % 8 == 0
+std.alloc.Arena.free_what_waited: what a turn of this loop gives away is its own again in the next
 std.alloc.Arena.grow: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.grow: ensures inside(result, new)
 std.alloc.Arena.grow: ensures inside(result, new)
@@ -918,6 +915,9 @@ std.alloc.Arena.take_back: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 ==
 std.alloc.Arena.take_back_closed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.take_back_wiped: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.take_back_wiped: self.pos <= at || inside(int_to_ptr(at), self.pos - at)
+std.alloc.Arena.take_hole: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
+std.alloc.Arena.take_hole: Hole keeps `aligned(from)` when built
+std.alloc.Arena.take_hole: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` when built
 std.alloc.Cache.put: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.Cache.put: inside(int_to_ptr(chunk), 1)
 std.alloc.Cache.slot: aligned(ptr_to_int(ptr_add(int_to_ptr(self.at), at)))
@@ -1866,14 +1866,13 @@ std.fuzz.to_file: ready(ptr_cast(ptr_add(slice_ptr(words), 1)), (words[0] >> 8) 
 std.fuzz.told: aligned(ptr_load(ptr_add(thread_ptr(), TOLD_WORD)))
 std.fuzz.try_inside: ready(w.status, 1)
 std.fuzz.work: ready(addr_of(ptr_load(shared.board()).0[who]), 1)
+std.gone.bytes_at: ready(int_to_ptr(at), bytes)
 std.gone.give_to_the_system: mine(int_to_ptr(old.at), old.bytes)
 std.gone.give_to_the_system: mine(int_to_ptr(old.at), old.bytes)
 std.gone.gone_at: aligned(at)
 std.gone.gone_at: ensures lasting(result, 1)
-std.gone.is_spoiled: aligned(at + i * size_of())
-std.gone.is_spoiled: ready(int_to_ptr(at + i * size_of()), 1)
+std.gone.handed_out: ensures at == 0 || aligned_to(at, 64) && mine(int_to_ptr(at), bytes)
 std.gone.spoil: inside(int_to_ptr(at), bytes)
-std.gone.take_rested: ensures result == 0 || aligned_to(result, 64) && mine(int_to_ptr(result), BYTES_AT_REST)
 std.host.begin: aligned(at)
 std.host.begin: inside(int_to_ptr(at), 1)
 std.host.begin_guarded: aligned(with)

@@ -37,7 +37,6 @@ address gpu.vulkan.Upload.seat by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Upload.to by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Watch.room by packages/gpu/src/gpu/vulkan.dream
 address http.Block.at by packages/http/src/http.dream
-address std.alloc.Arena.hole by std/alloc.dream
 address std.alloc.Arena.pos by std/alloc.dream
 address std.alloc.Bins.at by std/alloc.dream
 address std.alloc.Cache.at by std/alloc.dream
