@@ -1,6 +1,6 @@
-use dream_base::Span;
+use dream_base::{FxHashMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{BinOp, Block, CastOp, Def, Function, Hint, Inst, Mem, Target, Term, Type, UnOp, Value};
+use dream_ir::{BinOp, Block, Callee, CastOp, Def, Function, Hint, Inst, InstId, Mem, Module, Target, Term, Type, UnOp, Value};
 use dream_opt::loops::edit::Emit;
 
 const MOST_WORK: u32 = 8;
@@ -20,11 +20,19 @@ fn is_given(f: &Function, op: &Inst) -> bool {
     is_alone && !m.has(Mem::VOLATILE) && off >= 0 && matches!(f.values[p].def, Def::Param(Function::ENTRY, k) if f.sig.params[k as usize].deref as i64 >= end)
 }
 
-fn work(f: &Function, b: Block) -> Option<u32> {
+fn is_the_less_or_the_greater(m: &Module, op: &Inst) -> bool {
+    matches!(op, Inst::Call(Callee::Func(g), _) if matches!(&m.decls[*g].name[..], "gpu.min" | "gpu.max"))
+}
+
+fn work(m: &Module, f: &Function, b: Block) -> Option<u32> {
     let mut all = 0;
     for &i in &f.blocks[b].insts {
         let op = &f.insts[i].op;
         if is_given(f, op) {
+            continue;
+        }
+        if is_the_less_or_the_greater(m, op) {
+            all += u32::from(held_from_nothing_to_one(m, f, f.insts[i].first).is_none());
             continue;
         }
         if !op.is_pure() || op.may_ub() || f.insts[i].count != 1 {
@@ -41,22 +49,22 @@ fn work(f: &Function, b: Block) -> Option<u32> {
     Some(all)
 }
 
-fn arm(f: &Function, cfg: &Cfg, b: Block, t: Target) -> Option<(Target, u32)> {
+fn arm(m: &Module, f: &Function, cfg: &Cfg, b: Block, t: Target) -> Option<(Target, u32)> {
     let is_alone = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && t.block != b;
     match f.blocks[t.block].term {
-        Term::Jump(on) if is_alone => Some((on, work(f, t.block)?)),
+        Term::Jump(on) if is_alone => Some((on, work(m, f, t.block)?)),
         _ => None,
     }
 }
 
-pub fn choose_without_branches(f: &mut Function) {
+pub fn choose_without_branches(m: &Module, f: &mut Function) {
     let cfg = Cfg::compute(f);
     let mut gone = vec![false; f.blocks.len()];
     for &b in cfg.rpo.iter().rev() {
         while !gone[b.0 as usize]
             && let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term
         {
-            let free = |t: Target| arm(f, &cfg, b, t).filter(|_| !gone[t.block.0 as usize]);
+            let free = |t: Target| arm(m, f, &cfg, b, t).filter(|_| !gone[t.block.0 as usize]);
             let (yes, no) = (free(then), free(els));
             let (a, c, all, arms) = match (yes, no) {
                 (Some((a, x)), Some((c, y))) if a.block == c.block && then.block != els.block => (a, c, x + y, vec![then.block, els.block]),
@@ -85,6 +93,90 @@ pub fn choose_without_branches(f: &mut Function) {
             let args = f.vals.extend(args);
             f.blocks[b].term = Term::Jump(Target { block: a.block, args });
         }
+    }
+}
+
+fn less_or_greater(m: &Module, f: &Function, v: Value) -> Option<(bool, Value, Value)> {
+    match f.def_inst(v)? {
+        Inst::Call(Callee::Func(g), args) => match (&m.decls[g].name[..], &f.vals[args]) {
+            ("gpu.min", [a, b]) => Some((true, *a, *b)),
+            ("gpu.max", [a, b]) => Some((false, *a, *b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_number(f: &Function, v: Value, k: f32) -> bool {
+    f.ty(v) == Type::F32 && matches!(f.def_inst(v), Some(Inst::Fconst(_, b)) if f32::from_bits(b as u32) == k)
+}
+
+fn held_from_nothing_to_one(m: &Module, f: &Function, v: Value) -> Option<(Value, Value)> {
+    let beside = |v: Value, is_least: bool, k: f32| {
+        let (_, a, b) = less_or_greater(m, f, v).filter(|x| x.0 == is_least)?;
+        if is_number(f, b, k) { Some(a) } else { is_number(f, a, k).then_some(b) }
+    };
+    let inner = beside(v, true, 1.0)?;
+    Some((inner, beside(inner, false, 0.0)?))
+}
+
+pub fn begin_with_what_both_ways_do(m: &Module, f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    let mut same: FxHashMap<Value, Value> = FxHashMap::default();
+    for &b in &cfg.rpo {
+        let Term::Br { then, els, .. } = f.blocks[b].term else { continue };
+        let is_own = |t: Target| t.block != b && cfg.preds[t.block].len() == 1 && !f.blocks[t.block].cold;
+        if then.block == els.block || !is_own(then) || !is_own(els) {
+            continue;
+        }
+        let may = |f: &Function, i: InstId| {
+            let node = &f.insts[i];
+            node.count == 1 && !f.ty(node.first).is_ptr() && (node.op.is_pure() && !node.op.may_ub() || is_the_less_or_the_greater(m, &node.op))
+        };
+        let all: Vec<InstId> = f.blocks[then.block].insts.iter().chain(&f.blocks[els.block].insts).copied().collect();
+        for i in &all {
+            f.map_operands(*i, |v| same.get(&v).copied().unwrap_or(v));
+        }
+        let key = |f: &Function, i: InstId| match f.insts[i].op {
+            Inst::Call(to, args) => (Inst::Call(to, Default::default()), f.vals[args].to_vec()),
+            op => (op, vec![]),
+        };
+        let mut here: FxHashMap<(Inst, Vec<Value>), InstId> = FxHashMap::default();
+        for i in f.blocks[then.block].insts.iter().filter(|i| may(f, **i)) {
+            here.entry(key(f, *i)).or_insert(*i);
+        }
+        let mut found: Vec<InstId> = vec![];
+        let mut rises: Vec<Value> = vec![];
+        for i in f.blocks[els.block].insts.clone() {
+            if !may(f, i) {
+                continue;
+            }
+            f.map_operands(i, |v| same.get(&v).copied().unwrap_or(v));
+            let Some(twin) = here.get(&key(f, i)).copied() else { continue };
+            let mut stands = true;
+            f.operands(&f.insts[twin].op, |v| stands &= rises.contains(&v) || !matches!(f.values[v].def, Def::Inst(x, _) if f.blocks[then.block].insts.contains(&x)));
+            if !stands {
+                continue;
+            }
+            let (own, other) = (f.insts[twin].first, f.insts[i].first);
+            if !found.contains(&twin) {
+                found.push(twin);
+                rises.push(own);
+            }
+            same.insert(other, own);
+            f.blocks[els.block].insts.retain(|x| *x != i);
+        }
+        f.blocks[then.block].insts.retain(|x| !found.contains(x));
+        f.blocks[b].insts.extend(found);
+    }
+    if same.is_empty() {
+        return;
+    }
+    for &b in &cfg.rpo {
+        for i in f.blocks[b].insts.clone() {
+            f.map_operands(i, |v| same.get(&v).copied().unwrap_or(v));
+        }
+        f.map_term_operands(b, |v| same.get(&v).copied().unwrap_or(v));
     }
 }
 

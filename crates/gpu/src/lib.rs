@@ -422,7 +422,8 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> 
     });
     chosen::go_where_it_leads(&mut f);
     numbers::take_no_more_than_there_is(&mut f);
-    chosen::choose_without_branches(&mut f);
+    chosen::choose_without_branches(&module, &mut f);
+    chosen::begin_with_what_both_ways_do(&module, &mut f);
     let shares = meet::meets(&module, &f);
     if shares {
         meet::skip_what_failed(&module, &mut f);
