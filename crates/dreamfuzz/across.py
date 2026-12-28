@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent
 QEMU, NODE = shutil.which("qemu-aarch64"), shutil.which("node")

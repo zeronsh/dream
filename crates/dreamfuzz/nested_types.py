@@ -1,4 +1,5 @@
 import concurrent.futures as cf, os, pathlib, random, shutil, subprocess, sys, tempfile
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/release/dream'))
 JOBS = int(os.environ.get('JOBS') or 5)

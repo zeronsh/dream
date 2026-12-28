@@ -2,6 +2,7 @@ import os
 import random
 import subprocess
 import sys
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 D, seed, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 KEEP = os.environ.get('DREAM_FUZZ_KEEP') or '/tmp/dreamfuzz-handed-out'

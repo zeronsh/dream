@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent
 MODES = [["--debug"], ["-O"], ["--release"]]

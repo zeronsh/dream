@@ -1,4 +1,5 @@
 import collections, concurrent.futures, os, random, re, subprocess, sys, tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM", "dream")
 OLD = os.environ.get("OLD")

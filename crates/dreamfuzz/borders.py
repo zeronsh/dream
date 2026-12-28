@@ -1,6 +1,7 @@
 import collections, concurrent.futures, json, math, os, pathlib, random, shutil, subprocess, sys, tempfile
 
 from on_wasm import RAISED, raise_heap
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM_FOR_WASM") or str(ROOT / "target/fastrel/dream")

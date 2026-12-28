@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM") or str(pathlib.Path(__file__).resolve().parents[2] / "target/fastrel/dream")
 OLD = os.environ.get("OLD", "")

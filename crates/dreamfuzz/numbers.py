@@ -1,5 +1,6 @@
 import random,shutil,sys,subprocess,os,pathlib,tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault('DREAM_VERIFY', '1')
 D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream'); W=os.environ.get('DREAM_FUZZ_KEEP') or tempfile.mkdtemp(prefix='dream-numbers-'); os.makedirs(W,exist_ok=True)
 QEMU=shutil.which('qemu-aarch64'); ARM='--target=aarch64-linux'; MODES=[[],['-O']]+([[ARM],['-O',ARM]] if QEMU else [])
 T=['u8','u16','u32','u64','usize','i8','i16','i32','i64']

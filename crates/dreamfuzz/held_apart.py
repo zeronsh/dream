@@ -1,5 +1,6 @@
 import collections, itertools, os, pathlib, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NEW = os.environ.get('DREAM', str(ROOT / 'target/release/dream'))
 OLD = os.environ.get('OLD')

@@ -11,6 +11,8 @@ import tempfile
 import leaves
 from apart import ODD, apart
 
+os.environ.setdefault("DREAM_VERIFY", "1")
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-refilled-"))

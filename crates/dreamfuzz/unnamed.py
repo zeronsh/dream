@@ -12,6 +12,7 @@ import tempfile
 import facts
 import kept
 import leaves
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-unnamed"
 TESTS = 10

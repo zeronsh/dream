@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 KINDS = {
     "Vec<{t}>": {"push": "{a}.push({x})", "first": "{a}[0]", "clear": "{a}.clear()", "make": "[{x}]", "show": "{a}[{a}.len - 1]"},

@@ -51,6 +51,9 @@ fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], lo
     }
     let file = std::fs::File::create(log)?;
     command.stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).current_dir(&part.program.folder).env("CARGO_MANIFEST_DIR", &part.program.folder).env("RUSTC_BOOTSTRAP", "1");
+    if std::env::var_os("DREAM_VERIFY").is_none() {
+        command.env("DREAM_VERIFY", "1");
+    }
     cores::stay_on(&mut command, cores);
     Ok(command)
 }

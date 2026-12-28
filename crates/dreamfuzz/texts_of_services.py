@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, itertools, os, pathlib, re, subprocess, tempfile
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NEW = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 OLD = os.environ.get('OLD')

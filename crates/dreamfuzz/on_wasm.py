@@ -1,4 +1,5 @@
 import collections, concurrent.futures, os, pathlib, random, shutil, subprocess, sys, tempfile, zlib
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent
 DREAM = os.environ.get("DREAM_FOR_WASM") or str(HERE.parents[1] / "target/fastrel/dream")

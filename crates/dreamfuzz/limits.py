@@ -1,4 +1,5 @@
 import concurrent.futures, os, pathlib, random, shutil, signal, subprocess, sys, tempfile, time
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent / "limits"
 LONGEST = float(os.environ.get("LONGEST") or 60)

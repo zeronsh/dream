@@ -10,6 +10,7 @@ import sys
 from kinds_blocks import BLOCKS
 from kinds_parts import DREAM, HANDLES, HEAD, KEEP, MODES, TRUSTED, inner, parts, whole
 from kinds_written import FORMS, TYPES as WRITTEN, code, may_be_refused, refusal
+os.environ.setdefault('DREAM_VERIFY', '1')
 TYPES = 16
 LAID_OUT = ['Tx', 'Small', 'Wide', 'Heavy', 'Slice', 'Mixed', 'Aligned', 'Lanes', 'Mid', 'Shut']
 EARLY = ('E0200', 'E0208')

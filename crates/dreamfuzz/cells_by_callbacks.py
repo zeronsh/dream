@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, itertools, os, pathlib, re, subprocess, sys, tempfile
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 D = pathlib.Path(tempfile.gettempdir()) / 'cells_by_callbacks'

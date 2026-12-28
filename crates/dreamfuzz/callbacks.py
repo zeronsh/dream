@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, os, pathlib, random, re, subprocess, sys, tempfile
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NEW = os.environ.get('DREAM', str(ROOT / 'target/release/dream'))
 OLD = os.environ.get('OLD')

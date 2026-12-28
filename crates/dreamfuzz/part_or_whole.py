@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, os, pathlib, random, re, subprocess, sys, tempfile, time
+os.environ.setdefault('DREAM_VERIFY', '1')
 
 from apart import ODD, apart, layers
 

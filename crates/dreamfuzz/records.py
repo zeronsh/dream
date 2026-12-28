@@ -1,5 +1,6 @@
 import random,sys,subprocess,os,pathlib,tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault('DREAM_VERIFY', '1')
 D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream'); W=os.environ.get('DREAM_FUZZ_KEEP') or tempfile.mkdtemp(prefix='dream-records-'); os.makedirs(W,exist_ok=True)
 INTS=['i8','i16','i32','i64','u8','u16','u32','u64']
 PRE='''use std.vec.vec_repeat

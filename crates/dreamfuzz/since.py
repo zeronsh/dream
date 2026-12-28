@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/since")

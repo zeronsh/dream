@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from facts import BATCH, KEEP, REPAIRS, Node, ask, cat, repaired, shown
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM", str(pathlib.Path(__file__).resolve().parents[2] / "target/debug/dream"))
 

@@ -4,6 +4,7 @@ import pathlib
 import random
 import subprocess
 import sys
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 JUDGE = os.environ.get("DREAMFUZZ") or sys.exit("DREAMFUZZ must name the dreamfuzz binary")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))

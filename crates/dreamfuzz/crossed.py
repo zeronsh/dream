@@ -417,8 +417,9 @@ def test(i, title):
 def batch(job):
     seed, count, depth, forced = job
     r = random.Random(seed)
-    lines, titles = [HEAD.rstrip("\n")], {}
-    start = HEAD.rstrip("\n").count("\n") + 1
+    head = "\n".join("@noinline " + l if l.startswith("fn ") and r.random() < (0.4 if seed % 2 else 0) else l for l in HEAD.rstrip("\n").split("\n"))
+    lines, titles = [head], {}
+    start = head.count("\n") + 1
     made = []
     for i in range(count):
         c = case(r, depth if depth else r.choice([2, 2, 3, 3, 4]), forced[i] if forced else None)

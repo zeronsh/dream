@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPOILS = [

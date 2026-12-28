@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM", "target/debug/dream")
 KEEP = os.environ.get("DREAM_FUZZ_KEEP", "target/tmp/dynamic")

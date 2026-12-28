@@ -1,6 +1,7 @@
 import concurrent.futures, os, pathlib, random, resource, shutil, signal, subprocess, sys, tempfile, threading, time
 
 from connections import closed_sockets_are_cut_off
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent / "crowded"
 LONGEST = float(os.environ.get("LONGEST") or 60)

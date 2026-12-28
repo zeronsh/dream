@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 JUDGE = os.environ.get("DREAMFUZZ") or str(ROOT / "target/fastrel/dreamfuzz")

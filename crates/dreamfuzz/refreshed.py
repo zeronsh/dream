@@ -4,6 +4,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM", str(ROOT / "target/release/dream"))

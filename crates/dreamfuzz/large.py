@@ -1,4 +1,5 @@
 import collections, concurrent.futures, os, pathlib, random, re, shutil, subprocess, sys, tempfile, time
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent / "large"
 OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas together arenatogether apart handed sent growing".split()]

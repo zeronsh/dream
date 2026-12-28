@@ -10,6 +10,7 @@ import tempfile
 import time
 
 import since
+os.environ.setdefault('DREAM_VERIFY', '1')
 
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or since.ROOT / "target/taken_out")
 MODES = ["--debug", "-O", "--small", "--interp"]

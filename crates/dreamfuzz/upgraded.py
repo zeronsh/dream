@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, os, pathlib, re, subprocess, sys
+os.environ.setdefault('DREAM_VERIFY', '1')
 OLD, NEW = os.environ['OLD'], os.environ['DREAM']
 JOBS = int(os.environ.get('JOBS', '8'))
 TARGETS = os.environ.get('TARGETS', 'x86_64-linux').split(',')

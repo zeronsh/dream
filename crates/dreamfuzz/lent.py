@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from facts import KEEP, ROOT, ask
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 BATCH = 20

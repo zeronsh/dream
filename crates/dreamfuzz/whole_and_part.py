@@ -1,4 +1,5 @@
 import pathlib,subprocess,os,sys,concurrent.futures as cf,collections,re
+os.environ.setdefault('DREAM_VERIFY', '1')
 H='''use std.alloc.Heap
 struct S { a: usize, b: usize }
 struct Pk { a: u8, b: u8, c: u16, d: bool }

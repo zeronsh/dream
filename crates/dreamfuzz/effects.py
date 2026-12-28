@@ -6,6 +6,7 @@ import pathlib
 import random
 import subprocess
 import sys
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM", str(ROOT / "target/debug/dream"))

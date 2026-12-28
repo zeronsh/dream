@@ -1,4 +1,5 @@
 import concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys, tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 if len(sys.argv) != 3:
     sys.exit("usage: losses.py OLDER_COMPILER COMPILER")

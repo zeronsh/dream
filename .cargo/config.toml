@@ -11,6 +11,7 @@ rustflags = ["-Ctarget-feature=+crt-static", "-Crelocation-model=static"]
 rustflags = ["-Crelocation-model=static"]
 
 [env]
+DREAM_VERIFY = "1"
 DREAM_WAITS_FOR_STD = "1"
 XDG_CACHE_HOME = { value = "target/cache", relative = true }
 

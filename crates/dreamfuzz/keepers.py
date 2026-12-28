@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys, tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 if len(sys.argv) != 2:
     sys.exit("usage: keepers.py COMPILER, with KINDS=thread,scope,spawn,later ONLY=FORMS REFUSED=1 JOBS=COUNT")

@@ -1,4 +1,6 @@
 import sys; sys.path.pop(0)
+import os
+os.environ.setdefault('DREAM_VERIFY', '1')
 import math,os,pathlib,random,struct,subprocess,tempfile
 
 sys.set_int_max_str_digits(0)

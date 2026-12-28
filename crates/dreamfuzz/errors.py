@@ -4,6 +4,7 @@ import random
 import subprocess
 import sys
 import tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM", "target/fastrel/dream")
 KEEP = os.environ.get("DREAM_FUZZ_KEEP")

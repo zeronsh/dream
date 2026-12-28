@@ -1,5 +1,6 @@
 import os, random, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../target/fastrel/dream")
 KEEP = os.environ.get("DREAM_FUZZ_KEEP")

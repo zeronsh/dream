@@ -1,4 +1,5 @@
 import collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys, tempfile
+os.environ.setdefault('DREAM_VERIFY', '1')
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NEW = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 H='''use std.alloc.{Arena, Heap}

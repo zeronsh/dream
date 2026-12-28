@@ -55,7 +55,8 @@ def with_let(f, only=None):
         m = LET.match(line)
         if not m or only and m[2] != only or not whole(m[5]):
             return None
-        return m[1] + f(m[2], m[3], m[4] or "", m[5]) + (m[6] or "")
+        put = f(m[2], m[3], m[4] or "", m[5])
+        return put and m[1] + put + (m[6] or "")
     return g
 
 
@@ -86,9 +87,9 @@ WAYS = {
     "late in arms": with_let(lambda k, n, t, e: f"{k} {n}{t}; match way_() {{ This | That => {n} = {e}, Other => {n} = {e} }}"),
     "a name between": with_let(lambda k, n, t, e: f"let {n}_ = {e}; {k} {n}{t} = {n}_"),
     "moved between": with_let(lambda k, n, t, e: f"let {n}_ = {e}; {k} {n}{t} = move {n}_"),
-    "two names": with_let(lambda k, n, t, e: f"let ({n}, n_) = ({e}, 1u32)", "let"),
-    "a field": with_let(lambda k, n, t, e: f"let Of_ {{ z: {n}, .. }} = Of_ {{ z: {e}, n: 1 }}", "let"),
-    "let else": with_let(lambda k, n, t, e: f"let Some({n}) = Some({e}) else {{ panic(\"\") }}", "let"),
+    "two names": with_let(lambda k, n, t, e: f"let ({n}, n_) = ({e}, 1u32)" if not t else None, "let"),
+    "a field": with_let(lambda k, n, t, e: f"let Of_ {{ z: {n}, .. }} = Of_ {{ z: {e}, n: 1 }}" if not t else None, "let"),
+    "let else": with_let(lambda k, n, t, e: f"let Some({n}) = Some({e}) else {{ panic(\"\") }}" if not t else None, "let"),
     "block": with_value(lambda e: f"{{ {e} }}"),
     "block with a name": with_value(lambda e: f"{{ let b_ = {e}; b_ }}"),
     "brackets": with_value(lambda e: f"({e})"),
@@ -104,7 +105,7 @@ WAYS = {
     "returned from branches": of(BODY, lambda m: f"{m[1]} {{ if yes_() {{ return {m[2]} }}; {m[2]} }}" if whole(m[2]) else None),
     "for in a block": of(FOR, lambda m: f"{m[1]}for {m[2]} in ({m[3]}) {{" if whole(m[3]) else None),
     "for a name": of(FOR, lambda m: f"{m[1]}let i_ = {m[3]}; for {m[2]} in i_ {{" if whole(m[3]) else None),
-    "while": of(WHILE, lambda m: f"{m[1]}loop {{ if !({m[2]}) {{ break }};" if whole(m[2]) else None),
+    "while": of(WHILE, lambda m: f"{m[1]}loop {{ if !({m[2]}) {{ break }};" if whole(m[2]) and " is " not in m[2] else None),
     "match for if": of(IF, lambda m: f"{m[1]}match {m[2]} {{ true => {{ {m[3]} }}, false => {{ {m[4]} }} }}" if whole(m[2]) and " is " not in m[2] else None),
     "a local for a parameter": of(PARAM, lambda m: f"{m[1]}{m[2]}_{m[3]}{m[4]} let {m[2]} = {m[2]}_;{m[5]}" if m[2] != "self" else None),
 }

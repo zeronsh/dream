@@ -1,5 +1,6 @@
 import random,sys,subprocess,os,pathlib,tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault('DREAM_VERIFY', '1')
 D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream'); W=os.environ.get('DREAM_FUZZ_KEEP') or tempfile.mkdtemp(prefix='dream-iterators-'); os.makedirs(W,exist_ok=True)
 def w(x): return (x+2**63)%2**64-2**63
 class G:

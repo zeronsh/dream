@@ -11,6 +11,7 @@ import threading
 import time
 
 import since
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = since.ROOT
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/given_back")

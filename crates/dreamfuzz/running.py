@@ -4,6 +4,7 @@ import random
 import subprocess
 import sys
 from pathlib import Path
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))

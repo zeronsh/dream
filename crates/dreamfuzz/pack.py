@@ -1,5 +1,6 @@
 import random, struct, subprocess, sys, os, pathlib, tempfile
 from concurrent.futures import ThreadPoolExecutor
+os.environ.setdefault('DREAM_VERIFY', '1')
 D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream'); W=os.environ.get('DREAM_FUZZ_KEEP') or tempfile.mkdtemp(prefix='dream-pack-'); os.makedirs(W,exist_ok=True)
 class G:
     def __init__(s, seed):
