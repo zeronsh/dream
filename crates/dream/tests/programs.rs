@@ -438,20 +438,24 @@ fn every_proof_holds_before_an_independent_checker() {
     say(&format!("records of proofs that did not fit or were missing: told of by {} checks\n{}", searched.len(), searched.concat()));
 }
 
-fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {
-    let modules = cases("std", "dream", false);
-    let texts: Vec<String> = modules.iter().map(|m| std::fs::read_to_string(m).unwrap()).collect();
+fn std_together(mode: &str, all: usize) -> Option<Vec<String>> {
     let output = scratch().join(format!("std{mode}-together"));
     let ran = compiler(&["test", "std", mode, "--locked", "--no-cache", "-o", output.to_str().unwrap()]);
     let _ = std::fs::remove_file(&output);
     let count = |what: &str| ran.stderr.lines().last()?.split(", ").find_map(|part| part.strip_suffix(what)?.parse::<usize>().ok());
+    let told = count(" passed").zip(count(" failed")).is_some_and(|(passed, failed)| passed + failed == all);
+    told.then(|| ran.stderr.lines().filter_map(|l| l.strip_prefix("FAILED ").map(str::to_owned)).collect())
+}
+
+fn modules_that_fail_together(mode: &str) -> (Vec<PathBuf>, Vec<String>) {
+    let modules = cases("std", "dream", false);
+    let texts: Vec<String> = modules.iter().map(|m| std::fs::read_to_string(m).unwrap()).collect();
     let all: usize = texts.iter().map(|t| t.lines().filter(|l| l.starts_with("test \"")).count()).sum();
-    if count(" passed").zip(count(" failed")).is_none_or(|(passed, failed)| passed + failed != all) {
-        return modules;
-    }
-    let failed: Vec<&str> = ran.stderr.lines().filter_map(|l| l.strip_prefix("FAILED ")).collect();
+    let Some(failed) = std_together(mode, all) else { return (modules, vec![]) };
+    let again = if failed.is_empty() { vec![] } else { std_together(mode, all).unwrap_or_default() };
     let is_there = |text: &str| failed.iter().any(|name| text.contains(&format!("\ntest \"{name}\"")));
-    modules.into_iter().zip(texts).filter(|(_, text)| is_there(text)).map(|(m, _)| m).collect()
+    let modules = modules.into_iter().zip(texts).filter(|(_, text)| is_there(text)).map(|(m, _)| m).collect();
+    (modules, failed.into_iter().filter(|name| again.contains(name)).map(|name| format!("{name} {mode}")).collect())
 }
 
 const FEW_WORLDS_IN_DEBUG: [&str; 3] = ["tests/packages/actors.dream", "tests/packages/actors_on_simulated_cores.dream", "examples/embers/games.dream"];
@@ -484,13 +488,15 @@ fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
     let modes = modes(&["--debug", "--release"]);
-    let alone = par_map(modes.len(), 1, |i| modules_that_fail_together(&modes[i])).concat();
+    let (alone, fail_twice): (Vec<_>, Vec<_>) = par_map(modes.len(), 1, |i| modules_that_fail_together(&modes[i])).into_iter().unzip();
+    let (alone, fail_twice) = (alone.concat(), fail_twice.concat());
     let modules = ["tests/std", "tests/heaps", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
     let mut all = [alone, once_per_circle(modules, 1)].concat();
     all.sort();
     all.dedup();
     summarize("modules of std", &all, tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
+    assert!(fail_twice.is_empty(), "these fail each time all modules of std are tested together, though their modules pass alone: {fail_twice:?}");
 }
 
 #[test]
