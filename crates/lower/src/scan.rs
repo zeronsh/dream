@@ -4,6 +4,7 @@ use dream_borrow::Noticed;
 use dream_obj::Target;
 pub use dream_thir::order::{children, stmt_children};
 use dream_thir::*;
+use std::cell::Cell;
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,7 +37,7 @@ pub struct Held {
     pub changes: bool,
 }
 
-#[derive(Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
     pub closure_alloc: Vec<Option<GivenAlloc>>,
@@ -76,10 +77,11 @@ pub struct Info {
     pub asked: Vec<DefId>,
     pub only_lent: Option<BitSet>,
     pub asks_for_texts: bool,
+    pub asks_for_the_target: bool,
     pub face: Face,
 }
 
-#[derive(Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Face {
     pub params: Vec<ParamFace>,
     pub size: Size,
@@ -291,6 +293,7 @@ struct Scan<'a> {
     held: Vec<(ExprId, Held)>,
     within: Vec<(ClosureId, usize, EnvSource)>,
     noticed: &'a dyn Fn() -> Arc<Noticed>,
+    asks_for_the_target: Cell<bool>,
     has_alloc: bool,
     info: Info,
 }
@@ -316,7 +319,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
     if b.value.0.is_some() {
@@ -369,6 +372,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
             s.info.released.remove(from.0 as usize);
         }
     }
+    s.info.asks_for_the_target = s.asks_for_the_target.get();
     s.ask_for_texts(texts);
     let viewing = &s.info.viewing;
     for loose in [&mut s.info.loose, &mut s.info.loose_whole] {
@@ -488,7 +492,9 @@ impl Scan<'_> {
         b.closures.iter().for_each(|c| self.leave(c.body));
     }
     fn is_left_out(&self, cond: ExprId) -> bool {
-        !self.target.moves_tasks && asks_for_cores(self.program, self.b, cond)
+        let asks = asks_for_cores(self.program, self.b, cond);
+        self.asks_for_the_target.set(self.asks_for_the_target.get() || asks);
+        asks && !self.target.moves_tasks
     }
     fn leave(&mut self, e: ExprId) {
         match self.b.exprs[e].kind {
@@ -1429,7 +1435,9 @@ impl Scan<'_> {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.program.fns.get(&def)?.intrinsic?,
             _ => return None,
         };
-        crate::expr::on_target(op, self.target, self.card)
+        let is = crate::expr::on_target(op, self.target, self.card)?;
+        self.asks_for_the_target.set(true);
+        Some(is)
     }
     fn all_apart(&mut self, e: ExprId) {
         let outside = std::mem::replace(&mut self.root, ExprId::NONE);

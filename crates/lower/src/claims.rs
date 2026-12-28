@@ -81,7 +81,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty() && b.value.0.is_some()) else { return };
-        let holds = self.cx.facts_hold(def, args);
+        let holds = self.facts_hold(def, args);
         if holds && !self.cx.opts.check_facts || !holds && self.cx.p.is_std(def) {
             return;
         }

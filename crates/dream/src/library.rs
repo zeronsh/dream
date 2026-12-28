@@ -5,10 +5,11 @@ use dream_ast::Written;
 use dream_base::system::Facts;
 use dream_base::{FileId, Hash128, SourceMap};
 use dream_store::compiler_identity;
-use dream_thir::{DefId, FnFlavor};
+use dream_thir::{DefId, FnFlavor, Prepared};
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 pub const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
@@ -144,6 +145,8 @@ impl Library {
         let mut checked = self.checked.clone();
         checked.reserve();
         checked.program_mut().worlds = Default::default();
+        let prepared = &mut checked.program_mut().library.prepared;
+        *prepared = prepared.as_ref().map(|p| p.copied());
         dream_base::symbol::settle();
         dream_thir::ty::settle();
         let loaded = Loaded { std_is_built_in: self.loaded.std_is_built_in, sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
@@ -172,9 +175,10 @@ impl Library {
         }
         let constants = dream_lower::constants_of_std(checked.program_mut(), &sources, Default::default());
         let shown = dream_borrow::shown_by_std(checked.program());
+        let prepared: Arc<dyn Prepared> = Arc::new(dream_lower::prepared(checked.program(), &Default::default()));
         checked.prepare_for_more(&asts, &sources);
         let library = &mut checked.program_mut().library;
-        (library.constants, library.shown) = (constants, shown);
+        (library.constants, library.shown, library.prepared) = (constants, shown, Some(prepared));
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
             let files = asts.len();
@@ -242,12 +246,14 @@ mod tests {
     }
 
     #[test]
-    fn constants_that_are_kept_are_the_same_wherever_a_program_runs() {
+    fn what_is_kept_of_std_is_the_same_wherever_a_program_runs() {
         use dream_lower::Opts;
         use dream_obj::{Form, Target};
         let mut library = super::Library::build(None).unwrap();
         let kept = std::mem::take(&mut library.checked.program_mut().library.constants);
         assert!(kept.len() > 100);
+        let prepared = dream_lower::prepared(library.checked.program(), &Opts::default());
+        assert!(prepared.count() > 10_000, "{} functions of std look the same everywhere", prepared.count());
         let hosted = Target { form: Form::Hosted, moves_tasks: true, ..Target::X64_LINUX };
         let targets = [Target::X64_WINDOWS, Target::X64_FREEBSD, Target::A64_LINUX, Target::A64_MACOS, Target::A64_ANDROID, Target::RV64_LINUX, hosted, Target { form: Form::Library, ..Target::X64_LINUX }];
         for target in targets {
@@ -255,6 +261,7 @@ mod tests {
             for opts in [Opts { target, ..Opts::default() }, Opts { target, laws: true, shared_blocks: true, contracts: true, choices: true, watched: true, watches_all: true, ..Opts::default() }] {
                 let here = dream_lower::constants_of_std(p, &library.loaded.sources, opts);
                 let other: Vec<_> = kept.iter().zip(&here).filter(|(a, b)| a != b).map(|(a, _)| p.path(a.def)).collect();
+                assert!(prepared == dream_lower::prepared(p, &opts), "{}: a function of std is seen in another way", target.name());
                 assert!(here.len() == kept.len() && other.is_empty(), "{}: {} of {} are kept, others have {other:?}", target.name(), here.len(), kept.len());
             }
         }

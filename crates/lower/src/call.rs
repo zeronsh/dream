@@ -809,7 +809,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(crate::homes::Kept::default);
         let visit = self.visit(self.frames.len(), false, ret);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
-        let holds = self.cx.facts_hold(def, args);
+        let holds = self.facts_hold(def, args);
         if !holds && body.value.0.is_some() && dream_thir::holds(self.cx.bodies.facts(def), body.value.0, fact::NEEDS_LAWS) {
             let name = self.cx.p.defs[def].name;
             let of = self.cx.lawless(args).map_or(String::new(), |t| format!(", and `{}` breaks them", self.cx.p.ty_str(t)));

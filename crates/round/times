@@ -127,7 +127,7 @@ dream.install 58.8 68.5 1
 dream.install_windows 0.0 0.0 2
 dream.ios 0.7 1.8 1
 dream.lib/incremental::tests::checking_on_demand_lowers_to_the_same_program 218.1 255.9 1
-dream.lib/library::tests::constants_that_are_kept_are_the_same_wherever_a_program_runs 5.4 5.4 1
+dream.lib/library::tests::what_is_kept_of_std_is_the_same_wherever_a_program_runs 5.4 5.4 1
 dream.lib/rights::tests::no_public_function_of_std_takes_an_address_as_a_number 6.2 6.2 1
 dream.lib/spared::a_function_is_copied_into_its_callers_whatever_is_proven_in_it 13.2 13.3 1
 dream.lib/spared::a_proof_leaves_nothing_in_the_benchmarks 36.9 38.8 1
@@ -697,7 +697,7 @@ dream.hardware@x86_64_with_avx2_takes_the_ways_of_its_hardware 35.0
 dream.install@a_release_is_installed_once_and_a_damaged_one_never 68.5
 dream.ios@what_an_app_must_not_do_is_an_error_that_names_it 1.4
 dream.lib@incremental::tests::checking_on_demand_lowers_to_the_same_program 255.8
-dream.lib@library::tests::constants_that_are_kept_are_the_same_wherever_a_program_runs 5.4
+dream.lib@library::tests::what_is_kept_of_std_is_the_same_wherever_a_program_runs 5.4
 dream.lib@lsp::text::tests::a_word_replaced_everywhere_takes_no_time 0.8
 dream.lib@modules::tests::follows_uses_to_files 1.6
 dream.lib@rights::tests::no_public_function_of_std_takes_an_address_as_a_number 5.3

@@ -3,7 +3,7 @@ use crate::hands::{Callbacks, Hands, is_a_loan};
 use dream_base::BitSet;
 use dream_thir::*;
 
-#[derive(Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Raw {
     locals: BitSet,
     values: BitSet,

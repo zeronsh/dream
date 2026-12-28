@@ -233,6 +233,7 @@ pub struct Cx<'a> {
     pub opts: Opts,
     pub lang: LangIds,
     pub(crate) roles: Arc<Roles>,
+    of_std: Option<&'a crate::ready::OfStd>,
     pub shared: Arc<Shared>,
     pub t: Tables,
     pub queue: Queue<FuncId>,
@@ -493,6 +494,7 @@ impl<'a> Cx<'a> {
             opts,
             lang,
             roles,
+            of_std: crate::ready::OfStd::of(p).filter(|_| !opts.check_facts),
             shared,
             t,
             queue: Queue::default(),
@@ -677,6 +679,9 @@ impl<'a> Cx<'a> {
         &self.scanned(d).face
     }
     fn scanned(&self, d: DefId) -> &crate::scan::Info {
+        if let Some(known) = self.of_std.and_then(|s| s.info(d)) {
+            return known;
+        }
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
         infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p, self.bodies)), &|| self.noticed(d), &|asked| self.texts_that_end_with(d, asked), &self.lang, self.target_of(d), self.opts.card, d)).0)
     }
