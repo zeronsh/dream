@@ -54,6 +54,8 @@ const NOTHING: Hash128 = Hash128(0, 0);
 const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0, is_tight: 0, roots: NOTHING, made: NOTHING, front: NOTHING, modes: NOTHING, stamps: 0 };
 
 const TIGHT: u16 = 1 << 15;
+const FIRST_BLOCK: u64 = size_of::<Header>() as u64;
+const _: () = assert!(FIRST_BLOCK.is_multiple_of(8));
 
 struct Turn {
     first: usize,
@@ -64,19 +66,17 @@ struct Turn {
 
 #[derive(Clone, Copy)]
 struct Table {
-    sums: usize,
     turns: usize,
     changed: usize,
     lens: usize,
-    end: usize,
+    sums: usize,
 }
 impl Table {
     fn at(start: usize, kept: usize, changed: usize) -> Option<Table> {
         let count = kept.checked_add(changed).filter(|c| *c <= 2 * (ZONE / BLOCK))?;
-        let turns = start.checked_add(count * size_of::<u64>())?;
-        let of_changed = turns.checked_add(count.div_ceil(BLOCKS_PER_TURN) * size_of::<u64>())?;
+        let of_changed = start.checked_add(count.div_ceil(BLOCKS_PER_TURN) * size_of::<u64>())?;
         let lens = of_changed.checked_add(changed * size_of::<u32>())?;
-        Some(Table { sums: start, turns, changed: of_changed, lens, end: lens.checked_add(count * size_of::<u16>())? })
+        Some(Table { turns: start, changed: of_changed, lens, sums: lens.checked_add(count * size_of::<u16>())? })
     }
 }
 fn numbers<const N: usize>(all: &[u8]) -> &[[u8; N]] {
@@ -183,10 +183,10 @@ fn lists_of(count: usize) -> usize {
 
 fn write_rest(file: &File, header: Header, table: u64, turns: &[Turn], changed: &[usize], stamps: &[u8]) -> Result<u64> {
     let mut list = vec![];
-    turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.sums)));
     turns.iter().for_each(|t| list.extend_from_slice(bytes_of(&t.at)));
     changed.iter().for_each(|b| list.extend_from_slice(bytes_of(&(*b as u32))));
     turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.lens)));
+    turns.iter().for_each(|t| t.lens.iter().zip(&t.sums).filter(|(len, _)| **len != 0).for_each(|(_, sum)| list.extend_from_slice(bytes_of(sum))));
     let near = table + list.len() as u64;
     file.write_all_at(&list, table)?;
     let after = near + lists_of(header.kept + changed.len()) as u64;
@@ -211,7 +211,7 @@ pub fn write_state(file: &File, belongs: &Belongs, roots: Hash128, root: usize, 
         pages.dedup();
         let changed = joined(&pages);
         let seed = nonce().0;
-        let (next, end) = (AtomicUsize::new(0), AtomicU64::new(PAGE as u64));
+        let (next, end) = (AtomicUsize::new(0), AtomicU64::new(FIRST_BLOCK));
         let count = kept + changed.len();
         let write = || -> Result<Vec<Turn>> {
             let (mut packer, mut packed, mut turns, mut differs, mut spare) = (Packer::default(), vec![], vec![], an_empty_block(), an_empty_block());
@@ -338,7 +338,7 @@ pub fn reads_in_parts() -> bool {
 }
 
 fn written_again(from: &Packed, to: &File, header: Header, changed: &[usize], is_there: impl Fn(usize) -> bool, may_be_slow: impl Fn(usize) -> bool, after: (&[u8], &[u8]), goes_on: &dyn Fn() -> bool) -> Result<()> {
-    let (mut packer, mut words, mut out, mut end, mut turns) = (tight::Packer::default(), an_empty_block(), vec![], PAGE as u64, vec![]);
+    let (mut packer, mut words, mut out, mut end, mut turns) = (tight::Packer::default(), an_empty_block(), vec![], FIRST_BLOCK, vec![]);
     let seed = nonce().0;
     let count = header.kept + changed.len();
     for first in (0..count).step_by(BLOCKS_PER_TURN) {
@@ -585,7 +585,7 @@ struct Packed {
 impl Packed {
     fn bytes(&self, target: usize) -> Option<&[u8]> {
         let p = self.places.get(target)?;
-        self.file.get(p.at..p.at + room(p.len)).filter(|b| sum_of(b, self.seed, target as u32) == p.sum)
+        self.file.get(p.at..p.at + room(p.len)).filter(|b| b.is_empty() || sum_of(b, self.seed, target as u32) == p.sum)
     }
     fn unpack(&self, target: usize, into: &mut Block) -> bool {
         let Some(bytes) = self.bytes(target) else { return false };
@@ -611,7 +611,7 @@ impl Opened {
             return Err(Error::other("the state belongs to another build"));
         }
         let count = h.kept.saturating_add(h.changed);
-        let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.end == h.near);
+        let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.sums <= h.near);
         let Some(table) = table.filter(|_| count <= 2 * (ZONE / BLOCK) && h.near.saturating_add(lists_of(count)).saturating_add(h.stamps) as u64 == m.size) else {
             return Err(damaged());
         };
@@ -620,13 +620,18 @@ impl Opened {
             return Err(damaged());
         }
         let changed = numbers(&file[table.changed..table.lens]).iter().map(|b| u32::from_ne_bytes(*b) as usize).collect();
-        let (lens, sums) = (numbers(&file[table.lens..table.end]), numbers(&file[table.sums..table.turns]));
+        let (lens, sums) = (numbers(&file[table.lens..table.sums]), numbers(&file[table.sums..h.near]));
+        if lens.iter().filter(|len| **len != [0; 2]).count() * size_of::<u64>() != h.near - table.sums {
+            return Err(damaged());
+        }
+        let mut sums = sums.iter().map(|sum| u64::from_ne_bytes(*sum));
         let mut places = Vec::with_capacity(count);
-        for (turn, (lens, sums)) in numbers(&file[table.turns..table.changed]).iter().zip(lens.chunks(BLOCKS_PER_TURN).zip(sums.chunks(BLOCKS_PER_TURN))) {
+        for (turn, lens) in numbers(&file[table.turns..table.changed]).iter().zip(lens.chunks(BLOCKS_PER_TURN)) {
             let mut at = u64::from_ne_bytes(*turn) as usize;
-            for (len, sum) in lens.iter().zip(sums) {
+            for len in lens {
                 let len = u16::from_ne_bytes(*len);
-                places.push(Place { at, len, sum: u64::from_ne_bytes(*sum) });
+                let sum = if len == 0 { 0 } else { sums.next().ok_or_else(damaged)? };
+                places.push(Place { at, len, sum });
                 at = at.saturating_add(room(len).next_multiple_of(size_of::<u32>()));
             }
         }
