@@ -1,0 +1,11 @@
+error[E0504]: the callback's argument would point into `this temporary value`, which ends here
+ --> tests/fail/a_method_of_an_object_may_hand_its_callback_the_list_it_was_lent.dream:5:64
+  |
+5 | fn twice<T: Copy>(o: any Does<T>, c: fn([T]), s: [T]) { o.does(c, [s[0], s[0]]) }
+  |          -------                                               ^  ------------ borrowed here
+  |          |
+  |          add `+ Owned` here
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+  = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+
+1 error; `dream explain E0504` tells more

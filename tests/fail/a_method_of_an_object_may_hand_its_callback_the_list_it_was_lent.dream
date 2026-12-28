@@ -1,0 +1,11 @@
+struct Node { name: str, all: [Node] }
+struct Runs { n: u32 }
+trait Does<T> { fn does(self, c: fn([T]), e: [T]) }
+impl Does<Node> for Runs { fn does(self, c: fn([Node]), e: [Node]) { c([Node { name: "", all: e }]) } }
+fn twice<T: Copy>(o: any Does<T>, c: fn([T]), s: [T]) { o.does(c, [s[0], s[0]]) }
+fn main() needs Out, Alloc {
+    let x = [Node { name: "abc", all: [] }]
+    var h: Vec<Node> = []
+    twice(Runs { n: 1 }, |k| h.push(k[0]), x[..])
+    Out.println("{h[0].all[0].name}")
+}
