@@ -1,0 +1,49 @@
+use std.alloc.Heap
+
+struct Part { name: String, count: u32 }
+
+fn once_run<T>(f: once fn() -> T) -> T { f() }
+fn text(k: u32) -> String needs Alloc { "text number {k}" }
+
+fn whole(no: bool) -> String needs Alloc {
+    let words: String
+    if no { words = text(1) } else { words = text(2) }
+    let taken = move || move words
+    taken()
+}
+
+fn handed(no: bool) -> String needs Alloc {
+    let words: String
+    if no { words = text(3) } else { words = text(4) }
+    once_run(move || move words)
+}
+
+fn beside(k: u32) -> usize needs Alloc {
+    let long: bool
+    let name: String
+    match k {
+        0 | 1 => { long = false; name = text(k) }
+        _ => { long = true; name = "{text(k)}, and more" }
+    }
+    let part = Part { name: move name, count: k }
+    let taken = move || { let whole = move part; whole.name.len + whole.count as usize }
+    if long { taken() } else { 0 }
+}
+
+fn walked(k: u32) -> u32 needs Alloc {
+    let numbers: Vec<u32>
+    if k > 2 { numbers = [k, 1] } else { numbers = [k] }
+    let list = move numbers
+    let up = list.iter().map(move |n| n + k)
+    var sum = 0u32
+    for n in up { sum += n }
+    sum
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    Out.println("{whole(true)}, {whole(false)}")
+    Out.println("{handed(true)}, {handed(false)}")
+    Out.println("{beside(1)} {beside(5)}")
+    Out.println("{walked(1)} {walked(4)}")
+}
