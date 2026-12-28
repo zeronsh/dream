@@ -1,6 +1,6 @@
 use crate::cx::LangIds;
 use crate::fx::Provider;
-use dream_base::{BitSet, FxHashMap, FxHashSet};
+use dream_base::{BitSet, Bits, FxHashMap, FxHashSet, Seldom};
 use dream_borrow::Noticed;
 use dream_obj::Target;
 pub use dream_thir::order::{children, stmt_children};
@@ -48,45 +48,45 @@ pub struct Held {
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Info {
-    pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
-    pub closure_alloc: Vec<Option<GivenAlloc>>,
-    pub provides_for: Vec<Provider>,
-    pub outer_allocs: Vec<Vec<OuterAlloc>>,
-    pub given_within: Vec<u32>,
-    pub pinned: BitSet,
-    pub kept: BitSet,
+    pub closure_env: Seldom<Vec<Vec<(Ty, EnvSource)>>>,
+    pub closure_alloc: Seldom<Vec<Option<GivenAlloc>>>,
+    pub provides_for: Seldom<Vec<Provider>>,
+    pub outer_allocs: Seldom<Vec<Vec<OuterAlloc>>>,
+    pub given_within: Seldom<Vec<u32>>,
+    pub pinned: Seldom<BitSet>,
+    pub kept: Bits,
     pub size: u32,
     pub yields: u32,
     pub calls: u32,
     pub loops: u32,
     pub returns: u32,
     pub jumps: u32,
-    pub scratch: BitSet,
-    pub replaced: BitSet,
-    pub released: BitSet,
-    pub loose: FxHashMap<ExprId, Until>,
-    pub loose_whole: FxHashMap<ExprId, Until>,
-    pub loose_in_branches: FxHashMap<ExprId, (Until, Vec<ExprId>)>,
-    pub held: FxHashMap<ExprId, Vec<Held>>,
-    pub copied_for_closures: FxHashMap<ExprId, Vec<(ExprId, LocalId)>>,
-    pub lent: BitSet,
-    pub viewing: BitSet,
-    pub made_here: BitSet,
-    pub fresh: BitSet,
-    pub steady: BitSet,
+    pub scratch: Seldom<BitSet>,
+    pub replaced: Bits,
+    pub released: Seldom<BitSet>,
+    pub loose: Seldom<FxHashMap<ExprId, Until>>,
+    pub loose_whole: Seldom<FxHashMap<ExprId, Until>>,
+    pub loose_in_branches: Seldom<FxHashMap<ExprId, (Until, Vec<ExprId>)>>,
+    pub held: Seldom<FxHashMap<ExprId, Vec<Held>>>,
+    pub copied_for_closures: Seldom<FxHashMap<ExprId, Vec<(ExprId, LocalId)>>>,
+    pub lent: Bits,
+    pub viewing: Seldom<BitSet>,
+    pub made_here: Seldom<BitSet>,
+    pub fresh: Seldom<BitSet>,
+    pub steady: Bits,
     pub thins: bool,
-    pub refilled: BitSet,
-    pub emptied_closures: BitSet,
-    pub turns: BitSet,
-    pub freed: BitSet,
+    pub refilled: Seldom<BitSet>,
+    pub emptied_closures: Seldom<BitSet>,
+    pub turns: Bits,
+    pub freed: Seldom<BitSet>,
     pub plain: bool,
     pub by_hand: bool,
     pub names_iterators: bool,
-    pub raw: Option<crate::raw::Raw>,
-    pub lasting: BitSet,
-    pub rests: BitSet,
-    pub asked: Vec<DefId>,
-    pub only_lent: Option<BitSet>,
+    pub raw: Option<Box<crate::raw::Raw>>,
+    pub lasting: Seldom<BitSet>,
+    pub rests: Seldom<BitSet>,
+    pub asked: Seldom<Vec<DefId>>,
+    pub only_lent: Option<Box<BitSet>>,
     pub asks_for_texts: bool,
     pub asks_for_the_target: bool,
     pub asks_what_runs: bool,
@@ -338,12 +338,16 @@ pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
+fn of_closures<T: Clone + 'static>(b: &Body, first: T) -> Seldom<Vec<T>> {
+    vec![first; b.closures.len()].into()
+}
+
 pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, noticed: &dyn Fn() -> Arc<Noticed>, texts: &dyn Fn(&[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, provided: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], provides_for: vec![Provider::Other; b.closures.len()], outer_allocs: vec![vec![]; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, provided: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: of_closures(b, vec![]), closure_alloc: of_closures(b, None), given_within: of_closures(b, 0), provides_for: of_closures(b, Provider::Other), outer_allocs: of_closures(b, vec![]), ..Info::default() }, given: 0 };
     s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
     if b.value.0.is_some() {
@@ -361,7 +365,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     s.info.names_iterators = b.exprs.raw.iter().any(|x| x.ty.has(flags::OPAQUE | flags::ASSOC));
     let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
     if asks {
-        s.info.asked = crate::hands::called(b).collect();
+        s.info.asked = crate::hands::called(b).collect::<Vec<_>>().into();
         s.info.plain = s.info.plain && (s.info.asked.is_empty() || !hands().touch(b));
     }
     if asks && !s.info.plain {
@@ -374,16 +378,16 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.info.loose.retain(|e, _| !raw.has(*e));
         s.info.loose_whole.retain(|e, _| !raw.has(*e));
         s.info.loose_in_branches.values_mut().for_each(|x| x.1.retain(|e| !raw.has(*e)));
-        s.info.steady = BitSet::default();
-        s.info.raw = Some(raw);
+        s.info.steady = Bits::default();
+        s.info.raw = Some(Box::new(raw));
     }
     if !s.info.plain {
-        s.info.released = BitSet::default();
+        s.info.released = Seldom::default();
         s.info.loose.clear();
         s.info.loose_whole.clear();
         s.info.loose_in_branches.clear();
-        s.info.viewing = BitSet::default();
-        s.info.steady = BitSet::default();
+        s.info.viewing = Seldom::default();
+        s.info.steady = Bits::default();
     }
     s.info.thins = s.info.yields == 1 && b.params.first().is_some_and(|l| b.locals[*l].kind == LocalKind::Param(Mode::Move) && takes_in_turn(b, *l));
     for (from, to) in std::mem::take(&mut s.handed).into_iter().rev() {
@@ -405,13 +409,13 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     }
     s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     s.hold_until_the_end();
-    s.info.refilled = crate::refill::refilled(p, b);
-    s.info.emptied_closures = crate::refill::emptied_closures(p, b);
+    s.info.refilled = crate::refill::refilled(p, b).into();
+    s.info.emptied_closures = crate::refill::emptied_closures(p, b).into();
     s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
     s.info
 }
 
-fn note_rests_of_lists(b: &Body, vec: DefId, rests: &mut BitSet) {
+fn note_rests_of_lists(b: &Body, vec: DefId, rests: &mut Seldom<BitSet>) {
     let is_list = |p: PatId| matches!(b.pats[p].ty.erase_views().kind(), TyKind::Adt(d, _) if d == vec);
     let rest_of = |p: PatId| match b.pats[p].kind {
         PatKind::Seq { rest, .. } if rest.is_some() && is_list(p) => match b.pats[rest].kind {
@@ -766,7 +770,7 @@ impl Scan<'_> {
     }
     fn is_noted_as_lent(&mut self, a: &Arg) -> bool {
         let noticed = self.noticed;
-        self.info.only_lent.get_or_insert_with(|| noticed().only_lent.clone()).contains(a.value.0 as usize)
+        self.info.only_lent.get_or_insert_with(|| Box::new(noticed().only_lent.clone())).contains(a.value.0 as usize)
     }
     fn is_made_here(&self, mut x: ExprId) -> bool {
         while let ExprKind::Coerce(c, y) = self.b.exprs[x].kind
