@@ -425,6 +425,53 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
+    const LEAST: &str = "19";
+    let t = Trees::new("left-alone");
+    let compiler = std::fs::canonicalize(env!("CARGO_BIN_EXE_dream")).unwrap();
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    let places = std::thread::scope(|scope| {
+        let looks = scope.spawn(|| {
+            let mut places = std::collections::BTreeSet::new();
+            while !is_over.load(std::sync::atomic::Ordering::Relaxed) {
+                for process in std::fs::read_dir("/proc").unwrap().flatten().map(|e| e.path()).filter(|p| p.join("exe").read_link().is_ok_and(|e| e == compiler)) {
+                    let gives_way = std::fs::read_to_string(process.join("stat")).is_ok_and(|s| s.rsplit(')').next().unwrap().split_whitespace().nth(16) == Some(LEAST));
+                    if gives_way && let Ok(place) = process.join("cwd").read_link() && let Ok(own) = place.strip_prefix(&t.root) {
+                        places.insert(own.to_owned());
+                    }
+                }
+            }
+            places
+        });
+        let began = std::time::Instant::now();
+        for change in 0.. {
+            t.write("first", &pieces(0, change));
+            t.built("first", &["--debug"]);
+            if !t.states("first").is_empty() || began.elapsed().as_secs() > 60 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for round in 0..12 {
+            let tree = format!("tree{round}");
+            t.write(&tree, &pieces(round % PIECES, 1));
+            t.built(&tree, &[["--debug", "--release"][round % 2]]);
+            let began = std::time::Instant::now();
+            while began.elapsed().as_secs() < 60 && t.states(&tree).len() != 1 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        is_over.store(true, std::sync::atomic::Ordering::Relaxed);
+        looks.join().unwrap()
+    });
+    assert!(!places.is_empty() || !dream_base::kept::reads_in_parts(), "nobody was seen that packs a state");
+    assert!(places.iter().all(|p| p.starts_with("cache")), "{places:?}");
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
 #[test]
 fn a_store_that_was_damaged_is_never_believed() {
     let t = Trees::new("damaged");

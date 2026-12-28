@@ -158,7 +158,10 @@ pub fn start_maker(args: &[&str], place: std::fs::File) {
         let _ = place.unlock();
     }
     let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(args).stdin(place).stdout(nothing()).stderr(nothing())).spawn());
+    let started = std::env::current_exe().and_then(|program| {
+        let own = program.parent().unwrap_or(Path::new("/"));
+        on_its_own(Command::new(&program).args(args).current_dir(own).stdin(place).stdout(nothing()).stderr(nothing())).spawn()
+    });
     drop(started);
 }
 

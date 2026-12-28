@@ -378,10 +378,16 @@ impl Place {
     fn tighter(&self) -> PathBuf {
         self.path.with_extension(TIGHTER)
     }
+    fn leave_the_project(&self) {
+        if let Some(own) = self.path.parent().filter(|p| p.is_absolute()) {
+            let _ = std::env::set_current_dir(own);
+        }
+    }
     fn tighten(&self, file: &File) {
         if !kept::reads_in_parts() {
             return;
         }
+        self.leave_the_project();
         dream_base::system::give_way();
         let tighter = self.tighter();
         let _ = std::fs::remove_file(&tighter);
