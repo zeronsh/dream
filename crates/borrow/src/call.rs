@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_kept_callback(ft, generics, is_kept),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, are_views: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert((t, is_kept), made.clone());
