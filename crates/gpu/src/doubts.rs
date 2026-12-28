@@ -1,8 +1,9 @@
 use crate::Ready;
 use crate::beside::tells;
+use crate::ends;
 use crate::own::OWN;
 use crate::within::{first_and_last, home_of, leaves};
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::{Cfg, Loop, LoopId, Loops};
 use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, Def, Function, Hint, Inst, InstId, Mem, Slot, SlotData, Target, Term, Type, Value};
 use dream_opt::clone::Cloner;
@@ -10,7 +11,8 @@ use dream_opt::clone::Cloner;
 const MOST_DONE_TWICE: usize = 700;
 const MOST_BEHIND: usize = 48;
 const MOST_HELD: u32 = 1 << 20;
-const MATH: [&str; 20] = ["atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max"];
+const MOST_BESIDE: u32 = 8;
+const MATH: [&str; 22] = ["atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max", "held", "root_under_one"];
 
 struct Asked {
     at: Block,
@@ -85,6 +87,14 @@ fn sides(f: &Function, b: Block) -> Option<(Value, bool, Target)> {
     }
 }
 
+fn the_later_of(f: &Function, v: Value) -> Option<(Value, u32)> {
+    let Inst::Bin(BinOp::UMax, x, y) = f.def_inst(v)? else { return None };
+    [(x, y), (y, x)].into_iter().find_map(|(first, last)| match f.def_inst(last)? {
+        Inst::Bin(BinOp::Add, a, k) if a == first => f.as_iconst(k).map(|k| (first, k as u32)).filter(|k| (1..=MOST_BESIDE).contains(&k.1)),
+        _ => None,
+    })
+}
+
 fn asked(f: &Function, cfg: &Cfg, b: Block) -> Option<Asked> {
     let (cond, is_turned, next) = sides(f, b)?;
     if !next.args.is_empty() || cfg.preds[next.block].len() != 1 || !f.blocks[next.block].params.is_empty() {
@@ -100,7 +110,8 @@ fn asked(f: &Function, cfg: &Cfg, b: Block) -> Option<Asked> {
     if let [v] = all[..]
         && let Some(Inst::Cmp(Cc::Ule, len, index)) = f.def_inst(v)
     {
-        return (f.ty(index) == Type::I32).then_some(Asked { at: b, next, index, len, more: 0 });
+        let (index, more) = the_later_of(f, index).unwrap_or((index, 0));
+        return (f.ty(index) == Type::I32).then_some(Asked { at: b, next, index, len, more });
     }
     let (index, len, more, said) = first_and_last(f, &all)?;
     (said.len() == all.len()).then_some(Asked { at: b, next, index, len, more })
@@ -230,6 +241,8 @@ struct Plan {
     head: Block,
     blocks: Vec<Block>,
     twice: Vec<Block>,
+    is_alone: bool,
+    before: Block,
     settled: Vec<(Block, Settled)>,
     ways: Vec<(Block, Block)>,
 }
@@ -304,16 +317,34 @@ fn plan(names: &[String], own: &[(u32, Ready)], f: &Function, cfg: &Cfg, loops: 
         let (held, most) = is_full(f, cond, is_turned)?;
         f.blocks[head].params.contains(&held).then_some((*b, next, held, most))
     }).collect();
-    let twice: Vec<Block> = cfg.rpo.iter().copied().filter(|b| cfg.dominates(head, *b)).collect();
+    let mut is_alone = false;
+    let mut twice: Vec<Block> = cfg.rpo.iter().copied().filter(|b| cfg.dominates(head, *b)).collect();
     let size = |b: &Block| f.blocks[*b].insts.len();
-    if twice.iter().map(size).sum::<usize>() > MOST_DONE_TWICE || twice.iter().filter(|b| !own_loop.blocks.contains(b)).map(size).sum::<usize>() > MOST_BEHIND {
+    if twice.iter().filter(|b| !own_loop.blocks.contains(b)).map(size).sum::<usize>() > MOST_BEHIND {
+        twice.retain(|b| own_loop.blocks.contains(b));
+        is_alone = true;
+        if !left_with(f, cfg, &twice).iter().all(|v| matches!(f.ty(*v), Type::F32 | Type::I32 | Type::B1)) {
+            return None;
+        }
+    }
+    if twice.iter().map(size).sum::<usize>() > MOST_DONE_TWICE {
         return None;
     }
     for &(at, next, held, most) in &fulls {
         for &b in own_loop.blocks.iter().filter(|b| loops.of[**b] == l) {
             let Some(asked) = asked(f, cfg, b) else { continue };
-            let is_known = home_of(f, cfg, asked.len).is_some_and(|h| !loops.contains(l, h) && cfg.dominates(h, cfg.idom[head]));
-            if !is_known || !is_some(f, cfg, head, asked.len) {
+            let Some(home) = home_of(f, cfg, asked.len) else { continue };
+            let mut before = cfg.idom[head];
+            if loops.contains(l, home) || !cfg.dominates(home, before) {
+                continue;
+            }
+            while let Some(out) = loops.of[before].some()
+                && let up = cfg.idom[loops.loops[out].header]
+                && cfg.dominates(home, up)
+            {
+                before = up;
+            }
+            if !is_some(f, cfg, head, asked.len) {
                 continue;
             }
             let first = asked.next.block;
@@ -333,7 +364,7 @@ fn plan(names: &[String], own: &[(u32, Ready)], f: &Function, cfg: &Cfg, loops: 
             if !is_beside || !is_again || !settled.iter().all(|(b, s)| matches!(s, Settled::Beside { .. }) || changes_nothing_before(names, own, f, cfg, own_loop, *b)) {
                 continue;
             }
-            return Some(Plan { asked: turn.asked.take().unwrap(), full: (at, next), held, is_counted: stays_counted(f, cfg, own_loop, held, most, next), most, mark: (most as u64 + 1).next_power_of_two().trailing_zeros() as i64, head, blocks: own_loop.blocks.clone(), twice, settled, ways });
+            return Some(Plan { asked: turn.asked.take().unwrap(), full: (at, next), held, is_counted: stays_counted(f, cfg, own_loop, held, most, next), most, mark: (most as u64 + 1).next_power_of_two().trailing_zeros() as i64, head, blocks: own_loop.blocks.clone(), twice, is_alone, before, settled, ways });
         }
     }
     None
@@ -358,9 +389,14 @@ fn keep(b: &mut Builder, v: Value, depth: Slot) {
 
 fn again(f: &mut Function, p: &Plan, slow: Block, depth: Slot, from: Block) -> Block {
     let ways: Vec<Block> = p.ways.iter().filter(|w| w.1 == from).map(|w| w.0).collect();
-    let given = |f: &Function, by: Block, k: usize| match f.blocks[by].term {
-        Term::Jump(t) => f.vals[t.args].get(k).copied(),
-        _ => None,
+    let given = |f: &Function, by: Block, k: usize| {
+        let mut all = vec![];
+        f.successors(by, |t| {
+            if t.block == from {
+                all.push(f.vals[t.args].get(k).copied());
+            }
+        });
+        if let [one] = all[..] { one } else { None }
     };
     let own = f.add_block();
     f.blocks[own].cold = true;
@@ -383,14 +419,97 @@ fn again(f: &mut Function, p: &Plan, slow: Block, depth: Slot, from: Block) -> B
     own
 }
 
+fn left_with(f: &Function, cfg: &Cfg, own: &[Block]) -> Vec<Value> {
+    let made: FxHashSet<Value> = own.iter().flat_map(|b| f.blocks[*b].params.iter().copied().chain(f.blocks[*b].insts.iter().flat_map(|i| f.insts[*i].results()))).collect();
+    let mut all = vec![];
+    let mut see = |v: Value| {
+        if made.contains(&v) && !all.contains(&v) {
+            all.push(v);
+        }
+    };
+    for b in cfg.rpo.iter().filter(|b| !own.contains(b)) {
+        f.blocks[*b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut see));
+        f.term_operands(&f.blocks[*b].term, &mut see);
+    }
+    all
+}
+
+fn leave_through_slots(f: &mut Function, cfg: &Cfg, own: &[Block]) {
+    let all: Vec<(Value, Slot)> = left_with(f, cfg, own).into_iter().map(|v| (v, f.slots.push(SlotData { size: 4, align_log2: 2, lent: false }))).collect();
+    let put = |b: &mut Builder, v: Value, to: Slot, ty: Type| {
+        let v = if ty == Type::B1 { b.cast(CastOp::Zext, Type::I32, v) } else { v };
+        keep(b, v, to);
+    };
+    let of = |v: Value| all.iter().find(|x| x.0 == v).copied();
+    for &b in own {
+        let insts = f.blocks[b].insts.clone();
+        let mut ready: Vec<(Value, Slot)> = f.blocks[b].params.iter().filter_map(|v| of(*v)).collect();
+        for i in insts {
+            for (v, to) in ready.drain(..) {
+                let ty = f.ty(v);
+                Builder::before(f, b, i, |b| put(b, v, to, ty));
+            }
+            ready.extend(f.insts[i].results().filter_map(of));
+        }
+        for (v, to) in ready {
+            let ty = f.ty(v);
+            at_the_end(f, b, |b| put(b, v, to, ty));
+        }
+    }
+    let get = |b: &mut Builder, from: Slot, ty: Type| {
+        let p = b.ins(Inst::SlotAddr(from, 0));
+        if ty == Type::B1 {
+            let (x, none) = (b.load(Type::I32, p, 0), b.iconst(Type::I32, 0));
+            return b.cmp(Cc::Ne, x, none);
+        }
+        b.load(ty, p, 0)
+    };
+    for &b in cfg.rpo.iter().filter(|b| !own.contains(b)) {
+        for i in f.blocks[b].insts.clone() {
+            let mut used = vec![];
+            f.operands(&f.insts[i].op, |v| used.extend(of(v)));
+            for (v, from) in used {
+                let ty = f.ty(v);
+                let now = Builder::before(f, b, i, |b| get(b, from, ty));
+                f.map_operands(i, |x| if x == v { now } else { x });
+            }
+        }
+        let mut used = vec![];
+        f.term_operands(&f.blocks[b].term, |v| used.extend(of(v)));
+        for (v, from) in used {
+            let ty = f.ty(v);
+            let now = at_the_end(f, b, |b| get(b, from, ty));
+            f.map_term_operands(b, |x| if x == v { now } else { x });
+        }
+    }
+}
+
+fn tells_beside(p: &Plan) -> bool {
+    let is = |b: Block, beside: bool| p.settled.iter().any(|(x, s)| *x == b && matches!(s, Settled::Beside { .. }) == beside);
+    let (mut open, mut done) = (vec![p.asked.next.block], vec![]);
+    while let Some(b) = open.pop() {
+        if is(b, false) {
+            return false;
+        }
+        if !done.contains(&b) && !is(b, true) {
+            open.extend(p.ways.iter().filter(|w| w.0 == b).map(|w| w.1));
+        }
+        done.push(b);
+    }
+    true
+}
+
 fn carry(f: &mut Function, cfg: &Cfg, p: Plan) {
+    if p.is_alone {
+        leave_through_slots(f, cfg, &p.twice);
+    }
     let mut twice = Cloner::default();
     twice.region(f, &p.twice);
     let slow = twice.block(p.head);
     let depth = f.slots.push(SlotData { size: 4, align_log2: 2, lent: false });
     let lasts = p.settled.iter().filter(|(_, s)| matches!(s, Settled::AtNothing { .. })).map(|(b, _)| (*b, again(f, &p, slow, depth, *b))).collect::<Vec<_>>();
     let Asked { at, next, index, len, more } = p.asked;
-    let (most, steps) = at_the_end(f, cfg.idom[p.head], |b| {
+    let (most, steps) = at_the_end(f, p.before, |b| {
         let room = b.iconst(Type::I32, more as i64 + 1);
         let some = if more > 0 { b.bin(BinOp::UMax, len, room) } else { len };
         let down = b.iconst(Type::I32, -(more as i64 + 1));
@@ -403,27 +522,33 @@ fn carry(f: &mut Function, cfg: &Cfg, p: Plan) {
         }).collect();
         (most, steps)
     });
-    let last = (more > 0).then(|| at_the_end(f, cfg.idom[p.head], |b| {
+    let last = (more > 0).then(|| at_the_end(f, p.before, |b| {
         let least = b.iconst(Type::I32, more as i64);
         let some = b.bin(BinOp::UMax, len, least);
         let down = b.iconst(Type::I32, -(more as i64));
         b.bin(BinOp::Add, some, down)
     }));
-    let within = at_the_end(f, at, |b| {
-        let is_past = b.cmp(Cc::Ule, last.unwrap_or(len), index);
-        let held = read(b, depth);
-        let room = b.iconst(Type::I32, p.most as i64);
-        let is_full = b.cmp(Cc::Ule, room, held);
-        let is_bad = b.bin(BinOp::Or, is_past, is_full);
+    let is_late = tells_beside(&p);
+    let mark = |b: &mut Builder, held: Value, is_bad: Value| {
         let bit = b.cast(CastOp::Zext, Type::I32, is_bad);
         let by = b.iconst(Type::I32, p.mark);
         let bit = b.bin(BinOp::Shl, bit, by);
         let marked = b.bin(BinOp::Or, held, bit);
         keep(b, marked, depth);
+    };
+    let (within, is_bad) = at_the_end(f, at, |b| {
+        let is_past = b.cmp(Cc::Ule, last.unwrap_or(len), index);
+        let held = read(b, depth);
+        let room = b.iconst(Type::I32, p.most as i64);
+        let is_full = b.cmp(Cc::Ule, room, held);
+        let is_bad = b.bin(BinOp::Or, is_past, is_full);
+        if !is_late {
+            mark(b, held, is_bad);
+        }
         let first = b.bin(BinOp::UMin, index, most);
         let mut all = vec![first];
         all.extend(steps.iter().map(|s| b.bin(BinOp::Add, first, *s)));
-        all
+        (all, is_bad)
     });
     let own = Asked { at, next, index, len, more };
     let behind: Vec<Block> = p.twice.iter().copied().filter(|b| cfg.dominates(next.block, *b)).collect();
@@ -498,16 +623,22 @@ fn carry(f: &mut Function, cfg: &Cfg, p: Plan) {
             Settled::Beside { is_then } => {
                 let Term::Br { cond, then, els, hint } = f.blocks[b].term else { unreachable!() };
                 let cond = at_the_end(f, b, |b| {
-                    let held = read(b, depth);
-                    let room = b.iconst(Type::I32, p.most as i64);
                     if is_then {
-                        let fits = b.cmp(Cc::Ult, held, room);
-                        b.bin(BinOp::And, cond, fits)
+                        let one = b.iconst(Type::B1, 1);
+                        let is_good = b.bin(BinOp::Xor, is_bad, one);
+                        b.bin(BinOp::And, cond, is_good)
                     } else {
-                        let is_not = b.cmp(Cc::Ule, room, held);
-                        b.bin(BinOp::Or, cond, is_not)
+                        b.bin(BinOp::Or, cond, is_bad)
                     }
                 });
+                let (mut then, mut els) = (then, els);
+                if is_late {
+                    let to = if is_then { &mut els } else { &mut then };
+                    let own = f.add_block();
+                    f.blocks[own].term = Term::Jump(*to);
+                    *to = Target { block: own, args: Default::default() };
+                    at_the_end(f, own, |b| mark(b, p.held, is_bad));
+                }
                 f.blocks[b].term = Term::Br { cond, then, els, hint };
             }
         }
@@ -524,7 +655,9 @@ pub fn do_doubtful_turns_again(names: &[String], f: &mut Function, own: &[(u32, 
         done.push(loops.loops[l].header);
         if let Some(p) = plan(names, own, f, &cfg, &loops, l) {
             let before = f.blocks.len();
+            let ends: Vec<Block> = if p.is_alone { cfg.rpo.iter().copied().filter(|b| cfg.preds[*b].iter().any(|by| p.blocks.contains(by))).collect() } else { vec![] };
             carry(f, &cfg, p);
+            ends::end_for_each_way(f, &ends);
             done.extend(f.blocks.ids().filter(|b| b.0 as usize >= before));
             any = true;
         }

@@ -1,6 +1,6 @@
 use dream_base::{FxHashMap, List};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, Function, Inst, Term, Value};
+use dream_ir::{Block, Function, Inst, Target, Term, Value};
 
 const MOST_INSTS: usize = 12;
 const MOST_WAYS: usize = 4;
@@ -9,7 +9,10 @@ fn repeated(f: &mut Function, end: Block, by: Block, args: &[Value]) {
     let mut now: FxHashMap<Value, Value> = f.blocks[end].params.iter().copied().zip(args.iter().copied()).collect();
     for i in f.blocks[end].insts.clone() {
         let results: Vec<_> = f.insts[i].results().map(|v| f.ty(v)).collect();
-        let op = f.insts[i].op;
+        let mut op = f.insts[i].op;
+        if let Inst::Call(_, args) = &mut op {
+            *args = f.vals.extend(f.vals[*args].to_vec());
+        }
         let made = f.make_inst(op, &results, f.spans[i]);
         f.map_operands(made, |v| now.get(&v).copied().unwrap_or(v));
         now.extend(f.insts[i].results().zip(f.insts[made].results()));
@@ -115,6 +118,22 @@ pub fn return_from_loops(f: &mut Function) {
                 }
                 f.blocks[by].term = term;
             }
+        }
+    }
+}
+
+pub fn end_for_each_way(f: &mut Function, ends: &[Block]) {
+    let cfg = Cfg::compute(f);
+    for &end in ends {
+        let is_small = matches!(f.blocks[end].term, Term::Ret(_)) && f.blocks[end].insts.len() <= MOST_INSTS && f.blocks[end].params.is_empty() && f.blocks[end].insts.iter().all(|i| may_stand_twice(&f.insts[*i].op) || matches!(f.insts[*i].op, Inst::Call(..)));
+        if !is_small || cfg.preds[end].len() < 2 {
+            continue;
+        }
+        for &by in &cfg.preds[end][1..] {
+            let own = f.blocks.push(Default::default());
+            f.blocks[own].cold = f.blocks[end].cold;
+            repeated(f, end, own, &[]);
+            f.map_targets(by, |t| if t.block == end { Target { block: own, ..t } } else { t });
         }
     }
 }

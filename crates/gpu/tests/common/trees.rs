@@ -184,6 +184,27 @@ pub fn generate(seed: u64) -> Program {
     let kept = if odd == 12 { t.mixed("v55", "v11") } else { "v55".into() };
     t.put(format!("  jump b1({kept}, {left}, {x}, {y})"));
 
+    let turns = if t.r.chance(40) { t.r.range(1, 3) } else { 0 };
+    let last = if turns > 0 {
+        t.put("b10(v92: i32):".into());
+        let mut x = t.mixed("v92", "v11");
+        for k in 0..t.r.pick(&[4usize, 30, 70]) {
+            let by = t.r.pick(&["v92", "v11", "v12", "v13", "v94"]);
+            x = if k % 9 == 2 {
+                let other = t.mixed(&x, by);
+                t.line(format!("select v14, {x}, {other}"))
+            } else {
+                t.mixed(&x, by)
+            };
+        }
+        let (next, all) = (t.line("add v94, v43".into()), t.whole(turns as i64));
+        let is = t.line(format!("cmp.ule {next}, {all}"));
+        t.put(format!("  br {is}, b60({x}, {next}), b61\nb61:"));
+        x
+    } else {
+        t.put("b10(v92: i32):".into());
+        "v92".into()
+    };
     let body = t.lines.join("\n");
     let bytes = room * 4;
     let root = if odd == 13 {
@@ -193,6 +214,7 @@ pub fn generate(seed: u64) -> Program {
     };
     let early = if odd == 3 { "  v15 = and v12, v43\n  v16 = zext.i64 v15\n  v17 = addr v0 + v16 * 4 + 8\n  v18 = load.i32 v17 + 0 align 4\n  v19 = add v18, v43\n  store v19, v17 + 0 align 4\n" } else { "" };
     let start = if odd == 14 { "v49" } else { "v41" };
+    let (enter, best) = if turns > 0 { ("  jump b60(v3, v41)\nb60(v93: i32, v94: i32):\n", "v93") } else { ("", "v3") };
     let text = format!(
         "
 func @shader(v0: ptr noalias nonnull align 4, v1: ptr noalias readonly nonnull align 4, v2: ptr noalias nonnull deref 24 align 16) {{
@@ -206,13 +228,12 @@ b0:
   v44 = iconst.i32 {room}
 {root}
   v49 = load.i32 v2 + 16 align 4
-  jump b1(v3, {start}, v47, v48)
+{enter}  jump b1({best}, {start}, v47, v48)
 b1(v10: i32, v11: i32, v12: i32, v13: i32):
 {early}  v14 = cmp.ne v13, v41
   br v14, b2, b3
 {body}
-b10(v92: i32):
-  store v92, v0 + 0 align 4
+  store {last}, v0 + 0 align 4
   store v11, v0 + 4 align 4
   ret
 }}
