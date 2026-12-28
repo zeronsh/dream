@@ -1058,6 +1058,9 @@ impl<'a> Checker<'a> {
     fn named_behind_else(&self, moved: Span) -> Option<(LocalId, &'static str)> {
         self.b.stmts.raw.iter().find_map(|s| {
             let StmtKind::Let { pat, init, .. } = s.kind else { return None };
+            if init.is_none() {
+                return None;
+            }
             let (value, block, found) = match self.b.exprs[init].kind {
                 ExprKind::ElseOption { value, block } => (value, block, "Some"),
                 ExprKind::ElseResult { value, block } => (value, block, "Ok"),

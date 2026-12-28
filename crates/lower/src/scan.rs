@@ -423,7 +423,9 @@ impl Scan<'_> {
                 ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().for_each(|a| hold(root_local(b, scrut), a.pat)),
                 ExprKind::Is(x, _, pat) | ExprKind::For { iter: x, pat, .. } => hold(root_local(b, x), pat),
                 ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
-                    if let StmtKind::Let { pat, init, .. } = s.kind {
+                    if let StmtKind::Let { pat, init, .. } = s.kind
+                        && init.is_some()
+                    {
                         hold(root_local(b, init), pat);
                     }
                 }),

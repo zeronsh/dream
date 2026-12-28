@@ -1,0 +1,11 @@
+error[E0506]: `p` is only borrowed here, so its `String` cannot be moved out
+ --> tests/fail/what_is_lent_goes_away_beside_a_later_value.dream:6:15
+  |
+3 | fn made(p: String, no: bool) needs Alloc {
+  |         - write `move p` to take ownership
+...
+6 |     take(move p)
+  |               ^
+  = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+1 error; `dream explain E0506` tells more

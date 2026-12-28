@@ -1,0 +1,25 @@
+struct Part { name: String, count: u32 }
+
+fn head(text: str, len: usize) -> str { text[..len] }
+fn size(p: Part) -> usize { p.name.len + p.count as usize }
+
+fn shown(no: bool) -> usize needs Out, Alloc {
+    let text: str
+    if no { text = "one way" } else { text = "another way" }
+    Out.println(head(text, 3))
+    let part: Part
+    match text.len {
+        7 | 8 => part = Part { name: "seven {text.len}", count: 1 }
+        _ => part = Part { name: "more", count: 2 }
+    }
+    size(part)
+}
+
+fn main() needs Out, Alloc {
+    Out.println("{shown(true)} {shown(false)}")
+    let numbers
+    numbers = [3u32, 1, 2].iter()
+    let more
+    more = numbers.map(|x| x + 1)
+    for x in more { Out.println("{x}") }
+}
