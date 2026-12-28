@@ -43,6 +43,10 @@ impl<T> Default for Numbering<T> {
     }
 }
 impl<T: Copy + Eq + Hash> Numbering<T> {
+    pub fn reserve(&mut self, items: usize) {
+        self.items.reserve(items);
+        self.index.reserve(items);
+    }
     pub fn of(&mut self, item: T) -> (u32, bool) {
         if let Some((_, n)) = self.last.filter(|l| l.0 == item) {
             return (n, false);
@@ -76,9 +80,15 @@ impl Describe {
         d.body(f);
         d
     }
-    fn span(&mut self, span: Span) {
+    fn span(&mut self, beside: u32, span: Span) {
         let (n, fresh) = self.spans.of(span);
-        self.out.write_u64((n as u64) << 1 | (fresh && span.is_none()) as u64);
+        self.out.write_u64((beside as u64) << 32 | (n as u64) << 1 | (fresh && span.is_none()) as u64);
+    }
+    fn halves(&mut self, all: impl Iterator<Item = u32>) {
+        let mut all = all;
+        while let Some(low) = all.next() {
+            self.out.write_u64((all.next().unwrap_or(0) as u64) << 32 | low as u64);
+        }
     }
     pub fn symbol(&mut self, sym: Sym) {
         let (n, _) = self.symbols.of(sym);
@@ -132,6 +142,7 @@ impl Describe {
         for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
             self.out.write_usize(n);
         }
+        self.spans.reserve(insts.len() / 3);
         let is_numbered = are_numbered(f).is_some();
         self.out.write_u8(is_numbered as u8);
         for (node, span) in insts.iter().zip(spans.iter()) {
@@ -139,20 +150,22 @@ impl Describe {
             if !is_numbered {
                 self.out.write_u32(node.first.0);
             }
-            self.out.write_u32(node.count);
-            self.span(*span);
+            self.span(node.count, *span);
         }
         for BlockData { params, insts, term, term_span, cold } in blocks.iter() {
             self.out.write_u64((params.len() as u64) << 33 | (insts.len() as u64) << 1 | *cold as u64);
             if !is_numbered {
-                params.iter().for_each(|v| self.out.write_u32(v.0));
-                insts.iter().for_each(|i| self.out.write_u32(i.0));
+                self.halves(params.iter().map(|v| v.0));
+                self.halves(insts.iter().map(|i| i.0));
             }
             self.term(*term);
-            self.span(*term_span);
+            self.span(0, *term_span);
         }
-        values.iter().for_each(|v| self.out.write_u8(v.ty.0));
-        vals.raw.iter().for_each(|v| self.out.write_u32(v.0));
+        for eight in values.raw.chunks(8) {
+            self.out.write_u64(eight.iter().fold(0, |w, v| w << 8 | v.ty.0 as u64));
+        }
+        self.out.write_usize(vals.raw.len());
+        self.halves(vals.raw.iter().map(|v| v.0));
         cases.raw.iter().for_each(|c| c.hash(&mut self.out));
         consts.iter().for_each(|c| self.out.write(c));
         slots.iter().for_each(|s| self.out.write_u64((s.size as u64) << 9 | (s.lent as u64) << 8 | s.align_log2 as u64));
@@ -170,6 +183,34 @@ impl Describe {
     }
 }
 
+pub struct AsTheyAre;
+impl Names for AsTheyAre {
+    #[inline]
+    fn span(&mut self, span: Span) -> Option<Span> {
+        Some(span)
+    }
+    #[inline]
+    fn func(&mut self, f: FuncId) -> Option<FuncId> {
+        Some(f)
+    }
+    #[inline]
+    fn global(&mut self, g: GlobalId) -> Option<GlobalId> {
+        Some(g)
+    }
+    #[inline]
+    fn sig(&mut self, s: SigId) -> Option<SigId> {
+        Some(s)
+    }
+    #[inline]
+    fn inst(&mut self, _: &mut Inst) -> Option<()> {
+        Some(())
+    }
+    #[inline]
+    fn term(&mut self, _: &mut Term) -> Option<()> {
+        Some(())
+    }
+}
+
 pub trait Names {
     fn span(&mut self, span: Span) -> Option<Span>;
     fn func(&mut self, f: FuncId) -> Option<FuncId>;
@@ -182,23 +223,31 @@ pub trait Names {
         }
         Some(())
     }
+    fn inst(&mut self, op: &mut Inst) -> Option<()> {
+        match op {
+            Inst::GlobalAddr(g, _) => *g = self.global(*g)?,
+            Inst::FuncAddr(f) => *f = self.func(*f)?,
+            Inst::Call(callee, _) => self.callee(callee)?,
+            _ => {}
+        }
+        Some(())
+    }
+    fn term(&mut self, term: &mut Term) -> Option<()> {
+        match term {
+            Term::Invoke { callee, .. } | Term::TailCall(callee, _) => self.callee(callee),
+            _ => Some(()),
+        }
+    }
     fn rename(&mut self, f: &mut Function) -> Option<()> {
         for node in f.insts.iter_mut() {
-            match &mut node.op {
-                Inst::GlobalAddr(g, _) => *g = self.global(*g)?,
-                Inst::FuncAddr(f) => *f = self.func(*f)?,
-                Inst::Call(callee, _) => self.callee(callee)?,
-                _ => {}
-            }
+            self.inst(&mut node.op)?;
         }
         for span in f.spans.iter_mut() {
             *span = self.span(*span)?;
         }
         for b in f.blocks.iter_mut() {
             b.term_span = self.span(b.term_span)?;
-            if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = &mut b.term {
-                self.callee(callee)?;
-            }
+            self.term(&mut b.term)?;
         }
         Some(())
     }

@@ -3,7 +3,7 @@ use crate::ipo::summarize::{Cost, Gain};
 use crate::ipo::ways::Ways;
 use crate::pipeline::middle;
 use crate::pm::{Inliner, ModCx, Noted, Read};
-use crate::stored::{Bodies, Facts, Stage, Table, bodies_of, cells, differs, first_places, hash_of};
+use crate::stored::{Bodies, Facts, Numbered, Stage, Table, bodies_of, cells, differs, hash_of};
 use crate::summary::Summary;
 use crate::Opts;
 use dream_base::compact::{Compact, Reader, Writer};
@@ -36,18 +36,23 @@ type Made = (Function, Summary, Cost);
 
 struct Joined {
     table: Table,
+    places: Option<Numbered>,
     ranges: Vec<(u32, u32)>,
 }
 impl Joined {
-    fn new(own: Table) -> Joined {
-        let mut j = Joined { table: Table::default(), ranges: vec![] };
+    fn new(own: Table, places: Option<Numbered>) -> Joined {
+        let mut j = Joined { table: Table::default(), places: None, ranges: vec![] };
         j.add(&own);
+        j.places = places;
         j
     }
     fn add(&mut self, t: &Table) {
         let places = || t.spans.iter().filter(|s| !s.is_none());
         if let (Some(lo), Some(hi)) = (places().map(|s| s.lo).min(), places().map(|s| s.hi).max()) {
             self.ranges.push((lo, hi));
+        }
+        if let Some(places) = &mut self.places {
+            places.add(&self.table, t);
         }
         self.table.spans.extend(&t.spans);
         self.table.symbols.extend(&t.symbols);
@@ -56,14 +61,8 @@ impl Joined {
     fn likeness(&mut self) -> Hash128 {
         self.ranges.sort_unstable();
         let overlap = self.ranges.windows(2).any(|w| w[1].0 <= w[0].1);
-        let spans: Vec<u32> = if overlap { firsts(&self.table.spans) } else { vec![] };
-        hash_of(&(firsts(&self.table.symbols), firsts(&self.table.sigs), spans))
+        self.places.get_or_insert_with(|| self.table.numbered(overlap)).likeness(&self.table, overlap)
     }
-}
-
-fn firsts<T: Copy + Eq + std::hash::Hash>(all: &[T]) -> Vec<u32> {
-    let places = first_places(all);
-    all.iter().map(|x| places[x]).collect()
 }
 
 impl<'a> Grown<'a> {
@@ -72,7 +71,7 @@ impl<'a> Grown<'a> {
         Some(Grown { bodies: bodies_of(opts)?, facts: Facts::new(m, opts, Stage::Middle), done: cells(n), costs: cells(n), summaries: cells(n) })
     }
 
-    fn describe(&self, inliner: &Inliner, id: FuncId, f: &Function) -> (Hash128, Table) {
+    fn describe(&self, inliner: &Inliner, id: FuncId, f: &Function) -> (Hash128, Table, Numbered) {
         self.facts.describe(id, f, std::iter::empty(), |g, out| {
             let laws = &self.facts.m.decls[g].attrs.laws;
             let flags = (inliner.graph.defined[g.0 as usize] as u64) << 1 | (self.facts.m.entry == Some(g)) as u64;
@@ -83,7 +82,10 @@ impl<'a> Grown<'a> {
 
     fn body(&self, inliner: &Inliner, g: FuncId) -> Option<&(Hash128, Table)> {
         let f = inliner.finished.body(g)?;
-        Some(self.done[g.0 as usize].get_or_init(|| self.describe(inliner, g, f)))
+        Some(self.done[g.0 as usize].get_or_init(|| {
+            let (key, table, _) = self.describe(inliner, g, f);
+            (key, table)
+        }))
     }
 
     fn told(&self, cx: &ModCx, inliner: &Inliner, r: Read) -> Option<Told> {
@@ -128,7 +130,7 @@ impl<'a> Grown<'a> {
         let mut r = Reader::new(way);
         let likeness = Hash128::take(&mut r);
         let count = r.len();
-        let mut joined = Joined::new(own.clone());
+        let mut joined = Joined::new(own.clone(), None);
         let mut reads = Vec::with_capacity(count);
         for _ in 0..count {
             let (at, told) = (r.small(), Told::take(&mut r));
@@ -148,7 +150,7 @@ impl<'a> Grown<'a> {
         Some(((joined.table.unpacked(f, &way[r.at..])?, summary, cost), reads))
     }
 
-    fn packed(&self, cx: &ModCx, inliner: &Inliner, own: Table, like: &Function, made: &Made) -> Option<Vec<u8>> {
+    fn packed(&self, cx: &ModCx, inliner: &Inliner, (own, places): (Table, Numbered), like: &Function, made: &Made) -> Option<Vec<u8>> {
         let (reads, notes) = (cx.reads.as_ref()?.borrow(), cx.notes.borrow());
         let mut all: Vec<(Sym, Told)> = Vec::with_capacity(reads.len() + notes.len());
         for r in reads.iter() {
@@ -162,7 +164,7 @@ impl<'a> Grown<'a> {
             Noted::Finished(g, is) => (Sym::Func(g), Told::Finished(is)),
             Noted::Copies(g, least, most) => (Sym::Func(g), Told::Copies(least, most)),
         }));
-        let mut joined = Joined::new(own);
+        let mut joined = Joined::new(own, Some(places));
         let mut next = 0;
         let mut seen = FxHashSet::default();
         while let Some(sym) = joined.table.symbols.get(next).copied() {
@@ -174,11 +176,12 @@ impl<'a> Grown<'a> {
             }
             next += 1;
         }
-        let mut places = joined.table.numbered();
+        let likeness = joined.likeness();
+        let mut places = joined.places?;
         let mut told = all.into_iter().map(|(sym, t)| Some((places.place(sym)?, t))).collect::<Option<Vec<_>>>()?;
         told.sort_unstable_by_key(|(at, t)| (*at, t.kind(), t.words()));
         let mut w = Writer::default();
-        joined.likeness().put(&mut w);
+        likeness.put(&mut w);
         w.len(told.len());
         for (at, t) in told {
             w.small(at);
@@ -186,12 +189,12 @@ impl<'a> Grown<'a> {
         }
         made.1.put(&mut w);
         made.2.put(&mut w);
-        w.out.extend(joined.table.packed(&mut places, like, &made.0)?);
+        w.out.extend(places.packed(like, &made.0)?);
         Some(w.out)
     }
 
     pub fn middle(&self, cx: &ModCx, inliner: &Inliner, id: FuncId, f: Function) -> Made {
-        let (key, own) = self.describe(inliner, id, &f);
+        let (key, own, places) = self.describe(inliner, id, &f);
         let ways = self.bodies.get(key).map_or(vec![], ways);
         for way in &ways {
             if let Some((made, reads)) = self.found(cx, inliner, &own, &f, way) {
@@ -207,7 +210,7 @@ impl<'a> Grown<'a> {
         }
         let like = Function { sig: f.sig.clone(), attrs: f.attrs, ..Function::default() };
         let made = middle(cx, id, f);
-        if let Some(new) = self.packed(cx, inliner, own, &like, &made) {
+        if let Some(new) = self.packed(cx, inliner, (own, places), &like, &made) {
             let mut all = vec![];
             for way in std::iter::once(&new[..]).chain(ways).take(MOST_WAYS) {
                 all.extend((way.len() as u32).to_le_bytes());

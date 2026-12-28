@@ -1,13 +1,20 @@
+use crate::describe::{AsTheyAre, Names};
 use crate::*;
 use dream_base::compact::{Compact, Reader, Writer};
 use dream_base::{IndexVec, Pool, Span};
 use dream_base::{compact_cases, compact_fields, compact_kinds, compact_numbers};
 
 pub fn pack(f: &Function) -> Box<[u8]> {
+    let packed = pack_as(f, &f.sig, &f.attrs, &mut AsTheyAre).expect("every name stays as it is");
+    debug_assert!(unpack(&packed) == *f, "a packed function is the same when it is unpacked");
+    packed
+}
+
+pub fn pack_as(f: &Function, sig: &Sig, attrs: &FuncAttrs, names: &mut impl Names) -> Option<Box<[u8]>> {
     let is_numbered = are_numbered(f).is_some();
     let mut w = Writer { out: Vec::with_capacity(64 + f.insts.len() * 10 + f.values.len()), ..Writer::default() };
-    f.sig.put(&mut w);
-    f.attrs.put(&mut w);
+    sig.put(&mut w);
+    attrs.put(&mut w);
     is_numbered.put(&mut w);
     let mut span = Span::NONE;
     w.len(f.blocks.len());
@@ -17,26 +24,29 @@ pub fn pack(f: &Function) -> Box<[u8]> {
             w.len(b.insts.len());
             w.value += b.params.len() as u32;
             for i in &b.insts {
-                let node = &f.insts[*i];
+                let mut node = f.insts[*i];
+                names.inst(&mut node.op)?;
                 node.op.put(&mut w);
                 w.small(node.count);
                 w.value += node.count;
-                w.span(&mut span, f.spans[*i]);
+                w.span(&mut span, names.span(f.spans[*i])?);
             }
-            b.ends(&mut w, &mut span);
+            b.ends(&mut w, &mut span, names)?;
         }
     } else {
         for b in f.blocks.iter() {
             b.params.put(&mut w);
             b.insts.put(&mut w);
-            b.ends(&mut w, &mut span);
+            b.ends(&mut w, &mut span, names)?;
         }
         w.len(f.insts.len());
         for (node, at) in f.insts.iter().zip(f.spans.iter()) {
-            node.op.put(&mut w);
+            let mut op = node.op;
+            names.inst(&mut op)?;
+            op.put(&mut w);
             node.first.put(&mut w);
             w.small(node.count);
-            w.span(&mut span, *at);
+            w.span(&mut span, names.span(*at)?);
         }
         w.len(f.values.len());
         f.values.iter().for_each(|v| v.def.put(&mut w));
@@ -52,9 +62,7 @@ pub fn pack(f: &Function) -> Box<[u8]> {
     f.consts.raw.put(&mut w);
     f.slots.raw.put(&mut w);
     f.alias.raw.put(&mut w);
-    let packed = w.done();
-    debug_assert!(unpack(&packed) == *f, "a packed function is the same when it is unpacked");
-    packed.into_boxed_slice()
+    Some(w.done().into_boxed_slice())
 }
 
 pub fn unpack(from: &[u8]) -> Function {
@@ -140,14 +148,17 @@ pub(crate) fn are_numbered(f: &Function) -> Option<()> {
 }
 
 trait Ends {
-    fn ends(&self, w: &mut Writer, span: &mut Span);
+    fn ends(&self, w: &mut Writer, span: &mut Span, names: &mut impl Names) -> Option<()>;
     fn take_ends(&mut self, r: &mut Reader, span: &mut Span);
 }
 impl Ends for BlockData {
-    fn ends(&self, w: &mut Writer, span: &mut Span) {
-        self.term.put(w);
-        w.span(span, self.term_span);
+    fn ends(&self, w: &mut Writer, span: &mut Span, names: &mut impl Names) -> Option<()> {
+        let mut term = self.term;
+        names.term(&mut term)?;
+        term.put(w);
+        w.span(span, names.span(self.term_span)?);
         self.cold.put(w);
+        Some(())
     }
     fn take_ends(&mut self, r: &mut Reader, span: &mut Span) {
         self.term = Term::take(r);

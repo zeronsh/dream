@@ -2,6 +2,20 @@ use crate::index::Idx;
 use crate::token::{Token, TokenKind, TokenRange};
 use crate::{Hash128, IndexVec, List, Pool, Span, Symbol};
 
+const LENGTHS: [u8; 64] = {
+    let mut lengths = [0; 64];
+    let mut zeros = 0;
+    while zeros < 64 {
+        lengths[zeros] = (64 - zeros).div_ceil(7) as u8;
+        zeros += 1;
+    }
+    lengths
+};
+#[inline]
+fn marked(n: u64, len: u32) -> u64 {
+    n << len | (1 << (len - 1)) - 1
+}
+
 #[derive(Default)]
 pub struct Writer {
     pub out: Vec<u8>,
@@ -16,16 +30,22 @@ impl Writer {
     }
     #[inline]
     pub fn large(&mut self, n: u64) {
-        let len = (64 - (n | 1).leading_zeros()).div_ceil(7);
+        let len = LENGTHS[(n | 1).leading_zeros() as usize % 64] as u32;
         if len > 8 {
-            self.out.push(u8::MAX);
-            self.out.extend_from_slice(&n.to_le_bytes());
-        } else {
-            let marked = n << len | (1 << (len - 1)) - 1;
-            let end = self.out.len() + len as usize;
-            self.out.extend_from_slice(&marked.to_le_bytes());
-            self.out.truncate(end);
+            return self.widest(n);
         }
+        self.put_first(marked(n, len), len);
+    }
+    #[cold]
+    fn widest(&mut self, n: u64) {
+        self.out.push(u8::MAX);
+        self.out.extend_from_slice(&n.to_le_bytes());
+    }
+    #[inline]
+    fn put_first(&mut self, bytes: u64, len: u32) {
+        let end = self.out.len() + len as usize;
+        self.out.extend_from_slice(&bytes.to_le_bytes());
+        self.out.truncate(end);
     }
     pub fn done(mut self) -> Vec<u8> {
         self.out.extend_from_slice(&[0; 7]);
@@ -39,9 +59,15 @@ impl Writer {
         self.small((n << 1 ^ n >> 31) as u32);
     }
     pub fn span(&mut self, last: &mut Span, s: Span) {
-        self.signed(s.lo.wrapping_sub(last.lo) as i32);
-        self.signed(s.hi.wrapping_sub(s.lo) as i32);
+        let zigzag = |n: u32| (n << 1 ^ (n as i32 >> 31) as u32) as u64;
+        let (from, to) = (zigzag(s.lo.wrapping_sub(last.lo)), zigzag(s.hi.wrapping_sub(s.lo)));
         *last = s;
+        if (from | to) >> 28 != 0 {
+            self.large(from);
+            return self.large(to);
+        }
+        let [a, b] = [from, to].map(|n| LENGTHS[(n | 1).leading_zeros() as usize % 64] as u32);
+        self.put_first(marked(from, a) | marked(to, b) << (8 * a), a + b);
     }
 }
 
@@ -349,6 +375,19 @@ compact_numbers! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_is_written_as_its_two_numbers() {
+        let ends: Vec<u32> = (0..32).flat_map(|bit| [(1u32 << bit) - 1, 1 << bit, !0 >> bit]).collect();
+        for (lo, hi) in ends.iter().flat_map(|lo| ends.iter().map(move |hi| (*lo, *hi))) {
+            let (mut w, mut by_hand) = (Writer::default(), Writer::default());
+            w.span(&mut Span::new(77, 99), Span { lo, hi });
+            by_hand.signed(lo.wrapping_sub(77) as i32);
+            by_hand.signed(hi.wrapping_sub(lo) as i32);
+            assert_eq!(w.out, by_hand.out, "{lo}..{hi}");
+            assert_eq!(Reader::new(&w.done()).span(&mut Span::new(77, 99)), Span { lo, hi });
+        }
+    }
 
     #[test]
     fn numbers_of_every_length_are_read_as_they_were_written() {

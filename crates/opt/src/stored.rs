@@ -4,7 +4,7 @@ use crate::pm::{ModCx, Read};
 use crate::summary::Summaries;
 use crate::Opts;
 use dream_base::{FxHashMap, Hash128, Span, StrongHasher};
-use dream_ir::compact::{pack, unpack};
+use dream_ir::compact::{pack_as, unpack};
 use dream_ir::describe::{Describe, Names, Words};
 use dream_ir::*;
 use std::hash::{Hash, Hasher};
@@ -26,15 +26,31 @@ pub struct Numbered {
     spans: FxHashMap<Span, u32>,
     symbols: FxHashMap<Sym, u32>,
     sigs: FxHashMap<SigId, u32>,
+    last: (Span, Option<u32>),
 }
 impl Numbered {
+    pub fn add(&mut self, before: &Table, t: &Table) {
+        add_places(&mut self.spans, before.spans.len(), &t.spans);
+        add_places(&mut self.symbols, before.symbols.len(), &t.symbols);
+        add_places(&mut self.sigs, before.sigs.len(), &t.sigs);
+        self.last = (Span::NONE, self.spans.get(&Span::NONE).copied());
+    }
+    pub fn likeness(&self, t: &Table, with_spans: bool) -> Hash128 {
+        let spans: Vec<u32> = if with_spans { t.spans.iter().map(|s| self.spans[s]).collect() } else { vec![] };
+        let symbols: Vec<u32> = t.symbols.iter().map(|s| self.symbols[s]).collect();
+        let sigs: Vec<u32> = t.sigs.iter().map(|s| self.sigs[s]).collect();
+        hash_of(&(symbols, sigs, spans))
+    }
     pub fn place(&self, sym: Sym) -> Option<u32> {
         self.symbols.get(&sym).copied()
     }
 }
 impl Names for Numbered {
     fn span(&mut self, span: Span) -> Option<Span> {
-        self.spans.get(&span).map(|n| Span::new(*n, *n))
+        if self.last.0 != span {
+            self.last = (span, self.spans.get(&span).copied());
+        }
+        self.last.1.map(|n| Span::new(n, n))
     }
     fn func(&mut self, f: FuncId) -> Option<FuncId> {
         self.symbols.get(&Sym::Func(f)).map(|n| FuncId(*n))
@@ -69,24 +85,29 @@ impl Names for Named<'_> {
     }
 }
 
-pub fn first_places<T: Copy + Eq + Hash>(all: &[T]) -> FxHashMap<T, u32> {
-    let mut places = FxHashMap::default();
-    all.iter().enumerate().for_each(|(k, x)| _ = places.entry(*x).or_insert(k as u32));
-    places
+fn add_places<T: Copy + Eq + Hash>(places: &mut FxHashMap<T, u32>, from: usize, all: &[T]) {
+    all.iter().enumerate().for_each(|(k, x)| _ = places.entry(*x).or_insert((from + k) as u32));
 }
 
-impl Table {
-    pub fn numbered(&self) -> Numbered {
-        Numbered { spans: first_places(&self.spans), symbols: first_places(&self.symbols), sigs: first_places(&self.sigs) }
-    }
-
-    pub fn packed(&self, places: &mut Numbered, like: &Function, made: &Function) -> Option<Box<[u8]>> {
+impl Numbered {
+    pub fn packed(&mut self, like: &Function, made: &Function) -> Option<Box<[u8]>> {
         if made.sig != like.sig || made.attrs != like.attrs {
             return None;
         }
-        let mut kept = Function { sig: Sig::default(), attrs: FuncAttrs::default(), ..made.clone() };
-        places.rename(&mut kept)?;
-        Some(pack(&kept))
+        pack_as(made, &Sig::default(), &FuncAttrs::default(), self)
+    }
+}
+
+impl Table {
+    pub fn numbered(&self, with_spans: bool) -> Numbered {
+        let mut places = Numbered { spans: FxHashMap::default(), symbols: FxHashMap::default(), sigs: FxHashMap::default(), last: (Span::NONE, None) };
+        add_places(&mut places.symbols, 0, &self.symbols);
+        add_places(&mut places.sigs, 0, &self.sigs);
+        if with_spans {
+            add_places(&mut places.spans, 0, &self.spans);
+        }
+        places.last.1 = places.spans.get(&Span::NONE).copied();
+        places
     }
 
     pub fn unpacked(&self, like: &Function, packed: &[u8]) -> Option<Function> {
@@ -137,7 +158,7 @@ impl<'a> Facts<'a> {
         })
     }
 
-    pub fn describe(&self, id: FuncId, f: &Function, also: impl Iterator<Item = FuncId>, tell: impl Fn(FuncId, &mut Words)) -> (Hash128, Table) {
+    pub fn describe(&self, id: FuncId, f: &Function, also: impl Iterator<Item = FuncId>, tell: impl Fn(FuncId, &mut Words)) -> (Hash128, Table, Numbered) {
         let mut d = Describe::of(f);
         also.for_each(|g| d.symbol(Sym::Func(g)));
         let mut next = 0;
@@ -171,7 +192,10 @@ impl<'a> Facts<'a> {
             }
             Sym::Global(g) => _ = out.0.hash(self.global(g)),
         });
-        (d.finish(), Table { spans: d.spans.items, symbols: d.symbols.items, sigs: d.sigs.items })
+        let key = d.finish();
+        let none = d.spans.index.get(&Span::NONE).copied();
+        let places = Numbered { spans: d.spans.index, symbols: d.symbols.index, sigs: d.sigs.index, last: (Span::NONE, none) };
+        (key, Table { spans: d.spans.items, symbols: d.symbols.items, sigs: d.sigs.items }, places)
     }
 }
 
@@ -197,13 +221,13 @@ impl<'a> Stored<'a> {
         Some(Stored { bodies: bodies_of(opts)?, summaries, shared, facts: Facts::new(m, opts, Stage::Last) })
     }
 
-    fn describe(&self, id: FuncId, f: &Function, prepared: Prepared) -> (Hash128, Table) {
-        let (all, table) = self.facts.describe(id, f, self.shared.functions(), |g, out| self.summaries.get(g).hash(out));
-        (hash_of(&(all.0, all.1, prepared as u8)), table)
+    fn describe(&self, id: FuncId, f: &Function, prepared: Prepared) -> (Hash128, Table, Numbered) {
+        let (all, table, places) = self.facts.describe(id, f, self.shared.functions(), |g, out| self.summaries.get(g).hash(out));
+        (hash_of(&(all.0, all.1, prepared as u8)), table, places)
     }
 
     pub fn complete(&self, cx: &ModCx, id: FuncId, f: Function, prepared: Prepared) -> Function {
-        let (key, table) = self.describe(id, &f, prepared);
+        let (key, table, mut places) = self.describe(id, &f, prepared);
         if let Some(found) = self.bodies.get(key).and_then(|packed| table.unpacked(&f, packed)) {
             for sym in &table.symbols {
                 cx.read(match sym {
@@ -219,7 +243,7 @@ impl<'a> Stored<'a> {
         }
         let like = Function { sig: f.sig.clone(), attrs: f.attrs, ..Function::default() };
         let made = complete(cx, id, f, prepared);
-        if let Some(packed) = table.packed(&mut table.numbered(), &like, &made) {
+        if let Some(packed) = places.packed(&like, &made) {
             self.bodies.put(key, &packed);
         }
         made
@@ -280,6 +304,22 @@ entry @main
     }
     fn plain(m: &Module) -> Hash128 {
         asked(m, &Opts::default(), Prepared::Not, |_| {})
+    }
+
+    #[test]
+    fn a_body_is_packed_with_new_names_as_if_it_were_renamed_first() {
+        let m = parse_module(&SOURCE.replacen("func @main", "func @fails(v0: i64) {\nb0:\n  v1 = funcaddr @other\n  ret\n}\nfunc @main", 1)).unwrap();
+        let summaries = Summaries::of_declared(&m);
+        let opts = Opts { bodies: Some(&Nothing), print_after: None, print_func: None, skip: vec![], ..Opts::default() };
+        let stored = Stored::new(&m, &opts, &summaries, Shared::find(&m, m.decls.ids())).unwrap();
+        for (id, f) in m.bodies.iter_enumerated().filter_map(|(id, f)| Some((id, f.as_ref()?))) {
+            let (_, table, mut places) = stored.describe(id, f, Prepared::Not);
+            let mut renamed = Function { sig: Sig::default(), attrs: FuncAttrs::default(), ..f.clone() };
+            table.numbered(true).rename(&mut renamed).unwrap();
+            let packed = places.packed(f, f).unwrap();
+            assert!(packed == dream_ir::compact::pack(&renamed), "{}", m.decls[id].name);
+            assert!(table.unpacked(f, &packed).unwrap() == *f, "{}", m.decls[id].name);
+        }
     }
 
     #[test]
