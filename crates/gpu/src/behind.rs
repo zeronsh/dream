@@ -96,27 +96,16 @@ fn is_within_its_element(f: &Function, p: Value, disp: i32, ty: Type, index: Val
 fn carry(f: &mut Function, p: Plan) {
     let to = |block| Target { block, args: Default::default() };
     let tell = p.fail;
-    let tell_at_once = f.add_block();
-    f.blocks[tell_at_once].cold = true;
-    f.blocks[tell_at_once].term = f.blocks[tell].term;
-    for i in f.blocks[tell].insts.clone() {
-        let node = f.insts[i];
-        let own = f.make_inst(node.op, &[], f.spans[i]);
-        f.blocks[tell_at_once].insts.push(own);
-    }
-    let enters = f.add_block();
     let Term::Jump(first) = std::mem::replace(&mut f.blocks[p.pre].term, Term::None) else { unreachable!() };
+    let known = f.as_iconst(p.len);
     let mut b = Builder::at(f, p.pre);
-    let none = b.iconst(Type::I32, 0);
-    let is_empty = b.cmp(Cc::Eq, p.len, none);
-    f.blocks[p.pre].term = Term::Br { cond: is_empty, then: to(tell_at_once), els: to(enters), hint: Hint::None };
-    let mut b = Builder::at(f, enters);
     let down = b.iconst(Type::I32, -1);
     let last = b.bin(BinOp::Add, p.len, down);
-    let good = b.iconst(Type::B1, 0);
-    let given: Vec<Value> = f.vals[first.args].iter().copied().chain([good]).collect();
+    let none = b.iconst(Type::I32, 0);
+    let is_empty = if known.is_some_and(|n| n != 0) { b.iconst(Type::B1, 0) } else { b.cmp(Cc::Eq, p.len, none) };
+    let given: Vec<Value> = f.vals[first.args].iter().copied().chain([is_empty]).collect();
     let args = f.vals.extend(given);
-    f.blocks[enters].term = Term::Jump(Target { block: p.head, args });
+    f.blocks[p.pre].term = Term::Jump(Target { block: p.head, args });
     let was_bad = f.add_param(p.head, Type::B1);
     f.blocks[p.at].term = Term::None;
     let mut b = Builder::at(f, p.at);

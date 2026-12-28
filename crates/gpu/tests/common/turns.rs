@@ -112,8 +112,14 @@ pub fn generate(seed: u64) -> Kernel {
         let on = t.line(format!("cmp.ult {few}, {k}"));
         t.put(&format!("  check.assert {on}"));
     }
-    let on = if t.r.chance(80) { t.line(format!("cmp.ne {count}, v12")) } else { t.line(format!("cmp.ult {first}, {end}")) };
     let is_late = t.r.chance(50);
+    let on = if !is_late && t.r.chance(15) {
+        t.line(format!("cmp.ne {few}, v12"))
+    } else if t.r.chance(80) {
+        t.line(format!("cmp.ne {count}, v12"))
+    } else {
+        t.line(format!("cmp.ult {first}, {end}"))
+    };
     t.put(&format!("  br {on}, b5({first}, {salt}), b8({salt})\nb5(v30: i32, v31: i32):"));
     if !is_late {
         let on = t.line(format!("cmp.ne v30, {end}"));

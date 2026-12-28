@@ -466,8 +466,9 @@ fn a_loop_over_a_list_ends_at_its_end_and_tells_behind_it() {
     p.cells = (0..32).map(|k| k * 0x0101_6f35).chain(places).chain([0; 16]).flat_map(u32::to_le_bytes).collect();
     let text = functions::written(&p, Tongue::Metal).unwrap().text;
     let (within, behind) = text[text.find("while (true)").unwrap()..].split_once("break;").unwrap();
-    let turn = &behind[..behind.find("\n    }\n").unwrap()];
+    let turn = &behind[..behind.find("\n  }\n").unwrap()];
     assert!(within.contains(" | ") && turn.contains("min(") && !turn.contains("return;"), "{text}");
+    assert!(text.contains("\n  while (true) {\n"), "the loop is asked for before it: {text}");
     let (ran, failed) = failures("listed", 1, 1, &|_| functions::plainly_of(&p).map(|_| true));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
@@ -489,11 +490,14 @@ fn ends_at_its_end(text: &str) -> bool {
 fn loops_over_lists_tell_what_is_defined() {
     const COUNT: u64 = 300;
     let behind = written_as(COUNT, common::lists::generate, ends_at_its_end);
-    println!("lists: {behind} of {COUNT} end at their end");
+    let first = written_as(COUNT, common::lists::generate, |text| text.contains("\n  while (true) {\n"));
+    let loops = written_as(COUNT, common::lists::generate, |text| text.contains("while (true) {"));
+    println!("lists: {behind} of {COUNT} end at their end, {first} of {loops} loops ask first");
     assert!(behind * 10 > COUNT, "too few loops of lists end at their end");
     let (ran, failed) = failures("lists", COUNT, 60, &|seed| functions::plainly_of(&common::lists::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+    assert!(first * 100 > loops * 65 && first < loops, "{first} of {loops} loops ask first");
 }
 
 fn does_turns_again(text: &str) -> bool {

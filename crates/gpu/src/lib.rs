@@ -22,6 +22,7 @@ mod fetched;
 mod filled;
 mod fused;
 mod grows;
+mod guards;
 mod halves;
 mod known;
 mod later;
@@ -598,15 +599,16 @@ impl Ready {
         let by_own = if let Target::Text(tongue) = to { own::reads(&self.own, self, *tongue, &face.inputs)? } else { vec![] };
         let mut f = self.with_own_elements_at_once(face, &by_own).unwrap_or_else(|| self.function().clone());
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
+        let names: Vec<String> = self.module.decls.iter().map(|d| d.name.clone()).collect();
         if *to == Target::Text(Tongue::Metal) {
             onward::count_from_the_first_place(&mut f);
-            let names: Vec<String> = self.module.decls.iter().map(|d| d.name.clone()).collect();
             least::ask_for_the_least(&mut f);
             quiet::tell_behind_a_quiet_turn(&names, &self.own, &mut f);
         }
         top::ask_at_the_top(&mut f);
         if *to == Target::Text(Tongue::Metal) {
             behind::tell_behind_loops(&self.module, &mut f);
+            guards::let_the_loop_ask_first(&names, &self.own, &mut f);
         }
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);

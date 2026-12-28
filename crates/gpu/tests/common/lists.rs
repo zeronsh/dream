@@ -125,7 +125,16 @@ pub fn generate(seed: u64) -> Program {
         t.put(format!("  br {is}, b3({kept}), b6\nb6:"));
     }
     let guard = t.r.chance(50);
-    let enters = if guard { "  v40 = cmp.ult v5, v8\n  br v40, b7, b3(v9)\nb7:\n  jump b1(v5, v9)" } else { "  jump b1(v5, v9)" };
+    let (question, ways) = t.r.pick(&[
+        ("ult v5, v8", "b7, b3(v9)"),
+        ("ult v5, v8", "b7, b3(v9)"),
+        ("ugt v8, v5", "b7, b3(v9)"),
+        ("uge v5, v8", "b3(v9), b7"),
+        ("ne v8, v41", "b7, b3(v9)"),
+        ("ne v4, v41", "b7, b3(v9)"),
+        ("ult v5, v8", "b7, b3(v41)"),
+    ]);
+    let enters = if guard { format!("  v40 = cmp.{question}\n  br v40, {ways}\nb7:\n  jump b1(v5, v9)") } else { "  jump b1(v5, v9)".into() };
     let body = t.lines.join("\n");
     let text = format!(
         "
@@ -165,7 +174,8 @@ b3(v92: i32):
                 _ => r.range(0, many) as u32,
             };
             let turns = if r.chance(15) { r.range(0, 1) } else { r.range(0, MOST) };
-            [turns as u32, len, r.range(0, 9) as u32, 0, 0, 0]
+            let (turns, len) = if k == 6 { (0, 0) } else { (turns as u32, len) };
+            [turns, len, r.range(0, 9) as u32, 0, 0, 0]
         })
         .collect();
     let mut p = kernel_of(&text, &given);
