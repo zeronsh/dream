@@ -58,6 +58,7 @@ pub struct Opts {
     pub before_avx: bool,
     pub for_debug: bool,
     pub closes_what_ended: bool,
+    pub interpreted: bool,
     pub heap: OwnHeap,
     pub only_uses: bool,
     pub splices_small: bool,
@@ -71,7 +72,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, interpreted: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
     }
 }
 
@@ -433,7 +434,7 @@ impl<'a> Cx<'a> {
                 Intrinsic::ForSize => self.opts.for_debug.then_some(true),
                 Intrinsic::ForDebug => Some(self.opts.for_debug),
                 Intrinsic::ClosesWhatEnded => Some(self.opts.closes_what_ended),
-                Intrinsic::Interpreted => Some(!self.opts.inline),
+                Intrinsic::Interpreted => Some(self.opts.interpreted),
                 _ => crate::expr::on_target(op, self.target_of(of), self.opts.card),
             };
             is.inspect(|_| self.asks_for_the_target(of))

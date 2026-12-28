@@ -66,6 +66,11 @@ pub fn target() -> Target {
     *TARGET
 }
 
+fn closes_what_ended() -> bool {
+    static CLOSES: LazyLock<bool> = LazyLock::new(|| std::env::var("DREAM_CLOSES").is_ok_and(|v| v == "always"));
+    *CLOSES
+}
+
 fn rejects(diags: &[Diag]) -> bool {
     diags.iter().any(Diag::is_error)
 }
@@ -155,7 +160,7 @@ impl Checked {
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: self.target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), ..Default::default() };
+        let options = dream_lower::Opts { target: self.target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), closes_what_ended: closes_what_ended(), interpreted: closes_what_ended(), ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));

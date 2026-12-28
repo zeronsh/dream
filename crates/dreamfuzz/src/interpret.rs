@@ -3,6 +3,7 @@ use crate::{pipeline, system};
 use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
 use dream_ir::Module;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 const PAGE: u64 = 4096;
@@ -18,6 +19,7 @@ struct Streams {
     stderr: Vec<u8>,
     left: Option<u8>,
     clock: u64,
+    closed: HashSet<u64>,
 }
 
 struct System(Rc<RefCell<Streams>>);
@@ -38,6 +40,12 @@ impl Host for System {
             }
             system::READ if arg(1) == 0 => 0,
             system::MMAP if arg(2) >= 1 << 31 => -12,
+            system::MMAP if arg(1) != 0 && arg(3) == 0 => {
+                mem.unmap(arg(1), arg(2))?;
+                streams.closed.insert(arg(1));
+                args[1]
+            }
+            system::MUNMAP if streams.closed.remove(&arg(1)) => 0,
             system::MMAP => {
                 let at = mem.alloc(arg(2), PAGE)?;
                 mem.write(at, &vec![0; arg(2) as usize])?;

@@ -88,6 +88,13 @@ fn valid_programs_print_what_the_reference_expects() {
 }
 
 #[test]
+fn valid_programs_print_the_same_when_ended_memory_is_closed() {
+    let words = ["run", "valid", "160", "5000001", "4", "1200", "closed", "0"];
+    let done = Command::new(FUZZER).args(words).env("DREAM_CLOSES", "always").current_dir(env!("CARGO_TARGET_TMPDIR")).output().unwrap();
+    assert!(done.status.success() && text(&done).contains("160 valid"), "{}", text(&done));
+}
+
+#[test]
 fn what_a_let_moves_away_is_not_read_by_the_value_of_its_break() {
     let done = fuzzer(&["case", "valid", "115342684275"]);
     assert!(done.status.success(), "{}", text(&done));

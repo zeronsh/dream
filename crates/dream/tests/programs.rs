@@ -159,6 +159,11 @@ fn programs_whose_memory_is_closed_when_it_ends() {
 }
 
 #[test]
+fn debug_programs_whose_memory_is_closed_when_it_ends() {
+    programs_run("debug programs whose memory is closed when it ends", &format!("--debug {CLOSES}"));
+}
+
+#[test]
 fn heaps_whose_memory_is_closed_when_they_end() {
     summarize("heaps whose memory is closed when they end", &cases("tests/heaps", "dream", false), |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
