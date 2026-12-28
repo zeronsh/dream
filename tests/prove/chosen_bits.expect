@@ -1,0 +1,4 @@
+47: E0710 cannot prove the `invariant` of the `Lines` built here
+50: E0701 cannot prove this `ensures`
+56: E0701 cannot prove this `ensures`
+62: E0701 cannot prove this `ensures`

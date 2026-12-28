@@ -1,0 +1,61 @@
+use std.num.Int
+use std.rand.Random
+
+fn taken<T: Int>(x: T, mask: T) -> T {
+    var (bits, to) = (0u64, 0u32)
+    for from in 0..T.bit_width() {
+        if mask.widen() >> from & 1 == 1 {
+            bits = bits | (x.widen() >> from & 1) << to
+            to += 1
+        }
+    }
+    T.wrap_from(bits)
+}
+
+fn placed<T: Int>(x: T, mask: T) -> T {
+    var (bits, from) = (0u64, 0u32)
+    for to in 0..T.bit_width() {
+        if mask.widen() >> to & 1 == 1 {
+            bits = bits | (x.widen() >> from & 1) << to
+            from += 1
+        }
+    }
+    T.wrap_from(bits)
+}
+
+fn differ<T: Int>(x: T, mask: T) -> u64 {
+    (x.extract_bits(mask) != taken(x, mask)) as u64 +
+        (x.deposit_bits(mask) != placed(x, mask)) as u64
+}
+
+fn main()
+    needs Out
+{
+    var wrong = [0u64; 10]
+    for i in 0..65536u64 {
+        wrong[0] += differ(i as u8, (i >> 8) as u8)
+        wrong[1] += differ(i as u8 as i8, (i >> 8) as u8 as i8)
+    }
+    var random = Random.new(7)
+    for i in 0..20_000 {
+        let x = random.next()
+        let few = random.next() & random.next()
+        let mask = match i % 6 {
+            0 => 0
+            1 => u64.MAX
+            2 => u64.MAX << i as u32 % 64
+            3 => u64.MAX >> i as u32 % 64
+            4 => few
+            _ => ~few
+        }
+        wrong[2] += differ(u16.wrap_from(x), u16.wrap_from(mask))
+        wrong[3] += differ(i16.wrap_from(x), i16.wrap_from(mask))
+        wrong[4] += differ(u32.wrap_from(x), u32.wrap_from(mask))
+        wrong[5] += differ(i32.wrap_from(x), i32.wrap_from(mask))
+        wrong[6] += differ(x, mask)
+        wrong[7] += differ(i64.wrap_from(x), i64.wrap_from(mask))
+        wrong[8] += differ(usize.wrap_from(x), usize.wrap_from(mask))
+        wrong[9] += differ(isize.wrap_from(x), isize.wrap_from(mask))
+    }
+    Out.println("{wrong:?}")
+}

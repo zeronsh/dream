@@ -1208,6 +1208,19 @@ impl<'p> Ops<'p> {
                 }
                 self.ar.mk(0, 1, &[low, high])
             }
+            (Intrinsic::Clz | Intrinsic::Ctz | Intrinsic::Popcnt, Some(i)) if let Some(v) = self.ar.as_int(a[0]) => {
+                let set = v as u128 & ((1 << i.bits()) - 1);
+                let n = match op {
+                    Intrinsic::Clz => set.leading_zeros() + i.bits() - 128,
+                    Intrinsic::Ctz => set.trailing_zeros().min(i.bits()),
+                    _ => set.count_ones(),
+                };
+                let k = self.kind(ret);
+                let (r, n) = (self.app(Key::Prim(op.stated(), targs[0]), a, k), self.ar.int(n as i128));
+                let f = self.ar.eq(r, n);
+                self.fact(f);
+                n
+            }
             (Intrinsic::Clz | Intrinsic::Ctz | Intrinsic::Popcnt, _) => {
                 let k = self.kind(ret);
                 let r = self.app(Key::Prim(op.stated(), targs[0]), a, k);
@@ -1225,6 +1238,23 @@ impl<'p> Ops<'p> {
                         self.first_bit(op, i, a[0], r, top);
                         self.bits_in_order(op, i, targs[0], a[0], (r, k));
                     }
+                }
+                r
+            }
+            (Intrinsic::ExtractBits | Intrinsic::DepositBits, Some(i)) => {
+                let k = self.kind(ret);
+                let r = self.app(Key::Prim(op.stated(), targs[0]), a, k);
+                if !i.signed() {
+                    let known = if op == Intrinsic::DepositBits {
+                        self.ar.le(r, a[1])
+                    } else {
+                        let count = self.intrinsic(Intrinsic::Popcnt, targs, &a[1..], Ty::U32)?;
+                        let (one, width) = (self.ar.int(1), self.ar.int(i.bits() as i128));
+                        let most = self.ar.bit(Op::Shl, one, count);
+                        let (all, below) = (self.ar.eq(count, width), self.ar.lt(r, most));
+                        self.ar.or(&[all, below])
+                    };
+                    self.fact_if_they_fit(i, a, known);
                 }
                 r
             }

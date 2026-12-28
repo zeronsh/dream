@@ -62,6 +62,9 @@ fn cast(e: E, t: IntTy) -> E {
     E::Cast(Box::new(e), t)
 }
 
+fn chosen(bits: i128, mask: i128) -> impl Iterator<Item = i128> {
+    (0..bits).filter(move |at| mask >> at & 1 == 1)
+}
 fn apply(op: &str, t: IntTy, args: &[i128], whole: bool) -> Result<i128, Stop> {
     let (a, b, (lo, hi), bits) = (args[0], args.get(1).copied().unwrap_or(0), int_bounds(t), t.bits() as i128);
     let exact = |v: Option<i128>| match v {
@@ -111,6 +114,8 @@ fn apply(op: &str, t: IntTy, args: &[i128], whole: bool) -> Result<i128, Stop> {
         "count_ones" => set.count_ones() as i128,
         "leading_zeros" => set.leading_zeros() as i128 - 128 + bits,
         "trailing_zeros" => set.trailing_zeros().min(t.bits()) as i128,
+        "extract_bits" => wrap(t, chosen(bits, b).enumerate().map(|(to, from)| (a >> from & 1) << to).sum()),
+        "deposit_bits" => wrap(t, chosen(bits, b).enumerate().map(|(from, to)| (a >> from & 1) << to).sum()),
         "magnitude" => a.abs(),
         "abs_diff" => (a - b).abs(),
         "saturating_mul" => a.checked_mul(b).unwrap_or(hi).clamp(lo, hi),
@@ -395,12 +400,14 @@ impl Text {
             }
         }
     }
-    fn program(all: &[Function]) -> Text {
+    fn program(all: &[Function], in_hardware: bool) -> Text {
         let mut text = Text { line: 1, ..Text::default() };
+        text.put(if in_hardware { "use std.intrinsics.{before_avx, on_x64}\n" } else { "" });
         for (i, f) in all.iter().enumerate() {
             text.last = f.kinds.len() - 1;
             let params: Vec<String> = (0..f.params).map(|v| format!("v{v}: {}", name_of(f.kinds[v]))).collect();
             text.put(&format!("fn f{i}({}) -> {}\n", params.join(", "), name_of(f.result)));
+            text.put(if in_hardware { "requires on_x64() && !before_avx()\n" } else { "" });
             f.asks.iter().for_each(|a| text.clause("requires ", Some(a), 0));
             f.gives.iter().for_each(|a| text.clause("ensures ", Some(a), fact::HOLDS));
             text.put("{\n");
@@ -531,7 +538,7 @@ impl Gen<'_> {
                 _ if t.signed() && self.chance(3) => op(self.of(&["abs", "signum"]), t, [a]),
                 _ => {
                     let b = self.beside(&a, t);
-                    op(self.of(&["min", "max", "min", "max", "rem_euclid", "div_euclid", "saturating_mul", "overflowing_add.0", "overflowing_mul.0", "carrying_add.0"]), t, [a, b])
+                    op(self.of(&["min", "max", "min", "max", "rem_euclid", "div_euclid", "saturating_mul", "overflowing_add.0", "overflowing_mul.0", "carrying_add.0", "extract_bits", "deposit_bits"]), t, [a, b])
                 }
             },
         }
@@ -633,7 +640,20 @@ impl Gen<'_> {
             let (name, v) = s.of(&[("<=", hi), ("<=", hi), ("<", hi + 1), (">=", lo), (">=", lo), (">", lo - 1), ("<", hi), ("<=", hi - 1), (">=", lo + 1), (">", lo), ("!=", hi), ("!=", lo), ("==", lo)]);
             is_in(t, v).then(|| op(name, t, [a, E::Num(v, t)]))
         };
-        match self.r.below(8) {
+        match self.r.below(9) {
+            8 => {
+                let name = self.of(&["extract_bits", "extract_bits", "deposit_bits"]);
+                let (mask, less) = (self.leaf(t), self.r.below(8) as i128 / 7);
+                let (few, all) = (op("count_ones", t, [mask.clone()]), E::Num(t.bits() as i128 - less, U32));
+                let part = op(name, t, [a, mask.clone()]);
+                let next = op("+", t, [part.clone(), E::Num(1, t)]);
+                Some(match self.r.below(6) {
+                    0 | 2 => op(self.of(&["<=", "<=", "<"]), t, [part, mask]),
+                    3 => op("||", U8, [op("==", U32, [few.clone(), all]), op("<", t, [next, op("<<", t, [E::Num(1, t), few])])]),
+                    1 => op("==", t, [op("&", t, [part.clone(), mask]), part]),
+                    _ => op("||", U8, [op("==", U32, [few.clone(), all]), op("<", t, [part, op("<<", t, [E::Num(1, t), few])])]),
+                })
+            }
             0..3 => bound(self, a, whole),
             3 => Some(op("implies", U8, [c, bound(self, a, part?)?])),
             4 => {
@@ -746,7 +766,7 @@ fn round(seed: u64, functions: usize, counts: &mut [usize; 4]) -> Vec<String> {
     let mut r = Rand(seed);
     let mut all = vec![];
     (0..functions).for_each(|_| function(&mut r, &mut all));
-    let text = Text::program(&all);
+    let text = Text::program(&all, seed % 2 == 1);
     if std::env::var_os("PROVE_SHOW").is_some() {
         println!("{}", text.out);
     }

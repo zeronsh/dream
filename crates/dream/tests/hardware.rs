@@ -151,25 +151,24 @@ fn the_newest_x86_64_takes_the_ways_of_its_hardware() {
     judge("the newest x86-64", false, |r| r.on_the_newest, |args| count(args).unwrap());
 }
 
-#[test]
-fn what_may_fail_fails_as_in_a_debug_build_behind_floats_that_become_whole_numbers() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("behind_floats");
+fn said_in_every_way(name: &str, source: &str, runs: usize) -> Vec<(&'static str, Vec<(Option<i32>, String, String)>)> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(&dir).unwrap();
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
-    let source = Path::new(data).join("may_fail_behind_floats.dream");
+    let source = Path::new(data).join(source);
     let has = dream_cpu::Features::of_this_machine();
     let v3 = dream_cpu::Cpu::named("x86-64-v3").unwrap();
-    let mut ways: Vec<(&str, &[&str], Option<&str>)> = vec![("debug", &["--debug"], None), ("plain", &["-O"], None), ("small", &["-O", "--small"], None), ("native", &["-O", "--cpu=native"], None)];
+    let mut ways: Vec<(&'static str, &[&str], Option<&str>)> = vec![("debug", &["--debug"], None), ("plain", &["-O"], None), ("small", &["-O", "--small"], None), ("native", &["-O", "--cpu=native"], None)];
     if v3.features.minus(has).is_empty() {
         ways.push(("v3", &["-O", "--cpu=x86-64-v3"], None));
     }
-    for (name, options, emulator) in [("arm", &["-O", "--target=aarch64-linux"], emulated::ARM), ("riscv", &["-O", "--target=riscv64-linux"], "qemu-riscv64")] {
+    for (way, options, emulator) in [("arm", &["-O", "--target=aarch64-linux"], emulated::ARM), ("riscv", &["-O", "--target=riscv64-linux"], "qemu-riscv64")] {
         match emulated::is_there(emulator) {
-            true => ways.push((name, options, Some(emulator))),
-            false => skipped::skipped(&format!("what fails behind floats on {name}"), &format!("this system has no {emulator} (the package qemu-user has)")),
+            true => ways.push((way, options, Some(emulator))),
+            false => skipped::skipped(&format!("{name} on {way}"), &format!("this system has no {emulator} (the package qemu-user has)")),
         }
     }
-    let said = par_map(ways.len(), 1, |i| {
+    par_map(ways.len(), 1, |i| {
         let (name, options, emulator) = ways[i];
         let program = dir.join(name);
         let built = Command::new(env!("CARGO_BIN_EXE_dream")).arg("build").args(options).arg("--no-cache").arg("-o").arg(&program).arg(&source).output().unwrap();
@@ -183,10 +182,22 @@ fn what_may_fail_fails_as_in_a_debug_build_behind_floats_that_become_whole_numbe
             let o = c.args(vec!["x"; more]).output().unwrap();
             (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).replace(data, ""))
         };
-        (0..39).map(run).collect::<Vec<_>>()
-    });
-    assert_eq!(said[0].iter().filter(|s| s.0 == Some(101)).count(), 19, "{:?}", said[0]);
-    for (way, found) in ways.iter().zip(&said) {
-        assert_eq!(found, &said[0], "{}", way.0);
+        (name, (0..runs).map(run).collect::<Vec<_>>())
+    })
+}
+
+#[test]
+fn what_may_fail_fails_as_in_a_debug_build_behind_floats_that_become_whole_numbers() {
+    let said = said_in_every_way("behind_floats", "may_fail_behind_floats.dream", 39);
+    assert_eq!(said[0].1.iter().filter(|s| s.0 == Some(101)).count(), 19, "{:?}", said[0]);
+    for (way, found) in &said {
+        assert_eq!(found, &said[0].1, "{way}");
+    }
+}
+
+#[test]
+fn chosen_bits_are_taken_and_placed_alike_with_and_without_the_instruction() {
+    for (way, found) in said_in_every_way("chosen_bits", "chosen_bits.dream", 1) {
+        assert_eq!(found, [(Some(0), "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n".to_owned(), String::new())], "{way}");
     }
 }

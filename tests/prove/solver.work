@@ -22,6 +22,7 @@ calls 3620
 calls_in_places 922
 calls_that_overflow 1524434
 changes_while_compiling 4029
+chosen_bits 19797
 claims_that_name_functions_with_checks 314294
 closures_that_change 1522
 constant_parameters_of_other_types 0

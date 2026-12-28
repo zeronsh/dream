@@ -74,8 +74,9 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn extract_bits(self, mask: Self) -> Self {
         if !on_x64() || before_avx() {
-            let unused = 64 -% Self.bit_width()
-            Self.wrap_from(gather_bits(self.widen(), mask.widen() <<% unused >> unused))
+            let count = mask.count_ones()
+            let kept = gather_bits(self.widen(), mask.widen()) & (1 <<% count) -% 1
+            if count == Self.bit_width() { self } else { Self.wrap_from(kept) }
         } else {
             extract_bits(self, mask)
         }
@@ -84,7 +85,7 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn deposit_bits(self, mask: Self) -> Self {
         if !on_x64() || before_avx() {
-            Self.wrap_from(spread_bits(self.widen(), mask.widen()))
+            Self.wrap_from(spread_bits(self.widen(), mask.widen())) & mask
         } else {
             deposit_bits(self, mask)
         }

@@ -1,10 +1,18 @@
+const ENTRIES: usize = 107648
+
+struct Lines {
+    mask: u64
+    at: u64
+
+    invariant mask.count_ones() < 64
+    invariant at + (1 << mask.count_ones()) <= ENTRIES as u64
+}
+
 struct Boards {
     knight: [u64; 64] = [0; 64]
     king: [u64; 64] = [0; 64]
-    rook_mask: [u64; 64] = [0; 64]
-    bishop_mask: [u64; 64] = [0; 64]
-    rook_at: [u32; 64] = [0; 64]
-    bishop_at: [u32; 64] = [0; 64]
+    rook: [Lines; 64]
+    bishop: [Lines; 64]
     attacks: Vec<u64> = []
 }
 
@@ -51,28 +59,46 @@ fn steps(sq: i32, steps: [(i32, i32); 8]) -> u64 {
     out
 }
 
-fn line_attacks(sq: i32, mask: u64, dirs: [(i32, i32); 4], mut attacks: Vec<u64>) -> u32
+fn line_attacks(sq: i32, dirs: [(i32, i32); 4], mut attacks: Vec<u64>) -> Lines
     needs Alloc
 {
-    let start = attacks.len as u32
-    for i in 0..1u64 << mask.count_ones() {
+    let mask = slide(sq, 0, dirs, true)
+    let (at, bits) = (attacks.len as u64, mask.count_ones())
+    if bits > 12 || at + (1 << bits) > ENTRIES as u64 {
+        panic("more lines than the table has room for")
+    }
+    for i in 0..1u64 << bits {
         attacks.push(slide(sq, i.deposit_bits(mask), dirs, false))
     }
-    start
+    Lines { mask, at }
+}
+
+fn lines_along(dirs: [(i32, i32); 4], mut attacks: Vec<u64>) -> [Lines; 64]
+    needs Alloc
+{
+    var lines = [line_attacks(0, dirs, mut attacks); 64]
+    for sq in 1..64 { lines[sq] = line_attacks(sq as i32, dirs, mut attacks) }
+    lines
+}
+
+@inline
+fn along(attacks: [u64], line: Lines, all: u64) -> u64
+    requires attacks.len >= ENTRIES
+{
+    attacks[(line.at + all.extract_bits(line.mask)) as usize]
 }
 
 fn make() -> Boards
     needs Alloc
 {
-    var b = Boards {}
+    var attacks: Vec<u64> = []
+    let rook = lines_along(STRAIGHT, mut attacks)
+    let bishop = lines_along(DIAGONAL, mut attacks)
+    var b = Boards { rook, bishop, move attacks }
     for sq in 0..64i32 {
         let at = sq as usize
         b.knight[at] = steps(sq, LEAPS)
         b.king[at] = steps(sq, NEAR)
-        b.rook_mask[at] = slide(sq, 0, STRAIGHT, true)
-        b.rook_at[at] = line_attacks(sq, b.rook_mask[at], STRAIGHT, mut b.attacks)
-        b.bishop_mask[at] = slide(sq, 0, DIAGONAL, true)
-        b.bishop_at[at] = line_attacks(sq, b.bishop_mask[at], DIAGONAL, mut b.attacks)
     }
     b
 }
@@ -83,6 +109,7 @@ fn main(args: [str])
     let n = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 10000000 }
     let t = make()
     let attacks = t.attacks.as_slice()
+    if attacks.len != ENTRIES { panic("the table is not whole") }
     var s = 77u64
     var (moves, mix) = (0u64, 0u64)
     for _ in 0..n {
@@ -97,9 +124,8 @@ fn main(args: [str])
             left = left & (left -% 1)
             var to = match turn & 3 {
                 0 => t.knight[sq]
-                1 => attacks[t.rook_at[sq] as usize + all.extract_bits(t.rook_mask[sq]) as usize]
-                2 =>
-                    attacks[t.bishop_at[sq] as usize + all.extract_bits(t.bishop_mask[sq]) as usize]
+                1 => along(attacks, t.rook[sq], all)
+                2 => along(attacks, t.bishop[sq], all)
                 _ => t.king[sq]
             }
             turn +%= 1

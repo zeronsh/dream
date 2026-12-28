@@ -1,0 +1,67 @@
+fn within(x: u64, mask: u64) -> u64
+    ensures mask.count_ones() == 64 || result < 1 << mask.count_ones()
+{
+    x.extract_bits(mask)
+}
+
+fn narrow(x: u8, mask: u8) -> u8
+    ensures mask.count_ones() == 8 || result < 1 << mask.count_ones()
+{
+    x.extract_bits(mask)
+}
+
+fn halves(x: u16, mask: u16) -> u16
+    ensures mask.count_ones() == 16 || result < 1 << mask.count_ones()
+{
+    x.extract_bits(mask)
+}
+
+fn machine(x: usize, mask: usize) -> usize
+    ensures mask.count_ones() == 64 || result < 1 << mask.count_ones()
+{
+    x.extract_bits(mask)
+}
+
+fn placed(x: u32, mask: u32) -> u32
+    ensures result <= mask
+{
+    x.deposit_bits(mask)
+}
+
+struct Lines {
+    mask: u64
+    at: u64
+
+    invariant mask.count_ones() < 64
+    invariant at + (1 << mask.count_ones()) <= 4096
+}
+
+fn along(table: [u64], line: Lines, x: u64) -> u64
+    requires table.len >= 4096
+{
+    table[(line.at + x.extract_bits(line.mask)) as usize]
+}
+
+fn known() -> Lines { Lines { mask: 0xff0, at: 3840 } }
+
+fn too_far() -> Lines { Lines { mask: 0xff0, at: 3841 } }
+
+fn too_little(x: u64, mask: u64) -> u64
+    ensures mask.count_ones() == 64 || result < (1 << mask.count_ones()) - 1
+{
+    x.extract_bits(mask)
+}
+
+fn below_nothing(x: i32, mask: i32) -> i32
+    ensures result <= mask
+{
+    x.extract_bits(mask)
+}
+
+fn above(x: i32, mask: i32) -> i32
+    ensures result <= mask
+{
+    x.deposit_bits(mask)
+}
+
+fn main() {}
