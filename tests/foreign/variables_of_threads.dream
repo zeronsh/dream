@@ -2,7 +2,7 @@
 
 use std.cores.{Cores, index_here}
 use std.sync.Atomic
-use std.thread.threads
+use std.thread.{most_workers, threads}
 use std.time.micros
 
 @thread
@@ -81,8 +81,20 @@ fn on_cores() -> (usize, usize)
     (wrong.load(), places.load().count_ones() as usize)
 }
 
+fn beside_others() -> usize
+    needs shared Alloc
+{
+    let (wrong, is_over) = (Atomic.new(0usize), Atomic.new(0u32))
+    threads(|mut t| {
+        for _ in 0..4 * most_workers() { t.start(|| { while is_over.load() == 0 {} }) }
+        for _ in 0..5 { wrong.add(on_cores().0) }
+        is_over.store(1)
+    })
+    wrong.load()
+}
+
 fn main()
-    needs Out, Alloc
+    needs Out, shared Alloc
 {
     mine().store(1)
     Out.println("threads: {in_threads()} wrong")
@@ -95,5 +107,6 @@ fn main()
         if cores > 1 { break }
     }
     Out.println("tasks on {if cores > 1 { "several cores" } else { "one core" }}: {wrong} wrong")
+    Out.println("tasks beside threads that compute: {beside_others()} wrong")
     Out.println("threads again: {in_threads()} wrong")
 }
