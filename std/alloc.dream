@@ -917,7 +917,8 @@ fn parts_pages() -> bool {
 @cold
 @noinline
 fn end_on_small_pages(chunk: usize, used: usize, bytes: usize) {
-    let end = chunk +% used
+    let within = min(used, bytes)
+    let end = chunk +% within
     let from = end & ~(LARGE_PAGE - 1)
     let last = end -% from
     if bytes <= LARGE_PAGE || from <= chunk || last < FIRST_CHUNK || last > LONGEST_ON_SMALL {
