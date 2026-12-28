@@ -2186,6 +2186,30 @@ fn a_file_that_is_saved_without_a_change_gives_the_same_warnings() {
 }
 
 #[test]
+fn a_long_function_is_told_about_as_in_a_clean_build_after_each_edit() {
+    let dir = fresh("edits-long");
+    let source = |edited: &str| {
+        let steps: String = (0..400).map(|i| format!("    x = x *% {} +% (x >> {})\n", 2 * i + 3, i % 7 + 1)).collect();
+        format!("fn least(n: u32) -> u32\n    requires n > 0\n{{\n    n - 1\n}}\n\nfn eats(move s: String) -> usize {{\n    s.len\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    var x = 5u32\n    let s = \"a text\".to_string()\n{steps}{edited}    Out.println(\"{{x}} {{s}}\")\n}}\n")
+    };
+    let lost = "    let n = eats(move s)\n    x = x +% n as u32\n";
+    let unproven = "    x = least(x >> 31 >> 1)\n";
+    let edits = ["", "    x = x +% 1\n", lost, unproven, "    x = least(x | 1)\n", &[lost, unproven].concat(), "    var spare = 1\n", unproven, "", "    x = 1 +\n", "    x = least(3)\n"];
+    let mut refused = 0;
+    for (i, edited) in edits.iter().enumerate() {
+        save(&dir, &vec![("main.dream".into(), source(edited))]);
+        wait_for_new_states(&dir);
+        let now = build(&dir, &["build", "--debug"], "--cache=store", "program");
+        let clean = build(&dir, &["build", "--debug"], "--no-cache", "clean");
+        assert_eq!((now.code, &now.diagnostics, now.program == clean.program), (clean.code, &clean.diagnostics, true), "{i}: {edited}");
+        assert!(!now.diagnostics.contains("internal"), "{}", now.diagnostics);
+        refused += u32::from(now.code != Some(0));
+    }
+    assert_eq!(refused, 5);
+    remove(&dir);
+}
+
+#[test]
 fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
     let dir = fresh("edits-kept");
     let source = |last: &str| (0..20).map(|i| format!("fn held_{i}(n: u32) -> u32\n    requires n < 9\n    ensures result == n + {i}\n{{\n    n + {i}\n}}\n")).collect::<String>() + "fn all() {\n" + &(0..20).map(|i| format!("    held_{i}(1)\n")).collect::<String>() + "}\n" + last + "fn main() {\n    var unused = 1\n    all()\n" + if last.is_empty() { "}\n" } else { "    wrong()\n}\n" };

@@ -36,6 +36,8 @@ use std::sync::Arc;
 
 const GONE: u32 = 1 << 31;
 const STAMPS_AT_ONCE: usize = 64;
+const WORTH_PROVING_AHEAD: usize = 1000;
+const MOST_PROVEN_AHEAD: usize = 4;
 
 fn read_text(path: &Path) -> Option<Text> {
     let mut file = std::fs::File::open(path).ok()?;
@@ -764,13 +766,29 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let mut noticed = dream_borrow::Answers::default();
     let looked_at = with(unfinished);
     program.forget_what_rests_on(&looked_at, is_reshaped);
+    let prove = |program: &dream_thir::Program, left_out: &[DefId]| {
+        let cache = store.map(Proofs);
+        proofs.redo(program, &[&with(left_out)[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|p| p as _), Some(trails))
+    };
+    let ahead = std::cell::Cell::new(None);
     let judged = judge.bodies(
         program,
         found,
         Some(&looked_at),
         |program, left_out| {
             let mut t = timings.borrow_mut();
-            let (again, new) = t.phase("borrow", || borrows.redo(program, &with(left_out), &around));
+            let changed = with(left_out);
+            let is_large = changed.len() <= MOST_PROVEN_AHEAD && changed.iter().filter_map(|d| program.body(*d)).any(|b| b.exprs.len() > WORTH_PROVING_AHEAD);
+            let (again, new) = t.phase("borrow", || {
+                let borrow = || borrows.redo(program, &changed, &around);
+                if is_large {
+                    let (checked, proven) = dream_base::par::both(borrow, || dream_base::crash::catch(|| prove(program, left_out)));
+                    ahead.set(proven.ok().map(|proven| (left_out.to_vec(), proven)));
+                    checked
+                } else {
+                    borrow()
+                }
+            });
             t.work(again.len(), "bodies");
             noticed = new.noticed;
             replace(&mut borrowed, &again, new.diags);
@@ -783,7 +801,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), store.map(Proofs).as_ref().map(|p| p as _), Some(trails)))?;
+            let redone = t.phase("prove", || ahead.take().filter(|a| a.0 == left_out).map_or_else(|| prove(program, left_out), |a| a.1))?;
             t.work(redone.stats.checks as usize, "checks");
             trusted = redone.trusted;
             if let Some(unlawful) = redone.unlawful {

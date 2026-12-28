@@ -10,6 +10,7 @@ pub const STACK_SIZE: usize = 128 << 20;
 const WORTH_SHARING: usize = 100_000;
 const WORTH_A_THREAD: usize = 400_000;
 const SHARE: usize = 40_000;
+const DEAR: usize = 100_000;
 
 type Run<'a> = dyn Fn(&Team) + Sync + 'a;
 
@@ -151,18 +152,22 @@ fn help() {
     }
 }
 
+fn invite(crew: usize, helpers: usize) {
+    let helpers = helpers.min(threads() - 1);
+    let mut p = POOL.lock().unwrap();
+    let Some(crew) = p.crew(crew).filter(|c| c.invited < helpers) else { return };
+    crew.invited = helpers;
+    drop(p);
+    rouse_one();
+}
+
 pub struct Team {
     pub leads: bool,
     id: usize,
 }
 impl Team {
     pub fn invite(&self, helpers: usize) {
-        let helpers = helpers.min(threads() - 1);
-        let mut p = POOL.lock().unwrap();
-        let Some(crew) = p.crew(self.id).filter(|c| c.invited < helpers) else { return };
-        crew.invited = helpers;
-        drop(p);
-        rouse_one();
+        invite(self.id, helpers);
     }
 }
 
@@ -242,13 +247,37 @@ pub fn aside(tasks: usize, run: impl Fn(usize) + Sync + 'static) -> Option<Aside
             run(i);
         }
     });
+    Some(posted(run, tasks.min(threads() - 1)))
+}
+fn posted(run: Box<Run<'static>>, helpers: usize) -> Aside {
     let mut p = POOL.lock().unwrap();
     p.founded += 1;
     let id = p.founded;
-    p.crews.push(Crew { id, run: Posted(&raw const *run), inherited: inherited(), invited: tasks.min(threads() - 1), joined: 0, active: 0, failure: None });
+    p.crews.push(Crew { id, run: Posted(&raw const *run), inherited: inherited(), invited: helpers, joined: 0, active: 0, failure: None });
     drop(p);
     rouse_one();
-    Some(Aside { id, _run: run })
+    Aside { id, _run: run }
+}
+
+pub fn both<A, B: Send>(here: impl FnOnce() -> A, beside: impl FnOnce() -> B + Send) -> (A, B) {
+    if threads() == 1 || IN_POOL.get() {
+        return (here(), beside());
+    }
+    let (job, result) = (Mutex::new(Some(beside)), Mutex::new(None));
+    let run = |_: &Team| {
+        let job = job.lock().unwrap().take();
+        if let Some(job) = job {
+            let done = job();
+            *result.lock().unwrap() = Some(done);
+        }
+    };
+    let shared: Box<Run<'_>> = Box::new(&run);
+    let helper = posted(unsafe { std::mem::transmute::<Box<Run<'_>>, Box<Run<'static>>>(shared) }, 1);
+    let mine = here();
+    drop(helper);
+    run(&Team { leads: true, id: 0 });
+    let theirs = result.lock().unwrap().take();
+    (mine, theirs.expect("whoever took the work has done it"))
 }
 
 struct Pace {
@@ -445,10 +474,24 @@ struct Waiting<T> {
     active: usize,
     asleep: usize,
     stopped: bool,
+    crew: usize,
+    invited: usize,
+}
+impl<T> Waiting<T> {
+    fn invites(&mut self) -> Option<(usize, usize)> {
+        let waiting = self.items.len() + self.urgent.len();
+        let worth = if STAFFED.load(Ordering::Relaxed) { WORTH_SHARING } else { WORTH_A_THREAD };
+        let is_short = self.crew != 0 && self.asleep == 0 && waiting > self.invited && self.invited + 1 < threads();
+        if !is_short || waiting * DEAR < worth {
+            return None;
+        }
+        self.invited = waiting.min(threads() - 1);
+        Some((self.crew, self.invited))
+    }
 }
 impl<T> Default for Queue<T> {
     fn default() -> Queue<T> {
-        Queue { state: Mutex::new(Waiting { urgent: BinaryHeap::new(), items: vec![], active: 0, asleep: 0, stopped: false }), wake: Condvar::new() }
+        Queue { state: Mutex::new(Waiting { urgent: BinaryHeap::new(), items: vec![], active: 0, asleep: 0, stopped: false, crew: 0, invited: 0 }), wake: Condvar::new() }
     }
 }
 impl<T: Send> Queue<T> {
@@ -456,9 +499,13 @@ impl<T: Send> Queue<T> {
         let mut q = self.state.lock().unwrap();
         q.items.push(item);
         let asleep = q.asleep > 0;
+        let invited = q.invites();
         drop(q);
         if asleep {
             self.wake.notify_one();
+        }
+        if let Some((crew, helpers)) = invited {
+            invite(crew, helpers);
         }
     }
     pub fn push_urgent(&self, weight: usize, item: T) {
@@ -473,13 +520,32 @@ impl<T: Send> Queue<T> {
     pub fn run<S: Send>(&self, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
         self.run_large(0, make, work)
     }
+    pub fn run_dear<S: Send>(&self, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
+        self.run_with(|t| {
+            let mut q = self.state.lock().unwrap();
+            q.crew = t.id;
+            let invited = q.invites();
+            drop(q);
+            if let Some((crew, helpers)) = invited {
+                invite(crew, helpers);
+            }
+        }, make, work)
+    }
     pub fn run_large<S: Send>(&self, helpers: usize, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
+        let begins = |t: &Team| {
+            if helpers > 0 && threads() > 1 {
+                t.invite(helpers);
+            }
+        };
+        self.run_with(begins, make, work)
+    }
+    fn run_with<S: Send>(&self, begins: impl Fn(&Team) + Sync, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
         let finished = Mutex::new(vec![]);
         team(|t| {
             let _guard = Abandon(|| self.stop());
             let mut state = make();
-            if t.leads && helpers > 0 && threads() > 1 {
-                t.invite(helpers);
+            if t.leads {
+                begins(t);
             }
             let mut pace = Pace::new();
             while let Some(item) = self.next() {
@@ -493,6 +559,7 @@ impl<T: Send> Queue<T> {
         });
         let mut q = self.state.lock().unwrap();
         q.stopped = false;
+        (q.crew, q.invited) = (0, 0);
         q.items.clear();
         q.urgent.clear();
         drop(q);
@@ -545,6 +612,42 @@ mod tests {
         q.push(0);
         [3, 9, 5].into_iter().for_each(|w| q.push_urgent(w, w));
         assert_eq!([q.next(), q.next(), q.next(), q.next()], [Some(9), Some(5), Some(3), Some(0)]);
+    }
+
+    #[test]
+    fn who_orders_much_gets_help_before_it_is_done() {
+        if threads() == 1 {
+            return;
+        }
+        let q = Queue::default();
+        let taken = AtomicUsize::new(0);
+        q.push(0);
+        let sums = q.run_dear(|| 0, |sum, item: usize| {
+            *sum += item;
+            if item > 0 {
+                taken.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            (1..=9).for_each(|i| q.push(i));
+            let start = Instant::now();
+            while taken.load(Ordering::SeqCst) < 9 {
+                assert!(start.elapsed().as_secs() < 60, "nobody came");
+                std::thread::yield_now();
+            }
+        });
+        assert_eq!((sums.iter().sum::<usize>(), taken.into_inner()), (45, 9));
+    }
+
+    #[test]
+    fn both_are_done() {
+        for i in 0..200 {
+            let beside = i.to_string();
+            assert_eq!(both(|| par_map(100, 3, |k| k + i).len(), || beside + "!"), (100, format!("{i}!")));
+        }
+        par_for(3, 1, |i| assert_eq!(both(|| i, || i + 1), (i, i + 1)));
+        let stops = catch_unwind(|| both(|| 1, || -> u32 { panic!("on purpose") }));
+        assert!(stops.is_err());
+        assert_eq!(both(|| 1, || 2), (1, 2));
     }
 
     #[test]

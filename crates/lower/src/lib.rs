@@ -409,7 +409,7 @@ fn run_tables(cx: &Cx) -> Lowered {
     run_all(cx)
 }
 pub(crate) fn run_all(cx: &Cx) -> Lowered {
-    let done = counted(Work::of(Work::UNKNOWN, "functions"), &|f| cx.name_of(&cx.inst_of(FuncId(f)).key), |count| cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
+    let done = counted(Work::of(Work::UNKNOWN, "functions"), &|f| cx.name_of(&cx.inst_of(FuncId(f)).key), |count| cx.queue.run_dear(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
         if cx.is_left() {
             return;
         }
