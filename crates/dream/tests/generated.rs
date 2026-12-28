@@ -102,6 +102,12 @@ fn large_values_that_blocks_give_are_what_their_model_gives() {
     model("blocks", 8);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program() {
+    model("moved_in", 36);
+}
+
 #[test]
 fn every_kind_of_value_does_in_generic_and_in_written_out_code_what_its_model_does() {
     model("kinds", 60);

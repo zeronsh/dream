@@ -62,6 +62,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
+    Check { program: "dream.generated", tests: &["what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program"], of: Below(&["std/alloc", "std/vec", "std/box", "crates/interp/", "crates/lower/"]), work: 11.0 },
     Check { program: "dream.orders", tests: &["mistakes_in_what_std_does_without_locks_are_found", "every_order_is_looked_at_once"], of: Below(&["std/", "crates/interp/"]), work: 61.0 },
 ];
 
