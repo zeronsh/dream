@@ -1,0 +1,29 @@
+error[E0201]: the type of `wide` cannot be determined
+  --> tests/fail/a_number_of_a_type_that_nothing_determines.dream:14:9
+   |
+14 |     let wide = Wide.parse("12", 10)
+   |         ^^^^
+   = write it down, with a type for each `_`: `wide: Option<Wide<_>>`
+
+error[E0201]: the type of this expression cannot be determined
+  --> tests/fail/a_number_of_a_type_that_nothing_determines.dream:19:9
+   |
+19 |     _ = Wide.parse("12", 10)
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = add a type annotation or type arguments
+
+error[E0201]: the type of this expression cannot be determined
+  --> tests/fail/a_number_of_a_type_that_nothing_determines.dream:23:9
+   |
+23 |     _ = zeros()
+   |         ^^^^^^^
+   = add a type annotation or type arguments
+
+error[E0201]: the type of this expression cannot be determined
+  --> tests/fail/a_number_of_a_type_that_nothing_determines.dream:27:9
+   |
+27 |     _ = block()
+   |         ^^^^^^^
+   = add a type annotation or type arguments
+
+4 errors; `dream explain E0201` tells more

@@ -212,16 +212,21 @@ impl<'a> Fcx<'a> {
     }
     fn forget_dropped(&mut self) {
         for t in std::mem::take(&mut self.dropped) {
-            let mut open = vec![];
+            let (mut open, mut numbers) = (vec![], vec![]);
             self.s.infer.zonk(t).any(&mut |x| {
-                if matches!(x.kind(), TyKind::Infer(_)) {
-                    open.push(x);
+                match x.kind() {
+                    TyKind::Infer(_) => open.push(x),
+                    TyKind::Array(_, n) | TyKind::Simd(_, n) => numbers.push(n),
+                    TyKind::Adt(d, args) => numbers.extend(self.cx.p.adts.get(&d).into_iter().flat_map(|a| args.iter().zip(&a.generics.params)).filter(|(_, p)| p.kind.constant().is_some()).map(|(a, _)| *a)),
+                    _ => {}
                 }
                 false
             });
-            open.into_iter().for_each(|x| {
-                let _ = self.s.infer.unify(x, Ty::UNIT);
-            });
+            for x in open {
+                if !numbers.contains(&x) {
+                    let _ = self.s.infer.unify(x, Ty::UNIT);
+                }
+            }
         }
     }
 
