@@ -4002,7 +4002,9 @@ pub fn on_own_stack(code: usize, env: usize) {
 
 @inline
 fn copy_limits(from: usize, to: usize) {
-    int_to_ptr<[usize; 3]>(to).store(int_to_ptr<[usize; 3]>(from).load())
+    const BEHIND_THE_ADDRESS: usize = 8
+    let limits = int_to_ptr<[usize; 3]>(from +% BEHIND_THE_ADDRESS)
+    int_to_ptr<[usize; 3]>(to +% BEHIND_THE_ADDRESS).store(limits.load())
 }
 
 fn run_on_own_stack(at: usize) -> usize {

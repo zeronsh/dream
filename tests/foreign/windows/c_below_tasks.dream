@@ -1,0 +1,55 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "c" {
+    fn qsort_s(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: fn(user, view i32, view i32) -> i32,
+        user
+    )
+}
+
+fn sorted(n: i32) -> i32
+    needs Foreign
+{
+    var list = [0i32; 64]
+    for i in 0..64 { list[i] = (i as i32 * 37 + n) % 64 }
+    var steps = 0
+    qsort_s(mut list, 64, 4, |a, b| {
+        steps += 1
+        a - b
+    })
+    for i in 0..64 { if list[i] != i as i32 { return -1 } }
+    min(steps, 1)
+}
+
+fn deep(n: usize) -> usize {
+    var room = [n; 200]
+    if n > 0 { room[n % 200] = deep(n - 1) }
+    room[n % 200] + room[(n + 1) % 200] % 2
+}
+
+fn main()
+    needs Out, Foreign, Alloc, Io
+{
+    let one = Io.both(|| sorted(1), || 0)
+    Out.println("{one.0}")
+    let jobs = [3i32, 5, 7, 9, 11]
+    let done = Io.map(jobs, 5, |n| {
+        var good = 0
+        for turn in 0..40 {
+            let text = "turn {turn} of {n}"
+            good += sorted(n)
+            Io.yield()?
+            if text != "turn {turn} of {n}" { good = -1000 }
+            good += sorted(n + turn as i32)
+        }
+        good
+    }) catch { _ => return }
+    Out.println("{done:?} {sorted(2)}")
+    let depth = Io.both(|| sorted(3) as usize + deep(100), || deep(200))
+    Out.println("{depth.0 == deep(100) + 1} {depth.1 == deep(200)} {sorted(4)}")
+}
