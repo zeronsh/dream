@@ -32,7 +32,7 @@ mod words;
 mod x64;
 
 use dream_cpu::{Cpu, Feature, Features};
-use dream_ir::{Conv, FuncId, Function, Inst, Module};
+use dream_ir::{Conv, FuncId, Function, Inst, Module, verify};
 use dream_obj::{Arch, Code, Target};
 use machine::Machine;
 use mir::MFunc;
@@ -143,6 +143,9 @@ where
     };
     for &way in if masked { &[1] } else { M::ways(m, f, cx) } {
         let s = select::<M>(m, f, &m.decls[id].given, cx, way);
+        if s.fl.is_tangled && best.is_none() && failure.is_empty() {
+            verify::function(m, f).unwrap_or_else(|e| panic!("the optimizer made invalid IR of @{}: {e}", m.decls[id].name));
+        }
         let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
         match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
             Ok(a) => {
@@ -161,7 +164,7 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check, asm);
+        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check || fl.is_tangled, asm);
         let looks_outside = code.asks_system || !mf.machined.is_empty() || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Syscall(_) | Inst::Privileged(..) | Inst::CycleCount));
         Code { makes_no_texts: texts::makes_none(f), looks_outside, ..code }
     })
