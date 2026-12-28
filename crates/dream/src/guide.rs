@@ -368,13 +368,14 @@ On Linux and Windows menus are their shortcuts only and screen readers hear noth
     topic!("shaders", "programs for the graphics card", "\
 A shader is a function of Dream with `@shader.kernel(N)`, `@shader.vertex` or `@shader.fragment` (`use std.shader`). It is started by its own name and checked like a call: `gpu.run(moved.with(mut stars, ..))` runs a kernel, `gpu.draw(drawn.with(..),
 glowing.with(..), 4, copies: n)` draws. In the package `gpu` (`dream add gpu`) these are functions of `gpu.web`, for the browser, and methods of a card in `gpu.vulkan` and `gpu.metal`.
-Small arrays are the vectors: `+ - * /` go over them number by number, also with one number on a side; `v.x`, `v.xy`, `c.rgb` name parts, `[..v, 1.0]` puts one into another, `dot length normalized mix smoothstep cross reflected` are
+Small arrays are the vectors: `+ - * /` go over them number by number, or with one number; `v.x`, `v.xy`, `c.rgb` name parts, `[..v, 1.0]` puts one into another, `dot length normalized mix smoothstep cross reflected` are
 methods. `std.matrix` has matrices. They lie in buffers as on the processor.
 A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture,
-`Numbers` one of whole numbers and `Shadow` one of depths (`sample`, `texel`, `gather`, `compare`); other types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
+`Numbers` one of whole numbers and `Shadow` one of depths (`sample`, `texel`, `gather`, `compare`); other types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Any unsigned number is an index.
 An index that a buffer holds is read without a check if its type says how far it goes, a `struct LightAt` with a field `at: u32` and `invariant at < 256`, with the lights as `[[Light; 256]]` read by `lights[0][near.at]`. Such an item is one integer of at most 32 bits, and 0 fulfils its
 `invariant`; it is checked or proved where it is built.
 A cell that is masked needs no overflow check: a few of `cells[i] & 1` are added up without one.
+A division stays in its loop: divide by the size of a picture before it.
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
 A struct with a field for each texture draws into several at once (`draw_all`), `[u32; 4]` into whole numbers; a field `far: shader.Depth` sets the depth. `Flat` hands on an `f32` that is not blended between the corners.
 Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.
@@ -383,7 +384,7 @@ apart: `out.put(k.run, x)`, `out.put(k.run * 4 + i, x)` with `i < 4`. `sorted` a
 its cell: `put(cell, out, x)`, where `counts` holds how many items a cell has and counts down to 0. No step sees half of another, and
 `Group.of(i, n)` runs the same kernel on the processor.
 Overflow, bad indices and `panic` stop a shader, and the program panics with the place. Nothing is said, and the pixel stays as it was, by vertex functions in browsers, by fragment functions that may give None and, built with `-O`, by
-all fragment functions in browsers and by all that draws on Metal. What a card cannot do (texts, services, allocation) is an error at compile time.", [
+all fragment functions in browsers and by all that draws on Metal. Texts, services and allocation are errors at compile time.", [
         ("use gpu.web as gpu", "gpu.vulkan and gpu.metal have the same as methods"),
         ("away.dot(away)", "a method of arrays"),
         ("stars[c.instance]", "a u32 is an index as it is"),
