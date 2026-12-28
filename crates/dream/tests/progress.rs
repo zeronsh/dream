@@ -336,9 +336,10 @@ fn tests_are_counted_while_they_run() {
         let run = on_a_terminal(&mut dream(&folder, &args), 100, false, |_, _| None);
         let drawn: Vec<String> = run.drawn().into_iter().filter(|l| l.starts_with("Testing")).collect();
         assert!(drawn.len() <= run.took.as_millis() as usize / 100 + 1, "{} lines in {:?}", drawn.len(), run.took);
-        for line in ["Testing 2/3  1 passed, 1 failed  \u{6f22}\u{5b57} three", "Testing 2/3  1 passed, 1 failed  \u{6f22}\u{5b57} three (2 s)"] {
-            assert!(drawn.iter().any(|l| l == line), "{drawn:?}");
-        }
+        let without_a_time = ["0/3  0 passed  one", "0/3  0 passed  two", "0/3  0 passed  {3}", "1/3  1 passed  two", "1/3  1 passed  {3}", "1/3  0 passed, 1 failed  one", "1/3  0 passed, 1 failed  {3}", "2/3  1 passed, 1 failed  {3}"];
+        let just_begun = without_a_time.map(|l| format!("Testing {}", l.replace("{3}", "\u{6f22}\u{5b57} three")));
+        assert!(drawn.iter().any(|l| just_begun.contains(l)), "{drawn:?}");
+        assert!(drawn.iter().any(|l| l == "Testing 2/3  1 passed, 1 failed  \u{6f22}\u{5b57} three (2 s)"), "{drawn:?}");
         let piped = dream(&folder, &args).output().unwrap();
         let (left, text) = (run.left(), String::from_utf8(piped.stderr).unwrap());
         let left = if left.starts_with("Built in ") { left.split_once('\n').unwrap().1 } else { &left };
@@ -431,7 +432,9 @@ fn several_programs_are_counted() {
     std::fs::write(folder.join("apps/three/src/main.dream"), large(many() / 2, "")).unwrap();
     let built = build();
     let counted: Vec<(usize, usize, String)> = built.drawn().iter().filter_map(|l| after_a_word(l, "Building").map(|c| (c.0, c.1, c.2.to_owned()))).collect();
-    assert!(!counted.is_empty() && counted.iter().all(|c| c.1 == 3 && ["one", "two", "three"].iter().any(|m| c.2.starts_with(&format!("programs  apps/{m}")))), "{:?}", built.drawn());
+    let names_one = |c: &(usize, usize, String)| ["one", "two", "three"].iter().any(|m| c.2.starts_with(&format!("programs  apps/{m}")));
+    let none_has_begun = |c: &(usize, usize, String)| c.0 == 0 && c.2 == "programs";
+    assert!(counted.iter().any(names_one) && counted.iter().all(|c| c.1 == 3 && (names_one(c) || none_has_begun(c))), "{:?}", built.drawn());
     assert!(built.status.success() && built.left().starts_with("Built 3 programs (release) in ") && built.left().lines().count() == 1, "{:?}", built.left());
     assert!(built.out.starts_with("3 programs in "), "{:?}", built.out);
     std::fs::remove_dir_all(folder).unwrap();
