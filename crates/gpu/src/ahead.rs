@@ -925,7 +925,7 @@ pub fn write_out_what_asks(f: &mut Function) -> bool {
     unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT) | is_turned
 }
 
-pub fn ask_before_loops(f: &mut Function) {
+pub fn ask_before_loops(f: &mut Function, meets: &impl Fn(&Inst) -> bool) {
     let mut k = Known::default();
     if k.cfg(f).1.loops.is_empty() {
         return;
@@ -935,18 +935,18 @@ pub fn ask_before_loops(f: &mut Function) {
     let tops: Vec<LoopId> = n.loops.loops.ids().filter(|l| n.loops.loops[*l].parent.is_none()).collect();
     for l in tops {
         let found = chosen(f, &n, l);
-        ask(f, &n, found);
+        ask(f, &n, found, meets);
     }
     let mut k = Known::default();
     let n = k.take(f);
     let innermost: Vec<LoopId> = n.shape.iter_enumerated().filter(|(_, s)| s.as_ref().is_some_and(|s| s.innermost)).map(|(l, _)| l).collect();
     for l in innermost {
         let found = plan(f, &n, l, true).map(|p| (l, p));
-        ask(f, &n, found);
+        ask(f, &n, found, meets);
     }
 }
 
-fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>) {
+fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>, meets: &impl Fn(&Inst) -> bool) {
     for (l, p) in found {
         let shape = n.shape[l].as_ref().unwrap();
         if f.blocks[shape.pre].cold || f.blocks[shape.header].cold {
@@ -954,6 +954,12 @@ fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan
         }
         let pre = shape.pre;
         f.blocks[pre].insts.extend(p.emitted);
+        if n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts).any(|i| meets(&f.insts[*i].op)) {
+            let same = same_for_all(f, n);
+            if !p.needs.iter().all(|(v, _)| same[v.0 as usize]) {
+                continue;
+            }
+        }
         if !p.needs.is_empty() {
             let fits = holds_all(f, pre, &p.needs);
             in_two_versions(f, n, l, fits);

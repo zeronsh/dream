@@ -3,7 +3,7 @@ use crate::near;
 use crate::shader::{Access, Input};
 use dream_base::{FxHashMap, FxHashSet, IndexVec, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{BinOp, Block, Builder, Callee, Def, FuncId, Function, Inst, InstId, Mem, Module, Param, Target, Term, Type, Value};
+use dream_ir::{BinOp, Block, Builder, Callee, Def, FuncDecl, FuncId, Function, Inst, InstId, Mem, Module, Param, Target, Term, Type, Value};
 
 pub const MEET: &str = "gpu.meet";
 pub const MEET_FAR: &str = "gpu.meet_far";
@@ -24,8 +24,12 @@ pub fn rooms(m: &Module, f: &Function) -> Vec<Value> {
     f.blocks.iter().flat_map(|b| &b.insts).filter(|i| calls(m, &f.insts[**i].op, ROOM)).map(|i| f.insts[*i].first).collect()
 }
 
+pub fn is_meeting(decls: &IndexVec<FuncId, FuncDecl>, op: &Inst) -> bool {
+    matches!(op, Inst::Call(Callee::Func(g), _) if matches!(decls[*g].name.as_str(), MEET | MEET_FAR))
+}
+
 pub fn meets(m: &Module, f: &Function) -> bool {
-    f.blocks.iter().flat_map(|b| &b.insts).any(|i| calls(m, &f.insts[*i].op, MEET) || calls(m, &f.insts[*i].op, MEET_FAR))
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| is_meeting(&m.decls, &f.insts[*i].op))
 }
 
 fn wrong<T>(message: impl Into<String>, span: Span) -> Result<T, Refusal> {

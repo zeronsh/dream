@@ -345,7 +345,8 @@ pub fn simplified(m: &mut Module) {
     if m.bodies.iter_mut().flatten().fold(false, |any, f| row::ask_once_for_a_row(f) | any) {
         optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }
-    m.bodies.iter_mut().flatten().for_each(ahead::ask_before_loops);
+    let decls = &m.decls;
+    m.bodies.iter_mut().flatten().for_each(|f| ahead::ask_before_loops(f, &|op| meet::is_meeting(decls, op)));
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     m.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, false));
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);

@@ -1,0 +1,19 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(2)
+fn dealt(group: Group<2>, values: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| k.index + 119)
+    for _ in 0u32..3 {
+        let (before, _) = group.scan(own, 0, |a, b| a.max(b))
+        let _ = group.tally<2>(|k, tally| tally.add(before.at(k), 0))
+        let _ = group.packed<u32, 1>(2, |j| values[j], |x| x == 0).count
+    }
+    let _ = group.deal<u32, 4>(|k, out| out.put(k.index, own.at(k)))
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{dealt.code().code.len > 0}")
+}

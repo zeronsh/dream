@@ -156,6 +156,15 @@ fn a_loop_is_made_for_each_number_of_turns_that_is_known() {
 }
 
 #[test]
+fn a_loop_in_which_lanes_meet_stands_once_for_all_of_them() {
+    let dir = folder("lanes", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("lanes.dream"), include_str!("data/lanes.dream")).unwrap();
+    for target in ["x86_64-linux", "x86_64-windows", "aarch64-macos"] {
+        good(dream(&dir, &["build", "-O", "--accept-assume", &format!("--target={target}"), "lanes.dream", "-o", target]), target);
+    }
+}
+
+#[test]
 fn counters_that_one_lane_alone_raises_are_no_atomics() {
     const VOTES: u16 = 339;
     let dir = folder("raised", &repository().join("tests/foreign/linux"));
