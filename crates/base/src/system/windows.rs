@@ -421,6 +421,16 @@ impl Faults {
     }
 }
 
+pub fn is_own(_: &File) -> bool {
+    true
+}
+pub fn make_own_folder(path: &Path) -> Result<()> {
+    std::fs::create_dir_all(path)
+}
+pub fn new_own_file(path: &Path) -> Result<File> {
+    File::create(path)
+}
+
 impl Facts {
     pub fn of(path: &Path) -> Result<Facts> {
         const ONLY_FACTS: u32 = 0x80;

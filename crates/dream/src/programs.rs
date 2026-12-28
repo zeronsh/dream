@@ -1,5 +1,5 @@
 use crate::cli::Options;
-use crate::driver::{Built, Whole, cache_of, folder_of};
+use crate::driver::{Built, Whole, folder_of, store_of};
 use crate::modules::{Loaded, Stamp, imports};
 use crate::space::Merged;
 use crate::timing::Timings;
@@ -8,7 +8,7 @@ use dream_base::packages::Reach;
 use dream_base::progress::{Busy, Counter, Work, counted};
 use dream_base::system::{FORKS, leave};
 use dream_ast::Sheet;
-use dream_base::{BitSet, FileId, FxHashMap, FxHashSet, SourceMap, StableHasher, Symbol, par};
+use dream_base::{BitSet, FileId, FxHashMap, FxHashSet, SourceMap, StrongHasher, Symbol, par};
 use dream_obj::Os;
 use dream_package::{Part, Workspace};
 use dream_sema::PROOF;
@@ -117,7 +117,7 @@ impl Programs<'_> {
             let jobs = self.jobs(program, sources, &asts);
             (asts, jobs)
         });
-        let store = || Some(Store::open(cache_of(self.o, &self.merged.space.root)?.join("store"), dream_store::compiler_identity()?));
+        let store = || store_of(self.o, &self.merged.space.root);
         let known = store();
         let recorded = |j: &Job| known.as_ref()?.get(j.key?).map(<[u8]>::to_vec);
         let is_current = |j: &Job| j.output.is_file() && recorded(j) == Some(bytes_of(&j.made()));
@@ -175,14 +175,14 @@ impl Programs<'_> {
         }).collect();
         let texts: Vec<(u64, u64, usize)> = par::par_map(asts.len(), 16, |i| {
             let Some(f) = sources.files.get(asts[i].file.0.0 as usize) else { return (0, 0, 0) };
-            let h = StableHasher::default().bytes(f.path.as_os_str().as_encoded_bytes()).str(&f.module).str(&f.text).finish();
+            let h = StrongHasher::default().bytes(f.path.as_os_str().as_encoded_bytes()).str(&f.module).str(&f.text).finish();
             (h.0, h.1, f.text.len())
         });
         let reached = Reached::new(sources, asts, &parts.iter().map(|p| p.2).collect::<Vec<_>>());
         parts.into_iter().zip(reached.files).map(|((p, main, _), (files, order))| {
             let output = output(self.o, &self.merged.space, p);
             let o = Options { inputs: vec![self.merged.space.root.join(&p.file)], output: Some(output.clone()), ..self.o.clone() };
-            let mut h = StableHasher::default();
+            let mut h = StrongHasher::default();
             files.iter().for_each(|f| _ = h.u64(texts[f].0).u64(texts[f].1));
             for s in foreign::stamps(&o, &sheets(asts, &files)) {
                 h.bytes(&fingerprint::bytes_of(&s));
@@ -268,7 +268,7 @@ fn sheets(asts: &[Sheet], files: &BitSet) -> Vec<Sheet> {
 
 fn build_one(j: &Job, program: &mut Program, all_sources: &SourceMap, asts: &[Sheet], all: &Programs) -> i32 {
     let mut timings = Timings::start(false);
-    let store = cache_of(all.o, &all.merged.space.root).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
+    let store = store_of(all.o, &all.merged.space.root);
     let made = (|| {
         let mut sources = all_sources.clone();
         let own: FxHashSet<u32> = j.files.iter().map(|f| asts[f].file.0.0).collect();

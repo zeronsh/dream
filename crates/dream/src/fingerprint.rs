@@ -2,7 +2,7 @@ use crate::cli::{Command, Engine, Options};
 use crate::diagnostics::{self, Shown};
 use crate::process;
 use crate::modules::{FileState, Stamp};
-use dream_base::{Hash128, StableHasher};
+use dream_base::{Hash128, StrongHasher};
 use dream_obj::Target;
 use dream_store::{Kind, Store, key};
 use std::ffi::OsStr;
@@ -18,7 +18,7 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
         builds_each: _, inputs: _, output: _, target_given: _, line: _, crash: _, program_args: _, remark: _, trace: _, limit: _, says: _, chance: _, corpus: _, emit: _, run: _, no_run: _, jobs: _, time: _, again: _, commit: _, folder: _,
         check_only: _, words: _, search: _, range: _, shape: _, tokens_only: _, cache: _, diagnostics: _, color: _, progress: _,
     } = o;
-    let mut h = StableHasher::default();
+    let mut h = StrongHasher::default();
     h.str(cpu.as_str()).str(target.name()).u64(if *command == Command::Fix { Command::Check } else { *command } as u64).u64(*engine as u64).u64(debug_info.map_or(2, |d| d as u64));
     let chosen = [strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, locked, accept, of_packages, exports_of_std];
     h.u64(chosen.iter().fold(0, |all, is_chosen| all << 1 | **is_chosen as u64));

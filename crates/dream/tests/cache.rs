@@ -157,32 +157,191 @@ fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_i
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+const PIECES: usize = 40;
+
+fn pieces(changed: usize, by: u64) -> String {
+    let one = |i: usize| format!("fn piece_{i}(n: u64) -> u64 {{\n    var sum = {}u64\n    for k in 0..n % 1000 {{ sum = sum % 1000003 * {} + k }}\n    sum\n}}\n", if i == changed { by } else { 0 }, i + 3);
+    let calls: String = (0..PIECES).map(|i| format!("    sum = sum % 1000003 + piece_{i}(n + {i})\n")).collect();
+    format!("{}fn main() needs Out {{\n    var sum = 0u64\n    let n = 77u64\n{calls}    Out.println(\"{{sum}}\")\n}}\n", (0..PIECES).map(one).collect::<String>())
+}
+
+struct Trees {
+    root: PathBuf,
+}
+
+impl Trees {
+    fn new(name: &str) -> Trees {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        Trees { root }
+    }
+    fn write(&self, tree: &str, text: &str) {
+        std::fs::create_dir_all(self.root.join(tree)).unwrap();
+        std::fs::write(self.root.join(tree).join("main.dream"), text).unwrap();
+    }
+    fn build(&self, tree: &str, how: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+        c.args(["build", "main.dream", "-o", "program"]).args(how).current_dir(self.root.join(tree)).env("XDG_CACHE_HOME", self.root.join("cache"));
+        c
+    }
+    fn built(&self, tree: &str, how: &[&str]) -> (Vec<u8>, String) {
+        let run = self.build(tree, how).output().unwrap();
+        let said = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "{tree} {how:?}: {said}");
+        (std::fs::read(self.root.join(tree).join("program")).unwrap(), said)
+    }
+    fn store(&self) -> PathBuf {
+        let all: Vec<PathBuf> = std::fs::read_dir(self.root.join("cache/dream/store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_none()).collect();
+        assert_eq!(all.len(), 1, "one compiler has one store: {all:?}");
+        all.into_iter().next().unwrap()
+    }
+    fn size(&self) -> u64 {
+        std::fs::metadata(self.store()).unwrap().len()
+    }
+}
+
+#[test]
+fn what_one_tree_has_built_another_does_not_build_again() {
+    let t = Trees::new("two-trees");
+    let text = pieces(0, 1);
+    ["one", "two", "three"].iter().for_each(|tree| t.write(tree, &text));
+    let first = t.built("one", &["--release"]).0;
+    let after_the_first = t.size();
+    assert!(!t.root.join("one/.dream/store").exists());
+    assert!(t.built("two", &["--release"]).0 == first);
+    let of_the_second = t.size() - after_the_first;
+    assert!(of_the_second * 10 < after_the_first, "the first tree keeps {after_the_first} bytes, the second {of_the_second} more");
+    assert!(t.built("three", &["--release", "--no-cache"]).0 == first);
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn two_trees_that_build_at_once_from_one_store_never_mix() {
+    let t = Trees::new("trees-at-once");
+    let trees: Vec<String> = (0..6).map(|i| format!("tree{i}")).collect();
+    for round in 0..4 {
+        std::thread::scope(|scope| {
+            for (i, tree) in trees.iter().enumerate() {
+                let t = &t;
+                scope.spawn(move || {
+                    t.write(tree, &pieces(round * 3 + i % 3, (round + i / 2) as u64));
+                    let how = if i % 2 == 0 { "--release" } else { "--debug" };
+                    let kept = t.built(tree, &[how]).0;
+                    assert!(kept == t.built(tree, &[how, "--no-cache"]).0, "round {round} of {tree}");
+                });
+            }
+        });
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn a_build_that_is_stopped_in_the_middle_leaves_nothing_wrong_to_others() {
+    let t = Trees::new("stopped");
+    for round in 0..24 {
+        let text = pieces(round % PIECES, round as u64 + 1);
+        ["stopped", "whole"].iter().for_each(|tree| t.write(tree, &text));
+        let mut child = t.build("stopped", &["--release"]).stderr(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(round as u64 * 5));
+        let _ = child.kill();
+        child.wait().unwrap();
+        if round % 3 == 2 {
+            assert!(t.built("whole", &["--release"]).0 == t.built("whole", &["--release", "--no-cache"]).0, "round {round}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn a_store_that_was_damaged_is_never_believed() {
+    let t = Trees::new("damaged");
+    t.write("one", &pieces(0, 1));
+    let right = t.built("one", &["--release"]).0;
+    let store = t.store();
+    let intact = std::fs::read(&store).unwrap();
+    for round in 0..12 {
+        let mut bytes = intact.clone();
+        let step = 97 + round * 131;
+        match round % 3 {
+            0 => bytes.iter_mut().skip(4096 + round).step_by(step).for_each(|b| *b ^= 0x10),
+            1 => bytes.truncate(intact.len() * round / 12),
+            _ => bytes[4096..].iter_mut().skip(step).step_by(4099).for_each(|b| *b = 0),
+        }
+        std::fs::write(&store, &bytes).unwrap();
+        t.write(&format!("tree{round}"), &pieces(0, 1));
+        assert!(t.built(&format!("tree{round}"), &["--release"]).0 == right, "round {round}");
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_full_disk_stops_no_build() {
+    const SCRIPT: &str = "mount -t tmpfs -o size=$SIZE none cache || exit 99
+        for i in 0 1 2; do (cd tree$i && $DREAM build --release main.dream -o program) || exit 1; done";
+    let t = Trees::new("full-disk");
+    std::fs::create_dir_all(t.root.join("cache")).unwrap();
+    for i in 0..3 {
+        t.write(&format!("tree{i}"), &pieces(i, 9));
+    }
+    let run = |size: &str| Command::new("unshare").args(["-rm", "sh", "-c", SCRIPT]).current_dir(&t.root).env("SIZE", size).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("XDG_CACHE_HOME", t.root.join("cache")).output();
+    for size in ["4k", "8k", "16k", "64k", "256k"] {
+        match run(size) {
+            Ok(o) if o.status.success() => {}
+            Ok(o) if o.status.code() == Some(1) => panic!("{size}: {}", String::from_utf8_lossy(&o.stderr)),
+            _ => {
+                println!("SKIPPED: this machine lets nobody mount a small disk with `unshare`");
+                return;
+            }
+        }
+        for i in 0..3 {
+            let tree = format!("tree{i}");
+            let made = std::fs::read(t.root.join(&tree).join("program")).unwrap();
+            assert!(made == t.built(&tree, &["--release", "--no-cache"]).0, "{size} {tree}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
 #[test]
 #[cfg(unix)]
 fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
     use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("closed-cache");
-    let cache = dir.join(".dream");
-    let _ = std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o755));
+    let (own, of_user) = (dir.join(".dream"), dir.join("cache/dream/store"));
+    let mode = |path: &Path, mode: u32| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    let open_again = || [&own, &of_user].into_iter().filter(|d| d.exists()).for_each(|d| mode(d, 0o755));
+    open_again();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dream = |how: &[&str], n: i64| {
         std::fs::write(dir.join("main.dream"), format!("fn main() needs Out {{ Out.println(\"{{{n} + 1}}\") }}\n\ntest \"a\" {{ assert {n} > 0 }}\n")).unwrap();
         std::thread::sleep(SETTLED);
-        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").current_dir(&dir).output().unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").current_dir(&dir).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
         assert!(run.status.success(), "{how:?}: {}", String::from_utf8_lossy(&run.stderr));
         String::from_utf8_lossy(&run.stderr).into_owned()
     };
     dream(&["run"], 1);
     dream(&["test"], 1);
-    std::fs::set_permissions(cache.join("store"), PermissionsExt::from_mode(0)).unwrap();
-    assert!(["run", "test"].iter().all(|how| !dream(&[how], 2).contains("cannot write")));
-    std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o555)).unwrap();
-    std::fs::set_permissions(cache.join("store"), PermissionsExt::from_mode(0o444)).unwrap();
-    let is_everybody = std::fs::write(cache.join("tried"), "").is_ok();
-    let said = dream(&["build", "-o", "program"], 3);
-    assert!(is_everybody || said.contains("nothing is kept for the next build: cannot write "), "{said}");
-    std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(!own.join("store").exists());
+    let store = std::fs::read_dir(&of_user).unwrap().next().unwrap().unwrap().path();
+    for closed in [0, 0o444, 0o666] {
+        mode(&store, closed);
+        assert!(["run", "test"].iter().all(|how| !dream(&[how], 2 + closed as i64).contains("cannot write")));
+        assert_eq!(std::fs::metadata(&store).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    mode(&store, 0o444);
+    mode(&of_user, 0o555);
+    let is_everybody = std::fs::write(of_user.join("tried"), "").is_ok();
+    assert!(!dream(&["build", "-o", "program"], 3).contains("cannot write"));
+    assert!(is_everybody || own.join("store").exists());
+    if !is_everybody {
+        mode(&own.join("store"), 0o444);
+        mode(&own, 0o555);
+        let said = dream(&["build", "-o", "program"], 4);
+        assert!(said.contains("nothing is kept for the next build: cannot write "), "{said}");
+    }
+    open_again();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

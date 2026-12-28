@@ -6,7 +6,7 @@ use crate::modules::{Loaded, imports};
 use crate::{EXIT_FAILURE, process, programs};
 use dream_base::package::modules_below;
 use dream_ast::Sheet;
-use dream_base::{Diag, Hash128, SourceMap, StableHasher};
+use dream_base::{Diag, Hash128, SourceMap, StableHasher, StrongHasher};
 use dream_base::packages::{Reach, Worlds, global_of_program};
 use dream_cpu::CpuName;
 use dream_obj::Target;
@@ -45,7 +45,7 @@ fn sources_of(space: &Workspace, p: &Part) -> PathBuf {
 
 impl Merged {
     pub fn with_parts(&self, key: Hash128) -> Hash128 {
-        let mut h = StableHasher::default();
+        let mut h = StrongHasher::default();
         h.hash(key);
         self.parts.iter().for_each(|p| _ = h.str(&p.file));
         h.finish()
@@ -585,7 +585,7 @@ fn stands_alone() -> bool {
 
 pub fn with_what_is_noted(o: &Options, project: &Project, key: Hash128) -> Hash128 {
     let Some(file) = project.part().filter(|_| stands_alone() && project.merged().is_none()) else { return key };
-    let mut h = StableHasher::default();
+    let mut h = StrongHasher::default();
     h.hash(key);
     Apart::read(&folder_of(o, project.home())).lines.iter().filter(|l| l.strip_prefix(&file[..]).is_some_and(|rest| rest.is_empty() || rest == TESTS)).for_each(|l| _ = h.str(l));
     h.finish()

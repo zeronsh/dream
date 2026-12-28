@@ -1,16 +1,21 @@
 use crate::file::{self, Commit, HEADER_SIZE, Segment};
-use dream_base::system::{Facts, Positioned};
+use dream_base::system::{Facts, Positioned, is_own, make_own_folder, new_own_file};
 use dream_base::{FxHashSet, Hash128, Mapping};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, IoSlice, Result, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 const SHARDS: usize = 16;
 const DEFAULT_LIMIT: u64 = 256 << 20;
 const BLOCK: usize = 256 << 10;
 const NEW_SEGMENT_SHARE: u64 = 2;
+const MOST_OF_OTHERS: u64 = 256 << 20;
+const KEPT_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const WRITTEN_WITHIN: Duration = Duration::from_secs(60 * 60);
+const UNFINISHED: &str = "new";
 
 struct Snapshot {
     file: File,
@@ -62,6 +67,7 @@ pub struct Store {
     path: PathBuf,
     identity: Hash128,
     limit: u64,
+    new_file: fn(&Path) -> Result<File>,
     snapshot: Option<Snapshot>,
     used: Vec<AtomicU64>,
     pending: [Mutex<Pending>; SHARDS],
@@ -77,7 +83,22 @@ impl Store {
         let snapshot = Snapshot::open(&path, identity);
         let tracked = snapshot.as_ref().map_or(0, |s| if s.commit.end > limit / 2 { s.commit.end } else { 0 });
         let used = (0..tracked.div_ceil(file::ALIGN * 64)).map(|_| AtomicU64::new(0)).collect();
-        Store { path, identity, limit, snapshot, used, pending: Default::default() }
+        Store { path, identity, limit, new_file: |path| File::create(path), snapshot, used, pending: Default::default() }
+    }
+
+    pub fn of_user(folder: &Path, identity: Hash128) -> Option<Store> {
+        let path = folder.join(format!("{identity:?}"));
+        let found = Store::open(&path, identity);
+        let found = if found.is_own() {
+            found
+        } else {
+            begin(folder, &path, identity).ok()?;
+            Some(Store::open(path, identity)).filter(Store::is_own)?
+        };
+        Some(Store { new_file: new_own_file, ..found })
+    }
+    fn is_own(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| is_own(&s.file))
     }
 
     pub fn get(&self, key: Hash128) -> Option<&[u8]> {
@@ -113,7 +134,7 @@ impl Store {
     }
 
     pub fn commit(self) -> Result<()> {
-        let Store { path, identity, limit, snapshot, used, pending } = self;
+        let Store { path, identity, limit, new_file, snapshot, used, pending } = self;
         let pending = pending.map(|p| p.into_inner().unwrap());
         if pending.iter().all(|p| p.entries.is_empty()) {
             return Ok(());
@@ -122,7 +143,7 @@ impl Store {
             Some(s) => s.file.try_clone()?,
             None => match OpenOptions::new().read(true).write(true).open(&path) {
                 Ok(file) => file,
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return replace(&path, identity, None, &[], &pending, limit),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return replace(&path, new_file, identity, None, &[], &pending, limit),
                 Err(e) => return Err(e),
             },
         };
@@ -135,12 +156,12 @@ impl Store {
             Some(unchanged) => unchanged,
             None => match Snapshot::load(file.try_clone()?, identity) {
                 Some(newer) => newer,
-                None => return replace(&path, identity, None, &[], &pending, limit),
+                None => return replace(&path, new_file, identity, None, &[], &pending, limit),
             },
         };
         let added: u64 = pending.iter().map(|p| p.size).sum();
         if current.commit.end + added > limit.max(current.commit.floor * 2) {
-            return replace(&path, identity, Some(&current), &used, &pending, limit);
+            return replace(&path, new_file, identity, Some(&current), &used, &pending, limit);
         }
         append(&current, &pending)
     }
@@ -191,7 +212,43 @@ fn append(current: &Snapshot, pending: &[Pending]) -> Result<()> {
     current.file.write_all_at(&commit.encode(), commit.slot())
 }
 
-fn replace(path: &Path, identity: Hash128, old: Option<&Snapshot>, used: &[AtomicU64], pending: &[Pending], limit: u64) -> Result<()> {
+fn begin(folder: &Path, path: &Path, identity: Hash128) -> Result<()> {
+    make_own_folder(folder)?;
+    sweep(folder, path);
+    if Store::open(path, identity).is_own() {
+        return Ok(());
+    }
+    let mut empty = vec![];
+    Segment::append(&mut empty, 0, &[]);
+    let end = HEADER_SIZE + empty.len() as u64;
+    let header = file::new_header(identity, Commit { sequence: 1, end, root: HEADER_SIZE, floor: end });
+    let temporary = unfinished(path);
+    write_blocks(&new_own_file(&temporary)?, 0, &[&header, &empty])?;
+    if std::fs::hard_link(&temporary, path).is_ok() || Store::open(path, identity).is_own() { std::fs::remove_file(&temporary) } else { std::fs::rename(&temporary, path) }
+}
+
+fn sweep(folder: &Path, own: &Path) {
+    let unused = |modified: SystemTime| modified.elapsed().unwrap_or_default();
+    let mut others: Vec<(Duration, u64, PathBuf)> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.path() != own).filter_map(|e| {
+        let m = e.metadata().ok().filter(|m| m.is_file())?;
+        Some((unused(m.modified().ok()?), m.len(), e.path()))
+    }).collect();
+    others.sort_unstable();
+    let mut size = 0;
+    for (unused, len, path) in others {
+        size += len;
+        if unused > KEPT_UNUSED || size > MOST_OF_OTHERS || path.extension().is_some_and(|e| e == UNFINISHED) && unused > WRITTEN_WITHIN {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn unfinished(path: &Path) -> PathBuf {
+    static BEGUN: AtomicU64 = AtomicU64::new(0);
+    path.with_extension(format!("{}-{}.{UNFINISHED}", std::process::id(), BEGUN.fetch_add(1, Ordering::Relaxed)))
+}
+
+fn replace(path: &Path, new_file: fn(&Path) -> Result<File>, identity: Hash128, old: Option<&Snapshot>, used: &[AtomicU64], pending: &[Pending], limit: u64) -> Result<()> {
     let (mut blocks, mut entries, kept_start) = lay_out(pending, HEADER_SIZE);
     let mut fresh: FxHashSet<Hash128> = pending.iter().flat_map(|p| p.keys.iter().copied()).collect();
     let mut kept = vec![];
@@ -223,8 +280,8 @@ fn replace(path: &Path, identity: Hash128, old: Option<&Snapshot>, used: &[Atomi
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temporary = path.with_extension(format!("{}.new", std::process::id()));
-    write_blocks(&File::create(&temporary)?, 0, &blocks)?;
+    let temporary = unfinished(path);
+    write_blocks(&new_file(&temporary)?, 0, &blocks)?;
     std::fs::rename(&temporary, path)
 }
 
@@ -378,5 +435,72 @@ mod tests {
         let s = Store::with_limit(dir.0.join("store"), Hash128(1, 2), limit);
         assert_eq!(s.get(key(1199)), Some(&[199u8; 5000][..]));
         assert_eq!(s.get(key(1000)), None);
+    }
+
+    #[test]
+    fn many_begin_the_store_of_a_user_at_once() {
+        for round in 0..20 {
+            let dir = Dir::new(&format!("begin{round}"));
+            std::thread::scope(|scope| {
+                for t in 0..8 {
+                    let dir = &dir;
+                    scope.spawn(move || {
+                        let s = Store::of_user(&dir.0, Hash128(1, 2)).unwrap();
+                        s.put(key(t), &payload(t));
+                        s.commit().unwrap();
+                    });
+                }
+            });
+            let s = Store::of_user(&dir.0, Hash128(1, 2)).unwrap();
+            assert!((0..8).all(|t| s.get(key(t)) == Some(&payload(t)[..])));
+            assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn compilers_of_a_user_keep_what_they_know_side_by_side() {
+        let dir = Dir::new("compilers");
+        let of = |compiler: u64| Store::of_user(&dir.0, Hash128(1, compiler)).unwrap();
+        for compiler in 0..3 {
+            let s = of(compiler);
+            assert_eq!(s.get(key(1)), None);
+            s.put(key(1), &payload(compiler + 5));
+            s.commit().unwrap();
+        }
+        assert!((0..3).all(|c| of(c).get(key(1)) == Some(&payload(c + 5)[..])));
+        let long_ago = SystemTime::now() - KEPT_UNUSED - WRITTEN_WITHIN;
+        let age = |path: &Path| File::options().write(true).open(path).unwrap().set_modified(long_ago).unwrap();
+        age(of(1).path());
+        std::fs::write(dir.0.join("1.new"), "left by a build that was stopped").unwrap();
+        age(&dir.0.join("1.new"));
+        std::fs::write(dir.0.join("2.new"), "still being written").unwrap();
+        of(3);
+        let mut left: Vec<PathBuf> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().path()).collect();
+        left.sort_unstable();
+        let mut expected = vec![of(0).path().to_owned(), of(2).path().to_owned(), of(3).path().to_owned(), dir.0.join("2.new")];
+        expected.sort_unstable();
+        assert_eq!(left, expected);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn what_others_may_write_is_not_believed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("others");
+        let of_user = || Store::of_user(&dir.0, Hash128(1, 2)).unwrap();
+        let s = of_user();
+        s.put(key(1), b"own");
+        let path = s.path().to_owned();
+        s.commit().unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&path), mode(&dir.0)), (0o600, 0o700));
+        assert_eq!(of_user().get(key(1)), Some(&b"own"[..]));
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o666)).unwrap();
+        let s = of_user();
+        assert_eq!(s.get(key(1)), None);
+        s.put(key(2), b"after");
+        s.commit().unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(of_user().get(key(2)), Some(&b"after"[..]));
     }
 }

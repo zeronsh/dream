@@ -85,7 +85,7 @@ impl Tables {
         let library = Library::std().ok()?;
         let project = Project::locate(o).ok()?;
         let files = project.files(o).ok()?;
-        let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
+        let store = project.store(o);
         let library = if project.reads_std(o) { Library::default() } else { library };
         let own = library.loaded.asts.len();
         let names = Box::leak(Box::new(library.names));

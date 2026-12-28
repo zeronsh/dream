@@ -615,6 +615,8 @@ fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
     c
 }
 
+const OF_USER: &str = "";
+
 fn build(dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
     build_with(command(&COMPILER, dir, &[]), dir, how, cache, output)
 }
@@ -622,7 +624,8 @@ fn build(dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
 fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
     let path = dir.join(output);
     let mut args = how.to_vec();
-    args.extend(["main.dream", cache, "--time"]);
+    args.extend(["main.dream", "--time"]);
+    args.extend(Some(cache).filter(|c| *c != OF_USER));
     if how[0] != "check" {
         args.extend(["-o", output]);
     }
@@ -730,9 +733,14 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 std::fs::write(copy.join("how"), how.join(" ")).unwrap();
             }
             let asked = (seed * steps + step) as u64;
+            let compiler = || {
+                let mut compiler = command(&COMPILER, &dir, &[]);
+                compiler.env("XDG_CACHE_HOME", root.join("of_all"));
+                compiler
+            };
             let incremental = || {
                 let compiler = || {
-                    let mut compiler = command(&COMPILER, &dir, &[]);
+                    let mut compiler = compiler();
                     compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
                     match seed % 4 {
                         1 => _ = compiler.env("DREAM_REFRESH", "always"),
@@ -741,7 +749,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                     }
                     compiler
                 };
-                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true, asked) } else { build_with(compiler(), &dir, how, "--cache=store", "program") };
+                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true, asked) } else { build_with(compiler(), &dir, how, if seed % 3 == 0 { "--cache=store" } else { OF_USER }, "program") };
                 if seed % 4 == 1 || cfg!(windows) && seed % 4 != 2 {
                     wait_for_new_states(&dir);
                 }
@@ -749,7 +757,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             };
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
-                let clean = if how == EDITOR { seen_in_the_editor(|| command(&COMPILER, &dir, &[]), &dir, &now, false, asked) } else { build(&dir, how, "--no-cache", "clean") };
+                let clean = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, false, asked) } else { build(&dir, how, "--no-cache", "clean") };
                 (clean, first.join().unwrap())
             });
             let mut first = Some(first);
@@ -779,6 +787,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             failed.lock().unwrap().push((first + case, why));
         }
     });
+    remove(&root.join("of_all"));
     let failed = failed.into_inner().unwrap();
     let cases: Vec<usize> = failed.iter().map(|f| f.0).collect();
     assert!(failed.is_empty(), "{name}: cases {cases:?} failed\n{}", failed.iter().map(|(case, why)| format!("case {case}: {why}\n")).collect::<String>());

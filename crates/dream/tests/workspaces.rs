@@ -61,9 +61,11 @@ impl Place {
     fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.folder.join(path)).unwrap()
     }
+    fn of_user(&self) -> PathBuf {
+        self.folder.join(".dream/of_user")
+    }
     fn dream(&self, folder: &str, args: &[&str]) -> Output {
-        let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");
-        Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(self.folder.join(folder)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("XDG_CACHE_HOME", cache).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(self.folder.join(folder)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("XDG_CACHE_HOME", self.of_user()).output().unwrap()
     }
     #[track_caller]
     fn succeeds(&self, folder: &str, args: &[&str]) -> String {
@@ -418,7 +420,7 @@ fn a_member_is_named_once_when_another_process_changes_what_was_noted() {
     }
     for _ in 0..6 {
         let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "."]).current_dir(&p.folder).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "."]).current_dir(&p.folder).env("XDG_CACHE_HOME", p.of_user()).stdout(Stdio::piped()).spawn().unwrap();
         let mut said = vec![];
         for line in BufReader::new(child.stdout.take().unwrap()).lines() {
             said.push(line.unwrap());

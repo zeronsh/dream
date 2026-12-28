@@ -249,11 +249,12 @@ fn what_the_types_of_a_module_hand_out_is_worked_out_once() {
     let directory = compiler().place().join("trusted");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
+    let store = directory.join("store");
     let spent = |types: usize| {
         let path = directory.join(format!("of_{types}.dream"));
         let each = |i: usize| format!("pub struct H{i} {{ at: ptr<u8>, next: u32? }}\n\nfn turn{i}(mut h: H{i}, by: usize) -> usize\n    requires by < 100\n{{\n    h.next = None\n    by + 1\n}}\n\n");
         std::fs::write(&path, format!("@trusted\n\nuse std.ptr\n\n{}fn main() {{}}\n", (0..types).map(each).collect::<String>())).unwrap();
-        let (done, instructions) = compiler().run_after(&["check", "-j1", "--accept-assume", path.to_str().unwrap()], || _ = std::fs::remove_dir_all(directory.join(".dream")));
+        let (done, instructions) = compiler().run_after(&["check", "-j1", "--accept-assume", "--cache", store.to_str().unwrap(), path.to_str().unwrap()], || _ = std::fs::remove_dir_all(&store));
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
         instructions
     };
@@ -543,7 +544,7 @@ fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     for how in [&["check"][..], &["build", "--debug", "-o", "program"]] {
         let build = |more: &[&str]| {
             let _ = std::fs::remove_dir_all(directory.join(".dream"));
-            pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").args(more).env("DREAM_VERIFY", "0").current_dir(&directory))
+            pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").args(more).env("DREAM_VERIFY", "0").env("XDG_CACHE_HOME", directory.join(".dream/of_user")).current_dir(&directory))
         };
         build(&[]);
         let (alone, keeps) = (build(&["--no-cache"]), build(&[]));

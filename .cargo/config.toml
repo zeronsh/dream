@@ -12,6 +12,7 @@ rustflags = ["-Crelocation-model=static"]
 
 [env]
 DREAM_WAITS_FOR_STD = "1"
+XDG_CACHE_HOME = { value = "target/cache", relative = true }
 
 [alias]
 round = "run -q -p round --"

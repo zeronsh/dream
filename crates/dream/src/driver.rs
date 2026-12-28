@@ -4,7 +4,7 @@ use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
 use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
 use crate::coverage::Coverage;
-use crate::library::{Library, WAITS_FOR_STD};
+use crate::library::{Library, WAITS_FOR_STD, cache_directory};
 use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
@@ -56,6 +56,12 @@ pub fn cache_of(o: &Options, directory: &Path) -> Option<PathBuf> {
         Cache::At(d) => Some(d.clone()),
         Cache::Off => None,
     }
+}
+
+pub fn store_of(o: &Options, directory: &Path) -> Option<Store> {
+    let identity = dream_store::compiler_identity()?;
+    let of_user = (o.cache == Cache::Project).then(cache_directory).flatten().and_then(|c| Store::of_user(&c.join("store"), identity));
+    of_user.or_else(|| Some(Store::open(cache_of(o, directory)?.join("store"), identity)))
 }
 
 pub fn folder_of(o: &Options, root: &Path) -> PathBuf {
@@ -187,6 +193,9 @@ impl Project {
     }
     pub fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
         if self.std.is_some() && o.cache == Cache::Project { None } else { cache_of(o, &self.directory) }
+    }
+    pub fn store(&self, o: &Options) -> Option<Store> {
+        self.cache_directory(o).and_then(|_| store_of(o, &self.directory))
     }
     pub fn is_of_all(&self) -> bool {
         self.merged.is_some() || self.place.is_some()
@@ -454,10 +463,10 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     if !builds_programs && matches!(o.command, Command::Build | Command::Run | Command::Test | Command::Bench) {
         check_that_no_source_is_lost(o, &project.file, &output)?;
     }
-    let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
+    let mut store = project.store(o);
     let began = now();
     let asks_for = |key: Hash128| project.merged().map_or_else(|| space::with_what_is_noted(o, &project, key), |m| m.with_parts(key));
-    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output).map(asks_for) } else { None };
+    let build_key = if project.cache_directory(o).is_some() && o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output).map(asks_for) } else { None };
     let programs_key = build_key.filter(|_| builds_programs).and_then(|_| fingerprint::build_key(asked, &project.file, asked.output.as_deref().unwrap_or(Path::new("")))).map(asks_for);
     let keys: Vec<Hash128> = build_key.into_iter().chain(programs_key).collect();
     let programs = project.merged().filter(|_| builds_programs).map(|merged| Programs { o: asked, merged });

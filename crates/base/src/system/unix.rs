@@ -1,10 +1,10 @@
 use super::{ANONYMOUS, FIXED_IF_FREE, Facts, NORESERVE, POPULATE, WITHOUT_LINKS_OR_WAITING};
 use std::ffi::{CString, OsString, c_char};
-use std::fs::{File, Metadata};
-use std::io::{Error, Result};
+use std::fs::{DirBuilder, File, Metadata};
+use std::io::{Error, ErrorKind, Result};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
@@ -23,11 +23,25 @@ const FIXED: i32 = 0x10;
 unsafe extern "C" {
     #[link_name = "fork"]
     fn fork_process() -> i32;
+    fn geteuid() -> u32;
     fn setpriority(which: i32, who: u32, priority: i32) -> i32;
     fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
     fn munmap(at: *mut u8, len: usize) -> i32;
     fn execve(program: *const c_char, args: *const *const c_char, environment: *const *const c_char) -> i32;
     fn _exit(status: i32) -> !;
+}
+
+pub fn is_own(file: &File) -> bool {
+    const OTHERS_WRITE: u32 = 0o022;
+    file.metadata().is_ok_and(|m| m.uid() == unsafe { geteuid() } && m.mode() & OTHERS_WRITE == 0)
+}
+pub fn make_own_folder(path: &Path) -> Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    let m = std::fs::metadata(path)?;
+    if m.uid() == unsafe { geteuid() } { Ok(()) } else { Err(ErrorKind::PermissionDenied.into()) }
+}
+pub fn new_own_file(path: &Path) -> Result<File> {
+    File::options().write(true).create(true).truncate(true).mode(0o600).open(path)
 }
 
 pub fn give_way() {

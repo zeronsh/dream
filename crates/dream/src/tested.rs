@@ -1,8 +1,8 @@
 use crate::cli::{Engine, Options};
-use crate::driver::cache_of;
+use crate::driver::store_of;
 use crate::modules::Stamp;
 use crate::{debugger, fingerprint, process};
-use dream_base::{BitSet, FxHashMap, Hash128, StableHasher, par::par_map};
+use dream_base::{BitSet, FxHashMap, Hash128, StrongHasher, par::par_map};
 use dream_ir::{FuncId, GlobalId, Module, Sym};
 use dream_lower::Test;
 use dream_obj::{Code, EXTERN_PREFIX, RelocTarget};
@@ -91,8 +91,8 @@ impl Reached<'_> {
     fn function(&self, f: FuncId) -> Option<Hash128> {
         *self.functions.get(f.0 as usize)?.get_or_init(|| {
             let code = self.code[f.0 as usize].as_ref()?;
-            let mut h = StableHasher::default();
-            h.bytes(&code.bytes).bytes(&code.rodata);
+            let mut h = StrongHasher::default();
+            h.bytes(&code.bytes).bytes(&code.rodata).u64(code.relocs.len() as u64);
             for r in code.relocs.iter().chain(&code.rodata_relocs) {
                 h.u64(r.offset as u64 | (r.kind as u64) << 32).u64(r.addend as u64);
                 match r.target {
@@ -109,8 +109,8 @@ impl Reached<'_> {
     fn global(&self, g: GlobalId) -> Hash128 {
         *self.globals[g.0 as usize].get_or_init(|| {
             let g = &self.module.globals[g];
-            let mut h = StableHasher::default();
-            h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64 | (g.writable as u64) << 8);
+            let mut h = StrongHasher::default();
+            h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64 | (g.writable as u64) << 8).u64(g.relocs.len() as u64);
             g.relocs.iter().for_each(|r| _ = h.u64(r.0 as u64).u64(r.2 as u64));
             h.finish()
         })
@@ -119,7 +119,7 @@ impl Reached<'_> {
         if roots.iter().any(|f| self.touching.contains(f.0 as usize)) {
             return None;
         }
-        let mut h = StableHasher::default();
+        let mut h = StrongHasher::default();
         let mut open: Vec<Sym> = roots.iter().map(|f| Sym::Func(*f)).collect();
         let mut seen: FxHashMap<Sym, u32> = open.iter().copied().zip(0..).collect();
         let mut at = 0;
@@ -134,7 +134,7 @@ impl Reached<'_> {
             };
             let own = match s {
                 Sym::Func(f) if !self.is_made(f) => {
-                    let mut own = StableHasher::default();
+                    let mut own = StrongHasher::default();
                     own.str(&self.module.decls[f].name);
                     own.finish()
                 }
@@ -163,7 +163,7 @@ fn of_the_corpus() -> Hash128 {
         }
     }
     found.sort_unstable();
-    let mut h = StableHasher::default();
+    let mut h = StrongHasher::default();
     found.iter().for_each(|f| _ = h.bytes(&f.1));
     h.finish()
 }
@@ -195,11 +195,11 @@ impl Results {
         if made != fingerprint::bytes_of(&Stamp::of(program)) {
             return None;
         }
-        let store = Store::open(cache_of(o, home)?.join("store"), dream_store::compiler_identity()?);
+        let store = store_of(o, home)?;
         let corpus = of_the_corpus();
         let mix = |k: &[u8; 16]| {
             let [a, b] = [&k[..8], &k[8..]].map(|x| u64::from_le_bytes(x.try_into().expect("eight bytes")));
-            if a | b == 0 { Hash128::default() } else { key(Kind::Test, StableHasher::default().u64(a).u64(b).hash(corpus).finish()) }
+            if a | b == 0 { Hash128::default() } else { key(Kind::Test, StrongHasher::default().u64(a).u64(b).hash(corpus).finish()) }
         };
         let keys: Vec<Hash128> = keys.as_chunks::<16>().0.iter().map(mix).collect();
         let is_held = |k: &Hash128| !o.again && *k != Hash128::default() && store.get(*k).is_some();
