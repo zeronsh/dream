@@ -1,3 +1,8 @@
+#[path = "common/skipped.rs"]
+mod skipped;
+#[path = "common/wine.rs"]
+mod wine;
+
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -173,6 +178,10 @@ fn programs_that_do_next_to_nothing_start_on_windows() {
         ("leaves", "fn main()\n    needs Proc\n{\n    Proc.exit(7)\n}\n", 7, ""),
     ];
     let modes: [&[&str]; 7] = [&["--debug"], &["--release"], &["--small"], &["--release", "-g"], &["--debug", "--strip"], &["--release", "--strip"], &["--small", "--strip"]];
+    let is_run = wine::runs_windows();
+    if !is_run {
+        skipped::skipped("runs of programs for Windows", "this system has no wine");
+    }
     par_for(programs.len() * modes.len(), 1, |i| {
         let ((name, text, status, says), mode) = (programs[i / modes.len()], modes[i % modes.len()]);
         let (source, out) = (dir.join(format!("{name}-{i}.dream")), dir.join(format!("{name}-{i}.exe")));
@@ -182,8 +191,8 @@ fn programs_that_do_next_to_nothing_start_on_windows() {
         let image = Image::read(std::fs::read(&out).unwrap());
         image.check_relocations();
         assert!(image.imports().iter().any(|(_, name)| name == "TerminateProcess"));
-        if cfg!(windows) {
-            let ran = Command::new(&out).output().unwrap();
+        if is_run {
+            let ran = wine::on_windows(&out).output().unwrap();
             assert!(ran.status.code() == Some(status) && ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).starts_with(says), "{name} {mode:?}: {ran:?}");
         }
     });

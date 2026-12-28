@@ -2,15 +2,19 @@
 
 #[path = "common/foreign.rs"]
 mod shared;
+#[path = "common/wine.rs"]
+mod wine;
 
 use dream_base::par::par_map;
 use shared::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::LazyLock;
+use wine::runs_windows;
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 11] = ["pictures_of_other_sizes.dream", "buffers_on_the_card.dream", "direct.dream", "frames.dream", "groups.dream", "groups_that_sort.dream", "gpu_surfaces.dream", "paint.dream", "pictures_many.dream", "reads_beyond_pictures.dream", "window_by_hand.dream"];
+
+const CALL_WHAT_WINE_LACKS: [&str; 1] = ["variables_of_threads.dream"];
 
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
@@ -22,6 +26,10 @@ fn programs_for_windows() -> Vec<PathBuf> {
 #[test]
 fn programs_use_libraries_of_windows() {
     let all = programs_for_windows();
+    let is_run = runs_windows();
+    if !is_run {
+        skipped("runs of programs for Windows", "this system has no wine");
+    }
     par_map(all.len() * MODES.len(), 1, |i| {
         let (path, mode) = (&all[i / MODES.len()], MODES[i % MODES.len()]);
         let file = path.file_name().unwrap().to_str().unwrap();
@@ -29,11 +37,18 @@ fn programs_use_libraries_of_windows() {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
         std::fs::write(dir.join(file), text.replace("gpu.vulkan", "gpu.direct")).unwrap();
         good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[file, "-o", "program.exe"]].concat()), file);
-        if cfg!(windows) {
-            if std::env::var_os("DREAM_WITHOUT_A_SCREEN").is_some() && USE_THE_SCREEN_OR_THE_GRAPHICS_CARD.contains(&file) {
+        if is_run {
+            let uses_the_screen = USE_THE_SCREEN_OR_THE_GRAPHICS_CARD.contains(&file);
+            if uses_the_screen && std::env::var_os("DREAM_WITHOUT_A_SCREEN").is_some() {
                 return skipped(&format!("the run of {file} {mode:?}"), "DREAM_WITHOUT_A_SCREEN keeps the tests away from the screen and the graphics card");
             }
-            let said = good(run(dir.join("program.exe").to_str().unwrap(), &[], &dir), file);
+            if uses_the_screen && !cfg!(windows) {
+                return skipped(&format!("the run of {file} {mode:?}"), "this system has no screen and no card for programs of Windows");
+            }
+            if !cfg!(windows) && CALL_WHAT_WINE_LACKS.contains(&file) {
+                return skipped(&format!("the run of {file} {mode:?}"), "wine lacks a function of Windows that it calls");
+            }
+            let said = good(on_windows("program.exe", &[], &dir), file);
             if is_skipped(file, &said) {
                 return;
             }
@@ -45,27 +60,12 @@ fn programs_use_libraries_of_windows() {
 const C: &str = "x86_64-w64-mingw32-gcc";
 
 fn on_windows(program: &str, words: &[&str], dir: &Path) -> Output {
-    let mut c = if cfg!(windows) { Command::new(dir.join(program)) } else { on_a_card("wine") };
-    if !cfg!(windows) {
-        let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/wine");
-        c.arg(program).env("WINEPREFIX", place).env("WINEDEBUG", "-all").env("WINEDLLOVERRIDES", "winedbg.exe=d").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
-    }
-    c.args(words).current_dir(dir).output().unwrap()
+    let program = if cfg!(windows) { dir.join(program) } else { program.into() };
+    wine::on_windows(program).args(words).current_dir(dir).output().unwrap()
 }
 
 fn has(c: &str) -> bool {
     Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn runs_windows() -> bool {
-    static RUNS: LazyLock<bool> = LazyLock::new(|| {
-        let is_wine = !cfg!(windows) && has("wine");
-        if is_wine {
-            good(on_windows("cmd", &["/c", "exit"], &repository()), "wine");
-        }
-        cfg!(windows) || is_wine
-    });
-    *RUNS
 }
 
 #[test]

@@ -118,7 +118,7 @@ def one(kv):
     open(f,'w').write(src)
     c=subprocess.run([B,'check','--no-cache',f],capture_output=True,text=True)
     if c.returncode: return n,wrap,'refused',(re.findall(r'error (E\d+: [^\n]{0,120})',c.stdout+c.stderr) or [c.stderr[:200]])[0]
-    r=[subprocess.run([B,'run',*m,f],capture_output=True,text=True,timeout=60) for m in MODES]; r=[x.stdout.strip() or x.stderr[-100:] for x in r]
+    r=[subprocess.run([B,'run',*m,'--no-cache',f],capture_output=True,text=True,timeout=60) for m in MODES]; r=[x.stdout.strip() or x.stderr[-100:] for x in r]
     return n,wrap,'right' if all(x==w for x in r) else 'WRONG',(w,r)
 with cf.ThreadPoolExecutor(8) as ex: R=list(ex.map(one,[((n,w),x) for n,x in P.items() for w in('local','param')]))
 print(collections.Counter(x[2] for x in R))
