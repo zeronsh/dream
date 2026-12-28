@@ -1,0 +1,58 @@
+fn count(words: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..words { all.push("word {i}".to_string()) }
+    var sum = 0
+    for word in all { sum += word.len }
+    sum
+}
+
+fn in_a_heap(words: usize) -> usize {
+    provide Alloc = Heap {}
+    count(words)
+}
+
+fn in_heaps(times: usize) -> usize {
+    var sum = 0
+    for i in 0..times { sum += in_a_heap(i) }
+    sum
+}
+
+fn in_an_arena(words: usize) -> usize {
+    provide Alloc = Arena(1.kib)
+    count(words)
+}
+
+fn in_a_shared_heap(words: usize) -> usize {
+    provide Alloc = SharedHeap {}
+    count(words)
+}
+
+fn in_a_shared_arena(words: usize) -> usize {
+    provide Alloc = SharedArena.new()
+    count(words)
+}
+
+fn text() -> str
+    needs Alloc
+{
+    {
+        provide Alloc = Heap {}
+        let own = "text {in_a_heap(3)}".to_string()
+        _ = own.len
+    }
+    "text"
+}
+
+const HEAP: usize = comptime in_a_heap(3000)
+const HEAPS: usize = comptime in_heaps(40)
+const ARENA: usize = comptime in_an_arena(300)
+const SHARED_HEAP: usize = comptime in_a_shared_heap(300)
+const SHARED_ARENA: usize = comptime in_a_shared_arena(300)
+const TEXT: str = comptime text()
+
+fn main() needs Out {
+    Out.println("{HEAP} {HEAPS} {ARENA} {SHARED_HEAP} {SHARED_ARENA} {TEXT}")
+    Out.println("{in_a_heap(3000)} {in_heaps(40)} {in_an_arena(300)} {in_a_shared_heap(300)} {in_a_shared_arena(300)}")
+}

@@ -113,11 +113,14 @@ impl Host for Sandbox<'_> {
         const MUNMAP: i64 = 11;
         const MREMAP: i64 = 25;
         const MADVISE: i64 = 28;
+        const CLOCK: i64 = 228;
+        const ONLY_FOR_MEMORY: i64 = 4;
         const LIMITS: i64 = 302;
         match a[0] {
             MMAP if a[2] >= 1 << 31 => Ok(-12),
             MMAP => Ok(mem.alloc(a[2] as u64, 4096)? as i64),
             MUNMAP | MADVISE => Ok(0),
+            CLOCK if a[1] == ONLY_FOR_MEMORY => mem.write(a[2] as u64, &[0; 16]).map(|()| 0),
             LIMITS if a[3] == 0 && a[4] != 0 => {
                 mem.write(a[4] as u64, &[0xff; 16])?;
                 Ok(0)

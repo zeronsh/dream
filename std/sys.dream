@@ -1491,10 +1491,10 @@ pub fn nanos(which: Clocks) -> u64 {
 @internal
 pub fn nanos_by_the_kernel() -> u64 {
     if on_bare() || on_wasm() || on_windows() || on_bsd() { return nanos(Steady) }
-    const STEADY: usize = 1
+    const STEADY_AND_RAW: usize = 4
     var parts = [0i64; 2]
     let into = addr_of_mut(mut parts).cast<i64>()
-    ask_kernel(STEADY, into.address())
+    ask_kernel(STEADY_AND_RAW, into.address())
     into.load() as u64 *% 1_000_000_000 +% into.add(1).load() as u64
 }
 

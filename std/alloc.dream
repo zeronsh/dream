@@ -7225,7 +7225,7 @@ test "a shared heap that lies idle for a second gives back at the next rest" {
     var made: Vec<usize> = []
     for _ in 0..20000 { made.push(Alloc.alloc(2000, 8).address()) }
     let since = addr_of(arena.table.place().since)
-    let later = sys.nanos(Steady) + 3600 * LONGEST_QUIET
+    let later = steady_now() + 3600 * LONGEST_QUIET
     since.store(later)
     while made.pop() is Some(at) { Alloc.free(int_to_ptr<u8>(at), 2000, 8) }
     made.free()
@@ -7236,7 +7236,7 @@ test "a shared heap that lies idle for a second gives back at the next rest" {
     limit = u64.MAX
     rest_at(later + LONGEST_QUIET - 1, mut limit, mut whole)
     expect bytes_of_chunks(arena) == before && whole == 1 && limit == 1
-    since.store(sys.nanos(Steady) - LONGEST_QUIET)
+    since.store(steady_now() - LONGEST_QUIET)
     rest_in_arenas(mut limit, mut whole)
     expect bytes_of_chunks(arena) < before / 2 && whole == 0 && limit == 0
 }
