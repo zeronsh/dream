@@ -13,8 +13,7 @@ fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
 }
 
-#[test]
-fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
+fn end_as_defined(make: fn(u64) -> Kernel) {
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 3000));
     let (next, ran) = (AtomicU64::new(first), AtomicU64::new(0));
     let failed: Mutex<Vec<String>> = Mutex::new(vec![]);
@@ -29,7 +28,7 @@ fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
                         if seed >= first + count || failed.lock().unwrap().len() >= MOST_FAILURES {
                             return;
                         }
-                        let k = generate(seed);
+                        let k = make(seed);
                         match std::panic::catch_unwind(|| strictly(&k)).unwrap_or_else(|_| Err("panics".into())) {
                             Ok(Said::Same) => _ = ran.fetch_add(1, Relaxed),
                             Ok(Said::Skipped(why)) => *skipped.lock().unwrap().entry(why.chars().take(70).collect()).or_default() += 1,
@@ -44,6 +43,22 @@ fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
     println!("{ran} of {count} ran; left out: {:#?}", skipped.into_inner().unwrap());
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran * 2 > count, "only {ran} of {count} kernels were run");
+}
+
+#[test]
+fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
+    end_as_defined(generate);
+}
+
+#[test]
+fn what_one_question_covers_is_read_inside_on_every_card() {
+    end_as_defined(|seed| {
+        let mut k = common::corners::generate(seed);
+        if seed % 4 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        k
+    });
 }
 
 const ALL_IS_SETTLED_BEFORE_THE_START: &str = "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4, v4: ptr noalias nonnull align 4) {

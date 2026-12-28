@@ -419,7 +419,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
         checks::near_loads_are_sure(&mut f);
     }
     checks::sure_way_first(&mut f);
-    checks::together(&module, &mut f, if for_metal { &counts } else { &[] });
+    checks::together(&module, &mut f, if *to == Target::Text(Tongue::Wgsl) { &[] } else { &counts });
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term
             && then.block == els.block
