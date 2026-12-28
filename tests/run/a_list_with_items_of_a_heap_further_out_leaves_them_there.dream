@@ -1,0 +1,86 @@
+use std.alloc.{Arena, Heap}
+
+struct Two {
+    a: Vec<usize>
+    l: Vec<usize>
+}
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n + 1; n + 3]
+}
+
+@noinline
+fn sum(v: [usize]) -> usize {
+    var s = 0usize
+    for x in v { s += x }
+    s
+}
+
+fn written(n: usize) -> usize
+    needs Alloc
+{
+    let g = list(n)
+    provide Alloc = Heap {}
+    let s = {
+        let v: Vec<Vec<usize>> = [move g]
+        sum(v[0])
+    }
+    s + sum(list(n))
+}
+
+fn pushed(n: usize) -> usize
+    needs Alloc
+{
+    let g = list(n)
+    provide Alloc = Heap {}
+    let s = {
+        var v: Vec<Vec<usize>> = [list(n)]
+        v.push(move g)
+        sum(v[0]) + sum(v[1])
+    }
+    s + sum(list(n))
+}
+
+fn in_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    provide Alloc = Arena {}
+    provide Alloc = Heap {}
+    var s = 0usize
+    for k in 0..3usize {
+        let v = [Some(g()), None, Some(list(k))]
+        for x in v { if x is Some(x) { s += sum(x) } }
+    }
+    s
+}
+
+fn in_structs(n: usize) -> usize
+    needs Alloc
+{
+    let (g, h) = (list(n), list(n + 1))
+    provide Alloc = Heap {}
+    let s = {
+        let v = [Two { a: move g, l: list(n) }, Two { a: list(n), l: move h }]
+        sum(v[0].a) + sum(v[1].l)
+    }
+    s + sum(list(n))
+}
+
+fn main()
+    needs Out
+{
+    for n in [5usize, 400, 9001, 12_000] {
+        provide Alloc = Heap {}
+        var kept = list(n)
+        for _ in 0..3 {
+            let s = [written(n), pushed(n), in_a_loop(n), in_structs(n)]
+            let more = list(n)
+            Out.println("{n}: {s:?} {sum(kept) == sum(more)}")
+            kept.push(0)
+        }
+    }
+}

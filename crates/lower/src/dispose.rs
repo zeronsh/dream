@@ -55,7 +55,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn stays_until_the_end(&self, l: LocalId) -> bool {
         !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize) && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
     }
-    fn env_of(&self, l: LocalId) -> Option<u32> {
+    pub fn env_of(&self, l: LocalId) -> Option<u32> {
         let homes = self.homes_here();
         match homes.as_ref().as_ref().and_then(|h| h.whose(l)) {
             None => Some(self.frames[self.fr].env),

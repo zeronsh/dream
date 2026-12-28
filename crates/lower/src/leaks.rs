@@ -204,8 +204,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !is_unseen || self.b.dead() || self.is_never_owned(ty) || !self.is_of_the_user(self.frames[self.fr].def) || !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e)) {
             return;
         }
-        let head = format!("the memory of this value, a `{}`, is not given back to the `Heap` before that ends", self.cx.p.ty_str(ty));
-        crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note("it is made with an `Alloc` outside of this closure, which has another one"));
+        self.tell_from_outside(self.body().exprs[e].span, "this value", ty);
+    }
+    fn tell_from_outside(&mut self, span: Span, what: &str, ty: Ty) {
+        if self.b.dead() || !self.tells_all() || !self.cx.provides_heaps() || self.holds_nothing(ty) || !self.is_of_the_user(self.frames[self.fr].def) {
+            return;
+        }
+        let head = format!("the memory of {what}, a `{}`, is not given back to the `Heap` before that ends", self.cx.p.ty_str(ty));
+        crate::told::tell(Diag::warning("W0526", span, head).note("it is made with an `Alloc` outside of this closure, which has another one"));
     }
     pub fn tell_dropped_from_outside(&mut self, e: ExprId, ty: Ty) {
         if !self.alloc_takes_back() {
@@ -463,7 +469,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     continue;
                 }
                 let (span, what) = (local.span, if local.name.as_str().is_empty() { "what is taken apart here".to_string() } else { format!("`{}`", local.name) });
-                if self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
+                if self.env_of(*l).is_none() {
+                    self.tell_from_outside(span, &what, ty);
+                } else if self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));
                 } else {
                     self.beside_its_alloc(*l, |s| s.tell_kept(span, &what, ty));

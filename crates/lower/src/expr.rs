@@ -1470,7 +1470,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.cx.opts.leaks || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
     fn is_of_another_alloc(&self, l: LocalId) -> bool {
-        (self.is_below_another_alloc() || self.is_apart && self.fr == 0) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l))
+        self.alloc_takes_back() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l) || h.whose(l).is_some())
     }
     fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
         if let StmtKind::Assert { cond, .. } = s.kind {
@@ -1489,7 +1489,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_released = info.released.contains(local.0 as usize);
         if is_released && !self.ends_early(local) {
             self.note_owned_text(init);
-        } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && !(self.body().locals[local].ty.has(flags::CLOSURE) && self.is_of_another_alloc(local)) {
+        } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && (self.body().locals[local].ty == Ty::STR || !self.is_of_another_alloc(local)) {
             self.note_owned_text(init);
             return vec![local];
         }
