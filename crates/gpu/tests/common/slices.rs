@@ -1243,7 +1243,7 @@ impl Whole {
             let (words, text) = match ready.write(&face, name, to).map_err(|e| e.message)? {
                 Code::Words(w) => (w, String::new()),
                 Code::Text(t) => (vec![], t),
-                Code::Bytes(_) => unreachable!(),
+                Code::Bytes(_) => (vec![], String::new()),
             };
             Ok::<_, String>(Shader { words, text, ready })
         };
@@ -1320,6 +1320,23 @@ pub fn strictly(k: &Kernel) -> Result<Said, String> {
     match Whole::of(k, &Target::Vulkan(Vulkan::default())) {
         Ok(w) => w.strictly(k),
         Err(e) => Ok(Said::Skipped(e)),
+    }
+}
+
+#[derive(Debug)]
+pub enum Chosen {
+    Checked { splits: bool },
+    Unchecked,
+    Nothing,
+}
+
+pub fn chosen(k: &Kernel, to: &Target) -> Result<Chosen, String> {
+    let (Ok(e), Ok(w)) = (expected(k), Whole::of(k, to)) else { return Ok(Chosen::Nothing) };
+    let (s, _) = w.given(&k.given)?;
+    match (s.ready.stops(), e.traps.first()) {
+        (0, Some(trap)) => Err(format!("the text without a check is taken, expected {trap:?}")),
+        (0, None) => Ok(Chosen::Unchecked),
+        (_, trap) => Ok(Chosen::Checked { splits: trap.is_some() && w.otherwise.is_some() }),
     }
 }
 

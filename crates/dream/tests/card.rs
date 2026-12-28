@@ -100,10 +100,9 @@ fn more_groups_than_a_card_starts_are_refused() {
 fn a_large_kernel_refuses_what_is_too_short() {
     let dir = folder("card-large", &repository().join("tests/foreign/linux"));
     let file = "a_large_kernel_asks_once.dream";
-    if cfg!(target_os = "macos") {
-        let text = std::fs::read_to_string(dir.join(file)).unwrap();
-        std::fs::write(dir.join(file), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
-    }
+    let own = if cfg!(target_os = "macos") { "gpu.metal" } else if cfg!(windows) { "gpu.direct" } else { "gpu.vulkan" };
+    let text = std::fs::read_to_string(dir.join(file)).unwrap();
+    std::fs::write(dir.join(file), text.replace("gpu.vulkan", own)).unwrap();
     good(dream(&dir, &["build", "-O", "--accept-assume", file, "-o", "program"]), file);
     for (given, wanted) in [
         ("3 0 3072 766 3072", Ok("3072 of 3072")),

@@ -1,5 +1,5 @@
 mod common;
-use common::slices::{Said, Whole, generate, strictly};
+use common::slices::{Chosen, Said, Whole, chosen, generate, strictly};
 use common::slices::{Kernel, Use, kernel};
 use dream_gpu::{Target, Tongue, Vulkan};
 use dream_interp::rng::Rng;
@@ -44,6 +44,90 @@ fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
     println!("{ran} of {count} ran; left out: {:#?}", skipped.into_inner().unwrap());
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran * 2 > count, "only {ran} of {count} kernels were run");
+}
+
+const ALL_IS_SETTLED_BEFORE_THE_START: &str = "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4, v4: ptr noalias nonnull align 4) {
+b0:
+  v5 = load.i32 v1 + 0 align 4
+  v6 = cmp.ult v0, v5
+  br v6, b1, b2
+b1:
+  v7 = load.i32 v1 + 4 align 4
+  v8 = zext.i64 v7
+  v9 = load.i32 v1 + 8 align 4
+  v10 = zext.i64 v9
+  v11 = load.i32 v1 + 12 align 4
+  v12 = zext.i64 v11
+  v13 = load.i32 v1 + 16 align 4
+  v14 = ck.uadd v0, v13
+  v15 = zext.i64 v14
+  v16 = cmp.ult v15, v12
+  check.bounds v16
+  v17 = addr v4 + v15 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = iconst.i32 7
+  v20 = and v0, v19
+  v21 = iconst.i32 2
+  v22 = mul v20, v21
+  v23 = zext.i64 v22
+  v24 = cmp.ult v23, v10
+  check.bounds v24
+  v25 = addr v3 + v23 * 4 + 0
+  v26 = load.i32 v25 + 0 align 4
+  v27 = add v18, v26
+  v28 = zext.i64 v0
+  v29 = cmp.ult v28, v8
+  check.bounds v29
+  v30 = addr v2 + v28 * 4 + 0
+  store v27, v30 + 0 align 4
+  jump b2
+b2:
+  ret
+}
+";
+
+#[test]
+fn a_table_or_a_target_too_short_takes_the_text_with_checks_on_every_card() {
+    let bytes = vec![1u8; 100 * 4];
+    let cards = [Target::Text(Tongue::Metal), Target::Vulkan(Vulkan::default()), Target::Direct { exact: true }, Target::Text(Tongue::Wgsl)];
+    for (name, to) in ["Metal", "Vulkan", "Direct3D", "the browser"].into_iter().zip(&cards) {
+        for (own, table, from, away, fits) in [(64, 15, 64, 0, true), (64, 15, 69, 5, true), (63, 15, 64, 0, false), (64, 14, 64, 0, false), (64, 0, 64, 0, false), (64, 15, 63, 0, false), (64, 15, 68, 5, false), (64, 15, 100, u32::MAX, false), (0, 0, 0, 0, false)] {
+            let k = kernel(ALL_IS_SETTLED_BEFORE_THE_START, 64, 8, &[(Use::Own, 4, &bytes[..own * 4]), (Use::Read, 4, &bytes[..table * 4]), (Use::Read, 4, &bytes[..from * 4])], &[away]);
+            let got = chosen(&k, to).unwrap_or_else(|e| panic!("{name}, {own} {table} {from} {away}: {e}"));
+            assert!(if fits { matches!(got, Chosen::Unchecked) } else { matches!(got, Chosen::Checked { splits: true }) }, "{name}, {own} {table} {from} {away}: {got:?}");
+        }
+    }
+}
+
+#[test]
+fn what_would_stop_takes_the_text_with_checks_on_every_card() {
+    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 1000));
+    let cards = [Target::Text(Tongue::Metal), Target::Vulkan(Vulkan::default()), Target::Direct { exact: true }, Target::Text(Tongue::Wgsl)];
+    for (name, to) in ["Metal", "Vulkan", "Direct3D", "the browser"].into_iter().zip(&cards) {
+        let (next, split, unchecked) = (AtomicU64::new(first), AtomicU64::new(0), AtomicU64::new(0));
+        let failed: Mutex<Vec<String>> = Mutex::new(vec![]);
+        std::thread::scope(|s| {
+            for _ in 0..setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) {
+                let run = || {
+                    while let seed = next.fetch_add(1, Relaxed)
+                        && seed < first + count
+                    {
+                        match chosen(&generate(seed), to) {
+                            Ok(Chosen::Checked { splits }) => _ = split.fetch_add(splits as u64, Relaxed),
+                            Ok(Chosen::Unchecked) => _ = unchecked.fetch_add(1, Relaxed),
+                            Ok(Chosen::Nothing) => {}
+                            Err(e) => failed.lock().unwrap().push(format!("seed {seed}: {e}")),
+                        }
+                    }
+                };
+                std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, run).unwrap();
+            }
+        });
+        let (failed, split, unchecked) = (failed.into_inner().unwrap(), split.into_inner(), unchecked.into_inner());
+        println!("{name}: {split} that stop could have taken another text, {unchecked} run without a check");
+        assert!(failed.is_empty(), "{name}: {}", failed.join("\n"));
+        assert!(split > 0 && unchecked > 0, "{name}: {split} and {unchecked}");
+    }
 }
 
 #[test]
