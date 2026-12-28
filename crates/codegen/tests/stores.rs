@@ -120,3 +120,25 @@ fn a_slot_that_a_loop_walks_over_holds_sums_that_may_not_fit() {
     let memories = edges.iter().flat_map(|a| edges.iter().map(move |b| [a.to_le_bytes(), b.to_le_bytes(), (a ^ b).to_le_bytes(), [0; 4]].concat().repeat(8)));
     agree_on(m, FuncId(0), memories).unwrap_or_else(|e| panic!("{e}\n{text}"));
 }
+
+#[test]
+fn a_division_stays_behind_its_check_where_floats_become_whole_numbers_before_it() {
+    let floats = [0f32, 1.5, -7.25, 2147483520.0, 2147483648.0, -2147483648.0, f32::NAN, f32::INFINITY];
+    for op in ["udiv", "sdiv", "urem", "srem"] {
+        for (ty, bits) in [("i8", 8u32), ("i16", 16), ("i32", 32), ("i64", 64)] {
+            let wide = if bits == 64 { "add v13, v13" } else { "zext.i64 v13" };
+            let text = format!(
+                "func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.f32x8 v0 + 0 align 4\n  v2 = load.f32x8 v0 + 32 align 4\n  v3 = load.{ty} v0 + 64 align 8\n  v4 = load.{ty} v0 + 72 align 8\n  v5 = fptosi.i32x8 v1\n  v6 = fptosi.i32x8 v2\n  store v5, v0 + 0 align 4\n  store v6, v0 + 32 align 4\n  v11 = iconst.{ty} 0\n  v12 = cmp.ne v4, v11\n  check.divzero v12\n  v13 = {op} v3, v4\n  v14 = {wide}\n  ret v14\n}}\n"
+            );
+            let m = parse_module(&text).unwrap();
+            valid(&m);
+            let memories = [0u64, 1, 3, 100].iter().flat_map(|by| {
+                floats.iter().map(move |odd| {
+                    let lanes = (0..16).flat_map(|k| if k == 11 { *odd } else { k as f32 }.to_le_bytes());
+                    lanes.chain(77u64.to_le_bytes()).chain(by.to_le_bytes()).chain([0; 48]).collect::<Vec<u8>>()
+                })
+            });
+            agree_on(m, FuncId(0), memories).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        }
+    }
+}

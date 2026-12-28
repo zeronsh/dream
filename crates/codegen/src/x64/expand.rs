@@ -258,7 +258,7 @@ fn check_conversions_together(f: &Function, wide: bool, done: &[Block]) -> Optio
             let (mut count, mut held) = (0, false);
             for &i in &rest {
                 let op = &f.insts[i].op;
-                let mut waits = held && !op.is_pure();
+                let mut waits = held && (!op.is_pure() || op.may_ub());
                 f.operands(op, |v| waits |= waiting.contains(&v));
                 let member = converts(f, i, wide).is_some_and(|t| open.first().is_none_or(|o: &InstId| converts(f, *o, wide) == Some(t)));
                 if waits || member && count >= MOST_TOGETHER {

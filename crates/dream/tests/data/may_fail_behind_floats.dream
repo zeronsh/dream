@@ -1,0 +1,140 @@
+@inline
+fn whole(a: [f32], mut o: [i32]) {
+    var i = 0
+    while i < a.len() { o[i] = a[i] as i32; i += 1 }
+    o[0] = 7
+}
+
+@noinline
+fn quotient(a: [f32], mut o: [i32], x: i32, y: i32) -> i32 {
+    whole(a, mut o)
+    x / y
+}
+
+@noinline
+fn rest(a: [f32], mut o: [i32], x: i32, y: i32) -> i32 {
+    whole(a, mut o)
+    x % y
+}
+
+@noinline
+fn long_quotient(a: [f32], mut o: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    x / y
+}
+
+@noinline
+fn long_rest(a: [f32], mut o: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    x % y
+}
+
+@noinline
+fn quotient_of_bytes(a: [f32], mut o: [i32], x: u8, y: u8) -> u8 {
+    whole(a, mut o)
+    x / y
+}
+
+@noinline
+fn rest_of_halves(a: [f32], mut o: [i32], x: u16, y: u16) -> u16 {
+    whole(a, mut o)
+    x % y
+}
+
+@noinline
+fn quotient_of_words(a: [f32], mut o: [i32], x: u64, y: u64) -> u64 {
+    whole(a, mut o)
+    x / y
+}
+
+@noinline
+fn shifted_up(a: [f32], mut o: [i32], x: i32, y: i32) -> i32 {
+    whole(a, mut o)
+    x << y
+}
+
+@noinline
+fn shifted_down(a: [f32], mut o: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    x >> y
+}
+
+@noinline
+fn byte_shifted_up(a: [f32], mut o: [i32], x: u8, y: u8) -> u8 {
+    whole(a, mut o)
+    x << y
+}
+
+@noinline
+fn sum(a: [f32], mut o: [i32], x: i32, y: i32) -> i32 {
+    whole(a, mut o)
+    x + y
+}
+
+@noinline
+fn product(a: [f32], mut o: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    x * y
+}
+
+@noinline
+fn element(a: [f32], mut o: [i32], more: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    more[y as u64] as i64 + x
+}
+
+@noinline
+fn difference(a: [f32], mut o: [i32], x: i64, y: i64) -> i64 {
+    whole(a, mut o)
+    x - y
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let a = [1.5f32; 64]
+    var o = [0i32; 64]
+    let more = [1, 2, 3, 4, 5]
+    match args.len as i64 {
+        1 => Out.println("{quotient(a[..], mut o[..], 10, 2)}")
+        2 => Out.println("{quotient(a[..], mut o[..], 10, 0)}")
+        3 => Out.println("{rest(a[..], mut o[..], 10, 3)}")
+        4 => Out.println("{rest(a[..], mut o[..], 10, 0)}")
+        5 => Out.println("{long_quotient(a[..], mut o[..], 10, 2)}")
+        6 => Out.println("{long_quotient(a[..], mut o[..], 10, 0)}")
+        7 => Out.println("{long_rest(a[..], mut o[..], 10, 3)}")
+        8 => Out.println("{long_rest(a[..], mut o[..], 10, 0)}")
+        9 => Out.println("{quotient_of_bytes(a[..], mut o[..], 10, 2)}")
+        10 => Out.println("{quotient_of_bytes(a[..], mut o[..], 10, 0)}")
+        11 => Out.println("{rest_of_halves(a[..], mut o[..], 10, 3)}")
+        12 => Out.println("{rest_of_halves(a[..], mut o[..], 10, 0)}")
+        13 => Out.println("{quotient_of_words(a[..], mut o[..], 10, 3)}")
+        14 => Out.println("{quotient_of_words(a[..], mut o[..], 10, 0)}")
+        15 => Out.println("{quotient(a[..], mut o[..], -10, -1)}")
+        16 => Out.println("{quotient(a[..], mut o[..], -2147483648, -1)}")
+        17 => Out.println("{long_quotient(a[..], mut o[..], -10, -1)}")
+        18 => Out.println("{long_quotient(a[..], mut o[..], -9223372036854775808, -1)}")
+        19 => Out.println("{rest(a[..], mut o[..], -10, -1)}")
+        20 => Out.println("{rest(a[..], mut o[..], -2147483648, -1)}")
+        21 => Out.println("{long_rest(a[..], mut o[..], -10, -1)}")
+        22 => Out.println("{long_rest(a[..], mut o[..], -9223372036854775808, -1)}")
+        23 => Out.println("{shifted_up(a[..], mut o[..], 10, 3)}")
+        24 => Out.println("{shifted_up(a[..], mut o[..], 10, 33)}")
+        25 => Out.println("{shifted_down(a[..], mut o[..], 1000, 3)}")
+        26 => Out.println("{shifted_down(a[..], mut o[..], 10, 77)}")
+        27 => Out.println("{byte_shifted_up(a[..], mut o[..], 3, 3)}")
+        28 => Out.println("{byte_shifted_up(a[..], mut o[..], 10, 9)}")
+        29 => Out.println("{sum(a[..], mut o[..], 3, 3)}")
+        30 => Out.println("{sum(a[..], mut o[..], 2147483647, 9)}")
+        31 => Out.println("{product(a[..], mut o[..], 3, 3)}")
+        32 => Out.println("{product(a[..], mut o[..], 9223372036854775807, 9)}")
+        33 => Out.println("{element(a[..], mut o[..], more[..], 3, 3)}")
+        34 => Out.println("{element(a[..], mut o[..], more[..], 1, 1099511627776)}")
+        35 => Out.println("{element(a[..], mut o[..], more[..], 3, 3)}")
+        36 => Out.println("{element(a[..], mut o[..], more[..], 1, 8)}")
+        37 => Out.println("{difference(a[..], mut o[..], 3, 3)}")
+        38 => Out.println("{difference(a[..], mut o[..], -9223372036854775808, 1)}")
+        _ => Out.println("all")
+    }
+    Out.println("{o[0]} {o[5]}")
+}
