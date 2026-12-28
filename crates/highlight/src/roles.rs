@@ -2,13 +2,14 @@ use crate::tokens::Named;
 use crate::{Class, Mark, Modifiers, tokens};
 use dream_ast::*;
 use dream_ast::TokenKind::{Bang, Colon};
-use dream_base::{FxHashMap, List, Span, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, List, Span, Symbol, sym};
 use dream_parse::word;
 
 pub struct Roles<'a> {
     pub ast: &'a Ast,
     pub marks: &'a mut [Mark],
     named: Named,
+    associated: FxHashSet<usize>,
 }
 
 fn is_lower(s: Symbol) -> bool {
@@ -17,7 +18,7 @@ fn is_lower(s: Symbol) -> bool {
 
 impl<'a> Roles<'a> {
     pub fn assign(ast: &'a Ast, marks: &'a mut [Mark]) {
-        let mut r = Roles { ast, marks, named: Named::default() };
+        let mut r = Roles { ast, marks, named: Named::default(), associated: Default::default() };
         r.clauses();
         r.types();
         r.exprs();
@@ -121,12 +122,23 @@ impl<'a> Roles<'a> {
     }
 
     fn types(&mut self) {
+        for a in &self.ast.generic_args.raw {
+            if let GenericArg::Is(name, _) = *a {
+                self.is_associated(name);
+            }
+        }
         for t in &self.ast.tys.raw {
             match t.kind {
                 TyKind::Path(p) => {
                     let Some(last) = self.ast.segs[p.segs].last() else { continue };
                     let class = tokens::shape(last.name.sym);
                     self.path(p, if class == Class::Primitive { class } else { Class::Type });
+                    let segs = &self.ast.segs[p.segs];
+                    for (of, s) in segs.iter().zip(&segs[1..]) {
+                        if !is_lower(of.name.sym) {
+                            self.is_associated(s.name);
+                        }
+                    }
                 }
                 TyKind::MacroCall { path, .. } => self.macro_call(path),
                 TyKind::View(_) => self.word_at(self.at(t.span.lo), &[word::VIEW], Class::Keyword),
@@ -146,6 +158,10 @@ impl<'a> Roles<'a> {
                 _ => {}
             }
         }
+    }
+
+    fn is_associated(&mut self, name: Ident) {
+        self.associated.extend(self.at(name.span.lo));
     }
 
     fn exprs(&mut self) {
@@ -393,6 +409,9 @@ impl<'a> Roles<'a> {
     fn methods(&mut self, items: List<ItemId>) {
         for i in &self.ast.item_lists[items] {
             let it = &self.ast.items[*i];
+            if matches!(it.kind, ItemKind::TypeAlias { .. }) {
+                self.is_associated(it.name);
+            }
             if !matches!(it.kind, ItemKind::Fn(_)) {
                 continue;
             }
@@ -448,9 +467,10 @@ impl<'a> Roles<'a> {
     }
 
     fn name_kinds(&mut self) {
-        for (t, m) in self.ast.tokens.iter().zip(self.marks.iter_mut()) {
+        for (i, (t, m)) in self.ast.tokens.iter().zip(self.marks.iter_mut()).enumerate() {
             if t.kind == TokenKind::Ident
                 && m.class == Class::Type
+                && !self.associated.contains(&i)
                 && let Some(class) = self.named.class(t.sym())
             {
                 m.class = class;

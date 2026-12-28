@@ -323,6 +323,18 @@ fn files_and_selections_are_formatted() {
 }
 
 #[test]
+fn an_associated_type_has_the_color_of_a_type_beside_an_effect_of_its_name() {
+    let text = "trait Gives { type Out  fn give(move self) -> Self.Out }\nstruct Hold<T> { x: T }\nimpl<T> Gives for Hold<T> { type Out = T  fn give(move self) -> Self.Out { move self.x } }\nfn equal<T, G: Gives<Out = T>>(move g: G) -> T { g.give() }\nfn other<G: Gives>(move g: G) -> G.Out { g.give() }\nfn main() needs Out { Out.println(\"{equal(Hold { x: 3u32 })} {other(Hold { x: 4u32 })}\") }\n";
+    let mut c = Client::ready("associated", EVERYTHING);
+    c.open("main.dream", text);
+    assert_eq!(c.found("main.dream", 1).len(), 0);
+    let colors = c.colors("main.dream", text);
+    let classes: Vec<&str> = colors.iter().filter(|c| c.0 == "Out").map(|c| c.1.as_str()).collect();
+    assert_eq!(classes, ["type", "type", "type", "type", "type", "type", "effect", "effect"]);
+    c.finish();
+}
+
+#[test]
 fn names_are_colored_by_meaning() {
     let text = "use shapes.{Shape, area}\n\nfn main() needs Out {\n    var s = Shape { w: 2, h: 3 }\n    s.w = 4\n    Out.println(\"é {area(s)}\")\n}\n";
     let mut c = Client::ready("colors", EVERYTHING);

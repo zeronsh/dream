@@ -148,6 +148,36 @@ fn a_glance_sees_the_items_the_parser_sees() {
 }
 
 #[test]
+fn what_stands_on_one_line_ends_where_the_parser_ends_it() {
+    let ends = ["type A", "type A = u32", "type A = Vec<u32>", "type A = u32?", "type A = (u32, u8)", "type A = [u8; 4]", "type A = fn(u32) -> u32", "type A = fn() -> fn() -> u32", "type A = move fn(u32)", "type A = once fn()", "type A = static fn()", "type A = foreign fn(i32)", "type A = mut Vec<u32>", "type A: Copy", "type A =\n    fn(u32) -> u32", "type A =\n    foreign fn(i32)", "const A: u32 = 1", "const A: u32 = b[2]", "const A: str = \"fn\"", "const A: str = r#\"fn\"#", "const A: u8 = b'f'", "const A: P = P { x: 1 }", "const A: fn(u32) = g", "const A: usize = f as fn(u32) -> u32", "const A: u32 =\n    7"];
+    let next = ["fn f() {}", "pub fn f() {}", "@inline fn f() {}", "type B = u8", "const B: u8 = 2", "comptime fn f() {}"];
+    let outside = ["struct S {}", "pub struct S { x: u32 }", "enum E { X }", "trait T { fn f(self) }", "impl T for S { fn f(self) {} }", "use a.b", "make! { fn g() {} }", "test \"a\" { }"];
+    let mut texts = vec![];
+    for end in ends {
+        for between in [" ", "  ", "\n", " /* fn */ ", " // fn\n"] {
+            let is_a_mistake = |n: &&&str| !end.contains('=') && !between.contains('\n') && ["struct", "enum", "trait", "make", "test"].iter().any(|w| n.starts_with(w));
+            texts.extend(next.iter().chain(outside.iter().filter(|n| !is_a_mistake(n))).map(|n| format!("{end}{between}{n}\n")));
+            texts.extend(next.iter().map(|n| format!("trait Own {{ {end}{between}{n} }}\n")));
+            texts.extend(next.iter().map(|n| format!("impl Own for S {{\n    {end}{between}{n} }}\nfn last() {{}}\n")));
+        }
+    }
+    let (mut wrong, mut read) = (vec![], 0);
+    for text in &texts {
+        let mut sm = SourceMap::default();
+        let id = sm.add("a.dream", "main", text.clone());
+        let (ast, diags) = dream_parse::parse_as_written(id, sm.file(id));
+        if diags.is_empty() {
+            read += 1;
+            let said = glance::glance(text).map_or(Err("not read".into()), |g| compare(text, sm.file(id).base, &ast, &g));
+            wrong.extend(said.err().map(|e| format!("{text:?}: {e}")));
+        } else {
+            wrong.push(format!("{text:?} is not a program: {}", diags[0].msg));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} ({read} read):\n{}", wrong.len(), texts.len(), wrong[..wrong.len().min(20)].join("\n"));
+}
+
+#[test]
 fn an_import_inside_of_a_function_is_seen_wherever_the_text_ends() {
     let unseen: Vec<(usize, usize)> = (0..40).flat_map(|before| (0..100).map(move |after| (before, after))).filter(|&(before, after)| {
         let text = format!("{}fn f() {{\n    use a.b\n}}\n{}", "\n".repeat(before), "\n".repeat(after));

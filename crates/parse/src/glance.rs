@@ -408,6 +408,15 @@ impl Reader<'_> {
             _ => false,
         }
     }
+    fn is_complete(&self, end: usize) -> bool {
+        let before = &self.b[..end];
+        let word = &before[end - before.iter().rev().take_while(|c| is_word(**c)).count()..];
+        match before[end - 1] {
+            b'>' => before[end - 2] != b'-',
+            b')' | b']' | b'}' | b'?' | b'"' | b'\'' | b'#' => true,
+            _ => !word.is_empty() && !matches!(word, b"as" | b"mut" | b"move" | b"once" | b"static" | b"foreign"),
+        }
+    }
     fn begins_a_call(&self) -> bool {
         let mut at = self.i;
         loop {
@@ -587,7 +596,8 @@ impl Reader<'_> {
                 return Ok(end);
             }
             let after_a_block = has_a_block && self.b[end - 1] == b'}';
-            if (is_new_line || after_a_block) && (self.begins_an_item() || self.begins_a_call() && after_a_block) {
+            let is_over = if has_a_block { is_new_line || after_a_block } else { self.is_complete(end) };
+            if is_over && (self.begins_an_item() || (after_a_block || !has_a_block) && self.begins_a_call()) {
                 return Ok(end);
             }
             if has_members && self.at(0) == b'{' {

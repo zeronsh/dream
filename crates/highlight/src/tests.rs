@@ -126,6 +126,15 @@ fn strings_are_taken_apart() {
 }
 
 #[test]
+fn an_associated_type_is_a_type_beside_an_effect_or_an_error_of_its_name() {
+    let text = "trait Gives { type Out  fn give(move self) -> Self.Out }\nimpl<T> Gives for Hold<T> { type Out = T }\nfn a<T, G: Gives<Out = T>>(move g: G) -> G.Out { g.give() }\nstruct Kept { all: Vec<Hold<u8>.Out> }\nfn b(s: Shown) needs Out, io.Out fails Out { Out.println(\"\") }\nfn c(out: Out) {}\n";
+    let of = |text: &str, w: &str| pieces(text).iter().filter(|p| &text[p.range.clone()] == w).map(|p| p.class.name()).collect::<Vec<_>>().join(" ");
+    assert_eq!(of(text, "Out"), "type type type type type type effect effect error effect effect");
+    let failing = text.replace("needs Out, io.Out ", "");
+    assert_eq!(of(&failing, "Out"), "type type type type type type error error error");
+}
+
+#[test]
 fn words_of_foreign_blocks_are_keywords_only_there() {
     let text = "foreign \"c\" {\n    union V { a: i32 }\n    fn f(out n: i32, run: fn(user), user) -> i32 fails i32 when result == -1\n}\nforeign fn g(when: foreign fn(i32)) {\n    let union = out(when, foreign)\n}\n";
     let all: Vec<(String, String)> = pieces(text).iter().map(|p| (text[p.range.clone()].to_owned(), p.class.name().to_owned())).collect();
