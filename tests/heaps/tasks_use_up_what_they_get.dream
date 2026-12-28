@@ -1,0 +1,196 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.lock.Lock
+use std.thread.threads
+
+struct Two { a: String, l: Vec<u8> }
+enum Bad { No }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8 % 7 + 1) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn eats_two(move t: Two) -> usize { sum(t.l) + t.a.len }
+
+fn eats_in(move v: Vec<u8>) -> usize { sum(v) }
+
+fn may_fail(move v: Vec<u8>, k: usize) -> usize
+    fails Bad
+{
+    if k % 2 == 0 { fail Bad.No }
+    sum(v)
+}
+
+fn in_a_function(n: usize) -> usize
+    needs Alloc, Io
+{
+    let x = list(n)
+    let t = Io.spawn(|| eats(move x))
+    Io.wait(move t)
+}
+
+fn of_any<T, R>(move x: T, eat: fn(move T) -> R) -> R
+    needs Io
+{
+    let t = Io.spawn(|| eat(move x))
+    Io.wait(move t)
+}
+
+test "a task uses up a list" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    var s = 0usize
+    for n in 0..40usize {
+        let x = list(n)
+        let t = Io.spawn(|| eats(move x))
+        s += Io.wait(move t)
+    }
+    expect s > 40
+    expect in_a_function(3) > 1
+}
+
+test "a task takes it over and only looks at it" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let (x, y) = (list(3), list(4))
+    let t = Io.spawn(|| {
+        let mine = move x
+        sum(mine)
+    })
+    let u = Io.spawn(|| eats_in(move y))
+    expect Io.wait(move t) + Io.wait(move u) > 1
+}
+
+test "a task uses up a part and another the rest" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let x = two(5)
+    let y = two(6)
+    let t = Io.spawn(move || eats(move x.l))
+    let u = Io.spawn(|| eats_two(move y))
+    expect Io.wait(move t) + Io.wait(move u) > 1
+}
+
+test "a task uses it up on one way only" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    for n in 0..6usize {
+        let x = list(n)
+        let t = Io.spawn(|| if n % 2 == 0 { eats(move x) } else { 1 })
+        expect Io.wait(move t) > 0
+    }
+}
+
+test "a task that fails gives back what it got" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    var failed = 0usize
+    for n in 0..6usize {
+        let x = list(n)
+        let t = Io.spawn(|| may_fail(move x, n)?)
+        let _ = Io.wait(move t) catch { _ => { failed += 1; 0 } }
+    }
+    expect failed == 3
+}
+
+test "a task starts another and hands on what it got" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let x = list(5)
+    let y = list(6)
+    let t = Io.spawn(|| {
+        let inner = Io.spawn(|| eats(move x))
+        eats(move y) + Io.wait(move inner)
+    })
+    expect Io.wait(move t) > 1
+}
+
+test "the tasks of a scope use up a list each" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let (x, y) = (list(5), list(6))
+    Io.scope(|s| {
+        s.spawn(|| { let _ = eats(move x) })
+        s.spawn(|| { let _ = eats(move y) })
+    })
+}
+
+test "threads use up a list each" {
+    provide Alloc = Heap {}
+    let (x, y) = (list(5), two(6))
+    threads(|t| {
+        t.start(|| { let _ = eats(move x) })
+        t.start(|| { let _ = eats_two(move y) })
+    })
+}
+
+test "a generic function starts the task" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    expect of_any(list(5), eats) > 1
+    expect of_any(two(5), eats_two) > 1
+}
+
+test "large and small ones come back while new ones are made" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    var s = 0usize
+    for turn in 0..30usize {
+        let (x, y) = (list(turn * 5000), list(turn))
+        let t = Io.spawn(|| eats(move x))
+        let u = Io.spawn(|| eats(move y))
+        s += sum(list(turn * 3))
+        s += Io.wait(move t) + Io.wait(move u)
+    }
+    expect s > 1
+}
+
+fn pops(l: Lock<Vec<Vec<u8>>>) -> usize {
+    if l.change(|mut p| p.pop()) is Some(v) { sum(v) } else { 0 }
+}
+
+test "threads take lists out of a Lock" {
+    provide Alloc = Heap {}
+    let l = Lock<Vec<Vec<u8>>>.new([])
+    for n in 0..8usize {
+        let v = list(n)
+        l.change(|mut p| p.push(move v))
+    }
+    let seen = Lock.new(0usize)
+    threads(|mut t| {
+        t.start(|| {
+            while l.change(|mut p| p.pop()) is Some(v) { seen.change(|mut n| n += sum(v)) }
+        })
+        t.start(|| {
+            let o = l.change(|mut p| p.pop())
+            if o is Some(v) { seen.change(|mut n| n += v.len) }
+        })
+        t.start(|| {
+            let v = l.change(|mut p| p.pop()) else { return }
+            seen.change(|mut n| n += v.len)
+        })
+        t.start(|| { seen.change(|mut n| n += pops(l)) })
+    })
+    expect seen.read(|n| n) > 0
+}

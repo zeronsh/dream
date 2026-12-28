@@ -132,8 +132,9 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "a close while others wait", 0, 670_000),
         (desk, "", 4, 50_000),
         ("std/cores", "", 22, 8_000_000),
-        ("std/alloc", "", 9, 8_000_000),
+        ("std/alloc", "", 10, 8_000_000),
         ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
+        ("tests/orders/blocks_that_come_back", "", 3, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
         ("std/lock", "", 5, 8_000_000),
         ("std/crew", "", 1, 8_000_000),
@@ -159,7 +160,21 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 35] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 37] = [
+    (
+        "std/alloc",
+        "all orders of two threads that give blocks back",
+        "            let (was, is_in) = atomic_cas(all, next, at)\n",
+        "            let (was, is_in) = (atomic_load(all), true)\n            atomic_store(all, at)\n",
+        "c == a",
+    ),
+    (
+        "std/alloc",
+        "all orders of two threads that give blocks back",
+        "        var at = atomic_xchg(addr_of(self.came_back), 0usize)\n",
+        "        var at = atomic_load(addr_of(self.came_back))\n        atomic_store(addr_of(self.came_back), 0usize)\n",
+        "c == a",
+    ),
     (
         "std/alloc",
         "a block grows while another thread gives one back",

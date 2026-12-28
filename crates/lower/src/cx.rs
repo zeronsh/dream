@@ -84,7 +84,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_heap = "SharedHeap", lent = "Lent", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_heap = "SharedHeap", lent = "Lent", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", heap_elsewhere = "HeapElsewhere", heap_elsewhere_free = "HeapElsewhere.free", heap_elsewhere_free_spoiled = "HeapElsewhere.free_spoiled", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fused_single = "float.fused_single", fused_double = "float.fused_double", fused_singles = "float.fused_singles", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_texts = "fmt.texts", outside = "thread.outside", threads_start = "Threads.start", threads = "Threads", tasks = "Tasks", tasks_spawn = "Tasks.spawn", io_spawn = "Io.spawn", io_race = "Io.race", io_both = "Io.both", io_race_each = "Io.race_each", io_map = "Io.map", io_scope = "Io.scope", race_and_drop = "race_and_drop", both_or_drop = "both_or_drop", race_each_and_drop = "race_each_and_drop", map_or_drop = "map_or_drop", scope_or_drop = "scope_or_drop", task = "Task", kept_until_over = "kept_until_over", fmt_check_room = "fmt.check_room", fmt_append = "fmt.append", fmt_append_few = "fmt.append_few", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -1209,14 +1209,23 @@ impl<'a> Cx<'a> {
         if let Some(given) = self.alloc_of_closure(d, id) {
             let alloc = self.alloc_service();
             let record = self.handler_in_closure((d, id, args), alloc, &given.from);
-            out.extend(record.filter(|h| self.may_be_used_in_closure((d, id, args), *h, given)).map(|h| (alloc, h)));
+            out.extend(record.and_then(|h| self.seen_in_closure((d, id, args), h, given)).map(|h| (alloc, h)));
         }
         out
     }
     pub fn alloc_out_of_reach(&self, d: DefId, id: u32, args: Tys) -> Option<Ty> {
         let given = self.alloc_of_closure(d, id)?;
         let record = self.handler_in_closure((d, id, args), self.alloc_service(), &given.from)?;
-        (self.takes_single_values_back(record) && !self.may_be_used_in_closure((d, id, args), record, given)).then_some(record)
+        (self.takes_single_values_back(record) && self.seen_in_closure((d, id, args), record, given).is_none()).then_some(record)
+    }
+    fn seen_in_closure(&self, of: (DefId, u32, Tys), alloc: Ty, given: &crate::scan::GivenAlloc) -> Option<Ty> {
+        if self.may_be_used_in_closure(of, alloc, given) {
+            return Some(alloc);
+        }
+        self.allocator(alloc).is_some_and(|d| d == self.lang.heap || d == self.lang.heap_elsewhere).then(|| self.elsewhere_record())
+    }
+    pub fn elsewhere_record(&self) -> Ty {
+        Ty::new(TyKind::Closure(DefId::NONE, 0, intern_tys(&[Ty::adt(self.lang.heap_elsewhere, &[])])))
     }
     fn may_be_used_in_closure(&self, (d, id, args): (DefId, u32, Tys), alloc: Ty, given: &crate::scan::GivenAlloc) -> bool {
         let beside = self.closures_that_run_beside(d);

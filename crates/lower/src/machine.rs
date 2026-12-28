@@ -545,14 +545,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         {
             return self.copy(to, from, l, false);
         }
-        let (at, is_shared) = match heap {
+        let (at, kind) = match heap {
             Some((from, d)) if d == self.cx.lang.heap => (self.pointer(from), 0),
             Some((from, d)) if d == self.cx.lang.shared_heap => (self.pointer(from), 1),
+            Some((from, d)) if d == self.cx.lang.heap_elsewhere => (self.pointer(from), 2),
             _ => (self.b.size(0), 0),
         };
         let (record, handler) = self.field(Place::Mem(to), l, 0);
-        let is_shared = self.b.iconst(Type::B1, is_shared);
-        for (i, v) in [at, is_shared].into_iter().enumerate() {
+        let kind = self.b.iconst(Type::I8, kind);
+        for (i, v) in [at, kind].into_iter().enumerate() {
             let (p, l) = self.field(record, handler, i as u32);
             self.write(p, l, &[v]);
         }

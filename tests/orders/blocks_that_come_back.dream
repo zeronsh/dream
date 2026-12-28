@@ -1,0 +1,61 @@
+@trusted
+
+use std.orders.every_order
+use std.thread.threads
+
+@noinline
+fn first_of(v: [u8]) -> usize { v[0] as usize + v[v.len - 1] as usize }
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { first_of(v) }
+
+test "two threads give a list back while the owner of the Heap takes new ones" {
+    every_order(|| {
+        provide Alloc = Heap {}
+        let (a, b): (Vec<u8>, Vec<u8>) = ([1u8; 30000], [2u8; 30000])
+        threads(|mut t| {
+            t.start(move || { expect eats(move a) == 2 })
+            t.start(move || { expect eats(move b) == 4 })
+            let (c, d): (Vec<u8>, Vec<u8>) = ([3u8; 30000], [4u8; 30000])
+            expect first_of(c) == 6 && first_of(d) == 8
+        })
+        let (e, f): (Vec<u8>, Vec<u8>) = ([5u8; 30000], [6u8; 30000])
+        expect first_of(e) == 10 && first_of(f) == 12
+    })
+}
+
+fn with_one(value: u8) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = Vec.with_capacity(200000)
+    v.push(value)
+    v
+}
+
+test "a thread gives back large lists while the owner takes large ones" {
+    every_order(|| {
+        provide Alloc = Heap {}
+        let (a, b) = (with_one(1), with_one(2))
+        threads(|mut t| {
+            t.start(move || { expect eats(move a) == 2 && eats(move b) == 4 })
+            let c = with_one(3)
+            expect first_of(c) == 6
+        })
+        let d = with_one(4)
+        expect first_of(d) == 8
+    })
+}
+
+test "three threads give back at once" {
+    every_order(|| {
+        provide Alloc = Heap {}
+        let (a, b, c) = (with_one(1), with_one(2), with_one(3))
+        threads(|mut t| {
+            t.start(move || { expect eats(move a) == 2 })
+            t.start(move || { expect eats(move b) == 4 })
+            t.start(move || { expect eats(move c) == 6 })
+        })
+        let (d, e) = (with_one(4), with_one(5))
+        expect first_of(d) == 8 && first_of(e) == 10
+    })
+}

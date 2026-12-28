@@ -1,25 +1,10 @@
 $ run out_of_reach.dream
-out_of_reach.dream:23:53: warning W0526: the memory of `v`, a `Vec<u64>`, is not given back to the `Heap` before that ends
-  also at 30:17
-out_of_reach.dream:26:17: warning W0526: the memory of `o`, a `Option<Vec<u64>>`, is not given back to the `Heap` before that ends
-out_of_reach.dream:44:40: warning W0526: what `pops` drops here is not given back to the `Heap` before that ends
-4 warnings
 --- output
 15
 --- exit status 0
 $ run -O out_of_reach.dream
-out_of_reach.dream:23:53: warning W0526: the memory of `v`, a `Vec<u64>`, is not given back to the `Heap` before that ends
-  also at 30:17
-out_of_reach.dream:26:17: warning W0526: the memory of `o`, a `Option<Vec<u64>>`, is not given back to the `Heap` before that ends
-out_of_reach.dream:44:40: warning W0526: what `pops` drops here is not given back to the `Heap` before that ends
-4 warnings
 --- output
 15
 --- exit status 0
 $ check --leaks out_of_reach.dream
-out_of_reach.dream:23:53: warning W0526: the memory of `v`, a `Vec<u64>`, is not given back to the `Heap` before that ends
-  also at 30:17
-out_of_reach.dream:26:17: warning W0526: the memory of `o`, a `Option<Vec<u64>>`, is not given back to the `Heap` before that ends
-out_of_reach.dream:44:40: warning W0526: what `pops` drops here is not given back to the `Heap` before that ends
-4 warnings
 --- exit status 0

@@ -9,7 +9,7 @@ use dream_base::{Diag, Span};
 use dream_ir::{Global, Inst, Mem, Value};
 use dream_thir::*;
 
-const TABLE_BYTES: u64 = 8192 * 16 + 16;
+const TABLE_BYTES: u64 = 8192 * 16 + 16 + 64 * 8;
 const MAKER_WORD: i32 = 161;
 const SHARES_WORD: i32 = 162;
 
@@ -273,7 +273,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn tell_kept_iterator(&mut self, ty: Ty, lent: Option<EnvNode>) {
         let lang = &self.cx.lang;
-        let is_lent = lent.and_then(|n| self.cx.allocator(n.ty)).is_some_and(|d| [lang.heap, lang.shared_heap, lang.lent].contains(&d));
+        let is_lent = lent.and_then(|n| self.cx.allocator(n.ty)).is_some_and(|d| [lang.heap, lang.shared_heap, lang.heap_elsewhere, lang.lent].contains(&d));
         if !self.tells_leaks() || self.b.dead() || !self.keeps_what_it_got(ty, is_lent) {
             return;
         }
@@ -372,11 +372,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             TyKind::Closure(_, id, _) if homes.iter().any(|h| h.goes_with_a_task(e)) => Some(ClosureId(id)),
             _ => None,
         };
+        let beside = self.cx.closures_that_run_beside(self.frames[self.fr].def);
+        let runs_beside = |id: ClosureId| beside.iter().any(|r| r.closure == id);
         for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
             if to_a_task.is_none() && closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once && homes.iter().any(|h| h.over_with(id).any(|x| x.0 == *l))) {
                 continue;
             }
-            let is_used_up_there = |id: ClosureId| homes.iter().any(|h| (to_a_task.is_some() || h.is_used_up_by_a_task(id, *l)) && !h.is_captured_from_elsewhere(id, *l));
+            let is_used_up_there = |id: ClosureId| homes.iter().any(|h| (to_a_task.is_some() || runs_beside(id) || h.is_used_up_by_a_task(id, *l)) && !h.is_captured_from_elsewhere(id, *l));
             if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && self.gets_our_alloc(id)) {
                 continue;
             }
@@ -398,7 +400,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn gets_our_alloc(&self, id: ClosureId) -> bool {
         let f = &self.frames[self.fr];
         let service = self.cx.alloc_service();
-        self.current_alloc().is_some_and(|ours| self.cx.takes_single_values_back(ours) && self.cx.closure_services(f.def, id.0, f.args).contains(&(service, ours)))
+        self.current_alloc().is_some_and(|ours| self.cx.takes_single_values_back(ours) && self.cx.closure_services(f.def, id.0, f.args).iter().any(|s| s.0 == service && (s.1 == ours || s.1 == self.cx.elsewhere_record())))
     }
     pub fn tell_what_a_closure_puts(&mut self, e: ExprId, l: LocalId, ty: Ty) {
         let f = &self.frames[self.fr];
@@ -572,7 +574,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn is_of_the_heap(&self, def: DefId) -> bool {
         let lang = &self.cx.lang;
-        [lang.heap_alloc, lang.heap_alloc_zeroed, lang.heap_grow, lang.heap_free, lang.heap_free_spoiled, lang.heap_release].contains(&def)
+        [lang.heap_alloc, lang.heap_alloc_zeroed, lang.heap_grow, lang.heap_free, lang.heap_free_spoiled, lang.heap_elsewhere_free, lang.heap_elsewhere_free_spoiled, lang.heap_release].contains(&def)
     }
     fn is_of_the_watcher(&self, def: DefId) -> bool {
         let lang = &self.cx.lang;
@@ -602,14 +604,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (p, lang) = (self.cx.p, self.cx.lang);
         let (direct, watched) = (self.is_of_the_heap(def), self.is_of_the_watcher(def));
         let Some(caller) = self.frames.get(self.fr).map(|f| f.def) else { return Kept::Other };
-        let is_inside = p.defs[caller].parent == p.defs[lang.heap_free].parent || caller == lang.heap_free_spoiled || self.is_of_the_watcher(caller);
+        let is_inside = p.defs[caller].parent == p.defs[lang.heap_free].parent || [lang.heap_free_spoiled, lang.heap_elsewhere_free_spoiled].contains(&caller) || self.is_of_the_watcher(caller);
         if !direct && !watched || is_inside {
             return Kept::Other;
         }
         let (heap, rest) = if direct {
             (ops[0].place.clone(), &ops[1..])
         } else {
-            let Some(node) = env.iter().find(|n| self.cx.is_heap(n.ty)) else { return Kept::Other };
+            let Some(node) = env.iter().find(|n| self.cx.is_heap(n.ty) || n.ty == self.cx.elsewhere_record()) else { return Kept::Other };
             (self.handler_value(*node).0, ops)
         };
         let Place::Mem(heap) = heap else { return Kept::Other };
@@ -618,7 +620,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if def == lang.heap_release {
             let is_told = self.b.size(std::mem::take(&mut self.ending) as i64);
             self.tell(lang.leaks_ended, &[heap, is_told]);
-        } else if [lang.heap_free, lang.heap_free_spoiled, lang.watch_free].contains(&def) {
+        } else if [lang.heap_free, lang.heap_free_spoiled, lang.heap_elsewhere_free, lang.heap_elsewhere_free_spoiled, lang.watch_free].contains(&def) {
             let (at, size) = (given(0), given(1));
             self.tell(lang.leaks_freed, &[heap, at, size]);
         } else if [lang.heap_grow, lang.watch_grow, lang.watch_grow_written].contains(&def) {

@@ -7,6 +7,7 @@ use std.rt.{map_memory, tell_leak, tell_twice, unmap_memory}
 
 const PLACES: usize = 8192
 const TRIES: usize = 64
+const GATES: usize = 64
 const FIRST_ROOM: usize = 128
 const MOST_NAMED: usize = 8
 const MOST_TOLD: usize = 12
@@ -184,12 +185,19 @@ fn wider(book: ptr<Book>) -> ptr<Book>
     wide
 }
 
+fn shut(table: ptr<usize>, place: usize) -> ptr<usize> {
+    let gate = table.add(PLACES * 2 + 2 + hash(place) % GATES)
+    while !atomic_cas(gate, 0usize, 1usize).1 {}
+    gate
+}
+
 @lang("leaks.made")
 @noinline
 fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     if size == 0 { return }
     let place = place_of(table, heap)
     if place == 0 { return }
+    let gate = shut(table, place)
     var book = book_of(place)
     if live_in(book) * 2 >= room_of(book) {
         book = wider(book)
@@ -199,6 +207,7 @@ fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     if before.load().at == at { before.store(Gone { at: 0, by: 0, life: 0 }) }
     let held = thread_ptr().add(SHARES_WORD).load()
     put(book, Block { at, size, maker: thread_ptr().add(MAKER_WORD).load(), held })
+    atomic_store(gate, 0usize)
 }
 
 @lang("leaks.freed")
@@ -206,6 +215,7 @@ fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
 fn freed(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     let place = place_of(table, heap)
     if size == 0 || place == 0 { return }
+    let gate = shut(table, place)
     let book = book_of(place)
     let (by, before) = (thread_ptr().add(MAKER_WORD).load(), gone(book, at))
     let last = before.load()
@@ -214,6 +224,7 @@ fn freed(table: ptr<usize>, heap: usize, at: usize, size: usize) {
         tell_twice(name_of(by), name_of(last.by))
     }
     before.store(Gone { at, by, life })
+    atomic_store(gate, 0usize)
 }
 
 fn may_tell(table: ptr<usize>) -> bool {
