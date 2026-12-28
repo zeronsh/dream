@@ -407,11 +407,12 @@ fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -
 
 fn still_moves_tasks(state: &State, shape: &Shape, texts: &Changed, before: &[bool]) -> bool {
     let Loaded { asts, sources, .. } = &*state.loaded;
-    let is_changed = |file: usize| texts.changed.iter().any(|c| c.0 == file);
+    let known = |ast: usize| before.get(ast.checked_sub(state.first_file)?).copied();
     shape.iter().enumerate().any(|(i, units)| !texts.vanished.contains(&(state.first_file + i)) && match units {
-        None if i < before.len() && !is_changed(state.first_file + i) => before[i],
-        Some(units) => units.chunk_by(|a, b| a.ast == b.ast).any(|units| foreign::names_cores(&asts[units[0].ast], &units.iter().map(|u| u.item).collect::<Vec<_>>(), sources)),
-        None => asts.get(state.first_file + i).is_some_and(|a| foreign::names_cores(a, &a.root, sources)),
+        Some(units) => units.chunk_by(|a, b| a.ast == b.ast).any(|units| {
+            known(units[0].ast) != Some(false) && foreign::names_cores(&asts[units[0].ast], &units.iter().map(|u| u.item).collect::<Vec<_>>(), sources)
+        }),
+        None => known(state.first_file + i).unwrap_or_else(|| asts.get(state.first_file + i).is_some_and(|a| foreign::names_cores(a, &a.root, sources))),
     })
 }
 

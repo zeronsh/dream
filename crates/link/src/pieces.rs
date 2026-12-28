@@ -40,6 +40,7 @@ pub(crate) struct Shape {
 pub struct Pieces {
     of: Vec<Option<Piece>>,
     shapes: Vec<Shape>,
+    extents: Vec<Extent>,
     moved: Vec<i32>,
     stores: Vec<Arc<Store>>,
     with_debug_info: bool,
@@ -110,6 +111,22 @@ struct Area {
     file: u32,
     start: u32,
     end: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Extent {
+    start: u32,
+    end: u32,
+}
+impl Extent {
+    fn of(areas: &[Area]) -> Extent {
+        let end = areas.iter().map(|a| a.end).max().unwrap_or_default();
+        Extent { start: areas.iter().map(|a| a.start).min().unwrap_or_default(), end }
+    }
+    fn is_left_alone(self, edits: &[Edit]) -> bool {
+        let before = edits[..edits.partition_point(|e| e.start < self.end)].last();
+        before.is_none_or(|e| self.start > e.end_of_file || e.lines == 0 && self.start >= e.end)
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -374,7 +391,7 @@ impl Pieces {
         let index = LineIndex::new(p.sources);
         let functions: Vec<FuncId> = (0..p.code.len() as u32).map(FuncId).collect();
         let parts = outlined(p, &functions, 0, with_debug_info);
-        let mut pieces = Pieces { of: vec![None; p.code.len()], shapes: vec![Shape::default(); p.code.len()], moved: vec![], stores: vec![], with_debug_info, numbers: None, given: Given::default(), named_by_globals: named_by_globals(p.module).collect(), live: Err(LinkError::NoEntry) };
+        let mut pieces = Pieces { of: vec![None; p.code.len()], shapes: vec![Shape::default(); p.code.len()], extents: vec![Extent::default(); p.code.len()], moved: vec![], stores: vec![], with_debug_info, numbers: None, given: Given::default(), named_by_globals: named_by_globals(p.module).collect(), live: Err(LinkError::NoEntry) };
         let functions = pieces.take(parts);
         pieces.live = reachable(p, &pieces);
         pieces.given = pieces.numbered();
@@ -392,6 +409,10 @@ impl Pieces {
             functions
         }).collect()
     }
+    fn files_beside(&self, f: FuncId) -> Option<[Vec<u32>; 2]> {
+        let (piece, store) = self.piece(f)?;
+        Some([piece.files.of(&store.files).to_vec(), piece.line_files.of(&store.line_files).to_vec()])
+    }
     fn numbered(&self) -> Given {
         let (mut traps, mut lines) = (BitSet::default(), BitSet::default());
         for f in self.live.iter().flat_map(|live| &live.functions) {
@@ -408,24 +429,25 @@ impl Pieces {
         let stores = stores.into_iter().map(|s| Arc::into_inner(s).expect("nobody else knows what was just outlined")).collect();
         let filled = par_convert(stores, 1, |i, mut store: Store| {
             let mut cursor = index.cursor();
-            let made: Vec<Option<(Piece, Shape)>> = functions[i].iter().map(|f| {
+            let made: Vec<Option<(Piece, Shape, Extent)>> = functions[i].iter().map(|f| {
                 let (mut piece, mut shape) = (of[f.0 as usize]?, shapes[f.0 as usize]);
                 store.fill(p.target.arch, &mut piece, &mut shape, code_of(p, *f), names, &mut cursor, self.with_debug_info);
-                Some((piece, shape))
+                Some((piece, shape, Extent::of(piece.areas.of(&store.areas))))
             }).collect();
             (made, store)
         });
         for ((made, store), functions) in filled.into_iter().zip(functions) {
-            for (f, (piece, shape)) in functions.iter().zip(made).filter_map(|(f, made)| Some((f, made?))) {
-                (self.of[f.0 as usize], self.shapes[f.0 as usize]) = (Some(piece), shape);
+            for (f, (piece, shape, extent)) in functions.iter().zip(made).filter_map(|(f, made)| Some((f, made?))) {
+                let f = f.0 as usize;
+                (self.of[f], self.shapes[f], self.extents[f]) = (Some(piece), shape, extent);
             }
             self.stores.push(Arc::new(store));
         }
     }
 
     pub fn gather(&mut self) {
-        let (of, shapes, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.stores.iter().map(|s| Arc::new(Store::clone(s)))));
-        *self = Pieces { of, shapes, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), given: self.given.clone(), named_by_globals: with_room(self.named_by_globals.iter().copied()), live: self.live.clone(), ..*self };
+        let (of, shapes, extents, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.extents.iter().copied()), with_room(self.stores.iter().map(|s| Arc::new(Store::clone(s)))));
+        *self = Pieces { of, shapes, extents, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), given: self.given.clone(), named_by_globals: with_room(self.named_by_globals.iter().copied()), live: self.live.clone(), ..*self };
     }
 
     pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool, numbers: Option<Vec<u32>>) {
@@ -434,7 +456,12 @@ impl Pieces {
         let before = self.of.len();
         self.of.resize(p.code.len(), None);
         self.shapes.resize(p.code.len(), Shape::default());
-        self.of.iter_mut().zip(p.code).filter(|(_, code)| code.is_none()).for_each(|(piece, _)| *piece = None);
+        self.extents.resize(p.code.len(), Extent::default());
+        if !same_uses {
+            self.of.iter_mut().zip(p.code).filter(|(_, code)| code.is_none()).for_each(|(piece, _)| *piece = None);
+        }
+        let files: Vec<_> = again.iter().map(|f| self.files_beside(*f)).collect();
+        let had_numbers = self.numbers.is_some();
         let named = if renamed { 0 } else { before };
         for (shape, decl) in self.shapes.iter_mut().zip(&p.module.decls.raw).skip(named) {
             shape.name = size(decl.name.len());
@@ -448,15 +475,19 @@ impl Pieces {
             self.named_by_globals = named_by_globals(p.module).collect();
             self.live = reachable(p, self);
         }
-        let given = self.numbered();
+        let is_numbered_as_before = same_uses && !had_numbers && self.numbers.is_none() && again.iter().zip(files).all(|(f, before)| self.files_beside(*f) == before);
+        let given = if is_numbered_as_before { self.given.clone() } else { self.numbered() };
         let before = std::mem::replace(&mut self.given, given);
         let is_moved = !edits.is_empty() || self.numbers.is_some() || before != self.given;
         self.moved = vec![0; if is_moved { p.code.len() } else { 0 }];
         if is_moved {
             let after = Names { of_file: self.numbers.as_ref().map(|n| &*n.of_file), given: &self.given };
             let mut again = vec![];
-            for (f, piece) in self.of.iter().enumerate() {
-                let Some(piece) = piece.as_ref().filter(|piece| (piece.store as usize) < first) else { continue };
+            for (f, extent) in self.extents.iter().enumerate() {
+                if is_numbered_as_before && extent.is_left_alone(edits) {
+                    continue;
+                }
+                let Some(piece) = self.of[f].as_ref().filter(|piece| (piece.store as usize) < first) else { continue };
                 match piece.moved(&self.stores[piece.store as usize].areas, edits, Names { of_file: None, given: &before }, after) {
                     Some(lines) => {
                         self.moved[f] = lines;
