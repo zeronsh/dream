@@ -40,7 +40,7 @@ impl<'a> Sure<'a> {
         let is_most = match &self.m.decls[g].name[..] {
             "gpu.max" => true,
             "gpu.min" => false,
-            crate::chosen::HELD => return Some(Span { lo: 0.0, hi: 1.0, nan: false }),
+            name if name == crate::chosen::HELD || crate::chosen::SHARES.contains(&name) => return Some(Span { lo: 0.0, hi: 1.0, nan: false }),
             crate::chosen::ROOT_UNDER_ONE if depth > 0 => {
                 let x = self.of(self.f.vals[args][0], depth - 1);
                 let is_above = x.lo > 0.0;

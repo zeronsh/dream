@@ -5,6 +5,8 @@ use dream_opt::loops::edit::Emit;
 
 pub const HELD: &str = "gpu.held";
 pub const ROOT_UNDER_ONE: &str = "gpu.root_under_one";
+pub const SHARES: [&str; 4] = ["gpu.first_share", "gpu.second_share", "gpu.third_share", "gpu.fourth_share"];
+const ENOUGH_SHARES: usize = 3;
 
 const MOST_WORK: u32 = 8;
 const MOST_CHOSEN: usize = 4;
@@ -124,6 +126,50 @@ fn held_from_nothing_to_one(m: &Module, f: &Function, v: Value) -> Option<(Value
     Some((inner, beside(inner, false, 0.0)?))
 }
 
+fn declared(m: &mut Module, name: &str, of: Type) -> FuncId {
+    if let Some(k) = m.decls.iter().position(|d| d.name == name) {
+        return FuncId(k as u32);
+    }
+    m.bodies.push(None);
+    m.decls.push(FuncDecl { name: name.into(), sig: Sig { params: vec![Param::new(of)], rets: vec![Type::F32], ..Sig::default() }, attrs: Default::default(), span: Span::NONE, given: vec![] })
+}
+
+fn share_of_a_word(f: &Function, op: Inst) -> Option<(Value, usize)> {
+    let Inst::Bin(BinOp::FDiv, byte, all) = op else { return None };
+    let Inst::Cast(CastOp::UiToFp, _, byte) = f.def_inst(byte).filter(|_| is_number(f, all, 255.0))? else { return None };
+    let shifted = |v: Value| match f.def_inst(v) {
+        Some(Inst::Bin(BinOp::LShr, x, by)) => f.as_iconst(by).filter(|by| by % 8 == 0 && (0..32).contains(by)).map(|by| (x, by as usize / 8)),
+        _ => None,
+    };
+    let of = match f.def_inst(byte)? {
+        Inst::Bin(BinOp::And, x, low) if f.as_iconst(low) == Some(255) => shifted(x).unwrap_or((x, 0)),
+        _ => shifted(byte).filter(|x| x.1 == 3)?,
+    };
+    (f.ty(of.0) == Type::I32).then_some(of)
+}
+
+pub fn take_colors_apart_at_once(module: &mut Module) {
+    let Some(mut f) = module.bodies[FuncId(0)].take() else { return };
+    let mut shares: FxHashMap<Value, Vec<(InstId, usize)>> = FxHashMap::default();
+    for b in f.blocks.iter() {
+        for &i in &b.insts {
+            if let Some((word, k)) = share_of_a_word(&f, f.insts[i].op) {
+                shares.entry(word).or_default().push((i, k));
+            }
+        }
+    }
+    let mut all: Vec<_> = shares.into_iter().filter(|(_, s)| (0..4).filter(|k| s.iter().any(|x| x.1 == *k)).count() >= ENOUGH_SHARES).collect();
+    all.sort_by_key(|x| x.0);
+    for (word, parts) in all {
+        for (i, k) in parts {
+            let g = declared(module, SHARES[k], Type::I32);
+            let args = f.vals.extend([word]);
+            f.insts[i].op = Inst::Call(Callee::Func(g), args);
+        }
+    }
+    module.bodies[FuncId(0)] = Some(f);
+}
+
 pub fn say_in_one(module: &mut Module) {
     let Some(mut f) = module.bodies[FuncId(0)].take() else { return };
     let mut count = vec![0u32; f.values.len()];
@@ -145,13 +191,7 @@ pub fn say_in_one(module: &mut Module) {
                 _ => held_from_nothing_to_one(module, &f, v).filter(|(inner, _)| count[inner.0 as usize] == 1).map(|(_, x)| (HELD, x)),
             };
             let Some((name, x)) = of else { continue };
-            let g = match module.decls.iter().position(|d| d.name == name) {
-                Some(k) => FuncId(k as u32),
-                None => {
-                    module.bodies.push(None);
-                    module.decls.push(FuncDecl { name: name.into(), sig: Sig { params: vec![Param::new(Type::F32)], rets: vec![Type::F32], ..Sig::default() }, attrs: Default::default(), span: Span::NONE, given: vec![] })
-                }
-            };
+            let g = declared(module, name, Type::F32);
             let args = f.vals.extend([x]);
             f.insts[i].op = Inst::Call(Callee::Func(g), args);
         }

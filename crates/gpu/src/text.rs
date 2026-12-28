@@ -1792,6 +1792,10 @@ impl Writer<'_> {
                     ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
                     ("held", Metal) => self.call("precise::saturate", &args)?,
                     ("root_under_one", Metal) => self.call("rsqrt", &args)?,
+                    ("first_share" | "second_share" | "third_share" | "fourth_share", Metal) => {
+                        let lane = crate::chosen::SHARES.iter().position(|s| s.ends_with(&name[..])).unwrap();
+                        (format!("{}.{}", self.call("unpack_unorm4x8_to_float", &args)?.0, letters(lane)), TIGHT)
+                    }
                     _ if name.starts_with("own") => (self.own_call(&name, &args)?, TIGHT + 1),
                     _ => return Err(no_such(&node.op)),
                 }

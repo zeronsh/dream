@@ -1399,6 +1399,33 @@ b3(v21: i32):
 }
 
 #[test]
+fn a_color_that_is_taken_apart_into_shares_of_one_is_taken_apart_at_once_for_metal() {
+    let program = |lanes: &[u32], all: &str| {
+        let mut text = String::from("
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 192 align 4
+  v2 = iconst.i32 255
+  v3 = fconst.f32 ALL
+").replace("ALL", all);
+        for k in lanes {
+            let v = 10 + 10 * k;
+            let last = if *k == 3 { format!("v{}", v + 1) } else { format!("v{}", v + 2) };
+            text += &format!("  v{v} = iconst.i32 {}\n  v{} = lshr v1, v{v}\n  v{} = and v{}, v2\n  v{} = uitofp.f32 {last}\n  v{} = fdiv v{}, v3\n  store v{}, v0 + {} align 4\n", 8 * k, v + 1, v + 2, v + 1, v + 3, v + 4, v + 3, v + 4, 4 * k);
+        }
+        text + "  v60 = iconst.i64 0\n  ret v60\n}\n"
+    };
+    for (lanes, all, times) in [(&[0u32, 1, 2, 3][..], "0x437f0000", 4), (&[3, 0, 2], "0x437f0000", 3), (&[0, 1], "0x437f0000", 0), (&[0, 1, 2, 3], "0x43800000", 0)] {
+        let text = program(lanes, all);
+        let Code::Text(made) = common::written(&text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+        assert_eq!(made.matches("unpack_unorm4x8_to_float(").count(), times, "{made}");
+        for k in lanes.iter().filter(|_| times > 0) {
+            assert!(made.contains(["(v0).x", "(v0).y", "(v0).z", "(v0).w"][*k as usize]), "{made}");
+        }
+    }
+}
+
+#[test]
 fn a_pair_read_at_once_stays_when_two_vectors_are_made_of_it() {
     agrees(
         "func @main(v0: ptr) export {

@@ -70,7 +70,7 @@ fn count(f: &Function, cfg: &Cfg, l: &Loop, which: usize) -> Option<Count> {
     let mut given = 0;
     f.successors(latch, |t| given += f.vals[t.args].iter().filter(|v| is_of(**v)).count());
     let (asks, cc, (asked, limit)) = asks?;
-    if !is_plain || given != 1 || inside.contains(&limit) || places.is_empty() {
+    if !is_plain || given != 1 || inside.contains(&limit) || f.as_iconst(limit).is_some() || places.is_empty() {
         return None;
     }
     let is_equal = match cc {

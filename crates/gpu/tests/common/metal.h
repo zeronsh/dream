@@ -51,6 +51,7 @@ typedef Vec<uint, 4, 4> packed_uint4;
 typedef Vec<float, 2, 4> packed_float2;
 typedef Vec<float, 3, 4> packed_float3;
 typedef Vec<float, 4, 4> packed_float4;
+static float4 unpack_unorm4x8_to_float(uint a) { return float4((a & 255) / 255.0f, (a >> 8 & 255) / 255.0f, (a >> 16 & 255) / 255.0f, (a >> 24) / 255.0f); }
 typedef Vec<uchar, 2, 1> packed_uchar2;
 typedef Vec<uchar, 4, 1> packed_uchar4;
 

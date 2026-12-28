@@ -4,6 +4,7 @@ use common::slices::{Said, generate, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
+use dream_interp::rng::Rng;
 use dream_gpu::{Target, Tongue, Vulkan};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::parse::parse_module;
@@ -87,6 +88,74 @@ fn campaign(name: &str, c: Campaign) {
         check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+fn part_of_a_list(seed: u64) -> String {
+    let mut r = Rng::new(seed ^ 0x7061_7274);
+    let mut t = String::from("
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 192 align 4
+  v2 = load.i32 v0 + 196 align 4
+  v3 = iconst.i32 15
+  v4 = and v1, v3
+  v5 = and v2, v3
+  v6 = iconst.i32 0
+  v7 = iconst.i32 1
+  v8 = iconst.i32 255
+  v9 = fconst.f32 0x437f0000
+  v10 = fconst.f32 0x0
+");
+    let starts_apart = r.chance(20);
+    if r.chance(80) {
+        t += "  v11 = cmp.ne v5, v6\n  br v11, b1, b3(v6, v10)\nb1:\n";
+    }
+    t += if starts_apart { "  jump b2(v7, v6, v10)\n" } else { "  jump b2(v6, v6, v10)\n" };
+    let place = if r.chance(50) { "add v4, v20" } else { "add v20, v4" };
+    t += &format!("b2(v20: i32, v21: i32, v22: f32):\n  v23 = {place}\n  v24 = zext.i64 v23\n  v25 = addr v0 + v24 * 4 + {}\n  v26 = load.i32 v25 + 0 align 4\n", 4 * r.below(20));
+    let mut sum = String::from("v22");
+    let mut v = 30;
+    for k in 0..4 {
+        if r.chance(85) {
+            let (at, all) = (r.pick(&[k * 8, k * 8, k * 8, 4]), if r.chance(90) { "v9" } else { "v27" });
+            if all == "v27" {
+                t += &format!("  v{v} = fconst.f32 0x43800000\n");
+            }
+            let by = if all == "v27" { format!("v{v}") } else { "v9".into() };
+            v += 1;
+            t += &format!("  v{v} = iconst.i32 {at}\n  v{} = lshr v26, v{v}\n  v{} = and v{}, v8\n  v{} = uitofp.f32 v{}\n  v{} = fdiv v{}, {by}\n  v{} = fadd {sum}, v{}\n", v + 1, v + 2, v + 1, v + 3, v + 2, v + 4, v + 3, v + 5, v + 4);
+            sum = format!("v{}", v + 5);
+            v += 6;
+        }
+    }
+    let mixed = r.pick(&["v26", "v26", "v23", "v20"]);
+    let (one, other) = r.pick(&[("ult v90, v5", true), ("ult v90, v5", true), ("ne v90, v5", true), ("uge v90, v5", false), ("ult v5, v90", false), ("ult v20, v5", true)]);
+    let ways = if other { format!("b2(v90, v91, {sum}), b3(v91, {sum})") } else { format!("b3(v91, {sum}), b2(v90, v91, {sum})") };
+    t += &format!("  v90 = add v20, v7\n  v91 = xor v21, {mixed}\n  v93 = iconst.i32 20\n  v94 = cmp.ult v20, v93\n  br v94, b4, b3(v91, {sum})\nb4:\n  v92 = cmp.{one}\n  br v92, {ways}\n");
+    t + "b3(v95: i32, v96: f32):\n  store v95, v0 + 200 align 4\n  store v96, v0 + 204 align 4\n  v97 = iconst.i64 0\n  ret v97\n}\n"
+}
+
+#[test]
+fn parts_of_lists_and_shares_of_a_word_as_metal_do_what_is_defined() {
+    let (at_once, places) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("parts", 600, 80, &|seed| {
+        let mut r = Rng::new(seed);
+        let module = parse_module(&part_of_a_list(seed)).unwrap();
+        let mem = (0..256).map(|_| r.below(256) as u8).collect();
+        let mut c = Case { module, entry: FuncId(0), mem };
+        let way = if seed % 2 == 0 { Way::Plain } else { Way::Optimized };
+        elements_fill_words(&mut c.module, c.entry, true);
+        if !can_run(&c, way) {
+            return Ok(false);
+        }
+        let dream_gpu::Code::Text(text) = common::written(&c.module.to_string(), &Target::Text(Tongue::Metal), way) else { unreachable!() };
+        at_once.fetch_add(text.contains("unpack_unorm4x8_to_float(") as u64, Relaxed);
+        places.fetch_add(!text.lines().any(|l| l.trim_start().starts_with('v') && l.contains(" = v") && l.matches(" + v").count() == 1 && l.ends_with(';') && !l.contains("0f")) as u64, Relaxed);
+        check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
+    });
+    println!("{} words taken apart at once, {} without a sum of place and number", at_once.load(Relaxed) / 2, places.load(Relaxed) / 2);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_once.load(Relaxed) > 100 && places.load(Relaxed) > 100);
 }
 
 #[test]

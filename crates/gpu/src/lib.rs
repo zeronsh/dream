@@ -451,6 +451,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> 
     }
     if for_metal {
         chosen::say_in_one(&mut module);
+        chosen::take_colors_apart_at_once(&mut module);
     }
     without_unused(&mut module);
     let names: Vec<String> = module.decls.iter().map(|d| d.name.clone()).collect();
