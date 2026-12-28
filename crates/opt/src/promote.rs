@@ -71,6 +71,7 @@ struct Promoter<'a> {
     f: &'a mut Function,
     cfg: &'a Cfg,
     limits: Limits,
+    learned: (usize, usize),
     sets: Vec<(Slot, u32, u32)>,
     origin: Vec<Origin>,
     slots: Vec<SlotInfo>,
@@ -86,7 +87,7 @@ fn run(b: &mut Body) -> Change {
     let cfg = b.cfg();
     let n = b.f.slots.len();
     let has_vectors = b.cx.opts.cpu.has_vectors();
-    let mut p = Promoter { has_vectors, origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: Limits::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
+    let mut p = Promoter { has_vectors, origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: Limits::default(), learned: (0, 0), sets: vec![], cfg: &cfg, f: &mut b.f };
     p.scan();
     if p.slots.iter().all(|s| !s.touched) {
         return Change::None;
@@ -112,7 +113,26 @@ impl Promoter<'_> {
             s.blocked = true;
         }
     }
-    fn keep(&mut self, b: Block, s: Slot, at: i64, index: Value, scale: u32, len: u32) -> Option<()> {
+    fn learn_up_to(&mut self, b: Block, inst: usize) {
+        let (cfg, (mut k, mut from)) = (self.cfg, self.learned);
+        loop {
+            let c = cfg.rpo[k];
+            let insts = &self.f.blocks[c].insts;
+            for i in &insts[from..if c == b { inst } else { insts.len() }] {
+                if let Inst::Check(cond, _) | Inst::Assume(cond) = self.f.insts[*i].op {
+                    self.limits.learn(self.f, cfg, cond, true, c);
+                }
+            }
+            if c == b {
+                break;
+            }
+            self.limits.learn_from_the_end(self.f, cfg, c);
+            (k, from) = (k + 1, 0);
+        }
+        self.learned = (k, inst);
+    }
+    fn keep(&mut self, (b, at_inst): (Block, usize), s: Slot, at: i64, index: Value, scale: u32, len: u32) -> Option<()> {
+        self.learn_up_to(b, at_inst);
         let reach = self.limits.at_most(self.f, self.cfg, index, b).checked_mul(scale as u64)?.checked_add(len as u64)?;
         let end = u64::try_from(at).ok()?.checked_add(reach)?;
         if end > self.f.slots[s].size as u64 {
@@ -121,7 +141,7 @@ impl Promoter<'_> {
         self.slots[s.0 as usize].kept.push((at as u32, end as u32));
         Some(())
     }
-    fn range(&mut self, b: Block, p: Value, off: i64, len: u32, read: bool) -> Option<(Slot, u32)> {
+    fn range(&mut self, b: (Block, usize), p: Value, off: i64, len: u32, read: bool) -> Option<(Slot, u32)> {
         let (s, at) = match self.at(p) {
             Origin::Other => return None,
             Origin::Within(s) => (s, None),
@@ -172,20 +192,20 @@ impl Promoter<'_> {
                         self.escape(v);
                     }
                     Inst::Load(ty, p, off, _) => {
-                        if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), true) {
+                        if let Some((slot, lo)) = self.range((b, k), p, off as i64, ty.bytes(), true) {
                             self.scalars.push(Scalar { slot, lo, ty, read: true });
                         }
                     }
                     Inst::Store(v, p, off, _) => {
                         self.escape(v);
                         let ty = self.f.ty(v);
-                        if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), false) {
+                        if let Some((slot, lo)) = self.range((b, k), p, off as i64, ty.bytes(), false) {
                             self.scalars.push(Scalar { slot, lo, ty, read: false });
                         }
                     }
                     Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map(|n| n as u32);
-                        let (dst, src) = (self.range(b, d, 0, len.unwrap_or(u32::MAX), false), self.range(b, s, 0, len.unwrap_or(u32::MAX), true));
+                        let (dst, src) = (self.range((b, k), d, 0, len.unwrap_or(u32::MAX), false), self.range((b, k), s, 0, len.unwrap_or(u32::MAX), true));
                         let same = matches!((dst, src), (Some(d), Some(s)) if d.0 == s.0);
                         if same || len.is_none_or(|l| l > MAX_COPY) {
                             for (s, _) in [dst, src].into_iter().flatten() {
@@ -200,14 +220,14 @@ impl Promoter<'_> {
                     }
                     Inst::MemSet(d, _, n, _) => {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map_or(u32::MAX, |n| n as u32);
-                        if let Some((s, lo)) = self.range(b, d, 0, len, false) {
+                        if let Some((s, lo)) = self.range((b, k), d, 0, len, false) {
                             self.sets.push((s, lo, lo + len));
                         }
                     }
-                    Inst::Check(cond, _) | Inst::Assume(cond) => self.limits.learn(self.f, cfg, cond, true, b),
+                    Inst::Check(..) | Inst::Assume(_) => {}
                     Inst::MemEq(x, y, _) | Inst::MemCmp(x, y, _) => {
-                        self.range(b, x, 0, u32::MAX, true);
-                        self.range(b, y, 0, u32::MAX, true);
+                        self.range((b, k), x, 0, u32::MAX, true);
+                        self.range((b, k), y, 0, u32::MAX, true);
                     }
                     Inst::Valid(p, ..) if self.at(p) != Origin::Other => {
                         let i = self.f.blocks[b].insts[k];
@@ -239,7 +259,6 @@ impl Promoter<'_> {
                 }
             });
             used.into_iter().for_each(|v| self.escape(v));
-            self.limits.learn_from_the_end(self.f, cfg, b);
         }
     }
 

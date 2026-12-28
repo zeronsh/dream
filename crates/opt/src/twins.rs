@@ -18,7 +18,11 @@ fn lead(f: &Function, b: Block, edges: &[Target]) -> usize {
 }
 
 fn candidates(f: &Function, rpo: &[Block]) -> Option<Twins> {
-    if rpo[1..].iter().all(|b| f.blocks[*b].params.len() < 2) {
+    let has_two_alike = |b: &Block| {
+        let params = &f.blocks[*b].params;
+        params.iter().enumerate().any(|(k, p)| params[..k].iter().any(|q| f.ty(*q) == f.ty(*p)))
+    };
+    if !rpo[1..].iter().any(has_two_alike) {
         return None;
     }
     let mut edges: Vec<Vec<Target>> = vec![vec![]; f.blocks.len()];

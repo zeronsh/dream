@@ -21,14 +21,22 @@ fn run(body: &mut Body, divided: bool) -> Change {
     if !sets && loops.loops.is_empty() {
         return Change::insts(settled);
     }
+    let mut long = if divided { BitSet::new(0) } else { sums(&body.f, &cfg, &loops) };
+    let is_long = |l: &BitSet| divided || l.iter().next().is_some();
+    if !sets && !is_long(&long) {
+        return Change::insts(settled);
+    }
     let mut uses = count_uses(&body.f, &cfg);
     let joined = sets && members::join(&mut body.f, &cfg, &uses);
     if joined {
         dce::sweep_with(body, &cfg);
         uses = count_uses(&body.f, &cfg);
+        long = sums(&body.f, &cfg, &loops);
     }
     let mut changed = joined | settled;
-    let long = if divided { BitSet::new(0) } else { sums(&body.f, &cfg, &loops) };
+    if !is_long(&long) {
+        return Change::insts(changed);
+    }
     let homes = homes(&body.f, &cfg);
     for l in loops.loops.ids().filter(|l| divided || long.contains(l.0 as usize)) {
         for group in carried(&body.f, &cfg, &loops, &homes, l, divided) {

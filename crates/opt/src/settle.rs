@@ -49,6 +49,13 @@ fn plan(f: &Function, claims: &OnceCell<Claims>, cfg: &Cfg, loops: &Loops, l: Lo
     if params.is_empty() || cfg.preds[header].iter().any(|p| matches!(f.blocks[*p].term, Term::Invoke { .. })) {
         return None;
     }
+    let mut any = false;
+    for &p in &cfg.preds[header] {
+        f.successors(p, |t| any = any || t.block == header && f.vals[t.args].iter().any(|a| constant(f, *a).is_some()));
+    }
+    if !any {
+        return None;
+    }
     let mut incoming: Vec<(Block, usize, Vec<Value>)> = vec![];
     let mut last = Block::NONE;
     for &p in &cfg.preds[header] {
@@ -61,14 +68,7 @@ fn plan(f: &Function, claims: &OnceCell<Claims>, cfg: &Cfg, loops: &Loops, l: Lo
     if known.iter().all(|k| k.is_empty()) {
         return None;
     }
-    let mut inside = BitSet::new(f.values.len());
-    for b in &loops.loops[l].blocks {
-        let bd = &f.blocks[*b];
-        bd.params.iter().copied().chain(bd.insts.iter().flat_map(|i| f.insts[*i].results())).for_each(|v| {
-            inside.insert(v.0 as usize);
-        });
-    }
-    let look = Look { f, cfg, claims, params, inside: &inside };
+    let look = Look { f, cfg, claims, params, blocks: &loops.loops[l].blocks, inside: OnceCell::new() };
     'blocks: for &b in &loops.loops[l].blocks {
         let Some(c) = condition(f, b).filter(|c| constant(f, *c).is_none()) else { continue };
         let chosen: Vec<Option<Target>> = known.iter().map(|env| eval(f, env, c, 0).map(|k| taken(f, f.blocks[b].term, c, k))).collect();
@@ -108,9 +108,20 @@ struct Look<'a> {
     f: &'a Function,
     cfg: &'a Cfg,
     params: &'a [Value],
-    inside: &'a BitSet,
+    blocks: &'a [Block],
+    inside: OnceCell<BitSet>,
 }
 impl Look<'_> {
+    fn inside(&self) -> &BitSet {
+        self.inside.get_or_init(|| {
+            let mut inside = BitSet::new(self.f.values.len());
+            for b in self.blocks {
+                let bd = &self.f.blocks[*b];
+                bd.params.iter().copied().chain(bd.insts.iter().flat_map(|i| self.f.insts[*i].results())).for_each(|v| _ = inside.insert(v.0 as usize));
+            }
+            inside
+        })
+    }
     fn meeting(&self, from: Block, arm: Target) -> Option<Block> {
         let bd = &self.f.blocks[arm.block];
         let claims = || self.claims.get_or_init(|| Claims::of(self.f));
@@ -131,7 +142,7 @@ impl Look<'_> {
             reads.push(k);
             return true;
         }
-        if !self.inside.contains(v.0 as usize) {
+        if !self.inside().contains(v.0 as usize) {
             return true;
         }
         let Def::Inst(i, 0) = self.f.values[v].def else { return false };

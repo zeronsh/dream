@@ -726,7 +726,10 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
             }
             let mut edges = vec![];
             let mut last = Block::NONE;
-            for &p in &cfg.preds[b] {
+            for (k, &p) in cfg.preds[b].iter().enumerate() {
+                if whole && edges.len() < k {
+                    break;
+                }
                 if p == last {
                     continue;
                 }

@@ -8,7 +8,7 @@ use crate::pm::{Body, Change, ModCx, Pass, Read};
 use crate::summary::{Codes, Summary, Touch};
 use dream_base::{FxHashMap, List};
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
-use dream_ir::cfg::LoopId;
+use dream_ir::cfg::{Cfg, LoopId};
 use dream_ir::*;
 use std::rc::Rc;
 
@@ -44,6 +44,19 @@ struct Answer {
     results: Vec<Value>,
 }
 
+fn may_know_an_answer(cx: &ModCx, f: &Function, cfg: &Cfg) -> bool {
+    let mut called = vec![];
+    let mut settled = false;
+    for i in cfg.rpo.iter().flat_map(|b| &f.blocks[*b].insts) {
+        if let Some((g, args)) = callee(cx, f, *i) {
+            settled |= f.vals[args].iter().all(|v| matches!(f.def_inst(*v), Some(Inst::Iconst(..) | Inst::Fconst(..))));
+            called.push(g);
+        }
+    }
+    called.sort_unstable();
+    settled || called.windows(2).any(|w| w[0] == w[1])
+}
+
 fn run(b: &mut Body) -> Change {
     if !has_calls(&b.f) {
         return Change::None;
@@ -51,6 +64,9 @@ fn run(b: &mut Body) -> Change {
     let cfg = b.cfg();
     let cx = b.cx;
     let f = &mut b.f;
+    if !may_know_an_answer(cx, f, &cfg) {
+        return Change::None;
+    }
     let mut always: FxHashMap<(FuncId, Vec<Value>), Vec<(Block, Vec<Value>)>> = FxHashMap::default();
     let mut ends: FxHashMap<Block, Rc<Vec<Rc<Answer>>>> = FxHashMap::default();
     let (mut map, mut consts) = (Subst::default(), vec![]);
