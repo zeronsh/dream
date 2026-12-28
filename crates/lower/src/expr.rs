@@ -1760,7 +1760,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let v: Vals = l.comps.iter().map(|c| self.zero_of(c.ty)).collect();
                 self.new_vars(l, &v)
             } else {
-                Place::Mem(self.temp(l).kept())
+                let at = self.temp(l).kept();
+                self.hold_no_iterator(l, at);
+                Place::Mem(at)
             };
             self.keeps_empty(local);
             self.set_bind(local, p, l);

@@ -372,11 +372,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.finish_machine(state_at);
         found.then_some(from)
     }
+    pub fn hold_no_iterator(&mut self, l: Lay, at: Addr) {
+        if !l.ty.has(flags::OPAQUE) || !self.closes(l) && !self.ends(l) {
+            return;
+        }
+        let l = self.solid(l);
+        match &l.kind {
+            Kind::Array { elem, count } => self.for_all(elem, *count, at, |s, item| s.hold_no_iterator(elem, item)),
+            Kind::Struct(fields) if !matches!(l.ty.kind(), TyKind::Opaque(..)) => fields.iter().for_each(|f| self.hold_no_iterator(f.lay, at.add(f.off))),
+            _ if matches!(l.ty.kind(), TyKind::Opaque(..)) => {
+                let done = self.b.iconst(Type::I32, DONE);
+                self.store(at.add(l.fields()[0].off), done);
+            }
+            _ => {}
+        }
+    }
     pub fn close_iterator(&mut self, ty: Ty, at: Addr) {
         let l = self.lay(ty);
         let l = self.solid(l);
         match &l.kind {
-            Kind::Array { elem, count } => return self.close_all(elem, *count, at),
+            Kind::Array { elem, count } => return self.for_all(elem, *count, at, |s, item| s.close_iterator(elem.ty, item)),
             Kind::Struct(fields) if !matches!(ty.kind(), TyKind::Opaque(..)) => {
                 for f in fields {
                     if self.closes(f.lay) {
@@ -404,7 +419,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(over, &[]);
         self.b.seal(over);
     }
-    fn close_all(&mut self, elem: Lay, count: u64, at: Addr) {
+    fn for_all(&mut self, elem: Lay, count: u64, at: Addr, mut each: impl FnMut(&mut Self, Addr)) {
         let zero = self.b.size(0);
         let i = self.b.new_var(self.b.word(), zero);
         let over = self.b.join(0);
@@ -417,7 +432,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(inside);
         let from = self.pointer(at);
         let item = self.b.addr(from, k, elem.stride(), 0);
-        self.close_iterator(elem.ty, Addr::ptr(item));
+        each(self, Addr::ptr(item));
         let one = self.b.size(1);
         let next = self.b.bin(BinOp::Add, k, one);
         self.b.set(i, next);

@@ -1,0 +1,96 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+fn guarded(k: u32, mut open: u32) -> Iter<u32> {
+    open += 1
+    defer open -= 1
+    yield k
+    yield k + 1
+}
+
+fn noted(k: u32, open: Ref<u32>) -> Iter<u32> {
+    open.set(open.get() + 1)
+    defer open.set(open.get() - 1)
+    yield k
+    yield k + 1
+}
+
+fn dirty(n: u64) -> u64 {
+    var a = [0x4141_4141_4141u64; 60]
+    var s = 0u64
+    for i in 0..60 { a[i] = a[i] | n; s = s ^ a[i] }
+    s
+}
+
+struct Two<T> { it: T, name: String }
+
+fn first(k: u32, mut open: u32) -> u32 {
+    var it
+    it = guarded(k, mut open)
+    it.next() else { 0 }
+}
+
+fn each_turn(k: u32, mut open: u32) -> u32 {
+    var sum = 0u32
+    for t in 0..3u32 {
+        var it
+        if t == 1 { it = guarded(k, mut open) } else { it = guarded(k + t, mut open) }
+        for _ in 0..t { sum += it.next() else { 0 } }
+    }
+    sum
+}
+
+fn anew(k: u32, open: Ref<u32>) -> u32 {
+    var it
+    it = noted(k, open)
+    var sum = 0u32
+    for t in 0..3u32 {
+        sum += it.next() else { 0 }
+        it = noted(k + t, open)
+        sum += open.get()
+    }
+    sum
+}
+
+fn left_early(k: u32, mut open: u32) -> u32 {
+    var it
+    if k > 1 { return 7 }
+    it = guarded(k, mut open)
+    it.next() else { 0 }
+}
+
+fn inside(k: u32, mut open: u32) -> u32 needs Alloc {
+    var two
+    two = Two { it: guarded(k, mut open), name: "name {k}" }
+    let n = two.it.next() else { 0 }
+    n + two.name.len as u32
+}
+
+fn many(k: u32, mut open: u32, mut other: u32) -> u32 {
+    var all
+    all = [guarded(k, mut open)]
+    var pair
+    pair = (k, guarded(k, mut other))
+    (all[0].next() else { 0 }) + (pair.1.next() else { 0 }) + pair.0
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let shared = Ref.new(300u32)
+    for k in 0..3u32 {
+        var (open, other) = (100u32, 200u32)
+        var seen = dirty(k as u64) & 1
+        let a = first(k, mut open)
+        seen = seen ^ dirty(k as u64)
+        let b = each_turn(k, mut open)
+        seen = seen ^ dirty(k as u64)
+        let c = anew(k, shared)
+        seen = seen ^ dirty(k as u64)
+        let d = left_early(k, mut open)
+        seen = seen ^ dirty(k as u64)
+        let e = inside(k, mut open)
+        seen = seen ^ dirty(k as u64)
+        let f = many(k, mut open, mut other)
+        Out.println("{a} {b} {c} {d} {e} {f} | {open} {other} {shared.get()}")
+    }
+}
