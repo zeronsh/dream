@@ -33,13 +33,6 @@ fn nearest(idom: &[u32], mut a: u32, mut b: u32) -> u32 {
     a
 }
 
-pub fn targets(f: &Function, mut each: impl FnMut(Block)) {
-    for b in f.blocks.ids() {
-        f.successors(b, |t| each(t.block));
-        each(Block::NONE);
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Cfg {
     pub rpo: Vec<Block>,
@@ -275,13 +268,15 @@ impl Cfg {
             list
         };
         let same = |a: &[Block], b: &[Block]| a == b || a.len() == b.len() && sorted(a) == sorted(b);
+        let mut met = vec![false; self.rpo.len()];
+        let mut is_a_place = |b: Block| met.get_mut(self.place(b) as usize).is_some_and(|met| !std::mem::replace(met, true));
         let forward = |p: Block, b: Block| self.order[p] < self.order[b] || self.dominates(b, p) || now.order[p] >= now.order[b];
         self.idom.raw == now.idom.raw
-            && same(&self.rpo, &now.rpo)
+            && self.rpo.len() == now.rpo.len()
             && self.rpo.iter().enumerate().all(|(k, b)| self.order[*b] == k as u32)
             && f.blocks.ids().all(|b| self.reachable(b) == now.reachable(b) && same(&self.preds[b], &now.preds[b]) && self.preds[b].iter().all(|p| forward(*p, b)))
             && now.rpo.iter().all(|b| self.holds_below(*b, &now))
-            && same(&self.dominator_order(), &now.rpo)
+            && self.rpo.iter().all(|b| is_a_place(*b))
     }
     fn holds_below(&self, b: Block, now: &Cfg) -> bool {
         let ((from, to), (first, end)) = (self.below[b], now.below[b]);

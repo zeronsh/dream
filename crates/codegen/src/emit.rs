@@ -113,7 +113,13 @@ where
     let (written, halves_lost, needs) = frame::demands(f, a);
     let frame = Frame::plan(f, a, written);
     let lay = layout(f, fl, a, &needs, small);
-    if check {
+    let stands = crate::check::stands_throughout(&lay);
+    if let Some(is_there) = stands {
+        let lost = written.inter(f.kept()).iter().find(|r| !(is_there && frame.saved.contains(r)));
+        let is_wanted = needs.blocks.iter().chain(&needs.edges).any(|n| *n);
+        assert!(lost.is_none() && (is_there || !is_wanted), "the frame does not hold what the function needs of it: {lost:?} {is_there} {is_wanted}");
+    }
+    if check || stands.is_none() {
         crate::check::frames(f, a, &lay, &frame.saved).unwrap_or_else(|e| panic!("the frame comes and goes at the wrong places: {e}\n{}", crate::dump::dump(f, Some(a))));
     }
     asm.clear();

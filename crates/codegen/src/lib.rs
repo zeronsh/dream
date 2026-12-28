@@ -15,6 +15,7 @@ mod live;
 mod machine;
 mod magic;
 mod mir;
+mod needs;
 mod plain;
 mod residents;
 mod resolve;
@@ -135,6 +136,7 @@ where
     if f.frame_never_fits() {
         return compile_with::<M>(m, id, &f.overflowing(), cx);
     }
+    verify::function(m, f).unwrap_or_else(|e| panic!("the optimizer made invalid IR of @{}: {e}", m.decls[id].name));
     let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
     let mut failure = String::new();
     let masked = M::may_gain_by_masks(f, cx.cpu) && {
@@ -146,9 +148,6 @@ where
     };
     for &way in if masked { &[1] } else { M::ways(m, f, cx) } {
         let s = select::<M>(m, f, &m.decls[id].given, cx, way);
-        if s.fl.is_tangled && best.is_none() && failure.is_empty() {
-            verify::function(m, f).unwrap_or_else(|e| panic!("the optimizer made invalid IR of @{}: {e}", m.decls[id].name));
-        }
         let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
         match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
             Ok(a) => {
@@ -167,7 +166,7 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check || fl.is_tangled, asm);
+        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check, asm);
         let looks_outside = code.asks_system || !mf.machined.is_empty() || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Syscall(_) | Inst::Privileged(..) | Inst::CycleCount));
         Code { makes_no_texts: texts::makes_none(f), looks_outside, ..code }
     })
@@ -269,9 +268,14 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
                 a = other;
             }
         }
-        if cx.check || fl.is_tangled {
-            check::check(f, fl, live, &a, avail).map_err(|e| if cx.check { format!("{e}\n{}", dump::dump(f, Some(&a))) } else { e })?;
+        let found = needs::check(f, fl, &a, avail);
+        if cx.check {
+            let other = check::check(f, fl, live, &a, avail);
+            assert!(found.is_ok() == other.is_ok(), "two checks of the registers disagree: {found:?} {other:?}\n{}", dump::dump(f, Some(&a)));
+            #[cfg(test)]
+            tests::both_find_what_is_spoiled(f, fl, live, &a, avail);
         }
+        found.map_err(|e| if cx.check { format!("{e}\n{}", dump::dump(f, Some(&a))) } else { e })?;
         return Ok(a);
     }
     Err("no assignment found".into())

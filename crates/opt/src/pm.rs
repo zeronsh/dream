@@ -4,11 +4,13 @@ use crate::blocks::Shared;
 use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
+use dream_base::hash::FxHasher;
 use dream_base::{FxHashMap, FxHashSet, par};
 use dream_cpu::Cpu;
-use dream_ir::cfg::{Cfg, Loops, targets};
-use dream_ir::{Block, Conv, FuncId, Function, Global, GlobalId, Module, print, verify};
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{Block, Conv, FuncId, Function, Global, GlobalId, Module, Term, print, verify};
 use std::cell::RefCell;
+use std::hash::Hasher as _;
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -107,16 +109,23 @@ impl<'a> ModCx<'a> {
 struct Analyses {
     cfg: Option<Rc<Cfg>>,
     loops: Option<Rc<Loops>>,
-    fits: Option<Vec<Block>>,
+    fits: Option<u64>,
 }
 
-impl Analyses {
-    fn fits_still(&self, f: &Function) -> bool {
-        let Some(before) = &self.fits else { return false };
-        let (mut before, mut same) = (before.iter(), true);
-        targets(f, |b| same &= before.next() == Some(&b));
-        same && before.next().is_none()
+fn ways_of(f: &Function) -> u64 {
+    let mut hasher = FxHasher::default();
+    for b in &f.blocks.raw {
+        match b.term {
+            Term::Jump(t) => hasher.write_u64(t.block.0 as u64),
+            Term::Br { then, els, .. } | Term::Invoke { ok: then, err: els, .. } => hasher.write_u64((els.block.0 as u64 + 1) << 32 | then.block.0 as u64),
+            Term::Switch { cases, default, .. } => {
+                f.cases[cases].iter().for_each(|(_, t)| hasher.write_u64(t.block.0 as u64));
+                hasher.write_u64(!(default.block.0 as u64));
+            }
+            _ => hasher.write_u64(u64::MAX),
+        }
     }
+    hasher.finish()
 }
 
 pub struct Body<'a> {
@@ -149,14 +158,14 @@ impl<'a> Body<'a> {
 
     pub fn cfg(&mut self) -> Rc<Cfg> {
         if self.an.cfg.is_none() {
-            (self.an.cfg, self.an.fits) = (Some(Rc::new(Cfg::compute(&self.f))), None);
+            (self.an.cfg, self.an.fits) = (Some(Rc::new(Cfg::compute(&self.f))), Some(ways_of(&self.f)));
         }
         self.an.cfg.clone().unwrap()
     }
     pub fn loops(&mut self) -> Rc<Loops> {
         if self.an.loops.is_none() {
             let c = self.cfg();
-            (self.an.loops, self.an.fits) = (Some(Rc::new(Loops::compute(&self.f, &c))), None);
+            self.an.loops = Some(Rc::new(Loops::compute(&self.f, &c)));
         }
         self.an.loops.clone().unwrap()
     }
@@ -172,14 +181,13 @@ impl<'a> Body<'a> {
     }
     fn verify_graph(&mut self, pass: &str) {
         let Some(cfg) = &self.an.cfg else { return };
-        if self.an.fits_still(&self.f) {
+        let now = Some(ways_of(&self.f));
+        if self.an.fits == now {
             return;
         }
         let fits = cfg.fits(&self.f) && self.an.loops.as_ref().is_none_or(|l| l.fits(&self.f, cfg));
         assert!(fits, "after `{pass}` the graph of @{} is not the one of its blocks", self.cx.m.decls[self.id].name);
-        let mut now = Vec::with_capacity(2 * self.f.blocks.len());
-        targets(&self.f, |b| now.push(b));
-        self.an.fits = Some(now);
+        self.an.fits = now;
     }
 
     pub fn invalidate(&mut self, c: Change) {
@@ -194,6 +202,9 @@ impl<'a> Body<'a> {
     pub fn run_all(&mut self, passes: &[Pass]) {
         for p in passes {
             self.run(*p);
+        }
+        if let Some(last) = passes.last() {
+            self.verify_graph(last.name);
         }
     }
 
@@ -239,7 +250,7 @@ impl<'a> Body<'a> {
             self.timing.add(p.name, t.elapsed().as_nanos() as u64, n as u64, ch != Change::None);
         }
         self.invalidate(ch);
-        if opts.verify {
+        if ch != Change::None || opts.verify {
             self.verify_graph(p.name);
         }
         match self.ran.iter_mut().find(|r| r.0 == p.name) {

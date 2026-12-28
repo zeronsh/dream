@@ -290,6 +290,16 @@ struct Frames<'a, M: Machine> {
     kept: RegSet,
 }
 
+pub fn stands_throughout(lay: &Layout) -> Option<bool> {
+    let (first, others) = lay.nodes.split_first()?;
+    let all = |frame: FrameState| others.iter().all(|n| n.frame == frame);
+    match first.frame {
+        FrameState::None if all(FrameState::None) => Some(false),
+        FrameState::Starts if all(FrameState::Built) => Some(true),
+        _ => None,
+    }
+}
+
 pub fn frames<M: Machine>(f: &MFunc<M>, a: &Allocation, lay: &Layout, saved: &[Reg]) -> Result<(), String> {
     let c = Frames { f, a, kept: f.kept() };
     let mut entry: Vec<Option<Kept>> = vec![None; lay.nodes.len()];

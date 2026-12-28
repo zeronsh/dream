@@ -2,7 +2,7 @@ use dream_codegen::{Ctx, compile};
 use dream_cpu::Cpu;
 use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
-use dream_ir::Conv;
+use dream_ir::{Conv, Sig};
 use dream_ir::parse::parse_module;
 use dream_obj::{Arch, Target};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,7 +25,8 @@ fn random_programs_are_compiled_for_every_machine() {
             _ => anywhere(Config::tangled(seed)),
         }
         .module;
-        if target.arch == Arch::Rv64 && m.decls.iter().any(|d| !matches!(d.sig.conv, Conv::Dream | Conv::Chain)) {
+        let too_long = |s: &Sig| s.conv == Conv::Chain && !Conv::chains(&s.without_vectors().params);
+        if target.arch == Arch::Rv64 && (m.decls.iter().any(|d| !d.sig.conv.is_own() || too_long(&d.sig)) || m.sigs.iter().any(too_long)) {
             continue;
         }
         compiled[seed as usize % PLACES.len()] += 1;
