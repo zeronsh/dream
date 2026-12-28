@@ -190,7 +190,10 @@ impl Outlive<'_, '_> {
                 _ => {}
             }
         }
-        let lets = self.b.stmts.raw.iter().rev().filter_map(|s| if let StmtKind::Let { pat, init, .. } = s.kind { Some((pat, init)) } else { None });
+        let lets = self.b.stmts.raw.iter().rev().filter_map(|s| match s.kind {
+            StmtKind::Let { pat, init, .. } if init.is_some() => Some((pat, init)),
+            _ => None,
+        });
         for (pat, init) in lets {
             if let PatKind::Bind { local, sub: PatId::NONE } = self.b.pats[pat].kind
                 && matches!(self.b.exprs[init].ty.kind(), TyKind::Opaque(..))
