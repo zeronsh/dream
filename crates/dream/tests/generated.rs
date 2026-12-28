@@ -363,6 +363,12 @@ fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves() {
+    part_of_a_table("left_in_hand", 280);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_loop_gives_is_given_back_by_whoever_only_reads_it() {
     part_of_a_table("read_of_a_loop", 24);
 }

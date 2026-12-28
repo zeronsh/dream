@@ -1351,6 +1351,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return true;
             }
             if let ExprKind::Closure(c) = b.exprs[x].kind
+                && b.closures[c].moves
+                && b.closures[c].captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && inside.is_captured_from_elsewhere(c, q.local) && cx.owns_in_place(self.mono(b.locals[q.local].ty)))
+            {
+                return true;
+            }
+            if let ExprKind::Closure(c) = b.exprs[x].kind
                 && outside.stays_until_over(c).chain(outside.over_with(c).map(|x| x.0)).any(|l| inside.is_captured_from_elsewhere(c, l) && !outside.is_captured_from_elsewhere(c, l) && cx.owns_in_place(self.mono(b.locals[l].ty)))
             {
                 return true;
