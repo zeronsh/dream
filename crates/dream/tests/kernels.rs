@@ -82,7 +82,7 @@ fn kernels_do_on_a_card_what_they_do_in_the_interpreter() {
 fn kernels_do_in_a_browser_what_they_do_in_the_interpreter() {
     let chrome = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
     if Command::new(&chrome).arg("--version").output().is_err() {
-        return eprintln!("no {chrome} here, and DREAM_CHROME names no other");
+        return foreign::skipped("kernels in a browser", &format!("there is no {chrome} here, and DREAM_CHROME names no other"));
     }
     let (first, count) = (setting("KERNELS_FIRST", 0), setting("KERNELS_COUNT", 3 * EACH));
     for i in 0..count.div_ceil(EACH) {

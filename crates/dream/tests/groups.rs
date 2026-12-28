@@ -41,8 +41,7 @@ fn groups_do_on_a_card_what_they_do_on_a_processor() {
         for width in widths() {
             let o = as_wide_as(dir.join("program"), width).current_dir(&dir).output().unwrap();
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
-            if said.starts_with("skipped") {
-                println!("{said}");
+            if foreign::is_skipped("groups on a card", &said) {
                 return wrong;
             }
             if !said.is_empty() || !o.status.success() {
@@ -77,8 +76,8 @@ fn what_groups_sort_sum_transform_and_blur_is_right() {
         for width in widths() {
             let o = as_wide_as(&dir.join(name), width).output().unwrap();
             let said = good(o, width);
-            if said.starts_with("skipped") {
-                return println!("{said}");
+            if foreign::is_skipped("groups that sort, sum, transform and blur", &said) {
+                return;
             }
             assert!(said.lines().count() == 23 && said.lines().all(|l| l.ends_with(": right")), "{name} {mode:?}, {width}: {said}");
         }
@@ -105,8 +104,8 @@ fn groups_move_their_items_only_to_starts_that_hold() {
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     });
     for ((way, line), (ended, out, err)) in all.iter().zip(said) {
-        if out.starts_with("skipped") {
-            return println!("{out}");
+        if foreign::is_skipped("groups that move their items", &out) {
+            return;
         }
         let is_told = !ended && out.is_empty() && err.contains(&format!("starts.dream:{line}: ")) && err.contains("`starts` does not hold");
         assert!(if WRONG.contains(&way[0]) { is_told } else { ended && out == "right\n" }, "{way:?}: {out}{err}");
@@ -137,8 +136,8 @@ fn groups_count_the_digits_of_every_item_once() {
         for (most, ends) in [("300", true), ("301", false)] {
             let o = on_a_card(dir.join("tallies")).arg(most).env("NO_COLOR", "1").output().unwrap();
             let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-            if out.starts_with("skipped") {
-                return println!("{out}");
+            if foreign::is_skipped("groups that count digits", &out) {
+                return;
             }
             let is_told = err.contains("tallies.dream:25: ") && err.contains("a digit is not below the number of digits");
             assert!(if ends { out == "done\n" } else { is_told }, "{mode:?} {most}: {out}{err}");

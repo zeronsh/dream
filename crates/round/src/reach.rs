@@ -28,7 +28,7 @@ fn text(path: &Path) -> String {
     String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned()
 }
 
-fn all_below(path: &Path, found: &mut Vec<PathBuf>) {
+pub fn all_below(path: &Path, found: &mut Vec<PathBuf>) {
     for path in std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.path()) {
         if path.is_dir() { all_below(&path, found) } else { found.push(path) }
     }

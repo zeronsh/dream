@@ -12,10 +12,13 @@ const PROGRAMS: [&str; 47] = ["pictures_of_other_sizes", "groups_left_apart", "g
 #[test]
 fn functions_run_on_a_card() {
     let validates = std::path::Path::new("/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json").exists();
+    if !validates && !cfg!(target_os = "macos") {
+        shared::skipped("the validation of what programs ask of Vulkan", "the layer VK_LAYER_KHRONOS_validation is not here (the package vulkan-validationlayers has it)");
+    }
     par_map(PROGRAMS.len() * 2, 3, |i| {
         let (name, optimized) = (PROGRAMS[i % PROGRAMS.len()], i >= PROGRAMS.len());
         if cfg!(target_os = "macos") && optimized && ["shader_trouble_vertex", "shader_trouble_fragment"].contains(&name) {
-            return println!("{name}: tells by Metal in debug builds only");
+            return shared::skipped(&format!("{name} with -O"), "Metal tells of such a mistake in debug builds only");
         }
         let dir = folder(&format!("card-{i}"), &repository().join("tests/foreign/linux"));
         let file = format!("{name}.dream");
@@ -32,8 +35,8 @@ fn functions_run_on_a_card() {
         }
         let o = run.output().unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned();
-        if said.starts_with("skipped") {
-            return println!("{name}: {said}");
+        if shared::is_skipped(name, &said) {
+            return;
         }
         let wrong = String::from_utf8_lossy(&o.stderr);
         assert_eq!(said, std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap(), "{name}: {}\n{wrong}", o.status);
@@ -74,8 +77,8 @@ fn samplers_are_pushed_before_they_are_used() {
         let mut run = on_a_card(dir.join("program"));
         run.current_dir(&dir).env("VK_ADD_LAYER_PATH", &dir).env("VK_INSTANCE_LAYERS", "VK_LAYER_DREAM_measure").env("MEASURE", &told).env("MEASURE_COUNTS", "1");
         let said = good(run.output().unwrap(), name);
-        if said.starts_with("skipped") {
-            return println!("{name}: {said}");
+        if shared::is_skipped(name, &said) {
+            return;
         }
         let text = std::fs::read_to_string(&told).unwrap();
         assert!(text.contains("\"unpushed_samplers\":0}"), "{name}: {text}");
@@ -90,8 +93,8 @@ fn more_groups_than_a_card_starts_are_refused() {
     good(dream(&dir, &["build", "--accept-assume", "too_many_groups.dream", "-o", "program"]), "too_many_groups.dream");
     let o = on_a_card(dir.join("program")).current_dir(&dir).output().unwrap();
     let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    if said.starts_with("skipped") {
-        return println!("too_many_groups: {said}");
+    if shared::is_skipped("too_many_groups", &said) {
+        return;
     }
     assert!(said == wanted("expect") && !o.status.success() && wrong.contains(wanted("panic").trim()), "{said}{wrong}");
 }
@@ -119,8 +122,8 @@ fn a_large_kernel_refuses_what_is_too_short() {
     ] {
         let o = on_a_card(dir.join("program")).args(given.split(' ')).current_dir(&dir).output().unwrap();
         let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        if said.starts_with("skipped") {
-            return println!("{file}: {said}");
+        if shared::is_skipped(file, &said) {
+            return;
         }
         match wanted {
             Ok(all) => assert!(o.status.success() && said.trim() == all, "{given}: {said}{wrong}"),

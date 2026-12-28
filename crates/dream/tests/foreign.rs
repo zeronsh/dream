@@ -198,13 +198,21 @@ fn a_crash_in_a_library_names_the_library() {
     });
 }
 
+fn takes_part(tool: &str) -> bool {
+    let is_here = has(tool);
+    if !is_here {
+        skipped(&format!("a library of Dream in what {tool} makes or runs"), &format!("this system has no {tool}"));
+    }
+    is_here
+}
+
 #[test]
 fn c_and_rust_use_a_library_of_dream() {
     if !has("cc") {
         return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
-    let rust = has("rustc");
+    let rust = takes_part("rustc");
     par_map(4, 1, |i| {
         let dir = folder(&format!("library-{i}"), &from);
         let library = format!("libshapes.{}", [SHARED, "a"][i / 2]);
@@ -245,7 +253,7 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
-    let (rust, python) = (has("rustc"), has("python3"));
+    let (rust, python) = (takes_part("rustc"), takes_part("python3"));
     par_map(4, 1, |i| {
         let dir = folder(&format!("tally-{i}"), &from);
         let library = format!("libtally.{}", [SHARED, "a"][i / 2]);
@@ -283,7 +291,7 @@ fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
     if !has("cc") {
         return skipped("libraries and programs with C", "this system has no cc");
     }
-    let (from, python) = (repository().join("tests/foreign/library"), has("python3"));
+    let (from, python) = (repository().join("tests/foreign/library"), takes_part("python3"));
     par_map(4, 1, |i| {
         let dir = folder(&format!("carried-{i}"), &from);
         let library = format!("libcarried.{}", [SHARED, "a"][i / 2]);
@@ -412,7 +420,7 @@ fn a_host_that_goes_on_after_a_panic_sees_every_write_before_it() {
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &["seen.dream", "-o", library]].concat()), library);
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "seen.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n", "{mode:?}");
-        if is_shared && has("python3") {
+        if is_shared && takes_part("python3") {
             assert_eq!(good(run("python3", &["seen.py", &format!("./{library}")], &dir), "the program in Python"), "ok\n", "{mode:?}");
         }
     });
@@ -425,6 +433,9 @@ fn programs_in_other_languages_run_the_scripts_of_quill() {
     }
     let from = repository().join("examples/quill");
     let nodes = [Path::new("/usr/include/node"), Path::new("/usr/local/include/node")].into_iter().find(|p| p.join("node_api.h").exists()).filter(|_| has("node"));
+    if nodes.is_none() && !IS_MACOS {
+        skipped("quill in Node", "this system has no node with its node_api.h");
+    }
     par_map(MODES.len(), 1, |i| {
         let dir = folder(&format!("quill-{i}"), &from);
         for f in std::fs::read_dir(from.join("hosts")).unwrap().map(|f| f.unwrap().path()) {
@@ -436,14 +447,14 @@ fn programs_in_other_languages_run_the_scripts_of_quill() {
         build(&["-o", library]);
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "host.c", library, BESIDE_IT, "-lm", "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &["script.quill"], &dir), "quill in C"), "ok\n");
-        if has("python3") {
+        if takes_part("python3") {
             assert_eq!(good(run("python3", &["host.py", &format!("./{library}"), "script.quill"], &dir), "quill in Python"), "ok\n");
         }
-        if has("rustc") {
+        if takes_part("rustc") {
             good(run("rustc", &["-O", "host.rs", "-L", ".", "-C", &format!("link-arg={BESIDE_IT}"), "-o", "in_rust"], &dir), "rustc");
             assert_eq!(good(run("./in_rust", &["script.quill"], &dir), "quill in Rust"), "ok\n");
         }
-        if has("node") {
+        if takes_part("node") {
             build(&["--target=wasm32-web", "-o", "quill.wasm"]);
             assert_eq!(good(run("node", &["page.mjs", ".", "script.quill"], &dir), "quill in WebAssembly"), "ok\n");
         }
@@ -622,6 +633,8 @@ fn bits_lie_where_c_puts_them() {
         let files = format!("/usr/{machine}-linux-gnu");
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) && has(&format!("{machine}-linux-gnu-gcc")) && Path::new(&files).exists() && Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
             judge(&format!("{machine}-linux"), &files);
+        } else {
+            skipped(&format!("bits that C takes on {machine}"), &format!("this system has no C compiler for {machine} or runs no programs for it (the packages gcc-{machine}-linux-gnu and qemu-user-binfmt do)"));
         }
     }
 }

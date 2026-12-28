@@ -1,5 +1,7 @@
 #[path = "common/places.rs"]
 mod places;
+#[path = "common/skipped.rs"]
+mod told;
 
 use dream_base::par::par_map_large;
 use std::path::{Path, PathBuf};
@@ -8,6 +10,7 @@ use std::process::{Command, Output};
 const PROGRAM: &str = "@noinline\nfn sum(xs: [u32]) -> u32 {\n    var s = 0u32\n    for x in xs { s = s +% twice(x) }\n    s\n}\n\nfn twice(x: u32) -> u32 { x *% 2 +% other(x) }\n\n@noinline\nfn other(x: u32) -> u32 { x ^ 5 }\n\nfn main() needs Out, Alloc {\n    var all: Vec<u32> = []\n    for i in 0..100u32 { all.push(i) }\n    Out.println(\"sum {sum(all[..])}\")\n}\n";
 const SAYS: &str = "sum 14866\n";
 const CELL: &str = "struct Cell { n: u32 }\nimpl Cell { fn place(mut self) -> mut u32 { self.n } }\n";
+const STOPS: &str = "a compiler with debug assertions stops at the mistake";
 const TOLD: &str = "warning: the compiler made a mistake while it optimized ";
 
 struct Place(PathBuf);
@@ -65,7 +68,7 @@ fn a_function_that_breaks_the_optimizer_is_built_without_it() {
         if cfg!(debug_assertions) {
             let made = place.dream(&["build", "a.dream", "-o", "made", how, "--no-cache"], Some(broken));
             assert!(!made.status.success() && err(&made).contains("internal compiler error"), "{}", err(&made));
-            return;
+            return told::skipped("builds behind a mistake of the optimizer", STOPS);
         }
         let name = broken.split_once(':').unwrap().1;
         let [one, many] = ["-j1", "-j8"].map(|jobs| place.built(&[how, "--no-cache", jobs], Some(broken)));
@@ -79,7 +82,7 @@ fn a_function_that_breaks_the_optimizer_is_built_without_it() {
 #[test]
 fn a_mistake_is_told_again_and_leaves_nothing_behind() {
     if cfg!(debug_assertions) {
-        return;
+        return told::skipped("builds behind a mistake of the optimizer", STOPS);
     }
     let place = Place::new("kept");
     let whole = place.built(&["-O", "--no-cache"], None).0;
@@ -98,7 +101,7 @@ fn a_mistake_is_told_again_and_leaves_nothing_behind() {
 #[test]
 fn a_mistake_that_belongs_to_no_function_leaves_the_whole_program_as_it_is_written() {
     if cfg!(debug_assertions) {
-        return;
+        return told::skipped("builds behind a mistake of the optimizer", STOPS);
     }
     for how in ["-O", "--small"] {
         let said = Place::new(&format!("whole{how}")).built(&[how, "--no-cache"], Some("whole:*")).1;
@@ -119,7 +122,7 @@ fn the_same_mistake_stops_a_compiler_that_checks_itself() {
 #[test]
 fn what_was_said_before_a_mistake_is_not_said_again() {
     if cfg!(debug_assertions) {
-        return;
+        return told::skipped("builds behind a mistake of the optimizer", STOPS);
     }
     let place = Place::new("said");
     place.write("a.dream", &(CELL.to_owned() + &PROGRAM.replace("fn main() needs Out, Alloc {\n", "fn main() needs Out, Alloc {\n    var c = Cell { n: 1 }\n    let was = c.place()\n    c.n = 5\n    assert was < 9\n")));
@@ -133,7 +136,7 @@ fn what_was_said_before_a_mistake_is_not_said_again() {
 #[test]
 fn programs_for_the_web_and_programs_of_a_workspace_are_built_too() {
     if cfg!(debug_assertions) {
-        return;
+        return told::skipped("builds behind a mistake of the optimizer", STOPS);
     }
     let place = Place::new("web");
     let made = place.dream(&["build", "a.dream", "-O", "--no-cache", "--target=wasm32-wasi", "-o", "a.wasm"], Some("middle:a.sum"));

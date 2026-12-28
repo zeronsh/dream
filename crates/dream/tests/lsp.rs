@@ -1,3 +1,6 @@
+#[path = "common/skipped.rs"]
+mod told;
+
 use dream_base::json::Json;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -847,6 +850,8 @@ fn tests_run_from_the_editor() {
     if cfg!(unix) {
         assert!(said.contains("branches; conditions:"), "{said}");
         c.wait(|m| m.at("params.diagnostics").list().iter().any(|d| d.get("code").text() == Some("coverage") && d.get("message").text() == Some("`n == 7` is never true")));
+    } else {
+        told::skipped("the coverage of tests in an editor", "Windows has none yet");
     }
     c.change("t.dream", 2, &[(None, text)]);
     c.wait(|m| m.at("params.version").index() == Some(2) && m.at("params.diagnostics").list().is_empty());

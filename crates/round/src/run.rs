@@ -23,7 +23,7 @@ pub struct Done {
     pub took: Took,
     pub red: Vec<String>,
     pub reasons: BTreeMap<String, String>,
-    pub ignored: usize,
+    pub ignored: BTreeMap<String, String>,
     pub skipped: BTreeMap<String, BTreeSet<String>>,
     pub tests: Vec<(String, f64)>,
     pub log: PathBuf,
@@ -61,14 +61,14 @@ fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], lo
     Ok(command)
 }
 
-pub fn read(said: &str, tests: &BTreeSet<String>) -> (BTreeSet<String>, usize, Vec<(String, f64)>) {
+pub fn read(said: &str, tests: &BTreeSet<String>) -> (BTreeSet<String>, BTreeMap<String, String>, Vec<(String, f64)>) {
     let mut missing = tests.clone();
-    let (mut ignored, mut times) = (0, vec![]);
+    let (mut ignored, mut times) = (BTreeMap::new(), vec![]);
     for line in said.lines() {
         let Some((name, how)) = line.strip_prefix("test ").and_then(|l| l.split_once(" ... ")) else { continue };
         let name = name.split(" - should panic").next().unwrap_or(name);
-        if how.starts_with("ignored") {
-            ignored += 1;
+        if let Some(why) = how.strip_prefix("ignored") {
+            ignored.insert(name.to_owned(), why.trim_start_matches([',', ' ']).to_owned());
         } else if !how.starts_with("ok") {
             continue;
         }
@@ -207,7 +207,7 @@ mod tests {
         let tests: BTreeSet<String> = ["a", "b::c", "d", "e"].map(str::to_owned).into();
         let said = "\nrunning 4 tests\ntest a ... ok <1.250s>\ntest b::c - should panic ... ok <0.001s>\ntest d ... FAILED <3.000s>\ntest e ... ignored, long\n";
         let (red, ignored, times) = read(said, &tests);
-        assert_eq!((red.into_iter().collect::<Vec<_>>(), ignored), (vec!["d".to_owned()], 1));
+        assert_eq!((red.into_iter().collect::<Vec<_>>(), ignored), (vec!["d".to_owned()], [("e".to_owned(), "long".to_owned())].into()));
         assert_eq!(times, [("a".to_owned(), 1.25), ("b::c".to_owned(), 0.001)]);
         assert_eq!(read("test a ... ok\n", &tests).0.len(), 3);
         let said = "failures:\n\n---- a stdout ----\n\nthread 'a' panicked at x.rs:1:2:\nround 8\nnote: run with `RUST_BACKTRACE=1` to see more\n\n---- b::c stdout ----\nno\n\n\nfailures:\n    a\n";

@@ -617,7 +617,7 @@ fn what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach() {
     assert_eq!((callers("windows.forget_pages("), callers("sys.leave_pages(")), (vec!["sys.dream".to_owned()], vec!["alloc.dream".to_owned(), "thread.dream".to_owned()]), "only the stack of a thread that has ended and the free runs of a SharedHeap are taken away from Windows for good");
     assert_eq!(callers("sys.use_left_pages("), vec!["alloc.dream".to_owned()]);
     if !cfg!(target_os = "linux") {
-        return;
+        return skipped("pages that are left to the system", "only Linux takes them away");
     }
     let runs = [("left-debug", LEFT_WITH_ANYTHING_IN_THEM, "--debug", ""), ("left-release", LEFT_WITH_ANYTHING_IN_THEM, "--release", ""), ("taken", TAKEN_AWAY, "--release", "map.dream"), ("asked-back", ASKED_BACK, "--release", "alloc.dream"), ("not-asked-back", NOT_ASKED_BACK, "--release", "alloc.dream")];
     let ends = par_map(runs.len(), 1, |i| {

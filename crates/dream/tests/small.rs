@@ -202,6 +202,8 @@ fn a_module_marked_small_is_made_for_size_and_the_rest_for_speed() {
         if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
             let ran = std::process::Command::new(&output).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&ran.stdout), "1498500 2497500 true\n", "{mark} {how}");
+        } else {
+            skipped(&format!("the run of a program with {how}"), "this system runs no programs for x86_64-linux");
         }
         sizes
     };

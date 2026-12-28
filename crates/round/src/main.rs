@@ -1,5 +1,6 @@
 mod children;
 mod cores;
+mod elsewhere;
 #[path = "../../dream/tests/common/instructions.rs"]
 mod instructions;
 mod near;
@@ -9,20 +10,24 @@ mod run;
 mod times;
 
 use cores::Cores;
+use elsewhere::Told;
 use parts::Part;
 use run::{Done, Round};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 use times::Times;
 
 const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
        cargo round near [--changed=COMMIT] [--seconds N] [--list]
+       cargo round together FILE..
 
 Builds all tests, runs them side by side, each part on cores of its own, and repeats alone what is red.
 `near` runs in minutes, before a push, what a change most often leaves out: lists, budgets, sizes, the new programs
 on every target, and the tests of the crates that were changed; it says what it left out.
+Each round writes what it ran and what it SKIPPED into `round/told` of the target folder. `together` reads such files of
+several machines, says which system does what another one skipped, and is red for what none of them does.
   --profile NAME     build the tests and the compiler with this profile of cargo
   --cores N          use N cores (default: all this process may use)
   --part K-L/N       only the parts K to L of N, for several machines on the same commit
@@ -44,6 +49,7 @@ struct Wanted {
     lists: bool,
     keeps_times: bool,
     is_near: bool,
+    is_together: bool,
     names: Vec<String>,
 }
 
@@ -72,6 +78,7 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
             "--list" => w.lists = true,
             "--keep-times" => w.keeps_times = true,
             "near" => w.is_near = true,
+            "together" if w.names.is_empty() => w.is_together = true,
             _ if arg.starts_with("--changed=") => w.changed = Some(arg["--changed=".len()..].into()),
             _ if arg.starts_with('-') => return Err(format!("`{arg}` is unknown\n{USAGE}")),
             _ => w.names.push(arg),
@@ -98,8 +105,22 @@ fn told(done: &Done) -> String {
     format!("{how:3} {:7.1} s on {} {:8.1} s of work  {} ({} tests{skipped})", done.took.lasted, done.took.cores, done.took.worked, done.part.name, done.part.tests.len())
 }
 
+fn together(root: &Path, files: &[String]) -> Result<bool, String> {
+    let read = |f: &String| std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| Told::read(&t)).map_err(|e| format!("{f}: {e}"));
+    let all = files.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+    let Some(first) = all.first() else { return Err(format!("`together` needs what the rounds told\n{USAGE}")) };
+    let (lines, mut red) = elsewhere::together(&all, &elsewhere::written(root));
+    red.extend(all.iter().filter(|t| t.commit != first.commit).map(|t| format!("RED the round on {} was over {}, the one on {} over {}", t.system, t.commit, first.system, first.commit)));
+    lines.iter().chain(&red).for_each(|l| println!("{l}"));
+    println!("{} rounds: {} things are done elsewhere, {} red", all.len(), lines.len(), red.len());
+    Ok(red.is_empty())
+}
+
 fn round(w: Wanted) -> Result<bool, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().map_err(|e| e.to_string())?;
+    if w.is_together {
+        return together(&root, &w.names);
+    }
     let began = Instant::now();
     let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     if let Some(warned) = w.is_near.then(|| near::little_room(&target)).flatten() {
@@ -134,6 +155,7 @@ fn round(w: Wanted) -> Result<bool, String> {
         _ => parts::parts(&programs, &times),
     };
     let count = all.len();
+    let not_here = if reach.is_none() { elsewhere::not_here(&elsewhere::written(&root), all.iter().flat_map(|p| p.tests.iter().map(|t| (p.program.krate.clone(), t.clone())))) } else { vec![] };
     if let Some((first, last, of)) = w.machine {
         let listed: String = all.iter().flat_map(|p| [&*p.name, "\n"]).collect();
         let list = dream_base::content::hex(&dream_base::sha256::sha256(listed.as_bytes()));
@@ -191,19 +213,25 @@ fn round(w: Wanted) -> Result<bool, String> {
             red.push(format!("RED {} {test}: {} in the round, {}; {}", d.part.program.name, why(d), if still { format!("{} alone", why(&again)) } else { "ok alone".into() }, if still { again.log.display() } else { d.log.display() }) + d.reasons.get(&test).map_or("", |r| r));
         }
     }
-    let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored).sum::<usize>());
+    let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored.len()).sum::<usize>());
     let mut skipped: BTreeMap<&String, Vec<String>> = BTreeMap::new();
     for (d, (why, tests)) in done.iter().flat_map(|d| d.skipped.iter().map(move |s| (d, s))) {
         skipped.entry(why).or_default().extend(tests.iter().map(|t| format!("{} {t}", d.part.program.name)));
     }
     skipped.iter().for_each(|(why, tests)| println!("SKIPPED {why}{}", tests.iter().map(|t| format!("\n  {t}")).collect::<String>()));
+    let commit = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    let kept = place.join("told");
+    std::fs::write(&kept, Told::of(commit, &done).render()).map_err(|e| format!("{}: {e}", kept.display()))?;
+    if !not_here.is_empty() {
+        println!("NOT ON THIS SYSTEM ({}) {} tests:\n  {}", elsewhere::system(), not_here.len(), not_here.join("\n  "));
+    }
     let left = done.iter().filter(|d| d.how.is_ok()).map(|d| skipped_tests(d).len()).sum::<usize>();
     if !left_out.is_empty() {
         println!("LEFT OUT {} parts:\n  {}", left_out.len(), left_out.join("\n  "));
     }
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
-    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), every.len());
+    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len());
     Ok(red.is_empty())
 }
 

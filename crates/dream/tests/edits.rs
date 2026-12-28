@@ -1,5 +1,7 @@
 #[path = "common/states.rs"]
 mod states;
+#[path = "common/skipped.rs"]
+mod told;
 
 use dream_base::json::Json;
 use dream_base::par::par_for;
@@ -969,6 +971,8 @@ fn an_edit_reaches_a_macro_that_looks_behind_the_types_of_a_field() {
             if how[0] == "build" && (!how.contains(&"--target=x86_64-linux") || cfg!(all(target_os = "linux", target_arch = "x86_64"))) {
                 let said = String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap();
                 assert!(said.contains(wanted) && said.ends_with("\ntrue\n"), "{how:?}, step {i}: {said}");
+            } else if how[0] == "build" {
+                told::skipped(&format!("the run of what {how:?} built"), NO_LINUX);
             }
             wait_for_new_states(&dir);
         }
@@ -1090,12 +1094,16 @@ fn builds_after_edits_of_programs_that_give_memory_back_equal_clean_builds() {
     campaign("edits-heap-items", 20, 12, &ITEM_MODES, edit_items, |i| corpus[i % corpus.len()].clone());
 }
 
+const NO_LINUX: &str = "this system runs no programs for x86_64-linux";
 const HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE: &str = "bit_fields.dream";
 
 #[test]
 fn builds_after_edits_of_declarations_of_c_equal_clean_builds() {
     let dir = fresh("edits-foreign-start");
     let corpus: Vec<Sources> = files_in("tests/foreign").iter().filter(|p| !cfg!(windows) || !p.ends_with(HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE)).map(|p| with_its_assumptions(&dir, alone(p))).collect();
+    if cfg!(windows) {
+        told::skipped(&format!("edits of {HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE}"), "C on Windows puts its bits elsewhere");
+    }
     remove(&dir);
     let programs = |i: usize| corpus[i % corpus.len()].clone();
     let in_the_program = |edit: fn(&mut Rng, &mut Sources)| {
@@ -1851,7 +1859,11 @@ fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() 
                 assert!(reused == clean, "{how:?} of {body} with {eq} and {inner}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
                 let is_refused = eq == odd && i > 2;
                 assert!(clean.code == Some(is_refused as i32), "{how:?} of {body} with {eq} and {inner}\n{}", clean.describe());
-                if is_refused || how.contains(&"--target=x86_64-linux") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                if is_refused {
+                    continue;
+                }
+                if how.contains(&"--target=x86_64-linux") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                    told::skipped(&format!("the run of what {how:?} built"), NO_LINUX);
                     continue;
                 }
                 let ran = Command::new(dir.join("program")).output().unwrap();

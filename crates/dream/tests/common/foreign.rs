@@ -13,7 +13,7 @@ fn draws_without_a_gpu() -> bool {
 }
 
 pub fn is_skipped(name: &str, said: &str) -> bool {
-    let Some(why) = said.strip_prefix("skipped: ") else { return false };
+    let Some(why) = said.strip_prefix("skipped").map(|why| why.trim_start_matches([':', ',', ' '])) else { return false };
     assert!(!why.contains("no GPU") || !draws_without_a_gpu(), "{name} finds no GPU, but lavapipe is installed and draws on every machine");
     skipped(name, why.trim_end());
     true

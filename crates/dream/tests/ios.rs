@@ -6,6 +6,8 @@ mod shared;
 use shared::*;
 use std::path::PathBuf;
 
+const NO_MAC: &str = "this system is no Mac";
+
 const TARGETS: [(&str, u32); 2] = [("--target=aarch64-ios", 2), ("--target=aarch64-ios-sim", 7)];
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
 const COMMANDS: usize = 32;
@@ -46,6 +48,8 @@ fn a_program_says_for_which_system_it_is() {
             assert_eq!([word(&bytes, at + 8), word(&bytes, at + 12)], [platform, OLDEST]);
             if cfg!(target_os = "macos") {
                 good(run("codesign", &["-v", "--strict", "a"], &dir), "codesign");
+            } else {
+                skipped("what codesign says of a program", NO_MAC);
             }
         }
     }
@@ -99,6 +103,8 @@ fn signed(dir: &std::path::Path, app: &str) {
     if cfg!(target_os = "macos") {
         good(run("codesign", &["-v", "--strict", app], dir), "codesign");
         good(run("plutil", &["-lint", &format!("{app}/Info.plist"), &format!("{app}/_CodeSignature/CodeResources")], dir), "plutil");
+    } else {
+        skipped("what codesign and plutil say of an app", NO_MAC);
     }
 }
 
@@ -160,5 +166,7 @@ fn the_marbles_roll() {
             good(dream(&dir, &["build", target, mode, "main.dream", "-o", "Marbles.app"]), "the app");
             signed(&dir, "Marbles.app");
         }
+    } else {
+        skipped("the app of examples/marbles", "this system has no SDK of iOS");
     }
 }
