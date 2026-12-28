@@ -131,6 +131,17 @@ fn wait_for_room() {
     }
 }
 
+fn had_no_memory_for_it(e: &std::io::Error) -> bool {
+    const NOT_ENOUGH_MEMORY: i32 = 8;
+    const NO_MORE_CAN_BE_COMMITTED: i32 = 1455;
+    cfg!(windows) && std::env::var_os("DREAM_ROOM").is_some() && matches!(e.raw_os_error(), Some(NOT_ENOUGH_MEMORY | NO_MORE_CAN_BE_COMMITTED))
+}
+
+fn was_short_of_memory_since(start: std::time::SystemTime) -> bool {
+    let Some(room) = std::env::var_os("DREAM_ROOM") else { return false };
+    std::fs::metadata(Path::new(&room).join("short")).and_then(|m| m.modified()).is_ok_and(|last| last >= start)
+}
+
 fn output_unless_ended(command: &mut Command) -> std::io::Result<Option<std::process::Output>> {
     let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return child.wait_with_output().map(Some) };
@@ -156,13 +167,19 @@ pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl Fn
     command.args(args).current_dir(repository()).stdin(Stdio::from(input.try_clone().unwrap())).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
     command.envs(answer_of_a_closed_port().map(|code| ("DREAM_CLOSED_PORT", code.to_string())));
     prepare(&mut command);
+    const LONGEST_WITHOUT_MEMORY: std::time::Duration = std::time::Duration::from_secs(600);
+    let start = std::time::Instant::now();
     let output = loop {
         wait_for_room();
         input.rewind().unwrap();
+        let began = std::time::SystemTime::now();
         match output_unless_ended(&mut command) {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            Err(e) if had_no_memory_for_it(&e) && start.elapsed() < LONGEST_WITHOUT_MEMORY => std::thread::sleep(std::time::Duration::from_millis(500)),
             r => {
-                if let Some(output) = r.unwrap() {
+                if let Some(output) = r.unwrap()
+                    && (output.status.success() || start.elapsed() > LONGEST_WITHOUT_MEMORY || !was_short_of_memory_since(began))
+                {
                     break output;
                 }
             }

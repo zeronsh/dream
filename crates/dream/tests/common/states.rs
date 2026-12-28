@@ -42,9 +42,13 @@ pub fn wait_for_new_states(dir: &Path) {
         while free < ROUNDS_WITHOUT_A_WRITER
             && let Ok(mut file) = std::fs::File::open(&p)
         {
-            let has_begun = file.metadata().is_ok_and(|m| m.len() > 0) || start.elapsed() > LONGEST_UNTIL_A_WRITER_THAT_GIVES_WAY_BEGINS;
+            let has_begun = file.metadata().is_ok_and(|m| m.len() > 0);
             free += (file.read(&mut [0]).is_ok() && has_begun) as usize;
             drop(file);
+            if !has_begun && start.elapsed() > LONGEST_UNTIL_A_WRITER_THAT_GIVES_WAY_BEGINS {
+                let _ = std::fs::remove_file(&p);
+                return;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     });

@@ -141,6 +141,8 @@ class Room:
             commit, memory, now = m.commit >> 20, m.memory >> 20, time.time()
             self.lowest = min(commit, self.lowest or commit)
             is_short = commit < self.least
+            if is_short:
+                (self.folder / "short").touch()
             if (commit < self.least + self.PAUSES or memory < self.MEMORY) and not self.is_low:
                 self.is_low, paused_at, told_of_a_pause = True, now, now
                 (self.folder / "wait").touch()
@@ -299,7 +301,7 @@ def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, 
     scratch = tree / "target" / "tmp"
     for own in ("temporary", "local"):
         (scratch / own).mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
+    environment = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "DREAM_CPUS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
     room = NoRoom()
     if os.name == "nt":
         environment["DREAM_ROOM"] = str(scratch / "room")
