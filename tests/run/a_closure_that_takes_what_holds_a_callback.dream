@@ -1,0 +1,64 @@
+use std.alloc.Heap
+
+struct Holds<T> { c: move fn(T) needs Out, n: u32 }
+
+struct Silent<T> { c: move fn(T), n: u32 }
+
+fn handed<T: Copy>(x: T, move c: move fn(T) needs Out) needs Out {
+    let go = |h: Holds<T>| (h.c)(x)
+    go(Holds { c: move c, n: 1 })
+}
+
+fn both<T: Copy>(x: T, move c: move fn(T) needs Out) needs Out {
+    let go = |h: Holds<T>, x: T| {
+        for _ in 0..h.n { (h.c)(x) }
+    }
+    go(Holds { c: move c, n: 2 }, x)
+}
+
+fn lent<T: Copy>(x: T, h: Holds<T>, by: fn(Holds<T>, T)) needs Out {
+    by(h, x)
+}
+
+fn each<T: Copy>(x: T, all: [move fn(T) needs Out]) needs Out {
+    let go = |all: [move fn(T) needs Out]| {
+        for c in all { c(x) }
+    }
+    go(all)
+}
+
+fn below<T: Copy>(x: T, move c: move fn(T) needs Out) needs Alloc, Out {
+    provide Alloc = Heap {}
+    let go = |h: Holds<T>| (h.c)(x)
+    go(Holds { c: move c, n: 3 })
+}
+
+fn silent<T: Copy>(x: T, move c: move fn(T)) {
+    let go = |h: Silent<T>| (h.c)(x)
+    go(Silent { c: move c, n: 1 })
+}
+
+fn first<T>(mut it: Iter<T>) -> T? from it { it.next() }
+
+fn counted<T: Copy>(c: [T], mut s: Iter<T>) -> usize {
+    var n = 0
+    let g = || {
+        for _ in c.iter().map(|k| k) {
+            if first(mut s) is Some(_) { n += 1 }
+        }
+    }
+    g()
+    n
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    silent("none", move |k: str| { _ = k.len })
+    handed("one", move |k: str| Out.println(k))
+    both("two", move |k: str| Out.println(k))
+    lent("three", Holds { c: move |k: str| Out.println(k), n: 3 }, |h, x| (h.c)(x))
+    each("four", [move |k: str| Out.println(k)])
+    var words = ["a", "b"].iter().map(|k| k)
+    Out.println("{counted(["x", "y", "z"], mut words)}")
+    below("five", move |k: str| Out.println(k))
+}

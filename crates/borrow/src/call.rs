@@ -2001,6 +2001,7 @@ impl<'a> Checker<'a> {
         }
         let none = Generics::default();
         let generics = self.sig.map_or(&none, |s| &s.generics);
+        let is_of_std = !matches!(callee, Callee::Value(_)) && self.p.is_std(named(callee));
         let open_in = |t: Ty, of: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..)) && of.any(&mut |y| x == y));
         for op in self.pending[first..].to_vec() {
             if op.poison != 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) || self.is_callback_operand(&op) || !flow::holds_callable(self.p, generics, op.ty.erase_views()) {
@@ -2010,7 +2011,7 @@ impl<'a> Checker<'a> {
                 let lent = flow::lent_by(ft);
                 for (j, slot) in self.all_promised(&(cb.clone(), ft)) {
                     let asked = ft.params[j].1;
-                    let makes = slot == OWNED && !self.p.is_std(named(callee)) && asked.has(flags::PARAM) && self.hands_alloc(callee, sig) && sig.is_none_or(|s| s.generics.params.iter().enumerate().any(|(i, q)| self.may_be_made(s, Ty::param(i as u32, q.name))));
+                    let makes = slot == OWNED && !is_of_std && asked.has(flags::PARAM) && self.hands_alloc(callee, sig) && sig.is_none_or(|s| s.generics.params.iter().enumerate().any(|(i, q)| self.may_be_made(s, Ty::param(i as u32, q.name))));
                     let mut all = if makes { self.alloc_region() } else { Set::EMPTY };
                     for other in self.pending[first..].to_vec() {
                         if open_in(asked, other.ty) && !self.is_callback_operand(&other) && !flow::holds_callable(self.p, generics, other.ty.erase_views()) {

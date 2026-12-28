@@ -1,0 +1,57 @@
+use std.refs.Ref
+
+struct S<T> { x: T }
+
+struct K<T> { r: Ref<T> }
+
+trait Holds<T> { fn cell(self) -> Ref<T> from self }
+
+fn first<T>(mut it: Iter<T>) -> T? from it { it.next() }
+
+fn in_a_closure<T: Copy>(c: S<Ref<T>> from Alloc, mut s: Iter<T>, o: T) needs Alloc {
+    let g = || {
+        for d in [c.x].iter().map(|k| k) { d.set(first(mut s) else { o }) }
+    }
+    g()
+}
+
+fn each_of_a_loop<T: Copy>(c: [Ref<T>], mut s: Iter<T>, o: T) needs Alloc {
+    for v in [first(mut s) else { o }] {
+        for d in [c[0]].iter().map(|k| k) { d.set(v) }
+    }
+}
+
+fn given_by_a_closure<T: Copy>(c: Ref<Ref<T>>, mut s: Iter<T>, o: T) needs Alloc {
+    let g = || first(mut s) else { o }
+    for d in [c.get()].iter().map(|k| k) { d.set(g()) }
+}
+
+fn of_a_trait<T: Copy, C: Holds<T>>(c: C, mut s: Iter<T>, o: T) needs Alloc {
+    let g = || first(mut s) else { o }
+    for d in [c.cell()].iter().map(|k| k) { d.set(g()) }
+}
+
+impl<T: Copy> K<T> {
+    fn with_a_name(self from Alloc, mut s: Iter<T>, o: T) needs Alloc {
+        let v = first(mut s) else { o }
+        for d in [self.r].iter().map(|k| k) { d.set(v) }
+    }
+}
+
+fn in_a_task<T: Copy>(c: S<Ref<T>> from Alloc, mut s: Iter<T>, o: T) needs Alloc, Io {
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            for d in [c.x].iter().map(|k| k) { d.set(first(mut s) else { o }) }
+        })
+    })
+}
+
+fn of_an_object<T: Copy>(c: any Holds<T>, mut s: Iter<T>, o: T) needs Alloc, Io {
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            for d in [c.cell()].iter().map(|k| k) { d.set(first(mut s) else { o }) }
+        })
+    })
+}
+
+fn main() {}
