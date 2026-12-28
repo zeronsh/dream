@@ -141,10 +141,14 @@ impl Plan {
         self.exit[b.0 as usize].iter().any(|e| e.0 == v)
     }
 
+    fn stores_of(&self, v: VReg) -> impl Iterator<Item = StoreAt> {
+        self.stores[self.stores.partition_point(|s| s.0 < v)..].iter().take_while(move |s| s.0 == v).map(|s| s.1)
+    }
+
     fn is_in_memory<M: Machine>(&self, f: &MFunc<M>, fl: &Flow, live: &Live, v: VReg, b: MBlock) -> bool {
-        f.vregs[v].is_remat() || self.born_in_memory[v.0 as usize] || f.in_homes.iter().any(|h| h.0 == v) || self.stores.iter().any(|(w, at)| {
-            let from = if let StoreAt::BlockStart(from) = at { *from } else { live.def_block[v.0 as usize] };
-            *w == v && from != b && fl.dominates(from, b)
+        f.vregs[v].is_remat() || self.born_in_memory[v.0 as usize] || f.in_homes.iter().any(|h| h.0 == v) || self.stores_of(v).any(|at| {
+            let from = if let StoreAt::BlockStart(from) = at { from } else { live.def_block[v.0 as usize] };
+            from != b && fl.dominates(from, b)
         })
     }
 
@@ -153,7 +157,7 @@ impl Plan {
         let passes = |b: MBlock| {
             let Some(&(_, x)) = self.entry[b.0 as usize].iter().find(|e| e.0 == v) else { return false };
             let is_read = || f.blocks[b].insts.clone().any(|i| f.insts[i as usize].range().any(|k| self.op_frag[k] == x));
-            let is_stored_here = || self.stores.iter().any(|(w, at)| *w == v && matches!(at, StoreAt::BlockStart(at) if *at == b));
+            let is_stored_here = || self.stores_of(v).any(|at| matches!(at, StoreAt::BlockStart(at) if at == b));
             self.exit[b.0 as usize].contains(&(v, x)) && !is_read() && !is_stored_here() && !f.succs[f.blocks[b].succs].iter().any(|s| f.regs[s.args].contains(&v)) && self.is_in_memory(f, fl, live, v, b)
         };
         let mut idle: Vec<MBlock> = vec![];
@@ -1015,6 +1019,7 @@ impl<M: Machine> Spiller<'_, M> {
                 self.place_stores_of(v, of, &mut ways);
             }
         }
+        debug_assert!(self.plan.stores.is_sorted_by_key(|s| s.0));
     }
     fn new_on_arrival(&self, v: VReg, header: MBlock, k: usize) -> f32 {
         let f = self.f;
