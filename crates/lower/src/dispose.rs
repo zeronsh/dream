@@ -628,10 +628,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.loosen(Until::Used, Action::Dispose(Bind { place, lay }));
         }
     }
-    pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place, later: &[Arg]) {
+    pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place) {
         let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
-        let may_be_refilled = self.body().closures[id].captures.iter().any(|c| c.mode == Mode::Move && self.body().locals[c.local].mutable && later.iter().any(|a| crate::scan::assigns_to(self.body(), a.value, c.local)));
-        if !may_be_refilled && self.holds_what_owns(id, Mode::Move) && self.frees_here() && !self.taken_into(id).is_empty() {
+        if self.holds_what_owns(id, Mode::Move) && self.frees_here() && !self.taken_into(id).is_empty() {
             self.loosen(Until::Used, Action::DisposeTaken { by: id });
         }
     }
