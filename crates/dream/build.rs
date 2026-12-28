@@ -167,12 +167,16 @@ fn main() {
         })
         .collect();
     modules.sort();
-    let mut table = String::from("static MODULES: &[Embedded] = &[\n");
+    let mut table = format!("static MODULES: [Embedded; {}] = [\n", modules.len());
+    let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     for (name, relative, file) in &modules {
-        writeln!(table, "Embedded {{ name: {name:?}, path: {relative:?}, text: include_str!({file:?}) }},").unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        let [squeezed, lines] = ["squeezed", "lines"].map(|what| directory.join(name).with_added_extension(what));
+        std::fs::write(&squeezed, squeezed::squeeze(text.as_bytes())).unwrap();
+        std::fs::write(&lines, squeezed::lengths_of_lines(&text)).unwrap();
+        writeln!(table, "Embedded {{ name: {name:?}, path: {relative:?}, text: Squeezed::new(include_bytes!({squeezed:?}), {}, include_bytes!({lines:?})) }},", text.len()).unwrap();
     }
     table += "];\n";
-    let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     leave_out_what_never_runs(&directory);
     println!("cargo::rustc-env=VERSION_OF_DREAM={}", version(&root, &directory));
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();

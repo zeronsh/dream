@@ -1,17 +1,19 @@
 
 use crate::Diag;
 use crate::Opened;
+use crate::alloc::apart;
 use crate::compact::{Compact, Reader, Writer};
 use crate::image::lasting;
 use crate::package::Package;
 use crate::packages::{Packages, Worlds};
+use crate::squeezed::loosen;
 use crate::symbol::Symbol;
 use crate::generated::QUOTED;
 use crate::token::Token;
 use crate::unread::Unread;
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 crate::newtype_index!(pub struct FileId, "file");
 
@@ -135,40 +137,82 @@ impl std::fmt::Debug for Span {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct Text {
-    text: &'static str,
-    owner: Option<Arc<str>>,
+#[derive(Debug)]
+pub struct Squeezed {
+    bytes: &'static [u8],
+    len: usize,
+    lines: &'static [u8],
+    text: OnceLock<String>,
+}
+impl Squeezed {
+    pub const fn new(bytes: &'static [u8], len: usize, lines: &'static [u8]) -> Squeezed {
+        Squeezed { bytes, len, lines, text: OnceLock::new() }
+    }
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+}
+impl std::ops::Deref for Squeezed {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.text.get_or_init(|| apart(|| String::from_utf8(loosen(self.bytes, self.len)).expect("a text was squeezed")))
+    }
+}
+
+#[derive(Clone)]
+pub enum Text {
+    Lasting(&'static str),
+    Squeezed(&'static Squeezed),
+    Owned(Arc<str>),
+}
+impl Default for Text {
+    fn default() -> Text {
+        Text::Lasting("")
+    }
 }
 impl Text {
     pub fn keep_forever(&mut self) {
-        std::mem::forget(self.owner.take());
+        if let Text::Owned(text) = self {
+            *self = Text::Lasting(unsafe { &*Arc::into_raw(text.clone()) });
+        }
     }
-    pub const fn lasting(text: &'static str) -> Text {
-        Text { text, owner: None }
+    pub fn len(&self) -> usize {
+        match self {
+            Text::Squeezed(text) => text.len,
+            _ => (**self).len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn lengths_of_lines(&self) -> Option<&'static [u8]> {
+        if let Text::Squeezed(text) = self { Some(text.lines) } else { None }
     }
 }
 impl<T: Into<Arc<str>>> From<T> for Text {
     fn from(text: T) -> Text {
-        let owner: Arc<str> = text.into();
-        Text { text: unsafe { &*Arc::as_ptr(&owner) }, owner: Some(owner) }
+        Text::Owned(text.into())
     }
 }
 impl std::ops::Deref for Text {
     type Target = str;
     #[inline]
     fn deref(&self) -> &str {
-        self.text
+        match self {
+            Text::Lasting(text) => text,
+            Text::Squeezed(text) => text,
+            Text::Owned(text) => text,
+        }
     }
 }
 impl AsRef<str> for Text {
     fn as_ref(&self) -> &str {
-        self.text
+        self
     }
 }
 impl PartialEq for Text {
     fn eq(&self, other: &Text) -> bool {
-        self.text == other.text
+        matches!((self, other), (Text::Squeezed(a), Text::Squeezed(b)) if std::ptr::eq(*a, *b)) || **self == **other
     }
 }
 

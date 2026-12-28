@@ -257,7 +257,7 @@ impl<'t> Macros<'t> {
         let name = path.join(".");
         let loose = |file: PathBuf| Some((file.clone(), self.texts.get(&file).cloned().or_else(|| std::fs::read_to_string(file.located()).ok().map(Into::into))?));
         let (path, text) = match packages.member_of(&name) {
-            _ if path[0] == "std" => embedded(&name).map(|m| (PathBuf::from(&name), Text::lasting(m.text)))?,
+            _ if path[0] == "std" => embedded(&name).map(|m| (PathBuf::from(&name), Text::Squeezed(&m.text)))?,
             Some(m) => match m.place_of(&name) {
                 Place::Loose(file) => loose(file)?,
                 Place::Kept(within) => {

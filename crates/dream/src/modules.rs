@@ -8,7 +8,7 @@ use crate::packages::{self, Access};
 use crate::reach::{self, Reached, Seen};
 use dream_base::content::Kept;
 use dream_base::packages::{Member, Packages, Place, Reach};
-use dream_base::source::TEXTS;
+use dream_base::source::{Squeezed, TEXTS};
 use dream_base::par::{par_map, par_map_large};
 use dream_base::progress::{Work, counted};
 use dream_sema::Unit;
@@ -19,14 +19,14 @@ use std::sync::Arc;
 pub struct Embedded {
     name: &'static str,
     path: &'static str,
-    pub text: &'static str,
+    pub text: Squeezed,
 }
 
 include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
 
 pub fn folder_on_disk() -> Option<PathBuf> {
     let mut h = StableHasher::default();
-    MODULES.iter().for_each(|m| _ = h.str(m.path).str(m.text));
+    MODULES.iter().for_each(|m| _ = h.str(m.path).bytes(m.text.bytes()));
     Some(cache_directory()?.join(format!("std-{:?}", h.finish())))
 }
 
@@ -35,10 +35,10 @@ pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
     let directory = folder_on_disk()?;
     if !directory.located().is_dir() {
         let new = directory.with_extension(std::process::id().to_string());
-        for m in MODULES {
+        for m in &MODULES {
             let file = new.join(Path::new(m.path).strip_prefix("std").ok()?);
             std::fs::create_dir_all(file.parent()?).ok()?;
-            std::fs::write(&file, m.text).ok()?;
+            std::fs::write(&file, &*m.text).ok()?;
         }
         if std::fs::rename(&new, &directory).is_err() {
             let _ = std::fs::remove_dir_all(&new);
@@ -48,7 +48,7 @@ pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
 }
 
 pub fn is_other_std(directory: &Path) -> bool {
-    MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name).located()).is_ok_and(|t| t != m.text) || !directory.join(name).located().exists()))
+    MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name).located()).is_ok_and(|t| t != *m.text) || !directory.join(name).located().exists()))
 }
 
 const READ_AT_MOST: usize = 4;
@@ -82,8 +82,8 @@ pub struct Loaded {
 
 impl Loaded {
     fn place_std(&mut self) {
-        for m in MODULES {
-            let file = self.sources.add(m.path, m.name, Text::lasting(m.text));
+        for m in &MODULES {
+            let file = self.sources.add(m.path, m.name, Text::Squeezed(&m.text));
             self.asts.push(Ast { file: FileIdOpt(file), ..Ast::default() }.into());
         }
     }
@@ -344,7 +344,7 @@ impl Loader {
                     }
                     (None, None) if is_std => {
                         if let Some(m) = embedded(&module) {
-                            return (stamps, Some((module, m.path.into(), Origin::Ready(Text::lasting(m.text)))));
+                            return (stamps, Some((module, m.path.into(), Origin::Ready(Text::Squeezed(&m.text)))));
                         }
                         segments = shorter;
                         continue;
@@ -498,6 +498,17 @@ mod tests {
         let mut loader = Loader::new(root, None, Loaded::default());
         loader.load(files, &[]).unwrap();
         loader.loaded
+    }
+
+    #[test]
+    fn the_modules_of_std_are_the_files_they_were_made_of() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for m in &MODULES {
+            let text = Text::Squeezed(&m.text);
+            assert_eq!(text.len(), std::fs::metadata(root.join(m.path)).unwrap().len() as usize, "{}", m.path);
+            assert!(*text == *std::fs::read_to_string(root.join(m.path)).unwrap(), "{}", m.path);
+        }
+        assert!(MODULES.is_sorted_by(|a, b| a.name < b.name));
     }
 
     #[test]

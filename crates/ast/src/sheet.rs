@@ -1,5 +1,6 @@
 use crate::*;
 use dream_base::compact::{Compact, Reader, Writer};
+use dream_base::source::Squeezed;
 use dream_base::{FileId, Opened};
 use std::ops::{Deref, DerefMut};
 
@@ -11,9 +12,9 @@ pub enum Sheet {
 #[derive(Clone, Copy, Debug)]
 pub struct Written {
     pub file: FileId,
-    pub text: &'static str,
+    pub text: &'static Squeezed,
     pub base: u32,
-    pub parse: fn(FileId, &'static str, u32) -> Ast,
+    pub parse: fn(FileId, &str, u32) -> Ast,
 }
 #[derive(Clone, Debug)]
 pub struct Closed {

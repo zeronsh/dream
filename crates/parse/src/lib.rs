@@ -50,7 +50,7 @@ pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }
 
-pub fn parse_again(file: FileId, text: &'static str, base: u32) -> Ast {
+pub fn parse_again(file: FileId, text: &str, base: u32) -> Ast {
     parse_text(file, text, base, Manner::Whole).0
 }
 

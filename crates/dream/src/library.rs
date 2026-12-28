@@ -191,7 +191,7 @@ impl Library {
 
 fn written(sources: &SourceMap, file: FileId) -> Written {
     let f = sources.file(file);
-    Written { file, text: crate::modules::embedded(&f.module).expect("a module of std").text, base: f.base, parse: dream_parse::parse_again }
+    Written { file, text: &crate::modules::embedded(&f.module).expect("a module of std").text, base: f.base, parse: dream_parse::parse_again }
 }
 
 fn identity() -> Option<Hash128> {

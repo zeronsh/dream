@@ -82,39 +82,92 @@ pub fn squeeze(all: &[u8]) -> Vec<u8> {
     out
 }
 
+const STEP: usize = 16;
+
 pub fn loosen(squeezed: &[u8], len: usize) -> Vec<u8> {
-    fn number(rest: &mut &[u8]) -> usize {
+    #[inline(always)]
+    fn number(squeezed: &[u8], next: &mut usize) -> usize {
         let (mut sum, mut shift) = (0, 0);
         loop {
-            let (byte, after) = rest.split_first().expect("a number ends");
-            *rest = after;
-            sum |= (*byte as usize & 127) << shift;
-            shift += 7;
-            if *byte < 128 {
+            let byte = squeezed[*next];
+            *next += 1;
+            sum |= (byte as usize & 127) << shift;
+            if byte < 128 {
                 return sum;
             }
+            shift += 7;
         }
     }
-    let mut out = Vec::with_capacity(len);
-    let mut rest = squeezed;
+    let mut out: Vec<u8> = Vec::with_capacity(len + STEP);
+    let to = out.as_mut_ptr();
+    let (mut next, mut at) = (0, 0);
     loop {
-        let plain = number(&mut rest);
-        let (plain, after) = rest.split_at(plain);
-        out.extend_from_slice(plain);
-        rest = after;
-        if rest.is_empty() {
+        let plain = number(squeezed, &mut next);
+        assert!(plain <= len - at && plain <= squeezed.len() - next, "a text ends where it should");
+        unsafe {
+            let from = squeezed.as_ptr().add(next);
+            if plain <= STEP && squeezed.len() - next >= STEP {
+                to.add(at).cast::<[u8; STEP]>().write_unaligned(from.cast::<[u8; STEP]>().read_unaligned());
+            } else {
+                std::ptr::copy_nonoverlapping(from, to.add(at), plain);
+            }
+        }
+        (next, at) = (next + plain, at + plain);
+        if next == squeezed.len() {
+            assert_eq!(at, len, "a text has its length");
+            unsafe { out.set_len(len) };
             return out;
         }
-        let (len, back) = (number(&mut rest), number(&mut rest));
-        for at in out.len() - back..out.len() - back + len {
-            out.push(out[at]);
+        let (copied, back) = (number(squeezed, &mut next), number(squeezed, &mut next));
+        assert!((1..=at).contains(&back) && copied <= len - at, "a copy lies within the text");
+        let mut done = 0;
+        while done < copied {
+            let step = if back >= STEP { STEP } else { 1 };
+            unsafe {
+                let into = to.add(at + done);
+                if step == STEP {
+                    into.cast::<[u8; STEP]>().write_unaligned(into.sub(back).cast::<[u8; STEP]>().read_unaligned());
+                } else {
+                    into.write(into.sub(back).read());
+                }
+            }
+            done += step;
         }
+        at += copied;
     }
+}
+
+const LONGER: u8 = u8::MAX;
+
+pub fn lengths_of_lines(text: &str) -> Vec<u8> {
+    let mut out = vec![];
+    for line in text.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n')) {
+        out.extend(std::iter::repeat_n(LONGER, line.len() / LONGER as usize));
+        out.push((line.len() % LONGER as usize) as u8);
+    }
+    out
+}
+
+pub fn starts_of_lines(lengths: &[u8]) -> impl Iterator<Item = u32> {
+    let mut at = 0;
+    lengths.iter().filter_map(move |len| {
+        at += *len as u32 + (*len != LONGER) as u32;
+        (*len != LONGER).then_some(at)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_start_where_their_lengths_say() {
+        let long = |n: usize| "x".repeat(n);
+        for text in ["", "\n", "a", "a\n\nb", &[long(254), long(255), long(256), long(510), long(1000), long(3)].join("\n"), include_str!("kept.rs")] {
+            let starts: Vec<u32> = text.bytes().zip(1..).filter(|(b, _)| *b == b'\n').map(|(_, next)| next).collect();
+            assert_eq!(starts_of_lines(&lengths_of_lines(text)).collect::<Vec<_>>(), starts);
+        }
+    }
 
     #[test]
     fn what_is_squeezed_comes_back() {
