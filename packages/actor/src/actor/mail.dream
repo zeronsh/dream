@@ -186,7 +186,7 @@ struct Side {
     closed: Apart<u32> = Apart { value: 0 }
     turn: u32 = 0
     clerks: usize = 0
-    done: usize = 0
+    done: Apart<usize> = Apart { value: 0 }
     seen: usize = 0
     at: usize = 0
     line: Line = Line {}
@@ -270,7 +270,7 @@ fn advance(side: ptr<Side>, capacity: usize)
 {
     let at = side.peek().at + 1
     addr_of(side.place().at).store(if at == capacity { 0 } else { at })
-    atomic_publish(addr_of(side.place().done), side.peek().done +% 1)
+    atomic_publish(addr_of(side.place().done.value), side.peek().done.value +% 1)
 }
 
 fn comes_soon(happened: fn() -> bool) -> bool {
@@ -406,21 +406,21 @@ impl<M: Letter> Mailbox<M> {
     }
 
     pub fn len(self) -> usize {
-        let taken = atomic_load(addr_of(self.receivers().place().done))
-        let sent = atomic_load(addr_of(self.senders().place().done))
+        let taken = atomic_load(addr_of(self.receivers().place().done.value))
+        let sent = atomic_load(addr_of(self.senders().place().done.value))
         min(sent -% taken, self.office.peek().capacity)
     }
 
     fn has_room(self) -> bool {
-        let taken = atomic_load(addr_of(self.receivers().place().done))
-        let sent = atomic_load(addr_of(self.senders().place().done))
+        let taken = atomic_load(addr_of(self.receivers().place().done.value))
+        let sent = atomic_load(addr_of(self.senders().place().done.value))
         sent -% taken < self.office.peek().capacity || self.is_closed()
     }
 
     fn has_letter(self) -> bool {
         let closed = self.is_closed()
-        let sent = atomic_load(addr_of(self.senders().place().done))
-        closed || sent != atomic_load(addr_of(self.receivers().place().done))
+        let sent = atomic_load(addr_of(self.senders().place().done.value))
+        closed || sent != atomic_load(addr_of(self.receivers().place().done.value))
     }
 
     @inline
@@ -473,9 +473,9 @@ impl<M: Letter> Mailbox<M> {
                 letter.undelivered()
                 fail Closed
             }
-            if here.peek().done -% here.peek().seen < o.peek().capacity { break }
-            addr_of(here.place().seen).store(atomic_observe(addr_of(there.place().done)))
-            if here.peek().done -% here.peek().seen < o.peek().capacity { break }
+            if here.peek().done.value -% here.peek().seen < o.peek().capacity { break }
+            addr_of(here.place().seen).store(atomic_observe(addr_of(there.place().done.value)))
+            if here.peek().done.value -% here.peek().seen < o.peek().capacity { break }
             if hopes {
                 leave(here)
                 hopes = comes_soon(|| self.has_room())
@@ -496,9 +496,10 @@ impl<M: Letter> Mailbox<M> {
     @never_loses("M")
     fn take_first(self) -> Option<M> {
         let (o, here) = (self.office, self.receivers())
-        if here.peek().done == here.peek().seen {
-            addr_of(here.place().seen).store(atomic_observe(addr_of(self.senders().place().done)))
-            if here.peek().done == here.peek().seen { return None }
+        if here.peek().done.value == here.peek().seen {
+            addr_of(here.place().seen)
+                .store(atomic_observe(addr_of(self.senders().place().done.value)))
+            if here.peek().done.value == here.peek().seen { return None }
         }
         let letter = slot_of(o, here).load()
         advance(here, o.peek().capacity)
@@ -516,7 +517,7 @@ impl<M: Letter> Mailbox<M> {
         var hopes = true
         loop {
             enter(here)
-            if here.peek().done != here.peek().seen || self.has_letter() { break }
+            if here.peek().done.value != here.peek().seen || self.has_letter() { break }
             if hopes {
                 leave(here)
                 hopes = comes_soon(|| self.has_letter())
