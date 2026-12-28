@@ -184,8 +184,6 @@ pub struct Homes {
     replaced: FxHashMap<u32, Option<Whose>>,
     unnamed: FxHashMap<u32, Option<Whose>>,
     blank: BitSet,
-    into_a_gap: BitSet,
-    over_something: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
     tried: FxHashMap<u32, bool>,
     given_up: Vec<(ExprId, LocalId)>,
@@ -388,9 +386,6 @@ impl Homes {
         self.unnamed.insert(e.0, None);
         self.replaced.insert(e.0, None);
     }
-    pub fn replaces_nothing(&self, e: ExprId) -> bool {
-        self.into_a_gap.contains(e.0 as usize) && !self.over_something.contains(e.0 as usize)
-    }
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
     }
@@ -478,9 +473,6 @@ impl Checker<'_> {
         if !gone.is_empty() {
             self.note_closures_over(LocalId(pl.root));
         }
-        let is_a_gap = !gone.is_empty() && self.s.sets.get(c.done).iter().any(|d| self.s.tokens.paths[*d as usize].covers(pl.path));
-        let homes = self.homes.as_mut().unwrap();
-        if is_a_gap { &mut homes.into_a_gap } else { &mut homes.over_something }.insert(e.0 as usize);
         let is_named = matches!(self.b.exprs[e].kind, ExprKind::Assign { place, .. } if pl.path.is_exact() && self.is_field_of(place, pl.root));
         let is_lasting = self.homes.as_ref().unwrap().lasting.contains(pl.root as usize);
         if !gone.is_empty()

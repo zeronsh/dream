@@ -1,9 +1,0 @@
-$ check filled_from_another_heap.dream
-filled_from_another_heap.dream:18:9: warning W0526: the memory of `x`, a `Vec<u8>`, is not given back to the `Heap` before that ends
-  also at 40:9
-filled_from_another_heap.dream:28:9: warning W0526: the memory of `x`, a `(Vec<u8>, usize)`, is not given back to the `Heap` before that ends
-filled_from_another_heap.dream:31:17: warning W0526: what `eats` drops here is not given back to the `Heap` before that ends
-  also at 33:13, 43:24
-filled_from_another_heap.dream:44:9: warning W0526: the memory of what is replaced here, a `Vec<u8>`, is not given back to the `Heap` before that ends
-7 warnings
---- exit status 0

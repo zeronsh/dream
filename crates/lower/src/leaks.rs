@@ -492,7 +492,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn tell_kept_place(&mut self, e: ExprId, ty: Ty) {
         let place = if let ExprKind::Assign { place, .. } = self.kind(e) { place } else { e };
-        if self.tells_leaks() && !self.is_never_owned(ty) && self.is_of_the_user(self.frames[self.fr].def) && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) && !matches!(self.kind(place), ExprKind::Local(l) if self.is_only_shown(l, 0)) && !self.homes_here().as_ref().as_ref().is_some_and(|h| h.replaces_nothing(e)) {
+        if self.tells_leaks() && !self.is_never_owned(ty) && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) && !matches!(self.kind(place), ExprKind::Local(l) if self.is_only_shown(l, 0)) {
             self.tell_kept(self.body().exprs[e].span, "what is replaced here", ty);
         }
     }
