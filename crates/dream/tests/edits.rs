@@ -726,10 +726,12 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 dir = root.join(format!("{seed}-{step}"));
                 std::fs::create_dir_all(&dir).unwrap();
                 trees.push(dir.clone());
+                built.clear();
             }
             save(&dir, &now);
             let how = r.pick(modes);
-            chances.fetch_add(!built.insert(how) as usize, Ordering::Relaxed);
+            let had_a_state = !built.insert(how);
+            chances.fetch_add(had_a_state as usize, Ordering::Relaxed);
             if how == EDITOR && step % 3 == 1 {
                 std::fs::write(dir.join(&now[0].0), "fn not_saved_yet() {").unwrap();
             }
@@ -774,7 +776,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 }
                 let reused = first.take().unwrap_or_else(incremental);
                 assert!(reused == clean, "{name}: case {seed}, step {step}, {how:?}, build {again} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
-                quick.fetch_add((again == 0 && reused.quick) as usize, Ordering::Relaxed);
+                quick.fetch_add((again == 0 && had_a_state && reused.quick) as usize, Ordering::Relaxed);
             }
             let valid = clean.code == Some(0) && !clean.diagnostics.contains("\"severity\":1");
             if valid { &accepted } else { &rejected }.fetch_add(1, Ordering::Relaxed);
