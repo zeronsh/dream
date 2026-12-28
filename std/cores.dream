@@ -3937,7 +3937,8 @@ fn scratch_for(room: usize) -> usize {
 
 fn desk_bytes() -> usize { if on_libc() { DESK_BYTES_WITH_C } else { DESK_BYTES } }
 
-fn prepare_desk(w: ptr<Worker>)
+@internal
+pub fn prepare_desk(w: ptr<Worker>)
     requires lasting(w, 1)
 {
     let page = sys.guard_bytes()

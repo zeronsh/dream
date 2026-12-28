@@ -937,6 +937,30 @@ fn numbered_lines() -> Vec<String> {
 }
 
 #[test]
+#[cfg(not(windows))]
+fn a_task_that_writes_to_a_full_end_stops_when_its_time_is_over_and_no_text_is_lost() {
+    let program = waits_for_a_silent_end("writes_to_a_full_end");
+    for wait in ["out", "shared", "err"] {
+        let mut run = Command::new(&program).args([wait, "cores"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (mut out, mut err) = (run.stdout.take().unwrap(), run.stderr.take().unwrap());
+        let (mut said, full): (Box<dyn Read + Send>, &mut dyn Read) = if wait == "err" { (Box::new(out), &mut err) } else { (Box::new(err), &mut out) };
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut word = [0; 5];
+            let _ = said.read_exact(&mut word);
+            let _ = tell.send(word);
+        });
+        let word = told.recv_timeout(std::time::Duration::from_secs(20));
+        if word.is_err() { let _ = run.kill(); }
+        assert_eq!(word.as_ref().map(|w| &w[..]), Ok(&b"over\n"[..]), "{wait}");
+        let mut text = String::new();
+        full.read_to_string(&mut text).unwrap();
+        assert!(text.len() == 300_000 && text.bytes().all(|b| b == b'x'), "{wait}: {}", text.len());
+        assert_eq!(run.wait().unwrap().code(), Some(0), "{wait}");
+    }
+}
+
+#[test]
 fn a_read_that_was_ended_or_met_another_loses_no_byte() {
     let program = waits_for_a_silent_end("reads_in_pieces");
     let lines = numbered_lines();

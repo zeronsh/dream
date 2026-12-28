@@ -1,4 +1,5 @@
 use std.cores.Cores
+use std.io.{OsErr, OsOut, SharedOut}
 use std.os.OsIn
 use std.process.Stream.Piped
 use std.time.{Duration, millis}
@@ -38,6 +39,22 @@ fn waited(what: str)
             defer Proc.stop(move child)
             let much: Vec<u8> = [b'x'; 300000]
             Fs.write_all(child.input(), much)?
+        }
+        "out" => {
+            provide Out = OsOut {}
+            Out.print("x".repeat(300000))
+            Out.flush()
+            Io.sleep(millis(9000))?
+        }
+        "shared" => {
+            provide Out = SharedOut.new()
+            Out.print("x".repeat(300000))
+            Io.sleep(millis(9000))?
+        }
+        "err" => {
+            provide Err = OsErr {}
+            Err.print("x".repeat(300000))
+            Io.sleep(millis(9000))?
         }
         _ => panic("there is no such wait")
     }
@@ -107,7 +124,7 @@ fn lines_in_writes()
 }
 
 fn main(args: [str])
-    needs In, Out, Clock, Io, Fs, Proc, shared Alloc
+    needs In, Out, Err, Clock, Io, Fs, Proc, shared Alloc
     fails IoError
 {
     let (what, tasks) = (args[1], args[2])
@@ -125,10 +142,13 @@ fn main(args: [str])
     }
     let took = Clock.now() - start
     let used = Proc.usage()
-    if !is_cut { Out.print("not cut ") }
-    if took > millis(5000) { Out.print("late {took.as_millis()} ms ") }
+    var said = String.new()
+    if !is_cut { said.push_str("not cut ") }
+    if took > millis(5000) { said.push_str("late {took.as_millis()} ms ") }
     if used.user + used.system > millis(150) {
-        Out.print("busy {(used.user + used.system).as_millis()} ms ")
+        said.push_str("busy {(used.user + used.system).as_millis()} ms ")
     }
-    Out.println("over")
+    said.push_str("over")
+    if what == "out" || what == "shared" { Err.println(said) } else { Out.println(said) }
+    Out.flush()
 }

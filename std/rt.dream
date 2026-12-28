@@ -6,6 +6,7 @@ use std.host.{
     give_back_to_the_host, gives_memory, host_hears, is_told_by_the_host, memory_moved_by_the_host,
     memory_of_the_host
 }
+use std.io.{write_what_is_kept}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg,
     cover_table, ctz, fn_addr, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios,
@@ -37,6 +38,7 @@ pub trait ReleaseAtEnd { fn release_at_end(mut self) }
 @cold
 @noinline
 pub fn exit(code: i32) -> never {
+    write_what_is_kept()
     if on_android() { android.leaves(code as u32 as usize) }
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
 }
@@ -90,7 +92,8 @@ fn write_rest(fd: i32, bytes: [u8], first: isize) -> isize {
 
 @cold
 @noinline
-fn tell_lost_output(error: isize) {
+@internal
+pub fn tell_lost_output(error: isize) {
     const BROKEN_PIPE: isize = -32
     const NO_SPACE: isize = -28
     const NO_QUOTA: isize = -122
@@ -120,6 +123,7 @@ pub fn panic(message: str) -> never {
 @cold
 @noinline
 fn write_pending(base: usize) {
+    write_what_is_kept()
     var written = 0usize
     while true {
         var (link, last, asked) = (base, 0usize, 0usize)

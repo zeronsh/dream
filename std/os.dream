@@ -18,6 +18,7 @@ use std.ring.{
     SET_OWNER, SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
 use std.process.{OsProc, no_shell}
+use std.io.PagesInUse
 use std.rt.{
     argument_behind, blamed, c_bytes, env_block, keep_blame, map_memory, text_of_system,
     unmap_memory, whole_text
@@ -3246,44 +3247,6 @@ pub service In {
             if !more { break }
             yield line
         }
-    }
-}
-
-const LEAST_KEPT: usize = 65536
-
-struct PagesInUse {
-    at: ptr<u8> = int_to_ptr(0)
-    room: usize = 0
-    invariant room == 0 || owned(at, room) && ready(at, room)
-}
-
-impl PagesInUse {
-    @inline
-    fn all(self) -> [u8] {
-        if self.room == 0 { return [] }
-        slice_from_raw(self.at, self.room)
-    }
-    @inline
-    fn first(self, count: usize) -> [u8] { self.all()[..min(count, self.room)] }
-    fn put(mut self, at: usize, bytes: [u8]) {
-        if at > self.room || bytes.len > self.room - at { return }
-        self.at.add(at).copy_from(slice_ptr(bytes), bytes.len)
-    }
-    fn move_front(mut self, from: usize, count: usize) {
-        if from > self.room || count > self.room - from { return }
-        self.at.move_from(self.at.add(from), count)
-    }
-    fn free(mut self) {
-        if self.room > 0 { unmap_memory(self.at.address(), self.room) }
-        self = PagesInUse {}
-    }
-    fn hold(mut self, used: usize, wanted: usize) {
-        let room = max(wanted, LEAST_KEPT).next_power_of_two()
-        var other = PagesInUse { at: int_to_ptr<u8>(map_memory(room)), room }
-        let n = min(used, min(self.room, room))
-        other.put(0, self.first(n))
-        self.free()
-        self = move other
     }
 }
 

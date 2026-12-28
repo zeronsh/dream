@@ -22,7 +22,7 @@ std.fmt 16
 std.freebsd 17
 std.fuzz 305
 std.host 59
-std.io 26
+std.io 24
 std.jni 49
 std.json 1
 std.jsonindex 9
@@ -35,7 +35,7 @@ std.memory 1
 std.net 5
 std.objc 30
 std.orders 446
-std.os 26
+std.os 25
 std.pack 5
 std.paging 17
 std.port 18

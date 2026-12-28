@@ -1,4 +1,5 @@
 use std.memory.{aligned_to, lasting, lent}
+use std.io.forget_what_is_kept
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, black_box, call_addr, call_code, entered_by_c, fn_addr, in_library,
@@ -736,6 +737,7 @@ pub fn fork() -> isize {
         first_block().add(SHARED_POOL_WORD).store(0)
         if on_libc() { thread_ptr().add(HELPER_WORD).store(0) }
         forget_what_others_kept()
+        forget_what_is_kept()
     }
     child
 }

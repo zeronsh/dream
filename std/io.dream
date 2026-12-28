@@ -1,13 +1,22 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
+use std.cores.{moves, prepare_desk}
 use std.host.is_in_a_host
-use std.intrinsics.{int_to_ptr, on_wasm, publish, size_of, slice_from_raw, slice_ptr, thread_ptr}
-use std.rt.{ReleaseAtEnd, exit, map_memory, panic, unmap_memory, write_all, write_bytes}
+use std.intrinsics.{
+    addr_of, atomic_load, atomic_store, int_to_ptr, on_bare, on_cores, on_wasm, on_windows,
+    own_place, publish, size_of, mut_slice_from_raw, slice_from_raw, slice_ptr, thread_ptr
+}
+use std.ring.{Request, WRITE}
+use std.rt.{
+    ReleaseAtEnd, exit, map_memory, panic, tell_lost_output, unmap_memory, write_all, write_bytes
+}
 use std.room.Space
 use std.str.broken_part
 use std.string.String
-use std.memory.{aligned, lasting}
+use std.memory.{aligned, lasting, owned, ready}
 use std.sync.{end_turn, take_turn}
+use std.sys
+use std.task.{has_an_end, is_cancelled, wait_ready_within, works_alone}
 use std.traits.{Eq, Release}
 use std.wasm
 
@@ -121,12 +130,12 @@ impl OsOut {
     fn spill(mut self, bytes: [u8]) {
         if self.room != ROOM { self.widen(bytes.len) }
         if self.buffer == 0 {
-            if !write_bytes(1, bytes) { end_without_output() }
+            if !send(1, bytes) { end_without_output() }
             return
         }
         if bytes.len > self.room -% count_before(self.buffer).load() { self.flush() }
         if bytes.len >= ROOM {
-            if !write_bytes(1, bytes) { end_without_output() }
+            if !send(1, bytes) { end_without_output() }
             return
         }
         let used = count_before(self.buffer).load()
@@ -180,7 +189,7 @@ impl Out for OsOut {
         if used > 0 {
             count.store(0)
             let pending = slice_from_raw(int_to_ptr<u8>(self.buffer), used)
-            if !write_bytes(1, pending) { end_without_output() }
+            if !send(1, pending) { end_without_output() }
         }
     }
 }
@@ -211,23 +220,27 @@ impl SharedOut {
     }
 }
 
+impl SharedOut {
+    fn in_turn(self, write: once fn() -> bool) {
+        let turn = self.turn()
+        let done = if waits_beside_others() {
+            write()
+        } else {
+            take_turn(turn)
+            defer end_turn(turn)
+            write()
+        }
+        if !done { end_without_output() }
+    }
+}
+
 impl Out for SharedOut {
     fn print(self, text: str) { self.write(text.bytes()) }
     fn write(self, bytes: [u8]) {
         if bytes.len == 0 { return }
-        let turn = self.turn()
-        take_turn(turn)
-        let done = write_bytes(1, bytes)
-        end_turn(turn)
-        if !done { end_without_output() }
+        self.in_turn(|| send(1, bytes))
     }
-    fn println(self, text: str) {
-        let turn = self.turn()
-        take_turn(turn)
-        let done = write_line(1, text)
-        end_turn(turn)
-        if !done { end_without_output() }
-    }
+    fn println(self, text: str) { self.in_turn(|| write_line(1, text)) }
 }
 
 impl Release for SharedOut {
@@ -245,22 +258,295 @@ fn end_without_output() { if !is_in_a_host() { exit(1) } }
 const LINE_AT_ONCE: usize = 1024
 
 fn write_line(fd: i32, text: str) -> bool {
-    if text.len >= LINE_AT_ONCE { return write_all(fd, text) && write_all(fd, "\n") }
+    if text.len >= LINE_AT_ONCE {
+        if waits_beside_others() { return send_in_company(fd, text.bytes(), true) }
+        return write_all(fd, text) && write_all(fd, "\n")
+    }
     var line: Space<u8, LINE_AT_ONCE> = Space.new()
-    line.start().copy_from(slice_ptr(text.bytes()), text.len)
-    line.start().add(text.len).store(b'\n')
-    write_bytes(fd, line.filled(text.len + 1))
+    let room = mut line.spare()
+    room[..text.len].copy_from(text.bytes())
+    room[text.len] = b'\n'
+    send(fd, line.filled(text.len + 1))
 }
 
 pub struct OsErr {}
 
 @root
 impl Err for OsErr {
-    fn print(self, text: str) {
-        write_all(2, text)
-    }
+    fn print(self, text: str) { send(2, text.bytes()) }
     fn println(self, text: str) { write_line(2, text) }
-    fn write(self, bytes: [u8]) { write_bytes(2, bytes) }
+    fn write(self, bytes: [u8]) { send(2, bytes) }
+}
+
+const SURELY_FITS: usize = 4096
+const PIECES_AT_ONCE: usize = 16
+const MOST_KEPT: usize = 16777216
+const SHORTEST_NAP: u64 = 1_000_000
+const LONGEST_NAP: u64 = 50_000_000
+
+const LEAST_KEPT: usize = 65536
+
+@internal
+pub struct PagesInUse {
+    at: ptr<u8> = int_to_ptr(0)
+    room: usize = 0
+    invariant room == 0 || owned(at, room) && ready(at, room)
+}
+
+impl PagesInUse {
+    @internal
+    @inline
+    pub fn all(self) -> [u8] {
+        if self.room == 0 { return [] }
+        slice_from_raw(self.at, self.room)
+    }
+    @internal
+    @inline
+    pub fn first(self, count: usize) -> [u8] { self.all()[..min(count, self.room)] }
+    @internal
+    pub fn put(mut self, at: usize, bytes: [u8]) {
+        if at > self.room || bytes.len > self.room - at { return }
+        self.at.add(at).copy_from(slice_ptr(bytes), bytes.len)
+    }
+    @internal
+    pub fn move_front(mut self, from: usize, count: usize) {
+        if from > self.room || count > self.room - from { return }
+        self.at.move_from(self.at.add(from), count)
+    }
+    @internal
+    pub fn free(mut self) {
+        if self.room > 0 { unmap_memory(self.at.address(), self.room) }
+        self = PagesInUse {}
+    }
+    @internal
+    pub fn hold(mut self, used: usize, wanted: usize) {
+        self.hold_part(0, used, wanted)
+    }
+    fn hold_part(mut self, from: usize, used: usize, wanted: usize) {
+        let room = max(wanted, LEAST_KEPT).next_power_of_two()
+        var other = PagesInUse { at: int_to_ptr<u8>(map_memory(room)), room }
+        let start = min(from, self.room)
+        let n = min(used, min(self.room - start, room))
+        other.put(0, self.all()[start..][..n])
+        self.free()
+        self = move other
+    }
+}
+
+struct Outlet {
+    turn: u32 = 0
+    holder: usize = 0
+    kept: PagesInUse = PagesInUse {}
+    from: usize = 0
+    left: usize = 0
+    gone: usize = 0
+}
+
+fn in_turn<R>(o: ptr<Outlet>, work: once fn(mut Outlet) -> R) -> R
+    requires lasting(o, 1)
+{
+    o.change(work)
+}
+
+fn begin(o: ptr<Outlet>)
+    requires lasting(o, 1)
+{
+    take_turn(addr_of(o.place().turn))
+    atomic_store(addr_of(o.place().holder), thread_ptr().address())
+}
+
+fn end(o: ptr<Outlet>)
+    requires lasting(o, 1)
+{
+    atomic_store(addr_of(o.place().holder), 0usize)
+    end_turn(addr_of(o.place().turn))
+}
+
+impl Outlet {
+    fn let_go(mut self, count: usize) {
+        let n = min(count, self.left)
+        self.left -= n
+        self.from +%= n
+        self.gone +%= n
+        if self.left == 0 {
+            self.kept.free()
+            self.from = 0
+        }
+    }
+    fn write_kept(mut self, fd: i32) -> isize {
+        if self.left == 0 { return 0 }
+        let (done, problem) = write_ready(fd, self.kept.at.address() +% self.from, self.left)
+        self.let_go(if problem < 0 { self.left } else { done })
+        problem
+    }
+    fn keep(mut self, bytes: [u8]) {
+        if bytes.len == 0 { return }
+        let end = self.from +% self.left
+        if end > self.kept.room || self.kept.room - end < bytes.len {
+            let wanted = self.left +% bytes.len
+            if wanted <= self.kept.room {
+                self.kept.move_front(self.from, self.left)
+            } else {
+                self.kept.hold_part(self.from, self.left, wanted)
+            }
+            self.from = 0
+        }
+        let start = self.from +% self.left
+        self.kept.put(start, bytes)
+        self.left += bytes.len
+    }
+    fn write_or_keep(mut self, fd: i32, bytes: [u8]) -> isize {
+        var done = 0usize
+        if self.left == 0 {
+            let (count, problem) = write_ready(fd, slice_ptr(bytes).address(), bytes.len)
+            if problem < 0 { return problem }
+            done = min(count, bytes.len)
+        }
+        self.keep(bytes[done..])
+        0
+    }
+}
+
+fn outlet_of_out() -> ptr<Outlet>
+    ensures lasting(result, 1)
+{
+    own_place<Outlet>("|dream_kept_of_out||||", Outlet {})
+}
+
+fn outlet_of_err() -> ptr<Outlet>
+    ensures lasting(result, 1)
+{
+    own_place<Outlet>("|dream_kept_of_err||||", Outlet {})
+}
+
+fn outlet_of(fd: i32) -> ptr<Outlet>
+    ensures lasting(result, 1)
+{
+    if fd == 2 { outlet_of_err() } else { outlet_of_out() }
+}
+
+@only_with(prepare_desk)
+fn see_desks(mut are_here: bool) { are_here = true }
+
+@inline
+fn has_desks() -> bool {
+    var are_here = false
+    see_desks(mut are_here)
+    are_here
+}
+
+@inline
+fn waits_beside_others() -> bool {
+    on_cores() && !on_windows() && !on_wasm() && !on_bare() && !is_in_a_host() && has_desks()
+}
+
+@inline
+fn send(fd: i32, bytes: [u8]) -> bool {
+    if waits_beside_others() { send_in_company(fd, bytes, false) } else { write_bytes(fd, bytes) }
+}
+
+fn send_in_company(fd: i32, bytes: [u8], ends_line: bool) -> bool {
+    var is_sent = false
+    send_to_all(fd, bytes, ends_line, mut is_sent)
+    is_sent
+}
+
+@only_with(prepare_desk)
+fn send_to_all(fd: i32, bytes: [u8], ends_line: bool, mut is_sent: bool) {
+    is_sent = send_beside(fd, bytes, ends_line)
+}
+
+fn write_ready(fd: i32, at: usize, len: usize) -> (usize, isize) {
+    var done = 0usize
+    for _ in 0..PIECES_AT_ONCE {
+        if done == len || !sys.is_ready(fd as usize, true) { break }
+        let left = len - done
+        let is_on_disk = left > SURELY_FITS && has_an_end(Request { code: WRITE, fd })
+        let part = if is_on_disk { left } else { min(left, SURELY_FITS) }
+        let n = sys.write(fd as usize, at +% done, part)
+        if n > 0 {
+            done += min(n as usize, left)
+        } else if n != sys.INTERRUPTED && n != sys.again() {
+            return (done, if n < 0 { n } else { -5 })
+        }
+    }
+    (done, 0)
+}
+
+fn write_kept_of(o: ptr<Outlet>, fd: i32) -> isize
+    requires lasting(o, 1)
+{
+    in_turn(o, |mut o| o.write_kept(fd))
+}
+
+fn write_kept_in_turn(o: ptr<Outlet>, fd: i32) -> isize
+    requires lasting(o, 1)
+{
+    begin(o)
+    let problem = write_kept_of(o, fd)
+    end(o)
+    problem
+}
+
+@cold
+@noinline
+fn send_beside(fd: i32, bytes: [u8], ends_line: bool) -> bool {
+    let o = outlet_of(fd)
+    let alone = !moves() || works_alone()
+    if !moves() && atomic_load(addr_of(o.place().left)) == 0 {
+        return write_bytes(fd, bytes) && (!ends_line || write_bytes(fd, b"\n"))
+    }
+    begin(o)
+    var problem = in_turn(o, |mut o| o.write_kept(fd))
+    if problem == 0 { problem = in_turn(o, |mut o| o.write_or_keep(fd, bytes)) }
+    if problem == 0 && ends_line { problem = in_turn(o, |mut o| o.write_or_keep(fd, b"\n")) }
+    let goal = o.peek().gone +% o.peek().left
+    var left = o.peek().left
+    end(o)
+    var nap = SHORTEST_NAP
+    var is_over = left == 0
+    while !is_over && problem == 0 {
+        if left <= MOST_KEPT && !alone && is_cancelled() { return true }
+        if alone {
+            nap_until_ready(fd, nap)
+        } else if try wait_ready_within(fd, true, nap) is Err(_) {
+            if is_cancelled() && left <= MOST_KEPT { return true }
+            nap_until_ready(fd, nap)
+        }
+        nap = min(nap * 2, LONGEST_NAP)
+        begin(o)
+        problem = in_turn(o, |mut o| o.write_kept(fd))
+        left = o.peek().left
+        is_over = (goal -% o.peek().gone) as isize <= 0
+        end(o)
+    }
+    if problem < 0 && fd == 1 { tell_lost_output(problem) }
+    problem == 0
+}
+
+fn nap_until_ready(fd: i32, limit: u64) {
+    let watched = [fd as u32 as u64 | 4u64 << 32]
+    sys.wait_for_files(slice_ptr(watched).address(), 1, limit)
+}
+
+@internal
+@only_with(send_beside)
+pub fn write_what_is_kept() {
+    for fd in 1..3 {
+        let o = outlet_of(fd)
+        let is_begun = atomic_load(addr_of(o.place().holder)) == thread_ptr().address()
+        while atomic_load(addr_of(o.place().left)) != 0 {
+            let problem = if is_begun { write_kept_of(o, fd) } else { write_kept_in_turn(o, fd) }
+            if problem < 0 { break }
+            if atomic_load(addr_of(o.place().left)) != 0 { nap_until_ready(fd, LONGEST_NAP) }
+        }
+    }
+}
+
+@internal
+@only_with(send_beside)
+pub fn forget_what_is_kept() {
+    for fd in 1..3 { outlet_of(fd).store(Outlet {}) }
 }
 
 pub struct CollectOut {
