@@ -118,32 +118,42 @@ impl Round<'_> {
         Duration::from_secs_f64(self.limit.unwrap_or(known))
     }
 
-    fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Seat, String> {
+    fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str, is_behind: bool) -> Result<Seat, String> {
         let log = self.logs.join(format!("{}{suffix}", part.name.replace(['/', ':', '<', '>'], "_")));
-        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part)));
+        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part), is_behind));
         let running = running.map_err(|e| format!("{} does not start: {e}", part.name))?;
         let tests = only.unwrap_or_else(|| part.tests.iter().cloned().collect());
         Ok(Seat { part, tests, cores, running, log })
     }
 
-    pub fn together(&self, mut parts: Vec<Part>, mut cores: Cores, began: Instant, left_out: &mut Vec<String>, mut tell: impl FnMut(&Done)) -> Result<Vec<Done>, String> {
-        let (all_cores, all_work) = (cores.free(), parts.iter().map(|p| p.work).sum());
-        let mut shares: Vec<usize> = parts.iter().map(|p| share(p, self.times, all_cores, all_work)).collect();
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        if self.until.is_none() {
-            order.sort_by(|a, b| (parts[*b].work / shares[*b] as f64).total_cmp(&(parts[*a].work / shares[*a] as f64)));
-        }
-        parts = order.iter().map(|i| parts[*i].clone()).collect();
-        shares = order.iter().map(|i| shares[*i]).collect();
-        let (mut seats, mut done): (Vec<Seat>, Vec<Done>) = (vec![], vec![]);
-        while !parts.is_empty() || !seats.is_empty() {
-            if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
-                left_out.extend(parts.drain(..).map(|p| format!("{} (no time)", p.name)));
-                shares.clear();
+    pub fn together(&self, all_work: f64, mut cores: Cores, began: Instant, left_out: &mut Vec<String>, mut more: impl FnMut() -> Result<Option<Vec<Part>>, String>, mut tell: impl FnMut(&Done)) -> Result<Vec<Done>, String> {
+        let all_cores = cores.free();
+        let mut waiting: Vec<(Part, usize)> = vec![];
+        let await_turn = |waiting: &mut Vec<(Part, usize)>, parts: Vec<Part>| {
+            waiting.extend(parts.into_iter().map(|p| (share(&p, self.times, all_cores, all_work), p)).map(|(cores, p)| (p, cores)));
+            if self.until.is_none() {
+                waiting.sort_by(|a, b| (b.0.work / b.1 as f64).total_cmp(&(a.0.work / a.1 as f64)));
             }
-            while let Some(next) = shares.iter().position(|s| *s <= cores.free()).filter(|_| cores.free() > 0) {
-                let (part, share) = (parts.remove(next), shares.remove(next));
-                seats.push(self.seat(part, None, cores.take(share), "")?);
+        };
+        let (mut seats, mut done, mut is_built): (Vec<Seat>, Vec<Done>, bool) = (vec![], vec![], false);
+        while !is_built || !waiting.is_empty() || !seats.is_empty() {
+            if !is_built {
+                match more() {
+                    Ok(Some(parts)) if parts.is_empty() => {}
+                    Ok(Some(parts)) => await_turn(&mut waiting, parts),
+                    Ok(None) => is_built = true,
+                    Err(why) => {
+                        seats.into_iter().for_each(|s| s.running.stop());
+                        return Err(why);
+                    }
+                }
+            }
+            if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
+                left_out.extend(waiting.drain(..).map(|(p, _)| format!("{} (no time)", p.name)));
+            }
+            while let Some(next) = waiting.iter().position(|w| w.1 <= cores.free()).filter(|_| cores.free() > 0) {
+                let (part, share) = waiting.remove(next);
+                seats.push(self.seat(part, None, cores.take(share), "", !is_built)?);
             }
             std::thread::sleep(LOOKS_EVERY);
             let mut i = 0;
@@ -164,7 +174,7 @@ impl Round<'_> {
     }
 
     pub fn alone(&self, part: &Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Done, String> {
-        let mut seat = self.seat(part.clone(), only, cores, suffix)?;
+        let mut seat = self.seat(part.clone(), only, cores, suffix, false)?;
         loop {
             std::thread::sleep(LOOKS_EVERY);
             let lasted = seat.running.seconds();

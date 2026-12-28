@@ -51,6 +51,10 @@ pub use shared::{FnInfo, Shared};
 use recall::{Effort, Trail};
 use trails::Trails;
 
+#[cfg(test)]
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub check_proofs: bool,

@@ -9,7 +9,7 @@ mod run;
 mod times;
 
 use cores::Cores;
-use parts::Part;
+use parts::{Building, Part};
 use run::{Done, Round};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -117,10 +117,14 @@ fn round(w: Wanted) -> Result<bool, String> {
         return Ok(true);
     }
     let mut programs = vec![];
-    for some in &which {
-        programs.extend(parts::build(&root, some, w.profile.as_deref())?);
+    let mut building = if reach.is_none() && w.machine.is_none() && w.seconds.is_none() && w.names.is_empty() && !w.lists { Some(Building::begin(&root, &[], w.profile.as_deref())?) } else { None };
+    let is_built = || println!("built in {:.0} s", began.elapsed().as_secs_f64());
+    if building.is_none() {
+        for some in &which {
+            programs.extend(parts::build(&root, some, w.profile.as_deref())?);
+        }
+        is_built();
     }
-    println!("built in {:.0} s", began.elapsed().as_secs_f64());
     let place = target.join("round");
     let logs = place.join("logs");
     let earlier = place.join("logs.earlier");
@@ -155,10 +159,22 @@ fn round(w: Wanted) -> Result<bool, String> {
     let until = w.seconds.or_else(|| w.is_near.then(left_for_near));
     let cores = Cores::first(w.cores);
     let every = Cores::first(w.cores).take(cores.free());
-    let (alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
+    let all_work = if building.is_some() { times.parts.values().map(|t| t.worked).sum() } else { all.iter().map(|p| p.work).sum() };
+    let (mut alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
+    let mut known = Some(together);
+    let more = || {
+        if let Some(parts) = known.take() {
+            return Ok(Some(parts));
+        }
+        let Some(so_far) = &mut building else { return Ok(None) };
+        let found = if so_far.is_over() { building.take().map_or(Ok(vec![]), Building::end).inspect(|_| is_built())? } else { so_far.found() };
+        let (last, now): (Vec<Part>, Vec<Part>) = parts::parts(&found, &times).into_iter().partition(|p| p.is_alone);
+        alone.extend(last);
+        Ok(Some(now))
+    };
     let run = Round { logs, times: &times, limit: w.limit, until };
     let started = Instant::now();
-    let mut done = run.together(together, cores, started, &mut left_out, |d| println!("{}", told(d)))?;
+    let mut done = run.together(all_work, cores, started, &mut left_out, more, |d| println!("{}", told(d)))?;
     for part in alone {
         if until.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
             left_out.push(format!("{} (no time)", part.name));

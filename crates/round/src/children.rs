@@ -16,6 +16,7 @@ mod system {
     const KILL: i32 = 9;
     const IGNORED_IN_THE_BACKGROUND: [i32; 3] = [1, 2, 3];
     const AS_USUAL: usize = 0;
+    const BEHIND: i32 = 5;
 
     #[repr(C)]
     #[derive(Default)]
@@ -29,6 +30,16 @@ mod system {
         fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
         fn kill(pid: i32, signal: i32) -> i32;
         fn signal(number: i32, handler: usize) -> usize;
+        fn nice(by: i32) -> i32;
+    }
+
+    pub fn behind_others(command: &mut Command) {
+        unsafe {
+            command.pre_exec(|| {
+                nice(BEHIND);
+                Ok(())
+            });
+        }
     }
 
     pub fn alone(command: &mut Command) {
@@ -67,6 +78,8 @@ mod system {
 
     pub fn alone(_: &mut Command) {}
 
+    pub fn behind_others(_: &mut Command) {}
+
     pub fn ended(child: &mut Child) -> Option<Ended> {
         let status = child.try_wait().ok()??;
         Some(Ended { how: if status.success() { Ok(()) } else { Err(status.to_string()) }, worked: 0.0 })
@@ -85,9 +98,16 @@ pub struct Running {
 }
 
 impl Running {
-    pub fn start(mut command: Command, limit: Duration) -> std::io::Result<Running> {
+    pub fn start(mut command: Command, limit: Duration, is_behind: bool) -> std::io::Result<Running> {
         system::alone(&mut command);
+        if is_behind {
+            system::behind_others(&mut command);
+        }
         Ok(Running { child: command.spawn()?, began: Instant::now(), limit, is_late: false })
+    }
+    pub fn stop(mut self) {
+        system::end(&mut self.child);
+        _ = self.child.wait();
     }
     pub fn seconds(&self) -> f64 {
         self.began.elapsed().as_secs_f64()

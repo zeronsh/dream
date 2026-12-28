@@ -1,12 +1,15 @@
 use crate::times::{Times, UNKNOWN};
 use dream_base::json::Json;
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread::JoinHandle;
 
 const MOST_WORK_OF_A_PART: f64 = 60.0;
 const OTHER_PROFILES: &str = "CARGO_PROFILE_";
-const ALONE: [&str; 3] = ["dream.budget", "dream.growth", "dream.linear"];
+const ALONE: [&str; 1] = ["dream.budget"];
 
 #[derive(Clone, Debug)]
 pub struct Program {
@@ -28,38 +31,72 @@ pub struct Part {
     pub work: f64,
 }
 
+pub struct Building {
+    child: Child,
+    found: Receiver<Program>,
+    said: JoinHandle<String>,
+}
+
+impl Building {
+    pub fn begin(root: &Path, which: &[String], profile: Option<&str>) -> Result<Building, String> {
+        let mut args: Vec<&str> = vec!["test", "--quiet", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+        if !which.iter().any(|a| a == "--lib" || a == "--test") {
+            args.push("--tests");
+        }
+        args.extend(profile.iter().flat_map(|p| ["--profile", *p]));
+        if which.is_empty() { args.push("--workspace") } else { args.extend(which.iter().map(String::as_str)) }
+        let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
+        let mut cargo = Command::new(cargo);
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(|n| n.starts_with(OTHER_PROFILES))) {
+            println!("built without {}: budgets are those of the usual build", name.display());
+            cargo.env_remove(name);
+        }
+        let mut child = cargo.args(args).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cargo does not start: {e}"))?;
+        let (lines, mut errors) = (BufReader::new(child.stdout.take().unwrap()), child.stderr.take().unwrap());
+        let (tell, found) = channel();
+        let root = root.to_owned();
+        std::thread::spawn(move || lines.lines().map_while(Result::ok).filter_map(|l| program_of(&root, &l)).try_for_each(|p| tell.send(p)));
+        let said = std::thread::spawn(move || {
+            let mut said = vec![];
+            _ = errors.read_to_end(&mut said);
+            String::from_utf8_lossy(&said).into_owned()
+        });
+        Ok(Building { child, found, said })
+    }
+    pub fn found(&self) -> Vec<Program> {
+        self.found.try_iter().collect()
+    }
+    pub fn is_over(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) && self.said.is_finished()
+    }
+    pub fn end(mut self) -> Result<Vec<Program>, String> {
+        let rest = self.found.iter().collect();
+        let how = self.child.wait().map_err(|e| e.to_string())?;
+        let said = self.said.join().unwrap_or_default();
+        if !how.success() {
+            return Err(format!("{said}\nthe tests do not compile"));
+        }
+        Ok(rest)
+    }
+}
+
+fn program_of(root: &Path, line: &str) -> Option<Program> {
+    let said = Json::parse(line).ok()?;
+    let (Some(file), true) = (said.get("executable").text(), matches!(said.at("profile.test"), Json::Bool(true))) else { return None };
+    let folder = Path::new(said.get("manifest_path").text().unwrap_or("")).parent().unwrap_or(root).to_owned();
+    let krate = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (kind, name) = (said.at("target.kind").list().first().and_then(Json::text).unwrap_or(""), said.at("target.name").text().unwrap_or(""));
+    let name = match kind {
+        "test" => format!("{krate}.{name}"),
+        "bin" => format!("{krate}.main"),
+        _ => format!("{krate}.lib"),
+    };
+    let source = said.at("target.src_path").text().unwrap_or("").into();
+    Some(Program { name, krate, folder, source, file: file.into() })
+}
+
 pub fn build(root: &Path, which: &[String], profile: Option<&str>) -> Result<Vec<Program>, String> {
-    let mut args: Vec<&str> = vec!["test", "--quiet", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
-    if !which.iter().any(|a| a == "--lib" || a == "--test") {
-        args.push("--tests");
-    }
-    args.extend(profile.iter().flat_map(|p| ["--profile", *p]));
-    if which.is_empty() { args.push("--workspace") } else { args.extend(which.iter().map(String::as_str)) }
-    let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
-    let mut cargo = Command::new(cargo);
-    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(|n| n.starts_with(OTHER_PROFILES))) {
-        println!("built without {}: budgets are those of the usual build", name.display());
-        cargo.env_remove(name);
-    }
-    let built = cargo.args(args).current_dir(root).stderr(Stdio::piped()).output().map_err(|e| format!("cargo does not start: {e}"))?;
-    if !built.status.success() {
-        return Err(format!("{}\nthe tests do not compile", String::from_utf8_lossy(&built.stderr)));
-    }
-    let mut programs = vec![];
-    for line in String::from_utf8_lossy(&built.stdout).lines() {
-        let Ok(said) = Json::parse(line) else { continue };
-        let (Some(file), true) = (said.get("executable").text(), matches!(said.at("profile.test"), Json::Bool(true))) else { continue };
-        let folder = Path::new(said.get("manifest_path").text().unwrap_or("")).parent().unwrap_or(root).to_owned();
-        let krate = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let (kind, name) = (said.at("target.kind").list().first().and_then(Json::text).unwrap_or(""), said.at("target.name").text().unwrap_or(""));
-        let name = match kind {
-            "test" => format!("{krate}.{name}"),
-            "bin" => format!("{krate}.main"),
-            _ => format!("{krate}.lib"),
-        };
-        let source = said.at("target.src_path").text().unwrap_or("").into();
-        programs.push(Program { name, krate, folder, source, file: file.into() });
-    }
+    let mut programs = Building::begin(root, which, profile)?.end()?;
     programs.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(programs)
 }

@@ -37,6 +37,10 @@ use dream_base::progress::{Work, counted};
 use dream_base::{BitSet, Diag, SourceMap, sym};
 use dream_thir::*;
 
+#[cfg(test)]
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub check_all: bool,
