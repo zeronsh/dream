@@ -17,6 +17,7 @@ pub struct Flow {
     within: IndexVec<MBlock, (u32, u32)>,
     pub loops: Vec<LoopSpan>,
     pub loop_of: IndexVec<MBlock, u32>,
+    pub is_tangled: bool,
 }
 pub const NO_LOOP: u32 = u32::MAX;
 
@@ -151,7 +152,10 @@ impl Flow {
             while stack.last().is_some_and(|l| self.loops[*l as usize].end < i) {
                 stack.pop();
             }
-            let end = self.preds(MBlock(i)).iter().map(|p| p.0.0).filter(|p| *p >= i).max();
+            let header = MBlock(i);
+            let back = self.pred_list[self.pred_start[i as usize] as usize..self.pred_start[i as usize + 1] as usize].iter().map(|p| p.0).filter(|p| *p >= header);
+            self.is_tangled |= back.clone().any(|p| !self.dominates(header, p));
+            let end = back.map(|p| p.0).max();
             if let Some(mut end) = end {
                 let parent = stack.last().copied().unwrap_or(NO_LOOP);
                 if parent != NO_LOOP && self.loops[parent as usize].end < end {
@@ -224,7 +228,7 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (seed >> 33) % n
         };
-        let mut behind = 0;
+        let (mut behind, mut tangled) = (0, 0);
         for _ in 0..4000 {
             let n = 2 + below(24) as u32;
             let mut order: Vec<u32> = (0..n).collect();
@@ -251,6 +255,19 @@ mod tests {
                 all
             };
             let blocks = || (0..n).map(MBlock);
+            let mut left: Vec<Vec<u32>> = blocks().map(|b| fl.preds(b).iter().map(|p| p.0.0).collect()).collect();
+            while let Some(b) = (1..n as usize).find(|b| left[*b].contains(&(*b as u32)) || left[*b].first().is_some_and(|p| left[*b].iter().all(|q| q == p))) {
+                if left[b].contains(&(b as u32)) {
+                    left[b].retain(|p| *p != b as u32);
+                } else {
+                    let above = left[b][0];
+                    left[b].clear();
+                    left.iter_mut().flatten().filter(|p| **p == b as u32).for_each(|p| *p = above);
+                }
+            }
+            let is_nested = left[1..].iter().all(|p| p.is_empty());
+            assert!(is_nested || fl.is_tangled, "{to:?}");
+            tangled += !is_nested as usize;
             behind += blocks().skip(1).filter(|b| fl.idom[*b] > *b).count();
             for b in blocks() {
                 let known = above(b);
@@ -262,6 +279,6 @@ mod tests {
                 some.iter().for_each(|b| assert!(fl.dominates(shared, *b), "{shared:?} above {some:?} in {to:?}"));
             }
         }
-        assert!(behind > 1000, "{behind}");
+        assert!(behind > 1000 && (1000..3000).contains(&tangled), "{behind} {tangled}");
     }
 }

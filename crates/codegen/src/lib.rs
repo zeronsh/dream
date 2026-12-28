@@ -263,8 +263,8 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
                 a = other;
             }
         }
-        if cx.check {
-            check::check(f, fl, live, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
+        if cx.check || fl.is_tangled {
+            check::check(f, fl, live, &a, avail).map_err(|e| if cx.check { format!("{e}\n{}", dump::dump(f, Some(&a))) } else { e })?;
         }
         return Ok(a);
     }
