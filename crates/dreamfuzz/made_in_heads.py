@@ -26,6 +26,9 @@ use std.time.millis
 struct Kept { f: Vec<move fn() -> bool>, t: Vec<str>, last: str, seen: Seen }
 struct Seen { t: str }
 struct Runs { f: move fn() -> bool }
+trait Dup { fn dup(self) -> Self needs Alloc }
+impl Dup for str { fn dup(self) -> str needs Alloc { "{self}" } }
+struct Two<T> { a: T, n: usize }
 trait Asks { fn asks(self) -> bool }
 impl Asks for Seen { fn asks(self) -> bool { is_it(self.t) } }
 trait Keeps { fn hold(mut self, move f: move fn() -> bool) needs Alloc }
@@ -38,6 +41,19 @@ impl Kept {
     fn keep_twice(mut self, move f: move fn() -> bool) needs Alloc { self.keep(move f) }
     fn keep_any<F: move fn() -> bool>(mut self from f, move f: F) needs Alloc { self.f.push(move || f()) }
 }
+struct Page { n: usize, t: str, l: [(str, str)] }
+@noinline
+fn over(s: str) needs Alloc { let l: Vec<String> = ["zzz and more, {s}", "yyyyyyyyyyyy {s}", "xxxxx {s}"]; if l.len != 3 { panic("a list") } }
+fn asked(s: Seen) { check(s.t) }
+fn shown(s: Seen) -> str from s { s.t }
+fn shown_in(p: Page) -> str from p { p.l[0].1 }
+fn moved(move s: Seen) -> Seen from s { move s }
+fn paged(p: Page) { check(p.t); for (_, b) in p.l { check(b) } }
+fn moved_page(move p: Page) { check(p.t) }
+fn paired(p: (i64, str)) { check(p.1) }
+fn counted(mut n: usize, p: Page) { n += 1; check(p.t) }
+fn put_any<T>(mut l: Vec<T> from t, move t: T) needs Alloc { l.push(move t) }
+fn second<T>(move p: (i64, T)) -> T from p { let (_, t) = move p; move t }
 fn is_it(t: str) -> bool { t == "TEXT" }
 fn check(t: str) { if !is_it(t) { panic("a view of what was given back") } }
 fn wrapped(t: str) -> (move fn() -> bool) from t needs Alloc { move || is_it(t) }
@@ -50,6 +66,12 @@ fn same(t: str) -> str from t { t }
 fn list(s: str) -> Vec<str> needs Alloc { ["{s}, text"] }
 fn maybe(s: str) -> Option<str> from Alloc needs Alloc { Some("{s}, text") }
 fn text(s: str) -> str from Alloc needs Alloc { "{s}, text" }
+fn lend<T: Copy>(c: fn(T), t: T) { c(t) }
+fn lend_made<T: Dup + Copy>(c: fn(T), t: T) needs Alloc { c(t.dup()) }
+fn lend_once<T: Dup + Copy>(c: once fn(T), t: T) needs Alloc { c(t.dup()) }
+fn lend_moved<T: Dup + Copy>(move c: move fn(T), t: T) needs Alloc { c(t.dup()) }
+fn lend_two<T: Dup + Copy>(c: fn(Two<T>), t: T) needs Alloc { c(Two { a: t.dup(), n: 1 }) }
+fn lend_all<T: Dup + Copy>(c: fn(T), t: [T]) needs Alloc { for x in t { c(x.dup()) } }
 fn each(s: str) -> Iter<str> from Alloc needs Alloc { yield "{s}, text" }
 """.replace("TEXT", TEXT)
 
@@ -86,6 +108,20 @@ HEADS = {
     "a text cut in a variable": ('let all = E; for v in all.split(";") { BODY }', "v"),
     "a chain over a variable": ('let all = [E]; for v in all.iter().map(|x| x[0..]) { BODY }', "v"),
     "in place": ('BODY', "E"),
+    "a pair with a name": ('let p = (1, E); BODY', "p.1"),
+    "a pair of a struct": ('let p = (Seen { t: E }, 1); BODY', "p.0.t"),
+    "a struct with a name": ('let x = Seen { t: E }; BODY', "x.t"),
+    "a struct that changes": ('var x = Seen { t: "abc" }; x = Seen { t: E }; let y = Seen { ..x }; BODY', "y.t"),
+    "a var of a struct": ('var x = Page { n: 0, t: E, l: [] }; x.n += 1; BODY', "x.t"),
+    "a struct with a list": ('let x = Page { n: 0, t: "a", l: [("a", E)] }; BODY', "x.l[0].1"),
+    "a struct that owns": ('let x = Kept { f: [], t: [], last: E, seen: Seen { t: E } }; BODY', "x.last"),
+    "a struct by a name": ('let e = E; let x = Seen { t: e }; BODY', "x.t"),
+    "a struct handed on": ('let x = Seen { t: E }; let y = (x, 2); BODY', "y.0.t"),
+    "an option with a name": ('let o = Some(E); if o is Some(v) { BODY }', "v"),
+    "a list with a name": ('let l = [E, "a"]; BODY', "l[0]"),
+    "a growing list": ('let l: Vec<str> = [E, "a"]; BODY', "l[0]"),
+    "one of two": ('let x = Seen { t: if s.len > 90 { "a" } else { E } }; BODY', "x.t"),
+    "a text of a function": ('let x = Seen { t: same(E) }; BODY', "x.t"),
 }
 WAYS = {
     "a method keeps it": ("c.keep(move || is_it(V))", "kept", "Alloc"),
@@ -108,6 +144,29 @@ WAYS = {
     "a thread of a function": ("starts(mut h, V)", "threads", "Alloc"),
     "a task": ("h.spawn(|| check(V))", "tasks", "Alloc, Io"),
     "a task that waits": ("h.spawn(|| later(V))", "tasks", "Alloc, Io"),
+    "a struct assigned": ("c.seen = Seen { t: V }", "kept", "Alloc"),
+    "a view of a struct": ("c.last = shown(Seen { t: V })", "kept", "Alloc"),
+    "a view of a page": ("c.last = shown_in(Page { n: 0, t: \"a\", l: [(\"a\", V)] })", "kept", "Alloc"),
+    "a struct moved and kept": ("c.keep_seen(moved(move Seen { t: V }))", "kept", "Alloc"),
+    "a generic keeper": ("put_any(mut c.t, V)", "kept", "Alloc"),
+    "a generic pair": ("c.t.push(second((1, V)))", "kept", "Alloc"),
+    "an open callback keeps it": ("lend(|k| c.t.push(k), V)", "kept", "Alloc"),
+    "an open callback keeps what is made": ("lend_made(|k| c.t.push(k), V)", "kept", "Alloc"),
+    "an open callback keeps it once": ("lend_once(|k| c.last = k, V)", "kept", "Alloc"),
+    "an owned open callback keeps it": ("let r: Ref<str> = Ref.new(\"\"); lend_moved(move |k| r.set(k), V); c.last = r.get()", "kept", "Alloc"),
+    "an open callback keeps a part": ("lend_two(|k| c.t.push(k.a), V)", "kept", "Alloc"),
+    "an open callback keeps each of a list": ("lend_all(|k| c.t.push(k), [V, V])", "kept", "Alloc"),
+    "an open callback looks at it": ("lend_made(|k| check(k), V)", "calm", "Alloc"),
+    "a closure over a pair": ("let w = (V, 1); c.keep(move || is_it(w.0))", "kept", "Alloc"),
+    "a task over a struct": ("let w = Seen { t: V }; h.spawn(move || later(w.t))", "tasks", "Alloc, Io"),
+    "a struct looked at": ("asked(Seen { t: V })", "calm", "Alloc"),
+    "a page looked at": ("paged(Page { n: 0, t: V, l: [(\"a\", V)] })", "calm", "Alloc"),
+    "a page moved": ("moved_page(move Page { n: 0, t: V, l: [] })", "calm", "Alloc"),
+    "a pair looked at": ("paired((1, V))", "calm", "Alloc"),
+    "a page that changes something": ("var q = Seen { t: \"\" }; var n = 0; counted(mut n, Page { n: 0, t: V, l: [] }); _ = q.t.len; q.t = \"\"; if n != 1 { panic(\"not one\") }", "calm", "Alloc"),
+    "read when all is over": ('var best = "abc and more, text"; defer check(best); defer over(s); best = V', "calm", "Alloc"),
+    "read out of a list at the end": ("var all = [\"abc and more, text\"].to_vec(); defer { for t in all { check(t) } }; defer over(s); all.push(shown(Seen { t: V }))", "calm", "Alloc"),
+    "read by a loop later": ('var best = "abc and more, text"; for turn in 0..3 { check(best); over(s); if turn == 1 { best = (V, 1).0 } }', "calm", "Alloc"),
     "looked at": ("check(V)", "calm", "Alloc"),
     "taken and run": ("runs(move || check(V))", "calm", "Alloc"),
     "taken and handed on": ("hands(move || check(V))", "calm", "Alloc"),
@@ -182,7 +241,8 @@ def main():
         return
     part, of = (int(x) for x in (os.environ.get("PART") or "0/1").split("/"))
     only = os.environ.get("ONLY")
-    here = [x for x in every if not only or x[1][0] in only.split(",")][part::of]
+    way = os.environ.get("WAY") or ""
+    here = [x for x in every if (not only or x[1][0] in only.split(",")) and way in x[1][1]][part::of]
     KEEP.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS") or 6)) as pool:
         found = list(pool.map(judge, here))

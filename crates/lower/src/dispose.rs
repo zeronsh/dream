@@ -603,7 +603,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut actions = vec![];
         for held in info.held.get(&root).into_iter().flatten() {
             let lay = self.lay_of(held.value);
-            if held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || !self.is_ours(held.value, lay) {
+            if held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || if held.is_an_asked_text { !self.gives_back_what(true) } else { !self.is_ours(held.value, lay) } {
                 continue;
             }
             let (made, at) = (self.flag(false), self.temp(lay));

@@ -1,0 +1,84 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+trait Dup {
+    fn dup(self) -> Self
+        needs Alloc
+}
+
+impl Dup for str {
+    fn dup(self) -> str
+        needs Alloc
+    {
+        "{self}!"
+    }
+}
+
+impl Dup for String {
+    fn dup(self) -> String
+        needs Alloc
+    {
+        "{self}!".to_string()
+    }
+}
+
+fn lends<T: Dup + Copy>(c: fn(T), s: T)
+    needs Alloc
+{
+    c(s.dup())
+}
+
+fn lends_once<T: Dup + Copy>(c: once fn(T), s: T)
+    needs Alloc
+{
+    c(s.dup())
+}
+
+fn lends_owned<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    c(s.dup())
+}
+
+fn lends_of_a_list<T: Dup + Copy>(c: fn(T), s: [T])
+    needs Alloc
+{
+    for i in 0..s.len { c(s[i].dup()) }
+}
+
+fn lends_a_pair<T: Dup + Copy>(c: fn(T, usize), s: T)
+    needs Alloc
+{
+    c(s.dup(), 2)
+}
+
+fn gives_what_it_makes<T: Dup>(s: T) -> T
+    needs Alloc
+{
+    s.dup()
+}
+
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    let a = "zzzzzzzzzzzzzz{n}"
+    let b = "yyyyyyyyyyyyyy{n}"
+    a.len + b.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let n = noise(1)
+    let x = "abc and more {n}"
+    var all: Vec<str> = []
+    lends(|k| all.push(k), x)
+    lends_once(|k| all.push(k), x)
+    lends_of_a_list(|k| all.push(k), [x, "and"])
+    lends_a_pair(|k, m| if m == 2 { all.push(k) }, x)
+    let held: Ref<str> = Ref.new("")
+    lends_owned(move |k| held.set(k), x)
+    let m = noise(2)
+    Out.println("{all.join(", ")}, {held.get()}, {gives_what_it_makes(x)}, {m}")
+}

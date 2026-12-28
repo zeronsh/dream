@@ -348,7 +348,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let ends_with_the_heap = |(until, made): &(Until, Vec<ExprId>)| made.contains(&e) && !self.lasts_less(*until);
         let info = self.frames[self.fr].info;
-        if self.loose_whole(e).is_some_and(|until| !self.lasts_less(until)) || info.loose_in_branches.values().any(ends_with_the_heap) {
+        let ends_with_the_block = |h: &crate::scan::Held| h.is_an_asked_text && h.value == e && h.is_last;
+        if self.loose_whole(e).is_some_and(|until| !self.lasts_less(until)) || info.loose_in_branches.values().any(ends_with_the_heap) || self.gives_back_what(true) && info.held.values().flatten().any(ends_with_the_block) {
             return;
         }
         self.texts.push((self.fr, e));

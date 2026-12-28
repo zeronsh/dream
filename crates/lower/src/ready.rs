@@ -55,7 +55,7 @@ fn info_in_every_program(p: &Program, bodies: &Lean, lang: &LangIds, opts: &Opts
         asks.set(true);
         Arc::default()
     };
-    let texts = |_: &[(LocalId, Vec<ExprId>)]| {
+    let texts = |_: &[(dream_borrow::EndsWith, Vec<ExprId>)]| {
         asks.set(true);
         vec![]
     };
