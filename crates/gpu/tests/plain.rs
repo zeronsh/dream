@@ -159,6 +159,26 @@ fn parts_of_lists_and_shares_of_a_word_as_metal_do_what_is_defined() {
 }
 
 #[test]
+fn parts_that_go_round_past_the_last_number_end_at_their_end_as_metal() {
+    let programs = common::around::programs();
+    let parts = common::around::PARTS;
+    for (name, text) in programs.iter().filter(|p| !p.0.contains("of places")) {
+        let dream_gpu::Code::Text(made) = common::written(text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+        let turns = &made[made.find("while (true)").unwrap()..];
+        assert_eq!(turns.matches(" + ").count(), if name.ends_with("asked for") { 4 } else { 2 }, "{name}: {made}");
+    }
+    let (ran, failed) = failures("around", (programs.len() * parts.len() * 2) as u64, 80, &|seed| {
+        let (way, rest) = (if seed % 2 == 0 { Way::Plain } else { Way::Optimized }, seed as usize / 2);
+        let mut module = parse_module(&programs[rest / parts.len() % programs.len()].1).unwrap();
+        elements_fill_words(&mut module, FuncId(0), true);
+        let c = Case { module, entry: FuncId(0), mem: common::around::memory(parts[rest % parts.len()]) };
+        check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(compiler().is_none() || ran > 0);
+}
+
+#[test]
 fn kernels_over_slices_as_metal_do_what_is_defined() {
     let (ran, failed) = failures("slices", 600, 80, &|seed| {
         plainly(&generate(seed)).map(|s| matches!(s, Said::Same))

@@ -1399,6 +1399,28 @@ b3(v21: i32):
 }
 
 #[test]
+fn a_part_that_goes_round_past_the_last_number_ends_at_its_end_on_every_card() {
+    let programs = common::around::programs();
+    for which in [Engine::Strict, Engine::Vulkan, Engine::Direct, Engine::Chrome, Engine::Metal] {
+        if !has_card(which) {
+            skipped(&format!("programs for the GPU by {which:?}"), "it is not on this system");
+            continue;
+        }
+        for (name, text) in &programs {
+            let mut module = parse_module(text).unwrap();
+            elements_fill_words(&mut module, FuncId(0), true);
+            for part in common::around::PARTS {
+                let case = Case { module: module.clone(), entry: FuncId(0), mem: common::around::memory(part) };
+                assert!(dream_interp::diff::well_defined(&case).is_ok(), "{name} {part:?}");
+                for way in [Way::Plain, Way::Optimized] {
+                    check_native(&case, &|m, f, mem| run_on(which, m, f, mem, way)).unwrap_or_else(|e| panic!("{which:?} {way:?} {name} {part:?}: {e}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_color_that_is_taken_apart_into_shares_of_one_is_taken_apart_at_once_for_metal() {
     let program = |lanes: &[u32], all: &str| {
         let mut text = String::from("
