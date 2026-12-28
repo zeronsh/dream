@@ -1951,7 +1951,7 @@ impl<'a> Checker<'a> {
     }
     fn note_given_up(&mut self, f: ExprId, callee: Callee, param: usize) {
         let TyKind::Closure(_, c, _) = self.ty(f).kind() else { return };
-        if self.homes.is_none() || !self.runs_once(self.ty(f)) || self.always_runs(callee, param) {
+        if self.homes.is_none() || !self.runs_once(self.ty(f)) || self.always_runs(callee, param) || self.is_given_for_good(callee, param) {
             return;
         }
         let Some(closure) = self.b.closures.raw.get(c as usize) else { return };
@@ -2187,11 +2187,11 @@ impl<'a> Checker<'a> {
         if !owned && let Some(homes) = self.homes.as_mut() {
             homes.note_whether_it_runs(c, runs);
         }
-        if !owned && !runs && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
+        let goes_over = passed.is_some_and(|(callee, i)| self.is_given_for_good(callee, i));
+        if !owned && !runs && !goes_over && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
             let taken: Vec<LocalId> = closure.captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Read && self.homes.as_ref().unwrap().may_leave_without(c).any(|u| u.0 == q.local)) && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
             taken.into_iter().for_each(|l| self.homes.as_mut().unwrap().give_up(closure.body, l));
         }
-        let goes_over = passed.is_some_and(|(callee, i)| self.is_given_for_good(callee, i));
         let is_ended_by_its_caller = owned && closure.captures.iter().any(|q| q.mode == Mode::Mut);
         let runs = runs || is_ended_by_its_caller;
         for look in looks {

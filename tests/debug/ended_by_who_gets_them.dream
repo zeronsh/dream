@@ -1,0 +1,141 @@
+use std.alloc.Heap
+
+struct Two {
+    a: Vec<usize>
+    b: Vec<usize>
+}
+
+struct Held<T> {
+    z: T
+    n: usize
+}
+
+@noinline
+fn list(n: usize, k: usize) -> Vec<usize>
+    needs Alloc
+{
+    [k; n]
+}
+
+@noinline
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: list(n, 1), b: list(n + 1, 2) }
+}
+
+@noinline
+fn lost(move l: Vec<usize>) -> usize { l.len }
+
+fn same<T>(move x: T) -> T { x }
+
+@noinline
+fn far<T>(move x: T) -> T { x }
+
+@noinline
+fn drops<T>(move x: T) -> usize { let _y = move x; 1 }
+
+@noinline
+fn may_keep<T>(move x: T, n: usize) -> Option<T> { if n > 2 { Some(move x) } else { None } }
+
+@noinline
+fn holds<T>(move x: T) -> Held<T> { Held { z: move x, n: 1 } }
+
+@noinline
+fn may(f: once fn() -> usize, n: usize) -> usize { if n > 2 { f() } else { 1 } }
+
+@noinline
+fn comes_back(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    let f = same(|| lost(move v.a))
+    f() + v.b.len
+}
+
+@noinline
+fn comes_back_and_may_run(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    let f = far(|| lost(move v.a))
+    if n > 2 { f() } else { v.b.len }
+}
+
+@noinline
+fn is_dropped(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    drops(|| lost(move v.a)) + v.b.len
+}
+
+@noinline
+fn may_come_back(n: usize) -> usize
+    needs Alloc
+{
+    let l = list(n, 1)
+    let f = may_keep(|| lost(move l), n)
+    if f is Some(_) { 1 } else { 0 }
+}
+
+@noinline
+fn is_held(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    let h = holds(|| lost(move v.a))
+    h.n + v.b.len
+}
+
+@noinline
+fn has_a_name(n: usize) -> usize
+    needs Alloc
+{
+    let l = list(n, 1)
+    let g = || lost(move l)
+    drops(move g)
+}
+
+@noinline
+fn in_another(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    let g = || lost(move v.a)
+    drops(|| g()) + v.b.len
+}
+
+@noinline
+fn below_another(n: usize) -> usize
+    needs Alloc
+{
+    let l = list(n, 1)
+    provide Alloc = Heap {}
+    let o = list(n, 5)
+    drops(|| lost(move l)) + o.len
+}
+
+@noinline
+fn made_by_a_closure(n: usize) -> usize
+    needs Alloc
+{
+    let v = two(n)
+    let made = || || lost(move v.a)
+    let g = made()
+    may(g, n) + v.b.len
+}
+
+fn all(n: usize)
+    needs Alloc, Out
+{
+    let first = "{comes_back(n)} {comes_back_and_may_run(n)} {is_dropped(n)} {may_come_back(n)}"
+    Out.println("{first} {is_held(n)} {has_a_name(n)} {in_another(n)} {below_another(n)} {made_by_a_closure(n)}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for n in 1..4usize { all(n) }
+}

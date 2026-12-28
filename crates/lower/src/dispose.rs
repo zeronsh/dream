@@ -1072,7 +1072,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 f.parts.retain(|p| p.local != local || p.path != path);
                 f.parts.push(Kept { local, path, alive: made });
             }
-            self.beside(Some(of), |s| s.defer(Action::EndIfMade { made, value }));
+            match of {
+                Some(_) => self.beside(of, |s| s.defer(Action::EndIfMade { made, value })),
+                None => self.defer(Action::TellIfMade { made, of: local, ty: value.lay.ty }),
+            }
         }
         let r = self.eval_closure_body(c, d);
         let r = self.close_with(depth, r, l);
@@ -1166,7 +1169,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         found
     }
-    fn left_to_a_closure(&mut self, id: ClosureId, in_parts: &[(LocalId, bool, u32)]) -> Vec<(LocalId, Vec<u32>, Bind, u32)> {
+    fn left_to_a_closure(&mut self, id: ClosureId, in_parts: &[(LocalId, bool, u32)]) -> Vec<(LocalId, Vec<u32>, Bind, Option<u32>)> {
         if !self.takes_something_owned(id) {
             return vec![];
         }
@@ -1189,7 +1192,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if !self.cx.owns_in_place(lay.ty) {
                     continue;
                 }
-                if let Some(of) = of.filter(|_| !is_seen) {
+                if of.is_some() && !is_seen {
                     out.push((l, vec![], b, of));
                 } else if self.body().locals[l].kind != LocalKind::Param(Mode::Read) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_closure(l, "it goes into another closure that is used up when it runs"));
@@ -1206,7 +1209,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if !is_a_closure && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
                 continue;
             }
-            if let Some(of) = of.filter(|_| !is_seen && !overlaps(l, way)) {
+            if !is_seen && !overlaps(l, way) && (of.is_some() || self.tells_leaks()) {
                 out.push((l, way.clone(), Bind { place, lay }, of));
             } else {
                 let (span, what) = (self.body().locals[l].span, format!("`{}`", self.body().locals[l].name));
