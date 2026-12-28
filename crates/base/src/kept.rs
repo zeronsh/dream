@@ -1,6 +1,6 @@
 use crate::checksum::checksum;
 use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, begin, bytes_of, commit, memory, nonce, read, reserve, switch, within};
-use crate::packed::{BLOCK, Block, Packer, WORDS, unpack};
+use crate::packed::{BLOCK, Block, Packer, WORDS, in_wide_steps, unpack};
 use crate::par::{Aside, aside, par_for};
 pub use crate::system::Restart;
 use crate::system::{self, FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, wait_for, watch};
@@ -122,10 +122,17 @@ fn library_part(block: usize) -> &'static [u8] {
 }
 fn differ(block: &mut Block, original: &[u8], number: usize) {
     let original = original.get(number * BLOCK..).unwrap_or(&[]);
-    bytes_in(block).iter_mut().zip(original).for_each(|(b, o)| *b ^= o);
+    differ_in(bytes_in(block), &original[..original.len().min(BLOCK)]);
 }
 fn differ_from(block: &mut Block, other: &Block) {
-    block.iter_mut().zip(other).for_each(|(b, o)| *b ^= o);
+    differ_in(bytes_in(block), slice_bytes(other));
+}
+fn differ_in(bytes: &mut [u8], others: &[u8]) {
+    in_wide_steps!(each_differs(bytes: &mut [u8], others: &[u8]))
+}
+#[inline(always)]
+fn each_differs(bytes: &mut [u8], others: &[u8]) {
+    bytes.iter_mut().zip(others).for_each(|(b, o)| *b ^= o);
 }
 fn an_empty_block() -> Box<Block> {
     Box::new([0; WORDS])
@@ -739,8 +746,8 @@ impl Loaded {
         }
     }
     fn groups(&self, near: &[u8]) -> Vec<usize> {
-        let count = self.layout.count();
-        (0..count).step_by(NEIGHBORS).filter(|b| (*b..count.min(b + NEIGHBORS)).any(|b| is_among(near, b))).collect()
+        const { assert!(NEIGHBORS.is_multiple_of(8)) };
+        near.chunks(NEIGHBORS / 8).enumerate().filter(|(_, near)| near.iter().any(|n| *n != 0)).map(|(i, _)| i * NEIGHBORS).collect()
     }
     fn fill_near(&self, near: &[u8]) {
         let firsts = self.groups(near);

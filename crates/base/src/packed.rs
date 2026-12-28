@@ -65,6 +65,23 @@ impl Packer {
     }
 }
 
+macro_rules! in_wide_steps {
+    ($run:ident($($name:ident: $ty:ty),*) $(-> $out:ty)?) => {{
+        #[cfg(target_arch = "x86_64")]
+        {
+            #[target_feature(enable = "avx2")]
+            fn wide($($name: $ty),*) $(-> $out)? {
+                $run($($name),*)
+            }
+            if std::arch::is_x86_feature_detected!("avx2") {
+                return unsafe { wide($($name),*) };
+            }
+        }
+        $run($($name),*)
+    }};
+}
+pub(crate) use in_wide_steps;
+
 const LONG: usize = 16;
 const WIDE: usize = 8;
 
@@ -108,6 +125,11 @@ unsafe fn repeat(target: *mut u32, back: usize, len: usize) {
 }
 
 pub fn unpack(packed: &[u32], out: &mut Block) -> bool {
+    in_wide_steps!(with_steps(packed: &[u32], out: &mut Block) -> bool)
+}
+
+#[inline(always)]
+fn with_steps(packed: &[u32], out: &mut Block) -> bool {
     if packed.is_empty() {
         out.fill(0);
         return true;
@@ -214,6 +236,20 @@ mod tests {
             }
         }
         to == WORDS
+    }
+
+    #[test]
+    fn steps_of_every_width_give_the_same_block() {
+        let mut x = 5;
+        let mut packer = Packer::default();
+        for round in 0..200 {
+            let mut block = Box::new([0; WORDS]);
+            (0..WORDS).for_each(|i| block[i] = if random(&mut x) % 3 == 0 { random(&mut x) % 7 } else { block[i.saturating_sub(1 + round % 40)] });
+            let mut packed = vec![];
+            packer.pack(&block, &mut packed);
+            let (mut one, mut other) = (Box::new([1; WORDS]), Box::new([2; WORDS]));
+            assert!(unpack(&packed, &mut one) && with_steps(&packed, &mut other) && one == block && other == block, "round {round}");
+        }
     }
 
     #[test]
