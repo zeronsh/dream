@@ -125,11 +125,11 @@ impl Fcx<'_> {
             return Some(self.error(span));
         }
         let named = match self.ast.exprs[e].kind {
-            ast::ExprKind::Path(p) if self.ast.single_ident(p).is_none() => self.function_with_args(p),
+            ast::ExprKind::Path(p) if self.ast.single_ident(p).is_none() => self.function_with_args(p).map(|v| (v, None)),
             _ => self.function_value(e),
         };
-        let d = match named? {
-            Value::Fn(d) => d,
+        let (d, given) = match named? {
+            (Value::Fn(d), given) => (d, given),
             _ => {
                 self.diags.push(Diag::error("E0308", span, "a variant is no function with an address").note("write a function that builds it"));
                 return Some(self.error(span));
@@ -160,7 +160,7 @@ impl Fcx<'_> {
             return Some(self.error(span));
         }
         self.check_ghost(d, sig, span);
-        let mut inst = self.fresh_args(&sig.generics);
+        let mut inst = given.unwrap_or_else(|| self.fresh_args(&sig.generics));
         if let ast::ExprKind::Path(p) = self.ast.exprs[e].kind
             && let Some(last) = self.ast.segs[p.segs].last()
         {

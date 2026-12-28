@@ -1,0 +1,7 @@
+error[E0200]: expected `static fn(Pair<str, u32>) -> usize`, found `static fn(Pair<u32, u32>) -> usize`
+  --> tests/fail/a_function_of_a_type_with_other_arguments_is_another_function.dream:11:53
+   |
+11 |     let _size: static fn(Pair<str, u32>) -> usize = Pair<u32, u32>.size
+   |                                                     ^^^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0200` tells more

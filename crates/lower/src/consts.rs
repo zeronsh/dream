@@ -627,6 +627,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        let (d, args) = self.what_is_named(d, args);
         if !self.cx.needs(d, args).is_empty() {
             self.unsupported(&format!("`{}` as a value: it needs services, so wrap it in a callback; this", self.cx.p.defs[d].name));
             return self.dead_place(l);
@@ -641,6 +642,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.with_table(env, Content::Item(d, args), Some(l.ty))
     }
 
+    fn what_is_named(&self, d: DefId, args: Tys) -> (DefId, Tys) {
+        if self.cx.p.traits.contains_key(&self.cx.p.defs[d].parent) { self.resolve_trait(d, args).unwrap_or((d, args)) } else { (d, args) }
+    }
     fn link_to(&mut self, d: DefId, args: Tys, want: &'static FnTy) -> Option<dream_ir::FuncId> {
         let (f, abi) = self.cx.inst(InstKey { def: d, part: if self.cx.only_names { Part::Named } else { Part::Chained }, args });
         let wanted = crate::abi::link(self.cx, want);
@@ -675,6 +679,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 && want.kind == FnKind::Address =>
             {
                 let args = self.mono_list(args);
+                let (d, args) = self.what_is_named(d, args);
                 let Some(f) = self.link_to(d, args, want) else { return false };
                 g.relocs.push((at as u32, Sym::Func(f), 0));
                 true

@@ -1,0 +1,58 @@
+use std.alloc.Heap
+
+trait Scale {
+    fn scale(self) -> u32
+    fn of(n: u32) -> Self
+    fn step(n: u32) -> u32 { n + 1 }
+}
+
+struct Metre {
+    n: u32
+}
+
+struct Foot {
+    n: u32
+}
+
+impl Scale for Metre {
+    fn scale(self) -> u32 { self.n }
+    fn of(n: u32) -> Metre { Metre { n } }
+}
+
+impl Scale for Foot {
+    fn scale(self) -> u32 { self.n * 3 }
+    fn of(n: u32) -> Foot { Foot { n: n + 1 } }
+    fn step(n: u32) -> u32 { n + 10 }
+}
+
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+impl<A, B> Pair<A, B> {
+    fn sizes(n: usize) -> usize { n * 2 }
+    fn first(self) -> A { self.a }
+}
+
+fn sum<S: Scale>(all: [u32]) -> u32
+    needs Alloc
+{
+    let made: Vec<S> = all.iter().map(S.of).collect()
+    made.iter().map(S.scale).sum() + all.iter().map(S.step).sum()
+}
+
+fn steps<S: Scale>() -> static fn(u32) -> u32 { S.step }
+
+fn makes<S: Scale>() -> static fn(u32) -> S { S.of }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{sum<Metre>([1, 2])} {sum<Foot>([1, 2])}")
+    Out.println("{steps<Metre>()(1)} {steps<Foot>()(1)} {makes<Foot>()(1).n}")
+    let sizes: static fn(usize) -> usize = Pair<u32, str>.sizes
+    let first: static fn(Pair<u32, bool>) -> u32 = Pair<u32, bool>.first
+    Out.println("{sizes(4)} {first(Pair<u32, bool> { a: 7, b: true })} {[1usize, 2].iter().map(Pair<u8, u8>.sizes).sum()}")
+}

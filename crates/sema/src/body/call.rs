@@ -1151,7 +1151,7 @@ impl<'a> Fcx<'a> {
                 made
             }
             _ => match self.function_value(e) {
-                Some(f) => self.eta(f, None, ft, span),
+                Some((f, inst)) => self.eta(f, inst, ft, span),
                 None => self.callback_value(e, ft, span),
             },
         };
@@ -1222,32 +1222,39 @@ impl<'a> Fcx<'a> {
         }
     }
 
-    pub fn function_value(&mut self, e: ast::ExprId) -> Option<Value> {
+    pub fn function_value(&mut self, e: ast::ExprId) -> Option<(Value, Option<Vec<Ty>>)> {
         match self.ast.exprs[e].kind {
             ast::ExprKind::Path(p) => {
                 let i = self.ast.single_ident(p)?;
                 match self.value_name(i, NO)? {
                     Value::Variant(d, i) if self.cx.p.adts[&d].variants[i as usize].fields.is_empty() => None,
-                    v @ (Value::Fn(_) | Value::Variant(..)) => Some(v),
-                    Value::Struct(d) if self.cx.p.adts[&d].variants[0].tuple => Some(Value::Variant(d, 0)),
+                    v @ (Value::Fn(_) | Value::Variant(..)) => Some((v, None)),
+                    Value::Struct(d) if self.cx.p.adts[&d].variants[0].tuple => Some((Value::Variant(d, 0), None)),
                     _ => None,
                 }
             }
             ast::ExprKind::Field(b, name) => match self.static_base(b)? {
                 Base::Module(m) => match self.module_value(m, name) {
-                    Value::Fn(d) => Some(Value::Fn(d)),
+                    Value::Fn(d) => Some((Value::Fn(d), None)),
                     _ => None,
                 },
                 Base::Ty(t) => {
                     if let Some((d, _)) = t.as_adt()
                         && let Some(v) = self.variant_named(t, name.sym)
                     {
-                        return (!self.cx.p.adts[&d].variants[v as usize].fields.is_empty()).then_some(Value::Variant(d, v));
+                        return (!self.cx.p.adts[&d].variants[v as usize].fields.is_empty()).then_some((Value::Variant(d, v), None));
                     }
                     let t = self.find_static(t, name.sym, name.span)?;
                     self.cx.note_def(name, t.def);
                     self.check_visible(t.def, name);
-                    (self.cx.p.defs[t.def].kind == DefKind::Fn).then_some(Value::Fn(t.def))
+                    if self.cx.p.defs[t.def].kind != DefKind::Fn {
+                        return None;
+                    }
+                    let mut inst = t.inst;
+                    for _ in inst.len()..self.cx.p.fns[&t.def].generics.params.len() {
+                        inst.push(self.s.infer.fresh(Kind::Any, Span::NONE));
+                    }
+                    Some((Value::Fn(t.def), Some(inst)))
                 }
                 _ => None,
             },
@@ -1336,7 +1343,8 @@ impl<'a> Fcx<'a> {
                             }
                         };
                     }
-                    self.finish_call(d, false, sig, inst, &ids, vec![], span, span)
+                    let is_of_a_trait = self.cx.p.traits.contains_key(&self.cx.p.defs[d].parent);
+                    self.finish_call(d, is_of_a_trait, sig, inst, &ids, vec![], span, span)
                 }
             }
             Value::Variant(d, i) => {

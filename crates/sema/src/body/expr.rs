@@ -1424,7 +1424,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0720", span, "C cannot call a closure: the address of a function carries no captured values").note("declare it as `foreign fn name(..) { .. }` and pass `name`"));
             return Some(self.error(span));
         }
-        let Some(super::path::Value::Fn(d)) = self.function_value(e) else { return None };
+        let Some((super::path::Value::Fn(d), _)) = self.function_value(e) else { return None };
         let sig = &self.cx.p.fns[&d];
         let name = self.cx.name(d);
         let by_address = match (&sig.c, sig.place.as_deref()) {
