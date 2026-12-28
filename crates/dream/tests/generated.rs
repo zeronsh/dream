@@ -262,6 +262,41 @@ fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
 }
 
 #[cfg(target_os = "linux")]
+fn a_closure_reaches_its_name(quarter: usize) {
+    let part = format!("{}/4", (seed_of_this_commit() + quarter) % 4);
+    let folder = std::env::temp_dir().join(format!("dream-ways-to-a-name-{}-{quarter}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/ways_to_a_name.py"));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder).env("PART", &part).env("JOBS", "2");
+    run(python, &format!("a closure or a task that reached its name in another way gives something back twice, not at all, or sees another value, again with PART={part} python3 crates/dreamfuzz/ways_to_a_name.py"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closure_is_the_same_whichever_way_it_reaches_its_name() {
+    a_closure_reaches_its_name(0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closure_is_the_same_whichever_way_it_reaches_its_name_second_quarter() {
+    a_closure_reaches_its_name(1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closure_is_the_same_whichever_way_it_reaches_its_name_third_quarter() {
+    a_closure_reaches_its_name(2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closure_is_the_same_whichever_way_it_reaches_its_name_last_quarter() {
+    a_closure_reaches_its_name(3);
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_macro_sees_the_types_that_the_program_means_at_every_depth() {
     let seed = seed_of_this_commit();
