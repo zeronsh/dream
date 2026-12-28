@@ -34,16 +34,19 @@ mod ways;
 mod words;
 mod x64;
 
+use dream_base::par::beside;
 use dream_cpu::{Cpu, Feature, Features};
 use dream_ir::{Conv, FuncId, Function, Inst, Module, verify};
 use dream_obj::{Arch, Code, Target};
 use machine::Machine;
 use mir::MFunc;
+use std::any::Any;
 
 pub use timing::LoopEstimate;
 
 pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> Option<u64> + Sync),
+    pub tell: &'a (dyn Fn(u64) + Sync),
     pub check: bool,
     pub cpu: &'a Cpu,
     pub small: bool,
@@ -53,7 +56,7 @@ pub struct Ctx<'a> {
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX, scalar_calls: false }
+        Ctx { clobbers: &|_| None, tell: &|_| (), check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX, scalar_calls: false }
     }
 }
 
@@ -96,12 +99,45 @@ fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>
     M::expand(compared.as_ref().unwrap_or(f), cpu, way).or(compared).or(in_words)
 }
 
-pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+pub struct Ahead(Box<dyn Any + Send>);
+
+pub fn ahead(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Option<Ahead> {
     let _within = dream_base::crash::within(&m.decls[id].name, "code");
-    code_of(m, id, f, cx).at_a_multiple_of(f.attrs.align_log2, f.attrs.cold)
+    if f.sig.conv == Conv::Interrupt || f.frame_never_fits() {
+        return None;
+    }
+    match cx.target.arch {
+        Arch::X64 => ahead_with::<x64::X64>(m, id, f, cx),
+        Arch::A64 => ahead_with::<a64::A64>(m, id, f, cx),
+        Arch::Rv64 => ahead_with::<rv64::Rv64>(m, id, f, cx),
+        Arch::Wasm32 => None,
+    }
+}
+fn is_valid(m: &Module, id: FuncId, f: &Function) {
+    verify::function(m, f).unwrap_or_else(|e| panic!("the optimizer made invalid IR of @{}: {e}", m.decls[id].name));
+}
+fn ahead_with<M: Machine>(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Option<Ahead>
+where
+    for<'a> isel::Isel<'a, M>: isel::Select<M>,
+{
+    let cx = &cx.of(f);
+    if M::may_gain_by_masks(f, cx.cpu) {
+        return None;
+    }
+    is_valid(m, id, f);
+    let way = M::ways(m, f, cx)[0];
+    Some(Ahead(Box::new((way, begin::<M>(m, f, &m.decls[id].given, cx, way)))))
 }
 
-fn code_of(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+    compile_begun(m, id, f, cx, None)
+}
+pub fn compile_begun(m: &Module, id: FuncId, f: &Function, cx: &Ctx, begun: Option<Ahead>) -> Code {
+    let _within = dream_base::crash::within(&m.decls[id].name, "code");
+    code_of(m, id, f, cx, begun).at_a_multiple_of(f.attrs.align_log2, f.attrs.cold)
+}
+
+fn code_of(m: &Module, id: FuncId, f: &Function, cx: &Ctx, begun: Option<Ahead>) -> Code {
     assert_eq!(cx.cpu.arch, cx.target.arch, "{} is no CPU of {}", cx.cpu.name, cx.target);
     if f.sig.conv == Conv::Interrupt {
         let widest = match cx.cpu.vector_width() {
@@ -118,25 +154,27 @@ fn code_of(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
         };
     }
     match cx.target.arch {
-        Arch::X64 => compile_with::<x64::X64>(m, id, f, cx),
-        Arch::A64 => compile_with::<a64::A64>(m, id, f, cx),
-        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, cx),
+        Arch::X64 => compile_with::<x64::X64>(m, id, f, cx, begun),
+        Arch::A64 => compile_with::<a64::A64>(m, id, f, cx, begun),
+        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, cx, begun),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 
 const CLEARLY: f64 = 0.95;
 
-fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, cx: &Ctx, begun: Option<Ahead>) -> Code
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
     for<'a> emit::Emitter<'a, M>: emit::Emit<M>,
 {
     let cx = &cx.of(f);
     if f.frame_never_fits() {
-        return compile_with::<M>(m, id, &f.overflowing(), cx);
+        return compile_with::<M>(m, id, &f.overflowing(), cx, None);
     }
-    verify::function(m, f).unwrap_or_else(|e| panic!("the optimizer made invalid IR of @{}: {e}", m.decls[id].name));
+    if begun.is_none() {
+        is_valid(m, id, f);
+    }
     let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
     let mut failure = String::new();
     let masked = M::may_gain_by_masks(f, cx.cpu) && {
@@ -146,8 +184,12 @@ where
         });
         masked < plain * CLEARLY
     };
+    let mut begun = begun.and_then(|a| a.0.downcast::<(u8, Selected<M>)>().ok());
     for &way in if masked { &[1] } else { M::ways(m, f, cx) } {
-        let s = select::<M>(m, f, &m.decls[id].given, cx, way);
+        let s = match begun.take() {
+            Some(begun) if begun.0 == way => begun.1.finish(cx),
+            _ => select::<M>(m, f, &m.decls[id].given, cx, way),
+        };
         let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
         match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
             Ok(a) => {
@@ -166,7 +208,7 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check, asm);
+        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, cx.check, cx.tell, asm);
         let looks_outside = code.asks_system || !mf.machined.is_empty() || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Syscall(_) | Inst::Privileged(..) | Inst::CycleCount));
         Code { makes_no_texts: texts::makes_none(f), looks_outside, ..code }
     })
@@ -179,7 +221,27 @@ struct Selected<M: Machine> {
     pressure: spill::Pressure,
 }
 
+impl<M: Machine> Selected<M> {
+    fn finish(mut self, cx: &Ctx) -> Selected<M> {
+        for call in &mut self.f.calls {
+            if let Some(changed) = call.target.and_then(cx.clobbers) {
+                call.clobbers = M::heard(changed).union(call.also_lost);
+            }
+        }
+        self.pressure.count_calls(&self.f);
+        self.live.distances(&self.f, &self.fl);
+        self
+    }
+}
+
 fn select<M: Machine>(m: &Module, f: &Function, given: &[u8], cx: &Ctx, way: u8) -> Selected<M>
+where
+    for<'a> isel::Isel<'a, M>: isel::Select<M>,
+{
+    begin::<M>(m, f, given, cx, way).finish(cx)
+}
+
+fn begin<M: Machine>(m: &Module, f: &Function, given: &[u8], cx: &Ctx, way: u8) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
@@ -187,7 +249,7 @@ where
     let mut f = isel::select(m, f, expanded.as_ref().unwrap_or(f), given, way, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
-    let mut live = live::Live::compute(&f, &fl);
+    let live = live::Live::compute(&f, &fl);
     let mut pressure = spill::pressure(&f, &live);
     let vectors = mir::Class::Vec as usize;
     f.high |= M::has_high_vectors(cx.cpu) && pressure.block.iter().any(|n| n[vectors] > M::PRESSURE[vectors]);
@@ -195,7 +257,6 @@ where
         pressure = spill::pressure(&f, &live);
     }
     M::settle(&mut f, &fl);
-    live.distances(&f, &fl);
     if f.high {
         f.low = f.low_registers();
     }
@@ -234,6 +295,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
+    let (cpu, small) = (cx.cpu, cx.small);
     let high: &[bool] = if f.high { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way).union(f.given);
@@ -248,20 +310,25 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
             continue;
         }
         let finish = |mut plan: spill::Plan| {
-            let colors = color::color(f, fl, &plan, cx.cpu, cx.small)?;
+            let colors = color::color(f, fl, &plan, cpu, small)?;
             Some(resolve::resolve(f, live, &mut plan, &colors))
         };
         let mut residents = residents::Residents::choose(f, fl, live, pressure, &plan);
-        let mut other = None;
-        if !residents.is_empty() {
+        let (first, other) = if residents.is_empty() {
+            (finish(plan), None)
+        } else {
             let before = residents::fetched(f, fl, &plan);
-            other = attempt(&[], &residents);
-            if let Some(o) = &other && !residents.keep_where(fl, &before, &residents::fetched(f, fl, o), 1.0) {
-                other = if residents.is_empty() { None } else { attempt(&[], &residents) };
-            }
-        }
-        let Some(mut a) = finish(plan) else { continue };
-        if let Some(other) = other.and_then(finish) {
+            let with_residents = || {
+                let mut other = attempt(&[], &residents);
+                if let Some(o) = &other && !residents.keep_where(fl, &before, &residents::fetched(f, fl, o), 1.0) {
+                    other = if residents.is_empty() { None } else { attempt(&[], &residents) };
+                }
+                other.and_then(finish)
+            };
+            beside(|| finish(plan), with_residents)
+        };
+        let Some(mut a) = first else { continue };
+        if let Some(other) = other {
             if residents.keep_where(fl, &a.moves_by_block(f), &other.moves_by_block(f), residents::CLEARLY) {
                 a = other;
             } else if !residents.is_empty() && let Some(other) = attempt(&[], &residents).and_then(finish) {

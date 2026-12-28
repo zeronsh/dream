@@ -106,11 +106,15 @@ pub trait Emit<M: Machine> {
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, cold: bool, check: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, cold: bool, check: bool, tell: &dyn Fn(u64), asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
     let (written, halves_lost, needs) = frame::demands(f, a);
+    let lost = M::clobbered_by(f.conv);
+    let changed = |also: RegSet| M::told(if f.chained() { lost } else { written.union(halves_lost).union(also).inter(lost) });
+    let early = M::tells_early(f).then(|| changed(RegSet::default()));
+    early.into_iter().for_each(tell);
     let frame = Frame::plan(f, a, written);
     let lay = layout(f, fl, a, &needs, small);
     let stands = crate::check::stands_throughout(&lay);
@@ -173,8 +177,8 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    let lost = M::clobbered_by(e.f.conv);
-    c.clobbers = M::told(if e.f.chained() { lost } else { written.union(halves_lost).union(e.also_changed).inter(lost) });
+    c.clobbers = changed(e.also_changed);
+    assert!(early.is_none_or(|told| told == c.clobbers), "callers were told that {:x?} registers change, but {:x} do", early, c.clobbers);
     c
 }
 

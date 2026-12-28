@@ -9,12 +9,13 @@ use dream_ir::{FuncId, Function, Module};
 use dream_obj::{Arch, Form, Target};
 use dream_opt::Kept;
 use dream_opt::ipo::CallGraph;
-use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
+use dream_opt::ipo::schedule::{bottom_up_begun, bottom_up_some};
 use dream_opt::kept::Again;
 use dream_store::{FunctionKey, Store, decode_code, encode_code};
 use dream_validate::{Machine, Report};
 use dream_x64::obj::Code;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
@@ -39,13 +40,27 @@ pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, sm
         Engine::Optimizing => {
             let cpu = cpu.get();
             let plain = plain_functions(module, cpu);
-            Ok(callees_first(module, |id, f, clobbers| {
-                if plain.as_ref().is_some_and(|p| p.contains(id.0 as usize)) {
+            let is_plain = |id: FuncId| plain.as_ref().is_some_and(|p| p.contains(id.0 as usize));
+            let tuned_for = tuned_for(target, cpu, small);
+            let (found, made) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let begin = |id: FuncId, f: &Function| {
+                let is_wanted = !is_plain(id) && found.load(Relaxed) <= made.load(Relaxed);
+                is_wanted.then(|| dream_codegen::ahead(module, id, f, &dream_codegen::Ctx { cpu, small, target, ..Default::default() })).flatten()
+            };
+            Ok(callees_first(module, begin, |id, f, begun, clobbers, tell| {
+                if is_plain(id) {
                     let _within = within(&module.decls[id].name, "plain");
                     return dream_fast::compile_on(target, is_before_avx, module, id, f);
                 }
-                let cx = dream_codegen::Ctx { clobbers, cpu, small, target, check: dream_opt::checks_itself(), ..Default::default() };
-                cached(module, id, f, tuned_for(target, cpu, small), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+                let cx = dream_codegen::Ctx { clobbers, tell, cpu, small, target, check: dream_opt::checks_itself(), ..Default::default() };
+                cached(module, id, f, tuned_for, store, clobbers, |was_found| {
+                    if was_found {
+                        found.fetch_add(1, Relaxed);
+                        return None;
+                    }
+                    made.fetch_add(1, Relaxed);
+                    Some(dream_codegen::compile_begun(module, id, f, &cx, begun))
+                })
             }))
         }
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
@@ -162,16 +177,33 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
     changed
 }
 
-fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> Option<u64> + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
+fn callees_first<B: Send>(module: &Module, begin: impl Fn(FuncId, &Function) -> Option<B> + Sync, generate: impl Fn(FuncId, &Function, Option<B>, &(dyn Fn(FuncId) -> Option<u64> + Sync), &(dyn Fn(u64) + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
     let components = CallGraph::build(module).components();
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
-    let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map(|c| c.clobbers);
+    let known: Vec<OnceLock<u64>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
+    let begun: Vec<Mutex<Option<B>>> = (0..module.bodies.len()).map(|_| Mutex::new(None)).collect();
+    let clobbers = |f: FuncId| known.get(f.0 as usize).and_then(OnceLock::get).copied();
+    let body = |id: FuncId| module.bodies[id].as_ref().expect("components list functions with bodies");
     let all = Work::of(module.bodies.iter().flatten().count(), "functions");
-    counted(all, &|f| name_of(module, f), |count| bottom_up(&components, |f| module.bodies[f].as_ref().map_or(0, |f| f.insts.len()), |c| {
+    counted(all, &|f| name_of(module, f), |count| bottom_up_begun(&components, |f| module.bodies[f].as_ref().map_or(0, |f| f.insts.len()), |c| {
         for &id in components.members(c) {
+            *begun[id.0 as usize].lock().unwrap() = begin(id, body(id));
+        }
+    }, |c, tell_callers| {
+        let members = components.members(c);
+        for &id in members {
             let _busy = count.at(id.0);
-            let f = module.bodies[id].as_ref().expect("components list functions with bodies");
-            let first = done[id.0 as usize].set(generate(id, f, &clobbers));
+            let i = id.0 as usize;
+            let tell = |changed: u64| {
+                let _ = known[i].set(changed);
+                if members.len() == 1 {
+                    tell_callers();
+                }
+            };
+            let begun = begun[i].lock().unwrap().take();
+            let code = generate(id, body(id), begun, &clobbers, &tell);
+            assert!(*known[i].get_or_init(|| code.clobbers) == code.clobbers, "callers of @{} were told of other registers", name_of(module, id.0));
+            let first = done[i].set(code);
             assert!(first.is_ok(), "a function is in one component");
         }
     }));
@@ -190,13 +222,15 @@ fn tuned_for(target: Target, cpu: &Cpu, small: bool) -> u64 {
     h.finish().0
 }
 
-fn cached(module: &Module, id: FuncId, f: &Function, tuned_for: u64, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce() -> Code) -> Code {
-    let Some(store) = store else { return generate() };
+fn cached(module: &Module, id: FuncId, f: &Function, tuned_for: u64, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce(bool) -> Option<Code>) -> Code {
+    const MADE: &str = "code that was not found is made";
+    let Some(store) = store else { return generate(false).expect(MADE) };
     let key = FunctionKey::new(module, f, tuned_for, &module.decls[id].given, |callee| clobbers(callee).unwrap_or(u64::MAX));
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
+        generate(true);
         return code;
     }
-    let code = generate();
+    let code = generate(false).expect(MADE);
     if let Some(data) = encode_code(&code, &key) {
         store.put(key.key, &data);
     }
@@ -217,10 +251,15 @@ mod tests {
         let own = |f: FuncId| 1u64 << f.0;
         const UNKNOWN: u64 = 1 << 63;
         let callees = [(id("top"), vec![id("middle"), id("loop_a")]), (id("middle"), vec![id("leaf")]), (id("leaf"), vec![]), (id("loop_a"), vec![id("loop_b")]), (id("loop_b"), vec![id("loop_a")])];
-        for _ in 0..50 {
-            let code = callees_first(&module, |f, _, clobbers| {
+        for turn in 0..50 {
+            let code = callees_first(&module, |f, _| (turn % 3 != 0).then_some(f), |f, _, begun, clobbers, tell| {
+                assert!(begun.is_none_or(|b| b == f));
                 let below = &callees.iter().find(|c| c.0 == f).unwrap().1;
-                Code { clobbers: below.iter().fold(own(f), |all, c| all | clobbers(*c).unwrap_or(UNKNOWN)), ..Code::default() }
+                let clobbers = below.iter().fold(own(f), |all, c| all | clobbers(*c).unwrap_or(UNKNOWN));
+                if turn % 2 == 0 {
+                    tell(clobbers);
+                }
+                Code { clobbers, ..Code::default() }
             });
             let of = |name: &str| code[id(name).0 as usize].as_ref().unwrap().clobbers;
             assert_eq!(of("leaf"), own(id("leaf")));

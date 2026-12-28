@@ -919,9 +919,23 @@ impl Planner<'_> {
     }
 
     fn arrange(&mut self, functions: &[u32]) {
+        let mut waits = BitSet::new(self.states.len());
+        functions.iter().for_each(|f| _ = waits.insert(*f as usize));
         for _ in 0..ROUNDS {
             let mut changed = false;
-            functions.iter().for_each(|f| changed |= self.arrange_one(*f));
+            for &f in functions {
+                if !waits.contains(f as usize) {
+                    continue;
+                }
+                waits.remove(f as usize);
+                if !self.arrange_one(f) {
+                    continue;
+                }
+                changed = true;
+                let nodes = self.start[f as usize]..self.start[f as usize + 1];
+                nodes.flat_map(|x| self.uses(x)).for_each(|u| _ = waits.insert(u.caller as usize));
+                self.scans[f as usize].iter().flat_map(|s| &s.sites).for_each(|s| _ = waits.insert(s.callee as usize));
+            }
             if !changed {
                 break;
             }

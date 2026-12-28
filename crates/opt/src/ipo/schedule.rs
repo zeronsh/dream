@@ -2,9 +2,10 @@ use super::graph::Components;
 use dream_base::BitSet;
 use dream_base::par::{Queue, WORTH_HELPERS, threads};
 use dream_ir::FuncId;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const URGENT: usize = 8;
+const BEGINNING: usize = 4;
 
 struct Ahead {
     longest: Vec<usize>,
@@ -37,6 +38,45 @@ impl Ahead {
     fn is_before(&self, a: u32, b: u32) -> bool {
         self.longest.get(a as usize) > self.longest.get(b as usize)
     }
+}
+
+pub fn bottom_up_begun(comps: &Components, weight: impl Fn(FuncId) -> usize, begin: impl Fn(usize) + Sync, run: impl Fn(usize, &(dyn Fn() + Sync)) + Sync) {
+    let own: Vec<usize> = (0..comps.len()).map(|c| comps.members(c).iter().map(|f| weight(*f)).sum()).collect();
+    let mut ahead = Ahead::of(comps, weight);
+    let may_begin = |c: usize| comps.pending[c] > 0 && comps.members(c).len() == 1 && ahead.is_large && ahead.is_urgent(c as u32);
+    let pending: Vec<AtomicU32> = (0..comps.len()).map(|c| AtomicU32::new(comps.pending[c] + may_begin(c) as u32)).collect();
+    let begun = comps.len() as u32;
+    let ready = Queue::default();
+    let is_ready = |c: &u32| comps.pending[*c as usize] == 0;
+    let mut at_once = (0..begun).filter(|c| is_ready(c) && ahead.is_large && ahead.is_urgent(*c)).count();
+    for c in (0..comps.len()).filter(|c| may_begin(*c)) {
+        ready.push_urgent(ahead.longest[c] + own[c] / BEGINNING, begun + c as u32);
+        at_once += 1;
+    }
+    ahead.urgent = 0;
+    (0..begun).rev().filter(is_ready).for_each(|c| ahead.push(&ready, c));
+    ready.run_large(at_once, || (), |_, first: u32| {
+        let mut next = Some(first);
+        while let Some(c) = next.take() {
+            if c >= begun {
+                begin((c - begun) as usize);
+                next = Some(c - begun).filter(|c| pending[*c as usize].fetch_sub(1, Ordering::AcqRel) == 1);
+                continue;
+            }
+            let is_told = AtomicBool::new(false);
+            let freed = || {
+                let of = if is_told.swap(true, Ordering::Relaxed) { &[][..] } else { &comps.dependents[c as usize][..] };
+                of.iter().copied().filter(|d| pending[*d as usize].fetch_sub(1, Ordering::AcqRel) == 1)
+            };
+            run(c as usize, &|| freed().for_each(|d| ahead.push(&ready, d)));
+            for d in freed() {
+                match next {
+                    Some(n) if ahead.is_before(n, d) => ahead.push(&ready, d),
+                    _ => next.replace(d).into_iter().for_each(|other| ahead.push(&ready, other)),
+                }
+            }
+        }
+    });
 }
 
 pub fn bottom_up(comps: &Components, weight: impl Fn(FuncId) -> usize, run: impl Fn(usize) + Sync) {

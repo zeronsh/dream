@@ -272,8 +272,19 @@ impl Pressure {
 
 pub struct Pressure {
     pub block: Vec<[u32; CLASSES]>,
+    held: Vec<(MBlock, i32, u32)>,
     calls: Vec<(f32, u32)>,
     across: Vec<Option<u32>>,
+}
+impl Pressure {
+    pub fn count_calls<M: Machine>(&mut self, f: &MFunc<M>) {
+        for (b, call, held) in std::mem::take(&mut self.held) {
+            let kept = M::CALLER_SAVED.minus(f.calls[call as usize].clobbers).inter(M::GPRS).count();
+            let across = held.saturating_sub(kept as u32);
+            self.calls.push((f.blocks[b].freq, across));
+            self.across[b.0 as usize] = self.across[b.0 as usize].max(Some(across));
+        }
+    }
 }
 
 fn class_mask<M: Machine>(c: usize) -> Bits {
@@ -282,7 +293,7 @@ fn class_mask<M: Machine>(c: usize) -> Bits {
 
 pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
     let mut stamp = vec![0u32; f.vregs.len()];
-    let mut p = Pressure { block: vec![[0; CLASSES]; f.blocks.len()], calls: vec![], across: vec![None; f.blocks.len()] };
+    let mut p = Pressure { block: vec![[0; CLASSES]; f.blocks.len()], held: vec![], calls: vec![], across: vec![None; f.blocks.len()] };
     let mut epoch = 0;
     for (b, d) in f.blocks.iter_enumerated() {
         epoch += 1;
@@ -323,10 +334,7 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
                 }
             }
             if ins.op.is_call() {
-                let kept = M::CALLER_SAVED.minus(f.clobbers(ins)).inter(M::GPRS).count();
-                let across = n[0].saturating_sub(kept);
-                p.calls.push((d.freq, across));
-                p.across[b.0 as usize] = p.across[b.0 as usize].max(Some(across));
+                p.held.push((b, ins.imm, n[0]));
             }
             for o in uses {
                 enter(o.v, &mut n, &mut stamp);

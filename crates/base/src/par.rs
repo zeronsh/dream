@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::collections::BinaryHeap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 pub const STACK_SIZE: usize = 128 << 20;
@@ -52,6 +52,7 @@ static STAFFED: AtomicBool = AtomicBool::new(false);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
 thread_local!(static INHERITED: Cell<usize> = const { Cell::new(0) });
+thread_local!(static HANDS: Cell<Option<&'static dyn Hands>> = const { Cell::new(None) });
 
 pub fn inherited() -> usize {
     INHERITED.get()
@@ -280,6 +281,99 @@ pub fn both<A, B: Send>(here: impl FnOnce() -> A, beside: impl FnOnce() -> B + S
     (mine, theirs.expect("whoever took the work has done it"))
 }
 
+type Job<'a> = dyn Fn() + Sync + 'a;
+type Ended = (Mutex<Option<std::thread::Result<()>>>, Condvar);
+
+#[derive(Clone)]
+struct Offer {
+    run: *const Job<'static>,
+    inherited: usize,
+    within: crate::crash::Lent,
+    ended: Arc<Ended>,
+}
+unsafe impl Send for Offer {}
+impl Offer {
+    fn accept(self) {
+        let own = inherited();
+        set_inherited(self.inherited);
+        let result = self.within.within(|| catch_unwind(AssertUnwindSafe(|| unsafe { (*self.run)() })));
+        set_inherited(own);
+        *self.ended.0.lock().unwrap() = Some(result);
+        self.ended.1.notify_all();
+    }
+    fn wait(&self) -> std::thread::Result<()> {
+        let mut ended = self.ended.0.lock().unwrap();
+        loop {
+            match ended.take() {
+                Some(result) => return result,
+                None => ended = self.ended.1.wait(ended).unwrap(),
+            }
+        }
+    }
+}
+
+trait Hands {
+    fn offer(&self, offer: Offer);
+    fn take_back(&self, offer: &Offer) -> bool;
+}
+
+struct Offered<'a> {
+    hands: &'a dyn Hands,
+    offer: Offer,
+    is_open: bool,
+}
+impl Offered<'_> {
+    fn was_accepted(mut self) -> bool {
+        self.is_open = false;
+        if self.hands.take_back(&self.offer) {
+            return false;
+        }
+        self.offer.wait().unwrap_or_else(|why| resume_unwind(why));
+        true
+    }
+}
+impl Drop for Offered<'_> {
+    fn drop(&mut self) {
+        if self.is_open && !self.hands.take_back(&self.offer) {
+            let _ = self.offer.wait();
+        }
+    }
+}
+
+pub fn beside<A, B: Send>(here: impl FnOnce() -> A, there: impl FnOnce() -> B + Send) -> (A, B) {
+    let Some(hands) = HANDS.get() else { return (here(), there()) };
+    let (job, result) = (Mutex::new(Some(there)), Mutex::new(None));
+    let run = || {
+        let job = job.lock().unwrap().take().expect("an offer is accepted once");
+        let done = job();
+        *result.lock().unwrap() = Some(done);
+    };
+    let shared: &Job<'_> = &run;
+    let offer = Offer { run: unsafe { std::mem::transmute::<*const Job<'_>, *const Job<'static>>(shared) }, inherited: inherited(), within: crate::crash::Lent::here(), ended: Arc::default() };
+    hands.offer(offer.clone());
+    let offered = Offered { hands, offer, is_open: true };
+    let mine = here();
+    if !offered.was_accepted() {
+        run();
+    }
+    let theirs = result.lock().unwrap().take();
+    (mine, theirs.expect("whoever took the work has done it"))
+}
+
+struct Helped;
+impl Drop for Helped {
+    fn drop(&mut self) {
+        HANDS.set(None);
+    }
+}
+fn helped_by(hands: &dyn Hands) -> Option<Helped> {
+    if threads() == 1 || HANDS.get().is_some() {
+        return None;
+    }
+    HANDS.set(Some(unsafe { std::mem::transmute::<&dyn Hands, &'static dyn Hands>(hands) }));
+    Some(Helped)
+}
+
 struct Pace {
     start: Instant,
     done: u32,
@@ -471,6 +565,7 @@ impl<T> Ord for Urgent<T> {
 struct Waiting<T> {
     urgent: BinaryHeap<Urgent<T>>,
     items: Vec<T>,
+    offers: Vec<Offer>,
     active: usize,
     asleep: usize,
     stopped: bool,
@@ -491,7 +586,23 @@ impl<T> Waiting<T> {
 }
 impl<T> Default for Queue<T> {
     fn default() -> Queue<T> {
-        Queue { state: Mutex::new(Waiting { urgent: BinaryHeap::new(), items: vec![], active: 0, asleep: 0, stopped: false, crew: 0, invited: 0 }), wake: Condvar::new() }
+        Queue { state: Mutex::new(Waiting { urgent: BinaryHeap::new(), items: vec![], offers: vec![], active: 0, asleep: 0, stopped: false, crew: 0, invited: 0 }), wake: Condvar::new() }
+    }
+}
+impl<T: Send> Hands for Queue<T> {
+    fn offer(&self, offer: Offer) {
+        let mut q = self.state.lock().unwrap();
+        q.offers.push(offer);
+        let asleep = q.asleep > 0;
+        drop(q);
+        if asleep {
+            self.wake.notify_one();
+        }
+    }
+    fn take_back(&self, offer: &Offer) -> bool {
+        let mut q = self.state.lock().unwrap();
+        let at = q.offers.iter().rposition(|o| Arc::ptr_eq(&o.ended, &offer.ended));
+        at.map(|at| q.offers.remove(at)).is_some()
     }
 }
 impl<T: Send> Queue<T> {
@@ -547,6 +658,7 @@ impl<T: Send> Queue<T> {
             if t.leads {
                 begins(t);
             }
+            let _helped = helped_by(self);
             let mut pace = Pace::new();
             while let Some(item) = self.next() {
                 work(&mut state, item);
@@ -580,7 +692,14 @@ impl<T: Send> Queue<T> {
             if q.stopped {
                 return None;
             }
-            if let Some(item) = q.urgent.pop().map(|u| u.1).or_else(|| q.items.pop()) {
+            let urgent = q.urgent.pop().map(|u| u.1);
+            if urgent.is_none() && let Some(offer) = q.offers.pop() {
+                drop(q);
+                offer.accept();
+                q = self.state.lock().unwrap();
+                continue;
+            }
+            if let Some(item) = urgent.or_else(|| q.items.pop()) {
                 q.active += 1;
                 return Some(item);
             }
@@ -612,6 +731,42 @@ mod tests {
         q.push(0);
         [3, 9, 5].into_iter().for_each(|w| q.push_urgent(w, w));
         assert_eq!([q.next(), q.next(), q.next(), q.next()], [Some(9), Some(5), Some(3), Some(0)]);
+    }
+
+    #[test]
+    fn an_idle_thread_does_what_is_offered_to_it() {
+        let q = Queue::default();
+        (0..40).for_each(|i| q.push(i));
+        let sums = q.run_large(7, || 0u64, |sum, i: u64| {
+            let deep = |n: u64| beside(|| n, || beside(|| n + 1, || n + 2));
+            let (a, (b, c)) = deep(i);
+            assert_eq!((b, c), (a + 1, a + 2));
+            *sum += a + b + c;
+        });
+        assert_eq!(sums.iter().sum::<u64>(), (0..40).map(|i| 3 * i + 3).sum::<u64>());
+        assert_eq!(beside(|| 1, || 2), (1, 2));
+        if threads() == 1 {
+            return;
+        }
+        let q = Queue::default();
+        q.push(0);
+        let there = AtomicBool::new(false);
+        q.run_large(1, || (), |_, _: u32| {
+            let wait = || {
+                let start = Instant::now();
+                while !there.load(Ordering::SeqCst) {
+                    assert!(start.elapsed().as_secs() < 60, "nobody came");
+                    std::thread::yield_now();
+                }
+            };
+            beside(wait, || there.store(true, Ordering::SeqCst));
+        });
+        for (here, away) in [(true, false), (false, true), (true, true)] {
+            let q = Queue::default();
+            q.push(0);
+            let failed = catch_unwind(AssertUnwindSafe(|| q.run_large(3, || (), |_, _: u32| _ = beside(|| assert!(!here, "here"), || assert!(!away, "away")))));
+            assert!(failed.is_err());
+        }
     }
 
     #[test]

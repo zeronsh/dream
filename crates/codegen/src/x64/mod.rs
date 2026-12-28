@@ -301,6 +301,9 @@ impl Machine for X64 {
     fn also_saved(conv: Conv) -> RegSet {
         RegSet(abi::also_saved(conv).bits() as u128)
     }
+    fn tells_early(f: &crate::mir::MFunc<X64>) -> bool {
+        f.upper_halves == crate::mir::UpperHalves::NeverUsed
+    }
     fn clobbered_by(conv: Conv) -> RegSet {
         RegSet(abi::clobbers(conv).bits() as u128)
     }

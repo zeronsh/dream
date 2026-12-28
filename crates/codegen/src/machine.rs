@@ -179,8 +179,8 @@ pub struct Effects {
 }
 
 pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
-    type Op: Operation;
-    type Vop: Copy + PartialEq + Debug + Default;
+    type Op: Operation + Send + Sync;
+    type Vop: Copy + PartialEq + Debug + Default + Send + Sync;
     type Asm: Assembler;
     type Notes: Default;
     type Word: Word;
@@ -294,6 +294,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn parts(tys: &[Type]) -> Cow<'_, [Type]>;
     fn args(conv: Conv, params: &[Param], given: &[u8]) -> Assignment;
     fn rets(conv: Conv, tys: &[Type]) -> Assignment;
+    fn tells_early(_: &MFunc<Self>) -> bool {
+        false
+    }
     fn clobbered_by(conv: Conv) -> RegSet;
     fn also_saved(_: Conv) -> RegSet {
         RegSet::default()

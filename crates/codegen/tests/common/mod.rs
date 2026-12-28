@@ -4,7 +4,7 @@
 #[cfg_attr(target_arch = "x86_64", path = "../../../fast/tests/common/x64.rs")]
 mod machine;
 
-use dream_codegen::{Ctx, compile, features_used};
+use dream_codegen::{Ctx, ahead, compile_begun, features_used};
 use dream_cpu::{Arch, Cpu, Features};
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
 use dream_interp::diff::{Execute, Native, check_native_of, well_defined};
@@ -14,6 +14,7 @@ use dream_opt::ipo::CallGraph;
 use dream_obj::{Code, Target};
 use dream_validate::Report;
 use std::cell::OnceCell;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Barrier, LazyLock};
 use std::time::Duration;
 
@@ -57,7 +58,16 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
-        let code = if debug(id) { dream_fast::compile_on(target, cpu.arch == Arch::X64 && !cpu.has_avx(), m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target, scalar_calls }) };
+        let code = if debug(id) {
+            dream_fast::compile_on(target, cpu.arch == Arch::X64 && !cpu.has_avx(), m, id, body)
+        } else {
+            let told = AtomicU64::new(0);
+            let cx = Ctx { small: id.0 % 4 == 3, check: true, cpu, withheld_registers, target, scalar_calls, ..Ctx::default() };
+            let begun = if id.0 % 2 == 1 { ahead(m, id, body, &cx) } else { None };
+            let code = compile_begun(m, id, body, &Ctx { clobbers: &clobbers, tell: &|c| told.store(c, Relaxed), ..cx }, begun);
+            assert!([0, code.clobbers].contains(&told.into_inner()));
+            code
+        };
         done[id.0 as usize] = Some(code);
     }
     done

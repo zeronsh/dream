@@ -219,6 +219,7 @@ pub struct MBlockData {
 pub struct CallInfo {
     pub target: Option<FuncId>,
     pub clobbers: RegSet,
+    pub also_lost: RegSet,
     pub enters_c: bool,
     pub asks_system: bool,
     pub through_slot: bool,

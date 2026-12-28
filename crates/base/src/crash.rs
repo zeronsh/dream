@@ -63,6 +63,19 @@ fn broken_on_purpose() -> Option<(String, String)> {
     Some((function.into(), stage.into()))
 }
 
+#[derive(Clone, Copy)]
+pub struct Lent(Option<Worked>);
+unsafe impl Send for Lent {}
+impl Lent {
+    pub fn here() -> Lent {
+        Lent(WITHIN.get())
+    }
+    pub fn within<T>(self, run: impl FnOnce() -> T) -> T {
+        let _before = Within(WITHIN.replace(self.0), PhantomData);
+        run()
+    }
+}
+
 pub fn blamed() -> Option<String> {
     WITHIN.get().map(|(function, _)| unsafe { &*function }.to_owned())
 }
