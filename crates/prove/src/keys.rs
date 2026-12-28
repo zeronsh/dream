@@ -579,11 +579,17 @@ impl Settled {
 pub fn rest_on(p: &Program, defs: impl Iterator<Item = DefId>, on: &FxHashSet<DefId>) -> FxHashSet<DefId> {
     let sh = Shared::new(p);
     let defs: Vec<DefId> = defs.collect();
-    let (keys, _) = keys(&Several::around(&sh), &defs, 0, false, on);
+    let (keys, _) = keys(&Several::around(&sh), &defs, 0, Of::default(), on);
     defs.into_iter().zip(keys).filter(|(_, key)| key.leads_there).map(|(d, _)| d).collect()
 }
 
-pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, lead_courses: bool, there: &FxHashSet<DefId>) -> (Vec<Key>, Closures) {
+#[derive(Clone, Copy, Default)]
+pub struct Of {
+    pub proofs: bool,
+    pub courses: bool,
+}
+
+pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, of: Of, there: &FxHashSet<DefId>) -> (Vec<Key>, Closures) {
     let (wide, p) = (several.wide, several.wide.p);
     let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
     let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
@@ -605,7 +611,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
         (w, start)
     }).collect();
     let mut belonging: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    if lead_courses {
+    if of.courses {
         p.impls.iter().filter(|i| !is_fixed(wide, *i.0)).filter_map(|i| Some((belongs_to(wide, i.1)?, *i.0))).for_each(|(to, i)| belonging.entry(to).or_default().push(i));
     }
     while !wave.is_empty() {
@@ -655,12 +661,12 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
             }
         }
     }
-    let impls = wide.settled().map_or_else(|| Cow::Owned(k.impls()), |s| Cow::Borrowed(&s.impls[..]));
+    let impls = wide.settled().map_or_else(|| Cow::Owned(if of.proofs { k.impls() } else { vec![] }), |s| Cow::Borrowed(&s.impls[..]));
     let homes: Vec<Option<u32>> = impls.iter().map(|i| p.home_of(i.0)).collect();
     let mut groups: FxHashMap<(u32, Option<u32>), Vec<usize>> = FxHashMap::default();
     starts.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
-    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].to, true));
-    let for_courses: Vec<Vec<Hash128>> = par_map(if lead_courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
+    let closed = par_map(if of.proofs { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].to, true));
+    let for_courses: Vec<Vec<Hash128>> = par_map(if of.courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
     let mut hashes = vec![(Hash128::default(), Hash128::default()); roots.len()];
     for ((w, home), all) in &groups {
         let sh = worlds[*w as usize].sh;
@@ -672,7 +678,8 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
         for i in all {
             let at = starts[*i].1 as usize;
             let of_course = for_courses.get(*w as usize).map(|c| StrongHasher::default().hash(settings).hash(c[at]).finish());
-            hashes[*i] = (StrongHasher::default().hash(settings).hash(around).hash(closed[*w as usize][at]).finish(), of_course.unwrap_or_default());
+            let of_proof = closed.get(*w as usize).map(|c| StrongHasher::default().hash(settings).hash(around).hash(c[at]).finish());
+            hashes[*i] = (of_proof.unwrap_or_default(), of_course.unwrap_or_default());
         }
     }
     let lead_there: Vec<BitSet> = par_map(if there.is_empty() { 0 } else { worlds.len() }, 1, |w| worlds[w].what_leads(there));

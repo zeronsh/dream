@@ -2,7 +2,7 @@ use super::cache::edits_of;
 use super::fuzz::Rand;
 use super::program::{describe, load, prove_only_the_program, root};
 use crate::course::Course;
-use crate::keys::keys;
+use crate::keys::{Of, keys};
 use crate::recall::{SPLIT, Trail, WAYS, Won};
 use crate::shared::{Several, Shared};
 use crate::Options;
@@ -215,6 +215,31 @@ fn a_wrong_course_hides_no_error() {
 }
 
 #[test]
+fn a_course_presumed_to_fit_that_does_not_leaves_nothing_behind() {
+    let options = Options { optimize: true, ..Options::default() };
+    let all = all_programs();
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let first = along(file, text, Some(""), options);
+        let mut courses = 0;
+        let line = |l: &str| {
+            let (at, trail) = l.rsplit_once(' ').unwrap();
+            let mut trail = Trail::decode(&read_digits(trail).unwrap()).unwrap();
+            courses += trail.courses.len();
+            trail.courses.iter_mut().for_each(|c| (c.1, c.2) = (c.1 ^ 1, Course::default().encode()));
+            format!("{at} {}\n", write_digits(&trail.encode()))
+        };
+        let kept: String = first.kept.unwrap().lines().map(line).collect();
+        let now = along(file, text, Some(&kept), options);
+        ((now.said != first.said || !now.led.is_empty()).then(|| format!("{file}, {:?}:\n{}got\n{}", now.led, first.said, now.said)), courses)
+    });
+    let courses: usize = each.iter().map(|e| e.1).sum();
+    assert!(courses > 200, "only {courses} courses did not fit");
+    let wrong: Vec<String> = each.into_iter().filter_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_course_is_followed_only_by_the_function_it_was_written_for() {
     let text = |most: u32| format!("fn f(xs: [u32]) -> usize {{\n    var n: usize = 0\n    var i: usize = 0\n    var last: usize = 7\n    while i < xs.len {{\n        if xs[i] < {most} {{\n            last = n\n            n = i\n        }}\n        i += 1\n    }}\n    if last < xs.len && n < xs.len {{ xs[n] as usize }} else {{ last }}\n}}\nfn main() {{ let _ = f([1, 2]) }}\n");
     let options = Options { optimize: true, ..Options::default() };
@@ -260,7 +285,7 @@ fn what_guards_a_course_rests_on_the_function_and_not_on_others_asked_about_with
         let (p, _, _) = load(&all[i].0.to_string_lossy(), &all[i].1, false);
         let sh = Shared::new(&p);
         let several = Several::around(&sh);
-        let guards = |some: &[DefId]| keys(&several, some, 1, true, &Default::default()).0.into_iter().map(|k| (k.hash, k.of_course)).collect::<Vec<_>>();
+        let guards = |some: &[DefId]| keys(&several, some, 1, Of { proofs: true, courses: true }, &Default::default()).0.into_iter().map(|k| (k.hash, k.of_course)).collect::<Vec<_>>();
         let work: Vec<DefId> = p.with_bodies().filter(|d| !p.is_std(*d)).collect();
         let together = guards(&work);
         let parts = work.len().min(4);

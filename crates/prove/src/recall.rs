@@ -138,6 +138,10 @@ impl Trail {
     pub fn has_course_for(&self, mark: u8) -> bool {
         self.courses.iter().any(|c| c.0 & mark != 0)
     }
+    pub fn only_guard(&self, mark: u8) -> Option<u32> {
+        let mut own = self.courses.iter().filter(|c| c.0 & mark != 0);
+        own.next().filter(|_| own.next().is_none()).map(|c| c.1)
+    }
     pub fn guard_with(&mut self, guard: Option<u32>) {
         match guard {
             Some(guard) => self.courses.iter_mut().for_each(|c| c.1 = guard),
