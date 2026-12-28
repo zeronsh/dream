@@ -183,9 +183,15 @@ pub fn clean(o: &Options) -> Result<ExitCode, String> {
     if matches!(o.cache, Cache::At(_)) {
         check_that_all_is_ours(&directory)?;
     }
-    let remove = |path: &Path| match std::fs::remove_dir_all(path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("cannot delete {}: {e}", path.display())),
-        _ => Ok(()),
+    let remove = |path: &Path| {
+        const TRIES_BESIDE_A_WRITER: usize = 20;
+        let once = || std::fs::remove_dir_all(path);
+        let is_filled_again = |r: &std::io::Result<()>| r.as_ref().is_err_and(|e| e.kind() == ErrorKind::DirectoryNotEmpty);
+        let done = (1..TRIES_BESIDE_A_WRITER).map(|_| once()).find(|r| !is_filled_again(r)).unwrap_or_else(once);
+        match done {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("cannot delete {}: {e}", path.display())),
+            _ => Ok(()),
+        }
     };
     let of_user = cache_directory().filter(|_| o.cache == Cache::Project);
     let own = of_user.as_ref().and_then(|_| folder_of(&place)).map(|f| f.0);

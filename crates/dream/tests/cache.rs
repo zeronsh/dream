@@ -1,4 +1,3 @@
-#[cfg(target_os = "linux")]
 #[path = "common/states.rs"]
 #[allow(dead_code)]
 mod states;
@@ -374,7 +373,6 @@ fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
         String::from_utf8(o.stdout).unwrap()
     };
     ["one", "two"].iter().for_each(|tree| _ = t.built(tree, &["--debug"]));
-    #[cfg(target_os = "linux")]
     states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
     let kept = std::fs::metadata(&t.states("one")[0]).unwrap().len();
     let said = clean(&["one"]);
@@ -385,6 +383,28 @@ fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
     assert!(!clean(&["two", "--all"]).contains("`dream clean --all`"));
     let left: Vec<_> = std::fs::read_dir(t.root.join("cache/dream")).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left, ["notes"]);
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[cfg(unix)]
+#[test]
+fn clean_beside_a_process_that_still_writes_leaves_nothing_behind() {
+    const ROUNDS: usize = 12;
+    let t = Trees::new("cleaned-beside-a-writer");
+    let mut beside_a_writer = 0;
+    for round in 0..ROUNDS {
+        t.write("tree", &pieces(round, 2));
+        t.built("tree", &["--debug"]);
+        let written: Vec<std::fs::File> = t.states("tree").iter().filter_map(|s| std::fs::File::open(s).ok()).collect();
+        beside_a_writer += written.iter().any(|f| f.try_lock_shared().is_err()) as usize;
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["clean", "tree"]).current_dir(&t.root).env("XDG_CACHE_HOME", t.root.join("cache")).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        written.iter().for_each(|f| f.lock_shared().unwrap());
+        drop(written);
+        states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        assert!(t.folder_of_states("tree").is_none(), "round {round}: {:?}", t.states("tree"));
+    }
+    println!("{beside_a_writer} of {ROUNDS} times the state was still written");
     let _ = std::fs::remove_dir_all(&t.root);
 }
 

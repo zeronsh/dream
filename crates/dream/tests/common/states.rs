@@ -4,8 +4,11 @@ use std::time::Duration;
 
 #[allow(dead_code)]
 pub fn wait_until_nobody_writes(states: &Path) {
-    if !cfg!(target_os = "linux") {
+    if cfg!(windows) {
         return;
+    }
+    if !cfg!(target_os = "linux") {
+        return until_no_state_is_locked(states);
     }
     let states = states.canonicalize().unwrap();
     let is_open = || {
@@ -17,6 +20,20 @@ pub fn wait_until_nobody_writes(states: &Path) {
     while is_open() {
         assert!(start.elapsed() < Duration::from_secs(600), "a state in {} is still written", states.display());
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn until_no_state_is_locked(folder: &Path) {
+    let start = std::time::Instant::now();
+    for path in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {
+        if path.is_dir() {
+            until_no_state_is_locked(&path);
+        } else if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("state")) && let Ok(file) = std::fs::File::open(&path) {
+            while file.try_lock_shared().is_err() {
+                assert!(start.elapsed() < Duration::from_secs(600), "{} is still written", path.display());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 }
 
