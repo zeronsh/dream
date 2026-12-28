@@ -40,6 +40,18 @@ fn no_example_is_larger_with_small() {
 }
 
 #[test]
+fn what_is_known_while_compiling_is_left_out_with_small_too() {
+    let programs = [("a_shared_arena_is_released_once", "aarch64-linux"), ("a_shared_arena_is_released_once", "aarch64-macos"), ("derive_display", "aarch64-linux"), ("structs", "x86_64-linux"), ("text", "riscv64-linux"), ("text_replaced_through_parameters", "wasm32-web")];
+    let larger: Vec<_> = par_map(programs.len(), 1, |i| {
+        let (name, target) = programs[i];
+        let program = format!("tests/run/{name}.dream");
+        let [fast, small] = ["-O", "--small"].map(|how| size(&program, target, how).unwrap());
+        (small > fast).then(|| format!("{program} on {target}: {small} bytes with --small, {fast} with -O"))
+    });
+    assert!(larger.iter().all(Option::is_none), "{larger:?}");
+}
+
+#[test]
 #[ignore = "every example for every target and every program of the tests, for a machine with time"]
 fn no_program_is_larger_with_small() {
     compare_sizes(&cases("examples", "dream", true), |_| TARGETS.to_vec());

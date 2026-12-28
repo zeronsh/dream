@@ -192,7 +192,7 @@ pub struct Tracked {
     pub kept: Kept,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Answers(Vec<(DefId, Arc<Noticed>, Arc<Reads>)>);
 impl Answers {
     pub fn functions(&self) -> impl Iterator<Item = DefId> {

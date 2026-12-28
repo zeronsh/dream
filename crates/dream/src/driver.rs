@@ -1001,7 +1001,8 @@ impl Whole<'_> {
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
         let coverage = o.coverage.then(|| Coverage::of(program));
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &generate::WithShaders::of(program, store), noticed, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
+        let noticed_again = o.small.then(|| noticed.clone());
+        let (mut module, mut lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &generate::WithShaders::of(program, store), noticed, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));
@@ -1014,7 +1015,16 @@ impl Whole<'_> {
             verify(|| dream_ir::verify::module(&module))?;
         }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
-        let chosen = if keep { generate::smaller_way(o, &module, sources, store, output, timings)? } else { generate::optimize_the_smaller_way(o, &mut module, sources, store, output, timings)? };
+        let is_plain = !o.fuzz && !o.orders && coverage.is_none();
+        let again = |way: &Options, timings: &mut Timings| {
+            let noticed = noticed_again.filter(|_| is_plain)?;
+            let (module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &generate::WithShaders::of(program, store), noticed, sources, lower_options(way, program)));
+            (!diags.iter().any(Diag::is_error)).then_some((module, lowered))
+        };
+        let chosen = generate::Smaller { o, sources, store, output }.way(&mut module, keep, again, timings)?.map(|(way, kept)| {
+            lowered = kept;
+            way
+        });
         let optimized = keep.then(|| image::within(apart, || generate::optimize(chosen.as_ref().unwrap_or(o), &mut module, store, timings, chosen.is_none()))).flatten();
         let keep = keep && chosen.is_none();
         let o = chosen.as_ref().unwrap_or(o);
