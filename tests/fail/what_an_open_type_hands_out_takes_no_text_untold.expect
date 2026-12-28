@@ -1,0 +1,137 @@
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:13:45
+   |
+13 | fn t1<T: Copy + Holds>(c: Ref<T>, s: str) { c.get().cell().set(s) }
+   |       ---------------                       ^^^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t1<T: Copy + Holds>(c: Ref<T> from s, s: str) { c.get().cell().set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:14:80
+   |
+14 | fn t2<T: Copy + Holds>(c: Ref<T>, s: str) { let k = c.get(); let r = k.cell(); r.set(s) }
+   |       ---------------                                                          ^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t2<T: Copy + Holds>(c: Ref<T> from s, s: str) { let k = c.get(); let r = k.cell(); r.set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:15:48
+   |
+15 | fn t3<T: Copy + Holds>(c: Ref<S<T>>, s: str) { c.get().x.cell().set(s) }
+   |       ---------------                          ^^^^^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t3<T: Copy + Holds>(c: Ref<S<T>> from s, s: str) { c.get().x.cell().set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:16:47
+   |
+16 | fn t4<T: Copy + Holds>(c: [Ref<T>], s: str) { c[0].get().cell().set(s) }
+   |       ---------------                         ^^^^^^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t4<T: Copy + Holds>(c: [Ref<T>] from s, s: str) { c[0].get().cell().set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:17:45
+   |
+17 | fn t5<T: Copy + Holds>(c: Ref<T>, s: str) { low(c.get(), s) }
+   |       ---------------                       ^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t5<T: Copy + Holds>(c: Ref<T> from s, s: str) { low(c.get(), s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:18:61
+   |
+18 | fn t6<T: Copy + Gives<Out = Ref<str>>>(c: Ref<T>, s: str) { c.get().out().set(s) }
+   |       -------------------------------                       ^^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t6<T: Copy + Gives<Out = Ref<str>>>(c: Ref<T> from s, s: str) { c.get().out().set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:19:54
+   |
+19 | fn t7<T: Copy + Gets<Ref<str>>>(c: Ref<T>, s: str) { c.get().got().set(s) }
+   |       ------------------------                       ^^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t7<T: Copy + Gets<Ref<str>>>(c: Ref<T> from s, s: str) { c.get().got().set(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:20:49
+   |
+20 | fn t8<T: Lists>(mut c: T, s: str) needs Alloc { c.list().push(s) }
+   |                                                 ^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t8<T: Lists>(mut c: T from s, s: str) needs Alloc { c.list().push(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:21:52
+   |
+21 | fn t9<T: Lists>(mut c: S<T>, s: str) needs Alloc { c.x.list().push(s) }
+   |                                                    ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t9<T: Lists>(mut c: S<T> from s, s: str) needs Alloc { c.x.list().push(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:22:55
+   |
+22 | fn t10<T: Lists>(mut c: Vec<T>, s: str) needs Alloc { c[0].list().push(s) }
+   |                                                       ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t10<T: Lists>(mut c: Vec<T> from s, s: str) needs Alloc { c[0].list().push(s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:23:49
+   |
+23 | fn t11<T: Maps>(mut c: T, s: str) needs Alloc { c.map().insert(1, s) }
+   |                                                 ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t11<T: Maps>(mut c: T from s, s: str) needs Alloc { c.map().insert(1, s) }
+
+error[E0505]: this stores a view from `s` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:24:50
+   |
+24 | fn t12<T: Lists>(mut c: T, s: str) needs Alloc { keep(mut c, s) }
+   |        --------                                  ^^^^^^^^^^^^^^
+   |        |
+   |        add `+ Owned` here
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t12<T: Lists>(mut c: T from s, s: str) needs Alloc { keep(mut c, s) }
+
+error[E0505]: this stores a view from `k` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:25:56
+   |
+25 | fn t13<T: Lists + Shown>(mut c: T, k: T) needs Alloc { c.list().push(k.shown()) }
+   |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from k` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t13<T: Lists + Shown>(mut c: T from k, k: T) needs Alloc { c.list().push(k.shown()) }
+
+error[E0505]: this stores a view from `k` in `c`, which the caller keeps
+  --> tests/fail/what_an_open_type_hands_out_takes_no_text_untold.dream:26:63
+   |
+26 | fn t14<T: Lists, K: Shown>(mut c: Vec<T>, k: K) needs Alloc { c[0].list().push(k.shown()) }
+   |                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from k` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t14<T: Lists, K: Shown>(mut c: Vec<T> from k, k: K) needs Alloc { c[0].list().push(k.shown()) }
+
+14 errors; `dream explain E0505` tells more

@@ -1600,6 +1600,7 @@ impl<'a> Checker<'a> {
         for i in first..self.pending.len() {
             let op = self.pending[i];
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+            self.stores_in = Some((if op.sliced { content_of(op.ty) } else { op.ty }, self.brings_more_than_its_type(sig, contract, i - first)));
             let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
             let from = self.without_the_places(callee, sig, i - first, from);
             if from != [0; 3] && self.puts_what_it_gets_in(callee, sig, contract, first, i) {
@@ -1665,6 +1666,7 @@ impl<'a> Checker<'a> {
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];
+            self.stores_in = Some((if op.sliced { content_of(op.ty) } else { op.ty }, self.brings_more_than_its_type(sig, contract, i - first)));
             let is_new = !self.diags.iter().any(|d| d.span == self.span(e));
             if !homes.is_empty() && self.shares_grown(op.ty) && !self.knows_nothing_of_it(callee, sig, i - first, op.mode) && (op.mode != Mode::Read || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee)) {
                 self.rehome_shared(&op, if op.mode == Mode::Read { shared } else { homes }, is_new);
@@ -1678,7 +1680,7 @@ impl<'a> Checker<'a> {
                 self.store_in_places_held(op.val, v, contract.gives_itself((i - first) as u32), self.span(e));
             }
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
-            if self.is_left_as_it_was(callee, &op, i - first) || self.keeps_nothing_by_its_bounds(sig, i - first) {
+            if self.is_left_as_it_was(callee, &op, i - first) || contract.sources((i - first) as u32).is_none() && self.keeps_nothing_by_its_bounds(sig, i - first) {
                 continue;
             }
             let is_named = names_refs(i) || contract.sources((i - first) as u32).is_some();
@@ -1744,6 +1746,7 @@ impl<'a> Checker<'a> {
                 self.store_through(pl.lent, given, self.span(e), &mut vec![]);
             }
         }
+        self.stores_in = None;
         (ok, err)
     }
     fn with_what_new_cells_may_get(&mut self, v: Val, t: Ty, callee: Callee, sig: Option<&FnSig>) -> Val {
@@ -2620,6 +2623,8 @@ impl<'a> Checker<'a> {
             self.mutated.insert(l.0 as usize);
         }
         let of_handler = !in_closure && self.is_handler_self(l);
+        let is_strict = !in_closure && self.goes_beyond_its_type(l);
+        let sink = if is_strict { sink.map(|s| s & !PARAMETRIC) } else { sink };
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         let home = if in_closure && self.props(self.b.locals[l].ty) & props::GROWS != 0 { self.alloc_region() } else { Set::EMPTY };
         let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if run.is_some_and(|r| self.born_since(handler.0, r))));
@@ -2673,6 +2678,39 @@ impl<'a> Checker<'a> {
             return self.permitted(t, mask, false);
         }
         matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if self.kind_of(root) == Some(LocalKind::MutBorrow) && self.born_since(root, r))
+    }
+    fn takes_only_its_own_type(&self, bounds: &[Bound], t: Ty) -> bool {
+        let gives_and_keeps_nothing = |b: &Bound| {
+            dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).into_iter().all(|x| {
+                x.args.is_empty() && self.p.is_std(x.def) && self.p.traits.get(&x.def).is_some_and(|of| of.assoc.is_empty() && of.methods.iter().all(|m| self.p.sig(m.1).from.is_empty()))
+            })
+        };
+        !t.any(&mut |x| matches!(x.kind(), TyKind::Assoc { .. } | TyKind::Opaque(..)))
+            && !t.any(&mut |x| matches!(x.kind(), TyKind::Param(..)) && bounds.iter().any(|b| b.ty.any(&mut |y| y == x) && (b.ty != x || !gives_and_keeps_nothing(b)) || b.trait_.args.iter().any(|a| a.any(&mut |y| y == x))))
+    }
+    fn goes_beyond_its_type(&mut self, l: LocalId) -> bool {
+        let Some((into, brings_more)) = self.stores_in else { return false };
+        let of = self.b.locals[l].ty;
+        if self.takes_only_its_own_type(self.p.bounds_of(self.def), of) {
+            return false;
+        }
+        let is_shown = of.any(&mut |x| x == into) || self.types_in(vec![of]).contains(&into);
+        brings_more || !is_shown && !self.is_made_of_what_is_open_in(into, of)
+    }
+    fn is_made_of_what_is_open_in(&mut self, t: Ty, of: Ty) -> bool {
+        let mut most = None;
+        let is_known = !t.any(&mut |x| match x.kind() {
+            TyKind::Param(i, _) => {
+                most = most.max(Some(i as usize));
+                !of.any(&mut |y| y == x)
+            }
+            TyKind::Assoc { .. } | TyKind::Opaque(..) => true,
+            _ => false,
+        });
+        is_known && most.is_some_and(|n| self.props(t.subst(&vec![Ty::UNIT; n + 1])) & (props::V0 | props::V1 | props::REFS | props::CHANNELS) == 0)
+    }
+    fn brings_more_than_its_type(&self, sig: Option<&FnSig>, contract: &Flow, i: usize) -> bool {
+        contract.sources(i as u32).is_some() && !sig.is_some_and(|s| s.params.get(i).is_some_and(|q| self.takes_only_its_own_type(&s.generics.bounds, q.ty)))
     }
     fn stays_in_its_type(&self, t: u32, deep: Sources) -> bool {
         let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { return false };

@@ -752,11 +752,13 @@ impl<'a> Checker<'a> {
         } else {
             v
         };
+        self.stores_in = Some((t, false));
         if let Some(target) = through {
             self.link(&target, v, span);
-            return Val::NONE;
+        } else {
+            self.store(&pl, v, true, span);
         }
-        self.store(&pl, v, true, span);
+        self.stores_in = None;
         Val::NONE
     }
     fn ref_behind(&self, mut place: ExprId) -> ExprId {

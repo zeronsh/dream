@@ -270,7 +270,8 @@ impl<'a> Checker<'a> {
                 let s = self.p.sig(m);
                 let says = self.flows.of(self.p, &mut self.s.props, m);
                 let holds_it = |t: Ty| t.subst(&args).any(&mut |t| t == open);
-                s.params.iter().enumerate().all(|(i, q)| !holds_it(q.ty) || crate::calm::is_declared_to_put_nothing_in(says, i))
+                let lends_a_place = [s.ret].into_iter().chain(s.fails.iter().copied()).any(|t| self.props(t.subst(&args)) & props::EXCLUSIVE != 0);
+                !lends_a_place && s.params.iter().enumerate().all(|(i, q)| !holds_it(q.ty) || crate::calm::is_declared_to_put_nothing_in(says, i))
             })
         }
     }

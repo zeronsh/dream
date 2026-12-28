@@ -1,0 +1,20 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Kept { r: Ref<str> }
+trait Holds { fn cell(self) -> Ref<str> from self }
+impl Holds for Kept { fn cell(self) -> Ref<str> { self.r } }
+
+fn passed<T: Copy>(c: Ref<T>) -> Ref<T> from c { c }
+fn f<T: Copy>(c: Ref<T> from x, x: T) { c.set(x) }
+fn deeper<T: Copy + Holds>(c: Ref<T> from s, s: str) { c.get().cell().set(s) }
+fn inner(c: Ref<Ref<str>> from s, s: str) { c.get().set(s) }
+fn text() -> String needs Alloc { "abc".to_string() }
+
+fn t3(c: Ref<str>) needs Alloc { let x = text(); f(passed(c), x[..]) }
+fn t4(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); f(passed(c), Ref.new("a")) }
+fn t6(c: Ref<Kept>) needs Alloc { let x = text(); deeper(passed(c), x[..]) }
+fn t7<T: Copy + Holds>(c: Ref<T>, s: str) { deeper(passed(c), s) }
+fn t8(c: Ref<Ref<str>> from b, b: Ref<str>, s: str) { inner(passed(c), s) }
+fn t9(c: Ref<Ref<str>> from b, b: Ref<str>) needs Alloc { let x = text(); inner(passed(c), x[..]) }
+fn main() {}

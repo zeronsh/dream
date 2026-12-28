@@ -1,0 +1,27 @@
+use std.refs.Ref
+
+struct S<T> { x: T }
+trait Holds { fn cell(self) -> Ref<str> from self }
+trait Gives { type Out  fn out(self) -> Self.Out from self }
+trait Gets<C> { fn got(self) -> C from self }
+trait Lists { fn list(mut self) -> mut Vec<str> from self }
+trait Maps { fn map(mut self) -> mut Map<u32, str> from self }
+trait Shown { fn shown(self) -> str from self }
+fn low<T: Holds>(c: T from s, s: str) { c.cell().set(s) }
+fn keep<T: Lists>(mut c: T from s, s: str) needs Alloc { c.list().push(s) }
+
+fn t1<T: Copy + Holds>(c: Ref<T>, s: str) { c.get().cell().set(s) }
+fn t2<T: Copy + Holds>(c: Ref<T>, s: str) { let k = c.get(); let r = k.cell(); r.set(s) }
+fn t3<T: Copy + Holds>(c: Ref<S<T>>, s: str) { c.get().x.cell().set(s) }
+fn t4<T: Copy + Holds>(c: [Ref<T>], s: str) { c[0].get().cell().set(s) }
+fn t5<T: Copy + Holds>(c: Ref<T>, s: str) { low(c.get(), s) }
+fn t6<T: Copy + Gives<Out = Ref<str>>>(c: Ref<T>, s: str) { c.get().out().set(s) }
+fn t7<T: Copy + Gets<Ref<str>>>(c: Ref<T>, s: str) { c.get().got().set(s) }
+fn t8<T: Lists>(mut c: T, s: str) needs Alloc { c.list().push(s) }
+fn t9<T: Lists>(mut c: S<T>, s: str) needs Alloc { c.x.list().push(s) }
+fn t10<T: Lists>(mut c: Vec<T>, s: str) needs Alloc { c[0].list().push(s) }
+fn t11<T: Maps>(mut c: T, s: str) needs Alloc { c.map().insert(1, s) }
+fn t12<T: Lists>(mut c: T, s: str) needs Alloc { keep(mut c, s) }
+fn t13<T: Lists + Shown>(mut c: T, k: T) needs Alloc { c.list().push(k.shown()) }
+fn t14<T: Lists, K: Shown>(mut c: Vec<T>, k: K) needs Alloc { c[0].list().push(k.shown()) }
+fn main() {}
