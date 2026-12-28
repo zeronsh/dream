@@ -231,4 +231,26 @@ impl Taken for Q11 {
     }
 }
 
+struct Entry { key: str, words: Vec<String> }
+fn on<T>(x: T, say: fn(T)) { say(x) }
+
+fn an_entry(a: str, say: fn(Entry))
+    needs Alloc
+{
+    let own: String = "{a}!";
+    on<Entry>(Entry { key: own, words: [] }, say)
+}
+
+struct Q12 { a: str }
+
+impl Pieces for Q12 {
+    type Piece = Entry
+
+    fn each(self, say: fn(Entry))
+        needs Alloc, Lends
+    {
+        an_entry(self.a, say)
+    }
+}
+
 fn main() {}

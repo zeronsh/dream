@@ -135,6 +135,37 @@ fn filled()
     for k in made<String>() { Out.println("{k}") }
 }
 
+struct Entry { key: str, words: Vec<String> }
+struct Index { entries: [Entry] }
+fn on<T>(x: T, say: fn(T)) { say(x) }
+fn each_entry(entries: [Entry], say: fn(Entry)) { for x in entries { on<Entry>(x, say) } }
+
+impl Pieces for Index {
+    type Piece = Entry
+
+    fn each(self, say: fn(Entry))
+        needs Alloc
+    {
+        each_entry(self.entries, say)
+    }
+
+    fn taken(self, say: fn(move String))
+        needs Alloc
+    {
+        owned(self.entries[0].key, say)
+    }
+}
+
+fn keys()
+    needs Alloc, Out
+{
+    let key: String = "a key".to_string()
+    let entries: Vec<Entry> = [Entry { key, words: ["one".to_string()] }]
+    var kept: Vec<str> = []
+    { Index { entries }.each(|e| { if e.words.len == 1 { kept.push(e.key) } }) }
+    for k in kept { Out.println("{k}") }
+}
+
 fn main()
     needs Alloc, Out
 {
@@ -142,4 +173,5 @@ fn main()
     pieces()
     taken()
     filled()
+    keys()
 }

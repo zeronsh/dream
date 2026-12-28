@@ -1945,7 +1945,15 @@ impl<'a> Checker<'a> {
                         let Some(all) = self.lent_out_of(known, first) else {
                             return self.report_handed_on(Some(callee), op.expr, x.1, j);
                         };
-                        if let Some(t) = all.into_iter().find_map(|(_, s)| self.not_to_be_lent(s, slot, x.0.params[j].from[slot])) {
+                        let (mode, piece) = x.1.params[j];
+                        let stays = mode == Mode::Read && !self.may_keep_its_owners(piece);
+                        let from = x.0.params[j].from;
+                        let ends = |(of, s): (usize, Set)| match of {
+                            OWNED if stays => None,
+                            OWNED => self.not_to_be_lent(s, OWNED, from[OWNED]),
+                            _ => self.not_to_be_lent(s, slot, from[slot]),
+                        };
+                        if let Some(t) = all.into_iter().find_map(ends) {
                             return self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
                         }
                         continue;
@@ -1975,6 +1983,9 @@ impl<'a> Checker<'a> {
         };
         promised.iter().for_each(|(cb, ft)| self.check_lent_to(cb, ft, first));
     }
+    fn may_keep_its_owners(&mut self, lent: Ty) -> bool {
+        self.props(lent) & (props::COPIED_OWNERS | props::SHARED | props::VIEWS_OWNED) != 0
+    }
     fn kept_of_what_is_lent(&mut self, op: &Operand, is_lent: bool) -> [Set; 3] {
         let mut all = [OWNED, TOP, DEEP].map(|slot| self.slot(op, slot, false, false));
         let k = self.props(op.ty);
@@ -1983,7 +1994,7 @@ impl<'a> Checker<'a> {
             all[OWNED] = if k & props::O != 0 { self.union(all[OWNED], behind) } else { all[OWNED] };
             all[slot] = Set::EMPTY;
         }
-        if is_lent && k & (props::COPIED_OWNERS | props::SHARED | props::VIEWS_OWNED) == 0 {
+        if is_lent && !self.may_keep_its_owners(op.ty) {
             all[OWNED] = Set::EMPTY;
         }
         all
