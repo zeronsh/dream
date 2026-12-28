@@ -1675,9 +1675,12 @@ impl<'a> Checker<'a> {
         const VIEWS: u32 = props::V0 | props::V1 | props::GENERIC | props::VIEWS_OWNED | props::VIEWS_BEHIND | props::MAY_BE_TASKS;
         self.props(t) & VIEWS != 0 || t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Opaque(..) | TyKind::Error))
     }
+    fn has_raw_places(&self) -> bool {
+        self.b.exprs.raw.iter().any(|x| x.ty.has(flags::PTR | flags::ERROR) && matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error))
+    }
     fn warn_wide_clauses(&mut self) {
         let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);
-        if self.checks_contract || in_interface || self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error)) {
+        if self.checks_contract || in_interface || self.has_raw_places() {
             return;
         }
         for o in self.sig.map_or(&[][..], |s| &s.from) {
@@ -1736,7 +1739,7 @@ impl<'a> Checker<'a> {
             if self.props(local.ty) & props::ITERATOR != 0 {
                 continue;
             }
-            if *raw.get_or_insert_with(|| self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error))) {
+            if *raw.get_or_insert_with(|| self.has_raw_places()) {
                 return;
             }
             let name = local.name;

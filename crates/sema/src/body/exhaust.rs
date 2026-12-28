@@ -84,7 +84,29 @@ impl<'a> Coverer<'a> {
         }
     }
 
+    fn tells_numbers_apart(&self, arms: &[Arm], ty: Ty) -> bool {
+        let [first @ .., last] = arms else { return false };
+        if !matches!(ty.kind(), TyKind::Int(_)) || arms.iter().any(|a| a.guard.is_some()) || !matches!(self.b.pats[last.pat].kind, PatKind::Wild | PatKind::Bind { sub: PatId::NONE, .. }) {
+            return false;
+        }
+        let mut named = vec![];
+        for a in first {
+            let one = [a.pat];
+            let of = if let PatKind::Or(ps) = self.b.pats[a.pat].kind { &self.b.pat_lists[ps] } else { &one[..] };
+            for p in of {
+                let PatKind::Lit(e) = self.b.pats[*p].kind else { return false };
+                let ExprKind::Int(n) = self.b.exprs[e].kind else { return false };
+                named.push(n);
+            }
+        }
+        named.sort_unstable();
+        let (min, max) = bounds(ty);
+        named.windows(2).all(|w| w[0] != w[1]) && named.iter().all(|n| (min..=max).contains(n)) && (named.len() as i128) <= max - min
+    }
     fn quick(&self, arms: &[Arm], ty: Ty) -> Option<bool> {
+        if self.tells_numbers_apart(arms, ty) {
+            return Some(true);
+        }
         let (d, _) = ty.as_adt()?;
         let a = self.p.adts.get(&d)?;
         if !a.is_enum || a.variants.len() > 64 {
