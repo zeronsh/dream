@@ -81,6 +81,9 @@ impl Assembler for Asm {
     fn here(&self) -> u32 {
         self.pos()
     }
+    fn has_changed_flags(&mut self, since: u32) -> bool {
+        (*self).has_changed_flags(since)
+    }
     fn join_tails(&mut self, _: &mut Vec<Tail>) {}
     fn wall(&mut self) {
         self.wall();

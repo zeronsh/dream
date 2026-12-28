@@ -1,7 +1,7 @@
 use crate::Ctx;
 use crate::emit::Assembler;
 use crate::frame::Frame;
-use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
+use crate::mir::{CLASSES, Class, MBlock, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Conv, FuncDecl, Function, Inst, Module, Param, Type};
 use std::borrow::Cow;
@@ -204,6 +204,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
+    const HAS_FLAGS: bool;
     const LOADS_SIGNED: bool = false;
     const MASKS: bool;
     const ONE_WAY_FIRST: bool = false;
@@ -299,6 +300,15 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     }
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
+    fn returns_carry(_: &MInst<Self>) -> Option<bool> {
+        None
+    }
+    fn carry_of(_: &MInst<Self>) -> Option<bool> {
+        None
+    }
+    fn carry_after(_: &MFunc<Self>, _: MBlock, _: u32, _: bool) -> Option<bool> {
+        None
+    }
     fn spoils_flags(i: &MInst<Self>) -> bool {
         Self::writes_flags(i)
     }

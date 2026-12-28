@@ -296,6 +296,23 @@ const fn op(pp: u32, map: u32, opcode: u32) -> u32 {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Vop(pub u32);
+const fn changes_flags(o: u32, reg: u8) -> bool {
+    let code = o & 0xff;
+    match o >> 8 & 3 {
+        M1 if code == 0xff => reg <= 3,
+        M1 if code | 1 == 0xf7 => reg != 2,
+        M1 => !matches!(code, 0x63 | 0x86..=0x8d | 0x8f | 0xc6 | 0xc7),
+        M0F if matches!(code, 0x90..=0x9f) => false,
+        M0F if matches!(code, 0xa3..=0xa5 | 0xab..=0xad | 0xaf..=0xb1 | 0xb3 | 0xb8 | 0xba..=0xbd | 0xc0 | 0xc1 | 0xc7) => true,
+        _ => compares_into_flags(o),
+    }
+}
+
+const fn compares_into_flags(o: u32) -> bool {
+    use vop::*;
+    matches!(Vop(o & 0xfff), VUCOMISS | VUCOMISD | VCOMISS | VCOMISD | VPTEST | VTESTPS | VTESTPD | KORTESTB | KORTESTW | ANDN | BLS | BZHI | BEXTR)
+}
+
 impl Vop {
     const fn new(pp: u32, map: u32, w: u32, opcode: u32) -> Vop {
         Vop(op(pp, map, opcode) | w << 12)
@@ -645,6 +662,7 @@ pub struct Asm {
     shared: Vec<(u32, u32)>,
     called: u32,
     apart: Vec<ApartJump>,
+    changed_flags: bool,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -833,6 +851,7 @@ impl Asm {
 
     #[inline(always)]
     fn legacy(&mut self, o: u32, sz: Sz, bytes: ByteRegs, reg: u8, rm: Rm, imm: i64, imm_len: usize) {
+        self.changed_flags |= changes_flags(o, reg);
         let mut c = self.begin();
         unsafe {
             c.byte_if(0x66, sz == Sz::W);
@@ -887,6 +906,7 @@ impl Asm {
     }
     #[inline]
     fn acc_imm(&mut self, o: u8, sz: Sz, imm: i32) {
+        self.changed_flags = true;
         let mut c = self.begin();
         unsafe {
             c.byte_if(0x66, sz == Sz::W);
@@ -1194,9 +1214,9 @@ impl Asm {
     #[inline]
     pub fn sign_extend_acc(&mut self, sz: Sz) {
         match sz {
-            Sz::Q => self.bytes(&[0x48, 0x99]),
-            Sz::W => self.bytes(&[0x66, 0x99]),
-            _ => self.byte(0x99),
+            Sz::Q => self.leaving_flags(&[0x48, 0x99]),
+            Sz::W => self.leaving_flags(&[0x66, 0x99]),
+            _ => self.leaving_flags(&[0x99]),
         }
     }
     #[inline]
@@ -1252,10 +1272,12 @@ impl Asm {
     }
     #[inline]
     pub fn adcx(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.changed_flags = true;
         self.legacy(op(P66, M38, 0xf6), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
     }
     #[inline]
     pub fn adox(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.changed_flags = true;
         self.legacy(op(PF3, M38, 0xf6), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
     }
     #[inline]
@@ -1318,16 +1340,26 @@ impl Asm {
     }
 
     fn prefix(&mut self, b: u8) {
-        self.byte(b);
+        self.leaving_flags(&[b]);
         self.after_prefix = self.buf.len() as u32;
     }
     #[inline]
     pub fn byte(&mut self, b: u8) {
+        self.changed_flags = true;
         self.buf.push(b);
     }
     #[inline]
     pub fn bytes(&mut self, b: &[u8]) {
+        self.changed_flags = true;
+        self.leaving_flags(b);
+    }
+    #[inline]
+    fn leaving_flags(&mut self, b: &[u8]) {
         self.buf.extend_from_slice(b);
+    }
+    #[inline]
+    pub fn has_changed_flags(&mut self) -> bool {
+        std::mem::take(&mut self.changed_flags)
     }
     #[inline]
     pub fn push(&mut self, r: Reg) {
@@ -1370,11 +1402,11 @@ impl Asm {
     }
     #[inline]
     pub fn ret(&mut self) {
-        self.byte(0xc3);
+        self.leaving_flags(&[0xc3]);
     }
     #[inline]
     pub fn ud2(&mut self) {
-        self.bytes(&[0x0f, 0x0b]);
+        self.leaving_flags(&[0x0f, 0x0b]);
     }
     pub fn trap(&mut self, code: TrapCode, span: Span) {
         if !span.is_none() {
@@ -1421,13 +1453,13 @@ impl Asm {
         self.bytes(&[0x0f, 0xae, 0xf0]);
     }
     pub fn lfence(&mut self) {
-        self.bytes(&[0x0f, 0xae, 0xe8]);
+        self.leaving_flags(&[0x0f, 0xae, 0xe8]);
     }
     pub fn sfence(&mut self) {
-        self.bytes(&[0x0f, 0xae, 0xf8]);
+        self.leaving_flags(&[0x0f, 0xae, 0xf8]);
     }
     pub fn pause(&mut self) {
-        self.bytes(&[0xf3, 0x90]);
+        self.leaving_flags(&[0xf3, 0x90]);
     }
     pub fn privileged(&mut self, op: PrivilegedOp, n: u32) {
         use PrivilegedOp::*;
@@ -1460,10 +1492,10 @@ impl Asm {
         self.bytes(&[0x48, 0xcf]);
     }
     pub fn rdtsc(&mut self) {
-        self.bytes(&[0x0f, 0x31]);
+        self.leaving_flags(&[0x0f, 0x31]);
     }
     pub fn rdtscp(&mut self) {
-        self.bytes(&[0x0f, 0x01, 0xf9]);
+        self.leaving_flags(&[0x0f, 0x01, 0xf9]);
     }
     pub fn cpuid(&mut self) {
         self.bytes(&[0x0f, 0xa2]);
@@ -1509,6 +1541,7 @@ impl Asm {
         self.branch_to(o, RelocTarget::Sym(s));
     }
     fn branch_to(&mut self, o: u8, target: RelocTarget) {
+        self.changed_flags |= o == 0xe8;
         let mut c = self.begin();
         unsafe {
             c.byte(o);
@@ -1522,7 +1555,7 @@ impl Asm {
         self.fixes.push(Fix { at: self.pos() - 4, label: l.0, kind: FixKind::Rel32, extra: -4, saved: 0 });
     }
     pub fn jcc_sym(&mut self, cc: Cond, s: Sym) {
-        self.bytes(&[0x0f, 0x80 | cc as u8, 0, 0, 0, 0]);
+        self.leaving_flags(&[0x0f, 0x80 | cc as u8, 0, 0, 0, 0]);
         self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
     }
 
@@ -1687,6 +1720,7 @@ impl Asm {
         if o.needs_evex() || l == L::Z || high(reg) || high(v) || matches!(rm, Rm::R(r) if r.is_high()) || matches!(rm, Rm::M(m) if m.each) {
             return self.evex(o, l, reg, v, rm, imm, imm_len, Masking::NONE);
         }
+        self.changed_flags |= compares_into_flags(o.0);
         let mut c = self.begin();
         let (x, b) = Self::rm_bits(rm);
         let map = o.0 >> 8 & 3;
@@ -1719,6 +1753,7 @@ impl Asm {
         }
         let each = matches!(rm, Rm::M(m) if m.each);
         assert!(!each || o.lane_for_each().is_some(), "{o:?} gives no lane of memory to each");
+        self.changed_flags |= compares_into_flags(o.0);
         let mut c = self.begin();
         unsafe {
             c.byte(0x62);
@@ -1930,10 +1965,10 @@ impl Asm {
         if self.before_avx.is_some() {
             return;
         }
-        self.bytes(&[0xc5, 0xf8, 0x77]);
+        self.leaving_flags(&[0xc5, 0xf8, 0x77]);
     }
     pub fn vzeroall(&mut self) {
-        self.bytes(&[0xc5, 0xfc, 0x77]);
+        self.leaving_flags(&[0xc5, 0xfc, 0x77]);
     }
     #[inline]
     pub fn vmov(&mut self, l: L, dst: Reg, src: Reg) {
@@ -1988,6 +2023,7 @@ impl Asm {
         self.gap = None;
         self.apart.clear();
         self.shared.clear();
+        self.changed_flags = false;
         self.called = 0;
     }
 

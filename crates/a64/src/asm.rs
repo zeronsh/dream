@@ -69,6 +69,26 @@ pub struct Asm {
     is_library: bool,
 }
 
+const FLAG_WORDS: [(u32, u32); 13] = [
+    (0x3f80_0000, 0x3100_0000),
+    (0x3f00_0000, 0x2b00_0000),
+    (0x7f80_0000, 0x7200_0000),
+    (0x7f00_0000, 0x6a00_0000),
+    (0x3fe0_0000, 0x3a00_0000),
+    (0x3fe0_0000, 0x3a40_0000),
+    (0xff20_fc00, 0x1e20_2000),
+    (0xff20_0c00, 0x1e20_0400),
+    (0xffff_ffe0, 0xd51b_4200),
+    (0xfc00_0000, 0x9400_0000),
+    (0xffff_fc1f, 0xd63f_0000),
+    (0xffe0_001f, 0xd400_0001),
+    (0xffff_f01f, 0xd500_401f),
+];
+
+fn changes_flags(word: u32) -> bool {
+    FLAG_WORDS.iter().any(|(mask, bits)| word & mask == *bits)
+}
+
 impl Encode for Asm {
     #[inline(always)]
     fn word(&mut self, w: u32) {
@@ -437,6 +457,9 @@ impl Asm {
     pub fn wall(&mut self) {
         self.called = self.buf.len() as u32;
         self.labels.push(self.called);
+    }
+    pub fn has_changed_flags(&self, since: u32) -> bool {
+        self.buf[since as usize / 4..].iter().any(|w| changes_flags(*w))
     }
     pub fn ends_here(&mut self) {
         self.stops.push(self.buf.len() as u32);

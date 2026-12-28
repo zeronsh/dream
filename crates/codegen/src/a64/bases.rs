@@ -116,7 +116,7 @@ pub fn before_the_loop(f: &Function) -> Option<Function> {
     if found.is_empty() {
         return None;
     }
-    let mut f = f.clone();
+    let (old, mut f) = (f, f.clone());
     let mut made: FxHashMap<(Value, Value, u32, i32, Block), Value> = FxHashMap::default();
     for s in found {
         let pointer = f.ty(s.base);
@@ -139,5 +139,97 @@ pub fn before_the_loop(f: &Function) -> Option<Function> {
             *off = 0;
         }
     }
+    if let Some(why) = goes_elsewhere(old, &f) {
+        panic!("a base is made before the loop, but {why}");
+    }
     Some(f)
+}
+
+type Sum = (Vec<(Value, u32)>, i64);
+
+fn sum_of(f: &Function, op: &Inst, known: usize, opens: bool) -> Option<Sum> {
+    let Inst::Addr { base, index, scale, disp } = *op else { return None };
+    let (mut parts, mut disp) = (vec![], disp as i64);
+    match f.values[base].def {
+        Def::Inst(i, _) if i.0 as usize >= known => {
+            let Inst::Addr { base, index, scale, disp: more } = f.insts[i].op else { return None };
+            parts.extend([(base, 1), (index, scale)]);
+            disp += more as i64;
+        }
+        _ => parts.push((base, 1)),
+    }
+    match index.is_some().then(|| f.def_inst(index)).flatten().filter(|_| opens) {
+        Some(Inst::Bin(BinOp::Add, x, y)) => parts.extend([(x, scale), (y, scale)]),
+        _ => parts.push((index, scale)),
+    }
+    parts.retain(|p| p.0.is_some());
+    parts.sort_unstable_by_key(|p| (p.0.0, p.1));
+    Some((parts, disp))
+}
+
+fn goes_elsewhere(old: &Function, new: &Function) -> Option<String> {
+    let known = old.insts.len();
+    let mut moved: FxHashMap<Value, i64> = FxHashMap::default();
+    for (i, was) in old.insts.iter_enumerated().filter(|(i, was)| was.op != new.insts[*i].op) {
+        let Some(now) = sum_of(new, &new.insts[i].op, known, false) else { continue };
+        let by = [false, true].into_iter().filter_map(|opens| sum_of(old, &was.op, known, opens)).find(|s| s.0 == now.0).map(|s| s.1 - now.1);
+        match by {
+            None => return Some(format!("{:?} became {:?}, which is another place", was.op, new.insts[i].op)),
+            Some(0) => {}
+            Some(by) => _ = moved.insert(was.first, by),
+        }
+    }
+    let by = |v: Value| moved.get(&v).copied().unwrap_or(0);
+    for d in new.blocks.iter() {
+        for &i in &d.insts {
+            let now = &new.insts[i].op;
+            let mut is_moved = false;
+            let mut read = |v: Value| is_moved |= by(v) != 0;
+            let is_same = match (*now, old.insts.get(i).map(|i| i.op)) {
+                (Inst::Load(ty, p, off, how), Some(Inst::Load(as_before, q, was, kind))) => (ty, p, how) == (as_before, q, kind) && off as i64 == was as i64 + by(p),
+                (Inst::Store(x, p, off, how), Some(Inst::Store(y, q, was, kind))) => {
+                    read(x);
+                    (x, p, how) == (y, q, kind) && off as i64 == was as i64 + by(p)
+                }
+                (_, was) => {
+                    new.operands(now, &mut read);
+                    was.is_none_or(|was| was == *now || matches!((was, *now), (Inst::Addr { .. }, Inst::Addr { .. })))
+                }
+            };
+            if !is_same || is_moved {
+                return Some(format!("{now:?} was {:?}", old.insts.get(i).map(|i| i.op)));
+            }
+        }
+        let mut is_moved = false;
+        new.term_operands(&d.term, |v| is_moved |= by(v) != 0);
+        if is_moved {
+            return Some("a place that was moved goes to another block".into());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_ir::parse::parse_module;
+
+    #[test]
+    fn a_base_that_leads_to_another_place_is_told() {
+        let m = parse_module("func @f(v0: ptr, v1: i64, v2: i64) {\nb0:\n  v3 = iconst.i64 0\n  jump b1(v3)\nb1(v4: i64):\n  v5 = add v4, v2\n  v6 = addr v0 + v5 * 8\n  v7 = load.i64 v6 align 8\n  v8 = addr v0 + v4 * 8\n  store v7, v8 + 24 align 8\n  v9 = iconst.i64 1\n  v10 = add v4, v9\n  v11 = cmp.slt v10, v1\n  br v11, b1(v10), b2\nb2:\n  ret\n}\n").unwrap();
+        let old = m.bodies[m.find("f").unwrap()].as_ref().unwrap();
+        let new = before_the_loop(old).unwrap();
+        assert_eq!(goes_elsewhere(old, &new), None);
+        let mut told = 0;
+        for i in new.insts.ids() {
+            let mut wrong = new.clone();
+            match &mut wrong.insts[i].op {
+                Inst::Addr { disp, .. } | Inst::Load(_, _, disp, _) | Inst::Store(_, _, disp, _) => *disp += 8,
+                _ => continue,
+            }
+            assert!(goes_elsewhere(old, &wrong).is_some(), "{:?}", wrong.insts[i].op);
+            told += 1;
+        }
+        assert!(told >= 6, "{told}");
+    }
 }

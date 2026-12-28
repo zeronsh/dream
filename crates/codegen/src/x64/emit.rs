@@ -76,6 +76,9 @@ impl Assembler for Asm {
     fn here(&self) -> u32 {
         self.pos()
     }
+    fn has_changed_flags(&mut self, _: u32) -> bool {
+        self.has_changed_flags()
+    }
     fn hold(&mut self) {
         self.hold();
     }

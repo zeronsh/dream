@@ -23,6 +23,8 @@ mod rv64;
 mod sched;
 mod texts;
 mod spill;
+#[cfg(test)]
+mod tests;
 mod timing;
 mod turns;
 mod unseen;

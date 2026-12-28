@@ -20,7 +20,7 @@ mod walks;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, chosen};
-use crate::mir::{CLASSES, Class, MFunc, NO_OPND, Opnd, Remat, VReg};
+use crate::mir::{CLASSES, Class, MBlock, MFunc, NO_OPND, Opnd, Remat, VReg};
 pub use crate::words::Code;
 use crate::words::layout;
 use dream_a64::abi::{self, Assigner, Reg as R};
@@ -189,6 +189,7 @@ impl Machine for A64 {
     const MASK_TEMP: RegSet = RegSet(0);
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
+    const HAS_FLAGS: bool = true;
     const MASKS: bool = false;
     const ONE_WAY_FIRST: bool = true;
     const PAIRS_ACCESSES: bool = true;
@@ -282,7 +283,7 @@ impl Machine for A64 {
         match i.op {
             Op::Plain => i.has(TESTS),
             Op::Jcc | Op::TrapIf => i.nuses == 0 && i.sub != ALWAYS,
-            Op::Ret => i.sub == 3,
+            Op::Ret => returns::returns_flag_that_stands(i),
             _ => false,
         }
     }
@@ -293,6 +294,15 @@ impl Machine for A64 {
             Op::Call | Op::CallInd | Op::Syscall | Op::Privileged | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines | Op::Machine | Op::MachineOnStack => true,
             _ => false,
         }
+    }
+    fn returns_carry(i: &MInst) -> Option<bool> {
+        returns::carry_of_return(i)
+    }
+    fn carry_of(i: &MInst) -> Option<bool> {
+        returns::carry_of(i)
+    }
+    fn carry_after(f: &MFunc<A64>, b: MBlock, made: u32, taken: bool) -> Option<bool> {
+        returns::carry_after(f, b, made, taken)
     }
     fn is_term(i: &MInst) -> bool {
         matches!(i.op, Op::Jmp | Op::Jcc | Op::Table | Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd)

@@ -1,4 +1,4 @@
-use crate::flags;
+use crate::flags::{self, Flags};
 use crate::flow::Flow;
 use crate::frame::{self, Frame};
 use crate::layout::{Apart, FrameState, Layout, NONE, Node, Place, Terminal, layout};
@@ -27,6 +27,9 @@ pub trait Assembler: 'static {
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
     fn go_straight(&mut self, _: bool) {}
     fn share_end(&mut self, _: Label, _: bool, _: Label) -> bool {
+        false
+    }
+    fn has_changed_flags(&mut self, _: u32) -> bool {
         false
     }
     fn wall(&mut self) {}
@@ -67,6 +70,7 @@ pub struct Emitter<'a, M: Machine> {
     addresses: Vec<(u32, Label)>,
     rest: std::ops::Range<u32>,
     asked: BitSet,
+    flags: Flags,
     tails: Vec<Tail>,
     apart: bool,
     alone: Option<Label>,
@@ -143,6 +147,7 @@ where
         addresses: vec![],
         rest: 0..0,
         asked: flags::repeated(f, fl, a, &lay),
+        flags: Flags::new(lay.nodes.len()),
         tails: vec![],
         elsewhere: lay.elsewhere.clone(),
         alone: None,
@@ -152,6 +157,7 @@ where
     };
     e.begin();
     e.run(&lay);
+    e.flags.agree(f, fl, &lay);
     let mut c = e.finish();
     let below = M::frame_bytes(&e.frame);
     c.frame_size = M::RETURN_ADDRESS + below + e.extra_stack;
@@ -257,6 +263,9 @@ where
                 self.asm.mark_frame(!unframed);
             }
             self.framed = matches!(node.frame, FrameState::Built | FrameState::Ends);
+            let start = self.asm.here();
+            self.asm.has_changed_flags(start);
+            self.flags.enter(n);
             if node.frame == FrameState::Starts {
                 if std::mem::replace(&mut was_built, true) {
                     self.prologue_again();
@@ -273,11 +282,13 @@ where
                 self.asm.mark_frame(false);
             }
             self.enter(n);
+            self.flags_after(start, flags::NOBODY);
             let is_alone = k > 0 && !is_entered && (self.small || !node.leads);
             self.alone = is_alone.then(|| self.label(n));
             self.returned = false;
             let known = self.returns.len();
             self.node(n, next, lay);
+            self.flags.leave(n);
             if self.returned && self.returns.len() == known && (self.small || node.freq <= RARE) {
                 goes_on = self.asm.share_end(self.label(n), is_alone, next.map_or(self.label(n), |next| self.label(next)));
             }
@@ -302,6 +313,16 @@ where
             self.asm.trap(code, span);
         }
         self.traps_laid = self.trap_list.len();
+    }
+    fn edge(&mut self, e: u32) {
+        let start = self.asm.here();
+        self.steps(self.a.edge(e), false);
+        self.flags_after(start, flags::NOBODY);
+    }
+    fn flags_after(&mut self, start: u32, by: u32) {
+        if M::HAS_FLAGS && self.asm.has_changed_flags(start) {
+            self.flags.are_of(by);
+        }
     }
     pub fn flags_stay(&self) -> bool {
         self.flags_are_live(self.rest.clone())
@@ -331,7 +352,7 @@ where
     fn node(&mut self, n: u32, next: Option<u32>, lay: &Layout) {
         let (f, a, node) = (self.f, self.a, &lay.nodes[n as usize]);
         if let Some(e) = node.enter {
-            self.steps(a.edge(e), false);
+            self.edge(e);
         }
         if let Some(b) = node.block {
             self.at = b;
@@ -342,11 +363,17 @@ where
                 let ins = &f.insts[i as usize];
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
+                    let start = self.asm.here();
                     self.steps(&a.steps[from as usize..to as usize], self.flags_are_live(i..d.insts.end));
+                    self.flags_after(start, flags::NOBODY);
                     at += 1;
                 }
                 if self.asked.contains(i as usize) {
+                    self.flags.are_as_if_by(f, self.fl, i);
                     continue;
+                }
+                if ins.reads_flags() {
+                    self.flags.are_read(f, self.fl, d.insts.start, i);
                 }
                 if ins.at != u32::MAX {
                     self.asm.line(f.spans[ins.at as usize]);
@@ -364,15 +391,21 @@ where
                     self.asm.before_apart();
                 }
                 if ins.op == M::Op::RET && node.freq <= RARE && self.apart && self.framed && self.frame.size > 0 {
-                    if let Some((_, first)) = self.returns.iter().find(|r| r.0 == (ins.sub, ins.imm)) {
+                    let kind = (if ins.reads_flags() { u8::MAX } else { ins.sub }, ins.imm);
+                    if let Some((_, first)) = self.returns.iter().find(|r| r.0 == kind) {
                         self.asm.jump(*first);
                         break;
                     }
                     let first = self.asm.label();
                     self.asm.bind(first);
-                    self.returns.push(((ins.sub, ins.imm), first));
+                    self.returns.push((kind, first));
                 }
+                let start = self.asm.here();
                 self.inst(ins);
+                self.flags_after(start, i);
+                if ins.op == M::Op::RET && ins.reads_flags() {
+                    self.flags.are_not_of(i);
+                }
                 self.returned = ins.op == M::Op::RET;
                 if last {
                     self.asm.set_apart(node.apart);
@@ -387,7 +420,7 @@ where
             }
         }
         if let Some(e) = node.leave {
-            self.steps(a.edge(e), false);
+            self.edge(e);
         }
         self.leave(n, node, lay);
         let last = || &f.insts[f.blocks[node.block.unwrap()].insts.end as usize - 1];
@@ -402,6 +435,10 @@ where
             Terminal::Branch(t, e) if t == e => self.jump(t, next),
             Terminal::Branch(t, e) => {
                 let ins = last();
+                if ins.reads_flags() {
+                    let d = &f.blocks[node.block.unwrap()];
+                    self.flags.are_read(f, self.fl, d.insts.start, d.insts.end - 1);
+                }
                 self.loc[..ins.n()].copy_from_slice(&a.loc[ins.range()]);
                 let ways = &f.succs.raw[f.blocks[node.block.unwrap()].succs.range()];
                 if next != Some(t) && next != Some(e) && ways[1].prob > ways[0].prob {

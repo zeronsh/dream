@@ -7,7 +7,7 @@ use super::vector::converts_directly;
 use super::wide::has_masks;
 use crate::expand::{b1_op, expand_ops, splat_bits};
 use crate::walks::{Reach, walked};
-use dream_base::FxHashSet;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::build::Builder;
 use dream_ir::floats::Span;
@@ -250,6 +250,7 @@ fn check_conversions_together(f: &Function, wide: bool, done: &[Block]) -> Optio
     for b in work {
         let f = new.get_or_insert_with(|| f.clone());
         let mut rest = std::mem::take(&mut f.blocks[b].insts);
+        let (written, mut order) = (rest.clone(), vec![]);
         let (term, span) = (std::mem::replace(&mut f.blocks[b].term, Term::None), f.blocks[b].term_span);
         let mut cur = b;
         loop {
@@ -275,17 +276,56 @@ fn check_conversions_together(f: &Function, wide: bool, done: &[Block]) -> Optio
                 }
             }
             if count < least {
+                order.push((rest.clone(), vec![]));
                 f.blocks[cur].insts.extend(rest);
                 break;
             }
+            order.push((now.clone(), open.clone()));
             f.blocks[cur].insts.extend(now);
             cur = check(f, cur, open);
             rest = later;
         }
+        why_not_in_order(f, &written, &order).into_iter().for_each(|why| panic!("conversions are checked together, but {why}"));
         f.blocks[cur].term = term;
         f.blocks[cur].term_span = span;
     }
     new
+}
+
+fn why_not_in_order(f: &Function, written: &[InstId], parts: &[(Vec<InstId>, Vec<InstId>)]) -> Option<String> {
+    let changes = |i: &InstId| !f.insts[*i].op.is_pure();
+    let new = || parts.iter().flat_map(|p| p.0.iter().copied());
+    if !written.iter().copied().filter(changes).eq(new().filter(changes)) {
+        return Some("what reads or writes memory or traps comes in another order".into());
+    }
+    let mut before: FxHashMap<InstId, u32> = FxHashMap::default();
+    let mut passed = 0;
+    for i in written {
+        before.insert(*i, passed);
+        passed += changes(i) as u32;
+    }
+    let mut missing: FxHashSet<Value> = written.iter().flat_map(|i| f.insts[*i].results()).collect();
+    passed = 0;
+    for (part, checked) in parts {
+        for i in part {
+            let op = &f.insts[*i].op;
+            let Some(was) = before.remove(i) else { return Some(format!("{op:?} is there twice")) };
+            if op.may_ub() && passed < was {
+                return Some(format!("{op:?} is done before what it stood behind"));
+            }
+            let mut is_early = false;
+            f.operands(op, |v| is_early |= missing.contains(&v));
+            if is_early {
+                return Some(format!("{op:?} is done before its operands"));
+            }
+            passed += changes(i) as u32;
+            if !checked.contains(i) {
+                f.insts[*i].results().for_each(|v| _ = missing.remove(&v));
+            }
+        }
+        checked.iter().flat_map(|i| f.insts[*i].results()).for_each(|v| _ = missing.remove(&v));
+    }
+    (!before.is_empty()).then(|| "an instruction is lost".into())
 }
 
 fn check(f: &mut Function, b: Block, same: Vec<InstId>) -> Block {
@@ -409,5 +449,23 @@ pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> boo
             }
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_ir::parse::parse_module;
+
+    #[test]
+    fn what_may_not_move_before_a_check_is_told() {
+        let m = parse_module("func @f(v0: ptr, v1: i32, v2: i32x4) {\nb0:\n  v3 = load.i32 v0 + 0 align 4\n  v4 = add v3, v1\n  store v4, v0 + 4 align 4\n  v5 = sdiv v1, v4\n  v6 = load.i32 v0 + 8 align 4\n  store v5, v0 + 12 align 4\n  ret\n}\n").unwrap();
+        let f = m.bodies[m.find("f").unwrap()].as_ref().unwrap();
+        let written = f.blocks[Function::ENTRY].insts.clone();
+        let told = |order: &[usize]| why_not_in_order(f, &written, &[(order[..2].iter().map(|k| written[*k]).collect(), vec![]), (order[2..].iter().map(|k| written[*k]).collect(), vec![])]);
+        assert_eq!(told(&[0, 1, 2, 3, 4, 5]), None);
+        for wrong in [&[0, 1, 3, 2, 4, 5][..], &[0, 1, 4, 2, 3, 5], &[1, 0, 2, 3, 4, 5], &[0, 1, 2, 4, 3], &[0, 1, 1, 2, 3, 4, 5], &[0, 1, 2, 3, 5, 4]] {
+            assert!(told(wrong).is_some(), "{wrong:?}");
+        }
     }
 }

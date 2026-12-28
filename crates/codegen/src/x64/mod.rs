@@ -17,7 +17,7 @@ pub mod wide;
 use crate::Ctx;
 use crate::frame::Frame;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, chosen, places_are_registers};
-use crate::mir::CLASSES;
+use crate::mir::{CLASSES, cc};
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Conv, Function, Inst, Module, Param, Type};
 use dream_obj::Os;
@@ -203,6 +203,7 @@ impl Machine for X64 {
     const BRANCHES_LEAVE: bool = true;
     const RETURN_ADDRESS: u32 = 8;
     const EXCHANGES_VECTORS: bool = false;
+    const HAS_FLAGS: bool = true;
     const MASKS: bool = true;
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
@@ -304,7 +305,13 @@ impl Machine for X64 {
         RegSet(abi::clobbers(conv).bits() as u128)
     }
     fn reads_flags(i: &MInst) -> bool {
-        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || matches!(i.op, Op::Alu | Op::MAlu | Op::MAluImm) && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
+        match i.op {
+            Op::Setcc | Op::Cmov | Op::VCmov => true,
+            Op::TrapIf | Op::Jcc => i.sub != cc::TRUE,
+            Op::Alu | Op::MAlu | Op::MAluImm => matches!(i.sub, 2 | 3),
+            Op::Ret => i.sub == 3,
+            _ => false,
+        }
     }
     fn writes_flags(i: &MInst) -> bool {
         use Op::*;

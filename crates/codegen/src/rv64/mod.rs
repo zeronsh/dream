@@ -165,6 +165,7 @@ impl Machine for Rv64 {
     const MASK_TEMP: RegSet = RegSet(1 << (lanes::V0.0 + 31));
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
+    const HAS_FLAGS: bool = false;
     const VECTORS_APART: bool = true;
     const LOADS_SIGNED: bool = true;
     const MASKS: bool = false;
