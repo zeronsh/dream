@@ -100,6 +100,7 @@ web tests/std/cores_sim.dream: tasks that move between cores
 web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/files.dream: it asks the system for something WebAssembly has no way to do
+web tests/std/forks_beside_cores.dream: tasks that move between cores
 web tests/std/kept_by_threads.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/net.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/net_of_systems.dream: tasks that move between cores

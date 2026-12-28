@@ -83,7 +83,11 @@ fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>
 fn agree_on_what_is_refused(list: &str, what: &str, cases: &[PathBuf], run: impl Fn(&Path, (&str, &str)) -> Result<Option<String>, String> + Sync) {
     let blesses = std::env::var_os("DREAM_BLESS").is_some();
     let all: Vec<(&PathBuf, (&str, &str))> = cases.iter().enumerate().flat_map(|(i, c)| ways(i).into_iter().map(move |w| (c, w))).filter(|(c, _)| is_wanted(c.to_str().unwrap())).collect();
-    let ended = par_map(all.len(), 1, |i| run(all[i].0, all[i].1));
+    let mut ended = par_map(all.len(), 1, |i| run(all[i].0, all[i].1));
+    let is_asked = |path: &PathBuf, system: &str| all.iter().any(|(p, (s, _))| *p == path && *s == system);
+    let others: Vec<(&PathBuf, (&str, &str))> = all.iter().zip(&ended).filter(|(_, end)| matches!(end, Ok(Some(_)))).map(|((path, (system, mode)), _)| (*path, (if *system == "web" { "wasi" } else { "web" }, *mode))).filter(|(path, (system, _))| !is_asked(path, system)).collect();
+    ended.extend(par_map(others.len(), 1, |i| run(others[i].0, others[i].1)));
+    let all: Vec<(&PathBuf, (&str, &str))> = all.iter().copied().chain(others).collect();
     let file = repository().join(list);
     let listed = std::fs::read_to_string(&file).unwrap_or_default();
     let mut lines: std::collections::BTreeSet<String> = listed.lines().map(str::to_owned).collect();
