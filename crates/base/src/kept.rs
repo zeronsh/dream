@@ -446,7 +446,8 @@ impl Loaded {
     }
     fn fill(&self, block: usize) {
         if self.ready[block].load(Ordering::Acquire) == COLD {
-            with_buffer(|b| self.fill_some(block / AT_ONCE * AT_ONCE, |_| true, b));
+            let is_cheap = |b: usize| self.packed.places[b].len & TIGHT == 0;
+            with_buffer(|buffer| self.fill_some(block / AT_ONCE * AT_ONCE, |b| b == block || is_cheap(b), buffer));
         }
         self.wait_for(block);
     }
