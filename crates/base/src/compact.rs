@@ -1,6 +1,6 @@
 use crate::index::Idx;
 use crate::token::{Token, TokenKind, TokenRange};
-use crate::{IndexVec, List, Pool, Span, Symbol};
+use crate::{Hash128, IndexVec, List, Pool, Span, Symbol};
 
 #[derive(Default)]
 pub struct Writer {
@@ -22,7 +22,9 @@ impl Writer {
             self.out.extend_from_slice(&n.to_le_bytes());
         } else {
             let marked = n << len | (1 << (len - 1)) - 1;
-            self.out.extend_from_slice(&marked.to_le_bytes()[..len as usize]);
+            let end = self.out.len() + len as usize;
+            self.out.extend_from_slice(&marked.to_le_bytes());
+            self.out.truncate(end);
         }
     }
     pub fn done(mut self) -> Vec<u8> {
@@ -134,6 +136,16 @@ impl<T: Compact> Compact for Vec<T> {
     }
     fn take(r: &mut Reader) -> Vec<T> {
         (0..r.len()).map(|_| T::take(r)).collect()
+    }
+}
+impl Compact for Hash128 {
+    fn put(&self, w: &mut Writer) {
+        w.out.extend(self.0.to_le_bytes());
+        w.out.extend(self.1.to_le_bytes());
+    }
+    fn take(r: &mut Reader) -> Hash128 {
+        r.at += 16;
+        Hash128(r.eight_from(r.at - 16), r.eight_from(r.at - 8))
     }
 }
 impl Compact for Box<[u8]> {

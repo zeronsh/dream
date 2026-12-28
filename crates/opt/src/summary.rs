@@ -1,8 +1,9 @@
 use dream_asm::{Template, Touches};
+use dream_base::compact::{Compact, Reader, Writer};
 use dream_ir::{FuncId, Module, TrapCode};
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Touch {
     Nothing,
     Params(u64),
@@ -18,7 +19,7 @@ impl Touch {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Codes(u16);
 impl Codes {
     pub const ANY: Codes = Codes(u16::MAX);
@@ -39,7 +40,7 @@ impl Codes {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Hash, Debug)]
 pub struct Summary {
     pub reads: Touch,
     pub writes: Touch,
@@ -127,3 +128,25 @@ impl Summaries {
         let _ = self.0[g.0 as usize].set(s);
     }
 }
+
+impl Compact for Touch {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Touch::Nothing => w.out.push(0),
+            Touch::Anything => w.out.push(1),
+            Touch::Params(p) => {
+                w.out.push(2);
+                p.put(w);
+            }
+        }
+    }
+    fn take(r: &mut Reader) -> Touch {
+        match r.byte() {
+            0 => Touch::Nothing,
+            1 => Touch::Anything,
+            _ => Touch::Params(u64::take(r)),
+        }
+    }
+}
+dream_base::compact_numbers! { Codes: |x| x.0 as u64, |n| Codes(n as u16); }
+dream_base::compact_fields! { Summary { reads, writes, captures, io, fails, diverges, hints, returns, removable, harmless } }

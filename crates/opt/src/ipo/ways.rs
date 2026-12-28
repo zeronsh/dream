@@ -4,12 +4,12 @@ use dream_ir::*;
 
 const MOST_WAYS: usize = 40;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Hash, Debug)]
 pub struct Ways {
     pub param: u32,
     pub field: Option<i32>,
-    bits: u32,
-    sizes: Vec<(u64, u32)>,
+    pub bits: u32,
+    pub sizes: Vec<(u64, u32)>,
 }
 
 fn low(k: i64, bits: u32) -> u64 { k as u64 & u64::MAX >> (64 - bits) }

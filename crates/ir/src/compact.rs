@@ -113,7 +113,7 @@ pub fn unpack(from: &[u8]) -> Function {
     f
 }
 
-fn are_numbered(f: &Function) -> Option<()> {
+pub(crate) fn are_numbered(f: &Function) -> Option<()> {
     let (mut value, mut inst) = (0, 0);
     for (b, block) in f.blocks.iter_enumerated() {
         for (k, p) in block.params.iter().enumerate() {

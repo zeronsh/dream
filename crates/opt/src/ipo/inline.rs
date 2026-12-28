@@ -1,7 +1,7 @@
 use super::heads;
 use super::summarize::{Cost, Gain};
 use super::ways::Ways;
-use crate::pm::{Body, Change, Pass, Read};
+use crate::pm::{Body, Change, Noted, Pass, Read};
 use dream_base::{FxHashMap, Span};
 use dream_ir::*;
 
@@ -78,7 +78,9 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
             if crate::laws::waits(body, Callee::Func(g), results, &body.f.vals[args]) {
                 return;
             }
-            if !inliner.finished.has(g) {
+            let is_finished = inliner.finished.has(g);
+            cx.note(Noted::Finished(g, is_finished));
+            if !is_finished {
                 return;
             }
             let cost = inliner.finished.cost(g);
@@ -180,8 +182,15 @@ pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost, copies: u32) -> bool {
     cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost.size) - most > limit
 }
 
-fn copies_of(cx: &crate::pm::ModCx, g: FuncId) -> i64 {
+pub fn copies_of(cx: &crate::pm::ModCx, g: FuncId) -> i64 {
     cx.inliner.map_or(i64::MAX, |i| i.graph.copies(g) as i64) + (cx.m.decls[g].attrs.export || cx.m.entry == Some(g)) as i64
+}
+
+fn as_many(size: i64, copies: i64) -> (i64, i64) {
+    let ends = [0, 1, FEW_COPIES / size + 1, MANY_COPIES / size + 1, i64::MAX];
+    let least = ends.iter().filter(|e| **e < copies).max().map_or(0, |e| e + 1);
+    let most = ends.iter().filter(|e| **e >= copies).min().copied().unwrap_or(copies);
+    (least, most)
 }
 
 fn known(f: &Function, w: &Ways, arg: Value) -> Option<i64> {
@@ -202,7 +211,12 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if attrs.newer && !f.attrs.newer || attrs.scalar && !f.attrs.scalar {
         return false;
     }
-    let joins = cx.opts.small && cx.opts.cpu.arch.is_narrow() && !attrs.own_stack && copies_of(cx, g) == 1;
+    let copies = copies_of(cx, g);
+    let may_join = cx.opts.small && cx.opts.cpu.arch.is_narrow() && !attrs.own_stack;
+    let joins = may_join && copies == 1;
+    if may_join {
+        cx.note(Noted::Copies(g, copies, copies));
+    }
     if attrs.inline == Inline::Never && !joins || cost.recursive {
         return attrs.inline == Inline::Always;
     }
@@ -228,8 +242,9 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if size <= 0 {
         return true;
     }
-    let copies = copies_of(cx, g);
     let is_small = cx.opts.small || f.attrs.is_small();
+    let (least, most_alike) = if is_small && takes_one_way { (copies, copies) } else { as_many(size, copies) };
+    cx.note(Noted::Copies(g, least, most_alike));
     if is_small {
         let is_only_site = copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full;
         let saved = if takes_one_way { cost.size as i64 / copies.max(1) } else { 0 };

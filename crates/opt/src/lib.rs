@@ -17,6 +17,7 @@ pub mod facts;
 pub mod fan;
 pub mod fields;
 pub mod fold;
+mod grown;
 pub mod guards;
 mod held;
 mod likeness;
@@ -48,6 +49,7 @@ pub mod ssa;
 pub mod standing;
 pub mod states;
 pub mod steps;
+pub mod stored;
 pub mod stores;
 pub mod summary;
 pub mod tables;
@@ -78,13 +80,14 @@ pub struct Opts<'a> {
     pub validate: Option<&'a Validator<'a>>,
     pub check_laws: bool,
     pub traps_return: bool,
+    pub bodies: Option<&'a dyn stored::Bodies>,
 }
 
 pub use dream_base::crash::checks_itself;
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false, traps_return: false }
+        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false, traps_return: false, bodies: None }
     }
 }
 

@@ -10,6 +10,8 @@ use crate::ipo::summarize::Cost;
 use crate::pipeline::{Prepared, complete, middle, prepare};
 use dream_ir::compact::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
+use crate::grown::Grown;
+use crate::stored::{Stored, bodies_of};
 use crate::summary::{Machines, Summaries, Summary};
 use crate::versions::{Version, Versions};
 use crate::Opts;
@@ -249,7 +251,7 @@ impl Stages<'_> {
     }
 
     fn cx<'s>(&'s self, summaries: &'s Summaries, inliner: Option<&'s Inliner<'s>>) -> ModCx<'s> {
-        ModCx { m: self.m, opts: self.opts, reference: self.reference.as_ref(), timing: &self.spent, summaries, inliner, shared: self.shared, reads: self.records().then(Default::default) }
+        ModCx { m: self.m, opts: self.opts, reference: self.reference.as_ref(), timing: &self.spent, summaries, inliner, shared: self.shared, reads: (self.records() || inliner.is_some() && bodies_of(self.opts).is_some()).then(Default::default), notes: Default::default() }
     }
 
     fn calls_resigned(&self, v: Version) -> bool {
@@ -413,6 +415,7 @@ impl Stages<'_> {
                 }
             }
         }
+        let grown = if before.is_none() { Grown::new(self.m, self.opts) } else { None };
         let component_again = |count: &Counter, c: usize| {
             let members = comps.members(c);
             let mut again = false;
@@ -432,7 +435,10 @@ impl Stages<'_> {
                 };
                 packed.get(i).into_iter().for_each(|p| _ = p.set(pack(&f)));
                 let cx = self.cx(&summaries, Some(&inliner));
-                let (f, summary, cost) = middle(&cx, id, f);
+                let (f, summary, cost) = match &grown {
+                    Some(g) => g.middle(&cx, &inliner, id, f),
+                    None => middle(&cx, id, f),
+                };
                 summaries.set(id, summary.clone());
                 let same_summary = before.is_some_and(|b| b.0.summaries.get(i).is_some_and(|b| b.as_ref() == Some(&summary)));
                 let same_cost = before.is_some_and(|b| b.0.costs.get(i).is_some_and(|b| b.as_ref() == Some(&cost)));
@@ -648,7 +654,11 @@ impl Stages<'_> {
         }
         let bodies = self.versions.change(&jobs, |_, _, f| f);
         let mut reads: Vec<Vec<Read>> = vec![vec![]; if self.records() { n } else { 0 }];
-        let bodies = self.each(2, &jobs, bodies, &summaries, &mut reads, |cx, id, f| complete(cx, id, f, prepared[id.0 as usize]));
+        let stored = Stored::new(self.m, self.opts, &summaries, self.shared);
+        let bodies = self.each(2, &jobs, bodies, &summaries, &mut reads, |cx, id, f| match &stored {
+            Some(s) => s.complete(cx, id, f, prepared[id.0 as usize]),
+            None => complete(cx, id, f, prepared[id.0 as usize]),
+        });
         self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
         Last { given: now, prepared, reads: Reads::new(reads.into_iter()), made }
     }

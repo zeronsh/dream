@@ -5,6 +5,7 @@ pub mod chosen;
 pub mod cfg;
 pub mod claims;
 pub mod compact;
+pub mod describe;
 pub mod edit;
 pub mod entries;
 pub mod floats;

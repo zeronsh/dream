@@ -970,8 +970,8 @@ impl Whole<'_> {
             verify(|| dream_ir::verify::module(&module))?;
         }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
-        let chosen = if keep { generate::smaller_way(o, &module, sources, output, timings)? } else { generate::optimize_the_smaller_way(o, &mut module, sources, output, timings)? };
-        let optimized = keep.then(|| image::within(apart, || generate::optimize(chosen.as_ref().unwrap_or(o), &mut module, timings, chosen.is_none()))).flatten();
+        let chosen = if keep { generate::smaller_way(o, &module, sources, store, output, timings)? } else { generate::optimize_the_smaller_way(o, &mut module, sources, store, output, timings)? };
+        let optimized = keep.then(|| image::within(apart, || generate::optimize(chosen.as_ref().unwrap_or(o), &mut module, store, timings, chosen.is_none()))).flatten();
         let keep = keep && chosen.is_none();
         let o = chosen.as_ref().unwrap_or(o);
         if o.fuzz {

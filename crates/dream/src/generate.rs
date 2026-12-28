@@ -4,12 +4,12 @@ use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::Stamp;
 use crate::process;
 use crate::timing::Timings;
-use dream_base::SourceMap;
+use dream_base::{Hash128, SourceMap};
 use dream_ir::Module;
 use dream_obj::{Arch, Form, Os, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
-use dream_store::Store;
+use dream_store::{Kind, Store};
 use dream_x64::obj::Code;
 use std::path::{Path, PathBuf};
 
@@ -71,11 +71,22 @@ pub fn opt_options(o: &Options) -> dream_opt::Opts<'_> {
     dream_opt::Opts { cpu: o.cpu.get(), small: o.small, check_laws: o.check_facts, traps_return: o.target.form == Form::Library, ..dream_opt::Opts::from_env() }
 }
 
-pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: bool) -> Option<Kept> {
+pub struct Bodies<'s>(&'s Store);
+impl dream_opt::stored::Bodies for Bodies<'_> {
+    fn get(&self, key: Hash128) -> Option<&[u8]> {
+        self.0.get(dream_store::key(Kind::Body, key))
+    }
+    fn put(&self, key: Hash128, body: &[u8]) {
+        self.0.put(dream_store::key(Kind::Body, key), body);
+    }
+}
+
+pub fn optimize(o: &Options, module: &mut Module, store: Option<&Store>, timings: &mut Timings, keep: bool) -> Option<Kept> {
     let mut kept = None;
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
-        let options = opt_options(o);
+        let bodies = store.map(Bodies);
+        let options = dream_opt::Opts { bodies: bodies.as_ref().map(|b| b as &dyn dream_opt::stored::Bodies), ..opt_options(o) };
         let stats;
         (stats, kept) = timings.phase("optimize", || dream_opt::optimize_and_keep(module, &options, keep));
         timings.work(before, "insts");
@@ -96,12 +107,12 @@ pub fn may_be_smaller_as_fast(o: &Options, bytes: usize) -> bool {
     o.small && o.engine == Engine::Optimizing && bytes < least + (16 << 10)
 }
 
-pub fn optimize_the_smaller_way(o: &Options, module: &mut Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
+pub fn optimize_the_smaller_way(o: &Options, module: &mut Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
     if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
-        optimize(o, module, timings, false);
+        optimize(o, module, store, timings, false);
         return Ok(None);
     }
-    let mut made = |small: bool| tried(o, small, module, sources, output, timings);
+    let mut made = |small: bool| tried(o, small, module, sources, store, output, timings);
     let small = made(true)?;
     let fast = if may_be_smaller_as_fast(o, small.0) { Some(made(false)?).filter(|fast| fast.0 < small.0) } else { None };
     let is_fast = fast.is_some();
@@ -112,20 +123,20 @@ pub fn optimize_the_smaller_way(o: &Options, module: &mut Module, sources: &Sour
     Ok(is_fast.then(|| Options { small: false, ..o.clone() }))
 }
 
-pub fn smaller_way(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
+pub fn smaller_way(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
     if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
         return Ok(None);
     }
-    let mut size_of = |small: bool| tried(o, small, module, sources, output, timings).map(|t| t.0);
+    let mut size_of = |small: bool| tried(o, small, module, sources, store, output, timings).map(|t| t.0);
     let small = size_of(true)?;
     let is_smaller = may_be_smaller_as_fast(o, small) && size_of(false)? < small;
     Ok(is_smaller.then(|| Options { small: false, ..o.clone() }))
 }
 
-fn tried(o: &Options, small: bool, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<(usize, Module), String> {
+fn tried(o: &Options, small: bool, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(usize, Module), String> {
     let way = Options { small, emit: vec![], ..o.clone() };
     let mut m = module.clone();
-    optimize(&way, &mut m, timings, false);
+    optimize(&way, &mut m, store, timings, false);
     Ok((size(&way, &m, sources, output, timings)?, m))
 }
 

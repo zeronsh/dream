@@ -39,6 +39,12 @@ pub struct Pass {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Noted {
+    Finished(FuncId, bool),
+    Copies(FuncId, i64, i64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Read {
     Summary(FuncId),
     Cost(FuncId),
@@ -56,6 +62,7 @@ pub struct ModCx<'a> {
     pub inliner: Option<&'a Inliner<'a>>,
     pub shared: Shared,
     pub reads: Option<RefCell<FxHashSet<Read>>>,
+    pub notes: RefCell<FxHashSet<Noted>>,
 }
 
 pub trait Finished: Sync {
@@ -84,6 +91,11 @@ impl<'a> ModCx<'a> {
     pub fn read(&self, r: Read) {
         if let Some(reads) = &self.reads {
             reads.borrow_mut().insert(r);
+        }
+    }
+    pub fn note(&self, n: Noted) {
+        if self.reads.is_some() {
+            self.notes.borrow_mut().insert(n);
         }
     }
     pub fn into_reads(self) -> Vec<Read> {
@@ -261,7 +273,7 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {
-            let cx = ModCx { m, opts, reference: reference.as_ref(), timing: &spent, summaries: &summaries, inliner: None, shared, reads: None };
+            let cx = ModCx { m, opts, reference: reference.as_ref(), timing: &spent, summaries: &summaries, inliner: None, shared, reads: None, notes: Default::default() };
             let mut b = Body::new(&cx, FuncId(i as u32), f);
             pipelines.iter().for_each(|p| b.run_all(p));
             *slot = Some(b.finish());

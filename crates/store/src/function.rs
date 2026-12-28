@@ -1,59 +1,9 @@
 use crate::{Kind, key};
-use dream_base::{FxHashMap, Hash128, Span, StrongHasher};
-use dream_ir::{BlockData, Callee, FuncAttrs, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
+use dream_base::{FxHashMap, Hash128, Span};
+use dream_ir::describe::{Describe, Numbering, Words};
+use dream_ir::{FuncAttrs, FuncId, Function, Module, Sym, TrapCode};
 use dream_x64::obj::{Code, End, Endings, Height, Jump, Reloc, RelocKind, RelocTarget};
 use std::hash::{Hash, Hasher};
-
-struct Words(StrongHasher);
-impl Hasher for Words {
-    fn write(&mut self, bytes: &[u8]) {
-        self.0.bytes(bytes);
-    }
-    fn write_u8(&mut self, v: u8) {
-        self.0.u64(v as u64);
-    }
-    fn write_u16(&mut self, v: u16) {
-        self.0.u64(v as u64);
-    }
-    fn write_u32(&mut self, v: u32) {
-        self.0.u64(v as u64);
-    }
-    fn write_u64(&mut self, v: u64) {
-        self.0.u64(v);
-    }
-    fn write_usize(&mut self, v: usize) {
-        self.0.u64(v as u64);
-    }
-    fn write_isize(&mut self, v: isize) {
-        self.0.u64(v as u64);
-    }
-    fn finish(&self) -> u64 {
-        self.0.finish().0
-    }
-}
-
-struct Numbering<T> {
-    items: Vec<T>,
-    index: FxHashMap<T, u32>,
-    last: Option<(T, u32)>,
-}
-impl<T: Copy + Eq + Hash> Numbering<T> {
-    fn new() -> Self {
-        Numbering { items: vec![], index: FxHashMap::default(), last: None }
-    }
-    fn of(&mut self, item: T) -> (u32, bool) {
-        if let Some((_, n)) = self.last.filter(|l| l.0 == item) {
-            return (n, false);
-        }
-        let next = self.items.len() as u32;
-        let n = *self.index.entry(item).or_insert(next);
-        if n == next {
-            self.items.push(item);
-        }
-        self.last = Some((item, n));
-        (n, n == next)
-    }
-}
 
 pub struct FunctionKey {
     pub key: Hash128,
@@ -61,115 +11,29 @@ pub struct FunctionKey {
     symbols: Numbering<Sym>,
 }
 
-struct Describe<'a, F> {
-    module: &'a Module,
-    callee_facts: F,
-    out: Words,
-    spans: Numbering<Span>,
-    symbols: Numbering<Sym>,
-}
-
-impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
-    fn span(&mut self, span: Span) {
-        let (n, fresh) = self.spans.of(span);
-        self.out.write_u64((n as u64) << 1 | (fresh && span.is_none()) as u64);
-    }
-    fn symbol(&mut self, sym: Sym) {
-        let (n, fresh) = self.symbols.of(sym);
-        self.out.write_u32(n);
-        if !fresh {
-            return;
-        }
-        match sym {
-            Sym::Func(f) => {
-                let d = &self.module.decls[f];
-                self.out.0.str(&d.name);
-                d.sig.hash(&mut self.out);
-                d.given.hash(&mut self.out);
-                self.out.write_u64((self.callee_facts)(f));
-            }
-            Sym::Global(g) => {
-                let g = &self.module.globals[g];
-                self.out.write_u64((g.align_log2 as u64) << 1 | g.writable as u64);
-                self.out.0.u64(g.zeroed).bytes(&g.data);
-            }
-        }
-    }
-    fn callee(&mut self, callee: Callee) {
-        match callee {
-            Callee::Func(f) => self.symbol(Sym::Func(f)),
-            Callee::Indirect(v, s) => {
-                self.out.write_u32(v.0);
-                self.module.sigs[s].hash(&mut self.out);
-            }
-        }
-    }
-    fn inst(&mut self, op: Inst) {
-        const PLACEHOLDER: Callee = Callee::Indirect(dream_ir::Value(0), SigId(0));
-        match op {
-            Inst::GlobalAddr(g, offset) => {
-                Inst::GlobalAddr(GlobalId(0), offset).hash(&mut self.out);
-                self.symbol(Sym::Global(g));
-            }
-            Inst::FuncAddr(f) => {
-                Inst::FuncAddr(FuncId(0)).hash(&mut self.out);
-                self.symbol(Sym::Func(f));
-            }
-            Inst::Call(callee, args) => {
-                Inst::Call(PLACEHOLDER, args).hash(&mut self.out);
-                self.callee(callee);
-            }
-            op => op.hash(&mut self.out),
-        }
-    }
-    fn term(&mut self, term: Term) {
-        match term {
-            Term::Invoke { callee, args, ok, err } => {
-                self.out.write_u32(u32::MAX);
-                (args, ok, err).hash(&mut self.out);
-                self.callee(callee);
-            }
-            Term::TailCall(callee, args) => {
-                self.out.write_u32(u32::MAX - 1);
-                args.hash(&mut self.out);
-                self.callee(callee);
-            }
-            term => term.hash(&mut self.out),
-        }
-    }
-}
-
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, given: &[u8], callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
-        let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
-        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, grows: _, align_log2, block: _, laws: _ } = *attrs;
-        let mut d = Describe { module, callee_facts, out: Words(StrongHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
+        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, grows: _, align_log2, block: _, laws: _ } = f.attrs;
+        let mut d = Describe::of(f);
+        d.told(module, |sym, out: &mut Words| match sym {
+            Sym::Func(f) => {
+                let d = &module.decls[f];
+                out.0.str(&d.name);
+                d.sig.hash(out);
+                d.given.hash(out);
+                out.write_u64(callee_facts(f));
+            }
+            Sym::Global(g) => {
+                let g = &module.globals[g];
+                out.write_u64((g.align_log2 as u64) << 1 | g.writable as u64);
+                out.0.u64(g.zeroed).bytes(&g.data);
+            }
+        });
         d.out.write_u64(configuration);
         d.out.write(given);
-        sig.hash(&mut d.out);
+        f.sig.hash(&mut d.out);
         d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7 | (small as u64) << 10 | (align_log2 as u64) << 16);
-        for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
-            d.out.write_usize(n);
-        }
-        for (node, span) in insts.iter().zip(spans.iter()) {
-            d.inst(node.op);
-            d.out.write_u32(node.first.0);
-            d.span(*span);
-        }
-        for BlockData { params, insts, term, term_span, cold } in blocks.iter() {
-            d.out.write_u64((params.len() as u64) << 33 | (insts.len() as u64) << 1 | *cold as u64);
-            params.iter().for_each(|v| d.out.write_u32(v.0));
-            insts.iter().for_each(|i| d.out.write_u32(i.0));
-            d.term(*term);
-            d.span(*term_span);
-        }
-        values.iter().for_each(|v| d.out.write_u8(v.ty.0));
-        vals.raw.iter().for_each(|v| d.out.write_u32(v.0));
-        cases.raw.iter().for_each(|c| c.hash(&mut d.out));
-        consts.iter().for_each(|c| d.out.write(c));
-        slots.iter().for_each(|s| d.out.write_u64((s.size as u64) << 8 | s.align_log2 as u64));
-        alias.iter().for_each(|a| a.hash(&mut d.out));
-        FunctionKey { key: key(Kind::Code, d.out.0.finish()), spans: d.spans, symbols: d.symbols }
+        FunctionKey { key: key(Kind::Code, d.finish()), spans: d.spans, symbols: d.symbols }
     }
 }
 
@@ -324,6 +188,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dream_ir::GlobalId;
     use dream_ir::parse::parse_module;
 
     const SOURCE: &str = "

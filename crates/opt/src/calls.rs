@@ -4,7 +4,7 @@ use crate::loops::edit::*;
 use crate::loops::known::Known;
 use crate::loops::licm;
 use crate::loops::scev::Nest;
-use crate::pm::{Body, Change, ModCx, Pass, Read};
+use crate::pm::{Body, Change, ModCx, Noted, Pass, Read};
 use crate::summary::{Codes, Summary, Touch};
 use dream_base::{FxHashMap, List};
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
@@ -179,7 +179,11 @@ fn alone(cx: &ModCx, g: FuncId) -> Option<Module> {
     places.insert(g, m.declare("", cx.m.decls[g].sig.clone(), FuncAttrs::default()));
     let mut size = 0;
     while let Some(g) = todo.pop() {
-        let mut f = finished.body(g)?.clone();
+        let Some(body) = finished.body(g) else {
+            cx.note(Noted::Finished(g, false));
+            return None;
+        };
+        let mut f = body.clone();
         cx.read(Read::Body(g));
         size += f.live_insts();
         if size > MOST_INSTS || places.len() > MOST_FUNCTIONS {

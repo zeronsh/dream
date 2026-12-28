@@ -3,7 +3,7 @@ use super::ways::{Ways, ways};
 use crate::alias::{Pointers, Root};
 use crate::loops::known::Known;
 use crate::loops::{canon, licm::finite, scev::Scev};
-use crate::pm::Body;
+use crate::pm::{Body, Noted};
 use crate::summary::{Codes, Summary, Touch};
 use dream_ir::cfg::Cfg;
 use dream_ir::claims::Asked;
@@ -12,14 +12,14 @@ use dream_ir::*;
 pub const MAX_INLINE_SIZE: u32 = 500;
 const FEW_TURNS: u64 = 1024;
 
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Hash, Debug)]
 pub struct Gain {
     pub constant: u32,
     pub slot: u32,
     pub func: u32,
 }
 
-#[derive(Clone, Default, PartialEq, Debug)]
+#[derive(Clone, Default, PartialEq, Hash, Debug)]
 pub struct Cost {
     pub size: u32,
     pub live: usize,
@@ -199,7 +199,12 @@ pub fn term_weight(t: &Term) -> u32 {
 
 fn calls_unfinished(body: &Body) -> bool {
     let Some(inliner) = body.cx.inliner else { return false };
-    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if inliner.graph.defined[g.0 as usize] && !inliner.finished.has(g));
+    let unfinished = |c: Callee| {
+        let Callee::Func(g) = c else { return false };
+        let is_finished = inliner.finished.has(g);
+        body.cx.note(Noted::Finished(g, is_finished));
+        inliner.graph.defined[g.0 as usize] && !is_finished
+    };
     body.f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if unfinished(c))) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if unfinished(callee))
     })
