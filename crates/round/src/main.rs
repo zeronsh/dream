@@ -101,6 +101,10 @@ fn told(done: &Done) -> String {
 fn round(w: Wanted) -> Result<bool, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().map_err(|e| e.to_string())?;
     let began = Instant::now();
+    let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
+    if let Some(warned) = w.is_near.then(|| near::little_room(&target)).flatten() {
+        println!("{warned}");
+    }
     let reach = w.changed.as_deref().map(|since| reach::Reach::since(&root, since)).transpose()?;
     if let Some(reach) = &reach {
         println!("{}", reach.told());
@@ -117,7 +121,6 @@ fn round(w: Wanted) -> Result<bool, String> {
         programs.extend(parts::build(&root, some, w.profile.as_deref())?);
     }
     println!("built in {:.0} s", began.elapsed().as_secs_f64());
-    let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     let place = target.join("round");
     let logs = place.join("logs");
     let earlier = place.join("logs.earlier");

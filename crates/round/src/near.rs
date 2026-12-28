@@ -10,6 +10,7 @@ pub const LEAST_SECONDS: f64 = 90.0;
 const WORK_OF_A_PROGRAM: f64 = 6.0;
 const MOST_WORK: f64 = 60.0;
 const NEAR: usize = 1;
+const ROOM: u64 = 20;
 
 enum Of {
     Everything,
@@ -118,6 +119,21 @@ pub fn to_build(reach: &Reach) -> Vec<Vec<String>> {
     [build(&of_dream), build(&of_others)].into_iter().filter(|b| !b.is_empty()).collect()
 }
 
+fn free(told: &str) -> Option<u64> {
+    let kilobytes: u64 = told.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kilobytes >> 20)
+}
+
+fn warned(free: u64, target: &Path) -> Option<String> {
+    (free < ROOM).then(|| format!("LITTLE ROOM: {free} GB are free where {} is, and a build with its tests wants {ROOM}: a full disk ends tests in ways that look like faults", target.display()))
+}
+
+pub fn little_room(target: &Path) -> Option<String> {
+    let there = target.ancestors().find(|p| p.is_dir())?;
+    let told = std::process::Command::new("df").arg("-Pk").arg(there).output().ok().filter(|o| o.status.success())?;
+    warned(free(&String::from_utf8_lossy(&told.stdout))?, target)
+}
+
 pub fn forgotten(reach: &Reach) -> Vec<String> {
     let is_known_to_the_records = |f: &&String| f.strip_prefix("crates/prove/src/").is_some_and(|rest| !NOT_IN_RECORDS.iter().any(|n| rest.starts_with(n)));
     let changed = reach.changed.iter().find(is_known_to_the_records).filter(|_| !reach.changed.iter().any(|f| f == "std/dream.proofs"));
@@ -187,6 +203,14 @@ mod tests {
         let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
         assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
         assert!(!names(&after(&["crates/opt/tests/edits.rs"])).contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn a_disk_that_is_almost_full_is_named_before_the_build() {
+        let told = |kilobytes: u64| format!("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 160000000 1 {kilobytes} 90% /home\n");
+        assert_eq!([19 << 20, (20 << 20) - 1, 20 << 20].map(|k| free(&told(k))), [Some(19), Some(19), Some(20)]);
+        assert_eq!(free("Filesystem\n"), None);
+        assert!(warned(19, Path::new("/a/target")).is_some_and(|w| w.contains("19 GB") && w.contains("/a/target")) && warned(20, Path::new("/a/target")).is_none());
     }
 
     #[test]
