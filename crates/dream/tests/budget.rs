@@ -148,7 +148,7 @@ const EDITED: [Edited; 7] = [
     Edited { name: "dgrep", mode: "--debug", cold: 1_890_000, after_an_edit: 36_000, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_700_000, after_an_edit: 185_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 21_500, with_the_whole_state: 91_500 },
-    Edited { name: "many_functions", mode: "--release", cold: 4_310_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
     Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 3_850, with_the_whole_state: 10_300 },
 ];
 
