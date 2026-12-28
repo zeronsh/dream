@@ -91,32 +91,35 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
             }
         }
     }
-    let avail = |v: Value, b: Block, k: u32| -> Result<(), String> {
-        let Some(&(db, dk)) = pos.get(v) else { return Err(format!("{v} does not exist")) };
-        if db.is_none() {
-            return Err(format!("{v} is not defined in a reachable block"));
-        }
-        if if db == b { dk <= k } else { cfg.dominates(db, b) } { Ok(()) } else { Err(format!("{v} does not dominate its use in {b}")) }
+    let is_there = |v: Value, b: Block, k: u32| pos.get(v).is_some_and(|&(db, dk)| db.is_some() && if db == b { dk <= k } else { cfg.dominates(db, b) });
+    let missing = |v: Value, b: Block| match pos.get(v) {
+        None => format!("{v} does not exist"),
+        Some((db, _)) if db.is_none() => format!("{v} is not defined in a reachable block"),
+        Some(_) => format!("{v} does not dominate its use in {b}"),
     };
     for &b in &cfg.rpo {
         let bd = &f.blocks[b];
         for (k, &i) in bd.insts.iter().enumerate() {
-            let mut e = Ok(());
+            let mut wrong = None;
             f.operands(&f.insts[i].op, |v| {
-                if e.is_ok() {
-                    e = avail(v, b, k as u32)
+                if wrong.is_none() && !is_there(v, b, k as u32) {
+                    wrong = Some(v)
                 }
             });
-            e?;
+            if let Some(wrong) = wrong {
+                return Err(missing(wrong, b));
+            }
             inst(m, f, i).map_err(|e| format!("{:?} in {b}: {e}", f.insts[i].op))?;
         }
-        let mut e = Ok(());
+        let mut wrong = None;
         f.term_operands(&bd.term, |v| {
-            if e.is_ok() {
-                e = avail(v, b, u32::MAX)
+            if wrong.is_none() && !is_there(v, b, u32::MAX) {
+                wrong = Some(v)
             }
         });
-        e?;
+        if let Some(wrong) = wrong {
+            return Err(missing(wrong, b));
+        }
         term(m, f, b).map_err(|e| format!("terminator of {b}: {e}"))?;
     }
     lists_have_one_owner(f, &cfg)
@@ -144,8 +147,13 @@ fn lists_have_one_owner(f: &Function, cfg: &Cfg) -> Result<(), String> {
     Ok(())
 }
 
-fn want(ok: bool, msg: &str) -> Result<(), String> {
-    if ok { Ok(()) } else { Err(msg.into()) }
+#[inline(always)]
+fn want(ok: bool, msg: &'static str) -> Result<(), String> {
+    if ok { Ok(()) } else { refused(msg) }
+}
+#[cold]
+fn refused(msg: &str) -> Result<(), String> {
+    Err(msg.into())
 }
 fn call_args(m: &Module, f: &Function, c: Callee, args: List<Value>) -> Result<(), String> {
     if let Callee::Indirect(v, _) = c {

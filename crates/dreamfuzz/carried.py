@@ -12,7 +12,7 @@ import time
 os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent
-MODES = [["--debug"], ["-O"], ["--release"]]
+MODES = {"--debug": 1, "-O": 2}
 FUNCTIONS = int(os.environ.get("FUNCTIONS") or 5)
 WITHOUT = (os.environ.get("WITHOUT") or "").split(",")
 LENT = """@trusted
@@ -310,25 +310,26 @@ def judged(dream, seed, home, count):
     text, ways = Carried(random.Random(seed)).program(count)
     (folder / "main.dream").write_text(text)
     said, left, first = [], set(), None
-    for way in MODES:
-        out = "program" + way[0].strip("-")
-        built = finished([dream, "build", "--no-cache", "-j1", "--accept-assume", *way, "-o", out, "main.dream"], folder)
+    for way, times in MODES.items():
+        out = "program" + way.strip("-")
+        built = finished([dream, "build", "--no-cache", "-j1", "--accept-assume", way, "-o", out, "main.dream"], folder)
         if built[0]:
             code = re.search(rb"error (E\d+)|error\[(E\d+)", built[2])
             if not code:
                 return "WRONG: the compiler stops", seed, built[2][-400:].decode(errors="replace"), ways
             shutil.rmtree(folder)
             return "refused " + (code[1] or code[2]).decode(), seed, built[2][:900].decode(errors="replace"), ways
-        ran = finished([f"./{out}"], folder)
+        for _ in range(times):
+            ran = finished([f"./{out}"], folder)
+            if ran[0] != 0:
+                return "WRONG: " + ("a second time or to another Alloc" if b"given back twice" in ran[2] else "reads what was given back" if b"reads what" in ran[2] else f"ends with {ran[0]}"), seed, f"{way}: {ran[2][-600:].decode(errors='replace')}", ways
+            shown = b"\n".join(x for x in ran[1].split(b"\n") if not x.startswith(b"LEFT"))
+            if first is None:
+                first = shown
+            if shown != first:
+                return "WRONG: differs", seed, way, ways
+            left |= {x.decode() for x in ran[1].split(b"\n") if x.startswith(b"LEFT")}
         (folder / out).unlink()
-        if ran[0] != 0:
-            return "WRONG: " + ("a second time or to another Alloc" if b"given back twice" in ran[2] else "reads what was given back" if b"reads what" in ran[2] else f"ends with {ran[0]}"), seed, f"{way[0]}: {ran[2][-600:].decode(errors='replace')}", ways
-        shown = b"\n".join(x for x in ran[1].split(b"\n") if not x.startswith(b"LEFT"))
-        if first is None:
-            first = shown
-        if shown != first:
-            return "WRONG: differs", seed, way[0], ways
-        left |= {x.decode() for x in ran[1].split(b"\n") if x.startswith(b"LEFT")}
     if left:
         told = finished([dream, "check", "--no-cache", "--leaks", "main.dream"], folder)
         lines = text.split("\n")

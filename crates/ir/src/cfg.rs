@@ -33,13 +33,20 @@ fn nearest(idom: &[u32], mut a: u32, mut b: u32) -> u32 {
     a
 }
 
+pub fn targets(f: &Function, mut each: impl FnMut(Block)) {
+    for b in f.blocks.ids() {
+        f.successors(b, |t| each(t.block));
+        each(Block::NONE);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Cfg {
     pub rpo: Vec<Block>,
     pub order: IndexVec<Block, u32>,
     pub preds: Edges,
     pub idom: IndexVec<Block, Block>,
-    below: IndexVec<Block, (u32, u32)>,
+    pub(crate) below: IndexVec<Block, (u32, u32)>,
 }
 
 struct Ways {
@@ -267,13 +274,19 @@ impl Cfg {
             list.sort_unstable();
             list
         };
+        let same = |a: &[Block], b: &[Block]| a == b || a.len() == b.len() && sorted(a) == sorted(b);
         let forward = |p: Block, b: Block| self.order[p] < self.order[b] || self.dominates(b, p) || now.order[p] >= now.order[b];
         self.idom.raw == now.idom.raw
-            && sorted(&self.rpo) == sorted(&now.rpo)
+            && same(&self.rpo, &now.rpo)
             && self.rpo.iter().enumerate().all(|(k, b)| self.order[*b] == k as u32)
-            && f.blocks.ids().all(|b| self.reachable(b) == now.reachable(b) && sorted(&self.preds[b]) == sorted(&now.preds[b]) && self.preds[b].iter().all(|p| forward(*p, b)))
-            && now.rpo.iter().all(|a| now.rpo.iter().take(64).all(|b| self.dominates(*a, *b) == now.dominates(*a, *b)))
-            && sorted(&self.dominator_order()) == sorted(&now.rpo)
+            && f.blocks.ids().all(|b| self.reachable(b) == now.reachable(b) && same(&self.preds[b], &now.preds[b]) && self.preds[b].iter().all(|p| forward(*p, b)))
+            && now.rpo.iter().all(|b| self.holds_below(*b, &now))
+            && same(&self.dominator_order(), &now.rpo)
+    }
+    fn holds_below(&self, b: Block, now: &Cfg) -> bool {
+        let ((from, to), (first, end)) = (self.below[b], now.below[b]);
+        let (above, last) = if b == Function::ENTRY { (0, self.rpo.len() as u32) } else { (self.below[self.idom[b]].0 + 1, self.below[self.idom[b]].1) };
+        above <= from && to <= last && to.wrapping_sub(from) == end - first
     }
     #[inline]
     pub fn place(&self, b: Block) -> u32 {

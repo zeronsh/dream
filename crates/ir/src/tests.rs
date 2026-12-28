@@ -291,3 +291,42 @@ fn a_masked_access_that_nothing_reaches_is_not_split_for_ever() {
         assert!(turns < 4);
     }
 }
+
+#[test]
+fn a_graph_whose_dominators_are_wrong_at_any_place_does_not_fit() {
+    let mut state = 7u32;
+    let mut below = |n: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % n
+    };
+    let (mut wrong, mut found) = (0, 0);
+    for round in 0..400 {
+        let blocks = 2 + round % 11;
+        let mut text = "func @f(v0: i64) {\nb0:\n v1 = cmp.eq v0, v0\n".to_owned();
+        for b in 0..blocks {
+            let head = if b == 0 { String::new() } else { format!("b{b}:\n") };
+            let mut to = || format!("b{}", 1 + below(blocks - 1));
+            let (one, other) = (to(), to());
+            text += &match below(5) {
+                0 if b > 0 => format!("{head} ret\n"),
+                1 => format!("{head} jump {one}\n"),
+                _ => format!("{head} br v1, {one}, {other}\n"),
+            };
+        }
+        let m = parse::parse_module(&(text + "}")).unwrap();
+        let f = m.bodies[m.find("f").unwrap()].as_ref().unwrap();
+        let right = Cfg::compute(f);
+        assert!(right.fits(f), "{}", print::function(None, "f", f));
+        for &b in &right.rpo {
+            for (from, to) in [(1, 0), (u32::MAX, 0), (0, 1), (0, u32::MAX), (1, 1)] {
+                let mut other = right.clone();
+                other.below[b] = (right.below[b].0.wrapping_add(from), right.below[b].1.wrapping_add(to));
+                let differs = right.rpo.iter().any(|a| right.rpo.iter().any(|c| right.dominates(*a, *c) != other.dominates(*a, *c)));
+                let is_told = !other.fits(f);
+                assert!(is_told || !differs, "{b} {from} {to}\n{}", print::function(None, "f", f));
+                (wrong, found) = (wrong + differs as usize, found + is_told as usize);
+            }
+        }
+    }
+    assert!(wrong > 2_000 && found >= wrong, "{wrong} {found}");
+}

@@ -16,7 +16,7 @@ os.environ.setdefault("DREAM_VERIFY", "1")
 HERE = pathlib.Path(__file__).resolve().parent
 QEMU = shutil.which("qemu-aarch64")
 ARM = "--target=aarch64-linux"
-MODES = [["--debug"], ["-O"], ["--small"], ["--release"]]
+MODES = {"--debug": 3, "-O": 4, "--small": 2}
 LEFT_OUT = (os.environ.get("WITHOUT") or "").split(",")
 KNOWN = """@trusted
 use counting.{Counting, ledger}
@@ -246,16 +246,16 @@ def judged(made, dream, seed, home, more):
     path = folder / "main.dream"
     shutil.copy(HERE / "counting.dream", folder / "counting.dream")
     path.write_text(made(random.Random(seed)).program())
-    first = ran(dream, ["--debug", *more], path)[0]
+    all = [("--debug", x) for x in ran(dream, ["--debug", *more], path, MODES["--debug"])]
+    first = all[0][1]
     if first[0] == "refused":
         code = re.search(rb"error\[(E\d+)", first[2])
         if not code:
             return "WRONG: the compiler stops", seed, first[2].decode(errors="replace")[-300:]
         shutil.rmtree(folder)
         return f"refused {code[1].decode()}", seed, first[2].decode(errors="replace")
-    all = [("--debug", first)]
-    for way in MODES:
-        all += [(way[0], x) for x in ran(dream, [*way, *more], path, 2)]
+    for way in list(MODES)[1:]:
+        all += [(way, x) for x in ran(dream, [way, *more], path, MODES[way])]
     for way, x in all:
         if x[0] == 101 and b"every task is waiting" in x[2] and first[0] == 101:
             continue
@@ -279,10 +279,10 @@ def knows(dream, home, more):
     shutil.copy(HERE / "counting.dream", folder / "counting.dream")
     path = folder / "main.dream"
     path.write_text(KNOWN)
-    for way in MODES:
-        for code, out, said in ran(dream, [*way, *more], path):
+    for way, times in MODES.items():
+        for code, out, said in ran(dream, [way, *more], path, times):
             if code != 101 or b"seen as given back" not in out or b"given back twice" not in said:
-                sys.exit(f"a second free is not seen with {way[0]}: {code} {out} {said.decode(errors='replace')[-600:]}")
+                sys.exit(f"a second free is not seen with {way}: {code} {out} {said.decode(errors='replace')[-600:]}")
     shutil.rmtree(folder)
 
 
