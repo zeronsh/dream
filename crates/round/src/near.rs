@@ -57,6 +57,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.packages", tests: &["programs_mean_the_same_when_their_code_is_in_a_package"], of: Below(&["std/", "packages/", "crates/borrow/", "crates/lower/"]), work: 20.0 },
     Check { program: "dream.under_wine", tests: &["programs_and_std_to_debug_run_under_wine"], of: Below(&["std/", "crates/link/"]), work: 330.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
+    Check { program: "round.hosts", tests: &["everything_in_the_repository_compiles"], of: Below(&["crates/", "Cargo."]), work: 220.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
     Check { program: "round.hosts", tests: &["what_only_other_processors_can_run_is_run_there"], of: Below(&["crates/link/", "crates/codegen/", "crates/fast/", "crates/a64/", "crates/rv64/", "crates/cpu/"]), work: 200.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },

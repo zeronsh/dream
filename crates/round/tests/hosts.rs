@@ -24,8 +24,24 @@ fn is_installed(host: &str) -> bool {
     told.status.success() && names.is_ok_and(|names| names.flatten().any(|n| n.file_name().to_string_lossy().starts_with("libstd-")))
 }
 
-fn beside_this_test() -> PathBuf {
-    std::env::current_exe().unwrap().ancestors().nth(3).unwrap().join("hosts")
+fn beside_this_test(name: &str) -> PathBuf {
+    std::env::current_exe().unwrap().ancestors().nth(3).unwrap().join(name)
+}
+
+fn errors_of(check: &mut Command) -> Option<String> {
+    let told = check.env("CARGO_PROFILE_DEV_DEBUG", "0").env("CARGO_INCREMENTAL", "0").env_remove("RUSTFLAGS").output().unwrap();
+    let said = String::from_utf8_lossy(&told.stderr);
+    let from = said.find("\nerror").unwrap_or(0);
+    (!told.status.success()).then(|| said[from..].chars().take(4000).collect())
+}
+
+#[test]
+fn everything_in_the_repository_compiles() {
+    let mut check = Command::new("cargo");
+    check.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    check.args(["check", "--quiet", "--locked", "--keep-going", "--workspace", "--all-targets", "--color", "never", "--target-dir"]).arg(beside_this_test("everything"));
+    let errors = errors_of(&mut check);
+    assert!(errors.is_none(), "a crate, a test or a tool does not compile:{}", errors.unwrap());
 }
 
 #[test]
@@ -37,12 +53,10 @@ fn the_compiler_builds_for_every_host() {
     assert!(!here.is_empty(), "rustc has no library of any host");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut check = Command::new("cargo");
-    check.current_dir(root).args(["check", "--quiet", "--locked", "--keep-going", "--package", "dream", "--bin", "dream", "--color", "never", "--target-dir"]).arg(beside_this_test());
-    check.args(here.iter().flat_map(|h| ["--target", h])).env("CARGO_PROFILE_DEV_DEBUG", "0").env("CARGO_INCREMENTAL", "0").env_remove("RUSTFLAGS");
-    let told = check.output().unwrap();
-    let said = String::from_utf8_lossy(&told.stderr);
-    let from = said.find("\nerror").unwrap_or(0);
-    assert!(told.status.success(), "the compiler does not build for one of {here:?}:{}", said[from..].chars().take(4000).collect::<String>());
+    check.current_dir(root).args(["check", "--quiet", "--locked", "--keep-going", "--package", "dream", "--bin", "dream", "--color", "never", "--target-dir"]).arg(beside_this_test("hosts"));
+    check.args(here.iter().flat_map(|h| ["--target", h]));
+    let errors = errors_of(&mut check);
+    assert!(errors.is_none(), "the compiler does not build for one of {here:?}:{}", errors.unwrap());
 }
 
 fn runs(host: &str) -> Option<(String, String)> {
@@ -63,7 +77,7 @@ fn what_only_other_processors_can_run_is_run_there() {
         let its_linker = format!("CARGO_TARGET_{}_LINKER", host.replace('-', "_").to_uppercase());
         let of_host = || ONLY_THERE.iter().filter(|(_, on, _)| host.starts_with(on));
         let mut test = Command::new("cargo");
-        test.current_dir(&root).args(["test", "--locked", "--no-fail-fast", "--lib", "--test", "start_*", "--test", "programs", "--test", if host.starts_with("aarch64") { "foreign_arm" } else { "riscv" }, "--color", "never", "--target", host, "--target-dir"]).arg(beside_this_test());
+        test.current_dir(&root).args(["test", "--locked", "--no-fail-fast", "--lib", "--test", "start_*", "--test", "programs", "--test", if host.starts_with("aarch64") { "foreign_arm" } else { "riscv" }, "--color", "never", "--target", host, "--target-dir"]).arg(beside_this_test("hosts"));
         test.args(["base", "link", "fast", "codegen"].iter().filter(|k| of_host().any(|o| o.0 == **k)).map(|k| format!("--package=dream-{k}")));
         test.arg("--").args(of_host().flat_map(|o| o.2));
         test.env(its_linker, linker).env("QEMU_LD_PREFIX", files).env("CARGO_PROFILE_DEV_DEBUG", "0").env("CARGO_INCREMENTAL", "0").env_remove("RUSTFLAGS");
