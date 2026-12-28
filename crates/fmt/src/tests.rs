@@ -1,4 +1,4 @@
-use crate::{Formatted, apply, format, format_range, format_within};
+use crate::{Formatted, apply, format, format_range, format_with};
 use dream_ast::{Token, TokenKind};
 use dream_base::par::par_map;
 use dream_base::{FileId, SourceMap};
@@ -9,7 +9,7 @@ const NARROW: usize = 60;
 fn within(text: &str, limit: usize) -> Formatted {
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", text);
-    format_within(id, sources.file(id), limit).unwrap_or_else(|d| panic!("{} at {:?}\n{text}", d.msg, d.span))
+    format_with(id, sources.file(id), limit, &[]).unwrap_or_else(|d| panic!("{} at {:?}\n{text}", d.msg, d.span))
 }
 fn formatted(text: &str) -> String {
     within(text, crate::LIMIT).text
@@ -165,7 +165,7 @@ fn a_range_changes_only_what_it_touches() {
         let mut sources = SourceMap::default();
         let id = sources.add("a.dream", "a", text);
         let at = text.find(part).unwrap();
-        apply(text, &format_range(id, sources.file(id), at..at + part.len()).ok().unwrap())
+        apply(text, &format_range(id, sources.file(id), at..at + part.len(), &[]).ok().unwrap())
     };
     assert_eq!(ranged("y=2"), "fn  a( ){\n  let x=1\n    let y = 2\n  let z=3\n}\n\nfn  b( ){ }\n");
     assert_eq!(ranged("fn  b( ){ }"), "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn b() {}\n");
@@ -180,7 +180,7 @@ fn large_files_are_formatted_in_pieces_like_whole_ones() {
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", &std[..]);
     assert!(crate::pieces(sources.file(id)).len() > 3);
-    let whole = crate::format_piece(id, sources.file(id), crate::LIMIT).ok().unwrap().text;
+    let whole = crate::format_piece(id, sources.file(id), crate::LIMIT, &[]).ok().unwrap().text;
     let pieces = format(id, sources.file(id)).ok().unwrap().text;
     assert!(whole == pieces, "{}", first_difference(&whole, &pieces));
 }
@@ -379,9 +379,58 @@ fn a_range_parts_only_the_members_on_its_lines() {
     let at = text.find("2").unwrap();
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", text);
-    let done = apply(text, &format_range(id, sources.file(id), at..at + 1).unwrap());
+    let done = apply(text, &format_range(id, sources.file(id), at..at + 1, &[]).unwrap());
     let member = text.find("fn b").unwrap();
-    let whole = apply(text, &format_range(id, sources.file(id), member..text.find("    fn c").unwrap() - 1).unwrap());
+    let whole = apply(text, &format_range(id, sources.file(id), member..text.find("    fn c").unwrap() - 1, &[]).unwrap());
     assert_eq!(done, text);
     assert_eq!(whole, text.replace("    fn b", "\n    fn b"));
+}
+
+#[test]
+fn the_body_of_a_macro_of_ordinary_code_is_laid_out() {
+    const MACROS: &str = "@format\npub macro page(input: Tokens) -> Code { quote { $input } }\n\n";
+    let page = |text: &str| format!("{MACROS}{text}");
+    becomes(&page("fn main() {\n  page! {\n let  a=1\n      if a>0 {b( )} else {\n c() }\n\n\n  // last\n   a+ 1\n  }\n}\n"), &page("fn main() {\n    page! {\n        let a = 1\n        if a > 0 {\n            b()\n        } else {\n            c()\n        }\n\n        // last\n        a + 1\n    }\n}\n"));
+    becomes(&page("fn main() { let x = page! { f(1,2) } }\n"), &page("fn main() { let x = page! { f(1, 2) } }\n"));
+    becomes(&page("page! {\n  fn a() {\n f()\n }\n  fn b(x:i32)->i32 { x }\n  fn c() { }\n}\n"), &page("page! {\n    fn a() {\n        f()\n    }\n\n    fn b(x: i32) -> i32 { x }\n    fn c() {}\n}\n"));
+    becomes(&page("fn main() {\n    page! {\n        page! {  a( 1 ) }\n        other! {  a( 1 ) }\n    }\n}\n"), &page("fn main() {\n    page! {\n        page! { a(1) }\n        other! {  a( 1 ) }\n    }\n}\n"));
+}
+
+#[test]
+fn a_body_that_is_not_ordinary_code_stays() {
+    let macros = "@format\nmacro page(input: Tokens) -> Code { input }\n\n";
+    for body in ["<b> a  </b>", "a,  b", "fn  ( {}", "a  =>  b"] {
+        stays(&format!("{macros}fn main() {{\n    page! {{\n        {body}\n    }}\n    f(1)\n}}\n"));
+    }
+    stays("macro page(input: Tokens) -> Code { input }\n\nfn main() {\n    page! {\n        a( 1 )\n    }\n}\n");
+}
+
+#[test]
+fn macros_of_other_modules_are_named_as_they_are_called() {
+    let text = "pages.page! {  a( 1 ) }\npage! {  a( 1 ) }\n";
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", text);
+    let given = |name: &str| format_with(id, sources.file(id), crate::LIMIT, &[dream_base::Symbol::intern(name)]).ok().unwrap().text;
+    assert_eq!(given("pages.page"), text.replace("pages.page! {  a( 1 ) }", "pages.page! { a(1) }"));
+    assert_eq!(given("page"), text.replace("\npage! {  a( 1 ) }", "\npage! { a(1) }"));
+}
+
+#[test]
+fn a_body_reads_the_same_in_every_width() {
+    let every = |text: &str, limit: usize| {
+        let mut sources = SourceMap::default();
+        let id = sources.add("a.dream", "a", text);
+        let calls = all_calls(&dream_parse::parse_file(id, sources.file(id)).0);
+        format_with(id, sources.file(id), limit, &calls).ok().map(|f| f.text)
+    };
+    check_files(|_, text| {
+        [crate::LIMIT, NARROW].iter().find_map(|limit| {
+            let once = every(text, *limit)?;
+            let twice = every(&once, *limit)?;
+            (once != twice).then(|| format!("changes again within {limit}, {}", first_difference(&once, &twice)))
+        })
+    });
+}
+fn all_calls(ast: &dream_ast::Ast) -> Vec<dream_base::Symbol> {
+    crate::called(ast).iter().map(|c| dream_base::Symbol::intern(&c.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."))).collect()
 }

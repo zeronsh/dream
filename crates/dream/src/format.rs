@@ -1,8 +1,9 @@
 use dream_base::Text;
 use crate::cli::Options;
+use crate::laid_out::Macros;
 use crate::{EXIT_FAILURE, diagnostics};
 use dream_base::par::par_map;
-use dream_base::{Diag, FileId, SourceFile, SourceMap};
+use dream_base::{Diag, FileId, SourceFile, SourceMap, Symbol};
 use dream_fmt::Formatted;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -73,9 +74,15 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         }
     }
     let ids: Vec<FileId> = (0..sources.files.len()).map(|i| FileId(i as u32)).collect();
-    let formatted = par_map(ids.len(), 1, |i| match o.range {
-        Some(lines) => only_lines(ids[i], sources.file(ids[i]), lines),
-        None => dream_fmt::format(ids[i], sources.file(ids[i])),
+    let texts = Default::default();
+    let macros = Macros::new(&texts);
+    let formatted = par_map(ids.len(), 1, |i| {
+        let (id, file) = (ids[i], sources.file(ids[i]));
+        let called = macros.called_by(&file.path, id, file);
+        match o.range {
+            Some(lines) => only_lines(id, file, lines, &called),
+            None => dream_fmt::format_with(id, file, dream_fmt::LIMIT, &called),
+        }
     });
     let (mut failed, mut unformatted) = (false, false);
     let mut written = SourceMap::default();
@@ -109,11 +116,11 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     Ok(if failed || unformatted { ExitCode::from(EXIT_FAILURE) } else { ExitCode::SUCCESS })
 }
 
-fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize)) -> Result<Formatted, Diag> {
+fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize), macros: &[Symbol]) -> Result<Formatted, Diag> {
     let starts: Vec<usize> = std::iter::once(0).chain(file.text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let start = starts.get(first - 1).copied().unwrap_or(file.text.len());
     let end = starts.get(last).map_or(file.text.len(), |next| next - 1);
-    let edits = dream_fmt::format_range(id, file, start..end)?;
+    let edits = dream_fmt::format_range(id, file, start..end, macros)?;
     Ok(Formatted { text: dream_fmt::apply(&file.text, &edits), problems: dream_parse::parse_file(id, file).1 })
 }
 

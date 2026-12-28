@@ -154,14 +154,15 @@ fn answer(q: Question, texts: Texts) -> Result<Json, String> {
     })
 }
 
-fn format(path: &Path, text: Text, range: &Json, units: Units) -> Result<Json, Diag> {
+fn format(path: &Path, texts: &Texts, text: Text, range: &Json, units: Units) -> Result<Json, Diag> {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let file = sources.file(id);
     let lines = Lines::new(&file.text, units);
+    let macros = crate::laid_out::Macros::new(texts).called_by(path, id, file);
     let edits = match range_of(range) {
-        Some((from, to)) => dream_fmt::format_range(id, file, lines.offset(from)..lines.offset(to))?,
-        None => dream_fmt::edits(&file.text, &dream_fmt::format(id, file)?.text),
+        Some((from, to)) => dream_fmt::format_range(id, file, lines.offset(from)..lines.offset(to), &macros)?,
+        None => dream_fmt::edits(&file.text, &dream_fmt::format_with(id, file, dream_fmt::LIMIT, &macros)?.text),
     };
     Ok(edits.into_iter().map(|e| Json::object([("range", lines.range(e.range)), ("newText", e.text.into())])).collect::<Vec<_>>().into())
 }
@@ -193,7 +194,7 @@ pub fn run() -> ExitCode {
             send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
             None
         }
-        _ => match format(&path, text, job.get("range"), units) {
+        _ => match format(&path, &texts, text, job.get("range"), units) {
             Ok(edits) => {
                 send(&edits.to_string());
                 None

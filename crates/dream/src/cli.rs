@@ -84,7 +84,8 @@ a package that wants more than was accepted is not built.",
 "There is one layout, 100 columns wide. One blank line stands between two declarations, or two members of an `impl`,
 a `trait` or a `service`, when either takes more than one line. Three things are yours: the other blank lines,
 whether the first thing inside `{ }` starts a new line (it then stays open), and a comma after the last element,
-which asks for one element per line.
+which asks for one element per line. What stands between the braces of a macro is laid out where the macro is marked
+`@format`, which says that it is ordinary code; otherwise its lines are yours too.
 A declaration with a syntax error is left as it is; everything around it is formatted, and the exit status is 1.
 
 With `-` the program is read from standard input and written to standard output.

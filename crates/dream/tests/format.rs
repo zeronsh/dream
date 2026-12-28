@@ -54,3 +54,51 @@ fn fmt_reads_standard_input() {
     assert_eq!((accepted, text.as_str()), (false, "fn a() {}\nfn  b( ){ let }\n"));
     assert!(errors.contains("--> <stdin>:2:"), "{errors}");
 }
+
+const LAYS_OUT: &str = "@format\npub macro page(input: Tokens) -> Code {\n    input\n}\n";
+const CALLS: &str = "fn main() {\n    page! {\n        f(  1 )\n    }\n}\n";
+const LAID_OUT: &str = "fn main() {\n    page! {\n        f(1)\n    }\n}\n";
+
+#[test]
+fn fmt_finds_the_macro_whose_body_it_lays_out() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("format-macros");
+    let _ = std::fs::remove_dir_all(&root);
+    let write = |name: &str, text: &str| {
+        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.join(name), text).unwrap();
+    };
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+    write("app/pages.dream", LAYS_OUT);
+    write("app/plain.dream", &LAYS_OUT.replace("@format\n", ""));
+    write("app/again.dream", "pub use pages.page as shown\n");
+    write("app/main.dream", &format!("use pages.page\n\n{CALLS}"));
+    write("app/deep/other.dream", &format!("use again.{{shown as page}}\n\n{CALLS}"));
+    write("app/unmarked.dream", &format!("use plain.page\n\n{CALLS}"));
+    write("app/nowhere.dream", &format!("use missing.page\n\n{CALLS}"));
+    write("app/whole.dream", "use pages\n\npages.page! {\n  f(  1 )\n}\n");
+    write("marks/dream.toml", "[package]\nname = \"marks\"\nversion = \"0.1.0\"\n");
+    write("marks/src/marks.dream", "pub use marks.inside.page\n");
+    write("marks/src/marks/inside.dream", LAYS_OUT);
+    write("user/dream.toml", "[package]\nname = \"user\"\nversion = \"0.1.0\"\n\n[dependencies]\nmarks = { path = \"../marks\" }\n");
+    write("user/src/user.dream", &format!("use marks.page\n\n{CALLS}"));
+
+    let checked = dream(&root, &["fmt", "--check", "app", "user"]);
+    let listed = String::from_utf8(checked.stdout).unwrap();
+    assert_eq!(listed, "app/deep/other.dream\napp/main.dream\napp/whole.dream\nuser/src/user.dream\n");
+    let done = dream(&root, &["fmt", "app", "user"]);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert_eq!(read("app/main.dream"), format!("use pages.page\n\n{LAID_OUT}"));
+    assert_eq!(read("app/deep/other.dream"), format!("use again.{{shown as page}}\n\n{LAID_OUT}"));
+    assert_eq!(read("app/whole.dream"), "use pages\n\npages.page! {\n    f(1)\n}\n");
+    assert_eq!(read("user/src/user.dream"), format!("use marks.page\n\n{LAID_OUT}"));
+    assert!(read("app/unmarked.dream").contains("f(  1 )") && read("app/nowhere.dream").contains("f(  1 )"));
+    assert!(dream(&root, &["fmt", "--check"]).status.success());
+
+    let text = format!("use pages.page\n\n{CALLS}");
+    for (args, wanted) in [(&["fmt", "-"][..], LAID_OUT), (&["fmt", "-", "--range=5:5"], LAID_OUT), (&["fmt", "-", "--range=1:1"], CALLS)] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).current_dir(root.join("app")).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("use pages.page\n\n{wanted}"), "{args:?}");
+    }
+}

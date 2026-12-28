@@ -1,0 +1,12 @@
+@format
+macro twice(input: Tokens) -> Code {
+    quote { $input }
+}
+
+@format(twice)
+macro once(input: Tokens) -> Code {
+    quote { $input }
+}
+
+@format
+fn main() {}

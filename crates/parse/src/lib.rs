@@ -205,6 +205,13 @@ pub fn parse_body_in_place(ast: &mut Ast, item: ItemId) -> Vec<Diag> {
     diags
 }
 
+pub fn parse_block_as_written(ast: &mut Ast, tokens: &[Token], range: TokenRange) -> Option<ExprId> {
+    let mut p = Parser::new(ast, tokens, range);
+    p.as_written = true;
+    let root = p.block().ok()?;
+    (p.diags.is_empty() && p.at_end()).then_some(root)
+}
+
 pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], position: Option<u32>, f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
     let range = ast.append_made(toks, position);
     let tokens = std::mem::take(&mut ast.tokens);

@@ -1,0 +1,36 @@
+@format
+macro twice(input: Tokens) -> Code {
+    quote {
+        $input
+        $input
+    }
+}
+
+@format
+macro members(input: Tokens) -> Code {
+    quote { $input }
+}
+
+members! {
+    fn first(x: i32) -> i32 {
+        x + 1
+    }
+
+    fn second(x: i32) -> i32 { first(x) * 2 }
+    fn third() -> i32 { 3 }
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0
+    twice! {
+        let step = second(sum)
+        if step > 2 {
+            sum += step
+        } else {
+            sum += third()
+        }
+    }
+    Out.println("{sum}")
+}

@@ -322,7 +322,8 @@ impl<W: Write> Server<W> {
             ("textDocument/formatting" | "textDocument/rangeFormatting", Some(d)) => {
                 let task = Task::Answer { id: id.clone(), kind: Kind::Format, path: d.path.clone(), revision: d.revision, others: Default::default(), answer: None };
                 let range = if method == "textDocument/rangeFormatting" { params.get("range").clone() } else { Json::Null };
-                let input = Json::object([("task", "format".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into()), ("range", range)]);
+                let others = self.documents.values().filter(|o| o.path != d.path && (o.text.contains("macro ") || o.text.contains("pub use "))).map(shown).collect();
+                let input = Json::object([("task", "format".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into()), ("others", Json::List(others)), ("range", range)]);
                 return self.start(task, input);
             }
             ("textDocument/codeAction", Some(d)) => {

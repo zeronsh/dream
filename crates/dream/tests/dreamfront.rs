@@ -108,7 +108,7 @@ fn formatted(id: FileId, sources: &SourceMap) -> Option<String> {
 }
 
 fn formatted_within(id: FileId, sources: &SourceMap, limit: usize) -> Option<String> {
-    is_accepted(id, sources).then(|| dream_fmt::format_within(id, sources.file(id), limit).unwrap_or_else(|_| panic!("{} is refused within {limit} columns", sources.file(id).path.display())).text)
+    is_accepted(id, sources).then(|| dream_fmt::format_with(id, sources.file(id), limit, &[]).unwrap_or_else(|_| panic!("{} is refused within {limit} columns", sources.file(id).path.display())).text)
 }
 
 #[test]
@@ -120,6 +120,31 @@ fn every_file_of_the_repository_reads_alike() {
     answers("tree", &files, tree);
     answers("fmt", &files, formatted);
     answers("fmt-45", &files, |id, sources| formatted_within(id, sources, 45));
+}
+
+#[test]
+fn bodies_of_macros_that_are_ordinary_code_are_laid_out_alike() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bodies");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut names = vec![];
+    for file in dream_files() {
+        let mut text = std::fs::read_to_string(repository().join(&file)).unwrap();
+        let mut sources = SourceMap::default();
+        let id = sources.add(&file, "", &text[..]);
+        let mut called = dream_fmt::called(&dream_parse::parse_file(id, sources.file(id)).0);
+        called.retain(|c| c.len() == 1);
+        if called.is_empty() {
+            continue;
+        }
+        text.extend(called.iter().map(|c| format!("\n@format\nmacro {}(input: Tokens) -> Code {{ input }}\n", c[0])));
+        let path = dir.join(file.replace('/', "_"));
+        std::fs::write(&path, text).unwrap();
+        names.push(path.to_str().unwrap().to_owned());
+    }
+    assert!(names.len() > 60, "{}", names.len());
+    answers("fmt", &names, formatted);
+    answers("fmt-45", &names, |id, sources| formatted_within(id, sources, 45));
 }
 
 struct Random(u64);

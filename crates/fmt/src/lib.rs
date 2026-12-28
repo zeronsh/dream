@@ -1,3 +1,4 @@
+mod bodies;
 mod edits;
 mod layout;
 mod plan;
@@ -7,8 +8,9 @@ mod tests;
 
 use dream_ast::{Ast, Token, TokenKind};
 use dream_base::par::par_map;
-use dream_base::{Diag, FileId, SourceFile, Span};
+use dream_base::{Diag, FileId, SourceFile, Span, Symbol};
 use dream_parse::lexer;
+pub use bodies::{called, laid_out, may_lay_out};
 pub use edits::{Edit, apply, edits};
 use layout::Ends;
 use plan::Region;
@@ -23,19 +25,20 @@ pub struct Formatted {
 }
 
 pub fn format(id: FileId, file: &SourceFile) -> Result<Formatted, Diag> {
-    format_within(id, file, LIMIT)
+    format_with(id, file, LIMIT, &[])
 }
 
-pub fn format_within(id: FileId, file: &SourceFile, limit: usize) -> Result<Formatted, Diag> {
+pub fn format_with(id: FileId, file: &SourceFile, limit: usize, macros: &[Symbol]) -> Result<Formatted, Diag> {
+    let macros = &[macros, &bodies::declared(id, file)].concat()[..];
     let pieces = pieces(file);
-    let whole = || format_piece(id, file, limit).map(|p| Formatted { text: p.text, problems: p.problems });
+    let whole = || format_piece(id, file, limit, macros).map(|p| Formatted { text: p.text, problems: p.problems });
     if pieces.len() < 2 {
         return whole();
     }
     let done = par_map(pieces.len(), 1, |i| {
         let range = pieces[i].clone();
         let base = file.base + range.start as u32;
-        format_piece(id, &SourceFile { path: file.path.clone(), module: file.module.clone(), text: file.text[range].into(), base }, limit)
+        format_piece(id, &SourceFile { path: file.path.clone(), module: file.module.clone(), text: file.text[range].into(), base }, limit, macros)
     });
     let mut out = Formatted { text: String::with_capacity(file.text.len() + file.text.len() / 4), problems: vec![] };
     let mut before: Option<Ends> = None;
@@ -62,13 +65,16 @@ struct Piece {
     problems: Vec<Diag>,
 }
 
-fn format_piece(id: FileId, file: &SourceFile, limit: usize) -> Result<Piece, Diag> {
-    let (ast, problems) = dream_parse::parse_as_written(id, file);
+fn format_piece(id: FileId, file: &SourceFile, limit: usize, macros: &[Symbol]) -> Result<Piece, Diag> {
+    let (mut ast, problems) = dream_parse::parse_as_written(id, file);
     let raw = damaged_regions(&ast, &problems);
-    let plan = plan::plan(&ast, &file.text, file.base, &raw);
+    let bodies = bodies::read(&mut ast, macros);
+    let plan = plan::plan(&ast, &file.text, file.base, &raw, &bodies);
     let (text, ends) = layout::Layout::new(file, &ast.tokens, plan, &raw, limit).run();
-    verify(id, file, &ast, &problems, &text)?;
-    Ok(Piece { text, ends, problems })
+    match verify(id, file, &ast, &problems, &text, macros) {
+        Err(_) if !bodies.is_empty() => format_piece(id, file, limit, &[]),
+        done => done.map(|()| Piece { text, ends, problems }),
+    }
 }
 
 fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
@@ -87,17 +93,19 @@ fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
     out
 }
 
-pub fn format_range(id: FileId, file: &SourceFile, range: Range<usize>) -> Result<Vec<Edit>, Diag> {
-    let formatted = format(id, file)?;
-    let (ast, problems) = dream_parse::parse_as_written(id, file);
+pub fn format_range(id: FileId, file: &SourceFile, range: Range<usize>, macros: &[Symbol]) -> Result<Vec<Edit>, Diag> {
+    let formatted = format_with(id, file, LIMIT, macros)?;
+    let macros = &[macros, &bodies::declared(id, file)].concat()[..];
+    let (mut ast, problems) = dream_parse::parse_as_written(id, file);
+    bodies::read(&mut ast, macros);
     let Some(units) = units_around(&ast, file.base, range.clone()) else { return Ok(vec![]) };
     let mut chosen = edits(&file.text, &formatted.text);
     chosen.retain(|e| e.range.end >= units.start && (e.range.start < units.end || e.range.end <= range.end) && !(e.range.end == units.start && e.range.is_empty()));
-    verify(id, file, &ast, &problems, &apply(&file.text, &chosen))?;
+    verify(id, file, &ast, &problems, &apply(&file.text, &chosen), macros)?;
     Ok(chosen)
 }
 
-fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &str) -> Result<(), Diag> {
+fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &str, macros: &[Symbol]) -> Result<(), Diag> {
     let refusal = |at: usize| {
         let at = ast.tokens.get(at).map_or(Span::NONE, |t| t.span());
         Diag::error("E0999", at, "formatting would change what this means, so the file was left alone")
@@ -113,7 +121,8 @@ fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &st
     for (new, old) in lexed.tokens.iter_mut().zip(&ast.tokens) {
         (new.lo, new.hi) = (old.lo, old.hi);
     }
-    let (again, diags) = dream_parse::parse_lexed(id, lexed, dream_parse::Manner::AsWritten);
+    let (mut again, diags) = dream_parse::parse_lexed(id, lexed, dream_parse::Manner::AsWritten);
+    bodies::read(&mut again, macros);
     if diags.len() == problems.len() && diags.iter().zip(problems).all(|(a, b)| a.code == b.code) && again.same_tree(ast) { Ok(()) } else { Err(refusal(0)) }
 }
 

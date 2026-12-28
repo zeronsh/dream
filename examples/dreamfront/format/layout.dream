@@ -1,3 +1,4 @@
+use format.bodies.MacroBody
 use format.comments.{Comment, comments}
 use format.plan.{
     BLANK, BODY, COMMENT, Form, Group, HARD, ITEM, LABEL, MACRO, NEVER, NONE, OPENS, Plan, QUOTED,
@@ -90,10 +91,10 @@ fn awaits_more(kind: Kind) -> bool {
     }
 }
 
-pub fn lay_out(file: Source, ast: Ast, limit: usize) -> String
+pub fn lay_out(file: Source, ast: Ast, limit: usize, bodies: [MacroBody]) -> String
     needs Alloc
 {
-    let made = plan(ast, file)
+    let made = plan(ast, file, bodies)
     let count = made.groups.len
     var l = Layout {
         text: file.text()

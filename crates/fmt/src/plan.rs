@@ -1,4 +1,5 @@
 use dream_parse::comments::comments;
+use crate::bodies::MacroBody;
 use crate::roles::{Role, Roles, Tokens, is_machine, spaced};
 use dream_ast::TokenKind::*;
 use dream_ast::*;
@@ -96,7 +97,7 @@ fn is_clause(k: TokenKind) -> bool {
     matches!(k, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere)
 }
 
-pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
+pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region], bodies: &[MacroBody]) -> Plan {
     let n = ast.tokens.len();
     let nowhere = Group { kind: Kind::Root, start: 0, end: 0, next: NONE, first: 0, last: 0, hugs: false, moves: false };
     let mut p = Planner {
@@ -138,7 +139,10 @@ pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
     for pat in ast.pats.raw.iter().filter(|p| sound(p.span)) {
         p.pattern(pat);
     }
-    p.breaks(raw);
+    for body in bodies {
+        p.members_of(body.block);
+    }
+    p.breaks(raw, bodies);
     p.plan
 }
 
@@ -239,6 +243,17 @@ impl Planner<'_> {
         if tail.is_some() {
             let at = self.first_of(tail);
             self.own(at, group);
+        }
+    }
+
+    fn members_of(&mut self, block: ExprId) {
+        let ExprKind::Block { stmts, tail } = self.ast.exprs[block].kind else { return };
+        let stmts = &self.ast.stmts[stmts];
+        if tail.is_none() && stmts.iter().all(|s| matches!(s.kind, StmtKind::Item(_))) {
+            for s in stmts {
+                let at = self.at(s.span.lo);
+                self.set(at, flag::ITEM);
+            }
         }
     }
 
@@ -886,7 +901,7 @@ impl Planner<'_> {
         if at > 0 && matches!(self.kind(at - 1), KwMut | KwMove) { at - 1 } else { at }
     }
 
-    fn breaks(&mut self, raw: &[Region]) {
+    fn breaks(&mut self, raw: &[Region], bodies: &[MacroBody]) {
         let (text, base) = (self.text, self.base);
         for r in raw {
             self.set(r.start, flag::RAW | flag::HARD);
@@ -937,7 +952,7 @@ impl Planner<'_> {
                     flags |= flag::HARD;
                 }
             }
-            if t.kind == Bang && self.roles[i] == Role::Plain && toks.get(i + 1).is_some_and(|n| n.kind == LBrace) && !is_kept(i) {
+            if t.kind == Bang && self.roles[i] == Role::Plain && toks.get(i + 1).is_some_and(|n| n.kind == LBrace) && !is_kept(i) && !bodies.iter().any(|b| b.open == i + 1) {
                 self.plan.flags[i + 1] |= flag::MACRO;
             }
             if self.is_tall(t) {

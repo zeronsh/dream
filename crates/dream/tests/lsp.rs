@@ -458,6 +458,18 @@ fn generated_code_is_shown_where_the_macro_writes_it() {
 }
 
 #[test]
+fn the_body_of_a_macro_that_is_marked_is_laid_out() {
+    let mut c = Client::ready("format-macros", "{}");
+    let call = |inside: &str| format!("use pages.page\n\nfn main() {{\n    page! {{\n        {inside}\n    }}\n}}\n");
+    c.open("pages.dream", "@format\npub macro page(input: Tokens) -> Code { input }\n");
+    c.open("main.dream", &call("f(  1 )"));
+    assert_eq!(c.format("main.dream", &call("f(  1 )")), call("f(1)"));
+    c.change("pages.dream", 2, &[(None, "pub macro page(input: Tokens) -> Code { input }\n")]);
+    assert_eq!(c.format("main.dream", &call("f(  1 )")), call("f(  1 )"));
+    c.finish();
+}
+
+#[test]
 fn requests_can_be_cancelled() {
     let mut c = Client::ready("cancel", "{}");
     let large: String = (0..4000).map(|i| format!("fn f{i}(x:u32)->u32{{ x+{i} }}\n")).collect();

@@ -1,0 +1,107 @@
+use diag.{Collected, Diag, Report}
+use source.{Source, Span}
+use symbol.Names
+use syntax.ast.{Ast, ExprId, Item, Path}
+use syntax.items.parse_block
+use syntax.token.{Token, TokenRange}
+
+pub struct MacroBody {
+    open: usize
+    block: ExprId
+}
+
+struct Seen {
+    items: usize = 0
+    exprs: usize = 0
+    types: usize = 0
+    patterns: usize = 0
+}
+
+struct Call {
+    path: Path
+    tokens: TokenRange
+}
+
+pub fn laid_out(file: Source, ast: Ast) -> Vec<String>
+    needs Alloc, Names
+{
+    var names: Vec<String> = []
+    if !file.text().contains("@format") { return names }
+    for item in ast.items.rows {
+        if item.kind is Function(f) && f.flavor is Macro && is_marked(ast, item) {
+            names.push(Names.text(item.name.symbol).to_string())
+        }
+    }
+    names
+}
+
+fn is_marked(ast: Ast, item: Item) -> bool
+    needs Names
+{
+    for a in ast.attributes.of(item.attributes) {
+        if Names.text(a.name.symbol) == "format" { return true }
+    }
+    false
+}
+
+pub fn read_bodies(mut ast: Ast, macros: [String]) -> Vec<MacroBody>
+    needs Alloc, Names
+{
+    var found: Vec<MacroBody> = []
+    if macros.len == 0 { return found }
+    var tokens: Vec<Token> = []
+    swap(mut tokens, mut ast.tokens)
+    var seen = Seen {}
+    loop {
+        let calls = calls_of(ast, mut seen)
+        if calls.is_empty() { break }
+        for call in calls {
+            let name = ast.path_text(call.path)
+            let (open, end) = (call.tokens.start as usize - 1, call.tokens.end as usize + 1)
+            if !macros.contains(name) || end >= tokens.len { continue }
+            var trial = Ast.new(0)
+            if block_of(mut trial, tokens, open, end) is None { continue }
+            if block_of(mut ast, tokens, open, end) is Some(block) {
+                found.push(MacroBody { open, block })
+            }
+        }
+    }
+    swap(mut tokens, mut ast.tokens)
+    found
+}
+
+fn block_of(mut ast: Ast, tokens: [Token], open: usize, end: usize) -> Option<ExprId>
+    needs Alloc, Names
+{
+    var problems: Vec<Diag> = []
+    let block = {
+        provide Report = Collected { into: mut problems }
+        parse_block(mut ast, tokens, open, end)
+    }
+    if problems.is_empty() { block } else { None }
+}
+
+fn calls_of(ast: Ast, mut seen: Seen) -> Vec<Call>
+    needs Alloc
+{
+    var calls: Vec<Call> = []
+    for i in ast.items.rows[seen.items..] {
+        if i.kind is MacroCall { path, tokens } { calls.push(Call { path, tokens }) }
+    }
+    for e in ast.exprs.rows[seen.exprs..] {
+        if e.kind is MacroCall { path, tokens } { calls.push(Call { path, tokens }) }
+    }
+    for t in ast.types.rows[seen.types..] {
+        if t.kind is MacroCall { path, tokens } { calls.push(Call { path, tokens }) }
+    }
+    for p in ast.patterns.rows[seen.patterns..] {
+        if p.kind is MacroCall { path, tokens } { calls.push(Call { path, tokens }) }
+    }
+    seen = Seen {
+        items: ast.items.rows.len
+        exprs: ast.exprs.rows.len
+        types: ast.types.rows.len
+        patterns: ast.patterns.rows.len
+    }
+    calls
+}

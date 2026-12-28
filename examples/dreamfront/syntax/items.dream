@@ -18,10 +18,11 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 25] = [
+pub const ATTRIBUTES: [str; 26] = [
     "case", "inline", "cold", "noinline", "parallel", "overlapping", "elsewhere", "keeps",
     "checked", "ordered", "align", "lends", "packed", "symbol", "folded", "optional", "sampled",
-    "bits", "at_load", "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
+    "bits", "at_load", "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors",
+    "format"
 ]
 
 pub const STD_ATTRIBUTES: [str; 15] = [
@@ -91,6 +92,22 @@ fn parse(tokens: [Token], damaged: Span) -> Ast
     var ast = move ast
     ast.root = move root
     ast
+}
+
+pub fn parse_block(mut ast: Ast, tokens: [Token], open: usize, end: usize) -> Option<ExprId>
+    needs Alloc, Names, Report
+{
+    var p = Parser.new(tokens, Span {})
+    swap(mut p.ast, mut ast)
+    p.end = end
+    p.seek(open)
+    let block = try p.block()
+    let is_whole = p.at_end()
+    swap(mut p.ast, mut ast)
+    match block {
+        Ok(e) if is_whole => Some(e)
+        _ => None
+    }
 }
 
 impl Parser {

@@ -1,4 +1,5 @@
 use arena.{Id, List}
+use format.bodies.MacroBody
 use format.comments.comments
 use format.roles.{Finger, Role, roles_of, spaced}
 use source.{Source, Span}
@@ -107,7 +108,7 @@ fn unwrapped(ast: Ast, e: ExprId) -> ExprId {
     }
 }
 
-pub fn plan(ast: Ast, file: Source) -> Plan
+pub fn plan(ast: Ast, file: Source, bodies: [MacroBody]) -> Plan
     needs Alloc
 {
     let count = ast.tokens.len
@@ -136,7 +137,8 @@ pub fn plan(ast: Ast, file: Source) -> Plan
     for s in ast.statements.rows { p.statement(s) }
     for a in ast.arms.rows { p.value(a.body) }
     for pattern in ast.patterns.rows { p.pattern(pattern) }
-    p.breaks()
+    for body in bodies { p.members_of(body.block) }
+    p.breaks(bodies)
     let Planner { plan: done, .. } = move p
     done
 }
@@ -199,6 +201,13 @@ impl Planner {
         }
         self.set(start, OPENS)
         id
+    }
+
+    fn members_of(mut self, block: ExprId) {
+        let Block { statements, tail } = self.ast.exprs.at(block).kind else { return }
+        let all = self.ast.statements.of(statements)
+        if tail.is_some() || !all.iter().all(|s| s.kind is Local(_)) { return }
+        for s in all { self.set(self.at(s.span.lo), ITEM) }
     }
 
     fn element(mut self, position: u32) -> usize {
@@ -917,7 +926,7 @@ impl Planner {
         }
     }
 
-    fn breaks(mut self)
+    fn breaks(mut self, bodies: [MacroBody])
         needs Alloc
     {
         var end = 0usize
@@ -954,7 +963,11 @@ impl Planner {
                     flags |= HARD
                 }
             }
-            if t.kind == Bang && self.roles[i] == Plain && self.kind(i + 1) == LBrace {
+            if t.kind == Bang &&
+                self.roles[i] == Plain &&
+                self.kind(i + 1) == LBrace &&
+                !bodies.iter().any(|b| b.open == i + 1)
+            {
                 self.set(i + 1, MACRO)
             }
             if self.is_tall(t) { flags |= TALL }

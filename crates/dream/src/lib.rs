@@ -31,6 +31,7 @@ mod interpret;
 pub mod ir_command;
 pub mod library;
 mod live;
+mod laid_out;
 pub mod lsp;
 mod compare;
 mod manage;

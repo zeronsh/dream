@@ -1,4 +1,5 @@
 use diag.{Collected, Diag, Report}
+use format.bodies.{laid_out, read_bodies}
 use format.layout.{LIMIT, lay_out}
 use source.{Source, Sources, Span}
 use symbol.Names
@@ -10,7 +11,7 @@ pub fn format(file: Source, limit: usize = LIMIT) -> Option<String>
     needs Alloc, Names, Report
 {
     var problems: Vec<Diag> = []
-    let ast = {
+    var ast = {
         provide Report = Collected { into: mut problems }
         parse_file(file)
     }
@@ -18,18 +19,15 @@ pub fn format(file: Source, limit: usize = LIMIT) -> Option<String>
         for d in problems { Report.add(d) }
         return None
     }
-    let out = lay_out(file, ast, limit)
-    var copy = Sources.new()
-    copy.add(file.path, file.module, out.clone())
-    let again = {
-        provide Report = Collected { into: mut problems }
-        parse_file_as(copy.files[0], ast.tokens)
+    let macros = laid_out(file, ast)
+    if macros.len > 0 {
+        let bodies = read_bodies(mut ast, macros)
+        let out = lay_out(file, ast, limit, bodies)
+        if changed(file, ast, out, macros) is None { return Some(move out) }
+        ast = parse_file(file)
     }
-    let sound = problems.is_empty() && again.same_tree(ast)
-    let at = match first_change(ast.tokens, again.tokens) {
-        None => if sound { return Some(move out) } else { 0 }
-        Some(i) => i
-    }
+    let out = lay_out(file, ast, limit, [])
+    let Some(at) = changed(file, ast, out, []) else { return Some(move out) }
     let span = if at < ast.tokens.len { ast.tokens[at].span() } else { Span {} }
     Report.add(Diag.error(
         17,
@@ -37,6 +35,21 @@ pub fn format(file: Source, limit: usize = LIMIT) -> Option<String>
         "formatting would change what this means, so the file was left alone".to_string()
     ))
     None
+}
+
+fn changed(file: Source, ast: Ast, out: String, macros: [String]) -> Option<usize>
+    needs Alloc, Names
+{
+    var problems: Vec<Diag> = []
+    var copy = Sources.new()
+    copy.add(file.path, file.module, out.clone())
+    var again = {
+        provide Report = Collected { into: mut problems }
+        parse_file_as(copy.files[0], ast.tokens)
+    }
+    if first_change(ast.tokens, again.tokens) is Some(i) { return Some(i) }
+    read_bodies(mut again, macros)
+    if problems.is_empty() && again.same_tree(ast) { None } else { Some(0) }
 }
 
 fn first_change(before: [Token], after: [Token]) -> Option<usize> {
