@@ -1,6 +1,6 @@
 mod common;
 use common::{functions, strict};
-use common::slices::{Said, generate, made_plainly, plainly, two_places};
+use common::slices::{Said, Use, generate, kernel, made_plainly, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
@@ -236,6 +236,68 @@ fn what_one_question_covers_is_read_at_once_and_nothing_else() {
     println!("{} of {} read all at once", at_once.load(Relaxed), many.load(Relaxed));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_once.load(Relaxed) * 10 > many.load(Relaxed) * 8);
+}
+
+fn asked_after(first: &str, rest: &str) -> String {
+    format!(
+        "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4, v4: ptr nonnull align 4) {{
+b0:
+  v5 = load.i32 v1 + 0 align 4
+  v6 = cmp.ult v0, v5
+  br v6, b1, b5
+b1:
+  v7 = load.i32 v1 + 8 align 4
+  v8 = load.i32 v1 + 16 align 4
+  v9 = zext.i64 v0
+  v10 = addr v2 + v9 * 4 + 0
+  v11 = iconst.i32 1
+  v12 = iconst.i32 2
+{first}  br v13, b3, b2
+b2:
+{rest}  br v20, b3, b4
+b3:
+  store v11, v10 + 0 align 4
+  jump b5
+b4:
+  store v12, v10 + 0 align 4
+  jump b5
+b5:
+  ret
+}}
+"
+    )
+}
+
+#[test]
+fn a_part_of_a_question_that_must_wait_is_asked_after_the_part_before_it() {
+    let reads = "  v14 = addr v3 + v9 * 4 + 0\n  v15 = load.i32 v14 + 0 align 4\n  v20 = cmp.ult v15, v8\n";
+    let divides = "  v14 = udiv v8, v23\n  v20 = cmp.ult v14, v12\n";
+    let adds = "  v14 = armw.add v4, v11 relaxed\n  v20 = cmp.ult v14, v8\n";
+    let sums = "  v14 = add v0, v8\n  v15 = mul v14, v12\n  v16 = xor v15, v7\n  v17 = add v16, v11\n  v18 = xor v17, v8\n  v19 = add v18, v0\n  v20 = cmp.ult v19, v8\n";
+    let behind_the_end = "  v13 = cmp.ule v7, v0\n";
+    let where_nothing_is = "  v21 = iconst.i32 0\n  v22 = iconst.i32 3\n  v23 = and v0, v22\n  v13 = cmp.eq v23, v21\n";
+    let all = [(behind_the_end, reads, Some("b1[")), (where_nothing_is, divides, Some(" / ")), (behind_the_end, adds, Some("atomic_fetch_add")), (behind_the_end, sums, None)];
+    let lists = [(0usize, 5u32), (1, 5), (3, 5), (8, 0), (8, 9), (8, u32::MAX)];
+    let (_, failed) = failures("asked", 24, 24, &|seed| {
+        let ((first, rest, what), (len, limit)) = (all[seed as usize % 4], lists[seed as usize / 4 % 6]);
+        let list: Vec<u8> = (0..len as u32).flat_map(|k| (k * 3 % 7).to_le_bytes()).collect();
+        let k = kernel(&asked_after(first, rest), 8, 4, &[(Use::Own, 4, &[0; 32]), (Use::Read, 4, &list), (Use::Adds, 4, &[0; 4])], &[limit]);
+        let dream_gpu::Code::Text(text) = common::slices::text_of(&k)? else { unreachable!() };
+        let body = &text[text.find("kernel void").unwrap()..];
+        let deep = |l: &str| l.len() - l.trim_start().len();
+        if let Some(what) = what {
+            let at = body.find(what).ok_or_else(|| format!("no {what} in\n{text}"))?;
+            let own = deep(body[body[..at].rfind('\n').unwrap() + 1..].lines().next().unwrap());
+            if !body[..at].lines().any(|l| l.trim_start().starts_with("if (") && !l.contains("(true)") && deep(l) < own) {
+                return Err(format!("{what} waits for no question:\n{text}"));
+            }
+        } else if body.replace("if (true)", "").matches("if (").count() != 1 {
+            return Err(format!("more than one question:\n{text}"));
+        }
+        common::slices::strictly(&k)?;
+        made_plainly(&k, &k).map(|s| matches!(s, Said::Same))
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]

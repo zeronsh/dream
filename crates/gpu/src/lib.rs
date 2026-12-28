@@ -407,7 +407,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
     few::choose_among_few(f);
     capped::cap_before_it_is_whole(f);
     checks::twins(f);
-    checks::either(f, checks::is_cheap);
+    checks::either(f, checks::is_cheap(for_metal));
     if !matches!(to, Target::Text(_)) {
         let mut f = module.bodies[FuncId(0)].take().unwrap();
         grows::ask_before_loops(&module, &mut f);

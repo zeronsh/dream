@@ -166,8 +166,9 @@ pub fn twins(f: &mut Function) {
 
 const CHEAP: usize = 4;
 
-pub fn is_cheap(f: &Function, _: Value, next: Block) -> bool {
-    f.blocks[next].insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= CHEAP
+pub fn is_cheap(for_metal: bool) -> impl Fn(&Function, Value, Block) -> bool {
+    let most = if for_metal { 3 * CHEAP } else { CHEAP };
+    move |f, _, next| f.blocks[next].insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= most
 }
 
 pub fn either(f: &mut Function, may: impl Fn(&Function, Value, Block) -> bool) {
