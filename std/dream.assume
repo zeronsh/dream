@@ -10,6 +10,7 @@ outside std.attached: _tlv_atexit@c
 outside std.attached: asm fill_on_arm 5af4b0ab
 outside std.attached: asm swap_on_arm 54cb11ae
 outside std.attached: attach@
+outside std.attached: call_addr
 outside std.attached: elf_aux_info
 outside std.attached: elf_aux_info@c
 outside std.attached: getauxval
@@ -318,6 +319,7 @@ outside std.sys: proc_pid_rusage
 outside std.sys: pthread_attr_destroy
 outside std.sys: pthread_attr_init
 outside std.sys: pthread_attr_setstack
+outside std.sys: pthread_attr_setstacksize
 outside std.sys: pthread_cpu_number_np
 outside std.sys: pthread_create
 outside std.sys: pthread_detach
@@ -386,6 +388,7 @@ outside std.sys: task_info
 outside std.sys: tcgetattr
 outside std.sys: tcsetattr
 outside std.sys: thr_exit
+outside std.sys: thr_kill
 outside std.sys: thr_self
 outside std.sys: thr_set_name
 outside std.sys: thread_info
@@ -1019,18 +1022,14 @@ std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes(
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)
 std.attached.attach: aligned(known)
-std.attached.attach: inside(ptr_add(block, BESIDE_WORD), 1)
 std.attached.attach: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
-std.attached.attach: inside(ptr_add(block, FIRST_WORD), 1)
 std.attached.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
-std.attached.attach: ready(ptr_add(block, LIBRARY_WORD), 1)
 std.attached.attach: ready(ptr_add(int_to_ptr(known), i), 1)
-std.attached.attach: within(block, BESIDE_WORD)
 std.attached.attach: within(block, FIRST_FREE_WORD + 2 + i)
 std.attached.attach: within(block, FIRST_FREE_WORD + 3 + count)
-std.attached.attach: within(block, FIRST_WORD)
-std.attached.attach: within(block, LIBRARY_WORD)
 std.attached.attach: within(int_to_ptr(known), i)
+std.attached.begin_as_c: mine(int_to_ptr(ptr_to_int(given)), PAGE)
+std.attached.begin_as_c: ready(given, 1)
 std.attached.block_at_rest: aligned(found)
 std.attached.block_at_rest: inside(ptr_add(old, OWN_PLACES_WORD), 1)
 std.attached.block_at_rest: inside(ptr_cast(old), bytes)
@@ -1041,7 +1040,7 @@ std.attached.describe_the_system: inside(ptr_add(block, CPU_FEATURES_WORD), 1)
 std.attached.describe_the_system: inside(ptr_add(block, PAGE_WORD), 1)
 std.attached.describe_the_system: within(block, CPU_FEATURES_WORD)
 std.attached.describe_the_system: within(block, PAGE_WORD)
-std.attached.detach: lasting(block, 256)
+std.attached.detach: lasting(block, ROOM_WORDS)
 std.attached.end_the_rest: aligned(found)
 std.attached.head_of: ready(int_to_ptr(ptr_to_int(block)), 1)
 std.attached.prepare_block: inside(int_to_ptr(own), 1)
@@ -3350,8 +3349,7 @@ std.thread.answer: aligned(at)
 std.thread.bump: aligned(at)
 std.thread.end_later: inside(addr_of(ptr_load(place).3), 1)
 std.thread.end_later: lasting(int_to_ptr(at), 1)
-std.thread.end_of_thread: Room keeps `aligned_to(at, 4096)` when built
-std.thread.end_of_thread: Room keeps `at == 0 || lasting(int_to_ptr(at), ROOM_WORDS)` when built
+std.thread.end_of_thread: aligned(room.at) && lasting(int_to_ptr(room.at), 256)
 std.thread.enter_thread: aligned(arg - GIVEN_WORD * 8)
 std.thread.enter_thread: inside(ptr_add(block, i), 1)
 std.thread.enter_thread: ready(ptr_add(prepared, i), 1)
@@ -3395,6 +3393,7 @@ std.thread.piece: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
 std.thread.piece: ensures lent(result, 1)
 std.thread.pool_at: aligned(at)
 std.thread.pool_at: ensures lasting(result, 1)
+std.thread.room_at: lasting(addr_of(word), 1)
 std.thread.room_kept_at: ensures lasting(result, 1)
 std.thread.run_as_part: alone(own, 1)
 std.thread.run_as_part: ready(given, 1)

@@ -1,16 +1,16 @@
 @trusted
 
 use std.alloc.{clear_shared_cache, empty_cache_of}
-use std.c.dismiss_helpers
 use std.host.give_up_seats
 use std.intrinsics.{
-    addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, in_library, int_to_ptr,
-    on_arm, on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set, thread_ptr, trap
+    addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, call_addr, fn_addr,
+    in_library, int_to_ptr, on_arm, on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set,
+    thread_ptr, trap
 }
-use std.memory.lent
-use std.rt.test_at_work
+use std.memory.{lasting, lent}
+use std.rt.{map_memory, test_at_work, unmap_memory}
 use std.sys
-use std.thread.give_up_threads
+use std.thread.{dismiss_helpers, give_up_threads, start_thread}
 use std.variables.{OWN_PLACES_WORD, drop_places, fill_places, make_places}
 use std.windows
 
@@ -23,10 +23,13 @@ const KERNEL_LIBRARY: usize = 33
 const TIME_KEPT_BY_KERNEL: usize = 22
 const PAGE_SIZE: usize = 6
 const BESIDE_WORD: usize = 27
+const AS_C_WORD: usize = 199
+const CODE_WORD: usize = 197
 const FIRST_WORD: usize = 29
 const LIBRARY_WORD: usize = 163
 const BLOCKS_AT_REST: usize = 4
 const KEPT_AT_REST: usize = 65536
+const PAGE: usize = 4096
 
 foreign let resting: [usize; BLOCKS_AT_REST] = [0; BLOCKS_AT_REST]
 
@@ -57,7 +60,19 @@ foreign "c"
 
 @cold
 @noinline
-fn remember_test() { thread_ptr().add(TEST_WORD).store(test_at_work()) }
+fn furnish() {
+    let block = thread_ptr()
+    block.add(BESIDE_WORD).store(1)
+    if in_library() {
+        block.add(FIRST_WORD).store(block.add(LIBRARY_WORD).load())
+    } else {
+        block.add(TEST_WORD).store(test_at_work())
+        start_others_as_c()
+    }
+}
+
+@only_with(start_thread)
+fn start_others_as_c() { thread_ptr().add(AS_C_WORD).store(fn_addr(start_as_c)) }
 
 @internal
 @lang("c.attach")
@@ -75,9 +90,7 @@ pub fn attach(for_this_call: bool) -> bool {
     }
     if !on_x64() && !on_macos() { describe_the_system(block) }
     let is_short = set_block(Some(block)) & 2 != 0 || for_this_call
-    block.add(BESIDE_WORD).store(1)
-    if !in_library() { remember_test() }
-    if in_library() { block.add(FIRST_WORD).store(block.add(LIBRARY_WORD).load()) }
+    furnish()
     if !is_short { detach_at_end(block) }
     if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }
     is_short
@@ -236,6 +249,23 @@ fn attach_on_windows() {
     if !windows.prepare_thread_of_c(block, release.address()) { trap() }
     if !make_places(block) { trap() }
     block.store(block.address())
+    if in_library() { start_others_as_c() }
+}
+
+fn start_as_c(arg: usize) -> usize {
+    const STACK_BYTES: usize = 8388608
+    let place = map_memory(PAGE)
+    int_to_ptr<[usize; 2]>(place).store([thread_ptr().add(CODE_WORD).load(), arg])
+    let begin: foreign fn(ptr<[usize; 2]>) -> usize = begin_as_c
+    let is_there = sys.start_thread_of_c(begin.address(), place, STACK_BYTES)
+    if !is_there { unmap_memory(place, PAGE) }
+    is_there as usize
+}
+
+foreign fn begin_as_c(given: ptr<[usize; 2]>) -> usize {
+    let [code, arg] = given.load()
+    unmap_memory(given.address(), PAGE)
+    call_addr(code, arg)
 }
 
 fn told_by_libc(kind: usize) -> usize {
@@ -287,13 +317,13 @@ fn variables() -> (usize, usize) {
 }
 
 foreign fn detach(block: ptr<usize>) {
+    dismiss_helpers(block)
+    if !in_library() && !on_windows() { give_up_threads() }
     empty_cache_of(block)
     if on_windows() {
         drop_places(block)
         return windows.forget_thread_of_c(block)
     }
-    dismiss_helpers()
-    if !in_library() { give_up_threads() }
     forget_scratch(block)
     set_block(None)
     let_rest(block)

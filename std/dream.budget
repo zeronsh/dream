@@ -1,6 +1,6 @@
 std.alloc 155
 std.android 2
-std.attached 37
+std.attached 33
 std.bare 47
 std.box 1
 std.btree 94

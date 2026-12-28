@@ -159,6 +159,7 @@ const JOB_OF_WORKERS: usize = 23
 const FIRST_BLOCK: usize = 24
 const START_OF_THREADS: usize = 13
 const CPU_FEATURES: usize = 16
+const FIRST_WORD: usize = 29
 const LIBRARY_WORD: usize = 163
 const RESCUE_WORD: usize = 164
 const UNLOADER: usize = 177
@@ -611,24 +612,27 @@ fn wait_for(handle: usize) {
     windows_call("WaitForSingleObject@kernel32", [handle, 0xffff_ffff])
 }
 
+fn new_thread(code: usize, arg: usize, bytes: usize) -> usize {
+    const ONLY_RESERVED: usize = 0x1_0000
+    windows_call("CreateThread@kernel32", [0, bytes, code, arg, ONLY_RESERVED, 0]) as usize
+}
+
 pub fn start_thread(bytes: usize, block: usize, code: usize, arg: usize) -> bool
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {
-    const ONLY_RESERVED: usize = 0x1_0000
     let words = int_to_ptr<usize>(block)
     let request = words.add(18)
     request.store(block)
     request.add(1).store(code)
     request.add(2).store(arg)
-    let thread = windows_call("CreateThread@kernel32", [
-        0,
-        bytes,
-        words.add(13).load(),
-        request.address(),
-        ONLY_RESERVED,
-        0
-    ])
-    words.add(HANDLE_WORD).store(thread as usize)
+    let thread = new_thread(words.add(13).load(), request.address(), bytes)
+    words.add(HANDLE_WORD).store(thread)
+    thread != 0
+}
+
+pub fn start_thread_of_c(code: usize, arg: usize, bytes: usize) -> bool {
+    let thread = new_thread(code, arg, bytes)
+    if thread != 0 { close(thread) }
     thread != 0
 }
 
@@ -722,6 +726,8 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
     if in_library() {
         block.add(LIBRARY_WORD).store(first.add(LIBRARY_WORD).load())
         block.add(RESCUE_WORD).store(first.add(RESCUE_WORD).load())
+    } else {
+        block.add(FIRST_WORD).store(first.address())
     }
     block.add(1).store(start)
     block.add(2).store(start + size - PAGE)

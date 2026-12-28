@@ -2,11 +2,14 @@ use std.memory.{aligned_to, lasting, lent}
 use std.io.forget_what_is_kept
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, black_box, call_addr, call_code, entered_by_c, fn_addr, in_library,
-    int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of,
-    slice_ptr, thread_ptr
+    atomic_store, atomic_sub, atomic_xchg, black_box, call_addr, call_code, entered_by_c, fn_addr,
+    in_library, int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish,
+    size_of, slice_ptr, thread_ptr
 }
-use std.alloc.{before_a_rest, empty_cache, forget_what_others_kept, share_cache, turn_of_pool}
+use std.alloc.{
+    before_a_rest, empty_cache, empty_cache_of, forget_what_others_kept, leave_cache_in, left_rooms,
+    share_cache, turn_of_pool
+}
 use std.crowd
 use std.crowd.Crowd
 use std.option.Option
@@ -30,6 +33,7 @@ const HELPER_SCRATCH_BYTES: usize = 1048576
 const TEST_WORD: usize = 9
 const SCRATCH_START_WORD: usize = 11
 const MIDDLE_WORD: usize = 4
+const CACHE_WORD: usize = 8
 const INDEX_SHIFT: u32 = usize.BITS - 16
 const POOL_WORD: usize = 14
 const HELPER_WORD: usize = 210
@@ -49,12 +53,19 @@ const MAPPED_WORD: usize = 200
 const ROOM_WORDS: usize = 256
 const KEPT_BYTES: usize = 2048
 const MOST_CORES: usize = 1024
+const HOLDERS_WORD: usize = 198
+const AS_C_WORD: usize = 199
+const CODE_WORD: usize = 197
+const DISMISS_WORD: usize = 196
+const OWN_ROOM_WORD: usize = 195
 const NEXT_WORD: usize = 203
 const ROOMS_WORD: usize = 206
 const ROOMS_COUNT_WORD: usize = 207
 const STACK_SIZE_WORD: usize = 208
 const END_WORD: usize = 209
 const MOST_ROOMS: usize = 16
+const TAKEN_AT_ONCE: usize = 2
+const LOOKED_AT_ONCE: usize = 16
 const WARM_BYTES: usize = 65536
 const MOST_WORKERS: usize = 256
 const SPINS: u32 = 400
@@ -95,12 +106,36 @@ impl Room {
     }
 }
 
+impl Room {
+    @noinline
+    fn unmap_with_cache(self)
+        requires self.at != 0 && aligned_to(self.at, 4096)
+    {
+        empty_cache_of_left(self.words())
+        self.unmap()
+    }
+
+    fn give_up_scratch(self)
+        requires self.at != 0 && aligned_to(self.at, 4096)
+    {
+        let mapped = self.words().add(MAPPED_WORD)
+        let end = mapped.load() + mapped.add(1).load() - sys.guard_bytes()
+        let kept = scratch_beside(self.at) + WARM_BYTES
+        sys.leave_pages(kept, end -| kept)
+    }
+}
+
 @inline
 fn room_kept_at(word: ptr<usize>) -> ptr<Room>
     requires lasting(word, 1)
     ensures lasting(result, 1)
 {
     word.cast<Room>()
+}
+
+fn room_at(at: usize) -> Room {
+    var word = at
+    room_kept_at(addr_of_mut(mut word)).load()
 }
 
 fn stack_for(room: usize) -> usize {
@@ -115,14 +150,15 @@ pub fn tell_its_library(block: ptr<usize>, from: ptr<usize>) {
     }
 }
 
-const CARRIED_WORDS: [usize; 7] = [
+const CARRIED_WORDS: [usize; 8] = [
     TEST_WORD,
     GIVEN_WORD,
     GIVEN_WORD + 1,
     BESIDE_WORD,
     FIRST_WORD,
     TELLER_WORD,
-    PLACES_WORD
+    PLACES_WORD,
+    OWN_ROOM_WORD
 ]
 
 fn enter_thread(arg: usize) -> usize {
@@ -136,8 +172,36 @@ fn enter_thread(arg: usize) -> usize {
     }
     sys.know_its_end(block)
     do_what_was_given(block)
+    dismiss_helpers(block)
     if on_macos() { sys.give_up_signal_stack() }
+    let room = room_kept_at(block.add(OWN_ROOM_WORD)).load()
+    if room.at != 0 { leave_for_good(room) }
     sys.end_thread()
+}
+
+@only_with(start_thread)
+fn leave_for_good(room: Room)
+    requires room.at != 0
+{
+    if atomic_peek(room.words().add(HOLDERS_WORD).cast<u32>()) == 0 { return }
+    if on_windows() {
+        empty_cache()
+    } else {
+        leave_cache_in(room.words())
+        room.give_up_scratch()
+    }
+    let_go(room)
+}
+
+@internal
+@inline
+pub fn dismiss_helpers(block: ptr<usize>)
+    requires lasting(block, ROOM_WORDS)
+{
+    if !on_libc() || on_windows() { return }
+    if block.add(HELPER_WORD).load() == 0 { return }
+    let dismiss = first_block().add(DISMISS_WORD).load()
+    if dismiss != 0 { call_addr(dismiss, 0) }
 }
 
 @inline
@@ -170,10 +234,101 @@ pub fn first_block() -> ptr<usize>
 @raw
 pub fn start_thread(code: usize, arg: usize) -> bool {
     if on_wasm() { refuse_thread() }
-    let room = room_within_limits()
-    if room.at == 0 || !begin_or_end(room, code, arg) { return false }
-    sys.never_wait_for_thread(room.at)
+    if may_end() && in_library() == on_windows() {
+        let start_as_c = first_block().add(AS_C_WORD).load()
+        if start_as_c != 0 {
+            thread_ptr().add(CODE_WORD).store(code)
+            return call_addr(start_as_c, arg) != 0
+        }
+    }
+    if !on_windows() { take_back_left_rooms(left_rooms()) }
+    let room = if on_windows() { room_within_limits() } else { room_or_none() }
+    if room.at == 0 { return false }
+    room.words().add(HOLDERS_WORD).cast<u32>().store(2)
+    if !begin_or_end(room, code, arg) { return false }
+    if on_windows() { windows.forget_thread(room.at) }
+    let_go(room)
     true
+}
+
+@only_with(start_thread)
+fn empty_cache_of_left(block: ptr<usize>)
+    requires lasting(block, 256)
+{
+    empty_cache_of(block)
+}
+
+@noinline
+fn let_go(room: Room)
+    requires room.at != 0
+{
+    if atomic_sub(room.words().add(HOLDERS_WORD).cast<u32>(), 1u32) != 1 { return }
+    if on_windows() { return room.unmap() }
+    let left = left_rooms()
+    take_back_left_rooms(left)
+    if in_library() { remember_to_end_threads() }
+    leave_room(room, left)
+}
+
+fn remember_to_end_threads() {
+    if !may_end() { return }
+    let end = first_block().add(END_WORD)
+    if atomic_peek(end) == 0 { atomic_put(end, fn_addr(end_threads)) }
+}
+
+fn leave_room(room: Room, left: ptr<usize>)
+    requires room.at != 0 && lasting(left, 1)
+{
+    var before = atomic_load(left)
+    loop {
+        room.next().store(room_at(before))
+        let (seen, is_left) = atomic_cas(left, before, room.at)
+        if is_left { break }
+        before = seen
+    }
+}
+
+fn leave_all(first: Room, left: ptr<usize>)
+    requires lasting(left, 1)
+{
+    var all = first
+    while all.at != 0 && !atomic_cas(left, 0usize, all.at).1 {
+        var newer = take_left_rooms(left)
+        while newer.at != 0 {
+            let room = newer
+            newer = room.next().load()
+            room.next().store(all)
+            all = room
+        }
+    }
+}
+
+fn take_left_rooms(left: ptr<usize>) -> Room
+    requires lasting(left, 1)
+{
+    room_at(atomic_xchg(left, 0usize))
+}
+
+@noinline
+fn take_back_left_rooms(left: ptr<usize>)
+    requires lasting(left, 1)
+{
+    if atomic_load(left) == 0 { return }
+    var all = take_left_rooms(left)
+    var (looked_at, taken) = (0usize, 0usize)
+    while all.at != 0 && looked_at < LOOKED_AT_ONCE && taken < TAKEN_AT_ONCE {
+        let room = all
+        all = room.next().load()
+        looked_at += 1
+        if !sys.has_left_its_stack(room.at) {
+            leave_room(room, left)
+            continue
+        }
+        taken += 1
+        sys.wait_for_thread(room.at)
+        keep_or_unmap(room, true)
+    }
+    leave_all(all, left)
 }
 
 @raw
@@ -201,7 +356,7 @@ pub fn start_worker(code: usize, arg: usize) -> usize {
 @internal
 pub fn end_of_thread(block: usize) {
     if block == 0 { return }
-    let room = Room { at: block }
+    let room = room_at(block)
     sys.wait_for_thread(room.at)
     room.unmap()
 }
@@ -317,6 +472,12 @@ fn refuse_thread() -> never {
 fn take_room() -> Room
     ensures result.at != 0
 {
+    let room = room_or_none()
+    if room.at == 0 { refuse_thread() }
+    room
+}
+
+fn room_or_none() -> Room {
     let first = first_block()
     let turn = turn_of_pool()
     take_turn(turn)
@@ -328,22 +489,27 @@ fn take_room() -> Room
         atomic_put(count, count.load() - 1)
     }
     end_turn(turn)
-    if room.at == 0 {
-        let fresh = room_within_limits()
-        if fresh.at == 0 { refuse_thread() }
-        return fresh
-    }
+    if room.at == 0 { return room_within_limits() }
     let block = room.words()
     let (stack_bytes, scratch_bytes) = (
         block.add(STACK_SIZE_WORD).load(),
         block.add(STACK_SIZE_WORD + 1).load()
     )
+    let cache = block.add(CACHE_WORD).load()
     for i in 0..KEPT_BYTES / 8 { block.add(i).store(0) }
+    block.add(CACHE_WORD).store(cache)
     furnish(room, stack_bytes, scratch_bytes)
     room
 }
 
 fn give_room(room: Room)
+    requires room.at != 0
+{
+    remember_to_end_threads()
+    keep_or_unmap(room, false)
+}
+
+fn keep_or_unmap(room: Room, is_swept: bool)
     requires room.at != 0
 {
     let (block, block_at) = (room.words(), room.at)
@@ -353,7 +519,7 @@ fn give_room(room: Room)
     let turn = turn_of_pool()
     let count = first.add(ROOMS_COUNT_WORD)
     if atomic_peek(count) >= MOST_ROOMS {
-        room.unmap()
+        room.unmap_with_cache()
         return
     }
     let guard = sys.guard_bytes()
@@ -363,14 +529,13 @@ fn give_room(room: Room)
     if !on_windows() && kept == scratch + WARM_BYTES {
         sys.forget_pages(stack, block_at - WARM_BYTES - stack)
     }
-    sys.leave_pages(kept, base + total - guard -| kept)
+    if !is_swept { sys.leave_pages(kept, base + total - guard -| kept) }
     if on_windows() && !sys.guard(block.add(MIDDLE_WORD).load() - guard, guard) {
-        room.unmap()
+        room.unmap_with_cache()
         return
     }
     take_turn(turn)
     let rooms = room_kept_at(first.add(ROOMS_WORD))
-    first.add(END_WORD).store(fn_addr(end_threads))
     room.next().store(rooms.load())
     rooms.store(room)
     atomic_put(count, count.load() + 1)
@@ -384,18 +549,29 @@ pub fn give_up_threads() {
     if end != 0 { call_addr(end, 0) }
 }
 
+@only_with(start_thread)
+fn unmap_left_rooms() { unmap_rooms(take_left_rooms(left_rooms()), true) }
+
+@noinline
+fn unmap_rooms(first: Room, wait: bool) {
+    var all = first
+    while all.at != 0 {
+        let room = all
+        all = room.next().load()
+        if wait { sys.wait_for_thread(room.at) }
+        room.unmap_with_cache()
+    }
+}
+
 fn end_threads(_: usize) -> usize {
     let first = first_block()
     if in_library() || is_at_rest(first) { give_up_pool(first) }
+    if in_library() && !on_windows() { unmap_left_rooms() }
     let rooms = room_kept_at(first.add(ROOMS_WORD))
-    var next = rooms.load()
+    let all = rooms.load()
     rooms.store(Room {})
     first.add(ROOMS_COUNT_WORD).store(0)
-    while next.at != 0 {
-        let room = next
-        next = room.next().load()
-        room.unmap()
-    }
+    unmap_rooms(all, false)
     0
 }
 
@@ -423,6 +599,7 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     for word in INHERITED { block.add(word).store(thread_ptr().add(word).load()) }
     tell_its_library(block, thread_ptr())
     block.add(FIRST_WORD).store(first_block().address())
+    room_kept_at(block.add(OWN_ROOM_WORD)).store(room)
     block.add(MAPPED_WORD).store(base)
     block.add(STACK_SIZE_WORD).store(stack_bytes)
     block.add(STACK_SIZE_WORD + 1).store(scratch_bytes)
@@ -749,7 +926,7 @@ fn shared_pool() -> usize {
     let turn = turn_of_pool()
     take_turn(turn)
     if !has_threads(word) {
-        first_block().add(END_WORD).store(fn_addr(end_threads))
+        remember_to_end_threads()
         word.store(new_pool())
     }
     let at = word.load()
@@ -792,9 +969,9 @@ fn start_for_pool(p: ptr<Pool>, i: usize) -> bool
     requires lasting(p, 1)
 {
     let arg = p.address() | i << INDEX_SHIFT
-    if !may_end() { return start_thread(fn_addr(work), arg) }
     let room = room_within_limits()
     if room.at == 0 || !begin_or_end(room, fn_addr(work), arg) { return false }
+    if !may_end() { return true }
     room.next().store(p.peek().first)
     addr_of(p.place().first).store(room)
     true
@@ -1386,6 +1563,18 @@ test "all orders of rooms that are taken and given back" {
             give_room(mine)
             give_room(take_room())
         })
+    })
+}
+
+test "all orders of threads that nobody waits for" {
+    orders.every_order(|| {
+        for _ in 0..2 {
+            var memory = [0u32, 1]
+            let place = addr_of_mut(mut memory).cast<u32>()
+            expect start_thread(fn_addr(bump), place.address())
+            while atomic_load(place.add(1)) != 0 { futex_wait(place.add(1), 1) }
+            expect place.load() == 42
+        }
     })
 }
 

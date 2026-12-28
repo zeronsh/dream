@@ -119,6 +119,7 @@ const GIVEN_SLOT: usize = 80
 const TURN_SLOT: usize = 160
 const BOOK_SLOT: usize = 168
 const POOL_TURN_SLOT: usize = 176
+const LEFT_ROOMS_SLOT: usize = 184
 const UNUSED_SLOT: usize = 16
 const LEAST_TOLD: usize = 1048576
 const SIZES_UP: usize = 4
@@ -1730,7 +1731,14 @@ fn cache_or_new() -> Cache
 pub fn share_cache() {
     if on_wasm() || on_bare() { return }
     let shared = first_block().add(SHARED_CACHE_WORD)
-    if atomic_load(shared) != 0 { return }
+    if atomic_load(shared) == 0 { make_shared_cache(shared) }
+}
+
+@cold
+@noinline
+fn make_shared_cache(shared: ptr<usize>)
+    requires lasting(shared, 1)
+{
     if on_cores() {
         let own = cache_or_new().at
         sys.wipe_on_fork(own, CACHE_BYTES)
@@ -1756,6 +1764,16 @@ pub fn turn_of_pool() -> ptr<u32>
     let shared = cache_in(first.add(SHARED_CACHE_WORD))
     if shared.at == 0 { return first.add(POOL_TURN_WORD).cast<u32>() }
     shared.slot<u32>(POOL_TURN_SLOT)
+}
+
+@internal
+pub fn left_rooms() -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    share_cache()
+    let shared = cache_in(first_block().add(SHARED_CACHE_WORD))
+    if shared.at == 0 { panic("rooms are left only beside other threads") }
+    shared.slot<usize>(LEFT_ROOMS_SLOT)
 }
 
 @internal
@@ -2174,6 +2192,18 @@ fn looks_at_all_orders() -> bool {
 pub fn empty_cache() {
     if !looks_at_all_orders() { leave_arenas() }
     empty_cache_of(thread_ptr())
+}
+
+@internal
+pub fn leave_cache_in(room: ptr<usize>)
+    requires lasting(room, 256)
+{
+    if !looks_at_all_orders() { leave_arenas() }
+    let own = cache_here()
+    if own.at == 0 { return }
+    if on_cores() || own.counts().peek().kept > FIRST_CHUNK { return empty_cache_of(thread_ptr()) }
+    tell_of_rest(own)
+    room.add(CACHE_WORD).store(own.at)
 }
 
 @internal

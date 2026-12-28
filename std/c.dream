@@ -17,7 +17,7 @@ use std.task.{
     call_on_helper, is_alone, on_own_stack, put_scratch_apart, stands_on_own_stack,
     take_scratch_back, uses_scratch, wait_through
 }
-use std.thread.start_thread
+use std.thread.{first_block, start_thread}
 use std.traits.Eq
 use std.utf16.from_wide
 use std.windows
@@ -474,6 +474,7 @@ pub fn last_win_error() -> WinError { WinError { code: windows.last_error_of_c()
 
 const TEST_WORD: usize = 9
 const HELPER_WORD: usize = 210
+const DISMISS_WORD: usize = 196
 const TOO_DEEP: usize = usize.MAX
 
 @internal
@@ -616,6 +617,7 @@ fn new_helper() -> usize
     }
     let helper = int_to_ptr<Helper>(memory as usize)
     sys.wipe_on_fork(helper.address(), 4096)
+    first_block().add(DISMISS_WORD).store(fn_addr(dismiss_helpers))
     addr_of(helper.place().is_there).store(1)
     addr_of(helper.place().counter).store(counter as usize)
     addr_of(helper.place().bell).store(bell as usize)
@@ -652,8 +654,7 @@ fn help(at: usize) -> usize
     0
 }
 
-@internal
-pub fn dismiss_helpers() {
+fn dismiss_helpers(_: usize) -> usize {
     var at = helper_that_is_there()
     while at != 0
         invariant at == 0 || lasting(int_to_ptr<Helper>(at), 1)
@@ -665,4 +666,5 @@ pub fn dismiss_helpers() {
         atomic_add(turn, 1u32)
         futex_wake(turn, 1)
     }
+    0
 }

@@ -1553,30 +1553,9 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
         request.store(block)
         request.add(1).store(code)
         request.add(2).store(arg)
-        var attributes = [0usize; 8]
-        let about = addr_of_mut(mut attributes).address()
-        var id = [0usize]
-        c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
-        c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
-        const KEPT_BY_THE_C_LIBRARY: u64 = 0x3_8000_0000
-        let theirs = if on_macos() {
-            0
-        } else {
-            change_blocked(ADDED, sent_from_outside() & ~KEPT_BY_THE_C_LIBRARY)
-        }
-        let result = c_call(
-            "pthread_create",
-            addr_of_mut(mut id).address(),
-            about,
-            starter,
-            request.address(),
-            0,
-            0
-        )
-        if !on_macos() { change_blocked(EXACTLY, theirs) }
-        c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
-        words.add(23).store(id[0])
-        result as i32 == 0
+        let (is_there, thread) = start_with_c(starter, request.address(), stack, block - stack)
+        words.add(23).store(thread)
+        is_there
     } else {
         let top = int_to_ptr<usize>(block - 64)
         top.store(code)
@@ -1588,6 +1567,35 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
         change_blocked(EXACTLY, before)
         thread > 0
     }
+}
+
+fn start_with_c(code: usize, arg: usize, stack: usize, bytes: usize) -> (bool, usize) {
+    var attributes = [0usize; 8]
+    let about = addr_of_mut(mut attributes).address()
+    var id = [0usize]
+    c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
+    if stack == 0 {
+        c_call("pthread_attr_setstacksize", about, bytes, 0, 0, 0, 0)
+    } else {
+        c_call("pthread_attr_setstack", about, stack, bytes, 0, 0, 0)
+    }
+    const KEPT_BY_THE_C_LIBRARY: u64 = 0x3_8000_0000
+    let theirs = if on_macos() {
+        0
+    } else {
+        change_blocked(ADDED, sent_from_outside() & ~KEPT_BY_THE_C_LIBRARY)
+    }
+    let result = c_call("pthread_create", addr_of_mut(mut id).address(), about, code, arg, 0, 0)
+    if !on_macos() { change_blocked(EXACTLY, theirs) }
+    c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
+    (result as i32 == 0, id[0])
+}
+
+pub fn start_thread_of_c(code: usize, arg: usize, bytes: usize) -> bool {
+    if on_windows() { return windows.start_thread_of_c(code, arg, bytes) }
+    let (is_there, thread) = start_with_c(code, arg, 0, bytes)
+    if is_there { c_call("pthread_detach", thread, 0, 0, 0, 0, 0) }
+    is_there
 }
 
 const ADDED: usize = 0
@@ -2119,13 +2127,17 @@ pub fn stop_waiting_for_end(timer: usize) {
     }
 }
 
-pub fn never_wait_for_thread(block: usize)
+pub fn has_left_its_stack(block: usize) -> bool
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {
-    if on_windows() { return windows.forget_thread(block) }
-    if on_macos() || on_libc() {
-        c_call("pthread_detach", int_to_ptr<usize>(block).add(23).load(), 0, 0, 0, 0, 0)
+    let words = int_to_ptr<usize>(block)
+    if on_macos() { return is_gone_on_macos(words.add(THREAD_OF_KERNEL_WORD).load()) }
+    if on_libc() {
+        let thread = words.add(THREAD_OF_KERNEL_WORD).load()
+        if on_freebsd() { return c_call("thr_kill", thread, 0, 0, 0, 0, 0) as i32 != 0 }
+        return linux(234, process_id() as usize, thread, 0, 0, 0, 0) < 0
     }
+    (atomic_load(words.add(17).cast<u32>()) != 0) == on_freebsd()
 }
 
 const THREAD_OF_KERNEL_WORD: usize = 20
@@ -2134,21 +2146,27 @@ const THREAD_OF_KERNEL_WORD: usize = 20
 pub fn know_its_end(block: ptr<usize>)
     requires lasting(block, 256)
 {
-    if !on_macos() { return }
-    let me = c_call("mach_thread_self", 0, 0, 0, 0, 0, 0) as u32 as usize
+    if on_windows() || !on_macos() && !on_libc() { return }
+    let me = if on_macos() {
+        c_call("mach_thread_self", 0, 0, 0, 0, 0, 0) as u32 as usize
+    } else if on_freebsd() {
+        number_of_thread()
+    } else {
+        linux(186, 0, 0, 0, 0, 0, 0) as usize
+    }
     block.add(THREAD_OF_KERNEL_WORD).store(me)
 }
 
-fn wait_until_it_left_its_stack(thread: usize) {
+fn is_gone_on_macos(thread: usize) -> bool {
     const BASIC: usize = 3
     var about = [0u32; 16]
-    let into = addr_of_mut(mut about).address()
-    loop {
-        var words = [10u32, 0]
-        let count = addr_of_mut(mut words).address()
-        if c_call("thread_info", thread, BASIC, into, count, 0, 0) as i32 != 0 { break }
-        give_way()
-    }
+    var words = [10u32, 0]
+    let (into, count) = (addr_of_mut(mut about).address(), addr_of_mut(mut words).address())
+    c_call("thread_info", thread, BASIC, into, count, 0, 0) as i32 != 0
+}
+
+fn wait_until_it_left_its_stack(thread: usize) {
+    while !is_gone_on_macos(thread) { give_way() }
     let task = c_call("mach_task_self", 0, 0, 0, 0, 0, 0) as u32 as usize
     c_call("mach_port_deallocate", task, thread, 0, 0, 0, 0)
 }

@@ -1302,6 +1302,7 @@ fn serve(at: usize) -> usize
     if f.peek().is_virtual { work_by_chance(w, f) }
     work(w, f)
     block.add(CACHE_WORD).store(w.peek().cache)
+    if on_libc() { block.add(HELPER_WORD).store(w.peek().helpers) }
     block.add(WORKER_WORD).store(0)
     block.add(LOOP_WORD).store(0)
     empty_cache()

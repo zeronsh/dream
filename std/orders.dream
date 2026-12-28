@@ -2202,10 +2202,12 @@ pub fn sys_wait_for_thread(block: usize)
 }
 
 @internal
-pub fn sys_never_wait_for_thread(block: usize)
+pub fn sys_has_left_its_stack(block: usize) -> bool
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {
-    if !is_active() { sys.never_wait_for_thread(block) }
+    if !is_active() { return sys.has_left_its_stack(block) }
+    let e = engine()
+    choose(e, slot_of(e), 2) == 1
 }
 
 @internal
@@ -2492,7 +2494,7 @@ fn hooks() -> [usize; 48] {
         fn_addr(sys_start_thread),
         fn_addr(sys_end_thread),
         fn_addr(sys_wait_for_thread),
-        fn_addr(sys_never_wait_for_thread),
+        fn_addr(sys_has_left_its_stack),
         fn_addr(sys_set_signal_stack),
         fn_addr(sys_name_thread),
         fn_addr(sys_stay_on),

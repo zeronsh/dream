@@ -1,0 +1,62 @@
+@trusted
+
+use std.c.{Foreign, Outside}
+use std.intrinsics.{addr_of_mut, atomic_add, atomic_load, fn_addr}
+use std.sync.{futex_wait, futex_wake}
+use std.task.TaskIo
+use std.thread.{start_beside, threads}
+
+type ThreadId = u64
+
+foreign let ended: u32 = 0
+
+foreign "c" {
+    fn usleep(micros: u32) -> i32
+        needs Io
+
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+
+    fn pthread_join(thread: ThreadId, result: ptr<ptr<u32>>?) -> i32
+        needs Io
+}
+
+fn work(n: usize) -> usize {
+    provide Alloc = Heap {}
+    provide Foreign = Outside {}
+    provide Io = TaskIo.new()
+    let task = Io.spawn(|| usleep(2000))
+    usleep(1000)
+    let slept = Io.wait(move task)
+    let words = (0..20u32).map(|i| "{i} of thread {n}").collect()
+    var all = 0u32
+    threads(|mut t| { t.start(|| { all = words.len as u32 / 20 }) })
+    atomic_add(ended(), if slept == 0 { all } else { 0 })
+    futex_wake(ended(), 1)
+    0
+}
+
+foreign fn starts(started: ptr<u32>) -> ptr<u32> {
+    for n in 0..3usize { if start_beside(fn_addr(work), n) { started.store(started.load() + 1) } }
+    started
+}
+
+fn main()
+    needs Out, Foreign, Io
+{
+    var started = 0u32
+    for _ in 0..1_500 {
+        let (_, t) = pthread_create(None, starts, addr_of_mut(mut started))
+        pthread_join(t, None)
+    }
+    loop {
+        let now = atomic_load(ended())
+        if now >= started { break }
+        futex_wait(ended(), now)
+    }
+    Out.println("{started} started, {atomic_load(ended())} ended")
+}

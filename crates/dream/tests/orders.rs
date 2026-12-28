@@ -139,7 +139,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/lock", "", 5, 8_000_000),
         ("std/crew", "", 1, 8_000_000),
         ("std/cells", "", 1, 8_000_000),
-        ("std/thread", "", 5, 8_000_000),
+        ("std/thread", "", 6, 8_000_000),
         ("packages/walk/src/walk", "", 2, 8_000_000),
         ("std/task", "", 3, 8_000_000),
     ];
@@ -160,7 +160,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 37] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 38] = [
     (
         "std/alloc",
         "all orders of two threads that give blocks back",
@@ -208,6 +208,13 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 37] = [
         "rooms that are taken and given back",
         "atomic_put(count, count.load() - 1)",
         "count.store(count.load() - 1)",
+        "nothing orders the two",
+    ),
+    (
+        "std/thread",
+        "threads that nobody waits for",
+        "atomic_peek(room.words().add(HOLDERS_WORD).cast<u32>())",
+        "room.words().add(HOLDERS_WORD).load()",
         "nothing orders the two",
     ),
     (

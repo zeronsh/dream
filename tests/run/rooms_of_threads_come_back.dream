@@ -1,0 +1,76 @@
+@trusted
+
+use std.intrinsics.{atomic_add, atomic_load, atomic_store, fn_addr}
+use std.sync.{Atomic, futex_wait, futex_wake}
+use std.thread.{start_beside, threads}
+
+foreign let ended: u32 = 0
+
+foreign let gate: u32 = 0
+
+fn work(_: usize) -> usize {
+    provide Alloc = Heap {}
+    let words = (0..20u32).map(|i| "{i} of a thread").collect()
+    futex_wait(gate(), 0)
+    atomic_add(ended(), words.len as u32 / 20)
+    futex_wake(ended(), 1_000_000)
+    0
+}
+
+fn wait_for(wanted: u32) {
+    loop {
+        let now = atomic_load(ended())
+        if now >= wanted { break }
+        futex_wait(ended(), now)
+    }
+}
+
+fn one_after_another(all: u32) -> u32 {
+    atomic_store(gate(), 1u32)
+    let before = atomic_load(ended())
+    for i in 0..all {
+        if !start_beside(fn_addr(work), 0) { return i }
+        wait_for(before + i + 1)
+    }
+    all
+}
+
+fn at_once(rounds: u32, each: u32) -> u32 {
+    let before = atomic_load(ended())
+    for round in 0..rounds {
+        atomic_store(gate(), 0u32)
+        for i in 0..each {
+            if !start_beside(fn_addr(work), 0) { return round * each + i }
+        }
+        atomic_store(gate(), 1u32)
+        futex_wake(gate(), 1_000_000)
+        wait_for(before + (round + 1) * each)
+    }
+    rounds * each
+}
+
+fn from_several(starters: u32, each: u32) -> u32 {
+    atomic_store(gate(), 1u32)
+    let before = atomic_load(ended())
+    threads(|mut t| {
+        for _ in 0..starters {
+            t.start(|| {
+                for i in 0..each {
+                    if !start_beside(fn_addr(work), 0) { return }
+                    if i % 16 == 15 { wait_for(before + i) }
+                }
+            })
+        }
+    })
+    wait_for(before + starters * each)
+    atomic_load(ended()) - before
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let more = if args.at(1) is Some(n) { n.to_u32() else { 1 } } else { 1 }
+    Out.println("{one_after_another(11_000 * more) / more} threads one after another")
+    Out.println("{at_once(15 * more, 200) / more} threads, 200 at once")
+    Out.println("{from_several(4, 750 * more) / more} threads, started by four")
+}

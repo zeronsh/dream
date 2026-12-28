@@ -1,0 +1,64 @@
+@trusted
+
+use std.c.{Foreign, Outside}
+use std.intrinsics.{addr_of_mut, atomic_add, atomic_load, fn_addr}
+use std.sync.{futex_wait, futex_wake}
+use std.thread.{start_beside, threads}
+
+foreign let ended: u32 = 0
+
+foreign "kernel32" {
+    type Handle
+
+    fn Sleep(millis: u32)
+
+    fn CreateThread(
+        security: ptr<u8>?,
+        stack: usize,
+        start: foreign fn(ptr<u32>) -> u32,
+        given: ptr<u32>,
+        flags: u32,
+        out number: u32
+    ) -> ptr<Handle>?
+
+    fn WaitForSingleObject(handle: ptr<Handle>, millis: u32) -> u32
+        needs Io
+
+    fn CloseHandle(handle: ptr<Handle>) -> i32
+}
+
+fn work(n: usize) -> usize {
+    provide Alloc = Heap {}
+    provide Foreign = Outside {}
+    Sleep(2)
+    let words = (0..20u32).map(|i| "{i} of thread {n}").collect()
+    var all = 0u32
+    threads(|mut t| { t.start(|| { all = words.len as u32 / 20 }) })
+    atomic_add(ended(), all)
+    futex_wake(ended(), 1)
+    0
+}
+
+foreign fn starts(started: ptr<u32>) -> u32 {
+    for n in 0..3usize { if start_beside(fn_addr(work), n) { started.store(started.load() + 1) } }
+    0
+}
+
+fn main()
+    needs Out, Foreign, Io
+{
+    var started = 0u32
+    for _ in 0..1_500 {
+        let Some(t) = CreateThread(None, 0, starts, addr_of_mut(mut started), 0).0 else {
+            panic("no thread")
+        }
+        WaitForSingleObject(t, 0xffff_ffff)
+        CloseHandle(t)
+    }
+    loop {
+        let now = atomic_load(ended())
+        if now >= started { break }
+        futex_wait(ended(), now)
+    }
+    Out.println("{started} started, {atomic_load(ended())} ended")
+}
