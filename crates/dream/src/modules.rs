@@ -23,11 +23,15 @@ pub struct Embedded {
 
 include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
 
-pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
-    let name = embedded.strip_prefix("std").ok()?;
+pub fn folder_on_disk() -> Option<PathBuf> {
     let mut h = StableHasher::default();
     MODULES.iter().for_each(|m| _ = h.str(m.path).str(m.text));
-    let directory = cache_directory()?.join(format!("std-{:?}", h.finish()));
+    Some(cache_directory()?.join(format!("std-{:?}", h.finish())))
+}
+
+pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
+    let name = embedded.strip_prefix("std").ok()?;
+    let directory = folder_on_disk()?;
     if !directory.is_dir() {
         let new = directory.with_extension(std::process::id().to_string());
         for m in MODULES {

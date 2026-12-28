@@ -650,7 +650,7 @@ fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
         };
         build(&[]);
         let (alone, keeps) = (build(&["--no-cache"]), build(&[]));
-        assert!(directory.join(".dream").is_dir(), "{how:?} keeps no state");
+        assert!(directory.join(".dream/of_user/dream/states").is_dir(), "{how:?} keeps no state");
         assert!(keeps < alone * 2, "{how:?} touches {keeps} pages when it keeps its state and {alone} when it does not");
         println!("{how:?}: {keeps} pages touched, {alone} without a state");
     }

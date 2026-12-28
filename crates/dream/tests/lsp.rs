@@ -259,10 +259,11 @@ fn what_the_editor_saw_first_can_be_run() {
     c.change("a.dream", 2, &[(None, &text.replace("seen", "changed"))]);
     assert!(c.codes("a.dream", 2).is_empty());
     let (root, began) = (c.root.clone(), std::time::Instant::now());
-    while !root.join(".dream").exists() && began.elapsed().as_secs() < 20 {
+    let is_kept = || std::fs::read_dir(root.join("cache/dream/states")).is_ok_and(|mut d| d.any(|f| f.unwrap().path().join("editor").exists()));
+    while !is_kept() && began.elapsed().as_secs() < 20 {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(root.join(".dream").exists());
+    assert!(is_kept());
     c.finish();
     let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&root).env("XDG_CACHE_HOME", root.join("cache")).output().unwrap();
     assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), String::from_utf8_lossy(&o.stderr).as_ref()), ("seen\n", ""));
@@ -975,8 +976,8 @@ fn chosen(c: &mut Client, name: &str, text: &str, place: usize) -> Vec<String> {
 }
 
 fn wait_for_a_state(c: &mut Client, name: &str) {
-    let states = c.root.join(".dream").join("editor");
-    let is_there = || std::fs::read_dir(&states).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("state-") && !e.file_name().to_string_lossy().ends_with(".next") && e.metadata().is_ok_and(|m| m.len() > 0));
+    let states = c.root.join("cache/dream/states");
+    let is_there = || std::fs::read_dir(&states).into_iter().flatten().flatten().flat_map(|e| std::fs::read_dir(e.path().join("editor"))).flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("state-") && e.path().extension().is_none() && e.metadata().is_ok_and(|m| m.len() > 0));
     let began = std::time::Instant::now();
     while !is_there() {
         assert!(began.elapsed() < Duration::from_secs(60), "no state in {}: {:?}", states.display(), c.pending);

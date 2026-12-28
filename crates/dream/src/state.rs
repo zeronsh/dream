@@ -1,3 +1,4 @@
+use crate::cached::{STATE, make_room};
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
 use crate::foreign;
@@ -8,7 +9,7 @@ use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
-use dream_base::system::{FORKS, Facts};
+use dream_base::system::{FORKS, Facts, is_own, own_files};
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
 use dream_link::Pieces;
@@ -19,7 +20,7 @@ use dream_x64::obj::Code;
 use std::fs::File;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
 pub struct Found {
@@ -228,28 +229,13 @@ impl State {
 }
 
 const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
-const PREFIX: &str = "state-";
-const OTHER_STATES: usize = 15;
-const MOST_BYTES: u64 = 512 << 20;
+const USED_AGAIN: Duration = Duration::from_secs(60 * 60);
 const NEXT: &str = "next";
 const TIGHTER: &str = "tighter";
 const WORTH_WAITING_FOR: u32 = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const MANY_ITEMS: usize = 1;
 const MANY_BYTES: usize = 64 << 10;
-
-fn forget_old_states(directory: &Path, except: &Path) {
-    let states = std::fs::read_dir(directory).into_iter().flatten().flatten().filter(|e| e.file_name().as_encoded_bytes().starts_with(PREFIX.as_bytes()));
-    let mut states: Vec<_> = states.filter_map(|e| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, e.path(), m.len())))).filter(|s| s.1 != except).collect();
-    states.sort();
-    let mut left = MOST_BYTES.saturating_sub(std::fs::metadata(except).map_or(0, |m| m.len()));
-    for (i, (_, path, len)) in states.into_iter().rev().enumerate() {
-        left = left.saturating_sub(len);
-        if i >= OTHER_STATES || left == 0 {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
 
 pub enum Loading {
     Nothing,
@@ -273,7 +259,7 @@ impl Drop for First {
 impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
-        Some(Place { path: directory.join(format!("{PREFIX}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
+        Some(Place { path: directory.join(format!("{STATE}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
     }
 
     pub fn is_taken(&self) -> bool {
@@ -283,8 +269,11 @@ impl Place {
     pub fn load(&self, restart: Restart) -> Loading {
         let _ = std::fs::remove_file(self.tighter());
         let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
-        if file.lock_shared().is_err() {
+        if file.lock_shared().is_err() || !is_own(&file) {
             return Loading::Nothing;
+        }
+        if file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|unused| unused > USED_AGAIN)) {
+            let _ = file.set_modified(SystemTime::now());
         }
         match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
             Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
@@ -297,7 +286,6 @@ impl Place {
         let directory = self.path.parent().expect("a state lies in a directory");
         let _ = std::fs::create_dir_all(directory);
         let _ = std::fs::remove_file(&self.path);
-        forget_old_states(directory, &self.path);
     }
 
     pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
@@ -312,7 +300,7 @@ impl Place {
             }
             return;
         }
-        let Ok(file) = File::options().read(true).write(true).create_new(true).open(&self.path) else { return };
+        let Ok(file) = own_files().read(true).write(true).create_new(true).open(&self.path) else { return };
         if file.lock().is_err() {
             return;
         }
@@ -326,9 +314,9 @@ impl Place {
     fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> bool {
         state.settle();
         dream_base::alloc::wipe_freed();
+        make_room(path);
         match kept::write_state(file, &self.belongs, &raw const *state as usize) {
             Ok(written) => {
-                forget_old_states(path.parent().unwrap_or(Path::new(".")), path);
                 if path == self.path {
                     let _ = file.unlock();
                 }
@@ -357,7 +345,7 @@ impl Place {
         dream_base::system::give_way();
         let tighter = self.tighter();
         let _ = std::fs::remove_file(&tighter);
-        let Ok(new) = File::options().read(true).write(true).create_new(true).open(&tighter) else { return };
+        let Ok(new) = own_files().read(true).write(true).create_new(true).open(&tighter) else { return };
         let is_wanted = || Facts::of_file(&new).is_ok_and(|n| n.links > 0);
         let is_current = || Facts::of(&self.path).is_ok_and(|now| Facts::of_file(file).is_ok_and(|f| (f.device, f.inode) == (now.device, now.inode)));
         let is_written = kept::write_tighter(file, &new, &self.belongs, &is_wanted).is_ok();
@@ -379,7 +367,7 @@ impl Place {
     }
 
     pub fn reserve_next(&self) -> Option<File> {
-        let file = File::options().read(true).write(true).create(true).truncate(false).open(self.next()).ok()?;
+        let file = own_files().read(true).write(true).create(true).truncate(false).open(self.next()).ok()?;
         file.try_lock().is_ok().then_some(file)
     }
 

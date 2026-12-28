@@ -21,7 +21,10 @@ pub fn wait_until_nobody_writes(states: &Path) {
 }
 
 pub fn wait_for_new_states(dir: &Path) {
-    let files = ["store", ".dream", "store/editor", ".dream/editor"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
+    let of_all = dir.parent().into_iter().flat_map(|root| std::fs::read_dir(root.join("of_all/dream/states"))).flatten().flatten().map(|e| e.path());
+    let of_user = of_all.filter(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| dir.canonicalize().is_ok_and(|d| Path::new(&p) == d)));
+    let folders = ["store", ".dream"].iter().map(|d| dir.join(d)).chain(of_user);
+    let files = folders.flat_map(|d| [d.join("editor"), d]).flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
         if !cfg!(windows) {
             let Ok(file) = std::fs::File::open(&p) else { return };

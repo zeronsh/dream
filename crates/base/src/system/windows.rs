@@ -428,6 +428,9 @@ pub fn is_own(_: &File) -> bool {
 pub fn make_own_folder(path: &Path) -> Result<()> {
     std::fs::create_dir_all(path)
 }
+pub fn own_files() -> std::fs::OpenOptions {
+    File::options()
+}
 pub fn new_own_file(path: &Path) -> Result<File> {
     File::create(path)
 }

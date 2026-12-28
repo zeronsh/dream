@@ -1,3 +1,8 @@
+#[cfg(target_os = "linux")]
+#[path = "common/states.rs"]
+#[allow(dead_code)]
+mod states;
+
 use dream_base::par::par_for;
 use dream_interp::fuzz::{Config, generate, mutate};
 use dream_ir::Module;
@@ -190,6 +195,14 @@ impl Trees {
         assert!(run.status.success(), "{tree} {how:?}: {said}");
         (std::fs::read(self.root.join(tree).join("program")).unwrap(), said)
     }
+    fn folder_of_states(&self, tree: &str) -> Option<PathBuf> {
+        let place = self.root.join(tree).to_str().unwrap().to_owned();
+        std::fs::read_dir(self.root.join("cache/dream/states")).ok()?.map(|e| e.unwrap().path()).find(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| p == place))
+    }
+    fn states(&self, tree: &str) -> Vec<PathBuf> {
+        let all = self.folder_of_states(tree).into_iter().flat_map(|f| std::fs::read_dir(f).unwrap()).map(|e| e.unwrap().path());
+        all.filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect()
+    }
     fn store(&self) -> PathBuf {
         let all: Vec<PathBuf> = std::fs::read_dir(self.root.join("cache/dream/store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_none()).collect();
         assert_eq!(all.len(), 1, "one compiler has one store: {all:?}");
@@ -252,6 +265,73 @@ fn a_build_that_is_stopped_in_the_middle_leaves_nothing_wrong_to_others() {
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn states_of_all_projects_have_one_limit_and_go_with_their_project() {
+    const WEEK: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60 + 60);
+    let t = Trees::new("states-of-all");
+    let names = ["gone", "old", "used", "last"];
+    names.iter().enumerate().for_each(|(i, tree)| t.write(tree, &pieces(i, 5)));
+    let settled = || states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+    for tree in &names[..3] {
+        t.built(tree, &["--debug"]);
+        settled();
+        assert_eq!(t.states(tree).len(), 1);
+        assert!(!t.root.join(tree).join(".dream").exists());
+    }
+    let age = |path: &Path| std::fs::File::open(path).unwrap().set_modified(std::time::SystemTime::now() - WEEK).unwrap();
+    ["old", "used"].iter().for_each(|tree| t.states(tree).iter().for_each(|s| age(s)));
+    let left_by_others = t.root.join("last/.dream");
+    std::fs::create_dir_all(&left_by_others).unwrap();
+    for (name, is_old) in [("state-0123456789abcdef", true), ("store", true), ("state-fedcba9876543210", false), ("notes", true)] {
+        std::fs::write(left_by_others.join(name), "x").unwrap();
+        if is_old {
+            age(&left_by_others.join(name));
+        }
+    }
+    t.write("used", &pieces(3, 6));
+    t.built("used", &["--debug"]);
+    std::fs::remove_dir_all(t.root.join("gone")).unwrap();
+    t.built("last", &["--debug"]);
+    settled();
+    assert_eq!(names.map(|tree| t.states(tree).len()), [1, 0, 1, 1]);
+    t.states("gone").iter().for_each(|s| std::fs::File::open(s).unwrap().set_modified(std::time::SystemTime::now() - WEEK / 3).unwrap());
+    t.write("last", &pieces(3, 7));
+    t.states("last").iter().for_each(|s| std::fs::remove_file(s).unwrap());
+    t.built("last", &["--debug"]);
+    settled();
+    assert_eq!(names.map(|tree| t.states(tree).len()), [0, 0, 1, 1]);
+    assert!(t.folder_of_states("gone").is_none());
+    let mut left: Vec<String> = std::fs::read_dir(&left_by_others).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["notes", "state-fedcba9876543210"]);
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[test]
+fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
+    let t = Trees::new("cleaned-for-the-user");
+    ["one", "two"].iter().for_each(|tree| t.write(tree, &pieces(0, 2)));
+    let clean = |more: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).arg("clean").args(more).current_dir(&t.root).env("XDG_CACHE_HOME", t.root.join("cache")).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    ["one", "two"].iter().for_each(|tree| _ = t.built(tree, &["--debug"]));
+    #[cfg(target_os = "linux")]
+    states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+    let kept = std::fs::metadata(&t.states("one")[0]).unwrap().len();
+    let said = clean(&["one"]);
+    assert!(said.contains(&format!("states of earlier builds, {:.1} KB (packed ", kept as f64 / 1e3)) && said.contains("`dream clean --all`"), "{said}");
+    assert_eq!([t.states("one").len(), t.states("two").len()], [0, 1]);
+    assert!(clean(&["one"]).contains("states of earlier builds, 0 bytes"));
+    std::fs::write(t.root.join("cache/dream/notes"), "precious").unwrap();
+    assert!(!clean(&["two", "--all"]).contains("`dream clean --all`"));
+    let left: Vec<_> = std::fs::read_dir(t.root.join("cache/dream")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["notes"]);
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
@@ -266,7 +346,7 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
                 for round in 0..ROUNDS {
                     t.write(&tree, &pieces(round * 7 % PIECES, round as u64 + 1));
                     if round % 8 == 0 {
-                        let _ = std::fs::remove_dir_all(t.root.join(&tree).join(".dream"));
+                        t.states(&tree).iter().for_each(|s| _ = std::fs::remove_file(s));
                     }
                     let mut build = t.build(&tree, &[how]).process_group(0).stderr(std::process::Stdio::null()).spawn().unwrap();
                     let group = build.id();
@@ -281,9 +361,11 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
             });
         }
     });
-    let left = |tree: usize| std::fs::read_dir(t.root.join(format!("tree{tree}/.dream"))).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("state-")).collect::<Vec<_>>();
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    (0..2).for_each(|tree| assert_eq!(left(tree).len(), 1, "{:?}", left(tree)));
+    let began = std::time::Instant::now();
+    while began.elapsed().as_secs() < 60 && ["tree0", "tree1"].iter().any(|tree| t.states(tree).len() != 1) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ["tree0", "tree1"].iter().for_each(|tree| assert_eq!(t.states(tree).len(), 1, "{:?}", t.states(tree)));
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
@@ -346,9 +428,9 @@ fn a_full_disk_stops_no_build() {
 fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
     use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("closed-cache");
-    let (own, of_user) = (dir.join(".dream"), dir.join("cache/dream/store"));
+    let (own, of_user, states) = (dir.join(".dream"), dir.join("cache/dream/store"), dir.join("cache/dream/states"));
     let mode = |path: &Path, mode: u32| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
-    let open_again = || [&own, &of_user].into_iter().filter(|d| d.exists()).for_each(|d| mode(d, 0o755));
+    let open_again = || [&own, &of_user, &states].into_iter().filter(|d| d.exists()).for_each(|d| mode(d, 0o755));
     open_again();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -370,9 +452,12 @@ fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
     }
     mode(&store, 0o444);
     mode(&of_user, 0o555);
+    std::fs::read_dir(&states).unwrap().for_each(|e| std::fs::remove_dir_all(e.unwrap().path()).unwrap());
+    mode(&states, 0o555);
     let is_everybody = std::fs::write(of_user.join("tried"), "").is_ok();
     assert!(!dream(&["build", "-o", "program"], 3).contains("cannot write"));
     assert!(is_everybody || own.join("store").exists());
+    assert!(is_everybody || std::fs::read_dir(&own).unwrap().any(|e| e.unwrap().file_name().to_str().unwrap().starts_with("state-")));
     if !is_everybody {
         mode(&own.join("store"), 0o444);
         mode(&own, 0o555);

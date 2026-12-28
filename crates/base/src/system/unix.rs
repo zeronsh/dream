@@ -41,8 +41,13 @@ pub fn make_own_folder(path: &Path) -> Result<()> {
     let m = std::fs::metadata(path)?;
     if m.uid() == unsafe { geteuid() } { Ok(()) } else { Err(ErrorKind::PermissionDenied.into()) }
 }
+pub fn own_files() -> std::fs::OpenOptions {
+    let mut o = File::options();
+    o.mode(0o600);
+    o
+}
 pub fn new_own_file(path: &Path) -> Result<File> {
-    File::options().write(true).create(true).truncate(true).mode(0o600).open(path)
+    own_files().write(true).create(true).truncate(true).open(path)
 }
 
 pub fn give_way() {

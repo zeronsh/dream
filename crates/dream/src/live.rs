@@ -1,4 +1,5 @@
 use dream_base::Text;
+use crate::cached::EDITOR as FOLDER_OF_THE_EDITOR;
 use crate::analysis::{Analysis, Look, Origin, Seen, Texts};
 use crate::cli::{self, Cache, Command, Options, Request};
 use crate::damage::Damage;
@@ -70,7 +71,7 @@ impl<'a> Opened<'a> {
         }
         let library = if in_std { Library::default() } else { Library::for_a_program()? };
         let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR)).map(|key| origin.project.merged().map_or(key, |m| m.with_parts(key)));
-        let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("editor"), key, made));
+        let place = library.made.zip(key).zip(origin.project.states(&o)).and_then(|((made, key), directory)| Place::new(&directory.join(FOLDER_OF_THE_EDITOR), key, made));
         let (always, refresh) = refresh_asked();
         let whole = unsafe {
             let asked = std::env::var_os(WHOLE_BUILD).is_some();

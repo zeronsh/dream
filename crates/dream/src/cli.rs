@@ -102,8 +102,10 @@ type with their fixes, colors names by what they are, and formats files and sele
 the folder `editors` has the settings for VS Code, Neovim, Helix and Zed.",
     Bench "bench" "compile with optimizations and measure run time" "[FILE | DIRECTORY] [ARGS]"
 "Runs the program repeatedly and shows its time and memory.",
-    Clean "clean" "delete the `.dream` directory" "[DIRECTORY]"
-"It holds cached results and the programs built by `run` and `test`.",
+    Clean "clean" "delete what earlier builds left" "[DIRECTORY] [--all]"
+"What was kept for the programs of the directory goes: `.dream` with the programs that `run` and `test` built, and the
+states of its builds in the cache of the user. It says how much that was and what the cache still holds for all
+projects. With `--all` that goes too, also the packages that were fetched.",
     Ir "ir" "compile, interpret or run a textual IR module" "FILE.ir [--run] [-- ARGS]"
 "A tool for working on the compiler itself.",
 }
@@ -302,9 +304,9 @@ const MORE_OPTIONS: &str = "more options:
   --color=WHEN      auto (default: only on terminals, unless NO_COLOR is set), always or never
   --progress=WHEN   what is worked on, in one line on stderr that is wiped at the end: auto (default: only on terminals),
                     always, never, or plain (a line for each step, for logs)
-  --cache DIR       keep the definition store in DIR instead of `.dream`
-  --no-cache        neither read nor write the definition store
-  --all             for `check`: also report errors in unused parts of std
+  --cache DIR       keep what the next build can use in DIR instead of the cache of the user (see below)
+  --no-cache        neither read nor keep what was built before
+  --all             for `check`: also report errors in unused parts of std; for `clean`: the cache of the user too
   --accept-assume   record every `assume` of the program in `dream.assume`
   --no-assume[=MODULE,..]   refuse what is assumed and not proven, in the whole program or in these modules and folders
   --locked          for packages: `dream.lock` must fit to `dream.toml` as it is, nothing is fetched and nothing written
@@ -337,7 +339,10 @@ const FILES: &str = "files that a build writes; all but `.dream` belong into ver
                     next to a `dream.toml` or `dream.assume` when that saves about a second, for a package
                     already when it saves a sixtieth, as each program that uses it saves it; nothing in it is believed,
                     and without it a build is only slower
-  .dream            what was built before, only for this machine
+  .dream            programs that `run` and `test` built, only for this machine
+the cache of the user is the folder `dream` below `$XDG_CACHE_HOME`, `~/.cache` or, on Windows, `%LOCALAPPDATA%`: compiled code
+and the states of earlier builds, for all projects together at most 512 MB, packages that were fetched, and std. A state that
+no build used for a week goes, and that of a project that is gone after a day. `dream clean` tells what is there and deletes it.
 ";
 const FUZZ_SECONDS: &str = "10";
 const EXIT_STATUS: &str = "exit status:

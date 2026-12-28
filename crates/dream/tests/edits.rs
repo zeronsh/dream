@@ -694,6 +694,7 @@ const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--t
 const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
 
 const FAILURES: usize = 8;
+const CHANCE_OF_ANOTHER_TREE: usize = 20;
 
 fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
@@ -707,9 +708,10 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let failed = std::sync::Mutex::new(vec![]);
     let run = |case: usize| {
         let seed = first + case;
-        let dir = root.join(seed.to_string());
+        let mut dir = root.join(seed.to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        let mut r = Rng::new(seed as u64);
+        let (mut r, mut moves) = (Rng::new(seed as u64), Rng::new(seed as u64 ^ 0x5eed));
+        let mut trees = vec![dir.clone()];
         let mut good = start(seed);
         let mut last = good.clone();
         let mut built: HashSet<&[&str]> = HashSet::new();
@@ -719,6 +721,11 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 for _ in 0..r.range(1, 2) {
                     edit(&mut r, &mut now);
                 }
+            }
+            if step > 0 && seed % 3 != 0 && moves.chance(CHANCE_OF_ANOTHER_TREE) {
+                dir = root.join(format!("{seed}-{step}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                trees.push(dir.clone());
             }
             save(&dir, &now);
             let how = r.pick(modes);
@@ -776,8 +783,10 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             last = now;
         }
-        wait_for_new_states(&dir);
-        remove(&dir);
+        trees.iter().for_each(|dir| {
+            wait_for_new_states(dir);
+            remove(dir);
+        });
     };
     par_for(cases, 1, |case| {
         if failed.lock().unwrap().len() < FAILURES

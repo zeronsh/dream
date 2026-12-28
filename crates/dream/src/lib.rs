@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod backend;
 mod bench;
 mod bundle;
+mod cached;
 mod checks;
 pub mod cli;
 mod cover;

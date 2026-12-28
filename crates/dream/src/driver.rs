@@ -4,6 +4,7 @@ use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
 use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
 use crate::coverage::Coverage;
+use crate::cached;
 use crate::library::{Library, WAITS_FOR_STD, cache_directory};
 use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
@@ -194,6 +195,10 @@ impl Project {
     pub fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
         if self.std.is_some() && o.cache == Cache::Project { None } else { cache_of(o, &self.directory) }
     }
+    pub fn states(&self, o: &Options) -> Option<PathBuf> {
+        let own = self.cache_directory(o)?;
+        Some((o.cache == Cache::Project).then(|| cached::states_of(&self.directory)).flatten().unwrap_or(own))
+    }
     pub fn store(&self, o: &Options) -> Option<Store> {
         self.cache_directory(o).and_then(|_| store_of(o, &self.directory))
     }
@@ -248,7 +253,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
 
 fn run_command(o: &Options) -> Result<ExitCode, String> {
     match o.command {
-        Command::Clean => clean(o),
+        Command::Clean => cached::clean(o),
         Command::Fmt => format::run(o),
         Command::Reduce => reduce::run(o),
         Command::Api => api::run(o),
@@ -290,40 +295,6 @@ fn each_package(o: &Options) -> Result<ExitCode, String> {
     }
     println!("failed: {}", failed.join(", "));
     Ok(ExitCode::from(EXIT_FAILURE))
-}
-
-fn is_kept_by_the_compiler(name: &str) -> bool {
-    name.starts_with("state-") || ["store", "apart", "editor", "fuzz", "fuzzing", "orders", "coverage"].contains(&name) || Command::ALL.iter().any(|c| c.name() == name)
-}
-
-fn check_that_all_is_ours(directory: &Path) -> Result<(), String> {
-    let Ok(entries) = std::fs::read_dir(directory) else { return Ok(()) };
-    let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    names.sort();
-    let why = match names.iter().find(|n| !is_kept_by_the_compiler(n)) {
-        Some(odd) => format!("`{odd}` in it does not come from the compiler"),
-        None if names.is_empty() || names.iter().any(|n| n == "store" || n.starts_with("state-")) => return Ok(()),
-        None => "it has no definition store".into(),
-    };
-    Err(format!("nothing is deleted: {} was not made for `--cache` alone, {why}", directory.display()))
-}
-
-fn clean(o: &Options) -> Result<ExitCode, String> {
-    let place = o.inputs.first().cloned().unwrap_or_default();
-    if !place.as_os_str().is_empty() && !place.is_dir() {
-        return Err(format!("{} is no folder", place.display()));
-    }
-    let directory = match &o.cache {
-        Cache::At(d) => d.clone(),
-        _ => place.join(".dream"),
-    };
-    if matches!(o.cache, Cache::At(_)) {
-        check_that_all_is_ours(&directory)?;
-    }
-    match std::fs::remove_dir_all(&directory) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot delete {}: {e}", directory.display())),
-        _ => Ok(ExitCode::SUCCESS),
-    }
 }
 
 pub fn is_same_file(a: &Path, b: &Path) -> bool {
@@ -497,7 +468,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let mut library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     timings.note(library.missed.take());
     let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {

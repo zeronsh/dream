@@ -35,8 +35,9 @@ struct Header {
     table: usize,
     near: usize,
     seed: u64,
+    is_tight: u64,
 }
-const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0 };
+const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0, is_tight: 0 };
 
 const TIGHT: u16 = 1 << 15;
 
@@ -258,6 +259,17 @@ impl Written {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    Fast,
+    Tight,
+}
+
+pub fn form_of(file: &File) -> Option<Form> {
+    let h: Header = read(file, 0, NO_HEADER).ok().filter(|h: &Header| h.magic == MAGIC)?;
+    Some(if h.is_tight == 0 { Form::Fast } else { Form::Tight })
+}
+
 pub fn reads_in_parts() -> bool {
     FORKS && Faults::within(&[]).is_some()
 }
@@ -304,7 +316,7 @@ pub fn write_tighter(from: &File, to: &File, belongs: &Belongs, goes_on: impl Fn
             end += out.len() as u64;
             turns.push(turn);
         }
-        let near_at = write_rest(to, Header { seed, ..header }, end, &turns, &changed)?;
+        let near_at = write_rest(to, Header { seed, is_tight: 1, ..header }, end, &turns, &changed)?;
         to.write_all_at(near, near_at)
     })
 }
