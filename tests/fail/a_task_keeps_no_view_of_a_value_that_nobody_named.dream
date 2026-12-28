@@ -1,0 +1,44 @@
+use std.alloc.Heap
+use std.task.{Cancelled, TaskIo, Tasks}
+
+trait Gives {
+    fn give(self) -> str from self
+}
+
+struct W {
+    t: str
+}
+
+impl Gives for W {
+    fn give(self) -> str {
+        self.t
+    }
+}
+
+fn asked(o: any Gives) -> str from o {
+    o.give()
+}
+
+fn note(mut c: Tasks<Cancelled> from e, e: str)
+    needs Alloc, Io, Out
+{
+    c.spawn(|| Out.println(e))
+}
+
+fn started(n: u32)
+    needs Alloc, Io, Out
+{
+    let own = "a text {n}".to_string()
+    Io.scope(|mut h| {
+        { note(mut h, asked(W { t: own[..] })) }
+        Out.println("before")
+    }) else {}
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    started(1)
+}

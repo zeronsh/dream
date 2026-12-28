@@ -193,7 +193,7 @@ impl<'a> Checker<'a> {
     fn remedy_for_tasks(&mut self, ev: Event, d: Diag) -> Option<Diag> {
         let Some(&Token::Loan { root, path, .. }) = self.s.tokens.all.get(ev.token as usize) else { return None };
         let owner = self.path_text(root, path);
-        let is_linear = self.is_linear(self.b.locals[LocalId(root)].ty);
+        let is_linear = self.is_body_local(root) && self.is_linear(self.b.locals[LocalId(root)].ty);
         Some(match ev.death {
             _ if is_linear => d.note(format!("a task may run longer than this block: make `{owner}` inside of the closure that the task runs")),
             Death::ScopeEnd => d.note(format!("a task may run longer than this block: make `{owner}` inside of the closure that the task runs")),

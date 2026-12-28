@@ -1,0 +1,13 @@
+error[E0502]: `h` points into memory that no longer exists
+  --> tests/fail/a_task_keeps_no_view_of_a_value_that_nobody_named.dream:32:22
+   |
+32 |     Io.scope(|mut h| {
+   |                      ^
+33 |         { note(mut h, asked(W { t: own[..] })) }
+   |           ------------------------------------
+   |           |                 |
+   |           |                 `h` points into `this temporary value` since here
+   |           `this temporary value` ends with this block
+   = a task may run longer than this block: make `this temporary value` inside of the closure that the task runs
+
+1 error; `dream explain E0502` tells more
