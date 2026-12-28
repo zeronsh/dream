@@ -480,14 +480,14 @@ fn a_function_lays_out_the_body_of_its_macro() {
 fn a_body_stays_when_its_function_goes_wrong() {
     let text = body_of("\n        a // 1\n        <b> c::d /* 2 */ \"{e}\"\n    ");
     let body = "a // 1\n<b> c::d /* 2 */ \"{e}\"";
-    let mut stays = |wrong: &dyn Fn() -> Result<crate::LaidOut, String>, why: &str| {
+    let stays = |wrong: &dyn Fn() -> Result<crate::LaidOut, String>, why: &str| {
         let two = format!("{text}\nfn g() {{\n    page! {{ x  y }}\n}}\n");
         let (got, left) = given(&two, &mut |_, inside: &str, _| if inside.contains('x') { plainly("x y") } else { wrong() });
         assert_eq!(got, two.replace("x  y", "x y"), "{why}");
         assert_eq!(left, [format!("page: {why}")]);
     };
     stays(&|| Err("no".into()), "no");
-    let mut makes = |made: &str, why: &str| stays(&|| plainly(made), why);
+    let makes = |made: &str, why: &str| stays(&|| plainly(made), why);
     makes("a }", "its text cannot be read");
     makes("a } b {", "its text cannot be read");
     makes("a /* b", "its text cannot be read");
