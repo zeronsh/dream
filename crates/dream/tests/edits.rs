@@ -2683,7 +2683,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 48] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 49] = [(
+    "an item moves in a module whose items a macro lists",
+    "struct Inner { hits: u32 }\n\nstruct Outer { inner: Inner }\n\nuse std.macros.{Code, Module, Tokens}\n\nmacro told(input: Tokens) -> Code {\n    var said: String = \"\"\n    for i in Module.here().items() { said.push_str(\"{i.name} \") }\n    Code.str(said)\n}\n\nfn main() needs Out {\n    Out.println(told! {})\n}\n",
+    "struct Outer { inner: Inner }\n\nstruct Inner { hits: u32 }\n\nuse std.macros.{Code, Module, Tokens}\n\nmacro told(input: Tokens) -> Code {\n    var said: String = \"\"\n    for i in Module.here().items() { said.push_str(\"{i.name} \") }\n    Code.str(said)\n}\n\nfn main() needs Out {\n    Out.println(told! {})\n}\n",
+), (
     "a function that a shader calls works out something else before it runs",
     "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return limit *% 3 > groups *% 16\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",
     "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return limit *% 5 > groups *% 16\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",

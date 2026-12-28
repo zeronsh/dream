@@ -235,11 +235,24 @@ fn made_before<'a>(asts: &'a [Sheet], r: &Reproduced) -> &'a [ItemId] {
     &asts[r.old].root[r.made.0 as usize..r.made.1 as usize]
 }
 
+fn stand_as_before(state: &State, file: usize, units: &[Unit], reproduced: &[Reproduced]) -> bool {
+    let places: FxHashMap<ItemId, usize> = state.loaded.asts[file].root.iter().enumerate().map(|(at, item)| (*item, at)).collect();
+    let place = |u: &Unit| match u.was {
+        Was::Same(a, old) | Was::Extended(a, old) if a == file => places.get(&old).copied(),
+        Was::Rewritten(d) => state.checked.written_as(d).filter(|w| w.0 == file).and_then(|w| places.get(&w.1).copied()),
+        _ => reproduced.iter().find(|r| (r.ast, r.item) == (u.ast, u.item) && r.old == file && r.made.0 < r.made.1).map(|r| r.made.0 as usize),
+    };
+    units.iter().filter_map(place).is_sorted()
+}
+
 fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) -> bool {
     let asts = &state.loaded.asts;
     let mut stays: FxHashSet<(usize, ItemId)> = FxHashSet::default();
     let (mut all, mut gone) = (vec![], vec![]);
     for (i, units) in shape.iter().enumerate().filter_map(|(i, u)| Some((state.first_file + i, u.as_ref()?))) {
+        if state.macros.missed.contains(&(i as u32)) && !stand_as_before(state, i, units, reproduced) {
+            return false;
+        }
         for u in units {
             match u.was {
                 Was::Same(a, old) => _ = stays.insert((a, old)),
