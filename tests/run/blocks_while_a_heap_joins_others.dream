@@ -1,0 +1,64 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407;
+        self.state ^ self.state >> 29
+    }
+
+    fn roll(mut self, sides: u64) -> usize
+        requires sides > 0
+    {
+        ((self.next() >> 33) % sides) as usize
+    }
+}
+
+struct Kept { block: Vec<u8>, mark: u8 }
+
+fn is_whole(k: Kept) -> bool {
+    let n = k.block.len
+    if n == 0 { return true }
+    if n < 64 { for b in k.block { if b != k.mark { return false } }; return true }
+    for i in 0..16usize { if k.block[i] != k.mark || k.block[n - 1 - i] != k.mark { return false } }
+    k.block[n / 2] == k.mark && k.block[n / 3] == k.mark
+}
+
+fn blocks_change_their_sizes(seed: u64) {
+    provide Alloc = Heap {}
+    var dice = Dice { state: seed *% 0x9e3779b97f4a7c15 +% 1 }
+    let live = 2000 + dice.roll(20_000)
+    var held: Vec<Kept> = (0..live).map(|_| Kept { block: Vec.new(), mark: 0 }).collect()
+    var top = 1 + dice.roll(9)
+    var low = dice.roll(top as u64 + 1)
+    for i in 0..100_000usize {
+        if i % 20_000 == 0 {
+            top = 1 + dice.roll(10)
+            low = dice.roll(top as u64 + 1)
+            if dice.roll(3) == 0 {
+                let keep = 1 + dice.roll(20)
+                for k in 0..held.len {
+                    if !is_whole(held[k]) { panic("spoiled at the end of a phase") }
+                    if k % keep != 0 { held[k] = Kept { block: Vec.new(), mark: 0 } }
+                }
+            }
+        }
+        let at = dice.roll(live as u64)
+        if at >= held.len { continue }
+        if !is_whole(held[at]) { panic("spoiled") }
+        let kind = 8u64 << (low + dice.roll((top - min(low, top)) as u64 + 1)) as u32
+        let n = 1 + dice.roll(max(kind * 2, 1))
+        let mark = dice.next() as u8
+        held[at] = Kept { block: [mark; n], mark }
+        if dice.roll(200_000) == 0 {
+            held[at] = Kept { block: [mark; 60_000 + dice.roll(3_000_000)], mark }
+        }
+    }
+    for k in held { if !is_whole(k) { panic("spoiled at the end") } }
+}
+
+fn main()
+    needs Out
+{
+    for seed in 1..=2u64 { blocks_change_their_sizes(seed) }
+    Out.println("each block is whole")
+}

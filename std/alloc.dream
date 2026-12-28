@@ -144,13 +144,14 @@ const WAITING_BYTES: usize = FIRST_GATHERED
 const FEWER_WAITING: usize = 262144
 const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
-const LISTS_AT_ONCE: usize = 8
+const BLOCKS_OF_A_STEP: usize = 512
+const PIECE_OF_A_JOIN: usize = 4096
+const GIVEN_AT_ONCE: usize = 2097152
 const LEAST_APART: usize = 524288
 const MOST_RUNS: usize = 4
 const UNIT: usize = 16
 const BYTES_PER_LOOK: usize = 64
 const LEAST_EVENTS: usize = 64
-const MOST_EVENTS: usize = 4096
 const LEAST_SPARE: usize = 1048576
 const TIMES_PAUSED: u64 = 100
 const NANOS_PER_PAGE: u64 = 500
@@ -4208,9 +4209,9 @@ pub struct Heap {
     runs: [Run; 7] = [Run { from: 0, to: 0 }; 7]
     fresh: Run = Run { from: 0, to: 0 }
     events_left: usize = 0
-    events: usize = 0
     next_look: u64 = 0
     pause: u64 = 0
+    joins: usize = 0
     left_until_gathered: usize = 524288
     came_back: usize = 0
 }
@@ -4664,6 +4665,127 @@ struct Marks {
 
 impl Copy for Marks {}
 
+struct Join {
+    piece: usize = 0
+    looks: usize = 0
+    bytes: usize
+    is_apart: bool
+    count: usize
+    lane: Run = Run { from: 0, to: 0 }
+    list: usize = 1
+    blocks: usize = 0
+    is_sorting: bool = false
+    chunk: usize = 0
+    slot: usize = 0
+    sorted: usize = 0
+    pages: usize = 0
+}
+
+impl Copy for Join {}
+
+impl Join {
+    fn goes_on(
+        mut self,
+        marks: usize,
+        gives: bool,
+        mut lists: [Spare; 41],
+        mut runs: [Run; 7]
+    ) -> bool {
+        let enough = self.blocks +% BLOCKS_OF_A_STEP
+        while !self.is_sorting {
+            let before = self.blocks
+            if before >= enough { return false }
+            while self.lane.from == 0 && self.list < SIZE_CLASSES + RUN_SIZES {
+                self.list += 1
+                if self.list <= SIZE_CLASSES {
+                    self.lane = Run { from: lists[self.list - 1].at, to: 0 }
+                    lists[self.list - 1] = Spare { at: 0 }
+                } else {
+                    self.lane = runs[self.list - 1 - SIZE_CLASSES]
+                    runs[self.list - 1 - SIZE_CLASSES] = Run { from: 0, to: 0 }
+                }
+            }
+            let Run { from, to } = self.lane
+            if from != 0 {
+                self.lane = place_at<Run>(from).load()
+                let class = self.list - 1
+                let is_run = class >= SIZE_CLASSES
+                let bytes = if is_run { to -% from } else { class_size(class) }
+                if !mark_free(marks, self.count, from, bytes) {
+                    put_back(mut lists, mut runs, class, from, bytes)
+                }
+                self.blocks +%= 1
+            }
+            self.is_sorting = before == self.blocks
+        }
+        self.sort_some(marks, gives, mut lists, mut runs)
+    }
+
+    fn sort_some(
+        mut self,
+        marks: usize,
+        gives: bool,
+        mut lists: [Spare; 41],
+        mut runs: [Run; 7]
+    ) -> bool {
+        let enough = self.sorted +% BLOCKS_OF_A_STEP
+        while self.chunk < self.count {
+            let m = place_at<Marks>(marks +% self.chunk *% size_of<Marks>()).load()
+            let end = m.slot(m.to)
+            var at = m.next(m.free, self.slot, 0)
+            while at < end {
+                if self.sorted >= enough {
+                    self.slot = at
+                    return false
+                }
+                let stop = min(m.next(m.free, at, u64.MAX), at +% GIVEN_AT_ONCE / UNIT)
+                let (from, to) = (m.from +% at *% UNIT, m.from +% stop *% UNIT)
+                if to -% from >= SMALLEST_RUN {
+                    put_back(mut lists, mut runs, SIZE_CLASSES, from, to -% from)
+                    let pages = (to -% from) / PAGE
+                    if gives && pages > LEAST_LENT {
+                        sys.forget_pages(from +% size_of<Run>(), to -% from -% size_of<Run>())
+                        self.pages +%= pages
+                        self.sorted +%= pages
+                    }
+                    self.sorted +%= 1
+                } else {
+                    while at < stop {
+                        let next = min(m.next(m.starts, at +% 1, 0), stop)
+                        let class = class_within((next -% at) *% UNIT)
+                        let block = m.from +% at *% UNIT
+                        put_back(mut lists, mut runs, class, block, 0)
+                        at = next
+                        self.sorted +%= 1
+                    }
+                }
+                at = m.next(m.free, stop, 0)
+            }
+            self.slot = 0
+            self.chunk += 1
+        }
+        true
+    }
+}
+
+@noinline
+fn put_back(mut lists: [Spare; 41], mut runs: [Run; 7], class: usize, from: usize, bytes: usize) {
+    if class < SIZE_CLASSES {
+        place_at<Spare>(from).store(lists[class])
+        lists[class] = list_at(from)
+    } else {
+        keep_run(mut runs, from, from +% max(bytes, SMALLEST_RUN))
+    }
+}
+
+fn keep_run(mut runs: [Run; 7], from: usize, to: usize)
+    requires to -% from >= SMALLEST_RUN
+{
+    let kind = kind_of_run(to -% from)
+    place_at<Run>(from).store(runs[kind])
+    runs[kind] = Run { from, to }
+}
+
 @inline
 fn place_at<T>(at: usize) -> ptr<T>
     ensures lent(result, 1)
@@ -4934,32 +5056,36 @@ impl Heap {
     fn take_elsewhere(mut self, bytes: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
-        let (from, end) = (self.pages.pos, self.pages.end)
-        if self.pages.chunk.at != 0 { self.lay_by(from, end) }
-        self.count_events(8)
-        if self.enter_any(bytes) ||
-            self.left_until_gathered == 0 && self.gather() && self.enter_any(bytes) ||
-            self.enter_fresh(bytes)
-        {
-            let (start, stop) = (self.pages.pos, self.pages.end)
-            let p = ((start +% (align - 1)) & ~(align - 1)) +% if bytes >= PAGE { LINE } else { 0 }
-            self.open(p +% bytes, stop)
-            self.cut(start, p)
-            return int_to_ptr<u8>(p)
+        if self.joins == 0 || !self.goes_on_in_its_piece(bytes +% 2 *% LINE) {
+            let (from, end) = (self.pages.pos, self.pages.end)
+            if self.pages.chunk.at != 0 { self.lay_by(from, end) }
+            self.count_events(8)
+            let is_there = self.enter_any(bytes) ||
+                self.left_until_gathered == 0 && self.joins_some() && self.enter_any(bytes) ||
+                self.enter_fresh(bytes)
+            if !is_there {
+                self.lay_by(self.fresh.from, self.fresh.to)
+                self.open(end, end)
+                let p = self.pages.refill(bytes, align)
+                self.fresh = Run { from: self.pages.pos, to: self.pages.end }
+                self.open(self.fresh.from, self.fresh.from)
+                return p
+            }
         }
-        self.lay_by(self.fresh.from, self.fresh.to)
-        self.open(end, end)
-        let p = self.pages.refill(bytes, align)
-        self.fresh = Run { from: self.pages.pos, to: self.pages.end }
-        self.open(self.fresh.from, self.fresh.from)
-        p
+        let (start, stop) = (self.pages.pos, self.pages.end)
+        let p = ((start +% (align - 1)) & ~(align - 1)) +% if bytes >= PAGE { LINE } else { 0 }
+        self.open(p +% bytes, stop)
+        self.cut(start, p)
+        if self.joins != 0 { self.divide(stop) }
+        int_to_ptr<u8>(p)
     }
 
     fn lay_by(mut self, from: usize, to: usize) {
-        if to -% from < SMALLEST_RUN { return self.cut(from, to) }
-        let kind = kind_of_run(to -% from)
-        place_at<Run>(from).store(self.runs[kind])
-        self.runs[kind] = Run { from, to }
+        if to -% from < SMALLEST_RUN {
+            self.cut(from, to)
+        } else {
+            keep_run(mut self.runs, from, to)
+        }
     }
 
     fn enter_any(mut self, bytes: usize) -> bool {
@@ -4989,7 +5115,8 @@ impl Heap {
     fn enter_fresh(mut self, bytes: usize) -> bool {
         let (from, to) = (self.fresh.from, self.fresh.to)
         if to -% from < bytes +% 2 *% LINE { return false }
-        let slice = max(self.in_use() / 8, FIRST_CHUNK - 5 * LINE) & ~(LINE - 1)
+        let share = if self.joins == 0 { self.in_use() / 8 } else { 0 }
+        let slice = max(share, FIRST_CHUNK - 5 * LINE) & ~(LINE - 1)
         let end = if to -% from < 2 * slice { to } else { from +% slice }
         self.fresh = Run { from: end, to: to }
         self.enter(from, end)
@@ -5014,156 +5141,114 @@ impl Heap {
     @cold
     @noinline
     fn look_for_spare(mut self) {
-        self.events = max(min(self.events * 2, MOST_EVENTS), LEAST_EVENTS)
-        self.events_left = self.events
+        self.events_left = LEAST_EVENTS
         if on_wasm() || on_bare() { return }
         let now = steady_now()
         if now < self.next_look { return }
-        self.events = LEAST_EVENTS
         if self.next_look == 0 {
             self.pause = LONGEST_QUIET
             self.next_look = now +% LONGEST_QUIET
             return
         }
-        let before = self.in_use()
-        self.gather()
-        let pages = self.give_runs() + self.fields.give_idle()
-        let end = steady_now()
-        self.pause = if pages * PAGE > before / 8 {
+        if self.joins == 0 { self.begin_to_join() }
+        self.looks().store(1)
+        self.events_left = 1
+        self.joins_some()
+    }
+
+    fn end_look(mut self, pages: usize) {
+        self.pause = if pages * PAGE > self.in_use() / 8 {
             LONGEST_QUIET
         } else {
             min(self.pause * 2, LONGEST_PAUSE)
         }
-        let cost = end -% now +% pages as u64 * NANOS_PER_PAGE
-        self.next_look = end +% max(self.pause, cost * TIMES_PAUSED)
-    }
-
-    fn give_runs(mut self) -> usize {
-        let runs = addr_of_mut(mut self.runs).address()
-        var (spare, pages) = (0usize, 0usize)
-        for gives in [false, true] {
-            if gives && spare < LEAST_SPARE { break }
-            for kind in kind_of_run(LEAST_LENT * PAGE)..RUN_SIZES {
-                var run = place_at<Run>(runs +% kind *% size_of<Run>()).load()
-                while run.from != 0 {
-                    let from = run.from +% size_of<Run>()
-                    let bytes = run.to -% from
-                    if !gives {
-                        spare +%= bytes
-                    } else if bytes >= LEAST_LENT * PAGE {
-                        sys.forget_pages(from, bytes)
-                        pages +%= bytes / PAGE
-                    }
-                    run = place_at<Run>(run.from).load()
-                }
-            }
-        }
-        pages
+        let cost = pages as u64 * NANOS_PER_PAGE
+        self.next_look = steady_now() +% max(self.pause, cost * TIMES_PAUSED)
     }
 
     @cold
     @noinline
-    fn gather(mut self) -> bool {
-        if self.pages.chunk.at == 0 { return false }
-        var (count, whole) = (0usize, 0usize)
-        var chunk = self.pages.chunk
-        while chunk.at != 0 {
-            count += 1
-            whole += chunk.bytes()
-            chunk = chunk.next()
-        }
-        let room = count * size_of<Marks>() + whole / (4 * UNIT)
-        let is_apart = room >= LEAST_APART && is_only_reserved()
-        let bytes = (room +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
-        let marks = if is_apart { map_memory(bytes) } else { take_bytes(room) }
-        if !is_apart { ptr_set(int_to_ptr<u8>(marks), 0, room) }
-        let blocks = self.mark_all(marks, count)
-        self.sort_out(marks, count)
-        if is_apart { unmap_memory(marks, bytes) } else { give_bytes(marks, room) }
-        self.left_until_gathered = max(self.in_use() / 4, blocks * BYTES_PER_LOOK)
-        true
+    fn gather(mut self) {
+        if self.pages.chunk.at == 0 { return }
+        if self.joins == 0 { self.begin_to_join() }
+        while !self.joins_some() {}
     }
 
-    fn mark_all(self, marks: usize, count: usize) -> usize {
-        var words = marks +% count *% size_of<Marks>()
+    @noinline
+    fn goes_on_in_its_piece(mut self, bytes: usize) -> bool {
+        let piece = self.end_piece()
+        self.joins_some()
+        piece != 0 && piece -% self.pages.pos >= bytes
+    }
+
+    fn divide(mut self, to: usize) {
+        place_at<usize>(self.joins).store(to)
+        self.open(self.pages.pos, min(self.pages.pos +% PIECE_OF_A_JOIN, to))
+    }
+
+    @noinline
+    fn begin_to_join(mut self) {
+        let whole = self.in_use() +% (self.fresh.to -% self.fresh.from)
+        let room = size_of<Join>() + whole / FIRST_CHUNK * size_of<Marks>() + whole / (4 * UNIT)
+        let is_apart = room >= LEAST_APART && is_only_reserved()
+        let bytes = if is_apart { (room +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1) } else { room }
+        let at = if is_apart { map_memory(bytes) } else { take_bytes(bytes) }
+        if !is_apart { ptr_set(int_to_ptr<u8>(at), 0, bytes) }
+        var (count, words) = (0usize, at +% bytes)
         var chunk = self.pages.chunk
-        var i = 0usize
         while chunk.at != 0 {
             let (from, bytes) = (chunk.at, chunk.bytes())
-            let starts = words +% bytes / (8 * UNIT)
-            place_at<Marks>(marks +% i *% size_of<Marks>()).store(Marks {
+            let starts = words -% bytes / (8 * UNIT)
+            words = starts -% bytes / (8 * UNIT)
+            place_at<Marks>(at +% size_of<Join>() +% count *% size_of<Marks>()).store(Marks {
                 from,
                 to: from +% bytes,
                 free: words,
                 starts
             })
-            words +%= bytes / (4 * UNIT)
-            i +%= 1
+            count +%= 1
             chunk = chunk.next()
         }
-        for first in self.runs {
-            var run = first
-            while run.from != 0 {
-                mark_free(marks, count, run.from, run.to -% run.from)
-                run = place_at<Run>(run.from).load()
-            }
-        }
-        var blocks = 0usize
-        var lanes = [(0usize, 0usize); LISTS_AT_ONCE]
-        var (class, before) = (1usize, usize.MAX)
-        while before != blocks {
-            before = blocks
-            for mut lane in mut lanes {
-                while lane.0 == 0 && class < SIZE_CLASSES {
-                    lane = (self.lists[class].at, class_size(class))
-                    class += 1
-                }
-                let (block, bytes) = lane
-                if block != 0 {
-                    lane.0 = place_at<Spare>(block).load().at
-                    mark_free(marks, count, block, bytes)
-                    blocks +%= 1
-                }
-            }
-        }
-        blocks
+        place_at<Join>(at).store(Join { bytes, is_apart, count })
+        self.joins = at
     }
 
-    fn sort_out(mut self, marks: usize, count: usize) {
-        let (lists, runs) = (
-            addr_of_mut(mut self.lists).address(),
-            addr_of_mut(mut self.runs).address()
-        )
-        var ends = [0usize; 41]
-        for class in 0..SIZE_CLASSES { ends[class] = lists +% class *% size_of<Spare>() }
-        var last = [0usize; 7]
-        for kind in 0..RUN_SIZES { last[kind] = runs +% kind *% size_of<Run>() }
-        for i in 0..count {
-            let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
-            let end = m.slot(m.to)
-            var at = m.next(m.free, 0, 0)
-            while at < end {
-                let stop = m.next(m.free, at, u64.MAX)
-                let (from, to) = (m.from +% at *% UNIT, m.from +% stop *% UNIT)
-                if to -% from >= SMALLEST_RUN {
-                    let kind = kind_of_run(to -% from)
-                    place_at<Run>(last[kind]).store(Run { from, to })
-                    last[kind] = from
-                } else {
-                    while at < stop {
-                        let next = min(m.next(m.starts, at +% 1, 0), stop)
-                        let class = class_within((next -% at) *% UNIT)
-                        let block = m.from +% at *% UNIT
-                        place_at<usize>(ends[class]).store(block)
-                        ends[class] = block
-                        at = next
-                    }
-                }
-                at = m.next(m.free, stop, 0)
-            }
-        }
-        for end in last { place_at<Run>(end).store(Run { from: 0, to: 0 }) }
-        for end in ends { place_at<usize>(end).store(0) }
+    @cold
+    @noinline
+    fn joins_some(mut self) -> bool {
+        if self.joins == 0 { self.begin_to_join() }
+        let marks = self.joins +% size_of<Join>()
+        let is_done = place_at<Join>(self.joins)
+            .place()
+            .goes_on(marks, self.looks().load() != 0, mut self.lists, mut self.runs)
+        if !is_done { return false }
+        let Join { blocks, pages, .. } = place_at<Join>(self.joins).load()
+        let looks = self.looks().load() != 0
+        self.end_join()
+        if looks { self.end_look(pages +% self.fields.give_idle()) }
+        self.left_until_gathered = max(self.in_use() / 4, blocks * BYTES_PER_LOOK)
+        true
+    }
+
+    @inline
+    fn looks(self) -> ptr<usize>
+        ensures lent(result, 1)
+    {
+        place_at<usize>(self.joins +% size_of<usize>())
+    }
+
+    fn end_piece(mut self) -> usize {
+        let piece = place_at<usize>(self.joins).load()
+        if piece != 0 { self.open(self.pages.pos, piece) }
+        place_at<usize>(self.joins).store(0)
+        piece
+    }
+
+    fn end_join(mut self) {
+        self.end_piece()
+        let Join { bytes, is_apart, .. } = place_at<Join>(self.joins).load()
+        if is_apart { unmap_memory(self.joins, bytes) } else { give_bytes(self.joins, bytes) }
+        self.joins = 0
     }
 
     @cold
@@ -5189,8 +5274,7 @@ impl Heap {
             aligned_to(result.address(), align) &&
             within(result, 0)
     {
-        if class >= SIZE_CLASSES { return self.take_to_grow(size, align) }
-        self.take_block(class)
+        if class >= SIZE_CLASSES { self.take_to_grow(size, align) } else { self.take_block(class) }
     }
 
     @cold
@@ -5295,17 +5379,19 @@ impl Heap {
 
 @cold
 @noinline
-fn mark_free(marks: usize, count: usize, at: usize, bytes: usize) {
-    let first = place_at<Marks>(marks).load()
-    if at -% first.from < first.to -% first.from { return first.mark(at, bytes) }
-    for i in 1..count {
-        let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
+fn mark_free(marks: usize, count: usize, at: usize, bytes: usize) -> bool {
+    let first = place_at<Marks>(marks)
+    for i in 0..count {
+        let place = place_at<Marks>(marks +% i *% size_of<Marks>())
+        let m = place.load()
         if at -% m.from < m.to -% m.from {
-            place_at<Marks>(marks +% i *% size_of<Marks>()).store(first)
-            place_at<Marks>(marks).store(m)
-            return m.mark(at, bytes)
+            place.store(first.load())
+            first.store(m)
+            m.mark(at, bytes)
+            return true
         }
     }
+    false
 }
 
 impl Alloc for Heap {
@@ -5313,20 +5399,22 @@ impl Alloc for Heap {
     @inline
     fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
         let class = size_class(size, align)
-        if class >= SIZE_CLASSES { return self.take_large(size, align) }
-        self.take_block(class)
+        if class >= SIZE_CLASSES { self.take_large(size, align) } else { self.take_block(class) }
     }
 
     @lang("Heap.grow")
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let class = size_class(old, align)
-        if class >= SIZE_CLASSES { return self.grow_large(p, old, new, align) }
-        let wanted = size_class(new, align)
-        if class != 0 && wanted == class { return p }
-        let q = self.take_longer(wanted, new, align)
-        q.copy_from(p, old)
-        if class != 0 { self.leave_block(class, p) }
-        q
+        if class >= SIZE_CLASSES {
+            self.grow_large(p, old, new, align)
+        } else {
+            let wanted = size_class(new, align)
+            if class != 0 && wanted == class { return p }
+            let q = self.take_longer(wanted, new, align)
+            q.copy_from(p, old)
+            if class != 0 { self.leave_block(class, p) }
+            q
+        }
     }
 
     @lang("Heap.free")
@@ -5385,7 +5473,10 @@ impl Release for Heap {
             self.unlink(chunk)
             give_chunk(chunk.at, chunk.bytes())
         }
-        if !for_size() { self.fields.end_all() }
+        if !for_size() {
+            self.fields.end_all()
+            if self.joins != 0 { self.end_join() }
+        }
         self.pages.reset()
         self.lists = [Spare { at: 0 }; 41]
         self.came_back = 0
@@ -5886,6 +5977,7 @@ test "a heap gives the memory of blocks of old sizes to new ones" {
         for b in kept { Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32) }
         kept.free()
     }
+    h.change(|mut h| while h.joins != 0 { h.joins_some() })
     let (count, sum) = chunks_of(addr_of(h.place().pages))
     let used = h.peek().in_use()
     expect most >= phase && (for_size() || used < 10 * phase)
@@ -6645,7 +6737,7 @@ test "a heap that gathers its free blocks loses none, whether its table lies apa
         }
         let (before, many) = free_in(h.peek())
         h.change(|mut h| {
-            expect h.gather()
+            h.gather()
         })
         let (after, fewer) = free_in(h.peek())
         expect after == before && fewer < many
@@ -6661,6 +6753,96 @@ test "a heap that gathers its free blocks loses none, whether its table lies apa
         }
         for b in blocks { expect holds(b.at, b.size, b.mark) }
         blocks.free()
+        h.change(|mut h| h.release())
+    }
+}
+
+test "a heap joins its free blocks in parts while the program goes on" {
+    if closes_what_ended() || for_size() { return }
+    for gives in [false, true] {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        provide Alloc = in_heap(h.address())
+        var blocks: Vec<Block> = []
+        var seed = 4711u64
+        let next = |mut seed: u64| {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            (seed >> 33) as usize
+        }
+        for i in 0..60_000usize {
+            let size = 16 + next(mut seed) % if i % 50 == 0 { 9000 } else { 300 }
+            let at = Alloc.alloc(size, 8)
+            ptr_set(at, i as u8, size)
+            blocks.push(Block { at, size, mark: i as u8 })
+        }
+        while h.peek().fresh.to - h.peek().fresh.from > 100_000 {
+            blocks.push(Block { at: Alloc.alloc(30000, 8), size: 30000, mark: 9 })
+            ptr_set(blocks[blocks.len - 1].at, 9, 30000)
+        }
+        for (i, b) in blocks.iter().enumerate() {
+            if i % 3 != 0 { Alloc.free(b.at, b.size, 8) }
+        }
+        for i in 0..blocks.len {
+            if i % 3 != 0 { blocks[i].size = 0 }
+        }
+        h.change(|mut h| h.joins_some())
+        expect h.peek().joins != 0
+        if gives { h.peek().looks().store(1) }
+        let chunks = chunks_of(addr_of(h.place().pages)).0
+        let old = blocks.len
+        while chunks_of(addr_of(h.place().pages)).0 < chunks + 2 {
+            for size in [30000usize, 2000, 9000] {
+                blocks.push(Block { at: Alloc.alloc(size, 8), size, mark: 9 })
+                ptr_set(blocks[blocks.len - 1].at, 9, size)
+            }
+        }
+        for i in old..blocks.len {
+            if i % 7 == 0 { continue }
+            Alloc.free(blocks[i].at, blocks[i].size, 8)
+            blocks[i].size = 0
+        }
+        expect h.peek().joins != 0
+        var steps = 1usize
+        while h.peek().joins != 0 {
+            let before = place_at<Join>(h.peek().joins).peek().blocks
+            h.change(|mut h| h.joins_some())
+            steps += 1
+            if h.peek().joins != 0 {
+                expect place_at<Join>(h.peek().joins).peek().blocks - before <= BLOCKS_OF_A_STEP
+            }
+            for _ in 0..4 {
+                let i = next(mut seed) % blocks.len
+                let b = Block { at: blocks[i].at, size: blocks[i].size, mark: blocks[i].mark }
+                if b.size != 0 {
+                    expect holds(b.at, b.size, b.mark)
+                    Alloc.free(b.at, b.size, 8)
+                }
+                let (size, mark) = (16 + next(mut seed) % 600, next(mut seed) as u8)
+                blocks[i] = Block { at: Alloc.alloc(size, 8), size, mark }
+                ptr_set(blocks[i].at, mark, size)
+            }
+        }
+        expect steps > 12
+        for b in blocks {
+            if b.size != 0 { expect holds(b.at, b.size, b.mark) }
+        }
+        var ranges: Vec<(usize, usize)> = []
+        for b in blocks {
+            if b.size != 0 { ranges.push((b.at.address(), b.at.address() + b.size)) }
+        }
+        ranges.sort()
+        for i in 1..ranges.len { expect ranges[i - 1].1 <= ranges[i].0 }
+        ranges.free()
+        let (before, many) = free_in(h.peek())
+        h.change(|mut h| h.gather())
+        let (after, fewer) = free_in(h.peek())
+        expect after == before && fewer <= many
+        for b in blocks {
+            if b.size != 0 { Alloc.free(b.at, b.size, 8) }
+        }
+        blocks.free()
+        let (count, sum) = chunks_of(addr_of(h.place().pages))
+        expect everything_in(h) > sum - count * LINE * 16
         h.change(|mut h| h.release())
     }
 }
@@ -6690,6 +6872,7 @@ test "a heap gives back what lies free after a peak, and only that" {
         h.change(|mut h| {
             h.next_look = 1
             h.look_for_spare()
+            while h.joins != 0 { h.look_for_spare() }
         })
         let after = pages_of_all(blocks)
         expect before >= blocks.len * 9 / 10 && (!forgets || after <= blocks.len / 8)
