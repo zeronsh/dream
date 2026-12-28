@@ -1,0 +1,28 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+struct K { r: Ref<str> }
+trait Holds { fn cell(self) -> Ref<str> from self }
+impl Holds for K { fn cell(self) -> Ref<str> { self.r } }
+
+fn cellof(c: K) -> Ref<str> from c { c.r }
+fn a(c: K from (s, Alloc), s: str) needs Alloc { let v = "{s} a"; cellof(c).set(v) }
+fn b<C: Holds>(c: C from (s, Alloc), s: str) needs Alloc { let v = "{s} b"; c.cell().set(v) }
+fn d(c: K from (s, Alloc), s: str) needs Alloc { let v = "{s} d"; cellof(K { r: cellof(c) }).set(v) }
+fn e(c: K from (s, Alloc), s: str) needs Alloc { for i in 0..3 { let v = "{s} e {i}"; cellof(c).set(v) } }
+fn f(c: K from (s, Alloc), s: str) needs Alloc { let v = if s.len > 2 { "{s} f" } else { "{s} g" }; cellof(c).set(v[1..]) }
+
+fn show(c: K) needs Alloc, Out {
+    { provide Alloc = Arena(1.kib); let q = "qqqqqqqqqqqqqqqqqqqqqqqq {4u32}"; Out.print(q[23..]) }
+    let z = "zzzzzzzzzzzzzzzz {5u32}"
+    Out.println(" {z[16..]} {c.r.get()}")
+}
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let c = K { r: Ref.new("start") }
+    a(c, "abc"); show(c)
+    b(c, "abc"); show(c)
+    d(c, "abc"); show(c)
+    e(c, "abc"); show(c)
+    f(c, "abc"); show(c)
+}

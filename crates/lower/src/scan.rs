@@ -664,9 +664,14 @@ impl Scan<'_> {
                 !c.params.iter().any(is_given) || c.captures.iter().all(|x| x.ghost || if x.mode == Mode::Mut { self.holds_no_view(x.ty, &mut vec![]) } else { self.is_plain(x.ty, &mut vec![]) })
             }
             ExprKind::FnItem(..) => true,
-            ExprKind::Call { callee, args, fails, .. } => self.keeps_no_argument(callee, &b.args[args], fails),
+            ExprKind::Call { callee, args, fails, .. } => self.keeps_no_argument(callee, &b.args[args], fails) && self.gives_only_what_it_makes(callee, &b.args[args]),
             _ => false,
         }
+    }
+    fn gives_only_what_it_makes(&self, callee: Callee, args: &[Arg]) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        let ty = |a: &Arg| self.b.exprs[a.value].ty;
+        self.program.fns.get(&def).is_some_and(|s| s.needs.iter().all(|n| self.is_alloc(*n))) && args.iter().all(|a| if a.mode == Mode::Mut { self.holds_no_view(ty(a), &mut vec![]) } else { self.is_plain(ty(a), &mut vec![]) || self.hides_nothing(a.value) })
     }
     fn is_made(&self, x: ExprId) -> bool {
         root_local(self.b, x).is_none() && !matches!(self.b.exprs[made_by(self.b, x)].kind, ExprKind::Range { .. })
