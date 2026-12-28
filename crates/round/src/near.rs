@@ -38,6 +38,7 @@ const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/th
 
 const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_with_much_memory_run_in_every_state_of_closing", "no_late_use_of_memory_is_right_by_luck", "an_interpreted_heap_asks_nothing_of_what_a_program_left_in_its_blocks"], of: Below(&CLOSED), work: 55.0 },
+    Check { program: "dream.programs", tests: &["what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach"], of: Below(&CLOSED), work: 58.0 },
     Check { program: "dream.wasm", tests: &["programs_run_on_wasm"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["every_program_to_run_says_what_it_prints", "programs", "programs_to_debug", "small_programs"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["rejected_programs", "a_build_refuses_a_program_with_the_words_of_a_check"], of: Programs(&["tests/fail/"]), work: 0.0 },

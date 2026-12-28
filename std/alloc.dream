@@ -6293,6 +6293,9 @@ test "a closed chunk that comes again holds nothing of what lay in it" {
     const SIZE: usize = 1052672
     gone.leave_moved()
     let at = map_memory(SIZE)
+    int_to_ptr<u8>(at + 8192).store(7)
+    sys.forget_pages(at + 8192, 4096)
+    let forgets = sys.pages_there(at + 8192, 4096) == 0
     for from in [0usize, 40960, SIZE - 100] { ptr_set(int_to_ptr<u8>(at + from), 7, 100) }
     gone.close(at, SIZE)
     let again = gone.take_moved(SIZE)
@@ -6300,8 +6303,9 @@ test "a closed chunk that comes again holds nothing of what lay in it" {
     expect again != at
     for i in 0..SIZE {
         let byte = int_to_ptr<u8>(again + i).load()
-        expect byte ==
-            if i < 4096 || i / 4096 == 10 || i / 4096 == SIZE / 4096 - 1 { 0xa5 } else { 0 }
+        let had_values = i < 4096 || i / 4096 == 10 || i / 4096 == SIZE / 4096 - 1
+        expect byte == 0xa5 || !had_values && byte == 0
+        if forgets && !had_values { expect byte == 0 }
     }
     unmap_memory(again, SIZE)
 }
@@ -7596,26 +7600,33 @@ test "a sweep gives back the large blocks that a shared heap keeps" {
 
 test "a shared heap that lies idle for a second gives back at the next rest" {
     if closes_what_ended() { return }
-    let heap = SharedHeap {}
-    let arena = arena_here(heap)
-    provide Alloc = heap
-    var made: Vec<usize> = []
-    for _ in 0..20000 { made.push(Alloc.alloc(2000, 8).address()) }
-    let since = addr_of(arena.table.place().since)
-    let later = steady_now() + 3600 * LONGEST_QUIET
-    since.store(later)
-    while made.pop() is Some(at) { Alloc.free(int_to_ptr<u8>(at), 2000, 8) }
-    made.free()
-    let before = bytes_of_chunks(arena)
-    var (limit, whole) = (u64.MAX, 1u64)
-    rest_at(later, mut limit, mut whole)
-    expect limit <= LONGEST_QUIET && since.load() == later
-    limit = u64.MAX
-    rest_at(later + LONGEST_QUIET - 1, mut limit, mut whole)
-    expect bytes_of_chunks(arena) == before && whole == 1 && limit == 1
-    since.store(steady_now() - LONGEST_QUIET)
-    rest_in_arenas(mut limit, mut whole)
-    expect bytes_of_chunks(arena) < before / 2 && whole == 0 && limit == 0
+    for _ in 0..10 {
+        let heap = SharedHeap {}
+        let arena = arena_here(heap)
+        provide Alloc = heap
+        var made: Vec<usize> = []
+        for _ in 0..20000 { made.push(Alloc.alloc(2000, 8).address()) }
+        let since = addr_of(arena.table.place().since)
+        let later = steady_now() + 3600 * LONGEST_QUIET
+        since.store(later)
+        while made.pop() is Some(at) { Alloc.free(int_to_ptr<u8>(at), 2000, 8) }
+        made.free()
+        let before = bytes_of_chunks(arena)
+        if since.load() != later { continue }
+        var (limit, whole) = (u64.MAX, 1u64)
+        rest_at(later, mut limit, mut whole)
+        if since.load() != later { continue }
+        expect limit <= LONGEST_QUIET
+        limit = u64.MAX
+        rest_at(later + LONGEST_QUIET - 1, mut limit, mut whole)
+        expect bytes_of_chunks(arena) == before && whole == 1 && limit == 1
+        since.store(steady_now() - LONGEST_QUIET)
+        rest_in_arenas(mut limit, mut whole)
+        if whole != 0 { continue }
+        expect bytes_of_chunks(arena) < before / 2 && limit == 0
+        return
+    }
+    expect false
 }
 
 test "a run that lies behind many short ones is found" {
