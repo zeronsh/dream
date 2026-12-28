@@ -1,7 +1,8 @@
-use dream_base::par;
+use dream_base::{FxHashMap, par};
 use dream_ir::*;
 
 pub const GLOBAL: u32 = 1 << 31;
+const LARGEST_APART: usize = 500;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Links<'a> {
@@ -66,13 +67,30 @@ pub struct Components {
     pub members: Vec<FuncId>,
     pub dependents: Vec<Vec<u32>>,
     pub pending: Vec<u32>,
+    of: Vec<u32>,
 }
 impl Components {
+    pub fn settle(&mut self) {
+        self.of = vec![];
+    }
     pub fn len(&self) -> usize {
         self.pending.len()
     }
     pub fn members(&self, c: usize) -> &[FuncId] {
         &self.members[self.start[c] as usize..self.start[c + 1] as usize]
+    }
+    pub fn one_by_one<'c>(self, calls: impl Fn(FuncId) -> &'c [u32]) -> Components {
+        let n = self.members.len();
+        let mut place: FxHashMap<u32, u32> = FxHashMap::with_capacity_and_hasher(n, Default::default());
+        let (mut dependents, mut pending) = (vec![vec![]; n], vec![0; n]);
+        for (k, f) in self.members.iter().enumerate() {
+            for callee in calls(*f).iter().filter_map(|g| place.get(g)) {
+                dependents[*callee as usize].push(k as u32);
+                pending[k] += 1;
+            }
+            place.insert(f.0, k as u32);
+        }
+        Components { start: (0..=n as u32).collect(), members: self.members, dependents, pending, of: vec![] }
     }
 }
 
@@ -188,7 +206,7 @@ impl CallGraph {
         let mut walk: Vec<(u32, u32)> = vec![];
         let mut nodes: Vec<u32> = vec![];
         let mut placed = vec![false; nf];
-        let mut out = Components { start: vec![0], members: vec![], dependents: vec![], pending: vec![] };
+        let mut out = Components { start: vec![0], members: vec![], dependents: vec![], pending: vec![], of: vec![] };
         let (mut next, mut comps) = (0, 0);
         for root in 0..n {
             if index[root] != UNSEEN {
@@ -249,6 +267,140 @@ impl CallGraph {
                 }
             }
         }
+        out.of = comp;
         out
+    }
+
+    pub fn earlier_in_the_cycle(&self, all: &Components, c: usize) -> Vec<Vec<u32>> {
+        const UNKNOWN: u32 = u32::MAX;
+        let members = all.members(c);
+        let mut place: FxHashMap<u32, u32> = FxHashMap::default();
+        members.iter().enumerate().for_each(|(k, f)| _ = place.insert(f.0, k as u32));
+        let inside: Vec<u32> = members.iter().map(|f| f.0).collect();
+        let mut around: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        let mut work = inside.clone();
+        while let Some(v) = work.pop() {
+            if around.contains_key(&v) {
+                continue;
+            }
+            let next: Vec<u32> = self.successors(v as usize).iter().copied().filter(|w| all.of[*w as usize] == all.of[v as usize]).collect();
+            work.extend(&next);
+            around.insert(v, next);
+        }
+        let mut seen: FxHashMap<u32, u32> = FxHashMap::default();
+        inside.iter().enumerate().map(|(k, f)| {
+            let mut found = vec![];
+            work.push(*f);
+            while let Some(v) = work.pop() {
+                for w in &around[&v] {
+                    let at = place.get(w).copied().unwrap_or(UNKNOWN);
+                    if at != UNKNOWN && at >= k as u32 || seen.insert(*w, k as u32) == Some(k as u32) {
+                        continue;
+                    }
+                    if at != UNKNOWN {
+                        found.push(at);
+                    }
+                    work.push(*w);
+                }
+            }
+            found
+        }).collect()
+    }
+
+    pub fn cycles_apart(&self, all: &Components) -> Components {
+        let is_apart = |c: usize| (2..=LARGEST_APART).contains(&all.members(c).len());
+        let mut out = Components { start: vec![0], members: all.members.clone(), dependents: vec![], pending: vec![], of: vec![] };
+        let (mut first, mut last) = (vec![], vec![]);
+        let mut add = |out: &mut Components, members: usize| {
+            out.start.push(out.start[out.start.len() - 1] + members as u32);
+            out.dependents.push(vec![]);
+            out.pending.push(0);
+            out.pending.len() as u32 - 1
+        };
+        for c in 0..all.len() {
+            if !is_apart(c) {
+                let own = add(&mut out, all.members(c).len());
+                (first.push(own), last.push(own));
+                continue;
+            }
+            let begin = add(&mut out, 0);
+            let earlier = self.earlier_in_the_cycle(all, c);
+            let end = begin + 1 + earlier.len() as u32;
+            for below in earlier {
+                let own = add(&mut out, 1);
+                for b in std::iter::once(begin).chain(below.into_iter().map(|b| begin + 1 + b)) {
+                    out.dependents[b as usize].push(own);
+                    out.pending[own as usize] += 1;
+                }
+                out.dependents[own as usize].push(end);
+            }
+            add(&mut out, 0);
+            out.pending[end as usize] = end - begin - 1;
+            (first.push(begin), last.push(end));
+        }
+        for c in 0..all.len() {
+            for d in &all.dependents[c] {
+                let to = first[*d as usize];
+                out.dependents[last[c] as usize].push(to);
+                out.pending[to as usize] += 1;
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_base::BitSet;
+
+    #[test]
+    fn one_by_one_a_function_waits_only_for_those_it_calls_that_come_earlier() {
+        let m = dream_ir::parse::parse_module(
+            "func @top() export {\nb0:\n  call @a()\n  call @leaf()\n  call @leaf()\n  v0 = funcaddr @shown\n  ret\n}\nfunc @a() {\nb0:\n  call @b()\n  ret\n}\nfunc @b() {\nb0:\n  call @a()\n  call @leaf()\n  ret\n}\nfunc @shown() {\nb0:\n  ret\n}\nfunc @leaf() {\nb0:\n  ret\n}\n",
+        )
+        .unwrap();
+        let calls: Vec<Vec<u32>> = m.bodies.iter().map(|f| {
+            let mut calls = scan(f.as_ref().unwrap()).calls;
+            calls.sort_unstable();
+            calls.dedup();
+            calls
+        }).collect();
+        let alone = CallGraph::build(&m).components().one_by_one(|f| &calls[f.0 as usize]);
+        let name = |k: u32| &*m.decls[alone.members(k as usize)[0]].name;
+        let mut waits: Vec<(&str, Vec<&str>)> = (0..alone.len() as u32).map(|k| (name(k), (0..k).filter(|c| alone.dependents[*c as usize].contains(&k)).map(name).collect())).collect();
+        assert!(waits.iter().enumerate().all(|(k, w)| alone.pending[k] as usize == w.1.len()));
+        waits.iter_mut().for_each(|w| w.1.sort_unstable());
+        waits.sort_unstable();
+        assert_eq!(waits, [("a", vec!["b"]), ("b", vec!["leaf"]), ("leaf", vec![]), ("shown", vec![]), ("top", vec!["a", "leaf"])]);
+    }
+
+    #[test]
+    fn in_a_cycle_a_function_waits_for_the_earlier_ones_it_can_come_to_see() {
+        let m = dream_ir::parse::parse_module(
+            "global $table align 8 x0000000000000000 reloc 0 @e+0\nglobal $other align 8 x0000000000000000 reloc 0 @f+0\nfunc @top() export {\nb0:\n  call @a()\n  ret\n}\nfunc @a() {\nb0:\n  call @b()\n  call @c()\n  call @d()\n  ret\n}\nfunc @b() {\nb0:\n  call @a()\n  ret\n}\nfunc @c() {\nb0:\n  call @a()\n  ret\n}\nfunc @d() {\nb0:\n  v0 = global $table+0\n  v1 = global $other+0\n  ret\n}\nfunc @e() {\nb0:\n  call @c()\n  call @leaf()\n  ret\n}\nfunc @f() {\nb0:\n  v0 = global $table+0\n  ret\n}\nfunc @leaf() {\nb0:\n  ret\n}\n",
+        )
+        .unwrap();
+        let graph = CallGraph::build(&m);
+        let all = graph.components();
+        let apart = graph.cycles_apart(&all);
+        assert_eq!(apart.members, all.members);
+        let tasks = apart.len();
+        let mut waits = vec![BitSet::new(tasks); tasks];
+        for t in 0..tasks {
+            assert_eq!(apart.pending[t] as usize, (0..t).map(|b| apart.dependents[b].iter().filter(|d| **d == t as u32).count()).sum::<usize>());
+            for b in (0..t).filter(|b| apart.dependents[*b].contains(&(t as u32))) {
+                let below = waits[b].clone();
+                below.iter().for_each(|x| _ = waits[t].insert(x));
+                waits[t].insert(b);
+            }
+        }
+        let task = |name: &str| (0..tasks).find(|t| apart.members(*t).iter().any(|f| &*m.decls[*f].name == name)).unwrap();
+        let waits_for = |a: &str, b: &str| waits[task(a)].contains(task(b));
+        let order: Vec<&str> = all.members.iter().map(|f| &*m.decls[*f].name).collect();
+        assert_eq!(order, ["leaf", "b", "c", "d", "a", "e", "f", "top"]);
+        assert!(order[1..7].iter().all(|f| waits_for("top", f) && waits_for(f, "leaf")));
+        let of_the_cycle = |f: &str| -> String { order[1..7].iter().copied().filter(|g| waits_for(f, g)).collect() };
+        assert_eq!(order[1..7].iter().map(|f| of_the_cycle(f)).collect::<Vec<_>>(), ["", "", "", "bcd", "bcda", "bcdae"]);
     }
 }

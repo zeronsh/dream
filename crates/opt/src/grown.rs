@@ -91,7 +91,7 @@ impl<'a> Grown<'a> {
     fn told(&self, cx: &ModCx, inliner: &Inliner, r: Read) -> Option<Told> {
         let once = |of: &[OnceLock<Hash128>], g: FuncId, hash: &dyn Fn() -> Hash128| if inliner.finished.has(g) { *of[g.0 as usize].get_or_init(hash) } else { hash() };
         Some(match r {
-            Read::Summary(g) => Told::Summary(once(&self.summaries, g, &|| hash_of(cx.summaries.get(g)))),
+            Read::Summary(g) => Told::Summary(once(&self.summaries, g, &|| hash_of(cx.told(g)))),
             Read::Cost(g) => Told::Cost(once(&self.costs, g, &|| hash_of(inliner.finished.cost(g)))),
             Read::TooLarge(_) => Told::TooLarge,
             Read::Body(g) => Told::Body(self.body(inliner, g)?.0),

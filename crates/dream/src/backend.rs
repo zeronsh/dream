@@ -8,7 +8,7 @@ use dream_cpu::{Cpu, CpuName};
 use dream_ir::{FuncId, Function, Module};
 use dream_obj::{Arch, Form, Target};
 use dream_opt::Kept;
-use dream_opt::ipo::CallGraph;
+use dream_opt::ipo::graph::{CallGraph, Links, scan};
 use dream_opt::ipo::schedule::{bottom_up_begun, bottom_up_some};
 use dream_opt::kept::Again;
 use dream_store::{FunctionKey, Store, decode_code, encode_code};
@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 const FUNCTIONS_PER_TASK: usize = 8;
+const VALUES_OF_A_BLOCK: usize = 2;
 
 pub fn is_before_avx(target: Target, cpu: CpuName) -> bool {
     cpu.is_before_avx() && target.arch == Arch::X64 && !target.is_wasm()
@@ -178,34 +179,42 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
 }
 
 fn callees_first<B: Send>(module: &Module, begin: impl Fn(FuncId, &Function) -> Option<B> + Sync, generate: impl Fn(FuncId, &Function, Option<B>, &(dyn Fn(FuncId) -> Option<u64> + Sync), &(dyn Fn(u64) + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
-    let components = CallGraph::build(module).components();
+    let outgoing = par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
+        let mut own = module.bodies.raw[i].as_ref().map(scan)?;
+        own.calls.sort_unstable();
+        own.calls.dedup();
+        Some(own)
+    });
+    let links = |f: FuncId| outgoing[f.0 as usize].as_ref().map(|o| Links { calls: &o.calls, refs: &o.refs });
+    let calls = |f: FuncId| links(f).map_or(&[][..], |l| l.calls);
+    let components = CallGraph::of(module, None, links).components().one_by_one(calls);
+    let mut place = vec![u32::MAX; module.bodies.len()];
+    components.members.iter().enumerate().for_each(|(k, f)| place[f.0 as usize] = k as u32);
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
     let known: Vec<OnceLock<u64>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
     let begun: Vec<Mutex<Option<B>>> = (0..module.bodies.len()).map(|_| Mutex::new(None)).collect();
-    let clobbers = |f: FuncId| known.get(f.0 as usize).and_then(OnceLock::get).copied();
+    let clobbers = |f: FuncId, callee: FuncId| {
+        let is_earlier = place[callee.0 as usize] < place[f.0 as usize] && calls(f).binary_search(&callee.0).is_ok();
+        is_earlier.then(|| *known[callee.0 as usize].get().expect("what is called is finished before"))
+    };
     let body = |id: FuncId| module.bodies[id].as_ref().expect("components list functions with bodies");
     let all = Work::of(module.bodies.iter().flatten().count(), "functions");
-    counted(all, &|f| name_of(module, f), |count| bottom_up_begun(&components, |f| module.bodies[f].as_ref().map_or(0, |f| f.insts.len()), |c| {
-        for &id in components.members(c) {
-            *begun[id.0 as usize].lock().unwrap() = begin(id, body(id));
-        }
+    counted(all, &|f| name_of(module, f), |count| bottom_up_begun(&components, |f| module.bodies[f].as_ref().map_or(0, |f| f.values.len() / 2 + VALUES_OF_A_BLOCK * f.blocks.len()), |c| {
+        let id = components.members[c];
+        *begun[id.0 as usize].lock().unwrap() = begin(id, body(id));
     }, |c, tell_callers| {
-        let members = components.members(c);
-        for &id in members {
-            let _busy = count.at(id.0);
-            let i = id.0 as usize;
-            let tell = |changed: u64| {
-                let _ = known[i].set(changed);
-                if members.len() == 1 {
-                    tell_callers();
-                }
-            };
-            let begun = begun[i].lock().unwrap().take();
-            let code = generate(id, body(id), begun, &clobbers, &tell);
-            assert!(*known[i].get_or_init(|| code.clobbers) == code.clobbers, "callers of @{} were told of other registers", name_of(module, id.0));
-            let first = done[i].set(code);
-            assert!(first.is_ok(), "a function is in one component");
-        }
+        let id = components.members[c];
+        let _busy = count.at(id.0);
+        let i = id.0 as usize;
+        let tell = |changed: u64| {
+            let _ = known[i].set(changed);
+            tell_callers();
+        };
+        let begun = begun[i].lock().unwrap().take();
+        let code = generate(id, body(id), begun, &|callee| clobbers(id, callee), &tell);
+        assert!(*known[i].get_or_init(|| code.clobbers) == code.clobbers, "callers of @{} were told of other registers", name_of(module, id.0));
+        let first = done[i].set(code);
+        assert!(first.is_ok(), "a function is compiled once");
     }));
     done.into_iter().map(OnceLock::into_inner).collect()
 }

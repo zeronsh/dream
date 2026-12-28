@@ -1,4 +1,4 @@
-use crate::ipo::graph::{Links, scan};
+use crate::ipo::graph::{Links, Outgoing, scan};
 use dream_ir::compact::{pack, unpack};
 use dream_base::par;
 use dream_ir::{FuncId, Function};
@@ -55,6 +55,9 @@ pub struct Versions {
     targets: Vec<u32>,
     pub keep: bool,
 }
+
+pub type Packed = Option<Box<[u8]>>;
+pub type Taken = (usize, Mutex<Option<Function>>);
 
 const BYTES_OF_AN_INSTRUCTION: usize = 4;
 
@@ -116,38 +119,54 @@ impl Versions {
 
     pub fn add_all(&mut self, bodies: Vec<Option<Function>>) -> Vec<Version> {
         let links = par::par_map(bodies.len(), 16, |i| bodies[i].as_ref().map(scan));
-        let mut out = Vec::with_capacity(bodies.len());
-        for (f, links) in bodies.into_iter().zip(links) {
-            let Some(links) = links else {
-                out.push(Version::NONE);
-                continue;
-            };
-            out.push(Version(self.links.len() as u32));
+        self.add_linked(bodies.into_iter().zip(links).map(|(f, links)| f.zip(links)))
+    }
+
+    pub fn add_linked(&mut self, bodies: impl Iterator<Item = Option<(Function, Outgoing)>>) -> Vec<Version> {
+        let mut add = |(f, links): (Function, Outgoing)| {
+            let version = Version(self.links.len() as u32);
             self.links.push(Linked { start: self.targets.len() as u32, calls: links.calls.len() as u32, refs: links.refs.len() as u32 });
             self.targets.extend(links.calls);
             self.targets.extend(links.refs);
-            self.fresh.push(Body { whole: f.map_or_else(OnceLock::new, |f| OnceLock::from(Box::new(f))), packed: Box::default() });
-        }
-        out
+            self.fresh.push(Body { whole: OnceLock::from(Box::new(f)), packed: Box::default() });
+            version
+        };
+        bodies.map(|b| b.map_or(Version::NONE, &mut add)).collect()
     }
 
-    pub fn change(&mut self, which: &[(FuncId, Version)], run: impl Fn(usize, FuncId, Function) -> Function + Sync) -> Vec<Function> {
-        if !self.are_new() {
-            return par::par_map_heavy_first(which.len(), 4, |i| self.size(which[i].1), |i| run(i, which[i].0, self.copy(which[i].1)));
-        }
-        let taken: Vec<Mutex<Option<Function>>> = which.iter().map(|(_, v)| Mutex::new(Some(self.lend(*v)))).collect();
-        let keep = self.keep;
-        let sizes: Vec<usize> = taken.iter().map(|f| f.lock().unwrap().as_ref().unwrap().insts.len()).collect();
-        let done = par::par_map_heavy_first(which.len(), 4, |i| sizes[i], |i| {
-            let f = taken[i].lock().unwrap().take().unwrap();
-            let packed = keep.then(|| pack(&f));
+    pub fn change<T: Send>(&mut self, which: &[(FuncId, Version)], run: impl Fn(usize, FuncId, Function) -> T + Sync) -> Vec<T> {
+        let taken = self.take(which);
+        let done = par::par_map_heavy_first(which.len(), 4, |i| self.weight(&taken, which, i), |i| {
+            let (f, packed) = self.taken(&taken, which, i);
             (run(i, which[i].0, f), packed)
         });
-        let give = |((f, packed), (_, v)): ((Function, Option<Box<[u8]>>), &(FuncId, Version))| {
-            packed.into_iter().for_each(|p| self.give_packed(*v, p));
-            f
+        self.give_all_packed(which, done)
+    }
+    pub fn take(&mut self, which: &[(FuncId, Version)]) -> Vec<Taken> {
+        if !self.are_new() {
+            return vec![];
+        }
+        let own = |(_, v): &(FuncId, Version)| {
+            let f = self.lend(*v);
+            (f.insts.len(), Mutex::new(Some(f)))
         };
-        done.into_iter().zip(which).map(give).collect()
+        which.iter().map(own).collect()
+    }
+    pub fn weight(&self, taken: &[Taken], which: &[(FuncId, Version)], i: usize) -> usize {
+        taken.get(i).map_or_else(|| self.size(which[i].1), |t| t.0)
+    }
+    pub fn taken(&self, taken: &[Taken], which: &[(FuncId, Version)], i: usize) -> (Function, Packed) {
+        let Some((_, f)) = taken.get(i) else { return (self.copy(which[i].1), None) };
+        let f = f.lock().unwrap().take().expect("a body is worked on once");
+        let packed = self.keep.then(|| pack(&f));
+        (f, packed)
+    }
+    pub fn give_all_packed<T>(&mut self, which: &[(FuncId, Version)], done: Vec<(T, Packed)>) -> Vec<T> {
+        let mut give = |((made, packed), (_, v)): ((T, Packed), &(FuncId, Version))| {
+            packed.into_iter().for_each(|p| self.give_packed(*v, p));
+            made
+        };
+        done.into_iter().zip(which).map(&mut give).collect()
     }
 
     pub fn settle<'a>(&mut self, stages: impl Iterator<Item = &'a [Version]>) {

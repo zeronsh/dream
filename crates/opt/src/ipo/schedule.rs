@@ -1,6 +1,6 @@
 use super::graph::Components;
 use dream_base::BitSet;
-use dream_base::par::{Queue, WORTH_HELPERS, threads};
+use dream_base::par::{Queue, WORTH_HELPERS, set_urgency, threads};
 use dream_ir::FuncId;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -35,6 +35,9 @@ impl Ahead {
     fn push(&self, ready: &Queue<u32>, c: u32) {
         if self.is_urgent(c) { ready.push_urgent(self.longest[c as usize], c) } else { ready.push(c) }
     }
+    fn begin(&self, c: u32) {
+        set_urgency(self.longest.get(c as usize).copied().unwrap_or(0));
+    }
     fn is_before(&self, a: u32, b: u32) -> bool {
         self.longest.get(a as usize) > self.longest.get(b as usize)
     }
@@ -63,6 +66,7 @@ pub fn bottom_up_begun(comps: &Components, weight: impl Fn(FuncId) -> usize, beg
                 next = Some(c - begun).filter(|c| pending[*c as usize].fetch_sub(1, Ordering::AcqRel) == 1);
                 continue;
             }
+            ahead.begin(c);
             let is_told = AtomicBool::new(false);
             let freed = || {
                 let of = if is_told.swap(true, Ordering::Relaxed) { &[][..] } else { &comps.dependents[c as usize][..] };

@@ -53,6 +53,7 @@ static STAFFED: AtomicBool = AtomicBool::new(false);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
 thread_local!(static INHERITED: Cell<usize> = const { Cell::new(0) });
+thread_local!(static URGENCY: Cell<usize> = const { Cell::new(0) });
 thread_local!(static HANDS: Cell<Option<&'static dyn Hands>> = const { Cell::new(None) });
 
 pub fn inherited() -> usize {
@@ -60,6 +61,10 @@ pub fn inherited() -> usize {
 }
 pub fn set_inherited(v: usize) {
     INHERITED.set(v);
+}
+
+pub fn set_urgency(v: usize) {
+    URGENCY.set(v);
 }
 
 pub fn set_threads(n: usize) {
@@ -289,6 +294,7 @@ type Ended = (Mutex<Option<std::thread::Result<()>>>, Condvar);
 struct Offer {
     run: *const Job<'static>,
     inherited: usize,
+    urgency: usize,
     within: crate::crash::Lent,
     ended: Arc<Ended>,
 }
@@ -297,6 +303,7 @@ impl Offer {
     fn accept(self) {
         let own = inherited();
         set_inherited(self.inherited);
+        set_urgency(self.urgency);
         let result = self.within.within(|| catch_unwind(AssertUnwindSafe(|| unsafe { (*self.run)() })));
         set_inherited(own);
         *self.ended.0.lock().unwrap() = Some(result);
@@ -350,7 +357,7 @@ pub fn beside<A, B: Send>(here: impl FnOnce() -> A, there: impl FnOnce() -> B + 
         *result.lock().unwrap() = Some(done);
     };
     let shared: &Job<'_> = &run;
-    let offer = Offer { run: unsafe { std::mem::transmute::<*const Job<'_>, *const Job<'static>>(shared) }, inherited: inherited(), within: crate::crash::Lent::here(), ended: Arc::default() };
+    let offer = Offer { run: unsafe { std::mem::transmute::<*const Job<'_>, *const Job<'static>>(shared) }, inherited: inherited(), urgency: URGENCY.get(), within: crate::crash::Lent::here(), ended: Arc::default() };
     hands.offer(offer.clone());
     let offered = Offered { hands, offer, is_open: true };
     let mine = here();
@@ -705,14 +712,17 @@ impl<T: Send> Queue<T> {
             if q.stopped {
                 return None;
             }
-            let urgent = q.urgent.pop().map(|u| u.1);
-            if urgent.is_none() && let Some(offer) = q.offers.pop() {
+            let best = (0..q.offers.len()).max_by_key(|i| q.offers[*i].urgency);
+            if let Some(best) = best.filter(|i| q.urgent.peek().is_none_or(|u| u.0 <= q.offers[*i].urgency)) {
+                let offer = q.offers.remove(best);
                 drop(q);
                 offer.accept();
                 q = self.state.lock().unwrap();
                 continue;
             }
-            if let Some(item) = urgent.or_else(|| q.items.pop()) {
+            let urgent = q.urgent.pop();
+            set_urgency(urgent.as_ref().map_or(0, |u| u.0));
+            if let Some(item) = urgent.map(|u| u.1).or_else(|| q.items.pop()) {
                 q.active += 1;
                 return Some(item);
             }
@@ -744,6 +754,21 @@ mod tests {
         q.push(0);
         [3, 9, 5].into_iter().for_each(|w| q.push_urgent(w, w));
         assert_eq!([q.next(), q.next(), q.next(), q.next()], [Some(9), Some(5), Some(3), Some(0)]);
+    }
+
+    #[test]
+    fn help_for_what_is_urgent_comes_before_what_is_less_urgent() {
+        let q: Queue<usize> = Queue::default();
+        let helped = AtomicUsize::new(0);
+        let run = || _ = helped.fetch_add(1, Ordering::SeqCst);
+        let shared: &Job<'_> = &run;
+        let offer = |urgency: usize| q.offer(Offer { run: unsafe { std::mem::transmute::<*const Job<'_>, *const Job<'static>>(shared) }, inherited: 0, urgency, within: crate::crash::Lent::here(), ended: Arc::default() });
+        [9, 3].into_iter().for_each(|w| q.push_urgent(w, w));
+        [0, 5, 1].into_iter().for_each(&offer);
+        let mut next = || (q.next(), helped.load(Ordering::SeqCst), URGENCY.get());
+        assert_eq!([next(), next()], [(Some(9), 0, 9), (Some(3), 1, 3)]);
+        q.push(1);
+        assert_eq!(next(), (Some(1), 3, 0));
     }
 
     #[test]

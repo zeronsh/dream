@@ -71,6 +71,7 @@ pub trait Finished: Sync {
     fn has(&self, g: FuncId) -> bool;
     fn body(&self, g: FuncId) -> Option<&Function>;
     fn cost(&self, g: FuncId) -> &Cost;
+    fn comes_later(&self, g: FuncId) -> bool;
 }
 
 pub struct Inliner<'a> {
@@ -81,7 +82,10 @@ pub struct Inliner<'a> {
 impl<'a> ModCx<'a> {
     pub fn summary(&self, g: FuncId) -> &'a Summary {
         self.read(Read::Summary(g));
-        self.summaries.get(g)
+        self.told(g)
+    }
+    pub fn told(&self, g: FuncId) -> &'a Summary {
+        if self.inliner.is_some_and(|i| i.finished.comes_later(g)) { &Summary::UNKNOWN } else { self.summaries.get(g) }
     }
     pub fn may_trap(&self, c: dream_ir::Callee) -> bool {
         !matches!(c, dream_ir::Callee::Func(g) if !self.summary(g).fails.some())
