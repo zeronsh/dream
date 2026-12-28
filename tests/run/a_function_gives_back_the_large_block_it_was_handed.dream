@@ -1,0 +1,66 @@
+use std.alloc.{Arena, Heap}
+
+struct Row { all: Vec<usize>, name: String }
+
+fn eats(move v: Vec<usize>) -> usize {
+    var t: usize = 0
+    for x in v { t += x }
+    t
+}
+
+fn looks(move v: Vec<usize>) -> usize {
+    var t: usize = 0
+    for x in v.iter() { t += x }
+    t
+}
+
+fn letters(move s: String) -> usize {
+    var t: usize = 0
+    for b in s.bytes() { t += b as usize }
+    t
+}
+
+fn row(move r: Row) -> usize {
+    var t: usize = r.name.len
+    for x in r.all { t += x }
+    t
+}
+
+impl Row {
+    @noinline
+    fn eaten(move self) -> usize { row(move self) }
+}
+
+@noinline
+fn handed(f: fn(move Vec<usize>) -> usize, move v: Vec<usize>) -> usize { f(move v) }
+
+fn numbers(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    var v: Vec<usize> = []
+    for i in 0..n { v.push(i) }
+    v
+}
+
+fn all(n: usize)
+    needs Out, Alloc
+{
+    Out.println("{eats(numbers(n))} {looks(numbers(n))} {handed(|move v| eats(move v), numbers(n))}")
+    var s = String.new()
+    for i in 0..n * 8 { s.push('a') }
+    Out.println("{letters(move s)}")
+    Out.println("{row(Row { all: numbers(n), name: "row".to_string() })} {Row { all: numbers(n), name: "rows".to_string() }.eaten()}")
+}
+
+fn main()
+    needs Out
+{
+    for n in [3usize, 9001, 20011] {
+        {
+            provide Alloc = Heap {}
+            all(n)
+        }
+        provide Alloc = Arena {}
+        all(n)
+    }
+}

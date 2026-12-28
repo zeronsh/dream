@@ -87,6 +87,7 @@ struct Guard {
     kind: GuardKind,
     base: usize,
     state: Vec<u8>,
+    promised: bool,
     claimed: Range<usize>,
 }
 const CHILD_READ: u8 = 1;
@@ -96,7 +97,7 @@ const FOREIGN_WRITE: u8 = 8;
 
 impl Guard {
     fn keeps_alive(&self) -> bool {
-        self.kind != GuardKind::Exclusive || !self.claimed.is_empty()
+        self.kind != GuardKind::Exclusive || self.promised
     }
     fn window(&mut self, at: usize, len: usize) -> &mut [u8] {
         if self.state.is_empty() {
@@ -597,7 +598,7 @@ impl Memory {
         for (on, kind) in [(alone, GuardKind::Exclusive), (has(Param::NOALIAS) && !alone, GuardKind::NoAlias), (has(Param::READONLY), GuardKind::ReadOnly), (has(Param::CTX), GuardKind::Context)] {
             if on {
                 let state = vec![if alone { CHILD_WRITE } else { CHILD_READ }; deref as usize];
-                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state, claimed: at..at + if alone { deref as usize } else { 0 } });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state, promised: deref > 0, claimed: at..at + if alone { deref as usize } else { 0 } });
             }
         }
         Ok(Some(id))
@@ -657,7 +658,7 @@ impl Memory {
         let k = match a.guards.iter().position(|g| g.frame == frame && g.kind == GuardKind::Invariant) {
             Some(k) => k,
             None => {
-                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag: 0, kind: GuardKind::Invariant, base: at, state: vec![], claimed: at..at });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag: 0, kind: GuardKind::Invariant, base: at, state: vec![], promised: false, claimed: at..at });
                 a.guards.len() - 1
             }
         };
