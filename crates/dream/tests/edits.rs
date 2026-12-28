@@ -618,6 +618,12 @@ fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
     c
 }
 
+fn always_with_a_new_state(dir: &Path) -> Command {
+    let mut c = command(&COMPILER, dir, &[]);
+    c.env("DREAM_REFRESH", "always");
+    c
+}
+
 const OF_USER: &str = "";
 
 fn build(dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
@@ -1044,8 +1050,9 @@ fn an_edit_of_one_item_that_a_macro_writes_leaves_its_neighbours_alone() {
             save(text);
             let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
             assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
             save(&whole);
-            build(&dir, how, "--cache=store", "program");
+            build_with(always_with_a_new_state(&dir), &dir, how, "--cache=store", "program");
             wait_for_new_states(&dir);
             let Some(most) = most.filter(|_| how[0] == "check") else { continue };
             save(text);
