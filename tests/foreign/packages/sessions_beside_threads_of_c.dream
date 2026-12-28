@@ -1,0 +1,133 @@
+@trusted
+
+use std.address.Address
+use std.c.{Foreign, Outside}
+use std.fakenet.FakeNet
+use std.intrinsics.{addr_of_mut, atomic_load, atomic_store, fn_addr}
+use std.io.OsOut
+use std.net.{Net, Socket}
+use std.os.{FakeClock, IoError}
+use std.sync.{futex_wait, futex_wake}
+use std.task.TaskIo
+use std.thread.start_beside
+use std.time.Time
+use tls.Tls
+use tls.certificates.{Identity, Roots}
+
+type ThreadId = u64
+
+foreign let ended: u32 = 0
+
+foreign "c" {
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+
+    fn pthread_join(thread: ThreadId, result: ptr<ptr<u32>>?) -> i32
+}
+
+const ROOT: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBSDCB76ADAgECAhRIVCzrlSVkNSnt3GvFgMPQ3m+TojAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOcm9vdCBvZiBhIHRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASbPmV5z8jjxndzb6oeioNJ9OHMpwmXSi2ckYu+18gBURK67FcD4EotsNFf77rwxurpYbTBnbtHmewBVdUfmQp7oxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQDQAADIATQ5lTmr8gVQNJHEejdKS2JZsR88gHYbjl/QCAIgPgoIePaicAnbuvvq61fW93Wekec/2O8UXVbnbKpT9/Q=\n-----END CERTIFICATE-----\n"
+
+const HOST: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBVzCB/qADAgECAhRcF6RpFBVlNe6CR6y3RjohZDpnPDAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAeFw0yMDAxMDEwMDAwMDBaFw0zMDAxMDEwMDAwMDBaMBExDzANBgNVBAMMBmEgaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJkGSXCEs20kY4ID0LsJuHSNxubNR9V7Cu5fKmW3gwx67PzKMsPIGoaUwy8+p+Avz5jTeQBCtK8xuQtf8jmeMPajLDAqMAwGA1UdEwEB/wQCMAAwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/AAABMAoGCCqGSM49BAMCA0gAMEUCIEbRBfx4Cy0K7SU6yuiZYDe4aWYXa8QtsIoNEN1tjp4qAiEA16Bz46tw7eSywghV62yGJ6JFey7YatWmNRE+tRVAgug=\n-----END CERTIFICATE-----\n"
+
+const HOST_KEY: str =
+    "\n-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgIWICVn3Ize2GpxJCKjpMDatAuqNWZMXDRwyMj9dEHQ+hRANCAASZBklwhLNtJGOCA9C7Cbh0jcbmzUfVewruXyplt4MMeuz8yjLDyBqGlMMvPqfgL8+Y03kAQrSvMbkLX/I5njD2\n-----END PRIVATE KEY-----\n"
+
+fn hear(socket: Socket) -> String
+    needs Net, Alloc
+    fails IoError
+{
+    var all: Vec<u8> = []
+    Net.read_to_end(socket, mut all, 1000)?
+    String.from_utf8(move all).or("no text")
+}
+
+fn say(socket: Socket, text: str)
+    needs Net
+    fails IoError
+{
+    Net.write_all(socket, text.bytes())?
+    Net.finish(socket)?
+}
+
+fn visits(times: usize) -> Vec<bool>
+    needs Alloc
+    fails IoError
+{
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = FakeClock { start: Time { seconds: 1_800_000_000, nanos: 0 } }
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let identity = Identity.from_pem(HOST, HOST_KEY) catch { e => panic("{e}") }
+    provide Net = Tls { identities: [move identity], ticket_secret: [9; 32] }
+    let at = Address.local(4433)
+    let listener = Net.listen_secure(at)?
+    defer Net.unlisten(move listener)
+    var all: Vec<bool> = []
+    for _ in 0..times {
+        let (_, known) = Io.both(
+            || {
+                let socket = Net.accept(listener)?
+                defer Net.close(move socket)
+                let heard = hear(socket)?
+                say(socket, heard)?
+            },
+            || {
+                let roots = Roots.from_pem(ROOT) catch { e => panic("{e}") }
+                provide Net = Tls { roots: move roots, ticket_secret: [1; 32] }
+                let socket = Net.secure(Net.connect(at)?, Some("localhost"))?
+                defer Net.close(move socket)
+                say(socket, "hello")?
+                let heard = hear(socket)?
+                assert heard == "hello"
+                Net.security(socket).unwrap().resumed
+            }
+        )?
+        all.push(known)
+    }
+    all
+}
+
+fn work(n: usize) -> usize {
+    atomic_store(ended(), n as u32)
+    futex_wake(ended(), 1)
+    0
+}
+
+fn starts_another(n: u32) -> bool {
+    if !start_beside(fn_addr(work), n as usize) { return false }
+    while atomic_load(ended()) != n { futex_wait(ended(), n - 1) }
+    true
+}
+
+fn told(who: str, n: u32)
+    needs Out
+{
+    provide Alloc = Heap {}
+    let first = visits(2) catch { e => panic("{e}") }
+    let is_started = starts_another(n)
+    let again = visits(2) catch { e => panic("{e}") }
+    Out.println("{who}: sessions known {first:?}, another thread {is_started}, sessions known {again:?}")
+}
+
+foreign fn begins(done: ptr<u32>) -> ptr<u32> {
+    provide Out = OsOut {}
+    told("a thread of C", 2)
+    done.store(1)
+    done
+}
+
+fn main()
+    needs Out, Foreign
+{
+    told("main", 1)
+    var done = 0u32
+    let (_, t) = pthread_create(None, begins, addr_of_mut(mut done))
+    pthread_join(t, None)
+    Out.println("{done}")
+}

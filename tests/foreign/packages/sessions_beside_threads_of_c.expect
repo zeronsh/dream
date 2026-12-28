@@ -1,0 +1,3 @@
+a thread of C: sessions known [false, true], another thread true, sessions known [true, true]
+main: sessions known [false, true], another thread true, sessions known [true, true]
+1

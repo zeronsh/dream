@@ -1,3 +1,4 @@
 [dependencies]
 actor = "0.1.0"
+tls = "0.1.0"
 ui = "0.1.0"

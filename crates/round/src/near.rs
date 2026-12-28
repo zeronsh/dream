@@ -49,6 +49,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
+    Check { program: "dream.system", tests: &["every_word_of_a_thread_has_one_name"], of: Below(&["std/", "packages/"]), work: 1.0 },
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 32.0 },
@@ -203,6 +204,13 @@ mod tests {
             assert!(found.contains(&name), "{found:?}");
         }
         assert!(!found.contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn a_word_of_a_thread_is_looked_at_after_a_change_of_std_or_of_a_package() {
+        for file in ["std/thread.dream", "packages/tls/src/tls/tickets.dream"] {
+            assert!(names(&after(&[file])).contains(&"every_word_of_a_thread_has_one_name"), "{file}");
+        }
     }
 
     #[test]
