@@ -674,6 +674,7 @@ pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
         return;
     }
     dream_thir::ty::forget_the_recent();
+    dream_parse::forget_the_recent();
     let mut stamps = vec![];
     if let Some(mut texts) = changed_files(state, job, &mut stamps) {
         pretend_an_edit(state, &mut texts, what);

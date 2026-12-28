@@ -27,6 +27,10 @@ pub use expr::binding_strength;
 pub use c::{OF_THE_PAGE, is_of_the_page};
 pub use item::is_of_c;
 
+pub fn forget_the_recent() {
+    scan::Cache::forget();
+}
+
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     match pieces::parse(id, &file.text, file.base, pieces::worth_making(file.text.len())) {
         Some(ast) => (ast, vec![]),

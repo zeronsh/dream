@@ -228,17 +228,50 @@ pub fn saved() -> [&'static dyn Saved; 2] {
 
 const RECENT_SLOTS: usize = 512;
 struct Recent {
-    kinds: [Cell<Ty>; RECENT_SLOTS],
-    lists: [Cell<Tys>; RECENT_SLOTS],
+    kinds: [Cell<u32>; RECENT_SLOTS],
+    lists: [Cell<Option<Tys>>; RECENT_SLOTS],
+}
+unsafe impl Sync for Recent {}
+static NOTHING_RECENT: Recent = Recent { kinds: [const { Cell::new(0) }; RECENT_SLOTS], lists: [const { Cell::new(None) }; RECENT_SLOTS] };
+struct Owned(Cell<*mut Recent>);
+impl Owned {
+    fn forget(&self) {
+        RECENT.set(&NOTHING_RECENT);
+        let own = self.0.replace(std::ptr::null_mut());
+        if !own.is_null() {
+            drop(unsafe { Box::from_raw(own) });
+        }
+    }
+}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        self.forget();
+    }
 }
 thread_local! {
-    static RECENT: Recent = const { Recent { kinds: [const { Cell::new(Ty::ERROR) }; RECENT_SLOTS], lists: [const { Cell::new(&[]) }; RECENT_SLOTS] } };
+    static RECENT: Cell<*const Recent> = const { Cell::new(&NOTHING_RECENT) };
+    static OWNED: Owned = const { Owned(Cell::new(std::ptr::null_mut())) };
+}
+fn recent() -> &'static Recent {
+    unsafe { &*RECENT.get() }
+}
+#[cold]
+fn recent_of_this_thread() -> Option<&'static Recent> {
+    OWNED.try_with(|owned| {
+        let own = dream_base::alloc::apart(|| Box::into_raw(unsafe { Box::<Recent>::new_zeroed().assume_init() }));
+        owned.0.set(own);
+        RECENT.set(own);
+        unsafe { &*own }
+    }).ok()
+}
+fn note_recent(put: impl FnOnce(&Recent)) {
+    let r = recent();
+    if let Some(r) = if std::ptr::eq(r, &NOTHING_RECENT) { recent_of_this_thread() } else { Some(r) } {
+        put(r);
+    }
 }
 pub fn forget_the_recent() {
-    RECENT.with(|r| {
-        r.kinds.iter().for_each(|k| k.set(Ty::ERROR));
-        r.lists.iter().for_each(|l| l.set(&[]));
-    });
+    OWNED.with(Owned::forget);
 }
 
 fn hash_of(k: &TyKind) -> u64 {
@@ -260,16 +293,14 @@ impl Interner {
     }
     fn intern(&self, kind: TyKind) -> Ty {
         let h = hash_of(&kind);
-        RECENT.with(|r| {
-            let slot = &r.kinds[h as usize >> 7 & (RECENT_SLOTS - 1)];
-            let t = slot.get();
-            if self.entry(t.0).kind == kind {
-                return t;
-            }
-            let t = self.intern_shared(kind, h);
-            slot.set(t);
-            t
-        })
+        let slot = h as usize >> 7 & (RECENT_SLOTS - 1);
+        let t = Ty(recent().kinds[slot].get() ^ Ty::ERROR.0);
+        if self.entry(t.0).kind == kind {
+            return t;
+        }
+        let t = self.intern_shared(kind, h);
+        note_recent(|r| r.kinds[slot].set(t.0 ^ Ty::ERROR.0));
+        t
     }
     fn intern_shared(&self, kind: TyKind, h: u64) -> Ty {
         let mut g = self.shards[h as usize >> 17 & (SHARDS - 1)].lock();
@@ -332,24 +363,22 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
         return &[];
     }
     let h = ts.iter().fold(ts.len() as u64, |h, t| (h.rotate_left(5) ^ t.0 as u64).wrapping_mul(0x517c_c1b7_2722_0a95)) >> 32;
-    RECENT.with(|r| {
-        let slot = &r.lists[h as usize & (RECENT_SLOTS - 1)];
-        let l = slot.get();
-        if l == ts {
-            return l;
+    let slot = h as usize & (RECENT_SLOTS - 1);
+    if let Some(l) = recent().lists[slot].get().filter(|l| *l == ts) {
+        return l;
+    }
+    let mut g = INTERNER.get().lists[h as usize >> 16 & (SHARDS - 1)].lock();
+    let l = match g.get_key_value(ts) {
+        Some((k, _)) => *k,
+        None => {
+            let l: Tys = lasting(ts);
+            g.insert(l, ());
+            l
         }
-        let mut g = INTERNER.get().lists[h as usize >> 16 & (SHARDS - 1)].lock();
-        let l = match g.get_key_value(ts) {
-            Some((k, _)) => *k,
-            None => {
-                let l: Tys = lasting(ts);
-                g.insert(l, ());
-                l
-            }
-        };
-        slot.set(l);
-        l
-    })
+    };
+    drop(g);
+    note_recent(|r| r.lists[slot].set(Some(l)));
+    l
 }
 
 impl Ty {

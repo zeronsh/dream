@@ -21,6 +21,7 @@ const SPACE_LEFT_FREE: u64 = 1 << 30;
 const EDITS: usize = 2;
 const OF_WHICH: usize = size_of::<u64>();
 const WORTH_NOTING: usize = 8;
+const WORTH_JOINING: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -114,6 +115,15 @@ fn differ(block: &mut Block, original: &[u8], number: usize) {
     bytes_in(block).iter_mut().zip(original).for_each(|(b, o)| *b ^= o);
 }
 
+fn joined(changed: &[usize]) -> Vec<usize> {
+    let mut all: Vec<usize> = Vec::with_capacity(changed.len());
+    for &block in changed {
+        let next = all.last().map(|last| last + 1).filter(|next| block - next <= WORTH_JOINING);
+        all.extend(next.unwrap_or(block)..=block);
+    }
+    all
+}
+
 struct Layout {
     kept: usize,
     changed: Vec<usize>,
@@ -172,8 +182,9 @@ pub fn write_state(file: &File, belongs: &Belongs, roots: Hash128, root: usize) 
         if free_space(file)? < (kept * BLOCK) as u64 + SPACE_LEFT_FREE {
             return Err(Error::other("the disk is almost full"));
         }
-        let mut changed: Vec<usize> = original.changed_pages(Zone::Library.start(), Zone::Library.used() / PAGE)?.iter().map(|p| *p as usize * PAGE / BLOCK).collect();
-        changed.dedup();
+        let mut pages: Vec<usize> = original.changed_pages(Zone::Library.start(), Zone::Library.used() / PAGE)?.iter().map(|p| *p as usize * PAGE / BLOCK).collect();
+        pages.dedup();
+        let changed = joined(&pages);
         let seed = nonce().0;
         let (next, end) = (AtomicUsize::new(0), AtomicU64::new(PAGE as u64));
         let count = kept + changed.len();
@@ -636,4 +647,20 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     IS_LOADED.store(true, Ordering::Relaxed);
     switch(Zone::Scratch);
     Ok(h.root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_lies_close_together_is_one_region() {
+        let near = 3 + WORTH_JOINING + 1;
+        assert_eq!(joined(&[1, 3, near]), (1..=near).collect::<Vec<_>>());
+        assert_eq!(joined(&[1, 3, near + 1]), [1, 2, 3, near + 1]);
+        assert!(joined(&[]).is_empty());
+        let layout = Layout { kept: 2, changed: joined(&[0, 5, 100]) };
+        assert_eq!(layout.regions().iter().map(|r| r.1 / BLOCK).collect::<Vec<_>>(), [2, 6, 1]);
+        assert!((0..layout.count()).all(|t| layout.target(layout.address(t)) == Some(t)));
+    }
 }

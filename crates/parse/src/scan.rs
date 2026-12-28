@@ -8,6 +8,8 @@ use std::cell::Cell;
 pub const PAD: usize = 64;
 const SHORT_BITS: u32 = 12;
 const LONG_BITS: u32 = 9;
+const SMALL_BITS: u32 = 5;
+const SMALL_TEXT: usize = 4096;
 
 #[derive(Clone, Copy)]
 struct Short {
@@ -19,6 +21,7 @@ struct Short {
 pub struct Cache {
     short: Box<[Short]>,
     long: Box<[(u64, Symbol)]>,
+    fewer: u32,
 }
 
 thread_local!(static CACHE: Cell<Option<Box<Cache>>> = const { Cell::new(None) });
@@ -35,13 +38,21 @@ pub fn kind_of(text: &[u8], sym: Symbol) -> TokenKind {
 }
 
 impl Cache {
-    pub fn take() -> Box<Cache> {
-        CACHE.take().unwrap_or_else(|| apart(|| {
+    pub fn take(text: usize) -> Box<Cache> {
+        let mut cache = CACHE.take().unwrap_or_else(Cache::new);
+        cache.fewer = if text < SMALL_TEXT { SMALL_BITS } else { 0 };
+        cache
+    }
+    fn new() -> Box<Cache> {
+        apart(|| {
             let empty = Short { lo: 0, hi: 0, sym: dream_base::sym::EMPTY, kind: TokenKind::Ident };
-            let mut cache = unsafe { Cache { short: Box::new_zeroed_slice(1 << SHORT_BITS).assume_init(), long: Box::new_zeroed_slice(1 << LONG_BITS).assume_init() } };
+            let mut cache = unsafe { Cache { short: Box::new_zeroed_slice(1 << SHORT_BITS).assume_init(), long: Box::new_zeroed_slice(1 << LONG_BITS).assume_init(), fewer: 0 } };
             (cache.short[0], cache.long[0]) = (empty, (0, dream_base::sym::EMPTY));
             Box::new(cache)
-        }))
+        })
+    }
+    pub fn forget() {
+        CACHE.set(None);
     }
     pub fn give_back(self: Box<Cache>) {
         CACHE.set(Some(self));
@@ -52,7 +63,7 @@ impl Cache {
         unsafe {
             let (lo, hi) = Bytes::load_first(at, len).halves();
             let h = (lo ^ hi.rotate_left(29)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let e = self.short.get_unchecked_mut((h >> (64 - SHORT_BITS)) as usize);
+            let e = self.short.get_unchecked_mut((h >> (64 - SHORT_BITS + self.fewer)) as usize);
             if e.lo == lo && e.hi == hi {
                 return (e.sym, e.kind);
             }
@@ -61,7 +72,7 @@ impl Cache {
     }
     pub fn long(&mut self, s: &str) -> Symbol {
         let h = hash_bytes(s.as_bytes());
-        let e = &mut self.long[(h >> (64 - LONG_BITS)) as usize];
+        let e = &mut self.long[(h >> (64 - LONG_BITS + self.fewer)) as usize];
         if e.0 == h && e.1.as_str() == s {
             return e.1;
         }
@@ -143,4 +154,28 @@ pub unsafe fn plain_run(start: *const u8) -> usize {
         quoting.or(v.equal(b'\n').or(v.equal(0))).or(brace)
     };
     unsafe { skip_until(start, special).offset_from(start) as usize }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_is_the_same_whatever_text_was_read_before() {
+        let words: Vec<String> = (0..3000).flat_map(|i| [format!("w{i}"), format!("a_word_of_more_than_sixteen_bytes_{i}"), format!("{i}")]).chain(["fn", "x"].map(String::from)).collect();
+        for text in [1 << 20, 10, 1 << 20, 100] {
+            let mut cache = Cache::take(text);
+            for w in words.iter().chain(&words) {
+                assert_eq!(cache.any(w), Symbol::intern(w), "{w} in {text} bytes");
+            }
+            cache.give_back();
+        }
+        forget_and_ask(&words);
+    }
+
+    fn forget_and_ask(words: &[String]) {
+        Cache::forget();
+        let mut cache = Cache::take(1);
+        assert!(words.iter().all(|w| cache.any(w) == Symbol::intern(w)));
+    }
 }

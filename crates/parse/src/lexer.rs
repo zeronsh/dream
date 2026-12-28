@@ -141,7 +141,7 @@ pub fn lex_into(out: Vec<Token>, src: &str, base: u32) -> Lexed {
         unbalanced: false,
         endless: None,
         depth: 0,
-        cache: Cache::take(),
+        cache: Cache::take(src.len()),
     };
     l.run(false);
     l.nl = true;
