@@ -504,15 +504,27 @@ fn does_turns_again(text: &str) -> bool {
     text.matches("while (true) {").count() > 1 && text.contains("min(") && text.contains(" << ") && text.contains(" + 4294967295u))")
 }
 
+fn leaves_without_a_trouble(text: &str) -> bool {
+    let all: Vec<&str> = text.lines().collect();
+    let deep = |l: &str| l.len() - l.trim_start().len();
+    all.iter().enumerate().filter(|(_, l)| l.trim() == "while (true) {").any(|(at, l)| {
+        let end = at + all[at..].iter().position(|e| e.trim() == "}" && deep(e) == deep(l)).unwrap();
+        let turn = all[at..end].join("\n");
+        turn.contains("(uint(true) << ") && !turn.contains("atomic_store")
+    })
+}
+
 #[test]
 fn walks_through_trees_tell_what_is_defined() {
     const COUNT: u64 = 300;
     let again = written_as(COUNT, common::trees::generate, does_turns_again);
-    println!("trees: {again} of {COUNT} do a turn again");
+    let leaves = written_as(COUNT, common::trees::generate, leaves_without_a_trouble);
+    println!("trees: {again} of {COUNT} do a turn again, {leaves} for what a leaf says");
     assert!(again * 10 > COUNT, "too few walks do a turn again");
     let (ran, failed) = failures("trees", COUNT, 60, &|seed| functions::plainly_of(&common::trees::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+    assert!(leaves * 25 > COUNT, "too few walks do a turn again for what a leaf says");
 }
 
 #[test]

@@ -60,6 +60,11 @@ pub fn generate(seed: u64) -> Program {
     t.put("b2:".into());
     let mut best = t.mixed("v10", "v12");
     if t.r.chance(50) {
+        if t.r.chance(15) {
+            let had = t.line("load.i32 v0 + 12 align 4".into());
+            let now = t.line(format!("add {had}, v43"));
+            t.put(format!("  store {now}, v0 + 12 align 4"));
+        }
         let turns = if t.r.chance(50) {
             "v13".into()
         } else {
@@ -68,6 +73,12 @@ pub fn generate(seed: u64) -> Program {
         };
         t.put(format!("  jump b20(v41, {best})\nb20(v50: i32, v51: i32):"));
         let next = t.line("add v50, v43".into());
+        let skips = t.r.chance(35);
+        if skips {
+            let low = t.line("and v50, v43".into());
+            let is = t.line(format!("cmp.eq {low}, v41"));
+            t.put(format!("  br {is}, b24, b25(v51)\nb24:"));
+        }
         let (wide, base) = (t.line("zext.i64 v12".into()), t.line("zext.i64 v50".into()));
         let place = if t.r.chance(50) {
             let sum = t.line("ck.uadd v12, v50".into());
@@ -84,9 +95,19 @@ pub fn generate(seed: u64) -> Program {
         }
         let place = if t.lines.last().unwrap().contains("v52") { "v52".into() } else { place };
         let one = if place == "v52" { let at = t.line("addr v1 + v52 * 4 + 0".into()); t.line(format!("load.i32 {at} align 4")) } else { t.element(&place, 0, 0) };
-        let more = t.mixed("v51", &one);
-        t.put(format!("  v53 = cmp.ult {next}, {turns}\n  br v53, b20({next}, {more}), b21\nb21:"));
-        best = more;
+        let mut more = t.mixed("v51", &one);
+        if skips {
+            t.put(format!("  jump b25({more})\nb25(v56: i32):"));
+            more = "v56".into();
+        }
+        if t.r.chance(30) {
+            let k = t.whole(3);
+            let low = t.line(format!("and {more}, {k}"));
+            let is = t.line(format!("cmp.eq {low}, v41"));
+            t.put(format!("  br {is}, b21({more}), b26\nb26:"));
+        }
+        t.put(format!("  v53 = cmp.ult {next}, {turns}\n  br v53, b20({next}, {more}), b21({more})\nb21(v57: i32):"));
+        best = "v57".into();
     }
     if odd == 1 {
         t.put(format!("  store {best}, v0 + 8 align 4"));
