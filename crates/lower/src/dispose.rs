@@ -1390,8 +1390,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Bind { place, lay }
             };
             let env = self.frames[self.fr].env;
-            let is_from_here = homes.is_captured_from_here(id, c.local) || is_left && !homes.is_captured_from_elsewhere(id, c.local);
-            let of = is_from_here.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w)));
+            let whose = homes.whose_captured(id, c.local);
+            let is_from_here = homes.is_captured_from_here(id, c.local) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, c.local);
+            let of = is_from_here.then_some(env).or_else(|| whose.and_then(|w| self.env_with(w)));
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
                 self.dispose_captured(b.place, b.lay, is_left, of);
                 continue;

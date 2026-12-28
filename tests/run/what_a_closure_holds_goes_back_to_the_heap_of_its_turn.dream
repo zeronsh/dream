@@ -1,0 +1,145 @@
+use std.alloc.Heap
+
+struct Bad
+
+@noinline
+fn text(s: str) -> String
+    needs Alloc
+{
+    var t = String.new()
+    t.push_str("a long text that needs a block of its own ")
+    t.push_str(s)
+    t
+}
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n + 1; n + 3]
+}
+
+fn checked(k: usize) -> usize
+    fails Bad
+{
+    if k == 2 { fail Bad }
+    k
+}
+
+fn once_moved(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+@noinline
+fn takes(move s: String) -> usize { s.len }
+
+fn used_up(k: usize, n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    var total = 0usize
+    for _ in 0..n {
+        let v = text("v")
+        total += once_moved(move |x| { takes(move v) + x }, checked(k)?)
+    }
+    total
+}
+
+fn large(k: usize, n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    var total = 0usize
+    for i in 0..n {
+        let v = list(9001)
+        total += once_moved(move |x| v[i] + x, checked(k + i)?)
+    }
+    total
+}
+
+fn left_by_a_break(k: usize, n: usize) -> usize
+    needs Alloc
+{
+    var total = 0usize
+    for _ in 0..n {
+        let v = text("v")
+        let h = move |x: usize| v.len + x
+        total += once_moved(move h, if k == 2 { break } else { k })
+    }
+    total
+}
+
+fn made_before_the_loop(k: usize, n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    var total = n
+    let v = text("v")
+    loop {
+        let w = text("w")
+        total += once_moved(move |x| v.len + w.len + x, checked(k)?)
+        break
+    }
+    total
+}
+
+fn made_in_the_outer_turn(k: usize, n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    var total = 0usize
+    for _ in 0..n {
+        let v = text("v")
+        for _ in 0..n {
+            let w = text("w")
+            total += once_moved(move |x| v.len + w.len + x, checked(k)?)
+            break
+        }
+    }
+    total
+}
+
+fn above_and_below_a_heap(k: usize, n: usize) -> usize
+    needs Alloc
+{
+    var total = 0usize
+    for _ in 0..n {
+        let v = text("v")
+        provide Alloc = Heap {}
+        let w = list(9001)
+        total += once_moved(move |x| v.len + w.len + x, k + 1)
+    }
+    total
+}
+
+fn above_and_below_a_heap_and_left(k: usize, n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    var total = 0usize
+    for _ in 0..n {
+        let v = list(9001)
+        provide Alloc = Heap {}
+        let w = text("w")
+        total += once_moved(move |x| v.len + w.len + x, checked(k)?)
+    }
+    total
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let was = text("was")
+    for k in 0..4usize {
+        for n in 1..4usize {
+            let a = used_up(k, n) else { 1 }
+            let b = large(k, n) else { 2 }
+            let c = left_by_a_break(k, n)
+            let d = made_before_the_loop(k, n) else { 4 }
+            let e = made_in_the_outer_turn(k, n) else { 5 }
+            let f = above_and_below_a_heap(k, n)
+            let g = above_and_below_a_heap_and_left(k, n) else { 7 }
+            let (s, t, l) = (text("s"), text("t"), list(9001))
+            Out.println("{[a, b, c, d, e, f, g]:?} {s == text("s")} {t == text("t")} {l[0] + l[9003]} {was == text("was")}")
+        }
+    }
+}
