@@ -1,0 +1,66 @@
+use std.refs.Ref
+struct V { a: [u8; 4], s: [u8] }
+struct M<T> { x: T }
+trait Same { fn same(self) -> Self from self }
+impl Same for V { fn same(self) -> V { V { a: self.a, s: self.a[..] } } }
+trait Many { fn many(self) -> [Self] from self }
+impl Many for V { fn many(self) -> [V] { [] } }
+trait Has { type Out
+    fn out(self) -> Self.Out from self }
+impl Has for V { type Out = V
+    fn out(self) -> V { V { a: self.a, s: self.a[..] } } }
+impl Has for M<V> { type Out = [u8]
+    fn out(self) -> [u8] { self.x.a[..] } }
+trait Two { type Out
+    fn out(self) -> Self.Out from self
+    fn back(o: Self.Out) -> Self from o }
+impl Two for V { type Out = V
+    fn out(self) -> V { V { a: self.a, s: self.a[..] } }
+    fn back(o: V) -> V { V { a: o.a, s: o.a[..] } } }
+trait TwoU { type Out
+    fn outs(self) -> Self.Out from self
+    fn ins(o: Self.Out) -> Self }
+impl TwoU for V { type Out = [u8]
+    fn outs(self) -> [u8] { self.a[..] }
+    fn ins(o: [u8]) -> V { V { a: [7; 4], s: o } } }
+fn v7() -> V { V { a: [7; 4], s: [] } }
+fn a1<T: Same + Copy>(c: Ref<[T]>, b: [T]) { c.set(b) }
+fn a2<T: Same + Copy>(c: Ref<[T]> from b, b: [T]) { c.set(b[1..]) }
+fn a3<T: Many + Copy>(c: Ref<[T]>, b: T) { c.set(b.many()) }
+fn a4<T: Same + Copy>(c: Ref<[T]>, b: Vec<T>) { c.set(b[..]) }
+fn a5<T: Same + Copy>(c: Ref<[T]>, b: [T; 2]) { c.set(b[..]) }
+fn a6<T: Same + Copy>(c: Ref<[T]>, b: T) needs Alloc { let l: Vec<T> = [b.same()]; c.set(l.leak()) }
+fn b1<T: Has<Out = T>>(b: T) -> T { b.out() }
+fn b2<T: Has>(b: T) -> T.Out { b.out() }
+fn b3<T: Two>(b: T) -> T { T.back(b.out()) }
+fn b4<T: TwoU>(b: T) -> T { T.ins(b.outs()) }
+fn b5<T: Has<Out = T>>(mut l: Vec<T>, b: T) needs Alloc { l.push(b.out()) }
+fn b6<T: Has>(mut l: Vec<T.Out>, b: T) needs Alloc { l.push(b.out()) }
+fn b7<T: Has<Out = T> + Copy>(c: Ref<T>, b: T) { c.set(b.out()) }
+fn b8<T: Has>(mut l: Vec<T.Out> from b, b: T) needs Alloc { l.push(b.out()) }
+fn b9<U, T: Has<Out = U>>(b: T) -> U { b.out() }
+fn b10<T: Has<Out = T> + Copy>(b: T) -> T from b { let x = b; x.out() }
+fn b11<U, T: Has<Out = U>>(mut l: Vec<U>, b: T) needs Alloc { l.push(b.out()) }
+fn bad1(c: Ref<[V]>) { let v = [v7(), v7()]; a1(c, v) }
+fn bad2(c: Ref<[V]>) { let v = [v7(), v7()]; a2(c, v) }
+fn bad3(c: Ref<[V]>) { let v = v7(); a3(c, v) }
+fn bad4(c: Ref<[V]>) needs Alloc { let v: Vec<V> = [v7()]; a4(c, v) }
+fn bad5(c: Ref<[V]>) { let v = [v7(), v7()]; a5(c, v) }
+fn bad6(c: Ref<[V]>) needs Alloc { let v = v7(); a6(c, v) }
+fn bad7() -> V { let v = v7(); b1(v) }
+fn bad8() -> V { let v = v7(); b2(v) }
+fn bad9() -> [u8] { let v = M { x: v7() }; b2(v) }
+fn bad10() -> V { let v = v7(); b3(v) }
+fn bad11() -> V { let v = v7(); b4(v) }
+fn bad12(mut l: Vec<V>) needs Alloc { let v = v7(); b5(mut l, v) }
+fn bad13(mut l: Vec<V>) needs Alloc { let v = v7(); b6(mut l, v) }
+fn bad14(c: Ref<V>) { let v = v7(); b7(c, v) }
+fn bad15(mut l: Vec<V>) needs Alloc { let v = v7(); b8(mut l, v) }
+fn bad16() -> V { let v = v7(); b9(v) }
+fn bad17() -> [u8] { let v = M { x: v7() }; b9(v) }
+fn bad18(mut l: Vec<V>) needs Alloc { let v = v7(); b11(mut l, v) }
+fn bad19(mut l: Vec<V> from v, v: V) needs Alloc { b8(mut l, v); { let z = v7(); b8(mut l, z) }; b8(mut l, v) }
+fn bad20(v: V) -> usize needs Alloc { var l: Vec<V> = []; for _ in 0..2 { let z = v7(); b8(mut l, z) }; b8(mut l, v); l.len }
+fn bad21(v: V) -> usize needs Alloc { var l: Vec<V> = []; var k: Vec<V> = []; { let z = v7(); b11(mut l, v); b11(mut k, z) }; l.len + k.len }
+fn bad22(mut l: Vec<V>) needs Alloc { l.push(v7()); let z = v7(); b6(mut l, z) }
+fn main() {}
