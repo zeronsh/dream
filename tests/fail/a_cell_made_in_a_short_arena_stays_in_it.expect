@@ -3,7 +3,7 @@ error[E0502]: `work` points into memory that no longer exists
    |
 25 |   give(|x| work.push(x))
    |            ^^^^-------- `x` ends with this block
-   = `x` is lent for one run of the closure only: let the function that runs it hand out an `Iter` and loop over that
+   = `x` is lent for one run of the closure only: let the closure return what goes into the cell and set it after the run, or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0502]: `work` points into memory that no longer exists
   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:26:9
@@ -12,7 +12,7 @@ error[E0502]: `work` points into memory that no longer exists
    |            ------------ `x` ends with this block
 26 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
    |         ^^^^
-   = `x` is lent for one run of the closure only: let the function that runs it hand out an `Iter` and loop over that
+   = `x` is lent for one run of the closure only: let the closure return what goes into the cell and set it after the run, or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0504]: the result uses memory that is freed when this `provide` block ends
   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:26:54

@@ -1,0 +1,56 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+fn set<T: Copy>(c: Ref<T> from b, b: T) { c.set(b) }
+fn on<T: Copy>(c: Ref<T> from b, b: T) { set(c, b) }
+fn on_and_on<T: Copy>(c: Ref<T> from b, b: T) { on(c, b) }
+fn twice<T: Copy>(c: Ref<T> from (a, b), a: T, b: T) {
+    on(c, a)
+    on(c, b)
+}
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { if l.len > 0 { on(c, l[0]) } }
+fn firsts<T: Copy>(c: Ref<T> from l, l: [T]) { first(c, l) }
+fn over<T: Copy>(d: Ref<T> from c, c: Ref<T>) { on(d, c.get()) }
+fn overs<T: Copy>(d: Ref<T> from c, c: Ref<T>) {
+    let x = c.get()
+    set(d, x)
+    over(d, c)
+}
+fn run<T: Copy>(f: fn(b: T) -> T from b, b: T) -> T from (f, b) { f(b) }
+fn after_the_run<T: Copy>(c: Ref<T> from b, b: T) { on(c, run(|b| b, b)) }
+
+fn texts(own: str, more: [str]) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let c = Ref.new("")
+    on_and_on(c, own)
+    assert c.get() == "a text of its own"
+    twice(c, own, more[1])
+    assert c.get() == "two"
+    let d = Ref.new("d")
+    overs(d, c)
+    assert d.get() == "two"
+    firsts(d, more)
+    assert d.get() == "one"
+    after_the_run(d, own)
+    assert d.get() == "a text of its own"
+}
+
+test "texts" {
+    let one = "one".to_string()
+    let two = "two".to_string()
+    texts("a text of its own".to_string(), [one, two])
+}
+
+test "numbers and cells" {
+    provide Alloc = Arena(1.kib)
+    let n = Ref.new(1u64)
+    twice(n, 5, 6)
+    assert n.get() == 6
+    firsts(n, [9, 8])
+    assert n.get() == 9
+    let of_cells = Ref.new(n)
+    let other = Ref.new(3u64)
+    on_and_on(of_cells, other)
+    of_cells.get().set(4)
+    assert other.get() == 4 && n.get() == 9
+}

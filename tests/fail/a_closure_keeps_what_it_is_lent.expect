@@ -54,6 +54,6 @@ error[E0502]: `kept` points into memory that no longer exists
    |                      -------- `x` ends with this block
 31 |     kept.get().len
    |     ^^^^
-   = `x` is lent for one run of the closure only: let the function that runs it hand out an `Iter` and loop over that
+   = `x` is lent for one run of the closure only: let the closure return what goes into the cell and set it after the run, or let the function that runs it hand out an `Iter` and loop over that
 
 7 errors; `dream explain E0502` tells more

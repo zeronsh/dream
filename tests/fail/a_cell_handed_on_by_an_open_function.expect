@@ -1,0 +1,113 @@
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:15:63
+   |
+15 | fn w1(c: Ref<str>) needs Alloc { let own = "abc".to_string(); on(c, own) }
+   |                                                               ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts what `b` holds in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:18:67
+   |
+18 | fn w4<T: Copy>(c: Ref<T> from (b, f), b: T, f: fn(view T) -> T) { by(c, b, f) }
+   |       -------                                                     ^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn w4<T: Copy + Owned>(c: Ref<T> from (b, f), b: T, f: fn(view T) -> T) { by(c, b, f) }
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:19:52
+   |
+19 | fn w5(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; same(c, v) }
+   |                                                    ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:20:87
+   |
+20 | fn w6(c: Ref<str>) { let v = [97u8; 4]; let t = str.from_utf8(v[..]) else { return }; on(c, t) }
+   |                                                                                       ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0505]: this stores a view from `a` in `c`, which the caller keeps
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:22:48
+   |
+22 | fn w8<T: Copy>(c: Ref<T> from b, a: T, b: T) { on(c, a) }
+   |       -------                                  ^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from a` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn w8<T: Copy>(c: Ref<T> from (a, b), a: T, b: T) { on(c, a) }
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:24:74
+   |
+24 | fn w10() needs Alloc { let c = Ref.new(""); let own = "abc".to_string(); on(c, own) }
+   |                                                                          ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:25:65
+   |
+25 | fn w11(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); on(c, "abc".to_string().leak()) }
+   |                                                   ------------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                   |
+   |                                                   freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:26:53
+   |
+26 | fn w12(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; by(c, v, |q| V { a: q.a, s: q.a[..] }) }
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:26:66
+   |
+26 | fn w12(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; by(c, v, |q| V { a: q.a, s: q.a[..] }) }
+   |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[u8]>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:27:42
+   |
+27 | fn w13(c: Ref<[u8]>) { let v = [1u8; 4]; on(c, v[..]) }
+   |                                          ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:28:53
+   |
+28 | fn w14(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; w2(c, v) }
+   |                                                     ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:29:53
+   |
+29 | fn w15(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; w3(c, v) }
+   |                                                     ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts what `v` holds in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/a_cell_handed_on_by_an_open_function.dream:30:27
+   |
+30 | fn w16(c: Ref<V>, v: V) { w3(c, v) }
+   |                           ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+13 errors; `dream explain E0520` tells more

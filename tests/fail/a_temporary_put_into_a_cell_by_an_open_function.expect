@@ -1,0 +1,156 @@
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:14:58
+   |
+14 | fn t1(c: Ref<str>) needs Alloc { let t: String = text(); put(c, t[..]) }
+   |                                                          ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:15:34
+   |
+15 | fn t2(c: Ref<str>) needs Alloc { put(c, text()[..]) }
+   |                                  ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:16:50
+   |
+16 | fn t3(c: Ref<str>) needs Alloc { let x = text(); put(c, x[..]) }
+   |                                                  ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:17:66
+   |
+17 | fn t4(c: Ref<str>) needs Alloc { let x = text(); let y: str = x; put(c, y) }
+   |                                                                  ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<W>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:18:32
+   |
+18 | fn t5(c: Ref<W>) needs Alloc { put(c, W { s: text() }) }
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<W>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:19:48
+   |
+19 | fn t6(c: Ref<W>) needs Alloc { let x = text(); put(c, W { s: x }) }
+   |                                                ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:20:50
+   |
+20 | fn t7(c: Ref<str>) needs Alloc { let x = text(); first(c, [x[..]]) }
+   |                                                  ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[u8]>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:21:62
+   |
+21 | fn t8(c: Ref<[u8]>) { let v = [1u8; 4]; let w: [u8] = v[..]; put(c, w) }
+   |                                                              ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `l[0]` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:22:52
+   |
+22 | fn t9(c: Ref<str>) needs Alloc { let l = [text()]; put(c, l[0][..]) }
+   |                                                    ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `l` as a parameter
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<Option<str>>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:23:59
+   |
+23 | fn t10(c: Ref<Option<str>>) needs Alloc { let x = text(); put(c, Some(x[..])) }
+   |                                                           ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<(u8, str)>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:24:57
+   |
+24 | fn t11(c: Ref<(u8, str)>) needs Alloc { let x = text(); put(c, (1, x[..])) }
+   |                                                         ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts what `l` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:25:39
+   |
+25 | fn t13(c: Ref<str>, l: Vec<String>) { put(c, l[0][..]) }
+   |                                       ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<str>>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:26:70
+   |
+26 | fn t14(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); put(c, Ref.new("a")) }
+   |                                                        ------------  ^^^^^^^^^^^^^^^^^^^^
+   |                                                        |
+   |                                                        freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts a view into `o` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:27:60
+   |
+27 | fn t15(c: Ref<str>) needs Alloc { let o = O { t: text() }; put(c, hold(o)) }
+   |                                                            ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `o` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:28:35
+   |
+28 | fn t16(c: Ref<str>) needs Alloc { put(c, hold(O { t: text() })) }
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<[u8]>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:29:24
+   |
+29 | fn t19(c: Ref<[u8]>) { put(c, [1u8, 2][..]) }
+   |                        ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:30:50
+   |
+30 | fn u1(c: Ref<str>) needs Alloc { let x = text(); copied(c, x) }
+   |                                                  ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts what `c` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:31:64
+   |
+31 | fn u2(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(text().leak())) }
+   |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts what `a` holds in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_temporary_put_into_a_cell_by_an_open_function.dream:32:54
+   |
+32 | fn u3<T: Copy>(c: Ref<T> from b, b: T) { call(|a, b| a.set(b), c, b) }
+   |       -------                                        ^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `a` is lent for one run of the closure only: let the closure return what goes into the cell and set it after the run, or let the function that runs it hand out an `Iter` and loop over that
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: fn u3<T: Copy + Owned>(c: Ref<T> from b, b: T) { call(|a, b| a.set(b), c, b) }
+
+19 errors; `dream explain E0520` tells more

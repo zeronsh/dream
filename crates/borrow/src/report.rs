@@ -222,7 +222,7 @@ impl<'a> Checker<'a> {
         let (t, name) = (self.b.locals[l].ty, self.root_text(l.0));
         let first = format!("`{name}` is lent for one run of the closure only");
         if t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) if self.p.is_std(d) && self.p.defs[d].name.as_str() == "Ref")) {
-            return Some(format!("{first}: {LOOP}"));
+            return Some(format!("{first}: let the closure return what goes into the cell and set it after the run, or {LOOP}"));
         }
         let (keep, kept) = keep.unwrap_or_else(|| ("keep an owned copy".into(), t));
         let how = match self.owned_like(kept).as_deref() {

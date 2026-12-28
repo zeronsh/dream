@@ -1,0 +1,33 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+fn put<T: Copy>(c: Ref<T> from b, b: T) { c.set(b) }
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { c.set(l[0]) }
+fn copied<T: Copy>(c: Ref<T>, b: T) { put(c, b) }
+fn over(d: Ref<str>, c: Ref<str>) { put(d, c.get()) }
+fn call<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b), b: T) { f(c, b) }
+fn text() -> String needs Alloc { "abc".to_string() }
+struct W { s: str }
+struct O { t: String }
+fn hold(o: O) -> str from o { o.t }
+
+fn t1(c: Ref<str>) needs Alloc { let t: String = text(); put(c, t[..]) }
+fn t2(c: Ref<str>) needs Alloc { put(c, text()[..]) }
+fn t3(c: Ref<str>) needs Alloc { let x = text(); put(c, x[..]) }
+fn t4(c: Ref<str>) needs Alloc { let x = text(); let y: str = x; put(c, y) }
+fn t5(c: Ref<W>) needs Alloc { put(c, W { s: text() }) }
+fn t6(c: Ref<W>) needs Alloc { let x = text(); put(c, W { s: x }) }
+fn t7(c: Ref<str>) needs Alloc { let x = text(); first(c, [x[..]]) }
+fn t8(c: Ref<[u8]>) { let v = [1u8; 4]; let w: [u8] = v[..]; put(c, w) }
+fn t9(c: Ref<str>) needs Alloc { let l = [text()]; put(c, l[0][..]) }
+fn t10(c: Ref<Option<str>>) needs Alloc { let x = text(); put(c, Some(x[..])) }
+fn t11(c: Ref<(u8, str)>) needs Alloc { let x = text(); put(c, (1, x[..])) }
+fn t13(c: Ref<str>, l: Vec<String>) { put(c, l[0][..]) }
+fn t14(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); put(c, Ref.new("a")) }
+fn t15(c: Ref<str>) needs Alloc { let o = O { t: text() }; put(c, hold(o)) }
+fn t16(c: Ref<str>) needs Alloc { put(c, hold(O { t: text() })) }
+fn t19(c: Ref<[u8]>) { put(c, [1u8, 2][..]) }
+fn u1(c: Ref<str>) needs Alloc { let x = text(); copied(c, x) }
+fn u2(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(text().leak())) }
+fn u3<T: Copy>(c: Ref<T> from b, b: T) { call(|a, b| a.set(b), c, b) }
+fn main() {}

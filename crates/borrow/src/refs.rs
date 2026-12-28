@@ -409,3 +409,36 @@ impl<'a> Checker<'a> {
         }
     }
 }
+
+impl Checker<'_> {
+    pub fn only_gets_copies(&self, callee: Callee, sig: Option<&FnSig>, at: usize) -> bool {
+        let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) else { return false };
+        let bare = |mut t: Ty| {
+            while let TyKind::View(x) = t.kind() {
+                t = x;
+            }
+            t
+        };
+        let held = |t: Ty| match bare(t).kind() {
+            TyKind::Adt(d, &[held]) if Some(d) == self.p.lang.get("Ref") => Some(held),
+            _ => None,
+        };
+        let Some(open) = sig.params.get(at).and_then(|q| held(q.ty)) else { return false };
+        let TyKind::Param(own, _) = open.kind() else { return false };
+        if self.p.is_trusted(def) || sig.generator.is_some() || sig.generics.params.get(own as usize).map(|q| q.kind) != Some(GenericKind::Type) {
+            return false;
+        }
+        let names_it = |t: Ty| t.any(&mut |t| t == open);
+        let is_plain = |t: Ty| !names_it(t) || {
+            let t = bare(t);
+            t == open || held(t) == Some(open) || matches!(t.kind(), TyKind::Slice(x) | TyKind::Array(x, _) if x == open)
+        };
+        let only_marks = |b: &Bound| {
+            b.ty == open && dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).into_iter().all(|t| self.p.traits.get(&t.def).is_some_and(|of| of.methods.is_empty() && of.assoc.is_empty()))
+        };
+        let callbacks = sig.generics.params.iter().filter_map(|q| if let GenericKind::Implicit(t) = q.kind { Some(t) } else { None });
+        sig.params.iter().all(|q| is_plain(q.ty))
+            && !callbacks.chain(sig.fails.iter().chain(&sig.needs).copied()).any(names_it)
+            && sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(only_marks)
+    }
+}

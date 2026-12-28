@@ -1,0 +1,31 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+trait Gives<T> { fn give(self) -> T from self }
+trait Same { fn same(self) -> Self from self }
+struct Holds<F> { f: F }
+struct V { a: [u8; 4], s: [u8] }
+impl Same for V { fn same(self) -> V { V { a: self.a, s: self.a[..] } } }
+impl Gives<V> for V { fn give(self) -> V { V { a: self.a, s: self.a[..] } } }
+fn set<T: Copy>(c: Ref<T> from b, b: T) { c.set(b) }
+fn on<T: Copy>(c: Ref<T> from b, b: T) { set(c, b) }
+fn via<T: Copy, G: Gives<T>>(c: Ref<T> from b, b: G) { c.set(b.give()) }
+fn same<T: Copy + Same>(c: Ref<T> from b, b: T) { c.set(b.same()) }
+fn by<T: Copy>(c: Ref<T> from (b, f), b: T, f: fn(view T) -> T) { c.set(f(b)) }
+fn views<T: Copy>(c: Ref<view T> from b, b: T) { c.set(b) }
+fn w1(c: Ref<str>) needs Alloc { let own = "abc".to_string(); on(c, own) }
+fn w2<T: Copy, G: Gives<T>>(c: Ref<T> from b, b: G) { via(c, b) }
+fn w3<T: Copy + Same>(c: Ref<T> from b, b: T) { same(c, b) }
+fn w4<T: Copy>(c: Ref<T> from (b, f), b: T, f: fn(view T) -> T) { by(c, b, f) }
+fn w5(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; same(c, v) }
+fn w6(c: Ref<str>) { let v = [97u8; 4]; let t = str.from_utf8(v[..]) else { return }; on(c, t) }
+fn w7<T: Copy>(c: Ref<T>, b: T) { on(c, b) }
+fn w8<T: Copy>(c: Ref<T> from b, a: T, b: T) { on(c, a) }
+fn w9<T: Copy>(c: Ref<view T> from b, b: T) { views(c, b) }
+fn w10() needs Alloc { let c = Ref.new(""); let own = "abc".to_string(); on(c, own) }
+fn w11(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); on(c, "abc".to_string().leak()) }
+fn w12(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; by(c, v, |q| V { a: q.a, s: q.a[..] }) }
+fn w13(c: Ref<[u8]>) { let v = [1u8; 4]; on(c, v[..]) }
+fn w14(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; w2(c, v) }
+fn w15(c: Ref<V>) { let v = V { a: [1; 4], s: [] }; w3(c, v) }
+fn w16(c: Ref<V>, v: V) { w3(c, v) }
+fn main() {}
