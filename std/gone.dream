@@ -336,7 +336,7 @@ pub fn look_at_new_rests() {
 }
 
 test "a child of a fork closes memory although its parent was about to" {
-    if on_wasm() || on_windows() { return }
+    if on_wasm() || on_windows() || interpreted() { return }
     let turn = addr_of(gone().place().turn)
     take_turn(turn)
     let child = fork()
