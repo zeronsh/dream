@@ -1,0 +1,25 @@
+error[E0112]: `Option<usize>` has no field or method `unwrap_or`
+ --> tests/fail/a_default_by_a_name_of_other_languages.dream:4:24
+  |
+4 |     let first = may(4).unwrap_or(5)
+  |                        ^^^^^^^^^
+  = the value is taken with a default by `x else { default }`
+  = try: let first = may(4).or(5)
+
+error[E0112]: `Option<usize>` has no field or method `unwrap_or_else`
+ --> tests/fail/a_default_by_a_name_of_other_languages.dream:5:25
+  |
+5 |     let second = may(3).unwrap_or_else(|| 6)
+  |                         ^^^^^^^^^^^^^^
+  = the value is taken with a default by `x else { default }`
+  = try: let second = may(3).or_else(|| 6)
+
+error[E0112]: `Option<usize>` has no field or method `getOrElse`
+ --> tests/fail/a_default_by_a_name_of_other_languages.dream:6:24
+  |
+6 |     let third = may(2).getOrElse(|| 7)
+  |                        ^^^^^^^^^
+  = the value is taken with a default by `x else { default }`
+  = try: let third = may(2).or_else(|| 7)
+
+3 errors; `dream explain E0112` tells more

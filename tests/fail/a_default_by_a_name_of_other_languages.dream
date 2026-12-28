@@ -1,0 +1,8 @@
+fn may(n: usize) -> Option<usize> { if n > 3 { Some(n) } else { None } }
+
+fn main() needs Out {
+    let first = may(4).unwrap_or(5)
+    let second = may(3).unwrap_or_else(|| 6)
+    let third = may(2).getOrElse(|| 7)
+    Out.println("{first} {second} {third}")
+}
