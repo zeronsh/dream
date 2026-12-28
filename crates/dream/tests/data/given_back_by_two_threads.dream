@@ -1,0 +1,29 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.intrinsics.int_to_ptr
+use std.sync.Atomic
+use std.thread.{Threads, threads}
+
+fn gives_back(at: usize, ready: view Atomic<usize>)
+    needs Alloc
+{
+    ready.add(1)
+    while ready.load() < 2 {}
+    Alloc.free(int_to_ptr<u8>(at), 64, 8)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedHeap {}
+    let ready = Atomic.new(0usize)
+    let p = Alloc.alloc(64, 8)
+    p.store(1)
+    let at = p.address()
+    threads(|mut ts: Threads<never>| {
+        ts.start(|| gives_back(at, ready))
+        ts.start(|| gives_back(at, ready))
+    })
+    Out.println("both gave it back")
+}

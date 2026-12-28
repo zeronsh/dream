@@ -39,6 +39,7 @@ const WRITTEN: u8 = 2
 const BEYOND: u8 = 4
 const FREED: u8 = 5
 const FIRST: u8 = 8
+const TAKEN: u8 = 16
 const TAGGED: usize = 8
 
 const ONES: u64 = 0x0101_0101_0101_0101
@@ -511,16 +512,25 @@ fn below(at: usize, size: usize, most: usize) -> bool {
     false
 }
 
+fn take(at: usize, first: u8) -> bool {
+    let piece = seen(at)
+    piece != 0 &&
+        tag_of(piece) == 0 &&
+        atomic_cas(one(shadow(piece, at)), first, first | TAKEN).1
+}
+
 @lang("watch.owned")
 @noinline
 fn owned(at: usize, size: usize) -> bool {
     let first = state(at)
     if first == 0 { return true }
-    if first == FREED {
+    let is_whole = first & (FIRST | TAKEN) == FIRST &&
+        wrong(at, size, TO_WRITE) == 0 &&
+        state(at +% size) & 7 == BEYOND
+    if is_whole && take(at, first) { return true }
+    let now = state(at)
+    if is_whole || now == FREED || now & TAKEN != 0 {
         return tell("freeing", size, " bytes a second time")
-    }
-    if first & FIRST != 0 && wrong(at, size, TO_WRITE) == 0 && state(at +% size) & 7 == BEYOND {
-        return true
     }
     tell("freeing", size, " bytes that are not what was allocated")
 }

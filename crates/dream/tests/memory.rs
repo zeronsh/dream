@@ -440,6 +440,17 @@ fn a_checked_program_may_hold_more_than_can_be_watched() {
     assert!(ran.status.success() && ran.stdout == b"8\n", "{} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
 }
 
+#[test]
+fn of_two_threads_that_give_a_block_back_at_the_same_moment_the_second_is_told() {
+    const TIMES: usize = 24;
+    let program = built("given_back_by_two_threads", "--debug");
+    for i in 0..TIMES {
+        let ran = Command::new(&program).output().unwrap();
+        let told = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success() && told.contains("freeing 64 bytes a second time"), "run {i}: {} {}{told}", ran.status, String::from_utf8_lossy(&ran.stdout));
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_checked_program_watches_all_it_holds_and_keeps_nothing_of_what_it_gave_back() {
