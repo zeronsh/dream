@@ -625,7 +625,7 @@ pub struct Job<'a> {
     pub output: &'a Path,
 }
 
-const EMPTY_BLOCK: &str = "{}";
+const EMPTY_BLOCK: &str = "{};";
 
 const PRETENDED_ITEM: &str = "fn pretended_item() {}\n\n";
 const PRETENDED_CALL: &str = "pretended_item()\n";
@@ -651,24 +651,29 @@ impl Typical {
     }
 }
 
-fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
-    let files = &state.loaded.sources.files;
-    let Some(Typical { file, body: at, item }) = state.typical else { return };
-    let mut text = files[file].text.to_string();
+fn pretended(text: &str, typical: &Typical, what: Pretended) -> String {
+    let mut text = text.to_owned();
     match what {
-        Pretended::Body => text.insert_str(at, EMPTY_BLOCK),
+        Pretended::Body => text.insert_str(typical.body, EMPTY_BLOCK),
         Pretended::Item => {
-            text.insert_str(at, PRETENDED_CALL);
-            text.insert_str(item, PRETENDED_ITEM);
+            text.insert_str(typical.body, PRETENDED_CALL);
+            text.insert_str(typical.item, PRETENDED_ITEM);
         }
     }
-    texts.changed = vec![(file, text.into())];
+    text
+}
+
+fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
+    let Some(typical) = &state.typical else { return };
+    let text = pretended(&state.loaded.sources.files[typical.file].text, typical, what);
+    texts.changed = vec![(typical.file, text.into())];
 }
 
 pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
     if state.found.proven.iter().any(|(_, d)| d.is_error()) {
         return;
     }
+    dream_thir::ty::forget_the_recent();
     let mut stamps = vec![];
     if let Some(mut texts) = changed_files(state, job, &mut stamps) {
         pretend_an_edit(state, &mut texts, what);
@@ -935,4 +940,22 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         timings.phase("tests", || tested::note(o, checked.program(), &lowered.tests, module, code, &made))?;
     }
     Ok(Some(Built::Program(made)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pretended_edit_leaves_a_program_that_can_be_read() {
+        for text in ["fn main() { f(1) }\n", "fn main() {}\n", "fn main() {\n    f(1)\n}\n", "fn f(x: i32) -> i32 { -x }\n", "fn f() -> (i32, i32) { (1, 2) }\n", "fn f() -> [i32; 1] {\n    [1]\n}\n"] {
+            for what in [Pretended::Body, Pretended::Item] {
+                let new = pretended(text, &Typical { file: 0, body: text.find('{').unwrap() + 1, item: 0 }, what);
+                let mut sources = SourceMap::default();
+                let id = sources.add("a.dream", "a", new.as_str());
+                let (_, diags) = dream_parse::parse_whole(id, sources.file(id));
+                assert!(diags.is_empty(), "{new}: {}", diags[0].msg);
+            }
+        }
+    }
 }

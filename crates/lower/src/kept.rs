@@ -27,6 +27,7 @@ fn forget_answers(shared: &mut Arc<Shared>) {
 pub struct Kept {
     shared: Arc<Shared>,
     lang: LangIds,
+    roles: Arc<Roles>,
     t: Tables,
     func: Vec<FuncId>,
     global: Vec<GlobalId>,
@@ -240,6 +241,7 @@ fn told_with(heap: OwnHeap, all: Vec<Diag>) -> Option<Vec<Diag>> {
 pub struct Checked {
     shared: Arc<Shared>,
     lang: LangIds,
+    roles: Arc<Roles>,
     t: Tables,
     reads: Vec<(FuncId, Reads)>,
     dependents: Vec<(Read, Dependent)>,
@@ -306,9 +308,9 @@ impl Checked {
             uses.extend_from_slice(&c.uses);
         }
         starts.resize(cx.inst_count() + 1, uses.len() as u32);
-        let Cx { mut shared, t, lang, opts, .. } = cx;
+        let Cx { mut shared, t, lang, roles, opts, .. } = cx;
         forget_answers(&mut shared);
-        Checked { shared, lang, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known }
+        Checked { shared, lang, roles, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known }
     }
 
     fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
@@ -358,7 +360,7 @@ impl Checked {
         let lang = self.lang.again(p);
         let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies, &self.dependents)?;
         changed.extend(headers.iter().map(|d| Read::closures(*d)));
-        let cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared, self.t);
+        let cx = Cx::with(p, &lean, sources, opts, lang, self.roles.again(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
         let bodies_read: Vec<Read> = bodies.iter().map(|d| Read::body(*d)).collect();
@@ -421,9 +423,9 @@ impl Checked {
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering, warnings: Warnings) -> Kept {
-        let Cx { mut shared, t, opts, lang, omits, .. } = cx;
+        let Cx { mut shared, t, opts, lang, roles, omits, .. } = cx;
         forget_answers(&mut shared);
-        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, heap: opts.heap, warnings }
+        Kept { shared, lang, roles, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, heap: opts.heap, warnings }
     }
 
     pub fn tests(&self, p: &Program) -> Vec<Test> {
@@ -571,7 +573,7 @@ impl Kept {
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, &lean, sources, opts, lang, self.roles.again(p), self.shared.clone(), t);
         if opts.heap == OwnHeap::Always && cx.provides_heaps() || cx.lends_texts_anew(&changed) {
             return None;
         }

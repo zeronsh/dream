@@ -1,6 +1,6 @@
 use crate::located::Located;
 use super::{ANONYMOUS, FIXED_IF_FREE, Facts, NORESERVE, POPULATE, WITHOUT_LINKS_OR_WAITING};
-use std::ffi::{CString, OsString, c_char};
+use std::ffi::{CStr, CString, OsString, c_char};
 use std::fs::{DirBuilder, File, Metadata};
 use std::io::{Error, ErrorKind, Result};
 use std::os::fd::AsRawFd;
@@ -22,6 +22,7 @@ const PRIVATE: i32 = 0x2;
 const FIXED: i32 = 0x10;
 
 unsafe extern "C" {
+    static environ: *const *const c_char;
     #[link_name = "fork"]
     fn fork_process() -> i32;
     fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
@@ -123,14 +124,26 @@ pub struct Restart {
 unsafe impl Sync for Restart {}
 
 impl Restart {
-    pub fn new(program: &Path, args: impl Iterator<Item = OsString>, environment: impl Iterator<Item = (OsString, OsString)>) -> Option<Restart> {
+    pub fn new(program: &Path, args: impl Iterator<Item = OsString>, told: &[(&str, String)]) -> Option<Restart> {
         let list = |all: &mut dyn Iterator<Item = Vec<u8>>| -> Option<Vec<*const c_char>> {
             let mut out: Vec<*const c_char> = all.map(|x| CString::new(x).ok().map(|x| x.into_raw().cast_const())).collect::<Option<_>>()?;
             out.push(null_mut());
             Some(out)
         };
         let args = list(&mut args.map(OsString::into_vec))?;
-        let environment = list(&mut environment.map(|(name, value)| [&name.into_vec()[..], b"=", &value.into_vec()].concat()))?;
+        let mut environment = list(&mut told.iter().map(|(name, value)| format!("{name}={value}").into_bytes()))?;
+        environment.pop();
+        let names_one_told = |v: &[u8]| told.iter().any(|(name, _)| v.strip_prefix(name.as_bytes()).is_some_and(|rest| rest.first() == Some(&b'=')));
+        unsafe {
+            let mut at = environ;
+            while !at.is_null() && !(*at).is_null() {
+                if !names_one_told(CStr::from_ptr(*at).to_bytes()) {
+                    environment.push(*at);
+                }
+                at = at.add(1);
+            }
+        }
+        environment.push(null_mut());
         Some(Restart { program: CString::new(program.as_os_str().to_owned().into_vec()).ok()?, args, environment })
     }
     pub fn now(&self) -> ! {

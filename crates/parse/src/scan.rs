@@ -38,7 +38,9 @@ impl Cache {
     pub fn take() -> Box<Cache> {
         CACHE.take().unwrap_or_else(|| apart(|| {
             let empty = Short { lo: 0, hi: 0, sym: dream_base::sym::EMPTY, kind: TokenKind::Ident };
-            Box::new(Cache { short: vec![empty; 1 << SHORT_BITS].into(), long: vec![(0, dream_base::sym::EMPTY); 1 << LONG_BITS].into() })
+            let mut cache = unsafe { Cache { short: Box::new_zeroed_slice(1 << SHORT_BITS).assume_init(), long: Box::new_zeroed_slice(1 << LONG_BITS).assume_init() } };
+            (cache.short[0], cache.long[0]) = (empty, (0, dream_base::sym::EMPTY));
+            Box::new(cache)
         }))
     }
     pub fn give_back(self: Box<Cache>) {

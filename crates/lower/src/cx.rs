@@ -390,6 +390,8 @@ impl Shared {
 }
 
 pub(crate) struct Roles {
+    changes: u32,
+    gives_back: Vec<DefId>,
     pub freeing: FxHashMap<DefId, DefId>,
     pub in_place: FxHashMap<DefId, DefId>,
     pub empties_by_and_by: Vec<DefId>,
@@ -398,7 +400,7 @@ pub(crate) struct Roles {
 }
 impl Roles {
     pub fn of(p: &Program) -> Arc<Roles> {
-        let mut roles = Roles { freeing: FxHashMap::default(), in_place: FxHashMap::default(), empties_by_and_by: vec![], lets_go_of_the_rest: FxHashMap::default(), manages: vec![] };
+        let mut roles = Roles { changes: p.lang.changes, gives_back: p.gives_back.values().copied().collect(), freeing: FxHashMap::default(), in_place: FxHashMap::default(), empties_by_and_by: vec![], lets_go_of_the_rest: FxHashMap::default(), manages: vec![] };
         for (name, d) in &p.lang.items {
             let name = name.as_str();
             if let Some(freed) = name.strip_suffix("_freeing") {
@@ -415,8 +417,11 @@ impl Roles {
                 roles.empties_by_and_by.push(*d);
             }
         }
-        roles.manages.extend(p.gives_back.values());
+        roles.manages.extend(&roles.gives_back);
         Arc::new(roles)
+    }
+    pub fn again(self: &Arc<Roles>, p: &Program) -> Arc<Roles> {
+        if self.changes == p.lang.changes && self.gives_back.iter().eq(p.gives_back.values()) { self.clone() } else { Roles::of(p) }
     }
 }
 

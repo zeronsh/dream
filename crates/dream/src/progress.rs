@@ -42,12 +42,9 @@ fn wanted(o: &Options) -> Mode {
 }
 
 pub fn begin(o: &Options) {
-    let before = std::env::var(BEGAN).ok();
-    if before.is_some() {
-        unsafe { std::env::remove_var(BEGAN) };
-    }
+    let before = unsafe { crate::process::take_told(BEGAN) }.and_then(|b| b.into_string().ok());
     let part = std::env::var(PART).map_or(String::new(), |p| format!("[{p}] "));
-    unsafe { std::env::remove_var(TELLS_TESTS) };
+    unsafe { crate::process::take_told(TELLS_TESTS) };
     let mode = wanted(o);
     let _ = MODE_OF_THE_BUILD.set(mode);
     if mode == Mode::Off {

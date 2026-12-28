@@ -70,6 +70,8 @@ fn run() -> ExitCode {
     if let Some(remark) = &options.remark {
         diagnostics::remark(remark);
     }
+    let looks_once = matches!(options.command, cli::Command::Build | cli::Command::Check | cli::Command::Test | cli::Command::Bench | cli::Command::Run);
+    let known = looks_once.then(dream_base::known::while_nobody_edits_the_project);
     let options = match dream::space::settle(options) {
         Ok(options) => options,
         Err(message) => {
@@ -77,6 +79,7 @@ fn run() -> ExitCode {
             return ExitCode::from(EXIT_FAILURE);
         }
     };
+    let _known = known.filter(|_| !driver::serves_a_page(&options));
     dream_base::word::set_bits(if options.target.is_narrow() { 32 } else { 64 });
     if let Some(jobs) = options.jobs {
         dream_base::par::set_threads(jobs);

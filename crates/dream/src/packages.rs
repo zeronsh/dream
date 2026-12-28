@@ -248,8 +248,10 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
 }
 
 pub fn root_around(file: &Path) -> Option<PathBuf> {
-    let folder = file.ancestors().skip(1).find(|f| f.join(DESCRIPTION).located().is_file())?;
-    root_module(folder).ok()?.filter(|root| root.parent().is_some_and(|sources| file.starts_with(sources)))
+    static OF_FOLDERS: dream_base::known::Known<Option<PathBuf>> = dream_base::known::Known::new();
+    let around = |folder: &Path| folder.ancestors().find(|f| f.join(DESCRIPTION).located().is_file()).map(Path::to_owned);
+    let folder = file.parent().and_then(|folder| OF_FOLDERS.of(folder, || Ok::<_, std::convert::Infallible>(around(folder))).unwrap_or_default())?;
+    root_module(&folder).ok()?.filter(|root| root.parent().is_some_and(|sources| file.starts_with(sources)))
 }
 
 pub fn root_module(folder: &Path) -> Result<Option<PathBuf>, String> {

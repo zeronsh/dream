@@ -511,7 +511,8 @@ pub struct Restart {
 }
 
 impl Restart {
-    pub fn new(program: &Path, _: impl Iterator<Item = OsString>, environment: impl Iterator<Item = (OsString, OsString)>) -> Option<Restart> {
+    pub fn new(program: &Path, _: impl Iterator<Item = OsString>, told: &[(&str, String)]) -> Option<Restart> {
+        let environment = std::env::vars_os().filter(|v| told.iter().all(|t| v.0 != t.0)).chain(told.iter().map(|(name, value)| (name.into(), value.into())));
         let mut all: Vec<u16> = environment.flat_map(|(name, value)| name.encode_wide().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]).collect::<Vec<_>>()).collect();
         all.push(0);
         Some(Restart { program: wide(program.as_os_str()), environment: all })

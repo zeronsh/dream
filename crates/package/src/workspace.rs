@@ -1,3 +1,4 @@
+use dream_base::known::Known;
 use dream_base::located::Located;
 use crate::manifest::{Source, is_skipped};
 use crate::{DESCRIPTION, Manifest, name};
@@ -54,7 +55,14 @@ pub fn root_around(folder: &Path) -> Result<Option<(PathBuf, Manifest, String)>,
     Ok(root_above(folder)?.filter(|(_, manifest, within)| manifest.workspace.as_ref().is_some_and(|w| w.holds(within))))
 }
 
-pub fn root_above(folder: &Path) -> Result<Option<(PathBuf, Manifest, String)>, String> {
+type Above = Option<(PathBuf, Manifest, String)>;
+
+pub fn root_above(folder: &Path) -> Result<Above, String> {
+    static ABOVE: Known<Above> = Known::new();
+    ABOVE.of(folder, || look_above(folder))
+}
+
+fn look_above(folder: &Path) -> Result<Above, String> {
     let whole = |p: &Path| dream_base::system::whole(&Path::new(".").join(p)).ok();
     let mut existing = folder;
     let here = loop {
@@ -66,7 +74,11 @@ pub fn root_above(folder: &Path) -> Result<Option<(PathBuf, Manifest, String)>, 
             },
         }
     };
+    static NOTHING_ABOVE: Known<()> = Known::new();
     for (steps, up) in here.ancestors().enumerate() {
+        if NOTHING_ABOVE.get(up).is_some() {
+            break;
+        }
         let file = up.join(DESCRIPTION);
         let Ok(text) = std::fs::read_to_string(file.located()) else { continue };
         if !text.lines().any(|l| l.trim_start().starts_with("[workspace]")) {
@@ -79,6 +91,7 @@ pub fn root_above(folder: &Path) -> Result<Option<(PathBuf, Manifest, String)>, 
         }
         return Ok(here.strip_prefix(up).ok().and_then(in_words).map(|within| (short, manifest, within)));
     }
+    here.ancestors().take(2).for_each(|folder| NOTHING_ABOVE.note(folder, ()));
     Ok(None)
 }
 

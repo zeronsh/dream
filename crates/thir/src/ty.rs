@@ -234,6 +234,12 @@ struct Recent {
 thread_local! {
     static RECENT: Recent = const { Recent { kinds: [const { Cell::new(Ty::ERROR) }; RECENT_SLOTS], lists: [const { Cell::new(&[]) }; RECENT_SLOTS] } };
 }
+pub fn forget_the_recent() {
+    RECENT.with(|r| {
+        r.kinds.iter().for_each(|k| k.set(Ty::ERROR));
+        r.lists.iter().for_each(|l| l.set(&[]));
+    });
+}
 
 fn hash_of(k: &TyKind) -> u64 {
     let mut h = dream_base::hash::FxHasher::default();

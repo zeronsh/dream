@@ -15,6 +15,7 @@ pub mod image;
 pub mod index;
 pub mod json;
 pub mod kept;
+pub mod known;
 pub mod located;
 pub mod lock;
 pub mod map;

@@ -321,18 +321,24 @@ pub fn check_that_no_source_is_lost(o: &Options, source: &Path, output: &Path) -
     Ok(())
 }
 
+pub fn serves_a_page(o: &Options) -> bool {
+    o.command == Command::Run && !o.no_run && web::is_for(o)
+}
+
 pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> {
-    if o.command == Command::Run && !o.no_run && web::is_for(o) {
+    if serves_a_page(o) {
         generate::check_target(o)?;
         progress::stop();
         return web::run(o);
     }
     let mut timings = Timings::start(o.time);
-    let (home, is_of_all, name) = match &merged {
-        Some(m) => (m.space.root.clone(), true, m.counted()),
-        None => Project::locate(o).map(|p| (p.home().to_owned(), p.is_of_all(), p.name)).unwrap_or_default(),
+    let counted = merged.as_ref().map(|m| (m.space.root.clone(), true, m.counted()));
+    let project = match merged {
+        Some(m) => Ok(Project::of_all(m)),
+        None => Project::locate(o),
     };
-    let result = compile_timed(o, merged, &mut timings);
+    let (home, is_of_all, name) = counted.unwrap_or_else(|| project.as_ref().map(|p| (p.home().to_owned(), p.is_of_all(), p.name.clone())).unwrap_or_default());
+    let result = compile_timed(o, project, &mut timings);
     if !matches!(result, Ok(Built::Apart)) {
         progress::stop();
     }
@@ -415,8 +421,8 @@ pub enum Built {
     Nothing,
 }
 
-fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings) -> Result<Built, String> {
-    let builds_programs = merged.is_some() && asked.command == Command::Build;
+fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mut Timings) -> Result<Built, String> {
+    let builds_programs = project.as_ref().is_ok_and(|p| p.merged().is_some()) && asked.command == Command::Build;
     let as_check;
     let o = if builds_programs {
         as_check = Options { command: Command::Check, output: None, builds_each: true, ..asked.clone() };
@@ -427,10 +433,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     if !matches!(o.command, Command::Check | Command::Expand | Command::Fix) {
         generate::check_target(o)?;
     }
-    let mut project = match merged {
-        Some(m) => Project::of_all(m),
-        None => Project::locate(o)?,
-    };
+    let mut project = project?;
     if o.of_packages {
         project.name += "-packages";
     }
@@ -492,17 +495,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         }
         None => (output, Some(Recorded { project: &project, is_kept: !o.of_packages })),
     };
-    let whole = unsafe {
-        let asked = std::env::var_os(WHOLE_BUILD).is_some();
-        std::env::remove_var(WHOLE_BUILD);
-        asked || refresh.is_some() || fallback::is_careful()
-    };
+    let whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || refresh.is_some() || fallback::is_careful();
     fallback::allow(refresh.is_none());
-    let everything = unsafe {
-        let asked = std::env::var_os(EVERYTHING);
-        std::env::remove_var(EVERYTHING);
-        asked
-    };
+    let everything = unsafe { process::take_told(EVERYTHING) };
     let (only_reached, everything) = (everything.as_ref().is_some_and(|x| x == "0"), everything.is_some_and(|x| x != "0"));
     let whole = whole || everything;
     if let (Some(place), true, false) = (&place, store.is_some(), whole)

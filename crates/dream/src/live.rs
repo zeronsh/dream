@@ -73,11 +73,7 @@ impl<'a> Opened<'a> {
         let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR)).map(|key| origin.project.merged().map_or(key, |m| m.with_parts(key)));
         let place = library.made.zip(key).zip(origin.project.states(&o)).and_then(|((made, key), directory)| Place::new(&directory.join(FOLDER_OF_THE_EDITOR), key, made));
         let (always, refresh) = refresh_asked();
-        let whole = unsafe {
-            let asked = std::env::var_os(WHOLE_BUILD).is_some();
-            std::env::remove_var(WHOLE_BUILD);
-            asked || refresh.is_some()
-        };
+        let whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || refresh.is_some();
         Ok(Opened { check: Check { o, origin, texts, shown: files }, library, place, refresh, always, whole })
     }
     fn state(&self, asked: &str) -> Result<Option<&'static mut State>, String> {

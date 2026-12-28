@@ -127,8 +127,14 @@ pub fn end_as(o: &Options, program: &Path) -> Result<ExitCode, String> {
 
 pub fn restart_with(name: &str) -> Option<Restart> {
     let program = std::env::current_exe().ok()?;
-    let environment = std::env::vars_os().filter(|v| v.0 != name).chain([(name.into(), "1".into())]).chain(crate::progress::for_a_restart(true).map(|(name, value)| (name.into(), value.into())));
-    Restart::new(&program, std::env::args_os(), environment)
+    let told: Vec<(&str, String)> = [(name, "1".to_owned())].into_iter().chain(crate::progress::for_a_restart(true)).collect();
+    Restart::new(&program, std::env::args_os(), &told)
+}
+
+pub unsafe fn take_told(name: &str) -> Option<OsString> {
+    let told = std::env::var_os(name)?;
+    unsafe { std::env::remove_var(name) };
+    Some(told)
 }
 
 pub fn put_aside(text: &str) -> std::io::Result<std::fs::File> {
