@@ -3,10 +3,11 @@
 mod told;
 pub use told::skipped;
 
-use dream_base::par::par_map;
+use dream_base::par::par_map_large;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Default, Debug)]
 pub struct Expectation {
@@ -264,10 +265,22 @@ pub fn compare(what: &str, ran: &Ran, e: &Expectation) -> Result<(), String> {
     if wrong.is_empty() { Ok(()) } else { Err(format!("{what}: {}\n--- stderr\n{}", wrong.join("\n"), ran.stderr)) }
 }
 
+pub fn few_at_once<T: Send>(most: usize, n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let turns = || std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed)).take_while(|i| *i < n);
+    let mut all: Vec<(usize, T)> = par_map_large(most.min(n), |_| turns().map(|i| (i, f(i))).collect::<Vec<_>>()).into_iter().flatten().collect();
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
+}
+
 pub fn summarize(what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict + Sync) {
+    summarize_few_at_once(usize::MAX, what, cases, check);
+}
+
+pub fn summarize_few_at_once(most: usize, what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict + Sync) {
     let filter = std::env::var("DREAM_TEST").unwrap_or_default();
     let cases: Vec<_> = cases.iter().filter(|c| c.to_str().unwrap().contains(&filter)).collect();
-    let verdicts = par_map(cases.len(), 1, |i| check(cases[i]));
+    let verdicts = few_at_once(most, cases.len(), |i| check(cases[i]));
     let pending = verdicts.iter().filter(|v| matches!(v, Verdict::Pending)).count();
     let failures: Vec<&str> = verdicts.iter().filter_map(|v| if let Verdict::Failed(m) = v { Some(m.as_str()) } else { None }).collect();
     let mut left_out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

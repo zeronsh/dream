@@ -1640,16 +1640,15 @@ impl Arena {
         }
         r
     }
-    fn fld_of(&mut self, variant: u32, i: u32, x: T, k: K) -> T {
+    fn fld_of(&mut self, variant: u32, i: u32, mut x: T, k: K) -> T {
+        while self.op(x) == Op::Upd {
+            if self.payload(x) == (variant as u64) << 32 | i as u64 {
+                return self.arg(x, 1);
+            }
+            x = self.arg(x, 0);
+        }
         match self.op(x) {
             Op::Mk if (self.payload(x) >> 32) as u32 == variant => return self.arg(x, i as usize),
-            Op::Upd => {
-                if self.payload(x) == (variant as u64) << 32 | i as u64 {
-                    return self.arg(x, 1);
-                }
-                let y = self.arg(x, 0);
-                return self.fld(variant, i, y, k);
-            }
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 return self.through(Op::Fld, (variant as u64) << 32 | i as u64, k, x, |t, side| t.fld(variant, i, side, k));
             }
@@ -1678,10 +1677,10 @@ impl Arena {
         if self.op(x) == Op::Upd {
             let (y, other, w) = (self.arg(x, 0), self.payload(x), self.arg(x, 1));
             if other == place {
-                return self.upd(i, y, v);
+                return self.upd_of(i, y, v);
             }
             if place < other {
-                let z = self.upd(i, y, v);
+                let z = self.upd_of(i, y, v);
                 return self.intern(Op::Upd, self.node(x).k, other, &[z, w], NEG_INF, INF);
             }
         }

@@ -280,6 +280,7 @@ fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
 }
 
 const CHECKED_TOGETHER: usize = 100;
+const CHECKS_AT_ONCE: usize = 8;
 const ENOUGH_TO_STOP: usize = 8;
 
 fn settings_of(path: &Path) -> [String; 2] {
@@ -416,7 +417,7 @@ fn every_proof_holds_before_an_independent_checker() {
     projects.sort_by_key(|p| !p.with_file_name("dream.proofs").exists());
     let failures = Mutex::new(vec![]);
     projects.extend(filter.is_empty().then(|| repository().join("std")));
-    let aside = par_map(projects.len() + groups.len(), 1, |i| {
+    let aside = few_at_once(CHECKS_AT_ONCE, projects.len() + groups.len(), |i| {
         if let Some(project) = projects.get(i) {
             if let Verdict::Failed(why) = proofs_hold_alone(project) {
                 failures.lock().unwrap().push(why);
@@ -432,7 +433,7 @@ fn every_proof_holds_before_an_independent_checker() {
     assert!(failures.is_empty(), "{} programs failed, the others were not all looked at\n\n{}", failures.len(), failures.join("\n\n"));
     println!("{} projects, {} programs checked together in {} groups, {} alone", projects.len(), groups.iter().map(|g| g.1.len()).sum::<usize>() - aside.len(), groups.len(), aside.len());
     aside.sort();
-    summarize("programs checked alone", &aside, proofs_hold_alone);
+    summarize_few_at_once(CHECKS_AT_ONCE / 2, "programs checked alone", &aside, proofs_hold_alone);
     let mut searched = std::mem::take(&mut *SEARCHED.lock().unwrap());
     searched.sort();
     say(&format!("records of proofs that did not fit or were missing: told of by {} checks\n{}", searched.len(), searched.concat()));

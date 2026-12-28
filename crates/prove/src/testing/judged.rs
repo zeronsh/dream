@@ -1,7 +1,7 @@
 use super::program::{load, root};
 use crate::judge::{Judge, Tally};
 use crate::shared::Shared;
-use crate::term::{Arena, K, T};
+use crate::term::{Arena, K, Made, Op, T};
 use crate::{Conditions, Options, Prover};
 use dream_thir::{DefId, FnFlavor};
 use std::path::PathBuf;
@@ -99,5 +99,30 @@ fn what_a_call_was_while_its_condition_still_held_does_not_stay() {
         for seed in 0..40 {
             assert_eq!(judge.clone().decide(&mut ar, seed).is_ok(), !holds, "a character beyond all characters, seed {seed}");
         }
+    }
+}
+
+#[test]
+fn what_is_noted_of_a_large_value_grows_with_its_changes() {
+    const FIELDS: u32 = 200;
+    for is_wrong in [false, true] {
+        let mut ar = Arena::new();
+        ar.made = Some(Default::default());
+        let k = ar.shaped();
+        ar.give_shape(k, vec![vec![K::MATH; FIELDS as usize]]);
+        let mut x = ar.sym(k, dream_base::Symbol::intern("x"));
+        let news: Vec<T> = (0..FIELDS).map(|i| ar.sym(K::MATH, dream_base::Symbol::intern(&format!("v{i}")))).collect();
+        for i in (0..FIELDS).rev() {
+            x = ar.upd(i, x, news[i as usize]);
+        }
+        for i in 0..FIELDS {
+            assert_eq!(ar.fld(0, i, x, K::MATH), news[i as usize]);
+        }
+        let made = ar.made.as_mut().unwrap();
+        assert!(made.len() <= 2 * FIELDS as usize, "{} notes of {FIELDS} changes and as many looks", made.len());
+        if is_wrong {
+            made.insert((Made::Of(Op::Fld, K::MATH, 7, vec![x]), news[8]));
+        }
+        assert_eq!(Judge::default().decide(&mut ar, 1).is_err(), is_wrong);
     }
 }
