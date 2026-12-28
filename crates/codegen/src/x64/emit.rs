@@ -217,8 +217,8 @@ impl Emit<X64> for Emitter<'_> {
     fn inst(&mut self, i: &MInst) {
         use Op::*;
         let for_each = constants::read_for_each_lane(self.f, self.cpu, i, &self.loc[..i.n().min(self.loc.len())]);
-        self.notes.each = for_each.is_some();
-        let i = &MInst { vop: for_each.unwrap_or(i.vop), ..*i };
+        self.notes.each = for_each.map(|e| e.1);
+        let i = &MInst { vop: for_each.map_or(i.vop, |e| e.0), ..*i };
         let nd = i.ndefs as usize;
         let sz = size(i);
         let ops = self.f.opnds(i);
@@ -913,11 +913,13 @@ impl Emitter<'_> {
     fn operand(&self, k: usize) -> Rm {
         match self.loc[k] {
             Loc::Reg(r) => Rm::R(Reg(r.0)),
-            Loc::Remat(k) if self.notes.each => match self.f.remats[k as usize] {
-                Remat::Rodata { off, .. } => Rm::M(Mem::rodata(off).to_each_lane()),
-                r => panic!("{r:?} has no address"),
+            l => match (l, self.notes.each) {
+                (Loc::Remat(k), Some(lane)) if let Remat::Rodata { off, .. } = self.f.remats[k as usize] => {
+                    self.notes.needs(&self.f.rodata, off, lane);
+                    Rm::M(Mem::rodata(off).to_each_lane())
+                }
+                _ => Rm::M(self.slot_mem(l)),
             },
-            l => Rm::M(self.slot_mem(l)),
         }
     }
     fn mem(&self, i: &MInst) -> Mem {

@@ -37,6 +37,21 @@ fn what_is_equal_in_all_lanes_is_stored_once() {
     }
 }
 
+#[test]
+fn an_instruction_finds_as_much_of_a_constant_as_it_reads() {
+    for (ty, op) in [("i64", "add"), ("i64", "sub"), ("i64", "xor"), ("i64", "umin"), ("f64", "fadd"), ("f64", "fmul")] {
+        for (lanes, part) in [2, 4, 8].into_iter().flat_map(|n| ["01010101", "ff00ff00", "0000c03f", "78563412"].map(|p| (n, p))) {
+            let vector = format!("{ty}x{lanes}");
+            let text = format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.{vector} v0 align 1\n  v2 = vconst.{vector} x{}\n  v3 = {op} v1, v2\n  store v3, v0 + 64 align 1\n  store v1, v0 + 128 align 1\n  v4 = iconst.i64 0\n  ret v4\n}}\n", part.repeat(lanes * 2));
+            let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            agree(m.clone(), m.find("main").unwrap(), (0..256u32).map(|k| (k * 41 >> 2) as u8 & 0x3f).collect()).unwrap();
+            if op == "add" {
+                assert_eq!(pool_of(&text, "znver5"), 8, "{text}");
+            }
+        }
+    }
+}
+
 const LANES: [(&str, usize); 6] = [("i8", 1), ("i16", 2), ("i32", 4), ("i64", 8), ("f32", 4), ("f64", 8)];
 
 fn program(r: &mut Rng) -> String {
@@ -57,6 +72,7 @@ fn program(r: &mut Rng) -> String {
             };
             one
         }).collect();
+        let part = if size == 8 && r.below(3) == 0 { part[4..8].to_vec() } else { part };
         let data: String = part.iter().cycle().take(bytes).map(|b| format!("{b:02x}")).collect();
         writeln!(t, "  v{next} = vconst.{ty} x{data}").unwrap();
         next += 1;
