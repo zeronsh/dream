@@ -1,0 +1,23 @@
+use std.os.{OsFs, temporary_folder}
+
+fn main()
+    needs Out, Alloc, Proc, Env
+{
+    provide Fs = OsFs {}
+    let path = "{temporary_folder()}/dream-locked-{Proc.id()}"
+    for i in 1..=3u64 {
+        let file = Fs.open(path, ReadWrite) else { return Out.println("not opened") }
+        let is_ours = Fs.try_lock(file) else { false }
+        Fs.write_to(file, 0, b"some text") else {}
+        Fs.close(move file)
+        Out.println("{i}: locked {is_ours}")
+    }
+    let sparse = Fs.open(path, ReadWrite) else { return Out.println("not opened") }
+    Fs.make_hole(sparse, 0, 4) else {}
+    Fs.close(move sparse)
+    let again = Fs.open(path, ReadWrite) else { return Out.println("not opened") }
+    let is_free = Fs.try_lock(again) else { false }
+    Fs.close(move again)
+    Out.println("free after a hole: {is_free}")
+    Fs.remove(path) else {}
+}
