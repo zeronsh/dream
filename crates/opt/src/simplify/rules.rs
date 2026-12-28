@@ -122,6 +122,13 @@ impl Simplifier<'_> {
         if let Some(v) = self.fold_bin(o, a, b, ty) {
             return Some(v);
         }
+        match (o, self.def(a), self.def(b)) {
+            (FAdd, _, Inst::Un(UnOp::FNeg, y)) => return Some(self.bin(FSub, a, y)),
+            (FSub, _, Inst::Un(UnOp::FNeg, y)) => return Some(self.bin(FAdd, a, y)),
+            (FAdd, Inst::Un(UnOp::FNeg, x), _) => return Some(self.bin(FSub, b, x)),
+            (FAdd, Inst::Bin(FSub, zero, x), _) if self.kf(zero) == Some(0) && self.kf(b).is_some_and(|k| k << (64 - ty.scalar_bits() + 1) != 0) => return Some(self.bin(FSub, b, x)),
+            _ => {}
+        }
         let k = self.kf(b)?;
         let w = ty.scalar_bits();
         let one = if w == 32 { 1f32.to_bits() as u64 } else { 1f64.to_bits() };
