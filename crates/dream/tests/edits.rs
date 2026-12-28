@@ -1166,6 +1166,96 @@ fn builds_after_edits_of_what_macros_write_equal_clean_builds() {
     campaign("edits-macros-items", 20, 12, &ITEM_MODES, edit_items, |i| corpus[i % corpus.len()].clone());
 }
 
+const ABOUT_ITEMS: &str = "macro names(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.here().items() { all.push_str(\"{i.name}/{i.fields.len} \") }\n    Code.str(all)\n}\n\nmacro small(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.here().marked(\"inline\") { all.push_str(\"{i.name} \") }\n    Code.str(all)\n}\n\nmacro beside(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.named(\"side\").unwrap().items() { all.push_str(\"{i.name} \") }\n    Code.str(all)\n}\n\npub macro nothing(input: Tokens) -> Code {\n    quote {}\n}\n\npub macro kept(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Of{item.name}\")\n    let name = Code.ident(item.name)\n    item.beside(quote {\n        struct $table {}\n        impl $table {\n            fn answer() -> u64 { $name(3) }\n        }\n    })\n}\n\npub macro gone(args: Tokens, item: Item) -> Item {\n    item.beside(quote {})\n}\n";
+
+const LISTED: [&str; 10] = [
+    "struct Kind# { a: u32, b#: u32 }",
+    "@inline\nfn light#(n: u32) -> u32 { n +% # }",
+    "@kept\nfn stays#(n: u64) -> u64 {\n    n +% #\n}",
+    "@shader.kernel(64)\nfn moved#(mut here: f32, step: f32) {\n    here += step * #.25\n}",
+    "@derive(Eq)\nstruct Same# { a: u32 }",
+    "@gone\nfn plain#(n: u32) -> u32 { n *% # }",
+    "nothing! { # }",
+    "const LIMIT#: u32 = #",
+    "enum Turn# { Left, Right }",
+    "@kept\n@inline\nfn both#(n: u64) -> u64 { n ^ # }",
+];
+
+fn listed(kind: usize, number: usize) -> String {
+    LISTED[kind].replace('#', &number.to_string())
+}
+
+fn a_program_that_lists_its_items(seed: usize) -> Sources {
+    let mut r = Rng::new(seed as u64 ^ 0x11575);
+    let some = |r: &mut Rng, most: usize| (0..r.range(2, most)).map(|_| r.below(LISTED.len())).zip(1..).collect::<Vec<(usize, usize)>>();
+    let (own, others) = (some(&mut r, 12), some(&mut r, 6));
+    let mut shown = String::new();
+    for (kind, k) in own.iter().filter(|_| r.chance(70)) {
+        shown += &match kind {
+            1 => format!("    Out.println(\"{{light{k}(4)}}\")\n"),
+            2 => format!("    Out.println(\"{{Ofstays{k}.answer()}}\")\n"),
+            3 => format!("    Out.println(\"{{moved{k}.code().code.len}}\")\n"),
+            4 => format!("    Out.println(\"{{Same{k} {{ a: 1 }} == Same{k} {{ a: 1 }}}}\")\n"),
+            9 => format!("    Out.println(\"{{Ofboth{k}.answer()}}\")\n"),
+            _ => continue,
+        };
+    }
+    let main = format!("fn main() needs Out {{\n    Out.println(names! {{}})\n    Out.println(small! {{}})\n    Out.println(beside! {{}})\n    nothing! {{}}\n{shown}}}");
+    let mut all: Vec<String> = own.iter().map(|(kind, k)| listed(*kind, *k)).collect();
+    all.insert(r.below(all.len() + 1), ABOUT_ITEMS.trim_end().to_owned());
+    all.insert(r.below(all.len() + 1), main);
+    let side: Vec<String> = others.iter().map(|(kind, k)| listed(*kind, *k)).collect();
+    let imports = "use std.macros.{Code, Item, Module, Tokens}\nuse std.shader\n\n";
+    vec![("main.dream".into(), format!("{imports}use side\n\n{}\n", all.join("\n\n"))), ("side.dream".into(), format!("use main.{{gone, kept, nothing}}\n{imports}{}\n", side.join("\n\n")))]
+}
+
+fn edit_listed(r: &mut Rng, sources: &mut Sources) {
+    let file = r.below(sources.len());
+    let text = sources[file].1.clone();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let starts = item_starts(&lines);
+    if starts.len() < 3 {
+        return edit_items(r, sources);
+    }
+    let mut items: Vec<String> = (0..starts.len()).map(|i| lines[starts[i]..starts.get(i + 1).copied().unwrap_or(lines.len())].join("\n").trim_end().to_owned()).collect();
+    let head = lines[..starts[0]].join("\n");
+    let (at, to) = (r.below(items.len()), r.below(items.len()));
+    match r.below(12) {
+        0..4 => {
+            let item = items.remove(at);
+            items.insert(to, item);
+        }
+        4 | 5 => items.swap(at, to),
+        6 => _ = items.remove(at),
+        7 | 8 => {
+            let number = r.range(1, 14);
+            let kind = r.below(LISTED.len());
+            items.insert(to, listed(kind, number));
+        }
+        9 => {
+            let names = declared_names(&text);
+            if !names.is_empty() {
+                let name = names[r.below(names.len())].to_owned();
+                let new = format!("{name}{}", r.below(3));
+                sources.iter_mut().for_each(|s| s.1 = with_word(&s.1, &name, &new));
+                return;
+            }
+        }
+        10 => sources[file].1 = edit_body(r, &text),
+        _ => return edit_items(r, sources),
+    }
+    if sources[file].1 == text {
+        sources[file].1 = format!("{head}\n{}\n", items.join("\n\n"));
+    }
+}
+
+const MODES_OF_LISTED: [&[&str]; 5] = [MODES[0], &["build", "-O"], MODES[2], &["test", "--no-run", "--debug"], MODES[0]];
+
+#[test]
+fn builds_after_edits_of_items_that_macros_list_equal_clean_builds() {
+    campaign("edits-listed", 24, 12, &MODES_OF_LISTED, edit_listed, a_program_that_lists_its_items);
+}
+
 const NO_LINUX: &str = "this system runs no programs for x86_64-linux";
 const HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE: &str = "bit_fields.dream";
 
