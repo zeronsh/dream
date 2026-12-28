@@ -287,7 +287,8 @@ impl Edited<'_> {
     pub fn change(&self, from: u32, moves: &mut Vec<Move>, by_units: bool) -> Option<(Change, u32)> {
         let (old, new) = (self.old.text.as_bytes(), self.new.as_bytes());
         let base = self.old.base;
-        let same = common_prefix(old, new);
+        let is_the_same = std::ptr::eq(old, new);
+        let same = if is_the_same { old.len() } else { common_prefix(old, new) };
         let rest = common_suffix(&old[same..], &new[same..]);
         let (lo, hi) = (base + same as u32, base + (old.len() - rest) as u32);
         moves.push(Move { from: base, to: self.new_base });

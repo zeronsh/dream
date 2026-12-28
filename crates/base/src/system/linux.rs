@@ -1,5 +1,6 @@
 use super::READ_WRITE;
 use super::terminal::{Action, NO_ACTION, sigaction};
+use crate::Mapping;
 use crate::packed::BLOCK;
 use std::cell::UnsafeCell;
 use std::fs::File;
@@ -184,10 +185,13 @@ impl Faults {
     }
 }
 
-pub(crate) struct Original;
+pub(crate) struct Original(Mapping);
 impl Original {
-    pub fn of(_: &File, _: usize) -> Result<Original> {
-        Ok(Original)
+    pub fn of(file: &File, len: usize) -> Result<Original> {
+        Mapping::lazy(file, len).map(Original)
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
     }
     pub fn changed_pages(&self, start: usize, pages: usize) -> Result<Vec<u64>> {
         const PRESENT: u64 = 1 << 63;

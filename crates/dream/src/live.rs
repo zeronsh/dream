@@ -11,7 +11,6 @@ use crate::rebuild::{self, Job};
 use crate::state::{Found, Loading, Made, Place, Read, Renewed, State};
 use crate::timing::Timings;
 use crate::{diagnostics, fingerprint, process, space};
-use dream_store::Store;
 use dream_base::image;
 use dream_base::source::is_made;
 use dream_base::system::FORKS;

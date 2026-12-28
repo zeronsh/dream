@@ -4,6 +4,7 @@ use crate::system;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, UnsafeCell};
 use std::ptr::null_mut;
+use std::sync::atomic::Ordering;
 
 pub struct ThreadHeap;
 
@@ -205,6 +206,15 @@ unsafe fn refill(all: *mut Heaps, size: usize) -> *mut u8 {
     p
 }
 
+#[cold]
+unsafe fn put_back_elsewhere(all: *mut Heaps, p: *mut u8, class: usize) {
+    if Zone::of(p) == Zone::Kept && !image::IS_LOADED.load(Ordering::Relaxed) {
+        let h = unsafe { &mut (*all).others[Zone::Kept as usize] };
+        unsafe { *(p as *mut *mut u8) = h.free[class] };
+        h.free[class] = p;
+    }
+}
+
 #[inline(always)]
 fn without_its_size(mut p: *mut u8) -> *mut u8 {
     unsafe { std::arch::asm!("/* {0} */", inout(reg) p, options(nostack, preserves_flags)) };
@@ -248,11 +258,12 @@ unsafe impl GlobalAlloc for ThreadHeap {
             return;
         }
         HEAPS.with(|h| unsafe {
-            let h = &mut (*h.get()).now;
-            if Zone::of(p) != h.zone {
-                return;
-            }
+            let all = h.get();
+            let h = &mut (*all).now;
             let c = class(l.size());
+            if Zone::of(p) != h.zone {
+                return put_back_elsewhere(all, p, c);
+            }
             *(p as *mut *mut u8) = h.free[c];
             h.free[c] = p;
         })

@@ -10,7 +10,6 @@ use dream_base::{SourceMap, Span};
 use dream_fast::{Origin, Origins, Trap};
 use dream_ir::{Block, FuncId, Function, InstId, Slot, Term};
 use dream_lower::{Home, Inside, Mark, Presence, Memory as _, Record, Recorded, scopes};
-use dream_store::Store;
 use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Program, StmtKind};
 use dream_x64::obj::Code;
 use std::cell::RefCell;

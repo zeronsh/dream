@@ -12,7 +12,7 @@ use dream_base::{BitSet, FileId, FxHashMap, FxHashSet, SourceMap, StrongHasher, 
 use dream_obj::Os;
 use dream_package::{Part, Workspace};
 use dream_sema::PROOF;
-use dream_store::{Kind, Store, key};
+use dream_store::{Kind, key};
 use dream_thir::{DefId, DefKind, ImplOf, Program};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

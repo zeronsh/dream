@@ -8,6 +8,9 @@ impl Original {
     pub fn of(file: &File, len: usize) -> Result<Original> {
         Mapping::lazy(file, len).map(Original)
     }
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
     pub fn changed_pages(&self, start: usize, pages: usize) -> Result<Vec<u64>> {
         let now = unsafe { std::slice::from_raw_parts(start as *const u8, pages * PAGE) };
         let pages = now.chunks_exact(PAGE).zip(self.0.chunks_exact(PAGE)).enumerate();

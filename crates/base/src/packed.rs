@@ -1,8 +1,8 @@
-pub const BLOCK: usize = 32 << 10;
+pub const BLOCK: usize = if cfg!(target_arch = "aarch64") { 16 << 10 } else { 8 << 10 };
 pub const WORDS: usize = BLOCK / 4;
 pub type Block = [u32; WORDS];
 
-const HASH_BITS: u32 = 13;
+const HASH_BITS: u32 = 11;
 const MOST: usize = 255;
 const LEAST: usize = 4;
 const NOT_WORTH_IT: usize = WORDS * 15 / 16;

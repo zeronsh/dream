@@ -12,8 +12,9 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 const MAGIC: u64 = u64::from_le_bytes(*b"dreamsta");
-const NEIGHBORS: usize = 4;
-const BLOCKS_PER_TURN: usize = 32;
+const AT_ONCE: usize = (32 << 10) / BLOCK;
+const NEIGHBORS: usize = 4 * AT_ONCE;
+const BLOCKS_PER_TURN: usize = 32 * AT_ONCE;
 const MOST_WRITERS: usize = 4;
 const SPACE_LEFT_FREE: u64 = 1 << 30;
 const EDITS: usize = 2;
@@ -37,13 +38,32 @@ struct Header {
 }
 const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0 };
 
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-struct Entry {
-    target: u32,
-    words: u32,
+struct Turn {
+    first: usize,
     at: u64,
-    sum: u64,
+    lens: Vec<u16>,
+    sums: Vec<u64>,
+}
+
+#[derive(Clone, Copy)]
+struct Table {
+    sums: usize,
+    turns: usize,
+    changed: usize,
+    lens: usize,
+    end: usize,
+}
+impl Table {
+    fn at(start: usize, kept: usize, changed: usize) -> Option<Table> {
+        let count = kept.checked_add(changed).filter(|c| *c <= 2 * (ZONE / BLOCK))?;
+        let turns = start.checked_add(count * size_of::<u64>())?;
+        let of_changed = turns.checked_add(count.div_ceil(BLOCKS_PER_TURN) * size_of::<u64>())?;
+        let lens = of_changed.checked_add(changed * size_of::<u32>())?;
+        Some(Table { sums: start, turns, changed: of_changed, lens, end: lens.checked_add(count * size_of::<u16>())? })
+    }
+}
+fn numbers<const N: usize>(all: &[u8]) -> &[[u8; N]] {
+    all.as_chunks::<N>().0
 }
 
 pub struct Belongs {
@@ -61,6 +81,9 @@ fn sum_of(packed: &[u8], seed: u64, target: u32) -> u64 {
 fn slice_bytes<T: Copy>(x: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), size_of_val(x)) }
 }
+fn bytes_in(block: &mut Block) -> &mut [u8] {
+    unsafe { std::slice::from_raw_parts_mut(block.as_mut_ptr().cast(), BLOCK) }
+}
 fn header_sum(h: &Header, table: &[u8]) -> u64 {
     hash_bytes_seeded(table, hash_bytes_seeded(bytes_of(&Header { sum: 0, ..*h }), h.seed))
 }
@@ -75,6 +98,10 @@ fn within_library(start: usize, len: usize) -> usize {
 fn library_part(block: usize) -> &'static [u8] {
     let start = Zone::Library.start() + block * BLOCK;
     memory(start, BLOCK.min(Zone::Library.start() + Zone::Library.used() - start))
+}
+fn differ(block: &mut Block, original: &[u8], number: usize) {
+    let original = original.get(number * BLOCK..).unwrap_or(&[]);
+    bytes_in(block).iter_mut().zip(original).for_each(|(b, o)| *b ^= o);
 }
 
 struct Layout {
@@ -120,33 +147,35 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
         let seed = nonce().0;
         let (next, end) = (AtomicUsize::new(0), AtomicU64::new(PAGE as u64));
         let count = kept + changed.len();
-        let write = || -> Result<Vec<Entry>> {
-            let (mut packer, mut packed, mut entries, mut padded) = (Packer::default(), vec![], vec![], Box::new([0; WORDS]));
+        let write = || -> Result<Vec<Turn>> {
+            let (mut packer, mut packed, mut turns, mut differs) = (Packer::default(), vec![], vec![], Box::new([0; WORDS]));
             loop {
                 let first = next.fetch_add(BLOCKS_PER_TURN, Ordering::Relaxed);
                 if first >= count {
-                    return Ok(entries);
+                    return Ok(turns);
                 }
                 packed.clear();
-                let new = entries.len();
-                for target in first..count.min(first + BLOCKS_PER_TURN) {
+                let targets = first..count.min(first + BLOCKS_PER_TURN);
+                let mut turn = Turn { first, at: 0, lens: Vec::with_capacity(targets.len()), sums: Vec::with_capacity(targets.len()) };
+                for target in targets {
                     let block = match target.checked_sub(kept) {
                         None => unsafe { &*block_at(Zone::Kept, target) },
                         Some(i) => {
-                            let from = library_part(changed[i]);
-                            padded.fill(0);
-                            unsafe { padded.as_mut_ptr().cast::<u8>().copy_from_nonoverlapping(from.as_ptr(), from.len()) };
-                            &padded
+                            let now = library_part(changed[i]);
+                            differs.fill(0);
+                            bytes_in(&mut differs)[..now.len()].copy_from_slice(now);
+                            differ(&mut differs, original.bytes(), changed[i]);
+                            &differs
                         }
                     };
                     let start = packed.len();
                     packer.pack(block, &mut packed);
-                    let words = &packed[start..];
-                    entries.push(Entry { target: target as u32, words: words.len() as u32, at: start as u64, sum: sum_of(slice_bytes(words), seed, target as u32) });
+                    turn.lens.push((packed.len() - start) as u16);
+                    turn.sums.push(sum_of(slice_bytes(&packed[start..]), seed, target as u32));
                 }
-                let at = end.fetch_add(packed.len() as u64 * 4, Ordering::Relaxed);
-                file.write_all_at(slice_bytes(&packed), at)?;
-                entries[new..].iter_mut().for_each(|e| e.at = at / 4 + e.at);
+                turn.at = end.fetch_add(size_of_val(&packed[..]) as u64, Ordering::Relaxed);
+                file.write_all_at(slice_bytes(&packed), turn.at)?;
+                turns.push(turn);
             }
         };
         let writers = (crate::par::threads() / 2).clamp(1, MOST_WRITERS);
@@ -155,11 +184,14 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
             let mine = write();
             others.into_iter().map(|o| o.join().unwrap_or_else(|_| Err(Error::other("a writer failed")))).chain([mine]).collect::<Result<Vec<_>>>()
         })?;
-        let mut entries = parts.concat();
-        entries.sort_unstable_by_key(|e| e.target);
-        let table = end.into_inner().next_multiple_of(8);
-        let targets: Vec<u64> = changed.iter().map(|b| *b as u64).collect();
-        let list = [slice_bytes(&entries), slice_bytes(&targets)].concat();
+        let mut turns: Vec<Turn> = parts.into_iter().flatten().collect();
+        turns.sort_unstable_by_key(|t| t.first);
+        let table = end.into_inner();
+        let mut list = vec![];
+        turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.sums)));
+        turns.iter().for_each(|t| list.extend_from_slice(bytes_of(&t.at)));
+        changed.iter().for_each(|b| list.extend_from_slice(bytes_of(&(*b as u32))));
+        turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.lens)));
         let near = table + list.len() as u64;
         file.write_all_at(&list, table)?;
         file.set_len(near + (EDITS * count.div_ceil(8)) as u64)?;
@@ -219,7 +251,9 @@ const READY: u8 = 2;
 
 struct Loaded {
     file: Mapping,
-    table: usize,
+    original: &'static [u8],
+    table: Table,
+    places: Vec<usize>,
     layout: Layout,
     seed: u64,
     ready: Vec<AtomicU8>,
@@ -233,12 +267,12 @@ static LOADED: AtomicPtr<Loaded> = AtomicPtr::new(null_mut());
 const BUFFERS: usize = 64;
 struct Buffer {
     taken: AtomicBool,
-    block: UnsafeCell<Block>,
+    blocks: UnsafeCell<[Block; AT_ONCE]>,
 }
 unsafe impl Sync for Buffer {}
-static BUFFER: [Buffer; BUFFERS] = [const { Buffer { taken: AtomicBool::new(false), block: UnsafeCell::new([0; WORDS]) } }; BUFFERS];
+static BUFFER: [Buffer; BUFFERS] = [const { Buffer { taken: AtomicBool::new(false), blocks: UnsafeCell::new([[0; WORDS]; AT_ONCE]) } }; BUFFERS];
 
-fn with_buffer(run: impl FnOnce(&mut Block)) {
+fn with_buffer(run: impl FnOnce(&mut [Block])) {
     let free = |b: &&Buffer| b.taken.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok();
     let buffer = loop {
         match BUFFER.iter().find(free) {
@@ -246,17 +280,28 @@ fn with_buffer(run: impl FnOnce(&mut Block)) {
             None => std::hint::spin_loop(),
         }
     };
-    run(unsafe { &mut *buffer.block.get() });
+    run(unsafe { &mut *buffer.blocks.get() });
     buffer.taken.store(false, Ordering::Release);
 }
 
+fn is_among(near: &[u8], block: usize) -> bool {
+    near[block / 8] >> (block % 8) & 1 != 0
+}
+
 impl Loaded {
+    fn packed(&self, target: usize) -> Option<&[u32]> {
+        let at = *self.places.get(target)?;
+        let len = u16::from_ne_bytes(*self.file[self.table.lens + target * size_of::<u16>()..].first_chunk()?);
+        let sum = u64::from_ne_bytes(*self.file[self.table.sums + target * size_of::<u64>()..].first_chunk()?);
+        let packed = self.file.get(at..at + len as usize * size_of::<u32>()).filter(|p| sum_of(p, self.seed, target as u32) == sum)?;
+        Some(packed).filter(|p| p.as_ptr().cast::<u32>().is_aligned()).map(|p| unsafe { std::slice::from_raw_parts(p.as_ptr().cast(), len as usize) })
+    }
     fn unpack(&self, target: usize, into: &mut Block) {
-        let e = unsafe { *self.file.as_ptr().add(self.table).cast::<Entry>().add(target) };
-        let packed = self.file.get(e.at as usize * 4..(e.at as usize + e.words as usize) * 4).filter(|p| sum_of(p, self.seed, target as u32) == e.sum);
-        let packed = packed.map(|p| unsafe { std::slice::from_raw_parts(p.as_ptr().cast::<u32>(), p.len() / 4) });
-        if !packed.is_some_and(|p| unpack(p, into)) {
+        if !self.packed(target).is_some_and(|p| unpack(p, into)) {
             self.restart.now();
+        }
+        if let Some(i) = target.checked_sub(self.layout.kept) {
+            differ(into, self.original, self.layout.changed[i]);
         }
     }
     fn claim(&self, block: usize) -> bool {
@@ -270,29 +315,56 @@ impl Loaded {
         self.ready[first..first + blocks.len()].iter().for_each(|r| r.store(READY, Ordering::Release));
     }
     fn fill(&self, block: usize) {
-        if self.claim(block) {
-            return with_buffer(|b| {
-                self.unpack(block, b);
-                self.install(block, std::slice::from_ref(b));
-            });
+        if self.ready[block].load(Ordering::Acquire) == COLD {
+            with_buffer(|b| self.fill_some(block / AT_ONCE * AT_ONCE, |_| true, b));
         }
+        self.wait_for(block);
+    }
+    fn wait_for(&self, block: usize) {
         while self.ready[block].load(Ordering::Acquire) != READY {
             std::hint::spin_loop();
         }
     }
-    fn fill_near(&self, near: &[u8]) {
-        let is_near = |b: usize| near[b / 8] >> (b % 8) & 1 != 0;
+    fn fill_some(&self, first: usize, is_wanted: impl Fn(usize) -> bool, buffer: &mut [Block]) {
+        let (mut start, mut len) = (first, 0);
+        for block in (first..self.layout.count().min(first + buffer.len())).filter(|b| is_wanted(*b)) {
+            if !self.claim(block) {
+                continue;
+            }
+            if len > 0 && self.layout.address(block) != self.layout.address(start) + len * BLOCK {
+                self.install(start, &buffer[..len]);
+                len = 0;
+            }
+            if len == 0 {
+                start = block;
+            }
+            self.unpack(block, &mut buffer[len]);
+            len += 1;
+        }
+        if len > 0 {
+            self.install(start, &buffer[..len]);
+        }
+    }
+    fn groups(&self, near: &[u8]) -> Vec<usize> {
         let count = self.layout.count();
-        let firsts: Vec<usize> = (0..count).step_by(NEIGHBORS).filter(|b| (*b..count.min(b + NEIGHBORS)).any(is_near)).collect();
-        par_for(firsts.len(), 4, |i| self.fill_neighbors(firsts[i], is_near));
+        (0..count).step_by(NEIGHBORS).filter(|b| (*b..count.min(b + NEIGHBORS)).any(|b| is_among(near, b))).collect()
+    }
+    fn fill_near(&self, near: &[u8]) {
+        let firsts = self.groups(near);
+        par_for(firsts.len(), 4, |i| self.fill_neighbors(firsts[i], |b| is_among(near, b)));
+    }
+    fn fill_near_beside(&'static self, near: Vec<u8>) {
+        if crate::par::threads() == 1 {
+            return self.fill_near(&near);
+        }
+        let firsts = self.groups(&near);
+        if let Some(beside) = aside(firsts.len(), move |i| self.fill_neighbors(firsts[i], |b| is_among(&near, b))) {
+            std::mem::forget(beside);
+        }
     }
     fn fill_neighbors(&self, first: usize, is_near: impl Fn(usize) -> bool) {
         let mut buffer: Box<[Block; NEIGHBORS]> = unsafe { Box::new_zeroed().assume_init() };
-        let blocks: Vec<usize> = (first..self.layout.count().min(first + NEIGHBORS)).filter(|b| is_near(*b) && self.claim(*b)).collect();
-        for run in blocks.chunk_by(|a, b| self.layout.address(*a) + BLOCK == self.layout.address(*b)) {
-            run.iter().zip(buffer.iter_mut()).for_each(|(b, into)| self.unpack(*b, into));
-            self.install(run[0], &buffer[..run.len()]);
-        }
+        self.fill_some(first, is_near, &mut *buffer);
     }
 }
 
@@ -324,6 +396,7 @@ pub fn expect_everything() -> Option<Aside> {
 pub fn load_the_rest() {
     if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() }.filter(|l| l.faults.is_some()) {
         loaded.fill_near(&vec![0xff; loaded.layout.count().div_ceil(8)]);
+        (0..loaded.ready.len()).for_each(|b| loaded.wait_for(b));
         if !Faults::hand_down(&loaded.layout.regions()) {
             loaded.restart.now();
         }
@@ -344,15 +417,15 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
         return Err(Error::other("the state belongs to another build"));
     }
     let count = h.kept.saturating_add(h.changed);
-    let list = count.saturating_mul(size_of::<Entry>()).saturating_add(h.changed.saturating_mul(8));
-    if h.kept > ZONE / BLOCK || h.table.saturating_add(list) != h.near || h.near.saturating_add(EDITS.saturating_mul(count.div_ceil(8))) as u64 != m.size || !h.table.is_multiple_of(8) {
+    let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.end == h.near);
+    let Some(table) = table.filter(|_| h.near.saturating_add(EDITS.saturating_mul(count.div_ceil(8))) as u64 == m.size) else {
         return Err(Error::other("the state is damaged"));
-    }
+    };
     let mapping = Mapping::lazy(file, m.size as usize)?;
     if header_sum(&h, &mapping[h.table..h.near]) != h.sum {
         return Err(Error::other("the state is damaged"));
     }
-    let changed: Vec<usize> = mapping[h.near - h.changed * 8..h.near].as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b) as usize).collect();
+    let changed: Vec<usize> = numbers(&mapping[table.changed..table.lens]).iter().map(|b| u32::from_ne_bytes(*b) as usize).collect();
     let library_blocks = Zone::Library.used().div_ceil(BLOCK);
     if !changed.is_sorted_by(|a, b| a < b) || changed.last().is_some_and(|b| *b >= library_blocks) {
         return Err(Error::other("the state is damaged"));
@@ -363,6 +436,15 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     Zone::Kept.end().store(Zone::Kept.start(), Ordering::SeqCst);
     reserve(Zone::Kept, len.next_multiple_of(HUGE_PAGE))?;
     reserve(Zone::Scratch, ZONE)?;
+    let original = ORIGINAL.get().ok_or(Error::other("std was not read from an image"))?.bytes();
+    let mut places = Vec::with_capacity(count);
+    for (turn, lens) in numbers(&mapping[table.turns..table.changed]).iter().zip(numbers(&mapping[table.lens..table.end]).chunks(BLOCKS_PER_TURN)) {
+        let mut at = u64::from_ne_bytes(*turn) as usize;
+        for len in lens {
+            places.push(at);
+            at = at.saturating_add(u16::from_ne_bytes(*len) as usize * size_of::<u32>());
+        }
+    }
     let layout = Layout { kept: h.kept, changed };
     let regions = layout.regions();
     for (start, len) in &regions[1..] {
@@ -373,13 +455,13 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     let faults = if lazily { Faults::within(&regions) } else { None };
     let is_lazy = faults.is_some();
     let count = layout.count();
-    let loaded: &Loaded = Box::leak(Box::new(Loaded { file: mapping, table: h.table, layout, seed: h.seed, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));
+    let loaded: &'static Loaded = Box::leak(Box::new(Loaded { file: mapping, original, table, places, layout, seed: h.seed, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));
     LOADED.store(std::ptr::from_ref(loaded).cast_mut(), Ordering::Release);
     if is_lazy {
         if !FAULTS_IN_THE_LIBRARY {
             par_for(count - loaded.layout.kept, 4, |i| loaded.fill(loaded.layout.kept + i));
         }
-        loaded.fill_near(&near);
+        loaded.fill_near_beside(near);
     } else {
         prefer_huge_pages(Zone::Kept.start(), len);
         if !system::commit(Zone::Kept.start(), len) {
