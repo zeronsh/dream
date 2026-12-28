@@ -330,3 +330,56 @@ fn a_graph_whose_dominators_are_wrong_at_any_place_does_not_fit() {
     }
     assert!(wrong > 2_000 && found >= wrong, "{wrong} {found}");
 }
+
+#[test]
+fn every_function_comes_back_as_it_was_packed() {
+    use crate::compact::{pack, unpack};
+    let mut x = 9u64;
+    let mut random = move |n: u32| {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (x >> 33) as u32 % n
+    };
+    let kept: Vec<Function> = parse::parse_module(SAMPLE).unwrap().bodies.iter().flatten().cloned().collect();
+    for f in &kept {
+        assert_eq!(unpack(&pack(f)), *f);
+    }
+    for round in 0..4000 {
+        let mut f = kept[random(kept.len() as u32) as usize].clone();
+        for _ in 0..random(12) {
+            let (values, insts, blocks) = (f.values.len() as u32 + 1, f.insts.len() as u32 + 1, f.blocks.len() as u32);
+            let far = [Value::NONE, Value(0), Value(u32::MAX - 1), Value(1 << 31)][random(4) as usize];
+            let v = if random(8) == 0 { far } else { Value(random(values)) };
+            let list = List::new([0, random(9), u32::MAX - 3][random(3) as usize], random(4));
+            let block = [Block(random(blocks)), Block::NONE][(random(9) == 0) as usize];
+            let span = [Span::NONE, Span { lo: random(1 << 30), hi: random(1 << 30) }][random(2) as usize];
+            let mem = Mem { align_log2: random(7) as u8, flags: random(1 << 16) as u16, alias: AliasId(random(3).wrapping_sub(1)) };
+            let ops = [Inst::Nop, Inst::Store(v, v, -5, mem), Inst::Load(Type::F32, v, 9, mem), Inst::Call(Callee::Func(FuncId(3)), list), Inst::Ovf(CkOp::SAdd, v, v), Inst::Un(UnOp::Not, v), Inst::Check(v, TrapCode::Unreachable)];
+            match random(9) {
+                0 => {
+                    let node = InstNode { op: ops[random(7) as usize], first: v, count: random(4) };
+                    f.insts.push(node);
+                    f.spans.push(span);
+                }
+                1 => _ = f.values.push(ValueData { ty: Type(random(256) as u8), def: Def::Inst(InstId(random(insts)), random(3)) }),
+                2 => _ = f.values.push(ValueData { ty: Type::PTR, def: Def::Param(block, random(3)) }),
+                3 => f.blocks[Block(random(blocks))].insts.push(InstId(random(insts))),
+                4 => f.blocks[Block(random(blocks))].insts.reverse(),
+                5 => f.blocks[Block(random(blocks))].params.push(v),
+                6 => {
+                    let b = &mut f.blocks[Block(random(blocks))];
+                    (b.cold, b.term_span) = (random(2) == 0, span);
+                    b.term = Term::Br { cond: v, then: Target { block, args: list }, els: Target { block: Block(0), args: List::EMPTY }, hint: Hint::None };
+                }
+                7 => {
+                    let i = InstId(random(f.insts.len() as u32));
+                    (f.insts[i].first, f.insts[i].count) = ([v, Value::NONE][random(2) as usize], random(3));
+                }
+                _ => {
+                    let i = Value(random(f.values.len() as u32));
+                    f.values[i].ty = Type(random(9) as u8);
+                }
+            }
+        }
+        assert_eq!(unpack(&pack(&f)), f, "round {round}");
+    }
+}

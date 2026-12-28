@@ -10,48 +10,78 @@ pub fn pack(f: &Function) -> Box<[u8]> {
     packed
 }
 
+const SAME_PLACE: u8 = 1 << 6;
+const UNUSUAL: u8 = 1 << 7;
+const COLD: u8 = 1 << 7;
+
+fn usual_results(op: &Inst) -> u32 {
+    use Inst::*;
+    !matches!(op, Check(..) | Assume(..) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(..) | Prefetch(..) | Pause | SwitchStack { .. } | Nop) as u32
+}
+
+struct Places<'a, N> {
+    last: Span,
+    names: &'a mut N,
+}
+impl<N: Names> Places<'_, N> {
+    fn put(&mut self, w: &mut Writer, head: usize, span: Span) -> Option<()> {
+        let span = self.names.span(span)?;
+        if span == self.last { w.mark(head, SAME_PLACE) } else { w.span(&mut self.last, span) }
+        Some(())
+    }
+}
+fn take_place(r: &mut Reader, last: &mut Span, marks: u8) -> Span {
+    if marks & SAME_PLACE == 0 { r.span(last) } else { *last }
+}
+
 pub fn pack_as(f: &Function, sig: &Sig, attrs: &FuncAttrs, names: &mut impl Names) -> Option<Box<[u8]>> {
     let is_numbered = are_numbered(f).is_some();
-    let mut w = Writer { out: Vec::with_capacity(64 + f.insts.len() * 10 + f.values.len()), ..Writer::default() };
+    let mut w = Writer { out: Vec::with_capacity(64 + f.insts.len() * 8), ..Writer::default() };
     sig.put(&mut w);
     attrs.put(&mut w);
     is_numbered.put(&mut w);
-    let mut span = Span::NONE;
+    let mut places = Places { last: Span::NONE, names };
     w.len(f.blocks.len());
     if is_numbered {
-        for b in f.blocks.iter() {
+        for (id, b) in f.blocks.iter_enumerated() {
             w.len(b.params.len());
             w.len(b.insts.len());
             w.value += b.params.len() as u32;
             for i in &b.insts {
-                let mut node = f.insts[*i];
-                names.inst(&mut node.op)?;
-                node.op.put(&mut w);
-                w.small(node.count);
-                w.value += node.count;
-                w.span(&mut span, names.span(f.spans[*i])?);
+                put_inst(&f.insts[*i], f.spans[*i], true, &mut w, &mut places)?;
             }
-            b.ends(&mut w, &mut span, names)?;
+            b.put_end(id, &mut w, &mut places)?;
         }
     } else {
-        for b in f.blocks.iter() {
-            b.params.put(&mut w);
-            b.insts.put(&mut w);
-            b.ends(&mut w, &mut span, names)?;
+        let mut next = 0u32;
+        for (id, b) in f.blocks.iter_enumerated() {
+            w.len(b.params.len());
+            for p in &b.params {
+                p.put(&mut w);
+                w.value = p.0.wrapping_add(1);
+            }
+            w.len(b.insts.len());
+            for i in &b.insts {
+                w.signed(i.0.wrapping_sub(next) as i32);
+                next = i.0.wrapping_add(1);
+            }
+            b.put_end(id, &mut w, &mut places)?;
         }
         w.len(f.insts.len());
+        w.value = 0;
         for (node, at) in f.insts.iter().zip(f.spans.iter()) {
-            let mut op = node.op;
-            names.inst(&mut op)?;
-            op.put(&mut w);
-            node.first.put(&mut w);
-            w.small(node.count);
-            w.span(&mut span, names.span(*at)?);
+            put_inst(node, *at, false, &mut w, &mut places)?;
         }
         w.len(f.values.len());
-        f.values.iter().for_each(|v| v.def.put(&mut w));
+        let expected = definitions(f, f.values.len());
+        let others = || f.values.iter().zip(&expected).enumerate().filter(|(_, (v, e))| v.def != **e);
+        w.len(others().count());
+        others().for_each(|(i, (v, _))| {
+            w.len(i);
+            v.def.put(&mut w);
+        });
     }
-    w.out.extend(f.values.iter().map(|v| v.ty.0));
+    put_types(f, &mut w);
     w.len(f.vals.raw.len());
     w.value = 0;
     for v in &f.vals.raw {
@@ -65,11 +95,128 @@ pub fn pack_as(f: &Function, sig: &Sig, attrs: &FuncAttrs, names: &mut impl Name
     Some(w.done().into_boxed_slice())
 }
 
+fn put_inst(node: &InstNode, at: Span, is_numbered: bool, w: &mut Writer, places: &mut Places<impl Names>) -> Option<()> {
+    let InstNode { mut op, first, count } = *node;
+    places.names.inst(&mut op)?;
+    let head = w.out.len();
+    op.put(w);
+    let has_first = count != 0 || first != Value::NONE;
+    if count != usual_results(&op) || has_first != (count != 0) {
+        w.mark(head, UNUSUAL);
+        w.large((count as u64) << 1 | has_first as u64);
+    }
+    if !is_numbered && has_first {
+        first.put(w);
+        w.value = first.0;
+    }
+    w.value = w.value.wrapping_add(count);
+    places.put(w, head, at)
+}
+fn take_inst(r: &mut Reader, is_numbered: bool, last: &mut Span) -> (InstNode, Span) {
+    let marks = r.marks();
+    let op = Inst::take(r);
+    let (count, has_first) = if marks & UNUSUAL == 0 {
+        let usual = usual_results(&op);
+        (usual, usual != 0)
+    } else {
+        let head = r.large();
+        ((head >> 1) as u32, head & 1 != 0)
+    };
+    let first = match (has_first, is_numbered) {
+        (false, _) => Value::NONE,
+        (true, true) => Value(r.value),
+        (true, false) => {
+            let first = Value::take(r);
+            r.value = first.0;
+            first
+        }
+    };
+    r.value = r.value.wrapping_add(count);
+    (InstNode { op, first, count }, take_place(r, last, marks))
+}
+
+fn definitions(f: &Function, values: usize) -> Vec<Def> {
+    let mut all = vec![Def::Param(Block(0), 0); values];
+    let mut define = |v: u32, def: Def| all.get_mut(v as usize).into_iter().for_each(|d| *d = def);
+    for (id, node) in f.insts.iter_enumerated() {
+        (0..node.count).for_each(|k| define(node.first.0.wrapping_add(k), Def::Inst(id, k)));
+    }
+    for (b, block) in f.blocks.iter_enumerated() {
+        block.params.iter().zip(0..).for_each(|(p, k)| define(p.0, Def::Param(b, k)));
+    }
+    all
+}
+
+struct Guess {
+    of_params: Type,
+    of_calls: Type,
+}
+impl Guess {
+    fn new() -> Guess {
+        Guess { of_params: Type::I64, of_calls: Type::I64 }
+    }
+    #[inline]
+    fn of(&mut self, insts: &IndexVec<InstId, InstNode>, def: Def, before: &[ValueData]) -> Type {
+        use Inst::*;
+        let like = |v: Value| before.get(v.0 as usize).map_or(Type::I64, |v| v.ty);
+        let Def::Inst(id, k) = def else { return self.of_params };
+        match insts.get(id).map_or(Nop, |node| node.op) {
+            Iconst(t, _) | Fconst(t, _) | Vconst(t, _) | Cast(_, t, _) | Load(t, ..) | MaskLoad(t, ..) | Splat(t, _) | AtomicLoad(t, ..) => t,
+            GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr => Type::PTR,
+            Cmp(..) | Fcmp(..) | MemEq(..) => Type::B1,
+            Ovf(..) if k != 0 => Type::B1,
+            Bin(_, a, _) | Un(_, a) | Ck(_, a, _) | Ovf(_, a, _) | Select(_, a, _) | Fma(a, ..) | MulWide(_, a, _) | Carry(_, a, ..) | Insert(a, ..) | Shuffle(a, ..) | ShuffleBytes(a, _) | Digest(_, a, _) | Sha(_, a, ..) | AtomicRmw(_, _, a, _) | CmpXchg(_, a, ..) | BlackBox(a) | Addr { base: a, .. } => like(a),
+            _ => self.of_calls,
+        }
+    }
+    #[inline]
+    fn was(&mut self, def: Def, ty: Type) {
+        *if let Def::Param(..) = def { &mut self.of_params } else { &mut self.of_calls } = ty;
+    }
+}
+fn put_types(f: &Function, w: &mut Writer) {
+    let mut guess = Guess::new();
+    let mut others: Vec<(u32, Type)> = vec![];
+    for (i, v) in f.values.raw.iter().enumerate() {
+        if guess.of(&f.insts, v.def, &f.values.raw[..i]) != v.ty {
+            guess.was(v.def, v.ty);
+            others.push((i as u32, v.ty));
+        }
+    }
+    w.len(others.len());
+    let mut next = 0;
+    for (i, ty) in others {
+        w.small(i - next);
+        w.out.push(ty.0);
+        next = i + 1;
+    }
+}
+fn take_types(r: &mut Reader, insts: &IndexVec<InstId, InstNode>, defs: Vec<Def>) -> Vec<ValueData> {
+    let mut left = r.len();
+    let mut other = |r: &mut Reader, next: u32| {
+        left = left.checked_sub(1)?;
+        Some(next + r.small())
+    };
+    let mut guess = Guess::new();
+    let mut next = other(r, 0);
+    let mut all: Vec<ValueData> = Vec::with_capacity(defs.len());
+    for (i, def) in (0..).zip(defs) {
+        let mut ty = guess.of(insts, def, &all);
+        if next == Some(i) {
+            ty = Type(r.byte());
+            guess.was(def, ty);
+            next = other(r, i + 1);
+        }
+        all.push(ValueData { ty, def });
+    }
+    all
+}
+
 pub fn unpack(from: &[u8]) -> Function {
     let r = &mut Reader::new(from);
     let mut f = Function { sig: Sig::take(r), attrs: FuncAttrs::take(r), ..Function::default() };
     let is_numbered = bool::take(r);
-    let mut span = Span::NONE;
+    let mut last = Span::NONE;
     let count = r.len();
     f.blocks = IndexVec::with_capacity(count);
     let mut defs = vec![];
@@ -80,32 +227,50 @@ pub fn unpack(from: &[u8]) -> Function {
             r.value += params;
             defs.extend((0..params).map(|k| Def::Param(Block(b), k)));
             for _ in 0..insts {
-                let op = Inst::take(r);
-                let count = r.small();
-                let first = if count == 0 { Value::NONE } else { Value(r.value) };
-                r.value += count;
-                let id = f.insts.push(InstNode { op, first, count });
-                f.spans.push(r.span(&mut span));
-                defs.extend((0..count).map(|k| Def::Inst(id, k)));
+                let (node, at) = take_inst(r, true, &mut last);
+                let id = f.insts.push(node);
+                f.spans.push(at);
+                defs.extend((0..node.count).map(|k| Def::Inst(id, k)));
                 block.insts.push(id);
             }
-            block.take_ends(r, &mut span);
+            block.take_end(b, r, &mut last);
             f.blocks.push(block);
         }
     } else {
-        for _ in 0..count {
-            let mut block = BlockData { params: Vec::take(r), insts: Vec::take(r), ..BlockData::default() };
-            block.take_ends(r, &mut span);
+        let mut next = 0u32;
+        for b in 0..count as u32 {
+            let params = r.len();
+            let one = |_| {
+                let p = Value::take(r);
+                r.value = p.0.wrapping_add(1);
+                p
+            };
+            let params = (0..params).map(one).collect();
+            let insts = r.len();
+            let one = |_| {
+                let i = next.wrapping_add(r.signed() as u32);
+                next = i.wrapping_add(1);
+                InstId(i)
+            };
+            let insts = (0..insts).map(one).collect();
+            let mut block = BlockData { params, insts, ..BlockData::default() };
+            block.take_end(b, r, &mut last);
             f.blocks.push(block);
         }
-        for _ in 0..r.len() {
-            let (op, first, count) = (Inst::take(r), Value::take(r), r.small());
-            f.insts.push(InstNode { op, first, count });
-            f.spans.push(r.span(&mut span));
+        let insts = r.len();
+        r.value = 0;
+        for _ in 0..insts {
+            let (node, at) = take_inst(r, false, &mut last);
+            f.insts.push(node);
+            f.spans.push(at);
         }
-        defs = (0..r.len()).map(|_| Def::take(r)).collect();
+        defs = definitions(&f, r.len());
+        for _ in 0..r.len() {
+            let i = r.len();
+            defs[i] = Def::take(r);
+        }
     }
-    f.values.raw = defs.iter().map(|def| ValueData { ty: Type(r.byte()), def: *def }).collect();
+    f.values.raw = take_types(r, &f.insts, defs);
     let vals = r.len();
     f.vals = Pool { raw: Vec::with_capacity(vals) };
     r.value = 0;
@@ -147,23 +312,24 @@ pub(crate) fn are_numbered(f: &Function) -> Option<()> {
     (inst as usize == f.insts.len() && value as usize == f.values.len()).then_some(())
 }
 
-trait Ends {
-    fn ends(&self, w: &mut Writer, span: &mut Span, names: &mut impl Names) -> Option<()>;
-    fn take_ends(&mut self, r: &mut Reader, span: &mut Span);
-}
-impl Ends for BlockData {
-    fn ends(&self, w: &mut Writer, span: &mut Span, names: &mut impl Names) -> Option<()> {
+impl BlockData {
+    fn put_end(&self, id: Block, w: &mut Writer, places: &mut Places<impl Names>) -> Option<()> {
+        w.block = id.0;
         let mut term = self.term;
-        names.term(&mut term)?;
+        places.names.term(&mut term)?;
+        let head = w.out.len();
         term.put(w);
-        w.span(span, names.span(self.term_span)?);
-        self.cold.put(w);
-        Some(())
+        if self.cold {
+            w.mark(head, COLD);
+        }
+        places.put(w, head, self.term_span)
     }
-    fn take_ends(&mut self, r: &mut Reader, span: &mut Span) {
+    fn take_end(&mut self, id: u32, r: &mut Reader, last: &mut Span) {
+        r.block = id;
+        let marks = r.marks();
         self.term = Term::take(r);
-        self.term_span = r.span(span);
-        self.cold = bool::take(r);
+        self.cold = marks & COLD != 0;
+        self.term_span = take_place(r, last, marks);
     }
 }
 
@@ -177,6 +343,16 @@ impl Compact for Value {
         Value(r.value.wrapping_sub(r.signed() as u32))
     }
 }
+impl Compact for Block {
+    #[inline]
+    fn put(&self, w: &mut Writer) {
+        w.signed(self.0.wrapping_sub(w.block) as i32);
+    }
+    #[inline]
+    fn take(r: &mut Reader) -> Block {
+        Block(r.block.wrapping_add(r.signed() as u32))
+    }
+}
 compact_numbers! {
     Type: |x| x.0 as u64, |n| Type(n as u8);
     ConstId: |x| x.0 as u64, |n| ConstId(n as u32);
@@ -184,7 +360,6 @@ compact_numbers! {
     FuncId: |x| x.0 as u64, |n| FuncId(n as u32);
     SigId: |x| x.0 as u64, |n| SigId(n as u32);
     Slot: |x| x.0 as u64, |n| Slot(n as u32);
-    Block: |x| x.0 as u64, |n| Block(n as u32);
     InstId: |x| x.0 as u64, |n| InstId(n as u32);
     AliasId: |x| x.0.wrapping_add(1) as u64, |n| AliasId((n as u32).wrapping_sub(1));
 }

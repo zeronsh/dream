@@ -2,6 +2,7 @@ use crate::index::Idx;
 use crate::token::{Token, TokenKind, TokenRange};
 use crate::{Hash128, IndexVec, List, Pool, Span, Symbol};
 
+pub const TAG: u8 = (1 << 6) - 1;
 const LENGTHS: [u8; 64] = {
     let mut lengths = [0; 64];
     let mut zeros = 0;
@@ -21,9 +22,15 @@ pub struct Writer {
     pub out: Vec<u8>,
     pub value: u32,
     pub list: u32,
+    pub block: u32,
     pub place: Span,
 }
 impl Writer {
+    #[inline]
+    pub fn mark(&mut self, at: usize, marks: u8) {
+        debug_assert!(self.out[at] & !TAG == 0 && marks & TAG == 0);
+        self.out[at] |= marks;
+    }
     #[inline]
     pub fn small(&mut self, n: u32) {
         self.large(n as u64);
@@ -76,16 +83,25 @@ pub struct Reader<'a> {
     pub at: usize,
     pub value: u32,
     pub list: u32,
+    pub block: u32,
     pub place: Span,
 }
 impl<'a> Reader<'a> {
     pub fn new(from: &'a [u8]) -> Reader<'a> {
-        Reader { from, at: 0, value: 0, list: 0, place: Span::NONE }
+        Reader { from, at: 0, value: 0, list: 0, block: 0, place: Span::NONE }
     }
     #[inline]
     pub fn byte(&mut self) -> u8 {
         self.at += 1;
         self.from[self.at - 1]
+    }
+    #[inline]
+    pub fn tag(&mut self) -> u8 {
+        self.byte() & TAG
+    }
+    #[inline]
+    pub fn marks(&self) -> u8 {
+        self.from[self.at] & !TAG
     }
     #[inline]
     pub fn small(&mut self) -> u32 {
@@ -144,13 +160,17 @@ impl Compact for Span {
 }
 impl<T> Compact for List<T> {
     fn put(&self, w: &mut Writer) {
-        w.small(self.len);
-        w.signed(self.start.wrapping_sub(w.list) as i32);
+        let is_elsewhere = self.start != w.list;
+        w.large((self.len as u64) << 1 | is_elsewhere as u64);
+        if is_elsewhere {
+            w.signed(self.start.wrapping_sub(w.list) as i32);
+        }
         w.list = self.start.wrapping_add(self.len);
     }
     fn take(r: &mut Reader) -> List<T> {
-        let len = r.small();
-        let start = r.list.wrapping_add(r.signed() as u32);
+        let head = r.large();
+        let len = (head >> 1) as u32;
+        let start = if head & 1 != 0 { r.list.wrapping_add(r.signed() as u32) } else { r.list };
         r.list = start.wrapping_add(len);
         List::new(start, len)
     }
@@ -337,7 +357,8 @@ macro_rules! compact_fields {
 #[macro_export]
 macro_rules! compact_cases {
     ($($t:ident { $($n:literal $v:ident $(($($a:ident)*))? $({$($f:ident)*})?)* })*) => {
-        $(impl $crate::compact::Compact for $t {
+        $($(const _: () = assert!($n <= $crate::compact::TAG);)*
+        impl $crate::compact::Compact for $t {
             fn put(&self, w: &mut $crate::compact::Writer) {
                 match *self {
                     $($t::$v $(($($a),*))? $({$($f),*})? => {
@@ -348,7 +369,7 @@ macro_rules! compact_cases {
                 }
             }
             fn take(r: &mut $crate::compact::Reader) -> $t {
-                match r.byte() {
+                match r.tag() {
                     $($n => {
                         $($(let $a = $crate::compact::Compact::take(r);)*)?
                         $($(let $f = $crate::compact::Compact::take(r);)*)?
