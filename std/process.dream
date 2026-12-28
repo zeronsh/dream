@@ -1410,7 +1410,7 @@ test "children on Windows" {
     if !on_windows() { return }
     provide Proc = OsProc {}
     let long = "0123456789abcde\n".repeat(65536)
-    let sorted = Proc.run(["C:/Windows/System32/sort.exe"], long)?
+    let sorted = Proc.run(["C:/Windows/System32/sort.exe", "/M", "65536"], long)?
     expect sorted.ending == Code(0) && sorted.out.len == long.len + 65536 && sorted.err == ""
     expect Proc.run(["cmd", "/c", "exit 7"], long)?.ending == Code(7)
     expect Proc.run(
@@ -1426,7 +1426,7 @@ test "children on Windows" {
     expect now() - start < 5_000_000_000
     let first = Proc.start(["cmd", "/c", "echo b& echo a"], out: Piped)?
     let second = Proc.start(
-        ["C:/Windows/System32/sort.exe"],
+        ["C:/Windows/System32/sort.exe", "/M", "65536"],
         input: Given(first.out()),
         out: Piped
     ) catch {
