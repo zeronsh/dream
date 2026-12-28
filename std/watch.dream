@@ -1,8 +1,8 @@
 use std.alloc.Alloc
 use std.bare
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bare, on_windows, ptr_set,
-    watch_table
+    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bare, on_cores, on_windows,
+    ptr_set, watch_table
 }
 use std.memory.{inside, mine, power_of_two, ready}
 use std.rt.{out_of_memory, report}
@@ -22,6 +22,13 @@ const ALIKE_WORD: usize = 131075
 const MOST_KNOWN: usize = 4096
 const FAR_WORD: usize = 131083
 const NEAR_WORD: usize = 131084
+const REACH_WORD: usize = 131088
+const REACHES_WORD: usize = 131085
+const REACHES_BITS: usize = 5
+const REACHES: usize = 1 << REACHES_BITS
+const REACH_BITS: usize = 17
+const MOST_REACH: usize = 1 << REACH_BITS
+const FURTHER: usize = 256
 const FAR_TABLE: usize = FAR_PLACES * 16
 const AWAITED: usize = 1
 const REFUSED: usize = 2
@@ -487,9 +494,63 @@ fn samples(at: usize, n: usize) -> u8
     x
 }
 
+@inline
+fn reach_word(at: usize) -> usize {
+    REACH_WORD + (at as u64 *% 0x9e37_79b9_7f4a_7c15 >> 64 - REACHES_BITS) as usize
+}
+
+@inline
+fn says_no(from: usize) -> u64 {
+    let piece = at_once(from)
+    if piece == 0 { return 0 }
+    let s = shadow(piece, from)
+    if from % PIECE > PIECE - 8 { one(s).load() as u64 & 4 } else { eight(s).load() & ONES << 2 }
+}
+
+fn reach_of(at: usize, known: usize, size: usize) -> usize {
+    var reach = known
+    while reach < size + FURTHER {
+        let from = at +% reach
+        let no = says_no(from)
+        if no != 0 { return reach + no.trailing_zeros() as usize / 8 }
+        reach += if from % PIECE > PIECE - 8 { 1 } else { 8 }
+    }
+    reach
+}
+
+fn reaches(at: usize, known: usize, size: usize) -> bool {
+    let reach = reach_of(at, known, size)
+    if reach < size || reach == 0 { return false }
+    let word = slot(reach_word(at))
+    if !on_cores() {
+        word.store(at << REACH_BITS | reach)
+        slot(REACHES_WORD).store(1)
+        return true
+    }
+    atomic_store(word, at << REACH_BITS | reach)
+    atomic_store(slot(REACHES_WORD), 1usize)
+    if reach_of(at, 0, size) < size { atomic_store(word, 0usize) }
+    true
+}
+
+fn forget_reaches() {
+    if atomic_load(slot(REACHES_WORD)) == 0 { return }
+    if on_cores() { atomic_store(slot(REACHES_WORD), 0usize) } else { slot(REACHES_WORD).store(0) }
+    set(slot(REACH_WORD).address(), REACHES * 8, 0)
+}
+
 @lang("watch.within")
 @noinline
 fn within(at: usize, size: usize) -> bool {
+    let known = if usize.BITS == 64 {
+        atomic_load(slot(reach_word(at))) -% (at << REACH_BITS)
+    } else {
+        MOST_REACH
+    }
+    if size <= known && known < MOST_REACH { return true }
+    let from = if known < MOST_REACH { known } else { 0 }
+    let is_near = size < from + 2 * FURTHER && size -% 1 < MOST_REACH - 2 * FURTHER
+    if usize.BITS == 64 && is_near && at < FARTHEST && reaches(at, from, size) { return true }
     if size -% 1 < 2 * NEAR {
         if samples(at, size) & TO_WRITE == 0 { return true }
     } else if size -% 1 < FARTHEST {
@@ -558,6 +619,7 @@ fn alloc(size: usize, align: usize) -> ptr<u8>
     let p = Alloc.alloc(size + EDGE, align)
     let at = p.address()
     let marked = mark(at, size, ROOM, true) && mark(at + size, EDGE, BEYOND, true)
+    forget_reaches()
     let first = if marked { states(at, false) } else { 0 }
     if first == 0 {
         unmark(at, size + EDGE, false)
@@ -615,6 +677,7 @@ fn free(p: ptr<u8>, size: usize, align: usize)
     if atomic_load(kept) + size < most_kept() {
         atomic_add(kept, size + EDGE)
         mark(at, size + EDGE, FREED, false)
+        forget_reaches()
     } else {
         unmark(at, size + EDGE, false)
         Alloc.free(p, size + EDGE, align)

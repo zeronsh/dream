@@ -1,0 +1,29 @@
+@trusted
+
+use std.memory.ready
+
+const COUNT: usize = 200
+
+fn walk(p: ptr<u16>, count: usize) -> u64
+    requires ready(p, count)
+{
+    var sum = 0u64
+    for i in 0..count {
+        let at = p.add(i)
+        if sum < 1 << 40 { sum += at.load() as u64 }
+    }
+    sum
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(COUNT * 2, 2).cast<u16>()
+    for i in 0..COUNT { p.add(i).store(i as u16) }
+    Out.println("{walk(p, COUNT)} {walk(p, COUNT)}")
+    Alloc.free(p.cast<u8>(), COUNT * 2, 2)
+    for i in 1..COUNT {
+        let at = p.add(i)
+        if at.address() == 0 { return }
+    }
+}

@@ -7,7 +7,11 @@ use dream_thir::Intrinsic as I;
 use dream_obj::Arch;
 use dream_thir::*;
 
-const TABLE_BYTES: u64 = 65536 * 16 + 13 * 8;
+const REACH_WORD: i32 = 131088;
+const REACHES_BITS: i64 = 5;
+const REACH_BITS: i64 = 17;
+const SPREAD: i64 = 0x9e37_79b9_7f4a_7c15u64 as i64;
+const TABLE_BYTES: u64 = (REACH_WORD as u64 + (1 << REACHES_BITS)) * 8;
 const PIECE_BITS: i64 = 16;
 const MOST_PARTS: usize = 4;
 const BYTES_NOT_TO_READ: i64 = 0x0505_0505_0505_0505;
@@ -136,6 +140,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(fine, &[]);
         self.b.seal(fine);
     }
+    fn asks_how_far(&mut self, p: Value, bytes: Value) {
+        let what = self.cx.lang.watch_within;
+        let target = self.cx.opts.target;
+        if self.b.dead() || !self.is_in_a_loop() || !self.cx.opts.inline || target.is_narrow() || target.is_bare() {
+            return self.asks(what, &[p, bytes]);
+        }
+        let (fine, asked) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(asked);
+        let at = self.b.number_of(p);
+        let (spread, shift, reach_bits, most) = (self.b.size(SPREAD), self.b.size(64 - REACHES_BITS), self.b.size(REACH_BITS), self.b.size(1 << REACH_BITS));
+        let place = self.b.bin(BinOp::Mul, at, spread);
+        let place = self.b.bin(BinOp::LShr, place, shift);
+        let table = self.watch_table();
+        let place = self.b.addr(table, place, 8, REACH_WORD * 8);
+        let word = self.b.ins(Inst::AtomicLoad(Type::I64, place, Order::Acquire));
+        let start = self.b.bin(BinOp::Shl, at, reach_bits);
+        let known = self.b.bin(BinOp::Sub, word, start);
+        let is_known = self.b.cmp(Cc::Ult, known, most);
+        let is_inside = self.b.cmp(Cc::Ule, bytes, known);
+        let is_fine = self.b.bin(BinOp::And, is_known, is_inside);
+        self.b.branch(is_fine, fine, asked, Hint::Likely);
+        self.b.seal(asked);
+        self.asks(what, &[p, bytes]);
+        self.b.goto(fine, &[]);
+        self.b.seal(fine);
+    }
     fn many(&mut self, l: Lay, count: Value) -> Value {
         let size = self.b.size(l.size as i64);
         self.b.bin(BinOp::Mul, size, count)
@@ -186,7 +216,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::PtrAdd => {
                 let l = self.solid_lay(t);
                 let bytes = self.many(l, v[1]);
-                self.asks(self.cx.lang.watch_within, &[v[0], bytes]);
+                self.asks_how_far(v[0], bytes);
             }
             I::PtrCast => {
                 let align = self.solid_lay(targs[1]).align;
