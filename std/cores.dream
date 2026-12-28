@@ -51,6 +51,8 @@ const ASKED_WORD: usize = 237
 const COPIED_WORDS: [usize; 15] = [5, 9, 10, 13, 14, 16, 18, 26, 212, 218, 219, 220, 221, 222, 223]
 const FIRST_WORD: usize = 29
 const BLOCK_BYTES: usize = 2048
+const FIRST_TEXTS: usize = 256
+const TOP_BYTES: usize = BLOCK_BYTES + FIRST_TEXTS
 const NOT_STARTED: usize = 1
 const NOT_SUPPORTED: isize = -95
 const FLOOR_BYTES: usize = 65536
@@ -2814,13 +2816,13 @@ fn give_stack(w: ptr<Worker>, f: ptr<Floor>, at: usize)
 {
     let (m, fiber) = (mover_at(at), fiber_in(at))
     let need = m.peek().need
-    let wanted = if need > 0 { need + room_beyond_need() + 64 + BLOCK_BYTES } else { UNKNOWN_STACK }
+    let wanted = if need > 0 { need + room_beyond_need() + 64 + TOP_BYTES } else { UNKNOWN_STACK }
     let class = max(64 - (wanted - 1).leading_zeros(), 12)
     let kind = min(if need > 0 { class - 12 } else { UNKNOWN_KIND }, UNKNOWN_KIND) as usize
     let size = 1usize << class
     let rests = take_at_rest(w, f, kind)
     let block = if rests != 0 { rests } else { fresh_stack(f, kind, size) }
-    let memory = block + BLOCK_BYTES - size
+    let memory = block + TOP_BYTES - size
     let first = sys.prepare_stack(block - 32, memory, block, fn_addr(enter_mover))
     addr_of(m.place().begun).store(true)
     addr_of(m.place().block).store(block)
@@ -2932,47 +2934,49 @@ fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
     requires lasting(f, 1) && kind < KINDS
     ensures result != 0 && lasting(block_at(result), 256)
 {
-    let texts = 2 * (f.peek().scratch + sys.guard_bytes())
     let page = sys.guard_bytes()
-    let stride = texts + (size + page - 1 & ~(page - 1))
+    let stack = size + page - 1 & ~(page - 1)
+    let stride = stack + 2 * (f.peek().scratch + page)
     let fresh = fresh_of(f, kind)
     let turn = addr_of(f.place().hoard_turn)
     take_turn(turn)
     if fresh.peek().at == fresh.peek().end {
-        let start = keep_block(f, stride * AT_ONCE)
+        let start = keep_block(f, page + stride * AT_ONCE) + page
         fresh.store(Fresh { at: start, end: start + stride * AT_ONCE, guarded: start })
     }
     let at = fresh.peek().at
     if at == fresh.peek().guarded {
-        guard_some(f, at, stride)
+        guard_some(f, at, stack, stride)
         addr_of(fresh.place().guarded).store(at + stride * GUARDED_AT_ONCE)
     }
     addr_of(fresh.place().at).store(at + stride)
     end_turn(turn)
     if on_windows() {
-        let below = at + texts - sys.guard_bytes()
-        if windows.commit(below, size + sys.guard_bytes()) < 0 {
+        let below = at - page
+        if windows.commit(below, stack + page) < 0 {
             refuse("there is no memory for the stack of a task")
         }
         guard_the_stack(below)
     }
-    let block = at + stride - BLOCK_BYTES
-    prepare_block(f, block_at(block), at)
+    let block = at + stack - TOP_BYTES
+    prepare_block(f, block_at(block), block + BLOCK_BYTES, at + stack)
     block
 }
 
-fn guard_some(f: ptr<Floor>, first: usize, stride: usize)
+fn guard_some(f: ptr<Floor>, first: usize, stack: usize, stride: usize)
     requires lasting(f, 1)
 {
     let (half, guard) = (f.peek().scratch, sys.guard_bytes())
-    var pieces = [0usize; 4 * GUARDED_AT_ONCE]
+    var pieces = [0usize; 4 * GUARDED_AT_ONCE + 2]
     for i in 0..GUARDED_AT_ONCE {
-        let texts = first + i * stride
+        let texts = first + i * stride + stack
         pieces[4 * i] = texts + half
         pieces[4 * i + 1] = guard
         pieces[4 * i + 2] = texts + half + guard + half
         pieces[4 * i + 3] = guard
     }
+    pieces[4 * GUARDED_AT_ONCE] = first - guard
+    pieces[4 * GUARDED_AT_ONCE + 1] = guard
     let way = addr_of(f.place().way_to_guard)
     let found = sys.guard_all(pieces, way.load())
     if found == sys.NO_GUARD {
@@ -2991,14 +2995,14 @@ fn keep_block(f: ptr<Floor>, bytes: usize) -> usize
     at
 }
 
-fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
+fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize, texts: usize)
     requires lasting(f, 1)
     requires lasting(block, 256)
 {
     let (mine, half) = (thread_ptr(), f.peek().scratch)
     for i in COPIED_WORDS { block.add(i).store(mine.add(i).load()) }
     tell_its_library(block, mine)
-    let middle = scratch + half + sys.guard_bytes()
+    let middle = texts + half + sys.guard_bytes()
     block.store(block.address())
     block.add(FIRST_WORD).store(first_block().address())
     block.add(2).store(middle + half)
@@ -3014,8 +3018,8 @@ fn refresh_block(block: ptr<usize>, task: usize) -> [usize; 2]
 {
     let start = block.add(SCRATCH_START_WORD).load()
     let middle = block.add(MIDDLE_WORD).load()
-    block.add(1).store(start)
-    block.add(3).store(middle)
+    block.add(1).store(middle)
+    block.add(3).store(start)
     block.add(CURRENT_WORD).store(task)
     block.add(TEST_WORD).store(thread_ptr().add(TEST_WORD).load())
     [start, middle]

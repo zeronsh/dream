@@ -1,0 +1,42 @@
+use std.cores.Cores
+use std.sync.Atomic
+use std.time.millis
+
+@noinline
+fn deep(n: usize, sum: Atomic<usize>) -> usize {
+    var room = [n; 40]
+    room[n % 40] = sum.load()
+    if n == usize.MAX { return 0 }
+    deep(n + 1, sum) + room[(n + 7) % 40]
+}
+
+@noinline
+fn wide(n: usize, text: str, sum: Atomic<usize>) -> usize {
+    if n == usize.MAX { return text.len }
+    wide(n + 1, "{text}{text}", sum) + text.len
+}
+
+fn main(args: [str])
+    needs Out, shared Alloc
+    fails Cancelled
+{
+    let which = args[2].to_usize() else { 0 }
+    let sum = Atomic.new(0usize)
+    provide Io = Cores.new(3)
+    Io.scope |mut tasks| {
+        for i in 0..40usize {
+            tasks.spawn || {
+                Io.sleep(millis(30)) catch { _ => return }
+                if i == which {
+                    if args[1] == "deep" {
+                        sum.add(deep(0, sum))
+                    } else {
+                        sum.add(wide(0, "abcdefgh", sum))
+                    }
+                }
+                Io.sleep(millis(30)) catch { _ => return }
+            }
+        }
+    }
+    Out.println("ended {sum.load()}")
+}
