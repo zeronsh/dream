@@ -1443,7 +1443,7 @@ impl<'a> Checker<'a> {
                 Token::Param { local, slot } if slot as usize == flow::TOP && matches!(b.locals[local].ty.kind(), TyKind::Slice(_) | TyKind::View(_)) => local.0,
                 _ => return true,
             };
-            let Some(l) = b.locals.raw.get(root as usize) else { return true };
+            let Some(l) = b.locals.raw.get(root as usize) else { return wanted.iter().any(|w| *w != Ty::ERROR) };
             wanted.iter().any(|w| *w != Ty::ERROR && contains(p, if matches!(l.ty.kind(), TyKind::Slice(_)) { l.ty } else { content_of(l.ty) }, *w, true))
         })
     }

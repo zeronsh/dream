@@ -1,6 +1,6 @@
 use crate::beside::Given;
 use crate::check::{Access, Checker, Lasting, Operand, Place, Reach, Run};
-use crate::flow::{self, ALLOC, ANYWHERE, Builder, Viewed, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACES, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
+use crate::flow::{self, ALLOC, ANYWHERE, Builder, Viewed, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
 use crate::place::{content_of, is_view};
 use crate::props::{self, is_scalar};
@@ -1601,7 +1601,7 @@ impl<'a> Checker<'a> {
             let op = self.pending[i];
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
             let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
-            let from = if from != [0; 3] && self.only_gets_copies(callee, sig, i - first) { from.map(|s| s & !PLACES) } else { from };
+            let from = self.without_the_places(callee, sig, i - first, from);
             if from != [0; 3] && self.puts_what_it_gets_in(callee, sig, contract, first, i) {
                 let is_written = is_written_for(callee, sig, contract, first, i);
                 let mut cells = self.cells_handed_out_by(op.ty).to_vec();
@@ -1630,7 +1630,7 @@ impl<'a> Checker<'a> {
                 _ => [0; 3],
             };
             let hidden = hidden.filter(|_| self.props(op.ty) & props::REFS != 0).unwrap_or_default();
-            let told = if told != [0; 3] && self.only_gets_copies(callee, sig, i - first) { told.map(|s| s & !PLACES) } else { told };
+            let told = self.without_the_places(callee, sig, i - first, told);
             if told != [0; 3] {
                 let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
                 let told = if stored != op.ty { [told[OWNED], told[TOP] | told[DEEP], told[DEEP]] } else { told };

@@ -1,0 +1,48 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct H<T> { x: T }
+struct L<T> { l: [T] }
+enum E<T> { One(T), Two(T, T) }
+struct Made<T> { f: static fn(view u8) -> T, of: u8 }
+struct V { a: [u8; 4], s: [u8] }
+trait Gives<T> { fn give(self) -> T from self }
+impl Gives<[u8]> for H<[u8; 4]> { fn give(self) -> [u8] { self.x[..] } }
+trait Same { fn same(self) -> Self from self }
+impl Same for V { fn same(self) -> V { V { a: self.a, s: self.a[..] } } }
+
+fn pass<T: Copy>(x: T) -> T from x { x }
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { c.set(l[0]) }
+fn array<T: Copy>(c: Ref<T> from l, l: [T; 2]) { c.set(pass(l[1])) }
+fn listed<T: Copy>(c: Ref<T> from l, l: Vec<T>) { if l.len > 0 { c.set(l[0]) } }
+fn viewed<T: Copy>(c: Ref<T> from b, b: view T) { c.set(pass(pass(b))) }
+fn held<T: Copy>(c: Ref<T> from h, h: H<T>) { c.set(h.x) }
+fn inner<T: Copy>(c: Ref<T> from h, h: L<T>) { c.set(h.l[0]) }
+fn cased<T: Copy>(c: Ref<T> from e, e: E<T>) { match e { One(x) => c.set(x), Two(_, y) => c.set(y) } }
+fn paired<T: Copy>(c: Ref<T> from p, p: (u8, T)) { c.set(p.1) }
+fn maybe<T: Copy>(c: Ref<T> from o, o: T?) { if o is Some(x) { c.set(x) } }
+fn shows<T: Copy + Same>(c: Ref<T> from l, l: [T]) { c.set(l[0].same()) }
+fn gives<T: Copy, G: Gives<T>>(c: Ref<T> from l, l: [G]) { c.set(l[0].give()) }
+fn text() -> String needs Alloc { "abc".to_string() }
+
+fn t1(c: Ref<str>) needs Alloc { let x = text(); first(c, [x[..], "b"]) }
+fn t2(c: Ref<str>) needs Alloc { let x = text(); array(c, ["b", x[..]]) }
+fn t3(c: Ref<str>) needs Alloc { let x = text(); listed(c, [x[..]]) }
+fn t4(c: Ref<str>) needs Alloc { let x = text(); viewed(c, x[..]) }
+fn t5(c: Ref<str>) needs Alloc { let x = text(); held(c, H { x: x[..] }) }
+fn t6(c: Ref<str>) needs Alloc { let x = text(); inner(c, L { l: [x[..]] }) }
+fn t7(c: Ref<str>) needs Alloc { let x = text(); cased(c, E.Two("a", x[..])) }
+fn t8(c: Ref<str>) needs Alloc { let x = text(); paired(c, (1, x[..])) }
+fn t9(c: Ref<str>) needs Alloc { let x = text(); maybe(c, Some(x[..])) }
+fn t10(c: Ref<[u8]>) { let v = [1u8; 4]; first(c, [v[..]]) }
+fn t11(c: Ref<[u8]>) { let v = [1u8; 4]; array(c, [v[..], v[1..]]) }
+fn t12(c: Ref<[u8]>) { first(c, [[1u8, 2][..]]) }
+fn t13(c: Ref<V>) { let v = [1u8; 4]; first(c, [V { a: v, s: v[..] }]) }
+fn t14(c: Ref<V>) { shows(c, [V { a: [1; 4], s: [] }]) }
+fn t15(c: Ref<[u8]>) { gives(c, [H { x: [1u8; 4] }]) }
+fn t16(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); first(c, [text().leak()]) }
+fn t17(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); held(c, H { x: Ref.new("a") }) }
+fn t18(c: Ref<str>) needs Alloc { let l = [text()]; for x in l { first(c, [x[..]]) } }
+fn t19<T: Copy + Same>(c: Ref<T>, b: T) { let l = [b]; shows(c, l) }
+fn t20() -> usize needs Alloc { let c = Ref.new(""); { let x = text(); first(c, [x[..]]) }; c.get().len }
+fn main() {}

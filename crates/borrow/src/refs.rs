@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::{self, Builder, DEEP, Flows, TOP};
+use crate::flow::{self, Builder, DEEP, Flows, MAX_PARAMS, PLACES, Sources, TOP, source};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
@@ -411,7 +411,15 @@ impl<'a> Checker<'a> {
 }
 
 impl Checker<'_> {
-    pub fn only_gets_copies(&self, callee: Callee, sig: Option<&FnSig>, at: usize) -> bool {
+    pub fn without_the_places(&self, callee: Callee, sig: Option<&FnSig>, at: usize, told: [Sources; 3]) -> [Sources; 3] {
+        if told == [0; 3] || !self.only_gets_copies(callee, sig, at) {
+            return told;
+        }
+        let behind = sig.into_iter().flat_map(|s| s.params.iter().take(MAX_PARAMS).enumerate());
+        let behind = behind.filter(|(_, q)| matches!(q.ty.kind(), TyKind::Slice(x) if matches!(x.kind(), TyKind::Param(..)))).fold(0, |all, (i, _)| all | source(i, TOP));
+        told.map(|s| s & !PLACES & !behind)
+    }
+    fn only_gets_copies(&self, callee: Callee, sig: Option<&FnSig>, at: usize) -> bool {
         let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) else { return false };
         let bare = |mut t: Ty| {
             while let TyKind::View(x) = t.kind() {
@@ -429,10 +437,7 @@ impl Checker<'_> {
             return false;
         }
         let names_it = |t: Ty| t.any(&mut |t| t == open);
-        let is_plain = |t: Ty| !names_it(t) || {
-            let t = bare(t);
-            t == open || held(t) == Some(open) || matches!(t.kind(), TyKind::Slice(x) | TyKind::Array(x, _) if x == open)
-        };
+        let is_plain = |t: Ty| !names_it(t) || held(bare(t)) == Some(open) || self.only_keeps(t, open, 4);
         let only_marks = |b: &Bound| {
             b.ty == open && dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).into_iter().all(|t| self.p.traits.get(&t.def).is_some_and(|of| of.methods.is_empty() && of.assoc.is_empty()))
         };
@@ -440,5 +445,18 @@ impl Checker<'_> {
         sig.params.iter().all(|q| is_plain(q.ty))
             && !callbacks.chain(sig.fails.iter().chain(&sig.needs).copied()).any(names_it)
             && sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(only_marks)
+    }
+    fn only_keeps(&self, t: Ty, open: Ty, deep: u32) -> bool {
+        if t == open || !t.any(&mut |x| x == open) {
+            return true;
+        }
+        let Some(deep) = deep.checked_sub(1) else { return false };
+        match t.kind() {
+            TyKind::View(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.only_keeps(x, open, deep),
+            TyKind::Tuple(all) => all.iter().all(|x| self.only_keeps(*x, open, deep)),
+            TyKind::Adt(d, args) if Some(d) == self.p.lang.get("Vec") => self.only_keeps(args[0], open, deep),
+            TyKind::Adt(d, args) => self.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.only_keeps(f.ty.subst(args), open, deep))),
+            _ => false,
+        }
     }
 }

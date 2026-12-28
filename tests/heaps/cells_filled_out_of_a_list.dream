@@ -1,0 +1,51 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct H<T> { x: T }
+struct L<T> { l: [T] }
+enum E<T> { One(T), Two(T, T) }
+
+fn pass<T: Copy>(x: T) -> T from x { x }
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { if l.len > 0 { c.set(l[0]) } }
+fn array<T: Copy>(c: Ref<T> from l, l: [T; 2]) { c.set(pass(l[1])) }
+fn listed<T: Copy>(c: Ref<T> from l, l: Vec<T>) { if l.len > 0 { c.set(l[0]) } }
+fn held<T: Copy>(c: Ref<T> from h, h: H<T>) { c.set(h.x) }
+fn inner<T: Copy>(c: Ref<T> from h, h: L<T>) { first(c, h.l) }
+fn cased<T: Copy>(c: Ref<T> from e, e: E<T>) { match e { One(x) => c.set(x), Two(_, y) => c.set(y) } }
+fn paired<T: Copy>(c: Ref<T> from p, p: (u8, T)) { c.set(p.1) }
+fn maybe<T: Copy>(c: Ref<T> from o, o: T?) { if o is Some(x) { c.set(x) } }
+fn read<T: Copy>(c: Ref<T> from b, b: Ref<T>) { c.set(pass(b.get())) }
+
+fn by_a_list<T: Copy>(c: Ref<T> from (a, b), a: T, b: T) { first(c, [b, a]) }
+fn by_an_array<T: Copy>(c: Ref<T> from b, b: T) { let two = [b, pass(b)]; array(c, two) }
+fn by_a_struct<T: Copy>(c: Ref<T> from b, b: T) { held(c, H { x: b }) }
+fn by_a_case<T: Copy>(c: Ref<T> from b, b: T) { cased(c, E.Two(b, pass(pass(b)))) }
+fn by_a_pair<T: Copy>(c: Ref<T> from b, b: T) { paired(c, (1, b)) }
+fn by_an_option<T: Copy>(c: Ref<T> from b, b: [T]) { maybe(c, b.first()) }
+
+fn fill(own: str, other: str) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let c = Ref.new("")
+    by_a_list(c, own, other)
+    assert c.get() == "another"
+    by_an_array(c, own)
+    assert c.get() == "a text"
+    by_a_struct(c, other)
+    assert c.get() == "another"
+    by_a_case(c, other)
+    assert c.get() == "another"
+    by_a_pair(c, own[2..])
+    assert c.get() == "text"
+    by_an_option(c, [other[..2]])
+    assert c.get() == "an"
+    listed(c, [own])
+    assert c.get() == "a text"
+    let d = Ref.new("")
+    read(d, c)
+    first(c, [other])
+    assert d.get() == "a text" && c.get() == "another"
+}
+
+test "cells filled out of a list" {
+    fill("a text".to_string(), "another".to_string())
+}
