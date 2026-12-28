@@ -1,0 +1,39 @@
+fn count(words: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..words { all.push("word {i}".to_string()) }
+    var sum = 0
+    for word in all { sum += word.len }
+    sum
+}
+
+fn in_a_heap(words: usize) -> usize {
+    provide Alloc = Heap {}
+    count(words)
+}
+
+fn in_an_arena(words: usize) -> usize {
+    provide Alloc = Arena(1.kib)
+    count(words)
+}
+
+fn in_a_shared_heap(words: usize) -> usize {
+    provide Alloc = SharedHeap {}
+    count(words)
+}
+
+fn in_a_shared_arena(words: usize) -> usize {
+    provide Alloc = SharedArena.new()
+    count(words)
+}
+
+const FEW: [usize; 4] = [comptime in_a_heap(1), comptime in_an_arena(1), comptime in_a_shared_heap(1), comptime in_a_shared_arena(1)]
+const MANY: [usize; 4] = [comptime in_a_heap(400), comptime in_an_arena(400), comptime in_a_shared_heap(400), comptime in_a_shared_arena(400)]
+
+test "constants are computed with every allocator in a program of tests too" {
+    for few in FEW { assert few == 6 }
+    for many in MANY { assert many == 3090 }
+    let (one, other) = (in_a_heap(400), in_a_shared_arena(400))
+    assert one == 3090 && other == 3090
+}

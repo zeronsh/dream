@@ -533,7 +533,7 @@ impl<'a> Cx<'a> {
         true
     }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
-        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, only_uses: false, splices_small: true, ..cx.opts };
+        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, leaks: false, only_uses: false, splices_small: true, ..cx.opts };
         Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, everywhere: cx.everywhere, fuel: cx.fuel, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
