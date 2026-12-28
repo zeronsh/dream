@@ -13,16 +13,20 @@ const MOST_SHARED: usize = 1024;
 
 #[derive(Default)]
 pub struct Notes {
-    whole: RefCell<Vec<bool>>,
-    pub each: bool,
+    least: RefCell<Vec<usize>>,
+    pub each: Option<usize>,
 }
 
 impl Notes {
     pub fn begin(&mut self, r: &Rodata) {
-        *self.whole.borrow_mut() = vec![false; r.places.len()];
+        *self.least.borrow_mut() = vec![0; r.places.len()];
     }
     pub fn needs_whole(&self, r: &Rodata, off: u32) {
-        self.whole.borrow_mut()[r.place(off)] = true;
+        self.needs(r, off, r.at(r.place(off)).len());
+    }
+    pub fn needs(&self, r: &Rodata, off: u32, bytes: usize) {
+        let least = &mut self.least.borrow_mut()[r.place(off)];
+        *least = bytes.max(*least);
     }
 }
 
@@ -47,7 +51,7 @@ pub fn load_for_all(r: &Rodata, off: u32, bytes: u8) -> Option<Vop> {
     }
 }
 
-pub fn read_for_each_lane(f: &MFunc<X64>, cpu: &Cpu, i: &MInst, locs: &[Loc]) -> Option<Vop> {
+pub fn read_for_each_lane(f: &MFunc<X64>, cpu: &Cpu, i: &MInst, locs: &[Loc]) -> Option<(Vop, usize)> {
     if !has_masks(cpu) || i.has(MInst::HAS_MEM) || i.size < 16 || !matches!(i.op, Op::V2 | Op::V3 | Op::VTernary | Op::Fma) {
         return None;
     }
@@ -75,8 +79,8 @@ pub fn read_for_each_lane(f: &MFunc<X64>, cpu: &Cpu, i: &MInst, locs: &[Loc]) ->
         _ => o,
     };
     match needed {
-        _ if needed <= lane => Some(o),
-        8 if i.op != Op::Fma && of_words != o && i.mmask == crate::mir::NO_OPND => Some(of_words),
+        _ if needed <= lane => Some((o, lane)),
+        8 if i.op != Op::Fma && of_words != o && i.mmask == crate::mir::NO_OPND => Some((of_words, 8)),
         _ => None,
     }
 }
@@ -86,7 +90,7 @@ pub fn settle(c: &mut Code, r: &Rodata, notes: &Notes) {
     if old == 0 {
         return;
     }
-    let whole = notes.whole.borrow();
+    let least = notes.least.borrow();
     let mut used = vec![false; r.places.len()];
     for x in c.relocs.iter() {
         if let RelocTarget::Rodata(t) = x.target
@@ -97,7 +101,7 @@ pub fn settle(c: &mut Code, r: &Rodata, notes: &Notes) {
     }
     let kept = |k: usize| {
         let data = r.at(k);
-        &data[..if whole[k] || data.len() < 16 { data.len() } else { period(data) }]
+        &data[..if data.len() < 16 { data.len() } else { period(data).max(least[k]) }]
     };
     let mut order: Vec<usize> = (0..r.places.len()).filter(|k| used[*k]).collect();
     order.sort_by_key(|k| std::cmp::Reverse(kept(*k).len()));
