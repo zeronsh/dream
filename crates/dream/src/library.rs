@@ -177,8 +177,9 @@ impl Library {
         let shown = dream_borrow::shown_by_std(checked.program());
         let prepared: Arc<dyn Prepared> = Arc::new(dream_lower::prepared(checked.program(), &Default::default()));
         checked.prepare_for_more(&asts, &sources);
+        let paths = dream_prove::paths_of_std(checked.program());
         let library = &mut checked.program_mut().library;
-        (library.constants, library.shown, library.prepared) = (constants, shown, Some(prepared));
+        (library.constants, library.shown, library.paths, library.prepared) = (constants, shown, paths, Some(prepared));
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
             let files = asts.len();

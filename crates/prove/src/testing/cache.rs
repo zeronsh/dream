@@ -6,6 +6,17 @@ use dream_thir::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn the_paths_of_std_are_the_same_beside_every_program() {
+    for text in ["fn main() {}\n", "mod std {\n    pub fn f() {}\n    pub fn f() {}\n}\nstruct Vec { n: i64 }\nimpl Vec {\n    fn len(self) -> i64 { self.n }\n}\nfn main() {}\n"] {
+        let (mut p, ..) = load("main", text, false);
+        p.std_is_built_in = true;
+        let (known, all) = (p.library.paths.clone(), crate::keys::paths_after(&p, &[], true));
+        assert!(!known.is_empty() && known.len() == p.library.defs && p.defs.len() > known.len());
+        assert_eq!([&known[..], &crate::keys::paths_after(&p, &known, true)].concat(), all);
+    }
+}
+
 #[derive(Default)]
 pub struct Memory {
     proofs: Mutex<FxHashMap<Hash128, Vec<u8>>>,

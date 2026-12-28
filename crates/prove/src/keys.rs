@@ -27,13 +27,31 @@ const SUMMARY: u64 = 1;
 const AROUND: u64 = 2;
 const KINDS: u64 = 3;
 
+#[derive(Clone, Copy)]
+struct PathsOfDefs<'a> {
+    std: &'a [Hash128],
+    own: &'a [Hash128],
+}
+impl PathsOfDefs<'_> {
+    fn of(&self, d: DefId) -> Option<Hash128> {
+        let d = d.0 as usize;
+        self.std.get(d).or_else(|| self.own.get(d.checked_sub(self.std.len())?)).copied()
+    }
+    fn iter(&self) -> impl ExactSizeIterator<Item = Hash128> {
+        (0..self.std.len() + self.own.len()).map(|d| if d < self.std.len() { self.std[d] } else { self.own[d - self.std.len()] })
+    }
+}
+fn known_paths(p: &Program) -> &[Hash128] {
+    if p.std_is_built_in { &p.library.paths } else { &[] }
+}
+
 pub struct ByPath<'a> {
-    paths: &'a [Hash128],
+    paths: PathsOfDefs<'a>,
     defs: OnceLock<Option<FxHashMap<u64, DefId>>>,
 }
 impl<'a> ByPath<'a> {
     pub fn new(sh: &'a Shared, closures: &'a Closures) -> ByPath<'a> {
-        ByPath { paths: sh.settled().map_or(&closures.paths, |s| &s.paths), defs: OnceLock::new() }
+        ByPath { paths: PathsOfDefs { std: known_paths(sh.p), own: sh.settled().map_or(&closures.paths, |s| &s.paths) }, defs: OnceLock::new() }
     }
     pub fn encode(&self, reads: &[Read], out: &mut Vec<u8>) {
         let one = |r: &Read| {
@@ -43,7 +61,7 @@ impl<'a> ByPath<'a> {
                 What::Around(d) => (AROUND, d),
                 What::Note(_) | What::Line(_) => return None,
             };
-            Some(self.paths.get(d.0 as usize)?.0 & !KINDS | kind)
+            Some(self.paths.of(d)?.0 & !KINDS | kind)
         };
         let all: Vec<u64> = reads.iter().map_while(one).collect();
         let count = if all.len() == reads.len() { all.len() as u32 } else { u32::MAX };
@@ -61,7 +79,7 @@ impl<'a> ByPath<'a> {
         let (all, data) = data.split_at_checked(count as usize * 8)?;
         let apart = || {
             let defs: FxHashMap<u64, DefId> = self.paths.iter().enumerate().map(|(i, p)| (p.0 & !KINDS, DefId(i as u32))).collect();
-            (defs.len() == self.paths.len()).then_some(defs)
+            (defs.len() == self.paths.iter().len()).then_some(defs)
         };
         let defs = self.defs.get_or_init(apart).as_ref()?;
         let one = |x: &[u8]| {
@@ -147,6 +165,8 @@ fn names_alone(p: &Program) -> FxHashMap<Symbol, Symbol> {
 
 struct Paths<'p> {
     p: &'p Program,
+    std_is_built_in: bool,
+    known: &'p [Hash128],
     twins: Vec<u32>,
     alone: FxHashMap<Symbol, Symbol>,
     made: Vec<Hash128>,
@@ -156,35 +176,49 @@ impl Paths<'_> {
         if d.is_none() {
             return Hash128::default();
         }
-        if self.made[d.0 as usize] != Hash128::default() {
-            return self.made[d.0 as usize];
+        let Some(at) = (d.0 as usize).checked_sub(self.known.len()) else { return self.known[d.0 as usize] };
+        if self.made[at] != Hash128::default() {
+            return self.made[at];
         }
         let def = &self.p.defs[d];
-        let (above, twin) = (self.of(def.parent), self.twins[d.0 as usize]);
-        let made = if self.p.std_is_built_in && self.p.is_std(d) {
+        let (above, twin) = (self.of(def.parent), self.twins[at]);
+        let made = if self.std_is_built_in && self.p.is_std(d) {
             StableHasher::default().hash(above).u32(def.kind as u32).u64(def.name.stable_hash()).u32(twin).finish()
         } else {
             let name = if def.parent.is_none() { self.alone.get(&def.name).copied().unwrap_or(def.name) } else { def.name };
             StrongHasher::default().hash(above).u32(def.kind as u32).str(name.as_str()).u32(twin).finish()
         };
-        self.made[d.0 as usize] = made;
+        self.made[at] = made;
         made
     }
 }
 
-fn paths(p: &Program) -> Vec<Hash128> {
+pub(crate) fn paths_after(p: &Program, known: &[Hash128], std_is_built_in: bool) -> Vec<Hash128> {
+    let own = || p.defs.iter().skip(known.len());
+    let shared: FxHashSet<DefId> = own().map(|d| d.parent).filter(|d| d.is_none() || (d.0 as usize) < known.len()).collect();
     let mut met: FxHashMap<(DefId, Symbol, DefKind), u32> = FxHashMap::default();
-    let number = |d: &Def| {
+    let mut number = |d: &Def| {
         let twin = met.entry((d.parent, d.name, d.kind)).or_default();
         *twin += 1;
         *twin
     };
-    let mut paths = Paths { p, twins: p.defs.iter().map(number).collect(), alone: names_alone(p), made: vec![Hash128::default(); p.defs.len()] };
-    (0..p.defs.len()).for_each(|d| _ = paths.of(DefId(d as u32)));
+    p.defs.iter().take(known.len()).filter(|d| shared.contains(&d.parent)).for_each(|d| _ = number(d));
+    let twins: Vec<u32> = own().map(number).collect();
+    let mut paths = Paths { p, std_is_built_in, known, alone: names_alone(p), made: vec![Hash128::default(); twins.len()], twins };
+    (known.len()..p.defs.len()).for_each(|d| _ = paths.of(DefId(d as u32)));
     paths.made
+}
+fn paths(p: &Program) -> Vec<Hash128> {
+    paths_after(p, known_paths(p), p.std_is_built_in)
+}
+pub fn paths_of_std(p: &Program) -> Vec<Hash128> {
+    paths_after(p, &[], true)
 }
 
 impl<'a, 'p> Keys<'a, 'p> {
+    fn paths(&'a self) -> PathsOfDefs<'a> {
+        PathsOfDefs { std: known_paths(self.sh.p), own: &self.paths }
+    }
     fn digest(&'a self) -> Digest<'a, 'p> {
         Digest { keys: self, h: StrongHasher::default(), mentions: vec![], lately: [Ty::ERROR; LATELY], met: 0 }
     }
@@ -429,7 +463,7 @@ impl Within<'_, '_> {
     }
 }
 
-fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(Node, u32)], to: &[Vec<u32>], with_all_implementations: bool) -> Vec<Hash128> {
+fn close(sh: &Shared, paths: PathsOfDefs, own: &[(Node, Own, Reads)], nodes: &[(Node, u32)], to: &[Vec<u32>], with_all_implementations: bool) -> Vec<Hash128> {
     struct Alone {
         hash: Hash128,
         met: Vec<Hash128>,
@@ -437,7 +471,7 @@ fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(N
     let alone: Vec<Alone> = par_map(nodes.len(), 64, |i| {
         let (n, at) = nodes[i];
         let Own { hash, impls, .. } = &own[at as usize].1;
-        let met = impls.iter().filter(|i| with_all_implementations && sh.meets(**i)).map(|i| StrongHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
+        let met = impls.iter().filter(|i| with_all_implementations && sh.meets(**i)).map(|i| StrongHasher::default().hash(*hash).hash(paths.of(*i).expect("a definition has a path")).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
         if !sh.p.fns.contains_key(&n.0) || is_fixed(sh, n.0) {
             return Alone { hash: *hash, met };
         }
@@ -625,8 +659,8 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
     let homes: Vec<Option<u32>> = impls.iter().map(|i| p.home_of(i.0)).collect();
     let mut groups: FxHashMap<(u32, Option<u32>), Vec<usize>> = FxHashMap::default();
     starts.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
-    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].to, true));
-    let for_courses: Vec<Vec<Hash128>> = par_map(if lead_courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
+    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].to, true));
+    let for_courses: Vec<Vec<Hash128>> = par_map(if lead_courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, k.paths(), &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
     let mut hashes = vec![(Hash128::default(), Hash128::default()); roots.len()];
     for ((w, home), all) in &groups {
         let sh = worlds[*w as usize].sh;
@@ -673,7 +707,7 @@ impl Digest<'_, '_> {
         self.mentions.push(d);
     }
     fn path(&mut self, d: DefId) {
-        self.h.hash(self.keys.paths.get(d.0 as usize).copied().unwrap_or_default());
+        self.h.hash(self.keys.paths().of(d).unwrap_or_default());
     }
     fn ty(&mut self, t: Ty) {
         if let Some(at) = self.lately[..self.met.min(LATELY)].iter().position(|l| *l == t) {

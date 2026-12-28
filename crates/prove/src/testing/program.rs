@@ -30,6 +30,8 @@ static STD: LazyLock<Std> = LazyLock::new(|| {
     let wrong: String = [diags, expanded.diags, found].iter().flatten().filter(|d| d.is_error()).map(|d| d.render(&sources, false)).collect();
     assert!(wrong.is_empty(), "{wrong}");
     checked.prepare_for_more(&asts, &sources);
+    let paths = crate::paths_of_std(checked.program());
+    checked.program_mut().library.paths = paths;
     Std { names: dream_expand::Known::new(&asts, &sources), sources, asts, checked }
 });
 

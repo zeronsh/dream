@@ -36,7 +36,7 @@ mod world;
 use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
-pub use keys::{ProofCache, rest_on};
+pub use keys::{ProofCache, paths_of_std, rest_on};
 use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}, progress::{Counter, Work, counted}};
 use dream_thir::reads::{Read, Reads, What, replay, separately};
 use dream_thir::*;

@@ -529,6 +529,7 @@ pub struct Library {
     companions: Vec<DefId>,
     pub constants: Vec<Constant>,
     pub shown: Vec<(DefId, [u32; 3])>,
+    pub paths: Vec<Hash128>,
     pub prepared: Option<Arc<dyn Prepared>>,
 }
 
@@ -984,7 +985,7 @@ impl Program {
         self.bodies.raw.fill_with(|| None);
     }
     pub fn note_library(&mut self) {
-        self.library = Library { defs: self.defs.len(), adts: self.adts.len(), fns: self.fns.len(), impls: self.impls.len(), of_c: self.of_c().map(|f| f.0).collect(), with_invariant: self.with_invariant().collect(), with_ghosts: self.with_ghosts().collect(), companions: self.companions().collect(), constants: vec![], shown: vec![], prepared: None };
+        self.library = Library { defs: self.defs.len(), adts: self.adts.len(), fns: self.fns.len(), impls: self.impls.len(), of_c: self.of_c().map(|f| f.0).collect(), with_invariant: self.with_invariant().collect(), with_ghosts: self.with_ghosts().collect(), companions: self.companions().collect(), paths: vec![], constants: vec![], shown: vec![], prepared: None };
     }
     pub fn with_invariant(&self) -> impl Iterator<Item = DefId> {
         let says_one = |a: &Adt| a.invariant.is_some_and(|i| self.contract(i).is_none_or(|b| !b.requires.is_empty()));
