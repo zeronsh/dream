@@ -1,6 +1,6 @@
 @trusted
 
-use std.c.Foreign
+use std.c.{CStr, Foreign}
 use actor.mail.{Answer, Letter, Mailbox, ask}
 use std.rt.cpu_count
 use std.sync.Atomic
@@ -9,7 +9,16 @@ use std.task.TaskIo
 foreign "c" {
     fn usleep(micros: u32) -> i32
         needs Io
+    fn pipe(mut ends: [i32]) -> i32
+    fn write(fd: i32, text: CStr, size: usize) -> isize
+    fn poll(mut asked: [Asked], count: usize, most_millis: i32) -> i32
+        needs Io
 }
+
+foreign struct Asked { file: i32, events: i16, found: i16 }
+
+const CAN_BE_READ: i16 = 1
+const A_MINUTE: i32 = 60_000
 
 @derive(Letter)
 struct Question { answer: Answer<u32> }
@@ -23,7 +32,9 @@ fn main()
     }
     provide Alloc = SharedArena.new()
     let box: Mailbox<Question> = Mailbox.new(8)
-    let sleeps = Atomic.new(0u32)
+    var ends = [0i32; 2]
+    if pipe(mut ends) != 0 { panic("no pipe") }
+    let [tells, told] = ends
     let answered_first = Atomic.new(0u32)
     let all = [0u32, 1].par_map(|who| {
         provide Io = TaskIo.new()
@@ -38,11 +49,11 @@ fn main()
         Io.both(
             || {
                 got = ask(|a| box.send(Question { answer: move a })?)?
-                answered_first.store(if sleeps.load() == 0 { 1 } else { 0 })
+                write(told, "1", 1)
             },
             || {
-                usleep(400_000)
-                sleeps.store(1)
+                var asked = [Asked { file: tells, events: CAN_BE_READ, found: 0 }]
+                answered_first.store(if poll(mut asked, 1, A_MINUTE) == 1 { 1 } else { 0 })
             }
         ) catch { _ => panic("no answer") }
         got
