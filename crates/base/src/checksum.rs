@@ -1,4 +1,4 @@
-#[cfg(not(all(target_arch = "aarch64", target_feature = "aes")))]
+#[cfg(target_arch = "x86_64")]
 use crate::hash::hash_bytes_seeded;
 
 const LANES: usize = 4;
@@ -75,7 +75,7 @@ pub fn checksum(bytes: &[u8], seed: u64) -> u64 {
 #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
 pub use neon::sum as checksum;
 #[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", target_feature = "aes"))))]
-pub use hash_bytes_seeded as checksum;
+pub use crate::hash::hash_bytes_seeded as checksum;
 
 #[cfg(test)]
 mod tests {
