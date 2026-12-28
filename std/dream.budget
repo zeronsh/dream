@@ -60,7 +60,7 @@ std.string 3
 std.sync 7
 std.sys 167
 std.tape 22
-std.task 193
+std.task 192
 std.thread 87
 std.types 5
 std.until 7

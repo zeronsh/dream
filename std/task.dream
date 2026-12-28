@@ -30,7 +30,7 @@ use std.memory.{inside, ready, within as inside_room}
 use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
 use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
-use std.thread.has_started_others
+use std.thread.{has_started_others, runs_beside_others}
 use std.time.{Duration, Instant, millis, seconds}
 use std.until.{give_back_kept, joined_kept, kept_at, need_with_kept}
 use std.wasm
@@ -1360,38 +1360,34 @@ fn switch_to(next: usize)
     let me = current()
     if next == me { return }
     pausing(me)
-    leave_for(me, next)
+    leave_for(me, next, 0)
 }
 
 @inline
-fn leave_for(me: usize, next: usize)
-    requires me != 0 &&
-        lasting(fiber_at(me), 1) &&
-        lent(fiber_at(me), 1) &&
-        lasting(fiber_at(next), 1) &&
-        lent(fiber_at(next), 1)
+fn leave_for(me: usize, next: usize, told: usize)
+    requires me != 0 && lasting(fiber_at(me), 1) && lasting(fiber_at(next), 1)
 {
     let f = fiber_at(me)
     let ends = [thread_ptr().add(1).load(), thread_ptr().add(3).load()]
     let start = f.peek().scratch_start
     if ends[0] > start[0] || ends[1] > start[1] || ends[0] >= thread_ptr().add(4).load() {
-        switch_with_scratch(me, next)
+        switch_with_scratch(me, next, told)
         return
     }
     addr_of(f.place().scratch_start).store(ends)
     enter(next)
-    switch_stack(addr_of(f.place().stack_at), fiber_at(next).peek().stack_at, 0)
+    switch_stack(addr_of(f.place().stack_at), fiber_at(next).peek().stack_at, told)
     thread_ptr().add(1).store(ends[0])
     thread_ptr().add(3).store(ends[1])
 }
 
 @noinline
-fn switch_with_scratch(me: usize, next: usize)
+fn switch_with_scratch(me: usize, next: usize, told: usize)
     requires me != 0 && lasting(fiber_at(me), 1) && lasting(fiber_at(next), 1)
 {
     keep_scratch(me)
     enter(next)
-    switch_stack(addr_of(fiber_at(me).place().stack_at), fiber_at(next).peek().stack_at, 0)
+    switch_stack(addr_of(fiber_at(me).place().stack_at), fiber_at(next).peek().stack_at, told)
     restore_scratch(me)
 }
 
@@ -1835,10 +1831,7 @@ fn begin_with(
     pausing(me)
     addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
-    keep_scratch(me)
-    enter(at)
-    switch_stack(addr_of(fiber_at(me).place().stack_at), first, at)
-    restore_scratch(me)
+    leave_for(me, at, at)
     at
 }
 
@@ -3313,15 +3306,11 @@ impl<T> Channel<T> {
         Io.start()
         let s = self.state
         if on_cores() {
-            self.enter_for(true)?
-            if s.peek().closed != 0 {
-                pass_turn(addr_of(s.place().turn))
-                fail Closed
+            if runs_beside_others() || s.peek().len == s.peek().capacity || s.peek().closed != 0 {
+                return self.send_in_turn(move value)?
             }
             self.put_last(move value)
-            let next = first_in(line_of(addr_of(s.place().receivers)))
-            pass_turn(addr_of(s.place().turn))
-            return call(next)
+            return call(first_in(line_of(addr_of(s.place().receivers))))
         }
         while s.peek().len == s.peek().capacity && s.peek().closed == 0 {
             stop_if_cancelled()?
@@ -3329,8 +3318,7 @@ impl<T> Channel<T> {
             suspend()
         }
         if s.peek().closed != 0 { fail Closed }
-        s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
-        addr_of(s.place().len).store(s.peek().len + 1)
+        self.put_last(move value)
         wake_one(addr_of(s.place().receivers))
     }
 
@@ -3342,15 +3330,9 @@ impl<T> Channel<T> {
         Io.start()
         let s = self.state
         if on_cores() {
-            self.enter_for(false)?
-            if s.peek().len == 0 {
-                pass_turn(addr_of(s.place().turn))
-                return None
-            }
+            if runs_beside_others() || s.peek().len == 0 { return self.receive_in_turn()? }
             let value = self.take_one()
-            let next = first_in(line_of(addr_of(s.place().senders)))
-            pass_turn(addr_of(s.place().turn))
-            call(next)
+            call(first_in(line_of(addr_of(s.place().senders))))
             return Some(move value)
         }
         while s.peek().len == 0 && s.peek().closed == 0 {
@@ -3359,6 +3341,42 @@ impl<T> Channel<T> {
             suspend()
         }
         self.receive_now()
+    }
+
+    @noinline
+    fn send_in_turn(self, move value: T)
+        needs Io
+        fails SendError
+    {
+        let s = self.state
+        self.enter_for(true)?
+        if s.peek().closed != 0 {
+            pass_turn(addr_of(s.place().turn))
+            fail Closed
+        }
+        self.put_last(move value)
+        let next = first_in(line_of(addr_of(s.place().receivers)))
+        pass_turn(addr_of(s.place().turn))
+        call(next)
+    }
+
+    @noinline
+    @moves
+    fn receive_in_turn(self) -> Option<T>
+        needs Io
+        fails Cancelled
+    {
+        let s = self.state
+        self.enter_for(false)?
+        if s.peek().len == 0 {
+            pass_turn(addr_of(s.place().turn))
+            return None
+        }
+        let value = self.take_one()
+        let next = first_in(line_of(addr_of(s.place().senders)))
+        pass_turn(addr_of(s.place().turn))
+        call(next)
+        Some(move value)
     }
 
     @moves
@@ -3389,8 +3407,11 @@ impl<T> Channel<T> {
     @inline
     fn put_last(self, move value: T) {
         let s = self.state
-        s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
-        addr_of(s.place().len).store(s.peek().len + 1)
+        let c = s.peek()
+        let (len, room) = (c.len, c.capacity - c.head)
+        let at = if len < room { c.head + len } else { len - room }
+        c.items.add(at).store(move value)
+        addr_of(s.place().len).store(len + 1)
     }
 
     @inline
@@ -4291,7 +4312,7 @@ pub fn give_turns(events_came: bool) -> Rest {
         if next == me { continue }
         let still = thread_ptr().add(STILL_WORD).load()
         thread_ptr().add(STILL_WORD).store(0)
-        leave_for(me, next)
+        leave_for(me, next, 0)
         thread_ptr().add(STILL_WORD).store(still)
     }
 }
