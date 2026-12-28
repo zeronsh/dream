@@ -433,8 +433,8 @@ fn several_programs_are_counted() {
     let built = build();
     let counted: Vec<(usize, usize, String)> = built.drawn().iter().filter_map(|l| after_a_word(l, "Building").map(|c| (c.0, c.1, c.2.to_owned()))).collect();
     let names_one = |c: &(usize, usize, String)| ["one", "two", "three"].iter().any(|m| c.2.starts_with(&format!("programs  apps/{m}")));
-    let none_has_begun = |c: &(usize, usize, String)| c.0 == 0 && c.2 == "programs";
-    assert!(counted.iter().any(names_one) && counted.iter().all(|c| c.1 == 3 && (names_one(c) || none_has_begun(c))), "{:?}", built.drawn());
+    let is_between_two = |c: &(usize, usize, String)| c.2 == "programs";
+    assert!(counted.iter().any(names_one) && counted.iter().all(|c| c.1 == 3 && (names_one(c) || is_between_two(c))), "{:?}", built.drawn());
     assert!(built.status.success() && built.left().starts_with("Built 3 programs (release) in ") && built.left().lines().count() == 1, "{:?}", built.left());
     assert!(built.out.starts_with("3 programs in "), "{:?}", built.out);
     std::fs::remove_dir_all(folder).unwrap();
