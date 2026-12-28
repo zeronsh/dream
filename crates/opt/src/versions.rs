@@ -2,6 +2,8 @@ use crate::ipo::graph::{Links, scan};
 use dream_ir::compact::{pack, unpack};
 use dream_base::par;
 use dream_ir::{FuncId, Function};
+use crate::likeness;
+use std::borrow::Cow;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,11 +32,18 @@ struct Body {
 struct Settled {
     packed: Vec<u8>,
     ends: Vec<usize>,
+    before: Vec<u32>,
     whole: Vec<OnceLock<Box<Function>>>,
 }
 impl Settled {
-    fn packed(&self, i: usize) -> &[u8] {
+    fn part(&self, i: usize) -> &[u8] {
         &self.packed[if i == 0 { 0 } else { self.ends[i - 1] }..self.ends[i]]
+    }
+    fn packed(&self, i: usize) -> Cow<'_, [u8]> {
+        match self.before[i] {
+            NOTHING => Cow::Borrowed(self.part(i)),
+            before => Cow::Owned(likeness::again(&self.packed(before as usize), self.part(i))),
+        }
     }
 }
 
@@ -65,7 +74,7 @@ impl Versions {
     pub fn get(&self, v: Version) -> &Function {
         let i = v.0 as usize;
         match self.settled.whole.get(i) {
-            Some(whole) => whole.get_or_init(|| Box::new(unpack(self.settled.packed(i)))),
+            Some(whole) => whole.get_or_init(|| Box::new(unpack(&self.settled.packed(i)))),
             None => {
                 let body = &self.fresh[i - self.settled.whole.len()];
                 body.whole.get_or_init(|| Box::new(unpack(&body.packed)))
@@ -74,7 +83,7 @@ impl Versions {
     }
     pub fn copy(&self, v: Version) -> Function {
         match self.settled.whole.get(v.0 as usize) {
-            Some(whole) if whole.get().is_none() => unpack(self.settled.packed(v.0 as usize)),
+            Some(whole) if whole.get().is_none() => unpack(&self.settled.packed(v.0 as usize)),
             _ => self.get(v).clone(),
         }
     }
@@ -132,7 +141,7 @@ impl Versions {
         done.into_iter().zip(which).map(give).collect()
     }
 
-    pub fn settle(&mut self) {
+    pub fn settle<'a>(&mut self, stages: impl Iterator<Item = &'a [Version]>) {
         const ROOM: usize = 1 << 14;
         fn with_room<T>(from: impl ExactSizeIterator<Item = T>, more: usize) -> Vec<T> {
             let mut to = Vec::with_capacity(from.len() + more);
@@ -141,10 +150,16 @@ impl Versions {
         }
         let old = std::mem::take(self);
         self.keep = old.keep;
-        for body in &old.fresh {
-            match body.whole.get() {
-                Some(f) if body.packed.is_empty() => self.settled.packed.extend_from_slice(&pack(f)),
-                _ => self.settled.packed.extend_from_slice(&body.packed),
+        self.settled.before = before_each(old.fresh.len(), stages);
+        let mut finder = likeness::Finder::default();
+        let packed: Vec<Cow<[u8]>> = old.fresh.iter().map(|body| match body.whole.get() {
+            Some(f) if body.packed.is_empty() => Cow::Owned(pack(f).into_vec()),
+            _ => Cow::Borrowed(&body.packed[..]),
+        }).collect();
+        for (i, body) in packed.iter().enumerate() {
+            match self.settled.before[i] {
+                NOTHING => self.settled.packed.extend_from_slice(body),
+                before => finder.put(&packed[before as usize], body, &mut self.settled.packed),
             }
             self.settled.ends.push(self.settled.packed.len());
         }
@@ -152,4 +167,20 @@ impl Versions {
         self.links = with_room(old.links.iter().copied(), ROOM);
         self.targets = with_room(old.targets.iter().copied(), 8 * ROOM);
     }
+}
+
+const NOTHING: u32 = u32::MAX;
+
+fn before_each<'a>(count: usize, stages: impl Iterator<Item = &'a [Version]>) -> Vec<u32> {
+    let of_stage = |stage: &'a [Version]| stage.iter().enumerate().filter(|(_, v)| v.is_some()).map(|(f, v)| (f as u32, v.0));
+    let mut all: Vec<(u32, u32)> = stages.flat_map(of_stage).collect();
+    all.sort_unstable();
+    all.dedup();
+    let mut before = vec![NOTHING; count];
+    for (a, b) in all.windows(2).map(|w| (w[0], w[1])).filter(|(a, b)| a.0 == b.0) {
+        if before[b.1 as usize] == NOTHING {
+            before[b.1 as usize] = a.1;
+        }
+    }
+    before
 }

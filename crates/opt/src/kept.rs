@@ -695,7 +695,9 @@ impl Kept {
             m.decls[f].sig = sig;
         }
         m.decls.iter_mut().for_each(|d| d.given = vec![]);
-        self.versions.settle();
+        let Records { lowered, middle, rounds, last, finished, .. } = &self.records;
+        let stages = [&lowered.given, &lowered.kept, &middle.made, &last.given, &last.made, &finished.given, &finished.kept];
+        self.versions.settle(stages.into_iter().chain(rounds.iter().flat_map(|r| [&r.given, &r.made])).map(|s| &s[..]));
         self.records.lowered.settle();
         self.records.finished.settle();
         let mut records = self.records.clone();
