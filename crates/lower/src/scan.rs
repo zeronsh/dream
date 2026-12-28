@@ -606,7 +606,25 @@ impl Scan<'_> {
         let gives_no_view = || given.iter().chain(of).all(|t| matches!(t.kind(), TyKind::Closure(..)) || self.holds_no_view(*t, &mut vec![]));
         let is_trait = matches!(callee, Callee::Trait { .. });
         let is_strict = |i: usize, a: &Arg| sig.params.get(i).is_some_and(|p| !p.ty.has(flags::PARAM) || is_trait && i == 0 && matches!(p.ty.kind(), TyKind::Param(0, _))) || !self.b.exprs[a.value].ty.has(flags::CLOSURE) && gives_no_view();
+        let may_be_kept = |i: usize, a: &Arg| sig.keeps || a.mode == Mode::Move && sig.params.get(i).is_none_or(|p| self.may_run_later(p.ty));
+        if args.iter().enumerate().any(|(i, a)| may_be_kept(i, a) && !self.brings_no_view(a.value) && !(a.mode == Mode::Mut && i == 0 && sig.has_self)) {
+            return false;
+        }
         alone && self.holds_no_view(fails, &mut vec![]) && args.iter().enumerate().all(|(i, a)| says && is_strict(i, a) || self.keeps_no_view(a, says) || a.mode == Mode::Mut && self.is_ours(a.value, ours))
+    }
+    fn may_run_later(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Owned) || !matches!(t.kind(), TyKind::Fn(_)) && dream_borrow::holds_callback(self.program, t, false)
+    }
+    fn brings_no_view(&self, mut x: ExprId) -> bool {
+        let b = self.b;
+        while let ExprKind::Coerce(_, y) = b.exprs[x].kind {
+            x = y;
+        }
+        match b.exprs[x].kind {
+            ExprKind::Closure(c) => b.closures[c].captures.iter().all(|q| q.ghost || self.holds_no_view(q.ty, &mut vec![])),
+            ExprKind::FnItem(..) => true,
+            _ => self.holds_no_view(b.exprs[x].ty, &mut vec![]),
+        }
     }
     fn is_only_lent_to(&self, callback: ExprId, args: &[Arg]) -> bool {
         let t = self.b.exprs[callback].ty.erase_views();

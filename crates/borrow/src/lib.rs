@@ -37,6 +37,7 @@ mod sealed;
 mod sets;
 mod shared;
 mod shown;
+pub use flow::holds_callback;
 pub use shown::shown_by_std;
 mod silent;
 mod slices;

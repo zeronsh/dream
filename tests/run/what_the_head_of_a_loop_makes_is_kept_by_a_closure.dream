@@ -1,0 +1,71 @@
+use std.alloc.Heap
+use std.task.Tasks
+use std.time.millis
+
+struct Kept { f: Vec<move fn() -> usize needs Out> }
+struct Runs { f: move fn() -> usize needs Out }
+
+impl Kept {
+    fn keep(mut self, move f: move fn() -> usize needs Out)
+        needs Alloc
+    {
+        self.f.push(move f)
+    }
+
+    fn keep_runs(mut self, move r: Runs)
+        needs Alloc
+    {
+        self.f.push(move r.f)
+    }
+}
+
+fn text(t: str) -> usize
+    needs Out
+{
+    Out.println("|{t}");
+    t.len
+}
+
+fn start(mut c: Kept, s: str)
+    needs Alloc
+{
+    for v in ["{s} text"] { c.keep(move || text(v)) }
+    for v in ["{s} chain"].iter().map(|x| x[0..]) { c.keep(move || text(v)) }
+    for v in ["{s} part", "{s} rest"][0..1] { c.keep(move || text(v)) }
+    for v in "{s} cut;{s} twice".split(";") { c.keep(move || text(v)) }
+    for v in ["{s} struct"] { c.keep_runs(move Runs { f: move || text(v) }) }
+    for v in ["{s} name"] {
+        let w: str = v
+        let g: move fn() -> usize needs Out = move || text(w)
+        c.keep(move g)
+    }
+}
+
+fn later(t: str)
+    needs Io, Out
+{
+    Io.sleep(millis(1)) else { return };
+    _ = text(t)
+}
+
+fn starts(mut h: Tasks<never>, s: str)
+    needs Alloc, Io, Out
+{
+    for v in ["{s} task"] { h.spawn(|| later(v)) }
+}
+
+fn main()
+    needs Out, Io
+{
+    provide Alloc = Heap {}
+    var k = Kept { f: [] }
+    start(mut k, "abc and more")
+    let z: [String] = ["zzzzzzzzzzzzzzzzz {3}".to_string(), "yyyyyyyyyyyyyyyyy {3}".to_string()]
+    for i in 0..k.f.len { _ = (k.f[i])() }
+    Io.scope(|mut h| {
+        starts(mut h, "abc and more")
+        let y = "xxxxxxxxxxxxxxxxx {4}".to_string()
+        Out.println(y)
+    })
+    Out.println(z[0])
+}

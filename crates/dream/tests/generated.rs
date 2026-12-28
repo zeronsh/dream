@@ -320,6 +320,12 @@ fn a_helper_lends_a_callback_what_lives_long_enough_or_is_refused() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_the_head_of_a_loop_makes_lives_as_long_as_a_closure_that_is_kept_shows_it() {
+    part_of_a_table("made_in_heads", 24);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);

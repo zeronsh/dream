@@ -1764,7 +1764,7 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, (silent,
     if need.ambient { r.map(|s| s | ambient) } else { r }
 }
 
-fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
+pub fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
     leads_to_one(p, t, &|t| match t.kind() {
         TyKind::Fn(ft) => ft.kind == FnKind::Owned,
         TyKind::Any(_) => true,
