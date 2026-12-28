@@ -261,6 +261,36 @@ fn a_question_that_nothing_rests_on_is_asked_at_the_end() {
     assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_the_end.load(Relaxed) * 10 > free.load(Relaxed) * 7);
 }
 
+fn never_read(text: &str) -> Vec<String> {
+    let words = |t: &str| t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').map(String::from).collect::<Vec<_>>();
+    let is_name = |w: &str| w.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let (mut named, mut read) = (vec![], std::collections::HashSet::new());
+    for line in text.lines() {
+        let does = line.contains('(') || line.contains("return ");
+        let (to, from) = line.split_once(" = ").unwrap_or(if does { ("", line) } else { (line, "") });
+        named.extend(words(to).into_iter().filter(|w| is_name(w)));
+        read.extend(words(from));
+        if to.contains(['[', '(']) {
+            read.extend(words(to));
+        }
+    }
+    named.sort();
+    named.dedup();
+    named.retain(|n| !read.contains(n));
+    named
+}
+
+#[test]
+fn nothing_is_written_that_nobody_reads() {
+    for is_picture in [true, false] {
+        for seed in 0..setting("FUZZ_COUNT", 2000) {
+            let text = functions::written(&functions::generate(seed, is_picture), Tongue::Metal).unwrap().text;
+            let left = never_read(&text);
+            assert!(left.is_empty(), "seed {seed}: {left:?}\n{text}");
+        }
+    }
+}
+
 #[test]
 fn what_a_run_that_failed_left_is_no_place_to_read_from() {
     let left = |seed: u64| -> Result<(common::slices::Kernel, Vec<u8>, bool), String> {

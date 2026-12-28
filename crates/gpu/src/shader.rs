@@ -262,8 +262,43 @@ impl<'a> Shader<'a> {
         self.table(g).iter().all(|w| f32::from_bits(*w).is_finite() && *w != 1 << 31)
     }
 
+    fn rests_on(&self, i: InstId, each: impl FnMut(Value)) {
+        if self.face.trouble.is_some() || !self.tells(i) {
+            self.f.operands(&self.f.insts[i].op, each);
+        }
+    }
+
+    fn is_silent(&self, i: InstId) -> bool {
+        let op = &self.f.insts[i].op;
+        op.is_pure() || self.is_pure_call(op) || matches!(op, Inst::Load(..)) && self.whole_at(i).is_none()
+    }
+
+    fn needed(&self) -> IndexVec<Value, bool> {
+        let f = self.f;
+        let mut is_needed = IndexVec::from_elem(false, f.values.len());
+        let mut open: Vec<Value> = vec![];
+        let mut handed: FxHashMap<Value, Vec<Value>> = FxHashMap::default();
+        for b in f.blocks.iter() {
+            b.insts.iter().filter(|i| !self.is_silent(**i)).for_each(|i| self.rests_on(*i, |v| open.push(v)));
+            match b.term {
+                Term::Jump(t) => f.blocks[t.block].params.iter().zip(&f.vals[t.args]).for_each(|(p, a)| handed.entry(*p).or_default().push(*a)),
+                _ => f.term_operands(&b.term, |v| open.push(v)),
+            }
+        }
+        while let Some(v) = open.pop() {
+            if !std::mem::replace(&mut is_needed[v], true) {
+                match f.values[v].def {
+                    Def::Inst(i, _) => self.rests_on(i, |v| open.push(v)),
+                    Def::Param(..) => open.extend(handed.remove(&v).unwrap_or_default()),
+                }
+            }
+        }
+        is_needed
+    }
+
     fn uses(&mut self, repeats: &dyn Fn(&Inst) -> bool, inlines: bool) {
         let f = self.f;
+        let is_needed = inlines.then(|| self.needed());
         let n = f.values.len();
         const MANY: u32 = u32::MAX;
         let mut user: IndexVec<Value, (Block, u32)> = IndexVec::from_elem((Block::NONE, 0), n);
@@ -275,8 +310,11 @@ impl<'a> Shader<'a> {
                 if f.insts[i].count == 1 && self.at[f.insts[i].first].is_some() {
                     continue;
                 }
+                if is_needed.as_ref().is_some_and(|n| self.is_silent(i) && f.insts[i].results().all(|v| !n[v])) {
+                    continue;
+                }
                 let told_by_another = self.whole_at(i).is_some_and(|w| !w.2);
-                f.operands(&op, |v| {
+                self.rests_on(i, |v| {
                     let mut use_of = |v: Value| {
                         count[v] = if twice { MANY } else { count[v].saturating_add(1) };
                         user[v] = (b, k as u32);
@@ -290,10 +328,14 @@ impl<'a> Shader<'a> {
                     use_of(v);
                 });
             }
-            f.term_operands(&f.blocks[b].term, |v| {
+            let mut at_the_end = |v: Value| {
                 count[v] = count[v].saturating_add(1);
                 user[v] = (b, f.blocks[b].insts.len() as u32);
-            });
+            };
+            match (f.blocks[b].term, &is_needed) {
+                (Term::Jump(t), Some(is_needed)) => f.blocks[t.block].params.iter().zip(&f.vals[t.args]).filter(|(p, _)| is_needed[**p]).for_each(|(_, a)| at_the_end(*a)),
+                (term, _) => f.term_operands(&term, at_the_end),
+            }
         }
         for b in f.blocks.ids() {
             for (k, &v) in f.blocks[b].params.iter().enumerate() {

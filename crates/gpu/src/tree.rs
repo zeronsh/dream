@@ -2,7 +2,7 @@ use dream_base::FxHashSet;
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::entries::block_that_jumps;
 use dream_ir::nest::{Label, Nesting, Plan, nest};
-use dream_ir::{BinOp, Block, Function, Inst, Term, Value};
+use dream_ir::{BinOp, Block, Function, Inst, Target, Term, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cond {
@@ -45,6 +45,24 @@ pub enum Jumps {
 pub struct Tree {
     pub steps: Vec<Step>,
     pub ways: u32,
+}
+
+pub fn ask_nothing_in_vain(f: &mut Function) {
+    let past = |f: &Function, t: Target| match f.blocks[t.block].term {
+        Term::Jump(on) if t.args.is_empty() && on.args.is_empty() && f.blocks[t.block].insts.iter().all(|i| f.insts[*i].op.is_pure()) => on,
+        _ => t,
+    };
+    let mut all: Vec<Block> = f.blocks.ids().collect();
+    while let Some(b) = all.pop() {
+        if let Term::Br { then, els, .. } = f.blocks[b].term {
+            let ways = [then, past(f, then)];
+            let met = [els, past(f, els)].into_iter().find(|e| e.args.is_empty() && ways.iter().any(|t| t.block == e.block && t.args.is_empty()));
+            if let Some(on) = met {
+                f.blocks[b].term = Term::Jump(on);
+                all = f.blocks.ids().collect();
+            }
+        }
+    }
 }
 
 pub fn settle_edges(f: &mut Function) {
