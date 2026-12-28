@@ -364,6 +364,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let closure = if let ExprKind::Closure(id) = self.kind(e) { Some(id) } else { None };
+        if closure.is_some_and(|id| crate::begun::begun_of(self.body(), id).is_some()) {
+            return;
+        }
         let key = closure.map_or(e, |id| self.body().closures[id].body);
         let to_a_task = match self.body().exprs[e].ty.kind() {
             TyKind::Closure(_, id, _) if homes.iter().any(|h| h.goes_with_a_task(e)) => Some(ClosureId(id)),

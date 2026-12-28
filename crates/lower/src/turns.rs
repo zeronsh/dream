@@ -1319,7 +1319,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return true;
             }
             if let ExprKind::Closure(c) = b.exprs[x].kind
-                && !b.closures[c].moves
+                && (!b.closures[c].moves || crate::begun::begun_of(b, c).is_some())
                 && b.closures[c].captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && !inside.takes_as_in(c, q.local, outside) && cx.owns(self.mono(b.locals[q.local].ty)) != Owns::Nothing)
             {
                 return true;

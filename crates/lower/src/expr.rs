@@ -1402,8 +1402,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::GiveBack(b) => self.marked(Mark::LetsGo, |s| s.give_back(b)),
             Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.let_go_of(value) })),
+            Action::DisposeUnlessBegun { mark, closure } => self.marked(Mark::LetsGo, |s| s.dispose_unless_begun(mark, closure)),
             Action::DisposeTaken { by } => self.marked(Mark::LetsGo, |s| s.dispose_taken(by)),
-            Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay)),
+            Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay, false)),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) if self.frames[self.fr].info.rests.contains(l.0 as usize) => self.marked(Mark::LetsGo, |s| s.drop_rest(l)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {

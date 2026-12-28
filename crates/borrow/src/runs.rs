@@ -1,3 +1,4 @@
+use crate::Flows;
 use crate::check::Checker;
 use crate::flow;
 use crate::path::Path;
@@ -15,44 +16,54 @@ pub fn once_params(sig: Option<&FnSig>) -> u64 {
     s.params.iter().enumerate().filter(|(_, q)| flow::callback_type(q.ty, &s.generics).is_some_and(|ft| ft.kind == FnKind::Once)).fold(0, |m, (i, _)| m | 1 << i)
 }
 
+pub fn always_runs(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
+    if runs_the_body_of_a_scope(p, callee, param) {
+        return true;
+    }
+    let Callee::Fn { def, .. } = callee else { return false };
+    let sig = p.sig(def);
+    if once_params(Some(sig)) >> param & 1 == 0 || sig.generator.is_some() {
+        return false;
+    }
+    if let Some(known) = flows.skipped(def) {
+        return known >> param & 1 == 0;
+    }
+    let Some(body) = flows.bodies.body(def) else { return false };
+    if OPEN.with_borrow(|o| o.contains(&def)) {
+        return false;
+    }
+    OPEN.with_borrow_mut(|o| o.push(def));
+    let ((skipped, reads), rests_on_known) = without_open_answers(|| tracked(|| {
+        flows.bodies.body(def);
+        flows.apart(|s| crate::check_body(p, flows, s, def, body).skipped)
+    }));
+    let outermost = OPEN.with_borrow_mut(|o| {
+        o.pop();
+        o.is_empty()
+    });
+    if rests_on_known && (skipped == 0 || outermost) {
+        flows.set_skipped(def, skipped, reads);
+    }
+    skipped >> param & 1 == 0
+}
+fn runs_the_body_of_a_scope(p: &Program, callee: Callee, param: usize) -> bool {
+    let (Callee::Fn { def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
+    let sig = p.sig(def);
+    let gets_a_scope = |f: &FnTy| f.kind == FnKind::Once && f.params.iter().any(|q| q.0 == Mode::Mut && crate::beside::is_scope(p, q.1.erase_views()));
+    p.is_std(def) && sig.params.get(param).and_then(|q| flow::callback_type(q.ty, &sig.generics)).is_some_and(gets_a_scope)
+}
+
+pub fn only_runs(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
+    let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
+    let s = p.sig(def);
+    let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+    s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(p, flows, callee, param) == crate::beside::Later::No
+}
+
 impl Checker<'_> {
     pub fn always_runs(&self, callee: Callee, param: usize) -> bool {
-        if self.runs_the_body_of_a_scope(callee, param) {
-            return true;
-        }
-        let Callee::Fn { def, .. } = callee else { return false };
-        let sig = self.p.sig(def);
-        if once_params(Some(sig)) >> param & 1 == 0 || sig.generator.is_some() {
-            return false;
-        }
-        if let Some(known) = self.flows.skipped(def) {
-            return known >> param & 1 == 0;
-        }
-        let Some(body) = self.flows.bodies.body(def) else { return false };
-        if OPEN.with_borrow(|o| o.contains(&def)) {
-            return false;
-        }
-        OPEN.with_borrow_mut(|o| o.push(def));
-        let ((skipped, reads), rests_on_known) = without_open_answers(|| tracked(|| {
-            self.flows.bodies.body(def);
-            self.flows.apart(|s| crate::check_body(self.p, self.flows, s, def, body).skipped)
-        }));
-        let outermost = OPEN.with_borrow_mut(|o| {
-            o.pop();
-            o.is_empty()
-        });
-        if rests_on_known && (skipped == 0 || outermost) {
-            self.flows.set_skipped(def, skipped, reads);
-        }
-        skipped >> param & 1 == 0
+        always_runs(self.p, self.flows, callee, param)
     }
-    fn runs_the_body_of_a_scope(&self, callee: Callee, param: usize) -> bool {
-        let (Callee::Fn { def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
-        let sig = self.p.sig(def);
-        let gets_a_scope = |f: &FnTy| f.kind == FnKind::Once && f.params.iter().any(|q| q.0 == Mode::Mut && crate::beside::is_scope(self.p, q.1.erase_views()));
-        self.p.is_std(def) && sig.params.get(param).and_then(|q| flow::callback_type(q.ty, &sig.generics)).is_some_and(gets_a_scope)
-    }
-
     pub fn note_skipped_callbacks(&mut self) {
         for i in flow::bits(self.once_params & !self.skipped) {
             let c = self.s.state.cells[self.b.params[i].0 as usize];

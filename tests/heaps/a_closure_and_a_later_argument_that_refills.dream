@@ -1,0 +1,341 @@
+use std.alloc.Heap
+
+enum Bad { No }
+struct Two { a: String, l: Vec<u8> }
+struct Runs { k: usize }
+trait Asks { fn ask(self, f: once fn() -> usize, k: usize) -> usize }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = [];
+    for i in 0..n { v.push(i as u8 % 9) };
+    v
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of {n} letters"
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: text(n), l: list(n) }
+}
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize;
+    for b in v { if b > 9 { panic("given back too early") }; s += b as usize };
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) + v.len * 100 }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.a.len * 1000 + sum(v.l) + v.l.len * 100 }
+
+@noinline
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { 0 } }
+
+@noinline
+fn runs(f: once fn() -> usize, k: usize) -> usize { f() + k }
+
+@noinline
+fn either(f: once fn() -> usize, k: usize, g: once fn() -> usize) -> usize {
+    if k == 0 { f() } else if k == 1 { g() } else { f() + g() }
+}
+
+impl Runs {
+    fn run(self, f: once fn() -> usize, k: usize) -> usize {
+        if k > 5 { f() + self.k } else { self.k }
+    }
+}
+
+impl Asks for usize {
+    fn ask(self, f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() + self } else { self } }
+}
+
+fn faults(k: usize) -> usize
+    fails Bad
+{
+    if k == 3 { fail Bad.No };
+    k
+}
+
+fn more(mut v: Vec<u8>) -> usize
+    needs Alloc
+{
+    for i in 0..40usize { v.push(i as u8 % 9) };
+    0
+}
+
+@noinline
+fn another(mut v: Vec<u8>) -> usize
+    needs Alloc
+{
+    v = list(6);
+    0
+}
+
+fn block(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), { x = list(4); k })
+}
+
+fn in_an_if(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), if k % 2 == 0 { x = list(4); k } else { k })
+}
+
+fn in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), {
+        for i in 0..k { if i % 2 == 0 { x = list(i + 2) } else { x.push(3) } };
+        k
+    })
+}
+
+fn by_a_call(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), k + more(mut x))
+}
+
+fn by_a_call_that_replaces(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), k + another(mut x))
+}
+
+fn by_a_closure(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    may(|| eats(move x), { let g = || { x = list(5) }; g(); k })
+}
+
+fn a_field(k: usize) -> usize
+    needs Alloc
+{
+    var x = two(20);
+    may(|| eats_two(move x), { x.a = text(4000); x.l = list(3); k })
+}
+
+fn leaves(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..2usize {
+        var x = list(20);
+        if may(|| eats(move x), { x = list(4); faults(k + i) catch { _ => return 71 } }) == 1 {
+            return 1
+        }
+    };
+    7
+}
+
+fn goes_on(k: usize) -> usize
+    needs Alloc
+{
+    var s = 0usize;
+    for i in 0..4usize {
+        var x = list(20);
+        s += may(|| eats(move x), { x = list(4); if i == 1 { continue }; k + i })
+    };
+    s
+}
+
+fn always(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    runs(|| eats(move x), { x = list(4); k })
+}
+
+fn method(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    Runs { k: 2 }.run(|| eats(move x), { x = list(4); k })
+}
+
+fn by_a_trait(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    2usize.ask(|| eats(move x), { x = list(4); k })
+}
+
+fn beside_two(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    let y = list(7);
+    either(|| eats(move x), { x = list(4); k }, || eats(move y))
+}
+
+fn block_moved(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    let s = may(move || eats(move x), { x = list(4); k });
+    s * 10 + x.len
+}
+
+fn moved_in_an_if(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..2usize {
+        var x = list(20);
+        let s = may(move || eats(move x), if k % 2 == 0 { x = list(4); k } else { k });
+        if s == 1 { return 1 }
+    };
+    7
+}
+
+fn moved_and_looked_at(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..2usize {
+        var x = list(20);
+        let s = may(move || sum(x), { x = list(4); if k == 3 { continue }; k });
+        if s == 1 { return 1 }
+    };
+    7
+}
+
+fn moved_and_leaves(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..2usize {
+        var x = list(20);
+        let s = may(move || eats(move x), { x = list(4); if k == 3 { return 70 }; k });
+        if s == 1 { return s }
+    };
+    7
+}
+
+fn left_before(k: usize) -> usize
+    needs Alloc
+{
+    let y = list(20);
+    if k == 3 { return 70 };
+    may(move || eats(move y), k)
+}
+
+fn moved_by_a_trait(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    2usize.ask(move || eats(move x), { x = list(4); k })
+}
+
+fn moved_always(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    runs(move || eats(move x), { x = list(4); k })
+}
+
+test "a block" { provide Alloc = Heap {}; expect block(8) == 406; expect block(3) == 0 }
+
+test "in an if" {
+    provide Alloc = Heap {};
+    expect in_an_if(8) == 406;
+    expect in_an_if(9) == 2073;
+    expect in_an_if(2) == 0;
+    expect in_an_if(3) == 0
+}
+
+test "in a loop" { provide Alloc = Heap {}; expect in_a_loop(8) == 931; expect in_a_loop(3) == 0 }
+test "by a call" { provide Alloc = Heap {}; expect by_a_call(8) > 6000; expect by_a_call(3) == 0 }
+
+test "by a call that replaces" {
+    provide Alloc = Heap {};
+    expect by_a_call_that_replaces(8) == 615;
+    expect by_a_call_that_replaces(3) == 0
+}
+
+test "by a closure" {
+    provide Alloc = Heap {};
+    expect by_a_closure(8) == 510;
+    expect by_a_closure(3) == 0
+}
+
+test "a field" { provide Alloc = Heap {}; expect a_field(8) == 22303; expect a_field(3) == 0 }
+
+test "leaves" {
+    provide Alloc = Heap {};
+    expect leaves(8) == 7;
+    expect leaves(2) == 71;
+    expect leaves(3) == 71
+}
+
+test "goes on" { provide Alloc = Heap {}; expect goes_on(8) == 406 * 3; expect goes_on(3) == 406 }
+test "always" { provide Alloc = Heap {}; expect always(8) == 414; expect always(3) == 409 }
+test "a method" { provide Alloc = Heap {}; expect method(8) == 408; expect method(3) == 2 }
+test "a trait" { provide Alloc = Heap {}; expect by_a_trait(8) == 408; expect by_a_trait(3) == 2 }
+
+test "beside another" {
+    provide Alloc = Heap {};
+    expect beside_two(0) == 406;
+    expect beside_two(1) == 721;
+    expect beside_two(2) == 1127
+}
+
+test "a move closure takes the old one" {
+    provide Alloc = Heap {};
+    expect block_moved(8) == 20734;
+    expect block_moved(3) == 4
+}
+
+test "a move closure in an if" {
+    provide Alloc = Heap {};
+    expect moved_in_an_if(8) == 7;
+    expect moved_in_an_if(9) == 7;
+    expect moved_in_an_if(2) == 7;
+    expect moved_in_an_if(3) == 7
+}
+
+test "a move closure that only looks" {
+    provide Alloc = Heap {};
+    expect moved_and_looked_at(8) == 7;
+    expect moved_and_looked_at(3) == 7;
+    expect moved_and_looked_at(1) == 7
+}
+
+test "a move closure that is left" {
+    provide Alloc = Heap {};
+    expect moved_and_leaves(8) == 7;
+    expect moved_and_leaves(3) == 70;
+    expect moved_and_leaves(1) == 7
+}
+
+test "left before the call" {
+    provide Alloc = Heap {};
+    expect left_before(8) == 2073;
+    expect left_before(3) == 70;
+    expect left_before(1) == 0
+}
+
+test "a move closure and a trait" {
+    provide Alloc = Heap {};
+    expect moved_by_a_trait(8) == 2075;
+    expect moved_by_a_trait(3) == 2
+}
+
+test "a move closure that always runs" {
+    provide Alloc = Heap {};
+    expect moved_always(8) == 2081;
+    expect moved_always(3) == 2076
+}

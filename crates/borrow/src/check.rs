@@ -727,7 +727,9 @@ impl<'a> Checker<'a> {
             if born > r.born {
                 break;
             }
-            kept |= self.b.closures[r.closure].moves && matches!(how, Access::Write | Access::Borrow);
+            let closure = &self.b.closures[r.closure];
+            let is_lent_to_be_changed = |l: LocalId| closure.captures.iter().any(|q| q.local == l && q.mode == Mode::Mut);
+            kept |= closure.moves && matches!(how, Access::Write | Access::Borrow) && !is_lent_to_be_changed(LocalId(root));
             if self.b.closures[r.closure].kind != FnKind::Once {
                 overlap = overlap.and(r.callbacks);
             }

@@ -1,20 +1,38 @@
 use crate::Opts;
+use crate::begun::{closures_that_may_not_run, with_marks};
 use crate::scan::{children, only_states, root_local, runs, strip};
 use dream_base::{BitSet, List, Slots};
-use dream_thir::reads::separately;
+use dream_thir::reads::{Reads, replay, separately};
 use dream_thir::*;
+use std::sync::OnceLock;
 
 pub struct Lean<'a> {
     p: &'a Program,
     whole: &'a dyn Bodies,
     relies: bool,
     keeps_all: bool,
-    made: Slots<Option<Box<Body>>>,
+    made: Slots<(Option<Box<Body>>, Reads)>,
+    borrow: OnceLock<dream_borrow::Borrow<'a>>,
 }
 
 impl<'a> Lean<'a> {
     pub fn new(p: &'a Program, whole: &'a dyn Bodies, opts: &Opts) -> Lean<'a> {
-        Lean { p, whole, relies: opts.contracts && !opts.tests, keeps_all: opts.check_facts, made: Slots::new(p.defs.len()) }
+        Lean { p, whole, relies: opts.contracts && !opts.tests, keeps_all: opts.check_facts, made: Slots::new(p.defs.len()), borrow: OnceLock::new() }
+    }
+    fn made_of(&self, d: DefId, whole: &Body) -> (Option<Box<Body>>, Reads) {
+        let lean = separately(|| self.lean(d, whole)).0;
+        if whole.closures.is_empty() || self.p.fns.get(&d).is_some_and(|s| s.flavor == FnFlavor::Ghost) {
+            return (lean, Reads::default());
+        }
+        let is_owned = |t: Ty| !dream_sema::resolve::is_copy(self.p, t);
+        let may_leave_unrun = |callee, i| self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.whole)).may_leave_unrun(callee, i);
+        let (found, reads) = separately(|| closures_that_may_not_run(lean.as_deref().unwrap_or(whole), &is_owned, &may_leave_unrun));
+        if found.is_empty() {
+            return (lean, reads);
+        }
+        let mut b = lean.unwrap_or_else(|| Box::new(whole.clone()));
+        with_marks(&mut b, &found);
+        (Some(b), reads)
     }
     fn lean(&self, d: DefId, b: &Body) -> Option<Box<Body>> {
         let still = closures_that_stay(b);
@@ -41,7 +59,10 @@ impl<'a> Lean<'a> {
 impl Bodies for Lean<'_> {
     fn body(&self, d: DefId) -> Option<&Body> {
         let whole = self.whole.body(d)?;
-        let lean = self.made.get_or_init(d.0 as usize, || separately(|| self.lean(d, whole)).0);
+        let (lean, reads) = self.made.get_or_init(d.0 as usize, || self.made_of(d, whole));
+        if !reads.is_empty() {
+            replay(reads);
+        }
         Some(lean.as_deref().unwrap_or(whole))
     }
     fn contract(&self, d: DefId) -> Option<&Body> {

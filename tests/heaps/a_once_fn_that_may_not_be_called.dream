@@ -1,0 +1,329 @@
+use std.alloc.Heap
+use std.box.Box
+use std.cores.Cores
+use std.task.Cancelled
+use std.time.{millis, seconds}
+
+enum Bad { No, Text(String) }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = [];
+    for i in 0..n { v.push(i as u8) };
+    v
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of {n} letters"
+}
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize;
+    for b in v { if b > 127 { panic("given back too early") }; s += b as usize };
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn may(f: once fn() -> usize, yes: bool) -> usize { if yes { f() } else { 0 } }
+
+@noinline
+fn after(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { 0 } }
+
+fn fallible(k: usize) -> usize
+    fails Bad
+{
+    if k == 3 { fail Bad.No };
+    k
+}
+
+fn loud(k: usize) -> usize
+    fails Bad
+    needs Alloc
+{
+    if k == 3 { fail Bad.Text(text(k)) };
+    k
+}
+
+@noinline
+fn two(f: once fn() -> usize, g: once fn() -> usize, k: usize) -> usize {
+    if k == 0 { f() } else if k == 1 { g() } else if k == 2 { f() + g() } else { 0 }
+}
+
+fn arg_fails(k: usize) -> usize
+    fails Bad
+    needs Alloc
+{
+    let x = list(20);
+    after(|| eats(move x), fallible(k)?)
+}
+
+fn arg_fails_loud(k: usize) -> usize
+    fails Bad
+    needs Alloc
+{
+    let x = list(20);
+    let y = text(3);
+    after(|| eats(move x), loud(k)?) + y.len
+}
+
+fn both(k: usize) -> usize
+    needs Alloc
+{
+    let x = list(20);
+    let y = list(30);
+    two(|| eats(move x), || eats(move y), k)
+}
+
+fn both_fail(k: usize) -> usize
+    fails Bad
+    needs Alloc
+{
+    let x = list(20);
+    let y = list(30);
+    two(|| eats(move x), || eats(move y), fallible(k)?)
+}
+
+fn in_while(k: usize) -> usize
+    needs Alloc
+{
+    var i = 0usize;
+    var s = 0usize;
+    while { let x = list(i + 9); may(|| eats(move x), i % 2 == k) < 60 } {
+        i += 1;
+        s += 1;
+        if i > 6 { break }
+    };
+    s
+}
+
+fn part(k: usize) -> usize
+    needs Alloc
+{
+    let x = (list(20), text(4));
+    may(|| eats(move x.0), k == 1) + x.1.len
+}
+
+fn a_var(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    x.push(3);
+    x = list(9);
+    may(|| { x.push(4); eats(move x) }, k == 1)
+}
+
+fn holds(k: usize) -> usize
+    needs Alloc
+{
+    let x = list(20);
+    let g: move fn() -> usize = move || sum(x);
+    may(|| { let h = move g; h() }, k == 1)
+}
+
+fn nested(k: usize) -> usize
+    needs Alloc
+{
+    let x = list(20);
+    let y = list(12);
+    may(|| { let a = eats(move y); a + may(|| eats(move x), k == 1) }, k < 2)
+}
+
+fn nested_new(k: usize) -> usize
+    needs Alloc
+{
+    may(|| { let y = list(12); may(|| eats(move y), k == 1) }, k < 2)
+}
+
+fn returns(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..3usize { let x = list(20 + i); if i == k { return may(|| eats(move x), k == 1) } };
+    0
+}
+
+fn breaks(k: usize) -> usize
+    needs Alloc
+{
+    var s = 0usize;
+    loop {
+        let x = list(20);
+        s += may(|| eats(move x), k == 1);
+        let y = list(4);
+        s += may(|| if y.len > 3 { eats(move y) } else { 0 }, k == 1);
+        break
+    };
+    s
+}
+
+fn gives(f: once fn() -> String, k: usize) -> Option<String> {
+    if k == 1 { Some(f()) } else { None }
+}
+
+fn gives_text(k: usize) -> usize
+    needs Alloc
+{
+    let x = text(20);
+    if gives(|| move x, k) is Some(t) { t.len } else { 0 }
+}
+
+fn gives_as(k: usize) -> usize
+    needs Alloc
+{
+    let x = text(20);
+    (gives(|| move x, k) else { text(2) }).len
+}
+
+fn boxed(k: usize) -> usize
+    needs Alloc
+{
+    let x: Box<Vec<u8>> = Box.new(list(20));
+    may(|| { let v = move x; v.len }, k == 1)
+}
+
+fn asked(k: usize) -> bool
+    needs Alloc
+{
+    let x = list(20);
+    let y = list(20);
+    may(|| eats(move x), k == 1) > 3 && may(|| eats(move y), k == 2) == 0
+}
+
+fn some(k: usize) -> usize
+    needs Alloc
+{
+    let o: Option<usize> = if k == 1 { Some(4) } else { None };
+    let x = list(7);
+    o.map(|v| v + eats(move x)) else { 1 }
+}
+
+fn all(f: fn(usize) -> usize) -> usize { var s = 0usize; for k in 0..4usize { s += f(k) }; s }
+
+test "an argument beside it fails" {
+    provide Alloc = Heap {};
+    for k in [1usize, 3, 7] {
+        let r = arg_fails(k) catch { _ => 1000 };
+        expect r == (if k == 1 { 0 } else if k == 3 { 1000 } else { 190 })
+    }
+}
+
+test "an argument beside it fails with a text" {
+    provide Alloc = Heap {};
+    for k in [1usize, 3, 7] { let r = arg_fails_loud(k) catch { _ => 1000 }; expect r > 5 }
+}
+
+test "two" { provide Alloc = Heap {}; expect all(|k| both(k)) == 190 * 2 + 435 * 2 }
+
+test "two and a fault" {
+    provide Alloc = Heap {};
+    expect all(|k| both_fail(k) catch { _ => 1 }) == 190 * 2 + 435 * 2 + 1
+}
+
+test "in a condition" { provide Alloc = Heap {}; expect all(|k| in_while(k)) > 0 }
+test "part" { provide Alloc = Heap {}; expect all(|k| part(k)) > 190 }
+test "a var" { provide Alloc = Heap {}; expect all(|k| a_var(k)) == 40 }
+test "holds a closure" { provide Alloc = Heap {}; expect all(|k| holds(k)) == 190 }
+test "nested" { provide Alloc = Heap {}; expect all(|k| nested(k)) == 66 * 2 + 190 }
+test "nested new" { provide Alloc = Heap {}; expect all(|k| nested_new(k)) == 66 }
+test "returns" { provide Alloc = Heap {}; expect all(|k| returns(k)) == 210 }
+test "breaks" { provide Alloc = Heap {}; expect all(|k| breaks(k)) == 196 }
+test "gives a text" { provide Alloc = Heap {}; expect all(|k| gives_text(k)) == 20 }
+test "gives a text or another" { provide Alloc = Heap {}; expect all(|k| gives_as(k)) > 20 }
+test "boxed" { provide Alloc = Heap {}; expect all(|k| boxed(k)) == 20 }
+test "asked" { provide Alloc = Heap {}; expect all(|k| if asked(k) { 1 } else { 0 }) == 1 }
+test "map" { provide Alloc = Heap {}; expect all(|k| some(k)) == 28 }
+
+fn refilled(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    let s = after(|| eats(move x), { x = list(4); k });
+    s
+}
+
+fn refilled_again(k: usize) -> usize
+    needs Alloc
+{
+    var x = list(20);
+    var s = 0usize;
+    for i in 0..3usize { s += after(|| eats(move x), k); x = list(4 + i) };
+    s + x.len
+}
+
+fn leaves(k: usize) -> usize
+    needs Alloc
+{
+    for i in 0..4usize {
+        let x = list(20);
+        let s = after(
+            || eats(move x),
+            if i == k { return 77 } else if i == 2 { continue } else { i + 5 }
+        );
+        if s == 1 { return 0 }
+    };
+    5
+}
+
+test "refilled beside it" {
+    provide Alloc = Heap {};
+    expect refilled(3) == 0;
+    expect refilled(7) == 6
+}
+
+test "refilled again" {
+    provide Alloc = Heap {};
+    expect refilled_again(3) == 6;
+    expect refilled_again(7) == 190 + 6 + 10 + 6
+}
+
+test "leaves" {
+    provide Alloc = Heap {};
+    for k in 0..5usize {
+        expect leaves(k) == (if k == 0 || k == 1 || k == 2 || k == 3 { 77 } else { 5 })
+    }
+}
+
+fn within(f: once fn() -> usize fails Cancelled, k: usize) -> usize
+    needs Io
+    fails Cancelled
+{
+    Io.sleep(millis(1))?;
+    if k > 5 { f()? } else { 0 }
+}
+
+fn waits(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = list(20);
+    within(|| { let v = move x; Io.sleep(millis(1))?; v.len }, k) catch { _ => 1 }
+}
+
+fn cancelled(k: usize) -> usize
+    needs Alloc, Io
+{
+    let r = Io.within(millis(3), || {
+        let x = list(20);
+        within(|| { let v = move x; Io.sleep(seconds(20))?; v.len }, k)? +
+            { Io.sleep(seconds(20))?; 0 }
+    }) catch { _ => None };
+    if r is Some(n) { n } else { 4 }
+}
+
+test "waits" {
+    provide Alloc = Heap {};
+    provide Io = Cores.new(2);
+    expect waits(3) == 0;
+    expect waits(7) == 20
+}
+
+test "cancelled" {
+    provide Alloc = Heap {};
+    provide Io = Cores.new(2);
+    expect cancelled(3) == 4;
+    expect cancelled(7) == 4
+}

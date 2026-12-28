@@ -2906,7 +2906,9 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
     let passed = "use part.given\n\nmacro named(input: Tokens) -> Code { quote { fn all() -> i64 $input } }\n\nnamed! {\n    {\n        fn mine() -> i64 { given(1) as i64 }\n        mine()\n    }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{all()}\")\n}\n";
     let either = "use one.{Runs}\nuse two.{Walks}\n\nstruct Dog {}\nstruct Own { a: Dog.Way }\n\nfn main() {}\n";
     let asked = "use one.{Kind}\nuse two.{Token}\n\nfn main() { let kind = Folder }\n";
-    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 9] = [
+    let closing = "use one.a\nuse std.alloc.Heap\n\nenum Bad { No }\n\nfn faults(k: usize) -> usize\n    fails Bad\n{\n    if k == 3 { fail Bad.No }\n    k\n}\n\nfn list(n: usize) -> Vec<u8>\n    needs Alloc\n{\n    var v: Vec<u8> = []\n    for i in 0..n { v.push(i as u8) }\n    v\n}\n\n@noinline\nfn eats(move v: Vec<u8>) -> usize { v.len }\n\nfn used(n: usize, k: usize) -> usize\n    needs Alloc\n{\n    let x = list(n)\n    a(|| eats(move x), faults(k) catch { _ => return 78 })\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var all = 0usize\n    for n in 20..22usize { for k in 0..9usize { all += used(n, k) } }\n    Out.println(\"{all}\")\n}\n";
+    let begins = "pub fn a(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { f() + 2 } }\n";
+    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 10] = [
         ("the only trusted module is no longer imported", vec![("main.dream", given.into()), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())], vec![("main.dream", given.replace("use memory.given\n", "")), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())]),
         ("a proof file declares `main`", vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", ghost.into())], vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", format!("{ghost}\nghost fn main() {{}}\n"))]),
         (
@@ -2938,6 +2940,11 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
             "a function inside of what a macro was given calls another file",
             vec![("main.dream", passed.into()), ("part.dream", "pub fn given(n: u32) -> u32 { n }\n".into())],
             vec![("main.dream", passed.into()), ("part.dream", "pub fn given(n: u32) -> u8 { n as u8 +% 1 }\n".into())],
+        ),
+        (
+            "a function in another file no longer calls the `once fn` in every case",
+            vec![("main.dream", closing.into()), ("one.dream", begins.into())],
+            vec![("main.dream", closing.into()), ("one.dream", begins.replace("f() + 2", "0"))],
         ),
         ("the type of a method that a macro made has one more field", vec![("main.dream", made.into())], vec![("main.dream", made.replace("x: i64 }", "x: i64, y: i64 }"))]),
     ];

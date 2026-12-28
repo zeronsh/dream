@@ -25,6 +25,35 @@ const NESTED_SPLICES_IN_SMALL: u32 = 1;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let ExprKind::Call { args, .. } = self.kind(e) else { panic!("not a call") };
+        let body = self.body();
+        if body.closures.is_empty() || !body.args[args].iter().any(|a| self.begun_by(a.value).is_some()) {
+            return self.call_as_it_is(e, l, dst, on_fail);
+        }
+        let depth = self.scopes.len();
+        let d = self.error_dst(l, dst);
+        let r = self.call_as_it_is(e, l, d, on_fail);
+        self.close_with(depth, r, l)
+    }
+    fn begun_by(&self, x: ExprId) -> Option<LocalId> {
+        let ExprKind::Closure(c) = self.kind(x) else { return None };
+        crate::begun::begun_of(self.body(), c)
+    }
+    fn is_taken_after(&self, x: ExprId, later: &[Arg]) -> Option<ClosureId> {
+        let ExprKind::Closure(id) = self.kind(x) else { return None };
+        let b = self.body();
+        let is_named_again = |c: &Capture| c.mode == Mode::Move && !c.ghost && b.locals[c.local].mutable && later.iter().any(|a| scan::mentions(b, a.value, c.local));
+        b.closures[id].captures.iter().any(is_named_again).then_some(id)
+    }
+    fn watch_whether_it_begins(&mut self, x: ExprId, o: &Operand) -> bool {
+        let Some(begun) = self.begun_by(x).filter(|_| !self.b.dead()) else { return false };
+        let mark = self.bind_of(begun);
+        let not_yet = self.b.iconst(dream_ir::Type::B1, 0);
+        self.write(mark.place, mark.lay, &[not_yet]);
+        self.defer(Action::DisposeUnlessBegun { mark, closure: Bind { place: o.place, lay: o.lay } });
+        true
+    }
+    fn call_as_it_is(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let ExprKind::Call { callee, args, jumps, .. } = self.kind(e) else { panic!("not a call") };
         let args = &self.body().args[args];
         let loose = self.loose.len();
@@ -140,12 +169,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         wanted.is_some_and(|t| self.mono(t) == given)
     }
-    fn is_taken_after(&self, x: ExprId, later: &[Arg]) -> Option<ClosureId> {
-        let ExprKind::Closure(id) = self.kind(x) else { return None };
-        let b = self.body();
-        let is_named_again = |c: &Capture| c.mode == Mode::Move && !c.ghost && b.locals[c.local].mutable && later.iter().any(|a| scan::mentions(b, a.value, c.local));
-        b.closures[id].captures.iter().any(is_named_again).then_some(id)
-    }
     pub fn arguments(&mut self, callee: Callee, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
         let loose = self.loose.len();
@@ -182,24 +205,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.tell_given_up(x);
             if let Some(id) = taken_late {
                 self.taken_late.pop();
-                late.push((x, id));
+                late.push((x, id, ops.len()));
                 ops.push(o);
                 return;
             }
+            let is_watched = self.watch_whether_it_begins(x, &o);
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
                 self.hold_moved_closure(x, o.place, o.lay);
-            } else if i + 1 < args.len() {
+            } else if i + 1 < args.len() && !is_watched {
                 self.hold_closure_in_hand(x, o.place);
             }
             ops.push(o)
         });
         self.let_go(loose);
-        for (x, id) in late {
+        for (x, id, i) in late {
             if self.b.dead() {
                 break;
             }
             self.note_what_a_closure_takes(x, id);
+            self.watch_whether_it_begins(x, &ops[i]);
         }
         if let Some(list) = self.list_until_over(callee, args, &ops) {
             self.leave_until_over(list, args);

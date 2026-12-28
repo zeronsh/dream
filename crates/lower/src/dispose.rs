@@ -462,7 +462,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let TyKind::Closure(d, ..) = b.lay.ty.kind()
             && d.is_some()
         {
-            return if self.dies_in_parts(l) || self.is_below_another_alloc() && self.is_borrowing(b.place) { self.dispose_captured(b.place, b.lay) } else { self.dispose_closure(b.place, b.lay) };
+            return if self.dies_in_parts(l) || self.is_below_another_alloc() && self.is_borrowing(b.place) { self.dispose_captured(b.place, b.lay, false) } else { self.dispose_closure(b.place, b.lay) };
         }
         if matches!(b.lay.ty.kind(), TyKind::Opaque(..)) {
             return self.let_go_of(b);
@@ -1156,7 +1156,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn is_borrowing(&self, place: Place) -> bool {
         matches!(place, Place::Known(k) if matches!(self.known[k as usize], Known::Closure { frame, id, .. } if frame == self.fr && !self.body().closures[id].moves))
     }
-    pub fn dispose_captured(&mut self, place: Place, lay: Lay) {
+    pub fn dispose_unless_begun(&mut self, mark: Bind, closure: Bind) {
+        let (left, after) = (self.b.join(0), self.b.join(0));
+        let has_begun = self.read(mark.place, mark.lay)[0];
+        self.b.branch(has_begun, after, left, Hint::None);
+        self.b.seal(left);
+        if !self.b.dead() {
+            self.dispose_captured(closure.place, closure.lay, true);
+        }
+        self.b.goto(after, &[]);
+        self.b.seal(after);
+    }
+    pub fn dispose_captured(&mut self, place: Place, lay: Lay, is_left: bool) {
         let here = &self.frames[self.fr];
         let (frame, id, made_in) = match (place, lay.ty.kind()) {
             (Place::Known(k), _) => {
@@ -1172,7 +1183,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = self.homes_here();
         let (true, Some(homes)) = (frame == self.fr, homes.as_ref()) else { return };
         let dropped_in = std::mem::replace(&mut self.frames[self.fr].env, made_in);
-        for (c, k) in self.body().closures[id].captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost) {
+        for (c, k) in self.body().closures[id].captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost && !(is_left && homes.only_looks_at(id, c.local))) {
             let b = if let Place::Known(_) = place {
                 self.bind_of(c.local)
             } else {
@@ -1180,11 +1191,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Bind { place, lay }
             };
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
-                self.dispose_captured(b.place, b.lay);
+                self.dispose_captured(b.place, b.lay, is_left);
                 continue;
             }
             let env = self.frames[self.fr].env;
-            let Some(of) = homes.is_captured_from_here(id, c.local).then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
+            let is_from_here = homes.is_captured_from_here(id, c.local) || is_left && !homes.is_captured_from_elsewhere(id, c.local);
+            let Some(of) = is_from_here.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
                 let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
                 if !self.is_run_once(id) || !self.body().closures[id].moves {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
