@@ -480,6 +480,11 @@ pub struct Law {
     pub sampled: bool,
     pub shapes: Vec<LawShape>,
 }
+impl Law {
+    pub fn unproven(returns: Ty) -> Law {
+        Law { proven: false, sampled: returns == Ty::BOOL, shapes: vec![] }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LawShape {
     pub kind: LawKind,
@@ -813,6 +818,17 @@ impl Program {
     }
     pub fn worked_out(&self, d: DefId) -> Option<&WorkedOut> {
         self.worked_out.binary_search_by_key(&d.0, |w| w.constant.def.0).ok().map(|i| &self.worked_out[i])
+    }
+    pub fn forget_what_was_proven(&mut self) {
+        let first = self.changeable.first;
+        std::mem::forget(std::mem::take(&mut self.unlawful));
+        for b in self.bodies.raw.iter_mut().skip(first.0 as usize).flatten() {
+            std::mem::forget(std::mem::take(&mut b.facts));
+        }
+        let own: Vec<(DefId, Ty)> = self.laws.keys().filter(|d| **d >= first).map(|d| (*d, self.fns[d].ret)).collect();
+        for (d, returns) in own {
+            std::mem::forget(self.laws.insert(d, Law::unproven(returns)));
+        }
     }
     pub fn forget_what_rests_on(&mut self, changed: &[DefId], is_reshaped: bool) {
         let stays = |r: &Read| matches!(r.what(), reads::What::Body(d) if changed.binary_search(&d).is_err());

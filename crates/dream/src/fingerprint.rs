@@ -16,6 +16,14 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
 }
 
 pub fn key_from(o: &Options, here: &Path, root: &Path, output: &Path) -> Option<Hash128> {
+    key_of(o, here, root, Some(output))
+}
+
+pub fn key_of_all_modes(o: &Options, here: &Path, root: &Path) -> Option<Hash128> {
+    key_of(o, here, root, None).filter(|_| matches!(o.command, Command::Build | Command::Run) && !o.of_packages && !o.exports_of_std)
+}
+
+fn key_of(o: &Options, here: &Path, root: &Path, output: Option<&Path>) -> Option<Hash128> {
     let Options {
         command, engine, cpu, target, library_path, rpath, debug_info,
         strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, no_assume, locked, accept, of_packages, exports_of_std,
@@ -23,8 +31,11 @@ pub fn key_from(o: &Options, here: &Path, root: &Path, output: &Path) -> Option<
         check_only: _, words: _, search: _, range: _, shape: _, tokens_only: _, cache: _, diagnostics: _, color: _, progress: _,
     } = o;
     let mut h = StrongHasher::default();
-    h.str(cpu.as_str()).str(target.name()).u64(if *command == Command::Fix { Command::Check } else { *command } as u64).u64(*engine as u64).u64(debug_info.map_or(2, |d| d as u64));
-    let chosen = [strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, locked, accept, of_packages, exports_of_std];
+    h.str(cpu.as_str()).str(target.name());
+    if let Some(output) = output {
+        h.u64(if *command == Command::Fix { Command::Check } else { *command } as u64).u64(*engine as u64).u64(debug_info.map_or(2, |d| d as u64)).u64((*strip as u64) << 1 | *small as u64).bytes(output.as_os_str().as_encoded_bytes());
+    }
+    let chosen = [fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, locked, accept, of_packages, exports_of_std];
     h.u64(chosen.iter().fold(0, |all, is_chosen| all << 1 | **is_chosen as u64));
     h.u64(diagnostics::style()).u64(crate::driver::returning(o) as u64).u64(crate::driver::tells_of_the_rest(o) as u64).u64(crate::driver::closes_what_ended(o) as u64);
     h.u64(no_assume.as_ref().map_or(0, |all| all.len() as u64 + 1));
@@ -33,7 +44,7 @@ pub fn key_from(o: &Options, here: &Path, root: &Path, output: &Path) -> Option<
     for folder in library_path.iter().map(|p| p.as_os_str()).chain(rpath.iter().map(OsStr::new)) {
         h.bytes(folder.as_encoded_bytes());
     }
-    for path in [here, root, output] {
+    for path in [here, root] {
         h.bytes(path.as_os_str().as_encoded_bytes());
     }
     for name in ASKED_OF_THE_SYSTEM {
@@ -80,6 +91,10 @@ pub fn bytes_of(s: &Stamp) -> Vec<u8> {
     let mut out = vec![];
     put_stamp(&mut out, s);
     out
+}
+
+pub fn all_current(stamps: &[u8]) -> bool {
+    unchanged(stamps) == Some(true)
 }
 
 fn shown_if_unchanged(data: &[u8]) -> Option<(Shown, Option<Stamp>)> {

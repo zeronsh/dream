@@ -441,6 +441,65 @@ fn clean_beside_a_process_that_still_writes_leaves_nothing_behind() {
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn both_modes_keep_what_is_the_same_once_and_a_front_that_is_damaged_is_never_believed() {
+    let t = Trees::new("one-front");
+    let settled = || states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+    let fronts = || -> Vec<PathBuf> {
+        let all = std::fs::read_dir(t.folder_of_states("tree").unwrap()).unwrap().map(|e| e.unwrap().path());
+        all.filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("front-")).collect()
+    };
+    let kept = || -> u64 { t.states("tree").iter().chain(&fronts()).map(|p| std::fs::metadata(p).unwrap().len()).sum() };
+    let build = |how: &str, by: u64| {
+        let text = pieces(3, by);
+        if std::fs::read_to_string(t.root.join("tree/main.dream")).ok().as_ref() != Some(&text) {
+            t.write("tree", &text);
+            std::thread::sleep(SETTLED);
+        }
+        let run = t.build("tree", &[how, "--time"]).env("DREAM_SHARES", "always").output().unwrap();
+        let said = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "{how}: {said}");
+        let made = std::fs::read(t.root.join("tree/program")).unwrap();
+        assert!(made == t.built("tree", &[how, "--no-cache"]).0, "{how} {by}");
+        settled();
+        said.contains("\ncompare ")
+    };
+    let damages: [(&str, &dyn Fn(&Path)); 4] = [
+        ("gone", &|p| std::fs::remove_file(p).unwrap()),
+        ("cut", &|p| std::fs::File::options().write(true).open(p).unwrap().set_len(std::fs::metadata(p).unwrap().len() / 2).unwrap()),
+        ("empty", &|p| std::fs::write(p, "").unwrap()),
+        ("changed", &|p| {
+            let mut bytes = std::fs::read(p).unwrap();
+            let len = bytes.len();
+            bytes[4096..len / 2].iter_mut().for_each(|b| *b ^= 0x55);
+            std::fs::write(p, bytes).unwrap();
+        }),
+    ];
+    t.write("tree", &pieces(3, 0));
+    assert!(t.build("tree", &["--no-cache"]).env("DREAM_WAITS_FOR_STD", "1").status().unwrap().success(), "std is not prepared");
+    let mut by = 0;
+    for [one, other] in [["--debug", "--release"], ["--release", "--debug"]] {
+        for (name, damage) in &damages {
+            by += 1;
+            let _ = std::fs::remove_dir_all(t.root.join("cache/dream/states"));
+            assert!(!build(one, by) && fronts().is_empty(), "{one}: nothing is there to begin with");
+            let alone = kept();
+            assert!(build(other, by), "{other} begins from what {one} left");
+            assert_eq!((fronts().len(), t.states("tree").len()), (1, 2));
+            println!("{one} keeps {alone} bytes, with {other} it is {}", kept());
+            by += 1;
+            assert!(build(one, by) && build(other, by), "both go on from their own");
+            damage(&fronts()[0]);
+            by += 1;
+            assert_eq!([build(one, by), build(other, by)], [false, *name != "changed"], "{name}: one begins from nothing, the other from what one left if nothing of its own seemed whole");
+            by += 1;
+            assert!(build(one, by) && build(other, by), "{name}: and leaves a whole state");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {

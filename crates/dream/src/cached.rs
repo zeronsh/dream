@@ -3,7 +3,7 @@ use crate::library::cache_directory;
 use crate::modules;
 use crate::turns::TURNS;
 use dream_base::StrongHasher;
-use dream_base::kept::{Form, form_of, is_of_this_boot};
+use dream_base::kept::{FRONT, Form, Front, form_of, front_of, is_of_this_boot};
 use dream_base::system::{is_own, make_own_folder, new_own_file, shown, whole};
 use std::fs::File;
 use std::io::{ErrorKind, Write};
@@ -20,6 +20,7 @@ const PROJECT: &str = "of";
 
 const MOST_BYTES: u64 = 512 << 20;
 const LEAST_BYTES_OF_STATES: u64 = 128 << 20;
+const MAY_BE_NAMED_SOON: Duration = Duration::from_secs(60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const KEPT_UNUSED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const KEPT_OF_OTHER_VERSIONS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -46,6 +47,7 @@ pub fn states_of(project: &Path) -> Option<PathBuf> {
     is_known().then_some(folder)
 }
 
+#[derive(Clone)]
 struct Entry {
     path: PathBuf,
     len: u64,
@@ -59,11 +61,27 @@ fn entries(folder: &Path, is_wanted: impl Fn(&str) -> bool) -> Vec<Entry> {
 fn states_in(folder: &Path) -> Vec<Entry> {
     [folder.to_owned(), folder.join(EDITOR)].iter().flat_map(|f| entries(f, |n| n.starts_with(STATE))).collect()
 }
+fn fronts_in(folder: &Path) -> Vec<Entry> {
+    [folder.to_owned(), folder.join(EDITOR)].iter().flat_map(|f| entries(f, |n| n.starts_with(FRONT))).collect()
+}
+pub fn beside(state: &Path) -> Vec<PathBuf> {
+    let mut all = state.parent().map_or(vec![], |f| entries(f, |n| n.starts_with(STATE) && !n.contains('.')));
+    all.retain(|e| e.path != state);
+    all.sort_unstable_by_key(|e| e.unused);
+    all.into_iter().map(|e| e.path).collect()
+}
+pub fn forget_fronts_of_nobody(folder: &Path) {
+    let fronts = entries(folder, |n| n.starts_with(FRONT));
+    if !fronts.is_empty() {
+        let named: Vec<PathBuf> = entries(folder, |n| n.starts_with(STATE)).iter().filter_map(|e| Some(Front::path(folder, front_of(&File::open(&e.path).ok()?)?))).collect();
+        delete(fronts.iter().filter(|f| f.unused > MAY_BE_NAMED_SOON && !named.contains(&f.path)));
+    }
+}
 fn delete<'e>(all: impl IntoIterator<Item = &'e Entry>) {
     all.into_iter().for_each(|e| _ = std::fs::remove_file(&e.path));
 }
 fn delete_folder(folder: &Path) {
-    delete(&states_in(folder));
+    delete(states_in(folder).iter().chain(&fronts_in(folder)));
     let _ = std::fs::remove_dir(folder.join(EDITOR));
     let _ = std::fs::remove_file(folder.join(PROJECT));
     let _ = std::fs::remove_dir(folder);
@@ -105,7 +123,7 @@ pub fn make_room(state: &Path) {
     let Some(all) = all_states().filter(|all| folder.parent() == Some(all)) else {
         return keep_the_newest(states_in(folder), state, MOST_BYTES);
     };
-    let mut states = vec![];
+    let (mut states, mut fronts) = (vec![], 0);
     for other in entries(&all, |_| true) {
         let project = std::fs::read_to_string(other.path.join(PROJECT));
         let is_gone = project.is_ok_and(|p| std::fs::metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound));
@@ -116,10 +134,12 @@ pub fn make_room(state: &Path) {
         if of_it.is_empty() && other.path != folder && (is_gone || other.unused > DAY) {
             delete_folder(&other.path);
         }
+        fronts += fronts_in(&other.path).iter().map(|f| f.len).sum::<u64>();
         states.extend(of_it);
     }
     let of_stores: u64 = all.parent().map_or(0, |c| entries(&c.join(STORE), |_| true).iter().map(|e| e.len).sum());
-    keep_the_newest(states, state, MOST_BYTES.saturating_sub(of_stores).max(LEAST_BYTES_OF_STATES));
+    keep_the_newest(states, state, MOST_BYTES.saturating_sub(of_stores).max(LEAST_BYTES_OF_STATES).saturating_sub(fronts));
+    [folder.to_owned(), folder.join(EDITOR)].iter().for_each(|f| forget_fronts_of_nobody(f));
     forget_other_versions(folder);
 }
 
@@ -134,7 +154,7 @@ fn forget_other_versions(folder: &Path) {
 }
 
 fn is_kept_by_the_compiler(name: &str) -> bool {
-    name.starts_with(STATE) || [STORE, "apart", EDITOR, "fuzz", "fuzzing", "orders", "coverage"].contains(&name) || crate::cli::Command::ALL.iter().any(|c| c.name() == name)
+    name.starts_with(STATE) || name.starts_with(FRONT) || [STORE, "apart", EDITOR, "fuzz", "fuzzing", "orders", "coverage"].contains(&name) || crate::cli::Command::ALL.iter().any(|c| c.name() == name)
 }
 
 fn check_that_all_is_ours(directory: &Path) -> Result<(), String> {
@@ -196,14 +216,14 @@ pub fn clean(o: &Options) -> Result<ExitCode, String> {
     };
     let of_user = cache_directory().filter(|_| o.cache == Cache::Project);
     let own = of_user.as_ref().and_then(|_| folder_of(&place)).map(|f| f.0);
-    let states: Vec<Entry> = [Some(directory.clone()), own.clone()].into_iter().flatten().flat_map(|f| states_in(&f)).collect();
+    let states: Vec<Entry> = [Some(directory.clone()), own.clone()].into_iter().flatten().flat_map(|f| [states_in(&f), fronts_in(&f)].concat()).collect();
     let kept: u64 = states.iter().map(|s| s.len).sum();
     println!("deleted: states of earlier builds, {}", told_of_states(&states));
     println!("deleted: programs and what else lay in {}, {}", directory.display(), told((size_of(&directory) + own.as_deref().map_or(0, size_of)).saturating_sub(kept)));
     remove(&directory)?;
     own.iter().try_for_each(|f| remove(f))?;
     let Some(cache) = of_user.filter(|c| c.is_dir()) else { return Ok(ExitCode::SUCCESS) };
-    let of_others: Vec<Entry> = entries(&cache.join(STATES), |_| true).iter().flat_map(|f| states_in(&f.path)).collect();
+    let of_others: Vec<Entry> = entries(&cache.join(STATES), |_| true).iter().flat_map(|f| [states_in(&f.path), fronts_in(&f.path)].concat()).collect();
     let is_ours = |n: &str| [STATES, STORE, PACKAGES, TURNS, "std", "std32"].contains(&n) || n.starts_with("std-") || n.starts_with("std.") || n.starts_with("std32.");
     let what = if o.check_all { "deleted" } else { "left for all projects" };
     println!("{what}: {}: compiled code {}, states {}, packages {}, std {}", shown(&cache).display(), told(size_of(&cache.join(STORE))), told_of_states(&of_others), told(size_of(&cache.join(PACKAGES))), told(entries(&cache, |n| n.starts_with("std")).iter().map(|e| size_of(&e.path)).sum()));

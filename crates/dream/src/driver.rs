@@ -9,13 +9,14 @@ use crate::cached;
 use crate::library::{Library, WAITS_FOR_STD, cache_directory};
 use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
-use crate::front::{Judge, Judged};
+use crate::front::{self, Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
 use crate::{debugger, packages, progress, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fallback, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
 use crate::packages::Access;
 use crate::space::Merged;
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
+use dream_base::system::FORKS;
 use dream_base::unread::Unread;
 use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher};
 use dream_obj::{Form, Os, Target};
@@ -481,14 +482,19 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
             None => build_key,
         }
     };
-    let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && !fallback::is_careful() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made)).map(|p| p.or_of_other_trees(&files));
+    let modes = || {
+        let is_shared = FORKS && !builds_programs && project.merged().is_none() && !foreign::is_library(&output) && !apk::is_app(o);
+        cached::within(&project.directory).filter(|_| is_shared).and_then(|here| fingerprint::key_of_all_modes(o, &here, &project.file)).map(asks_for)
+    };
+    let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && !fallback::is_careful() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, modes(), made)).map(|p| p.or_of_other_trees(&files));
     let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
         Some(_) => (PathBuf::from(process::NOWHERE), None),
         None => (output, Some(Recorded { project: &project, is_kept: !o.of_packages })),
     };
-    let whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || refresh.is_some() || fallback::is_careful();
+    let must_be_whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || fallback::is_careful();
+    let whole = must_be_whole || refresh.is_some();
     fallback::allow(refresh.is_none());
     let everything = unsafe { process::take_told(EVERYTHING) };
     let (only_reached, everything) = (everything.as_ref().is_some_and(|x| x == "0"), everything.is_some_and(|x| x != "0"));
@@ -527,6 +533,35 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                 } else {
                     place.note_what_was_missed(&state.edited);
                 }
+                return Ok(built);
+            }
+        }
+    }
+    if let (Some(place), false, true) = (&place, must_be_whole || everything, store.is_some()) {
+        match timings.phase("load", || place.load_another_mode(|| process::restart_with(WHOLE_BUILD))) {
+            Loading::Nothing => {}
+            Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
+            Loading::State(state) => {
+                std::mem::forget(library);
+                ledgers.extend(proofs::Trailed::new(o, &project, &state.loaded.sources).files);
+                let read = stamps_of(&ledgers);
+                let mut stamps = vec![];
+                let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
+                let Some(built) = rebuild::in_another_mode(&job, state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                tell_of_the_rest(o, &state.loaded.sources);
+                stamps.extend(state.loaded.sources.packages.stamps());
+                stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
+                let has_failed = matches!(built, Built::Nothing);
+                let built = if refresh.is_some() { built } else { finish(o, built, store.take().unwrap(), &keys, stamps, &ledgers, read, began)? };
+                if diagnostics::found_internal_error() || has_failed && refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS) {
+                    return Ok(built);
+                }
+                let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
+                if let Some(next) = next {
+                    place.save_next(next, state, try_out);
+                    dream_base::system::leave(0);
+                }
+                timings.phase("keep", || place.save_in_its_place(state, o.command != Command::Build, try_out));
                 return Ok(built);
             }
         }
@@ -610,7 +645,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: proofs::as_they_are(&proofs_files), read: None });
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
         if let Some(next) = next {
-            place.save_next(next, state, try_out);
+            place.save_next(next, Box::leak(Box::new(state)), try_out);
             dream_base::system::leave(0);
         }
         timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));
@@ -859,8 +894,8 @@ pub struct Whole<'a> {
 
 impl Whole<'_> {
     #[allow(clippy::too_many_arguments)]
-    pub fn build(&self, ledger: Option<Recorded>, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>, listener: &Listener) -> Result<Built, String> {
-        let Whole { o, first_file, tested, loaded, store, keep, .. } = *self;
+    pub fn build(&self, ledger: Option<Recorded>, library: dream_sema::Known, judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>, listener: &Listener) -> Result<Built, String> {
+        let Whole { o, first_file, tested, loaded, keep, .. } = *self;
         let sources = &loaded.sources;
         let first = judge.first;
         let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
@@ -895,27 +930,40 @@ impl Whole<'_> {
             print!("{}", dream_sema::print::user_program(program, sources));
         }
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
-        let (mut borrows, mut proofs) = (dream_borrow::Kept::default(), dream_prove::Kept::default());
+        let mut borrows = dream_borrow::Kept::default();
         let moves = std::cell::Cell::new(vec![]);
-        let mut noticed = dream_borrow::Answers::default();
-        let mut trusted = vec![];
+        let borrow = |program: &dream_thir::Program, t: &mut Timings| {
+            let found = t.phase("borrow", || dream_borrow::check_tracked(program, &users));
+            t.work(bodies, "bodies");
+            borrows = found.kept;
+            moves.set(found.moves);
+            (found.diags, found.noticed)
+        };
+        let tell = |program: &dream_thir::Program| listener.before_proofs.iter().for_each(|tell| tell(program, moves.take()));
+        let (built, proofs, lowered, left_out) = self.judged(ledger, program, judge, timings, &mut found, borrow, tell)?;
+        if keep {
+            *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
+        }
+        Ok(built)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn judged(&self, ledger: Option<Recorded>, program: &mut dream_thir::Program, mut judge: Judge, timings: &mut Timings, found: &mut Found, borrow: impl FnOnce(&dream_thir::Program, &mut Timings) -> (front::Owned, dream_borrow::Answers), tell: impl FnOnce(&dream_thir::Program)) -> Result<(Built, dream_prove::Kept, Lowered, Vec<DefId>), String> {
+        let Whole { o, loaded, store, .. } = *self;
+        let (sources, first) = (&loaded.sources, judge.first);
+        let (mut proofs, mut noticed, mut trusted) = (dream_prove::Kept::default(), dream_borrow::Answers::default(), vec![]);
         let timings = std::cell::RefCell::new(timings);
         let judged = judge.bodies(
             program,
-            &mut found,
+            found,
             None,
             |program, _| {
-                let mut t = timings.borrow_mut();
-                let found = t.phase("borrow", || dream_borrow::check_tracked(program, &users));
-                t.work(bodies, "bodies");
-                (borrows, noticed) = (found.kept, found.noticed);
-                moves.set(found.moves);
-                found.diags
+                let diags;
+                (diags, noticed) = borrow(program, &mut timings.borrow_mut());
+                diags
             },
             |program, _, found| {
-                if let Some(tell) = listener.before_proofs {
-                    tell(program, moves.take());
-                }
+                tell(program);
                 let mut t = timings.borrow_mut();
                 let cache = store.map(Proofs);
                 let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _), self.trails));
@@ -930,10 +978,7 @@ impl Whole<'_> {
         let Judged { failed, left_out } = judged.expect("everything was done");
         let timings = timings.into_inner();
         let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), (&found.assumptions, &trusted), o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, noticed, sources, first, timings)? };
-        if keep {
-            *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
-        }
-        Ok(built)
+        Ok((built, proofs, lowered, left_out))
     }
 
     fn show(&self) {

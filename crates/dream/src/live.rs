@@ -71,7 +71,7 @@ impl<'a> Opened<'a> {
         }
         let library = if in_std { Library::default() } else { Library::for_a_program()? };
         let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR)).map(|key| origin.project.merged().map_or(key, |m| m.with_parts(key)));
-        let place = library.made.zip(key).zip(origin.project.states(&o)).and_then(|((made, key), directory)| Place::new(&directory.join(FOLDER_OF_THE_EDITOR), key, made));
+        let place = library.made.zip(key).zip(origin.project.states(&o)).and_then(|((made, key), directory)| Place::new(&directory.join(FOLDER_OF_THE_EDITOR), key, None, made));
         let (always, refresh) = refresh_asked();
         let whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || refresh.is_some();
         Ok(Opened { check: Check { o, origin, texts, shown: files }, library, place, refresh, always, whole })
@@ -248,7 +248,7 @@ impl Check<'_> {
             let state = State::of(Made { loaded, names, first_file, expanded, results, began, roots: origin.files.clone(), given: texts.keys().cloned().collect(), trails: as_they_are(&proofs.files), read: read.take() });
             let try_out = |state: &mut State, what| rebuild::try_out(&self.job(), state, what);
             match next {
-                Some(next) => place.save_next(next, state, try_out),
+                Some(next) => place.save_next(next, Box::leak(Box::new(state)), try_out),
                 None if FORKS => {
                     drop(first_one);
                     place.save(state, false, try_out);

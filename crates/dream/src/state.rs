@@ -1,15 +1,15 @@
 use dream_base::located::Located;
-use crate::cached::{STATE, are_of_user, make_room, of_other_trees};
+use crate::cached::{STATE, are_of_user, beside, forget_fronts_of_nobody, make_room, of_other_trees};
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
-use crate::foreign;
+use crate::{fingerprint, foreign};
 use crate::outline::Outline;
 use crate::process::{go_on_apart, start_beside};
 use crate::rebuild::{Pretended, Typical};
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, StrongHasher, Span, Symbol};
 use dream_base::image::{self, Zone};
-use dream_base::kept::{self, Belongs, Restart};
+use dream_base::kept::{self, Belongs, Front, Near, Restart};
 use dream_base::system::{FORKS, Facts, is_own, own_files};
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
@@ -78,6 +78,7 @@ pub struct State {
     pub trails: Hash128,
     pub read: Option<Read>,
     pub is_from_elsewhere: bool,
+    pub of_another_mode: Option<Lowered>,
 }
 
 pub struct Read {
@@ -189,13 +190,30 @@ impl State {
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
         let not_checked = loaded.sources.unread.not_checked;
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read, is_from_elsewhere: false }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
     }
     fn begins_with(&self) -> Hash128 {
         let text = self.roots.first().and_then(|(path, _)| self.loaded.sources.files.iter().find(|f| f.path == *path)).map(|f| &*f.text);
         begins_with(&self.roots, text.unwrap_or_default())
     }
     fn settle(&mut self) {
+        match self.of_another_mode.take() {
+            None => self.settle_the_front(),
+            Some(other) => drop(other),
+        }
+        dream_base::alloc::start_afresh();
+        self.proofs.settle(self.checked.program());
+        match &mut self.lowered {
+            Lowered::Nothing => {}
+            Lowered::Checked(kept) => {
+                kept.settle();
+                dream_base::alloc::start_afresh();
+                kept.gather();
+            }
+            Lowered::Program(generated) => generated.settle(),
+        }
+    }
+    fn settle_the_front(&mut self) {
         dream_base::alloc::start_afresh();
         let State { loaded, checked, macros, .. } = self;
         loaded.stamps = with_room(loaded.stamps.iter().cloned());
@@ -211,16 +229,9 @@ impl State {
         loaded.sources.keep_forever();
         self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
-        self.proofs.settle(checked.program());
-        match &mut self.lowered {
-            Lowered::Nothing => {}
-            Lowered::Checked(kept) => {
-                kept.settle();
-                dream_base::alloc::start_afresh();
-                kept.gather();
-            }
-            Lowered::Program(generated) => generated.settle(),
-        }
+    }
+    fn has_a_front_for_all_modes(&self) -> bool {
+        !self.is_broken && self.left_out.is_empty() && self.read.is_none()
     }
     pub fn outcome(&self) -> &'static str {
         if self.is_broken { "" } else { SUCCESS }
@@ -237,6 +248,8 @@ impl State {
 
 const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
 const USED_AGAIN: Duration = Duration::from_secs(60 * 60);
+const SHARES: &str = "DREAM_SHARES";
+const WORTH_A_FRONT: usize = 8 << 20;
 const NEXT: &str = "next";
 const TIGHTER: &str = "tighter";
 const WORTH_WAITING_FOR: u32 = 4;
@@ -275,9 +288,9 @@ pub fn number_of(only: DefId) -> u64 {
 }
 
 impl Place {
-    pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
+    pub fn new(directory: &Path, key: Hash128, modes: Option<Hash128>, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
-        Some(Place { path: directory.located().join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key }, others_begin_with: None })
+        Some(Place { path: directory.located().join(format!("{STATE}{:016x}", key.0 ^ identity.0)), belongs: Belongs { identity, library, key, modes: modes.unwrap_or(Hash128(0, 0)) }, others_begin_with: None })
     }
 
     pub fn or_of_other_trees(self, roots: &[(PathBuf, String)]) -> Place {
@@ -286,9 +299,9 @@ impl Place {
         Place { others_begin_with: text.map(|text| begins_with(roots, &text)), ..self }
     }
 
-    fn of_another_tree(&self) -> Option<File> {
+    fn of_another_tree(&self) -> Option<(File, PathBuf)> {
         let begin = self.others_begin_with?;
-        of_other_trees(&self.path).iter().filter_map(|path| File::open(path).ok()).find(|f| f.lock_shared().is_ok() && kept::begins_alike(f, &self.belongs, begin))
+        of_other_trees(&self.path).into_iter().filter_map(|path| Some((File::open(&path).ok()?, path))).find(|(f, _)| f.lock_shared().is_ok() && kept::begins_alike(f, &self.belongs, begin))
     }
 
     pub fn is_taken(&self) -> bool {
@@ -297,21 +310,37 @@ impl Place {
 
     pub fn load(&self, restart: Restart) -> Loading {
         let _ = std::fs::remove_file(self.tighter());
-        let own = File::open(&self.path).ok();
+        let own = File::open(&self.path).ok().map(|f| (f, self.path.clone()));
         let is_from_elsewhere = own.is_none();
-        let Some(file) = own.or_else(|| self.of_another_tree()) else { return Loading::Nothing };
+        let Some((file, path)) = own.or_else(|| self.of_another_tree()) else { return Loading::Nothing };
         if file.lock_shared().is_err() || !is_own(&file) {
             return Loading::Nothing;
         }
         if file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|unused| unused > USED_AGAIN)) {
             let _ = own_files().append(true).open(&self.path).and_then(|f| f.set_modified(SystemTime::now()));
         }
-        match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
+        match kept::load_state(&file, path.parent().unwrap_or(Path::new("")), &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
             Ok(at) => {
                 let state = unsafe { &mut *(at as *mut State) };
                 state.is_from_elsewhere = is_from_elsewhere;
                 Loading::State(state)
             }
+            Err(_) if image::is_untouched() => Loading::Nothing,
+            Err(_) => Loading::Broken,
+        }
+    }
+
+    pub fn load_another_mode(&self, restart: impl FnOnce() -> Option<Restart>) -> Loading {
+        let least = if std::env::var_os(SHARES).is_some_and(|x| x == "always") { 0 } else { WORTH_A_FRONT };
+        let is_one = |path: PathBuf| {
+            let file = File::open(&path).ok().filter(|f| f.try_lock_shared().is_ok() && is_own(f))?;
+            let stamps = kept::is_of_another_mode(&file, &self.belongs, least)?;
+            fingerprint::all_current(&stamps).then_some((file, path))
+        };
+        let found = beside(&self.path).into_iter().find_map(is_one);
+        let Some(((file, path), restart)) = found.and_then(|f| Some((f, restart()?))) else { return Loading::Nothing };
+        match kept::go_on_from(&file, &path, &self.belongs, restart) {
+            Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
             Err(_) if image::is_untouched() => Loading::Nothing,
             Err(_) => Loading::Broken,
         }
@@ -324,7 +353,10 @@ impl Place {
     }
 
     pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
-        let state = Box::leak(Box::new(state));
+        self.save_in_its_place(Box::leak(Box::new(state)), process_goes_on, try_out);
+    }
+
+    pub fn save_in_its_place(&self, state: &'static mut State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
         if image::current() != Zone::Kept {
             return;
         }
@@ -340,17 +372,21 @@ impl Place {
             return;
         }
         go_on_apart(file, process_goes_on, |file| {
-            if self.write(&file, &self.path, state, try_out) {
-                self.tighten(&file);
+            if let Some(front) = self.write(&file, &self.path, state, try_out) {
+                self.tighten(&file, front);
             }
         });
     }
 
-    fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> bool {
+    fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> Option<Option<Front>> {
+        kept::goes_on_apart();
         state.settle();
         dream_base::alloc::wipe_freed();
         make_room(path);
-        match kept::write_state(file, &self.belongs, state.begins_with(), &raw const *state as usize) {
+        let front = kept::write_front();
+        let belongs = Belongs { modes: if state.has_a_front_for_all_modes() { self.belongs.modes } else { Hash128(0, 0) }, ..self.belongs };
+        let stamps: Vec<u8> = if belongs.modes == Hash128(0, 0) { vec![] } else { state.loaded.stamps.iter().flat_map(fingerprint::bytes_of).collect() };
+        match kept::write_state(file, &belongs, state.begins_with(), &raw const *state as usize, &stamps, front.as_ref()) {
             Ok(written) => {
                 if path == self.path {
                     let _ = file.unlock();
@@ -360,12 +396,12 @@ impl Place {
                     let try_out = &try_out;
                     move || try_out(unsafe { &mut *state }, what)
                 }));
-                true
+                Some(front)
             }
             Err(_) => {
                 let _ = file.set_len(0);
                 let _ = std::fs::remove_file(path);
-                false
+                None
             }
         }
     }
@@ -384,24 +420,29 @@ impl Place {
             let _ = std::env::set_current_dir(own);
         }
     }
-    fn tighten(&self, file: &File) {
-        if !kept::reads_in_parts() {
-            return;
-        }
+    fn tighten(&self, file: &File, front: Option<Front>) {
         self.leave_the_project();
         dream_base::system::give_way();
+        let near = if kept::reads_in_parts() { self.pack_tighter(file) } else { None };
+        if let Some(front) = front {
+            let _ = kept::leave_out_of_the_other(&front, near.as_ref());
+        }
+        self.path.parent().into_iter().for_each(forget_fronts_of_nobody);
+    }
+    fn pack_tighter(&self, file: &File) -> Option<Near> {
         let tighter = self.tighter();
         let _ = std::fs::remove_file(&tighter);
-        let Ok(new) = own_files().read(true).write(true).create_new(true).open(&tighter) else { return };
+        let Ok(new) = own_files().read(true).write(true).create_new(true).open(&tighter) else { return None };
         let is_wanted = || Facts::of_file(&new).is_ok_and(|n| n.links > 0);
         let is_current = || Facts::of(&self.path).is_ok_and(|now| Facts::of_file(file).is_ok_and(|f| (f.device, f.inode) == (now.device, now.inode)));
-        let is_written = kept::write_tighter(file, &new, &self.belongs, &is_wanted).is_ok();
+        let near = kept::write_tighter(file, &new, &self.belongs, &is_wanted).ok();
         if !is_wanted() {
-            return;
+            return near;
         }
-        if !is_written || !is_current() || std::fs::rename(&tighter, &self.path).is_err() {
+        if near.is_none() || !is_current() || std::fs::rename(&tighter, &self.path).is_err() {
             let _ = std::fs::remove_file(&tighter);
         }
+        near
     }
 
     fn next(&self) -> PathBuf {
@@ -418,12 +459,14 @@ impl Place {
         file.try_lock().is_ok().then_some(file)
     }
 
-    pub fn save_next(&self, file: File, state: State, try_out: impl Fn(&mut State, Pretended)) {
+    pub fn save_next(&self, file: File, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) {
         let next = self.next();
-        if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, Box::leak(Box::new(state)), try_out) {
-            if std::fs::rename(&next, &self.path).is_ok() {
-                self.tighten(&file);
-            }
+        if image::current() == Zone::Kept
+            && file.set_len(0).is_ok()
+            && let Some(front) = self.write(&file, &next, state, try_out)
+            && std::fs::rename(&next, &self.path).is_ok()
+        {
+            self.tighten(&file, front);
         }
     }
 }

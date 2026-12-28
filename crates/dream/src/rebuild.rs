@@ -2,7 +2,7 @@ use dream_base::located::Located;
 use dream_base::Text;
 use crate::analysis::Texts;
 use crate::backend;
-use crate::cli::{Command, Options};
+use crate::cli::{Command, Engine, Options};
 use crate::damage::Damage;
 use crate::foreign::{self, Linked};
 use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, must_see_everything, prove_options, verify};
@@ -723,6 +723,45 @@ pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut
     let Some(built) = built else { return Ok(None) };
     let built = Ok(built);
     if job.store.is_some() {
+        proofs.keep(job.o, &built)?;
+    }
+    built.map(Some)
+}
+
+pub fn in_another_mode(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
+    if state.is_partly_read {
+        state.loaded.sources.unread = Arc::new(Unread::of_a_part(FxHashMap::default(), state.not_checked));
+    }
+    let files = Trailed::new(job.o, job.project, &state.loaded.sources).files;
+    let compared = timings.phase("compare", || if as_they_are(&files) == state.trails { changed_files(state, job, stamps) } else { None });
+    let Some(texts) = compared.filter(|t| t.changed.is_empty() && t.vanished.is_empty() && !t.others_changed) else { return Ok(None) };
+    if let Some(unread) = &texts.unread {
+        state.not_checked = unread.not_checked;
+        state.loaded.sources.unread = unread.clone();
+    }
+    dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
+    state.loaded.sources.is_released = job.o.engine == Engine::Optimizing;
+    state.of_another_mode = Some(std::mem::replace(&mut state.lowered, Lowered::Nothing));
+    std::mem::forget(std::mem::take(&mut state.proofs));
+    let State { loaded, checked, found, first_file, .. } = &mut *state;
+    let loaded = &**loaded;
+    let o = &foreign::formed(job.o, &loaded.asts[*first_file..], &loaded.sources)?;
+    if o.target.form == Form::Library {
+        return Ok(None);
+    }
+    let program = checked.program_mut();
+    program.forget_what_was_proven();
+    std::mem::forget((std::mem::take(&mut found.proven), std::mem::take(&mut found.assumptions), found.rights.take()));
+    let mut judge = Judge { asts: &loaded.asts[*first_file..], sources: &loaded.sources, real: None, first: program.changeable.first.0 as usize, damage: Damage::default() };
+    judge.text(found);
+    let proofs = Trailed::new(job.o, job.project, &loaded.sources);
+    let borrowed = std::mem::take(&mut found.borrowed);
+    let whole = Whole { o, first_file: *first_file, tested: job.files.len(), loaded, store: job.store, output: job.output, keep: true, shows_at_once: true, project: Some(job.project), lacks_std: false, trails: Some(&proofs.trails) };
+    let (built, proven, lowered, _) = whole.judged(job.ledger, program, judge, timings, found, |_, _| (borrowed, dream_borrow::Answers::default()), |_| {})?;
+    (state.proofs, state.lowered) = (proven, lowered);
+    state.is_broken = matches!(state.lowered, Lowered::Nothing);
+    let built = Ok(built);
+    if job.ledger.is_some() {
         proofs.keep(job.o, &built)?;
     }
     built.map(Some)

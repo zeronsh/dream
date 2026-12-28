@@ -8,7 +8,7 @@ use dream_base::par::par_for;
 use dream_interp::rng::Rng;
 use states::{states_kept_for_the_user, wait_for_new_states, wait_until_nobody_writes};
 use std::collections::HashSet;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{LazyLock, Once};
@@ -700,6 +700,7 @@ const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-
 
 const FAILURES: usize = 8;
 const CHANCE_OF_ANOTHER_TREE: usize = 20;
+const CHANCE_OF_ANOTHER_MODE: usize = 40;
 
 fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
@@ -709,6 +710,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     }
     let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
     let root = fresh(&format!("{name}-{first}"));
+    let begun = AtomicUsize::new(0);
     let (accepted, rejected, quick, chances) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let failed = std::sync::Mutex::new(vec![]);
     let run = |case: usize| {
@@ -720,21 +722,30 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
         let mut good = start(seed);
         let mut last = good.clone();
         let mut built: HashSet<&[&str]> = HashSet::new();
+        let mut built_last: Option<&[&str]> = None;
         for step in 0..steps {
-            let mut now = if r.chance(40) { last } else { good.clone() };
-            if step > 0 {
+            let another = |last: &[&str]| modes.iter().copied().find(|m| m[0] == "build" && last[0] == "build" && *m != last);
+            let another_mode = built_last.and_then(another).filter(|_| moves.chance(CHANCE_OF_ANOTHER_MODE));
+            let in_another_mode = another_mode.is_some();
+            let mut now = if in_another_mode || r.chance(40) { last } else { good.clone() };
+            if in_another_mode {
+                wait_for_new_states(&dir);
+                states_kept_for_the_user(&dir).iter().chain([&dir.join("store")]).filter(|f| f.is_dir()).for_each(|f| wait_until_nobody_writes(f));
+            } else if step > 0 {
                 for _ in 0..r.range(1, 2) {
                     edit(&mut r, &mut now);
                 }
             }
-            if step > 0 && seed % 3 != 0 && moves.chance(CHANCE_OF_ANOTHER_TREE) {
+            if step > 0 && !in_another_mode && seed % 3 != 0 && moves.chance(CHANCE_OF_ANOTHER_TREE) {
                 dir = root.join(format!("{seed}-{step}"));
                 std::fs::create_dir_all(&dir).unwrap();
                 trees.push(dir.clone());
                 built.clear();
             }
-            save(&dir, &now);
-            let how = r.pick(modes);
+            if !in_another_mode {
+                save(&dir, &now);
+            }
+            let how = another_mode.unwrap_or_else(|| r.pick(modes));
             let had_a_state = !built.insert(how);
             chances.fetch_add(had_a_state as usize, Ordering::Relaxed);
             if how == EDITOR && step % 3 == 1 {
@@ -749,7 +760,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             let asked = (seed * steps + step) as u64;
             let compiler = || {
                 let mut compiler = command(&COMPILER, &dir, &[]);
-                compiler.env("XDG_CACHE_HOME", root.join("of_all"));
+                compiler.env("XDG_CACHE_HOME", root.join("of_all")).env("DREAM_SHARES", "always");
                 compiler
             };
             let incremental = || {
@@ -782,8 +793,10 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 let reused = first.take().unwrap_or_else(incremental);
                 assert!(reused == clean, "{name}: case {seed}, step {step}, {how:?}, build {again} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
                 quick.fetch_add((again == 0 && had_a_state && reused.quick) as usize, Ordering::Relaxed);
+                begun.fetch_add((again == 0 && in_another_mode && !had_a_state && reused.quick) as usize, Ordering::Relaxed);
             }
             let valid = clean.code == Some(0) && !clean.diagnostics.contains("\"severity\":1");
+            built_last = valid.then_some(how);
             if valid { &accepted } else { &rejected }.fetch_add(1, Ordering::Relaxed);
             if valid || clean.diagnostics.contains("E07") && r.chance(50) {
                 good = now.clone();
@@ -810,7 +823,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
     assert!(only.is_some() || accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
     let quick = quick.into_inner() as f64 / chances.into_inner() as f64;
-    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state where there was one");
+    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state where there was one, {} began with that of another mode", begun.into_inner());
     quick
 }
 
@@ -3160,12 +3173,13 @@ fn a_damaged_state_is_not_used() {
 const PRETENDED_EDITS: usize = 2;
 const WHICH_BODY: usize = 8;
 
-fn read_ahead(state: &[u8]) -> (usize, usize) {
+fn read_ahead(state: &[u8]) -> (std::ops::Range<usize>, usize) {
     const FACTS_OF_THE_STATE: usize = 104;
-    let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(state[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
+    let [kept, changed, near, stamps] = [0, 1, 3, 14].map(|i| u64::from_le_bytes(state[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
+    let end = state.len() - stamps;
     let len = (kept + changed).div_ceil(8);
-    assert_eq!(state.len() - near, (PRETENDED_EDITS + 1) * len + WHICH_BODY, "the end of a state says what to load ahead");
-    (near, len)
+    assert_eq!(end - near, (PRETENDED_EDITS + 1) * len + WHICH_BODY, "the end of a state says what to load ahead");
+    (near..end, len)
 }
 
 fn load_nothing_ahead(state: &Path) {
@@ -3176,20 +3190,20 @@ fn load_nothing_ahead(state: &Path) {
         std::fs::File::open(state).unwrap().lock_shared().unwrap();
         let bytes = std::fs::read(state).unwrap();
         let (near, len) = read_ahead(&bytes);
-        let is_noted = bytes[near..].chunks(len).take(PRETENDED_EDITS).all(|edit| edit.iter().any(|b| *b != 0));
+        let is_noted = bytes[near.clone()].chunks(len).take(PRETENDED_EDITS).all(|edit| edit.iter().any(|b| *b != 0));
         if is_noted || !IS_NOTED_AFTER_THE_STATE_IS_READY || start.elapsed() > LONGEST_FOR_THE_NOTES {
             break (bytes, near);
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    bytes[near..].fill(0);
+    bytes[near].fill(0);
     write_when_free(state, &bytes);
 }
 
 fn blocks_missed_lately(state: &Path) -> u32 {
     let bytes = std::fs::read(state).unwrap();
     let (near, len) = read_ahead(&bytes);
-    bytes[near + PRETENDED_EDITS * len + WHICH_BODY..].iter().map(|b| b.count_ones()).sum()
+    bytes[near][PRETENDED_EDITS * len + WHICH_BODY..].iter().map(|b| b.count_ones()).sum()
 }
 
 #[test]

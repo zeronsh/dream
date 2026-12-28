@@ -64,7 +64,7 @@ impl Part {
             }
             Head::Const(t) => self.consts.push((d, t)),
             Head::Law(s) => {
-                self.laws.push((d, Law { proven: false, sampled: s.ret == Ty::BOOL, shapes: vec![] }));
+                self.laws.push((d, Law::unproven(s.ret)));
                 self.fns.push((d, s));
             }
             Head::Fn(s, o) => {
