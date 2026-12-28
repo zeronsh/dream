@@ -88,7 +88,7 @@ impl Plan {
         }
         let has_contracts = self.had_contracts || !b.requires.is_empty() || !b.ensures.is_empty();
         p.fns.get_mut(&self.def).expect("this function has a signature").has_contracts = has_contracts;
-        p.bodies[self.def] = Some(b);
+        p.bodies[self.def] = Some(b.into());
     }
     fn drops(&mut self, diags: &[Diag]) -> bool {
         let mut found = false;

@@ -557,7 +557,7 @@ pub fn put_into(p: &mut Program, own: &[DefId], seed: u64) -> Vec<Probe> {
     }
     let mut changed: Vec<usize> = (0..plans.len()).collect();
     for _ in 0..ROUNDS {
-        changed.iter().for_each(|i| p.bodies[plans[*i].def] = Some(plans[*i].body()));
+        changed.iter().for_each(|i| p.bodies[plans[*i].def] = Some(plans[*i].body().into()));
         let defs: Vec<DefId> = changed.iter().map(|i| plans[*i].def).collect();
         let found = dream_borrow::check_tracked(p, &defs).diags;
         changed.retain(|i| {
@@ -571,7 +571,7 @@ pub fn put_into(p: &mut Program, own: &[DefId], seed: u64) -> Vec<Probe> {
             break;
         }
     }
-    changed.iter().for_each(|i| p.bodies[plans[*i].def] = Some(plans[*i].before.clone()));
+    changed.iter().for_each(|i| p.bodies[plans[*i].def] = Some(plans[*i].before.clone().into()));
     promised.extend(plans.iter().enumerate().filter(|(i, _)| !changed.contains(i)).flat_map(|(_, plan)| plan.probes(p)));
     promised
 }
