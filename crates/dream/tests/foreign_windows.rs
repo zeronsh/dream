@@ -61,7 +61,7 @@ const C: &str = "x86_64-w64-mingw32-gcc";
 
 fn on_windows(program: &str, words: &[&str], dir: &Path) -> Output {
     let program = if cfg!(windows) { dir.join(program) } else { program.into() };
-    wine::on_windows(program).args(words).current_dir(dir).output().unwrap()
+    wine::ran(wine::on_windows(program).args(words).current_dir(dir))
 }
 
 fn has(c: &str) -> bool {

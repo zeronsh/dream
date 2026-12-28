@@ -31,6 +31,22 @@ impl Started {
         assert!(ours.iter().any(|d| program.starts_with(d) && program != *d), "{} was not made by a test", program.display());
         running(&program, asked).into_iter().map(Started::known).collect()
     }
+    #[cfg(target_os = "linux")]
+    pub fn all_marked(mark: (&str, &str), called: &str) -> Vec<Started> {
+        let (name, value) = mark;
+        assert!(value.starts_with(&format!("{}-", std::process::id())) && !called.is_empty(), "{name}={value} is no mark of this test");
+        let mark = format!("{name}={value}");
+        let is_marked = |process: &u32| std::fs::read(format!("/proc/{process}/environ")).is_ok_and(|all| all.split(|b| *b == 0).any(|e| e == mark.as_bytes()));
+        let is_called = |process: &u32| std::fs::read(format!("/proc/{process}/cmdline")).is_ok_and(|all| String::from_utf8_lossy(&all).split('\0').next().unwrap().contains(called));
+        let all = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok());
+        all.filter(is_called).filter(is_marked).map(Started::known).collect()
+    }
+    #[cfg(target_os = "linux")]
+    pub fn worked(&self) -> std::time::Duration {
+        let status = std::fs::read_to_string(format!("/proc/{}/stat", self.number())).unwrap_or_default();
+        let numbers = status.rsplit(')').next().unwrap();
+        std::time::Duration::from_millis(numbers.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum::<u64>() * 10)
+    }
     pub fn number(&self) -> i32 {
         self.0.abs()
     }

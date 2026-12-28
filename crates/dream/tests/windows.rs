@@ -192,7 +192,7 @@ fn programs_that_do_next_to_nothing_start_on_windows() {
         image.check_relocations();
         assert!(image.imports().iter().any(|(_, name)| name == "TerminateProcess"));
         if is_run {
-            let ran = wine::on_windows(&out).output().unwrap();
+            let ran = wine::ran(&mut wine::on_windows(&out));
             assert!(ran.status.code() == Some(status) && ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).starts_with(says), "{name} {mode:?}: {ran:?}");
         }
     });

@@ -9,6 +9,7 @@ use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 const FAILED: &str = "FAILED ";
 const SAID_BY_WINE: &str = "wine client error:";
@@ -53,7 +54,7 @@ fn run(program: &Path, args: &[&str], stdin: &str) -> Ran {
     let folder = scratch().join(format!("wine-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&folder).unwrap();
     let on_windows = format!("Z:{}", folder.to_str().unwrap().replace('/', "\\"));
-    let Output { status, stdout, stderr } = wine::on_windows(program).args(args).env(wine::OWN_TEMPORARY_FOLDER, on_windows).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").output().unwrap();
+    let Output { status, stdout, stderr } = wine::ran(wine::on_windows(program).args(args).env(wine::OWN_TEMPORARY_FOLDER, on_windows).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1"));
     let _ = std::fs::remove_dir_all(&folder);
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
     Ran { exit: status.code().unwrap_or(-1), stdout: text(stdout), stderr: text(stderr) }
@@ -131,6 +132,30 @@ fn programs_and_std_to_debug_run_under_wine() {
 #[test]
 fn fast_programs_and_std_run_under_wine() {
     programs_and_std_run_under_wine("--release");
+}
+
+#[test]
+fn a_program_without_an_end_is_ended_by_its_work_or_its_rest() {
+    if !wine::runs_windows() {
+        return skipped("programs without an end on Windows", "this system has no wine");
+    }
+    let (work, rest) = (Duration::from_secs(2), Duration::from_secs(2));
+    let turns = "    let on = Atomic.new(1u32)\n    while on.load() == 1 {}\n";
+    let sleeps = "    Io.sleep(seconds(1000))?\n";
+    let ends = "    Io.sleep(seconds(1))?\n    Out.println(\"done\")\n";
+    for (name, body, exit, says) in [("turns", turns, 124, "after 2s of work"), ("sleeps", sleeps, 124, "nothing of it worked for 2s"), ("ends", ends, 0, "")] {
+        let source = scratch().join(format!("without_an_end_{name}.dream"));
+        let program = source.with_extension("exe");
+        std::fs::write(&source, format!("use std.sync.Atomic\nuse std.time.seconds\n\nfn main()\n    needs Io, Alloc, Out\n    fails Cancelled\n{{\n{body}}}\n")).unwrap();
+        let built = compiler(&["build", "--no-cache", "--target=x86_64-windows", source.to_str().unwrap(), "-o", program.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{name}: {}", built.stderr);
+        let Output { status, stdout, stderr } = wine::ran_within(&mut wine::on_windows(&program), work, rest);
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert!(status.code() == Some(exit) && stderr.contains(says) && (exit != 0) == stdout.is_empty(), "{name}: {status:?} {stderr}");
+        let called = program.file_name().unwrap().to_str().unwrap().as_bytes();
+        let left = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| std::fs::read(e.path().join("cmdline")).ok());
+        assert!(!left.into_iter().any(|c| c.windows(called.len()).any(|w| w == called) && c.contains(&b'\\')), "{name} still runs");
+    }
 }
 
 #[test]
