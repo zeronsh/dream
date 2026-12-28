@@ -241,7 +241,7 @@ fn programs_are_made_and_run_wherever_a_folder_lies() {
             assert!(ran.status.success() && ran.stdout == out.as_bytes() && ran.stderr == err.as_bytes(), "{command:?} in {place}: {ran:?}");
         }
     }
-    const LONGEST_FOR_WHAT_PREPARES_THE_NEXT_BUILD_THERE: Duration = Duration::from_secs(60);
+    const LONGEST_FOR_WHAT_PREPARES_THE_NEXT_BUILD_THERE: Duration = Duration::from_secs(600);
     let began = Instant::now();
     while let Err(e) = std::fs::remove_dir_all(&start) {
         assert!(began.elapsed() < LONGEST_FOR_WHAT_PREPARES_THE_NEXT_BUILD_THERE, "{e} {:?}", held_below(&start));

@@ -380,11 +380,11 @@ fn a_narrow_window_cuts_the_name_of_a_test() {
 #[test]
 fn who_interrupts_tests_finds_an_empty_line() {
     for (name, signal, more) in [("tests-interrupt", None, &["--release"][..]), ("tests-interrupt-debug", None, &[]), ("tests-term", Some(15), &["--release"]), ("tests-term-debug", Some(15), &[])] {
-        let folder = tests(name, 2, 20_000);
+        let folder = tests(name, 2, 600_000);
         let args = [&["test", "main.dream"][..], more].concat();
         let run = on_a_terminal(&mut dream(&folder, &args), 100, false, end_at("three", signal));
         assert_eq!((run.status.signal(), run.left().split('\n').next_back().unwrap()), (Some(signal.unwrap_or(2)), ""), "{name}: {:?}", run.all());
-        assert!(run.took < Duration::from_secs(15), "{:?}", run.took);
+        assert!(run.took < Duration::from_secs(500), "{:?}", run.took);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

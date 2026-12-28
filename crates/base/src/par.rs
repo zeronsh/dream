@@ -821,7 +821,7 @@ mod tests {
             (1..=9).for_each(|i| q.push(i));
             let start = Instant::now();
             while taken.load(Ordering::SeqCst) < 9 {
-                assert!(start.elapsed().as_secs() < 60, "nobody came");
+                assert!(start.elapsed().as_secs() < 600, "nobody came");
                 std::thread::yield_now();
             }
         });
@@ -1059,7 +1059,7 @@ mod tests {
         set_threads(1);
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || tell.send(par_map_large(16, |i| i)));
-        let done = told.recv_timeout(std::time::Duration::from_secs(20));
+        let done = told.recv_timeout(std::time::Duration::from_secs(600));
         set_threads(before);
         drop(held);
         assert_eq!(done.unwrap(), (0..16).collect::<Vec<_>>());

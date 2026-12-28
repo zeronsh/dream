@@ -94,7 +94,7 @@ fn kernels_do_in_a_browser_what_they_do_in_the_interpreter() {
         std::fs::write(dir.join("made.dream"), kernels::program(from, count, Place::Page, i % 4 != 3)).unwrap();
         page::build(&dir.join("made.dream"), &dir.join("made.wasm"), if i % 2 == 0 { &["-O"] } else { &[] });
         std::fs::write(dir.join("index.html"), include_str!("../src/web/page.html").replace("NAME", "made")).unwrap();
-        page::node("services.mjs", &[&dir, &dir.join("made.expect"), Path::new("done"), Path::new("600")]);
+        page::node("services.mjs", &[&dir, &dir.join("made.expect"), Path::new("done")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

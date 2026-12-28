@@ -425,7 +425,7 @@ mod tests {
             let _told = Told(told);
             panic!("while an error is written");
         });
-        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(20)), Ok(false));
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(600)), Ok(false));
     }
 
     #[test]

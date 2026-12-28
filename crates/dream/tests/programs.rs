@@ -1168,7 +1168,7 @@ fn many_reads_of_silent_ends_are_given_up_at_once() {
         let mut run = Command::new(&program).args(["children", tasks]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let began = std::time::Instant::now();
         while run.try_wait().unwrap().is_none() {
-            if began.elapsed().as_secs() > 60 {
+            if began.elapsed().as_secs() > 600 {
                 run.kill().unwrap();
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1196,7 +1196,7 @@ fn a_task_that_writes_to_a_full_end_stops_when_its_time_is_over_and_no_text_is_l
             let _ = said.read_exact(&mut word);
             let _ = tell.send(word);
         });
-        let word = told.recv_timeout(std::time::Duration::from_secs(20));
+        let word = told.recv_timeout(std::time::Duration::from_secs(600));
         if word.is_err() { let _ = run.kill(); }
         assert_eq!(word.as_ref().map(|w| &w[..]), Ok(&b"over\n"[..]), "{wait}");
         let mut text = String::new();

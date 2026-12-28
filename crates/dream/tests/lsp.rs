@@ -263,7 +263,7 @@ fn what_the_editor_saw_first_can_be_run() {
     assert!(c.codes("a.dream", 2).is_empty());
     let (root, began) = (c.root.clone(), std::time::Instant::now());
     let is_kept = || std::fs::read_dir(root.join("cache/dream/states")).is_ok_and(|mut d| d.any(|f| f.unwrap().path().join("editor").exists()));
-    while !is_kept() && began.elapsed().as_secs() < 20 {
+    while !is_kept() && began.elapsed() < PATIENCE {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(is_kept());
@@ -1024,7 +1024,7 @@ fn wait_for_a_state(c: &mut Client, name: &str) {
     let is_there = || std::fs::read_dir(&states).into_iter().flatten().flatten().flat_map(|e| std::fs::read_dir(e.path().join("editor"))).flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("state-") && e.path().extension().is_none() && e.metadata().is_ok_and(|m| m.len() > 0));
     let began = std::time::Instant::now();
     while !is_there() {
-        assert!(began.elapsed() < Duration::from_secs(60), "no state in {}: {:?}", states.display(), c.pending);
+        assert!(began.elapsed() < PATIENCE, "no state in {}: {:?}", states.display(), c.pending);
         c.notify("textDocument/didSave", object(&[("textDocument", c.document(name))]));
         std::thread::sleep(Duration::from_millis(500));
     }

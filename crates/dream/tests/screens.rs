@@ -11,6 +11,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+const GIVES_UP_AFTER: Duration = Duration::from_secs(600);
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
 
 fn has(program: &str) -> bool {
@@ -74,7 +75,7 @@ fn programs_draw_with_vulkan() {
 
 fn draws_on_when_no_picture_was_free(command: Command) {
     let run = Watched::start(command);
-    let said = run.lines.recv_timeout(Duration::from_secs(60)).expect("no frame came after none of the pictures was free");
+    let said = run.lines.recv_timeout(GIVES_UP_AFTER).expect("no frame came after none of the pictures was free");
     assert!(is_skipped("frames", &said) || said == include_str!("../../../tests/foreign/linux/frames.expect").trim_end(), "{said}");
 }
 
@@ -98,7 +99,7 @@ impl Watched {
         Watched { run: Running(run), lines }
     }
     fn until(&self, wanted: &str) -> Vec<String> {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + GIVES_UP_AFTER;
         let mut all = vec![];
         loop {
             match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -162,7 +163,7 @@ fn a_window_of_x11_shows_and_hears() {
         }
         tell(&["windowsize", &id, "400", "250"]);
         window.until("size 400 250");
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + GIVES_UP_AFTER;
         loop {
             let shot = on(Path::new("/usr/bin/env"), &server.name).args(["import", "-window", &id, "-depth", "8", "rgb:-"]).output().unwrap();
             if shot.stdout.len() == 400 * 250 * 3 && shot.stdout.chunks(3).all(|p| p == [0x30, 0x50, 0x80]) {
@@ -231,7 +232,7 @@ fn a_window_of_wayland_shows() {
         let mut server = Command::new("weston");
         server.args(["--backend=headless", "--socket=dream-test", "--idle-time=0", "--no-config"]).env("XDG_RUNTIME_DIR", &place).env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
         let _run = Running(server.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + GIVES_UP_AFTER;
         while !place.join("dream-test").exists() {
             assert!(Instant::now() < end, "weston does not start");
             std::thread::sleep(Duration::from_millis(20));

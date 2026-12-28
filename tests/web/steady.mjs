@@ -23,7 +23,7 @@ const COUNTED = `(() => {
 await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page => {
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: COUNTED })
   await page.open(address)
-  for (const end = Date.now() + 90000; page.said.length < 5 && !page.said.some(line => line.startsWith("uncaught")) && Date.now() < end;) await new Promise(done => setTimeout(done, 20))
+  await page.heard(said => said.length >= 5)
   assert.deepEqual(page.said, ["frame 20", "frame 60", "frame 80", "frame 120", "added true"])
   const counts = await page.value("counts")
   assert.deepEqual(counts["frame 60"], counts["frame 20"])

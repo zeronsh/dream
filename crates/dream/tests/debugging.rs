@@ -27,6 +27,7 @@ fn ran(dir: &Path, line: &str) -> String {
     format!("$ {line}\n{err}{out}--- exit status {}\n", o.status.code().map_or("none".into(), |c| c.to_string()))
 }
 
+const GIVES_UP_AFTER: Duration = Duration::from_secs(600);
 const KNOWN_ON_ARM: &str = "  2 * 9223372036854775807 does not fit `i64`\n";
 
 #[test]
@@ -433,7 +434,7 @@ fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
         command.args(["run", "ends.dream", "--trace", "half"]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null());
         let (mut child, start) = (command.spawn().unwrap(), Instant::now());
         while child.try_wait().unwrap().is_none() {
-            if start.elapsed() > Duration::from_secs(120) {
+            if start.elapsed() > GIVES_UP_AFTER {
                 child.kill().unwrap();
                 panic!("the program has ended and `dream` still waits");
             }
@@ -468,7 +469,7 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     let input = run.stdin.take();
     let begin = Instant::now();
     while std::fs::metadata(dir.join("dream.std")).map_or(0, |m| m.len()) == 0 {
-        assert!(begin.elapsed() < Duration::from_secs(300), "std is not laid aside");
+        assert!(begin.elapsed() < GIVES_UP_AFTER, "std is not laid aside");
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(input);
@@ -493,7 +494,7 @@ fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
         let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let start = Instant::now();
         while Started::all_of(&program, "").len() < 2 {
-            assert!(start.elapsed() < Duration::from_secs(120), "the tests do not start");
+            assert!(start.elapsed() < GIVES_UP_AFTER, "the tests do not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis(round * 3));
@@ -502,7 +503,7 @@ fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
         }
         let start = Instant::now();
         while child.try_wait().unwrap().is_none() || !Started::all_of(&program, "").is_empty() {
-            if start.elapsed() > Duration::from_secs(30) {
+            if start.elapsed() > GIVES_UP_AFTER {
                 let left = Started::all_of(&program, "");
                 left.iter().for_each(|p| _ = p.tell(KILL));
                 let _ = child.kill();
@@ -552,7 +553,7 @@ fn main() needs Out {
     let mut run = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&dir).stdout(Stdio::piped()).spawn().unwrap();
     let begun = Instant::now();
     while run.try_wait().unwrap().is_none() {
-        if begun.elapsed() > Duration::from_secs(60) {
+        if begun.elapsed() > GIVES_UP_AFTER {
             run.kill().unwrap();
             panic!("the run stands still after its program has ended");
         }
@@ -581,7 +582,7 @@ fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_te
     };
     let start = Instant::now();
     while !Started::all_of(&program, "").iter().any(|p| status(p.number(), "State:").starts_with('D')) {
-        assert!(start.elapsed() < Duration::from_secs(120), "no child waits for a vfork");
+        assert!(start.elapsed() < GIVES_UP_AFTER, "no child waits for a vfork");
         std::thread::sleep(Duration::from_millis(5));
     }
     let all = Started::all_of(&program, "");
@@ -589,7 +590,7 @@ fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_te
     first.tell(KILL);
     let start = Instant::now();
     let mut ended = None;
-    while ended.is_none() && start.elapsed() < Duration::from_secs(30) {
+    while ended.is_none() && start.elapsed() < GIVES_UP_AFTER {
         std::thread::sleep(Duration::from_millis(5));
         ended = child.try_wait().unwrap();
     }

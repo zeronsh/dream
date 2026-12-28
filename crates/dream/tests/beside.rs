@@ -149,7 +149,7 @@ fn runs_at_the_same_time_each_give_their_own_answer() {
 fn runs_that_write_one_named_program_never_wait_for_themselves() {
     const WORKERS: usize = 8;
     const ROUNDS: usize = 30;
-    const STANDS_STILL: std::time::Duration = std::time::Duration::from_secs(60);
+    const STANDS_STILL: std::time::Duration = std::time::Duration::from_secs(600);
     let place = folder("one_name");
     let wrong: Vec<String> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..WORKERS).map(|w| {

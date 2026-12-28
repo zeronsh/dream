@@ -13,7 +13,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const ENDS_WITHIN: Duration = Duration::from_secs(10);
+const MOST_WORK: Duration = Duration::from_secs(10);
+const LONGEST_REST: Duration = Duration::from_secs(10);
+const LONGEST_WHERE_WORK_IS_NOT_SEEN: Duration = Duration::from_secs(60);
+const LOOKS_EVERY: Duration = Duration::from_millis(100);
+const TICKS_IN_A_SECOND: u64 = 100;
 
 struct Mistake {
     name: &'static str,
@@ -676,6 +680,47 @@ fn build(mistake: &Mistake, folder: Option<&Path>, to: &Path) {
     assert!(built.status.success(), "{}: {}", mistake.name, said(built));
 }
 
+struct Watched {
+    process: u32,
+    started: Instant,
+    looked: Instant,
+    ticks: u64,
+    rested: Duration,
+}
+
+impl Watched {
+    fn new(process: u32) -> Watched {
+        let now = Instant::now();
+        Watched { process, started: now, looked: now, ticks: 0, rested: Duration::ZERO }
+    }
+
+    fn work(&self) -> Option<(u64, bool)> {
+        let threads = std::fs::read_dir(format!("/proc/{}/task", self.process)).ok()?;
+        let told = threads.flatten().filter_map(|t| std::fs::read_to_string(t.path().join("stat")).ok());
+        let is_awake = told.map(|t| t.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('S'))).fold(false, |a, b| a | b);
+        let all = std::fs::read_to_string(format!("/proc/{}/stat", self.process)).ok()?;
+        let fields: Vec<&str> = all.rsplit_once(") ")?.1.split(' ').collect();
+        Some((fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?, is_awake))
+    }
+
+    fn does_not_end(&mut self) -> Option<String> {
+        let passed = self.looked.elapsed();
+        if passed < LOOKS_EVERY {
+            return None;
+        }
+        self.looked = Instant::now();
+        let Some((ticks, is_awake)) = self.work() else {
+            return (self.started.elapsed() > LONGEST_WHERE_WORK_IS_NOT_SEEN).then(|| format!("it did not end within {LONGEST_WHERE_WORK_IS_NOT_SEEN:?}"));
+        };
+        self.rested = if is_awake || ticks != self.ticks { Duration::ZERO } else { self.rested + passed.min(2 * LOOKS_EVERY) };
+        self.ticks = ticks;
+        if ticks > MOST_WORK.as_secs() * TICKS_IN_A_SECOND {
+            return Some(format!("it did not end after {MOST_WORK:?} of work"));
+        }
+        (self.rested > LONGEST_REST).then(|| format!("all of it slept for {LONGEST_REST:?}"))
+    }
+}
+
 fn failure(program: &Path, (name, seed): (&str, Option<u32>)) -> Option<String> {
     let mut run = Command::new(program);
     run.arg(name).envs(seed.map(|seed| ("DREAM_SEED", seed.to_string()))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -687,21 +732,21 @@ fn failure(program: &Path, (name, seed): (&str, Option<u32>)) -> Option<String> 
         let mut all = vec![];
         errors.read_to_end(&mut all).map(|_| String::from_utf8_lossy(&all).into_owned()).unwrap()
     });
-    let started = Instant::now();
+    let mut watched = Watched::new(run.id());
     while run.try_wait().unwrap().is_none() {
-        if started.elapsed() > ENDS_WITHIN {
+        if let Some(why) = watched.does_not_end() {
             #[cfg(unix)]
             assert!(Started::group_of(&run).tell(KILL), "{name} is not stopped");
             #[cfg(not(unix))]
             run.kill().unwrap();
             run.wait().unwrap();
-            return Some(format!("it did not end within {ENDS_WITHIN:?}"));
+            return Some(why);
         }
         std::thread::sleep(Duration::from_millis(2));
     }
     let said = reader.join().unwrap();
     let fails = said.lines().any(|l| l.strip_prefix("FAILED ") == Some(name));
-    fails.then(|| format!("after {:?}, {}:\n{said}", started.elapsed(), run.wait().unwrap()))
+    fails.then(|| format!("after {:?}, {}:\n{said}", watched.started.elapsed(), run.wait().unwrap()))
 }
 
 fn found_as_before(mistake: &Mistake, folder: &Path) -> Option<u32> {

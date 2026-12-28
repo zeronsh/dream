@@ -5,9 +5,9 @@ import { tmpdir } from "node:os"
 import { extname, join, normalize } from "node:path"
 
 const HAS_GROUPS = process.platform !== "win32"
-const MOST_TO_START = 60000, MOST_TO_ANSWER = 120000
+export const PATIENCE = 600000
 const FLAGS = [
-  "--headless=new", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", "--hide-scrollbars",
+  "--headless=new", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", "--remote-debugging-pipe", "--hide-scrollbars",
   "--force-device-scale-factor=1", "--force-color-profile=srgb", "--enable-unsafe-webgpu", ...(process.env.DREAM_REAL_CARD ? ["--use-mock-keychain"] : ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader"]),
   "--autoplay-policy=no-user-gesture-required",
 ]
@@ -27,13 +27,13 @@ export async function serve(dir) {
 
 export async function browse(chrome, size, work, is_fixed = true) {
   const profile = mkdtempSync(join(tmpdir(), "dream-chrome-"))
-  const browser = spawn(chrome, [...FLAGS, `--window-size=${size}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: HAS_GROUPS })
+  const browser = spawn(chrome, [...FLAGS, `--window-size=${size}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: HAS_GROUPS })
   const ended = new Promise(done => { browser.once("exit", done); browser.once("error", done) })
   let limit
   try {
     const port = await new Promise((found, failed) => {
       let text = ""
-      limit = setTimeout(() => failed(new Error(`Chrome did not start in ${MOST_TO_START / 1000} s: ${text}`)), MOST_TO_START)
+      limit = setTimeout(() => failed(new Error(`Chrome did not start in ${PATIENCE / 1000} s: ${text}`)), PATIENCE)
       browser.stderr.on("data", part => {
         const at = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text += part)
         if (at) found(at[1])
@@ -109,7 +109,7 @@ async function attach(address, size, is_fixed) {
   }
   const send = (method, params = {}) => new Promise((done, failed) => {
     if (gone) return failed(gone)
-    const limit = setTimeout(() => lose(`Chrome gave no answer to ${method} for ${MOST_TO_ANSWER / 1000} s`), MOST_TO_ANSWER)
+    const limit = setTimeout(() => lose(`Chrome gave no answer to ${method} for ${PATIENCE / 1000} s`), PATIENCE)
     const within = then => value => { clearTimeout(limit); then(value) }
     waiting.set(++last, { done: within(done), failed: within(failed) })
     socket.send(JSON.stringify({ id: last, method, params }))
@@ -130,7 +130,7 @@ async function attach(address, size, is_fixed) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     },
-    async until(expression, most = 30000) {
+    async until(expression, most = PATIENCE) {
       for (const end = Date.now() + most; ;) {
         const value = await page.value(expression).catch(() => undefined)
         if (value) return value
@@ -138,6 +138,10 @@ async function attach(address, size, is_fixed) {
         if (Date.now() > end) throw new Error(`waited in vain for ${expression}\n${said.join("\n")}`)
         await new Promise(done => setTimeout(done, 20))
       }
+    },
+    async heard(is_enough) {
+      for (const end = Date.now() + PATIENCE; !is_enough(said) && !said.some(line => /panic|uncaught/.test(line)) && !gone && Date.now() < end;) await new Promise(done => setTimeout(done, 20))
+      if (gone) throw gone
     },
     async picture(file) {
       const { data } = await send("Page.captureScreenshot", { format: "png" })

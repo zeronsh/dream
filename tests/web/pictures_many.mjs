@@ -17,7 +17,7 @@ const sums = spots.map(([x, y]) => sum(x, y).map((k, i) => x === 3 && i === 3 ? 
 
 await browse(chrome, "400,300", async page => {
   await page.open(address)
-  for (const end = Date.now() + 90000; !/drawn|panic|uncaught/.test(page.said.join("\n")) && Date.now() < end;) await new Promise(done => setTimeout(done, 20))
+  await page.heard(said => said.some(line => line.includes("drawn")))
   assert.equal(page.said.join("\n"), [...sums.map(row => `[${row.join(", ")}]`), "drawn"].join("\n"))
   await new Promise(done => setTimeout(done, 300))
   const shown = await page.pixels(colors.flatMap((_, band) => spots.map(([x, y]) => [(x + 0.5) / WIDE, (band + (y + 0.5) / HIGH) / colors.length])))

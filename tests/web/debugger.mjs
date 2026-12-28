@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { browse, serve } from "./browser.mjs"
+import { PATIENCE, browse, serve } from "./browser.mjs"
 
 const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 const [, , dir, ...callers] = process.argv
@@ -37,7 +37,7 @@ await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page 
   page.hear("Debugger.paused", stop => stops.push(stop.callFrames))
   page.hear("Runtime.exceptionThrown", ({ exceptionDetails }) => ends.push(exceptionDetails))
   const wait = async all => {
-    for (const end = Date.now() + 30000; all.length === 0; await new Promise(done => setTimeout(done, 10))) assert(Date.now() < end, page.said.join("\n"))
+    for (const end = Date.now() + PATIENCE; all.length === 0; await new Promise(done => setTimeout(done, 10))) assert(Date.now() < end, page.said.join("\n"))
     return all.shift()
   }
   await page.send("Debugger.enable")

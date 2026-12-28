@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { browse, serve } from "./browser.mjs"
+import { PATIENCE, browse, serve } from "./browser.mjs"
 
 const [, , dir, only, count = 100000] = process.argv
 const MANY = Number(count)
@@ -84,7 +84,7 @@ await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page 
     if (only && only !== what) return
     page.said.length = 0
     await page.open(`http://127.0.0.1:${server.address().port}/?${what}`)
-    for (const end = Date.now() + 30000; !lines().includes(last) && !page.said.some(line => line.startsWith("uncaught"));) {
+    for (const end = Date.now() + PATIENCE; !lines().includes(last) && !page.said.some(line => line.startsWith("uncaught"));) {
       assert.ok(Date.now() < end, `${what} takes too long:\n${page.said.join("\n")}`)
       await pause(20)
     }

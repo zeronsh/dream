@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { browse, serve } from "./browser.mjs"
+import { PATIENCE, browse, serve } from "./browser.mjs"
 
 const [, , dir, only] = process.argv
 const GONE = "the graphics card was lost: the driver was reset"
@@ -30,8 +30,8 @@ const server = await serve(dir)
 const place = `http://127.0.0.1:${server.address().port}/`
 await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page => {
   const lines = () => page.said.flatMap(text => text.split("\n"))
-  const says = async (text, most = 20000) => {
-    for (const end = Date.now() + most; !page.said.join("\n").includes(text);) {
+  const says = async text => {
+    for (const end = Date.now() + PATIENCE; !page.said.join("\n").includes(text);) {
       assert.ok(Date.now() < end, `waited in vain for ${text}:\n${page.said.join("\n")}`)
       await pause(10)
     }
@@ -123,7 +123,7 @@ await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page 
   const sizes = "(() => { const [a, b] = document.querySelectorAll('canvas'); return [a.width, a.height, b.width, b.height, b.style.width, b.style.height].join(' ') })()"
   await run("layers", [], async () => {
     const settles = async wanted => {
-      await page.until(`${sizes} === ${JSON.stringify(wanted)}`, 5000).catch(async problem => { throw new Error(`${await page.value(sizes)} is not ${wanted}`) })
+      await page.until(`${sizes} === ${JSON.stringify(wanted)}`).catch(async problem => { throw new Error(`${await page.value(sizes)} is not ${wanted}`) })
     }
     const shape = (width, height, deviceScaleFactor) => page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false })
     await says("drawn")

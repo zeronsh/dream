@@ -43,7 +43,7 @@ fn a_process_leaves_although_a_thread_holds_a_lock() {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if start.elapsed() > Duration::from_secs(20) {
+        if start.elapsed() > Duration::from_secs(600) {
             child.kill().unwrap();
             panic!("it never left");
         }

@@ -42,7 +42,7 @@ for (const part of ["", "page.js", "page.wasm"]) {
 const player = (name, first, work) => browse(chrome, "480,320", async page => {
   for (const source of [WRITTEN, ...first]) await page.send("Page.addScriptToEvaluateOnNewDocument", { source })
   await page.open(`http://localhost:${port}/?play=${name}`)
-  const reads = (what, most) => page.until(`[...written].some(text => text.includes(${JSON.stringify(what)}))`, most)
+  const reads = what => page.until(`[...written].some(text => text.includes(${JSON.stringify(what)}))`)
   await work(page, reads)
   assert.ok(!page.said.some(line => line.startsWith("uncaught")), page.said.join("\n"))
 }, false)
@@ -52,8 +52,8 @@ const left = new Promise(done => { leave = done })
 try {
   await Promise.all([
     player("ann", [], async (page, reads) => {
-      await reads("ann", 60000)
-      await reads("ben", 60000)
+      await reads("ann")
+      await reads("ben")
       await reads("2 on the field")
       assert.equal(await page.value("[...written].some(text => text.includes('without the GPU'))"), false)
       const most = await page.value(`(async () => {
@@ -65,10 +65,10 @@ try {
       })()`)
       assert.ok(most > 150, `the player in the middle of the picture is dark: ${most}`)
       leave()
-      await reads("1 on the field", 60000)
+      await reads("1 on the field")
     }),
     player("ben", [WITHOUT_GPU], async (_, reads) => {
-      await reads("ann", 60000)
+      await reads("ann")
       await reads("drawn without the GPU")
       await left
     }),

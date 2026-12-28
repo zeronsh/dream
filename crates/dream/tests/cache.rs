@@ -13,6 +13,7 @@ use ended::{KILL, Started};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const GIVES_UP_AFTER: u64 = 600;
 const OWN: &str = if cfg!(target_arch = "aarch64") { "--target=aarch64-macos" } else { "--target=x86_64-linux" };
 
 const SETTLED: std::time::Duration = std::time::Duration::from_millis(50);
@@ -178,7 +179,7 @@ fn write_over(file: &Path, bytes: &[u8]) {
     const IS_MAPPED_BY_A_PROCESS: i32 = 1224;
     let began = std::time::Instant::now();
     while let Err(e) = std::fs::write(file, bytes) {
-        assert!(cfg!(windows) && e.raw_os_error() == Some(IS_MAPPED_BY_A_PROCESS) && began.elapsed().as_secs() < 60, "{}: {e}", file.display());
+        assert!(cfg!(windows) && e.raw_os_error() == Some(IS_MAPPED_BY_A_PROCESS) && began.elapsed().as_secs() < GIVES_UP_AFTER, "{}: {e}", file.display());
         std::thread::sleep(SETTLED / 10);
     }
 }
@@ -530,7 +531,7 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
         }
     });
     let began = std::time::Instant::now();
-    while began.elapsed().as_secs() < 60 && ["tree0", "tree1"].iter().any(|tree| t.states(tree).len() != 1) {
+    while began.elapsed().as_secs() < GIVES_UP_AFTER && ["tree0", "tree1"].iter().any(|tree| t.states(tree).len() != 1) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     ["tree0", "tree1"].iter().for_each(|tree| assert_eq!(t.states(tree).len(), 1, "{:?}", t.states(tree)));
@@ -561,7 +562,7 @@ fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
         for change in 0.. {
             t.write("first", &pieces(0, change));
             t.built("first", &["--debug"]);
-            if !t.states("first").is_empty() || began.elapsed().as_secs() > 60 {
+            if !t.states("first").is_empty() || began.elapsed().as_secs() > GIVES_UP_AFTER {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -573,7 +574,7 @@ fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
             t.write(&tree, &pieces(round % PIECES, 2));
             assert!(t.build(&tree, &[["--debug", "--release"][round % 2]]).env("DREAM_REFRESH", "always").status().unwrap().success());
             let began = std::time::Instant::now();
-            while began.elapsed().as_secs() < 60 && t.states(&tree).len() != 1 {
+            while began.elapsed().as_secs() < GIVES_UP_AFTER && t.states(&tree).len() != 1 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }

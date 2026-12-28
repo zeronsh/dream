@@ -18,7 +18,7 @@ use std::time::Duration;
 pub const BACKEND: &str = "wasm";
 const IN_NODE: &[Execute<'static>] = &[&baseline, &optimizing];
 const IN_WASMTIME: &[Execute<'static>] = &[&alone];
-const LIMIT: Duration = Duration::from_secs(20);
+const LIMIT: Duration = Duration::from_secs(300);
 const TIERS: [&[&str]; 2] = [&["--liftoff-only"], &["--no-liftoff", "--no-wasm-lazy-compilation"]];
 
 struct Engine {

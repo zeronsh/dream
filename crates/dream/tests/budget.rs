@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 mod instructions;
 #[path = "common/measured.rs"]
 mod measured;
+#[path = "common/skipped.rs"]
+mod told;
 #[path = "common/taken.rs"]
 mod taken;
 #[path = "common/states.rs"]
@@ -484,15 +486,47 @@ fn pages_touched(compiler: &mut Command) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
+fn whole_pages_are_at_hand() -> bool {
+    const LENGTH: usize = 256 << 20;
+    const SMALL: usize = 4096;
+    unsafe extern "C" {
+        fn mmap(at: *mut u8, length: usize, may: i32, how: i32, file: i32, from: i64) -> *mut u8;
+        fn munmap(at: *mut u8, length: usize) -> i32;
+        fn madvise(at: *mut u8, length: usize, advice: i32) -> i32;
+        fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
+    }
+    let met = || {
+        let mut usage = [0i64; 18];
+        assert!(unsafe { getrusage(1, &mut usage) } == 0);
+        usage[8]
+    };
+    let memory = unsafe { mmap(std::ptr::null_mut(), LENGTH, 3, 0x22, -1, 0) };
+    assert!(memory as isize != -1, "no memory");
+    let before = unsafe {
+        madvise(memory, LENGTH, 14);
+        met()
+    };
+    (0..LENGTH).step_by(SMALL).for_each(|at| unsafe { memory.add(at).write_volatile(1) });
+    let faults = met() - before;
+    unsafe { munmap(memory, LENGTH) };
+    faults < (LENGTH / SMALL / 32) as i64
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
     const ALLOWED: u64 = 3_400;
+    const TRIES: usize = 40;
     compiler();
     let directory = compiler().place().join("fresh");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("main.dream"), many_functions(8000)).unwrap();
-    let least = (0..5).map(|_| pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--no-cache", "-j8", "-o", "program", "main.dream"]).current_dir(&directory))).min().unwrap();
+    let tries = (0..TRIES).filter(|_| whole_pages_are_at_hand()).take(5);
+    let least = tries.map(|_| pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--no-cache", "-j8", "-o", "program", "main.dream"]).current_dir(&directory))).min();
+    let Some(least) = least else {
+        return told::skipped("memory that is read before it is written", "the system has no pages of 2 MB left, and with small ones every page is met one by one");
+    };
     println!("{least} of {ALLOWED}");
     assert!(least < ALLOWED, "a build with eight threads meets {least} pages one by one, more than {ALLOWED}: memory that is read before it is written is a page of zeros that each write copies, and all that lies beside it");
 }
