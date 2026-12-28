@@ -236,7 +236,7 @@ impl<'a> Checker<'a> {
         let shows_cells = k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_)) && (k & props::LINKS != 0 || k & props::REFS != 0 && Builder { p: self.p, props: &mut self.s.props }.has_cells_with_views(op.ty));
         let shows_owners = k & props::LINKS == 0 && matches!(op.ty.kind(), TyKind::Slice(x) | TyKind::View(x) if self.props(x) & (props::O | props::VIEWS_OWNED) == props::O);
         let views = match shows_cells {
-            true if shows_owners => op.val.top,
+            true if shows_owners => self.owners_shown_by(op.val),
             true => op.val.views(&mut self.s.sets),
             false => Set::EMPTY,
         };
@@ -258,6 +258,15 @@ impl<'a> Checker<'a> {
             }
         }
         homes
+    }
+    fn owners_shown_by(&mut self, v: Val) -> Set {
+        let tokens = &self.s.tokens;
+        let named: Vec<LocalId> = self.s.sets.get(v.top).iter().filter_map(|t| match tokens.all[*t as usize] {
+            Token::Param { local, slot } if slot as usize == flow::TOP => Some(local),
+            _ => None,
+        }).collect();
+        let behind = self.s.sets.filter(v.deep, |t| matches!(tokens.all[t as usize], Token::Param { local, slot } if slot as usize == flow::DEEP && named.contains(&local)));
+        self.union(v.top, behind)
     }
     fn is_a_cell_of_something_generic(&mut self, t: Ty) -> bool {
         !matches!(t.kind(), TyKind::View(_)) && self.is_shared(t) && matches!(crate::shared::storable(self.p, self.props_for(t), t).kind(), TyKind::Tuple(ts) if ts.iter().all(|t| matches!(t.kind(), TyKind::Param(..))))

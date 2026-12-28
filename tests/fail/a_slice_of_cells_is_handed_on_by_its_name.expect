@@ -1,0 +1,94 @@
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:10:78
+   |
+10 | fn t1(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(c, own) }
+   |                                                                              ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:11:55
+   |
+11 | fn t2(c: [Ref<str>] from Alloc, s: str) needs Alloc { low(c, "{s} text") }
+   |                                                       ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:12:74
+   |
+12 | fn t3(c: [Ref<str>], s: str) needs Alloc { provide Alloc = Arena(1.kib); low(c, "{s} text") }
+   |                                                                          ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:13:89
+   |
+13 | fn t4(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); let d = c; low(d, own) }
+   |                                                                                         ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:14:83
+   |
+14 | fn t5(c: view [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(c, own) }
+   |                                                                                   ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own[0]` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:15:80
+   |
+15 | fn t6(c: [Ref<str>], s: str) needs Alloc { let own = ["{s} text".to_string()]; low(c, own[0]) }
+   |                                                                                ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:16:85
+   |
+16 | fn t7(c: [Ref<str>] from s, s: str) needs Alloc { let own = "{s} text".to_string(); lowg(c, own) }
+   |                                                                                     ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:17:44
+   |
+17 | fn t8(c: [Ref<str>], s: str) needs Alloc { low(c, s.to_string()) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `e` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:18:95
+   |
+18 | fn t9(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); let f = |e: str| low(c, e); f(own) }
+   |                                                                                               ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `e` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or make `f` a function that takes what it fills as well, with `from e` after the type of that
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:19:79
+   |
+19 | fn t10(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(if s.len > 1 { c } else { c[1..] }, own) }
+   |                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:20:81
+   |
+20 | fn t11(c: [[Ref<str>]], s: str) needs Alloc { let own = "{s} text".to_string(); low2(c, own) }
+   |                                                                                 ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_slice_of_cells_is_handed_on_by_its_name.dream:21:82
+   |
+21 | fn t12(c: S<[Ref<str>]>, s: str) needs Alloc { let own = "{s} text".to_string(); low(c.x, own) }
+   |                                                                                  ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+12 errors; `dream explain E0520` tells more

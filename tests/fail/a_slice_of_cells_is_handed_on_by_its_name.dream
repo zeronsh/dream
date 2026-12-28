@@ -1,0 +1,22 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct S<T> { x: T }
+
+fn low(c: [Ref<str>] from e, e: str) { c[0].set(e) }
+fn low2(c: [[Ref<str>]] from e, e: str) { c[0][0].set(e) }
+fn lowg<T: Copy>(c: [Ref<T>] from e, e: T) { c[0].set(e) }
+
+fn t1(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(c, own) }
+fn t2(c: [Ref<str>] from Alloc, s: str) needs Alloc { low(c, "{s} text") }
+fn t3(c: [Ref<str>], s: str) needs Alloc { provide Alloc = Arena(1.kib); low(c, "{s} text") }
+fn t4(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); let d = c; low(d, own) }
+fn t5(c: view [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(c, own) }
+fn t6(c: [Ref<str>], s: str) needs Alloc { let own = ["{s} text".to_string()]; low(c, own[0]) }
+fn t7(c: [Ref<str>] from s, s: str) needs Alloc { let own = "{s} text".to_string(); lowg(c, own) }
+fn t8(c: [Ref<str>], s: str) needs Alloc { low(c, s.to_string()) }
+fn t9(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); let f = |e: str| low(c, e); f(own) }
+fn t10(c: [Ref<str>], s: str) needs Alloc { let own = "{s} text".to_string(); low(if s.len > 1 { c } else { c[1..] }, own) }
+fn t11(c: [[Ref<str>]], s: str) needs Alloc { let own = "{s} text".to_string(); low2(c, own) }
+fn t12(c: S<[Ref<str>]>, s: str) needs Alloc { let own = "{s} text".to_string(); low(c.x, own) }
+fn main() {}
