@@ -2236,6 +2236,28 @@ fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
 }
 
 #[test]
+fn a_mistake_that_is_hidden_behind_another_stops_no_compiler() {
+    let dir = fresh("edits-hidden-mistake");
+    let field = "    run: move fn(str) -> i64 needs Out\n";
+    let whole = format!("struct Command {{\n    name: str\n{field}}}\nfn hello(who: str) -> i64 needs Out {{ 0 }}\nfn greeter(move text: String) -> move fn(str) -> i64 needs Out\n    needs Alloc\n{{\n    move |who| text.len as i64\n}}\nconst COMMANDS: [Command; 3] = [\n    Command {{ name: \"hello\", run: hello }},\n    Command {{ name: \"bye\", run: hello }},\n    Command {{ name: \"greet\", run: greeter(\"good day\".to_string()) }}\n]\nfn run(name: str) -> Option<i64> {{ None }}\nfn main() needs Out {{ Out.println(\"{{COMMANDS.len}} {{run(COMMANDS[0].name) == None}}\") }}\n");
+    let twice = whole.replace(field, &field.repeat(2));
+    let hidden = twice.replace("Option<i64>", "Option>i64>");
+    for how in [MODES[0], MODES[2]] {
+        for (step, (text, code)) in [(&hidden, "E0010"), (&whole, ""), (&hidden, "E0010"), (&twice, "E01")].into_iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let cache = format!("--cache=store{}", how.len());
+            for cache in ["--no-cache", &cache] {
+                let run = command(&COMPILER, &dir, how).args(["main.dream", cache, "-o", "program"].iter().take(if how == MODES[2] { 2 } else { 4 })).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+                let told = String::from_utf8(run.stderr).unwrap();
+                assert!(run.status.code() == Some(!code.is_empty() as i32) && told.contains(code), "{how:?}, step {step}, {cache}\n{text}\n{told}");
+            }
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_file_that_is_saved_without_a_change_gives_the_same_warnings() {
     let dir = fresh("edits-saved-again");
     let sources = vec![("main.dream".into(), "fn first<U>(move a: Iter<U>, move b: Iter<U>) -> Iter<U> from (a, b) {\n    for x in a { yield x }\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let l = [\"ab\", \"abc\"]\n    for t in first(l.iter(), l.iter().map(|n| \"{n}!\")) { Out.print(\"[{t}]\") }\n    let kept = l[0].clone_it()\n    Out.println(kept)\n}\n\nimpl str {\n    @noinline\n    fn clone_it(self) -> str needs Alloc { \"{self}?\" }\n}\n".to_owned())];
