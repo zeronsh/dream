@@ -1,0 +1,103 @@
+use std.alloc.Heap
+
+trait Tells: Owned {
+    type Piece: Owned
+
+    fn run(self, say: fn(move Self.Piece))
+        needs Alloc
+}
+
+struct Q { a: String }
+
+fn ask(a: String, say: fn(move String))
+    needs Alloc
+{
+    say(a.clone())
+}
+
+impl Tells for Q {
+    type Piece = String
+
+    fn run(self, say: fn(move String))
+        needs Alloc
+    {
+        ask(self.a, say)
+    }
+}
+
+fn keeps<T: Tells>(q: T, mut kept: Option<T.Piece>) {
+    provide Alloc = Heap {}
+    q.run(|move p| { kept = Some(move p) })
+}
+
+fn keeps_of_the_type(q: Q, mut kept: Option<String>) {
+    provide Alloc = Heap {}
+    q.run(|move p| { kept = Some(move p) })
+}
+
+trait Lends {
+    type Piece
+
+    fn run(self, say: fn(Self.Piece) -> bool)
+        needs Alloc
+}
+
+fn lends(a: String, say: fn(str) -> bool)
+    needs Alloc
+{
+    let own: String = "{a}, lent"
+    _ = say(own)
+}
+
+fn lends_any<T>(all: [T], say: fn(T) -> bool) { for x in all { _ = say(x) } }
+
+struct Lent { a: String }
+
+impl Lends for Lent {
+    type Piece = str
+
+    fn run(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        lends(self.a, say)
+    }
+}
+
+struct AsClosure { a: String }
+
+impl Lends for AsClosure {
+    type Piece = str
+
+    fn run(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        lends(self.a, |p| say(p))
+    }
+}
+
+struct OfItself { a: String }
+
+impl Lends for OfItself {
+    type Piece = str
+
+    fn run(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        lends_any([self.a.as_str()], say)
+    }
+}
+
+struct OfItsOwn { a: String }
+
+impl Lends for OfItsOwn {
+    type Piece = str
+
+    fn run(self, say: fn(str) -> bool)
+        needs Alloc
+    {
+        let own: String = "{self.a}, lent"
+        lends_any([own.as_str()], say)
+    }
+}
+
+fn main() {}

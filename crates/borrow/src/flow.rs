@@ -525,22 +525,33 @@ impl Builder<'_> {
         args.extend_from_slice(b.trait_.args);
         for (_, m) in &t.methods {
             let Some(sig) = self.p.fns.get(m) else { continue };
-            let makes = self.shape_as_given(cx, sig.ret, &args).generics();
-            let mut from = Need { ambient: !sig.needs.is_empty() || self.needs_alloc(sig), ..Need::default() };
-            for q in &sig.params {
-                let s = self.shape_as_given(cx, q.ty, &args);
-                from.explicit |= s.explicit != 0;
-                from.asked |= s.explicit != 0;
-                from.callbacks |= takes_callbacks(self.p, q.ty, args.len());
-                from.generics |= s.generics();
-            }
-            if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
-                cx.producers.push(Producer { makes, from });
+            let handed = sig.params.iter().filter_map(|q| callback_type(q.ty, &sig.generics)).flat_map(|ft| ft.params.iter().map(|q| q.1));
+            let handed = handed.fold(0, |a, t| a | self.shape_as_given(cx, t, &args).generics());
+            let makes = [sig.ret].iter().chain(&sig.fails).fold(0, |a, t| a | self.shape_as_given(cx, *t, &args).generics());
+            let ambient = !sig.needs.is_empty() || self.needs_alloc(sig);
+            for (makes, by_callbacks) in [(makes, true), (handed, false)] {
+                let mut from = Need { ambient, ..Need::default() };
+                for q in &sig.params {
+                    if !by_callbacks && callback_type(q.ty, &sig.generics).is_some_and(|ft| self.only_takes(cx, ft, &args)) {
+                        continue;
+                    }
+                    let s = self.shape_as_given(cx, q.ty, &args);
+                    from.explicit |= s.explicit != 0;
+                    from.asked |= s.explicit != 0;
+                    from.callbacks |= takes_callbacks(self.p, q.ty, args.len());
+                    from.generics |= s.generics();
+                }
+                if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
+                    cx.producers.push(Producer { makes, from });
+                }
             }
             self.producers_of_shown(cx, sig, &args);
             self.producers_of_filled(cx, sig, &args);
             self.producers_of_what_is_put_in(cx, sig, &args, stated);
         }
+    }
+    fn only_takes(&mut self, cx: &Context, ft: &FnTy, args: &[Ty]) -> bool {
+        [ft.ret].iter().chain(ft.fails).map(|t| self.shape_as_given(cx, *t, args)).all(|s| s.explicit == 0 && s.generics() == 0)
     }
     fn producers_of_what_is_put_in(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty], stated: &[Bound]) {
         let names = |t: Ty, i: usize| t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i));
@@ -1768,6 +1779,9 @@ fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
         TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
         _ => false,
     })
+}
+pub fn lent_by(ft: &FnTy) -> u64 {
+    ft.params.iter().enumerate().take(64).filter(|(_, q)| q.0 == Mode::Read).fold(0, |a, (j, _)| a | 1 << j)
 }
 fn types_of_callback(ft: &FnTy) -> impl Iterator<Item = Ty> {
     ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied())

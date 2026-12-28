@@ -780,6 +780,15 @@ impl<'a> Checker<'a> {
         let d = self.lead_to_a_silent_type(d, t, true);
         self.report(d);
     }
+    pub fn report_handed_on(&mut self, callee: Callee, given: ExprId, ft: &FnTy, j: usize) {
+        let by = match callee {
+            Callee::Fn { def, .. } => format!("`{}`", self.p.defs[def].name),
+            _ => "this call".to_string(),
+        };
+        let t = self.p.ty_str(ft.params[j].1);
+        let d = Diag::error("E0504", self.span(given), format!("{by} may lend this callback a `{t}` that ends with the call, and the trait lets its callers keep what the callback is lent"));
+        self.report(d.note("the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`"));
+    }
     pub fn report_lost_capture(&mut self, l: LocalId, span: Span) {
         let name = self.root_text(l.0);
         let d = Diag::error("E0508", span, format!("this block takes `{name}`, which is linear, but it may never run")).label(self.b.locals[l].span, "must be finished on every path");

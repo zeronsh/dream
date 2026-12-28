@@ -1,0 +1,151 @@
+use std.alloc.Heap
+
+@derive(Clone, Eq)
+enum Trouble { NoAddress, Said(String) }
+
+trait Asks: Owned + Clone {
+    type Piece: Owned + Clone
+    type Bad: Owned + Clone
+
+    fn run(mut self, say: fn(Self.Piece) -> bool)
+        needs Alloc
+        fails Self.Bad
+
+    fn last(mut self, say: fn(Self.Piece) -> bool) -> Self.Bad
+        needs Alloc
+
+    fn both(mut self, say: fn(Self.Piece) -> bool) -> Self.Piece
+        needs Alloc
+        fails Self.Bad
+
+    fn maybe(mut self, say: fn(Self.Piece) -> bool) -> (Self.Piece, usize)
+        needs Alloc
+        fails Option<Self.Bad>
+
+    fn gives(mut self, say: fn(Self.Piece) -> Self.Piece)
+        needs Alloc
+        fails (Self.Bad, usize)
+}
+
+fn ask(a: str, say: fn(String) -> bool)
+    needs Alloc
+    fails Trouble
+{
+    if a.len == 0 { fail NoAddress }
+    if !say(a.to_string()) { fail Said("nobody listens to {a}") }
+}
+
+@derive(Clone)
+struct Phone { number: String }
+
+impl Asks for Phone {
+    type Piece = String
+    type Bad = Trouble
+
+    fn run(mut self, say: fn(String) -> bool)
+        needs Alloc
+        fails Trouble
+    {
+        ask(self.number, say)?
+    }
+
+    fn last(mut self, say: fn(String) -> bool) -> Trouble
+        needs Alloc
+    {
+        match try ask(self.number, say) { Ok(_) => NoAddress, Err(bad) => bad }
+    }
+
+    fn both(mut self, say: fn(String) -> bool) -> String
+        needs Alloc
+        fails Trouble
+    {
+        ask(self.number, say)?
+        "asked {self.number}"
+    }
+
+    fn maybe(mut self, say: fn(String) -> bool) -> (String, usize)
+        needs Alloc
+        fails Option<Trouble>
+    {
+        if try ask(self.number, |s| say(s)) is Err(bad) { fail Some(move bad) }
+        (self.number.clone(), 1)
+    }
+
+    fn gives(mut self, say: fn(String) -> String)
+        needs Alloc
+        fails (Trouble, usize)
+    {
+        fail (Said(say(self.number.clone())), 7)
+    }
+}
+
+fn through<T: Asks>(mut t: T, say: fn(T.Piece) -> bool) -> T.Piece
+    needs Alloc
+    fails T.Bad
+{
+    t.run(say)?
+    t.both(say)?
+}
+
+trait Tells: Owned {
+    type Piece: Owned
+
+    fn each(self, say: fn(Self.Piece) -> bool) -> usize
+        needs Alloc
+
+    fn hands(self, say: fn(move Self.Piece))
+        needs Alloc
+}
+
+struct Words { all: Vec<String> }
+
+impl Tells for Words {
+    type Piece = String
+
+    fn each(self, say: fn(String) -> bool) -> usize
+        needs Alloc
+    {
+        var n = 0usize
+        for w in self.all { if say("<{w}>".to_string()) { n += 1 } }
+        n
+    }
+
+    fn hands(self, say: fn(move String))
+        needs Alloc
+    {
+        for w in self.all { say(w.clone()) }
+    }
+}
+
+fn kept<T: Tells>(t: T) -> Vec<T.Piece>
+    needs Alloc
+{
+    var all: Vec<T.Piece> = []
+    t.hands(|move p| all.push(move p))
+    all
+}
+
+fn shown(bad: Trouble) -> String
+    needs Alloc
+{
+    match bad { NoAddress => "no address", Said(s) => s.clone() }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var q = Phone { number: "one two three four five six seven" }
+    if try q.run(|s| s.len > 90) is Err(bad) { Out.println(shown(bad)) }
+    Out.println(shown(q.last(|s| s.len > 90)))
+    if try q.both(|s| s.len > 9) is Ok(s) { Out.println(s) }
+    if try q.maybe(|s| s.len > 90) is Err(Some(bad)) { Out.println(shown(bad)) }
+    if try q.gives(|s| "{s}, {s.len}") is Err((bad, n)) { Out.println("{shown(bad)} {n}") }
+    if try through(mut q, |s| s.len > 9) is Ok(s) { Out.println(s) }
+    if try through(mut q, |s| s.len > 90) is Err(bad) { Out.println(shown(bad)) }
+    var empty = Phone { number: "" }
+    if try through(mut empty, |s| s.len > 9) is Err(bad) { Out.println(shown(bad)) }
+    let words = Words { all: ["a word that is long enough for a block", "b"] }
+    Out.println("{words.each(|p| p.len > 5)}")
+    for w in kept(words) { Out.println(w) }
+}

@@ -1,0 +1,21 @@
+error[E0504]: the callback's argument would point into `lent`, which ends here
+  --> tests/fail/an_error_of_a_trait_holds_what_a_callback_was_lent.dream:23:16
+   |
+22 |         let lent: String = "{self.a}, lent"
+   |             ---- local variable
+23 |         if say(lent) { fail At(lent) }
+   |                ^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the error would point into `lent`, which ends here
+  --> tests/fail/an_error_of_a_trait_holds_what_a_callback_was_lent.dream:23:29
+   |
+22 |         let lent: String = "{self.a}, lent"
+   |             ---- local variable
+23 |         if say(lent) { fail At(lent) }
+   |                             ^^^^^^^^
+   |                                |
+   |                                borrowed here
+   = an error outlives the function, so it owns what it tells: declare `At(String)` and fill it with a copy (`.to_string()`)
+
+2 errors; `dream explain E0504` tells more

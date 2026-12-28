@@ -278,6 +278,18 @@ fn what_a_trait_fills_lives_as_long_as_what_it_puts_in() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_a_method_fails_with_is_judged_like_what_it_gives() {
+    part_of_a_table("failing_methods", 12);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_method_lends_a_callback_lives_as_long_as_its_callers_may_keep_it() {
+    part_of_a_table("lent_by_methods", 30);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);

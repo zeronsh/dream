@@ -1435,6 +1435,7 @@ impl<'a> Checker<'a> {
             self.check_callback_arguments(f, first);
             self.note_lent_to_callback(f, first);
         }
+        self.check_callbacks_handed_on(callee, contract, sig, targs, first);
         if let Callee::Service { service, .. } = callee {
             self.service_views(service);
         }
@@ -1853,6 +1854,44 @@ impl<'a> Checker<'a> {
         d.is_some() && self.p.defs[d].name == Symbol::intern("next") && self.p.lang.items.get(&sym::ITER) == Some(&self.p.defs[d].parent)
     }
 
+    fn promised_to(&self, local: LocalId) -> Option<(Callback, &'static FnTy)> {
+        let cb = self.flow?.callbacks.get(self.param_index(local)?)?.clone()?;
+        let ft = flow::callback_type(self.b.locals[local].ty, self.sig.map_or(&Generics::default(), |s| &s.generics))?;
+        Some((cb, ft))
+    }
+    fn not_to_be_lent(&mut self, set: Set, slot: usize, mask: Sources) -> Option<u32> {
+        let sure = if self.checks_contract && slot != OWNED { mask & !ALLOC } else { mask };
+        self.first_forbidden(set, mask, false).or_else(|| self.first_forbidden(set, sure, false))
+    }
+    fn check_callbacks_handed_on(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize) {
+        if !self.reach || !self.checks_contract {
+            return;
+        }
+        for (i, theirs) in contract.callbacks.iter().enumerate() {
+            let (Some(theirs), Some(op)) = (theirs, self.pending.get(first + i).copied().filter(|op| op.poison == 0 && self.closure_in(op.expr).is_none())) else { continue };
+            let held = [op.val.top, op.val.deep].map(|s| self.s.sets.get(s).to_vec()).concat();
+            let mut own: Vec<LocalId> = held.iter().filter_map(|t| if let Token::Param { local, .. } = self.s.tokens.all[*t as usize] { Some(local) } else { None }).collect();
+            own.dedup();
+            for local in own {
+                let Some((mine, ft)) = self.promised_to(local) else { continue };
+                for (j, (m, a)) in ft.params.iter().zip(&mine.params).enumerate() {
+                    let k = self.props(m.1);
+                    let Some(lent) = theirs.params.get(j) else { continue };
+                    for (slot, _) in [(TOP, props::V0), (DEEP, props::V1)].into_iter().filter(|x| k & x.1 != 0 && a.explicit >> x.0 & 1 == 0) {
+                        if lent.explicit >> slot & 1 != 0 {
+                            return self.report_handed_on(callee, op.expr, ft, j);
+                        }
+                        let needs = self.handed_over(callee, sig);
+                        let site = self.site(callee, contract, needs, targs, first, false, false, false);
+                        let all = self.gather_all(&lent.from, m.1, &site, false);
+                        if let Some(t) = self.not_to_be_lent(if slot == TOP { all.top } else { all.deep }, slot, a.from[slot]) {
+                            return self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
+                        }
+                    }
+                }
+            }
+        }
+    }
     fn check_callback_arguments(&mut self, f: ExprId, first: usize) {
         if !self.reach {
             return;
@@ -1861,8 +1900,8 @@ impl<'a> Checker<'a> {
         if matches!(self.b.locals[l].ty.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Address && ft.params.iter().all(|q| q.0 != Mode::Mut)) {
             return;
         }
-        let (Some(p), Some(flow)) = (self.param_index(l), self.flow) else { return };
-        let Some(Some(cb)) = flow.callbacks.get(p) else { return };
+        let Some((cb, ft)) = self.promised_to(l) else { return };
+        let lent = flow::lent_by(ft);
         for (j, a) in cb.params.iter().enumerate() {
             let Some(op) = self.pending.get(first + j).copied().filter(|op| op.poison == 0) else { continue };
             let mut all = [OWNED, TOP, DEEP].map(|slot| self.slot(&op, slot, false, false));
@@ -1872,8 +1911,9 @@ impl<'a> Checker<'a> {
                 all[OWNED] = if k & props::O != 0 { self.union(all[OWNED], behind) } else { all[OWNED] };
                 all[slot] = Set::EMPTY;
             }
-            for (slot, set) in all.into_iter().enumerate() {
-                if a.explicit >> slot & 1 == 0 && let Some(t) = self.first_forbidden(set, a.from[slot], false) {
+            let stays = lent >> j & 1 != 0 && k & (props::COPIED_OWNERS | props::SHARED | props::VIEWS_OWNED) == 0;
+            for (slot, set) in all.into_iter().enumerate().filter(|x| !stays || x.0 != OWNED) {
+                if a.explicit >> slot & 1 == 0 && let Some(t) = self.not_to_be_lent(set, slot, a.from[slot]) {
                     self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
                 }
             }

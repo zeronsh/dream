@@ -1,0 +1,51 @@
+error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:30:22
+   |
+29 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+30 |     q.run(|move p| { kept = Some(move p) })
+   |                      ^^^^^^^^^^^^^^^^^^^
+   = fill `kept` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:35:22
+   |
+34 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+35 |     q.run(|move p| { kept = Some(move p) })
+   |                      ^^^^^^^^^^^^^^^^^^^
+   = fill `kept` outside the `provide` block, or build a local value and copy the result
+
+error[E0504]: `lends` may lend this callback a `str` that ends with the call, and the trait lets its callers keep what the callback is lent
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:62:23
+   |
+62 |         lends(self.a, say)
+   |                       ^^^
+   = the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`
+
+error[E0504]: the callback's argument would keep a view of `p`, which only lives during this call of the closure
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:74:31
+   |
+74 |         lends(self.a, |p| say(p))
+   |                               ^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the callback's argument would hand out what belongs to `self`
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:86:38
+   |
+86 |         lends_any([self.a.as_str()], say)
+   |                                      ^^^
+   = no `from` in the signature allows it: hand out a copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+  --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:99:35
+   |
+98 |         let own: String = "{self.a}, lent"
+   |             --- local variable
+99 |         lends_any([own.as_str()], say)
+   |                    ---            ^^^
+   |                    |
+   |                    borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+6 errors; `dream explain E0505` tells more

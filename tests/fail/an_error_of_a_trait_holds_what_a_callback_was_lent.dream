@@ -1,0 +1,34 @@
+trait Asks {
+    type Piece
+    type Bad
+
+    fn run(self, say: fn(Self.Piece) -> bool)
+        needs Alloc
+        fails Self.Bad
+}
+
+enum Trouble { No, At(str) }
+
+struct Q { a: String }
+
+impl Asks for Q {
+    type Piece = str
+    type Bad = Trouble
+
+    fn run(self, say: fn(str) -> bool)
+        needs Alloc
+        fails Trouble
+    {
+        let lent: String = "{self.a}, lent"
+        if say(lent) { fail At(lent) }
+    }
+}
+
+fn first(q: Q, say: fn(str) -> str)
+    needs Alloc
+    fails Trouble
+{
+    fail At(say(q.a))
+}
+
+fn main() {}
