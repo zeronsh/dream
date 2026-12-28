@@ -34,11 +34,13 @@ pub fn wait_for_new_states(dir: &Path) {
             return;
         }
         const ROUNDS_WITHOUT_A_WRITER: usize = 400;
-        let mut free = 0;
+        const LONGEST_UNTIL_A_WRITER_THAT_GIVES_WAY_BEGINS: Duration = Duration::from_secs(60);
+        let (start, mut free) = (std::time::Instant::now(), 0);
         while free < ROUNDS_WITHOUT_A_WRITER
             && let Ok(mut file) = std::fs::File::open(&p)
         {
-            free += file.read(&mut [0]).is_ok() as usize;
+            let has_begun = file.metadata().is_ok_and(|m| m.len() > 0) || start.elapsed() > LONGEST_UNTIL_A_WRITER_THAT_GIVES_WAY_BEGINS;
+            free += (file.read(&mut [0]).is_ok() && has_begun) as usize;
             drop(file);
             std::thread::sleep(Duration::from_millis(5));
         }
