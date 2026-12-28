@@ -8,6 +8,7 @@ pub mod render;
 pub mod similar;
 pub mod fused;
 pub mod generated;
+pub mod checksum;
 pub mod hash;
 pub mod ids;
 pub mod image;

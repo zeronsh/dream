@@ -1,4 +1,4 @@
-use crate::hash::hash_bytes_seeded;
+use crate::checksum::checksum;
 use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, bytes_of, memory, nonce, read, reserve, switch, within};
 use crate::packed::{BLOCK, Block, Packer, WORDS, unpack};
 use crate::par::{Aside, aside, par_for};
@@ -83,7 +83,7 @@ fn boot_identity() -> Hash128 {
     crate::StableHasher::default().bytes(&boot()).finish()
 }
 fn sum_of(packed: &[u8], seed: u64, target: u32) -> u64 {
-    hash_bytes_seeded(packed, seed ^ (target as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    checksum(packed, seed ^ (target as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
 fn slice_bytes<T: Copy>(x: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), size_of_val(x)) }
@@ -95,7 +95,7 @@ fn room(len: u16) -> usize {
     if len & TIGHT == 0 { len as usize * size_of::<u32>() } else { (len ^ TIGHT) as usize }
 }
 fn header_sum(h: &Header, table: &[u8]) -> u64 {
-    hash_bytes_seeded(table, hash_bytes_seeded(bytes_of(&Header { sum: 0, ..*h }), h.seed))
+    checksum(table, checksum(bytes_of(&Header { sum: 0, ..*h }), h.seed))
 }
 
 fn block_at(zone: Zone, block: usize) -> *mut Block {
