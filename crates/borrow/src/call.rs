@@ -1439,6 +1439,7 @@ impl<'a> Checker<'a> {
         }
         self.note_callbacks_handed_on(callee, contract, first);
         self.check_callbacks_handed_on(callee, contract, sig, targs, first);
+        self.check_callbacks_held(callee, sig, first);
         if let Callee::Service { service, .. } = callee {
             self.service_views(service);
         }
@@ -1863,6 +1864,13 @@ impl<'a> Checker<'a> {
         }
         matches!(self.b.exprs[e].kind, ExprKind::Local(_)).then_some(e)
     }
+    fn promises_held(&self, val: Val) -> Vec<(Callback, &'static FnTy)> {
+        let held = [val.owned, val.top, val.deep].into_iter().flat_map(|s| self.s.sets.get(s).iter());
+        let mut from: Vec<LocalId> = held.filter_map(|t| if let Token::Param { local, .. } = self.s.tokens.all[*t as usize] { Some(local) } else { None }).collect();
+        from.sort_unstable();
+        from.dedup();
+        from.into_iter().filter(|l| self.param_index(*l).is_some()).filter_map(|l| self.promised_to(l)).collect()
+    }
     fn promises_in(&self, val: Val, given: Ty) -> Vec<(Callback, &'static FnTy)> {
         let own = Generics::default();
         let own = self.sig.map_or(&own, |s| &s.generics);
@@ -1877,12 +1885,17 @@ impl<'a> Checker<'a> {
         };
         from.into_iter().filter_map(promised).collect()
     }
-    fn views_promised(&mut self, (cb, ft): &(Callback, &FnTy)) -> Vec<(usize, usize)> {
+    fn all_promised(&mut self, (cb, ft): &(Callback, &FnTy)) -> Vec<(usize, usize)> {
+        let lent = flow::lent_by(ft);
         let of = |c: &mut Self, (j, (q, a)): (usize, (&(Mode, Ty), &flow::Argument))| {
             let k = c.props(q.1);
-            [(TOP, props::V0), (DEEP, props::V1)].into_iter().filter(|x| k & x.1 != 0 && a.explicit >> x.0 & 1 == 0).map(|x| (j, x.0)).collect::<Vec<_>>()
+            let owns = if lent >> j & 1 == 0 || c.may_keep_its_owners(q.1) { props::O } else { 0 };
+            [(OWNED, owns), (TOP, props::V0), (DEEP, props::V1)].into_iter().filter(|x| k & x.1 != 0 && a.explicit >> x.0 & 1 == 0).map(|x| (j, x.0)).collect::<Vec<_>>()
         };
         ft.params.iter().zip(&cb.params).enumerate().flat_map(|x| of(self, x)).collect()
+    }
+    fn views_promised(&mut self, x: &(Callback, &FnTy)) -> Vec<(usize, usize)> {
+        self.all_promised(x).into_iter().filter(|x| x.1 != OWNED).collect()
     }
     pub fn check_callback_put_away(&mut self, pl: &Place, e: ExprId) {
         if std::mem::take(&mut self.hands_on) == Some(e) || !self.reach || !self.checks_contract {
@@ -1932,54 +1945,121 @@ impl<'a> Checker<'a> {
         }
     }
     fn check_callbacks_handed_on(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize) {
-        if !self.reach || !self.checks_contract {
+        if !self.reach {
             return;
         }
         for (i, theirs) in contract.callbacks.iter().enumerate() {
             let (Some(theirs), Some(op)) = (theirs, self.pending.get(first + i).copied().filter(|op| op.poison == 0 && self.closure_in(op.expr).is_none())) else { continue };
             for x in self.promises_in(op.val, op.ty) {
-                for (j, slot) in self.views_promised(&x) {
+                for (j, slot) in self.all_promised(&x) {
                     let Some(lent) = theirs.params.get(j) else { continue };
-                    if lent.explicit >> slot & 1 != 0 {
-                        let known = self.lent_by_its_bodies(callee, i);
-                        let Some(all) = self.lent_out_of(known, first) else {
-                            return self.report_handed_on(Some(callee), op.expr, x.1, j);
-                        };
-                        let (mode, piece) = x.1.params[j];
-                        let stays = mode == Mode::Read && !self.may_keep_its_owners(piece);
-                        let from = x.0.params[j].from;
-                        let ends = |(of, s): (usize, Set)| match of {
-                            OWNED if stays => None,
-                            OWNED => self.not_to_be_lent(s, OWNED, from[OWNED]),
-                            _ => self.not_to_be_lent(s, slot, from[slot]),
-                        };
-                        if let Some(t) = all.into_iter().find_map(ends) {
-                            return self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
+                    let is_made = sig.and_then(|s| Some((s, flow::callback_type(s.params.get(i)?.ty, &s.generics)?.params.get(j)?.1))).is_none_or(|(s, t)| self.may_be_made(s, t));
+                    let is_unsaid = lent.explicit >> slot & 1 != 0;
+                    let is_made = is_made && self.hands_alloc(callee, sig);
+                    let known = if is_unsaid || !self.checks_contract { self.lent_by_its_bodies(callee, i) } else { Lent::OPEN };
+                    let all = match self.lent_out_of(known, first).filter(|_| is_unsaid) {
+                        Some(all) => all,
+                        None if is_unsaid && self.checks_contract && slot != OWNED => return self.report_handed_on(Some(callee), op.expr, x.1, j),
+                        None if is_unsaid => vec![(slot, self.all_it_can_lend(is_made, first, flow::lent_by(x.1) >> j & 1 != 0, slot))],
+                        None => {
+                            let needs = self.handed_over(callee, sig);
+                            let site = self.site(callee, contract, needs, targs, first, false, false, false);
+                            let of = if known == Lent::OPEN { !0 } else { flow::sources_of(known.of.iter().fold(0, |a, s| a | *s)) };
+                            let of = if is_made { of } else { of & !ALLOC };
+                            let all = self.gather_all(&lent.from.map(|s| s & of), x.1.params[j].1, &site, false);
+                            vec![(slot, [all.owned, all.top, all.deep][slot])]
                         }
-                        continue;
-                    }
-                    let needs = self.handed_over(callee, sig);
-                    let site = self.site(callee, contract, needs, targs, first, false, false, false);
-                    let all = self.gather_all(&lent.from, x.1.params[j].1, &site, false);
-                    if let Some(t) = self.not_to_be_lent(if slot == TOP { all.top } else { all.deep }, slot, x.0.params[j].from[slot]) {
+                    };
+                    let (mode, piece) = x.1.params[j];
+                    let is_part = match piece.kind() {
+                        TyKind::Slice(x) | TyKind::View(x) => slot == DEEP && matches!(x.kind(), TyKind::Param(..)),
+                        TyKind::Param(..) => slot != OWNED,
+                        _ => false,
+                    };
+                    let all = if is_part && !self.may_lead_into_itself(self.sig) && !self.may_lead_into_itself(sig) {
+                        all.into_iter().map(|(of, s)| (of, self.s.sets.filter(s, |t| !matches!(self.s.tokens.all[t as usize], Token::Loan { .. })))).collect()
+                    } else {
+                        all
+                    };
+                    let stays = mode == Mode::Read && !self.may_keep_its_owners(piece);
+                    let from = x.0.params[j].from;
+                    let ends = |(of, s): (usize, Set)| match of {
+                        OWNED if stays => None,
+                        OWNED => self.not_to_be_lent(s, OWNED, from[OWNED]),
+                        _ => self.not_to_be_lent(s, slot, from[slot]),
+                    };
+                    if let Some(t) = all.into_iter().find_map(ends) {
                         return self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
                     }
                 }
             }
         }
     }
+    fn check_callbacks_held(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize) {
+        if !self.reach || self.flow.is_none() {
+            return;
+        }
+        let none = Generics::default();
+        let generics = self.sig.map_or(&none, |s| &s.generics);
+        let open_in = |t: Ty, of: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..)) && of.any(&mut |y| x == y));
+        for op in self.pending[first..].to_vec() {
+            if op.poison != 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) || self.is_callback_operand(&op) || !flow::holds_callable(self.p, generics, op.ty.erase_views()) {
+                continue;
+            }
+            for (cb, ft) in self.promises_held(op.val) {
+                let lent = flow::lent_by(ft);
+                for (j, slot) in self.all_promised(&(cb.clone(), ft)) {
+                    let asked = ft.params[j].1;
+                    let makes = slot == OWNED && !self.p.is_std(named(callee)) && asked.has(flags::PARAM) && self.hands_alloc(callee, sig) && sig.is_none_or(|s| s.generics.params.iter().enumerate().any(|(i, q)| self.may_be_made(s, Ty::param(i as u32, q.name))));
+                    let mut all = if makes { self.alloc_region() } else { Set::EMPTY };
+                    for other in self.pending[first..].to_vec() {
+                        if open_in(asked, other.ty) && !self.is_callback_operand(&other) && !flow::holds_callable(self.p, generics, other.ty.erase_views()) {
+                            let kept = self.kept_of_what_is_lent(&other, lent >> j & 1 != 0)[slot];
+                            all = self.union(all, kept);
+                        }
+                    }
+                    if let Some(t) = self.not_to_be_lent(all, slot, cb.params[j].from[slot]) {
+                        return self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
+                    }
+                }
+            }
+        }
+    }
+    fn may_lead_into_itself(&self, sig: Option<&FnSig>) -> bool {
+        let lends = |m: DefId| self.p.fns.get(&m).is_none_or(|s| !s.from.is_empty() || s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some()));
+        let of_trait = |t: DefId| self.p.traits.get(&t).is_none_or(|t| t.methods.iter().any(|m| lends(m.1)));
+        sig.is_none_or(|s| s.generics.bounds.iter().any(|b| dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| of_trait(t.def))))
+    }
+    fn may_be_made(&self, sig: &FnSig, t: Ty) -> bool {
+        let t = t.erase_views();
+        let has_methods = |b: &Bound| dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.p.traits.get(&t.def).is_none_or(|t| !t.methods.is_empty()));
+        !matches!(t.kind(), TyKind::Param(..)) || sig.generics.bounds.iter().any(|b| b.ty == t && has_methods(b))
+    }
+    fn all_it_can_lend(&mut self, is_made: bool, first: usize, is_lent: bool, slot: usize) -> Set {
+        let mut all = if slot == OWNED && is_made { self.alloc_region() } else { Set::EMPTY };
+        for op in self.pending[first..].to_vec() {
+            if !self.is_callback_operand(&op) {
+                let kept = self.kept_of_what_is_lent(&op, is_lent)[slot];
+                all = self.union(all, kept);
+            }
+        }
+        all
+    }
     fn check_callback_arguments(&mut self, f: ExprId, first: usize) {
         if !self.reach {
             return;
         }
-        let ExprKind::Local(l) = self.b.exprs[f].kind else { return };
-        if matches!(self.b.locals[l].ty.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Address && ft.params.iter().all(|q| q.0 != Mode::Mut)) {
+        if matches!(self.ty(f).erase_views().kind(), TyKind::Fn(ft) if ft.kind == FnKind::Address && ft.params.iter().all(|q| q.0 != Mode::Mut)) {
             return;
         }
+        let ExprKind::Local(l) = self.b.exprs[f].kind else {
+            let held = self.pending[first - 1];
+            let promised = self.promises_in(held.val, held.ty.erase_views());
+            return promised.iter().for_each(|(cb, ft)| self.check_lent_to(cb, ft, first));
+        };
         let promised = match self.param_index(l) {
             Some(_) => self.promised_to(l).into_iter().collect(),
-            None if self.checks_contract => self.promises_in(self.s.state.cells[l.0 as usize].val, self.b.locals[l].ty),
-            None => return,
+            None => self.promises_in(self.s.state.cells[l.0 as usize].val, self.b.locals[l].ty),
         };
         promised.iter().for_each(|(cb, ft)| self.check_lent_to(cb, ft, first));
     }

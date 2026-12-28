@@ -1,0 +1,97 @@
+use std.alloc.Arena
+
+trait Dup { fn dup(self) -> Self needs Alloc }
+trait Does { fn does<T: Copy>(self, c: fn(T), e: T) }
+trait Sink<T: Copy> { fn put(self, e: T) }
+struct Runs { n: u32 }
+struct Holds<T: Copy> { c: move fn(T), n: u32 }
+
+impl Dup for str { fn dup(self) -> str needs Alloc { "{self}!" } }
+impl Runs { fn run<T: Copy>(self, c: fn(T), e: T) { c(e) } }
+impl Does for Runs { fn does<T: Copy>(self, c: fn(T), e: T) { c(e) } }
+impl<T: Copy> Holds<T> {
+    fn go(self, e: T) { (self.c)(e) }
+    fn go_twice<U: Dup>(self, e: T, u: U) needs Alloc { _ = u.dup(); (self.c)(e) }
+}
+impl<T: Copy> Sink<T> for Holds<T> { fn put(self, e: T) { (self.c)(e) } }
+
+fn call<T: Copy>(c: fn(T), e: T) { c(e) }
+fn call_owned<T: Copy>(c: move fn(T), e: T) { c(e) }
+fn call_one<T: Copy>(c: fn(T), e: [T]) { c(e[0]) }
+fn call_made<T: Dup + Copy>(c: fn(T), e: T) needs Alloc { c(e.dup()) }
+
+fn helper<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call(c, s.dup()) }
+fn named<T: Dup + Copy>(c: fn(T), s: T)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    let g = c
+    g(s.dup())
+}
+fn one_of_a_list<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call_one(c, [s.dup()]) }
+fn made_there<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call_made(c, s) }
+fn method<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; Runs { n: 1 }.run(c, s.dup()) }
+fn of_a_trait<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; Runs { n: 1 }.does(c, s.dup()) }
+fn open<T: Dup + Copy, D: Does>(d: D, c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; d.does(c, s.dup()) }
+fn field<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    let h = Holds { move c, n: 1 }
+    provide Alloc = Arena {}
+    (h.c)(s.dup())
+}
+fn owner<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    let h = Holds { move c, n: 1 }
+    provide Alloc = Arena {}
+    h.go(s.dup())
+}
+fn object<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    let h: any Sink<T> = Holds { move c, n: 1 }
+    provide Alloc = Arena {}
+    h.put(s.dup())
+}
+fn listed<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    let l = [move c]
+    provide Alloc = Arena {}
+    l[0](s.dup())
+}
+fn in_a_loop<T: Dup + Copy>(move c: move fn(T), s: T)
+    needs Alloc
+{
+    let l = [move c]
+    provide Alloc = Arena {}
+    for g in l { call_owned(g, s.dup()) }
+}
+
+fn made_before<T: Dup + Copy>(c: fn(T), s: T)
+    needs Alloc
+{
+    let d = s.dup()
+    provide Alloc = Arena {}
+    call(c, d)
+    call_one(c, [d, s])
+    Runs { n: 1 }.does(c, d)
+}
+fn main()
+    needs Alloc
+{
+    helper(|_| {}, "a")
+    named(|_| {}, "a")
+    one_of_a_list(|_| {}, "a")
+    made_there(|_| {}, "a")
+    method(|_| {}, "a")
+    of_a_trait(|_| {}, "a")
+    open(Runs { n: 1 }, |_| {}, "a")
+    field(move |_| {}, "a")
+    owner(move |_| {}, "a")
+    object(move |_| {}, "a")
+    listed(move |_| {}, "a")
+    in_a_loop(move |_| {}, "a")
+    made_before(|_| {}, "a")
+}

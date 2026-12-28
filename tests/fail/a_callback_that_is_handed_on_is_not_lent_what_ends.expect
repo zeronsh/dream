@@ -1,0 +1,122 @@
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:23:87
+   |
+23 | fn helper<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call(c, s.dup()) }
+   |                                                                        --------       ^
+   |                                                                        |
+   |                                                                        the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:29:7
+   |
+27 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+28 |     let g = c
+29 |     g(s.dup())
+   |       ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:31:98
+   |
+31 | fn one_of_a_list<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call_one(c, [s.dup()]) }
+   |                                                                               --------           ^
+   |                                                                               |
+   |                                                                               the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:32:96
+   |
+32 | fn made_there<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; call_made(c, s) }
+   |                                                                            --------            ^
+   |                                                                            |
+   |                                                                            the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:33:100
+   |
+33 | fn method<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; Runs { n: 1 }.run(c, s.dup()) }
+   |                                                                        --------                    ^
+   |                                                                        |
+   |                                                                        the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:34:105
+   |
+34 | fn of_a_trait<T: Dup + Copy>(c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; Runs { n: 1 }.does(c, s.dup()) }
+   |                                                                            --------                     ^
+   |                                                                            |
+   |                                                                            the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:35:102
+   |
+35 | fn open<T: Dup + Copy, D: Does>(d: D, c: fn(T), s: T) needs Alloc { provide Alloc = Arena {}; d.does(c, s.dup()) }
+   |                                                                                     --------         ^
+   |                                                                                     |
+   |                                                                                     the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:41:11
+   |
+40 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+41 |     (h.c)(s.dup())
+   |           ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:48:5
+   |
+47 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+48 |     h.go(s.dup())
+   |     ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:55:5
+   |
+54 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+55 |     h.put(s.dup())
+   |     ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:62:10
+   |
+61 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+62 |     l[0](s.dup())
+   |          ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_is_handed_on_is_not_lent_what_ends.dream:69:29
+   |
+68 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+69 |     for g in l { call_owned(g, s.dup()) }
+   |                             ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+12 errors; `dream explain E0504` tells more

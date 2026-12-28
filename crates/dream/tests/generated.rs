@@ -326,6 +326,18 @@ fn what_the_head_of_a_loop_makes_lives_as_long_as_a_closure_that_is_kept_shows_i
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
+    part_of_a_table("callbacks_by_name", 6);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_loop_gives_is_given_back_by_whoever_only_reads_it() {
+    part_of_a_table("read_of_a_loop", 24);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);
