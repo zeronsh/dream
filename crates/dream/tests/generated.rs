@@ -298,6 +298,18 @@ fn a_closure_is_the_same_whichever_way_it_reaches_its_name_last_quarter() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_task_keeps_what_it_holds_until_it_is_waited_for() {
+    let part = format!("{}/16", seed_of_this_commit() % 16);
+    let folder = std::env::temp_dir().join(format!("dream-tasks-in-turns-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/tasks_in_turns.py"));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder).env("PART", &part).env("JOBS", "2");
+    run(python, &format!("a task reads what is given back already, or keeps something for ever without a word, again with PART={part} python3 crates/dreamfuzz/tasks_in_turns.py"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_macro_sees_the_types_that_the_program_means_at_every_depth() {
     let seed = seed_of_this_commit();
     let folder = std::env::temp_dir().join(format!("dream-nested_types-{}", std::process::id()));

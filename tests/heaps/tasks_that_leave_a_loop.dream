@@ -209,3 +209,25 @@ test "what a task keeps does not lie in memory that is released before the wait"
     provide Alloc = Heap {}
     for n in 0..5usize { expect waits_after_another_heap(n) == n + 99 }
 }
+
+@noinline
+fn filled_before_the_loop(n: usize) -> usize
+    needs Alloc, Io
+{
+    var x: Vec<usize> = [2; n]
+    x = [1; n]
+    var r = 0usize
+    for i in 0..3usize {
+        if i == 1 {
+            let t = Io.spawn(move || sum(x))
+            r = Io.wait(move t)
+            break
+        }
+    }
+    r
+}
+
+test "a list that is filled again before a loop goes into a task of a pass and is given back" {
+    provide Alloc = Heap {}
+    for n in 3..6usize { expect filled_before_the_loop(n) == n }
+}

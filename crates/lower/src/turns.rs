@@ -1331,7 +1331,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return true;
             }
             if let ExprKind::Closure(c) = b.exprs[x].kind
-                && outside.stays_until_over(c).any(|l| inside.is_captured_from_elsewhere(c, l) && !outside.is_captured_from_elsewhere(c, l) && cx.owns_in_place(self.mono(b.locals[l].ty)))
+                && outside.stays_until_over(c).chain(outside.over_with(c).map(|x| x.0)).any(|l| inside.is_captured_from_elsewhere(c, l) && !outside.is_captured_from_elsewhere(c, l) && cx.owns_in_place(self.mono(b.locals[l].ty)))
             {
                 return true;
             }
