@@ -160,7 +160,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 38] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 39] = [
     (
         "std/alloc",
         "all orders of two threads that give blocks back",
@@ -269,9 +269,16 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 38] = [
     (
         "packages/actor/src/actor/mail",
         "letters of two threads through one place",
-        "        leave_and_look(here)\n        call_next(there)",
-        "        leave(here)\n        call_next(there)",
+        "        leave(side)\n        enter(other)\n        leave(other)\n",
+        "        leave(side)\n",
         "all threads wait",
+    ),
+    (
+        "packages/actor/src/actor/mail",
+        "letters of two threads through one place",
+        "        atomic_publish(addr_of(side.place().turn), 0u32)\n",
+        "        atomic_put(addr_of(side.place().turn), 0u32)\n",
+        "nothing orders the two",
     ),
     (
         "packages/actor/src/actor/desk",

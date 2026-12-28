@@ -6,8 +6,8 @@ use std.crew.{Slip, drop_in, is_let_go}
 use std.derive.{member, variant_ignored, variant_pattern}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_observe,
-    atomic_peek, atomic_publish, atomic_put, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
-    slice_ptr
+    atomic_peek, atomic_publish, atomic_put, atomic_replace, atomic_store, atomic_xchg, int_to_ptr,
+    pause, size_of, slice_ptr
 }
 use std.line.{
     Line, all_in, at_waiter, call, call_all, first_in, hold_turn, is_called, is_empty, is_in_line,
@@ -18,15 +18,17 @@ use std.mem.Apart
 use std.memory.{Passes, inside, lasting, lent, standing}
 use std.os.IoError
 use std.rt.{cpu_count, patience}
-use std.sync.{Atomic, end_turn, end_turn_and_look, take_turn}
+use std.sys
+use std.sys.cycles
+use std.sync.{Atomic, futex_wake}
 use std.orders
 pub use std.traits.Letter
 use std.thread.{runs_beside_others, threads}
 use std.time.millis
 use std.ptr.place_until_called
 use std.task.{
-    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, has_others_ready,
-    home_of_cells, inbox_of_loop, is_cancelled, loop_here, rest, task_here
+    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, has_nothing_else,
+    has_others_ready, home_of_cells, inbox_of_loop, is_cancelled, loop_here, rest, task_here
 }
 
 const OPEN: u32 = 0
@@ -36,6 +38,9 @@ const ON_ITS_WAY: u32 = 3
 const LEFT: u32 = 4
 const FIRST_TRY: u32 = 4
 const TRIES: u32 = 8
+const MOST_LOOKS: u32 = 10
+const LEFT_THE_SPOT: u32 = u32.MAX
+const TRUSTS: u32 = 0
 
 pub enum Unanswered {
     Declined
@@ -185,9 +190,12 @@ struct Side {
     waits: Apart<u32> = Apart { value: 0 }
     closed: Apart<u32> = Apart { value: 0 }
     turn: u32 = 0
+    crowd: u32 = 0
     clerks: usize = 0
     done: Apart<usize> = Apart { value: 0 }
     seen: usize = 0
+    trust: u32 = 1
+    caution: u32 = 0
     at: usize = 0
     line: Line = Line {}
 }
@@ -224,27 +232,61 @@ fn all_out(side: ptr<Side>) -> usize
 fn enter(side: ptr<Side>)
     requires lasting(side, 1)
 {
-    if runs_beside_others() { take_turn(addr_of(side.place().turn)) }
+    if runs_beside_others() && !atomic_replace<u32, 1>(addr_of(side.place().turn), 0, 1).1 {
+        wait_to_enter(side)
+    }
+}
+
+@cold
+@noinline
+fn wait_to_enter(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    const LONGEST_NAP: u64 = 1_000_000
+    let (turn, crowd) = (addr_of(side.place().turn), addr_of(side.place().crowd))
+    let most = patience(MOST_LOOKS)
+    var looks = 0u32
+    loop {
+        while most == 0 && atomic_load(turn) != 0 { pause() }
+        if atomic_load(turn) == 0 && atomic_cas(turn, 0u32, 1u32).1 { break }
+        if most == 0 { continue }
+        if looks < most {
+            for _ in 0..1u32 << looks { pause() }
+            looks += 1
+            continue
+        }
+        looks = LEFT_THE_SPOT
+        atomic_store(crowd, 1u32)
+        if atomic_load(turn) != 0 { sys.wait_on_for(turn.address(), 1, LONGEST_NAP) }
+    }
+    if looks == LEFT_THE_SPOT { atomic_store(crowd, 1u32) }
 }
 
 @inline
 fn leave(side: ptr<Side>)
     requires lasting(side, 1)
 {
-    if runs_beside_others() { end_turn(addr_of(side.place().turn)) }
+    if runs_beside_others() {
+        atomic_publish(addr_of(side.place().turn), 0u32)
+        if atomic_load(addr_of(side.place().crowd)) != 0 { call_from_the_crowd(side) }
+    }
 }
 
-@inline
-fn leave_and_look(side: ptr<Side>)
+@cold
+@noinline
+fn call_from_the_crowd(side: ptr<Side>)
     requires lasting(side, 1)
 {
-    if runs_beside_others() { end_turn_and_look(addr_of(side.place().turn)) }
+    atomic_store(addr_of(side.place().crowd), 0u32)
+    futex_wake(addr_of(side.place().turn), 1)
 }
 
-fn meet(side: ptr<Side>)
-    requires lasting(side, 1)
+fn leave_line(side: ptr<Side>, me: usize)
+    requires lasting(side, 1) && me != 0 && lasting(waiter_at(me), 1)
 {
-    if runs_beside_others() { atomic_add(addr_of(side.place().turn), 0u32) }
+    let line = addr_of(side.place().line)
+    step_out(line, me)
+    if is_empty(line) { atomic_put(addr_of(side.place().waits.value), 0u32) }
 }
 
 @inline
@@ -273,8 +315,44 @@ fn advance(side: ptr<Side>, capacity: usize)
     atomic_publish(addr_of(side.place().done.value), side.peek().done.value +% 1)
 }
 
-fn comes_soon(happened: fn() -> bool) -> bool {
+@noinline
+fn looks_long(side: ptr<Side>, happened: fn() -> bool) -> bool
+    requires lasting(side, 1)
+{
+    let caution = addr_of(side.place().caution)
+    let from = cycles()
+    while cycles() -% from < sys.patience() / 2 {
+        for _ in 0..16 { pause() }
+        if happened() {
+            if atomic_peek(caution) != 0 { atomic_put(caution, 0u32) }
+            return true
+        }
+    }
+    let now = min(2 * atomic_peek(caution) + 1, 63)
+    atomic_put(caution, now)
+    atomic_put(addr_of(side.place().trust), now)
+    false
+}
+
+fn has_slept(side: ptr<Side>, time: u64)
+    requires lasting(side, 1)
+{
+    let trust = addr_of(side.place().trust)
+    let now = atomic_peek(trust)
+    if time >= sys.patience() {
+        if now == TRUSTS { atomic_put(trust, 1u32) }
+    } else if now != TRUSTS {
+        atomic_put(trust, now - 1)
+    }
+}
+
+fn comes_soon(side: ptr<Side>, happened: fn() -> bool) -> bool
+    requires lasting(side, 1)
+{
     if !runs_beside_others() || has_others_ready() { return false }
+    if atomic_peek(addr_of(side.place().trust)) == TRUSTS && has_nothing_else() {
+        return looks_long(side, happened)
+    }
     for i in FIRST_TRY..FIRST_TRY + patience(TRIES - FIRST_TRY) {
         for _ in 0..1u32 << i { pause() }
         if happened() { return true }
@@ -435,23 +513,26 @@ impl<M: Letter> Mailbox<M> {
         let (w, line) = (waiter_at(me), addr_of(side.place().line))
         line_up(line, me)
         atomic_store(addr_of(side.place().waits.value), 1u32)
-        meet(other)
-        if happened() {
-            step_out(line, me)
-            if is_empty(line) { atomic_put(addr_of(side.place().waits.value), 0u32) }
-            leave(side)
-            return !is_cancelled()
-        }
         leave(side)
+        enter(other)
+        leave(other)
+        if happened() {
+            enter(side)
+            if is_in_line(w) {
+                leave_line(side, me)
+                leave(side)
+                return !is_cancelled()
+            }
+            leave(side)
+        }
+        let from = cycles()
         while !is_called(w) && !is_cancelled() { rest() }
+        if patience(1) != 0 { has_slept(side, cycles() -% from) }
         if !is_cancelled() { return true }
         enter(side)
         let was_called = !is_in_line(w)
         let next = if was_called { first_out(side) } else { 0 }
-        if !was_called {
-            step_out(line, me)
-            if is_empty(line) { atomic_put(addr_of(side.place().waits.value), 0u32) }
-        }
+        if !was_called { leave_line(side, me) }
         leave(side)
         call(next)
         while was_called && !is_called(w) { rest() }
@@ -478,7 +559,7 @@ impl<M: Letter> Mailbox<M> {
             if here.peek().done.value -% here.peek().seen < o.peek().capacity { break }
             if hopes {
                 leave(here)
-                hopes = comes_soon(|| self.has_room())
+                hopes = comes_soon(here, || self.has_room())
                 continue
             }
             if !self.waits_at(here, there, || self.has_room()) {
@@ -488,7 +569,7 @@ impl<M: Letter> Mailbox<M> {
         }
         slot_of(o, here).store(move letter)
         advance(here, o.peek().capacity)
-        leave_and_look(here)
+        leave(here)
         call_next(there)
     }
 
@@ -520,13 +601,13 @@ impl<M: Letter> Mailbox<M> {
             if here.peek().done.value != here.peek().seen || self.has_letter() { break }
             if hopes {
                 leave(here)
-                hopes = comes_soon(|| self.has_letter())
+                hopes = comes_soon(here, || self.has_letter())
                 continue
             }
             if !self.waits_at(here, self.senders(), || self.has_letter()) { fail Cancelled }
         }
         let letter = self.take_first()
-        leave_and_look(here)
+        leave(here)
         if letter is Some(_) { call_next(self.senders()) }
         move letter
     }
@@ -771,6 +852,38 @@ test "letters of many threads arrive once and in order" {
         })
         expect sum.load() == 3 * count * (3 * count - 1) / 2 && box.len() == 0
     }
+}
+
+test "a crowd of threads at one place" {
+    let (writers, count) = (32u64, 100u64)
+    let box: Mailbox<Errand> = Mailbox.new(1)
+    let (working, sum) = (Atomic.new(writers), Atomic.new(0u64))
+    threads(|mut all| {
+        for who in 0..writers {
+            all.start(|| {
+                provide Io = TaskIo.new()
+                for i in 0..count {
+                    box.send(Double(who * count + i, Answer { cell: 0 })) catch {
+                        _ => panic("closed")
+                    }
+                }
+                if working.sub(1) == 1 { box.close() }
+            })
+        }
+        for _ in 0..4 {
+            all.start(|| {
+                provide Io = TaskIo.new()
+                while (box.receive() catch { _ => panic("cancelled") }) is Some(letter) {
+                    match move letter {
+                        Double(n, Answer { .. }) => { sum.add(n) }
+                        other => other.undelivered()
+                    }
+                }
+            })
+        }
+    })
+    let all = writers * count
+    expect sum.load() == all * (all - 1) / 2 && box.len() == 0
 }
 
 test "all orders of letters of two threads through one place" {
