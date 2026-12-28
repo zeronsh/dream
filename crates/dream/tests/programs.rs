@@ -483,7 +483,7 @@ fn every_proof_holds_before_an_independent_checker() {
             }
             return vec![];
         }
-        let (place, group) = (scratch().join(format!("proofs-{i}")), groups[i - projects.len()]);
+        let (place, group) = (scratch().join(format!("proofs-{}-{i}", std::process::id())), groups[i - projects.len()]);
         let aside = whose_proofs_do_not_hold_together(&place, group.0, group.1, &failures);
         let _ = std::fs::remove_dir_all(&place);
         aside
