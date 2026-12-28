@@ -236,7 +236,7 @@ def judged(made, dream, seed, home, more):
             shutil.copy(shared_out.HERE / 'counting.dream', folder / 'counting.dream')
             path.write_text(made(random.Random(seed)).program())
         for way in shared_out.MODES:
-            for code, out, err in shared_out.ran(dream, [*way, *more], path, 3):
+            for code, out, err in shared_out.ran(dream, [way, *more], path, 3):
                 found = re.search(rb'panic: (stays: \d+|given back twice|used by another thread|not what it should be|reads what was given back)', err)
                 if found and not found[1].startswith(b'stays'):
                     return f'WRONG: {found[1].decode()}', seed, way
