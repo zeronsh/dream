@@ -71,7 +71,7 @@ pub fn proven_by(file: &Path) -> Option<PathBuf> {
     Some(file.with_file_name(format!("{name}.dream"))).filter(|f| f.located().is_file())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Loaded {
     pub sources: SourceMap,
     pub asts: Vec<Sheet>,
@@ -166,8 +166,8 @@ impl Loader {
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
     }
-    pub fn within(self, packages: Packages) -> Loader {
-        Loader { opened: Some(Arc::new(packages)), ..self }
+    pub fn within(self, packages: impl Into<Arc<Packages>>) -> Loader {
+        Loader { opened: Some(packages.into()), ..self }
     }
     pub fn with_opened(mut self, packages: Arc<Packages>) -> Loader {
         self.loaded.sources.packages = packages;

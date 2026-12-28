@@ -1,5 +1,6 @@
 mod bodies;
 mod edits;
+mod given;
 mod layout;
 mod plan;
 mod roles;
@@ -12,6 +13,7 @@ use dream_base::{Diag, FileId, SourceFile, Span, Symbol};
 use dream_parse::lexer;
 pub use bodies::{called, laid_out, may_lay_out};
 pub use edits::{Edit, apply, edits};
+pub use given::{LaidOut, Lays, Left, Marks, format_given, laid_out_piece};
 use layout::Ends;
 use plan::Region;
 use std::ops::Range;
@@ -94,12 +96,15 @@ fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
 }
 
 pub fn format_range(id: FileId, file: &SourceFile, range: Range<usize>, macros: &[Symbol]) -> Result<Vec<Edit>, Diag> {
-    let formatted = format_with(id, file, LIMIT, macros)?;
+    only_in(id, file, range, macros, &format_with(id, file, LIMIT, macros)?.text)
+}
+
+pub fn only_in(id: FileId, file: &SourceFile, range: Range<usize>, macros: &[Symbol], formatted: &str) -> Result<Vec<Edit>, Diag> {
     let macros = &[macros, &bodies::declared(id, file)].concat()[..];
     let (mut ast, problems) = dream_parse::parse_as_written(id, file);
     bodies::read(&mut ast, macros);
     let Some(units) = units_around(&ast, file.base, range.clone()) else { return Ok(vec![]) };
-    let mut chosen = edits(&file.text, &formatted.text);
+    let mut chosen = edits(&file.text, formatted);
     chosen.retain(|e| e.range.end >= units.start && (e.range.start < units.end || e.range.end <= range.end) && !(e.range.end == units.start && e.range.is_empty()));
     verify(id, file, &ast, &problems, &apply(&file.text, &chosen), macros)?;
     Ok(chosen)

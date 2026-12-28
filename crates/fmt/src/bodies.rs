@@ -32,7 +32,7 @@ pub fn read(ast: &mut Ast, macros: &[Symbol]) -> Vec<MacroBody> {
     found
 }
 
-fn calls(ast: &Ast, seen: &mut [usize; 4]) -> Vec<(Path, TokenRange)> {
+pub fn calls(ast: &Ast, seen: &mut [usize; 4]) -> Vec<(Path, TokenRange)> {
     let mut out = vec![];
     out.extend(ast.items.raw[seen[0]..].iter().filter_map(|i| if let ItemKind::MacroCall { path, tokens } = i.kind { Some((path, tokens)) } else { None }));
     out.extend(ast.exprs.raw[seen[1]..].iter().filter_map(|e| if let ExprKind::MacroCall { path, tokens } = e.kind { Some((path, tokens)) } else { None }));
@@ -42,9 +42,12 @@ fn calls(ast: &Ast, seen: &mut [usize; 4]) -> Vec<(Path, TokenRange)> {
     out
 }
 
-pub fn laid_out(ast: &Ast) -> impl Iterator<Item = Symbol> {
-    let is_one = |i: &&dream_ast::Item| matches!(i.kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro) && ast.attrs[i.attrs].iter().any(|a| a.name.sym == sym::FORMAT);
-    ast.items.raw.iter().filter(is_one).map(|i| i.name.sym)
+pub fn laid_out(ast: &Ast) -> impl Iterator<Item = (Symbol, Option<Symbol>)> {
+    ast.items.raw.iter().filter(|i| matches!(i.kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro)).filter_map(|i| {
+        let mark = ast.attrs[i.attrs].iter().find(|a| a.name.sym == sym::FORMAT)?;
+        let by = ast.expr_lists[mark.args].first().and_then(|e| if let ExprKind::Path(p) = ast.exprs[*e].kind { ast.single_ident(p) } else { None });
+        (mark.args.is_empty() || by.is_some()).then_some((i.name.sym, by.map(|n| n.sym)))
+    })
 }
 
 pub fn may_lay_out(text: &str) -> bool {
@@ -52,7 +55,7 @@ pub fn may_lay_out(text: &str) -> bool {
 }
 
 pub fn declared(id: FileId, file: &SourceFile) -> Vec<Symbol> {
-    if may_lay_out(&file.text) { laid_out(&dream_parse::parse_as_written(id, file).0).collect() } else { vec![] }
+    if may_lay_out(&file.text) { laid_out(&dream_parse::parse_as_written(id, file).0).filter(|m| m.1.is_none()).map(|m| m.0).collect() } else { vec![] }
 }
 
 pub fn called(ast: &Ast) -> Vec<Vec<Symbol>> {

@@ -415,9 +415,20 @@ fills in; `$$name` is left to a `quote` inside the `quote`. A macro with `args: 
 service or method: with `-> Code` it adds items beside it, with `-> Item` it returns what stands there instead (`item.with_body(..)`, `item.add_field(..)`).
 `Module.here().marked(\"name\")` lists what has the attribute. `file_text! { \"data/names.txt\" }`, `file_bytes!` and `Package.text(path)` read files of the package while compiling.
 `Package.tokens(path)` gives a `Parser` the tokens of a file and `Tokens.of(text, at)` those of a text, where `Package.place(path)` is the place of the whole file: mistakes are then told in the line of that file.
-An error in generated code names the call, the generated line and where the macro writes it. `dream expand FILE` shows all of it. `@format` above a macro says that its calls hold ordinary code, which `dream fmt` lays out. Macros come last: a function
+An error in generated code names the call, the generated line and where the macro writes it. `dream expand FILE` shows all of it. `@format` above a macro says that its calls hold ordinary code, which `dream fmt` lays out; for other calls: `dream guide format`. Macros come last: a function
 is nearly always enough. More: `dream api Item Module Package Tokens Parser Code`.", [
         ("let p: Point = parse(", "JSON into any type that derives Json"),
+    ]),
+    topic!("format", "how `dream fmt` lays out the calls of a macro", "\
+`@format` above a macro says that its calls hold ordinary code. `@format(lines)` names a function of the same file that lays them out: it gets the tokens between the braces and
+the columns there are, and returns the lines, which `dream fmt` then indents. It runs while formatting, so it has no services.
+`input.breaks(i)` counts the line breaks before token `i`, `input.comments(i)` lists the comments before it; `i == input.len()` is what follows the last token. `input[i].raw` is a token as it is written.
+`input[a..b].laid_out(width, indent: 4)` is a piece of ordinary code (an expression, statements, the head of an `if`) as `dream fmt` lays it out; one that it cannot read comes back as it is written.
+What comes back has to be the same tokens, with the same comments between them, and laid out again it has to stay the same. A macro sees whether two tokens touch (`a-b` and `a - b`), so two that touched
+still have to touch, and two that stood apart still have to stand apart; a blank may become a line break, which is yours to keep where the macro asks for `nl`. Only what goes through `laid_out` or `spaced_freely()` is free of that: call the second for what means the same either way.
+Where the function breaks these rules, fails or takes too long, the call stays as it is and a note says why. A program never depends on it: outside of `dream fmt` nothing can ask for blanks and comments.", [
+        ("let input = whole.spaced_freely()", "blanks mean nothing between tags"),
+        (".laid_out(", "what stands in `{ }` is ordinary code"),
     ]),
 ];
 

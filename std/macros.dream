@@ -52,6 +52,11 @@ pub struct Token {
     ws: bool
 }
 
+pub struct Comment {
+    text: str
+    breaks: usize
+}
+
 pub struct Parser {
     id: u32
 }
@@ -299,6 +304,56 @@ impl [Token] {
 
     @native
     pub fn parts(self, separator: str) -> Vec<Tokens>
+
+    @native
+    pub fn gap(self, index: usize) -> str
+
+    @native
+    pub fn laid_out(self, width: usize, indent: usize = 0) -> String
+
+    @native
+    pub fn spaced_freely(self) -> Tokens
+
+    pub comptime fn breaks(self, index: usize) -> usize {
+        said_in(self.gap(index)).1
+    }
+
+    pub comptime fn comments(self, index: usize) -> Vec<Comment> {
+        said_in(self.gap(index)).0
+    }
+}
+
+comptime fn said_in(gap: str) -> (Vec<Comment>, usize) {
+    var found = Vec.new()
+    var at = 0
+    var breaks = 0
+    while at < gap.len() {
+        let rest = gap[at..]
+        if !rest.starts_with("//") && !rest.starts_with("/*") {
+            if rest.starts_with("\n") { breaks += 1 }
+            at += 1
+            continue
+        }
+        var end = 2
+        if rest.starts_with("//") {
+            end = rest.find("\n") else { rest.len() }
+        } else {
+            let bytes = rest.bytes()
+            var open = 1
+            while open > 0 && end < bytes.len() {
+                let next = if end + 1 < bytes.len() { bytes[end + 1] } else { 0 }
+                let begins = bytes[end] == b'/' && next == b'*'
+                let ends = bytes[end] == b'*' && next == b'/'
+                if begins { open += 1 }
+                if ends { open -= 1 }
+                end += if begins || ends { 2 } else { 1 }
+            }
+        }
+        found.push(Comment { text: rest[..end].trim_end(), breaks })
+        breaks = 0
+        at += end
+    }
+    (move found, breaks)
 }
 
 impl Parser {

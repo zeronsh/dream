@@ -482,6 +482,21 @@ fn the_body_of_a_macro_that_is_marked_is_laid_out() {
 }
 
 #[test]
+fn the_function_that_a_macro_names_lays_out_its_calls() {
+    let mut c = Client::ready("format-functions", "{}");
+    let of = |body: &str| format!("@format(lines)\npub macro page(input: Tokens) -> Code {{ input }}\n\ncomptime fn lines(input: Tokens, width: usize) -> String {{ {body} }}\n");
+    let call = |inside: &str| format!("use pages.page\n\nfn main() {{\n    page! {{{inside}}}\n}}\n");
+    c.open("pages.dream", &of("input.laid_out(width)"));
+    c.open("main.dream", &call(" f(  1 ) "));
+    assert_eq!(c.format("main.dream", &call(" f(  1 ) ")), call(" f(1) "));
+    c.change("pages.dream", 2, &[(None, &of("\"{input.raw()}\\n\".replace(\"f\", \"g\")"))]);
+    assert_eq!(c.format("main.dream", &call(" f(  1 ) ")), call(" f(  1 ) "));
+    let said = c.wait(|m| m.at("method").text() == Some("window/logMessage"));
+    assert!(said.at("params.message").text().unwrap().contains("main.dream:4: what stands in `page!` was not laid out: it has other tokens"));
+    c.finish();
+}
+
+#[test]
 fn requests_can_be_cancelled() {
     let mut c = Client::ready("cancel", "{}");
     let large: String = (0..4000).map(|i| format!("fn f{i}(x:u32)->u32{{ x+{i} }}\n")).collect();

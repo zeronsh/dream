@@ -1,5 +1,5 @@
 use crate::scan::{self, Cache};
-use dream_ast::token::{self, Token, TokenKind};
+use dream_ast::token::{self, Token, TokenKind, TokenRange};
 use dream_base::{Diag, Span, Symbol, sym};
 use TokenKind::*;
 
@@ -102,6 +102,21 @@ struct Lexer<'a> {
 
 pub fn lex(src: &str, base: u32) -> Lexed {
     lex_into(Vec::with_capacity(most_tokens(src)), src, base)
+}
+
+pub struct Inside {
+    pub tokens: Vec<Token>,
+    pub range: TokenRange,
+}
+
+pub const BEFORE_INSIDE: u32 = 3;
+
+pub fn lex_inside_a_macro(src: &str, base: u32) -> Option<Inside> {
+    const HEAD: &str = "m!{";
+    let lexed = lex(&format!("{HEAD}{src}\n}}"), base - BEFORE_INSIDE);
+    let close = lexed.tokens.len().checked_sub(2)?;
+    let is_whole = close >= HEAD.len() && lexed.tokens[2].close_index() == close && !lexed.diags.iter().any(Diag::is_error);
+    is_whole.then(|| Inside { range: TokenRange { start: HEAD.len() as u32, end: close as u32 }, tokens: lexed.tokens })
 }
 
 pub fn most_tokens(src: &str) -> usize {

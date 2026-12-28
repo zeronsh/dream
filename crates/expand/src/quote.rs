@@ -29,6 +29,7 @@ impl Evaluator<'_> {
     pub fn tokens_text(&self, t: &Tokens) -> String {
         match (t.items(), source_span(t)) {
             ([], _) => String::new(),
+            (_, Some(span)) if let Some(w) = self.written.as_ref().filter(|w| w.holds(span)) => w.text(span).to_owned(),
             (items, Some(span)) if span.lo < MADE && span.lo >= self.world.sm.end_of_texts() => render(items),
             (_, Some(span)) => self.world.sm.text(span).to_owned(),
             (items, None) => render(items),

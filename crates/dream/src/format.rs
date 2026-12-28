@@ -1,11 +1,9 @@
 use dream_base::located::Located;
 use dream_base::Text;
 use crate::cli::Options;
-use crate::laid_out::Macros;
-use crate::{EXIT_FAILURE, diagnostics};
-use dream_base::par::par_map;
-use dream_base::{Diag, FileId, SourceFile, SourceMap, Symbol};
-use dream_fmt::Formatted;
+use crate::laid_out::{self, Done, Job};
+use crate::{EXIT_FAILURE, diagnostics, process};
+use dream_base::{FileId, SourceFile, SourceMap};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -49,6 +47,7 @@ fn sources_of(input: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 }
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
+    let std = laid_out::std_first();
     let mut paths = vec![];
     let here = [PathBuf::from(".")];
     let from_stdin = o.inputs.iter().any(|i| i.as_os_str() == "-");
@@ -74,22 +73,20 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
             sources.add(path, "", text);
         }
     }
-    let ids: Vec<FileId> = (0..sources.files.len()).map(|i| FileId(i as u32)).collect();
-    let texts = Default::default();
-    let macros = Macros::new(&texts);
-    let formatted = par_map(ids.len(), 1, |i| {
-        let (id, file) = (ids[i], sources.file(ids[i]));
-        let called = macros.called_by(&file.path, id, file);
-        match o.range {
-            Some(lines) => only_lines(id, file, lines, &called),
-            None => dream_fmt::format_with(id, file, dream_fmt::LIMIT, &called),
-        }
-    });
+    let jobs: Vec<Job> = sources.files.iter().enumerate().map(|(i, file)| Job { id: FileId(i as u32), file, range: o.range.map(|lines| only_lines(file, lines)) }).collect();
+    let start_again = || match sources.files.iter().take(from_stdin as usize).try_for_each(|f| process::read_again(&f.text)) {
+        Ok(()) => process::start_over(laid_out::WITH_STD),
+        Err(e) => format!("cannot start again: {e}"),
+    };
+    let done = laid_out::format_all(&jobs, &Default::default(), std, start_again)?;
     let (mut failed, mut unformatted) = (false, false);
     let mut written = SourceMap::default();
     let mut problems = vec![];
-    for (file, result) in sources.files.iter().zip(formatted) {
-        let text: Text = match result {
+    for (file, Done { formatted, left }) in sources.files.iter().zip(done) {
+        for l in left {
+            diagnostics::remark(&laid_out::remark(file, &l));
+        }
+        let text: Text = match formatted {
             Err(refusal) => {
                 failed |= diagnostics::report(&[refusal], &sources);
                 file.text.clone()
@@ -117,12 +114,10 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     Ok(if failed || unformatted { ExitCode::from(EXIT_FAILURE) } else { ExitCode::SUCCESS })
 }
 
-fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize), macros: &[Symbol]) -> Result<Formatted, Diag> {
+fn only_lines(file: &SourceFile, (first, last): (usize, usize)) -> std::ops::Range<usize> {
     let starts: Vec<usize> = std::iter::once(0).chain(file.text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let start = starts.get(first - 1).copied().unwrap_or(file.text.len());
-    let end = starts.get(last).map_or(file.text.len(), |next| next - 1);
-    let edits = dream_fmt::format_range(id, file, start..end, macros)?;
-    Ok(Formatted { text: dream_fmt::apply(&file.text, &edits), problems: dream_parse::parse_file(id, file).1 })
+    start..starts.get(last).map_or(file.text.len(), |next| next - 1)
 }
 
 fn replace_once_free(new: &Path, target: &Path) -> std::io::Result<()> {

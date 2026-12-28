@@ -14,7 +14,7 @@ pub const C_KEPT: Symbol = sym::C_KEPT;
 pub const C_IMPORT: Symbol = sym::C_IMPORT;
 pub const C_OWN: Symbol = sym::C_OWN;
 
-pub const WITHOUT_ARGUMENTS: [Symbol; 21] = [sym::WITHOUT_VECTORS, sym::EXCLUSIVE, sym::FOLDED, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::NEWER_CPU, sym::EMPTIES, sym::GIVES_BACK, sym::PACKED, sym::OPTIONAL, sym::INLINE, sym::NOINLINE, sym::COLD, sym::CHECKED, sym::PARALLEL, sym::OVERLAPPING, sym::ELSEWHERE, sym::ORDERED, sym::FORMAT];
+pub const WITHOUT_ARGUMENTS: [Symbol; 20] = [sym::WITHOUT_VECTORS, sym::EXCLUSIVE, sym::FOLDED, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::NEWER_CPU, sym::EMPTIES, sym::GIVES_BACK, sym::PACKED, sym::OPTIONAL, sym::INLINE, sym::NOINLINE, sym::COLD, sym::CHECKED, sym::PARALLEL, sym::OVERLAPPING, sym::ELSEWHERE, sym::ORDERED];
 
 pub fn is_of_the_language(name: Symbol) -> bool {
     let known = |n: Symbol| n == sym::DERIVE || FOR_ALL.contains(&n) || FOR_STD.contains(&n);

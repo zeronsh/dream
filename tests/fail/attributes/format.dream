@@ -8,5 +8,29 @@ macro once(input: Tokens) -> Code {
     quote { $input }
 }
 
+@format(lines, lines)
+macro two(input: Tokens) -> Code {
+    quote { $input }
+}
+
+@format("lines")
+macro text(input: Tokens) -> Code {
+    quote { $input }
+}
+
+@format(plain)
+macro at_run_time(input: Tokens) -> Code {
+    quote { $input }
+}
+
+@format(lines)
+macro right(input: Tokens) -> Code {
+    quote { $input }
+}
+
+comptime fn lines(input: Tokens, width: usize) -> String { input.laid_out(width) }
+
+fn plain(input: usize, width: usize) -> usize { input + width }
+
 @format
 fn main() {}

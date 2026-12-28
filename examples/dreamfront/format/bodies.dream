@@ -39,7 +39,7 @@ fn is_marked(ast: Ast, item: Item) -> bool
     needs Names
 {
     for a in ast.attributes.of(item.attributes) {
-        if Names.text(a.name.symbol) == "format" { return true }
+        if Names.text(a.name.symbol) == "format" && a.args.len == 0 { return true }
     }
     false
 }

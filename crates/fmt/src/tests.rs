@@ -434,3 +434,138 @@ fn a_body_reads_the_same_in_every_width() {
 fn all_calls(ast: &dream_ast::Ast) -> Vec<dream_base::Symbol> {
     crate::called(ast).iter().map(|c| dream_base::Symbol::intern(&c.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."))).collect()
 }
+
+fn given(text: &str, lays: &mut crate::Lays) -> (String, Vec<String>) {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", text);
+    let marks = crate::Marks { plain: vec![], given: vec![dream_base::Symbol::intern("page")] };
+    let (done, left) = crate::format_given(id, sources.file(id), crate::LIMIT, &marks, lays).unwrap_or_else(|d| panic!("{}", d.msg));
+    (done.text, left.into_iter().map(|l| format!("{}: {}", &text[l.at..][..l.name.as_str().len()], l.why)).collect())
+}
+fn plainly(text: impl Into<String>) -> Result<crate::LaidOut, String> {
+    Ok(crate::LaidOut { text: text.into(), free: vec![] })
+}
+fn body_of(text: &str) -> String {
+    format!("fn f() {{\n    page! {{{text}}}\n}}\n")
+}
+
+#[test]
+fn a_function_lays_out_the_body_of_its_macro() {
+    let widths = std::cell::RefCell::new(vec![]);
+    let mut in_lines = |_, body: &str, width| {
+        widths.borrow_mut().push(width);
+        plainly(body.split_whitespace().collect::<Vec<_>>().join("\n  "))
+    };
+    assert_eq!(given(&body_of(" a  b c "), &mut in_lines), (body_of("\n        a\n          b\n          c\n    "), vec![]));
+    assert_eq!(given(&body_of("\na\nb\n\n"), &mut in_lines), (body_of("\n        a\n          b\n    "), vec![]));
+    assert!(widths.borrow().iter().all(|w| *w == 92));
+    let mut on_one = |_, body: &str, _| plainly(body.split_whitespace().collect::<Vec<_>>().join(" "));
+    assert_eq!(given(&body_of("a\n  b"), &mut on_one).0, body_of("\n        a b\n    "));
+    assert_eq!(given(&body_of("a   b"), &mut on_one).0, body_of(" a b "));
+    let long = "abcdefghij ".repeat(9);
+    assert_eq!(given(&body_of(&long), &mut on_one).0, body_of(&format!("\n        {}\n    ", long.trim())));
+    let text = "a \"\n x\n\" b";
+    assert_eq!(given(&body_of(text), &mut |_, _, _| plainly("a \"\n x\n\"\n  b")).0, body_of("\n        a \"\n x\n\"\n          b\n    "));
+    assert_eq!(given(&body_of("\n   a (\n     b\n   )\n"), &mut |_, body, _| plainly(body)), (body_of("\n        a (\n          b\n        )\n    "), vec![]));
+    assert_eq!(given(&body_of("\n        a (\n          b\n        )\n    "), &mut |_, body, _| plainly(body)), (body_of("\n        a (\n          b\n        )\n    "), vec![]));
+    let link = body_of("\n        http://a.b/*c*/ d // e\n    ");
+    assert_eq!(given(&link, &mut |_, body, _| plainly(body)), (link.clone(), vec![]));
+    assert_eq!(given(&link, &mut |_, body: &str, _| plainly(body.replace("a.b", "c.b"))).1, ["page: it has other tokens, or the same in another order"]);
+    assert_eq!(given(&link, &mut |_, body: &str, _| plainly(body.replace("//a", " //a"))).1, ["page: it has other tokens, or the same in another order"]);
+    let twice = "fn f() {\n    page! { a }\n    g(page! { b c })\n}\n\npage! { d }\n";
+    assert_eq!(given(twice, &mut in_lines).0, "fn f() {\n    page! { a }\n    g(\n        page! {\n            b\n              c\n        }\n    )\n}\n\npage! { d }\n");
+}
+
+#[test]
+fn a_body_stays_when_its_function_goes_wrong() {
+    let text = body_of("\n        a // 1\n        <b> c::d /* 2 */ \"{e}\"\n    ");
+    let body = "a // 1\n<b> c::d /* 2 */ \"{e}\"";
+    let mut stays = |wrong: &dyn Fn() -> Result<crate::LaidOut, String>, why: &str| {
+        let two = format!("{text}\nfn g() {{\n    page! {{ x  y }}\n}}\n");
+        let (got, left) = given(&two, &mut |_, inside: &str, _| if inside.contains('x') { plainly("x y") } else { wrong() });
+        assert_eq!(got, two.replace("x  y", "x y"), "{why}");
+        assert_eq!(left, [format!("page: {why}")]);
+    };
+    stays(&|| Err("no".into()), "no");
+    let mut makes = |made: &str, why: &str| stays(&|| plainly(made), why);
+    makes("a }", "its text cannot be read");
+    makes("a } b {", "its text cannot be read");
+    makes("a /* b", "its text cannot be read");
+    makes("a \"", "its text cannot be read");
+    makes("", "it has other tokens, or the same in another order");
+    makes(&body.replace("c::d", "d::c"), "it has other tokens, or the same in another order");
+    makes(&body.replace("{e}", "{e} "), "it has other tokens, or the same in another order");
+    makes(&body.replace("c::d", "c::d;"), "it has other tokens, or the same in another order");
+    makes(&body.replace("// 1", ""), "a comment is lost, changed or moved");
+    makes(&body.replace("// 1", "// 2"), "a comment is lost, changed or moved");
+    makes(&body.replace("// 1", "/* 2 */").replacen("c::d /* 2 */", "c::d // 1\n", 1), "a comment is lost, changed or moved");
+    makes(&body.replace("\n<b> c::d /* 2 */", " \n<b> /* 2 */ c::d"), "a comment is lost, changed or moved");
+    makes(&body.replace("<b>", "< b>"), "`<` and `b` touched, and stand apart now");
+    makes(&body.replace("<b> c", "<b>c"), "`>` and `c` stood apart, and touch now");
+    makes("a // 1 <b> c::d /* 2 */ \"{e}\"", "it has other tokens, or the same in another order");
+    let turns = std::cell::Cell::new(0);
+    stays(
+        &|| {
+            turns.set(turns.get() + 1);
+            plainly(format!("a // 1\n{}<b> c::d /* 2 */ \"{{e}}\"", " ".repeat(turns.get())))
+        },
+        "it lays out what it has laid out differently",
+    );
+}
+
+#[test]
+fn blanks_are_free_where_the_function_says_so() {
+    let free = |from, to| move |_: dream_base::Symbol, _: &str, _: usize| Ok(crate::LaidOut { text: "a: b(c)".into(), free: vec![from..to] });
+    let text = body_of(" a :b( c ) ");
+    assert_eq!(given(&text, &mut free(1, 10)), (body_of(" a: b(c) "), vec![]));
+    assert_eq!(given(&text, &mut free(1, 6)).1, ["page: `(` and `c` stood apart, and touch now"]);
+    assert_eq!(given(&text, &mut free(3, 10)).1, ["page: `a` and `:` stood apart, and touch now"]);
+}
+
+#[test]
+fn pieces_of_ordinary_code() {
+    let marks = crate::Marks::default();
+    let piece = |text: &str, width, indent| crate::laid_out_piece(text, width, indent, &marks, &mut |_, _, _| unreachable!());
+    assert_eq!(piece("f(a,b)+ 1", 60, 0), "f(a, b) + 1");
+    assert_eq!(piece("if a&&b", 60, 0), "if a && b");
+    assert_eq!(piece("else if a&&b", 60, 0), "else if a && b");
+    assert_eq!(piece("for x in f( a )", 60, 0), "for x in f(a)");
+    assert_eq!(piece("let x=1\n      let y =2", 60, 0), "let x = 1\nlet y = 2");
+    assert_eq!(piece("f(a, bcdefgh)", 10, 2), "f(\n      a,\n      bcdefgh\n  )");
+    assert_eq!(piece("<b>\n          <c>  d\n        </b>", 60, 2), "<b>\n    <c>  d\n  </b>");
+    assert_eq!(piece("\"\n  a\"+ b", 60, 2), "\"\n  a\" + b");
+}
+
+#[test]
+fn every_call_can_be_laid_out_by_a_function() {
+    let ways: [fn(&str, usize) -> String; 3] = [|body, _| body.to_owned(), |body, _| body.split_inclusive('\n').map(|l| if l.contains(['"', '`']) { l.to_owned() } else { l.trim_start().to_owned() }).collect(), |body, width| crate::laid_out_piece(body, width, 0, &Default::default(), &mut |_, _, _| unreachable!())];
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    check_files(|_, text| {
+        let mut sources = SourceMap::default();
+        let id = sources.add("a.dream", "a", text);
+        let (ast, problems) = dream_parse::parse_as_written(id, sources.file(id));
+        let own: Vec<_> = crate::laid_out(&ast).map(|m| m.0).collect();
+        let marks = crate::Marks { plain: vec![], given: all_calls(&ast).into_iter().filter(|c| !own.contains(c)).collect() };
+        if !problems.is_empty() || marks.given.is_empty() {
+            return None;
+        }
+        ways.iter().enumerate().find_map(|(way, lays)| {
+            let once = |id, sources: &SourceMap| {
+                let free = |body: &str| vec![0..body.len()];
+                crate::format_given(id, sources.file(id), crate::LIMIT, &marks, &mut |_, body, width| Ok(crate::LaidOut { text: lays(body, width), free: free(body) }))
+            };
+            let Ok((first, left)) = once(id, &sources) else { return Some(format!("way {way}: refused")) };
+            if let Some(l) = left.first() {
+                return Some(format!("way {way}: {} {}", l.name, l.why));
+            }
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (before, after) = (tokens(text).0, tokens(&first.text).0);
+            let same = before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| a.kind == b.kind && (a.val == b.val || a.kind.is_open()));
+            let mut again = SourceMap::default();
+            let id = again.add("a.dream", "a", &first.text[..]);
+            let second = once(id, &again).map(|s| s.0.text).unwrap_or_default();
+            (!same || second != first.text).then(|| format!("way {way}: {}", if same { first_difference(&first.text, &second) } else { "other tokens".to_owned() }))
+        })
+    });
+    assert!(count.into_inner() > 300);
+}

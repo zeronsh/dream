@@ -86,7 +86,8 @@ a package that wants more than was accepted is not built.",
 a `trait` or a `service`, when either takes more than one line. Three things are yours: the other blank lines,
 whether the first thing inside `{ }` starts a new line (it then stays open), and a comma after the last element,
 which asks for one element per line. What stands between the braces of a macro is laid out where the macro is marked
-`@format`, which says that it is ordinary code; otherwise its lines are yours too.
+`@format`, which says that it is ordinary code, or `@format(lines)`, which names a function that lays it out
+(`dream guide format`); otherwise its lines are yours too. A note says where such a function went wrong.
 A declaration with a syntax error is left as it is; everything around it is formatted, and the exit status is 1.
 
 With `-` the program is read from standard input and written to standard output.
@@ -270,7 +271,8 @@ pub enum Request {
 impl Request {
     pub fn reads_std(&self) -> bool {
         match self {
-            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Fmt | Command::Lsp | Command::Ir),
+            Request::Run(o) if o.command == Command::Fmt => std::env::var_os(crate::laid_out::WITH_STD).is_some(),
+            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Lsp | Command::Ir),
             Request::Work | Request::Make { .. } => true,
             _ => false,
         }

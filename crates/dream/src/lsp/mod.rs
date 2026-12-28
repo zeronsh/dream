@@ -801,6 +801,9 @@ impl<W: Write> Server<W> {
             let reason = if problems.is_empty() { "the compiler stopped working on this document" } else { problems };
             self.log(reason)?;
         }
+        if worked && !problems.is_empty() && matches!(j.task, Task::Answer { kind: Kind::Format, .. }) {
+            self.log(problems)?;
+        }
         match &mut j.task {
             Task::Answer { id, kind, path, revision, others, answer } => {
                 let is_now = |path: &PathBuf, revision: &u64| self.documents.get(path).is_some_and(|d| d.revision == *revision);

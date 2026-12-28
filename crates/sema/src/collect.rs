@@ -445,6 +445,15 @@ impl<'a> Collector<'a> {
             if name == sym::FORMAT && !matches!(it.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a `macro` can be `@format`").note("it says that `dream fmt` lays out what stands between the braces of a call as ordinary code"));
             }
+            if name == sym::FORMAT && !at.args.is_empty() {
+                let args = &a.expr_lists[at.args];
+                let by = args.first().and_then(|e| if let ExprKind::Path(p) = a.exprs[*e].kind { a.single_ident(p) } else { None });
+                let lays_out = |n: ast::Ident| a.root.iter().map(|i| &a.items[*i]).any(|i| i.name.sym == n.sym && matches!(i.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Comptime && f.params.len() == 2));
+                if args.len() != 1 || !by.is_some_and(lays_out) {
+                    let shown = by.map_or("lines", |n| n.sym.as_str());
+                    self.complain(d, Diag::error("E0104", at.span, "`@format(..)` takes the name of a function of this file that lays out the calls").note(format!("it is declared as `comptime fn {shown}(input: Tokens, width: usize) -> String`; `dream guide format` shows one")));
+                }
+            }
             if name == sym::PACKED && !of_c(sym::C_STRUCT) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a `struct` in a `foreign` block can be `@packed`"));
             }

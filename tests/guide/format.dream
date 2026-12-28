@@ -1,0 +1,68 @@
+@format(lines)
+macro page(input: Tokens) -> Code {
+    quote { $(input.len()) }
+}
+
+comptime fn lines(whole: Tokens, width: usize) -> String {
+    let input = whole.spaced_freely()
+    var out = String.new()
+    var depth = 0
+    var i = 0
+    while i < input.len() {
+        let is_tag = input[i].is("<") && !input[i..].parts(">").is_empty()
+        let closes = is_tag && input[i + 1].is("/")
+        put_comments(mut out, input, i, depth)
+        if closes && depth > 0 { depth -= 1 }
+        begin(mut out, depth, input.breaks(i))
+        if is_tag {
+            let tag = input[i..].parts(">")[0]
+            out.push_str("{tag.raw()}>")
+            if !closes && !tag[tag.len() - 1].is("/") { depth += 1 }
+            i += tag.len() + 1
+        } else if input[i].is("\{") {
+            let end = input.close(i)
+            let code = input[i + 1..end].laid_out(width - 4 * depth - 4, indent: 4 * depth)
+            out.push_str("\{ {code} \}")
+            i = end + 1
+        } else {
+            out.push_str(input[i].raw)
+            i += 1
+        }
+    }
+    put_comments(mut out, input, input.len(), depth)
+    out
+}
+
+comptime fn begin(mut out: String, depth: usize, breaks: usize) {
+    if out.is_empty() { return }
+    out.push_str(if breaks > 1 { "\n\n" } else { "\n" })
+    out.push_str("    ".repeat(depth))
+}
+
+comptime fn put_comments(mut out: String, input: Tokens, i: usize, depth: usize) {
+    for c in input.comments(i) {
+        if c.breaks == 0 && !out.is_empty() {
+            out.push_str(" ")
+        } else {
+            begin(mut out, depth, c.breaks)
+        }
+        out.push_str(c.text)
+    }
+}
+
+fn main()
+    needs Out
+{
+    let tokens = page! {
+        <body>
+            <p class="big">
+                "hello"
+            </p>
+            <br/>
+            <p>
+                { 1 + 2 }
+            </p>
+        </body>
+    }
+    Out.println("{tokens} tokens")
+}

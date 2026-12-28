@@ -328,7 +328,7 @@ impl Evaluator<'_> {
         }
         Ok((replaced.then_some(now), added))
     }
-    fn unwrapped(&mut self, v: Value) -> R<Value> {
+    pub fn unwrapped(&mut self, v: Value) -> R<Value> {
         match v {
             Value::Enum(e) if e.adt == AdtId::RESULT => {
                 let p = e.fields.map_or(Value::Unit, |p| p[0].clone());

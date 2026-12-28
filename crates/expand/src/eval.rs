@@ -1,4 +1,5 @@
 use crate::compile::*;
+use crate::formats::Written;
 use crate::iter::{Generator, IterState};
 use crate::native::{Nat, StaticTy};
 use crate::settle::MarkMap;
@@ -76,6 +77,7 @@ pub struct Evaluator<'w> {
     pub maker: u32,
     pub site: Span,
     pub wants_a_text: bool,
+    pub written: Option<Written<'w>>,
 }
 
 #[derive(Clone)]
@@ -166,6 +168,7 @@ impl<'w> Evaluator<'w> {
             maker: 0,
             site: Span::NONE,
             wants_a_text: false,
+            written: None,
         }
     }
     pub fn begin(&mut self, limits: &Limits, mark: u32, here: ModId, site: Span) {

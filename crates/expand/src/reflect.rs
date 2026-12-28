@@ -383,6 +383,7 @@ impl Evaluator<'_> {
             Value::Token(t) => match n {
                 "kind" => unit(AdtId::TOKEN_KIND, kind_name(t.kind)),
                 "text" => Value::str(token_text(t)),
+                "raw" if let Some(w) = self.written.as_ref().filter(|w| w.holds(t.span())) => Value::str(w.token(t)),
                 "raw" => {
                     let mut s = String::new();
                     dream_base::written::write_token(&mut s, t);
@@ -445,6 +446,15 @@ impl Evaluator<'_> {
         };
         let items = t.items();
         Ok(Some(match n {
+            Nat::gap | Nat::laid_out => {
+                let sizes = a.iter().map(|v| self.size(v)).collect::<R<Vec<usize>>>()?;
+                match (n, &sizes[..]) {
+                    (Nat::gap, [index]) => self.gap(&t, *index)?,
+                    (Nat::laid_out, [width, rest @ ..]) => self.laid_out(&t, *width, rest.first().copied().unwrap_or(0))?,
+                    _ => return Ok(None),
+                }
+            }
+            Nat::spaced_freely => self.spaced_freely(&t)?,
             Nat::len => Value::usize(items.len()),
             Nat::is_empty | Nat::at_end => Value::Bool(items.is_empty()),
             Nat::raw | Nat::text | Nat::to_string => Value::str(self.tokens_text(&t)),

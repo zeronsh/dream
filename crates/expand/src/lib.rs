@@ -3,6 +3,7 @@ mod compile;
 mod declared;
 pub mod elsewhere;
 mod eval;
+mod formats;
 mod iter;
 mod native;
 mod numbers;
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use world::{Layer, World};
 
 pub use eval::Limits;
+pub use formats::{Functions, Piece, with_functions};
 pub use numbers::Numbers;
 
 pub const MAX_DEPTH: u32 = 128;

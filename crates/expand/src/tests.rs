@@ -671,3 +671,67 @@ fn damaged_types_are_read_as_far_as_they_go() {
         }
     }
 }
+
+fn lays_out(functions: &str, body: &str) -> Result<(String, Vec<String>), String> {
+    let Run { sm, asts, .. } = run(&[("main", functions)]).ok();
+    let of = |f: &crate::Functions| f.lay_out("main", dream_base::Symbol::intern("lines"), body, 60, &|text, width, indent| format!("<{text}|{width}|{indent}>"));
+    let made = crate::with_functions(&asts, &sm, &Default::default(), 1, |f, _| of(f)).pop().unwrap();
+    made.map(|(text, free)| (text, free.into_iter().map(|r| body[r].to_owned()).collect()))
+}
+
+#[test]
+fn a_function_that_lays_out_sees_what_stands_between_the_tokens() {
+    let shows = r#"
+comptime fn lines(input: Tokens, width: usize) -> String {
+    var out = String.new()
+    for i in 0..=input.len() {
+        out.push_str("{input.breaks(i)}")
+        for c in input.comments(i) { out.push_str("({c.breaks}{c.text})") }
+        if i < input.len() { out.push_str("[{input[i].raw}]") }
+    }
+    out
+}
+"#;
+    let body = " a // é\n\n  b /* x /* y */ */ \"\\u{41}{ c :>3}\"\n// end\n";
+    assert_eq!(lays_out(shows, body).unwrap().0, "0[a]2(0// é)[b]0(0/* x /* y */ */)[\"\\u{41}{]0[c]0[:>3]0[}\"]1(1// end)");
+    assert_eq!(lays_out(shows, "").unwrap().0, "0");
+    assert_eq!(lays_out(shows, "a://b //c").unwrap().0, "0[a]0[:]0[/]0[/]0[b]0(0//c)");
+    assert_eq!(lays_out(shows, "a )").unwrap_err(), "its text cannot be read");
+    let inner = shows.replace("fn lines(input: Tokens, width: usize) -> String {", "fn lines(whole: Tokens, width: usize) -> String {\n    let input = whole[1..2]");
+    assert_eq!(lays_out(&inner, "a\nb // c\nd").unwrap().0, "1[b]1(0// c)");
+}
+
+#[test]
+fn a_function_that_lays_out_gets_pieces_of_ordinary_code() {
+    let asks = r#"
+comptime fn lines(input: Tokens, width: usize) -> String
+    fails MacroError
+{
+    var p = Parser.new(input)
+    p.expect("a")
+    let b = p.take(3)
+    "{input.raw()} {b.laid_out(width - 1)} {b[1..].laid_out(7, indent: 2)} {b[0..1].spaced_freely().raw()}"
+}
+"#;
+    let (text, free) = lays_out(asks, "a b +  c d").unwrap();
+    assert_eq!(text, "a b +  c d <b +  c|59|0> <+  c|7|2> b");
+    assert_eq!(free, ["b +  c", "+  c"]);
+    assert_eq!(lays_out(asks, "x").unwrap_err(), "expected `a`, found `x`");
+}
+
+#[test]
+fn a_function_that_lays_out_and_goes_wrong_is_no_failure() {
+    let fails = |inside: &str| lays_out(&format!("comptime fn lines(input: Tokens, width: usize) -> String {{ {inside} }}"), "a").unwrap_err();
+    assert_eq!(fails("panic(\"no\")"), "`lines` stopped: the macro panicked: no");
+    assert!(fails("loop {}").contains("too many steps"), "{}", fails("loop {}"));
+    assert!(fails("lines(input, width + 1)").starts_with("`lines` stopped: "));
+    let grown = fails("var s = \"abcdefgh\".to_string()\n loop { s = \"{s}{s}\" }");
+    assert!(grown.contains("too much memory"), "{grown}");
+    assert!(fails("input.gap(3).to_string()").contains("no gap 3 beside 1 tokens"));
+    assert!(fails("Tokens.of(\"b c\", input.span()).gap(0).to_string()").contains("stand in the body"));
+    assert_eq!(lays_out("fn lines(a: u8) -> u8 { a }", "a").unwrap_err(), "`lines` is no `comptime fn lines(input: Tokens, width: usize) -> String`");
+    assert_eq!(lays_out("", "a").unwrap_err(), "there is no function `lines` in `main`");
+    let asks = |what: &str| format!("macro m(input: Tokens) -> Code {{ let x = input.{what}\n quote {{}} }}\nfn main() {{ m! {{ a }} }}");
+    fails_with(run(&[("main", &asks("gap(0)"))]), "E0310", "only a function that `@format(..)` names", "m! { a }");
+    fails_with(run(&[("main", &asks("comments(0)"))]), "E0310", "only a function that `@format(..)` names", "m! { a }");
+}
