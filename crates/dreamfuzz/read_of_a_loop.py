@@ -46,6 +46,7 @@ KINDS = {
     "pair": ("(part(K), list(K + 1))", "of_pair", ["of_pair(X)", "X.0.n + X.1[2]", "X.1.len"]),
     "outer": ("Outer { p: part(K), l: list(K) }", "of_outer", ["of_outer(X)", "X.p.name.len", "X.l[3] + X.p.n"]),
 }
+TYPES = {"part": "Part", "text": "String", "list": "Vec<usize>", "option": "Option<Part>", "pair": "(Part, Vec<usize>)", "outer": "Outer"}
 GIVES = {
     "made": "break MADE",
     "a name of the turn": "let v = MADE; break v",
@@ -60,11 +61,11 @@ GIVES = {
     "of a loop within": "break loop { let v = MADE; break move v }",
     "two loops": "loop { let o = list(2); if o[0] == 2 { break 'l MADE } }",
     "instead of another": "break replace(mut held, OTHER)",
-    "last of a list": "var l = [OTHER, MADE]; break l.pop() else { break OTHER }",
+    "last of a list": "var l: Vec<TYPE> = [OTHER, MADE]; break l.pop() else { break OTHER }",
     "one of a list": "let l = [OTHER, MADE]; if move l is [_, x] { break x }; break OTHER",
     "a block": "break { let o = list(4); k += o[1]; MADE }",
     "in a for": "for q in 0..3usize { if q == 1 { break 'l MADE } }",
-    "caught": "if tried(n + 95) is Err(_) { break MADE }; break OTHER",
+    "caught": "_ = tried(n + 88) catch { _ => break MADE }; break OTHER",
 }
 PLACES = {
     "plain": "r += READ",
@@ -85,7 +86,7 @@ def function(i, case, named):
     make = KINDS[kind][0]
     made, other = make.replace("K", "n"), make.replace("K", "7")
     head = []
-    body = GIVES[gives].replace("MADE", made).replace("OTHER", other)
+    body = GIVES[gives].replace("MADE", made).replace("OTHER", other).replace("TYPE", TYPES[kind])
     again = "READT" in PLACES[place]
     for name in ("held2", "held"):
         if re.search(rf"\b{name}\b", body):
@@ -97,11 +98,13 @@ def function(i, case, named):
     if "i +=" in body:
         loop = loop if not again else f"{{ var i = 0usize; {loop} }}"
         head += [] if again else ["var i = 0usize"]
+    counts = "k +=" in body and place == "returned"
+    may_run_twice = gives not in ("a name from outside", "one of two", "a branch", "instead of another") and "i +=" not in body and not counts
     got = f"{{ let whole = {loop}; {read.replace('X', 'whole')} }}" if named else read.replace("X", f"({loop})" if again and loop[0] == "{" else loop, 1)
     if not named and read.count("X") > 1:
-        got = " + ".join(x.replace("X", loop, 1) for x in read.split(" + ")) if gives not in ("a name from outside", "one of two", "a branch", "instead of another") and "i +=" not in body else read.replace("X", loop, 1).split(" + ")[0]
+        got = " + ".join(x.replace("X", loop, 1) for x in read.split(" + ")) if may_run_twice else read.split(" + ")[0].replace("X", loop)
         got = f"({got})"
-    if named and read.count("X") > 1 and not (gives not in ("a name from outside", "one of two", "a branch", "instead of another") and "i +=" not in body):
+    if named and read.count("X") > 1 and not may_run_twice:
         got = f"{{ let whole = {loop}; {read.replace('X', 'whole').split(' + ')[0]} }}"
     work = PLACES[place].replace("READT", got).replace("READ", got)
     return f"@noinline\nfn {'named' if named else 'direct'}{i}(n: usize) -> usize needs Alloc {{ var r = 0usize; {'; '.join(head)}; {work}; r + beside(n) * 0 + k * 0 }}\n"
