@@ -1,5 +1,6 @@
 use crate::unseen::bodies_of;
 use crate::flow::{self, Flows};
+use crate::props;
 use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::sync::Arc;
@@ -193,9 +194,8 @@ impl Flows<'_> {
             let s = p.sig(d);
             let parent = p.defs[d].parent;
             let is_only_said = p.traits.contains_key(&parent) && self.bodies.body(d).is_none();
-            let is_ended = p.is_std(d) || declared(p, d) == Callbacks::IN_TURN;
             let hands_out = d != def && (s.generator.is_some() || s.ret.has(flags::OPAQUE));
-            if !is_ended || s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || p.services.contains_key(&parent) {
+            if s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || p.services.contains_key(&parent) {
                 return Later::Yes;
             }
             if p.is_std(d) || is_only_said {
@@ -215,10 +215,25 @@ impl Flows<'_> {
         };
         match is_shown {
             true => Later::Yes,
-            false if with_a_scope => if is_in_the_result { Later::Yes } else { Later::WithAScope },
+            false if with_a_scope && !self.has_only_own_scopes(p, of) => if is_in_the_result { Later::Yes } else { Later::WithAScope },
             false if is_in_the_result => Later::InTheResult,
             false => Later::No,
         }
+    }
+    fn has_only_own_scopes(&self, p: &Program, sig: &FnSig) -> bool {
+        const NOT_KNOWN: u32 = props::TASKS | props::TASKS_BEHIND | props::MAY_BE_TASKS | props::CONFINED;
+        let is_bound = |k: usize| sig.generics.bounds.iter().any(|b| b.ty.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i as usize == k)));
+        let as_known = |(k, g): (usize, &GenericParam)| if g.kind == GenericKind::Type && !is_bound(k) { Ty::UNIT } else { Ty::param(k as u32, g.name) };
+        let known: Vec<Ty> = sig.generics.params.iter().enumerate().map(as_known).collect();
+        self.apart(|shared| {
+            let mut brings_none = |t: Ty| shared.props.of(p, t) & NOT_KNOWN == 0 && !t.any(&mut |x| is_scope(p, x) || matches!(x.kind(), TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Fn(..)));
+            let is_of_std = |t: &Ty| matches!(t.kind(), TyKind::Service(d, _) if p.is_std(d));
+            sig.needs.iter().all(is_of_std)
+                && sig.params.iter().all(|q| match flow::callback_type(q.ty, &sig.generics) {
+                    Some(f) => brings_none(f.ret.subst(&known)) && f.fails.iter().all(|t| brings_none(t.subst(&known))) && f.needs.iter().all(is_of_std),
+                    None => brings_none(q.ty.subst(&known)),
+                })
+        })
     }
     fn hands_on_what_it_runs(&self, p: &Program, def: DefId, b: &Body, open: &mut Vec<DefId>) -> bool {
         let sig = p.sig(def);
@@ -227,6 +242,7 @@ impl Flows<'_> {
             let (args, to) = match x.kind {
                 ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => (args, bodies_behind(p, def, args)),
                 ExprKind::Call { callee: Callee::Trait { method, self_ty, args }, .. } if !p.sig(method).keeps => (args, bodies_of(p, method, Some(self_ty))),
+                ExprKind::Call { callee: Callee::Service { method, .. }, .. } if p.defs[p.defs[method].parent].sealed && p.is_std(method) && !self.is_announced(p, method) => continue,
                 ExprKind::Call { callee: Callee::Trait { args, .. } | Callee::Service { args, .. }, .. } => (args, vec![]),
                 _ => continue,
             };
@@ -239,7 +255,7 @@ impl Flows<'_> {
                 return false;
             }
             for to in to {
-                if !open.contains(&to) {
+                if !open.contains(&to) && !(starts_in_a_scope(p, to) && self.has_only_own_scopes(p, sig)) {
                     open.push(to);
                 }
             }

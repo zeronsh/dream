@@ -1,0 +1,341 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.task.Tasks
+use std.time.seconds
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+fn within(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    let r = Io.within(seconds(50), || { if k % 4 < 2 { f() } else { k } }) catch { _ => None };
+    if r is Some(n) { n } else { 9 }
+}
+
+fn spawned(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    Io.scope(|mut ts| { ts.spawn(|| { if k % 4 < 2 { _ = f() } }) });
+    k + 1
+}
+
+fn plain(f: once fn() -> usize, k: usize) -> usize {
+    let g = || { if k % 4 < 2 { f() } else { k } };
+    g()
+}
+
+fn w1(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    let r = Io.within(seconds(50), || { if k % 4 < 2 { f() } else { k } }) catch { _ => None };
+    if r is Some(n) { n } else { 9 }
+}
+
+fn w2(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    if k % 4 < 2 {
+        let r = Io.within(seconds(50), || f()) catch { _ => None };
+        if r is Some(n) { n } else { 9 }
+    } else {
+        k
+    }
+}
+
+fn w3(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    let r = Io.within(seconds(50), || { if k % 4 < 2 { return k }; f() }) catch { _ => None };
+    if r is Some(n) { n } else { 9 }
+}
+
+fn w4(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    let r = Io.within(seconds(0), || { Io.sleep(seconds(1)) catch { _ => return k }; f() }) catch {
+        _ => None
+    };
+    if r is Some(n) { n } else { 9 }
+}
+
+fn w5(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    Io.scope(|mut ts| { if k % 4 < 2 { _ = f() } });
+    k + 1
+}
+
+fn v0(f: once fn() -> usize, k: usize) -> usize { if k % 4 < 2 { f() } else { k } }
+
+fn v1(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    if k % 4 < 2 { f() } else { k }
+}
+
+fn v2(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    Io.sleep(seconds(0)) catch { _ => return 5 };
+    if k % 4 < 2 { f() } else { k }
+}
+
+fn v3<T>(f: once fn() -> T, k: usize) -> usize
+    needs Io
+{
+    let r = Io.within(seconds(50), || { if k % 4 < 2 { _ = f() } }) catch { _ => None };
+    if r is Some(_) { 3 } else { 9 }
+}
+
+trait Starts {
+    @overlapping
+    fn go(mut self, f: once fn() -> usize, k: usize) -> usize
+        needs Io
+}
+
+struct Own { n: usize }
+
+impl Starts for Own {
+    fn go(mut self, f: once fn() -> usize, k: usize) -> usize
+        needs Io
+    {
+        var r = 1;
+        Io.scope(|mut t2: Tasks<never>| { t2.spawn(|| { if k % 4 < 2 { r = f() } }) });
+        r
+    }
+}
+
+fn m1<S: Starts>(mut s: S, f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    s.go(|| { if k % 8 < 4 { f() } else { 1 } }, k)
+}
+
+fn m2(f: once fn() -> usize, g: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    var r = 1;
+    var q = 2;
+    Io.scope(|mut ts: Tasks<never>| {
+        ts.spawn(|| { if k % 4 < 2 { r = f() } });
+        ts.spawn(|| { if k % 4 > 0 { q = g() } })
+    });
+    r + q
+}
+
+fn m3(f: once fn() -> usize, k: usize) -> usize
+    needs Io
+{
+    m2(|| 3, || { if k > 2 { f() } else { 1 } }, k)
+}
+
+fn m4<T>(f: once fn() -> T, k: usize) -> Option<T>
+    needs Io
+{
+    var r: Option<T> = None;
+    Io.scope(|mut ts: Tasks<never>| { ts.spawn(|| { if k % 4 < 2 { r = Some(f()) } }) });
+    r
+}
+
+fn f1<T>(f: once fn() -> T, k: usize) -> Option<T> {
+    var r: Option<T> = None;
+    if k > 3 { r = Some(f()) };
+    r
+}
+
+fn f2<T>(f: once fn() -> T, k: usize) -> Option<T> { if k > 3 { Some(f()) } else { None } }
+
+fn f3(f: once fn() -> Vec<u8>, k: usize) -> Vec<u8> {
+    var r: Vec<u8> = [];
+    let g = || { if k > 3 { r = f() } };
+    g();
+    r
+}
+
+fn f4<T>(f: once fn() -> T, k: usize) -> Option<T> {
+    var r: Option<T> = None;
+    let g = || { if k > 3 { r = Some(f()) } };
+    g();
+    r
+}
+
+test "within, not run" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect within(|| eats(move x), 2) > 0
+}
+
+test "within, move, not run" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect within(move || eats(move x), 2) > 0
+}
+
+test "within, run" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect within(|| eats(move x), 1) > 0
+}
+
+test "scope, not run" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect spawned(|| eats(move x), 2) > 0
+}
+
+test "scope, run" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect spawned(|| eats(move x), 1) > 0
+}
+
+test "plain, not run" {
+    provide Alloc = Heap {}
+    let x = list(3)
+    expect plain(|| eats(move x), 2) > 0
+}
+
+test "w one" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect w1(|| eats(move x), 2) > 0
+}
+
+test "w two" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect w2(|| eats(move x), 2) > 0
+}
+
+test "w three" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect w3(|| eats(move x), 1) > 0
+}
+
+test "w four" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect w4(|| eats(move x), 2) > 0
+}
+
+test "w five" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect w5(|| eats(move x), 2) > 0
+}
+
+test "v none" {
+    provide Alloc = Heap {}
+    let x = list(3)
+    expect v0(|| eats(move x), 2) > 0
+}
+
+test "v one" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect v1(|| eats(move x), 2) > 0
+}
+
+test "v two" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect v2(|| eats(move x), 2) > 0
+}
+
+test "v three" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    let x = list(3)
+    expect v3(|| eats(move x), 2) > 0
+}
+
+test "m trait 0" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 {
+        var o = Own { n: 1 };
+        let x = list(3);
+        expect m1(mut o, || eats(move x), k) > 0
+    }
+}
+
+test "m two" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 {
+        let x = list(3);
+        let y = list(k);
+        expect m2(|| eats(move x), || eats(move y), k) > 0
+    }
+}
+
+test "m levels" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 { let x = list(3); expect m3(|| eats(move x), k) > 0 }
+}
+
+test "m a part" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 {
+        let x = (list(3), list(k));
+        expect m3(|| eats(move x.0), k) > 0;
+        expect x.1.len == k + 20
+    }
+}
+
+test "m given back" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 {
+        let x = list(k);
+        let r = m4(|| x, k);
+        if r is Some(v) { expect v.len == k + 20 }
+    }
+}
+
+test "m given back, move" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for k in 0..9 {
+        let x = list(k);
+        let r = m4(move || x, k);
+        if r is Some(v) { expect v.len == k + 20 }
+    }
+}
+
+test "results" {
+    provide Alloc = Heap {};
+    for k in 0..6 {
+        let a: Vec<u8> = [1u8; k + 20];
+        let b: Vec<u8> = [1u8; k + 20];
+        let c: Vec<u8> = [1u8; k + 20];
+        let d: Vec<u8> = [1u8; k + 20]
+        if f1(|| a, k) is Some(v) { expect 1 > 0 };
+        if f2(|| b, k) is Some(v) { expect 1 > 0 };
+        let q = f3(|| c, k);
+        expect 1 > 0;
+        if f4(|| d, k) is Some(v) { expect 1 > 0 }
+    }
+}

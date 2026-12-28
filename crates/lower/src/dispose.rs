@@ -1149,7 +1149,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 if let Some(of) = of.filter(|_| !is_seen) {
                     out.push((l, vec![], b, of));
-                } else {
+                } else if self.body().locals[l].kind != LocalKind::Param(Mode::Read) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_closure(l, "it goes into another closure that is used up when it runs"));
                 }
                 continue;
