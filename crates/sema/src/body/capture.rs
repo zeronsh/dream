@@ -148,10 +148,37 @@ impl<'a> Fcx<'a> {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
         self.take_closures_used_up(&mut all, &marks);
+        let whole = self.closures_that_take_all(&all, &marks);
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
         }
+        whole.into_iter().for_each(|c| self.body.closures[c].moves = true);
         self.check_spec_code(&marks);
+    }
+    fn closures_that_take_all(&self, all: &[Vec<Capture>], marks: &[Mode]) -> Vec<ClosureId> {
+        let b = &self.body;
+        let mut handed: Vec<ClosureId> = vec![];
+        for x in b.exprs.iter() {
+            let ExprKind::Call { args, .. } = x.kind else { continue };
+            for a in b.args[args].iter().filter(|a| a.value.is_some() && matches!(b.exprs[a.value].kind, ExprKind::Local(_))) {
+                if let TyKind::Closure(d, i, _) = self.zonk(b.exprs[a.value].ty).kind()
+                    && d == self.owner
+                    && !b.closures[ClosureId(i)].moves
+                    && !handed.contains(&ClosureId(i))
+                {
+                    handed.push(ClosureId(i));
+                }
+            }
+        }
+        handed.retain(|c| {
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let named = |l: LocalId| b.exprs.iter_enumerated().filter(move |(_, x)| matches!(x.kind, ExprKind::Local(k) if k == l)).map(|x| x.0);
+            let is_of_a_part = |e: ExprId| b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Field(y, _) | ExprKind::Index(y, _) if y == e));
+            let is_taken = |l: LocalId| named(l).all(|e| (from..to).contains(&e.0)) && named(l).any(|e| marks[e.0 as usize] == Mode::Move && !is_of_a_part(e));
+            let takes = all[c.0 as usize].iter().any(|q| q.mode == Mode::Move && !q.ghost);
+            takes && all[c.0 as usize].iter().all(|q| q.ghost || q.mode == Mode::Read && self.is_copy(q.ty) && !b.locals[q.local].mutable || q.mode == Mode::Move && !self.is_copy(q.ty) && is_taken(q.local))
+        });
+        handed
     }
     fn take_closures_used_up(&self, all: &mut [Vec<Capture>], marks: &[Mode]) {
         let b = &self.body;

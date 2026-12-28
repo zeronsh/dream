@@ -147,3 +147,30 @@ test "a closure that moves gives back what it uses up in another thread" {
         expect in_threads(n, got) == 8 * (n + 3)
     }
 }
+
+@noinline
+fn in_a_task_or_not(n: usize) -> usize
+    needs Alloc, Io
+{
+    let v = list(n)
+    let g = || eats(move v)
+    if n > 2 { Io.wait(Io.spawn(g)) } else { n + 3 }
+}
+
+@noinline
+fn out_of_a_loop_in_a_task_or_not(n: usize) -> usize
+    needs Alloc, Io
+{
+    let v = list(n)
+    let k = n + 3
+    let g = loop { break || eats(move v) + k - k }
+    if n > 2 { Io.wait(Io.spawn(g)) } else { k }
+}
+
+test "a closure that takes all of a list is given back where no task gets it" {
+    provide Alloc = Heap {}
+    for n in 0..6usize {
+        expect in_a_task_or_not(n) == n + 3
+        expect out_of_a_loop_in_a_task_or_not(n) == n + 3
+    }
+}
