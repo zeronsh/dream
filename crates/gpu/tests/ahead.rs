@@ -520,6 +520,20 @@ fn run(m: &Module, given: &[u32], data: &[u32], index: u32, fuel: u64) -> (Outco
     (out, k.read(c, data.len() as u64 * 4).unwrap().0)
 }
 
+fn asked_early(m: &Module) -> (Module, Option<Module>) {
+    let mut later = m.clone();
+    let shader = m.find("shader").unwrap();
+    let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false, false).map(|(f, _)| {
+        let mut m = Module::default();
+        let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
+        m.define(id, f);
+        verify::module(&m).unwrap();
+        verify::module(&later).unwrap();
+        m
+    });
+    (later, early)
+}
+
 fn check(seed: u64, nests: bool) -> Result<u32, String> {
     let before = program(seed, nests);
     verify::module(&before).unwrap();
@@ -530,15 +544,7 @@ fn check(seed: u64, nests: bool) -> Result<u32, String> {
     let mut chosen = before.clone();
     choose_among_few(chosen.bodies[shader].as_mut().unwrap());
     verify::module(&chosen).unwrap();
-    let mut later = after.clone();
-    let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false, false).map(|(f, _)| {
-        let mut m = Module::default();
-        let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
-        m.define(id, f);
-        verify::module(&m).unwrap();
-        verify::module(&later).unwrap();
-        m
-    });
+    let (later, early) = asked_early(&after);
     let mut r = Rng::new(seed ^ 0xa5a5);
     let mut looked = 0;
     for _ in 0..INPUTS {
@@ -610,4 +616,46 @@ fn numbers_that_are_known_from_each_other_need_little_stack() {
     let mut m = dream_ir::parse::parse_module(include_str!("data/numbers_in_a_circle.ir")).unwrap();
     simplified(&mut m);
     verify::module(&m).unwrap();
+}
+
+#[test]
+fn a_mask_so_wide_that_the_last_cell_goes_round_is_asked_at_each_read() {
+    let before = dream_ir::parse::parse_module(include_str!("data/cells_of_masks.ir")).unwrap();
+    verify::module(&before).unwrap();
+    let mut after = before.clone();
+    simplified(&mut after);
+    let (later, early) = asked_early(&after);
+    let early = early.unwrap();
+    let mut without = after.clone();
+    let f = without.bodies.iter_mut().flatten().next().unwrap();
+    let Term::Br { then, .. } = f.blocks[Function::ENTRY].term else { panic!("{after}") };
+    f.blocks[then.block].insts.clear();
+    let (mut sure, mut unsure, mut fail) = (0, 0, 0);
+    for bits in [0u32, 1, 2, 3, 15, 16, 30, 31, 32, 33, 63, u32::MAX] {
+        for mask in [0u32, 1, 3, 7, 0xffff, 0x10000, 0x55555555, 0x7fffffff, 0x80000000, 0xaaaaaaaa, 0xfffffffe, u32::MAX] {
+            let by = bits % 32;
+            let last = mask as u64 + ((mask as u64) << by) + 1;
+            for len in [1u32, 2, 3, 4, 8, 9, 10, 11, 12, 64] {
+                let given = [len, mask, bits, 0, 0, 0, 0, 0];
+                let told = worked_out(&early, &given);
+                *if last < len as u64 { &mut sure } else { &mut unsure } += 1;
+                let data: Vec<u32> = (0..len).map(|k| k * k + 5).collect();
+                let (end, written) = run(&without, &given, &data, 0, FUEL);
+                let is_asked_once = matches!(end, Outcome::Returned(_)) && written.chunks(4).all(|w| w == [7, 0, 0, 0]);
+                assert_eq!(is_asked_once, last < len as u64, "mask {mask:#x} bits {bits} of {len}");
+                for index in 0..len.min(5) {
+                    let (want, all) = run(&before, &given, &data, index, FUEL);
+                    let (got, own) = run(&later, &told, &data, index, FUEL);
+                    let same = match (&want, &got) {
+                        (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
+                        (Outcome::Returned(_), Outcome::Returned(_)) => all == own,
+                        _ => false,
+                    };
+                    assert!(same, "mask {mask:#x} bits {bits} of {len} at {index}: wants {want:?} gets {got:?}");
+                    fail += matches!(want, Outcome::Trapped(..)) as u32;
+                }
+            }
+        }
+    }
+    assert!(sure > 100 && unsure > 500 && fail > 500, "{sure} {unsure} {fail}");
 }

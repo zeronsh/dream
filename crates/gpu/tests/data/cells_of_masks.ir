@@ -1,0 +1,31 @@
+func @shader(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias, v3: i32) {
+b0:
+  v4 = load.i32 v0 + 0 align 4
+  v5 = load.i32 v0 + 4 align 4
+  v6 = load.i32 v0 + 8 align 4
+  v7 = iconst.i32 -1640531527
+  v8 = mul v3, v7
+  v9 = and v8, v5
+  v10 = and v3, v5
+  v11 = shl v9, v6
+  v12 = or v10, v11
+  v13 = cmp.ult v12, v4
+  check.bounds v13
+  v14 = zext.i64 v12
+  v15 = addr v1 + v14 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = iconst.i32 1
+  v18 = add v12, v17
+  v19 = cmp.ult v18, v4
+  check.bounds v19
+  v20 = zext.i64 v18
+  v21 = addr v1 + v20 * 4 + 0
+  v22 = load.i32 v21 + 0 align 4
+  v23 = add v16, v22
+  v24 = cmp.ult v3, v4
+  check.bounds v24
+  v25 = zext.i64 v3
+  v26 = addr v2 + v25 * 4 + 0
+  store v23, v26 + 0 align 4
+  ret
+}
