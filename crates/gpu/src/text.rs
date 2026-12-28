@@ -166,14 +166,14 @@ pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbe
     Ok(w.out)
 }
 
-pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> Result<(String, Helps), Refusal> {
+pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> Result<(String, Helps, bool), Refusal> {
     let name = format!("f{}", own::number_of(own));
     let mut w = writer(s, to);
     w.numbers = numbers.clone();
     w.taken = own::only_numbers(s.f);
     w.gives = format!("{name}_gives");
     w.body()?;
-    if w.needs_never || w.needs_group || !w.alike.told_apart.is_empty() || s.homes.iter().any(|h| !matches!(h.0, Home::Given | Home::Buffer(_) | Home::Slot(_) | Home::Global(_))) {
+    if w.needs_group || s.homes.iter().any(|h| !matches!(h.0, Home::Given | Home::Buffer(_) | Home::Slot(_) | Home::Global(_))) {
         return Err(Refusal { message: "is no function of its own".into(), span: dream_base::Span::NONE });
     }
     w.sees_pictures();
@@ -183,7 +183,9 @@ pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> R
         let ty = w.ty(if w.taken[k] { Type::F32 } else { p.ty });
         if to == Wgsl { format!("a{k}: {ty}") } else { format!("{ty} a{k}") }
     });
-    let taken: Vec<String> = bound.chain(taken).collect();
+    let asks_never = w.needs_never || !w.alike.told_apart.is_empty();
+    let never = asks_never.then(|| if to == Wgsl { "never: bool" } else { "bool never" }.to_string());
+    let taken: Vec<String> = bound.chain(taken).chain(never).collect();
     let rets = &s.f.sig.rets;
     let parts = given(rets, |k, ty, n| (letters_of(k), if n == 1 { w.ty(ty).to_string() } else { vector(to, ty, n) }));
     let taken = taken.join(", ");
@@ -201,7 +203,7 @@ pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> R
     w.rooms(&mut out);
     out.push_str(&w.out);
     out.push_str("}\n");
-    Ok((out, w.helps))
+    Ok((out, w.helps, asks_never))
 }
 
 fn carried_together(s: &Shader) -> FxHashMap<Value, (Value, u8, u8)> {
@@ -1015,7 +1017,7 @@ impl Writer<'_> {
             Stage::Kernel(_) => "(index == 4294967295u)",
             Stage::Vertex => "(vertex_ == 4294967295u)",
             Stage::Fragment => "(seen.at.x == -1.0f)",
-            Stage::Own => "false",
+            Stage::Own => "never",
         }
     }
 
@@ -1908,7 +1910,7 @@ impl Writer<'_> {
     }
     fn own_call(&mut self, name: &str, args: &[Value]) -> Result<String, Refusal> {
         let mut texts = if self.to == Metal { taken_with(name, &|_| String::new()).into_iter().map(|t| t.1).collect() } else { vec![] };
-        let numbers = self.numbers.get(&own::number_of(name).parse().unwrap()).cloned().unwrap_or_default();
+        let (numbers, asks_never) = self.numbers.get(&own::number_of(name).parse().unwrap()).cloned().unwrap_or_default();
         for (k, a) in args.iter().filter(|a| !self.s.f.ty(**a).is_ptr()).enumerate() {
             let text = match self.s.f.def_inst(*a) {
                 _ if !numbers.get(k).is_some_and(|is| *is) => self.value(*a, LOOSE)?,
@@ -1920,6 +1922,10 @@ impl Writer<'_> {
                 }
             };
             texts.push(text);
+        }
+        if asks_never {
+            self.needs_never = true;
+            texts.push(self.never().into());
         }
         Ok(format!("f{}({})", own::number_of(name), texts.join(", ")))
     }

@@ -548,7 +548,7 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
                 _ => continue,
             }
         }
-        if !may_stand_apart(&ready.module, ready.function()) || written(&ready, &name, to, &numbers_of(&ready.own), inputs, &vec![]).is_err() {
+        if !may_stand_apart(&ready.module, ready.function()) || !written(&ready, &name, to, &numbers_of(&ready.own), inputs, &vec![]).is_ok_and(|w| !w.2) {
             continue;
         }
         let f = own.bodies[g].take().unwrap();
@@ -624,7 +624,7 @@ pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Funct
     any
 }
 
-pub type Numbers = FxHashMap<u32, Vec<bool>>;
+pub type Numbers = FxHashMap<u32, (Vec<bool>, bool)>;
 
 pub fn only_numbers(f: &Function) -> Vec<bool> {
     let mut all: FxHashMap<Value, bool> = f.blocks[Function::ENTRY].params.iter().filter(|v| f.ty(**v) == Type::I32).map(|v| (*v, true)).collect();
@@ -646,7 +646,7 @@ pub fn only_numbers(f: &Function) -> Vec<bool> {
 }
 
 fn numbers_of(own: &[(u32, Ready)]) -> Numbers {
-    own.iter().map(|(k, r)| (*k, only_numbers(r.function()))).collect()
+    own.iter().map(|(k, r)| (*k, (only_numbers(r.function()), false))).collect()
 }
 
 fn face_of(ready: &Ready, name: &str, all: &[Input]) -> Interface {
@@ -668,7 +668,7 @@ fn face_of(ready: &Ready, name: &str, all: &[Input]) -> Interface {
     Interface { stage: Stage::Own, group: 0, down: 0, inputs, outputs: vec![], given: 0, given_at: 0, count_at: None, trouble: None }
 }
 
-fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers, inputs: &[Input], reads: &Reads) -> Result<(String, Helps), Refusal> {
+fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers, inputs: &[Input], reads: &Reads) -> Result<(String, Helps, bool), Refusal> {
     let f = ready.function();
     let face = face_of(ready, name, inputs);
     let tree = tree::tree(f, to.jumps());
@@ -719,10 +719,12 @@ pub fn reads(own: &[(u32, Ready)], main: &Ready, to: Tongue, inputs: &[Input]) -
 }
 
 pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue, inputs: &[Input], reads: &Reads) -> Result<(String, Helps, Numbers), Refusal> {
-    let numbers = numbers_of(own);
+    let mut numbers = numbers_of(own);
     let (mut out, mut helps) = (String::new(), Helps::default());
     for r in wanted(own, main) {
-        let (text, own) = written(r, &r.module.decls[FuncId(0)].name, to, &numbers, inputs, reads)?;
+        let name = &r.module.decls[FuncId(0)].name;
+        let (text, own, asks_never) = written(r, name, to, &numbers, inputs, reads)?;
+        numbers.get_mut(&number_of(name).parse().unwrap()).unwrap().1 = asks_never;
         out.push_str(&text);
         helps.join(own);
     }
