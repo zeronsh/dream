@@ -1,0 +1,10 @@
+fn mapped(n: i64) -> Iter<i64> {
+    yield n
+    if n > 0 { for x in mapped(n - 1).map(|x| x * 2) { yield x } }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    for x in mapped(args.len as i64) { Out.println("{x}") }
+}
