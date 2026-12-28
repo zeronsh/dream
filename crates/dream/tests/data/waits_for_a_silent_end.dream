@@ -123,13 +123,45 @@ fn lines_in_writes()
     }
 }
 
+fn cut_off_at(program: str, children: usize) -> usize
+    needs Clock, Io, Fs, Proc, shared Alloc
+    fails IoError
+{
+    let child = Proc.start([program, "silent", "loop"], out: Piped)?
+    defer Proc.stop(move child)
+    var room = [0u8; 64]
+    var cut = 0usize
+    if Io.within(millis(30), || Fs.read(child.out(), mut room)?)? is None { cut = 1 }
+    if children > 1 { cut += cut_off_at(program, children - 1)? }
+    cut
+}
+
+fn silent_children(program: str)
+    needs Out, Clock, Io, Fs, Proc, shared Alloc
+    fails IoError
+{
+    let start = Clock.now()
+    let cut = cut_off_at(program, 12)?
+    Out.println("{cut} cut off, {if Clock.now() - start < millis(15000) { "in time" } else { "too late" }}")
+}
+
 fn main(args: [str])
     needs In, Out, Err, Clock, Io, Fs, Proc, shared Alloc
     fails IoError
 {
     let (what, tasks) = (args[1], args[2])
+    if what == "pieces" && tasks == "cores" {
+        provide Io = Cores.new(4)
+        return lines_in_pieces()?
+    }
     if what == "pieces" { return lines_in_pieces()? }
     if what == "two" { return lines_for_two()? }
+    if what == "silent" { return Clock.pause(millis(20000)) }
+    if what == "children" && tasks == "cores" {
+        provide Io = Cores.new(4)
+        return silent_children(args[0])?
+    }
+    if what == "children" { return silent_children(args[0])? }
     if what == "writes" { return lines_in_writes() }
     if args.len > 3 { return on_a_terminal(args[0], what, tasks)? }
     let start = Clock.now()

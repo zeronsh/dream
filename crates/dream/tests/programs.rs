@@ -961,6 +961,23 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
     });
 }
 
+#[test]
+fn many_reads_of_silent_ends_are_given_up_at_once() {
+    let program = waits_for_a_silent_end("many_silent_ends");
+    for tasks in ["loop", "cores"] {
+        let mut run = Command::new(&program).args(["children", tasks]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let began = std::time::Instant::now();
+        while run.try_wait().unwrap().is_none() {
+            if began.elapsed().as_secs() > 60 {
+                run.kill().unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let done = run.wait_with_output().unwrap();
+        assert_eq!((String::from_utf8_lossy(&done.stdout).trim(), done.status.code()), ("12 cut off, in time", Some(0)), "{tasks}\n{}", String::from_utf8_lossy(&done.stderr));
+    }
+}
+
 fn numbered_lines() -> Vec<String> {
     (0..400).map(|i| format!("{i} {}", "y".repeat(i * 7919 % if i % 50 == 0 { 90_000 } else { 60 }))).collect()
 }
@@ -995,17 +1012,19 @@ fn a_read_that_was_ended_or_met_another_loses_no_byte() {
     let lines = numbered_lines();
     let text = lines.join("\n");
     std::thread::scope(|s| {
-        for way in ["pieces", "two"] {
+        for (way, tasks) in [("pieces", "loop"), ("pieces", "cores"), ("two", "loop")] {
             let (program, lines, text) = (&program, &lines, &text);
             s.spawn(move || {
-                let mut run = Command::new(program).args([way, "loop"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+                let mut run = Command::new(program).args([way, tasks]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
                 let mut input = run.stdin.take().unwrap();
                 s.spawn(move || {
                     let mut at = 0;
                     for n in (0..).map(|i: usize| 1 + i * i * 7919 % 9000) {
                         let end = text.len().min(at + n);
                         while at < end {
-                            at += input.write(&text.as_bytes()[at..end]).unwrap();
+                            let written = input.write(&text.as_bytes()[at..end]).unwrap();
+                            assert!(written > 0, "{way} {tasks}: whoever writes is told that nothing of it was taken");
+                            at += written;
                         }
                         if end == text.len() {
                             break;
@@ -1018,7 +1037,7 @@ fn a_read_that_was_ended_or_met_another_loses_no_byte() {
                 if way == "two" {
                     seen.sort_by_key(|l| l.split(' ').next().unwrap().parse::<usize>().unwrap());
                 }
-                assert!(seen == *lines && done.status.success(), "{way}: {} of {} lines", seen.len(), lines.len());
+                assert!(seen == *lines && done.status.success(), "{way} {tasks}: {} of {} lines", seen.len(), lines.len());
             });
         }
     });

@@ -647,6 +647,29 @@ pub fn stop_waiting(block: usize) -> bool
     windows_call("CancelSynchronousIo@kernel32", [thread]) as i32 != 0
 }
 
+@internal
+pub fn is_pipe(fd: usize) -> bool {
+    const PIPE: u32 = 3
+    fd < HIGHEST_FILE &&
+        windows_call("GetFileType@kernel32", [handle_of(fd)]) as u32 == PIPE &&
+        atomic_load(facts_of_file(fd)) & IS_SOCKET == 0
+}
+
+@internal
+pub fn read_nothing(fd: usize) -> bool {
+    const BROKEN_OFF: isize = 995
+    var count = [0u32; 2]
+    let into = addr_of_mut(mut count).address()
+    windows_call("ReadFile@kernel32", [handle_of(fd), into, 0, into, 0]) as i32 != 0 ||
+        windows_call("GetLastError@kernel32", []) != BROKEN_OFF
+}
+
+@internal
+pub fn waits_on_its_own(fd: usize) { atomic_add(facts_of_file(fd), ONE_THAT_WAITS) }
+
+@internal
+pub fn waits_no_more(fd: usize) { atomic_add(facts_of_file(fd), 0u32 -% ONE_THAT_WAITS) }
+
 pub fn give_way() -> isize {
     windows_call("SwitchToThread@kernel32", [])
 }
@@ -1192,11 +1215,13 @@ pub fn close(fd: usize) -> isize {
     if atomic_load(word_of_process(TABLE_OF_FILES)) != 0 && fd < HIGHEST_FILE {
         let facts = facts_of_file(fd)
         let known = atomic_load(facts)
-        if known != 0 {
+        if known & IS_SOCKET != 0 {
             atomic_store(facts, 0u32)
-            if known & IS_SOCKET != 0 {
-                return done_on_net(windows_call("closesocket@ws2_32", [fd]))
-            }
+            return done_on_net(windows_call("closesocket@ws2_32", [fd]))
+        }
+        while atomic_load(facts) != 0 {
+            windows_call("CancelIoEx@kernel32", [fd, 0])
+            give_way()
         }
     }
     done(windows_call("CloseHandle@kernel32", [fd]))
@@ -1208,8 +1233,11 @@ const IS_IPV6: u32 = 2
 const IS_LOCAL: u32 = 4
 const FIRST_OF_PORT: u32 = 8
 const BEING_JOINED: u32 = 0x1fff_ffff
+const ONE_THAT_WAITS: u32 = 8
 
-fn facts_of_file(fd: usize) -> ptr<u32> {
+fn facts_of_file(fd: usize) -> ptr<u32>
+    ensures lasting(result, 1)
+{
     let table = word_of_process(TABLE_OF_FILES)
     if atomic_load(table) == 0 {
         let fresh = map_reserved(HIGHEST_FILE)

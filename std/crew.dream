@@ -283,6 +283,7 @@ pub fn send_errand(crew: usize, at: usize) -> bool {
     let c = crew_at(crew)
     let turn = addr_of(c.place().turn)
     let idle = addr_of(c.place().idle)
+    if on_windows() && takes_over(crew, at) { return true }
     take_turn(turn)
     let waits = c.peek().line.first != 0
     c.place().line.append(at)
@@ -328,18 +329,98 @@ fn doing_of(c: ptr<Crew>, helper: usize) -> ptr<usize>
 
 const BROKEN_OFF: usize = 1
 const IS_OVER: usize = 2
+const AWAITS_INPUT: usize = 4
+const STATES: usize = 7
+const MOST_LEFT_WAITING: usize = MOST_HELPERS / 2
+
+fn left_waiting(at: usize) -> usize {
+    errand_at(at).peek().request.fd as u32 as usize << 3 | STATES
+}
+
+fn is_left_waiting(state: usize) -> bool { state & STATES == STATES }
+
+fn takes_over(crew: usize, at: usize) -> bool {
+    let c = crew_at(crew)
+    let request = errand_at(at).peek().request
+    if request.code != READ || !request.waits_for_others() { return false }
+    for i in 0..MOST_HELPERS {
+        if atomic_cas(doing_of(c, i), left_waiting(at), at | AWAITS_INPUT).1 {
+            windows.waits_no_more(request.fd as u32 as usize)
+            return true
+        }
+    }
+    false
+}
+
+fn leave_waiting(crew: usize, helper: usize, at: usize) -> bool
+    requires helper < MOST_HELPERS
+{
+    let c = crew_at(crew)
+    var others = 0usize
+    for i in 0..MOST_HELPERS {
+        others += is_left_waiting(atomic_load(doing_of(c, i))) as usize
+    }
+    let doing = doing_of(c, helper)
+    let fd = errand_at(at).peek().request.fd as u32 as usize
+    let waiting = left_waiting(at)
+    windows.waits_on_its_own(fd)
+    if !atomic_cas(doing, at | AWAITS_INPUT, waiting).1 {
+        windows.waits_no_more(fd)
+        return false
+    }
+    while others >= MOST_LEFT_WAITING && atomic_load(doing) == waiting {
+        stop_helper(crew, helper)
+    }
+    true
+}
+
+fn stop_helper(crew: usize, helper: usize) -> bool
+    requires helper < MOST_HELPERS
+{
+    if windows.stop_waiting(crew_at(crew).peek().threads[helper]) { return true }
+    sys.give_way()
+    false
+}
 
 @internal
-pub fn break_off(crew: usize, at: usize) {
+pub fn break_off(crew: usize, at: usize) -> bool {
     let c = crew_at(crew)
-    for i in 0..c.peek().count {
+    for i in 0..MOST_HELPERS {
         let doing = doing_of(c, i)
-        if !atomic_cas(doing, at, at | BROKEN_OFF).1 { continue }
-        while atomic_load(doing) & IS_OVER == 0 && !windows.stop_waiting(c.peek().threads[i]) {
-            sys.give_way()
+        loop {
+            let state = atomic_load(doing)
+            if state != at && state != at | AWAITS_INPUT { break }
+            if state != at {
+                if leave_waiting(crew, i, at) { return true }
+                continue
+            }
+            if !atomic_cas(doing, at, at | BROKEN_OFF).1 { continue }
+            while atomic_load(doing) & IS_OVER == 0 && !stop_helper(crew, i) {}
+            atomic_store(doing, 0usize)
+            return false
         }
-        atomic_store(doing, 0usize)
-        return
+    }
+    false
+}
+
+fn await_input(crew: usize, helper: usize, at: usize) -> usize
+    requires helper < MOST_HELPERS
+{
+    let doing = doing_of(crew_at(crew), helper)
+    let request = errand_at(at).peek().request
+    let fd = request.fd as u32 as usize
+    if request.code != READ || !request.waits_for_others() || !windows.is_pipe(fd) { return at }
+    if !atomic_cas(doing, at, at | AWAITS_INPUT).1 { return at }
+    loop {
+        let is_ready = windows.read_nothing(fd)
+        let state = atomic_load(doing)
+        if is_left_waiting(state) {
+            if !atomic_cas(doing, state, 0usize).1 { continue }
+            windows.waits_no_more(fd)
+            return 0
+        }
+        let errand = state & ~STATES
+        if is_ready && atomic_cas(doing, state, errand).1 { return errand }
     }
 }
 
@@ -351,8 +432,25 @@ fn is_over(doing: ptr<usize>, at: usize)
     while atomic_load(doing) != 0 { pause() }
 }
 
+fn run(crew: usize, helper: usize, at: usize)
+    requires helper < MOST_HELPERS
+{
+    let request = errand_at(at).peek().request
+    let start = sys.cycles()
+    let result = if on_libc() && on_windows() && request.code == CALL {
+        windows.call_c(request.at)
+    } else {
+        request.act()
+    }
+    let errand = errand_at(at)
+    addr_of(errand.place().slip.result).store(result)
+    addr_of(errand.place().took).store(sys.cycles() -% start)
+    if on_windows() { is_over(doing_of(crew_at(crew), helper), at) }
+    drop_in(crew, addr_of(errand.place().slip).address())
+}
+
 fn help(place: usize) -> usize {
-    let (crew, helper) = (place & ~(OFFICE_BYTES - 1), place % OFFICE_BYTES)
+    let (crew, helper) = (place & ~(OFFICE_BYTES - 1), place % MOST_HELPERS)
     let c = crew_at(crew)
     let (turn, posted) = (addr_of(c.place().turn), addr_of(c.place().posted))
     let (idle, ending) = (addr_of(c.place().idle), addr_of(c.place().ending))
@@ -364,18 +462,8 @@ fn help(place: usize) -> usize {
         if on_windows() && at != 0 { atomic_store(doing, at) }
         end_turn(turn)
         if at != 0 {
-            let request = errand_at(at).peek().request
-            let start = sys.cycles()
-            let result = if on_libc() && on_windows() && request.code == CALL {
-                windows.call_c(request.at)
-            } else {
-                request.act()
-            }
-            let errand = errand_at(at)
-            addr_of(errand.place().slip.result).store(result)
-            addr_of(errand.place().took).store(sys.cycles() -% start)
-            if on_windows() { is_over(doing, at) }
-            drop_in(crew, addr_of(errand.place().slip).address())
+            let found = if on_windows() { await_input(crew, helper, at) } else { at }
+            if found != 0 { run(crew, helper, found) }
             continue
         }
         if atomic_load(ending) != 0 { return 0 }
@@ -391,6 +479,9 @@ fn dismiss(crew: usize) {
     let posted = addr_of(c.place().posted)
     atomic_add(posted, 1u32)
     futex_wake(posted, MOST_HELPERS)
+    for i in 0..MOST_HELPERS {
+        while on_windows() && is_left_waiting(atomic_load(doing_of(c, i))) { stop_helper(crew, i) }
+    }
     for i in 0..c.peek().count { end_of_thread(c.peek().threads[i]) }
 }
 

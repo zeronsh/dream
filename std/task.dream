@@ -1661,8 +1661,11 @@ impl Loop {
             self.complete(me, sys.cancelled())
         } else if self.inbox != 0 && take_back(self.inbox, errand.address()) {
             self.complete(me, sys.cancelled())
-        } else if on_windows() && request.waits_for_others() {
+        } else if on_windows() &&
+            request.waits_for_others() &&
             break_off(self.inbox, errand.address())
+        {
+            self.complete(me, sys.cancelled())
         }
     }
 }

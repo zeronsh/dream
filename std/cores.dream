@@ -2367,12 +2367,13 @@ fn send_away(request: Request) -> (isize, u64) {
     while atomic_load(owner) != 0 {
         if is_cancelled() && !asked && !request.gives_back() {
             asked = true
-            if take_back(f.peek().crew, at.address()) {
+            let is_let_go = take_back(f.peek().crew, at.address()) ||
+                on_windows() && request.waits_for_others() && break_off(f.peek().crew, at.address())
+            if is_let_go {
                 atomic_store(owner, 0usize)
                 at.place().slip.result = sys.cancelled()
                 break
             }
-            if on_windows() && request.waits_for_others() { break_off(f.peek().crew, at.address()) }
         }
         park()
     }

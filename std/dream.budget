@@ -12,7 +12,7 @@ std.collections 20
 std.context 8
 std.cores 169
 std.cpu 2
-std.crew 12
+std.crew 11
 std.crowd 23
 std.dice 13
 std.fakedisk 3
@@ -71,4 +71,4 @@ std.wasi 51
 std.wasm 76
 std.watch 18
 std.win32 6
-std.windows 535
+std.windows 525
