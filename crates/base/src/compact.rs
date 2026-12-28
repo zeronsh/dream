@@ -29,7 +29,7 @@ pub struct Writer {
 impl Writer {
     #[inline]
     pub fn mark(&mut self, at: usize, marks: u8) {
-        debug_assert!(self.out[at] & !TAG == 0 && marks & TAG == 0);
+        debug_assert!(self.out[at] & marks == 0 && marks & TAG == 0);
         self.out[at] |= marks;
     }
     #[inline]
