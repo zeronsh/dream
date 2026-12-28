@@ -4,11 +4,11 @@ use crate::flow::{self, contains};
 use crate::path::Path;
 use crate::place::content_of;
 use crate::props::{self, is_scalar};
-use crate::regions::{EndsWith, Leaving};
+use crate::regions::Leaving;
 use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
 use crate::token::{Death, ITSELF, NOWHERE, Token};
-use dream_base::{Diag, List, Span, sym};
+use dream_base::{List, Span, sym};
 use dream_sema::owned;
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
@@ -538,19 +538,8 @@ impl<'a> Checker<'a> {
                 let pl = self.place(e);
                 self.take_value(&pl, e)
             }
-            Coercion::StrToString if !self.ends_with.is_empty() => {
-                let v = self.expr(a);
-                if self.shows_a_text_that_ends(v) {
-                    self.report(Diag::error("E0502", self.span(a), "this text is what the `String` owns"));
-                }
-                v
-            }
             _ => self.expr(a),
         }
-    }
-    fn shows_a_text_that_ends(&mut self, v: Val) -> bool {
-        let held = v.all(&mut self.s.sets);
-        self.s.sets.get(held).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Loan { root, .. } if self.text_roots.values().any(|r| *r == root)))
     }
 
     fn interp(&mut self, e: ExprId, parts: List<InterpPart>, scratch: bool) -> Val {
@@ -571,16 +560,8 @@ impl<'a> Checker<'a> {
         }
         let region = self.allocate(self.span(e));
         let top = match self.ends_with.get(&e).copied() {
-            Some(with) => {
-                let root = match with {
-                    EndsWith::Name(l) => Some(l.0),
-                    EndsWith::BlockOf { root, .. } => self.text_roots.get(&root).copied(),
-                };
-                let Some(root) = root.filter(|r| self.locals.contains(r) || matches!(with, EndsWith::Name(_))) else {
-                    self.report(Diag::error("E0502", self.span(e), "this text is not made in a block that ends"));
-                    return Val { owned: region, top: region, deep: Set::EMPTY, home: region, beside: Set::EMPTY };
-                };
-                let shown = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
+            Some(l) => {
+                let shown = self.token(Token::Loan { root: l.0, path: Path::ROOT, exclusive: false, site: self.span(e) });
                 self.union(region, shown)
             }
             None => region,
@@ -807,9 +788,6 @@ impl<'a> Checker<'a> {
         self.open();
         let known = self.facts.len();
         for s in &self.b.stmts[stmts] {
-            if !self.ends_with.is_empty() {
-                order::stmt_children(s, &mut |x| self.open_texts_of(x));
-            }
             self.stmt(s);
             if let StmtKind::Expr(x) = s.kind
                 && self.passed == x
@@ -817,9 +795,6 @@ impl<'a> Checker<'a> {
             {
                 self.learn(cond, false);
             }
-        }
-        if tail.is_some() && !self.ends_with.is_empty() {
-            self.open_texts_of(tail);
         }
         let before = self.locals.len();
         let v = if tail.is_some() { self.tail(tail) } else { Val::NONE };
