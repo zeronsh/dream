@@ -214,6 +214,29 @@ fn a_turn_over_a_part_that_is_told_behind_the_loop_does_what_is_defined() {
     assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || told.load(Relaxed) > 600 && halves.load(Relaxed) > 100);
 }
 
+#[test]
+fn what_one_question_covers_is_read_at_once_and_nothing_else() {
+    let (at_once, many) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("corners", 800, 80, &|seed| {
+        let before = common::corners::generate(seed);
+        let mut k = before.clone();
+        if seed % 4 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)? {
+            let reads = |t: &str| t.matches(" = b1[").count();
+            if let Some((ahead, _)) = text.split_once("atomic_store").filter(|_| reads(&text) > 1) {
+                many.fetch_add(1, Relaxed);
+                at_once.fetch_add((reads(ahead) == reads(&text)) as u64, Relaxed);
+            }
+        }
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {} read all at once", at_once.load(Relaxed), many.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || at_once.load(Relaxed) * 10 > many.load(Relaxed) * 8);
+}
+
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
 const WOVEN_OF_THE_SAME_VALUES: [u64; 2] = [1229278, 1241555];
 const TELLS_THE_FIRST_OF_TWO_ASSERTIONS: [u64; 1] = [1443340];

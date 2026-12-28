@@ -1,6 +1,7 @@
 mod ahead;
 mod alike;
 mod apart;
+mod beforehand;
 mod behind;
 mod beside;
 mod bits;
@@ -368,10 +369,10 @@ pub struct Sizes {
 }
 
 pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
-    ready_with(m, id, to, None)
+    ready_with(m, id, to, None, vec![])
 }
 
-pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> Result<Ready, Refusal> {
+pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, counts: Vec<Count>) -> Result<Ready, Refusal> {
     let for_metal = *to == Target::Text(Tongue::Metal);
     let mut troubles = vec![];
     let mut changed;
@@ -417,7 +418,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> 
         checks::near_loads_are_sure(&mut f);
     }
     checks::sure_way_first(&mut f);
-    checks::together(&module, &mut f);
+    checks::together(&module, &mut f, if for_metal { &counts } else { &[] });
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term
             && then.block == els.block
@@ -493,7 +494,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> 
     }
     tree::settle_edges(f);
     f.compact();
-    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![], within: vec![], is_exact })
+    Ok(Ready { module, troubles, own: Arc::new(own), counts, within: vec![], is_exact })
 }
 
 impl Ready {

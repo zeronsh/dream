@@ -1,6 +1,6 @@
 use super::{plain, strict};
 use dream_base::Span;
-use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, joined, ready};
+use dream_gpu::{Access, Code, Count, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, joined, ready_with};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::*;
@@ -1226,7 +1226,8 @@ pub struct Whole {
 impl Whole {
     pub fn of(k: &Kernel, to: &Target) -> Result<Whole, String> {
         let m = joined(&k.module, k.entry, &[], &|own, _| own, to, dream_gpu::Fails::Tells).map_err(|e| e.message)?;
-        let mut now = ready(&m, k.entry, to).map_err(|e| e.message)?;
+        let counts = k.slices.iter().enumerate().map(|(n, s)| Count { buffer: n as u32 + 2, given: 1, at: n as u32 * 4 + 4, size: s.size }).collect();
+        let mut now = ready_with(&m, k.entry, to, None, counts).map_err(|e| e.message)?;
         let room = k.given.len() - ROOM * 4;
         let early = now.done_early(1, room as u32, ROOM, false, true);
         let write = |ready: Ready| {

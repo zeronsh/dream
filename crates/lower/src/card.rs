@@ -273,10 +273,11 @@ impl<'a> Cx<'a> {
         let TyKind::Adt(_, [own]) = params[given].ty.kind() else { return vec![] };
         let TyKind::Adt(d, _) = own.kind() else { return vec![] };
         let l = self.layout(*own);
+        let size = |k: usize| if let TyKind::Adt(_, [t]) = params[k].ty.kind() { self.layout(*t).size as u32 } else { 0 };
         let fields = &self.p.adts[&d].variants[0].fields;
         fields.iter().zip(l.fields()).filter_map(|(f, lay)| {
             let buffer = at(&format!("b{}", f.name.as_str().strip_prefix('n')?))?;
-            (lay.lay.size == 4).then_some(Count { buffer: buffer as u32, given: given as u32, at: lay.off })
+            (lay.lay.size == 4).then(|| Count { buffer: buffer as u32, given: given as u32, at: lay.off, size: size(buffer) })
         }).collect()
     }
 
@@ -426,9 +427,8 @@ impl<'a> Cx<'a> {
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
         let sizes = Sizes { given: given_param, from: early_at as i32 + DONE_EARLY[k] as i32 * 4, to: given as i32 };
-        let mut ready = dream_gpu::ready_with(&joined, shader, &by, Some(sizes))?;
+        let mut ready = dream_gpu::ready_with(&joined, shader, &by, Some(sizes), counts)?;
         if matches!(sort, Sort::Kernel) {
-            ready.counts = counts;
             if by != Target::Text(Tongue::Wgsl) {
                 let at = |i: &Input| match i {
                     Input::Index | Input::Column => Some(0),

@@ -13,6 +13,7 @@ pub struct Count {
     pub buffer: u32,
     pub given: u32,
     pub at: u32,
+    pub size: u32,
 }
 
 struct Top {

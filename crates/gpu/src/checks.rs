@@ -1,5 +1,7 @@
+use crate::Count;
+use crate::beforehand::asked_beforehand;
 use crate::places::{Places, Root};
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::Cfg;
 use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, Def, Function, Hint, Inst, InstId, Mem, Module, Target, Term, Type, Value};
 
@@ -393,8 +395,10 @@ pub fn near_loads_are_sure(f: &mut Function) {
     }
 }
 
-pub fn together(m: &Module, f: &mut Function) {
+pub fn together(m: &Module, f: &mut Function, counts: &[Count]) {
     let cfg = Cfg::compute(f);
+    let is_kept = |b: Block| !matches!(f.blocks[b].term, Term::Br { then, els, .. } if is_fail(f, then) || is_fail(f, els));
+    let sure = asked_beforehand(f, &cfg, counts, &is_kept);
     let places = Places::find(f);
     let mut atoms = Atoms::find(f, &places);
     let mut taken = vec![false; f.blocks.len()];
@@ -421,7 +425,7 @@ pub fn together(m: &Module, f: &mut Function) {
             part.push(*item);
             let is_told = matches!(item, Item::Do(i, _) if tells(&f.insts[*i].op));
             if is_told || k + 1 == items.len() {
-                at = joined(f, &places, &mut atoms, std::mem::take(&mut part), is_told, at, &mut free);
+                at = joined(f, &places, &mut atoms, &sure, std::mem::take(&mut part), is_told, at, &mut free);
             }
         }
         f.blocks[at].term = end;
@@ -430,7 +434,7 @@ pub fn together(m: &Module, f: &mut Function) {
     }
 }
 
-fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, mut items: Vec<Item>, is_told: bool, mut at: Block, free: &mut std::collections::VecDeque<Block>) -> Block {
+fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, sure: &FxHashSet<InstId>, mut items: Vec<Item>, is_told: bool, mut at: Block, free: &mut std::collections::VecDeque<Block>) -> Block {
     let mut levels: FxHashMap<Value, u32> = FxHashMap::default();
     let mut asked: Vec<(u64, u32)> = vec![];
     let mut most = 0;
@@ -446,7 +450,7 @@ fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, mut items: Vec<I
                 let known_divisor = matches!(node.op, Inst::Bin(o, _, k) if o.is_div() && f.as_iconst(k).is_some_and(|k| k as i32 != 0 && k as i32 != -1));
                 if n == last && is_told {
                     *level = asked.iter().map(|a| a.1 + 1).max().unwrap_or(0).max(most);
-                } else if node.op.may_ub() && !known_divisor && !matches!(node.op, Inst::Load(ty, p, at, _) if at >= 0 && is_given(f, p) && is_sure(f, p, at as u32 + ty.bytes())) {
+                } else if node.op.may_ub() && !known_divisor && !sure.contains(i) && !matches!(node.op, Inst::Load(ty, p, at, _) if at >= 0 && is_given(f, p) && is_sure(f, p, at as u32 + ty.bytes())) {
                     let mut near = match node.op {
                         Inst::Load(ty, p, at, _) => atoms.of_load(f, places, p, at.max(0) as u32 + ty.bytes()),
                         _ => from.iter().fold(0, |all, v| all | atoms.of(f, places, *v)),
