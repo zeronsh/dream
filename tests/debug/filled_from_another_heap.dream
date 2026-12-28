@@ -1,0 +1,54 @@
+use std.alloc.Heap
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn gives(f: once fn() -> usize) -> usize { f() }
+
+fn fills_a_gap(n: usize) -> usize
+    needs Alloc
+{
+    var x = list(n)
+    provide Alloc = Heap {}
+    let k = eats(move x)
+    x = list(n)
+    k + eats(move x)
+}
+
+fn fills_a_gap_in_a_closure(n: usize) -> usize
+    needs Alloc
+{
+    var x = (list(n), n)
+    gives(|| {
+        provide Alloc = Heap {}
+        let k = eats(move x.0)
+        x.0 = list(n)
+        k + eats(move x.0)
+    })
+}
+
+fn may_replace(n: usize) -> usize
+    needs Alloc
+{
+    var x = list(n)
+    gives(|| {
+        provide Alloc = Heap {}
+        if n > 3 { _ = eats(move x) }
+        x = list(n)
+        eats(move x)
+    })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{fills_a_gap(1)} {fills_a_gap_in_a_closure(2)} {may_replace(3)}")
+}
