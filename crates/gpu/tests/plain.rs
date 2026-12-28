@@ -20,16 +20,17 @@ fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
 }
 
+const HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
 fn compiler() -> Option<&'static str> {
-    let own = ["clang++", "g++"].into_iter().find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()));
-    if own.is_none() {
-        common::skipped("the text for Metal as a plain program", "there is no C++ compiler on this system");
-    }
-    own.filter(|_| cfg!(all(target_os = "linux", target_arch = "x86_64")))
+    ["clang++", "g++"].into_iter().filter(|_| HERE).find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
 }
 
 fn failures(name: &str, seeds: u64, each: usize, check: &(dyn Fn(u64) -> Result<bool, String> + Sync)) -> (u64, Vec<String>) {
-    let Some(compiler) = compiler() else { return (seeds, vec![]) };
+    let Some(compiler) = compiler() else {
+        common::skipped("the text for Metal as a plain program", if HERE { "there is no C++ compiler on this system" } else { "it is built and run on x86-64 Linux only" });
+        return (0, vec![]);
+    };
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let jobs = setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) as usize;
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", seeds));
@@ -175,7 +176,7 @@ fn parts_that_go_round_past_the_last_number_end_at_their_end_as_metal() {
         check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(compiler().is_none() || ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
@@ -184,7 +185,7 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
         plainly(&generate(seed)).map(|s| matches!(s, Said::Same))
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
@@ -374,7 +375,7 @@ fn functions_do_what_is_defined(name: &str, is_picture: bool) {
     });
     println!("{name}: {} functions, {} go on after a trouble", own.load(Relaxed), go_on.load(Relaxed));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
@@ -419,7 +420,7 @@ fn places_counted_from_below_nothing_as_metal_do_what_is_defined() {
         check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
@@ -540,14 +541,14 @@ fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {
         functions::plainly_of(&p).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
 fn a_name_is_not_given_to_another_value_while_the_next_turn_reads_it() {
     let (ran, failed) = failures("names", 2, 1, &|seed| functions::plainly_of(&common::names::read_behind(seed % 2)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 #[test]
@@ -561,7 +562,7 @@ fn what_a_loop_carries_on_unchanged_keeps_its_name() {
         check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 500 || std::env::var_os("FUZZ_COUNT").is_some(), "only {ran} ran");
+    assert!(ran > 500 || compiler().is_none() || std::env::var_os("FUZZ_COUNT").is_some(), "only {ran} ran");
 }
 
 const LISTED: &str = "
@@ -613,7 +614,7 @@ fn a_loop_over_a_list_ends_at_its_end_and_tells_behind_it() {
     assert!(text.contains("\n  while (true) {\n"), "the loop is asked for before it: {text}");
     let (ran, failed) = failures("listed", 1, 1, &|_| functions::plainly_of(&p).map(|_| true));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
 }
 
 fn written_as(count: u64, generate: fn(u64) -> functions::Program, is_so: fn(&str) -> bool) -> u64 {
@@ -638,7 +639,7 @@ fn loops_over_lists_tell_what_is_defined() {
     assert!(behind * 10 > COUNT, "too few loops of lists end at their end");
     let (ran, failed) = failures("lists", COUNT, 60, &|seed| functions::plainly_of(&common::lists::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
     assert!(first * 100 > loops * 65 && first < loops, "{first} of {loops} loops ask first");
 }
 
@@ -665,7 +666,7 @@ fn walks_through_trees_tell_what_is_defined() {
     assert!(again * 10 > COUNT, "too few walks do a turn again");
     let (ran, failed) = failures("trees", COUNT, 60, &|seed| functions::plainly_of(&common::trees::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0);
+    assert!(ran > 0 || compiler().is_none());
     assert!(leaves * 25 > COUNT, "too few walks do a turn again for what a leaf says");
 }
 

@@ -165,6 +165,8 @@ fn names_of(ir: &str) -> Vec<String> {
     }).collect()
 }
 
+const NEWER_CPU: &str = if cfg!(target_arch = "aarch64") { "--cpu=neoverse-n1" } else { "--cpu=x86-64-v3" };
+
 #[test]
 fn functions_on_the_plain_way_and_optimized_ones_call_each_other() {
     const EACH: usize = 24;
@@ -174,7 +176,7 @@ fn functions_on_the_plain_way_and_optimized_ones_call_each_other() {
     let some: Vec<&PathBuf> = all.iter().step_by(EACH).collect();
     let place = Place::new("mixed");
     let failed: Vec<String> = par_map_large(some.len(), |i| {
-        let (file, how) = (some[i].to_str().unwrap(), ["--cpu=x86-64-v3", "--small", "--cpu=native"][i % 3]);
+        let (file, how) = (some[i].to_str().unwrap(), [NEWER_CPU, "--small", "--cpu=native"][i % 3]);
         let common = ["build", file, "--release", how, "--no-cache", "--locked", "--accept-assume"];
         let ir = place.command(&[&common[..], &["--emit=ir"]].concat(), None).env("DREAM_OPT_LEVEL", "0").output().unwrap();
         let names = names_of(&String::from_utf8_lossy(&ir.stdout));
