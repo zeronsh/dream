@@ -21,6 +21,7 @@ pub mod known;
 pub mod located;
 pub mod lock;
 pub mod map;
+pub mod opened;
 pub mod package;
 pub mod packages;
 pub mod packed;

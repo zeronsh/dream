@@ -1,5 +1,6 @@
 use crate::body::*;
 use crate::intrinsic::Intrinsic;
+use crate::own::OwnBody;
 use crate::program::{Bound, Capture, DefId, TraitRef};
 use crate::ty::{FnKind, Mode, Origin, Ty, Tys};
 use dream_base::compact::{Compact, Listed, Reader, Writer};
@@ -24,13 +25,14 @@ fn hash_of(content: &impl Hash) -> usize {
 static OPENED: Opened<Body> = Opened::new();
 
 impl Bodies {
-    pub fn pack(bodies: &[Option<Box<Body>>]) -> Bodies {
+    pub fn pack(bodies: &[Option<OwnBody>]) -> Bodies {
         let mut w = Writer::default();
         let mut starts = Vec::with_capacity(bodies.len() + 1);
         starts.push(0);
         for b in bodies {
             if let Some(b) = b {
-                pack(b, &mut w);
+                pack_code(b, &mut w);
+                put_facts(&b.facts, &mut w);
             }
             starts.push(u32::try_from(w.out.len()).expect("the bodies of std take less than 4 GiB"));
         }
@@ -54,7 +56,11 @@ impl Bodies {
             return None;
         }
         let i = d.0 as usize;
-        Some(OPENED.get(self.content, self.len(), i, || unpack(&self.bytes[self.starts[i] as usize..])))
+        Some(OPENED.get(self.content, self.len(), i, || {
+            let r = &mut Reader::new(&self.bytes[self.starts[i] as usize..]);
+            let code = unpack_code(r);
+            Body { facts: take_facts(r), ..code }
+        }))
     }
 }
 
@@ -64,24 +70,22 @@ macro_rules! each_part {
     };
 }
 
-pub fn pack(b: &Body, w: &mut Writer) {
+pub(crate) fn pack_code(b: &Body, w: &mut Writer) {
     (w.value, w.list, w.place) = (0, 0, Span::NONE);
     macro_rules! put_all {
         ($($part:ident)*) => {{
-            let Body { $($part,)* facts } = b;
+            let Body { $($part,)* facts: _ } = b;
             $($part.put(w);)*
-            put_facts(facts, w);
         }};
     }
     each_part!(put_all);
 }
 
-pub fn unpack(from: &[u8]) -> Body {
-    let r = &mut Reader::new(from);
+pub(crate) fn unpack_code(r: &mut Reader) -> Body {
     macro_rules! take_all {
         ($($part:ident)*) => {{
             $(let $part = Compact::take(r);)*
-            Body { $($part,)* facts: take_facts(r) }
+            Body { $($part,)* facts: vec![] }
         }};
     }
     each_part!(take_all)

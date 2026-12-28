@@ -105,7 +105,7 @@ fn std_without(place: &Path, cuts: &Cuts) -> PathBuf {
 fn copy_facts(from: &Program, to: &mut Program, defs: impl Iterator<Item = DefId>) -> Result<(), String> {
     for d in defs {
         let Some(old) = from.body(d) else { continue };
-        let Some(new) = to.bodies[d].as_mut() else { return Err(format!("{} lost its body", from.path(d))) };
+        let Some(new) = to.bodies[d].as_deref_mut() else { return Err(format!("{} lost its body", from.path(d))) };
         if old.facts.is_empty() {
             new.facts.clear();
             continue;

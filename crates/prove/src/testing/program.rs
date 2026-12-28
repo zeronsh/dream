@@ -613,6 +613,35 @@ fn a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one() {
 }
 
 #[test]
+fn a_folded_body_is_read_as_it_was_and_what_is_proven_lies_beside_it() {
+    let text = "fn half(xs: [u32], at: usize) -> u32 {\n    if at < xs.len { xs[at] / 2 } else { 0 }\n}\nfn main() needs Out { Out.println(\"{half([1, 2, 3], 1)}\") }\n";
+    let (mut p, _, diags) = load("folded", text, true);
+    assert!(diags.is_empty());
+    prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+    let half = p.defs.ids().find(|d| p.path(*d).ends_with(".half")).unwrap();
+    let shown = |p: &Program| format!("{:?}", p.contract(half));
+    let before = shown(&p);
+    assert!(p.contract(half).unwrap().facts.iter().any(|f| *f != 0));
+    for _ in 0..2 {
+        p.fold_bodies();
+        assert!(matches!(p.bodies[half], Some(OwnBody::Folded(_))) && shown(&p) == before);
+    }
+    let facts = std::mem::take(&mut p.bodies[half].as_mut().unwrap().facts);
+    p.fold_bodies();
+    assert!(p.contract(half).unwrap().facts.is_empty());
+    p.bodies[half].as_mut().unwrap().facts = facts;
+    p.fold_bodies();
+    assert!(shown(&p) == before);
+    p.bodies[half].as_mut().unwrap().requires.clear();
+    p.bodies[half].as_mut().unwrap().params.clear();
+    p.fold_bodies();
+    assert!(p.contract(half).unwrap().params.is_empty() && !p.contract(half).unwrap().facts.is_empty());
+    p.bodies[half].as_mut().unwrap().forget_what_was_proven();
+    p.fold_bodies();
+    assert!(p.contract(half).unwrap().facts.is_empty());
+}
+
+#[test]
 fn a_packed_body_is_read_as_it_was() {
     let (mut p, _, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty());

@@ -1,7 +1,7 @@
 use crate::body::Body;
 use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
-use crate::{ExprId, Intrinsic, LocalId};
+use crate::{ExprId, Intrinsic, LocalId, OwnBody};
 use dream_base::packages::{GivesBack, Worlds};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Seldom, Span, Symbol, newtype_index, sym};
 use dream_base::lock::Lock;
@@ -589,7 +589,7 @@ pub struct Program {
     pub consts: DefMap<Ty>,
     pub lengths: Vec<(DefId, i128)>,
     pub laws: DefMap<Law>,
-    pub bodies: IndexVec<DefId, Option<Box<Body>>>,
+    pub bodies: IndexVec<DefId, Option<OwnBody>>,
     pub packed: crate::compact::Bodies,
     pub library: Library,
     pub opaque: DefMap<OpaqueIter>,
@@ -833,7 +833,7 @@ impl Program {
         let first = self.changeable.first;
         std::mem::forget(std::mem::take(&mut self.unlawful));
         for b in self.bodies.raw.iter_mut().skip(first.0 as usize).flatten() {
-            std::mem::forget(std::mem::take(&mut b.facts));
+            b.forget_what_was_proven();
         }
         let own: Vec<(DefId, Ty)> = self.laws.keys().filter(|d| **d >= first).map(|d| (*d, self.fns[d].ret)).collect();
         for (d, returns) in own {
@@ -1009,6 +1009,9 @@ impl Program {
     pub fn with_bodies_from(&self, first: usize) -> impl Iterator<Item = DefId> {
         let own = |d: &DefId| self.bodies[*d].is_some();
         (first as u32..self.bodies.len() as u32).map(DefId).filter(move |d| own(d) || self.packed.has(*d))
+    }
+    pub fn fold_bodies(&mut self) {
+        self.bodies.raw.iter_mut().flatten().for_each(OwnBody::fold);
     }
     pub fn pack_bodies(&mut self) {
         self.packed = crate::compact::Bodies::pack(&self.bodies.raw);

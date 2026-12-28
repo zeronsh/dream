@@ -248,7 +248,7 @@ impl Known {
         let mut found = vec![];
         for (r, (body, diags, ..)) in bodies.iter().zip(checked) {
             found.extend(diags.into_iter().map(|x| (r.def, x)));
-            s.p.bodies[r.def] = body;
+            s.p.bodies[r.def] = body.map(OwnBody::from);
         }
         let mut changed: Vec<DefId> = bodies.iter().map(|r| r.def).collect();
         changed.sort_unstable();
@@ -437,7 +437,7 @@ fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
             let (body, found) = uses::read_by(uses::Reader::Body(d), || body::check_number(cx, d, src, n.ty));
             diags.extend(found.into_iter().map(|x| (d, x)));
             cx.p.bodies.raw.resize_with(d.0 as usize, || None);
-            cx.p.bodies.push(body);
+            cx.p.bodies.push(body.map(OwnBody::from));
             cx.p.lengths.push((d, n.value));
         }
     }
@@ -527,7 +527,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
             needed.extend(all.needed);
             reveal.extend(all.hidden);
             for (d, body) in all.bodies {
-                bodies[d] = body;
+                bodies[d] = body.map(OwnBody::from);
             }
             for r in all.refs {
                 let parent = cx.p.defs[r].parent;

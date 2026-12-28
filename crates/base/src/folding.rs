@@ -1,9 +1,10 @@
 use crate::compact::{Compact, Reader, Writer};
 use crate::index::{Idx, IndexVec, List, Pool};
+use crate::opened::Opened;
 use std::fmt::{Debug, Formatter, Result};
 use std::ops::{Deref, DerefMut, Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 use std::slice::SliceIndex;
-use std::sync::{Once, OnceLock};
+use std::sync::Once;
 
 const PIECE: usize = 64;
 
@@ -46,8 +47,8 @@ pub enum Folding<T: Rows> {
 }
 
 pub struct Folded<T: Rows> {
-    whole: OnceLock<T>,
-    pieces: OnceLock<Pieces<T::Row>>,
+    whole: Opened<T>,
+    pieces: Opened<Pieces<T::Row>>,
     len: usize,
     starts: Box<[u32]>,
     bytes: Box<[u8]>,
@@ -83,7 +84,7 @@ impl<T: Rows> Folded<T> {
             out = w.out;
         }
         let bytes = Writer { out, ..Writer::default() }.done().into_boxed_slice();
-        Folded { whole: OnceLock::new(), pieces: OnceLock::new(), len: rows.len(), starts: starts.into_boxed_slice(), bytes }
+        Folded { whole: Opened::new(), pieces: Opened::new(), len: rows.len(), starts: starts.into_boxed_slice(), bytes }
     }
     fn unfold(&self, piece: usize, mut row: impl FnMut(usize, T::Row)) {
         let mut r = Reader { at: self.starts[piece] as usize, ..Reader::new(&self.bytes) };
@@ -97,10 +98,8 @@ impl<T: Rows> Folded<T> {
         (0..self.starts.len()).for_each(|p| self.unfold(p, |_, x| rows.push(x)));
         T::of_rows(rows)
     }
-    #[cold]
-    #[inline(never)]
     fn opened(&self) -> &T {
-        self.whole.get_or_init(|| self.unfolded())
+        self.whole.get_or_make(|| self.unfolded())
     }
     #[cold]
     #[inline(never)]
@@ -112,7 +111,7 @@ impl<T: Rows> Folded<T> {
         if from == to {
             return &[];
         }
-        let pieces = self.pieces.get_or_init(|| Pieces::new(self.len));
+        let pieces = self.pieces.get_or_make(|| Pieces::new(self.len));
         for p in from / PIECE..to.div_ceil(PIECE) {
             pieces.is_there[p].call_once(|| self.unfold(p, |i, x| unsafe { pieces.first.add(i).write(x) }));
         }
@@ -130,7 +129,7 @@ impl<T: Rows> Folding<T> {
     #[inline(never)]
     fn stay_open(&mut self) {
         if let Folding::Folded(f) = self {
-            *self = Folding::Open(f.whole.take().unwrap_or_else(|| f.unfolded()));
+            *self = Folding::Open(f.whole.take().map_or_else(|| f.unfolded(), |open| *open));
         }
     }
     #[inline]
@@ -275,7 +274,7 @@ impl<T: Rows + Clone> Clone for Folding<T> {
     fn clone(&self) -> Folding<T> {
         match self {
             Folding::Open(open) => Folding::Open(open.clone()),
-            Folding::Folded(f) => Folding::Folded(Box::new(Folded { whole: OnceLock::new(), pieces: OnceLock::new(), len: f.len, starts: f.starts.clone(), bytes: f.bytes.clone() })),
+            Folding::Folded(f) => Folding::Folded(Box::new(Folded { whole: Opened::new(), pieces: Opened::new(), len: f.len, starts: f.starts.clone(), bytes: f.bytes.clone() })),
         }
     }
 }

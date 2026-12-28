@@ -199,10 +199,7 @@ impl State {
     fn settle(&mut self) {
         match self.of_another_mode.take() {
             None => self.settle_the_front(),
-            Some(other) => {
-                drop(other);
-                self.loaded.asts[self.first_file..].iter_mut().for_each(Sheet::fold);
-            }
+            Some(other) => drop(other),
         }
         dream_base::alloc::start_afresh();
         self.proofs.settle(self.checked.program());
@@ -215,6 +212,11 @@ impl State {
             }
             Lowered::Program(generated) => generated.settle(),
         }
+        self.fold();
+    }
+    fn fold(&mut self) {
+        self.checked.program_mut().fold_bodies();
+        self.loaded.asts[self.first_file..].iter_mut().for_each(Sheet::fold);
     }
     fn settle_the_front(&mut self) {
         dream_base::alloc::start_afresh();
@@ -232,7 +234,7 @@ impl State {
         loaded.sources.keep_forever();
         self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
-        loaded.asts[self.first_file..].iter_mut().for_each(Sheet::fold);
+        self.fold();
     }
     fn has_a_front_for_all_modes(&self) -> bool {
         !self.is_broken && self.left_out.is_empty() && self.read.is_none()

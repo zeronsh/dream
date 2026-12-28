@@ -800,7 +800,7 @@ impl Known {
                 o.hidden = Some(h);
             }
             bodies.extend(diags.into_iter().map(|x| (*d, x)));
-            s.bodies[*d] = body;
+            s.bodies[*d] = body.map(OwnBody::from);
         }
         if !crate::recursion::iterators_in_circles(s).is_empty() {
             return None;
