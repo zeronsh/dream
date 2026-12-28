@@ -1,0 +1,12 @@
+$ run --debug a_frame_where_a_heap_was.dream
+--- output
+1008
+--- exit status 0
+$ run a_frame_where_a_heap_was.dream
+--- output
+1008
+--- exit status 0
+$ run -O a_frame_where_a_heap_was.dream
+--- output
+1008
+--- exit status 0

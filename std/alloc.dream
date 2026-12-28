@@ -4672,7 +4672,7 @@ impl Heap {
     pub fn starts_in(mut self, piece: ptr<u8>, bytes: usize)
         requires mine(piece, bytes) && piece.address() % 16 == 0 && bytes % 16 == 0
     {
-        if closes_what_ended() { return }
+        if closes_what_ended() || watch_table().address() != 0 { return }
         self.open(piece.address(), piece.address() + bytes)
     }
 

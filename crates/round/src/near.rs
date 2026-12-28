@@ -50,6 +50,8 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
+    Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 32.0 },
+    Check { program: "dream.packages", tests: &["programs_mean_the_same_when_their_code_is_in_a_package"], of: Below(&["std/", "packages/", "crates/borrow/", "crates/lower/"]), work: 20.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
     Check { program: "round.hosts", tests: &["the_start_up_code_of_other_processors_is_what_its_source_says"], of: Below(&["crates/link/"]), work: 60.0 },

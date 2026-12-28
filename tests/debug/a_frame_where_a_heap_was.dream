@@ -1,0 +1,28 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+@noinline
+fn small(n: usize) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<usize> = []
+    for i in 0..n { all.push(i) }
+    all.len
+}
+
+@noinline
+fn words(n: u64) -> u64 {
+    var room = [n; 24]
+    let copy = addr_of_mut(mut room).load()
+    var sum = 0u64
+    for x in copy { sum += x }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0u64
+    for i in 1..9usize { sum += small(4 * i) as u64 + words(i as u64) }
+    Out.println("{sum}")
+}
