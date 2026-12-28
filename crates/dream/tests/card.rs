@@ -7,7 +7,17 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 48] = ["cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 49] = ["groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+
+#[test]
+fn every_program_for_a_card_is_run_by_a_test() {
+    let named = |file: &str| std::fs::read_to_string(repository().join("crates/dream/tests").join(file)).unwrap();
+    let tests = ["card.rs", "screens.rs", "foreign.rs"].map(named).concat();
+    let files = std::fs::read_dir(repository().join("tests/foreign/linux")).unwrap().map(|e| e.unwrap().path());
+    let all: Vec<String> = files.filter(|p| p.extension().is_some_and(|x| x == "expect")).map(|p| p.file_stem().unwrap().to_str().unwrap().to_string()).collect();
+    let left: Vec<&String> = all.iter().filter(|n| !tests.contains(&format!("\"{n}\"")) && !tests.contains(&format!("{n}.dream\"")) && !tests.contains(&format!("{n}.expect\""))).collect();
+    assert!(all.len() > 40 && left.is_empty(), "no test runs {left:?}");
+}
 
 #[test]
 fn functions_run_on_a_card() {
