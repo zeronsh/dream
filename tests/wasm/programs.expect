@@ -77,6 +77,7 @@ web tests/run/a_callback_runs_on_another_thread.dream: threads
 web tests/run/a_closure_takes_values_on_another_thread.dream: threads
 web tests/run/a_crowd_at_one_lock.dream: threads
 web tests/run/a_file_never_takes_the_place_of_a_closed_stream.dream: Fs, In
+web tests/run/a_moved_closure_uses_up_a_part_or_the_whole.dream: tasks that move between cores
 web tests/run/a_question_to_a_lock_that_fails.dream: Fs
 web tests/run/a_scope_of_threads_is_passed_on.dream: threads
 web tests/run/a_shared_value_is_worked_on_where_it_lies.dream: Fs
