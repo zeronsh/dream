@@ -59,6 +59,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 32.0 },
     Check { program: "dream.packages", tests: &["programs_mean_the_same_when_their_code_is_in_a_package"], of: Below(&["std/", "packages/", "crates/borrow/", "crates/lower/"]), work: 20.0 },
+    Check { program: "dream.under_wine", tests: &["fast_programs_and_std_run_under_wine"], of: Programs(&["tests/run/", "tests/std/"]), work: 0.0 },
     Check { program: "dream.under_wine", tests: &["programs_and_std_to_debug_run_under_wine"], of: Below(&["std/", "crates/link/"]), work: 330.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
     Check { program: "round.hosts", tests: &["everything_in_the_repository_compiles"], of: Below(&["crates/", "Cargo."]), work: 220.0 },
@@ -214,7 +215,7 @@ mod tests {
     fn a_new_program_is_looked_at_wherever_it_has_to_be_listed() {
         let reach = after(&["tests/run/a_bell_rings_only_without_a_system.dream", "tests/run/a_bell_rings_only_without_a_system.expect"]);
         let found = names(&reach);
-        for name in ["programs_run_on_wasm", "every_program_to_run_says_what_it_prints", "programs_run_before_avx", "every_file_of_the_repository_reads_alike"] {
+        for name in ["programs_run_on_wasm", "every_program_to_run_says_what_it_prints", "programs_run_before_avx", "fast_programs_and_std_run_under_wine", "every_file_of_the_repository_reads_alike"] {
             assert!(found.contains(&name), "{found:?}");
         }
         assert!(!found.contains(&"programs_do_not_grow"));
