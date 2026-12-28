@@ -244,6 +244,7 @@ pub fn leave_at_once(status: i32) -> ! {
 pub(crate) fn fork() -> i32 {
     -1
 }
+pub(crate) fn wait_for(_: i32) {}
 
 pub fn own_executable() -> Result<PathBuf> {
     std::env::current_exe()

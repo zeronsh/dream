@@ -3,8 +3,8 @@ use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, bytes_of, memory,
 use crate::packed::{BLOCK, Block, Packer, WORDS, unpack};
 use crate::par::{Aside, aside, par_for};
 pub use crate::system::Restart;
-use crate::system::{self, FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, watch};
-use crate::{Hash128, Mapping};
+use crate::system::{self, FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, wait_for, watch};
+use crate::{Hash128, Mapping, tight};
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io::{Error, Result};
@@ -37,6 +37,8 @@ struct Header {
     seed: u64,
 }
 const NO_HEADER: Header = Header { magic: 0, sum: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0, table: 0, near: 0, seed: 0 };
+
+const TIGHT: u16 = 1 << 15;
 
 struct Turn {
     first: usize,
@@ -81,8 +83,11 @@ fn sum_of(packed: &[u8], seed: u64, target: u32) -> u64 {
 fn slice_bytes<T: Copy>(x: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), size_of_val(x)) }
 }
-fn bytes_in(block: &mut Block) -> &mut [u8] {
-    unsafe { std::slice::from_raw_parts_mut(block.as_mut_ptr().cast(), BLOCK) }
+fn bytes_in(block: &mut Block) -> &mut tight::Block {
+    unsafe { &mut *block.as_mut_ptr().cast() }
+}
+fn room(len: u16) -> usize {
+    if len & TIGHT == 0 { len as usize * size_of::<u32>() } else { (len ^ TIGHT) as usize }
 }
 fn header_sum(h: &Header, table: &[u8]) -> u64 {
     hash_bytes_seeded(table, hash_bytes_seeded(bytes_of(&Header { sum: 0, ..*h }), h.seed))
@@ -132,6 +137,22 @@ impl Layout {
 pub struct Written {
     near_at: u64,
     layout: Layout,
+}
+
+fn write_rest(file: &File, header: Header, table: u64, turns: &[Turn], changed: &[usize]) -> Result<u64> {
+    let mut list = vec![];
+    turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.sums)));
+    turns.iter().for_each(|t| list.extend_from_slice(bytes_of(&t.at)));
+    changed.iter().for_each(|b| list.extend_from_slice(bytes_of(&(*b as u32))));
+    turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.lens)));
+    let near = table + list.len() as u64;
+    file.write_all_at(&list, table)?;
+    file.set_len(near + (EDITS * (header.kept + changed.len()).div_ceil(8)) as u64)?;
+    let m = Facts::of_file(file)?;
+    let mut header = Header { sum: 0, file: [m.device, m.inode], changed: changed.len(), table: table as usize, near: near as usize, ..header };
+    header.sum = header_sum(&header, &list);
+    file.write_all_at(bytes_of(&header), 0)?;
+    Ok(near)
 }
 
 pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Written> {
@@ -186,19 +207,8 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
         })?;
         let mut turns: Vec<Turn> = parts.into_iter().flatten().collect();
         turns.sort_unstable_by_key(|t| t.first);
-        let table = end.into_inner();
-        let mut list = vec![];
-        turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.sums)));
-        turns.iter().for_each(|t| list.extend_from_slice(bytes_of(&t.at)));
-        changed.iter().for_each(|b| list.extend_from_slice(bytes_of(&(*b as u32))));
-        turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.lens)));
-        let near = table + list.len() as u64;
-        file.write_all_at(&list, table)?;
-        file.set_len(near + (EDITS * count.div_ceil(8)) as u64)?;
-        let m = Facts::of_file(file)?;
-        let mut header = Header { magic: MAGIC, sum: 0, identity: belongs.identity, library: belongs.library, key: belongs.key, boot: boot_identity(), file: [m.device, m.inode], root, kept, changed: changed.len(), table: table as usize, near: near as usize, seed };
-        header.sum = header_sum(&header, &list);
-        file.write_all_at(bytes_of(&header), 0)?;
+        let header = Header { magic: MAGIC, identity: belongs.identity, library: belongs.library, key: belongs.key, boot: boot_identity(), root, kept, seed, ..NO_HEADER };
+        let near = write_rest(file, header, end.into_inner(), &turns, &changed)?;
         Ok(Written { near_at: near, layout: Layout { kept, changed } })
     })
 }
@@ -226,9 +236,11 @@ impl Written {
         if watch(&regions) {
             IS_LOADED.store(true, Ordering::Relaxed);
             switch(Zone::Scratch);
+            let mut children = within(Zone::System, || Vec::with_capacity(EDITS));
             for (i, edit) in edits.into_iter().enumerate() {
                 let child = if FORKS && i + 1 < EDITS { crate::par::fork() } else { 0 };
                 if child != 0 {
+                    children.extend(Some(child).filter(|c| *c > 0));
                     continue;
                 }
                 if FORKS || i == 0 {
@@ -241,21 +253,134 @@ impl Written {
                     leave_at_once(0);
                 }
             }
+            children.into_iter().for_each(wait_for);
         }
     }
+}
+
+pub fn reads_in_parts() -> bool {
+    FORKS && Faults::within(&[]).is_some()
+}
+
+pub fn write_tighter(from: &File, to: &File, belongs: &Belongs, goes_on: impl Fn() -> bool) -> Result<()> {
+    within(Zone::System, || {
+        let Opened { packed, header, changed } = Opened::of(from, belongs)?;
+        let near = &packed.file[header.near..];
+        let of_an_edit = near.len() / EDITS;
+        if near.chunks(of_an_edit).any(|n| n.iter().all(|b| *b == 0)) {
+            return Err(Error::other("nobody knows what an edit reads"));
+        }
+        let (mut packer, mut words, mut out, mut end, mut turns) = (tight::Packer::default(), Box::new([0; WORDS]), vec![], PAGE as u64, vec![]);
+        let seed = nonce().0;
+        let count = packed.places.len();
+        for first in (0..count).step_by(BLOCKS_PER_TURN) {
+            if !goes_on() {
+                return Err(Error::other("another build needs the machine"));
+            }
+            out.clear();
+            let mut turn = Turn { first, at: end, lens: vec![], sums: vec![] };
+            for target in first..count.min(first + BLOCKS_PER_TURN) {
+                let damaged = || Error::other("the state is damaged");
+                let (start, now) = (out.len(), packed.bytes(target).ok_or_else(damaged)?);
+                let is_near = near.chunks(of_an_edit).any(|near| is_among(near, target));
+                let mut len = packed.places[target].len;
+                if !is_near && !now.is_empty() && len & TIGHT == 0 {
+                    if !packed.unpack(target, &mut words) {
+                        return Err(damaged());
+                    }
+                    packer.pack(bytes_in(&mut words), &mut out);
+                    len = (out.len() - start) as u16 | TIGHT;
+                }
+                if out.len() == start || out.len() - start >= now.len() {
+                    out.truncate(start);
+                    out.extend_from_slice(now);
+                    len = packed.places[target].len;
+                }
+                turn.lens.push(len);
+                turn.sums.push(sum_of(&out[start..], seed, target as u32));
+                out.resize(out.len().next_multiple_of(size_of::<u32>()), 0);
+            }
+            to.write_all_at(&out, end)?;
+            end += out.len() as u64;
+            turns.push(turn);
+        }
+        let near_at = write_rest(to, Header { seed, ..header }, end, &turns, &changed)?;
+        to.write_all_at(near, near_at)
+    })
 }
 
 const COLD: u8 = 0;
 const BUSY: u8 = 1;
 const READY: u8 = 2;
 
-struct Loaded {
+#[derive(Clone, Copy)]
+struct Place {
+    at: usize,
+    len: u16,
+    sum: u64,
+}
+
+struct Packed {
     file: Mapping,
-    original: &'static [u8],
-    table: Table,
-    places: Vec<usize>,
-    layout: Layout,
+    places: Vec<Place>,
     seed: u64,
+}
+impl Packed {
+    fn bytes(&self, target: usize) -> Option<&[u8]> {
+        let p = self.places.get(target)?;
+        self.file.get(p.at..p.at + room(p.len)).filter(|b| sum_of(b, self.seed, target as u32) == p.sum)
+    }
+    fn unpack(&self, target: usize, into: &mut Block) -> bool {
+        let Some(bytes) = self.bytes(target) else { return false };
+        if self.places[target].len & TIGHT != 0 {
+            return tight::unpack(bytes, bytes_in(into));
+        }
+        let words = bytes.as_ptr().cast::<u32>();
+        words.is_aligned() && unpack(unsafe { std::slice::from_raw_parts(words, bytes.len() / size_of::<u32>()) }, into)
+    }
+}
+
+struct Opened {
+    packed: Packed,
+    header: Header,
+    changed: Vec<usize>,
+}
+impl Opened {
+    fn of(file: &File, belongs: &Belongs) -> Result<Opened> {
+        let h: Header = read(file, 0, NO_HEADER)?;
+        let m = Facts::of_file(file)?;
+        let same = h.magic == MAGIC && h.identity == belongs.identity && h.library == belongs.library && h.key == belongs.key && h.file == [m.device, m.inode];
+        if !same || h.boot != boot_identity() {
+            return Err(Error::other("the state belongs to another build"));
+        }
+        let count = h.kept.saturating_add(h.changed);
+        let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.end == h.near);
+        let Some(table) = table.filter(|_| h.near.saturating_add(EDITS.saturating_mul(count.div_ceil(8))) as u64 == m.size) else {
+            return Err(Error::other("the state is damaged"));
+        };
+        let file = Mapping::lazy(file, m.size as usize)?;
+        if header_sum(&h, &file[h.table..h.near]) != h.sum {
+            return Err(Error::other("the state is damaged"));
+        }
+        let changed = numbers(&file[table.changed..table.lens]).iter().map(|b| u32::from_ne_bytes(*b) as usize).collect();
+        let (lens, sums) = (numbers(&file[table.lens..table.end]), numbers(&file[table.sums..table.turns]));
+        let mut places = Vec::with_capacity(count);
+        for (turn, (lens, sums)) in numbers(&file[table.turns..table.changed]).iter().zip(lens.chunks(BLOCKS_PER_TURN).zip(sums.chunks(BLOCKS_PER_TURN))) {
+            let mut at = u64::from_ne_bytes(*turn) as usize;
+            for (len, sum) in lens.iter().zip(sums) {
+                let len = u16::from_ne_bytes(*len);
+                places.push(Place { at, len, sum: u64::from_ne_bytes(*sum) });
+                at = at.saturating_add(room(len).next_multiple_of(size_of::<u32>()));
+            }
+        }
+        Ok(Opened { packed: Packed { file, places, seed: h.seed }, header: h, changed })
+    }
+}
+
+struct Loaded {
+    packed: Packed,
+    original: &'static [u8],
+    layout: Layout,
     ready: Vec<AtomicU8>,
     near_items: Vec<u8>,
     faults: Option<Faults>,
@@ -289,15 +414,8 @@ fn is_among(near: &[u8], block: usize) -> bool {
 }
 
 impl Loaded {
-    fn packed(&self, target: usize) -> Option<&[u32]> {
-        let at = *self.places.get(target)?;
-        let len = u16::from_ne_bytes(*self.file[self.table.lens + target * size_of::<u16>()..].first_chunk()?);
-        let sum = u64::from_ne_bytes(*self.file[self.table.sums + target * size_of::<u64>()..].first_chunk()?);
-        let packed = self.file.get(at..at + len as usize * size_of::<u32>()).filter(|p| sum_of(p, self.seed, target as u32) == sum)?;
-        Some(packed).filter(|p| p.as_ptr().cast::<u32>().is_aligned()).map(|p| unsafe { std::slice::from_raw_parts(p.as_ptr().cast(), len as usize) })
-    }
     fn unpack(&self, target: usize, into: &mut Block) {
-        if !self.packed(target).is_some_and(|p| unpack(p, into)) {
+        if !self.packed.unpack(target, into) {
             self.restart.now();
         }
         if let Some(i) = target.checked_sub(self.layout.kept) {
@@ -370,8 +488,8 @@ impl Loaded {
 
 pub(crate) fn on_fault(at: usize) -> bool {
     let Some(loaded) = (unsafe { LOADED.load(Ordering::Acquire).as_ref() }) else { return false };
-    let file = loaded.file.as_ptr() as usize;
-    if (file..file + loaded.file.len()).contains(&at) {
+    let file = loaded.packed.file.as_ptr() as usize;
+    if (file..file + loaded.packed.file.len()).contains(&at) {
         loaded.restart.now();
     }
     let target = loaded.layout.target(at);
@@ -410,41 +528,19 @@ pub fn start_over_if_loaded() {
 }
 
 pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart) -> Result<usize> {
-    let h: Header = read(file, 0, NO_HEADER)?;
-    let m = Facts::of_file(file)?;
-    let same = h.magic == MAGIC && h.identity == belongs.identity && h.library == belongs.library && h.key == belongs.key && h.file == [m.device, m.inode];
-    if !same || h.boot != boot_identity() {
-        return Err(Error::other("the state belongs to another build"));
-    }
-    let count = h.kept.saturating_add(h.changed);
-    let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.end == h.near);
-    let Some(table) = table.filter(|_| h.near.saturating_add(EDITS.saturating_mul(count.div_ceil(8))) as u64 == m.size) else {
-        return Err(Error::other("the state is damaged"));
-    };
-    let mapping = Mapping::lazy(file, m.size as usize)?;
-    if header_sum(&h, &mapping[h.table..h.near]) != h.sum {
-        return Err(Error::other("the state is damaged"));
-    }
-    let changed: Vec<usize> = numbers(&mapping[table.changed..table.lens]).iter().map(|b| u32::from_ne_bytes(*b) as usize).collect();
+    let Opened { packed, header: h, changed } = Opened::of(file, belongs)?;
     let library_blocks = Zone::Library.used().div_ceil(BLOCK);
     if !changed.is_sorted_by(|a, b| a < b) || changed.last().is_some_and(|b| *b >= library_blocks) {
         return Err(Error::other("the state is damaged"));
     }
-    let (near, near_items) = mapping[h.near..].split_at(count.div_ceil(8));
+    let count = packed.places.len();
+    let (near, near_items) = packed.file[h.near..].split_at(count.div_ceil(8));
     let (near, near_items) = (near.to_vec(), near_items.to_vec());
     let len = h.kept * BLOCK;
     Zone::Kept.end().store(Zone::Kept.start(), Ordering::SeqCst);
     reserve(Zone::Kept, len.next_multiple_of(HUGE_PAGE))?;
     reserve(Zone::Scratch, ZONE)?;
     let original = ORIGINAL.get().ok_or(Error::other("std was not read from an image"))?.bytes();
-    let mut places = Vec::with_capacity(count);
-    for (turn, lens) in numbers(&mapping[table.turns..table.changed]).iter().zip(numbers(&mapping[table.lens..table.end]).chunks(BLOCKS_PER_TURN)) {
-        let mut at = u64::from_ne_bytes(*turn) as usize;
-        for len in lens {
-            places.push(at);
-            at = at.saturating_add(u16::from_ne_bytes(*len) as usize * size_of::<u32>());
-        }
-    }
     let layout = Layout { kept: h.kept, changed };
     let regions = layout.regions();
     for (start, len) in &regions[1..] {
@@ -454,8 +550,7 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     }
     let faults = if lazily { Faults::within(&regions) } else { None };
     let is_lazy = faults.is_some();
-    let count = layout.count();
-    let loaded: &'static Loaded = Box::leak(Box::new(Loaded { file: mapping, original, table, places, layout, seed: h.seed, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));
+    let loaded: &'static Loaded = Box::leak(Box::new(Loaded { packed, original, layout, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));
     LOADED.store(std::ptr::from_ref(loaded).cast_mut(), Ordering::Release);
     if is_lazy {
         if !FAULTS_IN_THE_LIBRARY {

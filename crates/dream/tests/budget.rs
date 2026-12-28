@@ -610,6 +610,31 @@ fn main()
 }
 "#;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn what_is_kept_for_the_next_build_takes_little_room() {
+    const ALLOWED: [(&str, &str, u64); 4] = [("hello", "--debug", 440_000), ("hello", "--release", 650_000), ("dgrep", "--debug", 15_600_000), ("dgrep", "--release", 22_800_000)];
+    let is_tight = instructions::memory_can_be_filled_on_demand();
+    if !is_tight {
+        println!("NOT IN PARTS: this system has no userfaultfd, so a state is packed for speed alone and may take half as much again");
+    }
+    let mut is_over = false;
+    let mut table = format!("{:<20} {:>12} {:>12}\n", "bytes: used / allowed", "", "");
+    for (i, (name, mode, allowed)) in ALLOWED.into_iter().enumerate() {
+        let at = compiler().place().join(format!("room-{i}"));
+        edited_program(name, &at);
+        let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "main.dream", "-o", "program", "--target=x86_64-linux", "--cache=kept"]).current_dir(&at).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        states::wait_until_nobody_writes(&at.join("kept"));
+        let used: u64 = std::fs::read_dir(at.join("kept")).unwrap().flatten().filter(|e| e.file_name() != "store").map(|e| e.metadata().unwrap().len()).sum();
+        let allowed = if is_tight { allowed } else { allowed * 3 / 2 };
+        writeln!(table, "{name:<8} {mode:<11} {used:>12} {allowed:>12}").unwrap();
+        is_over |= used > allowed || used == 0;
+    }
+    println!("{table}");
+    assert!(!is_over, "the state of a build takes more room than its budget allows; find what was added\n{table}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {

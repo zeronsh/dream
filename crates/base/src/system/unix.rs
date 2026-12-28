@@ -23,6 +23,7 @@ const FIXED: i32 = 0x10;
 unsafe extern "C" {
     #[link_name = "fork"]
     fn fork_process() -> i32;
+    fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
     fn geteuid() -> u32;
     fn setpriority(which: i32, who: u32, priority: i32) -> i32;
     fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
@@ -56,6 +57,9 @@ pub fn leave_at_once(status: i32) -> ! {
 
 pub(crate) fn fork() -> i32 {
     unsafe { fork_process() }
+}
+pub(crate) fn wait_for(child: i32) {
+    unsafe { waitpid(child, std::ptr::null_mut(), 0) };
 }
 
 pub(crate) fn map(at: usize, len: usize, file: Option<&File>) -> Result<()> {

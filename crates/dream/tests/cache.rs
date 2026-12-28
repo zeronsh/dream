@@ -252,6 +252,41 @@ fn a_build_that_is_stopped_in_the_middle_leaves_nothing_wrong_to_others() {
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
+    use std::os::unix::process::CommandExt;
+    const ROUNDS: usize = 24;
+    let t = Trees::new("packed-again");
+    std::thread::scope(|scope| {
+        for (i, how) in ["--debug", "--release", "--debug", "--release"].into_iter().enumerate() {
+            let t = &t;
+            scope.spawn(move || {
+                let tree = format!("tree{i}");
+                for round in 0..ROUNDS {
+                    t.write(&tree, &pieces(round * 7 % PIECES, round as u64 + 1));
+                    if round % 8 == 0 {
+                        let _ = std::fs::remove_dir_all(t.root.join(&tree).join(".dream"));
+                    }
+                    let mut build = t.build(&tree, &[how]).process_group(0).stderr(std::process::Stdio::null()).spawn().unwrap();
+                    let group = build.id();
+                    assert!(build.wait().unwrap().success(), "round {round} of {tree}");
+                    let kept = std::fs::read(t.root.join(&tree).join("program")).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis((round * 11 % ROUNDS) as u64 * 4));
+                    if i >= 2 {
+                        let _ = Command::new("kill").args(["-9", &format!("-{group}")]).stderr(std::process::Stdio::null()).status();
+                    }
+                    assert!(kept == t.built(&tree, &[how, "--no-cache"]).0, "round {round} of {tree}");
+                }
+            });
+        }
+    });
+    let left = |tree: usize| std::fs::read_dir(t.root.join(format!("tree{tree}/.dream"))).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("state-")).collect::<Vec<_>>();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    (0..2).for_each(|tree| assert_eq!(left(tree).len(), 1, "{:?}", left(tree)));
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
 #[test]
 fn a_store_that_was_damaged_is_never_believed() {
     let t = Trees::new("damaged");

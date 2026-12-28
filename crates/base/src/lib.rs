@@ -19,6 +19,7 @@ pub mod map;
 pub mod package;
 pub mod packages;
 pub mod packed;
+mod tight;
 pub mod par;
 pub mod progress;
 pub mod sha256;

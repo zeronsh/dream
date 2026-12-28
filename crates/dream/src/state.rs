@@ -8,7 +8,7 @@ use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
-use dream_base::system::FORKS;
+use dream_base::system::{FORKS, Facts};
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
 use dream_link::Pieces;
@@ -232,6 +232,7 @@ const PREFIX: &str = "state-";
 const OTHER_STATES: usize = 15;
 const MOST_BYTES: u64 = 512 << 20;
 const NEXT: &str = "next";
+const TIGHTER: &str = "tighter";
 const WORTH_WAITING_FOR: u32 = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const MANY_ITEMS: usize = 1;
@@ -280,6 +281,7 @@ impl Place {
     }
 
     pub fn load(&self, restart: Restart) -> Loading {
+        let _ = std::fs::remove_file(self.tighter());
         let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
         if file.lock_shared().is_err() {
             return Loading::Nothing;
@@ -314,7 +316,11 @@ impl Place {
         if file.lock().is_err() {
             return;
         }
-        go_on_apart(file, process_goes_on, |file| _ = self.write(&file, &self.path, state, try_out));
+        go_on_apart(file, process_goes_on, |file| {
+            if self.write(&file, &self.path, state, try_out) {
+                self.tighten(&file);
+            }
+        });
     }
 
     fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> bool {
@@ -341,6 +347,28 @@ impl Place {
         }
     }
 
+    fn tighter(&self) -> PathBuf {
+        self.path.with_extension(TIGHTER)
+    }
+    fn tighten(&self, file: &File) {
+        if !kept::reads_in_parts() {
+            return;
+        }
+        dream_base::system::give_way();
+        let tighter = self.tighter();
+        let _ = std::fs::remove_file(&tighter);
+        let Ok(new) = File::options().read(true).write(true).create_new(true).open(&tighter) else { return };
+        let is_wanted = || Facts::of_file(&new).is_ok_and(|n| n.links > 0);
+        let is_current = || Facts::of(&self.path).is_ok_and(|now| Facts::of_file(file).is_ok_and(|f| (f.device, f.inode) == (now.device, now.inode)));
+        let is_written = kept::write_tighter(file, &new, &self.belongs, &is_wanted).is_ok();
+        if !is_wanted() {
+            return;
+        }
+        if !is_written || !is_current() || std::fs::rename(&tighter, &self.path).is_err() {
+            let _ = std::fs::remove_file(&tighter);
+        }
+    }
+
     fn next(&self) -> PathBuf {
         self.path.with_extension(NEXT)
     }
@@ -358,7 +386,9 @@ impl Place {
     pub fn save_next(&self, file: File, state: State, try_out: impl Fn(&mut State, Pretended)) {
         let next = self.next();
         if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, Box::leak(Box::new(state)), try_out) {
-            let _ = std::fs::rename(&next, &self.path);
+            if std::fs::rename(&next, &self.path).is_ok() {
+                self.tighten(&file);
+            }
         }
     }
 }
