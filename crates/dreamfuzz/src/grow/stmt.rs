@@ -175,7 +175,7 @@ impl Grow {
     fn let_else(&mut self, d: usize) -> Option<Stmt> {
         let leave = self.scoped(|g| g.departure())?;
         let (e, origins, _) = self.subject(d.min(1));
-        if let Stmt::Return(Some(x)) | Stmt::Fail(x) = &leave
+        if let Stmt::Return(Some(x)) | Stmt::Fail(x) | Stmt::Give(_, x) = &leave
             && Uses::of(x).named.iter().any(|l| Uses::of(&e).takes(*l) || self.f.locals.get(*l).is_some_and(|x| x.state == State::Stale))
         {
             return None;

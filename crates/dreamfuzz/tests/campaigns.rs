@@ -88,6 +88,12 @@ fn valid_programs_print_what_the_reference_expects() {
 }
 
 #[test]
+fn what_a_let_moves_away_is_not_read_by_the_value_of_its_break() {
+    let done = fuzzer(&["case", "valid", "115342684275"]);
+    assert!(done.status.success(), "{}", text(&done));
+}
+
+#[test]
 fn valid_programs_print_the_same_on_other_processors() {
     for machine in ["aarch64", "riscv64"] {
         if !Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
