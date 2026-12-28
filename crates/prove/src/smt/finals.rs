@@ -759,11 +759,9 @@ impl Solver {
             if self.val[self.var_of[&f] as usize] <= 0 {
                 continue;
             }
-            let (found, tried, is_whole) = self.matches(ar, f, self.limits.unwrap().work.saturating_sub(self.sx.work));
+            let (found, tried, steps) = self.matches(ar, f, self.steps_left);
             self.sx.work += tried;
-            if !is_whole {
-                return None;
-            }
+            self.steps_left = self.steps_left.checked_sub(steps)?;
             for (args, g) in found {
                 if out.len() >= INSTANCES_PER_ROUND {
                     break;
