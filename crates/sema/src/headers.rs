@@ -90,11 +90,12 @@ impl Starts {
         let mut starts = self.0.borrow_mut();
         let starts = starts.entry(ast).or_insert_with(|| {
             let written = a.items.iter().filter(|i| !i.tokens.is_empty() && i.tokens.end as usize <= a.written);
-            let mut starts: Vec<u32> = written.map(|i| a.tokens[i.tokens.start as usize].lo).collect();
+            let mut starts: Vec<u32> = written.map(|i| i.tokens.start).collect();
             starts.sort_unstable();
             starts
         });
-        starts[..starts.partition_point(|s| *s <= at)].last().copied().unwrap_or(at)
+        let until = a.written_tokens().partition_point(|t| t.lo <= at);
+        starts[..starts.partition_point(|s| (*s as usize) < until)].last().map_or(at, |s| a.tokens[*s as usize].lo)
     }
 }
 
