@@ -186,6 +186,7 @@ pub struct Homes {
     given_up: Vec<(ExprId, LocalId)>,
     run_or_not: FxHashMap<u32, bool>,
     absent: Vec<(ClosureId, LocalId)>,
+    over_inside: Vec<(ClosureId, LocalId)>,
     later: BitSet,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
@@ -336,7 +337,7 @@ impl Homes {
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         let is_given_back_there = {
             let mut ways = self.over_with.iter().filter(|x| (x.0, x.1) == (c, l)).peekable();
-            ways.peek().is_some() && ways.all(|x| x.3.is_some())
+            (ways.peek().is_some() || self.over_inside.contains(&(c, l))) && ways.all(|x| x.3.is_some())
         };
         if may_stay && !is_taken {
             self.looked_at.insert(i);
@@ -704,7 +705,14 @@ impl Checker<'_> {
         let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
         for (cell, gone) in missing {
             let path = self.s.tokens.gone[*gone as usize].path;
-            if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize)) {
+            let is_over = path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize);
+            if *cell < self.b.locals.raw.len() as u32 && is_over {
+                let homes = self.homes.as_mut().unwrap();
+                if !homes.over_inside.contains(&(c, LocalId(*cell))) {
+                    homes.over_inside.push((c, LocalId(*cell)));
+                }
+            }
+            if *cell < self.b.locals.raw.len() as u32 && !is_over {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
                 let is_known = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);

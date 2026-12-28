@@ -1,0 +1,182 @@
+use std.alloc.Heap
+
+struct Two { a: String, l: Vec<u8> }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+fn gives<T>(f: once fn() -> T) -> T { f() }
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 2 { f() } else { 1 } }
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn apart<T>(f: once fn() -> T) -> T { f() }
+
+test "nested move, filled again" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect gives(|| { gives(move || { x.a.len }) }) > 0
+        x = two(k)
+        expect x.a.len > 0
+    }
+}
+
+test "move, filled again" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect gives(move || { x.a.len }) > 0
+        x = two(k)
+        expect x.a.len > 0
+    }
+}
+
+test "nested, may, filled again" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(|| { gives(move || { x.a.len }) }, k) > 0
+        x = two(k)
+        expect x.a.len > 0
+    }
+}
+
+test "nested three" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(|| gives(move || { gives(move || { gives(move || { x.a.len }) }) }), k) > 0
+        x = two(k)
+        expect x.a.len > 0
+    }
+}
+
+test "nested three, not filled again" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        let x = two(k)
+        expect may(|| gives(move || { gives(move || { gives(move || { x.a.len }) }) }), k) > 0
+    }
+}
+
+test "changed first" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(
+            || {
+                x.a.push_str("c")
+                gives(move || { x.a.len })
+            },
+            k
+        ) > 0
+    }
+}
+
+test "|| || move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(|| gives(|| gives(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "|| move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(|| gives(move || gives(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "move move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(move || gives(move || gives(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(move || gives(move || { x.a.len })) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "|| || takes" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(|| gives(|| eats(move x.l))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "|| || || takes" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect gives(|| gives(|| gives(|| eats(move x.l)))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, || || move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(|| apart(|| apart(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, || move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(|| apart(move || apart(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, move move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(move || apart(move || apart(move || { x.a.len }))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, move move" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(move || apart(move || { x.a.len })) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, || || takes" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(|| apart(|| eats(move x.l))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}
+
+test "apart, || || || takes" {
+    provide Alloc = Heap {}
+    var x = two(1)
+    expect apart(|| apart(|| apart(|| eats(move x.l)))) > 0
+    x = two(2)
+    expect x.a.len > 0
+}

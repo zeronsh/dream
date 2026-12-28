@@ -126,16 +126,17 @@ def make(seed, apart):
     uses = r.sample(uses, r.randint(2, min(4, len(uses))))
     of = {'option': ': Option<Two>'}.get(kind, '')
     changes = CHANGES[kind] if r.random() < .5 else []
-    value, made = made, f'{"var" if changes else r.choice(["let", "let", "var"])} x{of} = {made}'
+    value, word = made, 'var' if changes else r.choice(['let', 'let', 'var'])
+    made = f'{word} x{of} = {value}'
     site, how = r.choice([s for s in SITES if apart or s not in IO and s != 'thread']), '||' if changes else r.choice(['||', 'move ||', 'move ||'])
     text, times = SITES[site]
     body = layers(r, Maker(r, uses, changes).body(r.choice([1, 1, 2, 2, 3])), ['runs', 'runs_apart', 'gives'])
     io = site in IO
     text = text.replace('HOW', how).replace('B', '{ ' + body + ' }')
     text = text.replace('MAKE', made) if 'MAKE' in text else made + '; ' + text if site != 'plain' else text
-    if changes and site != 'plain' and 'loop' not in site and r.random() < .4:
+    if word == 'var' and site != 'plain' and 'loop' not in site and r.random() < .4:
         text += f'; x = {value}; if stays(x) == 0 {{ panic("nothing in it") }}'
-    return f'{kind}, {site}, {how}' + ', changes' * bool(changes), made, body, text, times, io
+    return f'{kind}, {site}, {how}' + ', changes' * bool(changes) + ', filled again' * ('nothing in it' in text), made, body, text, times, io
 
 
 def shape(k, one):
