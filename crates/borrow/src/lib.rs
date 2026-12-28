@@ -155,6 +155,7 @@ pub struct Kept {
 }
 impl Kept {
     pub fn settle(&mut self) {
+        SHARED.take();
         self.dependents = std::mem::take(&mut self.reads).iter().flat_map(|(d, reads)| reads.iter().map(|r| (*r, *d))).collect();
         self.dependents.sort_unstable();
     }

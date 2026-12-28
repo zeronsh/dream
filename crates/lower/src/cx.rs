@@ -167,12 +167,43 @@ pub struct Shared {
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
+    pub(crate) askers: [Askers; 2],
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub(crate) written_in: dream_base::Slots<bool>,
     pub images: crate::made::Images,
     pub(crate) places: OnceLock<FxHashMap<ConstKey, Span>>,
     pub(crate) notes: crate::notes::Notes,
+}
+
+#[derive(Default)]
+pub(crate) struct Askers {
+    what_runs: Vec<DefId>,
+    after: Vec<(DefId, DefId)>,
+}
+impl Askers {
+    fn of(summaries: &dream_base::Slots<crate::scan::Info>) -> Askers {
+        let mut found = Askers::default();
+        for (d, x) in summaries.iter().map(|(i, x)| (DefId(i as u32), x)) {
+            found.what_runs.extend(x.asks_what_runs.then_some(d));
+            found.after.extend(x.asked.iter().map(|asked| (*asked, d)));
+        }
+        found.after.sort_unstable();
+        found
+    }
+    pub fn what_runs(&self) -> &[DefId] {
+        &self.what_runs
+    }
+    pub fn after(&self, asked: &[DefId]) -> Vec<DefId> {
+        let of = |d: &DefId| {
+            let d = *d;
+            self.after[self.after.partition_point(|x| x.0 < d)..].iter().take_while(move |x| x.0 == d).map(|x| x.1)
+        };
+        let mut found: Vec<DefId> = asked.iter().flat_map(of).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
 }
 
 #[derive(Clone, Default)]
@@ -329,6 +360,11 @@ fn handlers(p: &Program) -> (BitSet, BitSet) {
 }
 
 impl Shared {
+    pub(crate) fn settle(&mut self) {
+        self.askers = [Askers::of(&self.infos), Askers::of(&self.infos_while_compiling)];
+        self.stops = dream_base::Slots::new(0);
+        self.written_in = dream_base::Slots::new(0);
+    }
     pub(crate) fn take_in(&mut self, p: &Program, noticed: Answers, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Vec<DefId> {
         self.noticed = noticed;
         if !only_bodies {
@@ -423,6 +459,7 @@ impl<'a> Cx<'a> {
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
+            askers: Default::default(),
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
             written_in: dream_base::Slots::new(p.defs.len()),

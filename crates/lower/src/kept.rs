@@ -123,9 +123,9 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
     let hands = || hands.get_or_init(|| Hands::of_program(p, bodies));
     let known = &shared.noticed;
     let noticed = |d: DefId| known.of(d).map_or_else(|| Arc::new(dream_borrow::Borrow::with(p, bodies).noticed(d)), |(n, _)| n.clone());
-    for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
-        let by_hand = if asked.is_empty() { vec![] } else { summaries.iter().filter(|(_, x)| asked.iter().any(|d| x.asked.contains(d))).map(|x| DefId(x.0 as u32)).collect() };
-        let asks_what_runs = summaries.iter().filter(|(_, x)| x.asks_what_runs).map(|x| DefId(x.0 as u32));
+    for (summaries, askers, target) in [(&mut shared.infos, &shared.askers[0], target), (&mut shared.infos_while_compiling, &shared.askers[1], Target::for_comptime(target.is_narrow()))] {
+        let by_hand = askers.after(&asked);
+        let asks_what_runs = askers.what_runs().iter().copied();
         let is_checked_again = |x: &crate::scan::Info| !x.asks_what_runs && (x.only_lent.is_some() || x.asks_for_texts);
         let checked_again = known.functions().filter(|d| summaries.get(d.0 as usize).is_some_and(is_checked_again)).chain(asks_what_runs).filter(|d| !by_hand.contains(d));
         let asking: Vec<Read> = checked_again.chain(by_hand.iter().copied()).map(Read::body).filter(|r| !changed.contains(r)).collect();
@@ -289,6 +289,7 @@ impl Checked {
         for (i, inst) in self.t.table.get_mut().unwrap().iter().enumerate() {
             add(&inst.reads, Dependent::Interface(FuncId(i as u32)));
         }
+        Arc::get_mut(&mut self.shared).expect("nothing is being compiled").settle();
         shared_dependents(&self.shared, &mut self.t, &mut add);
         all.sort_by_key(|(r, _)| *r);
         self.dependents = all;
@@ -450,6 +451,7 @@ impl Kept {
         for (i, inst) in self.t.table.get_mut().unwrap().iter().enumerate() {
             add(&inst.reads, Dependent::Interface(FuncId(i as u32)));
         }
+        Arc::get_mut(&mut self.shared).expect("nothing is being compiled").settle();
         shared_dependents(&self.shared, &mut self.t, &mut add);
         all.sort_by_key(|(r, _)| *r);
         self.dependents = all;
