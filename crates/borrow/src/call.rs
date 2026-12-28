@@ -2630,7 +2630,9 @@ impl<'a> Checker<'a> {
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         let home = if in_closure && self.props(self.b.locals[l].ty) & props::GROWS != 0 { self.alloc_region() } else { Set::EMPTY };
         let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if run.is_some_and(|r| self.born_since(handler.0, r))));
-        for (set, mask, is_owned) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP), true), (v.top, any, false), (v.deep, any, false)] {
+        let is_told = !in_closure && self.flow.and_then(|f| f.sources(own as u32)).is_some_and(|from| from & Origin::ALLOC == 0);
+        let views = if is_told { any & !PARAMETRIC } else { any };
+        for (set, mask, is_owned) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP), true), (v.top, views, false), (v.deep, views, false)] {
             let forbidden = |t: &u32| {
                 let is_home = lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home));
                 !is_home && match run {

@@ -1,0 +1,20 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+trait Same { fn same(self) -> Self from self }
+trait Dup { fn dup(self) -> Self from Alloc needs Alloc }
+trait Gives<T> { fn give(self) -> T from self }
+trait Makes<T> { fn make(self) -> T from Alloc needs Alloc }
+
+fn one<T: Copy>(c: Ref<T> from b, b: T) needs Alloc { c.set(b) }
+fn dup<T: Copy + Dup>(c: Ref<T> from (b, Alloc), b: T) needs Alloc { c.set(b.dup()) }
+
+fn t1<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { one(c, b.dup()) }
+fn t2<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { dup(c, b) }
+fn t3<T: Copy, G: Makes<T>>(c: Ref<T> from b, b: G) needs Alloc { one(c, b.make()) }
+fn t4<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { provide Alloc = Arena(1.kib); one(c, b.dup()) }
+fn t5<T: Copy + Dup>(c: Ref<T> from b, b: T) needs Alloc { c.set(b.dup()) }
+fn t6(c: Ref<str> from b, b: str) needs Alloc { one(c, "{b}!") }
+fn t7(c: Ref<str> from b, b: str) needs Alloc { one(c, b.to_string()) }
+fn t8(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); let r = Ref.new("a {1u32}"); one(c, r.get()) }
+fn main() {}

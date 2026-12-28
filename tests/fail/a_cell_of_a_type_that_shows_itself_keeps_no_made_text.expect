@@ -1,0 +1,89 @@
+error[E0505]: this stores memory of `Alloc` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:12:67
+   |
+12 | fn t1<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { one(c, b.dup()) }
+   |       --------------------                                        ^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from (b, Alloc)` after the type of `c`
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t1<T: Copy + Same + Dup>(c: Ref<T> from (b, Alloc), b: T) needs Alloc { one(c, b.dup()) }
+
+error[E0505]: this stores memory of `Alloc` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:13:67
+   |
+13 | fn t2<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { dup(c, b) }
+   |       --------------------                                        ^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from (b, Alloc)` after the type of `c`
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t2<T: Copy + Same + Dup>(c: Ref<T> from (b, Alloc), b: T) needs Alloc { dup(c, b) }
+
+error[E0505]: this stores memory of `Alloc` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:14:67
+   |
+14 | fn t3<T: Copy, G: Makes<T>>(c: Ref<T> from b, b: G) needs Alloc { one(c, b.make()) }
+   |       -------                                                     ^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from (b, Alloc)` after the type of `c`
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t3<T: Copy, G: Makes<T>>(c: Ref<T> from (b, Alloc), b: G) needs Alloc { one(c, b.make()) }
+
+error[E0505]: this stores memory of this `provide` block in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:15:97
+   |
+15 | fn t4<T: Copy + Same + Dup>(c: Ref<T> from b, b: T) needs Alloc { provide Alloc = Arena(1.kib); one(c, b.dup()) }
+   |       --------------------                                                        ------------  ^^^^^^^^^^^^^^^
+   |       |                                                                           |
+   |       |                                                                           freed when this block ends
+   |       add `+ Owned` here
+   = fill `c` outside the `provide` block, or build a local value and copy the result
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: fn t4<T: Copy + Same + Dup + Owned>(c: Ref<T> from b, b: T) needs Alloc { provide Alloc = Arena(1.kib); one(c, b.dup()) }
+
+error[E0505]: this stores memory of `Alloc` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:16:60
+   |
+16 | fn t5<T: Copy + Dup>(c: Ref<T> from b, b: T) needs Alloc { c.set(b.dup()) }
+   |       -------------                                        ^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from (b, Alloc)` after the type of `c`
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn t5<T: Copy + Dup>(c: Ref<T> from (b, Alloc), b: T) needs Alloc { c.set(b.dup()) }
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:17:49
+   |
+17 | fn t6(c: Ref<str> from b, b: str) needs Alloc { one(c, "{b}!") }
+   |                                                 ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:18:49
+   |
+18 | fn t7(c: Ref<str> from b, b: str) needs Alloc { one(c, b.to_string()) }
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:19:93
+   |
+19 | fn t8(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); let r = Ref.new("a {1u32}"); one(c, r.get()) }
+   |                                                                                             ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/a_cell_of_a_type_that_shows_itself_keeps_no_made_text.dream:19:100
+   |
+19 | fn t8(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); let r = Ref.new("a {1u32}"); one(c, r.get()) }
+   |                                                                ---------------------------         ^
+   |                                                                |               |
+   |                                                                |               `r` points into `this temporary value` since here
+   |                                                                the interpolated text is freed at the end of this statement
+   = bind the text with `let` first, or store it with `.to_string()`
+
+9 errors; `dream explain E0505` tells more
