@@ -1,6 +1,7 @@
 mod common;
 use common::slices::{Chosen, Said, Whole, chosen, generate, strictly};
-use common::slices::{Kernel, Use, kernel};
+use common::Engine;
+use common::slices::{Kernel, Use, kernel, on_a_card, strictly_as};
 use dream_gpu::{Target, Tongue, Vulkan};
 use dream_interp::rng::Rng;
 use std::collections::BTreeMap;
@@ -14,7 +15,11 @@ fn setting(name: &str, default: u64) -> u64 {
 }
 
 fn end_as_defined(make: fn(u64) -> Kernel) {
-    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 3000));
+    all_end_as_defined(3000, &|seed| strictly(&make(seed)));
+}
+
+fn all_end_as_defined(count: u64, ask: &(dyn Fn(u64) -> Result<Said, String> + Sync)) {
+    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", count));
     let (next, ran) = (AtomicU64::new(first), AtomicU64::new(0));
     let failed: Mutex<Vec<String>> = Mutex::new(vec![]);
     let skipped: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
@@ -28,8 +33,7 @@ fn end_as_defined(make: fn(u64) -> Kernel) {
                         if seed >= first + count || failed.lock().unwrap().len() >= MOST_FAILURES {
                             return;
                         }
-                        let k = make(seed);
-                        match std::panic::catch_unwind(|| strictly(&k)).unwrap_or_else(|_| Err("panics".into())) {
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask(seed))).unwrap_or_else(|_| Err("panics".into())) {
                             Ok(Said::Same) => _ = ran.fetch_add(1, Relaxed),
                             Ok(Said::Skipped(why)) => *skipped.lock().unwrap().entry(why.chars().take(70).collect()).or_default() += 1,
                             Err(e) => failed.lock().unwrap().push(format!("seed {seed}: {e}")),
@@ -48,6 +52,62 @@ fn end_as_defined(make: fn(u64) -> Kernel) {
 #[test]
 fn kernels_over_slices_stay_inside_and_leave_nothing_open() {
     end_as_defined(generate);
+}
+
+fn at_the_ends(seed: u64) -> (Kernel, Kernel) {
+    let before = common::ends::generate(seed);
+    let mut k = before.clone();
+    if seed % 4 != 0 {
+        dream_gpu::simplified(&mut k.module);
+    }
+    (before, k)
+}
+
+fn of_any_kind(seed: u64) -> (Kernel, Kernel) {
+    let kinds = [common::corners::generate, common::clamped::generate, common::rows::generate, common::last::generate, generate];
+    if seed % 2 == 0 {
+        return at_the_ends(seed);
+    }
+    let before = kinds[(seed / 2) as usize % kinds.len()](seed);
+    let mut k = before.clone();
+    if seed % 4 != 1 {
+        dream_gpu::simplified(&mut k.module);
+    }
+    (before, k)
+}
+
+#[test]
+fn kernels_at_the_ends_of_what_they_read_do_what_is_defined() {
+    let (stops, all) = (AtomicU64::new(0), AtomicU64::new(0));
+    all_end_as_defined(3000, &|seed| {
+        let (before, k) = at_the_ends(seed);
+        all.fetch_add(1, Relaxed);
+        stops.fetch_add(common::slices::expected(&before).is_ok_and(|e| !e.traps.is_empty()) as u64, Relaxed);
+        strictly_as(&before, &k)
+    });
+    let (stops, all) = (stops.into_inner(), all.into_inner());
+    println!("{stops} of {all} stop");
+    assert!(all < 100 || stops * 4 > all && stops * 4 < all * 3, "{stops} of {all} stop");
+}
+
+#[test]
+fn kernels_do_what_is_defined_by_vulkan() {
+    if common::has_card(Engine::Vulkan) {
+        all_end_as_defined(1000, &|seed| {
+            let (before, k) = of_any_kind(seed);
+            on_a_card(Engine::Vulkan, &before, &k)
+        });
+    }
+}
+
+#[test]
+fn kernels_do_what_is_defined_by_direct() {
+    if common::has_card(Engine::Direct) {
+        all_end_as_defined(500, &|seed| {
+            let (before, k) = of_any_kind(seed);
+            on_a_card(Engine::Direct, &before, &k)
+        });
+    }
 }
 
 #[test]
@@ -518,7 +578,8 @@ b1:
                         let made = whole(&of(0, 0, 1, 1)).unwrap();
                         for k in 0..least.len() * least.len() * 6 {
                             let (x, y, len, count) = (least[k / 6 % least.len()], least[k / 6 / least.len()], [1, 3, 5][k % 3], [1, 4][k / 3 % 2]);
-                            match made.strictly(&of(x, y, len, count)) {
+                            let k = of(x, y, len, count);
+                            match made.strictly(&k, &k) {
                                 Ok(Said::Same) => {}
                                 Ok(Said::Skipped(why)) if *turns && why == "OutOfFuel" => {}
                                 Ok(Said::Skipped(why)) => panic!("left out: {why}\n{text}"),
@@ -1354,4 +1415,18 @@ fn an_element_is_read_at_once_where_its_first_part_is_read() {
     for (first, second) in [(8, [0, 4]), (0, [12, 0]), (16, [20, 28]), (28, [16, 28]), (12, [16, 0]), (4, [24, 8])] {
         stays_inside(reads_of_an_element(first, second));
     }
+}
+
+#[test]
+#[ignore = "a tool that shows something"]
+fn one_kernel_of_any_kind() {
+    let (before, k) = of_any_kind(setting("FUZZ_FIRST", 0));
+    println!("count {} group {} given {:?}\n{}", k.count, k.group, k.given.chunks(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>(), before.module);
+    if let Ok(w) = Whole::of(&k, &Target::Direct { exact: false })
+        && let Ok((s, _)) = w.given(&k.given)
+    {
+        println!("{}", s.ready.module);
+        std::fs::write("/tmp/one.dxil", &s.bytes).unwrap();
+    }
+    println!("{:?}", on_a_card(Engine::Direct, &before, &k).map(|_| ()));
 }

@@ -1214,6 +1214,7 @@ pub fn expected(k: &Kernel) -> Result<Expected, String> {
 pub struct Shader {
     pub words: Vec<u32>,
     pub text: String,
+    pub bytes: Vec<u8>,
     pub ready: Ready,
 }
 
@@ -1241,12 +1242,12 @@ impl Whole {
             let trouble = (ready.stops() > 0).then_some(9);
             let face = Interface { stage: Stage::Kernel(k.group), down: 1, group: 0, inputs, outputs: vec![], given: k.given.len() as u32, given_at: 8, count_at: Some(0), trouble };
             let name = if *to == Target::Text(Tongue::Metal) { "shader" } else { "main" };
-            let (words, text) = match ready.write(&face, name, to).map_err(|e| e.message)? {
-                Code::Words(w) => (w, String::new()),
-                Code::Text(t) => (vec![], t),
-                Code::Bytes(_) => (vec![], String::new()),
+            let (words, text, bytes) = match ready.write(&face, name, to).map_err(|e| e.message)? {
+                Code::Words(w) => (w, String::new(), vec![]),
+                Code::Text(t) => (vec![], t, vec![]),
+                Code::Bytes(b) => (vec![], String::new(), b),
             };
-            Ok::<_, String>(Shader { words, text, ready })
+            Ok::<_, String>(Shader { words, text, bytes, ready })
         };
         let (early, otherwise) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
         let early = early.map(|f| {
@@ -1279,8 +1280,8 @@ impl Whole {
         let is_other = |at: &u32| given[*at as usize..][..4] == [0; 4];
         Ok((self.otherwise.as_ref().filter(|o| is_other(&o.0)).map_or(&self.shader, |o| &o.1), given))
     }
-    pub fn strictly(&self, k: &Kernel) -> Result<Said, String> {
-        let e = match expected(k) {
+    pub fn strictly(&self, before: &Kernel, k: &Kernel) -> Result<Said, String> {
+        let e = match expected(before) {
             Ok(e) => e,
             Err(e) => return Ok(Said::Skipped(e)),
         };
@@ -1317,11 +1318,36 @@ pub fn judged(k: &Kernel, e: &Expected, s: &Shader, slices: Vec<Vec<u8>>, troubl
 }
 
 pub fn strictly(k: &Kernel) -> Result<Said, String> {
+    strictly_as(k, k)
+}
+
+pub fn strictly_as(before: &Kernel, k: &Kernel) -> Result<Said, String> {
     verify::module(&k.module).map_err(|e| format!("malformed: {e}"))?;
     match Whole::of(k, &Target::Vulkan(Vulkan::default())) {
-        Ok(w) => w.strictly(k),
+        Ok(w) => w.strictly(before, k),
         Err(e) => Ok(Said::Skipped(e)),
     }
+}
+
+pub fn on_a_card(which: super::Engine, before: &Kernel, k: &Kernel) -> Result<Said, String> {
+    let e = match expected(before) {
+        Ok(e) => e,
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let to = if which == super::Engine::Direct { Target::Direct { exact: false } } else { Target::Vulkan(Vulkan::default()) };
+    let w = match Whole::of(k, &to) {
+        Ok(w) => w,
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let (s, given) = w.given(&k.given)?;
+    let translated = if which == super::Engine::Direct { super::by_direct(&s.bytes, given.len())? } else { vec![] };
+    let mut buffers: Vec<Vec<u8>> = k.slices.iter().map(|s| s.bytes.clone()).collect();
+    buffers.resize(9, vec![]);
+    buffers.push(vec![0; 4]);
+    super::on_card(which, if which == super::Engine::Direct { &translated } else { &s.words }, &given, [k.count.div_ceil(k.group), 1, 1], &mut buffers)?;
+    let trouble = u32::from_le_bytes(buffers.pop().unwrap().try_into().unwrap());
+    judged(k, &e, s, buffers, trouble)?;
+    Ok(Said::Same)
 }
 
 #[derive(Debug)]

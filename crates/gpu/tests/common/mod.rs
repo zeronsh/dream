@@ -27,6 +27,7 @@ pub mod trees;
 pub mod turns;
 pub mod clamped;
 pub mod corners;
+pub mod ends;
 pub mod rows;
 pub mod plain;
 pub mod signs;
@@ -635,11 +636,11 @@ impl Card {
         let works = answered && one[0] == 1;
         Card { child, works }
     }
-    fn run(&mut self, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Option<Result<(), String>> {
+    fn run(&mut self, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>], places: usize) -> Option<Result<(), String>> {
         let mut all: Vec<u32> = vec![code.len() as u32];
         all.extend(groups);
         all.push(given.len() as u32);
-        all.extend(buffers.iter().map(|b| b.len() as u32));
+        all.extend((0..places).map(|n| buffers.get(n).map_or(0, |b| b.len() as u32)));
         all.extend(code);
         let mut all: Vec<u8> = all.iter().flat_map(|w| w.to_le_bytes()).collect();
         all.extend(given);
@@ -674,6 +675,7 @@ pub enum Engine {
 }
 
 const CHROMES: usize = 3;
+const PLACES: usize = 10;
 const OPENS_CARDS: bool = !cfg!(windows);
 
 thread_local! {
@@ -708,7 +710,7 @@ pub fn has_card(which: Engine) -> bool {
     which == Engine::Strict || OPENS_CARDS && with_card(which, |c| c.as_ref().unwrap().works)
 }
 
-pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
+pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>]) -> Result<(), String> {
     if which == Engine::Strict {
         is_valid(code)?;
         let mut all: Vec<strict::Buffer> = buffers.iter().enumerate().map(|(n, b)| strict::Buffer { place: n as u32, bytes: b.clone() }).collect();
@@ -730,7 +732,7 @@ pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buff
             if !card.works {
                 return Err("no graphics card".into());
             }
-            if let Some(done) = card.run(code, given, groups, buffers) {
+            if let Some(done) = card.run(code, given, groups, buffers, if matches!(which, Engine::Vulkan | Engine::Direct) { PLACES } else { 3 }) {
                 return done;
             }
             *c = None;

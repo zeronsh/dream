@@ -19,6 +19,7 @@ mod doubts;
 mod dropped;
 mod drops;
 mod early;
+mod endless;
 mod few;
 mod fetched;
 mod filled;
@@ -631,6 +632,7 @@ impl Ready {
             if canon::ask_at_the_end_what_is_begun_anyway(&mut f) {
                 tree::settle_edges(&mut f);
             }
+            endless::every_loop_has_a_way_out(&mut f);
             f.compact();
         }
         let f = &f;

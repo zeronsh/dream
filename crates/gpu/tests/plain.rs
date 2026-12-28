@@ -239,6 +239,22 @@ fn what_one_question_covers_is_read_at_once_and_nothing_else() {
 }
 
 #[test]
+fn kernels_at_the_ends_of_what_they_read_as_metal_do_what_is_defined() {
+    let stopped = AtomicU64::new(0);
+    let (ran, failed) = failures("ends", 800, 80, &|seed| {
+        let before = common::ends::generate(seed);
+        let mut k = before.clone();
+        if seed % 4 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        stopped.fetch_add(common::slices::expected(&before).is_ok_and(|e| !e.traps.is_empty()) as u64, Relaxed);
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {ran} stop", stopped.load(Relaxed) / 2);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
 fn a_question_that_nothing_rests_on_is_asked_at_the_end() {
     let (at_the_end, free, told) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let (ran, failed) = failures("last", 1600, 100, &|seed| {

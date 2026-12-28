@@ -296,7 +296,9 @@ functions! {
     wait = "vkQueueWaitIdle"(Handle) -> i32;
 }
 
-const PLACES: usize = 3;
+const PLACES: usize = 10;
+const BEHIND: usize = 4096;
+const LEFT_ALONE: u8 = 0xa5;
 const ROOM: usize = 1 << 20;
 const PUSHED: u32 = 144;
 const SHADER_STAGES: u32 = 32;
@@ -451,8 +453,11 @@ fn main() {
         for (at, size) in card.memory.iter().zip(&sizes[1..]) {
             let all = bytes(&mut input, *size);
             unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), *at, all.len()) };
+            unsafe { std::ptr::write_bytes(at.add(all.len()), LEFT_ALONE, BEHIND) };
         }
-        match card.run(&code, "main", &given, groups) {
+        let is_left = |(at, size): (&*mut u8, &u32)| unsafe { std::slice::from_raw_parts(at.add(*size as usize), BEHIND) }.iter().all(|b| *b == LEFT_ALONE);
+        let inside = |()| card.memory.iter().zip(&sizes[1..]).position(|b| !is_left(b)).map_or(Ok(()), |n| Err(format!("writes behind the end of buffer {n}")));
+        match card.run(&code, "main", &given, groups).and_then(inside) {
             Ok(()) => {
                 output.write_all(&0u32.to_le_bytes()).unwrap();
                 for (at, size) in card.memory.iter().zip(&sizes[1..]) {
