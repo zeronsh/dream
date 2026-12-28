@@ -208,6 +208,7 @@ impl Machine for X64 {
     const COPIES: Option<i64> = None;
     const JUMPS_THROUGH_MEMORY: bool = true;
     const TELLS_JUMPS_APART: bool = true;
+    const LOG2_OF_HANDLERS: u8 = 6;
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
         if way == BEFORE_AVX { expand::before_avx(f, cpu) } else { expand::expand(f, cpu, way > 0) }
     }

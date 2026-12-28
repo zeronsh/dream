@@ -214,6 +214,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;
     const TELLS_JUMPS_APART: bool = false;
+    const LOG2_OF_HANDLERS: u8 = 0;
     const CASES_OF_A_TABLE: usize = 4;
     const TABLES_HAVE_ADDRESSES: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);

@@ -235,7 +235,11 @@ where
                 self.asm.align_ahead();
             }
             if node.place != Place::Any && !self.small {
-                let log2 = if node.place == Place::Aligned { self.cpu.align_loop.trailing_zeros() as u8 } else { 0 };
+                let log2 = match node.place {
+                    Place::Aligned => self.cpu.align_loop.trailing_zeros() as u8,
+                    Place::OnALine => M::LOG2_OF_HANDLERS,
+                    _ => 0,
+                };
                 if node.repeats == NONE {
                     self.asm.align(log2);
                 } else {

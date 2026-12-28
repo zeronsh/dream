@@ -333,3 +333,20 @@ fn the_jumps_of_a_loop_that_dispatches_lie_apart_wherever_its_arms_end() {
         }
     }
 }
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn the_arms_of_a_loop_that_dispatches_start_where_a_line_does() {
+    for seed in 0..24 {
+        let starts = |more: &str| {
+            let m = parse_module(&steps(16, false, seed).replacen("noinline", more, 1)).unwrap();
+            let code = common::compile_all(&m, dream_cpu::Cpu::baseline(), 0)[m.find("run").unwrap().0 as usize].clone().unwrap();
+            let starts: std::collections::BTreeSet<u32> = code.rodata_relocs.iter().map(|r| if let dream_obj::RelocTarget::Code(at) = r.target { at } else { unreachable!() }).collect();
+            (starts.len(), starts.iter().filter(|s| **s % 64 == 0).count(), code.align_log2)
+        };
+        let (all, on_a_line, align) = starts("noinline");
+        assert!(all >= 16 && on_a_line >= 16 && align == 6, "seed {seed}: {on_a_line} of {all}, the function at multiples of {}", 1 << align);
+        let (all, on_a_line, align) = starts("noinline small");
+        assert!(on_a_line < all / 2 && align < 6, "seed {seed}, small: {on_a_line} of {all}, the function at multiples of {}", 1 << align);
+    }
+}

@@ -28,6 +28,7 @@ pub enum Place {
     Any,
     Within,
     Aligned,
+    OnALine,
 }
 
 #[derive(Clone)]
@@ -151,8 +152,9 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         };
     }
     place_frame(f, fl, a, &mut nodes, &mut target, needs, small);
+    let mut handlers = vec![];
     if !small {
-        repeat_dispatch(f, fl, &mut nodes, &target);
+        handlers = repeat_dispatch(f, fl, &mut nodes, &target);
         repeat_tests(f, fl, &mut nodes, &target);
     }
     let mut edges: Vec<(f32, u32, u32)> = vec![];
@@ -200,7 +202,8 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     let depth: Vec<u32> = nodes.iter().map(|n| if let (None, Terminal::Jump(t)) = (n.block, n.term) { t } else { NONE }).enumerate().map(|(i, t)| nodes[if t == NONE { i } else { t as usize }].block.map_or(0, |b| fl.depth(b))).collect();
     let order = place(&nodes, &edges, &reached, &depth);
     let mut out = Layout { nodes, order, target, elsewhere };
-    mark_aligned(&mut out, &edges, fl);
+    let handlers = if M::LOG2_OF_HANDLERS != 0 { handlers_of(&handlers, f, &out) } else { vec![] };
+    mark_aligned(&mut out, &edges, &handlers, fl);
     tell_apart(&mut out);
     if M::TELLS_JUMPS_APART && !small && f.chained() {
         tell_handlers_apart(f, fl, &mut out);
@@ -419,7 +422,8 @@ fn only_calls_on<M: Machine>(f: &MFunc<M>, a: &Allocation, n: &Node) -> Option<F
     call.target.filter(|_| !call.through_slot)
 }
 
-fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {
+fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) -> Vec<MBlock> {
+    let mut repeated = vec![];
     let tables: Vec<MBlock> = f.blocks.iter_enumerated().filter(|(b, d)| nodes[b.0 as usize].term == Terminal::Table && fl.depth(*b) > 0 && d.succs.len() >= FEWEST_HANDLERS).map(|(b, _)| b).collect();
     for table in tables {
         let above = match fl.preds(table) {
@@ -458,7 +462,9 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
             }
             nodes.last_mut().unwrap().apart = *goes;
         }
+        repeated.push(table);
     }
+    repeated
 }
 
 struct Steers<'a, M: Machine> {
@@ -950,7 +956,13 @@ fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool], depth: &[u
     order
 }
 
-fn mark_aligned(l: &mut Layout, edges: &[(f32, u32, u32)], fl: &Flow) {
+fn handlers_of<M: Machine>(tables: &[MBlock], f: &MFunc<M>, l: &Layout) -> Vec<bool> {
+    let mut found = vec![false; if tables.is_empty() { 0 } else { l.nodes.len() }];
+    tables.iter().flat_map(|b| f.blocks[*b].succs.range()).for_each(|s| found[l.target[s] as usize] = true);
+    found
+}
+
+fn mark_aligned(l: &mut Layout, edges: &[(f32, u32, u32)], handlers: &[bool], fl: &Flow) {
     let mut above = vec![NONE; l.nodes.len()];
     for w in l.order.windows(2) {
         above[w[1] as usize] = w[0];
@@ -978,7 +990,11 @@ fn mark_aligned(l: &mut Layout, edges: &[(f32, u32, u32)], fl: &Flow) {
     for (i, n) in l.nodes.iter_mut().enumerate() {
         let looping = n.block.is_none_or(|b| fl.depth(b) > 0);
         n.repeats = last[i];
-        n.place = if i == 0 || !looping || taken[i] <= fall[i] {
+        n.place = if i == 0 || !looping {
+            Place::Any
+        } else if handlers.get(i) == Some(&true) && !entered[i] {
+            Place::OnALine
+        } else if taken[i] <= fall[i] {
             Place::Any
         } else if taken[i] >= ALIGN_FREQUENCY && taken[i] > 4.0 * fall[i] {
             Place::Aligned
