@@ -8,6 +8,7 @@ use crate::{apk, bundle};
 use crate::cli::Options;
 use crate::modules::{Stamp, imports};
 use dream_ast::{Ast, Sheet, ItemId, ItemKind};
+use dream_base::apple::Systems;
 use dream_base::similar::Closest;
 use dream_base::{FxHashSet, SourceMap, Symbol};
 use dream_ir::Module;
@@ -106,13 +107,14 @@ pub struct Linked {
     search: Vec<String>,
     name: Option<String>,
     seal: Option<Seal>,
+    systems: Systems,
 }
 
 impl Linked {
     pub fn of(o: &Options, module: &Module, output: &Path) -> Result<Linked, String> {
         let seal = bundle::prepare(o, output)?;
         if o.target.form == Form::Static || o.target.is_wasm() {
-            return Ok(Linked { seal, ..Linked::default() });
+            return Ok(Linked { seal, systems: o.systems, ..Linked::default() });
         }
         let imports = module.decls.iter().filter_map(|d| Some((extern_of(&d.name)?, may_be_missing(&d.name))));
         let imports: Vec<Wanted> = imports.map(|((symbol, from), may_miss)| (symbol, from.unwrap_or(LIBC), may_miss)).filter(|i| i.0 != ATTACH || !i.1.is_empty()).collect();
@@ -142,10 +144,10 @@ impl Linked {
         missing(&libraries, &imports)?;
         let own = if apk::is_app(o) { Some(OsStr::new(apk::PROGRAM)) } else { output.file_name() };
         let name = own.filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
-        Ok(Linked { libraries, search: search(o)?, name, seal })
+        Ok(Linked { libraries, search: search(o)?, name, seal, systems: o.systems })
     }
     pub fn needs(&self) -> Needs<'_> {
-        Needs { libraries: &self.libraries, search: &self.search, name: self.name.as_deref(), seal: self.seal.as_ref() }
+        Needs { libraries: &self.libraries, search: &self.search, name: self.name.as_deref(), seal: self.seal.as_ref(), systems: self.systems }
     }
 }
 

@@ -1,3 +1,4 @@
+use dream_base::apple::Systems;
 use dream_base::known::Known;
 use dream_base::located::Located;
 use crate::manifest::{Source, is_skipped};
@@ -21,6 +22,7 @@ pub struct Part {
     pub file: String,
     pub manifest: Manifest,
     pub target: Option<String>,
+    pub systems: Systems,
 }
 
 #[derive(Debug)]
@@ -137,7 +139,7 @@ fn joined(folder: &str, name: &str) -> String {
 }
 
 impl Walk<'_> {
-    fn look(&mut self, folder: &str, target: Option<&str>, given: Option<&Manifest>, line: Option<usize>) -> Result<(), String> {
+    fn look(&mut self, folder: &str, (target, systems): (Option<&str>, Systems), given: Option<&Manifest>, line: Option<usize>) -> Result<(), String> {
         let place = if folder.is_empty() { self.root.to_owned() } else { self.root.join(folder) };
         let shown = |p: &Path| if p.as_os_str().is_empty() { Path::new(".").to_owned() } else { p.to_owned() };
         self.folders += 1;
@@ -167,7 +169,9 @@ impl Walk<'_> {
             return Ok(());
         }
         let target = manifest.target.as_deref().or(target);
-        let part = |name: String, kind: Kind, file: String| Part { name, kind, folder: folder.to_owned(), file, manifest: manifest.clone(), target: target.map(str::to_owned) };
+        let systems = manifest.systems.within(systems);
+        systems.check().map_err(|e| format!("{}: {e}", shown(&place).join(DESCRIPTION).display()))?;
+        let part = |name: String, kind: Kind, file: String| Part { name, kind, folder: folder.to_owned(), file, manifest: manifest.clone(), target: target.map(str::to_owned), systems };
         let before = self.parts.len();
         if let Some(name) = &manifest.name {
             let sources = if has("src/") { "src/" } else { "" };
@@ -214,7 +218,7 @@ impl Walk<'_> {
         for below in names.iter().filter_map(|n| n.strip_suffix('/')).filter(|n| !is_skipped(n) && !(is_member && *n == "src")) {
             let is_link = std::fs::symlink_metadata(place.join(below).located()).is_ok_and(|m| m.is_symlink());
             if !is_link {
-                self.look(&joined(folder, below), target, None, None)?;
+                self.look(&joined(folder, below), (target, systems), None, None)?;
             }
         }
         Ok(())
@@ -227,10 +231,10 @@ impl Workspace {
     }
     pub fn at(root: PathBuf, manifest: Manifest, with_programs: bool) -> Result<Workspace, String> {
         let mut walk = Walk { root: &root, with_programs, parts: vec![], stamps: vec![Stamp::of(&root.join(DESCRIPTION))], left_out: vec![], folders: 0 };
-        walk.look("", None, Some(&manifest), None)?;
+        walk.look("", (None, Systems::default()), Some(&manifest), None)?;
         for (line, folder) in manifest.workspace.iter().flat_map(|w| w.members.iter().flatten()).filter(|m| !m.1.is_empty()) {
             if !walk.parts.iter().any(|p| p.folder == *folder && !p.is_loose()) {
-                walk.look(folder, manifest.target.as_deref(), None, Some(*line))?;
+                walk.look(folder, (manifest.target.as_deref(), manifest.systems), None, Some(*line))?;
             }
         }
         let Walk { mut parts, stamps, left_out, .. } = walk;

@@ -25,13 +25,14 @@ pub fn key_of_all_modes(o: &Options, here: &Path, root: &Path) -> Option<Hash128
 
 fn key_of(o: &Options, here: &Path, root: &Path, output: Option<&Path>) -> Option<Hash128> {
     let Options {
-        command, engine, cpu, target, library_path, rpath, debug_info,
+        command, engine, cpu, target, systems, library_path, rpath, debug_info,
         strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, no_assume, locked, accept, of_packages, exports_of_std,
         builds_each: _, inputs: _, output: _, target_given: _, line: _, crash: _, program_args: _, remark: _, trace: _, limit: _, says: _, chance: _, corpus: _, emit: _, run: _, no_run: _, jobs: _, time: _, again: _, commit: _, folder: _,
         check_only: _, words: _, search: _, range: _, shape: _, tokens_only: _, cache: _, diagnostics: _, color: _, progress: _,
     } = o;
     let mut h = StrongHasher::default();
     h.str(cpu.as_str()).str(target.name());
+    systems.words().iter().for_each(|w| _ = h.u64((*w).into()));
     if let Some(output) = output {
         h.u64(if *command == Command::Fix { Command::Check } else { *command } as u64).u64(*engine as u64).u64(debug_info.map_or(2, |d| d as u64)).u64((*strip as u64) << 1 | *small as u64).bytes(output.as_os_str().as_encoded_bytes());
     }

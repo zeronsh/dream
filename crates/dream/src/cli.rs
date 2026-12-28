@@ -3,6 +3,7 @@ use crate::packages::Access;
 use dream_cpu::{Cpu, CpuName};
 use dream_obj::{Os, Target};
 use dream_base::Symbol;
+use dream_base::apple::Systems;
 use dream_base::system::terminal;
 use dream_base::similar::Closest;
 use std::ffi::OsString;
@@ -204,6 +205,7 @@ pub struct Options {
     pub cpu: CpuName,
     pub target: Target,
     pub target_given: bool,
+    pub systems: Systems,
     pub output: Option<PathBuf>,
     pub library_path: Vec<PathBuf>,
     pub rpath: Vec<String>,
@@ -514,6 +516,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         cpu: CpuName::BASELINE,
         target: Target::host(),
         target_given: false,
+        systems: Systems::default(),
         output: None,
         library_path: vec![],
         rpath: vec![],

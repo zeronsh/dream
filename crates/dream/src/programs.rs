@@ -201,7 +201,7 @@ impl Programs<'_> {
         let reached = Reached::new(sources, asts, &parts.iter().map(|p| p.2).collect::<Vec<_>>());
         parts.into_iter().zip(reached.files).map(|((p, main, _), (files, order))| {
             let output = output(self.o, &self.merged.space, p);
-            let o = Options { inputs: vec![self.merged.space.root.join(&p.file)], output: Some(output.clone()), ..self.o.clone() };
+            let o = Options { inputs: vec![self.merged.space.root.join(&p.file)], output: Some(output.clone()), systems: p.systems, ..self.o.clone() };
             let mut h = StrongHasher::default();
             files.iter().for_each(|f| _ = h.u64(texts[f].0).u64(texts[f].1));
             for s in foreign::stamps(&o, &sheets(asts, &files)) {

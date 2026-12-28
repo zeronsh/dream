@@ -4,6 +4,7 @@ use crate::toml::{self, Entry, Mistake, Value, quoted};
 use crate::version::Version;
 use crate::{DESCRIPTION, name};
 use dream_base::Symbol;
+use dream_base::apple::{self, Systems};
 use dream_base::packages::GivesBack;
 use dream_base::similar::Closest;
 use std::fmt;
@@ -33,6 +34,7 @@ pub struct Manifest {
     pub dependencies: Vec<Dependency>,
     pub workspace: Option<Folders>,
     pub target: Option<String>,
+    pub systems: Systems,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -42,7 +44,7 @@ pub struct Folders {
 
 const OF_PACKAGE: &[&str] = &["name", "version", "public", "experimental", "gives_back"];
 const OF_WORKSPACE: &[&str] = &["members"];
-const OF_PROGRAM: &[&str] = &["target"];
+const OF_PROGRAM: &[&str] = &["target", apple::KEYS[0].0, apple::KEYS[1].0, apple::KEYS[2].0, apple::KEYS[3].0];
 const SECTIONS: &[&str] = &["package", "dependencies", "workspace", "program", "from_std"];
 const OF_DEPENDENCY: &[&str] = &["path", "git", "commit", "folder"];
 
@@ -176,7 +178,7 @@ impl fmt::Display for Source {
 
 impl Default for Manifest {
     fn default() -> Manifest {
-        Manifest { name: None, version: None, public: vec![], is_experimental: false, gives_back: GivesBack::default(), dependencies: vec![], workspace: None, target: None }
+        Manifest { name: None, version: None, public: vec![], is_experimental: false, gives_back: GivesBack::default(), dependencies: vec![], workspace: None, target: None, systems: Systems::default() }
     }
 }
 
@@ -197,6 +199,7 @@ impl Manifest {
                     for e in &section.entries {
                         match &e.key[..] {
                             "target" => m.target = Some(text(e)?.to_owned()),
+                            other if OF_PROGRAM.contains(&other) => _ = m.systems.put(other, text(e)?).and_then(|_| m.systems.check()).map_err(|m| Mistake::at(e.line, m))?,
                             other => return Err(unknown(other, e.line, OF_PROGRAM, "`[program]`")),
                         }
                     }
@@ -367,6 +370,14 @@ mod tests {
             ("[workspace]\nmembers = [\"../a\"]", 2, "no folder below"),
             ("[workspace]\nmembers = [\"a/*/b\"]", 2, "no folder below"),
             ("[program]\ntargets = \"wasm32-web\"", 2, "did you mean `target`"),
+            ("[program]\nmacos-sdk = \"26.0\"", 2, "did you mean `macos_sdk`"),
+            ("[program]\nmacos_sdk = 26", 2, "must stand in quotes"),
+            ("[program]\nmacos_sdk = \"26\"", 2, "`macos_sdk = \"26.0\"`"),
+            ("[program]\nmacos_sdk = \"260.0\"", 2, "two numbers"),
+            ("[program]\nmacos_sdk = \"13.3\"", 2, "SDK of macOS 14.0 or a newer one"),
+            ("[program]\nmacos_oldest = \"13.0\"", 2, "has since 14.4"),
+            ("[program]\nios_oldest = \"16.0\"", 2, "has since 17.4"),
+            ("[program]\nios_sdk = \"18.0\"\nios_oldest = \"18.1\"", 3, "is newer than `ios_sdk = \"18.0\"`"),
             ("[dependencies]\njson = \"^1.0\"", 2, "exact version"),
             ("[dependencies]\njson = { version = \"1\" }", 2, "exact commit"),
             ("[dependencies]\njson = { git = \"https://a.b/c\" }", 2, "`dream update json`"),

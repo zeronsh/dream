@@ -5,6 +5,7 @@ use crate::pieces::code_of;
 use crate::signature::Seal;
 use crate::{LinkError, Program, start};
 use dream_base::FxHashMap;
+use dream_base::apple::Systems;
 use dream_ir::{FuncId, Sym};
 use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, Os, OwnPlace, Target, WORDS_OF_LIBC_ON_FREEBSD, extern_of, may_be_missing};
 
@@ -95,6 +96,7 @@ pub struct Needs<'a> {
     pub search: &'a [String],
     pub name: Option<&'a str>,
     pub seal: Option<&'a Seal>,
+    pub systems: Systems,
 }
 
 struct Texts {

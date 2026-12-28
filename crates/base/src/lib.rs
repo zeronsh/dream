@@ -3,6 +3,7 @@ pub mod compact;
 pub mod content;
 pub mod crash;
 pub mod alloc;
+pub mod apple;
 pub mod diag;
 pub mod render;
 pub mod similar;

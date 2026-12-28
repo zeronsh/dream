@@ -343,7 +343,8 @@ A callback is a parameter `f: foreign fn(..) -> ..` with a `ptr<u8>` that is pas
     topic!("apps", "programs for iPhone and iPad", "\
 `dream build -O --target=aarch64-ios-sim main.dream -o Name.app` writes a whole app, signed for the simulator (`xcrun simctl install booted Name.app` puts it there); `--target=aarch64-ios` is for devices, which want
 the signature of a developer instead: `codesign -f -s IDENTITY --entitlements FILE Name.app`, with the provisioning profile inside as `embedded.mobileprovision`. An `Info.plist` beside main.dream adds keys or replaces the usual ones,
-`icon.png` of 1024 by 1024 becomes the icon, and what else lies in Name.app is signed with it. The frameworks come from the SDK of Xcode; iOS 17.4 is the oldest system.
+`icon.png` of 1024 by 1024 becomes the icon, and what else lies in Name.app is signed with it. The frameworks come from the SDK of Xcode; iOS 17.4 is the oldest system,
+`ios_oldest = \"18.0\"` below `[program]` in `dream.toml` says a newer one and `ios_sdk = \"26.0\"` the SDK that UIKit goes by when it draws.
 An app starts no processes and has no executable memory: E0907 names the call. `std.intrinsics.on_ios()` is known while compiling, so what stands behind it may be missing on the other systems.
 UIKit is used through `std.objc` (`dream guide foreign`). It makes some objects itself, as the delegates of `UIApplicationMain`: `Name.class_with(State { .. })` gives such a class, and its objects begin with that state.
 examples/marbles is an app with touch, Metal and sound.", [
@@ -403,6 +404,7 @@ A package sees std, itself and what it lists, never the program. `dream.lock` ho
 What a package does that its signatures do not show, or that reaches the system, is accepted once: `dream trust` lists it, `dream trust --accept json` writes it into `dream.lock`. A
 version that wants more does not build until that is accepted too (E0723): read what it names before you accept it.
 Many packages and programs in one repository are a workspace: `[workspace]` with `members = [\"packages\", \"apps\"]` in the `dream.toml` at the root (without `members` all folders below).
+`[program]` in the `dream.toml` of a program says `target = \"wasm32-web\"`, or `macos_sdk = \"26.0\"`, the SDK AppKit goes by when it draws windows, and `macos_oldest = \"15.0\"`.
 There every member writes `use json` for a package beside it and lists nothing; what comes from outside is listed once, below `[dependencies]` at the root, with one `dream.lock`. At the root
 `dream check .`, `test .`, `build .`, `fmt .`, `compare` are about all members, `dream test json apps/shop` about some, `dream run shop` runs one. Only what an edit reaches is done again.
 `dream test --packages` runs the tests of all fetched packages. `dream compare` in the folder of a package says which changes since its last version tag break its users, and the number that follows.",

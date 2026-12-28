@@ -1,6 +1,7 @@
 use crate::cli::Options;
 use crate::driver::Project;
 use crate::modules::Stamp;
+use dream_base::apple::System;
 use dream_link::{Seal, sha256};
 use dream_obj::{Os, Target};
 use std::collections::BTreeMap;
@@ -117,9 +118,9 @@ fn list(values: &[&str]) -> String {
     format!("<array>{}</array>", values.iter().map(|v| text(v)).collect::<String>())
 }
 
-fn usual(name: &str, os: Os, has_icon: bool) -> BTreeMap<String, String> {
-    let (platform, kit) = if os == Os::Ios { ("iPhoneOS", "iphoneos") } else { ("iPhoneSimulator", "iphonesimulator") };
-    let [oldest, built_for] = dream_link::versions_of(os).map(|v| format!("{}.{}", v >> 16, v >> 8 & 0xff));
+fn usual(name: &str, o: &Options, has_icon: bool) -> BTreeMap<String, String> {
+    let (platform, kit) = if o.target.os == Os::Ios { ("iPhoneOS", "iphoneos") } else { ("iPhoneSimulator", "iphonesimulator") };
+    let [oldest, built_for] = [o.systems.oldest(System::Ios), o.systems.sdk(System::Ios)].map(|v| v.to_string());
     let part: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
     let mut all = vec![
         ("CADisableMinimumFrameDurationOnPhone", "<true/>".into()),
@@ -199,7 +200,7 @@ pub fn prepare(o: &Options, program: &Path) -> Result<Option<Seal>, String> {
         Err(e) => return Err(format!("cannot read {ICON}: {e}")),
     };
     icon.as_deref().map(check_icon).transpose()?;
-    let mut description = usual(name, o.target.os, icon.is_some());
+    let mut description = usual(name, o, icon.is_some());
     let given = project.modules_root.join(DESCRIPTION);
     match std::fs::read(&given) {
         Ok(bytes) => {

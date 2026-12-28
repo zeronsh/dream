@@ -5,6 +5,7 @@ use crate::foreign;
 use crate::format::write_whole;
 use crate::modules::{Loaded, imports};
 use crate::{EXIT_FAILURE, process, programs};
+use dream_base::apple::Systems;
 use dream_base::package::modules_below;
 use dream_ast::Sheet;
 use dream_base::{Diag, Hash128, SourceMap, StableHasher, StrongHasher};
@@ -355,25 +356,34 @@ pub fn at_root(description: &Path) -> Option<Merged> {
     Some(hosted(space, all, Target::host(), &apart)).filter(|m| !m.parts.is_empty())
 }
 
-fn target_named_at(file: &Path) -> Option<(String, PathBuf)> {
+#[derive(Default)]
+struct Said {
+    target: Option<(String, PathBuf)>,
+    systems: Systems,
+}
+
+fn said_at(file: &Path) -> Result<Said, String> {
+    let mut said = Said::default();
     let folder = if file.located().is_dir() || file.as_os_str().is_empty() { file } else { file.parent().unwrap_or(Path::new("")) };
-    for up in whole(folder)?.ancestors() {
+    for up in whole(folder).iter().flat_map(|w| w.ancestors()) {
         let Ok(text) = std::fs::read_to_string(up.join(DESCRIPTION).located()) else { continue };
-        let m = dream_package::Manifest::parse(&text).ok()?;
-        if let Some(target) = m.target {
-            return Some((target, up.join(DESCRIPTION)));
-        }
+        let Ok(m) = dream_package::Manifest::parse(&text) else { break };
+        said.target = said.target.or_else(|| Some((m.target?, up.join(DESCRIPTION))));
+        said.systems = said.systems.within(m.systems);
+        said.systems.check().map_err(|e| format!("{}: {e}", dream_base::system::shown(&up.join(DESCRIPTION)).display()))?;
         if m.workspace.is_some() {
-            return None;
+            break;
         }
     }
-    None
+    Ok(said)
 }
 
 pub fn with_target_of_place(o: Options) -> Result<Options, String> {
     let asked = o.inputs.first().map_or(Path::new(""), |i| i);
     let is_a_module_to_test = o.command == Command::Test && asked.located().is_file() && asked.file_name().is_some_and(|n| n != "main.dream");
-    let named = target_named_at(asked).filter(|_| !o.target_given && !is_a_module_to_test && o.engine != crate::cli::Engine::Interpreter);
+    let said = said_at(asked)?;
+    let o = Options { systems: said.systems, ..o };
+    let named = said.target.filter(|_| !o.target_given && !is_a_module_to_test && o.engine != crate::cli::Engine::Interpreter);
     match named {
         Some((target, by)) => with_target(&o, &target, &by),
         None => Ok(o),
@@ -465,6 +475,10 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
     Ok(Some(Plan { steps: together, noted, left_out }))
 }
 
+fn said_by_all(parts: &[Part]) -> Systems {
+    parts.first().map(|p| p.systems).filter(|s| parts.iter().all(|p| p.systems == *s)).unwrap_or_default()
+}
+
 pub fn is_a_step() -> bool {
     std::env::var_os(STEP).is_some()
 }
@@ -484,8 +498,8 @@ fn run_all(o: &Options, Plan { steps: mut all, mut noted, .. }: Plan) -> Result<
         return again();
     }
     if is_a_step || all.len() == 1 && all[0].merged.is_some() && all[0].target.is_empty() {
-        let merged = if all.is_empty() { None } else { all.swap_remove(0).merged };
-        let result = driver::compile(o, Some(merged.ok_or("there is nothing to do")?));
+        let merged = if all.is_empty() { None } else { all.swap_remove(0).merged }.ok_or("there is nothing to do")?;
+        let result = driver::compile(&Options { systems: said_by_all(&merged.parts), ..o.clone() }, Some(merged));
         return match result {
             Err(e) if is_a_step && !HAS_BEGUN.load(Ordering::Relaxed) => {
                 crate::diagnostics::failure(&e);

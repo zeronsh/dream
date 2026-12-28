@@ -1,6 +1,6 @@
 use crate::dynamic::exported;
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, text_alignment};
-use crate::macho::{ABOUT_OBJECTIVE_C, SELECTOR_REFERENCES, TEXTS, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_DEFINITION, WEAK_REFERENCE, ZERO_FILL, name, platform, put_symbol, words};
+use crate::macho::{ABOUT_OBJECTIVE_C, SELECTOR_REFERENCES, TEXTS, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_DEFINITION, WEAK_REFERENCE, ZERO_FILL, name, platform, put_symbol, system_of, words};
 use crate::pieces::{Pieces, code_of};
 use crate::unwind::of_function;
 use crate::{LinkError, Options, Program, SharedLibrary, start};
@@ -375,8 +375,9 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         }
     }
     let symbols_at = (table_at + table.len()).next_multiple_of(8);
-    let [system, _, built_for] = platform(p.target);
-    words(&mut header, &[LC_BUILD_VERSION, 24, system, built_for, built_for, 0]);
+    let system = system_of(p.target.os);
+    let sdk = p.needs.systems.sdk(system);
+    words(&mut header, &[LC_BUILD_VERSION, 24, platform(p.target.os), p.needs.systems.oldest(system).min(sdk).word(), sdk.word(), 0]);
     words(&mut header, &[LC_SYMTAB, 24, symbols_at as u32, count as u32, (symbols_at + symbols.len()) as u32, names.len().next_multiple_of(8) as u32]);
     words(&mut header, &[LC_DYSYMTAB, 80, 0, first_export as u32, first_export as u32, exports.len() as u32, first_undefined as u32, elsewhere.names.len() as u32]);
     words(&mut header, &[0; 12]);

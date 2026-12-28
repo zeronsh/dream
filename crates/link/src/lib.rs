@@ -28,7 +28,7 @@ pub use output::{is_left_over, remove_unless_taken, write_executable, write_libr
 pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};
 pub use lines::{Cursor, LineIndex, Position};
 pub use pieces::{Edit, Pieces};
-pub use macho::versions_of;
+pub use macho::system_of;
 pub use dream_base::sha256::sha256;
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use signature::Seal;

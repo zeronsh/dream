@@ -57,6 +57,99 @@ fn a_program_says_for_which_system_it_is() {
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("do not run on this machine"));
 }
 
+fn versions(file: &std::path::Path) -> [u32; 4] {
+    let bytes = std::fs::read(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let at = command(&bytes, BUILT_FOR);
+    let of = |i: usize| word(&bytes, at + i);
+    [of(12) >> 16, of(12) >> 8 & 0xff, of(16) >> 16, of(16) >> 8 & 0xff]
+}
+
+#[test]
+fn a_project_says_which_systems_and_sdk_its_programs_are_for() {
+    const MAC: &str = "--target=aarch64-macos";
+    let dir = place("versions", "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n\ntest \"nothing\" {}\n");
+    let runs = cfg!(target_os = "macos");
+    let says = |text: &str| std::fs::write(dir.join("dream.toml"), format!("[program]\n{text}")).unwrap();
+    let usual = {
+        good(dream(&dir, &["build", MAC, "a.dream", "-o", "usual"]), "a program without a project");
+        versions(&dir.join("usual"))
+    };
+    for (text, target, wanted) in [
+        ("macos_sdk = \"26.0\"", MAC, [14, 4, 26, 0]),
+        ("macos_sdk = \"26.4\"", MAC, [14, 4, 26, 4]),
+        ("macos_oldest = \"15.2\"\nmacos_sdk = \"27.10\"", MAC, [15, 2, 27, 10]),
+        ("macos_oldest = \"99.0\"", MAC, [99, 0, 99, 0]),
+        ("ios_sdk = \"27.0\"", MAC, usual),
+        ("ios_sdk = \"27.0\"", TARGETS[0].0, [17, 4, 27, 0]),
+        ("ios_oldest = \"18.1\"", TARGETS[1].0, [18, 1, 26, 0]),
+        ("ios_sdk = \"18.0\"\nmacos_oldest = \"15.0\"", TARGETS[0].0, [17, 4, 18, 0]),
+    ] {
+        says(text);
+        for mode in MODES {
+            for _ in 0..2 {
+                good(dream(&dir, &[&["build", target, "a.dream", "-o", "a"], mode].concat()), text);
+                assert_eq!(versions(&dir.join("a")), wanted, "{text} {target} {mode:?}");
+            }
+            if runs {
+                good(run("codesign", &["-v", "--strict", "a"], &dir), "codesign");
+            }
+            if runs && target == MAC && wanted[0] == 14 {
+                assert_eq!(good(run("./a", &[], &dir), text), "hello\n");
+            }
+        }
+    }
+    if !runs {
+        skipped("whether programs with an SDK of their own are signed and run", NO_MAC);
+    }
+
+    says("macos_sdk = \"26.0\"");
+    good(dream(&dir, &["test", MAC, "--no-run", "a.dream", "-o", "tests"]), "the tests");
+    assert_eq!(versions(&dir.join("tests")), [14, 4, 26, 0]);
+
+    says("ios_oldest = \"18.0\"\nios_sdk = \"26.2\"");
+    good(dream(&dir, &APP), "the app");
+    let shown = std::fs::read_to_string(dir.join("One.app/Info.plist")).unwrap().replace(['\n', '\t'], "");
+    assert_eq!(versions(&dir.join("One.app/One")), [18, 0, 26, 2]);
+    assert!(shown.contains("<key>MinimumOSVersion</key><string>18.0</string>") && shown.contains("<key>DTPlatformVersion</key><string>26.2</string>"), "{shown}");
+
+    for (text, why) in [
+        ("macos_sdk = \"26\"", "dream.toml:2: `macos_sdk` is a version of two numbers, as in `macos_sdk = \"26.0\"`"),
+        ("macos_oldest = \"13.0\"", "`macos_oldest = \"13.0\"` is too old: a program of this compiler calls functions that macOS has since 14.4"),
+        ("macos_sdk = \"26.0\"\nmacos_oldest = \"26.1\"", "dream.toml:3: `macos_oldest = \"26.1\"` is newer than `macos_sdk = \"26.0\"`"),
+    ] {
+        says(text);
+        not_built(&dir, &["build", MAC, "a.dream", "-o", "a"], why);
+    }
+}
+
+#[test]
+fn members_take_the_versions_of_their_workspace_or_say_their_own() {
+    let dir = place("members", "");
+    std::fs::remove_file(dir.join("a.dream")).unwrap();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+    };
+    write("dream.toml", "[workspace]\n[program]\nmacos_oldest = \"15.0\"\nmacos_sdk = \"26.0\"\n");
+    for name in ["one", "two", "three"] {
+        write(&format!("{name}/main.dream"), "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n");
+    }
+    write("two/dream.toml", "[program]\nmacos_sdk = \"27.0\"\n");
+    write("three/dream.toml", "[program]\nmacos_oldest = \"16.0\"\n");
+    let build = ["build", "--target=aarch64-macos", "."];
+    for _ in 0..2 {
+        good(dream(&dir, &build), "all members");
+        for (name, wanted) in [("one", [15, 0, 26, 0]), ("two", [15, 0, 27, 0]), ("three", [16, 0, 26, 0])] {
+            assert_eq!(versions(&dir.join(".dream/build/aarch64-macos").join(name)), wanted, "{name}");
+        }
+    }
+    good(dream(&dir.join("two"), &["build", "--target=aarch64-macos", "-o", "alone"]), "one member");
+    assert_eq!(versions(&dir.join("two/alone")), [15, 0, 27, 0]);
+    write("two/dream.toml", "[program]\nmacos_sdk = \"14.0\"\n");
+    not_built(&dir, &build, "two/dream.toml: `macos_oldest = \"15.0\"` is newer than `macos_sdk = \"14.0\"`");
+    not_built(&dir.join("two"), &["build", "--target=aarch64-macos", "-o", "alone"], "is newer than `macos_sdk = \"14.0\"`");
+}
+
 const CHILD: &str = "fn date() -> String\n    needs Proc, Alloc\n    fails IoError\n{\n    Proc.run([\"date\"])?.out\n}\n\nfn main()\n    needs Proc, Alloc, Out\n    fails IoError\n{\n    Out.println(date()?)\n}\n";
 const FORK: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn fork() -> i32\n    fn mmap(at: ptr<u8>?, len: usize, how: i32, kind: i32, file: i32, from: i64) -> ptr<u8>?\n}\n\nfn main()\n    needs Foreign\n{\n    CALL\n}\n";
 

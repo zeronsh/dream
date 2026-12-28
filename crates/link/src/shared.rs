@@ -246,7 +246,7 @@ impl SharedLibrary {
     }
 
     pub fn runs_on(&self, target: Target) -> bool {
-        self.platform.is_none_or(|p| p == crate::macho::platform(target)[0])
+        self.platform.is_none_or(|p| p == crate::macho::platform(target.os))
     }
     pub fn is_checked(&self) -> bool {
         !matches!(self.symbols, Symbols::Unknown)
