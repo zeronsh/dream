@@ -110,13 +110,17 @@ class Room:
         self.goes_on.set()
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
+        self.answer, self.asks = ctypes.create_string_buffer(8 << 20), threading.Lock()
         self.takers = open(out / "takers.txt", "w", encoding="utf-8")
         threading.Thread(target=self.watch, daemon=True).start()
 
     def processes(self):
-        answer = ctypes.create_string_buffer(8 << 20)
-        known, at = {}, ctypes.addressof(answer)
-        if ctypes.WinDLL("ntdll").NtQuerySystemInformation(5, answer, len(answer), None) != 0:
+        with self.asks:
+            return self.processes_now()
+
+    def processes_now(self):
+        known, at = {}, ctypes.addressof(self.answer)
+        if ctypes.WinDLL("ntdll").NtQuerySystemInformation(5, self.answer, len(self.answer), None) != 0:
             return known
         while True:
             p = Known.from_address(at)
@@ -136,34 +140,37 @@ class Room:
     def watch(self):
         told = told_of_a_pause = paused_at = 0
         while True:
-            m = Memory(ctypes.sizeof(Memory))
-            ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(m))
-            commit, memory, now = m.commit >> 20, m.memory >> 20, time.time()
-            self.lowest = min(commit, self.lowest or commit)
-            is_short = commit < self.least
-            if is_short:
-                (self.folder / "short").touch()
-            if (commit < self.least + self.PAUSES or memory < self.MEMORY) and not self.is_low:
-                self.is_low, paused_at, told_of_a_pause = True, now, now
-                (self.folder / "wait").touch()
-                self.goes_on.clear()
-            elif commit > self.least + self.GOES_ON and memory > self.MEMORY + 1024 and self.is_low:
-                self.is_low, self.waited = False, self.waited + now - paused_at
-                (self.folder / "wait").unlink(missing_ok=True)
-                self.goes_on.set()
-            if now - told >= (1 if is_short else 5) or is_short:
-                known = self.processes()
-                if os.getpid() in known:
-                    own = set(self.below(os.getpid(), known))
-                    if now - told >= (1 if is_short else 5):
-                        told, largest = now, sorted(known.items(), key=lambda p: -p[1][2])[:6]
-                        text = ", ".join(f"{name}{'*' if pid in own else ''} {size}" for pid, (_, _, size, name) in largest)
-                        print(f"{time.strftime('%X')} free {commit} of {m.limit >> 20}, memory {memory}{', starts wait' if self.is_low else ''}; tests {sum(known[p][2] for p in own)} in {len(own)}; {text}", file=self.takers, flush=True)
-                        if self.is_low and now - told_of_a_pause >= 60:
-                            told_of_a_pause = now
-                            print(f"waits       since {now - paused_at:.0f} s, {commit} MB can be committed, {memory} MB of memory are free; {text}", flush=True)
-                    if is_short and self.end_the_newest(known, own):
-                        time.sleep(0.3)
+            try:
+                m = Memory(ctypes.sizeof(Memory))
+                ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(m))
+                commit, memory, now = m.commit >> 20, m.memory >> 20, time.time()
+                self.lowest = min(commit, self.lowest or commit)
+                is_short = commit < self.least
+                if is_short:
+                    (self.folder / "short").touch()
+                if (commit < self.least + self.PAUSES or memory < self.MEMORY) and not self.is_low:
+                    self.is_low, paused_at, told_of_a_pause = True, now, now
+                    (self.folder / "wait").touch()
+                    self.goes_on.clear()
+                elif commit > self.least + self.GOES_ON and memory > self.MEMORY + 1024 and self.is_low:
+                    self.is_low, self.waited = False, self.waited + now - paused_at
+                    (self.folder / "wait").unlink(missing_ok=True)
+                    self.goes_on.set()
+                if now - told >= (1 if is_short else 5) or is_short:
+                    known = self.processes()
+                    if os.getpid() in known:
+                        own = set(self.below(os.getpid(), known))
+                        if now - told >= (1 if is_short else 5):
+                            told, largest = now, sorted(known.items(), key=lambda p: -p[1][2])[:6]
+                            text = ", ".join(f"{name}{'*' if pid in own else ''} {size}" for pid, (_, _, size, name) in largest)
+                            print(f"{time.strftime('%X')} free {commit} of {m.limit >> 20}, memory {memory}{', starts wait' if self.is_low else ''}; tests {sum(known[p][2] for p in own)} in {len(own)}; {text}", file=self.takers, flush=True)
+                            if self.is_low and now - told_of_a_pause >= 60:
+                                told_of_a_pause = now
+                                print(f"waits       since {now - paused_at:.0f} s, {commit} MB can be committed, {memory} MB of memory are free; {text}", flush=True)
+                        if is_short and self.end_the_newest(known, own):
+                            time.sleep(0.3)
+            except MemoryError:
+                pass
             time.sleep(self.EVERY)
 
     def end_the_newest(self, known, own):
@@ -234,7 +241,18 @@ class NoRoom:
         pass
 
 
-def said_by(command, room, limit, **options):
+def what_is_left(command, chosen, said):
+    LONGEST_LINE = 20000
+    done = set(re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (?:ok|ignored)\b", said, re.M))
+    left = [n for n in chosen if n not in done] or chosen[-1:]
+    if not done or sum(len(n) + 1 for n in left) > LONGEST_LINE:
+        return "", command
+    kept = [l for l in said.splitlines() if l.startswith("SKIPPED: ") or re.match(r"test \S+(?: - should panic)? \.\.\. (?:ok|ignored)\b", l) and l.split()[1] not in left]
+    return "".join(l + "\n" for l in kept), [*command[:2], "--exact", *left]
+
+
+def said_by(command, room, limit, chosen=(), **options):
+    before = ""
     while True:
         room.wait()
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
@@ -252,7 +270,9 @@ def said_by(command, room, limit, **options):
                     is_late = True
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True)
         if not room.was_ended(child.pid):
-            return said.decode("utf-8", "replace").replace("\r\n", "\n"), "too late" if is_late else child.returncode
+            return before + said.decode("utf-8", "replace").replace("\r\n", "\n"), "too late" if is_late else child.returncode
+        if chosen:
+            before, command = what_is_left(command, chosen, before + said.decode("utf-8", "replace").replace("\r\n", "\n"))
 
 
 LONGEST_FIRST = ["crates/dream/edits", "crates/dream/programs", "crates/dream/promises", "crates/dream/mistakes", "crates/dream/packages", "crates/prove/dream_prove", "crates/dream/dreamfront", "crates/dream/small", "crates/sema/dream_sema", "crates/dream/spineless", "crates/dream/trusted", "crates/dream/debugging", "crates/dream/apps"]
@@ -275,7 +295,8 @@ def run_one(tree, test, threads, limit, more, environment, out, room):
     options = {"cwd": tree / test["crate"], "env": environment}
     listed = said_by([program, "--list"], room, limit, **options)[0]
     known = [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
-    said, ended = said_by([program, f"--test-threads={threads}", *more], room, limit, **options)
+    of_these = known if not more else [l[: -len(": test")] for l in said_by([program, "--list", *more], room, limit, **options)[0].splitlines() if l.endswith(": test")]
+    said, ended = said_by([program, f"--test-threads={threads}", *more], room, limit, of_these, **options)
     (out / f"{test['crate'].replace('/', '-')}-{test['name']}-{test['kind']}.txt").write_text(said, "utf-8")
     verdicts = dict(re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (?:[^\n]*\n(?!test ))*?.*?\b(ok|FAILED|ignored)\b", said, re.M))
     of = lambda verdict: [n for n in known if verdicts.get(n) == verdict]
