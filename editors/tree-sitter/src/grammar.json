@@ -806,6 +806,7 @@
         { "type": "STRING", "value": "<" },
         { "type": "STRING", "value": "," },
         { "type": "STRING", "value": ":" },
+        { "type": "STRING", "value": "." },
         { "type": "STRING", "value": "const" },
         { "type": "STRING", "value": "where" },
         { "type": "STRING", "value": "view" }

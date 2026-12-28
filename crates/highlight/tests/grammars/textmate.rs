@@ -98,7 +98,7 @@ pub fn grammar() -> Json {
         one("\\b(?:once|static)\\b(?=\\s+fn\\b)", Keyword),
         one("\\bbecome\\b(?= +[A-Za-z_])(?! +(?:as|else|implies|in|is)\\b)", Keyword),
         one("\\blike\\b(?= +[a-z_])(?! +(?:as|else|implies|in|is)\\b)", Keyword),
-        one("\\bview\\b(?=\\s+[\\w(\\[])", Keyword),
+        one("\\bview\\b(?=\\s+[\\w(\\[])(?!\\s+(?:as|else|implies|in|is)\\b)", Keyword),
         one("\\bany\\b(?=\\s+[A-Z])", Keyword),
         one("\\bany\\b(?=\\s+[a-z_])(?!\\s+(?:as|in)\\b)", Contract),
         one("\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type|let)\\b|union\\s+\\w+\\s*\\{))", Keyword),

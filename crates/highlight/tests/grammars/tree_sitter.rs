@@ -103,7 +103,7 @@ pub fn grammar() -> Json {
         ("labeled", prec(1, seq(vec![field("name", choice(vec![name(), alias(word_names(), "identifier")])), text(":")]))),
         ("function_declaration", right(-3, seq(vec![text("fn"), field("name", choice(vec![name(), alias(word_names(), "identifier")])), repeat(sym("_head")), optional(block())]))),
         ("struct_declaration", right(-3, seq(vec![choice(vec![text("struct"), prec(2, seq(vec![text("linear"), text("struct")]))]), field("name", name()), repeat(sym("_generic")), optional(choice(vec![block(), field("body", sym("parenthesized"))]))]))),
-        ("_generic", choice(vec![sym("type_identifier"), sym("identifier"), sym("number"), sym("operator"), sym("bracketed"), text("<"), text(","), text(":"), text("const"), text("where"), text("view")])),
+        ("_generic", choice(vec![sym("type_identifier"), sym("identifier"), sym("number"), sym("operator"), sym("bracketed"), text("<"), text(","), text(":"), text("."), text("const"), text("where"), text("view")])),
         ("union_declaration", prec(2, seq(vec![text("union"), field("name", sym("type_identifier")), block()]))),
         ("foreign_block", prec(2, seq(vec![text("foreign"), field("library", sym("string")), optional(sym("needs_clause")), optional(sym("parenthesized")), block()]))),
         ("foreign_item", prec(2, seq(vec![text("foreign"), choice([vec![alias(sym("_foreign_function"), "function_declaration")], symbols(&["struct_declaration", "enum_declaration", "type_declaration", "union_declaration"])].concat())]))),
