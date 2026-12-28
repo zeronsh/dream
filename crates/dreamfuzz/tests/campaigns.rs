@@ -96,8 +96,10 @@ fn what_a_let_moves_away_is_not_read_by_the_value_of_its_break() {
 #[test]
 fn valid_programs_print_the_same_on_other_processors() {
     for machine in ["aarch64", "riscv64"] {
-        if !Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
-            told::skipped(&format!("programs for {machine}"), "this system runs none for it (the package qemu-user-binfmt does)");
+        let name = format!("qemu-{machine}");
+        let is_at_hand = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|folder| folder.join(&name).is_file());
+        if !is_at_hand && !Path::new("/proc/sys/fs/binfmt_misc").join(&name).exists() {
+            told::skipped(&format!("programs for {machine}"), "there is no emulator for it (the package qemu-user has it)");
             continue;
         }
         let words = ["run", "valid", "40", "1", "4", "1200", machine, "0"];
