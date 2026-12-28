@@ -1,0 +1,84 @@
+use std.alloc.{Arena, Heap}
+
+@noinline
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n + 1; n + 3]
+}
+
+@noinline
+fn sum(v: [usize]) -> usize {
+    var s = 0usize
+    for x in v { s += x }
+    s
+}
+
+@inline
+fn beside_a_list(n: usize, f: fn() -> usize) -> usize
+    needs Alloc
+{
+    let own = list(n)
+    let s = f()
+    s + sum(own)
+}
+
+@inline
+fn below_its_heap(n: usize, f: fn() -> usize) -> usize {
+    provide Alloc = Heap {}
+    let own = list(n)
+    let s = f()
+    s + sum(own) + beside_a_list(n, || f())
+}
+
+@inline
+fn below_its_arena(n: usize, f: fn() -> usize) -> usize {
+    provide Alloc = Arena {}
+    let own = list(n)
+    below_its_heap(n, || f() + own.len)
+}
+
+@noinline
+fn apart(n: usize, f: fn() -> usize) -> usize {
+    provide Alloc = Heap {}
+    let own = list(n)
+    f() + sum(own) + below_its_heap(n, f)
+}
+
+fn from_further_out(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    provide Alloc = Heap {}
+    let a = beside_a_list(n, || { let l = g(); sum(l) })
+    let b = below_its_heap(n, || { let l = g(); let m = list(n); sum(l) + sum(m) })
+    let c = below_its_arena(n, || { let l = if n % 2 == 0 { g() } else { list(n) }; sum(l) })
+    let d = apart(n, || { let l = g(); l.len })
+    a + b + c + d + sum(list(n))
+}
+
+fn from_here(n: usize) -> usize
+    needs Alloc
+{
+    let g = || list(n)
+    let a = beside_a_list(n, || { let l = g(); sum(l) })
+    let b = below_its_heap(n, || { let l = g(); let m = list(n); sum(l) + sum(m) })
+    let c = below_its_arena(n, || { let l = if n % 2 == 0 { g() } else { list(n) }; sum(l) })
+    let d = apart(n, || { let l = g(); l.len })
+    a + b + c + d + sum(list(n))
+}
+
+fn main()
+    needs Out
+{
+    for n in [5usize, 400, 9001] {
+        provide Alloc = Heap {}
+        var kept = list(n)
+        for _ in 0..3 {
+            let s = [from_further_out(n), from_here(n)]
+            let more = list(n)
+            Out.println("{n}: {s:?} {sum(kept) == sum(more)}")
+            kept.push(0)
+        }
+    }
+}
