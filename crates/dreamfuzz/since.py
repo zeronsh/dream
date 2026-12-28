@@ -765,7 +765,7 @@ def spoiled_std(ref, folder):
     subprocess.run(["tar", "-x", "-C", str(folder)], input=packed, check=True)
     path = folder / "std/alloc.dream"
     text, n = re.subn(r"(    fn free\(mut self, p: ptr<u8>, size: usize, align: usize\) \{\n        let class = size_class\(size, align\)\n        if class == 0 \{ return \}\n)", r"\1        ptr_set(p, 165, size)\n", path.read_text())
-    if n != 1:
+    if n != 1 + ("impl Alloc for HeapElsewhere" in text):
         sys.exit(f"std/alloc.dream of {ref} has no `Heap.free` of the kind this program changes")
     path.write_text(text)
     return str(folder / "std")

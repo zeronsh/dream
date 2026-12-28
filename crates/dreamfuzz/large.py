@@ -53,7 +53,7 @@ def grows(kind, mode, rounds):
 
 
 def over(command, folder, kind, mode):
-    for times in (1, 4 if kind in WIDE else 10, 16 if kind in WIDE else 40):
+    for times in (1, 4, 16) if kind in WIDE else (1, 10, 40, 200):
         code, said, most = finished([*command, str(times)], folder)
         rounds = [int(n) for n in said.split()[2:]]
         if code or not said.startswith("right") or len(rounds) != 36:
