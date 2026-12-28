@@ -140,6 +140,8 @@ const FIRST_GATHERED: usize = 524288
 const WAITING_BYTES: usize = FIRST_GATHERED
 const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
+const LISTS_AT_ONCE: usize = 8
+const LEAST_APART: usize = 524288
 const MOST_RUNS: usize = 4
 const UNIT: usize = 16
 const BYTES_PER_LOOK: usize = 64
@@ -4873,11 +4875,13 @@ impl Heap {
             chunk = chunk.next()
         }
         let room = count * size_of<Marks>() + whole / (4 * UNIT)
-        let marks = take_bytes(room)
-        ptr_set(int_to_ptr<u8>(marks), 0, room)
+        let is_apart = room >= LEAST_APART && is_only_reserved()
+        let bytes = (room +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
+        let marks = if is_apart { map_memory(bytes) } else { take_bytes(room) }
+        if !is_apart { ptr_set(int_to_ptr<u8>(marks), 0, room) }
         let blocks = self.mark_all(marks, count)
         self.sort_out(marks, count)
-        give_bytes(marks, room)
+        if is_apart { unmap_memory(marks, bytes) } else { give_bytes(marks, room) }
         self.left_until_gathered = max(self.in_use() / 4, blocks * BYTES_PER_LOOK)
         true
     }
@@ -4907,13 +4911,21 @@ impl Heap {
             }
         }
         var blocks = 0usize
-        for class in 1..SIZE_CLASSES {
-            let bytes = class_size(class)
-            var block = self.lists[class].at
-            while block != 0 {
-                mark_free(marks, count, block, bytes)
-                blocks +%= 1
-                block = place_at<Spare>(block).load().at
+        var lanes = [(0usize, 0usize); LISTS_AT_ONCE]
+        var (class, before) = (1usize, usize.MAX)
+        while before != blocks {
+            before = blocks
+            for mut lane in mut lanes {
+                while lane.0 == 0 && class < SIZE_CLASSES {
+                    lane = (self.lists[class].at, class_size(class))
+                    class += 1
+                }
+                let (block, bytes) = lane
+                if block != 0 {
+                    lane.0 = place_at<Spare>(block).load().at
+                    mark_free(marks, count, block, bytes)
+                    blocks +%= 1
+                }
             }
         }
         blocks
@@ -6322,6 +6334,69 @@ test "a chunk that ends on small pages takes no more than what is used, and keep
             moved.add(bytes / 4 - 1).store(7)
             unmap_memory(moved.address(), 2 * bytes)
         }
+    }
+}
+
+fn free_in(heap: Heap) -> (usize, usize) {
+    var (sum, blocks) = (0usize, 0usize)
+    for (class, first) in heap.lists.iter().enumerate() {
+        var at = first.at
+        while at != 0 {
+            sum += class_size(class)
+            blocks += 1
+            at = place_at<Spare>(at).load().at
+        }
+    }
+    for first in heap.runs {
+        var run = first
+        while run.from != 0 {
+            sum += run.to - run.from
+            blocks += 1
+            run = place_at<Run>(run.from).load()
+        }
+    }
+    (sum, blocks)
+}
+
+test "a heap that gathers its free blocks loses none, whether its table lies apart or not" {
+    if closes_what_ended() || is_simple() { return }
+    for wanted in [3.mib, 48.mib] {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        provide Alloc = in_heap(h.address())
+        var blocks: Vec<Block> = []
+        var (seed, taken) = (99u64, 0usize)
+        while taken < wanted {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            let size = class_size(1 + (seed >> 40) as usize % (SIZE_CLASSES - 1))
+            let at = Alloc.alloc(size, 8)
+            let mark = (seed >> 50) as u8
+            ptr_set(at, mark, size)
+            blocks.push(Block { at, size, mark })
+            taken += size
+        }
+        for (i, b) in blocks.iter().enumerate() {
+            if i % 3 != 0 { Alloc.free(b.at, b.size, 8) }
+        }
+        let (before, many) = free_in(h.peek())
+        h.change(|mut h| {
+            expect h.gather()
+        })
+        let (after, fewer) = free_in(h.peek())
+        expect after == before && fewer < many
+        for (i, b) in blocks.iter().enumerate() {
+            if i % 3 == 0 { expect holds(b.at, b.size, b.mark) }
+        }
+        for i in 0..blocks.len {
+            if i % 3 != 0 {
+                let (size, mark) = (blocks[i].size, blocks[i].mark)
+                blocks[i].at = Alloc.alloc(size, 8)
+                ptr_set(blocks[i].at, mark, size)
+            }
+        }
+        for b in blocks { expect holds(b.at, b.size, b.mark) }
+        blocks.free()
+        h.change(|mut h| h.release())
     }
 }
 

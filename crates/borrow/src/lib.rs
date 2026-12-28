@@ -48,7 +48,7 @@ mod unseen;
 
 use check::{Checker, Shared};
 use dream_base::{BitSet, Diag, Span, Symbol};
-use dream_base::par::{par_map, par_map_heavy_first};
+use dream_base::par::par_map_heavy_first;
 use dream_base::progress::{Work, counted};
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
