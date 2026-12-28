@@ -65,6 +65,14 @@ impl Writer {
     pub fn signed(&mut self, n: i32) {
         self.small((n << 1 ^ n >> 31) as u32);
     }
+    pub fn after(&mut self, last: &mut u32, n: u32) {
+        self.signed(n.wrapping_sub(*last) as i32);
+        *last = n;
+    }
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        self.len(bytes.len());
+        self.out.extend_from_slice(bytes);
+    }
     pub fn span(&mut self, last: &mut Span, s: Span) {
         let zigzag = |n: u32| (n << 1 ^ (n as i32 >> 31) as u32) as u64;
         let (from, to) = (zigzag(s.lo.wrapping_sub(last.lo)), zigzag(s.hi.wrapping_sub(s.lo)));
@@ -75,6 +83,43 @@ impl Writer {
         }
         let [a, b] = [from, to].map(|n| LENGTHS[(n | 1).leading_zeros() as usize % 64] as u32);
         self.put_first(marked(from, a) | marked(to, b) << (8 * a), a + b);
+    }
+}
+
+pub struct Careful<'a>(pub &'a [u8]);
+impl<'a> Careful<'a> {
+    pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+    pub fn large(&mut self) -> Option<u64> {
+        let len = self.0.first()?.trailing_ones() as usize + 1;
+        if len > 8 {
+            return self.take(9)?[1..].try_into().ok().map(u64::from_le_bytes);
+        }
+        let mut word = [0; 8];
+        word[..len].copy_from_slice(self.take(len)?);
+        Some(u64::from_le_bytes(word) >> len)
+    }
+    pub fn small(&mut self) -> Option<u32> {
+        self.large()?.try_into().ok()
+    }
+    pub fn after(&mut self, last: &mut u32) -> Option<u32> {
+        let n = self.small()?;
+        *last = last.wrapping_add(n >> 1 ^ (n & 1).wrapping_neg());
+        Some(*last)
+    }
+    pub fn wide(&mut self) -> Option<i64> {
+        self.large().map(|n| (n >> 1) as i64 ^ -((n & 1) as i64))
+    }
+    pub fn bytes(&mut self) -> Option<&'a [u8]> {
+        let n = self.large()?;
+        self.take(n.try_into().ok()?)
+    }
+    pub fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let n = self.large()?;
+        (n <= self.0.len() as u64).then(|| (0..n).map(|_| item(self)).collect())?
     }
 }
 
@@ -396,6 +441,29 @@ compact_numbers! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_careful_reader_takes_what_was_written_and_nothing_that_was_cut_off() {
+        let all: Vec<u64> = (0..64).flat_map(|bit| [(1u64 << bit) - 1, 1 << bit, !0 >> bit]).collect();
+        let mut w = Writer::default();
+        let (mut last, mut before) = (0, 0);
+        w.len(all.len());
+        for n in &all {
+            w.large(*n);
+            (*n as i64).put(&mut w);
+            w.after(&mut last, *n as u32);
+            w.bytes(&n.to_le_bytes()[..*n as usize % 9]);
+        }
+        let mut read = |from: &[u8]| {
+            before = 0;
+            let mut r = Careful(from);
+            let found = r.list(|r| Some((r.large()?, r.wide()?, r.after(&mut before)?, r.bytes()?.to_vec())))?;
+            r.0.is_empty().then_some(found)
+        };
+        let whole: Vec<_> = all.iter().map(|n| (*n, *n as i64, *n as u32, n.to_le_bytes()[..*n as usize % 9].to_vec())).collect();
+        assert_eq!(read(&w.out), Some(whole));
+        assert!((0..w.out.len()).all(|len| read(&w.out[..len]).is_none()));
+    }
 
     #[test]
     fn a_span_is_written_as_its_two_numbers() {

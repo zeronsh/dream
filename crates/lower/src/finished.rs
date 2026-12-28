@@ -1,5 +1,6 @@
 use crate::card::Made;
 use dream_base::Span;
+use dream_base::compact::{Careful, Writer};
 use dream_ir::compact::{pack_as, unpack};
 use dream_ir::describe::{Names, Numbering};
 use dream_ir::{FuncId, Function, GlobalId, SigId, TrapCode};
@@ -29,66 +30,43 @@ impl Names for NamesNothing {
     }
 }
 
-fn put(out: &mut Vec<u8>, v: u32) {
-    out.extend(v.to_le_bytes());
+fn put_made(w: &mut Writer, made: &Made) {
+    w.bytes(&made.code);
+    w.bytes(&made.facts);
 }
-
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
-    put(out, bytes.len() as u32);
-    out.extend(bytes);
-}
-
-struct Reader<'a>(&'a [u8]);
-impl<'a> Reader<'a> {
-    fn u32(&mut self) -> Option<u32> {
-        let (word, rest) = self.0.split_first_chunk()?;
-        self.0 = rest;
-        Some(u32::from_le_bytes(*word))
-    }
-    fn bytes(&mut self) -> Option<&'a [u8]> {
-        let n = self.u32()? as usize;
-        let (head, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(head)
-    }
-    fn made(&mut self) -> Option<Made> {
-        Some(Made { code: self.bytes()?.to_vec(), facts: self.bytes()?.to_vec() })
-    }
+fn take_made(r: &mut Careful) -> Option<Made> {
+    Some(Made { code: r.bytes()?.to_vec(), facts: r.bytes()?.to_vec() })
 }
 
 impl Finished {
     pub fn packed(&self, spans: &Numbering<Span>) -> Option<Vec<u8>> {
         let Finished { made, least, otherwise, early, troubles } = self;
-        let mut out = Vec::with_capacity(made.code.len() + 256);
-        put(&mut out, *least as u32);
-        put(&mut out, troubles.len() as u32);
+        let mut w = Writer { out: Vec::with_capacity(made.code.len() + 256), ..Writer::default() };
+        w.small(*least as u32);
+        w.len(troubles.len());
         for (code, own, site) in troubles {
-            put(&mut out, *code as u32);
-            put(&mut out, *spans.index.get(own)?);
-            put(&mut out, *spans.index.get(site)?);
+            w.small(*code as u32);
+            w.small(*spans.index.get(own)?);
+            w.small(*spans.index.get(site)?);
         }
         let early = early.as_ref().map(|f| pack_as(f, &f.sig, &f.attrs, &mut NamesNothing).ok_or(())).transpose().ok()?;
-        put(&mut out, early.is_some() as u32 | (otherwise.is_some() as u32) << 1);
-        early.iter().for_each(|f| put_bytes(&mut out, f));
-        otherwise.iter().for_each(|o| put(&mut out, o.0));
-        for made in std::iter::once(made).chain(otherwise.iter().map(|o| &o.1)) {
-            put_bytes(&mut out, &made.code);
-            put_bytes(&mut out, &made.facts);
-        }
-        Some(out)
+        w.small(early.is_some() as u32 | (otherwise.is_some() as u32) << 1);
+        early.iter().for_each(|f| w.bytes(f));
+        otherwise.iter().for_each(|o| w.small(o.0));
+        put_made(&mut w, made);
+        otherwise.iter().for_each(|o| put_made(&mut w, &o.1));
+        Some(w.out)
     }
 
     pub fn unpacked(from: &[u8], spans: &[Span]) -> Option<Finished> {
-        let mut r = Reader(from);
-        let (least, count) = (r.u32()? as u8, r.u32()?);
-        let mut trouble = || Some((*TrapCode::ALL.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?));
-        let troubles = (0..count).map(|_| trouble()).collect::<Option<Vec<_>>>()?;
-        let has = r.u32()?;
+        let mut r = Careful(from);
+        let least = r.small()? as u8;
+        let troubles = r.list(|r| Some((*TrapCode::ALL.get(r.small()? as usize)?, *spans.get(r.small()? as usize)?, *spans.get(r.small()? as usize)?)))?;
+        let has = r.small()?;
         let early = if has & 1 != 0 { Some(unpack(r.bytes()?)) } else { None };
-        let at = if has & 2 != 0 { Some(r.u32()?) } else { None };
-        let made = r.made()?;
-        let otherwise = at.map(|at| Some((at, r.made()?)));
-        let otherwise = if let Some(o) = otherwise { Some(o?) } else { None };
+        let at = if has & 2 != 0 { Some(r.small()?) } else { None };
+        let made = take_made(&mut r)?;
+        let otherwise = if let Some(at) = at { Some((at, take_made(&mut r)?)) } else { None };
         r.0.is_empty().then_some(Finished { made, least, otherwise, early, troubles })
     }
 }

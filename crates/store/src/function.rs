@@ -1,4 +1,5 @@
 use crate::{Kind, key};
+use dream_base::compact::{Careful, Compact, Writer};
 use dream_base::{FxHashMap, Hash128, Span};
 use dream_ir::describe::{Describe, Numbering, Words};
 use dream_ir::{FuncAttrs, FuncId, Function, Module, Sym, TrapCode};
@@ -37,12 +38,9 @@ impl FunctionKey {
     }
 }
 
-fn put(out: &mut Vec<u8>, v: u32) {
-    out.extend(v.to_le_bytes());
-}
-
-fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>) -> Option<()> {
-    put(out, relocs.len() as u32);
+fn put_relocs(w: &mut Writer, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>) -> Option<()> {
+    w.len(relocs.len());
+    let mut at = 0;
     for r in relocs {
         let (target, value) = match r.target {
             RelocTarget::Sym(s) => (0, *symbols.get(&s)?),
@@ -51,10 +49,10 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
             RelocTarget::ThreadSlot => (3, 0),
             RelocTarget::TrapOfLibrary => (3, 1),
         };
-        put(out, r.offset);
-        put(out, (r.kind as u32) << 2 | target);
-        put(out, value);
-        out.extend(r.addend.to_le_bytes());
+        w.after(&mut at, r.offset);
+        w.small((r.kind as u32) << 2 | target);
+        w.small(value);
+        r.addend.put(w);
     }
     Some(())
 }
@@ -63,126 +61,117 @@ pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
     let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: _, endings } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
-    let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
-    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1 | (*makes_no_texts as u32) << 2 | (*looks_outside as u32) << 3, *clobbers as u32, (*clobbers >> 32) as u32, *unwind] {
-        put(&mut out, v);
+    let mut w = Writer { out: Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 6 + traps.len() * 4 + lines.len() * 3 + 64), ..Writer::default() };
+    w.bytes(bytes);
+    w.bytes(rodata);
+    for v in [*rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1 | (*makes_no_texts as u32) << 2 | (*looks_outside as u32) << 3, *unwind] {
+        w.small(v);
     }
-    out.extend(bytes);
-    out.extend(rodata);
-    put_relocs(&mut out, relocs, symbols)?;
-    put_relocs(&mut out, rodata_relocs, symbols)?;
-    put(&mut out, traps.len() as u32);
+    w.large(*clobbers);
+    put_relocs(&mut w, relocs, symbols)?;
+    put_relocs(&mut w, rodata_relocs, symbols)?;
+    w.len(traps.len());
+    let (mut at, mut place) = (0, 0);
     for (offset, reason, span) in traps {
-        put(&mut out, *offset);
-        put(&mut out, *reason as u32);
-        put(&mut out, *spans.get(span)?);
+        w.after(&mut at, *offset);
+        w.small(*reason as u32);
+        w.after(&mut place, *spans.get(span)?);
     }
-    put(&mut out, lines.len() as u32);
+    w.len(lines.len());
+    (at, place) = (0, 0);
     for (offset, span) in lines {
-        put(&mut out, *offset);
-        put(&mut out, *spans.get(span)?);
+        w.after(&mut at, *offset);
+        w.after(&mut place, *spans.get(span)?);
     }
     for ranges in [unframed, whole] {
-        put(&mut out, ranges.len() as u32);
+        w.len(ranges.len());
+        at = 0;
         for (start, end) in ranges {
-            put(&mut out, *start);
-            put(&mut out, *end);
+            w.after(&mut at, *start);
+            w.after(&mut at, *end);
         }
     }
-    put(&mut out, heights.len() as u32);
-    for (at, height) in heights {
-        put(&mut out, *at);
-        put(&mut out, height.0);
+    w.len(heights.len());
+    at = 0;
+    for (offset, height) in heights {
+        w.after(&mut at, *offset);
+        w.small(height.0);
     }
-    put(&mut out, callees.len() as u32);
+    w.len(callees.len());
     for f in callees {
-        put(&mut out, *symbols.get(&Sym::Func(*f))?);
+        w.small(*symbols.get(&Sym::Func(*f))?);
     }
-    put(&mut out, endings.is_some() as u32);
+    w.small(endings.is_some() as u32);
     if let Some(Endings { jumps, ends }) = endings.as_deref() {
-        put(&mut out, jumps.len() as u32);
+        w.len(jumps.len());
+        at = 0;
         for j in jumps {
-            put(&mut out, j.field);
-            put(&mut out, j.target << 1 | j.is_wide as u32);
+            w.after(&mut at, j.field);
+            w.small(j.target << 1 | j.is_wide as u32);
         }
-        put(&mut out, ends.len() as u32);
+        w.len(ends.len());
+        at = 0;
         for e in ends {
-            put(&mut out, e.at);
-            put(&mut out, e.steps.len() as u32);
-            out.extend(&e.steps);
+            w.after(&mut at, e.at);
+            w.bytes(&e.steps);
         }
     }
-    Some(out)
+    Some(w.out)
 }
 
-struct Reader<'a>(&'a [u8]);
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(head)
-    }
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
-    }
-    fn list<T>(&mut self, item_size: usize, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
-        let n = self.u32()? as usize;
-        if n.checked_mul(item_size)? > self.0.len() {
-            return None;
-        }
-        (0..n).map(|_| item(self)).collect()
-    }
-    fn endings(&mut self) -> Option<Endings> {
-        let jumps = self.list(8, |r| {
-            let (field, target) = (r.u32()?, r.u32()?);
-            Some(Jump { field, target: target >> 1, is_wide: target & 1 != 0 })
-        })?;
-        let ends = self.list(8, |r| {
-            let (at, n) = (r.u32()?, r.u32()? as usize);
-            Some(End { at, steps: r.take(n)?.to_vec() })
-        })?;
-        Some(Endings { jumps, ends })
-    }
-    fn relocs(&mut self, symbols: &[Sym]) -> Option<Vec<Reloc>> {
-        self.list(20, |r| {
-            let offset = r.u32()?;
-            let tag = r.u32()?;
-            let value = r.u32()?;
-            let kind = *RelocKind::ALL.get((tag >> 2) as usize)?;
-            let target = match tag & 3 {
-                0 => RelocTarget::Sym(*symbols.get(value as usize)?),
-                1 => RelocTarget::Rodata(value),
-                2 => RelocTarget::Code(value),
-                _ if value == 0 => RelocTarget::ThreadSlot,
-                _ => RelocTarget::TrapOfLibrary,
-            };
-            Some(Reloc { offset, kind, target, addend: i64::from_le_bytes(r.take(8)?.try_into().ok()?) })
-        })
-    }
+fn endings(r: &mut Careful) -> Option<Endings> {
+    let mut at = 0;
+    let jumps = r.list(|r| {
+        let (field, target) = (r.after(&mut at)?, r.small()?);
+        Some(Jump { field, target: target >> 1, is_wide: target & 1 != 0 })
+    })?;
+    at = 0;
+    let ends = r.list(|r| Some(End { at: r.after(&mut at)?, steps: r.bytes()?.to_vec() }))?;
+    Some(Endings { jumps, ends })
+}
+
+fn relocs(r: &mut Careful, symbols: &[Sym]) -> Option<Vec<Reloc>> {
+    let mut at = 0;
+    r.list(|r| {
+        let (offset, tag, value) = (r.after(&mut at)?, r.small()?, r.small()?);
+        let kind = *RelocKind::ALL.get((tag >> 2) as usize)?;
+        let target = match tag & 3 {
+            0 => RelocTarget::Sym(*symbols.get(value as usize)?),
+            1 => RelocTarget::Rodata(value),
+            2 => RelocTarget::Code(value),
+            _ if value == 0 => RelocTarget::ThreadSlot,
+            _ => RelocTarget::TrapOfLibrary,
+        };
+        Some(Reloc { offset, kind, target, addend: r.wide()? })
+    })
 }
 
 pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let (spans, symbols) = (&key.spans.items, &key.symbols.items);
-    let mut r = Reader(data);
-    let sizes = [r.u32()?, r.u32()?].map(|n| n as usize);
-    let (rodata_align, align_log2, frame_size, prologue, calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()?, r.u32()?, r.u32()? as u64 | (r.u32()? as u64) << 32);
+    let mut r = Careful(data);
+    let (bytes, rodata) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
+    let (rodata_align, align_log2, frame_size, prologue, calls, unwind) = (r.small()?, r.small()? as u8, r.small()?, r.small()?, r.small()?, r.small()?);
     let (has_indirect_calls, asks_system, makes_no_texts, looks_outside) = (calls & 1 != 0, calls & 2 != 0, calls & 4 != 0, calls & 8 != 0);
-    let unwind = r.u32()?;
-    let bytes = r.take(sizes[0])?.to_vec();
-    let rodata = r.take(sizes[1])?.to_vec();
-    let relocs = r.relocs(symbols)?;
-    let rodata_relocs = r.relocs(symbols)?;
-    let traps = r.list(12, |r| Some((r.u32()?, *TrapCode::ALL.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?)))?;
-    let lines = r.list(8, |r| Some((r.u32()?, *spans.get(r.u32()? as usize)?)))?;
-    let unframed = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
-    let whole = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
-    let heights = r.list(8, |r| Some((r.u32()?, Height(r.u32()?))))?;
-    let callees = r.list(4, |r| match symbols.get(r.u32()? as usize)? {
+    let clobbers = r.large()?;
+    let relocs_of_code = relocs(&mut r, symbols)?;
+    let rodata_relocs = relocs(&mut r, symbols)?;
+    let (mut at, mut place) = (0, 0);
+    let traps = r.list(|r| Some((r.after(&mut at)?, *TrapCode::ALL.get(r.small()? as usize)?, *spans.get(r.after(&mut place)? as usize)?)))?;
+    (at, place) = (0, 0);
+    let lines = r.list(|r| Some((r.after(&mut at)?, *spans.get(r.after(&mut place)? as usize)?)))?;
+    let mut ranges = || {
+        let mut at = 0;
+        r.list(|r| Some((r.after(&mut at)?, r.after(&mut at)?)))
+    };
+    let (unframed, whole) = (ranges()?, ranges()?);
+    at = 0;
+    let heights = r.list(|r| Some((r.after(&mut at)?, Height(r.small()?))))?;
+    let callees = r.list(|r| match symbols.get(r.small()? as usize)? {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    let endings = if r.u32()? == 0 { None } else { Some(Box::new(r.endings()?)) };
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: vec![], endings })
+    let endings = if r.small()? == 0 { None } else { Some(Box::new(endings(&mut r)?)) };
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs: relocs_of_code, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: vec![], endings })
 }
 
 #[cfg(test)]
@@ -278,6 +267,7 @@ entry @main
         assert_eq!(main_key(&new).key, main_key(&old).key);
         let decoded = decode_code(&encoded, &main_key(&new)).unwrap();
         assert_eq!(format!("{decoded:?}"), format!("{:?}", code(&new, 500)));
+        assert!((0..encoded.len()).all(|len| decode_code(&encoded[..len], &main_key(&new)).is_none()));
         let mut foreign = code(&old, 10);
         foreign.traps[0].2 = Span::new(1, 2);
         assert!(encode_code(&foreign, &main_key(&old)).is_none());
