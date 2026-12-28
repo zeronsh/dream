@@ -410,6 +410,9 @@ def program(case, ends):
         work = f"{text}; {setup}; {{ provide Alloc = Arena(1.kib); {call} }}"
     if place in RUNNING:
         begin = f"{text}; " if not ends or kind == MADE else ""
+        if not ends:
+            kept, calls = kept_outside(call, fill(params))
+            begin, work = begin + kept, f"{text}; {kept}{setup}; {calls}"
         work = begin + f"{'threads' if place == 'threads' else 'Io.scope'}(|mut h| {{ {work.removeprefix(begin).removeprefix('; ')}; {junk} }}){'' if place == 'threads' else ' else {}'}; let z = \"zzzz {{n}}\".to_string()"
         junk = "{}"
     whole = HEAD + (EXTRA if is_extra else "") + MORE.get(origin, "") + low + fn
@@ -419,6 +422,31 @@ def program(case, ends):
         at = len(HEAD) + (len(EXTRA) if is_extra else 0) + len(MORE.get(origin, ""))
         whole = whole[:at] + whole[at:].replace("needs Alloc {", "needs " + ", ".join(needs) + " {")
     return whole + f"fn work(n: u32) needs Alloc, Out{io} {{ {work}; {junk}; let seen = {read}; Out.println(\"|{{seen}} {{z}}\") }}\nfn main() needs Out {{ provide Alloc = Heap {{}}; {start}work(3) }}\n"
+
+
+def has_to_be_refused(case, why):
+    place, origin, way = case[:3]
+    if place not in RUNNING:
+        return False
+    shares_a_variable = way == "changed"
+    is_of_one_thread = why.startswith(("E0514", "E0518"))
+    is_not_said = why.startswith("E0505 this stores a view from ") and kind_of(place, origin) == MADE
+    runs_alone = origin in ("callback", "callback of a value", "iterator")
+    ends_with_its_statement = origin == "text" and way in CALLS
+    return shares_a_variable or is_of_one_thread or is_not_said or runs_alone or ends_with_its_statement
+
+
+def kept_outside(call, params):
+    types = [q.split(": ", 1)[1] for q in re.findall(r"(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>|\([^()]*\)|[^,])+", params)]
+    before, at, given = call.rpartition("t(mut h, ")
+    names, kept = [], before.replace("provide Names = Board { t: x }; ", "")
+    for one in re.findall(r"(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\[[^\]]*\]|\"[^\"]*\"|[^,])+", given.removesuffix(")")):
+        one = one.strip()
+        if one[0] == "[" or re.match(r"[A-Z]\w* \{|\|\|", one):
+            kept += f"let given{len(names)}{': ' + types[len(names)] if 'any ' in types[len(names)] else ''} = {one}; "
+            one = f"given{len(names)}"
+        names.append(one)
+    return kept, before[len(kept.split("let given")[0]):] + at + ", ".join(names) + ")"
 
 
 def run(text, name, how):
@@ -471,7 +499,10 @@ def main():
             if good[0] == "wrong" or kind == NEVER and good[0] != "refused":
                 open_ones.append((i, case, good[0], good[1]))
             elif told in ("right", "both") and kind not in (NEVER, SERVICE) and good[0] == "refused" and way not in BY_DESIGN and (open_ or place not in SHOWS_ITS_CALLER):
-                refused.append((i, case, good[1]))
+                if has_to_be_refused(case, good[1]):
+                    seen["has to be refused"] += 1
+                else:
+                    refused.append((i, case, good[1]))
     if os.environ.get("KEEP_ALL"):
         json.dump(all_seen, open(os.environ["KEEP_ALL"], "w"))
     print(dict(seen))
