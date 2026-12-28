@@ -1,14 +1,16 @@
 use crate::check::Checker;
 use crate::flow::{self, Flows};
 use crate::props::{self, Props};
-use dream_base::{Diag, FxHashSet, Span};
+use dream_base::{Diag, FxHashSet, Span, sym};
 use dream_sema::resolve::{find_impl_in, normalize_in, with_supers};
 use dream_thir::reads::{Read, note, tracked};
 use dream_thir::*;
 
 const CHOSEN_ELSEWHERE: Ty = Ty::ERROR;
 const MOST_TYPES: usize = 256;
-const MOST_FUNCTIONS: usize = 256;
+const MOST_FUNCTIONS: usize = 4096;
+const MOST_STEPS: usize = 256;
+const MOST_CHOICES: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Hidden {
@@ -20,6 +22,10 @@ pub struct Hidden {
 pub struct Hides {
     types: Vec<Hidden>,
     is_lost: Option<Ty>,
+}
+
+fn anything() -> Ty {
+    Ty::param(u32::MAX, sym::SELF_TYPE)
 }
 
 fn is_open(t: Ty) -> bool {
@@ -72,11 +78,38 @@ struct Search<'a> {
     bounds: &'a [Bound],
     seen: FxHashSet<(DefId, Ty, Tys)>,
     calls: Vec<(DefId, Tys)>,
+    steps: usize,
+    only_open: bool,
+    not_followed: Vec<DefId>,
 }
 
 impl<'a> Search<'a> {
     fn new(p: &'a Program, bounds: &'a [Bound]) -> Search<'a> {
-        Search { p, bounds, seen: FxHashSet::default(), calls: vec![] }
+        Search { p, bounds, seen: FxHashSet::default(), calls: vec![], steps: 0, only_open: false, not_followed: vec![] }
+    }
+    fn methods_not_followed(&self) -> Vec<DefId> {
+        let p = self.p;
+        let (mut traits, mut next, mut all) = (self.not_followed.clone(), 0, vec![]);
+        while let Some(t) = traits.get(next).copied() {
+            next += 1;
+            if p.is_std(t) || traits[..next - 1].contains(&t) {
+                continue;
+            }
+            note(Read::around(t));
+            let Some(tr) = p.traits.get(&t) else { continue };
+            traits.extend(tr.supers.iter().map(|s| s.def).chain(tr.promises.iter().map(|x| x.1.def)));
+            all.extend(tr.methods.iter().map(|x| x.1));
+            for im in p.impl_index.iter().filter(|(k, _)| k.0 == t).flat_map(|(_, all)| all) {
+                let i = &p.impls[im];
+                traits.extend(i.generics.bounds.iter().map(|b| b.trait_.def));
+                if !i.generics.params.is_empty() {
+                    all.extend(i.methods.iter().map(|x| *x.1));
+                }
+            }
+        }
+        all.sort();
+        all.dedup();
+        all
     }
     fn call(&mut self, callee: Callee) {
         let p = self.p;
@@ -139,8 +172,21 @@ impl<'a> Search<'a> {
         if matches!(of.kind(), TyKind::Param(..) | TyKind::Any(_) | TyKind::Error) || is_open(of) {
             return;
         }
+        if self.only_open && !of.has(flags::PARAM) && !t.args.iter().any(|x| x.has(flags::PARAM)) {
+            return;
+        }
+        if self.steps == MOST_CHOICES || self.seen.len() >= MOST_FUNCTIONS {
+            self.not_followed.push(t.def);
+            return;
+        }
+        self.steps += 1;
+        self.of_impls(t, of);
+        self.steps -= 1;
+    }
+    fn of_impls(&mut self, t: TraitRef, of: Ty) {
+        let p = self.p;
         for t in with_supers(p, of, t) {
-            if p.is_std(t.def) || !self.seen.insert((t.def, of, t.args)) || self.seen.len() > MOST_FUNCTIONS {
+            if p.is_std(t.def) || !self.seen.insert((t.def, of, t.args)) {
                 continue;
             }
             note(Read::around(t.def));
@@ -185,8 +231,11 @@ impl<'a> Search<'a> {
 }
 
 fn with_all_params(p: &Program, method: DefId, known: &[Ty]) -> Tys {
+    filled(p, method, known, CHOSEN_ELSEWHERE)
+}
+fn filled(p: &Program, method: DefId, known: &[Ty], other: Ty) -> Tys {
     let count = p.fns.get(&method).map_or(0, |s| s.generics.params.len());
-    let others = std::iter::repeat_n(CHOSEN_ELSEWHERE, count.saturating_sub(known.len()));
+    let others = std::iter::repeat_n(other, count.saturating_sub(known.len()));
     intern_tys(&known.iter().copied().chain(others).collect::<Vec<_>>())
 }
 fn is_chosen_elsewhere(t: Ty, args: Tys) -> bool {
@@ -211,33 +260,40 @@ impl Flows<'_> {
         let Some(sig) = p.fns.get(&root).filter(|s| s.generics.bounds.iter().any(|b| has_types(p, b.trait_.def))) else { return out };
         let bounds = &sig.generics.bounds;
         let own: Vec<Ty> = sig.generics.params.iter().enumerate().map(|(i, q)| Ty::param(i as u32, q.name)).collect();
-        let mut work = vec![(root, intern_tys(&own))];
+        let mut work = vec![(root, intern_tys(&own), 0)];
+        let mut seen: FxHashSet<(DefId, Tys)> = work.iter().map(|x| (x.0, x.1)).collect();
         let mut next = 0;
-        while let Some((def, args)) = work.get(next).copied() {
+        while let Some((def, args, steps)) = work.get(next).copied() {
             next += 1;
             let Some(b) = self.bodies.body(def) else { continue };
-            let mut inner = Search::new(p, p.bounds_of(def));
+            let mut inner = Search { only_open: true, ..Search::new(p, p.bounds_of(def)) };
             let mut hidden = vec![];
             for (e, _) in b.exprs.iter_enumerated() {
                 inner.step(b, e, &mut hidden);
             }
             for h in hidden {
                 for ty in open_parts(p, bounds, h.ty.subst(args)) {
+                    if ty.any(&mut |t| t == anything()) {
+                        out.is_lost = own.first().copied();
+                        return out;
+                    }
                     if !out.types.iter().any(|x| x.ty == ty) {
                         out.types.push(Hidden { ty, any: h.any.subst(args) });
                     }
                 }
             }
+            let others: Vec<(DefId, Tys)> = inner.methods_not_followed().into_iter().map(|m| (m, filled(p, m, &[], anything()))).collect();
             for (g, given) in inner.calls {
                 let given = intern_tys(&given.iter().map(|t| normalize_in(p, bounds, t.subst(args))).collect::<Vec<_>>());
-                if given.iter().any(|t| t.has(flags::PARAM)) && !work.contains(&(g, given)) {
-                    if work.len() == MOST_FUNCTIONS {
+                if given.iter().any(|t| t.has(flags::PARAM)) && seen.insert((g, given)) {
+                    if work.len() == MOST_FUNCTIONS || steps == MOST_STEPS {
                         out.is_lost = own.first().copied();
                         return out;
                     }
-                    work.push((g, given));
+                    work.push((g, given, steps + 1));
                 }
             }
+            work.extend(others.into_iter().filter(|x| seen.insert(*x)).map(|(g, given)| (g, given, steps + 1)));
         }
         out
     }
@@ -269,25 +325,33 @@ impl Checker<'_> {
     pub fn check_what_a_call_hides(&mut self, callee: Callee, span: Span) {
         let mut search = Search::new(self.p, self.p.bounds_of(self.def));
         search.call(callee);
-        self.check_hidden_types(search.calls, span);
+        self.check_hidden_types(search, span);
     }
     pub fn check_what_an_object_hides(&mut self, from: Ty, to: Ty, span: Span) {
         let mut search = Search::new(self.p, self.p.bounds_of(self.def));
         search.coercion(from, to);
-        self.check_hidden_types(search.calls, span);
+        self.check_hidden_types(search, span);
     }
-    fn check_hidden_types(&mut self, calls: Vec<(DefId, Tys)>, span: Span) {
+    fn check_hidden_types(&mut self, search: Search<'_>, span: Span) {
         if !self.reach {
             return;
         }
-        for (def, args) in calls {
+        for def in search.methods_not_followed() {
+            let hides = self.flows.hides(self.p, def);
+            if hides.is_lost.is_some() || !hides.types.is_empty() {
+                let d = Diag::error("E0505", span, format!("what `{}` hides behind an object cannot be followed for all types that this leads to", self.p.defs[def].name));
+                self.diags.push(d.note("an associated type leads to ever more types; give one that ends"));
+                return;
+            }
+        }
+        for (def, args) in search.calls {
             if !self.may_choose_what_is_shared(def, args) {
                 continue;
             }
             let hides = self.flows.hides(self.p, def);
             if let Some(t) = hides.is_lost {
                 let d = Diag::error("E0505", span, format!("what `{}` hides behind an object cannot be followed for `{}`", self.p.defs[def].name, self.p.ty_str(t.subst(args))));
-                self.diags.push(d.note("it calls itself with ever larger types"));
+                self.diags.push(d.note("it leads to ever more functions or ever larger types"));
                 return;
             }
             for h in hides.types.iter().filter(|h| !is_chosen_elsewhere(h.ty, args)) {

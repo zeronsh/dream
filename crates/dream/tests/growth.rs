@@ -224,3 +224,89 @@ fn one_error_among_thousands_of_implementations_that_many_functions_lead_to() {
     let told = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.code() == Some(1) && told.contains("\n1 error; "), "{:?}: {told}", done.status);
 }
+
+fn checked(name: &str, text: &str) -> String {
+    let file = std::env::temp_dir().join(format!("dream-growth-{}-{name}.dream", std::process::id()));
+    std::fs::write(&file, text).unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&file).output().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let told = String::from_utf8_lossy(&ran.stderr).into_owned();
+    assert_eq!(ran.status.success(), !told.contains("error"), "{told}");
+    told
+}
+
+const PARTS: &str = "\
+use std.lock.Lock
+
+trait Part: Owned { type View: Owned
+    fn make(self) -> Self.View needs Alloc }
+trait Program: Owned { fn number(self) -> usize }
+trait Turns: Owned { fn turn(self) -> any Program needs Alloc }
+trait Named { fn name(self) -> usize }
+trait Step { type Next: Step
+    fn go(self) -> any Program needs Alloc }
+struct Same<C: Part> { view: C.View }
+struct Turner<C: Part> { part: C }
+struct Quiet { n: usize }
+struct Sharing { n: u32 }
+struct Harmless { n: u32 }
+impl<C: Part> Program for Same<C> { fn number(self) -> usize { 1 } }
+impl Program for Quiet { fn number(self) -> usize { self.n } }
+impl<C: Part> Turns for Turner<C> { fn turn(self) -> any Program needs Alloc { Same<C> { view: self.part.make() } } }
+impl Part for Sharing { type View = Lock<String>
+    fn make(self) -> Lock<String> needs Alloc { Lock.new(\"abc\".to_string()) } }
+impl Part for Harmless { type View = Vec<u32>
+    fn make(self) -> Vec<u32> { [] } }
+fn size<T: Named>(x: T) -> usize { x.name() }
+fn over<S: Step>(s: S) -> any Program needs Alloc { s.go() }
+fn last<C: Part>(part: C) -> any Program needs Alloc { Same<C> { view: part.make() } }
+";
+
+#[test]
+fn what_is_hidden_behind_an_object_is_found_in_programs_of_any_size() {
+    let all = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
+    let program = |text: String, call: &str, of: &str| format!("{PARTS}{text}\nfn main()\n    needs Alloc\n{{\n    _ = {}\n}}\n", call.replace("PART", &format!("{of} {{ n: 1 }}")).replace("TYPE", of));
+    let types = |n| {
+        let named = all(n, &|i| format!("struct S{i} {{ n: usize }}\nimpl Named for S{i} {{ fn name(self) -> usize {{ self.n }} }}\n"));
+        let sums = all(n, &|i| format!("    sum += size(S{i} {{ n: 1 }})\n"));
+        format!("{named}fn all<C: Part>(move part: C) -> any Program\n    needs Alloc\n{{\n    var sum = 0usize\n{sums}    _ = sum\n    let t: any Turns = Turner<C> {{ move part }}\n    t.turn()\n}}\n")
+    };
+    let calls = |n| {
+        let functions = all(n, &|i| format!("fn f{i}<C: Part>(part: C) -> usize {{ {i} }}\n"));
+        let sums = all(n, &|i| format!("    sum += f{i}(part)\n"));
+        format!("{functions}fn all<C: Part>(part: C) -> any Program\n    needs Alloc\n{{\n    var sum = 0usize\n{sums}    _ = sum\n    last(part)\n}}\n")
+    };
+    let steps = |n: usize| {
+        all(n + 1, &|i| {
+            let goes = if i == n { "Same<C> { view: self.part.make() }" } else { "Quiet { n: 1 }" };
+            format!("struct L{i}<C: Part> {{ part: C }}\nimpl<C: Part> Step for L{i}<C> {{ type Next = L{}<C>\n    fn go(self) -> any Program needs Alloc {{ {goes} }} }}\n", (i + 1).min(n))
+        })
+    };
+    let found = "`Lock<String>` behind `any Program`";
+    let lost = "cannot be followed";
+    let from_first = "over(L0<TYPE> { part: PART })";
+    for (name, text, call, says) in [
+        ("types", types(5), "all(PART)", found),
+        ("types", types(300), "all(PART)", found),
+        ("calls", calls(5), "all(PART)", found),
+        ("calls", calls(300), "all(PART)", found),
+        ("calls", calls(5000), "all(PART)", lost),
+        ("steps", steps(5), from_first, found),
+        ("steps", steps(200), from_first, found),
+        ("steps", steps(300), from_first, lost),
+    ] {
+        let told = checked(name, &program(text.clone(), call, "Sharing"));
+        assert!(told.contains("E0505") && told.contains(says), "{name}: {told}");
+        let told = checked(name, &program(text, call, "Harmless"));
+        assert!(told.is_empty() || name == "steps" && says == lost && told.contains(lost), "{name}: {told}");
+    }
+}
+
+#[test]
+fn associated_types_that_never_end_hide_nothing() {
+    let marks = "struct Mark<T> { n: usize, m: Option<static fn(T) -> bool> }\nimpl<T> Step for Mark<T> { type Next = Mark<Mark<T>>\n    fn go(self) -> any Program needs Alloc { Quiet { n: self.n } } }\n";
+    let main = "fn both<T>(s: Mark<T>) -> any Program needs Alloc { over(s) }\nfn main()\n    needs Alloc\n{\n    let m: Mark<u8> = Mark { n: 1, m: None }\n    _ = over(m)\n    _ = both(m)\n}\n";
+    assert_eq!(checked("endless", &format!("{PARTS}{marks}{main}")), "");
+    let ever_larger = "struct Mark<T> { n: usize, m: Option<static fn(Mark<Mark<T>>, Mark<(T, T)>) -> Mark<[T; 2]>> }\nfn of<T>(m: Mark<T>) -> Mark<T> { Mark { n: m.n, m: m.m } }\nfn main()\n    needs Out\n{\n    let m: Mark<u8> = Mark { n: 1, m: None }\n    Out.println(\"{of(m).n}\")\n}\n";
+    assert!(checked("ever_larger", ever_larger).contains("E0234"));
+}

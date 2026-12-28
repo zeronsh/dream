@@ -7,8 +7,8 @@ use dream_thir::intrinsic::Intrinsic;
 use dream_thir::order::children;
 use dream_thir::*;
 
-const MOST_CALLS: usize = 400;
-const MOST_TYPES: usize = 64;
+const MOST_CALLS: usize = 4096;
+const MOST_TYPES: usize = 4096;
 const SLOTS_OF_A_PARAM: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,19 +163,15 @@ fn writes(op: Intrinsic) -> bool {
 }
 
 fn holds(p: &Program, whole: Ty, part: Ty) -> bool {
-    let mut seen = vec![whole];
+    let (mut all, mut seen) = (vec![whole], FxHashSet::default());
     let mut next = 0;
-    while next < seen.len() {
-        let t = seen[next];
+    while let Some(t) = all.get(next).copied().filter(|_| next < MOST_TYPES) {
         if t == part {
             return true;
         }
-        if seen.len() > MOST_TYPES {
-            return false;
-        }
         let mut add = |x: Ty| {
-            if !seen.contains(&x) {
-                seen.push(x);
+            if seen.insert(x) {
+                all.push(x);
             }
         };
         match t.kind() {

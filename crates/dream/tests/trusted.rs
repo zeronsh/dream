@@ -449,6 +449,26 @@ warning[W0528]: this gives a place, of which `seen` is a copy
     assert!(shown == "100\n" && !told.contains("W0528"), "{shown}{told}");
 }
 
+#[test]
+fn a_copy_of_a_place_is_told_in_programs_of_any_size() {
+    let dir = folder("copied_large");
+    let head = "@trusted\n\nuse std.intrinsics.int_to_ptr\n\nfn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }\n\nstruct Last { n: u64 }\n\nfn change(at: u64) { held_at<Last>(at).n = 100 }\n\n";
+    let all = |n: usize, one: fn(usize) -> String| (0..n).map(one).collect::<String>();
+    let parts = |n| {
+        let (types, fields) = (all(n, |i| format!("struct P{i} {{ n: u8 }}\n")), all(n, |i| format!("p{i}: P{i}, ")));
+        format!("{types}struct Whole {{ {fields}last: Last }}\n\nfn seen(at: u64) -> u64 {{\n    let a = held_at<Whole>(at)\n    change(at)\n    a.last.n\n}}\n")
+    };
+    let calls = |n| {
+        let (functions, sums) = (all(n, |i| format!("fn f{i}(n: u64) -> u64 {{ n +% {i} }}\n")), all(n, |i| format!("    sum = sum +% f{i}(at)\n")));
+        format!("{functions}fn all(at: u64) -> u64 {{\n    change(at)\n    var sum = 0u64\n{sums}    sum\n}}\n\nfn seen(at: u64) -> u64 {{\n    let a = held_at<Last>(at)\n    _ = all(at)\n    a.n\n}}\n")
+    };
+    for text in [parts(3), parts(70), parts(1000), calls(3), calls(401), calls(2000)] {
+        std::fs::write(dir.join("main.dream"), format!("{head}{text}\nfn main() needs Out {{ Out.println(\"{{seen(8)}}\") }}\n")).unwrap();
+        let told = String::from_utf8_lossy(&dream(&dir, &["check", "--accept-assume", "main.dream"]).stderr).into_owned();
+        assert_eq!(told.matches("W0528").count(), 1, "{told}");
+    }
+}
+
 const CELLS: &str = "@trusted\n\nuse std.intrinsics.{addr_of_mut, int_to_ptr}\n\npub fn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }\n\npub fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }\n\npub struct Cells { of: [u64; 4] = [7; 4] }\n\nimpl Cells {\n    pub fn at(mut self, i: usize) -> mut u64 { self.of[i] }\n}\n";
 
 fn of_a_copy(dir: &Path, head: &str, lines: &[&str]) -> (String, String) {
