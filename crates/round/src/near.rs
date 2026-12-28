@@ -61,6 +61,7 @@ const CHECKS: &[Check] = &[
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
     Check { program: "round.hosts", tests: &["what_only_other_processors_can_run_is_run_there"], of: Below(&["crates/link/", "crates/codegen/", "crates/fast/", "crates/a64/", "crates/rv64/", "crates/cpu/"]), work: 200.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
+    Check { program: "dream.browser", tests: &["a_function_of_a_shader_stays_a_function"], of: Below(&["crates/gpu/src/", "packages/gpu/", "tests/web/kept."]), work: 6.0 },
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
@@ -235,6 +236,13 @@ mod tests {
         let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
         assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
         assert!(!names(&after(&["crates/opt/tests/edits.rs"])).contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn a_change_of_the_texts_for_the_card_is_held_against_their_list() {
+        for file in ["crates/gpu/src/text.rs", "packages/gpu/src/gpu/web.dream", "tests/web/kept.expect"] {
+            assert!(names(&after(&[file])).contains(&"a_function_of_a_shader_stays_a_function"), "{file}");
+        }
     }
 
     #[test]
