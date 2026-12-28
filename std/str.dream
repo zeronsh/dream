@@ -391,19 +391,34 @@ fn pass_quiet_back(bytes: [u8], from: usize, first: u8, final: u8, apart: usize)
 }
 
 @inline
-fn pass_quiet(bytes: [u8], from: usize, first: u8, final: u8, apart: usize) -> usize
-    requires from + apart < bytes.len
-    ensures from <= result && result + apart < bytes.len
+fn pass_quiet(near: [u8], from: usize, wanted: [u8], a: usize, b: usize) -> usize
+    requires a <= b && b < wanted.len
+    requires from + (b - a) < near.len
+    ensures from <= result && result + (b - a) < near.len
 {
-    let (starts, ends): (Simd<u8, 64>, Simd<u8, 64>) = (Simd.splat(first), Simd.splat(final))
+    let (apart, half) = (b - a, (b - a) / 2)
+    let (starts, ends): (Simd<u8, 32>, Simd<u8, 32>) = (
+        Simd.splat(wanted[a]),
+        Simd.splat(wanted[b])
+    )
+    let middles: Simd<u8, 32> = Simd.splat(wanted[a + half])
     var i = from
-    while bytes.len - apart - i > 128
-        invariant from <= i && i + apart < bytes.len
+    while near.len - apart - i > 128
+        invariant from <= i && i + apart < near.len
     {
-        let (here, there) = (bytes[i..i + 128], bytes[i + apart..i + apart + 128])
-        let near = Simd.load(here[..64]).lanes_eq(starts) & Simd.load(there[..64]).lanes_eq(ends)
-        let far = Simd.load(here[64..]).lanes_eq(starts) & Simd.load(there[64..]).lanes_eq(ends)
-        if (near | far).any() { break }
+        let (here, there) = (near[i..i + 128], near[i + apart..i + apart + 128])
+        let one = Simd.load(here[..32]).lanes_eq(starts) & Simd.load(there[..32]).lanes_eq(ends)
+        let two = Simd.load(here[32..64]).lanes_eq(starts) & Simd.load(there[32..64]).lanes_eq(ends)
+        let three =
+            Simd.load(here[64..96]).lanes_eq(starts) & Simd.load(there[64..96]).lanes_eq(ends)
+        let four = Simd.load(here[96..]).lanes_eq(starts) & Simd.load(there[96..]).lanes_eq(ends)
+        if (one | two | three | four).any() {
+            let between = near[i + half..i + half + 128]
+            if (one & Simd.load(between[..32]).lanes_eq(middles)).any() { return i }
+            if (two & Simd.load(between[32..64]).lanes_eq(middles)).any() { return i + 32 }
+            if (three & Simd.load(between[64..96]).lanes_eq(middles)).any() { return i + 64 }
+            if (four & Simd.load(between[96..]).lanes_eq(middles)).any() { return i + 96 }
+        }
         i += 128
     }
     i
@@ -491,7 +506,7 @@ fn find_in_long(bytes: [u8], wanted: [u8]) -> Option<usize>
     loop
         invariant i <= last
     {
-        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
+        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted, a, b) }
         var fresh = u32.MAX
         if last - i < 31 {
             fresh = fresh << (31 - (last - i)) as u32
@@ -555,7 +570,7 @@ fn next_place(mut places: Places, bytes: [u8], wanted: [u8], pair: (usize, usize
             places.free = found + wanted.len
             return Some(found)
         }
-        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
+        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted, a, b) }
         places.hits = pair_hits(near, i, b - a, wanted[a], wanted[b])
         places.at = i + 32
     }
@@ -1817,6 +1832,38 @@ test "words that nearly occur" {
             }
             expect placed == expected
         }
+    }
+}
+
+test "a word among others that begin and end like it" {
+    var state = 7u64
+    var next = || {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        (state >> 40) as usize
+    }
+    for round in 0..2500usize {
+        var word: Vec<u8> = []
+        for _ in 0..2 + next() % if round % 4 == 0 { 40 } else { 9 } {
+            word.push(b'a' + (next() % 26) as u8)
+        }
+        var text: Vec<u8> = []
+        for _ in 0..word.len + 290 + next() % 500 { text.push(b' ') }
+        for _ in 0..next() % 6 {
+            let at = next() % (text.len - word.len + 1)
+            let is_right = next() % 3 == 0
+            for i in 0..word.len {
+                if is_right || i == 0 || next() % 4 != 0 { text[at + i] = word[i] }
+            }
+        }
+        var (places, free): (Vec<usize>, usize) = ([], 0)
+        for at in 0..text.len - word.len + 1 {
+            if at >= free && text[at..at + word.len] == word {
+                places.push(at)
+                free = at + word.len
+            }
+        }
+        expect find_bytes(text, word) == places.first()
+        expect places_of(text, word).collect() == places
     }
 }
 
