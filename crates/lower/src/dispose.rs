@@ -1004,7 +1004,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn left_to_a_closure(&mut self, id: ClosureId) -> Vec<(LocalId, Vec<u32>, Bind)> {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return vec![] };
-        let overlaps = |l: LocalId, way: &[u32]| homes.may_leave_without(id).any(|x| x.0 == l && x.1 != way && (x.1.starts_with(way) || way.starts_with(x.1)));
+        let ways_out = || homes.may_leave_without(id).chain(homes.over_with(id).map(|x| (x.0, x.1)));
+        let overlaps = |l: LocalId, way: &[u32]| ways_out().any(|x| x.0 == l && x.1 != way && (x.1.starts_with(way) || way.starts_with(x.1)));
         let mut out = vec![];
         for (l, way, is_ours) in homes.over_with(id) {
             let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode != Mode::Mut && !q.ghost);

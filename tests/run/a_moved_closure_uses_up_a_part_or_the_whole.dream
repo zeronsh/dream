@@ -1,0 +1,168 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.thread.{Threads, threads}
+
+struct Two {
+    a: String
+    l: Vec<u8>
+}
+
+struct Deep {
+    a: Two
+    b: Two
+}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n { v.push(i as u8) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+fn deep(n: usize) -> Deep
+    needs Alloc
+{
+    Deep { a: two(n), b: two(n + 1) }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_text(move v: String) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+@noinline
+fn eats_deep(move v: Deep) -> usize { v.a.l.len + v.b.a.len }
+
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+fn called(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    let f = move || if n % 2 == 0 { eats(move x.l) } else { eats_two(move x) }
+    f()
+}
+
+fn handed_on(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    runs(move || match n % 3 {
+        0 => eats(move x.l),
+        1 => eats_text(move x.a),
+        _ => eats_two(move x)
+    })
+}
+
+fn generic(n: usize) -> usize
+    needs Alloc
+{
+    let x = deep(n)
+    gives(move || if n % 3 == 0 {
+        eats(move x.a.l)
+    } else if n % 3 == 1 {
+        eats_two(move x.a)
+    } else {
+        eats_deep(move x)
+    })
+}
+
+fn a_part_of_a_part(n: usize) -> usize
+    needs Alloc
+{
+    let x = deep(n)
+    let f = move || if n % 2 == 0 { eats(move x.b.l) } else { eats_two(move x.b) }
+    f()
+}
+
+fn leaves_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    runs(move || {
+        for i in 0..3usize { if i == n { return eats(move x.l) } }
+        eats_two(move x)
+    })
+}
+
+fn a_closure_inside(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    runs(|| {
+        let f = move || if n % 2 == 0 { eats_text(move x.a) } else { eats_two(move x) }
+        f()
+    })
+}
+
+fn a_task(n: usize) -> usize
+    needs Alloc, Io
+{
+    let x = two(n)
+    let t = Io.spawn(move || if n % 2 == 0 { eats(move x.l) } else { eats_two(move x) })
+    Io.wait(move t)
+}
+
+fn a_thread(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    threads(|mut all| {
+        all.start(move || {
+            let k = if n % 2 == 0 { eats(move x.l) } else { eats_two(move x) }
+            if k > 1000 { panic("too many") }
+        })
+    })
+    n
+}
+
+fn one_block_each() -> bool
+    needs Alloc
+{
+    var lists: Vec<Vec<u8>> = []
+    for i in 0..12usize {
+        var one = list(8)
+        one[0] = i as u8 + 77
+        lists.push(move one)
+    }
+    var texts: Vec<String> = []
+    for i in 0..12usize { texts.push("a text of {i} letters") }
+    for i in 0..12usize {
+        if lists[i][0] != i as u8 + 77 || texts[i] != "a text of {i} letters" { return false }
+    }
+    true
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = Cores.new(2)
+    for n in 0..6usize {
+        let k = [
+            called(n),
+            handed_on(n),
+            generic(n),
+            a_part_of_a_part(n),
+            leaves_a_loop(n),
+            a_closure_inside(n),
+            a_task(n),
+            a_thread(n)
+        ]
+        Out.println("{k:?} {one_block_each()}")
+    }
+}
