@@ -1,7 +1,7 @@
 11: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
 11: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
-17: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
-23: open overflow
-24: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
-30: open overflow
-54: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
+18: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
+25: open overflow
+26: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here
+33: open overflow
+60: E0710 cannot prove the `invariant` of the `Pair` left behind by the failure here

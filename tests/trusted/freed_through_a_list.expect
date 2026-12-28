@@ -1,9 +1,9 @@
-== check E0714 51
-== check E0714 61
-== check E0714 68
-== check E0714 77
-== check E0714 79
-== check E0714 96
-== check E0714 96
+== check E0714 52
+== check E0714 62
+== check E0714 69
+== check E0714 78
+== check E0714 80
+== check E0714 97
+== check E0714 97
 == debug panic: reading 8 bytes that were freed
 == interp panic: reading 8 bytes that were freed

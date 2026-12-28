@@ -1,8 +1,8 @@
-34: E0700 cannot prove what `step` requires
-41: E0700 cannot prove what `step` requires
-53: E0701 cannot prove this `ensures`
-88: open bounds
-101: E0701 cannot prove this `ensures`
-132: E0700 cannot prove what `half` requires
-140: E0700 cannot prove what `thrice` requires
-141: E0700 cannot prove what `forgets` requires
+35: E0700 cannot prove what `step` requires
+42: E0700 cannot prove what `step` requires
+54: E0701 cannot prove this `ensures`
+89: open bounds
+102: E0701 cannot prove this `ensures`
+133: E0700 cannot prove what `half` requires
+141: E0700 cannot prove what `thrice` requires
+142: E0700 cannot prove what `forgets` requires
