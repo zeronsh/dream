@@ -292,7 +292,7 @@ pub fn send_errand(crew: usize, at: usize) -> bool {
         let helper = c.peek().count
         let thread = start_helper(fn_addr(help), crew + helper)
         if thread != 0 {
-            thread_of(c, helper).store(thread)
+            atomic_store(thread_of(c, helper), thread)
             addr_of(c.place().count).store(helper + 1)
         }
     }
@@ -356,10 +356,6 @@ fn leave_waiting(crew: usize, helper: usize, at: usize) -> bool
     requires helper < MOST_HELPERS
 {
     let c = crew_at(crew)
-    var others = 0usize
-    for i in 0..MOST_HELPERS {
-        others += is_left_waiting(atomic_load(doing_of(c, i))) as usize
-    }
     let doing = doing_of(c, helper)
     let fd = errand_at(at).peek().request.fd as u32 as usize
     let waiting = left_waiting(at)
@@ -368,7 +364,11 @@ fn leave_waiting(crew: usize, helper: usize, at: usize) -> bool
         windows.waits_no_more(fd)
         return false
     }
-    while others >= MOST_LEFT_WAITING && atomic_load(doing) == waiting {
+    var left = 0usize
+    for i in 0..MOST_HELPERS {
+        left += is_left_waiting(atomic_load(doing_of(c, i))) as usize
+    }
+    while left > MOST_LEFT_WAITING && atomic_load(doing) == waiting {
         stop_helper(crew, helper)
     }
     true
@@ -377,7 +377,8 @@ fn leave_waiting(crew: usize, helper: usize, at: usize) -> bool
 fn stop_helper(crew: usize, helper: usize) -> bool
     requires helper < MOST_HELPERS
 {
-    if windows.stop_waiting(crew_at(crew).peek().threads[helper]) { return true }
+    let thread = atomic_load(thread_of(crew_at(crew), helper))
+    if thread != 0 && windows.stop_waiting(thread) { return true }
     sys.give_way()
     false
 }
