@@ -134,7 +134,7 @@ mod proofs {
     }
     #[test]
     fn proven_loop_kernels() {
-        proven(Campaign::kernels(first(), count(100)), false, 75, [2, 2]);
+        proven(Campaign::kernels(first(), count(100)), false, 75, [4, 4]);
     }
     #[test]
     fn proven_optimized_loop_kernels() {
