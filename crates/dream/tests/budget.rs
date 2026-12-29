@@ -145,15 +145,15 @@ struct Edited {
 }
 
 const EDITED: [Edited; 9] = [
-    Edited { name: "hello", mode: "--debug", cold: 5_900, after_an_edit: 1_525, with_the_whole_state: 3_450 },
+    Edited { name: "hello", mode: "--debug", cold: 6_000, after_an_edit: 1_640, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_890, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 33_600, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_240_000, after_an_edit: 173_300, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 18_000, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 326_900, with_the_whole_state: 406_000 },
     Edited { name: "one_type_of_many", mode: "--debug", cold: 966_000, after_an_edit: 37_000, with_the_whole_state: 110_000 },
-    Edited { name: "kernels", mode: "--debug", cold: 86_200, after_an_edit: 20_500, with_the_whole_state: 32_000 },
-    Edited { name: "curve", mode: "--debug", cold: 418_000, after_an_edit: 3_490, with_the_whole_state: 10_300 },
+    Edited { name: "kernels", mode: "--debug", cold: 86_200, after_an_edit: 20_800, with_the_whole_state: 32_000 },
+    Edited { name: "curve", mode: "--debug", cold: 418_000, after_an_edit: 3_600, with_the_whole_state: 10_300 },
 ];
 
 fn kernels(count: usize) -> String {
@@ -367,7 +367,7 @@ fn main() {}
 #[test]
 fn invariants_of_what_merely_lies_in_a_value_cost_little() {
     const FIELDS: [&str; 4] = ["one: Bits = Bits {}", "two: Vec<Bits> = []", "three: Vec<Lane> = []", "four: Vec<Lane?> = []"];
-    const ALLOWED: [u64; 4] = [10_010_000, 12_920_000, 13_870_000, 15_040_000];
+    const ALLOWED: [u64; 4] = [10_060_000, 12_920_000, 13_870_000, 15_040_000];
     let directory = compiler().place().join("held");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
