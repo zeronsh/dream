@@ -1,0 +1,92 @@
+use std.cores.Cores
+use std.task.{Channel, TaskIo}
+
+fn sum_through(places: usize, count: u64) -> u64
+    needs Io, Alloc
+    requires places > 0
+{
+    let pipe: Channel<u64> = Channel.new(places)
+    var total = 0u64
+    Io.both(
+        || {
+            for i in 0..count { pipe.send(i)? }
+            pipe.close()
+        },
+        || { while pipe.receive()? is Some(x) { total += x } }
+    ) catch { _ => {} }
+    total
+}
+
+fn cancelled_while_waiting(sends: bool) -> usize
+    needs Io, Alloc
+{
+    let pipe: Channel<u64> = Channel.new(1)
+    if sends { pipe.send(1) catch { _ => {} } }
+    let waiting = Io.spawn(|| {
+        if sends {
+            pipe.send(2) catch { _ => fail 1u8 }
+        } else {
+            let _ = pipe.receive() catch { _ => fail 2u8 }
+        }
+    })
+    let other = Io.spawn(|| {
+        if sends {
+            pipe.send(3) catch { _ => fail 3u8 }
+        } else {
+            let _ = pipe.receive() catch { _ => fail 4u8 }
+        }
+    })
+    Io.cancel(waiting)
+    var code = 0usize
+    Io.wait(move waiting) catch { e => code += e as usize }
+    if sends { let _ = pipe.receive() catch { _ => None } } else { pipe.send(9) catch { _ => {} } }
+    Io.wait(move other) catch { e => code += 100 * e as usize }
+    code * 10 + pipe.len()
+}
+
+fn closed_while_waiting() -> usize
+    needs Io, Alloc
+{
+    let (empty, full): (Channel<u64>, Channel<u64>) = (Channel.new(1), Channel.new(1))
+    full.send(1) catch { _ => {} }
+    let a = Io.spawn(|| (empty.receive() catch { _ => Some(7) }) is None)
+    let b = Io.spawn(|| { full.send(2) catch { Closed => fail 5u8; Cancelled => fail 6u8 } })
+    empty.close()
+    full.close()
+    let was_none = Io.wait(move a)
+    var code = was_none as usize
+    Io.wait(move b) catch { e => code += 10 * e as usize }
+    code
+}
+
+fn others_start_while_one_waits() -> u64
+    needs Io, Alloc
+{
+    let pipe: Channel<u64> = Channel.new(200)
+    var total = 0u64
+    Io.both(|| { while pipe.receive()? is Some(x) { total += x } }, || {
+        for i in 0..3u64 { pipe.send(i)? }
+        provide Io = Cores.new(3)
+        let squares = (0..1000u64).iter().collect().par_map(|x| x * x)
+        var sum = 0u64
+        for x in squares { sum += x }
+        pipe.send(sum)?
+        for i in 0..100u64 { pipe.send(i)? }
+        pipe.close()
+    }) catch { _ => {} }
+    total
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for round in 0..2 {
+        provide Io = TaskIo.new()
+        Out.println("{sum_through(1, 1000)} {sum_through(64, 10_000)}")
+        Out.println("{cancelled_while_waiting(true)} {cancelled_while_waiting(false)} {closed_while_waiting()}")
+        if round == 0 { Out.println("{others_start_while_one_waits()}") }
+    }
+    provide Io = Cores.new(3)
+    Out.println("{sum_through(1, 1000)} {sum_through(64, 10_000)}")
+    Out.println("{cancelled_while_waiting(true)} {cancelled_while_waiting(false)} {closed_while_waiting()}")
+}

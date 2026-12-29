@@ -3,7 +3,8 @@ use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_publish, blank, by_cores, call_addr, call_code,
     closes_what_ended, crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare,
     on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch,
-    publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
+    publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere,
+    likely
 }
 use std.alloc.before_a_rest
 use std.bare
@@ -18,7 +19,7 @@ use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
     has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.line.{Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
+use std.line.{is_empty, Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
 use std.port
 use std.port.Operation
 use std.ptr.place_until_called
@@ -3326,11 +3327,15 @@ impl<T> Channel<T> {
         Io.start()
         let s = self.state
         if on_cores() {
-            if runs_beside_others() || s.peek().len == s.peek().capacity || s.peek().closed != 0 {
-                return self.send_in_turn(move value)?
+            loop {
+                if unlikely(runs_beside_others()) { return self.send_in_turn(move value)? }
+                if likely(s.peek().len != s.peek().capacity) || s.peek().closed != 0 { break }
+                let line = line_of(addr_of(s.place().senders))
+                if !wait_in_line(line, addr_of(s.place().turn)) { fail Cancelled }
             }
+            if s.peek().closed != 0 { fail Closed }
             self.put_last(move value)
-            return call(first_in(line_of(addr_of(s.place().receivers))))
+            return call_first(line_of(addr_of(s.place().receivers)))
         }
         while s.peek().len == s.peek().capacity && s.peek().closed == 0 {
             stop_if_cancelled()?
@@ -3350,9 +3355,15 @@ impl<T> Channel<T> {
         Io.start()
         let s = self.state
         if on_cores() {
-            if runs_beside_others() || s.peek().len == 0 { return self.receive_in_turn()? }
+            loop {
+                if unlikely(runs_beside_others()) { return self.receive_in_turn()? }
+                if likely(s.peek().len != 0) { break }
+                if s.peek().closed != 0 { return None }
+                let line = line_of(addr_of(s.place().receivers))
+                if !wait_in_line(line, addr_of(s.place().turn)) { fail Cancelled }
+            }
             let value = self.take_one()
-            call(first_in(line_of(addr_of(s.place().senders))))
+            call_first(line_of(addr_of(s.place().senders)))
             return Some(move value)
         }
         while s.peek().len == 0 && s.peek().closed == 0 {
@@ -3492,6 +3503,13 @@ fn line_of(q: ptr<Queue>) -> ptr<Line>
     ensures lasting(result, 1)
 {
     int_to_ptr<Line>(q.address())
+}
+
+@inline
+fn call_first(line: ptr<Line>)
+    requires lasting(line, 1)
+{
+    if unlikely(!is_empty(line)) { call(first_in(line)) }
 }
 
 fn wake_one(q: ptr<Queue>)
