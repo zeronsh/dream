@@ -400,6 +400,8 @@ impl Mem {
     pub const HEADER: u16 = 64;
     pub const PLAIN: u16 = 128;
     pub const ONCE: u16 = 256;
+    pub const ASKS: u16 = 512;
+    pub const IS_WRITTEN: u16 = Mem::VOLATILE | Mem::ASKS;
     pub const IN_PAGE: u16 = Mem::AHEAD | Mem::PLAIN;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }

@@ -1,8 +1,8 @@
 use std.alloc.Alloc
 use std.bare
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bare, on_cores, on_windows,
-    ptr_set, watch_table
+    atomic_add, atomic_cas, atomic_load, atomic_store, black_box, int_to_ptr, on_bare, on_cores,
+    on_windows, ptr_set, watch_table
 }
 use std.memory.{inside, mine, power_of_two, ready}
 use std.rt.{out_of_memory, report}
@@ -14,6 +14,7 @@ const PIECE: usize = 65536
 const PLACES: usize = 65536
 const FAR_PLACES: usize = if usize.BITS == 64 { 1 << 20 } else { 1 }
 const TRIES: usize = 64
+const NOT_WRITTEN: usize = 256
 const ONCE_AROUND: usize = if usize.BITS == 64 { 1 << 32 } else { 1 << 31 }
 const KEPT_WORD: usize = 131072
 const LIMIT_WORD: usize = 131073
@@ -807,11 +808,19 @@ fn given_up(at: usize, size: usize) -> bool {
         tell("giving back", size, " bytes of which the `Alloc` handed out a part again")
 }
 
+@intrinsic("is_written")
+@raw
+fn is_written(p: ptr<u8>) -> bool
+
 @lang("watch.sum")
 @noinline
 fn sum(at: usize, size: usize) -> usize {
     var sum = size
-    for i in 0..size { sum = (sum ^ one(at +% i).load() as usize) *% 0x0100_0193 }
+    for i in 0..size {
+        let p = one(at +% i)
+        let byte = if is_written(black_box(p)) { p.load() as usize } else { NOT_WRITTEN }
+        sum = (sum ^ byte) *% 0x0100_0193
+    }
     sum
 }
 

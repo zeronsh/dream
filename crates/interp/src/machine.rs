@@ -825,6 +825,10 @@ impl<'m> Machine<'m> {
                 }
                 return Ok(Flow::Next);
             }
+            Load(ty, p, o, m) if m.has(Mem::ASKS) => {
+                let v = self.mem.load(ty, &self.small(p), o as i64, m.align_log2, false)?;
+                Val::new(ty, !v.is_undef() as u64)
+            }
             Load(ty, p, o, m) if m.reads_beyond_in_page() => self.mem.load_in_page(ty, self.small(p), o as i64)?,
             Load(ty, p, o, m) => {
                 let p = self.small(p);

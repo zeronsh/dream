@@ -1,0 +1,77 @@
+@trusted
+
+use std.alloc.Heap
+
+pub struct Mine { heap: Heap = Heap {} }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> { self.heap.alloc(size, align) }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let q = self.heap.alloc(new, align)
+        for i in 0..old { q.add(i).store(p.add(i).load()) }
+        self.heap.free(p, old, align)
+        q
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) { self.heap.free(p, size, align) }
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.heap.alloc_zeroed(size, align)
+    }
+}
+
+enum Way { Left([u64; 1]), Text(String), Gone }
+
+struct Gaps { a: u8, b: [u64; 2], c: Way, d: u16 }
+
+fn ways(k: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<Way> = []
+    for i in 0..40usize {
+        all.push(if i % 3 == 0 {
+            Gone
+        } else if i % 3 == 1 {
+            Left([k as u64])
+        } else {
+            Text("{i}".to_string())
+        })
+    }
+    var n = 0usize
+    for w in all {
+        n += match w {
+            Left(x) => x[0] as usize,
+            Text(t) => t.len,
+            Gone => 100,
+        }
+    }
+    n
+}
+
+fn gaps(k: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<Gaps> = []
+    for i in 0..27usize {
+        all.push(Gaps { a: 1, b: [k as u64, 2], c: Gone, d: if i == 26 { 5 } else { 1 } })
+    }
+    var n = 0usize
+    for g in all { n += g.a as usize + (g.b[0] + g.b[1]) as usize + g.d as usize }
+    n
+}
+
+fn both(k: usize) -> usize {
+    provide Alloc = Mine {}
+    ways(k) + gaps(k)
+}
+
+const FIRST: usize = both(0)
+
+fn main()
+    needs Out
+{
+    let least = both(0)
+    if FIRST != least { panic("{FIRST} is not {least}") }
+    for k in 0..3usize { Out.println("{both(k) - least + 1737}") }
+}

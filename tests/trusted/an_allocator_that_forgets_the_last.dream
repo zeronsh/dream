@@ -1,0 +1,35 @@
+@trusted
+
+use std.alloc.Heap
+
+pub struct Mine { heap: Heap = Heap {} }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> { self.heap.alloc(size, align) }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let q = self.heap.alloc(new, align)
+        for i in 0..old - 24 { q.add(i).store(p.add(i).load()) }
+        self.heap.free(p, old, align)
+        q
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) { self.heap.free(p, size, align) }
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.heap.alloc_zeroed(size, align)
+    }
+}
+
+struct Gaps { a: u8, b: u64, c: u16 }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Mine {}
+    var a: Vec<Gaps> = []
+    for i in 0..40usize { a.push(Gaps { a: 0, b: i as u64, c: 1 }) }
+    var n = 0usize
+    for x in a { n += x.b as usize }
+    Out.println("{n}")
+}

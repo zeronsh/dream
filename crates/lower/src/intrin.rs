@@ -628,6 +628,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.b.load(ty, v[0], 0, Mem::natural(ty).with(Mem::VOLATILE))
             }
+            I::IsWritten if self.cx.opts.interpreted => {
+                let shown = self.b.load(Type::I8, v[0], 0, Mem::align(1).with(Mem::IS_WRITTEN));
+                let none = self.b.iconst(Type::I8, 0);
+                self.b.cmp(Cc::Ne, shown, none)
+            }
+            I::IsWritten => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.b.iconst(Type::B1, 1)
+            }
             I::VolatileStore => {
                 let given = self.lay_of(args[1]);
                 if !given.ssa || given.comps.len() != 1 {

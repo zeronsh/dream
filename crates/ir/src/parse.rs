@@ -623,6 +623,8 @@ impl P {
                 m.flags |= Mem::PLAIN;
             } else if self.eat_id("once") {
                 m.flags |= Mem::ONCE;
+            } else if self.eat_id("asks") {
+                m.flags |= Mem::ASKS;
             } else if self.eat_id("alias") {
                 let a = self.id()?;
                 m.alias = a.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;
