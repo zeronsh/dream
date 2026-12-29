@@ -506,6 +506,19 @@ fn who_interrupts_tests_finds_an_empty_line() {
 }
 
 #[test]
+fn a_signal_that_ends_the_tests_is_always_the_end_of_dream_too() {
+    let folder = tests("tests-ended-often", 2, 600_000);
+    let ended = || on_a_terminal(&mut dream(&folder, &["test", "main.dream"]), 100, false, end_at("three", Some(15))).status;
+    assert_eq!(ended().signal(), Some(15));
+    let others: Vec<_> = std::thread::scope(|threads| {
+        let all: Vec<_> = (0..8).map(|_| threads.spawn(|| (0..8).map(|_| ended()).filter(|s| s.signal() != Some(15)).collect::<Vec<_>>())).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(others.is_empty(), "{} of 64: {others:?}", others.len());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_key_that_is_echoed_does_not_break_a_full_line() {
     let folder = project("full", &format!("use std.time.millis\n\ntest \"{}\" {{\n    Io.sleep(millis(20_000)) else {{}}\n}}\n", "a long name ".repeat(9)));
     for args in [&["test", "main.dream"][..], &["test", "main.dream", "--release"]] {

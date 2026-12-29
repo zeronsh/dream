@@ -5,11 +5,6 @@ pub use signals::kill;
 mod signals {
     unsafe extern "C" {
         pub safe fn kill(pid: i32, signal: i32) -> i32;
-        safe fn getpid() -> i32;
-    }
-    pub fn die_of(signal: i32) {
-        super::super::system::set_handler(signal, 0, 0);
-        kill(getpid(), signal);
     }
 }
 
@@ -50,7 +45,7 @@ impl End {
             End::Exit(code) => crate::process::code_of(code),
             #[cfg(unix)]
             End::Signal(signal) => {
-                signals::die_of(signal);
+                dream_base::system::terminal::end_of(signal);
                 ((128 + signal) as u8).into()
             }
         }
