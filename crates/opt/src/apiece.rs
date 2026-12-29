@@ -53,6 +53,57 @@ fn spot(f: &Function, mut p: Value, off: i32) -> Option<(Slot, i64)> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Root {
+    Slot(Slot),
+    At(Value),
+}
+
+fn root(f: &Function, p: Value, off: i32) -> (Root, i64) {
+    if let Some((slot, at)) = spot(f, p, off) {
+        return (Root::Slot(slot), at);
+    }
+    let (mut p, mut at) = (p, off as i64);
+    while let Some(Inst::Addr { base, index, disp, .. }) = f.def_inst(p)
+        && index.is_none()
+    {
+        (p, at) = (base, at + disp as i64);
+    }
+    (Root::At(p), at)
+}
+
+pub fn crosses_what_was_stored(f: &Function, cfg: &Cfg, home: Block, load: InstId, n: i64) -> bool {
+    let Inst::Load(_, p, off, _) = f.insts[load].op else { return false };
+    let (from, first) = root(f, p, off);
+    let Some(pos) = f.blocks[home].insts.iter().position(|i| *i == load) else { return false };
+    let (mut b, mut above, mut left) = (home, &f.blocks[home].insts[..pos], MOST_SCANNED);
+    for _ in 0..MOST_ABOVE {
+        for &i in above.iter().rev() {
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            match f.insts[i].op {
+                Inst::Store(v, p, off, _) => {
+                    let (to, at) = root(f, p, off);
+                    let end = at + f.ty(v).bytes() as i64;
+                    if to == from && at < first + n && first < end {
+                        return at > first || end < first + n;
+                    }
+                }
+                Inst::Call(..) | Inst::MemSet(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MaskStore(..) => return false,
+                _ => {}
+            }
+        }
+        let p = cfg.idom[b];
+        if p.is_none() || p == b {
+            return false;
+        }
+        (b, above) = (p, &f.blocks[p].insts);
+    }
+    false
+}
+
 fn short_copy(f: &Function, i: InstId) -> Option<(Slot, i64, i64)> {
     let Inst::MemCopy(_, from, n, _) = f.insts[i].op else { return None };
     let n = f.as_iconst(n).filter(|n| (2..=MOST_BYTES).contains(n))?;

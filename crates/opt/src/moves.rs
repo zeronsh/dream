@@ -1,6 +1,8 @@
+use crate::apiece::crosses_what_was_stored;
 use crate::bytes::place;
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet, Span};
+use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 pub const JOIN_MOVES: Pass = Pass { name: "join-moves", run };
@@ -19,6 +21,7 @@ pub fn part(ty: Type) -> bool {
 
 fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
+    let small = body.cx.opts.small || body.f.attrs.is_small();
     let f = &mut body.f;
     let stored = |f: &Function, i: InstId| matches!(f.insts[i].op, Inst::Store(v, ..) if part(f.ty(v)));
     if !cfg.rpo.iter().any(|b| f.blocks[*b].insts.iter().filter(|i| stored(f, **i)).nth(1).is_some()) {
@@ -42,7 +45,7 @@ fn run(body: &mut Body) -> Change {
         }
         f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
     }
-    let mut j = Joiner { f, times, uses, made: FxHashMap::default(), after: vec![] };
+    let mut j = Joiner { f, cfg: &cfg, small, times, uses, made: FxHashMap::default(), after: vec![] };
     let mut gone: FxHashSet<InstId> = FxHashSet::default();
     let mut before: FxHashMap<InstId, Vec<InstId>> = FxHashMap::default();
     for g in &groups {
@@ -144,6 +147,8 @@ fn next_to(f: &Function, run: &[InstId]) -> usize {
 
 struct Joiner<'a> {
     f: &'a mut Function,
+    cfg: &'a Cfg,
+    small: bool,
     times: FxHashMap<InstId, (Block, u32)>,
     uses: Vec<i32>,
     made: FxHashMap<Vec<Value>, Value>,
@@ -218,7 +223,11 @@ impl Joiner<'_> {
         };
         let all = lanes.iter().map(one).collect::<Option<Vec<_>>>()?;
         let time = self.times.get(&all[0])?;
-        (all.iter().all(|i| self.times.get(i) == Some(time)) && next_to(f, &all) == all.len()).then_some(all)
+        if !all.iter().all(|i| self.times.get(i) == Some(time)) || next_to(f, &all) != all.len() {
+            return None;
+        }
+        let bytes = lanes.iter().map(|v| f.ty(*v).bytes() as i64).sum();
+        (self.small || !crosses_what_was_stored(f, self.cfg, time.0, all[0], bytes)).then_some(all)
     }
     fn wide(&mut self, lanes: &[Value], span: Span, new: &mut Vec<InstId>) -> Value {
         let lanes = &self.bare(lanes)[..];

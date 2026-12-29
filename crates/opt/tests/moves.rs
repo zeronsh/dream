@@ -105,24 +105,28 @@ fn moving(r: &mut Rng) -> String {
 #[test]
 fn what_moves_side_by_side_arrives_unchanged() {
     let count = std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
-    let mut joined = 0;
+    let mut joined = [0; 2];
     for seed in 0..count {
         let text = moving(&mut Rng::new(seed));
         let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         verify::module(&m).unwrap();
-        let mut after = m.clone();
-        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[JOIN_MOVES]);
-        joined += (after.to_string().matches("store").count() < text.matches("store").count()) as u64;
         let f = m.find("f").unwrap();
-        for (far, a, b) in [(0, false, true), (1, true, false), (2, true, true), (3, false, false)] {
-            let run = |m| match Machine::new(m).call(f, &[Val::i64(far), Val::b1(a), Val::b1(b)]) {
-                Outcome::Returned(v) => v[0].w[0],
-                o => panic!("seed {seed}: {o:?}\n{text}"),
-            };
-            assert_eq!(run(&m), run(&after), "seed {seed}\n{text}\n{after}");
+        for small in [true, false] {
+            let mut after = m.clone();
+            optimize_with(&mut after, &Opts { verify: true, small, ..Opts::default() }, &[JOIN_MOVES]);
+            joined[small as usize] += (after.to_string().matches("store").count() < text.matches("store").count()) as u64;
+            for (far, a, b) in [(0, false, true), (1, true, false), (2, true, true), (3, false, false)] {
+                let run = |m| match Machine::new(m).call(f, &[Val::i64(far), Val::b1(a), Val::b1(b)]) {
+                    Outcome::Returned(v) => v[0].w[0],
+                    o => panic!("seed {seed}: {o:?}\n{text}"),
+                };
+                assert_eq!(run(&m), run(&after), "seed {seed}\n{text}\n{after}");
+            }
         }
     }
-    assert!(joined * 3 > count, "only {joined} of {count} programs have moves to join");
+    let [fast, small] = joined;
+    assert!(small * 3 > count, "only {small} of {count} programs have moves to join");
+    assert!(fast * 4 > count && fast < small, "{fast} of {count} programs have moves that are joined for speed, {small} for size");
 }
 
 const EXCHANGED: &str = "func @f(v0: ptr nonnull) -> i64 {
