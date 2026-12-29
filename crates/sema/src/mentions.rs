@@ -214,51 +214,6 @@ impl Mentions {
     pub fn ast_of(&self, by: By) -> u32 {
         by.strays_in().unwrap_or_else(|| self.nodes[by.node() as usize].ast)
     }
-
-    fn sees(&self, module: &str, asts: &[Sheet], sm: &SourceMap) -> BitSet {
-        let packages = &sm.packages;
-        let (root, below) = module.split_once('.').unwrap_or((module, ""));
-        let mut way: Vec<Symbol> = below.split('.').rev().filter(|part| !part.is_empty()).map(Symbol::intern).collect();
-        let last = way.first().copied();
-        match packages.number_of(module) {
-            Some(n) => way.extend(packages.names_for(n, root).map(Symbol::intern)),
-            None => way.push(Symbol::intern(root)),
-        }
-        let is_handed_on = way.iter().any(|n| self.handed_on.contains(n));
-        let mut has_way = BitSet::new(asts.len());
-        for name in &way {
-            let first = self.used.partition_point(|u| u.0 < *name);
-            self.used[first..].iter().take_while(|u| u.0 == *name).for_each(|u| _ = has_way.insert(u.1 as usize));
-        }
-        let mut seen = BitSet::new(asts.len());
-        let of_module = packages.number_of(module).map(|n| n as u32);
-        for (i, home) in asts.iter().map(|a| module_of(a, sm)).enumerate() {
-            let of_home = packages.number_of(home).map(|n| n as u32);
-            if self.with_macros.contains(&(i as u32)) {
-                seen.insert(i);
-                continue;
-            }
-            if !sees(sm, of_home, of_module) {
-                has_way.remove(i);
-                continue;
-            }
-            if home == module {
-                seen.insert(i);
-            }
-            if is_handed_on || module.strip_prefix(home).is_some_and(|rest| rest.starts_with('.')) {
-                has_way.insert(i);
-            }
-        }
-        let mut names = last.map_or(way, |last| vec![last]);
-        let mut done = 0;
-        while let Some(name) = names.get(done).copied() {
-            done += 1;
-            self.of(name).map(|by| self.ast_of(by) as usize).filter(|ast| has_way.contains(*ast)).for_each(|ast| _ = seen.insert(ast));
-            let others: Vec<Symbol> = self.renamed.iter().filter(|r| r.0 == name && !names.contains(&r.1)).map(|r| r.1).collect();
-            names.extend(others);
-        }
-        seen
-    }
 }
 
 fn sees(sm: &SourceMap, from: Option<u32>, to: Option<u32>) -> bool {
@@ -268,6 +223,10 @@ fn sees(sm: &SourceMap, from: Option<u32>, to: Option<u32>) -> bool {
 fn module_of<'s>(a: &Sheet, sm: &'s SourceMap) -> &'s str {
     let name = if a.file().is_none() { "main" } else { &sm.file(a.file()).module[..] };
     name.strip_suffix(PROOF).unwrap_or(name)
+}
+
+fn package_of(module: &str, sm: &SourceMap) -> Option<u32> {
+    sm.packages.number_of(module).map(|n| n as u32)
 }
 
 fn names_of_use(a: &Ast, u: UseTree, renamed: &mut Vec<(Symbol, Symbol)>) -> Vec<Symbol> {
@@ -289,40 +248,152 @@ pub enum Reach<'a> {
     Module(&'a str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum From {
+    Anywhere,
+    Package(Option<u32>),
+}
+
+struct Home<'a> {
+    module: &'a str,
+    package: Option<u32>,
+}
+
 pub struct Sight<'a> {
     mentions: &'a Mentions,
     asts: &'a [Sheet],
     sm: &'a SourceMap,
+    homes: Vec<Home<'a>>,
+    at: FxHashMap<&'a str, Vec<usize>>,
+    ways: FxHashMap<&'a str, Vec<Symbol>>,
     of: FxHashMap<&'a str, BitSet>,
+    left: FxHashMap<(Symbol, bool), Vec<(From, Vec<By>)>>,
 }
 impl<'a> Sight<'a> {
     pub fn new(mentions: &'a Mentions, asts: &'a [Sheet], sm: &'a SourceMap) -> Sight<'a> {
-        Sight { mentions, asts, sm, of: FxHashMap::default() }
+        let homes: Vec<Home> = asts.iter().map(|a| module_of(a, sm)).map(|module| Home { module, package: package_of(module, sm) }).collect();
+        let mut at: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (i, home) in homes.iter().enumerate() {
+            at.entry(home.module).or_default().push(i);
+        }
+        Sight { mentions, asts, sm, homes, at, ways: FxHashMap::default(), of: FxHashMap::default(), left: FxHashMap::default() }
     }
     pub fn module_of(&self, ast: usize, item: ItemId) -> Option<&'a str> {
-        let a = &self.asts[ast];
-        let is_known_by_name = matches!(a.items[item].kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro);
-        (!is_known_by_name).then(|| module_of(a, self.sm))
+        let is_known_by_name = matches!(self.asts[ast].items[item].kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro);
+        (!is_known_by_name).then(|| self.homes[ast].module)
     }
     pub fn package_of(&self, ast: usize) -> Option<u32> {
-        self.sm.packages.number_of(module_of(&self.asts[ast], self.sm)).map(|n| n as u32)
+        self.homes[ast].package
     }
     pub fn users(&mut self, name: Symbol, declared_in: Reach<'a>) -> Vec<By> {
-        let all = self.mentions.of(name);
+        let mentions = self.mentions;
+        let all = mentions.of(name);
         let module = match declared_in {
             Reach::Everywhere => return all.collect(),
             Reach::Package(of) => {
                 let is_meant = |by: &By| {
-                    let ast = self.mentions.ast_of(*by);
-                    by.is_named_elsewhere() || self.mentions.with_macros.contains(&ast) || sees(self.sm, self.package_of(ast as usize), of)
+                    let ast = mentions.ast_of(*by);
+                    by.is_named_elsewhere() || mentions.with_macros.contains(&ast) || sees(self.sm, self.package_of(ast as usize), of)
                 };
                 return all.filter(is_meant).collect();
             }
             Reach::Module(module) => module,
         };
-        let Sight { mentions, asts, sm, of } = self;
-        let seen = of.entry(module).or_insert_with(|| mentions.sees(module, asts, sm));
+        let seen = self.seen_by(module);
         all.filter(|by| by.is_named_elsewhere() || seen.contains(mentions.ast_of(*by) as usize)).collect()
+    }
+
+    pub fn new_users(&mut self, name: Symbol, declared_in: Reach<'a>, what: bool) -> Vec<By> {
+        let mut left = self.left.remove(&(name, what)).unwrap_or_else(|| self.users_by_package(name));
+        let mut found = vec![];
+        let sees = |from: From, to: Option<u32>| match from {
+            From::Anywhere => true,
+            From::Package(from) => sees(self.sm, from, to),
+        };
+        match declared_in {
+            Reach::Everywhere => left.drain(..).for_each(|(_, users)| found.extend(users)),
+            Reach::Package(of) => left.extract_if(.., |x| sees(x.0, of)).for_each(|(_, users)| found.extend(users)),
+            Reach::Module(module) => {
+                let (of, mentions) = (package_of(module, self.sm), self.mentions);
+                let mut near = left.iter_mut().filter(|x| sees(x.0, of)).peekable();
+                if near.peek().is_some() {
+                    let seen = self.seen_by(module);
+                    for (from, users) in near {
+                        found.extend(users.extract_if(.., |by| *from == From::Anywhere || seen.contains(mentions.ast_of(*by) as usize)));
+                    }
+                    left.retain(|x| !x.1.is_empty());
+                }
+            }
+        }
+        self.left.insert((name, what), left);
+        found
+    }
+
+    fn users_by_package(&self, name: Symbol) -> Vec<(From, Vec<By>)> {
+        let mut out: Vec<(From, Vec<By>)> = vec![];
+        for by in self.mentions.of(name) {
+            let ast = self.mentions.ast_of(by);
+            let is_open = by.is_named_elsewhere() || self.mentions.with_macros.contains(&ast);
+            let from = if is_open { From::Anywhere } else { From::Package(self.package_of(ast as usize)) };
+            match out.iter_mut().find(|x| x.0 == from) {
+                Some((_, users)) => users.push(by),
+                None => out.push((from, vec![by])),
+            }
+        }
+        out
+    }
+
+    fn seen_by(&mut self, module: &'a str) -> &BitSet {
+        if !self.of.contains_key(module) {
+            let seen = self.find_seen_by(module);
+            self.of.insert(module, seen);
+        }
+        &self.of[module]
+    }
+
+    fn find_seen_by(&mut self, module: &'a str) -> BitSet {
+        let Sight { mentions, asts, sm, homes, at, ways, .. } = self;
+        let packages = &sm.packages;
+        let (root, below) = module.split_once('.').unwrap_or((module, ""));
+        let mut way: Vec<Symbol> = below.split('.').rev().filter(|part| !part.is_empty()).map(Symbol::intern).collect();
+        let last = way.first().copied();
+        way.extend(ways.entry(root).or_insert_with(|| match packages.number_of(root) {
+            Some(n) => packages.names_for(n, root).map(Symbol::intern).collect(),
+            None => vec![Symbol::intern(root)],
+        }).iter().copied());
+        let of_module = package_of(module, sm);
+        let is_open = |i: usize| mentions.with_macros.contains(&(i as u32));
+        let may_see = |i: &usize| !is_open(*i) && sees(sm, homes[*i].package, of_module);
+        let of = |module: &str| at.get(module).into_iter().flatten().copied().filter(may_see);
+        let mut has_way = BitSet::new(asts.len());
+        for name in &way {
+            let first = mentions.used.partition_point(|u| u.0 < *name);
+            let users = mentions.used[first..].iter().take_while(|u| u.0 == *name).map(|u| u.1 as usize);
+            users.filter(|i| is_open(*i) || may_see(i)).for_each(|i| _ = has_way.insert(i));
+        }
+        if way.iter().any(|n| mentions.handed_on.contains(n)) {
+            (0..asts.len()).filter(may_see).for_each(|i| _ = has_way.insert(i));
+        }
+        let mut outer = module;
+        while let Some((around, _)) = outer.rsplit_once('.') {
+            of(around).for_each(|i| _ = has_way.insert(i));
+            outer = around;
+        }
+        let mut seen = BitSet::new(asts.len());
+        mentions.with_macros.iter().map(|i| *i as usize).chain(of(module)).for_each(|i| _ = seen.insert(i));
+        let mut names = last.map_or(way, |last| vec![last]);
+        let mut done = 0;
+        while let Some(name) = names.get(done).copied() {
+            done += 1;
+            mentions.of(name).map(|by| mentions.ast_of(by) as usize).filter(|ast| has_way.contains(*ast)).for_each(|ast| _ = seen.insert(ast));
+            let first = mentions.renamed.partition_point(|r| r.0 < name);
+            for (_, other) in mentions.renamed[first..].iter().take_while(|r| r.0 == name) {
+                if !names.contains(other) {
+                    names.push(*other);
+                }
+            }
+        }
+        seen
     }
 }
 
@@ -335,12 +406,32 @@ pub fn aliases(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
     }
 }
 
-pub fn names_behind(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
-    if u.braced {
-        a.uses[u.children].iter().for_each(|c| names_behind(a, c, out));
-    } else {
-        out.extend(a.idents[u.path].last().map(|i| plain(i.sym)));
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Import {
+    pub path: Vec<Symbol>,
+    pub alias: Option<Symbol>,
+    is_pub: bool,
+}
+impl Import {
+    pub fn names(&self, s: Symbol) -> bool {
+        self.path.contains(&s) || self.alias.is_some_and(|a| plain(a) == s)
     }
+}
+
+pub fn imports_of(a: &Ast, u: &UseTree, is_pub: bool) -> Vec<Import> {
+    fn below(a: &Ast, u: &UseTree, way: &[Symbol], is_pub: bool, out: &mut Vec<Import>) {
+        let mut path = way.to_vec();
+        path.extend(a.idents[u.path].iter().map(|i| plain(i.sym)));
+        if u.braced {
+            return a.uses[u.children].iter().for_each(|c| below(a, c, &path, is_pub, out));
+        }
+        let mut alias = vec![];
+        aliases(a, u, &mut alias);
+        out.push(Import { path, alias: alias.pop(), is_pub });
+    }
+    let mut out = vec![];
+    below(a, u, &[], is_pub, &mut out);
+    out
 }
 
 fn renamings(a: &Ast, u: &UseTree, out: &mut FxHashSet<Symbol>) {
@@ -363,6 +454,8 @@ impl Known {
         all.all.dedup();
         all.used.sort_unstable();
         all.used.dedup();
+        all.renamed.sort_unstable();
+        all.renamed.dedup();
         s.mentions = all;
     }
 

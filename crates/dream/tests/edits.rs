@@ -524,6 +524,50 @@ fn edit_names(r: &mut Rng, sources: &mut Sources) {
     }
 }
 
+fn edit_imports(r: &mut Rng, sources: &mut Sources) {
+    let is_import = |l: &str| l.trim_start_matches("pub ").starts_with("use ");
+    let with_some: Vec<usize> = (0..sources.len()).filter(|i| sources[*i].1.lines().any(is_import)).collect();
+    if with_some.is_empty() || r.chance(45) {
+        return edit_names(r, sources);
+    }
+    let everywhere: Vec<String> = sources.iter().flat_map(|s| declared_names(&s.1)).map(str::to_owned).collect();
+    let file = with_some[r.below(with_some.len())];
+    let mut lines: Vec<String> = sources[file].1.lines().map(str::to_owned).collect();
+    let places: Vec<usize> = (0..lines.len()).filter(|i| is_import(&lines[*i])).collect();
+    let at = places[r.below(places.len())];
+    let line = lines[at].clone();
+    let list = line.split_once(".{").and_then(|(path, rest)| Some((path.to_owned(), rest.strip_suffix('}')?.split(", ").map(str::to_owned).collect::<Vec<_>>())));
+    let whole = |path: &str, names: &[String]| format!("{path}.{{{}}}", names.join(", "));
+    match (r.below(8), list) {
+        (0 | 1, Some((path, mut names))) if !everywhere.is_empty() => {
+            names.insert(r.below(names.len() + 1), everywhere[r.below(everywhere.len())].clone());
+            lines[at] = whole(&path, &names);
+        }
+        (2, Some((path, mut names))) if names.len() > 1 => {
+            names.remove(r.below(names.len()));
+            lines[at] = whole(&path, &names);
+        }
+        (3, Some((path, mut names))) => {
+            names.rotate_left(1);
+            lines[at] = whole(&path, &names);
+        }
+        (4, Some((path, names))) => _ = lines.splice(at..=at, names.iter().map(|n| format!("{path}.{n}"))),
+        (0..5, None) => {
+            if let Some((path, name)) = line.rsplit_once('.').filter(|(_, name)| !name.contains(" as ")) {
+                let more = if everywhere.is_empty() || r.chance(50) { "self".to_owned() } else { everywhere[r.below(everywhere.len())].clone() };
+                lines[at] = whole(path, &[name.to_owned(), more]);
+            }
+        }
+        (5, _) => lines[at] = line.strip_prefix("pub ").map_or_else(|| format!("pub {line}"), str::to_owned),
+        (6, _) => _ = lines.remove(at),
+        _ => {
+            let line = lines.remove(at);
+            lines.insert(places[r.below(places.len())].min(lines.len()), line);
+        }
+    }
+    sources[file].1 = lines.join("\n") + "\n";
+}
+
 fn module_of(file: &str) -> String {
     file.trim_end_matches(".dream").replace('/', ".")
 }
@@ -1677,6 +1721,88 @@ fn a_name_that_other_modules_have_too_is_looked_for_only_where_it_can_be_meant()
     };
     of_modules(modules_with_the_same_names(true), "names-looked-for");
     of_modules(packages_with_the_same_names(), "names-looked-for-in-packages");
+}
+
+#[test]
+fn builds_after_edits_of_what_modules_import_equal_clean_builds() {
+    campaign("edits-imports", 24, 16, &ITEM_MODES, edit_imports, |i| modules_with_the_same_names(i % 3 == 0));
+    let in_modules = |r: &mut Rng, sources: &mut Sources| {
+        let (mut modules, others): (Sources, Sources) = std::mem::take(sources).into_iter().partition(|s| s.0.ends_with(".dream"));
+        edit_imports(r, &mut modules);
+        modules.extend(others);
+        *sources = modules;
+    };
+    campaign("edits-imports-packages", 16, 12, &ITEM_MODES, in_modules, |_| packages_with_the_same_names());
+}
+
+#[test]
+fn a_folder_that_appears_beside_a_module_is_noticed() {
+    let one = "pub fn two() -> u32 { 2 }\npub fn three() -> u32 { 3 }\n";
+    let main = "use one.{two, three}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{two()} {three()}\")\n}\n";
+    let before: Sources = vec![("main.dream".into(), main.into()), ("one.dream".into(), one.into())];
+    let more = |file: &str, text: &str| before.iter().cloned().chain([(file.to_owned(), text.to_owned())]).collect::<Sources>();
+    let dir = fresh("edits-folder-appears");
+    for (i, after) in [more("one/two.dream", "pub fn four() -> u32 { 4 }\n"), more("one/three.dream", "pub fn wrong() -> u32 { \"\" }\n"), more("one.proof.dream", "law small {\n    any n: u32\n    n > 7\n}\n"), more("main/two.dream", "")].into_iter().enumerate() {
+        for how in MODES {
+            for (step, sources) in [&before, &before, &after, &after, &before].into_iter().enumerate() {
+                save(&dir, sources);
+                for folder in ["one", "main"].map(|f| dir.join(f)).iter().filter(|_| sources.len() == before.len()) {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+                assert!(reused == clean, "{i}, {how:?}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                wait_for_new_states(&dir);
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
+fn a_name_that_changes_leaves_the_others_of_its_import_alone() {
+    const MODULES: usize = 12;
+    let shapes = "pub struct Shape { pub w: u32, pub h: u32 }\n\npub fn area(s: Shape) -> u32 { s.w *% s.h }\n\npub fn mix(a: u32) -> u32 { a ^ 7 }\n\npub fn unused(a: u32) -> u32 { a / 3 }\n";
+    let module = |i: usize| {
+        let before = if i == 0 { String::new() } else { format!("use part{}.{{Holder{}, held{}}}\n", i - 1, i - 1, i - 1) };
+        let inner = if i == 0 { String::new() } else { format!(", pub inner: Holder{}", i - 1) };
+        let made = if i == 0 { String::new() } else { format!(", inner: held{}(n)", i - 1) };
+        format!("use shapes.{{Shape, area, mix}}\n{before}\npub struct Holder{i} {{ pub shape: Shape{inner} }}\n\npub fn held{i}(n: u32) -> Holder{i} {{ Holder{i} {{ shape: Shape {{ w: n, h: {i} }}{made} }} }}\n\npub fn sum{i}(h: Holder{i}) -> u32 {{ area(h.shape) +% {i} }}\n\npub fn mixed{i}(n: u32) -> u32 {{ {} }}\n", if i % 4 == 0 { "mix(n)" } else { "n / 2" })
+    };
+    let main = format!("{}\nfn main()\n    needs Out\n{{\n{}}}\n", (0..MODULES).map(|i| format!("use part{i}.{{held{i}, sum{i}, mixed{i}}}\n")).collect::<String>(), (0..MODULES).map(|i| format!("    Out.println(\"{{sum{i}(held{i}(2))}} {{mixed{i}(3)}}\")\n")).collect::<String>());
+    let whole: Sources = [("main.dream".to_owned(), main), ("shapes.dream".to_owned(), shapes.to_owned())].into_iter().chain((0..MODULES).map(|i| (format!("part{i}.dream"), module(i)))).collect();
+    let with = |from: &str, to: &str| -> Sources { whole.iter().map(|(file, text)| (file.clone(), text.replace(from, to))).collect() };
+    let edits = [
+        ("a parameter more", with("fn mix(a: u32)", "fn mix(a: u32, b: u32)").into_iter().map(|(file, text)| (file, text.replace("a ^ 7", "a ^ b").replace("mix(n)", "mix(n, 3)"))).collect(), 1 + MODULES / 4),
+        ("a name more in one list", with("mix}\nuse part4.{Holder4,", "mix, unused}\nuse part4.{Holder4,").into_iter().map(|(file, text)| (file, text.replace("fn mixed5(n: u32) -> u32 { n / 2 }", "fn mixed5(n: u32) -> u32 { unused(n) }"))).collect(), 1),
+        ("a name less in one list", with("{Shape, area, mix}\nuse part4.{Holder4,", "{Shape, area}\nuse part4.{Holder4,"), 1),
+        ("a list in another order", with("{Shape, area, mix}", "{mix, area, Shape}"), 0),
+    ];
+    let check = |dir: &Path, sources: &Sources| {
+        save(dir, sources);
+        let out = command(&COMPILER, dir, &["check", "--time", "main.dream"]).output().unwrap();
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{said}");
+        wait_for_new_states(dir);
+        said.lines().filter(|l| l.starts_with("check ")).filter_map(|l| l.split(" bodies").next()?.split_whitespace().last()?.parse::<usize>().ok()).sum::<usize>()
+    };
+    let edits: Vec<(&str, Sources, usize)> = edits.into();
+    for (what, edited, most) in &edits {
+        assert!(*edited != whole, "{what}");
+        let dir = fresh("edits-one-name-of-an-import");
+        let all = check(&dir, &whole);
+        let again = check(&dir, edited);
+        assert!(all > 3 * MODULES && again <= *most, "{what}: {all} bodies at first, {again} after the edit");
+        for how in MODES {
+            save(&dir, &whole);
+            build(&dir, how, "--cache=store", "program");
+            wait_for_new_states(&dir);
+            save(&dir, edited);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+        remove(&dir);
+    }
 }
 
 #[test]

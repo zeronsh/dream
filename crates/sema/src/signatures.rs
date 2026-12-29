@@ -34,20 +34,21 @@ pub(crate) fn renewed(cx: &Cx, r: &Rewritten) -> Option<FnSig> {
 }
 
 pub(crate) fn with_users(known: &Known, asts: &[Sheet], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId]) -> Option<Vec<Rewritten>> {
-    let mut sight = Sight::new(&known.0.mentions, asts, sm);
+    let mut sight = None;
+    let mut users = |d: DefId, all: bool| known.users(sight.get_or_insert_with(|| Sight::new(&known.0.mentions, asts, sm)), d, all);
     let mut all = bodies.to_vec();
     let as_it_was = |d: DefId| Rewritten { def: d, ast: known.0.src[d].ast as usize, item: known.0.src[d].item, header: false };
     for r in bodies.iter().filter(|r| r.header) {
         if !may_change(&known.0.p, r.def) {
             return None;
         }
-        for user in known.users(&mut sight, r.def, false)? {
+        for user in users(r.def, false)? {
             all.push(as_it_was(user));
         }
     }
     for d in left_out {
         all.push(as_it_was(*d));
-        all.extend(known.users(&mut sight, *d, true)?.into_iter().map(as_it_was));
+        all.extend(users(*d, true)?.into_iter().map(as_it_was));
     }
     let mut seen = dream_base::FxHashSet::default();
     all.retain(|r| seen.insert(r.def));
