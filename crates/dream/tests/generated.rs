@@ -324,7 +324,13 @@ fn a_closure_without_a_name_gives_back_once() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_value_is_there_wherever_it_came_from_and_went() {
-    part_of_a_table("every_flow", 40);
+    part_of_a_table("every_flow", 80);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_filled_shows_only_what_lives_as_long() {
+    part_of_a_table("every_holder", 60);
 }
 
 #[cfg(target_os = "linux")]

@@ -259,6 +259,7 @@ def ask(*args):
 
 
 NO_PROGRAM = "^$"
+ACCEPTS = {}
 FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT", "right, not expected")
 
 
@@ -273,11 +274,11 @@ def is_fine(c):
 def judged(first, left):
     path, found = KEEP / f"shows_{first}.dream", []
     head = HEAD + ("" if "fn one()" in HEAD else "@noinline fn one() -> usize { 1 }\n")
-    above = head.count("\n") + 1
+    above, more = head.count("\n") + 1, ACCEPTS.get(left[0][-1], [])
     while left:
         lines = [line(i, c) for i, c in enumerate(left)]
         path.write_text(head + "\n".join(lines) + "\n")
-        said = ask("check", "--no-cache", "--leaks", str(path))
+        said = ask("check", "--no-cache", "--leaks", *more, str(path))
         errors = re.findall(r"(?m)^(\S+?):(\d+):\d+: error (.*)", said)
         if not errors:
             break
@@ -299,7 +300,7 @@ def judged(first, left):
             named |= {int(line) - above for line in re.findall(r"(\d+):\d+", part)}
     ends = {}
     for mode in [m for m in MODES if m != "--interp" or left[0][-1] != "Cores"]:
-        said = ask("test", mode, "--no-cache", str(path))
+        said = ask("test", mode, "--no-cache", *more, str(path))
         if not re.search(r"\d+ passed", said):
             if len(left) == 1:
                 return found + [("WRONG", left[0], f"{mode} {path} {said[-500:]}")]

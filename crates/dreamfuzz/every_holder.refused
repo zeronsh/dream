@@ -1,0 +1,601 @@
+a closure in a struct | a cell | a new cell
+a closure in a struct | a cell | a view
+a closure in a struct | a cell | a view in a set list of pairs
+a closure in a struct | a cell | a view in a struct
+a closure in a struct | a cell | a view of an array
+a closure in a struct | a lock in a list | a map
+a closure in a struct | a lock in a list | a new list
+a closure in a struct | a lock in a list | a new text
+a closure in a struct | a lock in a pair | a map
+a closure in a struct | a lock in a pair | a new list
+a closure in a struct | a lock in a pair | a new text
+a closure in a struct | a lock in a struct | a map
+a closure in a struct | a lock in a struct | a new list
+a closure in a struct | a lock in a struct | a new text
+a closure in a struct | a lock | a map
+a closure in a struct | a lock | a new list
+a closure in a struct | a lock | a new text
+a closure in a struct, by a function | a cell | a new cell
+a closure in a struct, by a function | a cell | a view
+a closure in a struct, by a function | a cell | a view in a set list of pairs
+a closure in a struct, by a function | a cell | a view in a struct
+a closure in a struct, by a function | a cell | a view of an array
+a closure in a struct, by a function | a lock in a list | a map
+a closure in a struct, by a function | a lock in a list | a new list
+a closure in a struct, by a function | a lock in a list | a new text
+a closure in a struct, by a function | a lock in a pair | a map
+a closure in a struct, by a function | a lock in a pair | a new text
+a closure in a struct, by a function | a lock in a struct | a new list
+a closure in a struct, by a function | a lock in a struct | a new text
+a closure in a struct, by a function | a lock | a new list
+a closure with a type | a cell | a new cell
+a closure with a type | a cell | a view
+a closure with a type | a cell | a view in a set list of pairs
+a closure with a type | a cell | a view in a struct
+a closure with a type | a cell | a view of an array
+a closure with a type | a channel | a closure over a view
+a closure with a type | a channel | a closure that owns
+a closure with a type | a channel | a list of views
+a closure with a type | a channel | a map
+a closure with a type | a channel | a new list
+a closure with a type | a channel | a new text
+a closure with a type | a channel | a view
+a closure with a type | a channel | a view and an owner
+a closure with a type | a channel | a view behind any
+a closure with a type | a channel | a view in a set list of pairs
+a closure with a type | a channel | a view in a struct
+a closure with a type | a channel | a view of an array
+a closure with a type | a lock in a list | a map
+a closure with a type | a lock in a list | a new list
+a closure with a type | a lock in a list | a new text
+a closure with a type | a lock in a pair | a map
+a closure with a type | a lock in a pair | a new list
+a closure with a type | a lock in a pair | a new text
+a closure with a type | a lock in a struct | a map
+a closure with a type | a lock in a struct | a new list
+a closure with a type | a lock in a struct | a new text
+a closure with a type | a lock | a map
+a closure with a type | a lock | a new list
+a closure with a type | a lock | a new text
+a closure with a type | a struct | a closure over a view
+a closure with a type | a struct | a closure that owns
+a closure with a type | a struct | a list of views
+a closure with a type | a struct | a map
+a closure with a type | a struct | a new list
+a closure with a type | a struct | a new text
+a closure with a type | a struct | a view and an owner
+a closure with a type | a struct | a view behind any
+a closure with a type | an option | a closure over a view
+a closure with a type | an option | a closure that owns
+a closure with a type | an option | a list of views
+a closure with a type | an option | a map
+a closure with a type | an option | a new list
+a closure with a type | an option | a new text
+a closure with a type | an option | a view and an owner
+a closure with a type | an option | a view behind any
+a field by a trait | a cell | a view
+a field by a trait | a cell | a view in a set list of pairs
+a field by a trait | a cell | a view in a struct
+a field by a trait | a cell | a view of an array
+a field by a trait | a channel | a closure over a view
+a field by a trait | a channel | a closure that owns
+a field by a trait | a channel | a list of views
+a field by a trait | a channel | a map
+a field by a trait | a channel | a new list
+a field by a trait | a channel | a new text
+a field by a trait | a channel | a view
+a field by a trait | a channel | a view and an owner
+a field by a trait | a channel | a view behind any
+a field by a trait | a channel | a view in a set list of pairs
+a field by a trait | a channel | a view in a struct
+a field by a trait | a channel | a view of an array
+a field by a trait | a lock in a list | a map
+a field by a trait | a lock in a list | a new list
+a field by a trait | a lock in a list | a new text
+a field by a trait | a lock in a pair | a map
+a field by a trait | a lock in a pair | a new list
+a field by a trait | a lock in a pair | a new text
+a field by a trait | a lock in a struct | a map
+a field by a trait | a lock in a struct | a new list
+a field by a trait | a lock in a struct | a new text
+a field by a trait | a lock | a map
+a field by a trait | a lock | a new list
+a field by a trait | a lock | a new text
+a field by a trait, open | a cell | a view
+a field by a trait, open | a cell | a view in a set list of pairs
+a field by a trait, open | a cell | a view in a struct
+a field by a trait, open | a cell | a view of an array
+a field by a trait, open | a channel | a closure over a view
+a field by a trait, open | a channel | a list of views
+a field by a trait, open | a channel | a view
+a field by a trait, open | a channel | a view and an owner
+a field by a trait, open | a channel | a view behind any
+a field by a trait, open | a channel | a view in a set list of pairs
+a field by a trait, open | a channel | a view in a struct
+a field by a trait, open | a channel | a view of an array
+a field by any | a cell | a view
+a field by any | a cell | a view in a set list of pairs
+a field by any | a cell | a view in a struct
+a field by any | a cell | a view of an array
+a field by any | a channel | a closure over a view
+a field by any | a channel | a list of views
+a field by any | a channel | a map
+a field by any | a channel | a new list
+a field by any | a channel | a new text
+a field by any | a channel | a view
+a field by any | a channel | a view and an owner
+a field by any | a channel | a view behind any
+a field by any | a channel | a view in a set list of pairs
+a field by any | a channel | a view in a struct
+a field by any | a channel | a view of an array
+a field by any | a lock in a list | a map
+a field by any | a lock in a list | a new list
+a field by any | a lock in a list | a new text
+a field by any | a lock in a pair | a map
+a field by any | a lock in a pair | a new list
+a field by any | a lock in a pair | a new text
+a field by any | a lock in a struct | a map
+a field by any | a lock in a struct | a new list
+a field by any | a lock in a struct | a new text
+a field by any | a lock | a map
+a field by any | a lock | a new list
+a field by any | a lock | a new text
+a field by any, open | a cell | a view
+a field by any, open | a cell | a view in a set list of pairs
+a field by any, open | a cell | a view in a struct
+a field by any, open | a cell | a view of an array
+a field by any, open | a channel | a closure over a view
+a field by any, open | a channel | a list of views
+a field by any, open | a channel | a map
+a field by any, open | a channel | a new list
+a field by any, open | a channel | a new text
+a field by any, open | a channel | a view
+a field by any, open | a channel | a view and an owner
+a field by any, open | a channel | a view behind any
+a field by any, open | a channel | a view in a set list of pairs
+a field by any, open | a channel | a view in a struct
+a field by any, open | a channel | a view of an array
+a field by any, open | a lock in a list | a map
+a field by any, open | a lock in a list | a new list
+a field by any, open | a lock in a list | a new text
+a field by any, open | a lock in a pair | a map
+a field by any, open | a lock in a pair | a new list
+a field by any, open | a lock in a pair | a new text
+a field by any, open | a lock in a struct | a map
+a field by any, open | a lock in a struct | a new list
+a field by any, open | a lock in a struct | a new text
+a field by any, open | a lock | a map
+a field by any, open | a lock | a new list
+a field by any, open | a lock | a new text
+a generic function far away | a cell | a view
+a generic function far away | a cell | a view in a set list of pairs
+a generic function far away | a cell | a view in a struct
+a generic function far away | a cell | a view of an array
+a generic function far away | a channel | a closure over a view
+a generic function far away | a channel | a list of views
+a generic function far away | a channel | a view
+a generic function far away | a channel | a view and an owner
+a generic function far away | a channel | a view behind any
+a generic function far away | a channel | a view in a set list of pairs
+a generic function far away | a channel | a view in a struct
+a generic function far away | a channel | a view of an array
+a generic function that shows it | a cell | a view
+a generic function that shows it | a cell | a view in a set list of pairs
+a generic function that shows it | a cell | a view in a struct
+a generic function that shows it | a cell | a view of an array
+a generic function that shows it | a channel | a closure over a view
+a generic function that shows it | a channel | a list of views
+a generic function that shows it | a channel | a view
+a generic function that shows it | a channel | a view and an owner
+a generic function that shows it | a channel | a view behind any
+a generic function that shows it | a channel | a view in a set list of pairs
+a generic function that shows it | a channel | a view in a struct
+a generic function that shows it | a channel | a view of an array
+a generic function that shows it | a lock in a list | a map
+a generic function that shows it | a lock in a list | a new list
+a generic function that shows it | a lock in a list | a new text
+a generic function that shows it | a lock in a pair | a map
+a generic function that shows it | a lock in a pair | a new list
+a generic function that shows it | a lock in a pair | a new text
+a generic function that shows it | a lock in a struct | a map
+a generic function that shows it | a lock in a struct | a new list
+a generic function that shows it | a lock in a struct | a new text
+a generic function that shows it | a lock | a map
+a generic function that shows it | a lock | a new list
+a generic function that shows it | a lock | a new text
+a generic function with a named closure | a cell | a new cell
+a generic function with a named closure | a cell | a view
+a generic function with a named closure | a cell | a view in a set list of pairs
+a generic function with a named closure | a cell | a view in a struct
+a generic function with a named closure | a cell | a view of an array
+a generic function with a named closure | a channel | a closure over a view
+a generic function with a named closure | a channel | a closure that owns
+a generic function with a named closure | a channel | a list of views
+a generic function with a named closure | a channel | a map
+a generic function with a named closure | a channel | a new list
+a generic function with a named closure | a channel | a new text
+a generic function with a named closure | a channel | a view
+a generic function with a named closure | a channel | a view and an owner
+a generic function with a named closure | a channel | a view behind any
+a generic function with a named closure | a channel | a view in a set list of pairs
+a generic function with a named closure | a channel | a view in a struct
+a generic function with a named closure | a channel | a view of an array
+a generic function with a named closure | a lock in a list | a map
+a generic function with a named closure | a lock in a list | a new list
+a generic function with a named closure | a lock in a list | a new text
+a generic function with a named closure | a lock in a pair | a map
+a generic function with a named closure | a lock in a pair | a new list
+a generic function with a named closure | a lock in a pair | a new text
+a generic function with a named closure | a lock in a struct | a map
+a generic function with a named closure | a lock in a struct | a new list
+a generic function with a named closure | a lock in a struct | a new text
+a generic function with a named closure | a lock | a map
+a generic function with a named closure | a lock | a new list
+a generic function with a named closure | a lock | a new text
+a generic function | a cell | a view
+a generic function | a cell | a view in a set list of pairs
+a generic function | a cell | a view in a struct
+a generic function | a cell | a view of an array
+a generic function | a channel | a closure over a view
+a generic function | a channel | a list of views
+a generic function | a channel | a view
+a generic function | a channel | a view and an owner
+a generic function | a channel | a view behind any
+a generic function | a channel | a view in a set list of pairs
+a generic function | a channel | a view in a struct
+a generic function | a channel | a view of an array
+a method of a trait | a cell | a view
+a method of a trait | a cell | a view in a set list of pairs
+a method of a trait | a cell | a view in a struct
+a method of a trait | a cell | a view of an array
+a method of a trait | a channel | a closure over a view
+a method of a trait | a channel | a closure that owns
+a method of a trait | a channel | a list of views
+a method of a trait | a channel | a map
+a method of a trait | a channel | a new list
+a method of a trait | a channel | a new text
+a method of a trait | a channel | a view
+a method of a trait | a channel | a view and an owner
+a method of a trait | a channel | a view behind any
+a method of a trait | a channel | a view in a set list of pairs
+a method of a trait | a channel | a view in a struct
+a method of a trait | a channel | a view of an array
+a method of a trait | a lock in a list | a map
+a method of a trait | a lock in a list | a new list
+a method of a trait | a lock in a list | a new text
+a method of a trait | a lock in a pair | a map
+a method of a trait | a lock in a pair | a new list
+a method of a trait | a lock in a pair | a new text
+a method of a trait | a lock in a struct | a map
+a method of a trait | a lock in a struct | a new list
+a method of a trait | a lock in a struct | a new text
+a method of a trait | a lock | a map
+a method of a trait | a lock | a new list
+a method of a trait | a lock | a new text
+a pair with T | a cell | a view
+a pair with T | a cell | a view in a set list of pairs
+a pair with T | a cell | a view in a struct
+a pair with T | a cell | a view of an array
+a pair with T | a channel | a closure over a view
+a pair with T | a channel | a list of views
+a pair with T | a channel | a view
+a pair with T | a channel | a view and an owner
+a pair with T | a channel | a view behind any
+a pair with T | a channel | a view in a set list of pairs
+a pair with T | a channel | a view in a struct
+a pair with T | a channel | a view of an array
+a service that has it | a cell | a new cell
+a service that has it | a cell | a view
+a service that has it | a cell | a view in a set list of pairs
+a service that has it | a cell | a view in a struct
+a service that has it | a cell | a view of an array
+a service that has it | a channel | a closure over a view
+a service that has it | a channel | a closure that owns
+a service that has it | a channel | a list of views
+a service that has it | a channel | a map
+a service that has it | a channel | a new cell
+a service that has it | a channel | a new list
+a service that has it | a channel | a new text
+a service that has it | a channel | a view
+a service that has it | a channel | a view and an owner
+a service that has it | a channel | a view behind any
+a service that has it | a channel | a view in a set list of pairs
+a service that has it | a channel | a view in a struct
+a service that has it | a channel | a view of an array
+a service that has it | a list | a closure over a view
+a service that has it | a list | a closure that owns
+a service that has it | a list | a list of views
+a service that has it | a list | a map
+a service that has it | a list | a new cell
+a service that has it | a list | a new list
+a service that has it | a list | a new text
+a service that has it | a list | a view
+a service that has it | a list | a view and an owner
+a service that has it | a list | a view behind any
+a service that has it | a list | a view in a set list of pairs
+a service that has it | a list | a view in a struct
+a service that has it | a list | a view of an array
+a service that has it | a lock in a list | a map
+a service that has it | a lock in a list | a new list
+a service that has it | a lock in a list | a new text
+a service that has it | a lock in a pair | a map
+a service that has it | a lock in a pair | a new list
+a service that has it | a lock in a pair | a new text
+a service that has it | a lock in a struct | a map
+a service that has it | a lock in a struct | a new list
+a service that has it | a lock in a struct | a new text
+a service that has it | a lock | a map
+a service that has it | a lock | a new list
+a service that has it | a lock | a new text
+a service that has it | a map | a closure over a view
+a service that has it | a map | a closure that owns
+a service that has it | a map | a list of views
+a service that has it | a map | a map
+a service that has it | a map | a new cell
+a service that has it | a map | a new list
+a service that has it | a map | a new text
+a service that has it | a map | a view
+a service that has it | a map | a view and an owner
+a service that has it | a map | a view behind any
+a service that has it | a map | a view in a set list of pairs
+a service that has it | a map | a view in a struct
+a service that has it | a map | a view of an array
+a service that has it | a struct | a closure over a view
+a service that has it | a struct | a closure that owns
+a service that has it | a struct | a list of views
+a service that has it | a struct | a map
+a service that has it | a struct | a new cell
+a service that has it | a struct | a new list
+a service that has it | a struct | a new text
+a service that has it | a struct | a view
+a service that has it | a struct | a view and an owner
+a service that has it | a struct | a view behind any
+a service that has it | a struct | a view in a set list of pairs
+a service that has it | a struct | a view in a struct
+a service that has it | a struct | a view of an array
+a service that has it | an option | a closure over a view
+a service that has it | an option | a closure that owns
+a service that has it | an option | a list of views
+a service that has it | an option | a map
+a service that has it | an option | a new cell
+a service that has it | an option | a new list
+a service that has it | an option | a new text
+a service that has it | an option | a view
+a service that has it | an option | a view and an owner
+a service that has it | an option | a view behind any
+a service that has it | an option | a view in a set list of pairs
+a service that has it | an option | a view in a struct
+a service that has it | an option | a view of an array
+a service that is given it | a cell | a new cell
+a service that is given it | a cell | a view
+a service that is given it | a cell | a view in a set list of pairs
+a service that is given it | a cell | a view in a struct
+a service that is given it | a cell | a view of an array
+a service that is given it | a channel | a closure over a view
+a service that is given it | a channel | a closure that owns
+a service that is given it | a channel | a list of views
+a service that is given it | a channel | a map
+a service that is given it | a channel | a new list
+a service that is given it | a channel | a new text
+a service that is given it | a channel | a view
+a service that is given it | a channel | a view and an owner
+a service that is given it | a channel | a view behind any
+a service that is given it | a channel | a view in a set list of pairs
+a service that is given it | a channel | a view in a struct
+a service that is given it | a channel | a view of an array
+a service that is given it | a lock in a list | a map
+a service that is given it | a lock in a list | a new list
+a service that is given it | a lock in a list | a new text
+a service that is given it | a lock in a pair | a map
+a service that is given it | a lock in a pair | a new list
+a service that is given it | a lock in a pair | a new text
+a service that is given it | a lock in a struct | a map
+a service that is given it | a lock in a struct | a new list
+a service that is given it | a lock in a struct | a new text
+a service that is given it | a lock | a map
+a service that is given it | a lock | a new list
+a service that is given it | a lock | a new text
+a slice of T | a cell | a view
+a slice of T | a cell | a view in a set list of pairs
+a slice of T | a cell | a view in a struct
+a slice of T | a cell | a view of an array
+a slice of T | a channel | a closure over a view
+a slice of T | a channel | a list of views
+a slice of T | a channel | a view
+a slice of T | a channel | a view and an owner
+a slice of T | a channel | a view behind any
+a slice of T | a channel | a view in a set list of pairs
+a slice of T | a channel | a view in a struct
+a slice of T | a channel | a view of an array
+a task | a cell | a view
+a task | a cell | a view in a set list of pairs
+a task | a cell | a view in a struct
+a task | a cell | a view of an array
+a task | a channel | a closure over a view
+a task | a channel | a list of views
+a task | a channel | a view
+a task | a channel | a view and an owner
+a task | a channel | a view behind any
+a task | a channel | a view in a set list of pairs
+a task | a channel | a view in a struct
+a task | a channel | a view of an array
+an associated type | a cell | a view
+an associated type | a cell | a view in a set list of pairs
+an associated type | a cell | a view in a struct
+an associated type | a cell | a view of an array
+an associated type | a channel | a closure over a view
+an associated type | a channel | a closure that owns
+an associated type | a channel | a list of views
+an associated type | a channel | a map
+an associated type | a channel | a new list
+an associated type | a channel | a new text
+an associated type | a channel | a view
+an associated type | a channel | a view and an owner
+an associated type | a channel | a view behind any
+an associated type | a channel | a view in a set list of pairs
+an associated type | a channel | a view in a struct
+an associated type | a channel | a view of an array
+an associated type | a lock in a list | a map
+an associated type | a lock in a list | a new list
+an associated type | a lock in a list | a new text
+an associated type | a lock in a pair | a map
+an associated type | a lock in a pair | a new list
+an associated type | a lock in a pair | a new text
+an associated type | a lock in a struct | a map
+an associated type | a lock in a struct | a new list
+an associated type | a lock in a struct | a new text
+an associated type | a lock | a map
+an associated type | a lock | a new list
+an associated type | a lock | a new text
+an associated type, open | a cell | a view
+an associated type, open | a cell | a view in a set list of pairs
+an associated type, open | a cell | a view in a struct
+an associated type, open | a cell | a view of an array
+an associated type, open | a channel | a closure over a view
+an associated type, open | a channel | a list of views
+an associated type, open | a channel | a view
+an associated type, open | a channel | a view and an owner
+an associated type, open | a channel | a view behind any
+an associated type, open | a channel | a view in a set list of pairs
+an associated type, open | a channel | a view in a struct
+an associated type, open | a channel | a view of an array
+an iterator that shows it | a cell | a view
+an iterator that shows it | a cell | a view in a set list of pairs
+an iterator that shows it | a cell | a view in a struct
+an iterator that shows it | a cell | a view of an array
+an iterator that shows it | a channel | a closure over a view
+an iterator that shows it | a channel | a list of views
+an iterator that shows it | a channel | a view
+an iterator that shows it | a channel | a view and an owner
+an iterator that shows it | a channel | a view behind any
+an iterator that shows it | a channel | a view in a set list of pairs
+an iterator that shows it | a channel | a view in a struct
+an iterator that shows it | a channel | a view of an array
+an iterator that shows it | a lock in a list | a map
+an iterator that shows it | a lock in a list | a new list
+an iterator that shows it | a lock in a list | a new text
+an iterator that shows it | a lock in a pair | a map
+an iterator that shows it | a lock in a pair | a new list
+an iterator that shows it | a lock in a pair | a new text
+an iterator that shows it | a lock in a struct | a map
+an iterator that shows it | a lock in a struct | a new list
+an iterator that shows it | a lock in a struct | a new text
+an iterator that shows it | a lock | a map
+an iterator that shows it | a lock | a new list
+an iterator that shows it | a lock | a new text
+an option of T | a cell | a view
+an option of T | a cell | a view in a set list of pairs
+an option of T | a cell | a view in a struct
+an option of T | a cell | a view of an array
+an option of T | a channel | a closure over a view
+an option of T | a channel | a list of views
+an option of T | a channel | a view
+an option of T | a channel | a view and an owner
+an option of T | a channel | a view behind any
+an option of T | a channel | a view in a set list of pairs
+an option of T | a channel | a view in a struct
+an option of T | a channel | a view of an array
+as it is | a cell | a view
+as it is | a cell | a view in a set list of pairs
+as it is | a cell | a view in a struct
+as it is | a cell | a view of an array
+as it is | a channel | a closure over a view
+as it is | a channel | a list of views
+as it is | a channel | a view
+as it is | a channel | a view and an owner
+as it is | a channel | a view behind any
+as it is | a channel | a view in a set list of pairs
+as it is | a channel | a view in a struct
+as it is | a channel | a view of an array
+as it is | a lock in a list | a map
+as it is | a lock in a list | a new list
+as it is | a lock in a list | a new text
+as it is | a lock in a pair | a map
+as it is | a lock in a pair | a new list
+as it is | a lock in a pair | a new text
+as it is | a lock in a struct | a map
+as it is | a lock in a struct | a new list
+as it is | a lock in a struct | a new text
+as it is | a lock | a map
+as it is | a lock | a new list
+as it is | a lock | a new text
+each | a cell | a view
+each | a cell | a view in a set list of pairs
+each | a cell | a view in a struct
+each | a cell | a view of an array
+each | a channel | a closure over a view
+each | a channel | a closure that owns
+each | a channel | a list of views
+each | a channel | a map
+each | a channel | a new list
+each | a channel | a new text
+each | a channel | a view
+each | a channel | a view and an owner
+each | a channel | a view behind any
+each | a channel | a view in a set list of pairs
+each | a channel | a view in a struct
+each | a channel | a view of an array
+each | a lock in a list | a map
+each | a lock in a list | a new list
+each | a lock in a list | a new text
+each | a lock in a pair | a map
+each | a lock in a pair | a new list
+each | a lock in a pair | a new text
+each | a lock in a struct | a map
+each | a lock in a struct | a new list
+each | a lock in a struct | a new text
+each | a lock | a map
+each | a lock | a new list
+each | a lock | a new text
+self of a trait | a cell | a view
+self of a trait | a cell | a view in a set list of pairs
+self of a trait | a cell | a view in a struct
+self of a trait | a cell | a view of an array
+self of a trait | a channel | a closure over a view
+self of a trait | a channel | a closure that owns
+self of a trait | a channel | a list of views
+self of a trait | a channel | a map
+self of a trait | a channel | a new list
+self of a trait | a channel | a new text
+self of a trait | a channel | a view
+self of a trait | a channel | a view and an owner
+self of a trait | a channel | a view behind any
+self of a trait | a channel | a view in a set list of pairs
+self of a trait | a channel | a view in a struct
+self of a trait | a channel | a view of an array
+self of a trait | a lock in a list | a map
+self of a trait | a lock in a list | a new list
+self of a trait | a lock in a list | a new text
+self of a trait | a lock in a pair | a map
+self of a trait | a lock in a pair | a new list
+self of a trait | a lock in a pair | a new text
+self of a trait | a lock in a struct | a map
+self of a trait | a lock in a struct | a new list
+self of a trait | a lock in a struct | a new text
+self of a trait | a lock | a map
+self of a trait | a lock | a new list
+self of a trait | a lock | a new text
+self of a trait, open | a cell | a view
+self of a trait, open | a cell | a view in a set list of pairs
+self of a trait, open | a cell | a view in a struct
+self of a trait, open | a cell | a view of an array
+self of a trait, open | a channel | a closure over a view
+self of a trait, open | a channel | a list of views
+self of a trait, open | a channel | a view
+self of a trait, open | a channel | a view and an owner
+self of a trait, open | a channel | a view behind any
+self of a trait, open | a channel | a view in a set list of pairs
+self of a trait, open | a channel | a view in a struct
+self of a trait, open | a channel | a view of an array
+two generic functions | a cell | a view
+two generic functions | a cell | a view in a set list of pairs
+two generic functions | a cell | a view in a struct
+two generic functions | a cell | a view of an array
+two generic functions | a channel | a closure over a view
+two generic functions | a channel | a list of views
+two generic functions | a channel | a view
+two generic functions | a channel | a view and an owner
+two generic functions | a channel | a view behind any
+two generic functions | a channel | a view in a set list of pairs
+two generic functions | a channel | a view in a struct
+two generic functions | a channel | a view of an array

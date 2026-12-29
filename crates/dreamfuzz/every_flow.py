@@ -5,7 +5,52 @@ import zlib
 
 import what_tasks_show as base
 
-GENERIC = """use std.alloc.{Arena, Heap}
+OWN = """@trusted
+use std.alloc.{Alloc, Heap}
+
+pub struct Marked { pub heap: Heap, pub id: usize }
+
+impl Marked {
+    fn check(self, p: ptr<u8>, front: usize, size: usize) {
+        let first = p.at(p.address() - front).cast<usize>()
+        if first.load() != self.id { panic("a block of {first.load()} given to {self.id}") }
+        if first.add(1).load() != size { panic("a block of {first.add(1).load()} bytes given back as {size}") }
+    }
+}
+
+impl Alloc for Marked {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let front = align.max(16)
+        let p = self.heap.alloc(size + front, front)
+        p.cast<usize>().store(self.id)
+        p.cast<usize>().add(1).store(size)
+        p.add(front)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let front = align.max(16)
+        self.check(p, front, old)
+        let q = self.heap.grow(p.at(p.address() - front), old + front, new + front, front)
+        q.cast<usize>().add(1).store(new)
+        q.add(front)
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        let front = align.max(16)
+        self.check(p, front, size)
+        p.at(p.address() - front).cast<usize>().store(0)
+        self.heap.free(p.at(p.address() - front), size + front, front)
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let front = align.max(16)
+        let p = self.heap.alloc_zeroed(size + front, front)
+        p.cast<usize>().store(self.id)
+        p.cast<usize>().add(1).store(size)
+        p.add(front)
+    }
+}
+"""
+
+GENERIC = """use marked.Marked
+use std.alloc.{Arena, Heap}
 use std.lock.Lock
 use std.refs.Ref
 use std.task.{Io, TaskIo}
@@ -113,6 +158,8 @@ FROM = {
     "any that makes": ("let g: any Makes<T> = Plain {}", "by_any_maker(g)"),
     "a function that makes": ("", "makes_W()"),
     "an error of a service": ("provide Room_W = Hold { x: V }", "(Room_W.refuse() catch { Carries.With(x) => x })"),
+    "a callback of a service": ("provide Asks_W = Plain {}", "Asks_W.ask(|| V)"),
+    "an error of a callback of a service": ("provide Asks_W = Plain {}", "(Asks_W.refuse(|| V) catch { Carries.With(x) => x })"),
     "an error of a trait": ("", "(by_a_refusal(Hold { x: V }) catch { Carries.With(x) => x })"),
     "an error": ("", "(failing(V) catch { Carries.With(x) => x })"),
     "an error through ?": ("", "(match try through(V) { Err(Carries.With(x)) => x, Ok(_) => NONE })"),
@@ -188,6 +235,9 @@ INTO = {
     "a lock": ("let out: Lock<Option<T>> = Lock.new(None)", "{ SET; out.change(|mut own| { own = Some(X) }) }", "out.read(|o| o is Some(r) && LOOK(r))"),
     "a channel": ("let out: Channel<T> = Channel.new(1)", "{ SET; try out.send(X) }", "(out.receive() else { None }) is Some(r) && LOOK(r)"),
     "a service that keeps": ("provide Shelf_W = Hold { x: None }", "{ SET; Shelf_W.keep(X) }", "Shelf_W.take() is Some(r) && LOOK(r)"),
+    "a service that fills": ("provide Asks_W = Plain {}; " + O, "{ SET; Asks_W.put_in(mut out, X) }", IN),
+    "a callback given to a service": ("provide Asks_W = Plain {}", "let r = Asks_W.ask(|| { SET; X })", "LOOK(r)"),
+    "an error of a callback given to a service": ("provide Asks_W = Plain {}", "let r = Asks_W.refuse(|| { SET; X }) catch { Carries.With(x) => x }", "LOOK(r)"),
     "swap": (O, "{ SET; var q = Some(X); swap(mut out, mut q) }", IN),
     "replace": (O, "{ SET; let _ = replace(mut out, Some(X)) }", IN),
     "a kept closure's own": ("var out: Option<Sure<T>> = None", "{ SET; let a = X; out = Some(Sure { f: move || a }) }", "out is Some(k) && { let r = (k.f)(); LOOK(r) }"),
@@ -214,6 +264,9 @@ MAKERS = {"a service that makes", "an error of a service that makes", "a trait t
 SHELVES = """service Shelf_W { fn keep(move x: T); fn take() -> Option<T> }
 impl Shelf_W for Hold<Option<T>> { fn keep(mut self, move x: T) { self.x = Some(move x) } fn take(mut self) -> Option<T> { replace(mut self.x, None) } }
 """
+ASKS = """service Asks_W { fn ask(f: fn() -> T) -> T; fn refuse(f: fn() -> T) -> T fails Carries<T>; fn put_in(mut o: Option<T> from x, move x: T) }
+impl Asks_W for Plain { fn ask(self, f: fn() -> T) -> T { f() } fn refuse(self, f: fn() -> T) -> T fails Carries<T> { fail Carries.With(f()) } fn put_in(self, mut o: Option<T> from x, move x: T) { o = Some(move x) } }
+"""
 TYPES = [c[2] for c in CONTENTS.values()]
 
 
@@ -223,10 +276,13 @@ def written(text, t):
     return re.sub(r"\bT\b", lambda _: t, re.sub(r"_W\b", f"_{TYPES.index(t)}", text))
 
 
-HEAD = GENERIC + "".join(written(SHELVES, t) for t in TYPES) + "".join(
+HEAD = GENERIC + "".join(written(SHELVES + ASKS, t) for t in TYPES) + "".join(
     written(OF_A_TYPE, t) if name in COPIED - {"a new cell"} else written(MADE_OF_A_TYPE.replace("MAKE", make), t) if name in NEW else ""
     for name, (_, make, t, _) in CONTENTS.items()
 )
+
+
+UNDER = {"TaskIo": "provide Alloc = Heap {}; provide Io = TaskIo {}", "Marked": "provide Alloc = Marked { heap: Heap {}, id: 1 }; provide Io = TaskIo {}"}
 
 
 def cases():
@@ -236,7 +292,7 @@ def cases():
         n += 1
         if "FN" in INTO[into][0] and "after" in end:
             continue
-        if source in MAKERS and content not in NEW or source.endswith("of a service") and content not in COPIED - {"a new cell"} or source == "a service" and content not in COPIED - {"a new cell"}:
+        if source in MAKERS and content not in NEW or source in ("a service", "an error of a service") and content not in COPIED - {"a new cell"}:
             continue
         if (source.endswith("copied") or source in ("a cell", "a method of any", "any, lent") or into == "a cell") and content not in COPIED:
             continue
@@ -248,16 +304,19 @@ def cases():
             continue
         if into == "a lock" and ("task" in source or source in ("both", "race")):
             continue
-        case = (into, source, content, end, list(WAYS)[(n * 7 + n // 53) % len(WAYS)], "TaskIo")
-        if re.search(only, " | ".join(case)):
-            yield case
+        for under in base.UNDER:
+            case = (into, source, content, end, list(WAYS)[(n * 7 + n // 53) % len(WAYS)], under)
+            if re.search(only, " | ".join(case)):
+                yield case
 
 
 def parts(case):
-    into, source, content, end, way, _ = case
+    into, source, content, end, way, under = case
     owner, value, t, seen = CONTENTS[content]
     before, x = FROM[source]
     kept, provide = ENDS[end]
+    if under == "Marked":
+        provide = re.sub(r"(Arena|Heap) \{\}", "Marked { heap: Heap {}, id: 2 }", provide)
     before, x = [re.sub(r"\bV\b", lambda _: value, y.replace("NONE", NONE)) for y in (before, x)]
     x = WAYS[way].replace("X", x)
     inner = [y for y in (owner, before) if y]
@@ -313,7 +372,7 @@ class Silent:
 
 def is_fine(case):
     into, source, content, end, way, _ = case
-    if content not in COPIED and "arena" in end and into == "any that fills" or content == "a view behind any" and into == "a callback's mut":
+    if content not in COPIED and "arena" in end and into in ("any that fills", "a service that fills") or content == "a view behind any" and into == "a callback's mut":
         return False
     if "channel" in (into[2:], source[2:]) or into in ("a cell", *LENT_ONCE) or "service" in source or source in KEPT or content == "a closure that owns" and "task" in source:
         return False
@@ -322,7 +381,10 @@ def is_fine(case):
     return is_expected(case)
 
 
-base.HEAD, base.cases, base.body, base.is_fine, base.is_expected, base.line, base.SILENT = HEAD, cases, body, is_fine, is_expected, line, Silent()
+base.UNDER, base.HEAD, base.cases, base.body, base.is_fine, base.is_expected, base.line, base.SILENT = UNDER, HEAD, cases, body, is_fine, is_expected, line, Silent()
+base.ACCEPTS = {under: ["--accept-assume"] for under in UNDER}
 base.NO_PROGRAM = "E(0[0-4]|0500|0512|0517)"
 if __name__ == "__main__":
+    base.KEEP.mkdir(parents=True, exist_ok=True)
+    (base.KEEP / "marked.dream").write_text(OWN)
     base.main()
