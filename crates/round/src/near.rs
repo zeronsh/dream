@@ -83,6 +83,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.generated", tests: &["loops_of_few_turns_give_the_same_with_and_without_optimizations"], of: Below(&["crates/opt/src/", "crates/codegen/src/"]), work: 50.0 },
+    Check { program: "dream.generated", tests: &["a_value_is_there_wherever_it_came_from_and_went"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 25.0 },
     Check { program: "dream.generated", tests: &["what_a_closure_gives_is_there_when_it_is_read"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/"]), work: 20.0 },
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["an_address_says_what_the_name_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },

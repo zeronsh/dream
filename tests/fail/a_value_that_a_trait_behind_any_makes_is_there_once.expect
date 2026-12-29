@@ -1,0 +1,24 @@
+error[E0205]: `T` is not copyable: write `move x` to hand it over
+ --> tests/fail/a_value_that_a_trait_behind_any_makes_is_there_once.dream:5:6
+  |
+5 |     (x, x)
+  |      ^
+  = or `x.clone()` to keep the original
+  = try: (move x, x)
+
+error[E0205]: `T` is not copyable: write `move x` to hand it over
+ --> tests/fail/a_value_that_a_trait_behind_any_makes_is_there_once.dream:5:9
+  |
+5 |     (x, x)
+  |         ^
+  = or `x.clone()` to keep the original
+  = try: (x, move x)
+
+error[E0240]: `String` does not implement `Copy`
+  --> tests/fail/a_value_that_a_trait_behind_any_makes_is_there_once.dream:13:17
+   |
+13 |     Out.println(first<String>(Number {}, l))
+   |                 ^^^^^
+   = it owns what it holds, so it is never copied: a function that keeps or returns its `T` takes it as `move x: T`, and is called with `move`
+
+3 errors; `dream explain E0205` tells more

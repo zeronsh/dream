@@ -249,12 +249,21 @@ def body(case):
     return text
 
 
+def line(i, case):
+    return f'test "m{i}" {{ {UNDER[case[-1]]}; {body(case)}; expect ok }}'
+
+
 def ask(*args):
     env = {"DREAM_CLOSES": "always", **os.environ, "NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short"}
     return subprocess.run([DREAM, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, timeout=300).stdout
 
 
-FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT")
+NO_PROGRAM = "^$"
+FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT", "right, not expected")
+
+
+def is_expected(case):
+    return True
 
 
 def is_fine(c):
@@ -263,10 +272,10 @@ def is_fine(c):
 
 def judged(first, left):
     path, found = KEEP / f"shows_{first}.dream", []
-    head = HEAD + "@noinline fn one() -> usize { 1 }\n"
+    head = HEAD + ("" if "fn one()" in HEAD else "@noinline fn one() -> usize { 1 }\n")
     above = head.count("\n") + 1
     while left:
-        lines = [f'test "m{i}" {{ {UNDER[c[-1]]}; {body(c)}; expect ok }}' for i, c in enumerate(left)]
+        lines = [line(i, c) for i, c in enumerate(left)]
         path.write_text(head + "\n".join(lines) + "\n")
         said = ask("check", "--no-cache", "--leaks", str(path))
         errors = re.findall(r"(?m)^(\S+?):(\d+):\d+: error (.*)", said)
@@ -279,7 +288,7 @@ def judged(first, left):
         wrong = wrong or {0: errors[0][2]}
         if min(wrong) < 0 or max(wrong) >= len(left):
             return found + [("BROKEN", left[0], said[:900])]
-        found += [("LOST" if is_fine(left[i]) else "refused" if re.search("E05", why) else "no program", left[i], why) for i, why in wrong.items()]
+        found += [("LOST" if is_fine(left[i]) and not re.match(NO_PROGRAM, why) else "refused" if re.search("E05", why) else "no program", left[i], why) for i, why in wrong.items()]
         left = [c for i, c in enumerate(left) if i not in wrong]
     if not left:
         path.unlink(missing_ok=True)
@@ -304,7 +313,8 @@ def judged(first, left):
                 ends.setdefault(i, ("stays, named" if i in named else "stays, silent", f"{mode} {part[:300]}"))
     if not any(e[0] == "WRONG" for e in ends.values()):
         path.unlink()
-    return found + [(ends.get(i, ("right, named" if i in named else "right", ""))[0], c, ends.get(i, ("", ""))[1]) for i, c in enumerate(left)]
+    right = lambda i, c: ("right, named" if i in named else "right" if is_expected(c) else "right, not expected", "")
+    return found + [(ends.get(i, right(i, c))[0], c, ends.get(i, ("", ""))[1]) for i, c in enumerate(left)]
 
 
 SILENT = None

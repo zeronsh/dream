@@ -297,6 +297,12 @@ fn what_a_closure_gives_is_there_when_it_is_read() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_value_is_there_wherever_it_came_from_and_went() {
+    part_of_a_table("every_flow", 40);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_that_leaves_its_function_keeps_nothing_that_ends() {
     part_of_a_table("callbacks_that_leave", 3);
 }

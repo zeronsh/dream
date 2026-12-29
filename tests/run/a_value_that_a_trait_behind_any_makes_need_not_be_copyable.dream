@@ -1,0 +1,54 @@
+trait Makes<T> { fn make(self, n: usize) -> T needs Alloc }
+trait Named { fn name(self) -> str }
+trait Both<T>: Makes<T> { fn count(self) -> usize }
+trait Turns { type Item; fn turn(mut self) -> Option<Self.Item> needs Alloc }
+
+struct Plain { by: usize }
+impl Makes<String> for Plain { fn make(self, n: usize) -> String needs Alloc { "made {n * self.by}" } }
+impl Makes<Vec<usize>> for Plain { fn make(self, n: usize) -> Vec<usize> needs Alloc { [n, self.by].to_vec() } }
+impl Makes<usize> for Plain { fn make(self, n: usize) -> usize { n } }
+impl Named for Plain { fn name(self) -> str { "plain" } }
+struct Whole { all: usize }
+impl Makes<String> for Whole { fn make(self, n: usize) -> String needs Alloc { "whole {n}" } }
+impl Both<String> for Whole { fn count(self) -> usize { self.all } }
+struct Down { left: usize }
+impl Turns for Down {
+    type Item = String
+    fn turn(mut self) -> Option<String> needs Alloc {
+        if self.left == 0 { return None }
+        self.left -= 1
+        Some("{self.left} left")
+    }
+}
+
+fn made<T>(m: any Makes<T>, n: usize) -> T needs Alloc { m.make(n) }
+fn made_of_many<T>(all: [any Makes<T>], n: usize) -> Vec<T> needs Alloc { all.iter().map(|m| m.make(n)).collect() }
+fn made_with_a_name<T>(m: any Makes<T> + Named) -> (T, str) needs Alloc { (m.make(1), m.name()) }
+fn made_by_one_above<T>(m: any Both<T>) -> T needs Alloc { m.make(m.count()) }
+fn perhaps<T>(m: Option<any Makes<T>>) -> Option<T> needs Alloc { if m is Some(m) { Some(m.make(3)) } else { None } }
+fn last<T>(mut t: any Turns<Item = T>) -> Option<T> needs Alloc {
+    var last: Option<T> = None
+    while t.turn() is Some(x) { last = Some(move x) }
+    last
+}
+struct Held<T> { x: T }
+fn held<T>(h: Held<T>) -> T { h.x }
+fn first<T>(m: any Makes<T>, l: [T]) -> T { l[0] }
+
+fn main() needs Out, Alloc {
+    let m: any Makes<String> = Plain { by: 3 }
+    Out.println(made<String>(m, 7))
+    let of_numbers: any Makes<Vec<usize>> = Plain { by: 3 }
+    Out.println("{made(of_numbers, 2):?}")
+    let all: Vec<any Makes<String>> = [Plain { by: 2 }, Whole { all: 1 }]
+    Out.println("{made_of_many(all, 5):?}")
+    let (text, name) = made_with_a_name<String>(Plain { by: 4 })
+    Out.println("{text} {name}")
+    Out.println(made_by_one_above<String>(Whole { all: 9 }))
+    Out.println("{perhaps<String>(Some(move m)):?}")
+    let of_lengths: any Makes<usize> = Plain { by: 3 }
+    var down: any Turns<Item = String> = Down { left: 2 }
+    Out.println("{last(mut down):?}")
+    Out.println("{held(Held { x: 5usize })}")
+    Out.println("{first(of_lengths, [4, 5])}")
+}

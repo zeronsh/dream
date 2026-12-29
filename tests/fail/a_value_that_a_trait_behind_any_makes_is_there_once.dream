@@ -1,0 +1,14 @@
+trait Makes<T> { fn make(self) -> T }
+trait Sees<T> { fn see(self, x: T) -> usize }
+fn twice<T>(m: any Makes<T>) -> (T, T) {
+    let x = m.make()
+    (x, x)
+}
+fn first<T>(m: any Sees<T>, l: [T]) -> T { l[m.see(l[0])] }
+fn last<T>(m: any Makes<T>, l: [T]) -> T { l[l.len - 1] }
+struct Number {}
+impl Sees<String> for Number { fn see(self, x: String) -> usize { x.len } }
+fn main() needs Out, Alloc {
+    let l: Vec<String> = ["a", "b"]
+    Out.println(first<String>(Number {}, l))
+}

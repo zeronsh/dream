@@ -881,6 +881,7 @@ impl Cx<'_> {
         a.variants.iter().flat_map(|v| &v.fields).any(|f| self.mentions_held(f.ty, i, as_its_own, seen))
     }
     fn mentions_held(&self, t: Ty, i: u32, as_its_own: bool, seen: &mut Vec<(DefId, u32)>) -> bool {
+        let has = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j));
         match t.kind() {
             TyKind::Param(j, _) => i == j,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, as_its_own, seen) && self.holds_argument(d, j as u32, as_its_own, seen)),
@@ -888,7 +889,11 @@ impl Cx<'_> {
             TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_) if as_its_own => false,
             TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, as_its_own, seen),
-            _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
+            _ if !has(t) => false,
+            TyKind::Any(any) => !crate::any::meets(&self.p, any).any(|(of, known)| {
+                known.iter().any(|(_, t)| has(*t)) || crate::resolve::with_supers(&self.p, t, of).iter().any(|t| self.gives_one_of(*t, vec![], &|x| has(x)))
+            }),
+            _ => true,
         }
     }
     fn hands_out(&self, t: Ty, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
@@ -911,10 +916,12 @@ impl Cx<'_> {
         says_so || a.variants.iter().flat_map(|v| &v.fields).any(|f| self.hands_out(f.ty, i, seen))
     }
     fn can_make(&self, t: TraitRef, me: Ty) -> bool {
+        self.gives_one_of(t, vec![sym::SELF_TYPE], &|x| x.any(&mut |x| x == me))
+    }
+    fn gives_one_of(&self, t: TraitRef, mut names: Vec<Symbol>, is_one: &dyn Fn(Ty) -> bool) -> bool {
         let ItemKind::Trait { items, generics, .. } = self.item(t.def).kind else { return false };
         let a = self.ast(t.def);
-        let mut names = vec![sym::SELF_TYPE];
-        names.extend(a.generic_params[generics.params].iter().zip(t.args).filter(|(_, x)| x.any(&mut |x| x == me)).map(|(p, _)| p.name.sym));
+        names.extend(a.generic_params[generics.params].iter().zip(t.args).filter(|(_, x)| is_one(**x)).map(|(p, _)| p.name.sym));
         a.item_lists[items].iter().any(|i| match a.items[*i].kind {
             ItemKind::Fn(f) => f.ret.is_some() && names_one_of(a, f.ret, &names) && !a.wheres[f.generics.wheres].iter().any(|w| names_self(a, w.ty)),
             _ => false,
