@@ -736,6 +736,9 @@ const SHADER_MODES: [&[&str]; 5] = [MODES[0], MODES[1], MODES[2], &["build", "--
 
 const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
 
+const ORDERS_FOR_LINUX: &[&str] = &["test", "--no-run", "--orders", "--target=x86_64-linux"];
+const ORDERS: &[&str] = if cfg!(any(target_os = "linux", target_os = "freebsd")) { &["test", "--orders"] } else { ORDERS_FOR_LINUX };
+const COVERAGE: &[&str] = if cfg!(windows) { &["test", "--no-run", "--coverage", "--target=x86_64-linux"] } else { &["test", "--coverage"] };
 const PROVES: [&[&str]; 18] = [
     &["check"],
     &["check", "--leaks"],
@@ -744,7 +747,7 @@ const PROVES: [&[&str]; 18] = [
     &["build", "--small"],
     &["build", "--release", "--target=wasm32-wasi"],
     &["build", "--release", "--target=aarch64-macos"],
-    &["build", "--release", "--validate"],
+    &["build", "--release", "--validate", "--target=x86_64-linux"],
     &["build", "--release", "--emit=thir"],
     &["build", "--release", "--emit=ir"],
     &["build", "--release", "--emit=checks"],
@@ -753,10 +756,10 @@ const PROVES: [&[&str]; 18] = [
     &["test", "--no-run"],
     &["test", "--no-run", "--release"],
     &["test", "--no-run", "--small"],
-    &["test", "--no-run", "--orders"],
+    ORDERS_FOR_LINUX,
     &["test", "--no-run", "--fuzz"],
 ];
-const PROVES_AND_RUNS: [&[&str]; 11] = [&["run"], &["run", "--release"], &["run", "--count-checks"], &["bench"], &["test"], &["test", "--release"], &["test", "-O"], &["test", "--small"], &["test", "--orders"], &["test", "--fuzz"], &["test", "--coverage"]];
+const PROVES_AND_RUNS: [&[&str]; 11] = [&["run"], &["run", "--release"], &["run", "--count-checks"], &["bench"], &["test"], &["test", "--release"], &["test", "-O"], &["test", "--small"], ORDERS, &["test", "--fuzz"], COVERAGE];
 const FAILURES: usize = 8;
 const CHANCE_OF_ANOTHER_TREE: usize = 20;
 const CHANCE_OF_NO_STD: usize = 10;
@@ -1150,7 +1153,7 @@ fn the_proofs_of_a_build_that_keeps_no_state_do_not_outlive_what_they_rest_on() 
         save(&root, &vec![("main.dream".into(), source(index))]);
         build(&root, &how, "--no-cache", "clean")
     });
-    for (i, first) in [&["build", "--release", "--target=x86_64-linux", "--emit=thir"][..], &["build", "--release", "--emit=ir"], &["test", "--orders"], &["test", "--fuzz"], &["test", "--release"], &["test", "--coverage"], &["check", "--leaks"], &["build", "--release", "--validate"], &["build", "--release", "--target=wasm32-wasi"]].into_iter().enumerate() {
+    for (i, first) in [&["build", "--release", "--target=x86_64-linux", "--emit=thir"][..], &["build", "--release", "--emit=ir"], ORDERS, &["test", "--fuzz"], &["test", "--release"], COVERAGE, &["check", "--leaks"], &["build", "--release", "--validate", "--target=x86_64-linux"], &["build", "--release", "--target=wasm32-wasi"]].into_iter().enumerate() {
         let store = format!("--cache=store-{i}");
         save(&root, &vec![("main.dream".into(), source("2"))]);
         let made = command(&COMPILER, &root, first).args([&store, "main.dream"]).args((first[0] == "build").then_some(["-o", "first"]).into_iter().flatten()).output().unwrap();
