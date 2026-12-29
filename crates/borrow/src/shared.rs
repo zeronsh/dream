@@ -395,6 +395,43 @@ impl<'a> Checker<'a> {
         }
         None
     }
+    fn may_show_a_cell(&mut self, t: Ty) -> bool {
+        let leads = props::REFS | props::CHANNELS | props::GENERIC | props::LINKS;
+        self.is_callback(t) || matches!(t.kind(), TyKind::Closure(..)) || self.props(t) & leads != 0 && (!self.is_shared(t) || self.has_cells_for_memory(t, 0))
+    }
+    fn service_may_show_a_cell(&mut self, service: Ty) -> bool {
+        let TyKind::Service(d, args) = service.kind() else { return true };
+        if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || (Builder { p: self.p, props: &mut self.s.props }).hands_back(service) {
+            return false;
+        }
+        let Some(service) = self.p.services.get(&d) else { return true };
+        let methods: Vec<DefId> = service.methods.iter().map(|m| m.1).collect();
+        methods.into_iter().any(|m| {
+            let sig = self.p.sig(m);
+            let given = sig.params.iter().skip(sig.has_self as usize).map(|q| q.ty).chain([sig.ret]).chain(sig.fails.iter().copied());
+            sig.generator.is_some() || given.collect::<Vec<_>>().into_iter().any(|t| self.may_show_a_cell(t.subst(args)))
+        })
+    }
+    pub fn without_what_no_one_puts_in(&mut self, v: Val, root: u32, gives: [Ty; 2]) -> Val {
+        let lent: Vec<u32> = self.runs.iter().flat_map(|r| &self.b.closures[r.closure].params).map(|q| q.local.0).collect();
+        let is_lent = |c: &Self, t: u32| matches!(c.s.tokens.all[t as usize], Token::Param { local, .. } if lent.contains(&local.0));
+        let all = v.all(&mut self.s.sets);
+        if !self.s.sets.get(all).to_vec().into_iter().any(|t| is_lent(self, t)) {
+            return v;
+        }
+        let near = self.locals.iter().copied().filter(|l| *l != root && self.is_body_local(*l)).chain(lent.iter().copied()).map(|l| self.b.locals[LocalId(l)].ty);
+        let is_running = |t: Ty| matches!(t.kind(), TyKind::Closure(_, i, _) if self.runs.iter().any(|r| r.closure.0 == i));
+        let near: Vec<Ty> = near.chain(gives).chain(self.pending.iter().filter(|op| op.place.is_none_or(|pl| pl.root != root) && !is_running(op.ty)).map(|op| op.ty)).collect();
+        let services: Vec<Ty> = self.sig.iter().flat_map(|s| s.needs.iter().copied()).chain(self.provides.iter().map(|x| x.0)).collect();
+        if near.into_iter().any(|t| self.may_show_a_cell(t)) || services.into_iter().any(|s| self.service_may_show_a_cell(s)) {
+            return v;
+        }
+        let mut without = |s: Set| {
+            let kept: Vec<u32> = self.s.sets.get(s).to_vec().into_iter().filter(|t| !is_lent(self, *t)).collect();
+            self.s.sets.intern(&kept)
+        };
+        Val { owned: without(v.owned), top: without(v.top), deep: without(v.deep), ..v }
+    }
     pub fn homes_of_channels(&mut self, v: Val, t: Ty) -> Set {
         let is_owned = !v.owned.is_empty() && self.types_in(vec![t]).into_iter().all(|x| !matches!(x.kind(), TyKind::View(_) | TyKind::Slice(_) | TyKind::MutRef(_) | TyKind::Ptr(_)) && !crate::unseen::is_open(x) || self.props(x) & props::CHANNELS == 0 && !self.hands_out_cells(x));
         if is_owned { v.owned } else { v.all(&mut self.s.sets) }

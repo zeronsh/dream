@@ -1,0 +1,54 @@
+trait Way {
+    fn next(mut self, at: i64) -> i64
+        needs Alloc
+}
+
+struct Straight { step: i64 }
+
+impl Way for Straight {
+    fn next(mut self, at: i64) -> i64 { at + self.step }
+}
+
+struct Told { seen: Vec<String> }
+
+impl Way for Told {
+    fn next(mut self, at: i64) -> i64
+        needs Alloc
+    {
+        self.seen.push("at {at}")
+        at * 2 + self.seen.len as i64
+    }
+}
+
+struct Game { way: any Way, at: i64 = 1 }
+
+impl Game {
+    fn step(mut self)
+        needs Alloc
+    {
+        self.at = self.way.next(self.at)
+    }
+}
+
+fn each_word(text: str, act: fn(str)) {
+    for w in text.words() { act(w) }
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    for told in [false, true] {
+        var g = Game { way: if told { Told { seen: [] } } else { Straight { step: 3 } } }
+        Io.scope |mut tasks| {
+            tasks.spawn || { Out.println("a task") }
+            for _ in 0..4 { g.step() }
+        }
+        Out.println("{g.at}")
+        each_word("one more word") |w| {
+            g.step()
+            g.at += w.len as i64
+        }
+        g.step()
+        Out.println("{g.at}")
+    }
+}

@@ -1817,6 +1817,7 @@ impl<'a> Checker<'a> {
             }
             if self.is_body_local(pl.root) && !matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(_) | LocalKind::MutBorrow) {
                 let known = self.with_what_new_cells_may_get(v, op.ty, callee, sig);
+                let known = if known == v { v } else { self.without_what_no_one_puts_in(known, pl.root, [t, fails]) };
                 if known != v {
                     self.store(&Place { lent: Set::EMPTY, ..pl }, known, false, self.span(e));
                 }
