@@ -48,6 +48,27 @@ impl Stamp {
         self.state != Some(FileState::Unreadable) && self.again().state == self.state
     }
 }
+
+pub fn each_once(mut stamps: Vec<Stamp>) -> Vec<Stamp> {
+    let mut known: FxHashMap<&Path, Option<FileState>> = FxHashMap::with_capacity_and_hasher(stamps.len(), Default::default());
+    let is_new: Vec<bool> = stamps.iter().map(|s| known.insert(&s.path, s.state) != Some(s.state)).collect();
+    let mut is_new = is_new.into_iter();
+    stamps.retain(|_| is_new.next().unwrap_or(true));
+    stamps
+}
+
+pub fn fewest(stamps: Vec<Stamp>) -> Vec<Stamp> {
+    let mut is_absent: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let mut out = each_once(stamps);
+    for s in out.iter_mut().filter(|s| s.state.is_none()) {
+        let Some(folder) = s.path.parent().filter(|f| !f.as_os_str().is_empty()) else { continue };
+        if *is_absent.entry(folder.to_owned()).or_insert_with(|| matches!(std::fs::symlink_metadata(folder.located()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)) {
+            s.path = folder.to_owned();
+        }
+    }
+    each_once(out)
+}
+
 impl FileState {
     pub fn of(path: &Path) -> Option<FileState> {
         let m = Facts::of(path).ok()?;
@@ -458,6 +479,23 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_looked_at_once_and_a_folder_that_is_missing_stands_for_all_in_it() {
+        let root = std::env::temp_dir().join(format!("dream-fewest-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("there")).unwrap();
+        std::fs::write(root.join("there/a"), "").unwrap();
+        let of = |names: &[&str]| fewest(names.iter().map(|n| Stamp::of(&root.join(n))).collect());
+        let seen = of(&["there/a", "gone/a", "there/b", "there/a", "gone/b", "gone/deep/c", "there/b"]);
+        let paths: Vec<_> = seen.iter().map(|s| s.path.strip_prefix(&root).unwrap().to_str().unwrap()).collect();
+        assert_eq!(paths, ["there/a", "gone", "there/b", "gone/deep"]);
+        assert!(seen.iter().all(Stamp::is_current));
+        std::fs::create_dir_all(root.join("gone")).unwrap();
+        assert!(!seen[1].is_current());
+        let changed = Stamp { state: None, ..seen[0].clone() };
+        assert_eq!(each_once(vec![seen[0].clone(), changed.clone(), seen[0].clone(), seen[0].clone()]).len(), 3);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn all_modules_of_many_folders_are_found_and_links_do_not_lead_round() {

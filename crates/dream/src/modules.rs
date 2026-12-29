@@ -62,7 +62,7 @@ pub enum Partly {
 }
 
 use dream_base::package::Spellings;
-pub use dream_base::package::{FileState, Package, Stamp};
+pub use dream_base::package::{FileState, Package, Stamp, each_once, fewest};
 
 pub fn proven_by(file: &Path) -> Option<PathBuf> {
     let name = file.file_name()?.to_str()?.strip_suffix(dream_sema::PROOF_FILE)?;

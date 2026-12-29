@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use crate::BitSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Known {
     pub name: &'static str,
@@ -35,6 +35,7 @@ pub struct Packages {
     pub gives_back: GivesBack,
     programs: Vec<String>,
     by_global: BTreeMap<String, u32>,
+    below: Vec<OnceLock<BitSet>>,
 }
 
 pub struct Member {
@@ -141,12 +142,29 @@ pub fn global_of_program(id: &str) -> String {
     format!("{OF_PROGRAM}{}", id.replace('.', ","))
 }
 
+fn all_below(members: &[Member], member: usize) -> BitSet {
+    let mut below = BitSet::new(members.len());
+    below.insert(member);
+    let mut open = vec![member];
+    let mut left = members.len() - 1;
+    while let Some(m) = open.pop().filter(|_| left > 0) {
+        for (_, next) in &members[m].uses {
+            if below.insert(*next as usize) {
+                open.push(*next as usize);
+                left -= 1;
+            }
+        }
+    }
+    below
+}
+
 impl Packages {
     pub fn new(own: Package, name: String, members: Vec<Member>, uses: Vec<(String, u32)>, stamps: Vec<Stamp>) -> Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
+        let below = members.iter().map(|_| OnceLock::new()).collect();
         let mut programs: Vec<String> = members.iter().filter(|m| m.program.is_some()).map(|m| m.global.clone()).collect();
         programs.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: GivesBack::default(), programs, by_global }
+        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: GivesBack::default(), programs, by_global, below }
     }
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
@@ -219,17 +237,7 @@ impl Packages {
         self.by_global.get(first).or_else(of_program).map(|i| *i as usize)
     }
     pub fn builds_on(&self, member: usize, other: usize) -> bool {
-        let mut around = vec![member];
-        let mut at = 0;
-        while let Some(m) = around.get(at).copied().filter(|m| *m != other) {
-            for (_, next) in &self.members[m].uses {
-                if !around.contains(&(*next as usize)) {
-                    around.push(*next as usize);
-                }
-            }
-            at += 1;
-        }
-        at < around.len()
+        member == other || self.below[member].get_or_init(|| all_below(&self.members, member)).contains(other)
     }
     pub fn member_of(&self, module: &str) -> Option<&Member> {
         self.number_of(module).map(|i| &self.members[i])

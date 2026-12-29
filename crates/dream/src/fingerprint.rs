@@ -9,8 +9,11 @@ use dream_obj::Target;
 use dream_store::{Kind, Store, key};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+const STAMPS_AT_ONCE: usize = 64;
+const WORTH_THREADS: usize = 512;
 const ASKED_OF_THE_SYSTEM: [&str; 14] = ["DREAM_STD", "DREAM_SHADERS", "DREAM_BREAK", "DREAM_PACKAGES", "DREAM_SEARCH_PROOFS", "DREAM_SKIP_PASS", "DREAM_OPT_LEVEL", "DREAM_CPU", "DREAM_VERIFY", "DREAM_NOISE", "DREAM_PRINT_AFTER", "DREAM_PRINT_FUNC", "DREAM_TIME_PASSES", "SDKROOT"];
 
 pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
@@ -172,12 +175,16 @@ fn first(mut stamps: &[u8]) -> Option<Stamp> {
 }
 
 fn unchanged(mut data: &[u8]) -> Option<bool> {
+    let mut all = vec![];
     while !data.is_empty() {
-        if !take_seen(&mut data)?.is_current() {
-            return Some(false);
-        }
+        all.push(take_seen(&mut data)?);
     }
-    Some(true)
+    if all.len() < WORTH_THREADS {
+        return Some(all.iter().all(Seen::is_current));
+    }
+    let is_changed = AtomicBool::new(false);
+    dream_base::par::par_map(all.len(), STAMPS_AT_ONCE, |i| if !is_changed.load(Ordering::Relaxed) && !all[i].is_current() { is_changed.store(true, Ordering::Relaxed) });
+    Some(!is_changed.into_inner())
 }
 
 pub fn current(store: &Store, key: Hash128, now: Duration) -> Option<(Shown, Option<Stamp>, Option<Vec<u8>>)> {

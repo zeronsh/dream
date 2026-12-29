@@ -76,6 +76,7 @@ pub struct State {
     pub typical: Option<Typical>,
     pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
+    pub all_roots: Hash128,
     pub given: Vec<PathBuf>,
     pub trails: Hash128,
     pub read: Option<Read>,
@@ -257,7 +258,7 @@ impl State {
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
         let not_checked = loaded.sources.unread.not_checked;
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], all_roots: hash_of_roots(&roots), roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
     }
     fn begins_with(&self) -> Hash128 {
         let text = self.roots.first().and_then(|(path, _)| self.loaded.sources.files.iter().find(|f| f.path == *path)).map(|f| &*f.text);
@@ -340,6 +341,10 @@ pub struct Place {
     path: PathBuf,
     belongs: Belongs,
     others_begin_with: Option<Hash128>,
+}
+
+pub fn hash_of_roots(roots: &[(PathBuf, String)]) -> Hash128 {
+    begins_with(roots, "")
 }
 
 fn begins_with(roots: &[(PathBuf, String)], text: &str) -> Hash128 {

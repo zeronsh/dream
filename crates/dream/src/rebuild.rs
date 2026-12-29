@@ -7,7 +7,7 @@ use crate::damage::Damage;
 use crate::foreign::{self, Linked};
 use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, must_see_everything, prove_options, verify};
 use crate::front::{Judge, Judged};
-use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_units, package_of};
+use crate::modules::{Found, Loaded, Loader, Stamp, fewest, imports, imports_within, of_units, package_of};
 use crate::packages::{self, Access};
 use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
@@ -80,10 +80,13 @@ fn is_named_otherwise(file: &Path) -> bool {
 }
 
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
-    let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
+    let mut out = Changed { others_changed: state.all_roots != crate::state::hash_of_roots(job.files), ..Changed::default() };
     let packages = &state.loaded.sources.packages;
     let (read, of_descriptions) = (packages.read_while_compiling(), packages.stamps_of_descriptions());
-    let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
+    let is_given = |s: &Stamp| {
+        let is_below = || state.given.iter().chain(job.texts.keys()).any(|given| given.starts_with(&s.path));
+        state.given.contains(&s.path) || job.texts.contains_key(&s.path) || s.state.is_none() && is_below()
+    };
     let has_changed = |s: &Stamp| if state.is_from_elsewhere { !s.is_current() } else { state.may_have_changed(s) };
     if read.iter().any(|s| has_changed(s) || is_given(s)) || of_descriptions.iter().any(is_given) {
         return None;
@@ -96,6 +99,12 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     }
     let all = &state.loaded.stamps;
     let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i]) || is_given(&all[i]));
+    let files_at = |path: &Path| -> Vec<usize> {
+        let all = state.loaded.sources.files.iter().enumerate().skip(state.first_file);
+        let found: Vec<usize> = all.clone().filter(|(_, f)| f.path.as_os_str() == path.as_os_str()).map(|(i, _)| i).collect();
+        if found.is_empty() { all.filter(|(_, f)| f.path == *path).map(|(i, _)| i).collect() } else { found }
+    };
+    let (mut seen, mut gone) = (FxHashSet::default(), FxHashSet::default());
     for (s, may_have_changed) in all.iter().zip(may_have_changed) {
         if !may_have_changed {
             stamps.push(s.clone());
@@ -103,16 +112,16 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
         }
         let now = s.again();
         let given = job.texts.get(&s.path);
-        let files: Vec<usize> = (state.first_file..state.loaded.sources.files.len()).filter(|i| state.loaded.sources.files[*i].path == s.path).collect();
+        let files = files_at(&s.path);
         let (is_same, is_there) = (now == *s && given.is_some() == state.given.contains(&s.path), now.state.is_some() || given.is_some());
         stamps.push(now);
         if files.is_empty() {
             out.others_changed |= !is_same;
         } else if !is_there || !is_same && given.is_none() && !job.files.iter().any(|f| f.0 == s.path) && is_named_otherwise(&s.path) {
-            out.vanished.extend(files.iter().filter(|f| !out.vanished.contains(f)).copied().collect::<Vec<_>>());
-        } else if !out.changed.iter().any(|c| files.contains(&c.0)) {
+            out.vanished.extend(files.iter().filter(|f| gone.insert(**f)));
+        } else if files.iter().all(|f| seen.insert(*f)) {
             let text = given.cloned().map_or_else(|| read_text(&s.path), Some)?;
-            out.changed.extend(files.into_iter().map(|f| (f, text.clone())));
+            out.changed.extend(files.iter().map(|f| (*f, text.clone())));
         }
     }
     out.changed.retain(|(i, text)| state.loaded.sources.files[*i].text != *text);
@@ -121,7 +130,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
 }
 
 fn changed_views(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
-    let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
+    let mut out = Changed { others_changed: state.all_roots != crate::state::hash_of_roots(job.files), ..Changed::default() };
     let all = &state.loaded.stamps;
     let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i])).contains(&true);
     if !may_have_changed && !out.others_changed && state.hints.is_none() {
@@ -135,7 +144,7 @@ fn changed_views(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: read_text(path)?, path: path.clone() }))).collect::<Option<_>>()?;
     let loader = Loader::new(&job.project.modules_root, None, Loaded::default()).with_opened(state.loaded.sources.packages.clone());
     let (listing, loaded) = loader.reached_again(root)?;
-    *stamps = loaded.stamps;
+    *stamps = fewest(loaded.stamps);
     stamps.extend(crate::driver::given_stamps(job.files));
     let has_errors_outside_of_bodies = state.found.expanded.iter().chain(state.found.headers.iter().map(|d| &d.1)).any(Diag::is_error);
     if has_errors_outside_of_bodies && state.hints.is_some_and(|before| loaded.sources.unread.hints.as_ref().is_none_or(|h| h.fingerprint() != before)) {
@@ -527,9 +536,14 @@ fn list_views(state: &State, taken: &Taken, listing: &[(String, Found)]) -> Opti
     Some(Listed { files, fresh, parsed })
 }
 
+fn places_of(files: &[SourceFile]) -> FxHashMap<(&str, &Path), usize> {
+    files.iter().enumerate().rev().map(|(i, f)| ((&*f.module, &*f.path), i)).collect()
+}
+
 fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamps: &mut Vec<Stamp>) -> Option<Listed> {
     let files = &taken.sources.files[state.first_file..];
-    let known = |module: &str, path: &Path| files.iter().position(|f| f.path == path && f.module == module);
+    let places = places_of(files);
+    let known = |module: &str, path: &Path| places.get(&(module, path)).copied();
     let texts: Texts = files.iter().enumerate().filter(|(i, _)| !vanished.contains(&(state.first_file + i))).map(|(_, f)| (f.path.clone(), f.text.clone())).chain(job.texts.iter().map(|(path, text)| (path.clone(), text.clone()))).collect();
     let text_of = |path: &Path| texts.get(path).cloned().or_else(|| read_text(path));
     let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: text_of(path)?, path: path.clone() }))).collect::<Option<_>>()?;
@@ -555,7 +569,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
         Some(paths)
     };
     let files = loader.follow_again(root, imports_of)?;
-    *stamps = std::mem::take(&mut loader.loaded.stamps);
+    *stamps = fewest(std::mem::take(&mut loader.loaded.stamps));
     stamps.extend(crate::driver::given_stamps(job.files));
     Some(Listed { files, fresh, parsed })
 }
@@ -569,9 +583,10 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     let mut after: Vec<SourceFile> = before[..first_file].to_vec();
     let mut numbers: Vec<u32> = (0..before.len() as u32).map(|i| if (i as usize) < first_file { i } else { u32::MAX }).collect();
     let mut added = vec![];
+    let places = places_of(&before[first_file..]);
     for (module, Found { path, text }) in files {
         let number = after.len() as u32;
-        match before[first_file..].iter().position(|f| f.path == path && f.module == module) {
+        match places.get(&(&*module, &*path)) {
             Some(i) => numbers[first_file + i] = number,
             None => added.push(FileId(number)),
         }

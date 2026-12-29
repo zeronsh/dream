@@ -7,7 +7,7 @@ use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, St
 use crate::coverage::Coverage;
 use crate::cached;
 use crate::library::{Library, cache_directory};
-use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
+use crate::modules::{Loaded, Loader, Partly, Stamp, each_once, fewest, package_of};
 use crate::timing::Timings;
 use crate::front::{self, Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
@@ -605,6 +605,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     loaded.sources.is_released = o.engine == Engine::Optimizing;
     loaded.stamps.push(root.clone());
     loaded.stamps.extend(stamps_of_given);
+    loaded.stamps = fewest(std::mem::take(&mut loaded.stamps));
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
             print!("{}", dream_parse::dump::tokens(ast, file.base));
@@ -737,6 +738,7 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], [of_program
         for (kept, read) in stamps_of(ledgers).into_iter().zip(ledgers_read) {
             if kept == read { &mut stamps } else { &mut written }.push(kept);
         }
+        let stamps = each_once(stamps);
         let of_check = LEAVES_SOME.load(Ordering::Relaxed) as usize;
         let records = if matches!(built, Built::Programs(_)) { &keys[of_check..] } else { &keys[of_check..keys.len().min(of_check + 1)] };
         let is_shared = matches!(built, Built::Program(_) | Built::Nothing);
