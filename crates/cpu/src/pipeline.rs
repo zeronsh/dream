@@ -43,6 +43,9 @@ impl Body {
     pub fn reordered(&self, order: &[u32]) -> Body {
         Body { ops: order.iter().map(|i| self.ops[*i as usize].clone()).collect(), ..self.clone() }
     }
+    pub fn append(&mut self, of: &Body, op: u32) {
+        self.ops.push(of.ops[op as usize].clone());
+    }
     fn list(&self, r: &Range<u32>) -> &[u32] {
         &self.lists[r.start as usize..r.end as usize]
     }

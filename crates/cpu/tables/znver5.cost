@@ -9,7 +9,7 @@ loop_ops 64
 dispatch 8
 retire 8
 window 448
-scheduler 88 114
+scheduler 88 68
 op_cache 6144
 fetch 12
 decode 8

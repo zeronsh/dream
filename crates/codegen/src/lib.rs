@@ -253,7 +253,7 @@ where
     let mut pressure = spill::pressure(&f, &live);
     let vectors = mir::Class::Vec as usize;
     f.high |= M::has_high_vectors(cx.cpu) && pressure.block.iter().any(|n| n[vectors] > M::PRESSURE[vectors]);
-    if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu) {
+    if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu, cx.small) {
         pressure = spill::pressure(&f, &live);
     }
     M::settle(&mut f, &fl);

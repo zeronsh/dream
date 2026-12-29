@@ -654,6 +654,42 @@ fn loads_wait_behind_stores_they_cannot_meet() {
 }
 
 #[test]
+fn a_root_does_not_wait_behind_what_waits_for_other_roots() {
+    let (groups, sums) = (4, 24);
+    let names = |first: usize, n: usize, ty: &str| (first..first + n).map(|v| format!(", v{v}{ty}")).collect::<String>();
+    let at = |g: usize| 100 * (g + 1);
+    let turns: String = (0..groups)
+        .map(|g| {
+            let (own, sum) = (at(g), if g == 0 { 40 } else { at(g - 1) + 10 });
+            let root = format!("  v{own} = fsub v{}, v3\n  v{} = fma v{own}, v{own}, v3\n  v{} = fsqrt v{}\n  v{} = fdiv v3, v{}\n", 20 + g, own + 1, own + 2, own + 1, own + 3, own + 2);
+            root + &(0..sums).map(|k| format!("  v{} = fma v{}, v{own}, v{}\n", own + 10 + k, own + 3, sum + k)).collect::<String>()
+        })
+        .collect();
+    let last = at(groups - 1) + 10;
+    let moved: String = (0..groups).map(|g| format!("  v{} = fmul v{}, v3\n", 70 + g, last + g)).collect();
+    let read: String = (0..groups + sums).map(|k| format!("  v{} = load.f64 v0 + {} align 8\n", 1000 + k, 8 * k)).collect();
+    let written: String = (0..sums).map(|k| format!("  store v{}, v0 + {} align 8\n", last + k, 8 * k)).collect();
+    let text = format!(
+        "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = fconst.f64 0x3fd0000000000000\n  v4 = iconst.i64 9\n{read}  jump b1(v1{})\nb1(v5: i64{}{}):\n{turns}{moved}  v6 = add v5, v2\n  v7 = cmp.ult v6, v4\n  br v7, b1(v6{}{}), b2\nb2:\n{written}  ret v1\n}}\n",
+        names(1000, groups + sums, ""),
+        names(20, groups, ": f64"),
+        names(40, sums, ": f64"),
+        names(70, groups, ""),
+        names(last, sums, "")
+    );
+    let m = parse_module(&text).unwrap();
+    let id = m.find("main").unwrap();
+    common::agree(m.clone(), id, (0..groups + sums).flat_map(|k| (k as f64 * 0.5 + 1.0).to_le_bytes()).collect()).unwrap();
+    for name in ["znver4", "znver5"] {
+        let cpu = Cpu::named(name).unwrap();
+        let [estimate] = estimate_loops(&m, m.bodies[id].as_ref().unwrap(), &Ctx { cpu, ..Ctx::default() })[..] else { panic!() };
+        let of = |k| cpu.latency(k, Width::B16);
+        let longest = of(Kind::FAdd) + of(Kind::Fma) * (groups as u32 + 1) + of(Kind::FSqrtS64) + of(Kind::FDivS64) + of(Kind::FMul);
+        assert!(estimate.cycles < 1.85 * longest as f64, "{name}: {estimate:?} where the longest way takes {longest}");
+    }
+}
+
+#[test]
 fn independent_chains_are_interleaved() {
     let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
     let id = m.find("two_chains").unwrap();

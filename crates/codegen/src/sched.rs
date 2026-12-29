@@ -14,6 +14,7 @@ use std::ops::Range;
 const LARGEST_BLOCK: usize = 4096;
 const MOST_CLASSES: usize = 16;
 const WORTH_REGISTERS: f64 = 0.98;
+const WORTH_SPILLS: f64 = 0.95;
 const MOST_COMPARED: usize = 16;
 const KIN_DEPTH: u32 = 4;
 const SINK_WINDOW: u32 = 48;
@@ -45,7 +46,7 @@ struct Scheduler<M: Machine> {
     out: Vec<MInst<M>>,
 }
 
-pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, cpu: &Cpu) -> bool {
+pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, cpu: &Cpu, small: bool) -> bool {
     let nv = f.vregs.len();
     let mut s = Scheduler { stamp: vec![0; nv], epoch: 0, def_unit: vec![u32::MAX; nv], out: vec![] };
     let mut changed = false;
@@ -54,8 +55,11 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
         let p = pressure.block[b.0 as usize];
         let relieved = (0..CLASSES).any(|c| p[c] > most[c]) && s.relieve(f, live, b, p, fl.depth(b));
         changed |= relieved;
-        if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
-            changed |= s.balance(f, live, b, p, cpu, fl.depth(b));
+        if relieved && fl.depth(b) > 0 && !small {
+            let p = s.pressure_of(f, live, b);
+            changed |= s.balance(f, live, b, p, cpu, fl.depth(b), small);
+        } else if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
+            changed |= s.balance(f, live, b, p, cpu, fl.depth(b), small);
         }
         changed |= s.sink_steps(f, live, b);
     }
@@ -346,7 +350,7 @@ impl<M: Machine> Scheduler<M> {
         (preds, waiting)
     }
 
-    fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], cpu: &Cpu, depth: u32) -> bool {
+    fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], cpu: &Cpu, depth: u32, small: bool) -> bool {
         let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
@@ -386,68 +390,93 @@ impl<M: Machine> Scheduler<M> {
         let mut constants = [false; CLASSES];
         insts.iter().flat_map(|i| &f.opnds(i)[i.ndefs as usize..]).filter(|o| f.vregs[o.v].is_remat()).for_each(|o| constants[f.class(o.v) as usize] = true);
         let limit: [i32; CLASSES] = std::array::from_fn(|c| (most[c] - constants[c] as u32).max(before[c]) as i32);
-        let mut starts = vec![0u32; n];
-        let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
-        let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
-        while !ready.is_empty() {
-            let mut best: Option<((bool, i32, u32, u32, u32), usize, [i32; CLASSES])> = None;
-            for (k, &u) in ready.iter().enumerate() {
-                let mut delta = [0i32; CLASSES];
-                for i in &insts[inside(u as usize)] {
-                    let ops = f.opnds(i);
-                    for (j, o) in ops.iter().enumerate() {
-                        let c = f.class(o.v) as usize;
-                        if j < i.ndefs as usize {
-                            delta[c] += (uses[o.v.0 as usize] > 0) as i32;
-                        } else if !f.vregs[o.v].is_remat() && uses[o.v.0 as usize] == 1 {
-                            delta[c] -= 1;
+        let arranged = |limit: [i32; CLASSES]| {
+            let (mut uses, mut left, mut now, mut tight) = (uses.clone(), left.clone(), now, false);
+            let mut starts = vec![0u32; n];
+            let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
+            let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
+            while !ready.is_empty() {
+                let mut best: Option<((bool, i32, u32, u32, u32), usize, [i32; CLASSES])> = None;
+                for (k, &u) in ready.iter().enumerate() {
+                    let mut delta = [0i32; CLASSES];
+                    for i in &insts[inside(u as usize)] {
+                        let ops = f.opnds(i);
+                        for (j, o) in ops.iter().enumerate() {
+                            let c = f.class(o.v) as usize;
+                            if j < i.ndefs as usize {
+                                delta[c] += (uses[o.v.0 as usize] > 0) as i32;
+                            } else if !f.vregs[o.v].is_remat() && uses[o.v.0 as usize] == 1 {
+                                delta[c] -= 1;
+                            }
                         }
                     }
+                    let over: i32 = (f.classes()).map(|c| (now[c] + delta[c] - limit[c]).max(0)).sum();
+                    let wait = starts[u as usize].saturating_sub(cycle);
+                    let key = (over > 0, over, wait, u32::MAX - height[u as usize], u);
+                    if best.as_ref().is_none_or(|b| key < b.0) {
+                        best = Some((key, k, delta));
+                    }
                 }
-                let over: i32 = (f.classes()).map(|c| (now[c] + delta[c] - limit[c]).max(0)).sum();
-                let wait = starts[u as usize].saturating_sub(cycle);
-                let key = (over > 0, over, wait, u32::MAX - height[u as usize], u);
-                if best.as_ref().is_none_or(|b| key < b.0) {
-                    best = Some((key, k, delta));
+                let (key, k, delta) = best.unwrap();
+                tight |= key.0;
+                let u = ready.swap_remove(k) as usize;
+                (f.classes()).for_each(|c| now[c] += delta[c]);
+                cycle = cycle.max(starts[u]);
+                for i in inside(u) {
+                    order.push(i as u32);
+                    f.opnds(&insts[i])[insts[i].ndefs as usize..].iter().for_each(|o| uses[o.v.0 as usize] -= 1);
+                    if room == 0 {
+                        cycle += 1;
+                        room = cpu.dispatch;
+                    }
+                    room -= 1;
+                }
+                for &s in &succs[u] {
+                    starts[s as usize] = starts[s as usize].max(cycle + slow[u]);
+                    left[s as usize] -= 1;
+                    if left[s as usize] == 0 {
+                        ready.push(s);
+                    }
                 }
             }
-            let (_, k, delta) = best.unwrap();
-            let u = ready.swap_remove(k) as usize;
-            (f.classes()).for_each(|c| now[c] += delta[c]);
-            cycle = cycle.max(starts[u]);
-            for i in inside(u) {
-                order.push(i as u32);
-                f.opnds(&insts[i])[insts[i].ndefs as usize..].iter().for_each(|o| uses[o.v.0 as usize] -= 1);
-                if room == 0 {
-                    cycle += 1;
-                    room = cpu.dispatch;
-                }
-                room -= 1;
-            }
-            for &s in &succs[u] {
-                starts[s as usize] = starts[s as usize].max(cycle + slow[u]);
-                left[s as usize] -= 1;
-                if left[s as usize] == 0 {
-                    ready.push(s);
-                }
-            }
+            debug_assert_eq!(order.len(), insts.len());
+            (order, tight)
+        };
+        let kept: Vec<u32> = (0..insts.len() as u32).collect();
+        let (first, tight) = arranged(limit);
+        let mut orders = vec![first];
+        if tight && !small && carried.is_some() {
+            let mut any = [i32::MAX / 2; CLASSES];
+            any[Class::Mask as usize] = limit[Class::Mask as usize];
+            orders.push(arranged(any).0);
         }
-        debug_assert_eq!(order.len(), insts.len());
-        if order.iter().enumerate().all(|(k, i)| k as u32 == *i) {
+        orders.retain(|o| *o != kept);
+        if orders.is_empty() {
             return false;
         }
+        let mut leaving = vec![];
+        live_out(f, live, b, |v| leaving.push(v));
+        let body = timer.body(insts, carried.as_deref().unwrap_or(&[]));
+        let mut timed = |order: &[u32], spills: bool| if spills { time(&timer.with_spills(&body, insts, order, &leaving, most)) } else { time(&body.reordered(order)) };
+        let short = (f.classes()).any(|c| before[c] > most[c]);
+        let old = timed(&kept, short);
+        let mut best: Option<(f64, Vec<u32>)> = None;
+        for order in orders {
+            let after = self.peak(f, live, b, &order, range.start);
+            let tighter = (f.classes()).any(|c| after[c] > before[c].max(most[c] / 2));
+            let spills = (f.classes()).any(|c| after[c] as i32 > limit[c]);
+            if spills && (small || carried.is_none() || after[Class::Mask as usize] as i32 > limit[Class::Mask as usize]) {
+                continue;
+            }
+            let new = timed(&order, (f.classes()).any(|c| after[c] > most[c]));
+            let worse = new > old || tighter && new > old * WORTH_REGISTERS || (spills || short) && new > old * WORTH_SPILLS;
+            if !worse && best.as_ref().is_none_or(|b| new < b.0) {
+                best = Some((new, order));
+            }
+        }
+        let Some((_, order)) = best else { return false };
         self.out.clear();
         self.out.extend(order.iter().map(|i| insts[*i as usize]));
-        let after = self.peak(f, live, b, &order, range.start);
-        let tighter = (f.classes()).any(|c| after[c] > before[c].max(most[c] / 2));
-        if (f.classes()).any(|c| after[c] as i32 > limit[c]) {
-            return false;
-        }
-        let body = timer.body(insts, carried.as_deref().unwrap_or(&[]));
-        let (new, old) = (time(&body.reordered(&order)), time(&body));
-        if new > old || tighter && new > old * WORTH_REGISTERS {
-            return false;
-        }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
         true
     }
@@ -509,6 +538,12 @@ impl<M: Machine> Scheduler<M> {
         let places = ranges.into_iter().flatten();
         places.zip(&order).for_each(|(to, i)| f.insts[to as usize] = insts[*i as usize]);
         true
+    }
+
+    fn pressure_of(&mut self, f: &MFunc<M>, live: &Live, b: MBlock) -> [u32; CLASSES] {
+        let range = f.blocks[b].insts.clone();
+        let kept: Vec<u32> = (0..range.end - range.start).collect();
+        self.peak(f, live, b, &kept, range.start)
     }
 
     fn peak(&mut self, f: &MFunc<M>, live: &Live, b: MBlock, order: &[u32], first: u32) -> [u32; CLASSES] {

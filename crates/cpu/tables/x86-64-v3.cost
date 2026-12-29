@@ -9,7 +9,7 @@ reads_result popcnt lzcnt tzcnt lowest_bit
 dispatch 5
 retire 8
 window 256
-scheduler 97 0
+scheduler 97 64
 op_cache 4096
 fetch 8
 decode 4

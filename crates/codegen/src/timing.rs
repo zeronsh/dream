@@ -16,11 +16,12 @@ pub struct Timer<'a, M: Machine> {
     pub cpu: &'a Cpu,
     names: Vec<u32>,
     used: Vec<VReg>,
+    told: FxHashMap<VReg, u32>,
 }
 
 impl<'a, M: Machine> Timer<'a, M> {
     pub fn new(f: &'a MFunc<M>, cpu: &'a Cpu) -> Timer<'a, M> {
-        Timer { f, cpu, names: vec![], used: vec![] }
+        Timer { f, cpu, names: vec![], used: vec![], told: FxHashMap::default() }
     }
     fn name(&mut self, v: VReg) -> u32 {
         if self.names.is_empty() {
@@ -109,8 +110,82 @@ impl<'a, M: Machine> Timer<'a, M> {
         b.cells = cells.len() as u32;
         b.carried = carried.iter().filter(|c| !self.f.vregs[c.1].is_remat()).map(|c| (self.name(c.0), self.name(c.1))).collect();
         b.names = self.used.len() as u32 + 1;
+        self.told = self.used.iter().map(|v| (*v, self.names[v.0 as usize])).collect();
         self.used.drain(..).for_each(|v| self.names[v.0 as usize] = 0);
         b
+    }
+
+    pub fn with_spills(&mut self, body: &Body, insts: &[MInst<M>], order: &[u32], leaving: &[VReg], most: [u32; CLASSES]) -> Body {
+        const AFTER: u32 = u32::MAX - 1;
+        const NEVER: u32 = u32::MAX;
+        let f = self.f;
+        let mut uses: FxHashMap<VReg, Vec<u32>> = FxHashMap::default();
+        for (at, i) in order.iter().enumerate() {
+            let i = &insts[*i as usize];
+            for o in f.opnds(i)[i.ndefs as usize..].iter().filter(|o| !f.vregs[o.v].is_remat()) {
+                uses.entry(o.v).or_default().push(at as u32);
+            }
+        }
+        leaving.iter().filter(|v| !f.vregs[**v].is_remat()).for_each(|v| uses.entry(*v).or_default().push(AFTER));
+        let next = |v: VReg, at: u32| uses.get(&v).and_then(|u| u.get(u.partition_point(|x| *x < at))).copied().unwrap_or(NEVER);
+        let defined: FxHashSet<VReg> = insts.iter().flat_map(|i| &f.opnds(i)[..i.ndefs as usize]).map(|o| o.v).collect();
+        let mut held: [Vec<VReg>; CLASSES] = Default::default();
+        let mut entering: Vec<(u32, VReg)> = uses.keys().filter(|v| !defined.contains(v)).map(|v| (next(*v, 0), *v)).collect();
+        entering.sort_unstable();
+        let mut cells: FxHashMap<VReg, u32> = FxHashMap::default();
+        let mut out = body.reordered(&[]);
+        for (_, v) in entering {
+            let c = f.class(v) as usize;
+            if (held[c].len() as u32) < most[c] {
+                held[c].push(v);
+            } else {
+                cells.insert(v, NO_CELL);
+            }
+        }
+        for (at, i) in order.iter().enumerate() {
+            let at = at as u32;
+            let ins = &insts[*i as usize];
+            let ops = f.opnds(ins);
+            let nd = ins.ndefs as usize;
+            for (k, o) in ops.iter().enumerate().skip(nd).chain(ops.iter().enumerate().take(nd)) {
+                let c = f.class(o.v) as usize;
+                if f.vregs[o.v].is_remat() || held[c].contains(&o.v) {
+                    continue;
+                }
+                if k == nd || k < nd {
+                    held[c].retain(|v| next(*v, at + (k < nd) as u32) != NEVER);
+                }
+                let vector = f.class(o.v) == Class::Vec;
+                let width = if vector { Width::of_bytes(f.vregs[o.v].bytes as u32) } else { Width::B16 };
+                if held[c].len() as u32 >= most[c] {
+                    let farthest = held[c].iter().enumerate().filter(|(_, v)| !ops.iter().any(|o| o.v == **v)).max_by_key(|(_, v)| next(**v, at));
+                    if let Some((h, &v)) = farthest {
+                        held[c].swap_remove(h);
+                        if !cells.contains_key(&v) && next(v, at) != NEVER {
+                            let cell = out.cells;
+                            out.cells += 1;
+                            cells.insert(v, cell);
+                            if defined.contains(&v) {
+                                let name: Vec<u32> = self.told.get(&v).copied().into_iter().collect();
+                                let kind = if vector { Kind::VStore } else { Kind::Store };
+                                out.push(None, None, Some(self.cpu.cost(kind, width)), 1, &[], &name, &[]);
+                                let op = out.ops.last_mut().unwrap();
+                                (op.cell, op.vector, op.forward) = (cell, vector, self.cpu.store_forward[vector as usize]);
+                            }
+                        }
+                    }
+                }
+                if k >= nd {
+                    let name: Vec<u32> = self.told.get(&o.v).copied().into_iter().collect();
+                    out.push(None, Some(self.cpu.load(vector.then_some(width))), None, 1, &[], &[], &name);
+                    let op = out.ops.last_mut().unwrap();
+                    (op.cell, op.vector) = (cells.get(&o.v).copied().unwrap_or(NO_CELL), vector);
+                }
+                held[c].push(o.v);
+            }
+            out.append(body, *i);
+        }
+        out
     }
 
     pub fn loop_body(&mut self, block: MBlock) -> Option<Vec<(VReg, VReg)>> {
