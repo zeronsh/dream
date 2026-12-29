@@ -170,7 +170,7 @@ pub fn strays(f: &Function) -> bool {
                     p = base;
                 }
                 Some(Inst::SlotAddr(s, o)) => {
-                    at += o as i64;
+                    at = at.wrapping_add(o as i64);
                     return at < 0 || bytes > (f.slots[s].size as i64 - at).max(0) as u64;
                 }
                 _ => return false,
