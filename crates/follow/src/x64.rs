@@ -191,8 +191,10 @@ fn of_vectors(out: &mut Doing, d: &Decoded, o: Vop) {
         out.take(args[0]);
     }
     let loads_a_lane = matches!(o, VPINSRB | VPINSRW | VPINSRD | VPINSRQ) && matches!(args[args.len() - 2..], [(Arg::M(_), _), (Arg::I(0), _)]);
+    let reads_some_lanes = masked || matches!(o, VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD);
     for (k, a) in args.iter().enumerate().skip(1) {
         match a.0 {
+            Arg::M(m) if reads_some_lanes => out.address(&m),
             Arg::R(r) if k == 1 && args.len() > 2 && (keeps_the_first(o) || loads_a_lane) => out.0.push(Do::Merge(r.0)),
             _ => out.take(*a),
         }
