@@ -81,6 +81,19 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::set_permissions(path, rights)
 }
 
+fn remove_what_is_only_read<'a>(folder: &Path, files: impl Iterator<Item = &'a String>) -> std::io::Result<()> {
+    if cfg!(windows) {
+        for path in files.map(|f| folder.join("content").join(f)).chain([folder.join(LISTING)]) {
+            if let Ok(found) = std::fs::metadata(&path) {
+                let mut rights = found.permissions();
+                rights.set_readonly(false);
+                std::fs::set_permissions(&path, rights)?;
+            }
+        }
+    }
+    std::fs::remove_dir_all(folder)
+}
+
 impl Store {
     pub fn at(place: PathBuf) -> Store {
         Store { place }
@@ -102,16 +115,15 @@ impl Store {
         let folder = self.place.join(hex(&digest));
         let new = unfinished(&folder);
         let put = || -> std::io::Result<()> {
-            let _ = std::fs::remove_dir_all(&new);
+            let _ = remove_what_is_only_read(&new, files.keys());
             std::fs::create_dir_all(new.join("content"))?;
             for (path, bytes) in files {
                 write(&new.join("content").join(path), bytes)?;
             }
             write(&new.join(LISTING), listing.render().as_bytes())?;
-            if std::fs::rename(&new, &folder).is_err() {
-                std::fs::remove_dir_all(&new)?;
-            }
-            Ok(())
+            let Err(e) = std::fs::rename(&new, &folder) else { return Ok(()) };
+            let _ = remove_what_is_only_read(&new, files.keys());
+            if folder.is_dir() { Ok(()) } else { Err(e) }
         };
         put().map_err(|e| format!("cannot keep a package in {}: {e}", self.place.display()))?;
         self.open(digest)?.ok_or_else(|| format!("a package was written to {} and is not there", folder.display()))
@@ -139,7 +151,9 @@ mod tests {
                     });
                 }
             });
-            assert_eq!(std::fs::read_dir(&store.place).unwrap().count(), 1);
+            let left: Vec<_> = std::fs::read_dir(&store.place).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(left.len(), 1);
+            remove_what_is_only_read(&left[0], files.keys()).unwrap();
         }
         std::fs::remove_dir_all(&place).unwrap();
     }
