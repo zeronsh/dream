@@ -265,7 +265,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if i + 1 < args.len() && !is_watched && (o.mode != Mode::Move || self.takes_by_its_body(x)) {
                 self.hold_closure_in_hand(x, o.place);
             }
-            if let Some(call) = call.filter(|_| o.mode == Mode::Read) {
+            if let Some(call) = call.filter(|_| o.mode == Mode::Read && !crate::scan::never_calls(self.cx.p, callee, i)) {
                 self.hold_what_is_used_up(call, x, o.place.clone(), o.lay);
             }
             ops.push(o)

@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-what-tasks-show-"))
 MODES = (os.environ.get("DREAM_FUZZ_MODES") or "--debug -O --interp").split()
+WAS = [w for w in (os.environ.get("WAS") or "").split(":") if w]
 AT_ONCE = 40
 SAYS = "a text of its own: 7"
 
@@ -253,13 +254,19 @@ def line(i, case):
     return f'test "m{i}" {{ {UNDER[case[-1]]}; {body(case)}; expect ok }}'
 
 
-def ask(*args):
+def ask(dream, *args):
     env = {"DREAM_CLOSES": "always", **os.environ, "NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short"}
-    return subprocess.run([DREAM, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, timeout=300).stdout
+    run = subprocess.Popen([dream, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, start_new_session=True)
+    try:
+        return run.communicate(timeout=300 if dream == DREAM else 40)[0]
+    except subprocess.TimeoutExpired:
+        os.killpg(run.pid, 9) if hasattr(os, "killpg") else run.kill()
+        run.communicate()
+        return "it does not come to an end"
 
 
 NO_PROGRAM = "^$"
-FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT", "right, not expected")
+FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT", "STAYS", "WORSE", "right, not expected")
 
 
 def is_expected(case):
@@ -270,21 +277,21 @@ def is_fine(c):
     return c[0] == "place" and "move" not in c[1] and c[3] != "in a task" and c[4] not in ("out of a block", "out of an arena")
 
 
-def judged(first, left):
+def judged(first, left, dream=DREAM):
     path, found = KEEP / f"shows_{first}.dream", []
     head = HEAD + ("" if "fn one()" in HEAD else "@noinline fn one() -> usize { 1 }\n")
     above = head.count("\n") + 1
     while left:
         lines = [line(i, c) for i, c in enumerate(left)]
         path.write_text(head + "\n".join(lines) + "\n")
-        said = ask("check", "--no-cache", "--leaks", str(path))
+        said = ask(dream, "check", "--no-cache", "--leaks", str(path))
         errors = re.findall(r"(?m)^(\S+?):(\d+):\d+: error (.*)", said)
         if not errors:
             break
         wrong = {int(line) - above: why for of, line, why in errors if of.endswith(path.name)}
         if not wrong and len(left) > 1:
             half = len(left) // 2
-            return found + judged(f"{first}a", left[:half]) + judged(f"{first}b", left[half:])
+            return found + judged(f"{first}a", left[:half], dream) + judged(f"{first}b", left[half:], dream)
         wrong = wrong or {0: errors[0][2]}
         if min(wrong) < 0 or max(wrong) >= len(left):
             return found + [("BROKEN", left[0], said[:900])]
@@ -299,12 +306,12 @@ def judged(first, left):
             named |= {int(line) - above for line in re.findall(r"(\d+):\d+", part)}
     ends = {}
     for mode in [m for m in MODES if m != "--interp" or left[0][-1] != "Cores"]:
-        said = ask("test", mode, "--no-cache", str(path))
+        said = ask(dream, "test", mode, "--no-cache", str(path))
         if not re.search(r"\d+ passed", said):
             if len(left) == 1:
                 return found + [("WRONG", left[0], f"{mode} {path} {said[-500:]}")]
             half = len(left) // 2
-            return found + judged(f"{first}a", left[:half]) + judged(f"{first}b", left[half:])
+            return found + judged(f"{first}a", left[:half], dream) + judged(f"{first}b", left[half:], dream)
         for part in re.split(r"(?m)^(?=FAILED )", said)[1:]:
             i = int(re.match(r"FAILED m(\d+)", part)[1])
             if "expected ok" in part or re.search("panic|given back before|no longer|fatal|internal", part):
@@ -317,7 +324,16 @@ def judged(first, left):
     return found + [(ends.get(i, right(i, c))[0], c, ends.get(i, ("", ""))[1]) for i, c in enumerate(left)]
 
 
-SILENT = None
+SILENT = NAMED = None
+
+
+def compared(first, batch):
+    found = judged(first, batch)
+    for i, was in enumerate(WAS):
+        leaves = {c for kind, c, _ in found if kind.startswith("stays")}
+        before = {c: kind for kind, c, _ in judged(f"{first}w{i}_", [c for c in batch if c in leaves], was) if leaves}
+        found = [("WORSE", c, f"{kind}, and {before[c]} with {was}: {why}") if before.get(c, "").startswith("right") else (kind, c, why) for kind, c, why in found]
+    return found
 
 
 def main():
@@ -330,10 +346,12 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS") or os.cpu_count())) as pool:
         alike = [[c for c in every if c[-1] == under] for under in UNDER]
         batches = [of[i:i + AT_ONCE] for of in alike for i in range(0, len(of), AT_ONCE)]
-        for found in pool.map(judged, range(len(batches)), batches):
+        for found in pool.map(compared, range(len(batches)), batches):
             for kind, case, why in found:
                 if SILENT is not None and kind == "stays, silent" and " | ".join(case) not in SILENT:
                     kind = "SILENT"
+                if NAMED is not None and kind == "stays, named" and " | ".join(case) not in NAMED:
+                    kind = "STAYS"
                 counts[kind] += 1
                 about[kind].update(case[:4])
                 if kind in FAULTS or re.search(os.environ.get("SHOW") or "^$", kind):

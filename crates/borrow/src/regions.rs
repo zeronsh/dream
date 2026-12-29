@@ -221,6 +221,7 @@ pub struct Homes {
     run_or_not: FxHashMap<u32, bool>,
     absent: Vec<(ClosureId, LocalId)>,
     over_inside: Vec<(ClosureId, LocalId)>,
+    as_it_came: FxHashMap<(u32, u32), bool>,
     later: BitSet,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
@@ -349,6 +350,9 @@ impl Homes {
     }
     pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, Option<GivenBack>)> {
         self.over_with.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2, u.3))
+    }
+    pub fn stays_as_it_came(&self, c: ClosureId, l: LocalId) -> bool {
+        self.as_it_came.get(&(c.0, l.0)) == Some(&true)
     }
     pub fn over_if_plain(&self, c: ClosureId, l: LocalId, way: &[u32]) -> Option<GivenBack> {
         self.if_plain.iter().find(|x| (x.0, x.1, &x.2[..]) == (c, l, way)).and_then(|x| x.3)
@@ -850,23 +854,29 @@ impl Checker<'_> {
         self.b.locals[l].mutable && !only_reads(self.b, self.b.closures[c].body, l, false)
     }
     fn shows_nobody(&mut self, c: ClosureId, if_plain: bool) -> bool {
+        self.shows_nobody_beside(c, None, if_plain)
+    }
+    fn shows_nobody_its_job(&mut self, c: ClosureId, l: LocalId) -> bool {
+        matches!(self.b.locals[l].ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned) && self.shows_nobody_beside(c, Some(l), false)
+    }
+    fn shows_nobody_beside(&mut self, c: ClosureId, job: Option<LocalId>, if_plain: bool) -> bool {
         let closure = &self.b.closures[c];
         let may_not = |s: &mut Self, t: Ty| if_plain && t.has(flags::PARAM) || !s.may_show(t, 0);
-        may_not(self, closure.ret) && closure.fails.iter().all(|t| may_not(self, *t)) && self.captures_keep_nothing(c, if_plain, &mut vec![])
+        may_not(self, closure.ret) && closure.fails.iter().all(|t| may_not(self, *t)) && self.captures_keep_nothing(c, job, if_plain, &mut vec![])
     }
     fn may_show(&mut self, t: Ty, more: u32) -> bool {
         self.props(t) & (SHOWS | more) != 0 || t.has(HIDES)
     }
-    fn captures_keep_nothing(&mut self, c: ClosureId, if_plain: bool, open: &mut Vec<ClosureId>) -> bool {
+    fn captures_keep_nothing(&mut self, c: ClosureId, job: Option<LocalId>, if_plain: bool, open: &mut Vec<ClosureId>) -> bool {
         if open.contains(&c) {
             return false;
         }
         open.push(c);
         let b = self.b;
-        b.closures[c].captures.iter().filter(|q| !q.ghost).all(|q| {
+        b.closures[c].captures.iter().filter(|q| !q.ghost && Some(q.local) != job).all(|q| {
             let t = b.locals[q.local].ty;
             match t.erase_views().kind() {
-                TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), if_plain, open),
+                TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), None, if_plain, open),
                 _ if if_plain && t.has(flags::PARAM) => true,
                 TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
                 _ if q.mode == Mode::Mut => !self.may_show(t, CELLS),
@@ -891,8 +901,9 @@ impl Checker<'_> {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let home = self.with_what_closures_brought(home, self.b.locals[l].ty);
                 let is_known = (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
-                let to = if is_known && (shows_nobody || if_plain) { self.given_back_to(home) } else { None };
-                let given = to.filter(|_| shows_nobody);
+                let is_over = shows_nobody || !if_plain && is_known && self.shows_nobody_its_job(c, l);
+                let to = if is_known && (is_over || if_plain) { self.given_back_to(home) } else { None };
+                let given = to.filter(|_| is_over);
                 let homes = self.homes.as_mut().unwrap();
                 if if_plain {
                     note_given(&mut homes.if_plain, (c, l), &way, to);
@@ -919,6 +930,13 @@ impl Checker<'_> {
             }
         }
     }
+    pub fn note_what_it_changes(&mut self, c: ClosureId, written: &[u32]) {
+        let b = self.b;
+        let homes = self.homes.as_mut().unwrap();
+        for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && b.locals[q.local].mutable) {
+            *homes.as_it_came.entry((c.0, q.local.0)).or_insert(true) &= !written.contains(&q.local.0);
+        }
+    }
     pub fn note_never_taken(&mut self, c: ClosureId, missing: &[(u32, u32)], written: &[u32]) {
         let b = self.b;
         let shows_nobody = self.shows_nobody(c, false);
@@ -933,8 +951,9 @@ impl Checker<'_> {
                 continue;
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
-            let to = if (shows_nobody || if_plain) && !is_taken && !written.contains(&q.local.0) { self.given_back_to(home) } else { None };
-            let given = to.filter(|_| shows_nobody);
+            let is_over = shows_nobody || !if_plain && self.shows_nobody_its_job(c, q.local);
+            let to = if (is_over || if_plain) && !is_taken && !written.contains(&q.local.0) { self.given_back_to(home) } else { None };
+            let given = to.filter(|_| is_over);
             let homes = self.homes.as_mut().unwrap();
             if if_plain {
                 note_given(&mut homes.if_plain, (c, q.local), &[], to);

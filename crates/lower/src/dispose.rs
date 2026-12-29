@@ -712,7 +712,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let taken = crate::refill::taken_by(self.cx.p, b, &self.frames[self.fr].info.emptied_closures, id);
         for (c, k) in b.closures[id].captures.iter().zip(0..) {
             let is_given_back = || homes.iter().any(|h| h.as_ref().as_ref().is_none_or(|h| h.over_with(id).any(|x| x.0 == c.local)));
-            if c.mode == Mode::Move && !c.ghost && !b.locals[c.local].mutable && !taken.contains(c.local.0 as usize) && !is_given_back() {
+            let is_as_it_came = |l: LocalId| !b.locals[l].mutable || homes.iter().any(|h| h.as_ref().as_ref().is_some_and(|h| h.stays_as_it_came(id, l)));
+            if c.mode == Mode::Move && !c.ghost && is_as_it_came(c.local) && !taken.contains(c.local.0 as usize) && !is_given_back() {
                 match place {
                     Place::Known(of) => self.let_go_of_a_captured(of, c.local),
                     _ => self.dispose_capture(place.clone(), lay, k),
@@ -1292,7 +1293,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 (place, lay) = self.field(place, lay, *i);
             }
             let is_a_closure = matches!(lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some());
-            if !is_a_closure && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
+            if !is_a_closure && !matches!(lay.ty.kind(), TyKind::Fn(_)) && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
                 continue;
             }
             if !is_seen && !overlaps(l, way) && (of.is_some() || self.tells_leaks()) {

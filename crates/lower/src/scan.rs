@@ -291,6 +291,12 @@ pub fn may_be_nobodys(b: &Body, mut e: ExprId) -> bool {
         }
     }
 }
+pub fn never_calls(p: &Program, callee: Callee, i: usize) -> bool {
+    let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
+    let sig = p.sig(def);
+    let Some(TyKind::Param(k, _)) = sig.params.get(i).map(|q| q.ty.erase_views().kind()) else { return false };
+    sig.generics.params.get(k as usize).is_some_and(|g| matches!(g.kind, GenericKind::Type))
+}
 pub fn may_change(b: &Body, e: ExprId) -> bool {
     let mut found = matches!(b.exprs[e].kind, ExprKind::Call { .. } | ExprKind::Assign { .. } | ExprKind::AssignOp { .. } | ExprKind::Interp { .. });
     children(b, e, &mut |x| found = found || may_change(b, x));
@@ -788,7 +794,7 @@ impl Scan<'_> {
         for a in args {
             match a.mode {
                 Mode::Mut => {}
-                _ if self.is_used_up_by(a) => {}
+                _ if self.is_used_up_by(callee, args, a) => {}
                 _ if only_shows(b, a) => self.loosen(a.value, until),
                 _ => self.loosen_below(a.value, until),
             }
@@ -1034,7 +1040,10 @@ impl Scan<'_> {
             _ => false,
         }
     }
-    fn is_used_up_by(&self, a: &Arg) -> bool {
+    fn is_used_up_by(&self, callee: Callee, args: &[Arg], a: &Arg) -> bool {
+        if args.iter().position(|x| x.value == a.value).is_some_and(|i| never_calls(self.program, callee, i)) {
+            return false;
+        }
         let x = below_coercions(self.b, a.value);
         !matches!(self.b.exprs[x].kind, ExprKind::Closure(_)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Closure(..)) && self.gives_back_by_itself(self.b.exprs[x].ty)
     }
@@ -1134,7 +1143,7 @@ impl Scan<'_> {
                 }
                 ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => {
                     for a in &b.args[args] {
-                        if a.mode == Mode::Move || !self.is_used_up_by(a) {
+                        if a.mode == Mode::Move || !self.is_used_up_by(callee, &b.args[args], a) {
                             self.loosen(a.value, Until::EndOf(by));
                         }
                         self.views(a.value, by);
@@ -1209,7 +1218,7 @@ impl Scan<'_> {
             ExprKind::Array(_) | ExprKind::VecLit(_) | ExprKind::Tuple(_) | ExprKind::Adt { .. } => self.shown_within(x).into_iter().for_each(|x| self.loosen(x, until)),
             ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => {
                 for a in &b.args[args] {
-                    if a.mode == Mode::Move || !self.is_used_up_by(a) {
+                    if a.mode == Mode::Move || !self.is_used_up_by(callee, &b.args[args], a) {
                         self.loosen(a.value, until);
                     }
                 }
@@ -1596,7 +1605,7 @@ impl Scan<'_> {
                 let only_lent = reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty);
                 if only_lent {
                     for a in args.iter().filter(|a| a.mode != Mode::Mut) {
-                        if self.is_used_up_by(a) {
+                        if self.is_used_up_by(callee, args, a) {
                             continue;
                         }
                         if only_shows(self.b, a) { self.loosen(a.value, Until::After(e)) } else { self.loosen_below(a.value, Until::After(e)) }
@@ -1604,7 +1613,7 @@ impl Scan<'_> {
                 } else {
                     let apart = self.lends_others(callee, args, fails);
                     for (i, a) in args.iter().enumerate().filter(|(_, a)| only_shows(self.b, a)) {
-                        if !self.is_used_up_by(a) && (i < 32 && apart >> i & 1 != 0 || self.is_only_lent(callee, a)) {
+                        if !self.is_used_up_by(callee, args, a) && (i < 32 && apart >> i & 1 != 0 || self.is_only_lent(callee, a)) {
                             self.loosen(a.value, Until::After(e));
                         }
                     }

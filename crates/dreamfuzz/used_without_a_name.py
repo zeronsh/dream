@@ -69,6 +69,10 @@ BODIES = {
     "used up": ("eaten_W(move t)", "20", "R"),
     "only read": ("seen_W(t)", "20", "R"),
     "one used up, one read": ("eaten_W(move t) + q.len", "40", "R"),
+    "one used up, a var read": ("eaten_W(move t) + w.len", "40", "R"),
+    "one used up, a var changed": ("{ w.push_str(\"!\"); eaten_W(move t) + w.len }", "41", "R"),
+    "one used up, a var filled again": ("{ let v = move w; w = text(5); eaten_W(move t) + v.len }", "40", "R"),
+    "a var not on this way": ("if one() == 2 { eaten_W(move t) + eaten_text(move w) } else { w.len }", "20", "R"),
     "both used up": ("eaten_W(move t) + eaten_text(move q)", "40", "R"),
     "one changed": ("{ var v = move q; v.push_str(\"!\"); eaten_W(move t) + v.len }", "41", "R"),
     "on this way": ("if one() == 1 { eaten_W(move t) } else { 7 }", "20", "R"),
@@ -165,6 +169,8 @@ def body(case):
     owner, kind, form, move, use, where, _ = case
     inner, says, seen = BODIES[kind]
     before = "let q = text(7); " + OWNERS[owner]
+    if "a var" in kind:
+        before = "var w = text(one()); w.push_str(\"\"); " + before
     if kind == "a named one in it":
         before += "; let k = MOVE eaten_W(move t)"
     if kind == "one in a struct in it":
