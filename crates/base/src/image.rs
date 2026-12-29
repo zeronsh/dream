@@ -511,7 +511,7 @@ pub fn begin() -> bool {
         if reserve(zone, ZONE).is_err() {
             return false;
         }
-        prefer_huge_pages(zone.start() + HUGE_PAGE, ZONE - HUGE_PAGE);
+        prefer_huge_pages(zone.start(), ZONE);
         zone.end().store(zone.start() + PAGE, Ordering::SeqCst);
     }
     switch(Zone::Kept);

@@ -7,11 +7,10 @@ use std::process::ExitCode;
 static HEAP: ThreadHeap = ThreadHeap;
 
 fn main() -> ExitCode {
-    let code = dream_base::par::on_large_stack(run);
-    if cfg!(windows) {
-        dream_base::system::leave(process::number_of(code));
-    }
-    code
+    dream_base::par::on_large_stack(|| {
+        let code = process::number_of(run());
+        if cfg!(windows) { dream_base::system::leave(code) } else { std::process::exit(code) }
+    })
 }
 
 fn run() -> ExitCode {

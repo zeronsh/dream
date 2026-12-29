@@ -1,6 +1,6 @@
 
 use crate::hash::hash_bytes;
-use crate::image::{Root, Saved, lasting_room};
+use crate::image::{Root, Saved, Zone, lasting_room};
 use crate::lock::Lock;
 use std::alloc::Layout;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
@@ -21,6 +21,7 @@ const TEXTS_AT_ONCE: usize = 2 << 10;
 
 const LINE: usize = 64;
 const FIRST_TABLE: usize = 128;
+const FIRST_OF_OWN: usize = 32;
 
 #[derive(Clone, Copy)]
 struct Table(*mut AtomicU64);
@@ -41,6 +42,9 @@ impl Table {
     fn is_full(self, len: usize) -> bool {
         (len + 1) * 2 > self.slots().len()
     }
+    fn is_of_std(self) -> bool {
+        Zone::of(self.0.cast()) == Zone::Library
+    }
     fn put(self, hash: u64, id: u32) {
         let slots = self.slots();
         let mut i = hash as usize & (slots.len() - 1);
@@ -58,21 +62,28 @@ fn tag(hash: u64) -> u64 {
 #[repr(align(64))]
 struct Shard {
     table: AtomicPtr<AtomicU64>,
+    own: AtomicPtr<AtomicU64>,
     added: Lock<Added>,
 }
 struct Added {
     len: usize,
+    own: usize,
     chunk: *mut u8,
     left: usize,
 }
 unsafe impl Send for Added {}
 impl Shard {
     fn new(table: Table, len: usize) -> Shard {
-        Shard { table: AtomicPtr::new(table.0), added: Lock::new(Added { len, chunk: std::ptr::null_mut(), left: 0 }) }
+        Shard { table: AtomicPtr::new(table.0), own: AtomicPtr::new(std::ptr::null_mut()), added: Lock::new(Added { len, own: 0, chunk: std::ptr::null_mut(), left: 0 }) }
     }
     #[inline]
     fn table(&self) -> Table {
         Table(self.table.load(Ordering::Acquire))
+    }
+    #[inline]
+    fn own(&self) -> Option<Table> {
+        let own = self.own.load(Ordering::Acquire);
+        (!own.is_null()).then_some(Table(own))
     }
 }
 
@@ -86,18 +97,14 @@ impl Clone for Interner {
     fn clone(&self) -> Interner {
         let shards = self.shards.each_ref().map(|shard| {
             let added = shard.added.lock();
-            Shard::new(self.copy(shard.table(), shard.table().slots().len()), added.len)
+            Shard::new(self.together(shard, added.len), added.len)
         });
         Interner { shards, chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
     }
 }
 
 static INTERNER: Root<Interner> = Root::new(|| {
-    let i = Interner {
-        shards: std::array::from_fn(|_| Shard::new(Table::new(FIRST_TABLE), 0)),
-        chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
-        next: AtomicU32::new(0),
-    };
+    let i = Interner::empty();
     for (n, s) in sym::ALL.iter().enumerate() {
         let got = i.intern(s);
         assert_eq!(got.0 as usize, n, "duplicate predefined symbol {s}");
@@ -121,6 +128,13 @@ fn locate(id: u32) -> (usize, usize) {
 }
 
 impl Interner {
+    fn empty() -> Interner {
+        Interner {
+            shards: std::array::from_fn(|_| Shard::new(Table::new(FIRST_TABLE), 0)),
+            chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
+            next: AtomicU32::new(0),
+        }
+    }
     #[inline]
     fn entry(&self, id: u32) -> Entry {
         let (k, o) = locate(id);
@@ -141,11 +155,25 @@ impl Interner {
     }
     fn copy(&self, from: Table, len: usize) -> Table {
         let to = Table::new(len);
+        self.put_all(from, to);
+        to
+    }
+    fn together(&self, shard: &Shard, len: usize) -> Table {
+        let from = shard.table();
+        let room = if from.is_full(len) { ((len + 1) * 2).next_power_of_two() } else { from.slots().len() };
+        let to = self.copy(from, room);
+        shard.own().into_iter().for_each(|own| self.put_all(own, to));
+        to
+    }
+    fn put_all(&self, from: Table, to: Table) {
         for slot in from.slots().iter().map(|s| s.load(Ordering::Acquire)).filter(|s| *s != 0) {
             let id = slot as u32 - 1;
             to.put(self.entry(id).hash, id);
         }
-        to
+    }
+    #[inline]
+    fn find_in(&self, shard: &Shard, s: &str, hash: u64) -> Option<Symbol> {
+        self.find(shard.table(), s, hash).or_else(|| self.find(shard.own()?, s, hash))
     }
     #[inline]
     fn find(&self, table: Table, s: &str, hash: u64) -> Option<Symbol> {
@@ -170,20 +198,37 @@ impl Interner {
     fn intern(&self, s: &str) -> Symbol {
         let hash = hash_bytes(s.as_bytes());
         let shard = &self.shards[(hash >> 58) as usize % SHARDS];
-        self.find(shard.table(), s, hash).unwrap_or_else(|| self.add(shard, s, hash))
+        self.find_in(shard, s, hash).unwrap_or_else(|| self.add(shard, s, hash, Table::is_of_std))
+    }
+    fn with_room(&self, shard: &Shard, added: &mut Added, stays: fn(Table) -> bool) -> Table {
+        let table = shard.table();
+        if table.is_full(added.len) {
+            let larger = self.together(shard, added.len);
+            shard.table.store(larger.0, Ordering::Release);
+            shard.own.store(std::ptr::null_mut(), Ordering::Release);
+            added.own = 0;
+            return larger;
+        }
+        if !stays(table) {
+            return table;
+        }
+        let own = match shard.own() {
+            Some(own) if !own.is_full(added.own) => own,
+            Some(own) => self.copy(own, own.slots().len() * 2),
+            None => Table::new(FIRST_OF_OWN),
+        };
+        shard.own.store(own.0, Ordering::Release);
+        added.own += 1;
+        own
     }
     #[cold]
     #[inline(never)]
-    fn add(&self, shard: &Shard, s: &str, hash: u64) -> Symbol {
+    fn add(&self, shard: &Shard, s: &str, hash: u64, stays: fn(Table) -> bool) -> Symbol {
         let mut added = shard.added.lock();
-        let mut table = shard.table();
-        if let Some(earlier) = self.find(table, s, hash) {
+        if let Some(earlier) = self.find_in(shard, s, hash) {
             return earlier;
         }
-        if table.is_full(added.len) {
-            table = self.copy(table, table.slots().len() * 2);
-            shard.table.store(table.0, Ordering::Release);
-        }
+        let table = self.with_room(shard, &mut added, stays);
         if added.chunk.is_null() || added.left < s.len() {
             let n = s.len().max(TEXTS_AT_ONCE);
             added.chunk = lasting_room(Layout::array::<u8>(n).unwrap());
@@ -319,7 +364,41 @@ mod tests {
         for i in 0..NAMES {
             let id = Symbol(ids[0][i]);
             assert_eq!((id.as_str(), id.stable_hash()), (&*name(i), hash_bytes(name(i).as_bytes())));
-            assert!(copy.find(copy.shards[(id.stable_hash() >> 58) as usize].table(), &name(i), id.stable_hash()) == Some(id));
+            assert!(copy.find_in(&copy.shards[(id.stable_hash() >> 58) as usize], &name(i), id.stable_hash()) == Some(id));
+        }
+    }
+
+    #[test]
+    fn names_beside_those_of_std_are_found_and_leave_its_tables_alone_until_these_are_full() {
+        let i = Interner::empty();
+        (0..5000).for_each(|n| _ = i.intern(&format!("std_{n}")));
+        let numbers = |table: Table| table.slots().iter().map(|s| s.load(Ordering::Relaxed)).collect::<Vec<_>>();
+        let before = i.shards.each_ref().map(|s| (s.table().0, numbers(s.table()), s.added.lock().len));
+        let shard_of = |name: &str| (hash_bytes(name.as_bytes()) >> 58) as usize;
+        let (mut ids, mut stayed, mut grown) = (vec![], 0, 0);
+        for n in 0..60_000 {
+            let name = format!("beside_{n}");
+            let (at, hash) = (shard_of(&name), hash_bytes(name.as_bytes()));
+            let shard = &i.shards[at];
+            assert!(i.find_in(shard, &name, hash).is_none());
+            let is_first = |table: Table| table.slots().len() <= 4 * FIRST_TABLE;
+            let id = i.add(shard, &name, hash, is_first);
+            assert!(i.add(shard, &name, hash, is_first) == id && i.entry(id.0).s == name);
+            ids.push((name, id));
+            let (table, all, len) = &before[at];
+            if shard.table().0 == *table && all.len() <= 4 * FIRST_TABLE {
+                assert!(numbers(shard.table()) == *all && shard.added.lock().len > *len);
+                stayed += 1;
+            } else {
+                assert!(shard.own().is_none() || is_first(shard.table()));
+                grown += 1;
+            }
+        }
+        assert!(stayed > 1000 && grown > 1000, "{stayed} {grown}");
+        let copy = i.clone();
+        for (name, id) in &ids {
+            let (at, hash) = (shard_of(name), hash_bytes(name.as_bytes()));
+            assert!(i.find_in(&i.shards[at], name, hash) == Some(*id) && copy.find(copy.shards[at].table(), name, hash) == Some(*id));
         }
     }
 
