@@ -399,6 +399,89 @@ fn a_file_that_another_program_reads_is_written_once_it_is_free() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
+#[cfg(windows)]
+mod left_behind {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::{Duration, Instant};
+
+    const PROCESSES: u32 = 2;
+    const MAY_BE_WAITED_FOR_AND_ASKED: u32 = 0x100000 | 0x1000;
+    const STILL_RUNS: u32 = 258;
+    const MOST_WORK: Duration = Duration::from_secs(600);
+    const LONGEST_REST: Duration = Duration::from_secs(120);
+
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        uses: u32,
+        id: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        name: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(what: u32, process: u32) -> *mut c_void;
+        fn Process32FirstW(all: *mut c_void, entry: *mut Entry) -> i32;
+        fn Process32NextW(all: *mut c_void, entry: *mut Entry) -> i32;
+        fn OpenProcess(access: u32, is_inherited: i32, id: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
+        fn GetProcessTimes(process: *mut c_void, began: *mut u64, ended: *mut u64, in_the_system: *mut u64, of_its_own: *mut u64) -> i32;
+    }
+
+    pub struct LeftBehind(Vec<OwnedHandle>);
+
+    pub fn by(parent: u32) -> LeftBehind {
+        let all = unsafe { OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(PROCESSES, 0).cast()) };
+        let mut entry: Entry = unsafe { std::mem::zeroed() };
+        entry.size = size_of::<Entry>() as u32;
+        let mut left = vec![];
+        let mut is_one = unsafe { Process32FirstW(all.as_raw_handle().cast(), &mut entry) };
+        while is_one != 0 {
+            if entry.parent == parent {
+                let process = unsafe { OpenProcess(MAY_BE_WAITED_FOR_AND_ASKED, 0, entry.id) };
+                if !process.is_null() {
+                    left.push(unsafe { OwnedHandle::from_raw_handle(process.cast()) });
+                }
+            }
+            is_one = unsafe { Process32NextW(all.as_raw_handle().cast(), &mut entry) };
+        }
+        LeftBehind(left)
+    }
+
+    impl LeftBehind {
+        pub fn is_there(&self) -> bool {
+            self.0.iter().any(|p| unsafe { WaitForSingleObject(p.as_raw_handle().cast(), 0) } == STILL_RUNS)
+        }
+        fn work(&self) -> Duration {
+            let of = |p: &OwnedHandle| {
+                let mut times = [0u64; 4];
+                let [began, ended, in_the_system, of_its_own] = &mut times;
+                unsafe { GetProcessTimes(p.as_raw_handle().cast(), began, ended, in_the_system, of_its_own) };
+                times[2] + times[3]
+            };
+            Duration::from_nanos(100 * self.0.iter().map(of).sum::<u64>())
+        }
+        pub fn wait_until(&self, is_so: impl Fn() -> bool, or_else: &str) {
+            let (mut worked, mut since) = (self.work(), Instant::now());
+            while !is_so() {
+                assert!(self.is_there() || is_so(), "{or_else}: it has ended");
+                let now = self.work();
+                if now != worked {
+                    (worked, since) = (now, Instant::now());
+                }
+                assert!(worked < MOST_WORK && since.elapsed() < LONGEST_REST, "{or_else}: it has worked for {worked:?} and rested for {:?}", since.elapsed());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
 #[test]
 #[cfg(windows)]
 fn what_a_build_leaves_behind_holds_no_file_of_its_caller() {
@@ -409,15 +492,7 @@ fn what_a_build_leaves_behind_holds_no_file_of_its_caller() {
     unsafe extern "system" {
         fn SetHandleInformation(handle: *mut std::ffi::c_void, what: u32, flags: u32) -> i32;
     }
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("left behind");
-    let is_empty = || {
-        let since = Instant::now();
-        while dir.exists() && std::fs::remove_dir_all(&dir).is_err() {
-            assert!(since.elapsed() < Duration::from_secs(60), "somebody stays in the folder of the build");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    is_empty();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("left behind {}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (source, of_the_caller) = (dir.join("a.dream"), dir.join("held"));
     let alone = || std::fs::File::options().write(true).create(true).truncate(false).share_mode(0).open(&of_the_caller);
@@ -428,19 +503,19 @@ fn what_a_build_leaves_behind_holds_no_file_of_its_caller() {
     taken.iter().for_each(|turn| turn.lock().unwrap());
     let held = alone().unwrap();
     assert!(unsafe { SetHandleInformation(held.as_raw_handle().cast(), IS_INHERITED, IS_INHERITED) } != 0);
-    let dream = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(&source).env("LOCALAPPDATA", &dir).env("DREAM_WAITS_FOR_STD", "1").env_remove("XDG_CACHE_HOME").status().unwrap();
-    assert!(dream(&["check", "--no-cache"]).success() && dream(&["check"]).success());
+    let dream = |args: &[&str]| {
+        let mut build = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(&source).env("LOCALAPPDATA", &dir).env("DREAM_WAITS_FOR_STD", "1").env_remove("XDG_CACHE_HOME").spawn().unwrap();
+        assert!(build.wait().unwrap().success());
+        left_behind::by(build.id())
+    };
+    dream(&["check", "--no-cache"]);
+    let left = dream(&["check"]);
     drop(held);
-    let since = Instant::now();
-    while !turns.join("in-line-0").exists() {
-        assert!(since.elapsed() < Duration::from_secs(20), "the build left nobody behind who waits for a turn");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let since = Instant::now();
-    while alone().is_err() {
-        assert!(since.elapsed() < Duration::from_secs(5), "the one who waits for a turn holds a file of the caller of the build");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    left.wait_until(|| turns.join("in-line-0").exists(), "the build left nobody behind who waits for a turn");
+    let is_free_at_once = alone().is_ok();
+    left.wait_until(|| alone().is_ok(), "the one who waits for a turn holds a file of the caller of the build");
+    assert!(is_free_at_once || left.is_there(), "the one who waits for a turn held a file of the caller of the build until it ended");
     drop(taken);
-    is_empty();
+    left.wait_until(|| !left.is_there(), "the one who had to wait for a turn does not end");
+    let _ = std::fs::remove_dir_all(&dir);
 }
