@@ -141,6 +141,16 @@ struct Reached {
     is_exact: bool,
 }
 
+impl Reached {
+    fn by(def: DefId, args: Tys, of: Ty) -> Reached {
+        let of = if let TyKind::View(x) = of.kind() { x } else { of };
+        match of.kind() {
+            TyKind::Opaque(f, own) if f == def => Reached { def, args: own, is_exact: true },
+            _ => Reached { def, args, is_exact: false },
+        }
+    }
+}
+
 fn is_only_a_method(p: &Program, def: DefId) -> bool {
     p.traits.contains_key(&p.defs[def].parent) || p.services.contains_key(&p.defs[def].parent)
 }
@@ -176,20 +186,20 @@ fn through_bounds(p: &Program, def: DefId, args: Tys) -> Vec<Reached> {
     let mut found = vec![];
     for (_, method) in asked.iter().filter_map(|t| p.traits.get(t)).flat_map(|t| &t.methods) {
         for (t, given) in &own {
-            found.extend(bodies_of(p, *method, Some(*t)).into_iter().filter(|d| !p.is_std(*d)).map(|def| Reached { def, args: given, is_exact: false }));
+            found.extend(bodies_of(p, *method, Some(*t)).into_iter().filter(|d| !p.is_std(*d)).map(|def| Reached::by(def, given, *t)));
         }
     }
     found
 }
 fn reached_by(p: &Program, callee: Callee) -> Vec<Reached> {
-    let (def, args, all) = match callee {
-        Callee::Fn { def, args } => (def, args, if p.is_std(def) { vec![] } else { vec![def] }),
-        Callee::Trait { method, self_ty, args } => (method, args, bodies_of(p, method, Some(self_ty))),
-        Callee::Service { method, args, .. } => (method, args, bodies_of(p, method, None)),
+    let (def, args, all, of) = match callee {
+        Callee::Fn { def, args } => (def, args, if p.is_std(def) { vec![] } else { vec![def] }, None),
+        Callee::Trait { method, self_ty, args } => (method, args, bodies_of(p, method, Some(self_ty)), Some(self_ty)),
+        Callee::Service { method, args, .. } => (method, args, bodies_of(p, method, None), None),
         Callee::Value(_) => return vec![],
     };
     let is_exact = matches!(callee, Callee::Fn { .. });
-    let own = all.into_iter().filter(|d| !p.is_std(*d) && p.sig(*d).has_body).map(|def| Reached { def, args, is_exact });
+    let own = all.into_iter().filter(|d| !p.is_std(*d) && p.sig(*d).has_body).map(|def| of.map_or(Reached { def, args, is_exact }, |t| Reached::by(def, args, t)));
     own.chain(through_bounds(p, def, args)).collect()
 }
 
@@ -357,8 +367,11 @@ impl Checker<'_> {
     fn report_what_is_kept(&mut self, def: DefId, seen: Ty, span: Span) {
         let (name, with) = (self.p.defs[def].name, self.p.ty_str(seen));
         let d = Diag::error("E0505", span, format!("a callback that `{name}` makes stores one of its arguments in another, and the type of the callback does not say so"));
-        let sig = self.p.sig(def);
-        let written = std::iter::once(sig.ret).chain(sig.params.iter().map(|q| q.ty)).find_map(|t| self.callback_that_says_it(t, 0));
+        let types: Vec<Ty> = match self.p.fns.get(&def) {
+            Some(sig) => std::iter::once(sig.ret).chain(sig.params.iter().map(|q| q.ty)).collect(),
+            None => self.p.consts.get(&def).copied().into_iter().collect(),
+        };
+        let written = types.into_iter().find_map(|t| self.callback_that_says_it(t, 0));
         let how = match written {
             Some(whole) => format!("write its type as `{whole}`, for `{name}` and wherever the callback goes from there"),
             None => "say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`".into(),

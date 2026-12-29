@@ -1,0 +1,36 @@
+error[E0505]: a callback that `X` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_holds_a_function_that_fills.dream:15:26
+   |
+15 |     let h: Holds<Seen> = Holds<Seen>.X
+   |                          ^^^^^^^^^^^^^
+   = with `Seen` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `TWO` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_holds_a_function_that_fills.dream:17:6
+   |
+17 |     (Holds<Seen>.TWO.0.c)(mut l, Seen { t: "b" })
+   |      ^^^^^^^^^^^^^^^
+   = with `Seen` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `LIST` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_holds_a_function_that_fills.dream:18:6
+   |
+18 |     (Holds<Seen>.LIST[0].c)(mut l, Seen { t: "c" })
+   |      ^^^^^^^^^^^^^^^^
+   = with `Seen` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `LIST` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_holds_a_function_that_fills.dream:19:16
+   |
+19 |     for one in Holds<Seen>.LIST { (one.c)(mut l, Seen { t: "d" }) }
+   |                ^^^^^^^^^^^^^^^^
+   = with `Seen` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `ADDRESS` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_holds_a_function_that_fills.dream:20:13
+   |
+20 |     let a = Holds<Seen>.ADDRESS
+   |             ^^^^^^^^^^^^^^^^^^^
+   = with `Seen` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+5 errors; `dream explain E0505` tells more

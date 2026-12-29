@@ -1,0 +1,19 @@
+struct Bad { at: u32 }
+
+fn grid(of: u8[4][8][2]) {}
+fn many(all: i64[][]) {}
+fn three(a: u8[1], b: u8[2], c: u16[3]) {}
+fn deep(a: u8[1][2][3][4][5][6]) {}
+fn mixed(a: Map[str][u8]) {}
+
+fn loaded(n: u32) -> u32 fails Bad { if n > 3 { fail Bad { at: n } }; n }
+
+fn shown(n: u32) -> u32 {
+    loaded(n) catch {
+        a: Bad => 1,
+        b: Bad => 2,
+        c: Other => 3,
+    }
+}
+
+fn main() {}

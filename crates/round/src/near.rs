@@ -68,6 +68,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.cost", tests: &["programs_do_not_grow", "chains_cost_what_loops_cost"], of: Compiler, work: 84.0 },
     Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
+    Check { program: "dream.growth", tests: &["a_hundred_thousand_errors_on_one_line", "an_expression_has_at_most_four_thousand_links", "a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make", "one_error_among_thousands_of_implementations_that_many_functions_lead_to"], of: Below(&["crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/parse/", "crates/sema/"]), work: 30.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
     Check { program: "dream.system", tests: &["every_word_of_a_thread_has_one_name"], of: Below(&["std/", "packages/"]), work: 1.0 },

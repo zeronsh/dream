@@ -169,6 +169,7 @@ impl<'a> Checker<'a> {
         if projection || leads_to_the_pointer || self.is_place(e) {
             self.place(e)
         } else if self.is_static(e) {
+            self.check_what_a_constant_keeps(e);
             self.static_place(e)
         } else if self.addressed == e
             && let ExprKind::Intrinsic { args, .. } = self.b.exprs[e].kind

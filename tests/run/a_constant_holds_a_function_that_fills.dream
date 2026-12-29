@@ -1,0 +1,24 @@
+struct Holds<T> { c: static fn(mut Option<T>, T) }
+
+fn set<T: Copy>(mut l: Option<T>, k: T) { l = Some(k) }
+
+impl<T: Copy> Holds<T> {
+    const X: Holds<T> = Holds { c: set }
+    const LIST: [Holds<T>; 1] = [Holds { c: set }]
+}
+
+fn all<T: Copy>() -> Iter<Holds<T>> { yield Holds<T>.X }
+
+fn main()
+    needs Out
+{
+    var n: Option<i32> = None
+    let h: Holds<i32> = Holds<i32>.X
+    (h.c)(mut n, 7)
+    Out.println("{n else { 0 }}")
+    (Holds<i32>.LIST[0].c)(mut n, 8)
+    Out.println("{n else { 0 }}")
+    var i = all<i32>()
+    if i.next() is Some(x) { (x.c)(mut n, 9) }
+    Out.println("{n else { 0 }}")
+}

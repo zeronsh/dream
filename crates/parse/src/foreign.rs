@@ -22,6 +22,7 @@ struct Foreign {
     change: Change,
 }
 
+const MOST_BRACKETS: usize = 4;
 const BEFORE_VALUES: &[Foreign] = &[
     Foreign { words: &["not"], message: "`not` is written `!`", change: Change::Write("!") },
     Foreign { words: &["new"], message: "there is no `new`: write `Point { x: 1 }` to build a struct, `Point(1)` to call its function `new`", change: Change::Delete },
@@ -136,14 +137,19 @@ impl Parser<'_> {
         self.toks[..i].iter().rposition(|t| t.kind == LBrace && t.close_index() > i).unwrap_or(0)
     }
     fn mention_once(&mut self, scope: usize, d: Diag) {
-        if self.mentioned.insert((scope, d.msg.clone())) {
+        self.mention_habit(scope, d.msg.clone(), d);
+    }
+    fn mention_habit(&mut self, scope: usize, habit: String, d: Diag) {
+        if self.mentioned.insert((scope, habit)) {
             self.last_error = Some(d.span.lo);
             self.diags.push(d);
         }
     }
+    fn line_of_mention(&self) -> usize {
+        self.line_start(self.i.min(self.end.saturating_sub(1)))
+    }
     pub(crate) fn mention(&mut self, d: Diag) {
-        let line = self.line_start(self.i.min(self.end.saturating_sub(1)));
-        self.mention_once(line, d);
+        self.mention_once(self.line_of_mention(), d);
     }
     fn written(&self, from: usize, to: usize) -> String {
         self.written_up_to(from, to, usize::MAX)
@@ -671,6 +677,22 @@ impl Parser<'_> {
     pub(crate) fn bracketed_type(&mut self, start: usize) -> R<()> {
         let open = self.span();
         let close = self.cur.close_index();
+        let behind = |p: &Self, close: usize| Some(p.token_at(close + 1)).filter(|t| t.kind == LBracket && !t.ws && !t.nl).map(|t| (close + 1, t.close_index()));
+        if behind(self, close).is_some() {
+            let all: Vec<(usize, usize)> = std::iter::successors(Some((self.i, close)), |x| behind(self, x.1)).collect();
+            let last = all[all.len() - 1].1;
+            let is_plain = |x: &(usize, usize)| x.1 == x.0 + 1 || x.1 == x.0 + 2 && self.toks[x.0 + 1].kind == Int;
+            let element = self.short(start, self.i, "");
+            let d = if all.len() <= MOST_BRACKETS && !element.is_empty() && all.iter().all(is_plain) {
+                let whole = all.iter().rev().fold(element, |t, (from, to)| if to - from == 1 { format!("[{t}]") } else { format!("[{t}; {}]", self.written(from + 1, *to)) });
+                Diag::error(SIGNATURE, open.to(self.token_at(last).span()), format!("the brackets of a type stand around it: `{whole}`")).replace(self.toks[start].span().to(self.token_at(last).span()), whole)
+            } else {
+                Diag::error(SIGNATURE, open.to(self.token_at(last).span()), "type arguments are written in `< >`")
+            };
+            self.mention(d);
+            self.seek(last + 1);
+            return Ok(());
+        }
         let element = self.short(start, self.i, "T");
         let whole = self.toks[start].span().to(self.token_at(close).span());
         let d = if close == self.i + 1 {
@@ -696,7 +718,8 @@ impl Parser<'_> {
                 if known.starts_with(|c: char| c.is_ascii_uppercase()) { d.replace(whole, format!("{known}<{inside}>")) } else { d }
             }
         };
-        self.mention(d);
+        let habit = if close == self.i + 2 && self.toks[self.i + 1].kind == Int { "a length behind a type".into() } else { d.msg.clone() };
+        self.mention_habit(self.line_of_mention(), habit, d);
         self.seek(close + 1);
         Ok(())
     }
@@ -1067,7 +1090,7 @@ impl Parser<'_> {
             if self.token_at(end).kind == FatArrow {
                 let name = self.short(first, self.i, "e");
                 let place = Span::new(self.before(1).span().hi, self.token_at(end - 1).hi);
-                self.mention_once(scope, Diag::error(CONTROL, self.span(), format!("the pattern of an arm has no type beside it: `{name} => ..`")).replace(place, ""));
+                self.mention_habit(scope, "a type beside a pattern".into(), Diag::error(CONTROL, self.span(), format!("the pattern of an arm has no type beside it: `{name} => ..`")).replace(place, ""));
                 self.seek(end + 1);
                 return Ok(());
             }
