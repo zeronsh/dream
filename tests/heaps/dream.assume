@@ -1,0 +1,3 @@
+pools_of_cores_below_one_shared_heap.made_and_dropped: inside(p, BLOCK)
+pools_of_cores_below_one_shared_heap.made_and_dropped: owned(p, BLOCK)
+pools_of_cores_below_one_shared_heap.made_and_dropped: ready(p, 1)

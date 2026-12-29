@@ -1,7 +1,7 @@
 @trusted
 
 use std.intrinsics.int_to_ptr
-use std.rt.{map_plain, unmap_memory}
+use std.rt.{map_memory, map_plain, unmap_memory}
 
 pub struct Flat { at: usize, room: usize, len: usize }
 
@@ -68,6 +68,12 @@ impl Block {
         Block { at, size, mark }
     }
 
+    pub fn parts(self) -> (usize, usize, u8) { (self.at.address(), self.size, self.mark) }
+
+    pub fn of(parts: (usize, usize, u8)) -> Block {
+        Block { at: int_to_ptr<u8>(parts.0), size: parts.1, mark: parts.2 }
+    }
+
     pub fn check(self) {
         if !holds(self.at, self.size, self.mark) {
             panic("WRONG a block of {self.size} holds something else")
@@ -92,4 +98,8 @@ impl Block {
         fill(at, size, self.mark)
         Block { at, size, mark: self.mark }
     }
+}
+
+pub fn take_the_places_of_workers() {
+    for _ in 0..4usize { _ = map_memory(65536) }
 }

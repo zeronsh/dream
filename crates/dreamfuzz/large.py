@@ -7,7 +7,7 @@ OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas 
 WIDE = [way + k for way in ("over ", "plain ") for k in "wideheap wideheaps wideshared wideshareds widearenas widesharedarena widesharedarenas widetogether widearenatogether wideapart widepassed widearenaspassed".split()]
 LONG = set(OVER + WIDE)
 WITH_THREADS = {k for k in LONG if re.search("together|apart|handed|sent|growing|passed", k)}
-KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent"] + OVER + WIDE[::4]
+KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools"] + OVER + WIDE[::4]
 SIZES = [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)]
 MODES = {"-O": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
 KEPT_WITH_DEBUG = 200_000
@@ -54,12 +54,16 @@ def grows(kind, mode, rounds):
 
 
 def over(command, folder, kind, mode):
+    at_first = 0
     for times in (1, 4, 16) if kind in WIDE else (1, 10, 40, 200):
         code, said, most = finished([*command, str(times)], folder)
         rounds = [int(n) for n in said.split()[2:]]
         if code or not said.startswith("right") or len(rounds) != 36:
             return code, said, most, rounds
         second, last = (sorted(rounds[i:i + 9])[4] for i in (9, 27))
+        if kind in WITH_THREADS and kind not in WIDE and at_first and last > max(3 * at_first + 8192, KEPT_WITH_DEBUG if mode == "--debug" else 0):
+            break
+        at_first = at_first or last
         still = last > 2048 + 1.15 * second if kind in WIDE else max(rounds[27:]) - max(rounds[18:27]) > (512 if kind in WITH_THREADS else 32)
         if not still or os.environ.get("DREAM_CLOSES") == "always" or times > 1 and not grows(kind, mode, rounds):
             return code, said, most, rounds

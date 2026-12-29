@@ -555,7 +555,7 @@ fn large_amounts(kinds: &str, programs: usize) {
 #[cfg(target_os = "linux")]
 #[test]
 fn large_amounts_are_what_their_model_holds() {
-    large_amounts("heap,arena,shared,sharedarena,together,apart,handed,sent", 100);
+    large_amounts("heap,arena,shared,sharedarena,together,apart,handed,sent,pools", 110);
 }
 
 #[cfg(target_os = "linux")]

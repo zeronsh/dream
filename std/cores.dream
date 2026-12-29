@@ -1,4 +1,4 @@
-use std.alloc.{SharedArena, empty_cache, give_bytes, take_bytes, until_given_back}
+use std.alloc.{SharedArena, empty_cache, give_bytes, leave_as_worker, take_bytes, until_given_back}
 use std.cells.close_cells
 use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
 use std.gone
@@ -1303,6 +1303,7 @@ fn serve(at: usize) -> usize
     work(w, f)
     block.add(CACHE_WORD).store(w.peek().cache)
     if on_libc() { block.add(HELPER_WORD).store(w.peek().helpers) }
+    leave_as_worker()
     block.add(WORKER_WORD).store(0)
     block.add(LOOP_WORD).store(0)
     empty_cache()
@@ -4038,6 +4039,7 @@ impl Cores {
         if worker().address() != f.peek().first { leave(GO_HOME) }
         atomic_store(addr_of(f.place().stopping), 1u32)
         dismiss(f)
+        leave_as_worker()
         let words = [LOOP_WORD, CURRENT_WORD, WORKER_WORD, BESIDE_WORD, STACK_WORD]
         for i in 0..words.len {
             if words[i] != STACK_WORD || on_libc() {
