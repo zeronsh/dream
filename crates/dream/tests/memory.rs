@@ -558,6 +558,42 @@ fn a_server_of_the_package_http_stays_small() {
 }
 
 #[test]
+fn what_is_expected_to_grow_is_looked_at_before_main_gets_a_heap() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join("expected_to_grow");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cases = [
+        ("reached", "fill(mut kept, args.len)", true),
+        ("generic", "filled(mut kept, args.len, 3u8)", true),
+        ("closure", "handed(args.len, |n| fill(mut kept, n))", true),
+        ("never_run", "kept.push(line(2))\n    if false { fill(mut kept, args.len) }", false),
+        ("neither", "kept.push(line(2))", false),
+        ("apart", "kept.push(line(apart(args.len)))", false),
+        ("apart_and_reached", "kept.push(line(apart(args.len)))\n    fill(mut kept, args.len)", true),
+        ("apart_and_never_run", "kept.push(line(apart(args.len)))\n    if false { fill(mut kept, args.len) }", false),
+        ("in_a_closure_of_one_apart", "kept.push(line(lent(args.len, |n| {\n        var own: Vec<String> = []\n        fill(mut own, n)\n        own.len\n    })))", true),
+    ];
+    let line = "use std.alloc.Heap\n\nfn line(n: usize) -> String\n    needs Alloc\n{\n    var parts: Vec<String> = []\n    for i in 0..n + 1 { parts.push(\"part {i}\") }\n    let last = parts.len - 1\n    parts[last].clone()\n}\n\n";
+    let filled = "fn fill(mut kept: Vec<String>, n: usize)\n    needs Alloc\n{\n    for i in 0..n { kept.push(line(i)) }\n}\n\nfn filled<T>(mut kept: Vec<String>, n: usize, of: T)\n    needs Alloc\n{\n    for i in 0..n { kept.push(line(i)) }\n}\n\nfn handed(n: usize, f: fn(usize)) { f(n) }\n\n";
+    let apart = "fn apart(n: usize) -> usize {\n    provide Alloc = Heap {}\n    var kept: Vec<String> = []\n    fill(mut kept, n)\n    kept.len\n}\n\nfn lent(n: usize, f: fn(usize) -> usize) -> usize {\n    provide Alloc = Heap {}\n    let own = line(n)\n    f(own.len)\n}\n\n";
+    let main = "fn main(args: [str])\n    needs Alloc, Out\n{\n    var kept: Vec<String> = []\n    BODY\n    Out.println(\"{kept.len} {args.len}\")\n}\n";
+    par_for(cases.len(), 1, |i| {
+        let (name, body, has_a_heap) = cases[i];
+        let (source, program) = (folder.join(format!("{name}.dream")), folder.join(name));
+        let apart = if name.contains("apart") { apart } else { "" };
+        std::fs::write(&source, [line, filled, apart, &main.replace("BODY", body)].concat()).unwrap();
+        for threads in ["-j1", "-j4"] {
+            let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--no-cache", threads, "--diagnostics=text"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+            assert!(built.status.success(), "{name} {threads}: {}", String::from_utf8_lossy(&built.stderr));
+            let of_an_arena = b"std.alloc.Arena.grow_slow";
+            let holds = std::fs::read(&program).unwrap().windows(of_an_arena.len()).any(|w| w == of_an_arena);
+            assert_eq!(holds, !has_a_heap, "{name} {threads}");
+            let ran = Command::new(&program).args(["a", "b"]).output().unwrap();
+            assert!(ran.status.success(), "{name} {threads}: {}", String::from_utf8_lossy(&ran.stderr));
+        }
+    });
+}
+
+#[test]
 fn a_loop_of_a_few_fixed_turns_asks_for_no_heap() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join("few_turns");
     std::fs::create_dir_all(&folder).unwrap();

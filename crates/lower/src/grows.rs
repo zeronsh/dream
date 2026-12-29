@@ -1,14 +1,27 @@
-use crate::cx::{Cx, OwnHeap, Returning};
+use crate::cx::{Cx, OwnHeap, Returning, endless};
 use crate::fx::Fx;
 use crate::notes::Question;
 use crate::turns::{Owns, bound_in, caught, never_ends, within};
-use dream_base::{Diag, Span};
+use dream_base::par::par_map;
+use dream_base::{BitSet, Diag, FxHashSet, Span};
 use dream_borrow::Leaving;
+use dream_thir::reads::separately;
 use dream_thir::*;
 
 const GROWS: &str = "GROWS";
 const FEW: i128 = 8;
+const ASKED_AT_ONCE: usize = 64;
+const MOST_ASKED: usize = 10_000;
 const STAYS: &str = "what the turns of this loop drop stays until the program ends";
+
+pub(crate) type Way = FxHashSet<DefId>;
+
+struct Reached {
+    def: DefId,
+    args: Tys,
+    from: usize,
+    effort: usize,
+}
 
 #[derive(Default, PartialEq)]
 pub(crate) struct Drops {
@@ -191,7 +204,7 @@ impl Cx<'_> {
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn runs_again_and_again(&self, e: ExprId) -> bool {
-        self.is_turn_of_a_loop(e) || self.body().closures.iter().any(|c| c.body == e && c.kind != FnKind::Once)
+        self.is_turn_of_a_loop(e) || is_called_again(self.body(), e)
     }
     pub fn note_growth(&mut self, e: ExprId, record: Ty, has_a_turn: bool) {
         let (cx, def, b) = (self.cx, self.frames[self.fr].def, self.body());
@@ -208,7 +221,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let by = cx.who_keeps();
         let wants_a_heap = by.is_none() && cx.opts.heap != OwnHeap::Never && !crate::told::was_told(GROWS);
         let may_warn = cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, &cx.rounds(def, b), e));
-        if !wants_a_heap && !may_warn || !self.drops_something(def, e, has_turns) || self.has_few_turns(e) && !cx.is_so(Question::ComesBack(def, self.frames[self.fr].args)) {
+        if !wants_a_heap && !may_warn || !cx.leaves_something(def, b, self.frames[self.fr].args, e, has_turns) {
             return;
         }
         let goes_back = (has_turns || !self.leaves_garbage(e, false)) && cx.ends_with(def, e, Leaving::Anyhow) && (!has_turns || self.turn_in(e, true).is_some() || !self.leaves_garbage(e, true));
@@ -220,33 +233,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if may_warn && (by.is_none() || cx.is_kept_in_a_program_with(def)) {
             self.warn_of_growth(def, e, by, has_turns);
-        }
-    }
-    fn has_few_turns(&mut self, e: ExprId) -> bool {
-        let b = self.body();
-        let rounds = self.cx.rounds(self.frames[self.fr].def, b);
-        let Some(round) = rounds.get(&e) else { return false };
-        let mut all = None;
-        for at in &round.around {
-            let ExprKind::For { iter, body, .. } = b.exprs[*at].kind else { continue };
-            match self.turns_known(iter).filter(|n| *n <= FEW) {
-                Some(n) => all = Some(all.unwrap_or(1) * n.max(1)),
-                None if body == e => return false,
-                None => {}
-            }
-        }
-        all.is_some_and(|n| n <= FEW) && matches!(b.exprs[round.at].kind, ExprKind::For { .. })
-    }
-    fn turns_known(&mut self, iter: ExprId) -> Option<i128> {
-        let x = self.body().exprs[iter];
-        match (x.kind, self.mono(x.ty).kind()) {
-            (ExprKind::Range { hi, .. }, _) if hi.is_none() => None,
-            (ExprKind::Range { lo, hi, inclusive }, _) => self.const_int(hi)?.checked_sub(self.const_int(lo)?)?.checked_add(inclusive as i128),
-            (_, TyKind::Array(_, n)) => match n.kind() {
-                TyKind::ConstInt(n) => Some(n),
-                _ => None,
-            },
-            _ => None,
         }
     }
     fn warn_of_growth(&mut self, def: DefId, e: ExprId, by: Option<DefId>, has_turns: bool) {
@@ -264,12 +250,118 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         crate::told::tell(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
     }
-    fn drops_something(&mut self, def: DefId, e: ExprId, has_turns: bool) -> bool {
-        let found = self.cx.drops_in(def, self.body(), Some(e));
-        let calls = found.calls.into_iter().any(|(d, args)| {
-            let args = self.mono_list(args);
-            self.cx.runs_in_place_of(d, args).is_some_and(|(d, args)| self.cx.is_so(Question::Drops(d, args, has_turns)))
-        });
-        calls || self.cx.lets_go_of(def, &found.values, |t| self.mono(t))
+}
+
+impl Cx<'_> {
+    fn leaves_something(&self, def: DefId, b: &Body, args: Tys, e: ExprId, has_turns: bool) -> bool {
+        self.drops_something(def, b, args, e, has_turns) && !(self.has_few_turns(def, b, args, e) && !self.is_so(Question::ComesBack(def, args)))
     }
+    fn has_few_turns(&self, def: DefId, b: &Body, args: Tys, e: ExprId) -> bool {
+        let rounds = self.rounds(def, b);
+        let Some(round) = rounds.get(&e) else { return false };
+        let mut all = None;
+        for at in &round.around {
+            let ExprKind::For { iter, body, .. } = b.exprs[*at].kind else { continue };
+            match self.turns_known(b, args, iter).filter(|n| *n <= FEW) {
+                Some(n) => all = Some(all.unwrap_or(1) * n.max(1)),
+                None if body == e => return false,
+                None => {}
+            }
+        }
+        all.is_some_and(|n| n <= FEW) && matches!(b.exprs[round.at].kind, ExprKind::For { .. })
+    }
+    fn turns_known(&self, b: &Body, args: Tys, iter: ExprId) -> Option<i128> {
+        let x = b.exprs[iter];
+        let known = |e: ExprId| if b.exprs[e].ty.is_float() { None } else { self.fold(b, e, args, 0) };
+        match (x.kind, self.mono(x.ty, args).kind()) {
+            (ExprKind::Range { hi, .. }, _) if hi.is_none() => None,
+            (ExprKind::Range { lo, hi, inclusive }, _) => known(hi)?.checked_sub(known(lo)?)?.checked_add(inclusive as i128),
+            (_, TyKind::Array(_, n)) => match n.kind() {
+                TyKind::ConstInt(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn drops_something(&self, def: DefId, b: &Body, args: Tys, e: ExprId, has_turns: bool) -> bool {
+        let found = self.drops_in(def, b, Some(e));
+        let calls = found.calls.into_iter().any(|(d, given)| {
+            let given = self.mono_list(given, args);
+            self.runs_in_place_of(d, given).is_some_and(|(d, given)| self.is_so(Question::Drops(d, given, has_turns)))
+        });
+        calls || self.lets_go_of(def, &found.values, |t| self.mono(t, args))
+    }
+
+    pub(crate) fn way_to_what_grows(&self) -> Option<Way> {
+        let p = self.p;
+        if self.opts.heap != OwnHeap::WhenItGrows || self.opts.returning == Returning::Never || self.lang.heap.is_none() {
+            return None;
+        }
+        let begin = |d: &DefId| Reached { def: *d, args: &[], from: usize::MAX, effort: 0 };
+        let mut all: Vec<Reached> = p.main.iter().chain(&p.mains).map(begin).collect();
+        let mut seen: FxHashSet<(DefId, Tys)> = all.iter().map(|r| (r.def, r.args)).collect();
+        let (mut looked_at, mut asked) = (0, 0);
+        loop {
+            while looked_at < all.len() && all.len() < asked + ASKED_AT_ONCE {
+                let Reached { def, args, effort, .. } = all[looked_at];
+                looked_at += 1;
+                let Some(b) = self.bodies.body(def).filter(|b| !self.has_a_heap_of_its_own(b)) else { continue };
+                let effort = effort + b.exprs.len();
+                let (called, _) = separately(|| {
+                    let away = self.run_in_a_heap_of_another(b);
+                    b.exprs.iter_enumerated().filter(|x| !away.contains(x.0.0 as usize)).filter_map(|x| self.called_by(x.1, args)).collect::<Vec<_>>()
+                });
+                let new = called.into_iter().filter(|(d, args)| !endless(args) && seen.insert((*d, args)));
+                all.extend(new.map(|(def, args)| Reached { def, args, from: looked_at - 1, effort }));
+            }
+            let some = &all[asked..];
+            if some.is_empty() || all.len() > MOST_ASKED {
+                return None;
+            }
+            let grows = par_map(some.len(), 4, |i| separately(|| self.grows_whoever_calls(some[i].def, some[i].args)).0);
+            if let Some((_, found)) = grows.iter().zip(some).filter(|x| *x.0).min_by_key(|x| x.1.effort) {
+                let way = std::iter::successors(Some(found), |r| all.get(r.from)).map(|r| r.def).collect();
+                return separately(|| self.who_keeps()).0.is_none().then_some(way);
+            }
+            asked = all.len();
+        }
+    }
+    fn run_in_a_heap_of_another(&self, b: &Body) -> BitSet {
+        let mut away = BitSet::default();
+        if b.closures.is_empty() || !self.provides_heaps() {
+            return away;
+        }
+        for x in b.exprs.iter() {
+            let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = x.kind else { continue };
+            let closures = || b.args[args].iter().filter(|a| a.value.is_some()).filter_map(|a| if let ExprKind::Closure(c) = b.exprs[a.value].kind { Some(b.closures[c].body) } else { None });
+            if closures().next().is_some() && self.bodies.body(def).is_some_and(|of| self.has_a_heap_of_its_own(of)) {
+                closures().for_each(|c| within(b, c, &mut |x| _ = away.insert(x.0 as usize)));
+            }
+        }
+        away
+    }
+    fn takes_an_alloc(&self, d: DefId) -> bool {
+        !self.p.is_std(d) && self.p.fns.get(&d).is_some_and(|s| s.needs.iter().any(|n| self.is_alloc(*n)))
+    }
+    fn called_by(&self, x: &Expr, args: Tys) -> Option<(DefId, Tys)> {
+        let (def, given) = match x.kind {
+            ExprKind::Call { callee: Callee::Fn { def, args, .. }, .. } | ExprKind::FnItem(def, args) if self.takes_an_alloc(def) => (def, args),
+            ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => (method, args),
+            _ => return None,
+        };
+        self.runs_in_place_of(def, self.mono_list(given, args)).filter(|n| self.takes_an_alloc(n.0))
+    }
+    fn grows_whoever_calls(&self, d: DefId, args: Tys) -> bool {
+        let p = self.p;
+        let Some(b) = self.bodies.body(d).filter(|b| b.value.0.is_some() && !p.defs[d].span.is_made() && !self.has_a_heap_of_its_own(b)) else { return false };
+        if self.p.frees_by_hand(d) {
+            return false;
+        }
+        let turns = self.rounds(d, b);
+        let mut again = turns.keys().copied().chain(b.closures.iter().filter(|c| c.kind != FnKind::Once).map(|c| c.body));
+        again.any(|e| self.leaves_something(d, b, args, e, true) && !self.ends_with(d, e, Leaving::Anyhow)) && !self.info(d).by_hand
+    }
+}
+fn is_called_again(b: &Body, e: ExprId) -> bool {
+    b.closures.iter().any(|c| c.body == e && c.kind != FnKind::Once)
 }

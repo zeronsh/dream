@@ -236,16 +236,17 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
     let mut cx = Cx::new(p, &lean, sources, opts).knowing(noticed);
     cx.opts.only_uses = !forbidden::reads_code(&cx);
     cx.opts.splices_small = !is_quick || !cx.opts.only_uses;
+    cx.guess_the_heap();
     let (by_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);
         if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
-            cx = Cx::new(p, &lean, sources, cx.opts);
+            cx.with_no_tables();
             check_constants(&cx, &constants, false);
         }
         check_lengths(&cx, p, sources);
         let first = cx.inst_count();
         let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
-        let mut bodies = run_queue(&cx);
+        let mut bodies = cx.run_beside_the_proof(|cx| run_queue(cx));
         let known = cx.inst_count();
         if !left.is_empty() {
             let told = std::mem::take(&mut *cx.diags.lock().unwrap());
@@ -254,7 +255,7 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
             let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
             cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
-        if !cx.begins_again() && !cx.says_it_exactly(&bodies, opts.heap) {
+        if !cx.begins_again(&bodies) && !cx.says_it_exactly(&bodies, opts.heap) {
             break ((0..first).chain(known..cx.inst_count()), roots, bodies);
         }
     };
@@ -448,13 +449,14 @@ fn with_own_heap(p: &Program, opts: Opts) -> Opts {
 }
 
 fn run_from(cx: &mut Cx, key: InstKey) -> (FuncId, Lowered) {
+    cx.guess_the_heap();
     loop {
         let (root, _) = cx.inst(key);
         if cx.opts.target.is_wasm() {
             cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
         }
-        let bodies = run_to_the_end(cx, root);
-        if !cx.begins_again() {
+        let bodies = cx.run_beside_the_proof(|cx| run_to_the_end(cx, root));
+        if !cx.begins_again(&bodies) {
             return (root, bodies);
         }
     }

@@ -276,7 +276,7 @@ pub struct Cx<'a> {
     pub t: Tables,
     pub queue: Queue<FuncId>,
     pub diags: Mutex<Vec<Diag>>,
-    pub turns: crate::turns::Turns<'a>,
+    pub turns: Arc<crate::turns::Turns<'a>>,
     pub only_names: bool,
     pub is_child: bool,
     pub(crate) within: Option<Arc<Within>>,
@@ -291,8 +291,15 @@ pub struct Cx<'a> {
     pub(crate) leaves_some: std::sync::atomic::AtomicBool,
     has_heaps: std::sync::OnceLock<bool>,
     pub(crate) outgrown: std::sync::atomic::AtomicBool,
+    guess: Option<Guess>,
+    only_along: Option<Arc<crate::grows::Way>>,
     pub(crate) speaks: std::sync::atomic::AtomicBool,
     pub(crate) parted: std::sync::atomic::AtomicBool,
+}
+
+struct Guess {
+    way: Arc<crate::grows::Way>,
+    is_refuted: bool,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -518,11 +525,53 @@ impl<'a> Cx<'a> {
             true => Cx::new(self.p, self.bodies, self.sources, opts),
             false => Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()),
         };
-        self.turns = std::mem::replace(self, again).turns;
+        self.turns = self.put(again).turns;
         true
     }
-    pub(crate) fn begins_again(&mut self) -> bool {
+    pub(crate) fn guess_the_heap(&mut self) {
+        let Some(way) = self.way_to_what_grows() else { return };
+        self.opts.heap = OwnHeap::Always;
+        self.guess = Some(Guess { way: Arc::new(way), is_refuted: false });
+    }
+    pub(crate) fn with_no_tables(&mut self) {
+        let again = Cx::new(self.p, self.bodies, self.sources, self.opts);
+        self.put(again);
+    }
+    fn put(&mut self, again: Cx<'a>) -> Cx<'a> {
+        let mut old = std::mem::replace(self, again);
+        self.guess = old.guess.take();
+        if self.guess.is_some() {
+            self.opts.heap = OwnHeap::Always;
+        }
+        old
+    }
+    pub(crate) fn run_beside_the_proof<T>(&mut self, run: impl FnOnce(&mut Cx<'a>) -> T) -> T {
+        let Some(proof) = self.guess.as_ref().filter(|_| self.provides_heaps() || self.opts.target.os == Os::Android).map(|g| self.along(&g.way)) else { return run(self) };
+        let (out, grows) = dream_base::par::both(|| run(self), || {
+            proof.p.main.iter().chain(&proof.p.mains).for_each(|def| _ = proof.inst(InstKey { def: *def, part: Part::Entry, args: &[] }));
+            crate::run_all(&proof);
+            proof.outgrown.load(Relaxed)
+        });
+        self.guess.as_mut().unwrap().is_refuted = !grows;
+        out
+    }
+    fn along(&self, way: &Arc<crate::grows::Way>) -> Cx<'a> {
+        let opts = Opts { heap: OwnHeap::WhenItGrows, ..self.opts };
+        let omits = Omits { is_on: self.omits.is_on, parks: self.omits.parks, ..Omits::default() };
+        Cx { only_along: Some(way.clone()), omits, turns: self.turns.clone(), ..Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()) }
+    }
+    fn is_asked_for(&self, key: &InstKey) -> bool {
+        let Some(way) = &self.only_along else { return true };
+        way.contains(&key.def) || key.args.iter().any(|t| t.any(&mut |t| matches!(t.kind(), TyKind::Closure(d, ..) if way.contains(&d))))
+    }
+    pub(crate) fn begins_again(&mut self, bodies: &crate::Lowered) -> bool {
+        let grows = || bodies.iter().any(|b| b.1.warnings.iter().any(crate::grows::is_growth));
+        let is_wrong = !*self.speaks.get_mut() && self.guess.as_ref().is_some_and(|g| g.is_refuted || self.parted.load(Relaxed) || !grows());
+        if is_wrong {
+            self.guess = None;
+        }
         let heap = match self.opts.heap {
+            _ if is_wrong => OwnHeap::WhenItGrows,
             OwnHeap::WhenItGrows if *self.outgrown.get_mut() => OwnHeap::Always,
             OwnHeap::Always if *self.parted.get_mut() => OwnHeap::Never,
             _ => return false,
@@ -552,7 +601,7 @@ impl<'a> Cx<'a> {
             t,
             queue: Queue::default(),
             diags: Mutex::default(),
-            turns: crate::turns::Turns::new(p, bodies),
+            turns: Arc::new(crate::turns::Turns::new(p, bodies)),
             only_names: false,
             is_child: false,
             within: None,
@@ -567,6 +616,8 @@ impl<'a> Cx<'a> {
             leaves_some: Default::default(),
             has_heaps: std::sync::OnceLock::new(),
             outgrown: Default::default(),
+            guess: None,
+            only_along: None,
             speaks: Default::default(),
             parted: Default::default(),
         }
@@ -687,7 +738,11 @@ impl<'a> Cx<'a> {
         if self.dispatches(&key) {
             self.called_behind(id);
         } else if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
-            if self.omits.parks && self.leaves_out(&key) { self.omits.parked.lock().unwrap().push(id) } else { self.queue.push(id) }
+            if self.omits.parks && self.leaves_out(&key) {
+                self.omits.parked.lock().unwrap().push(id);
+            } else if self.is_asked_for(&key) {
+                self.queue.push(id);
+            }
         }
         (id, abi)
     }
@@ -1418,7 +1473,10 @@ impl<'a> Cx<'a> {
         (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
     }
     pub fn provides_heaps(&self) -> bool {
-        *self.has_heaps.get_or_init(|| self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if self.is_of_a_heap(d))))))
+        *self.has_heaps.get_or_init(|| self.p.defs.ids().skip(self.p.library.defs).filter(|d| !self.p.is_std(*d)).filter_map(|d| self.p.bodies.get(d)?.as_ref()).any(|b| self.has_a_heap_of_its_own(b)))
+    }
+    pub(crate) fn has_a_heap_of_its_own(&self, b: &Body) -> bool {
+        b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if self.is_of_a_heap(d))))
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)
@@ -1588,7 +1646,7 @@ impl<'a> Cx<'a> {
 pub(crate) fn slot(t: Ty) -> Ty {
     Ty::mut_ref(if matches!(t.kind(), TyKind::Slice(_)) { Ty::new(TyKind::View(t)) } else { t.as_kept_behind() })
 }
-fn endless(args: Tys) -> bool {
+pub(crate) fn endless(args: Tys) -> bool {
     const DEPTH: u32 = 64;
     const SIZE: u32 = 1 << 16;
     fn walk(t: Ty, depth: u32, left: &mut u32) -> bool {
