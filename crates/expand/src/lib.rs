@@ -83,6 +83,9 @@ impl Known {
     pub fn new(asts: &[Sheet], sm: &SourceMap) -> Known {
         Known(World::new(asts, sm, &Layer::default()).into_layer())
     }
+    pub fn asts_with<'a>(&'a self, asts: &'a [Sheet], name: Symbol) -> impl Iterator<Item = &'a Sheet> {
+        asts.iter().enumerate().rev().filter(move |(i, _)| self.0.may_have(*i, name)).map(|(_, a)| a)
+    }
 }
 
 pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Options) -> Expanded {

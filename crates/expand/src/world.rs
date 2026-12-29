@@ -86,6 +86,9 @@ impl Layer {
     pub fn files(&self) -> usize {
         self.modules.len()
     }
+    pub fn may_have(&self, file: usize, name: Symbol) -> bool {
+        self.modules.get(file).is_none_or(|m| m.items.contains_key(&name))
+    }
 }
 
 struct ImplIn {

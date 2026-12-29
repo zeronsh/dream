@@ -1362,6 +1362,35 @@ fn a_name_that_other_modules_have_too_is_looked_for_only_where_it_can_be_meant()
 }
 
 #[test]
+fn an_edit_of_one_item_with_an_attribute_macro_leaves_the_others_alone() {
+    let kernels = |step: &str| -> String {
+        let each = |i: usize| format!("@shader.kernel(64)\npub fn moved{i}(mut star: Star, step: f32) {{\n    star.place += star.speed * step\n    star.age += step * {}\n}}\n\n", if i == 3 { step.to_owned() } else { format!("{i}.25") });
+        format!("use std.shader\nuse std.shader.At\n\npub struct Star {{ place: [f32; 3], age: f32, speed: [f32; 3], seed: u32 }}\n\n{}", (0..8).map(each).collect::<String>())
+    };
+    let shown: String = (0..8).map(|i| format!("    Out.println(\"{{stars.moved{i}.code().code.len}}\")\n")).collect();
+    let main = format!("use stars\n\nfn main()\n    needs Out\n{{\n{shown}}}\n");
+    for (name, more) in [("made-at-the-end", ""), ("made-and-lines", "\n\n"), ("made-and-a-word", "// the end"), ("made-before-another", "pub fn last() -> u32 { 1 }\n")] {
+        let dir = fresh(name);
+        let write = |step: &str| save(&dir, &vec![("main.dream".into(), main.clone()), ("stars.dream".into(), kernels(step).trim_end().to_owned() + more)]);
+        let check = || {
+            let out = command(&COMPILER, &dir, &["check", "--time", "main.dream"]).output().unwrap();
+            let said = String::from_utf8(out.stderr).unwrap();
+            assert!(out.status.success(), "{said}");
+            said.lines().filter(|l| l.starts_with("check ")).filter_map(|l| l.split(" bodies").next()?.split_whitespace().last()?.parse::<usize>().ok()).sum::<usize>()
+        };
+        write("3.25");
+        let all = check();
+        wait_for_new_states(&dir);
+        write("7.75");
+        let again = check();
+        assert!(all > 15 && again <= 2, "{name}: {all} bodies at first, {again} after the edit");
+        let (clean, reused) = (build(&dir, ITEM_MODES[0], "--no-cache", "clean"), build(&dir, ITEM_MODES[0], "--cache=store", "program"));
+        assert!(reused == clean, "{name}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        remove(&dir);
+    }
+}
+
+#[test]
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     let corpus = corpus_files();
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));

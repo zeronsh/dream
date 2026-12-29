@@ -147,8 +147,9 @@ impl Outline {
         let is_replaced = |i: &&Item| i.tokens.start as usize >= ast.written && !i.span.is_none();
         let mut replaced_items: Vec<Span> = ast.root.iter().map(|i| &ast.items[*i]).filter(is_replaced).map(|i| i.span).collect();
         replaced_items.sort_unstable_by_key(|s| s.lo);
+        let end_of_file = ast.tokens[..ast.written].iter().rposition(|t| t.kind != TokenKind::Eof).map_or(0, |i| i as u32 + 1);
         for slot in written.into_iter().map(Some).chain([None]) {
-            let start = slot.map_or(ast.written as u32, |s| ast.items[s.item].tokens.start);
+            let start = slot.map_or(end_of_file, |s| ast.items[s.item].tokens.start);
             if start < replaced {
                 continue;
             }
