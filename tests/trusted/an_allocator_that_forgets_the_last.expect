@@ -1,3 +1,6 @@
 == check E0714 10
+== check E0714 10
+== check E0714 10
+== check E0714 12
 == debug that the `Alloc` did not carry over
 == interp that the `Alloc` did not carry over
