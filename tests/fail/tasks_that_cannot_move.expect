@@ -33,6 +33,7 @@ error[E0525]: `Out` cannot be used by a task that may move to another core
 40 |         tasks.spawn(|| { Out.println("hello") })
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^
    = its handler `OsOut` belongs to one thread, and the tasks of `Cores` run on several: write `provide Out = SharedOut.new()` around the tasks
+   = this task does not use `Io`, so nothing tells here which one runs it: if it is `TaskIo`, let the task call a function that says `needs Io`
 
 error[E0525]: `Alloc` cannot be used by a task that may move to another core
   --> tests/fail/tasks_that_cannot_move.dream:44:25

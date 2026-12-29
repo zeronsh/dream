@@ -173,7 +173,7 @@ pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
     if io.or_else(|| io_of(cx, ty)).is_some_and(|r| is_simulated(cx, r)) {
         return;
     }
-    if look(cx, ty, None, span) {
+    if look(cx, ty, None, span, io.is_none()) {
         let mut all = cx.t.crossings.lock().unwrap();
         all.open.push((ty, span));
     }
@@ -190,12 +190,12 @@ pub fn check_hidden(cx: &Cx<'_>) {
     let mut hidden = cx.t.behind.lock().unwrap().shown();
     hidden.sort_by_cached_key(|(of, to)| (cx.p.ty_str(*of), cx.p.ty_str(*to)));
     for (ty, span) in &open {
-        look(cx, *ty, Some(&hidden), *span);
+        look(cx, *ty, Some(&hidden), *span, false);
     }
     cx.t.crossings.lock().unwrap().open = open;
 }
 
-fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span) -> bool {
+fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span, is_a_guess: bool) -> bool {
     let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None, hidden, asks: false };
     let Some(problem) = walk.problem(ty, ty, None).or_else(|| walk.given(ty)) else { return walk.asks };
     let span_of = |d: DefId, id: u32| {
@@ -242,6 +242,10 @@ fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span) -> bool {
             };
             Diag::error(CODE, at, format!("`{name}` cannot be used by a task that may move to another core")).note(format!("{why}, and the tasks of `Cores` run on several: {way}"))
         }
+    };
+    let d = match io_of(cx, ty) {
+        None if is_a_guess => d.note("this task does not use `Io`, so nothing tells here which one runs it: if it is `TaskIo`, let the task call a function that says `needs Io`"),
+        _ => d,
     };
     cx.error_once(d);
     false

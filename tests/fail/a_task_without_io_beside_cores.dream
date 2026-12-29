@@ -1,0 +1,32 @@
+use std.alloc.{Heap, SharedHeap}
+use std.cores.Cores
+use std.task.TaskIo
+
+fn sizes(n: usize) -> usize needs Alloc {
+    var v: Vec<usize> = []
+    for i in 0..n { v.push(i) }
+    v.len
+}
+
+fn local() -> usize needs Alloc {
+    provide Io = TaskIo.new()
+    var a = 0
+    Io.scope |mut tasks| {
+        tasks.spawn || { a = sizes(3) }
+    }
+    a
+}
+
+fn many() needs shared Alloc {
+    provide Io = Cores.new(2)
+    Io.scope |mut tasks| { tasks.spawn || { Io.yield() else { } } }
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    Out.println("{local()}")
+    {
+        provide Alloc = SharedHeap {}
+        many()
+    }
+}

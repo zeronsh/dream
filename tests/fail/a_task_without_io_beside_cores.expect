@@ -1,0 +1,9 @@
+error[E0525]: `Alloc` cannot be used by a task that may move to another core
+  --> tests/fail/a_task_without_io_beside_cores.dream:15:24
+   |
+15 |         tasks.spawn || { a = sizes(3) }
+   |                        ^^^^^^^^^^^^^^^^
+   = its handler `Heap` belongs to one thread, and the tasks of `Cores` run on several: write `provide Alloc = SharedArena.new()` around the tasks, or `provide Alloc = Arena.new(4096)` inside of the task
+   = this task does not use `Io`, so nothing tells here which one runs it: if it is `TaskIo`, let the task call a function that says `needs Io`
+
+1 error; `dream explain E0525` tells more
