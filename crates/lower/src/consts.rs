@@ -6,7 +6,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::made::{Within, is_within};
 use crate::ssa::*;
-use dream_base::{Diag, FxHashMap, List, SourceMap, Span, Symbol};
+use dream_base::{Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol};
 use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
@@ -262,10 +262,39 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<C
         replay(&known.reads);
         return Ok(image_from(&known.constant.pieces));
     }
-    if !cx.p.left_out.is_empty() && cx.bodies.body(key.0).is_none() {
+    if !cx.p.left_out.is_empty() && rests_on_what_is_left_out(cx, key.0) {
         return Err(Failure::plain("what this constant holds has errors".to_string()));
     }
     evaluate_now(cx, key, ty, is_owner).map(|e| e.0)
+}
+
+fn rests_on_what_is_left_out(cx: &Cx, def: DefId) -> bool {
+    let (mut met, mut open) = (FxHashSet::from_iter([def]), vec![def]);
+    while let Some(d) = open.pop() {
+        let Some(b) = cx.bodies.body(d) else {
+            if d == def || cx.p.left_out.contains(&d) {
+                return true;
+            }
+            continue;
+        };
+        let mut leads_to = |d: DefId| {
+            if !cx.p.is_std(d) && met.insert(d) {
+                open.push(d);
+            }
+        };
+        for e in &b.exprs.raw {
+            match e.kind {
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) | ExprKind::Const(def, _) => leads_to(def),
+                ExprKind::Call { callee: Callee::Trait { method, .. }, .. } => {
+                    let name = cx.p.defs[method].name;
+                    leads_to(method);
+                    cx.p.impls.values().filter_map(|i| i.methods.get(&name)).for_each(|m| leads_to(*m));
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn image_from(pieces: &[program::Bytes]) -> ConstImage {

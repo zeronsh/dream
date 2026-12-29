@@ -281,7 +281,7 @@ impl Flows<'_> {
         if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
             return assumed;
         }
-        let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return ALL };
+        let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return if p.left_out.contains(&def) { Shown::default() } else { ALL } };
         let (at, first, assumed) = ROUND.with_borrow_mut(|r| {
             r.start(def);
             (r.open.len() - 1, r.seen.len(), r.assumed)

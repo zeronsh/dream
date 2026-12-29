@@ -201,7 +201,11 @@ impl Flows<'_> {
             if p.is_std(d) || is_only_said {
                 continue;
             }
-            let Some(b) = self.bodies.body(d).filter(|_| !p.is_trusted(d)) else { return Later::Yes };
+            let body = self.bodies.body(d);
+            if body.is_none() && p.left_out.contains(&d) {
+                continue;
+            }
+            let Some(b) = body.filter(|_| !p.is_trusted(d)) else { return Later::Yes };
             if !self.hands_on_what_it_runs(p, d, b, &mut open) {
                 return Later::Yes;
             }

@@ -165,7 +165,11 @@ impl<'a> Checker<'a> {
         if matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Ghost | FnFlavor::Macro) || !args.iter().any(|t| self.is_loose(*t)) {
             return None;
         }
-        let Some(body) = flows.bodies.body(def).filter(|b| self.shows_moves(def, b)) else { return self.starts_unseen(sig, args).map(|_| None) };
+        let body = flows.bodies.body(def);
+        if body.is_none() && p.left_out.contains(&def) {
+            return None;
+        }
+        let Some(body) = body.filter(|b| self.shows_moves(def, b)) else { return self.starts_unseen(sig, args).map(|_| None) };
         let is_closed = !args.iter().any(|t| t.has(flags::PARAM));
         let none = Generics::default();
         let (generics, owner) = if is_closed { (&none, DefId::NONE) } else { (generics, owner) };
@@ -261,7 +265,10 @@ impl<'a> Checker<'a> {
                 self.report_may_start(callee, t, at, span);
                 true
             }
-            None => self.flows.bodies.body(def).is_some_and(|b| self.shows_moves(def, b)),
+            None => match self.flows.bodies.body(def) {
+                Some(b) => self.shows_moves(def, b),
+                None => self.p.left_out.contains(&def),
+            },
         }
     }
     fn check_all_of(&mut self, t: Ty, of: DefId, args: Tys, methods: &[(Symbol, DefId)], span: Span) {

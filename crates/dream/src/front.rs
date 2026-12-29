@@ -2,8 +2,10 @@ use crate::damage::{Damage, Stage};
 use crate::diagnostics;
 use crate::state::Found;
 use dream_ast::Sheet;
-use dream_base::{Diag, SourceMap};
+use dream_base::{Diag, SourceMap, Span};
 use dream_thir::{DefId, Program};
+
+const RUNS_INTO: &str = "E0221";
 
 pub struct Judge<'a> {
     pub asts: &'a [Sheet],
@@ -18,6 +20,11 @@ pub type Owned = Vec<(DefId, Diag)>;
 pub struct Judged {
     pub failed: bool,
     pub left_out: Vec<DefId>,
+}
+
+fn without_what_ran_into(told: &[Diag]) -> Vec<Diag> {
+    let ran_into = |l: &(Span, String)| told.iter().any(|d| d.is_error() && d.code != RUNS_INTO && d.span.lo <= l.0.lo && l.0.lo < d.span.hi);
+    told.iter().filter(|d| d.code != RUNS_INTO || !d.labels.iter().any(ran_into)).cloned().collect()
 }
 
 impl Judge<'_> {
@@ -49,7 +56,7 @@ impl Judge<'_> {
     }
 
     pub fn bodies(&mut self, program: &mut Program, found: &mut Found, unfinished: Option<&[DefId]>, borrow: impl FnOnce(&Program, &[DefId]) -> Owned, prove: impl FnOnce(&mut Program, &[DefId], &mut Found) -> Option<()>) -> Option<Judged> {
-        let told = [&found.headers, &found.checked].map(|f| self.by_place(program, f)).concat();
+        let told = without_what_ran_into(&[&found.headers, &found.checked].map(|f| self.by_place(program, f)).concat());
         let news = self.settled(crate::damage::beyond_imports(self.uncaused(&told), self.asts, self.sources));
         diagnostics::hold(dream_sema::arrange(news, self.shown_in()), self.shown_in());
         self.damage.add(found.headers.iter().chain(&found.checked).map(|f| &f.1), Stage::Expanded, self.asts, self.sources);

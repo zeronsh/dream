@@ -38,7 +38,10 @@ pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
     if let Some(known) = flows.generator(f) {
         return known;
     }
-    let Some(body) = flows.bodies.body(f) else { return Generator { pinned: true, closes: true, ..Generator::default() } };
+    let Some(body) = flows.bodies.body(f) else {
+        let is_there = !p.left_out.contains(&f);
+        return Generator { pinned: is_there, closes: is_there, ..Generator::default() };
+    };
     let open = OPEN.with_borrow_mut(|(open, again)| {
         let inside = open.contains(&f);
         *again |= inside;

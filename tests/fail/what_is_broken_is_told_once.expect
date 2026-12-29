@@ -1,0 +1,19 @@
+error[E0111]: there is no `missing` in scope
+ --> tests/fail/what_is_broken_is_told_once.dream:6:15
+  |
+6 |         yield missing(k)
+  |               ^^^^^^^
+
+error[E0111]: there is no `missing_too` in scope
+  --> tests/fail/what_is_broken_is_told_once.dream:22:14
+   |
+22 |     c(mut s, missing_too(n))
+   |              ^^^^^^^^^^^
+
+error[E0111]: there is no `missing_as_well` in scope
+  --> tests/fail/what_is_broken_is_told_once.dream:40:38
+   |
+40 |         for x in self.all { out.push(missing_as_well(f(x))) }
+   |                                      ^^^^^^^^^^^^^^^
+
+3 errors; `dream explain E0111` tells more

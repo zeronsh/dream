@@ -1,0 +1,58 @@
+use std.alloc.Arena
+
+fn up_to(n: u32) -> Iter<u32> {
+    var k = 0
+    while k < n {
+        yield missing(k)
+        k += 1
+    }
+}
+
+fn total() -> u32 {
+    var sum = 0
+    for x in up_to(4) { sum += x }
+    sum
+}
+
+const TOTAL: u32 = total()
+
+fn twice<S>(c: fn(mut S, usize), mut s: S, n: usize)
+    needs Alloc
+{
+    c(mut s, missing_too(n))
+    c(mut s, n)
+}
+
+fn state<S>(c: fn(mut S, usize), mut s: S)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    twice(c, mut s, 3)
+}
+
+struct Holder<T> { all: Vec<T> }
+
+impl<T> Holder<T> {
+    fn each<U>(self, f: fn(view T) -> U) -> Vec<U>
+        needs Alloc
+    {
+        var out: Vec<U> = []
+        for x in self.all { out.push(missing_as_well(f(x))) }
+        out
+    }
+}
+
+fn held(word: str) -> str from word
+    needs Alloc
+{
+    let h = Holder { all: ["a".to_string(), "b".to_string()] }
+    h.each(|b| if b.len == 0 { "none" } else { word })[1]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var sum = 0
+    state(|mut s, n| s += n, mut sum)
+    Out.println("{TOTAL} {sum} {held("c")} {[0u8; TOTAL as usize].len}")
+}

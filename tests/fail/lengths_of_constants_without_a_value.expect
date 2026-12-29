@@ -23,28 +23,10 @@ error[E0221]: this constant has no value
 5 | fn kept() -> [u8; COUNT] {
   |                   ^^^^^
 
-error[E0221]: computing this constant stopped: the constant `NAMES` has no value
- --> tests/fail/lengths_of_constants_without_a_value.dream:6:9
-  |
-1 | const NAMES
-  | ----------- while running this
-...
-6 |     [7; NAMES.len]
-  |         ^^^^^^^^^
-
 error[E0226]: constant `OWN` has no value
   --> tests/fail/lengths_of_constants_without_a_value.dream:10:5
    |
 10 |     const OWN: usize
    |     ^^^^^^^^^^^^^^^^
 
-error[E0221]: computing this constant stopped: the constant `OWN` has no value
-  --> tests/fail/lengths_of_constants_without_a_value.dream:17:20
-   |
-10 |     const OWN: usize
-   |     ---------------- while running this
-...
-17 |     let xs = [0u8; inside()]
-   |                    ^^^^^^^^
-
-7 errors; `dream explain E0226` tells more
+5 errors; `dream explain E0226` tells more

@@ -62,7 +62,12 @@ fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
         if next > MOST_FUNCTIONS || s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) {
             return true;
         }
-        let Some(b) = flows.bodies.body(d) else { return true };
+        let Some(b) = flows.bodies.body(d) else {
+            if p.left_out.contains(&d) {
+                continue;
+            }
+            return true;
+        };
         let within = Outlive { p, flows, def: d, b };
         for x in b.exprs.raw.iter() {
             let (callee, args) = match x.kind {
