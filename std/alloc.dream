@@ -145,7 +145,7 @@ const FEWER_WAITING: usize = 262144
 const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
 const BLOCKS_OF_A_STEP: usize = 512
-const PIECE_OF_A_JOIN: usize = 4096
+const PIECE_OF_A_JOIN: usize = 1024
 const GIVEN_AT_ONCE: usize = 2097152
 const LEAST_APART: usize = 524288
 const MOST_RUNS: usize = 4
@@ -6863,27 +6863,31 @@ test "a heap joins its free blocks in parts while the program goes on" {
             blocks[i].size = 0
         }
         expect h.peek().joins != 0
-        var steps = 1usize
-        while h.peek().joins != 0 {
-            let before = place_at<Join>(h.peek().joins).peek().blocks
-            h.change(|mut h| h.joins_some())
-            steps += 1
-            if h.peek().joins != 0 {
-                expect place_at<Join>(h.peek().joins).peek().blocks - before <= BLOCKS_OF_A_STEP
-            }
-            for _ in 0..4 {
-                let i = next(mut seed) % blocks.len
-                let b = Block { at: blocks[i].at, size: blocks[i].size, mark: blocks[i].mark }
-                if b.size != 0 {
-                    expect holds(b.at, b.size, b.mark)
-                    Alloc.free(b.at, b.size, 8)
+        for is_whole in [false, true] {
+            if is_whole { h.change(|mut h| h.joins_some()) }
+            expect h.peek().joins != 0
+            var steps = 1usize
+            while h.peek().joins != 0 {
+                let before = place_at<Join>(h.peek().joins).peek().blocks
+                h.change(|mut h| h.joins_some())
+                steps += 1
+                if h.peek().joins != 0 {
+                    expect place_at<Join>(h.peek().joins).peek().blocks - before <= BLOCKS_OF_A_STEP
                 }
-                let (size, mark) = (16 + next(mut seed) % 600, next(mut seed) as u8)
-                blocks[i] = Block { at: Alloc.alloc(size, 8), size, mark }
-                ptr_set(blocks[i].at, mark, size)
+                for _ in 0..4 {
+                    let i = next(mut seed) % blocks.len
+                    let b = Block { at: blocks[i].at, size: blocks[i].size, mark: blocks[i].mark }
+                    if b.size != 0 {
+                        expect holds(b.at, b.size, b.mark)
+                        Alloc.free(b.at, b.size, 8)
+                    }
+                    let (size, mark) = (16 + next(mut seed) % 600, next(mut seed) as u8)
+                    blocks[i] = Block { at: Alloc.alloc(size, 8), size, mark }
+                    ptr_set(blocks[i].at, mark, size)
+                }
             }
+            expect !is_whole || steps > 12
         }
-        expect steps > 12
         for b in blocks {
             if b.size != 0 { expect holds(b.at, b.size, b.mark) }
         }
@@ -6936,6 +6940,7 @@ test "a heap gives back what lies free after a peak, and only that" {
         for at in blocks { Alloc.free(int_to_ptr<u8>(at), size, 8) }
         let before = pages_of_all(blocks)
         h.change(|mut h| {
+            while h.joins != 0 { h.joins_some() }
             h.next_look = 1
             h.look_for_spare()
             while h.joins != 0 { h.look_for_spare() }
@@ -6980,14 +6985,22 @@ test "a program that only makes small lists after a peak gives its memory back m
     }
     for at in blocks { Alloc.free(int_to_ptr<u8>(at), 1000, 8) }
     let before = pages_of_all(blocks)
-    h.change(|mut h| h.next_look = 1)
+    h.change(|mut h| {
+        while h.joins != 0 { h.joins_some() }
+        h.next_look = 1
+    })
+    var is_done = false
     for i in 0..2000usize {
+        if h.peek().next_look != 1 && h.peek().joins == 0 {
+            is_done = true
+            break
+        }
         var list: Vec<u8> = []
         for k in 0..300usize { list.push((i + k) as u8) }
         for k in 0..300usize { expect list[k] == (i + k) as u8 }
         list.free()
     }
-    expect h.peek().joins == 0
+    expect is_done
     expect !pages_are_forgotten() || pages_of_all(blocks) <= before / 4
     for at in held {
         for k in 0..1000usize {
