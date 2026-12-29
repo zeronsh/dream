@@ -20,17 +20,20 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/since")
 JOBS = int(os.environ.get("JOBS") or os.cpu_count())
 MODES = ["--debug", "-O", "--small"]
 OTHERWISE = ["late", "late in branches", "late in arms"]
-FOLDERS = ["tests/run", "tests/std", "tests/heaps", "tests/foreign", "tests/guide", "tests/programs", "tests/trusted", "tests/debug", "tests/asm", "tests/prove", "tests/names", "tests/packages", "tests/cost", "tests/orders", "examples", "packages"]
+FOLDERS = ["tests", "examples", "packages", "apps"]
 NOT_ASKED = {
     "compares two compilers itself": ["since", "written_otherwise", "release", "watch", "on_wasm", "upgraded"],
     "only a part of other generators": ["apart", "generic", "kinds_blocks", "kinds_written", "grown", "kinds_parts", "own_blocks"],
     "makes no program in Dream": ["buffers", "calls", "facts", "kept", "lowering", "names", "origins", "owned", "refreshed"],
-    "its programs need files beside them": ["foreign", "losses", "nested_types", "sessions"],
+    "its programs need files beside them": ["bits", "foreign", "losses", "nested_types", "sessions"],
     "its programs are only checked": ["machine"],
     "needs the whole machine": ["connections", "crowded"],
 }
 LONGEST = 10
 MOST_OF_ONE = 1000
+MOST_CUTS = 12
+MOST_PIECES = 60
+LARGEST = {True: 400000, False: 60000}
 MOST_WRITTEN = 128 << 20
 MOST_MEMORY = 3 << 30
 MOST_FOR_CORES = 8 << 30
@@ -587,7 +590,7 @@ def limited(memory):
 
 class Judge:
     def __init__(self, old, new, folder, spoiled):
-        self.old, self.new, self.folder, self.spoiled = old, new, folder, spoiled
+        self.old, self.new, self.folder, self.spoiled, self.is_cut = old, new, folder, spoiled, False
 
     def ran(self, dream, mode, path, seconds, std=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "text", "DREAM_CLOSES": "never"}
@@ -604,7 +607,9 @@ class Judge:
             if built[0] != 0:
                 return ("refuses", built[0] if built[0] != "takes too long" else -1, (built[1] if isinstance(built[1], bytes) else b"") + built[2])
             try:
-                return self.finished([str(program)], path.parent, env, seconds, False, memory)
+                asks_which = "/tests/run/" in str(path) and re.search(r"^let from = args\[1\]", path.read_text(errors="replace"), re.M)
+                run = lambda *given: self.finished([str(program), *given], path.parent, env, seconds, False, memory)
+                return case_after_case(run) if asks_which else run()
             except OSError as e:
                 return ("cannot run", e.errno, b"")
         finally:
@@ -627,17 +632,21 @@ class Judge:
             if p.returncode == 0:
                 return ("test", 0, b"")
             is_refused = re.search(rb"^\d+ errors?\b[^\n]*; `dream ", out + err, re.M)
-            return ("refuses" if is_refused else "test", p.returncode, out[-3000:] + err[-3000:])
+            return ("refuses" if is_refused else "test", p.returncode, out[-60000:] + err[-60000:])
         return (p.returncode, out if len(out) < 100000 else hashlib.sha256(out).digest(), err[-3000:] if p.returncode else b"")
 
     def differs(self, path, spoils, interprets=False):
         verdict, found = self.compared(path, spoils, interprets)
+        if found and found[3][0] == "refuses" and is_an_answer(found[3]):
+            verdict, found = self.beside_a_refusal(path, spoils, interprets, verdict, found)
         is_short = found and any(isinstance(x, bytes) and b"cannot reserve memory" in x for ran in found[2:] for x in ran)
         return (TOO_LITTLE_MEMORY, None) if is_short else (verdict, found)
 
     def compared(self, path, spoils, interprets):
         right = self.ran(self.old, "--debug", path, LONGEST)
         good = right[:2] == ("test", 0) or right[0] == 0
+        if right[0] == "refuses" and not self.is_cut:
+            return self.after_a_refusal(path, spoils, interprets, right)
         if not good:
             return self.stops(path, right)
         ways = [(m, None) for m in MODES] + [("--debug", self.spoiled[1])] * spoils
@@ -659,6 +668,47 @@ class Judge:
                 return "now and then" if is_only_slow else "DIFFERS", ("--interp", None, right, got)
         return "same", None
 
+    def beside_a_refusal(self, path, spoils, interprets, verdict, found):
+        whole = path.read_text()
+        self.is_cut = True
+        try:
+            if self.cut_until_taken(self.new, path) and self.cut_until_taken(self.old, path):
+                other = self.compared(path, spoils, interprets)
+                if other[1] and other[1][3][0] != "refuses" and not other[0].startswith("STOP"):
+                    return other
+        finally:
+            self.is_cut = False
+        path.write_text(whole)
+        return verdict, found
+
+    def cut_until_taken(self, dream, path):
+        for _ in range(MOST_CUTS):
+            said = self.checked(dream, path)
+            if said[0] == 0:
+                return True
+            text = path.read_text()
+            left = without_what_is_refused(text, wrong_lines((said[1] + said[2]).decode(errors="replace"), path.name)) if said[0] == 1 else None
+            if left is None or left == text:
+                return False
+            path.write_text(left)
+        return False
+
+    def checked(self, dream, path):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "brief"}
+        return self.finished([dream, "check", "-j1", "--no-cache", "--accept-assume", path.name], path.parent, env, 60, False)
+
+    def after_a_refusal(self, path, spoils, interprets, right):
+        got = self.checked(self.new, path)
+        if not is_an_answer(("refuses", got[0], got[1] + got[2])):
+            return "DIFFERS", ("check", None, right, ("refuses", got[0] if got[0] != "takes too long" else -1, got[1] + got[2]))
+        self.is_cut = True
+        try:
+            if self.cut_until_taken(self.old, path):
+                return self.compared(path, spoils, interprets)
+        finally:
+            self.is_cut = False
+        return "refused by OLD", None
+
     def stops(self, path, right):
         if right[0] == "refuses":
             return "refused by OLD", None
@@ -671,6 +721,9 @@ class Judge:
             got = self.ran(self.new, mode, path, 4 * LONGEST)
             if how_it_ends(got) == how_it_ends(before):
                 continue
+            if got[0] == before[0] == "test" and failed_in(got) - failed_in(before):
+                again = failed_in(self.ran(self.new, mode, path, 4 * LONGEST)) - failed_in(self.ran(self.old, mode, path, LONGEST)) - failed_in(before)
+                return ("DIFFERS" if again else "now and then"), (mode, None, before, got)
             if mode != "--debug" and how_it_ends(self.ran(self.old, mode, path, LONGEST)) != how_it_ends(before):
                 return "OLD ends now so, now so", None
             if got[0] == 0 or got[:2] == ("test", 0):
@@ -680,6 +733,58 @@ class Judge:
         return "stops alike", None
 
 
+def case_after_case(run):
+    told, first = b"", 0
+    for _ in range(MOST_PIECES):
+        ran = run(str(first), "0" * 4000)
+        if not isinstance(ran[0], int):
+            return ran
+        told += ran[1] + str(ran[0]).encode() + how_it_ends(ran)[-1].encode() * (ran[0] != 0)
+        reached = re.findall(rb"^(\d+) ", ran[1], re.M)
+        if ran[0] == 0 or not reached:
+            break
+        first = int(reached[-1]) + 1
+    return 0, told, b""
+
+
+STARTS_AN_ITEM = re.compile(r" ?(?:pub |@|fn |struct |enum |impl\b|trait |test |const |service |macro |foreign |linear |type )")
+
+
+def is_an_answer(refused):
+    return refused[1] in (0, 1) and b"internal compiler error" not in refused[2]
+
+
+def wrong_lines(said, name):
+    lines, is_error = set(), False
+    for line in said.splitlines():
+        if at := re.match(r"(\S+\.dream):(\d+):\d+: (error|warning)", line):
+            is_error = at[3] == "error"
+            if is_error and at[1].endswith(name):
+                lines.add(int(at[2]))
+        elif is_error and re.match(r"\s+also at \d", line):
+            lines.update(int(n) for n in re.findall(r"(?<![\w:.])(\d+):\d+", line))
+    return lines
+
+
+def without_what_is_refused(text, wrong):
+    lines = text.split("\n")
+    starts = [i for i, line in enumerate(lines) if STARTS_AN_ITEM.match(line) and not (i and lines[i - 1].startswith("@") and lines[i - 1].strip() != "@trusted")]
+    gone = set()
+    for at in (n - 1 for n in wrong):
+        first = max((i for i in starts if i <= at), default=None)
+        if first is None:
+            return None
+        end = min((i for i in starts if i > first), default=len(lines))
+        if any(re.match(r"(?:pub )?fn main\b", lines[i]) for i in range(first, end)):
+            if at == first or lines[at].count("{") != lines[at].count("}") or not lines[at].startswith(" "):
+                return None
+            gone.add(at)
+        else:
+            gone.update(range(first, end))
+    left = "\n".join(line for i, line in enumerate(lines) if i not in gone)
+    return left if re.search(r"^(?:pub )?fn main\b|^ ?test ", left, re.M) else None
+
+
 PLACE = r" at [\w/.@-]+\.dream:\d+(?::\d+)?"
 PLACE_IN_STD = r" at std/[\w/.]+:\d+(?::\d+)?"
 
@@ -687,6 +792,10 @@ PLACE_IN_STD = r" at std/[\w/.]+:\d+(?::\d+)?"
 def how_it_ends(ran, place=PLACE_IN_STD):
     said = [re.sub(place + r"|/tmp/[^\s:]*|\b0x[0-9a-f]+\b", "", part.decode(errors="replace")) for part in ran[1:] if isinstance(part, bytes)]
     return (*(part for part in ran if not isinstance(part, bytes)), *said)
+
+
+def failed_in(ran):
+    return set(re.findall(rb"^FAILED ([^\n]*)", ran[2], re.M))
 
 
 def last_words(ran):
@@ -718,20 +827,35 @@ def kind_of(found):
 
 
 NOTHING_TO_WRITE = "nothing to write otherwise"
+ADDED_SINCE = "the test is newer than OLD, which does it otherwise"
 TOO_LITTLE_MEMORY = "more memory than this search gives"
-NOT_COMPARED = (TOO_LITTLE_MEMORY, "refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
+NOT_COMPARED = (ADDED_SINCE, TOO_LITTLE_MEMORY, "refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
 
 
 def seeds_of(folder):
-    out = []
+    out, too_large = [], []
     for name in FOLDERS:
         for path in sorted((folder / name).rglob("*.dream")):
             text = path.read_text(errors="replace")
             if name == "examples" and len(list(path.parent.glob("*.dream"))) > 60 and path.parent != folder / name:
                 continue
-            if re.search(r"^(?:pub )?fn main\b|^test ", text, re.M) and len(text) < 60000:
-                out.append(str(path.relative_to(folder)))
+            if re.search(r"^(?:pub )?fn main\b|^ ?test ", text, re.M):
+                seed = str(path.relative_to(folder))
+                (out if len(text) < LARGEST["/zg_" in seed] else too_large).append(seed)
+    if too_large:
+        print(f"too large to be compared: {' '.join(too_large)}", flush=True)
     return out
+
+
+def added_since(tag, ref, folder):
+    held = lambda commit: subprocess.run(["git", "ls-tree", "-r", "--name-only", commit, *FOLDERS], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    whole = lambda path: "/".join(path.split("/")[:3 if path.startswith("tests/") else 2])
+    before = {whole(p) for p in held(tag)}
+    new = sorted({whole(p) for p in held(ref)} - before)
+    if new:
+        packed = subprocess.run(["git", "archive", ref, *new], cwd=ROOT, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(folder)], input=packed, check=True)
+    return tuple(new)
 
 
 def asked_with(name, text, compiler, seed, seconds):
@@ -762,6 +886,25 @@ def asked_with(name, text, compiler, seed, seconds):
     return [seed, seconds, 2]
 
 
+TAKES = """#!/bin/sh
+for a; do case "$a" in *.dream)
+  if [ -f "$a" ]; then
+    d=$(dirname "$a"); to="START$(cksum < "$a" | cut -d' ' -f1)"; with=
+    for m in $(sed -n 's/^\\(pub \\)\\{0,1\\}use \\([a-z_0-9]*\\).*/\\2/p' "$a"); do [ -f "$d/$m.dream" ] && with="$with $m"; done
+    if [ -z "$with" ]; then cp "$a" "$to.dream" 2>/dev/null
+    else
+      mkdir -p "$to"; cp "$a" "$to/main.dream"
+      for m in $with; do
+        cp "$d/$m.dream" "$to/"
+        for k in $(sed -n 's/^\\(pub \\)\\{0,1\\}use \\([a-z_0-9]*\\).*/\\2/p' "$d/$m.dream"); do [ -f "$d/$k.dream" ] && cp "$d/$k.dream" "$to/"; done
+      done
+    fi
+    echo >> "COUNT"
+  fi;; esac; done
+exec "DREAM" "$@"
+"""
+
+
 def programs_of_generators(tag, new, into, seed, seconds=45):
     tools = pathlib.Path(__file__).resolve().parent
     known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
@@ -769,13 +912,14 @@ def programs_of_generators(tag, new, into, seed, seconds=45):
     every = [p.stem for p in sorted(tools.glob("*.py"))]
     names = [n for n in every if n not in why]
     left = {reason: [n for n in every if why.get(n) == reason] for reason in NOT_ASKED}
-    print(f"generators that {tag} did not have, their programs come first: {' '.join(n for n in names if f'{n}.py' not in known)}", flush=True)
+    print(f"generators that {tag} did not have: {' '.join(n for n in names if f'{n}.py' not in known)}", flush=True)
 
     def one(name):
         with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
             count = pathlib.Path(keep) / "taken"
             wrapper = pathlib.Path(keep) / "takes.sh"
-            wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_{'' if f'{name}.py' in known else '0_'}{name}_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null && echo >> "{count}";; esac; done\nexec "{new}" "$@"\n')
+            start = f"{into}/zg_{'' if f'{name}.py' in known else '0_'}{name}_"
+            wrapper.write_text(TAKES.replace("START", start).replace("COUNT", str(count)).replace("DREAM", str(new)))
             wrapper.chmod(0o755)
             kept = pathlib.Path(keep) / "kept"
             kept.mkdir()
@@ -807,14 +951,16 @@ def one_of_each(made):
 
 
 def made_by(name):
-    return re.sub(r"_\d+\.dream$", "", name.rsplit("/", 1)[1]).removeprefix("zg_").removeprefix("0_") if "/zg_" in name else name.split("/")[0] + "/" + name.split("/")[1].split(" ")[0]
+    return re.sub(r"_\d+(\.dream|/.*)$", "", name.split("/zg_", 1)[1]).removeprefix("0_") if "/zg_" in name else name.split("/")[0] + "/" + name.split("/")[1].split(" ")[0]
 
 
 def in_turn(seeds, first, of):
     is_new = lambda s: "/zg_0_" in s
-    ours = one_of_each([s for s in seeds if is_new(s)]) + [s for s in seeds if "/zg_" not in s]
+    written = [s for s in seeds if "/zg_" not in s]
     made = one_of_each([s for s in seeds if "/zg_" in s and not is_new(s)])
-    return ours + [s for k in range(of) for s in made[(first + k) % of :: of]], len(ours) + len(made[first % of :: of])
+    now, later = made[first % of :: of], [s for k in range(1, of) for s in made[(first + k) % of :: of]]
+    ours = written + one_of_each([s for s in seeds if is_new(s)] + now)
+    return ours + later, len(ours)
 
 
 def both_ways(seeds, seed):
@@ -835,7 +981,7 @@ def spoiled_std(ref, folder):
 
 def main():
     if len(sys.argv) < 3 or not all("=" in a for a in sys.argv[1:3]):
-        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day; PROGRAMS=FOLDER keeps the generated programs there, or takes those that lie there")
+        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day; WITHOUT_CHANGES=1 ends when every program had its turn; PROGRAMS=FOLDER keeps the generated programs there, or takes those that lie there")
     (tag, old), (ref, new) = ((t, str(pathlib.Path(c).resolve())) for t, c in (a.split("=", 1) for a in sys.argv[1:3]))
     seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
@@ -850,33 +996,36 @@ def main():
         there = [f for f in FOLDERS if not subprocess.run(["git", "cat-file", "-e", f"{tag}:{f}"], cwd=ROOT, capture_output=True).returncode]
         packed = subprocess.run(["git", "archive", tag, *there], cwd=ROOT, capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", str(first)], input=packed, check=True)
+        later = added_since(tag, ref, first)
         written = pathlib.Path(os.environ.get("PROGRAMS") or home / "written")
         if not written.exists() and not os.environ.get("WITHOUT_GENERATORS"):
             written.mkdir(parents=True)
             programs_of_generators(tag, new, written, seed % 1000000)
-        made = len([shutil.copy(p, first / "tests/run") for p in written.glob("zg_*.dream")])
+        only = os.environ.get("ONLY")
+        made = len([shutil.copytree(p, first / "tests/run" / p.name) if p.is_dir() else shutil.copy(p, first / "tests/run") for p in written.glob("zg_*") if not only or re.search(only, f"tests/run/{p.name}")])
         for k in range(1, JOBS):
             shutil.copytree(first, home / str(k), symlinks=True)
         spoiled = [spoiled_std(tag, home / "spoiled_old"), spoiled_std(ref, home / "spoiled_new")]
         seeds = seeds_of(first)
-        only = os.environ.get("ONLY")
         share = float(os.environ.get("PIECES") or 0.5)
         seeds = [s for s in seeds if not only or re.search(only, s)]
         first_part, parts = (int(n) for n in (os.environ.get("PART") or f"{int(time.time() // 86400) % 4}/4").split("/"))
         seeds, of_today = in_turn(seeds, first_part, parts)
-        small = [s for s in seeds if (first / s).stat().st_size < 9000]
+        is_later = lambda name: name.startswith(later) and "/zg_" not in name
+        small = [s for s in seeds if (first / s).stat().st_size < 9000 and not s.startswith("tests/fail/") and not is_later(s) and not os.environ.get("WITHOUT_CHANGES")]
         jobs = both_ways(seeds, seed)
         of_today *= 2
-        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators, each as it is and written otherwise; {of_today} of these {len(jobs)} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
+        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators, {sum(map(is_later, seeds))} that {tag} did not have, each as it is and written otherwise; {of_today} of these {len(jobs)} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
         ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
         by_change, reached = collections.Counter(), [0]
         from_where, refused_now = collections.Counter(), collections.Counter()
+        covered = collections.defaultdict(collections.Counter)
 
         def work(k):
             folder = home / str(k)
             judge = Judge(old, new, folder, spoiled)
             n = k
-            while time.time() < ends:
+            while time.time() < ends and (small or n < len(jobs)):
                 r = random.Random(f"{seed}/{n}")
                 is_older = n < len(jobs) and not os.environ.get("CHANGED_ONLY")
                 name, way = jobs[n] if is_older else (r.choice(small), None)
@@ -900,8 +1049,11 @@ def main():
                         verdict, found = judge.differs(path, is_older or r.random() < 0.5, bool(way))
                 except Exception as e:
                     verdict, found = f"the search fails: {type(e).__name__} {e}"[:200], None
+                if found and is_older and is_later(name) and not (found[3][0] == "takes too long" or found[3][0] == "refuses" and not is_an_answer(found[3])):
+                    verdict, found = ADDED_SINCE, None
                 with lock:
                     counts[verdict] += 1
+                    covered[made_by(name)][verdict] += 1
                     reached[0] += is_older
                     if verdict not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not verdict.startswith("the search fails"):
                         by_change.update(set(changes))
@@ -913,7 +1065,7 @@ def main():
                         refused_now[source] += found[3][0] == "refuses"
                         if kinds[kind] <= 6 or from_where[kind, source] == 1:
                             kept = KEEP / f"{seed}_{n}.dream"
-                            kept.write_text(text)
+                            kept.write_text(path.read_text())
                             said = b"".join(x for x in found[3][1:] if isinstance(x, bytes)).decode(errors="replace")
                             (KEEP / f"{seed}_{n}.txt").write_text(f"{name}\n{', '.join(changes)}\n{found[0]} {'spoiled' if found[1] else ''}\nold: {found[2]}\nnew: {found[3][0]}\n{said}\n")
                             print(f"{kind}\n    {kept} ({found[0]}; {name}; {', '.join(changes)})", flush=True)
@@ -928,6 +1080,9 @@ def main():
             print(n, kind)
         if refused_now.total():
             print("refused now and not before, by who made the program; a generator that also writes wrong programs says itself whether that is right:", ", ".join(f"{n} {source}" for source, n in refused_now.most_common() if n))
+        compared = {source: sum(n for v, n in all.items() if v not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not v.startswith("the search fails")) for source, all in covered.items()}
+        print("compared, by who made the program:", ", ".join(f"{n} of {covered[source].total()} {source}" for source, n in sorted(compared.items(), key=lambda x: -x[1]) if n))
+        print("NOTHING COMPARED OF:", ", ".join(f"{source} ({covered[source].total()}, {covered[source].most_common(1)[0][0]})" for source, n in compared.items() if not n) or "none")
         left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
         left["no time left"] = len(jobs) - reached[0]
         print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
