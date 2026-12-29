@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::behind::Content;
+use crate::call::Operand;
 use crate::cx::{InstKey, Part};
 use crate::fx::*;
 use crate::lanes::Lanes;
@@ -266,9 +267,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let TyKind::Adt(_, &[item]) = l.ty.kind() else { unreachable!() };
                 let item = self.lay(item);
+                if let Some((ptr, cap)) = self.spent_buffer(p, il, item) {
+                    let zero = self.b.size(0);
+                    return Place::Val(Vals::of(&[ptr, zero, cap]));
+                }
+                if let Some(count) = self.count_to_come(p, il, item) {
+                    let (room, out) = (self.cx.lang.vec_for_count, self.frames[self.fr].out);
+                    let count = Operand { place: count, lay: self.lay(Ty::USIZE), mode: Mode::Read };
+                    return self.call_def(room, intern_tys(&[item.ty]), vec![count], l, None, out);
+                }
                 let (none, zero) = (self.dangling(item), self.b.size(0));
-                let (ptr, cap) = self.spent_buffer(p, il, item).unwrap_or((none, zero));
-                return Place::Val(Vals::of(&[ptr, zero, cap]));
+                return Place::Val(Vals::of(&[none, zero, zero]));
             }
             I::Dispose => {
                 let of = self.body().exprs[args[0]].ty;
@@ -936,6 +945,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             x = self.b.bin(dream_ir::BinOp::Xor, x, all);
         }
         if bits == Type::I64 { x } else { self.b.cast(CastOp::Zext, Type::I64, x) }
+    }
+
+    fn count_to_come(&mut self, mut p: Place, mut il: Lay, item: Lay) -> Option<Place> {
+        if item.zero() || self.cx.opts.small {
+            return None;
+        }
+        loop {
+            let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
+            let Place::Known(k) = p else { return None };
+            let Known::Iter { params, .. } = &self.known[k as usize] else { return None };
+            let from = &params.first()?.0;
+            (p, il) = (from.place, from.lay);
+            let lang = &self.cx.lang;
+            let of_map = [lang.map_iter, lang.map_keys, lang.map_values, lang.map_into_iter].contains(&def);
+            if !of_map && def != lang.set_iter {
+                if !self.cx.face(def).gives_each {
+                    return None;
+                }
+                continue;
+            }
+            let (map, ml) = if of_map { (p, il) } else { self.field(p, il, 0) };
+            let TyKind::Adt(d, _) = ml.ty.kind() else { return None };
+            let len = self.cx.p.adts[&d].variants[0].fields.iter().position(|f| f.name.as_str() == "len")?;
+            let (count, cl) = self.field(map, ml, len as u32);
+            return Some(Place::Val(self.read(count, cl)));
+        }
     }
 
     fn spent_buffer(&mut self, mut p: Place, mut il: Lay, item: Lay) -> Option<(Value, Value)> {

@@ -24,7 +24,7 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 336_500, size: 40_620, instructions: 359_000_000 },
+    Budget { name: "word_count", visits: 337_500, size: 40_620, instructions: 359_000_000 },
     Budget { name: "sort_strings", visits: 277_500, size: 30_480, instructions: 288_600_000 },
     Budget { name: "json", visits: 1_174_000, size: 105_140, instructions: 1_146_000_000 },
     Budget { name: "matmul", visits: 293_000, size: 27_820, instructions: 466_000_000 },
@@ -146,7 +146,7 @@ struct Edited {
 
 const EDITED: [Edited; 9] = [
     Edited { name: "hello", mode: "--debug", cold: 6_000, after_an_edit: 1_640, with_the_whole_state: 3_450 },
-    Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_890, with_the_whole_state: 6_850 },
+    Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_920, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 33_600, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_240_000, after_an_edit: 173_300, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 18_000, with_the_whole_state: 91_500 },

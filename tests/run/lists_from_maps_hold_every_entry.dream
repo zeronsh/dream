@@ -1,0 +1,107 @@
+@derive(Debug, Clone, Eq)
+struct Wide { at: u64, rest: [u64; 5] }
+
+@noinline
+fn squares(n: u64) -> Map<u64, u64>
+    needs Alloc
+{
+    var m: Map<u64, u64> = Map.new()
+    for i in 0..n { m.insert(i *% 0x9E3779B97F4A7C15, i * i) }
+    m
+}
+
+@noinline
+fn names(n: usize) -> Map<String, usize>
+    needs Alloc
+{
+    var m: Map<String, usize> = Map.new()
+    for i in 0..n { m.insert("name number {i} that is long", i) }
+    m
+}
+
+fn sizes(n: u64)
+    needs Alloc, Out
+{
+    let m = squares(n)
+    let pairs: Vec<(u64, u64)> = m.iter().map(|(k, v)| (k, v)).collect()
+    let keys: Vec<u64> = m.keys().map(|x| x).collect()
+    let values: Vec<u64> = m.values().map(|x| x).collect()
+    let wide: Vec<Wide> =
+        m.values().enumerate().map(|(i, v)| Wide { at: i as u64, rest: [v; 5] }).collect()
+    let nested: Vec<u64> =
+        m.iter().map(|(_, v)| v).map(|v| v + 1).enumerate().map(|(i, v)| v + i as u64).collect()
+    let odd: Vec<u64> = m.values().map(|x| x).filter(|v| v % 2 == 1).collect()
+    let few: Vec<u64> = m.values().map(|x| x).take(3).collect()
+    let twice: Vec<u64> = m.values().flat_map(|v| [v, v + 1].into_iter()).collect()
+    let nothing: Vec<()> = m.keys().map(|_| ()).collect()
+    let marks: Set<u64> = Set.from_iter(m.keys().map(|x| x))
+    let marked: Vec<u64> = marks.iter().map(|x| x).collect()
+    Out.println("{n}: {pairs.len} {keys.len} {values.len} {wide.len} {nested.len} {odd.len} {few.len} {twice.len} {nothing.len} {marked.len}")
+    var sum = 0u64
+    for (k, v) in pairs { sum +%= k ^ v }
+    for (k, v) in keys.iter().zip(values.iter()) { sum -%= k ^ v }
+    for w in wide { sum +%= w.rest[4] }
+    for (i, x) in nested.iter().enumerate() { sum -%= x - 1 - i as u64 }
+    for x in marked { sum +%= x }
+    for x in keys { sum -%= x }
+    Out.println("  {sum}")
+}
+
+fn texts(n: usize)
+    needs Alloc, Out
+{
+    let m = names(n)
+    let borrowed: Vec<str> = m.keys().map(|k| k.as_str()).collect()
+    let length = borrowed.iter().map(|t| t.len).sum()
+    let copied: Vec<String> = m.keys().map(|k| "{k}!").collect()
+    let count = copied.iter().filter(|t| t.ends_with("long!")).count()
+    Out.println("{borrowed.len} {length} {copied.len} {count}")
+    var owned: Vec<(String, usize)> = m.into_iter().collect()
+    owned.sort_by_key(|p| p.1)
+    let last = if owned.last() is Some(p) { p.0.len } else { 0 }
+    owned.push(("one more", 1))
+    Out.println("{owned.len} {last} {owned[owned.len - 1].0}")
+}
+
+fn after_removals()
+    needs Alloc, Out
+{
+    var m = squares(40)
+    for i in 0..30u64 { m.remove(i *% 0x9E3779B97F4A7C15) }
+    var left: Vec<u64> = m.values().map(|x| x).collect()
+    left.sort()
+    Out.println("{left:?}")
+    left.push(7)
+    Out.println("{left.len} {left[10]}")
+}
+
+fn three() -> Iter<u64> {
+    yield 3
+    yield 4
+    yield 5
+}
+
+fn of_nobody()
+    needs Alloc, Out
+{
+    let all: Vec<u64> = three().collect()
+    let twice: Vec<u64> = three().map(|x| x * 2).collect()
+    Out.println("{all:?} {twice:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    of_nobody()
+    for n in [0u64, 1, 3, 10, 1000, 70000, 100000] { sizes(n) }
+    for n in [0usize, 5, 300] { texts(n) }
+    after_removals()
+    provide Alloc = Heap {}
+    for n in [0u64, 7, 5000] { sizes(n) }
+    for n in [0usize, 40] { texts(n) }
+    after_removals()
+    provide Alloc = Arena(1.kib)
+    for n in [2u64, 200] { sizes(n) }
+    texts(20)
+    after_removals()
+}

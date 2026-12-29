@@ -78,6 +78,7 @@ pub struct Info {
     pub fresh: Seldom<BitSet>,
     pub steady: Bits,
     pub thins: bool,
+    pub gives_each: bool,
     pub refilled: Seldom<BitSet>,
     pub emptied_closures: Seldom<BitSet>,
     pub turns: Bits,
@@ -120,6 +121,7 @@ pub struct Face {
     pub jumps: bool,
     pub loops: bool,
     pub thins: bool,
+    pub gives_each: bool,
     pub yields: u32,
     pub passed_on: Option<Vec<DefId>>,
 }
@@ -170,7 +172,7 @@ impl Info {
             let l = l.0 as usize;
             ParamFace { pinned: self.pinned.contains(l), kept: self.kept.contains(l), steady: self.steady.contains(l) }
         };
-        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, yields: self.yields, passed_on: None }
+        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, gives_each: self.gives_each, yields: self.yields, passed_on: None }
     }
 }
 
@@ -447,6 +449,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.info.steady = Bits::default();
     }
     s.info.thins = s.info.yields == 1 && b.params.first().is_some_and(|l| b.locals[*l].kind == LocalKind::Param(Mode::Move) && takes_in_turn(b, *l));
+    s.info.gives_each = s.info.thins && gives_one_a_turn(b);
     for (from, to) in std::mem::take(&mut s.handed).into_iter().rev() {
         if !s.info.steady.contains(to.0 as usize) || s.info.released.contains(to.0 as usize) && !s.info.lasting.contains(to.0 as usize) {
             s.info.steady.remove(from.0 as usize);
@@ -2083,6 +2086,15 @@ fn takes_in_turn(b: &Body, from: LocalId) -> bool {
         }
     }
     b.exprs.ids().filter(|e| is_from(*e)).count() == 1 && yields_here(b, body)
+}
+fn gives_one_a_turn(b: &Body) -> bool {
+    let is_yield = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Yield(_));
+    let at_its_end = |e: ExprId| match b.exprs[e].kind {
+        ExprKind::Block { stmts, tail } => tail.is_some() && is_yield(tail) || b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Expr(x) if is_yield(x))),
+        _ => is_yield(e),
+    };
+    let leaves = |k: &ExprKind| matches!(k, ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_));
+    b.exprs.iter().all(|x| !leaves(&x.kind) && !matches!(x.kind, ExprKind::For { body, .. } if !at_its_end(body)))
 }
 pub fn holds_no_text(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Tuple([]))

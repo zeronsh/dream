@@ -11,6 +11,8 @@ use std.rt.panic
 use std.traits.{Clone, Copy, Default, Eq, From, Ord, Ordering, max}
 
 const LONG: usize = 65536
+const ON_WHOLE_PAGES: usize = 1048576
+const TO_THE_BYTE: usize = 4194304
 
 @lang("Vec")
 @sealed
@@ -43,6 +45,17 @@ impl<T> Vec<T> {
         if size_of<T>() == 0 { assert cap <= isize.MAX as usize }
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
         Vec { ptr: p, len: 0, cap }
+    }
+
+    @lang("Vec.for_count")
+    fn for_count(count: usize) -> Vec<T>
+        needs Alloc
+        ensures result.len == 0
+    {
+        var list: Vec<T> = Vec.new()
+        let over = count *% size_of<T>() -% ON_WHOLE_PAGES
+        if count != 0 && over > TO_THE_BYTE - ON_WHOLE_PAGES { list.grow_to(count) }
+        move list
     }
 
     pub fn capacity(self) -> usize {

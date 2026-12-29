@@ -2,8 +2,8 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
-    for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, int_to_ptr, is_copy, likely,
-    loose_cast, prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask,
+    for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, int_to_ptr, interpreted, is_copy,
+    likely, loose_cast, prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask,
     simd_mask_wide, simd_max, simd_splat, simd_store, size_of, slice_ptr, unlikely
 }
 use std.mem.{dangling, replace}
@@ -446,6 +446,7 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    @lang("Map.iter")
     pub fn iter(self) -> Iter<(view K, view V)> {
         for i in self.seats() {
             let s = self.slot_view(i)
@@ -453,10 +454,12 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    @lang("Map.keys")
     pub fn keys(self) -> Iter<view K> {
         for i in self.seats() { yield self.slot_view(i).key }
     }
 
+    @lang("Map.values")
     pub fn values(self) -> Iter<view V> {
         for i in self.seats() { yield self.slot_view(i).value }
     }
@@ -1156,6 +1159,7 @@ impl<K> Set<K> {
         self.map.len == 0
     }
 
+    @lang("Set.iter")
     pub fn iter(self) -> Iter<view K> {
         for k in self.map.keys() { yield k }
     }
@@ -1484,5 +1488,29 @@ test "a large map that is given room for far more keeps what it holds" {
         for i in 140_000..400_000u64 { m.insert(i *% 7, i) }
         expect m.len == 400_000
         for i in 0..400_000u64 { expect m.get(i *% 7) == Some(i) }
+    }
+}
+
+test "a list that is collected from a map takes its room at once" {
+    if for_size() || interpreted() { return }
+    let fits = |capacity: usize, n: usize, size: usize| {
+        n * size >= 1.mib && n * size <= 4.mib || capacity == n
+    }
+    for n in [1usize, 3, 10, 1000, 70_000, 600_000] {
+        var m: Map<u64, u64> = Map.new()
+        for i in 0..n as u64 { m.insert(i *% 7, i) }
+        let pairs: Vec<(u64, u64)> = m.iter().map(|(k, v)| (k, v)).collect()
+        let keys: Vec<u64> = m.keys().map(|k| k).enumerate().map(|(i, k)| k + i as u64).collect()
+        let values: Vec<u64> = m.values().map(|v| v).collect()
+        let marks: Set<u64> = Set.from_iter(values.iter().map(|v| v))
+        let marked: Vec<u64> = marks.iter().map(|v| v).collect()
+        let sum = marked.iter().fold(0u64, |a, v| a +% v)
+        let odd: Vec<u64> = m.values().map(|v| v).filter(|v| v % 2 == 1).collect()
+        expect pairs.len == n && keys.len == n && marked.len == n && odd.len == n / 2
+        expect fits(pairs.capacity(), n, 16)
+        expect fits(keys.capacity(), n, 8) && fits(values.capacity(), n, 8)
+        expect marked.capacity() == values.capacity() && sum == n as u64 * (n as u64 - 1) / 2
+        let owned: Vec<(u64, u64)> = m.into_iter().collect()
+        expect owned == pairs && owned.capacity() == pairs.capacity()
     }
 }
