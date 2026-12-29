@@ -588,6 +588,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let apart = std::mem::take(&mut self.apart);
+        let own_alloc = self.before_own_alloc(node.service, h, method, &ops);
         let (place, hl) = self.handler_value(node);
         if self.cx.p.sig(def).has_self {
             let mode = self.cx.p.sig(def).params[0].mode;
@@ -603,7 +604,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let result = self.call_with(def, a, ops, env, l, dst, on_fail);
         self.apart = apart;
-        result
+        self.after_own_alloc(own_alloc, result, l)
     }
     pub fn handler_value(&mut self, node: EnvNode) -> (Place, Lay) {
         let rl = self.lay(node.ty);

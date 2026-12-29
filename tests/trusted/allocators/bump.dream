@@ -1,0 +1,73 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.{ptr_set, int_to_ptr}
+
+pub struct Mine { at: usize, end: usize }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let a = (self.at + align - 1) & ~(align - 1)
+        if a + size > self.end { panic("full") }
+        self.at = a + size
+        int_to_ptr<u8>(a)
+    }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if p.address() + old == self.at && p.address() + new <= self.end {
+            self.at = p.address() + new
+            return p
+        }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        if p.address() + size == self.at { self.at = p.address() }
+    }
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let q = self.alloc(size, align)
+        ptr_set(q, 0, size)
+        q
+    }
+}
+
+fn work(k: usize) -> usize
+    needs Alloc
+{
+    var a: Vec<usize> = []
+    var b: Vec<usize> = []
+    for i in 0..40usize { a.push(i); b.push(k + i) }
+    let s = "text {a.len}".to_string()
+    let t = "other {b.len}".to_string()
+    var m: Map<usize, String> = Map.new()
+    for i in 0..30usize { m.insert(i, "nr {i}".to_string()) }
+    let z: Vec<u32> = [0u32; 40000]
+    var n = z[999] as usize + z[0] as usize
+    let c = a.clone()
+    a.truncate(5)
+    let d = Box.new(17usize)
+    for x in c { n += x }
+    for x in b { n += x }
+    for i in 0..30usize { if m.get(i) is Some(x) { n += x.len } }
+    n + s.len + t.len + d + a.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let room = Alloc.alloc(1000000, 16)
+    for k in 0..3usize {
+        {
+            provide Alloc = Mine {
+                at: room.address(),
+                end: room.address() + 1000000
+            }
+            Out.println("{work(k)}")
+        }
+    }
+    Alloc.free(room, 1000000, 16)
+}

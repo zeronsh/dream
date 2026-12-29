@@ -1,0 +1,56 @@
+@trusted
+
+use std.alloc.Heap
+
+pub struct Mine { heap: Heap = Heap {}, live: usize = 0 }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.live += size
+        self.heap.alloc(size, align)
+    }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.live += new - old
+        self.heap.grow(p, old, new, align)
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        self.live -= size
+        self.heap.free(p, size, align)
+    }
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.live += size
+        self.heap.alloc_zeroed(size, align)
+    }
+}
+
+fn work(k: usize) -> usize
+    needs Alloc
+{
+    var a: Vec<usize> = []
+    var b: Vec<usize> = []
+    for i in 0..40usize { a.push(i); b.push(k + i) }
+    let s = "text {a.len}".to_string()
+    let t = "other {b.len}".to_string()
+    var m: Map<usize, String> = Map.new()
+    for i in 0..30usize { m.insert(i, "nr {i}".to_string()) }
+    let z: Vec<u32> = [0u32; 40000]
+    var n = z[999] as usize + z[0] as usize
+    let c = a.clone()
+    a.truncate(5)
+    let d = Box.new(17usize)
+    for x in c { n += x }
+    for x in b { n += x }
+    for i in 0..30usize { if m.get(i) is Some(x) { n += x.len } }
+    n + s.len + t.len + d + a.len
+}
+
+fn main()
+    needs Out
+{
+    let h = Mine {}
+    provide Alloc = h
+    for k in 0..3usize { Out.println("{work(k)}") }
+}

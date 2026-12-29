@@ -1,0 +1,31 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.ptr_set
+
+pub struct Mine { heap: Heap = Heap {} }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> { self.heap.alloc(size, align) }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.heap.grow(p, old, new, align)
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) { self.heap.free(p, size, align) }
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.heap.alloc(size, align)
+        ptr_set(p, 7, size)
+        p
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Mine {}
+    let p = Alloc.alloc_zeroed(100, 8)
+    Out.println("{p.load()}")
+    Alloc.free(p, 100, 8)
+}

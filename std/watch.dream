@@ -48,6 +48,9 @@ const BEYOND: u8 = 4
 const FREED: u8 = 5
 const FIRST: u8 = 8
 const TAKEN: u8 = 16
+const HANDED: u8 = 32
+const LOST: u8 = 64
+const MARKS: u8 = FIRST | HANDED | LOST
 const TAGGED: usize = 8
 
 const ONES: u64 = 0x0101_0101_0101_0101
@@ -407,12 +410,12 @@ fn fill_each(s: usize, n: usize) {
         if (s +% i) % 8 == 0 && n - i >= 8 {
             let p = eight(s +% i)
             let x = p.load()
-            p.store(x & ONES << 3 | ((x | x >> 1) & ONES) << 1)
+            p.store(x & ONES *% MARKS as u64 | ((x | x >> 1) & ONES) << 1)
             i += 8
         } else {
             let p = one(s +% i)
             let x = p.load()
-            p.store(x & FIRST | (x | x >> 1) % 2 * WRITTEN)
+            p.store(x & MARKS | (x | x >> 1) % 2 * WRITTEN)
             i += 1
         }
     }
@@ -594,6 +597,13 @@ fn take(at: usize, first: u8) -> bool {
     piece != 0 && tag_of(piece) == 0 && atomic_cas(one(shadow(piece, at)), first, first | TAKEN).1
 }
 
+@lang("watch.each_below")
+@noinline
+fn each_below(at: usize, count: usize, size: usize, most: usize) -> bool {
+    for i in 0..count { if !below(at +% i *% size, size, most) { return false } }
+    true
+}
+
 @lang("watch.owned")
 @noinline
 fn owned(at: usize, size: usize) -> bool {
@@ -708,12 +718,12 @@ fn follow_each(from: usize, onto: usize, n: usize) {
         let x = eight(from +% i *% 8).load()
         let room = x & ~(x >> 1) & ~(x >> 2) & ONES
         let p = eight(onto +% i *% 8)
-        p.store(p.load() & ONES << 3 | room | (room ^ ONES) << 1)
+        p.store(p.load() & ONES *% MARKS as u64 | room | (room ^ ONES) << 1)
     }
     for i in words * 8..n {
         let p = one(onto +% i)
         let state = if one(from +% i).load() & 7 == ROOM { ROOM } else { WRITTEN }
-        p.store(p.load() & FIRST | state)
+        p.store(p.load() & MARKS | state)
     }
 }
 
@@ -730,6 +740,97 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     if state(b) != 0 { follow(a, b, n) }
     free(p, old, align)
     to
+}
+
+fn lose(at: usize, size: usize) -> usize {
+    var (from, left, lost) = (at, size, 0usize)
+    while left > 0 {
+        let n = min(left, PIECE -% from % PIECE)
+        let piece = seen(from)
+        if piece != 0 && tag_of(piece) == 0 { lost +%= lose_each(shadow(piece, from), n) }
+        from +%= n
+        left -%= n
+    }
+    lost
+}
+
+fn lose_each(s: usize, n: usize) -> usize {
+    var (i, lost) = (0usize, 0usize)
+    while i < n {
+        if (s +% i) % 8 == 0 && n - i >= 8 && eight(s +% i).load() & ONES << 5 == 0 {
+            i += 8
+            continue
+        }
+        let p = one(s +% i)
+        let x = p.load()
+        if x & HANDED != 0 {
+            p.store(x & ~HANDED | LOST)
+            lost +%= 1
+        }
+        i += 1
+    }
+    lost
+}
+
+@lang("watch.handed")
+@noinline
+fn handed(at: usize, size: usize, align: usize) -> bool {
+    if size == 0 { return true }
+    if at < 4096 || at & (align - 1) != 0 {
+        report("an `Alloc` hands out address {at} where a multiple of {align} is wanted")
+        return false
+    }
+    lose(at, size)
+    let s = states(at, true)
+    if s != 0 { one(s).store(one(s).load() & ~LOST | HANDED) }
+    true
+}
+
+@lang("watch.handed_written")
+@noinline
+fn handed_written(at: usize, size: usize, align: usize) -> bool {
+    let fits = handed(at, size, align)
+    if fits { fill(at, size) }
+    fits
+}
+
+@lang("watch.given_up")
+@noinline
+fn given_up(at: usize, size: usize) -> bool {
+    if size == 0 { return true }
+    let now = state(at)
+    if now & HANDED == 0 {
+        return now & LOST == 0 ||
+            tell("giving back", size, " bytes that the `Alloc` handed out again or already has back")
+    }
+    lose(at, size) < 2 ||
+        tell("giving back", size, " bytes of which the `Alloc` handed out a part again")
+}
+
+@lang("watch.sum")
+@noinline
+fn sum(at: usize, size: usize) -> usize {
+    var sum = size
+    for i in 0..size { sum = (sum ^ one(at +% i).load() as usize) *% 0x0100_0193 }
+    sum
+}
+
+@lang("watch.carried")
+@noinline
+fn carried(at: usize, size: usize, was: usize) -> bool {
+    sum(at, size) == was ||
+        tell("growing", size, " bytes that the `Alloc` did not carry over")
+}
+
+@lang("watch.zeros")
+@noinline
+fn zeros(at: usize, size: usize) -> bool {
+    for i in 0..min(size, MOST_KEPT) {
+        if one(at +% i).load() != 0 {
+            return tell("handing out", size, " bytes as zeros that are none")
+        }
+    }
+    true
 }
 
 @internal

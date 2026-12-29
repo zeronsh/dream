@@ -1,0 +1,22 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.slice_from_raw
+use std.memory.ready
+
+fn view(at: ptr<u64>) -> [u64]
+    requires ready(at, 1)
+{
+    slice_from_raw(at, 1)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let at = Alloc.alloc(8, 8).cast<u64>()
+    at.store(1)
+    let v = view(at)
+    Alloc.free(at.cast<u8>(), 8, 8)
+    Out.println("{v[0]}")
+}

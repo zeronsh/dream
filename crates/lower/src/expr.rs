@@ -805,6 +805,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.note_taken(l, e);
                 self.keep_taken(e);
                 let b = self.bind_of(l);
+                self.watch_a_view(l, b.place, b.lay);
                 self.fit(b.place, b.lay, want)
             }
             ExprKind::Field(x, i) => {

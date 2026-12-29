@@ -99,8 +99,9 @@ lang_ids! {
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     held = "host.Held", host_change = "host.change", host_changed = "host.changed", host_look = "host.look", host_look_long = "host.look_long", host_looked_long = "host.looked_long", host_take = "host.take", host_begin = "host.begin", host_keep = "host.keep", host_end = "host.end", host_ended = "host.ended", host_keep_list = "host.keep_list", host_keep_text = "host.keep_text", host_given = "host.given", host_given_text = "host.given_text", host_guard = "host.Guard", host_entered = "host.Entered", host_shut = "host.shut", host_open = "host.open", host_rescue = "host.rescue", host_attach = "host.attach",
     rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond", shader = "shader.Shader",
-    watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
+    watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned", watch_each_below = "watch.each_below",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
+    watch_handed = "watch.handed", watch_handed_written = "watch.handed_written", watch_given_up = "watch.given_up", watch_sum = "watch.sum", watch_carried = "watch.carried", watch_zeros = "watch.zeros",
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

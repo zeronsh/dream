@@ -69,6 +69,29 @@ fn a_wrong_module_is_refused_and_stops_when_its_conditions_are_accepted() {
 }
 
 #[test]
+fn an_allocator_that_keeps_its_promises_is_left_alone() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/trusted/allocators");
+    let all: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(all.len() >= 6);
+    let wrong = par_map(all.len(), 1, |i| {
+        let dir = folder(all[i].file_stem().unwrap().to_str().unwrap());
+        std::fs::copy(&all[i], dir.join("main.dream")).unwrap();
+        let accepted = dream(&dir, &["check", "--accept-assume", "main.dream"]);
+        assert!(accepted.status.success(), "{}", String::from_utf8_lossy(&accepted.stderr));
+        let mut wrong = vec![];
+        for engine in ["--debug", "--interp", "-O"] {
+            let ran = dream(&dir, &["run", engine, "main.dream"]);
+            if !ran.status.success() || ran.stdout != b"1737\n1777\n1817\n" {
+                wrong.push(format!("{} {engine}: {}{}", all[i].display(), String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr)));
+            }
+        }
+        wrong
+    });
+    let wrong = wrong.concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_build_can_refuse_what_was_only_assumed() {
     let dir = folder("refused");
     std::fs::create_dir_all(dir.join("lib")).unwrap();

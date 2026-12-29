@@ -21,6 +21,12 @@ pub const ORDER_TABLE: &str = "std.orders.table";
 const POWERS_BYTES: u64 = 1334 * 8;
 const LAST_CHAR: i64 = 0x10_ffff;
 
+pub enum OwnAlloc {
+    Nothing,
+    Hands { size: Value, align: Value, zeroed: bool },
+    Grows { old: Value, new: Value, align: Value, sum: Value },
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn is_watched(&self) -> bool {
         self.cx.opts.watched && !self.b.dead() && self.cx.p.is_trusted(self.frames[self.fr].def)
@@ -181,17 +187,64 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let bytes = self.many(l, count);
         if one { self.asks_in_place(what, p, l, &[p, bytes, align]) } else { self.asks(what, &[p, bytes, align]) }
     }
-    pub fn watch_value(&mut self, p: Value, t: Ty) {
-        self.watch_reads(p, t, None);
-        let l = self.solid_lay(t);
-        let most = match (t.kind(), &l.kind) {
-            _ if !self.is_watched() => None,
+    fn may_show_raw_memory(&mut self, local: LocalId) -> bool {
+        let (def, b) = (self.frames[self.fr].def, self.body());
+        let is_made_by_a_call = |mut e: ExprId| {
+            while let ExprKind::Coerce(_, x) = b.exprs[e].kind {
+                e = x;
+            }
+            matches!(b.exprs[e].kind, ExprKind::Call { .. } | ExprKind::Intrinsic { op: Intrinsic::SliceFromRaw | Intrinsic::MutSliceFromRaw | Intrinsic::PtrPeek, .. })
+        };
+        let found = self.raw_views.entry(def).or_insert_with(|| {
+            let bound = |s: &Stmt| match s.kind {
+                StmtKind::Let { pat, init, .. } if init.is_some() && is_made_by_a_call(init) => if let PatKind::Bind { local, .. } = b.pats[pat].kind { Some(local) } else { None },
+                _ => None,
+            };
+            b.stmts.raw.iter().filter_map(bound).collect()
+        });
+        found.contains(&local)
+    }
+    pub fn watch_a_view(&mut self, local: LocalId, p: Place, l: Lay) {
+        if !self.is_watched() || !self.may_show_raw_memory(local) {
+            return;
+        }
+        let is_lent = matches!(self.body().locals[local].kind, LocalKind::Borrow | LocalKind::MutBorrow);
+        let (at, bytes) = match l.ty.kind() {
+            TyKind::Str | TyKind::Slice(_) => {
+                let of = if let TyKind::Slice(t) = l.ty.kind() { t } else { Ty::U8 };
+                let v = self.read(p, l);
+                let of = self.solid_lay(of);
+                (v[0], self.many(of, v[1]))
+            }
+            TyKind::View(_) | TyKind::MutRef(_) => {
+                let (Place::Mem(a), l) = self.through_to(p, l, None) else { return };
+                (self.pointer(a), self.b.size(l.size as i64))
+            }
+            _ => {
+                let Place::Mem(a) = p else { return };
+                if !is_lent || l.size == 0 {
+                    return;
+                }
+                (self.pointer(a), self.b.size(l.size as i64))
+            }
+        };
+        self.asks_how_far(at, bytes);
+    }
+    fn most_of(&self, t: Ty, l: Lay) -> Option<i64> {
+        match (t.kind(), &l.kind) {
             (TyKind::Bool, _) => Some(1),
             (TyKind::Char, _) => Some(LAST_CHAR),
             (_, Kind::Enum { variants, tag: Tag::Direct { .. }, .. }) if l.size <= 4 && l.n() == 1 => Some(variants.len() as i64 - 1),
             _ => None,
-        };
-        if let Some(most) = most {
+        }
+    }
+    pub fn watch_value(&mut self, p: Value, t: Ty) {
+        self.watch_reads(p, t, None);
+        if !self.is_watched() {
+            return;
+        }
+        let l = self.solid_lay(t);
+        if let Some(most) = self.most_of(t, l) {
             let (size, most) = (self.b.size(l.size as i64), self.b.size(most));
             self.asks(self.cx.lang.watch_below, &[p, size, most]);
         }
@@ -236,7 +289,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::PtrSet => self.watch_writes(v[0], Ty::U8, Some(v[2])),
             I::PtrEqBytes | I::PtrCmpBytes => v[..2].iter().for_each(|p| self.watch_reads(*p, Ty::U8, Some(v[2]))),
-            I::SliceFromRaw | I::MutSliceFromRaw => self.watch_reads(v[0], t, Some(v[1])),
+            I::SliceFromRaw | I::MutSliceFromRaw => {
+                self.watch_reads(v[0], t, Some(v[1]));
+                let l = self.solid_lay(t);
+                if let Some(most) = self.most_of(t, l) {
+                    let (size, most) = (self.b.size(l.size as i64), self.b.size(most));
+                    self.asks(self.cx.lang.watch_each_below, &[v[0], v[1], size, most]);
+                }
+            }
             I::SimdLoad | I::SimdStore => {
                 let TyKind::ConstInt(lanes) = targs[1].kind() else { return };
                 let lanes = self.b.size(lanes as i64);
@@ -269,5 +329,62 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.asks(owned, &[p, size]);
         }
         Ok(self.call_def(twin, &[], ops, l, dst, 0))
+    }
+    fn is_within_an_own_alloc(&self) -> bool {
+        let (p, alloc) = (self.cx.p, self.cx.lang.alloc);
+        let caller = self.frames[self.fr].def;
+        let makes_an_alloc = |i: &Impl| matches!(i.of, ImplOf::Service(d, _) if d == alloc);
+        let around = p.impls.get(&p.defs[caller].parent);
+        let is_lent_one = p.fns.get(&caller).is_some_and(|s| s.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(d, _) if d == alloc)));
+        let module = p.module_of(caller);
+        around.is_some_and(makes_an_alloc) || (is_lent_one || around.is_some()) && p.impls.iter().any(|(d, i)| makes_an_alloc(i) && p.module_of(*d) == module && (is_lent_one || around.is_some_and(|a| a.ty == i.ty)))
+    }
+    fn number_given(&mut self, o: &Operand) -> Value {
+        let v = self.read(o.place.clone(), o.lay)[0];
+        if self.b.ty(v).is_ptr() { self.b.number_of(v) } else { v }
+    }
+    pub fn before_own_alloc(&mut self, service: Ty, handler: Ty, method: DefId, ops: &[Operand]) -> OwnAlloc {
+        let p = self.cx.p;
+        let is_own = self.cx.opts.watched && !self.b.dead() && matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc) && matches!(handler.kind(), TyKind::Adt(d, _) if !p.is_std(d));
+        let name = p.defs[method].name;
+        if !is_own || !["alloc", "alloc_zeroed", "grow", "free"].contains(&name.as_str()) || self.is_within_an_own_alloc() {
+            return OwnAlloc::Nothing;
+        }
+        let given: Vec<Value> = ops.iter().map(|o| self.number_given(o)).collect();
+        if ops.len() == 2 {
+            return OwnAlloc::Hands { size: given[0], align: given[1], zeroed: name.as_str() == "alloc_zeroed" };
+        }
+        self.asks(self.cx.lang.watch_given_up, &given[..2]);
+        if ops.len() < 4 || self.b.dead() {
+            return OwnAlloc::Nothing;
+        }
+        let word = self.lay(Ty::USIZE);
+        let known = given[..2].iter().map(|v| Operand { place: Place::Val(Vals::of(&[*v])), lay: word, mode: Mode::Read }).collect();
+        let sum = self.call_def(self.cx.lang.watch_sum, &[], known, word, None, 0);
+        OwnAlloc::Grows { old: given[1], new: given[2], align: given[3], sum: self.read(sum, word)[0] }
+    }
+    pub fn after_own_alloc(&mut self, what: OwnAlloc, r: Place, l: Lay) -> Place {
+        if self.b.dead() || matches!(what, OwnAlloc::Nothing) {
+            return r;
+        }
+        let at = self.read(r.clone(), l)[0];
+        let at = self.b.number_of(at);
+        let lang = &self.cx.lang;
+        let handed = if self.cx.p.is_trusted(self.frames[self.fr].def) { lang.watch_handed } else { lang.watch_handed_written };
+        let (carried, zeros) = (lang.watch_carried, lang.watch_zeros);
+        match what {
+            OwnAlloc::Nothing => {}
+            OwnAlloc::Hands { size, align, zeroed } => {
+                self.asks(handed, &[at, size, align]);
+                if zeroed {
+                    self.asks(zeros, &[at, size]);
+                }
+            }
+            OwnAlloc::Grows { old, new, align, sum } => {
+                self.asks(handed, &[at, new, align]);
+                self.asks(carried, &[at, old, sum]);
+            }
+        }
+        r
     }
 }

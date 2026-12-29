@@ -1,0 +1,21 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.slice_from_raw
+
+enum Side { Left, Right }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let at = Alloc.alloc(2, 1)
+    at.store(0)
+    at.add(1).store(7)
+    let sides = slice_from_raw(at.cast<Side>(), 2)
+    match sides[1] {
+        Side.Left => Out.println("left")
+        Side.Right => Out.println("right")
+    }
+    Alloc.free(at, 2, 1)
+}
