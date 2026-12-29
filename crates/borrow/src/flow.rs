@@ -2389,6 +2389,20 @@ pub fn may_know_a_place(p: &Program, t: Ty) -> bool {
     }
     knows_a_number
 }
+pub fn keeps_a_linear_of_a_trusted_module(p: &Program, t: Ty) -> bool {
+    let (mut work, mut next) = (vec![t], 0);
+    while let Some(&t) = work.get(next) {
+        let is_one = |d: DefId| p.adts.get(&d).is_none_or(|a| a.linear) && (p.is_trusted(d) || p.is_std(d));
+        if work.len() > MOST_TYPES || t.as_adt().is_some_and(|(d, _)| is_one(d)) {
+            return true;
+        }
+        parts(p, t, &mut |x| if !work.contains(&x) {
+            work.push(x);
+        });
+        next += 1;
+    }
+    false
+}
 pub fn known_places(p: &Program, t: Ty) -> Vec<usize> {
     let (mut work, mut next, mut found) = (vec![(t, PLACE)], 0, vec![]);
     while let Some(&(t, slot)) = work.get(next) {
