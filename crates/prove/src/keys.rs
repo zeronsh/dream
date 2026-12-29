@@ -26,6 +26,7 @@ const BODY: u64 = 0;
 const SUMMARY: u64 = 1;
 const AROUND: u64 = 2;
 const KINDS: u64 = 3;
+const IS_KNOWN: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 struct PathsOfDefs<'a> {
@@ -64,19 +65,19 @@ impl<'a> ByPath<'a> {
             Some(self.paths.of(d)?.0 & !KINDS | kind)
         };
         let all: Vec<u64> = reads.iter().map_while(one).collect();
-        let count = if all.len() == reads.len() { all.len() as u32 } else { u32::MAX };
-        out.extend(count.to_le_bytes());
-        if count != u32::MAX {
-            out.extend(all.iter().flat_map(|x| x.to_le_bytes()));
+        if all.len() != reads.len() {
+            return out.extend(0u32.to_le_bytes());
         }
+        out.extend((IS_KNOWN | all.len() as u32).to_le_bytes());
+        out.extend(all.iter().flat_map(|x| x.to_le_bytes()));
     }
     pub fn decode<'d>(&self, data: &'d [u8]) -> Option<(Option<Vec<Read>>, &'d [u8])> {
         let (count, data) = data.split_first_chunk()?;
         let count = u32::from_le_bytes(*count);
-        if count == u32::MAX {
+        if count & IS_KNOWN == 0 {
             return Some((None, data));
         }
-        let (all, data) = data.split_at_checked(count as usize * 8)?;
+        let (all, data) = data.split_at_checked((count & !IS_KNOWN) as usize * 8)?;
         let apart = || {
             let defs: FxHashMap<u64, DefId> = self.paths.iter().enumerate().map(|(i, p)| (p.0 & !KINDS, DefId(i as u32))).collect();
             (defs.len() == self.paths.iter().len()).then_some(defs)

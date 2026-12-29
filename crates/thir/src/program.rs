@@ -623,6 +623,10 @@ impl Default for Changeable {
 }
 impl Changeable {
     #[inline]
+    pub fn says_what_is_read(self) -> bool {
+        !self.first.is_none()
+    }
+    #[inline]
     pub fn note(self, d: DefId) {
         if d >= self.first {
             reads::note(Read::body(d));

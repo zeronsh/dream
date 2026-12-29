@@ -17,6 +17,18 @@ fn the_paths_of_std_are_the_same_beside_every_program() {
     }
 }
 
+#[test]
+fn a_program_that_does_not_say_what_is_read_leaves_no_proof() {
+    let cache = Memory::default();
+    let text = "fn at() -> usize { 2 }\nfn picked(xs: [u32; 3]) -> u32 { xs[at()] }\nfn main() {}\n";
+    let (mut p, ..) = load("main", text, false);
+    p.std_is_built_in = true;
+    prove_all(&mut p, OPTIMIZE, Some(&cache));
+    assert_eq!(cache.counts(), (0, 0));
+    proven(&cache, text).unwrap();
+    assert!(cache.counts().1 > 0);
+}
+
 #[derive(Default)]
 pub struct Memory {
     proofs: Mutex<FxHashMap<Hash128, Vec<u8>>>,
@@ -51,6 +63,7 @@ fn proven_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Pr
 fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Program, Vec<String>)> {
     let (mut p, sm, diags) = if std_is_built_in { load("main", text, false) } else { load_with("main", text, false, |_, text| text) };
     p.std_is_built_in = std_is_built_in;
+    p.changeable.first = DefId(p.library.defs as u32);
     let options = Options { std_when_asked: std_is_built_in, ..OPTIMIZE };
     diags.is_empty().then(|| {
         let own = |d: &Diag| sm.loc(d.span.lo).is_some_and(|l| l.file.module == "main");

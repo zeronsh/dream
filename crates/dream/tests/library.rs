@@ -227,6 +227,46 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
 }
 
 #[test]
+fn what_is_kept_before_the_image_is_there_holds_no_longer_than_what_it_rests_on() {
+    let at = Installed::new("kept-first");
+    let source = |index: &str| format!("struct P {{ n: usize }}\nimpl P {{\n    fn at(self) -> usize {{ {index} }}\n}}\n\n@noinline\nfn picked(xs: [u32; 3], p: P) -> u32 {{ xs[p.at()] }}\n\n@noinline\nfn own(n: usize) -> P {{ P {{ n }} }}\n\nfn main()\n    needs Out\n{{\n    let a = [1u32, 2, 3]\n    Out.println(\"{{picked(a, own(1))}}\")\n}}\n");
+    let build = |index: &str, cache: &str, waits: bool| {
+        std::fs::write(at.dir.join("one.dream"), source(index)).unwrap();
+        let mut c = Command::new(at.dir.join("bin/dream"));
+        c.args(["build", "--release", "--target=x86_64-linux", cache, "-o", "one", "one.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir);
+        if waits {
+            c.env("DREAM_WAITS_FOR_STD", "1");
+        }
+        let built = c.output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        std::fs::read(at.dir.join("one")).unwrap()
+    };
+    let clean = ["2", "9999999"].map(|index| build(index, "--no-cache", true));
+    assert!(clean[0] != clean[1]);
+    let made = std::fs::read(at.image()).unwrap();
+    for state in ["none", "damaged", "being written"] {
+        std::fs::remove_file(at.image()).unwrap_or_default();
+        let being_written = (state != "damaged").then(|| std::fs::File::create(at.new_image()).unwrap());
+        match state {
+            "none" => std::fs::write(at.new_image(), given_up()).unwrap(),
+            "damaged" => std::fs::write(at.image(), &made[..made.len() / 2]).unwrap(),
+            _ => being_written.as_ref().unwrap().lock().unwrap(),
+        }
+        let store = format!("--cache=store-{}", state.replace(' ', "-"));
+        assert!(build("2", &store, false) == clean[0], "{state}");
+        drop(being_written);
+        if state != "damaged" {
+            std::fs::remove_file(at.new_image()).unwrap();
+        }
+        intermediate(&at.dir.join("bin/dream"), &repository().join("tests/run/hello.dream"), &at.dir.join("hello"), &[]);
+        for (step, index) in [(0, "2"), (1, "9999999"), (0, "2"), (1, "9999999")] {
+            assert!(at.image().is_file());
+            assert!(build(index, &store, true) == clean[step], "{state}: the body is {index}");
+        }
+    }
+}
+
+#[test]
 fn compilers_that_start_at_once_make_one_image() {
     let at = Installed::new("at-once");
     let all: Vec<_> = (0..4).map(|_| at.within("", true).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();

@@ -612,7 +612,35 @@ impl Built {
     }
 }
 
-static COMPILER: LazyLock<PathBuf> = LazyLock::new(|| std::env::var_os("DREAM_FUZZ_COMPILER").unwrap_or_else(|| env!("CARGO_BIN_EXE_dream").into()).into());
+static COMPILER: LazyLock<PathBuf> = LazyLock::new(|| with_and_without_std().0);
+static WITHOUT_STD: LazyLock<PathBuf> = LazyLock::new(|| with_and_without_std().1);
+
+fn with_and_without_std() -> (PathBuf, PathBuf) {
+    static BOTH: LazyLock<(PathBuf, PathBuf)> = LazyLock::new(|| {
+        let given: PathBuf = std::env::var_os("DREAM_FUZZ_COMPILER").unwrap_or_else(|| env!("CARGO_BIN_EXE_dream").into()).into();
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compilers-of-edits");
+        std::fs::create_dir_all(&folder).unwrap();
+        let lock = std::fs::File::create(folder.join("lock")).unwrap();
+        lock.lock().unwrap();
+        let facts = std::fs::metadata(&given).unwrap();
+        let says = format!("{} {} {:?}", given.display(), facts.len(), facts.modified().unwrap());
+        let both = ["with", "without"].map(|f| folder.join(f).join(given.file_name().unwrap()));
+        if std::fs::read_to_string(folder.join("is")).is_ok_and(|is| is == says) && both.iter().all(|c| c.is_file()) {
+            return both.into();
+        }
+        let _ = std::fs::remove_file(folder.join("is"));
+        for compiler in &both {
+            let _ = std::fs::remove_dir_all(compiler.parent().unwrap());
+            std::fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+        }
+        std::fs::copy(&given, &both[0]).unwrap();
+        std::fs::hard_link(&both[0], &both[1]).unwrap();
+        ["std.new", "std32.new"].iter().for_each(|new| std::fs::create_dir(both[1].with_extension(new)).unwrap());
+        std::fs::write(folder.join("is"), says).unwrap();
+        both.into()
+    });
+    BOTH.clone()
+}
 
 fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(compiler);
@@ -706,8 +734,31 @@ const SHADER_MODES: [&[&str]; 5] = [MODES[0], MODES[1], MODES[2], &["build", "--
 
 const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
 
+const PROVES: [&[&str]; 18] = [
+    &["check"],
+    &["check", "--leaks"],
+    &["build", "--debug"],
+    &["build", "--release"],
+    &["build", "--small"],
+    &["build", "--release", "--target=wasm32-wasi"],
+    &["build", "--release", "--target=aarch64-macos"],
+    &["build", "--release", "--validate"],
+    &["build", "--release", "--emit=thir"],
+    &["build", "--release", "--emit=ir"],
+    &["build", "--release", "--emit=checks"],
+    &["build", "--release", "-o", "first.a"],
+    &["build", "--release", "-o", "first.so"],
+    &["test", "--no-run"],
+    &["test", "--no-run", "--release"],
+    &["test", "--no-run", "--small"],
+    &["test", "--no-run", "--orders"],
+    &["test", "--no-run", "--fuzz"],
+];
+const PROVES_AND_RUNS: [&[&str]; 11] = [&["run"], &["run", "--release"], &["run", "--count-checks"], &["bench"], &["test"], &["test", "--release"], &["test", "-O"], &["test", "--small"], &["test", "--orders"], &["test", "--fuzz"], &["test", "--coverage"]];
 const FAILURES: usize = 8;
 const CHANCE_OF_ANOTHER_TREE: usize = 20;
+const CHANCE_OF_NO_STD: usize = 10;
+const CHANCE_OF_ANOTHER_COMMAND: usize = 10;
 const CHANCE_OF_ANOTHER_MODE: usize = 40;
 
 const CHANCE_OF_THE_LAST: usize = 40;
@@ -724,6 +775,7 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
     }
     let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
     let root = fresh(&format!("{name}-{first}"));
+    ["std.new", "std32.new"].iter().for_each(|new| std::fs::create_dir_all(root.join("of_all/dream").join(new)).unwrap());
     let begun = AtomicUsize::new(0);
     let (accepted, rejected, quick, chances) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let failed = std::sync::Mutex::new(vec![]);
@@ -731,7 +783,8 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
         let seed = first + case;
         let mut dir = root.join(seed.to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        let (mut r, mut moves) = (Rng::new(seed as u64), Rng::new(seed as u64 ^ 0x5eed));
+        let (mut r, mut moves, mut images) = (Rng::new(seed as u64), Rng::new(seed as u64 ^ 0x5eed), Rng::new(seed as u64 ^ 0x57d));
+        let begins_without_std = images.chance(50);
         let mut trees = vec![dir.clone()];
         let mut good = start(seed);
         let mut last = good.clone();
@@ -760,7 +813,22 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
                 save(&dir, &now);
             }
             let how = another_mode.unwrap_or_else(|| r.pick(modes));
-            let had_a_state = !built.insert(how);
+            let is_without_std = how != EDITOR && begins_without_std && (step == 0 || images.chance(CHANCE_OF_NO_STD));
+            let waits_for_std = images.chance(50);
+            let of_user = if seed % 3 == 0 { "--cache=store" } else { OF_USER };
+            if how != EDITOR && !in_another_mode && (step == 0 && images.chance(50) || step > 0 && images.chance(CHANCE_OF_ANOTHER_COMMAND)) {
+                let which = images.below(PROVES.len() + if name == RESTS { PROVES_AND_RUNS.len() } else { 0 });
+                let mut before = PROVES.iter().chain(&PROVES_AND_RUNS).nth(which).unwrap().to_vec();
+                if before[0] == "build" && !before.contains(&"-o") {
+                    before.extend(["-o", "first"]);
+                }
+                before.extend(Some(of_user).filter(|c| *c != OF_USER));
+                before.push("main.dream");
+                let mut other = command(if is_without_std { &WITHOUT_STD } else { &COMPILER }, &dir, &before);
+                let ended = other.env("XDG_CACHE_HOME", root.join("of_all")).output().unwrap();
+                assert!(ended.status.code().is_some_and(|c| c < 128), "{name}: case {seed}, step {step}: {before:?} in {} ended with {}\n{}", dir.display(), ended.status, String::from_utf8_lossy(&ended.stderr));
+            }
+            let had_a_state = !is_without_std && !built.insert(how);
             chances.fetch_add(had_a_state as usize, Ordering::Relaxed);
             if how == EDITOR && step % 3 == 1 {
                 std::fs::write(dir.join(&now[0].0), "fn not_saved_yet() {").unwrap();
@@ -780,6 +848,13 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
             let incremental = || {
                 let compiler = || {
                     let mut compiler = compiler();
+                    if is_without_std {
+                        compiler = command(&WITHOUT_STD, &dir, &[]);
+                        compiler.env("XDG_CACHE_HOME", root.join("of_all")).env("DREAM_SHARES", "always");
+                        if !waits_for_std {
+                            compiler.env_remove("DREAM_WAITS_FOR_STD");
+                        }
+                    }
                     compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
                     match seed % 4 {
                         1 => _ = compiler.env("DREAM_REFRESH", "always"),
@@ -788,7 +863,7 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
                     }
                     compiler
                 };
-                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true, asked) } else { build_with(compiler(), &dir, how, if seed % 3 == 0 { "--cache=store" } else { OF_USER }, "program") };
+                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true, asked) } else { build_with(compiler(), &dir, how, of_user, "program") };
                 if seed % 4 == 1 || cfg!(windows) && seed % 4 != 2 {
                     wait_for_new_states(&dir);
                 }
@@ -1002,6 +1077,74 @@ fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
             }
         }
     });
+    remove(&root);
+}
+
+const RESTS: &str = "edits-rests";
+
+fn functions_that_rest_on_others(seed: usize) -> Sources {
+    let mut r = Rng::new(seed as u64 ^ 0x4e57);
+    let count = r.range(4, 12) as usize;
+    let mut text = String::from("struct P { n: usize }\nimpl P {\n    fn at(self) -> usize { 2 }\n    fn own(self) -> usize { self.n % 9 }\n}\nconst TOP: usize = 7\n\n");
+    let mut asked = String::new();
+    for i in 0..count {
+        let lower = |r: &mut Rng| match r.below(6) {
+            0 if i > 0 => format!("at{}(n)", r.below(i)),
+            1 if i > 0 => format!("at{}(n) / 2", r.below(i)),
+            2 => "P { n }.at()".to_owned(),
+            3 => "P { n }.own()".to_owned(),
+            4 => "TOP".to_owned(),
+            _ => r.below(9).to_string(),
+        };
+        let (body, marks) = (lower(&mut r), if r.chance(50) { "@noinline\n" } else { "" });
+        let says = if r.chance(20) { "\n    ensures result < 9\n" } else { " " };
+        text += &format!("{marks}fn at{i}(n: usize) -> usize{says}{{ {body} }}\n@noinline\nfn picked{i}(xs: [u32; 9], n: usize) -> u32 {{ xs[at{i}(n)] }}\n\n");
+        asked += &format!(" +% picked{i}(xs, k)");
+    }
+    text += &format!("@noinline\nfn own(k: usize) -> usize {{ k }}\n\nfn main()\n    needs Out\n{{\n    let xs = [1u32, 2, 3, 4, 5, 6, 7, 8, 9]\n    let k = own(1)\n    Out.println(\"{{0u32{asked}}}\")\n}}\n\ntest \"t\" {{ assert own(1) == 1 }}\n");
+    vec![("main.dream".into(), text)]
+}
+
+fn edit_what_others_rest_on(r: &mut Rng, sources: &mut Sources) {
+    let text = &mut sources[0].1;
+    let bodies: Vec<(usize, usize)> = text.match_indices("usize { ").map(|(at, m)| at + m.len()).chain(text.match_indices("\n{ ").map(|(at, m)| at + m.len())).chain(text.match_indices("TOP: usize = ").map(|(at, m)| at + m.len())).map(|at| (at, at + text[at..].find([' ', '\n']).unwrap())).collect();
+    let (from, to) = r.pick(&bodies);
+    if text[from..to].bytes().all(|b| b.is_ascii_digit()) {
+        let n = if r.chance(30) { r.range(9, 999_999) as usize } else { r.below(9) };
+        text.replace_range(from..to, &n.to_string());
+    } else if r.chance(50) {
+        text.insert_str(from, if r.chance(50) { "9 + " } else { "0 + " });
+    } else {
+        let (old, new) = r.pick(&[("self.n % 9", "self.n % 90"), ("self.n % 90", "self.n % 9"), ("n) / 2 }", "n) * 2 }"), ("n) * 2 }", "n) / 2 }")]);
+        *text = text.replacen(old, new, 1);
+    }
+}
+
+#[test]
+fn builds_after_edits_of_what_a_proof_rests_on_equal_clean_builds() {
+    campaign(RESTS, 48, 10, &MODES, edit_what_others_rest_on, functions_that_rest_on_others);
+}
+
+#[test]
+fn the_proofs_of_a_build_that_keeps_no_state_do_not_outlive_what_they_rest_on() {
+    let root = fresh("proofs-without-a-state");
+    let source = |index: &str| format!("struct P {{ n: usize }}\nimpl P {{\n    fn at(self) -> usize {{ {index} }}\n}}\n@noinline\nfn picked(xs: [u32; 3], p: P) -> u32 {{ xs[p.at()] }}\n@noinline\nfn own(n: usize) -> P {{ P {{ n }} }}\nfn main() needs Out {{\n    let a = [1u32, 2, 3]\n    Out.println(\"{{picked(a, own(1))}}\")\n}}\ntest \"t\" {{ assert own(1).n == 1 }}\n");
+    let how = ["build", "--release", "--target=x86_64-linux"];
+    let clean = ["2", "9999999"].map(|index| {
+        save(&root, &vec![("main.dream".into(), source(index))]);
+        build(&root, &how, "--no-cache", "clean")
+    });
+    for (i, first) in [&["build", "--release", "--target=x86_64-linux", "--emit=thir"][..], &["build", "--release", "--emit=ir"], &["test", "--orders"], &["test", "--fuzz"], &["test", "--release"], &["test", "--coverage"], &["check", "--leaks"], &["build", "--release", "--validate"], &["build", "--release", "--target=wasm32-wasi"]].into_iter().enumerate() {
+        let store = format!("--cache=store-{i}");
+        save(&root, &vec![("main.dream".into(), source("2"))]);
+        let made = command(&COMPILER, &root, first).args([&store, "main.dream"]).args((first[0] == "build").then_some(["-o", "first"]).into_iter().flatten()).output().unwrap();
+        assert!(made.status.success(), "{first:?}: {}", String::from_utf8_lossy(&made.stderr));
+        for step in [0, 1, 0, 1] {
+            save(&root, &vec![("main.dream".into(), source(["2", "9999999"][step]))]);
+            let reused = build(&root, &how, &store, "program");
+            assert!(reused == clean[step], "after {first:?}\nincremental: {}\nclean: {}", reused.describe(), clean[step].describe());
+        }
+    }
     remove(&root);
 }
 

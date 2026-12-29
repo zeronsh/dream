@@ -923,7 +923,7 @@ impl Whole<'_> {
         let mut checked = ManuallyDrop::new(checked);
         let program = checked.program_mut();
         program.std_is_built_in = loaded.std_is_built_in;
-        if keep {
+        if keep || self.store.is_some() {
             program.changeable.first = DefId(first as u32);
         }
         let bodies = program.bodies.iter().skip(first).flatten().count();
