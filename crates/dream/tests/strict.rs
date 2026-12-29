@@ -74,7 +74,7 @@ fn groups_leave_nothing_open_on_a_card() {
         let from = first + i as u64 * EACH;
         let dir = folder(&format!("strict-groups-{from}"), &repository().join("tests/foreign/linux"));
         let near = i % 4 != 3;
-        std::fs::write(dir.join("made.dream"), groups::program(from, EACH.min(first + count - from), near)).unwrap();
+        std::fs::write(dir.join("made.dream"), groups::program(from, EACH.min(first + count - from), near, false)).unwrap();
         built(&dir, "made.dream", i % 2 == 0);
         for width in if near { &["128", "256", "512"][..] } else { &["256"] } {
             for has_zeros in [true, false] {

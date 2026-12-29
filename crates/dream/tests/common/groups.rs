@@ -212,10 +212,36 @@ impl Maker<'_> {
         self.line("    return");
         self.line("}");
     }
+    fn part(&mut self) {
+        let (name, each, by) = (self.name("l"), 1 + self.dice.below(5), self.number());
+        match self.dice.below(4) {
+            0 | 1 => {
+                self.line(&format!("let {name} = group.each(|k| {{"));
+                self.line(&format!("    var sum = {by}"));
+                self.line(&format!("    for x in k.part_of(some, {each}) {{ sum = sum *% 31 +% x }}"));
+                self.line("    sum");
+                self.line("})");
+            }
+            2 => {
+                let other = self.value(1, true, "");
+                let (end, at) = if self.dice.one_in(2) { ("some.len as u32".to_string(), "k.run".to_string()) } else { (format!("some.len as u32 / {each}"), format!("k.run * {each} + {}", each - 1)) };
+                self.line(&format!("let {name} = group.each(|k| if k.run < {end} {{ some[{at}] ^ {by} }} else {{ {other} }})"));
+            }
+            _ => {
+                let own = self.name("o");
+                self.line(&format!("let {own} = group.part_of(some, {})", self.n * each));
+                self.line(&format!("let {name} = group.each(|k| if k.index * {each} < {own}.len as u32 {{ {own}[k.index * {each}] }} else {{ {by} }})"));
+            }
+        }
+        self.keep().lanes.push((name, false));
+    }
     fn statement(&mut self) {
         let n = self.n;
         if self.sees && self.dice.one_in(6) {
             return if self.dice.one_in(2) { self.ends() } else { self.sums() };
+        }
+        if !self.sees && self.dice.one_in(5) {
+            return self.part();
         }
         match self.dice.below(29) {
             0 | 1 => {
@@ -438,6 +464,21 @@ impl Maker<'_> {
     }
 }
 
+fn length(seed: u64, n: usize) -> usize {
+    let mut dice = Dice(seed ^ 0x5eed_0e4d);
+    let (each, group) = (1 + dice.below(5), dice.below(4));
+    let end = each * n * group;
+    let len = match dice.below(8) {
+        0 | 1 => end,
+        2 => end + 1,
+        3 => end.saturating_sub(1),
+        4 => end + each * dice.below(n),
+        5 => 0,
+        _ => dice.below(257),
+    };
+    len.min(256)
+}
+
 pub fn kernel(seed: u64, sees: bool) -> (String, usize) {
     let mut dice = Dice(seed.wrapping_mul(0x1234_5678_9abc_def1));
     let n = *dice.of(&[1, 2, 5, 8, 16, 24, 32, 64, 64]);
@@ -452,10 +493,25 @@ pub fn kernel(seed: u64, sees: bool) -> (String, usize) {
     if sees {
         return (format!("KERNEL({n})\nfn made{seed}AT(group: Group<{n}>, values: [u32], small: PICTURE, tall: PICTURE, numbers: NUMBERS, out: Scatter<u32>, sums: Atomics<u32>) {{\n{}}}\n", m.text), n);
     }
-    (format!("@shader.kernel({n})\nfn made{seed}(group: Group<{n}>, values: [u32], out: Scatter<u32>) {{\n{}}}\n", m.text), n)
+    (format!("@shader.kernel({n})\nfn made{seed}(group: Group<{n}>, values: [u32], some: [u32], out: Scatter<u32>) {{\n{}}}\n", m.text), n)
 }
 
-pub fn program(first: u64, count: u64, near: bool) -> String {
+const VALUES: &str = "    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }\n";
+
+pub fn reference(first: u64, count: u64) -> String {
+    let mut text = String::from("use std.shader\nuse std.shader.{Group, Scatter}\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
+    let mut runs = String::new();
+    for seed in first..first + count {
+        let (kernel, n) = kernel(seed, false);
+        text += &kernel;
+        text += "\n";
+        let (all, len) = (n * 3, length(seed, n));
+        _ = write!(runs, "    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, values[..{len}], Scatter.into(mut own{seed})) }}\n    Out.println(\"seed {seed}: {{own{seed}[..{all}]:?}}\")\n");
+    }
+    text + &format!("fn main()\n    needs Out, Alloc\n{{\n{VALUES}{runs}}}\n")
+}
+
+pub fn program(first: u64, count: u64, near: bool, tells: bool) -> String {
     let apart = if near { "" } else { "    shader.keeps_near(0, 0)\n" };
     let mut text = String::from("use std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.vulkan.Gpu\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
     let mut runs = String::new();
@@ -463,10 +519,13 @@ pub fn program(first: u64, count: u64, near: bool) -> String {
         let (kernel, n) = kernel(seed, false);
         text += &kernel;
         text += "\n";
-        let all = n * 3;
-        _ = write!(runs, "    gpu.write(mut there, [0u32; 256])\n    gpu.run(made{seed}.times({all}, from, mut there))\n    gpu.read(there, mut card)\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
+        let (all, len) = (n * 3, length(seed, n));
+        _ = write!(runs, "    gpu.write(mut there, [0u32; 256])\n    let some{seed} = gpu.buffer(values[..{len}])\n    gpu.run(made{seed}.times({all}, from, some{seed}, mut there))\n    gpu.read(there, mut card)\n    some{seed}.close()\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, values[..{len}], Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed} with {len}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
+        if tells {
+            _ = write!(runs, "    Out.println(\"seed {seed}: {{card[..{all}]:?}}\")\n");
+        }
     }
-    text += &format!("fn main()\n    needs Foreign, Out, Alloc\n{{\n    let gpu = Gpu.open() else {{\n        Out.println(\"skipped: this machine has no GPU\")\n        return\n    }}\n    defer gpu.close()\n{apart}    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    let from = gpu.buffer(values)\n    defer from.close()\n    var there = gpu.buffer(values)\n    defer there.close()\n    var card = [0u32; 256]\n{runs}}}\n");
+    text += &format!("fn main()\n    needs Foreign, Out, Alloc\n{{\n    let gpu = Gpu.open() else {{\n        Out.println(\"skipped: this machine has no GPU\")\n        return\n    }}\n    defer gpu.close()\n{apart}{VALUES}    let from = gpu.buffer(values)\n    defer from.close()\n    var there = gpu.buffer(values)\n    defer there.close()\n    var card = [0u32; 256]\n{runs}}}\n");
     if near { text } else { format!("@trusted\n\n{text}") }
 }
 
@@ -477,10 +536,10 @@ pub fn page(first: u64, count: u64, near: bool) -> String {
         let (kernel, n) = kernel(seed, false);
         text += &kernel;
         text += "\n";
-        let all = n * 3;
-        _ = write!(runs, "    there.write([0u32; 256])\n    compute(|mut pass| pass.run(made{seed}.times({all}, values, mut there)))\n    there.read(mut card)?\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
+        let (all, len) = (n * 3, length(seed, n));
+        _ = write!(runs, "    there.write([0u32; 256])\n    compute(|mut pass| pass.run(made{seed}.times({all}, values, values[..{len}], mut there)))\n    there.read(mut card)?\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, values[..{len}], Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed} with {len}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
     }
     let apart = if near { "" } else { "    shader.keeps_near(0, 0)\n" };
-    text += &format!("fn main()\n    needs Gpu, Io, Alloc, Out\n    fails GpuError\n{{\n    Gpu.open()?\n{apart}    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    var there = Buffer.storage(values)\n    defer there.destroy()\n    var card = [0u32; 256]\n{runs}    Out.println(\"done\")\n}}\n");
+    text += &format!("fn main()\n    needs Gpu, Io, Alloc, Out\n    fails GpuError\n{{\n    Gpu.open()?\n{apart}{VALUES}    var there = Buffer.storage(values)\n    defer there.destroy()\n    var card = [0u32; 256]\n{runs}    Out.println(\"done\")\n}}\n");
     if near { text } else { format!("@trusted\n\n{text}") }
 }

@@ -650,6 +650,27 @@ impl Ahead<'_> {
             _ => None,
         }
     }
+    fn whole_group_is_below(&mut self, i: InstId, own: u32) -> Option<Value> {
+        let Inst::Cmp(Cc::Ult, x, end) = self.e.f.insts[i].op else { return None };
+        let Inst::Bin(BinOp::Add, a, b) = self.e.f.def_inst(x)? else { return None };
+        let lanes = |v: Value| match self.e.f.values[v].def {
+            Def::Param(Function::ENTRY, k) => self.limits.iter().find(|l| l.0 == k).map(|l| l.1 + 1),
+            _ => None,
+        };
+        let (first, lanes) = lanes(a).map(|n| (b, n)).or_else(|| lanes(b).map(|n| (a, n)))?;
+        let (group, by) = match self.e.f.def_inst(first)? {
+            Inst::Bin(BinOp::Shl, g, k) => (g, 1i64.checked_shl(self.known(k)? as u32)?),
+            Inst::Bin(BinOp::Mul, g, k) => (g, self.known(k)?),
+            _ => return None,
+        };
+        if by != lanes || by < 2 || !matches!(self.e.f.values[group].def, Def::Param(Function::ENTRY, k) if k == own) {
+            return None;
+        }
+        let end = self.range(end, false).filter(|r| r.lo == r.hi && r.needs.is_empty())?.lo;
+        let by = self.int(by);
+        let groups = self.bin(BinOp::UDiv, end, by);
+        Some(self.ins(Inst::Cmp(Cc::Ult, group, groups)))
+    }
     fn all_hold(&mut self, x: Value, y: Value, wanted: bool) -> Option<Needs> {
         let mut needs = self.holds(x, wanted)?;
         join(&mut needs, &self.holds(y, wanted)?);
@@ -838,10 +859,10 @@ fn same_for_all(f: &Function, n: &Nest) -> Vec<bool> {
     same
 }
 
-fn start(f: &Function, n: &Nest) -> (Block, usize) {
+fn start(f: &Function, n: &Nest, only_tells: &impl Fn(&Inst) -> bool) -> (Block, usize) {
     let mut b = Function::ENTRY;
     loop {
-        if let Some(k) = f.blocks[b].insts.iter().position(|i| is_asked(&f.insts[*i].op) || f.insts[*i].op.has_effect()) {
+        if let Some(k) = f.blocks[b].insts.iter().position(|i| is_asked(&f.insts[*i].op) || f.insts[*i].op.has_effect() && !only_tells(&f.insts[*i].op)) {
             return (b, k);
         }
         let end = (b, f.blocks[b].insts.len());
@@ -872,7 +893,7 @@ pub fn limits(f: &Function) -> Limits {
     .collect()
 }
 
-pub fn ask_for_all(f: &mut Function, limits: &Limits) {
+pub fn ask_for_all(f: &mut Function, limits: &Limits, group: Option<u32>, only_tells: &impl Fn(&Inst) -> bool) {
     let mut k = Known::default();
     canon::run(f, &mut k);
     let n = k.take(f);
@@ -881,7 +902,7 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
     if asked_at.is_empty() || size > MOST_LOOKED_AT {
         return;
     }
-    let (pre, at) = start(f, &n);
+    let (pre, at) = start(f, &n, only_tells);
     let later = f.blocks[pre].insts.split_off(at);
     let first = f.add_block();
     f.blocks[first].insts = later;
@@ -920,6 +941,16 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
             }
         }
     }
+    let (mut whole, mut groups): (Vec<InstId>, Needs) = (vec![], vec![]);
+    if let Some(group) = group.filter(|_| !needs.is_empty()) {
+        let all: Vec<InstId> = blocks.iter().flat_map(|b| &a.e.f.blocks[*b].insts).copied().collect();
+        for i in all {
+            if let Some(c) = a.whole_group_is_below(i, group) {
+                join(&mut groups, &vec![(c, true)]);
+                whole.push(i);
+            }
+        }
+    }
     let emitted = a.e.out;
     if gone.is_empty() || needs.len() > MOST_ASKED_FOR_ALL {
         return;
@@ -930,12 +961,19 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
         let mut twin = Cloner::default();
         twin.region(f, &blocks);
         let to = |block| Target { block, args: Default::default() };
-        f.blocks[pre].term = Term::Br { cond: fits, then: to(first), els: to(twin.block(first)), hint: Hint::Likely };
+        let mut pre = pre;
+        for (cond, _) in std::iter::once((fits, true)).chain(groups) {
+            let next = f.add_block();
+            f.blocks[pre].term = Term::Br { cond, then: to(next), els: to(twin.block(first)), hint: Hint::Likely };
+            pre = next;
+        }
+        f.blocks[pre].term = Term::Jump(to(first));
         if is_certain {
             blocks.iter().for_each(|b| f.blocks[twin.block(*b)].cold = true);
         }
     }
     free_of(f, &gone);
+    whole.iter().for_each(|i| f.insts[*i].op = Inst::Iconst(Type::B1, 1));
 }
 
 pub fn write_out_what_asks(f: &mut Function) -> bool {

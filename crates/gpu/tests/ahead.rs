@@ -1,4 +1,4 @@
-use dream_gpu::{choose_among_few, done_early, simplified};
+use dream_gpu::{choose_among_few, done_early, simplified, simplified_in_groups};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::*;
@@ -7,6 +7,20 @@ const GIVEN: usize = 8;
 const INPUTS: u64 = 16;
 const FUEL: u64 = 200_000;
 const LIMITS: Limits = Limits { fuel: FUEL, memory: 1 << 20, depth: 8, stack: 1 << 16 };
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Statements,
+    Nests,
+    Groups,
+}
+
+const LANE: u32 = 4;
+const GROUP: u32 = 5;
+
+fn lanes_of(seed: u64) -> u32 {
+    [256, 64, 8, 4, 2, 16, 3, 5][seed as usize % 8]
+}
 
 struct Made<'a, 'f> {
     r: &'a mut Rng,
@@ -358,6 +372,61 @@ impl Made<'_, '_> {
             }
         });
     }
+    fn part_of_a_group(&mut self, lanes: u32) {
+        let (lane, group) = (self.b.param(LANE as usize), self.b.param(GROUP as usize));
+        let first = if self.chance(8) { self.one_of(&[self.given[5], self.given[2], self.given[4]]) } else { group };
+        let by = if self.chance(8) { self.one_of(&[lanes / 2, lanes * 2, lanes + 1]) } else { lanes };
+        let first = if by.is_power_of_two() && self.chance(2) {
+            let by = self.int(by.trailing_zeros() as i64);
+            self.b.bin(BinOp::Shl, first, by)
+        } else {
+            let by = self.int(by as i64);
+            self.b.bin(BinOp::Mul, first, by)
+        };
+        let other = if self.chance(8) { self.leaf() } else { lane };
+        let run = if self.chance(2) { self.b.bin(BinOp::Add, first, other) } else { self.b.bin(BinOp::Add, other, first) };
+        let end = self.one_of(&[self.given[5], self.given[6]]);
+        let shift = self.r.below(3) as i64;
+        let end = match self.r.below(8) {
+            0 => self.leaf(),
+            1 => end,
+            _ => {
+                let by = self.int(shift);
+                self.b.bin(BinOp::LShr, end, by)
+            }
+        };
+        let is_below = self.b.cmp(Cc::Ult, run, end);
+        let (yes, no, after) = (self.b.block(), self.b.block(), self.b.block());
+        let v = self.b.f.add_param(after, Type::I32);
+        self.b.br(is_below, yes, &[], no, &[]);
+        for side in [yes, no] {
+            self.b.switch_to(side);
+            let mark = self.pool.len();
+            if side == yes || self.chance(3) {
+                let turns = if self.chance(2) { self.int(1 << shift) } else { self.small() };
+                self.counts(turns, false, |s, i| {
+                    let x = s.read(i);
+                    s.pool.push(x);
+                    let p = s.b.ins(Inst::SlotAddr(s.sum, 0));
+                    let old = s.b.load(Type::I32, p, 0);
+                    let new = s.b.bin(BinOp::Add, old, x);
+                    s.b.store(new, p, 0);
+                });
+            }
+            let own = if side == yes { self.leaf() } else { self.int(77) };
+            self.b.jump(after, &[own]);
+            self.pool.truncate(mark);
+        }
+        self.b.switch_to(after);
+        let p = self.b.ins(Inst::SlotAddr(self.sum, 0));
+        let old = self.b.load(Type::I32, p, 0);
+        let new = self.b.bin(BinOp::Xor, old, v);
+        self.b.store(new, p, 0);
+        self.pool.push(v);
+        if self.chance(3) {
+            self.pool.push(run);
+        }
+    }
     fn statement(&mut self, depth: u32) {
         if self.left == 0 {
             return;
@@ -417,10 +486,12 @@ impl Made<'_, '_> {
     }
 }
 
-fn program(seed: u64, nests: bool) -> Module {
+fn program(seed: u64, kind: Kind) -> Module {
     let mut m = Module::default();
     let pointer = Param { flags: Param::NOALIAS, ..Param::new(m.pointer()) };
-    let sig = Sig { params: vec![pointer, pointer, pointer, Param::new(Type::I32)], ..Sig::default() };
+    let words = if kind == Kind::Groups { 3 } else { 1 };
+    let params = [vec![pointer; 3], vec![Param::new(Type::I32); words]].concat();
+    let sig = Sig { params, ..Sig::default() };
     let id = m.declare("shader", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, ..Function::default() };
     let mut b = Builder::start(&mut f);
@@ -432,6 +503,11 @@ fn program(seed: u64, nests: bool) -> Module {
         let end = b.iconst(Type::I32, 65);
         let is_near = b.cmp(Cc::Ult, index, end);
         b.emit(Inst::Assume(is_near));
+    }
+    if kind == Kind::Groups {
+        let (lane, lanes) = (b.param(LANE as usize), b.iconst(Type::I32, lanes_of(seed) as i64));
+        let is_inside = b.cmp(Cc::Ult, lane, lanes);
+        b.emit(Inst::Assume(is_inside));
     }
     let given: Vec<Value> = (0..GIVEN).map(|k| b.load(Type::I32, from, k as i32 * 4)).collect();
     let (left, start) = (b.block(), b.block());
@@ -465,10 +541,19 @@ fn program(seed: u64, nests: bool) -> Module {
         x.b.switch_to(end);
         x.pool.push(got);
     }
-    if nests {
-        (0..1 + x.r.below(2)).for_each(|_| x.nest());
-    } else {
-        (0..3).for_each(|_| x.statement(2));
+    match kind {
+        Kind::Nests => (0..1 + x.r.below(2)).for_each(|_| x.nest()),
+        Kind::Statements => (0..3).for_each(|_| x.statement(2)),
+        Kind::Groups => {
+            let own = x.b.param(LANE as usize);
+            x.pool.push(own);
+            for _ in 0..1 + x.r.below(3) {
+                x.part_of_a_group(lanes_of(seed));
+                if x.chance(4) {
+                    x.statement(0);
+                }
+            }
+        }
     }
     let p = x.b.ins(Inst::SlotAddr(sum, 0));
     let last = x.b.load(Type::I32, p, 0);
@@ -500,6 +585,19 @@ fn values(r: &mut Rng) -> [u32; GIVEN] {
     all
 }
 
+fn beside_the_end(r: &mut Rng, lanes: u32, given: &mut [u32; GIVEN]) -> [u32; 2] {
+    let most = (1u64 << 32).div_ceil(lanes as u64) as u32;
+    let group = if r.below(3) == 0 { (most - 1).wrapping_sub(r.below(3) as u32) } else { r.below(5) as u32 };
+    let lane = [0, lanes - 1, r.below(lanes as usize) as u32][r.below(3)];
+    for k in [5, 6] {
+        let away = [0, 1, lanes - 1, lanes, lanes + 1, lane, lane + 1, u32::MAX, 2 * lanes][r.below(9)];
+        let end = group.wrapping_mul(lanes).wrapping_add(away);
+        let shift = r.below(3) as u32;
+        given[k] = (end << shift).wrapping_add(r.below(1 << shift) as u32);
+    }
+    [lane, group]
+}
+
 const EARLY: usize = 4;
 
 fn worked_out(early: &Module, given: &[u32]) -> Vec<u32> {
@@ -512,11 +610,12 @@ fn worked_out(early: &Module, given: &[u32]) -> Vec<u32> {
     k.read(block, all.len() as u64 * 4).unwrap().0.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect()
 }
 
-fn run(m: &Module, given: &[u32], data: &[u32], index: u32, fuel: u64) -> (Outcome, Vec<u8>) {
+fn run(m: &Module, given: &[u32], data: &[u32], own: &[u32], fuel: u64) -> (Outcome, Vec<u8>) {
     let bytes = |all: &[u32]| all.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
     let mut k = Machine::with(m, Limits { fuel, ..LIMITS }, Box::new(NoHost)).unwrap();
     let (a, b, c) = (k.buffer(&bytes(given), 16).unwrap(), k.buffer(&bytes(data), 16).unwrap(), k.buffer(&bytes(&vec![7; data.len()]), 16).unwrap());
-    let out = k.call(m.find("shader").unwrap(), &[a, b, c, Val::i32(index as i32)]);
+    let own = own.iter().map(|w| Val::i32(*w as i32));
+    let out = k.call(m.find("shader").unwrap(), &[a, b, c].into_iter().chain(own).collect::<Vec<_>>());
     (out, k.read(c, data.len() as u64 * 4).unwrap().0)
 }
 
@@ -534,13 +633,13 @@ fn asked_early(m: &Module) -> (Module, Option<Module>) {
     (later, early)
 }
 
-fn check(seed: u64, nests: bool) -> Result<u32, String> {
-    let before = program(seed, nests);
+fn check(seed: u64, kind: Kind) -> Result<u32, String> {
+    let before = program(seed, kind);
     verify::module(&before).unwrap();
     let mut after = before.clone();
-    simplified(&mut after);
-    verify::module(&after).unwrap();
     let shader = after.find("shader").unwrap();
+    if kind == Kind::Groups { simplified_in_groups(&mut after, shader, GROUP) } else { simplified(&mut after) }
+    verify::module(&after).unwrap();
     let mut chosen = before.clone();
     choose_among_few(chosen.bodies[shader].as_mut().unwrap());
     verify::module(&chosen).unwrap();
@@ -548,34 +647,36 @@ fn check(seed: u64, nests: bool) -> Result<u32, String> {
     let mut r = Rng::new(seed ^ 0xa5a5);
     let mut looked = 0;
     for _ in 0..INPUTS {
-        let given = values(&mut r);
+        let mut given = values(&mut r);
+        let place = (kind == Kind::Groups).then(|| beside_the_end(&mut r, lanes_of(seed), &mut given));
         let data: Vec<u32> = (0..given[0]).map(|_| match r.below(16) {
             0 => u32::MAX - r.below(4) as u32,
             1 => r.next() as u32,
             _ => r.below(12) as u32,
         }).collect();
         let index = r.below(1 + given[4].min(64) as usize) as u32;
-        let (want, all) = run(&before, &given, &data, index, FUEL);
+        let own: Vec<u32> = [index].into_iter().chain(place.into_iter().flatten()).collect();
+        let (want, all) = run(&before, &given, &data, &own, FUEL);
         if want.is_inconclusive() || want.is_ub() {
             continue;
         }
         looked += 1;
         for (after, given) in [(&after, given.to_vec()), (&chosen, given.to_vec())].into_iter().chain(early.iter().map(|e| (&later, worked_out(e, &given)))) {
-            let (got, own) = run(after, &given, &data, index, FUEL * 8);
+            let (got, made) = run(after, &given, &data, &own, FUEL * 8);
             let same = match (&want, &got) {
                 (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
                 (Outcome::Returned(_), Outcome::Returned(_)) => true,
                 _ => false,
             };
-            if !same || matches!(want, Outcome::Returned(_)) && all != own {
-                return Err(format!("seed {seed}, given {given:?}, index {index}, data {data:?}\nwants {want:?} {all:?}\ngets  {got:?} {own:?}\n{before}\n{after}"));
+            if !same || matches!(want, Outcome::Returned(_)) && all != made {
+                return Err(format!("seed {seed}, given {given:?}, index, lane, group {own:?}, data {data:?}\nwants {want:?} {all:?}\ngets  {got:?} {made:?}\n{before}\n{after}"));
             }
         }
     }
     Ok(looked)
 }
 
-fn all_do_the_same(nests: bool) {
+fn all_do_the_same(kind: Kind) {
     let setting = |name: &str, default: u64| std::env::var(name).map_or(default, |s| s.parse().unwrap());
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 300));
     let next = std::sync::atomic::AtomicU64::new(first);
@@ -588,7 +689,7 @@ fn all_do_the_same(nests: bool) {
                     if seed >= first + count {
                         return;
                     }
-                    match check(seed, nests) {
+                    match check(seed, kind) {
                         Ok(n) => _ = looked.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed),
                         Err(e) => panic!("{e}"),
                     }
@@ -603,12 +704,17 @@ fn all_do_the_same(nests: bool) {
 
 #[test]
 fn shaders_that_ask_ahead_do_the_same() {
-    all_do_the_same(false);
+    all_do_the_same(Kind::Statements);
 }
 
 #[test]
 fn shaders_that_ask_before_their_loops_do_the_same() {
-    all_do_the_same(true);
+    all_do_the_same(Kind::Nests);
+}
+
+#[test]
+fn shaders_that_ask_once_a_group_do_the_same() {
+    all_do_the_same(Kind::Groups);
 }
 
 #[test]
@@ -640,12 +746,12 @@ fn a_mask_so_wide_that_the_last_cell_goes_round_is_asked_at_each_read() {
                 let told = worked_out(&early, &given);
                 *if last < len as u64 { &mut sure } else { &mut unsure } += 1;
                 let data: Vec<u32> = (0..len).map(|k| k * k + 5).collect();
-                let (end, written) = run(&without, &given, &data, 0, FUEL);
+                let (end, written) = run(&without, &given, &data, &[0], FUEL);
                 let is_asked_once = matches!(end, Outcome::Returned(_)) && written.chunks(4).all(|w| w == [7, 0, 0, 0]);
                 assert_eq!(is_asked_once, last < len as u64, "mask {mask:#x} bits {bits} of {len}");
                 for index in 0..len.min(5) {
-                    let (want, all) = run(&before, &given, &data, index, FUEL);
-                    let (got, own) = run(&later, &told, &data, index, FUEL);
+                    let (want, all) = run(&before, &given, &data, &[index], FUEL);
+                    let (got, own) = run(&later, &told, &data, &[index], FUEL);
                     let same = match (&want, &got) {
                         (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
                         (Outcome::Returned(_), Outcome::Returned(_)) => all == own,
@@ -658,4 +764,42 @@ fn a_mask_so_wide_that_the_last_cell_goes_round_is_asked_at_each_read() {
         }
     }
     assert!(sure > 100 && unsure > 500 && fail > 500, "{sure} {unsure} {fail}");
+}
+
+#[test]
+fn only_the_number_of_the_group_itself_is_asked_once_for_all_its_lanes() {
+    let of = |number: &str, by: u32| {
+        let text = format!("func @shader(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias, v3: i32, v4: i32, v5: i32) {{
+b0:
+  v6 = iconst.i32 64
+  v7 = cmp.ult v4, v6
+  assume v7
+  v8 = load.i32 v0 + 0 align 4
+  v9 = load.i32 v0 + 20 align 4
+  v10 = iconst.i32 3
+  v11 = cmp.ult v10, v8
+  check.bounds v11
+  v12 = load.i32 v1 + 12 align 4
+  store v12, v2 + 0 align 4
+  v13 = iconst.i32 {by}
+  v14 = mul {number}, v13
+  v15 = add v14, v4
+  v16 = cmp.ult v15, v9
+  br v16, b1, b2
+b1:
+  store v15, v2 + 4 align 4
+  jump b2
+b2:
+  ret
+}}
+");
+        let m = dream_ir::parse::parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+        let (mut once, mut each) = (m.clone(), m);
+        let shader = once.find("shader").unwrap();
+        simplified_in_groups(&mut once, shader, GROUP);
+        simplified(&mut each);
+        verify::module(&once).unwrap();
+        once.to_string() != each.to_string()
+    };
+    assert_eq!([of("v5", 64), of("v3", 64), of("v12", 64), of("v5", 32), of("v5", 128)], [true, false, false, false, false]);
 }

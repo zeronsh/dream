@@ -453,7 +453,7 @@ struct Look<'a> {
     dirty: Vec<FxHashSet<u32>>,
 }
 
-fn root(f: &Function, mut p: Value) -> Option<u32> {
+pub(crate) fn root(f: &Function, mut p: Value) -> Option<u32> {
     while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
         p = base;
     }

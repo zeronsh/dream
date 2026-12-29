@@ -1,0 +1,124 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+const EACH: u32 = 4
+const WORDS: usize = 1024
+
+fn sum_of(values: [u32]) -> u32 {
+    var sum = 0u32
+    for x in values { sum +%= x }
+    sum
+}
+
+@shader.kernel(256)
+fn summed(group: Group<256>, values: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, EACH)))
+    let all = group.fold(own, |a, b| a +% b)
+    group.run(|k| if k.index == 0 { out.put(group.index, all) })
+}
+
+@shader.kernel(256)
+fn begun(group: Group<256>, values: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, EACH)))
+    let (starts, _) = group.scan(own, group.index, |a, b| a +% b)
+    group.run(|k| out.put(group.index * 256 + k.index, starts.at(k)))
+}
+
+@shader.kernel(256)
+fn told(group: Group<256>, values: [u32], out: Scatter<u32>) {
+    let found = group.tally<16>(|k, tally| {
+        for x in k.part_of(values, EACH) { tally.add(x & 15, 1) }
+    })
+    group.run(|k| if k.index < 16 { out.put(group.index * 16 + k.index, found.at(k.index)) })
+}
+
+@shader.kernel(256)
+fn mixed(group: Group<256>, end: u32, values: [u32], out: Scatter<u32>) {
+    let row = group.each(|k| k.index % 3)
+    let few = group.fold(group.each(|k| values[row.at(k)]), |a, b| a +% b)
+    let own = group.each(|k| {
+        let own = row.at(k) *% 256 +% k.index
+        if own < end { values[own % 1024] } else { few }
+    })
+    let all = group.fold(own, |a, b| a +% b)
+    let (starts, _) = group.scan(own, all, |a, b| a +% b)
+    group.run(|k| if k.index == 255 { out.put(group.index, starts.at(k)) })
+}
+
+fn same(what: str, len: usize, got: [u32], want: [u32]) -> usize
+    needs Out
+{
+    for (i, (a, b)) in got.iter().zip(want.iter()).enumerate() {
+        if a != b {
+            Out.println("{what} of {len}: {a} at {i}, not {b}")
+            return 1
+        }
+    }
+    0
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var (count, wrong) = (0, 0)
+    for len in [1usize, 3, 4, 1020, 1023, 1024, 1025, 1027, 1028, 2047, 2048, 2049, 3000, 4095, 4096, 4097] {
+        let all: Vec<u32> = (0..len).map(|k| (k as u32 +% 9) *% 2654435769 >> 7).collect()
+        let values = gpu.buffer(all)
+        defer values.close()
+        let groups = len.div_ceil(WORDS)
+        let lanes = groups * 256
+        let part = |k: usize| sum_of(all[min(k * 4, len)..min(k * 4 + 4, len)])
+        var sums = gpu.buffer([0u32; 8])
+        defer sums.close()
+        var starts = gpu.buffer([0u32; 2048])
+        defer starts.close()
+        var bins = gpu.buffer([0u32; 128])
+        defer bins.close()
+        var others = gpu.buffer([0u32; 8])
+        defer others.close()
+        var work = gpu.begin().compute()
+        work.run(summed.times(lanes, values, mut sums))
+        work.run(begun.times(lanes, values, mut starts))
+        work.run(told.times(lanes, values, mut bins))
+        if len >= 1024 { work.run(mixed.times(lanes, len as u32 % 700, values, mut others)) }
+        let (a, b, c, d) = (work.read(sums), work.read(starts), work.read(bins), work.read(others))
+        let list = work.end()
+        list.send()
+        var (own, before, found, apart) = ([0u32; 8], [0u32; 2048], [0u32; 128], [0u32; 8])
+        for g in 0..groups {
+            var sum = g as u32
+            for k in 0..256usize {
+                before[g * 256 + k] = sum
+                sum +%= part(g * 256 + k)
+            }
+            own[g] = sum -% g as u32
+            for x in all[g * WORDS..min(g * WORDS + WORDS, len)] { found[g * 16 + (x & 15) as usize] += 1 }
+            if len >= 1024 {
+                var few = 0u32
+                for k in 0..256usize { few +%= all[k % 3] }
+                let one = |k: usize| if k % 3 * 256 + k < len % 700 { all[(k % 3 * 256 + k) % 1024] } else { few }
+                var (every, last) = (0u32, 0u32)
+                for k in 0..256usize {
+                    if k == 255 { last = every }
+                    every +%= one(k)
+                }
+                apart[g] = every +% last
+            }
+        }
+        var got = [0u32; 2048]
+        a.take(mut got[..8])
+        wrong += same("a sum", len, got[..8], own)
+        b.take(mut got)
+        wrong += same("a start", len, got, before)
+        c.take(mut got[..128])
+        wrong += same("a count", len, got[..128], found)
+        d.take(mut got[..8])
+        wrong += same("a mixed sum", len, got[..8], apart)
+        count += 4
+    }
+    Out.println("{count - wrong} of {count} right")
+}

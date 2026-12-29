@@ -34,7 +34,13 @@ fn groups_do_on_a_card_what_they_do_on_a_processor() {
         let from = first + i as u64 * EACH;
         let dir = folder(&format!("groups-{from}"), &repository().join("tests/foreign/linux"));
         let near = i % 4 != 3;
-        std::fs::write(dir.join("made.dream"), of_this_system(&groups::program(from, EACH.min(first + count - from), near))).unwrap();
+        let (these, tells) = (EACH.min(first + count - from), i % 4 == 1);
+        std::fs::write(dir.join("made.dream"), of_this_system(&groups::program(from, these, near, tells))).unwrap();
+        let mut wanted = String::new();
+        if tells {
+            std::fs::write(dir.join("reference.dream"), groups::reference(from, these)).unwrap();
+            wanted = good(dream(&dir, &["run", "--interp", "reference.dream"]), &format!("groups from {from} in the interpreter"));
+        }
         let mode: &[&str] = if i % 2 == 0 { &["-O"] } else { &[] };
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &["made.dream", "-o", "program"]].concat()), &format!("groups from {from}"));
         let mut wrong = String::new();
@@ -44,8 +50,9 @@ fn groups_do_on_a_card_what_they_do_on_a_processor() {
             if foreign::is_skipped("groups on a card", &said) {
                 return wrong;
             }
-            if !said.is_empty() || !o.status.success() {
-                wrong += &format!("{} bits, subgroups {near}, from {from}: {said}{}", width, String::from_utf8_lossy(&o.stderr));
+            if said != wanted || !o.status.success() {
+                let strange: Vec<&str> = said.lines().filter(|l| !wanted.lines().any(|w| w == *l)).collect();
+                wrong += &format!("{width} bits, subgroups {near}, from {from}, {}: {}\n{}", o.status, strange.join("\n"), String::from_utf8_lossy(&o.stderr));
             }
         }
         if wrong.is_empty() {
@@ -213,6 +220,13 @@ fn the_first_copy_of_the_only_mesh_is_given_and_those_of_more_are_read_plainly_b
     let made = metal_of("many", include_str!("data/draws.dream"));
     let count = |part: &str| made.iter().map(|text| text.matches(part).count()).collect::<Vec<_>>();
     assert_eq!((count("*(const device uint*)&b1["), count("atomic_load_explicit("), count("atomic_fetch_add_explicit(")), (vec![2, 0, 0], vec![0, 1, 0], vec![1, 1, 1]), "{made:#?}");
+}
+
+#[test]
+fn metal_asks_once_a_group_but_not_where_a_kernel_reads_again_what_it_writes_out() {
+    let made = metal_of("scans", include_str!("data/scans.dream"));
+    let asks: Vec<bool> = made.iter().map(|text| text.contains("group < (")).collect();
+    assert_eq!(asks, [true, false], "{made:#?}");
 }
 
 #[test]

@@ -1,0 +1,37 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+const MANY: u32 = 16
+
+@inline
+fn sum_of(values: [u32]) -> u32 {
+    var sum = 0u32
+    for v in values { sum +%= v }
+    sum
+}
+
+@shader.kernel(64)
+fn added(group: Group<64>, values: [u32], sums: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, MANY)))
+    let all = group.fold(own, |a, b| a +% b)
+    group.run(|k| if k.index == 0 { sums.put(group.index, all) })
+}
+
+@shader.kernel(64)
+fn spread(group: Group<64>, values: [u32], before: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, MANY)))
+    let (starts, _) = group.scan(own, before[group.index], |a, b| a +% b)
+    group.run(|k| {
+        var sum = starts.at(k)
+        for (i, x) in k.part_of(values, MANY).iter().enumerate() {
+            sum +%= x
+            out.put(k.run *% MANY +% i as u32, sum)
+        }
+    })
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{added.code().code.len + spread.code().code.len}")
+}

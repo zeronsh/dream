@@ -241,7 +241,9 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
         optimize_with(&mut out, &Opts::default(), BEFORE);
         is_at_rest = !given::read_first(out.bodies[id].as_mut().unwrap(), given);
     }
-    simplify_further(&mut out, is_at_rest);
+    let keeps_its_words = *to == Target::Text(Tongue::Metal) && near::reads_again_what_it_writes_out(&out, out.bodies[id].as_ref().unwrap());
+    let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| !keeps_its_words).map(|k| (id, k as u32));
+    simplify_further(&mut out, is_at_rest, group);
     if !kept.is_empty() {
         if own::write_out_what_is_told(&mut out, id, &kept) {
             optimize_with(&mut out, &Opts::default(), BEFORE);
@@ -318,10 +320,14 @@ fn answer_what_is_sure(m: &mut Module) {
 }
 
 pub fn simplified(m: &mut Module) {
-    simplify_further(m, false);
+    simplify_further(m, false, None);
 }
 
-fn simplify_further(m: &mut Module, mut is_at_rest: bool) {
+pub fn simplified_in_groups(m: &mut Module, id: FuncId, group: u32) {
+    simplify_further(m, false, Some((id, group)));
+}
+
+fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId, u32)>) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     for id in m.bodies.ids().collect::<Vec<_>>() {
         if let Some(mut f) = m.bodies[id].take() {
@@ -354,7 +360,12 @@ fn simplify_further(m: &mut Module, mut is_at_rest: bool) {
         write_out_what_works_together(m);
     }
     optimize_with(m, &Opts::default(), MIDDLE);
-    m.bodies.iter_mut().flatten().zip(&limits).for_each(|(f, l)| ahead::ask_for_all(f, l));
+    let decls = &m.decls;
+    let ids: Vec<FuncId> = m.bodies.ids().filter(|id| m.bodies[*id].is_some()).collect();
+    for ((f, l), id) in m.bodies.iter_mut().flatten().zip(&limits).zip(ids) {
+        let group = group.filter(|g| g.0 == id).map(|g| g.1);
+        ahead::ask_for_all(f, l, group, &|op| near::only_tells(decls, op));
+    }
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     const EACH_LEVEL: [Pass; 7] = [WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
     optimize_with(m, &Opts::default(), &[EACH_LEVEL; ahead::LEVELS_WRITTEN_OUT].concat());

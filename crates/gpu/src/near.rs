@@ -1,11 +1,12 @@
 use crate::legal::declared;
-use crate::meet::MEET;
+use crate::meet::{MEET, is_meeting, root};
 use crate::shader::Shader;
-use dream_base::List;
+use dream_base::{FxHashSet, IndexVec, List};
 use dream_opt::loops::edit::{Subst, replace_uses};
 use dream_opt::loops::known::Known;
 use dream_opt::loops::{canon, unroll};
-use dream_ir::{BinOp, Block, Builder, Callee, CkOp, FuncId, Function, Inst, InstId, Mem, Module, Order, RmwOp, Term, Type, Value};
+use dream_ir::cfg::Cfg;
+use dream_ir::{BinOp, Block, Builder, Callee, CkOp, FuncDecl, FuncId, Function, Inst, InstId, Mem, Module, Order, RmwOp, Term, Type, Value};
 
 const PREFIX: &str = "gpu.near_";
 const HELD: &str = "gpu.near_held";
@@ -75,6 +76,32 @@ pub fn near(m: &Module, f: &Function, op: &Inst) -> Option<Near> {
         "packed" => Near::Packed,
         "meet" => Near::Meet,
         _ => return None,
+    })
+}
+
+const TELLING: [&str; 6] = ["lane", "many", "first", "index", "groups", "packed"];
+
+pub fn only_tells(decls: &IndexVec<FuncId, FuncDecl>, op: &Inst) -> bool {
+    matches!(op, Inst::Call(Callee::Func(g), _) if decls[*g].name.strip_prefix(PREFIX).is_some_and(|n| TELLING.contains(&n)))
+}
+
+pub fn reads_again_what_it_writes_out(m: &Module, f: &Function) -> bool {
+    let cfg = Cfg::compute(f);
+    let own = |p: &Value| root(f, *p).filter(|k| f.sig.params[*k as usize].deref == 0);
+    let all: Vec<(Block, usize, &Inst)> = cfg.rpo.iter().flat_map(|b| f.blocks[*b].insts.iter().enumerate().map(|(k, i)| (*b, k, &f.insts[*i].op))).collect();
+    all.iter().filter(|(.., op)| is_meeting(&m.decls, op)).any(|(at, place, _)| {
+        let is_behind = |b: Block, k: usize| if b == *at { k > *place } else { cfg.dominates(*at, b) };
+        let (mut before, mut again) = (FxHashSet::default(), FxHashSet::default());
+        let mut writes = false;
+        for (b, k, op) in &all {
+            match (op, is_behind(*b, *k)) {
+                (Inst::Load(_, p, ..), false) => before.extend(own(p)),
+                (Inst::Load(_, p, ..), true) => again.extend(own(p)),
+                (Inst::Store(_, p, ..), true) => writes |= own(p).is_some(),
+                _ => {}
+            }
+        }
+        writes && !before.is_disjoint(&again)
     })
 }
 
@@ -349,7 +376,7 @@ pub fn ask_once(m: &mut Module, f: &mut Function) -> bool {
     for b in f.blocks.ids().collect::<Vec<_>>() {
         for i in f.blocks[b].insts.clone() {
             let Inst::Call(Callee::Func(g), _) = f.insts[i].op else { continue };
-            let Some(which) = ["lane", "many", "first", "index", "groups", "packed"].into_iter().find(|n| m.decls[g].name.strip_prefix(PREFIX) == Some(n)) else { continue };
+            let Some(which) = TELLING.into_iter().find(|n| m.decls[g].name.strip_prefix(PREFIX) == Some(n)) else { continue };
             let own = f.insts[i].first;
             match first.iter_mut().find(|x| x.0 == which) {
                 Some(x) => x.2.push(own),
