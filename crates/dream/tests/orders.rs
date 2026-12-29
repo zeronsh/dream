@@ -143,7 +143,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "a close while others wait", 0, 670_000),
         (desk, "", 4, 50_000),
         ("std/cores", "", 22, 8_000_000),
-        ("std/alloc", "", 10, 8_000_000),
+        ("std/alloc", "", 11, 8_000_000),
         ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
         ("tests/orders/blocks_that_come_back", "", 3, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
