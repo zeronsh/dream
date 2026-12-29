@@ -1,0 +1,153 @@
+struct Row { up: u32 }
+
+struct Tree {
+    rows: Vec<Row> = []
+    kinds: Vec<u32> = []
+    invariant forall i in 0..rows.len: rows[i].up < 9
+    invariant forall i in 0..kinds.len: kinds[i] < 50
+}
+
+impl Tree {
+    fn put(mut self, n: usize) { if n < self.kinds.len { self.kinds[n] = 1 } }
+
+    fn turn(mut self, n: usize) -> bool {
+        if n < self.rows.len { self.rows[n].up = 1 }
+        n > 9
+    }
+}
+
+struct Looks {
+    all: Vec<u32> = []
+    invariant forall i in 0..all.len: all[i] < 1000
+}
+
+struct Page {
+    tree: Tree = Tree {}
+    looks: Looks = Looks {}
+}
+
+impl Page {
+    fn point(mut self, n: usize) -> bool { self.tree.turn(n) }
+}
+
+fn edit(mut p: Page, what: u32, n: usize) -> bool {
+    let is_top = n == 0
+    match what {
+        0 | 1 => {
+            if is_top { p.tree.put(n) }
+        }
+        2 | 3 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        4 | 5 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        6 | 7 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        8 | 9 => {
+            if is_top { p.tree.put(n) }
+        }
+        10 | 11 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        12 | 13 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        14 | 15 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        16 | 17 => {
+            if is_top { p.tree.put(n) }
+        }
+        18 | 19 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        20 | 21 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        22 | 23 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        24 | 25 => {
+            if is_top { p.tree.put(n) }
+        }
+        26 | 27 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        28 | 29 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        30 | 31 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        32 | 33 => {
+            if is_top { p.tree.put(n) }
+        }
+        34 | 35 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        36 | 37 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        38 | 39 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        40 | 41 => {
+            if is_top { p.tree.put(n) }
+        }
+        42 | 43 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        44 | 45 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        46 | 47 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        48 | 49 => {
+            if is_top { p.tree.put(n) }
+        }
+        50 | 51 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        52 | 53 => {
+            if is_top { return true }
+            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }
+        }
+        54 | 55 => {
+            if p.point(n) { return true }
+            if is_top { p.tree.put(n) }
+        }
+        56 | 57 => {
+            if is_top { p.tree.put(n) }
+        }
+        58 | 59 => {
+            _ = p.point(n)
+            for _ in 0..3usize { p.tree.put(n) }
+        }
+        _ => return p.point(n)
+    }
+    is_top
+}
+
+fn main() {}

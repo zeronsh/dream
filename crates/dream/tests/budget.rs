@@ -441,6 +441,64 @@ fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
     assert!(!is_over, "a change deep inside a value is proven for more than itself\n{table}");
 }
 
+fn a_match_of_many_arms(arms: usize) -> String {
+    const HEAD: &str = "struct Row { up: u32 }
+struct Tree {
+    rows: Vec<Row> = []
+    kinds: Vec<u32> = []
+    invariant forall i in 0..rows.len: rows[i].up < 9
+    invariant forall i in 0..kinds.len: kinds[i] < 50
+}
+impl Tree {
+    fn put(mut self, n: usize) { if n < self.kinds.len { self.kinds[n] = 1 } }
+    fn turn(mut self, n: usize) -> bool {
+        if n < self.rows.len { self.rows[n].up = 1 }
+        n > 9
+    }
+}
+struct Looks {
+    all: Vec<u32> = []
+    invariant forall i in 0..all.len: all[i] < 1000
+}
+struct Page {
+    tree: Tree = Tree {}
+    looks: Looks = Looks {}
+}
+impl Page {
+    fn point(mut self, n: usize) -> bool { self.tree.turn(n) }
+}
+";
+    const DOES: [&str; 4] = [
+        "if is_top { p.tree.put(n) }",
+        "_ = p.point(n)\n            for _ in 0..3usize { p.tree.put(n) }",
+        "if is_top { return true }\n            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }",
+        "if p.point(n) { return true }\n            if is_top { p.tree.put(n) }",
+    ];
+    let all: String = (0..arms).map(|k| format!("        {} | {} => {{\n            {}\n        }}\n", 2 * k, 2 * k + 1, DOES[k % DOES.len()])).collect();
+    format!("{HEAD}fn edit(mut p: Page, what: u32, n: usize) -> bool {{\n    let is_top = n == 0\n    match what {{\n{all}        _ => return p.point(n)\n    }}\n    is_top\n}}\nfn main() {{}}\n")
+}
+
+#[test]
+fn a_match_of_many_arms_is_proven_and_every_proof_is_found_again() {
+    const ALLOWED: [(usize, u64); 4] = [(7, 1_407), (10, 1_592), (30, 2_472), (100, 11_720)];
+    let directory = compiler().place().join("many_arms");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut table = String::new();
+    let mut is_over = false;
+    for (arms, allowed) in ALLOWED {
+        let source = directory.join(format!("arms_{arms}.dream"));
+        std::fs::write(&source, a_match_of_many_arms(arms)).unwrap();
+        let (done, instructions) = compiler().run(&["check", "--check-proofs", "--no-cache", "-j1", source.to_str().unwrap()]);
+        assert!(done.status.success(), "{arms} arms\n{}", String::from_utf8_lossy(&done.stderr));
+        let spent = instructions.unwrap_or(0) / 1_000_000;
+        writeln!(table, "{arms:>4} arms: {spent:>6} of {allowed} million").unwrap();
+        is_over |= spent > allowed;
+    }
+    println!("{table}");
+    assert!(!is_over, "the proofs of a match of many arms take longer to find again\n{table}");
+}
+
 #[test]
 fn a_function_with_too_much_to_prove_ends_and_says_so() {
     const ALLOWED: u64 = 38_000_000_000;

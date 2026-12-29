@@ -1,0 +1,8 @@
+333: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+333: open assert
+496: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+496: open assert
+659: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+659: open assert
+821: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+821: open assert

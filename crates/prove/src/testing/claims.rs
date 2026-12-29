@@ -873,3 +873,71 @@ fn claims_that_fail_at_few_numbers_are_not_proven() {
     }
     assert_eq!(open, all.len());
 }
+
+fn claims_behind_arms(r: &mut Rand, arms: usize) -> (String, Vec<(usize, bool, bool)>) {
+    let mut out = String::from("fn under(xs: [u32], most: u32) -> bool\n    ensures result implies forall i in 0..xs.len: xs[i] < most\n{\n    for i in 0..xs.len\n        invariant forall j in 0..i: xs[j] < most\n    {\n        if xs[i] >= most { return false }\n    }\n    true\n}\nfn behind(xs: [u32], what: usize, n: u32, k: u32) {\n    match what {\n");
+    let no_limit = u64::MAX;
+    let mut said = vec![];
+    for arm in 0..arms {
+        out += &format!("        {} | {} => {{\n", 2 * arm, 2 * arm + 1);
+        let (mut of_all, mut of_n) = (no_limit, no_limit);
+        if r.below(3) != 0 {
+            of_all = r.below(50) + 1;
+            out += &format!("            if !under(xs, {of_all}) {{ return }}\n");
+        }
+        if r.below(3) != 0 {
+            of_n = r.below(50) + 1;
+            out += &format!("            if n >= {of_n} {{ return }}\n");
+        }
+        for _ in 0..r.below(3) {
+            out += &format!("            if k == {} {{ return }}\n", r.below(1000));
+        }
+        out += "        }\n";
+        said.extend([[of_all, of_n]; 2]);
+    }
+    let is_left = r.below(2) == 0;
+    out += if is_left { "        _ => {}\n    }\n" } else { "        _ => return\n    }\n" };
+    if is_left {
+        said.push([no_limit; 2]);
+    }
+    let mut possible: Vec<usize> = (0..said.len()).collect();
+    let mut asked = vec![];
+    for _ in 0..12 {
+        let one = r.below(2 * arms as u64) as usize;
+        let other = r.below(2 * arms as u64) as usize;
+        let (guard, of, is_exact): (String, Vec<usize>, bool) = match r.below(6) {
+            0 => (format!("what != {one}"), possible.iter().copied().filter(|w| *w != one).collect(), false),
+            1 | 2 => (format!("what == {one} || what == {other}"), possible.iter().copied().filter(|w| [one, other].contains(w)).collect(), true),
+            _ => (format!("what == {one}"), possible.iter().copied().filter(|w| *w == one).collect(), true),
+        };
+        let which = r.below(2) as usize;
+        let Some(holds) = of.iter().map(|w| said[*w][which]).max() else { continue };
+        let limit = if holds == no_limit { r.below(60) + 1 } else { (holds + r.below(4)).saturating_sub(1).max(1) };
+        let claim = if which == 0 { format!("forall i in 0..xs.len: xs[i] < {limit}") } else { format!("forall j in 0..9: n < {limit}") };
+        out += &format!("    if {guard} {{\n        assert {claim}\n        return\n    }}\n");
+        asked.push((out.lines().count() - 2, holds <= limit, is_exact));
+        possible.retain(|w| !of.contains(w));
+    }
+    (out + "}\n", asked)
+}
+
+#[test]
+fn behind_a_match_of_many_arms_is_known_what_the_arm_said_and_nothing_else() {
+    let (mut held, mut refused) = (0, 0);
+    for seed in given("PROVE_SEED", 0)..given("PROVE_SEED", 0) + given("PROVE_FUZZ", 24) {
+        let mut r = Rand(seed);
+        let arms = [4, 20, 45, 80][seed as usize % 4];
+        let (text, asked) = claims_behind_arms(&mut r, arms);
+        let (_, sm, diags) = proven("arms", &text);
+        let told: Vec<usize> = diags.iter().filter(|d| d.is_error()).map(|d| sm.loc(d.span.lo).unwrap().line as usize).collect();
+        for (line, is_true, is_exact) in asked {
+            let is_refused = told.contains(&line);
+            let claim = text.lines().nth(line - 1).unwrap();
+            assert!(is_true || is_refused, "seed {seed}, line {line}: `{claim}` is false and was proven\n{text}");
+            assert!(!is_true || !is_exact || !is_refused, "seed {seed}, line {line}: `{claim}` is true and was refused\n{text}");
+            (held, refused) = (held + !is_refused as usize, refused + is_refused as usize);
+        }
+    }
+    println!("{held} proven, {refused} refused");
+    assert!(held > 40 && refused > 40, "{held} proven, {refused} refused: the table says little");
+}

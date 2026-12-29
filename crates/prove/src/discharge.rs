@@ -137,6 +137,10 @@ const MOST_PARTS: usize = 64;
 const MOST_SIDES: usize = 4096;
 const JOINS_LOOKED_AT: usize = 64;
 const JOINS_IN_JOINS: usize = 32;
+const MOST_OF_A_SIDE: usize = 60;
+const MOST_IN_ARMS: usize = 200;
+const MOST_EITHER: usize = 2;
+const MOST_SAID_AT_ONCE: usize = 4;
 const SOLVER_CHECKS: u32 = 48;
 const MORE_FOR_MASKS: u64 = 10;
 const MOST_CASES: u32 = 5;
@@ -365,7 +369,7 @@ impl Engine {
             if o.ar.again(part) == Arena::TRUE || part != Arena::FALSE && tries.into_iter().any(|limits| matches!(self.prove(o, tree, loops, node, part, limits), Verdict::Unsat)) {
                 continue;
             }
-            let facts = self.known_at(o, tree, loops, node, 60);
+            let facts = self.known_at(o, tree, loops, node);
             let and_not_the_goal = [&facts[..], &[o.ar.not(part)]].concat();
             if tries.into_iter().any(|limits| matches!(self.solve(o, &and_not_the_goal, limits), Verdict::Unsat)) {
                 continue;
@@ -655,7 +659,7 @@ impl Engine {
         {
             return holds;
         }
-        let facts = self.known_at(o, tree, loops, node, 60);
+        let facts = self.known_at(o, tree, loops, node);
         let links = o.links_to(whole, &facts);
         self.put_beside(node, &links);
         let holds = self.quick.proves(&mut o.ar, whole) || matches!(self.prove(o, tree, loops, node, whole, Limits::WHOLE), Verdict::Unsat);
@@ -676,7 +680,7 @@ impl Engine {
         if !o.folded.is_used {
             return false;
         }
-        let facts = self.known_at(o, tree, loops, node, 60);
+        let facts = self.known_at(o, tree, loops, node);
         let links = o.links_within(part, &facts);
         self.put_beside(node, &links);
         !links.is_empty() && matches!(self.prove(o, tree, loops, node, part, limits), Verdict::Unsat)
@@ -704,8 +708,9 @@ impl Engine {
                     let goal = o.ar.replace(part, &names);
                     let alone = [&short[..], &[o.ar.not(goal)]].concat();
                     matches!(self.solve(o, &alone, Limits::BARE), Verdict::Unsat)
-                } || {
-                    let known = known.get_or_insert_with(|| self.known_at(o, tree, loops, node, 60).into_iter().filter(|f| !o.speaks_of_a_version(*f)).collect::<Vec<T>>());
+                } || self.holds_in_its_arms(o, tree, loops, node, part, Limits::BARE)
+                || {
+                    let known = known.get_or_insert_with(|| self.known_at(o, tree, loops, node).into_iter().filter(|f| !o.speaks_of_a_version(*f)).collect::<Vec<T>>());
                     let first = [&self.beside.1[..], &known[..], &[o.ar.not(part)]].concat();
                     matches!(self.solve(o, &first, Limits::BARE), Verdict::Unsat)
                 } || matches!(self.prove(o, tree, loops, node, part, Limits::PART), Verdict::Unsat);
@@ -766,11 +771,13 @@ impl Engine {
         verdict
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
-        let facts = self.known_at(o, tree, loops, node, 60);
         let not_goal = o.ar.not(goal);
+        if self.holds_in_its_arms(o, tree, loops, node, goal, limits) {
+            return Verdict::Unsat;
+        }
+        let facts = self.known_at(o, tree, loops, node);
         let verdict = self.recalled(o, &facts, not_goal, (limits, Among::TheRelevant), |s, o| {
-            let limit = if limits.conflicts > 1000 { 260 } else { 80 };
-            let mut facts = s.relevant(&o.ar, &facts, goal, limit);
+            let mut facts = s.relevant(&o.ar, &facts, goal, most_relevant(limits));
             facts.push(not_goal);
             s.search(o, &facts, limits)
         });
@@ -834,14 +841,62 @@ impl Engine {
         mended.into_iter().for_each(|m| m.extend(found));
         found.is_some()
     }
-    fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, joins: usize) -> Vec<T> {
+    fn holds_in_its_arms(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> bool {
+        let Some(facts) = self.known_in_the_arms(o, tree, loops, node, goal) else { return false };
+        let mut facts = self.relevant(&o.ar, &facts, goal, most_relevant(limits));
+        facts.push(o.ar.not(goal));
+        matches!(self.solve(o, &facts, limits), Verdict::Unsat)
+    }
+    fn known_in_the_arms(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T) -> Option<Vec<T>> {
+        let (mut path, mut at) = (vec![], node);
+        let mut is_cut = false;
+        while at != ROOT {
+            if matches!(tree.nodes[at as usize].kind, NodeKind::Join { .. }) {
+                let loses = all_said(&mut o.ar, tree, loops, at, JOINS_IN_JOINS, &mut vec![]).is_none();
+                is_cut |= loses;
+                path.push((at, loses));
+            } else {
+                path.push((at, false));
+            }
+            at = tree.nodes[at as usize].prev;
+        }
+        if !is_cut {
+            return None;
+        }
+        let mut facts = if node == self.beside.0 { self.beside.1.to_vec() } else { vec![] };
+        for (at, loses) in &path {
+            match tree.nodes[*at as usize].kind {
+                NodeKind::Fact(f) => facts.push(f),
+                NodeKind::Head(l) => facts.extend(&loops[l as usize].kept),
+                NodeKind::Join { .. } if !loses => joined(&mut o.ar, tree, loops, *at, MOST_OF_A_SIDE, &mut facts),
+                _ => {}
+            }
+        }
+        let mut said = Said::default();
+        said.when(&o.ar, goal, false);
+        facts.iter().for_each(|f| said.when(&o.ar, *f, true));
+        let mut arms = Arms { tree, loops, around: vec![], unless: vec![], found: vec![], is_met: false };
+        path.iter().filter(|x| x.1).for_each(|(at, _)| arms.follow(&mut o.ar, *at, &said, None));
+        if !arms.is_met {
+            let either: Vec<T> = said.either.iter().take(MOST_EITHER).flat_map(|e| o.ar.args(*e).to_vec()).collect();
+            for one in either {
+                let mut said = said.clone();
+                said.when(&o.ar, one, true);
+                path.iter().filter(|x| x.1).for_each(|(at, _)| arms.follow(&mut o.ar, *at, &said, None));
+            }
+        }
+        let skip = arms.found.len().saturating_sub(MOST_IN_ARMS);
+        let there: Vec<T> = arms.found[skip..].iter().map(|(f, unless)| arms.told(&mut o.ar, *f, *unless)).filter(|f| *f != Arena::TRUE).collect();
+        (!there.is_empty()).then(|| [there, facts].concat())
+    }
+    fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32) -> Vec<T> {
         let mut facts = if node == self.beside.0 { self.beside.1.to_vec() } else { vec![] };
         let mut at = node;
         while at != ROOT {
             match tree.nodes[at as usize].kind {
                 NodeKind::Fact(f) => facts.push(f),
                 NodeKind::Head(l) => facts.extend(&loops[l as usize].kept),
-                NodeKind::Join { .. } => joined(&mut o.ar, tree, loops, at, joins, &mut facts),
+                NodeKind::Join { .. } => joined(&mut o.ar, tree, loops, at, MOST_OF_A_SIDE, &mut facts),
                 NodeKind::Root => {}
             }
             at = tree.nodes[at as usize].prev;
@@ -849,7 +904,7 @@ impl Engine {
         facts
     }
     pub fn facts_at(&self, o: &mut Ops, g: &Ground, node: u32) -> Vec<T> {
-        self.known_at(o, &g.tree, &g.loops, node, 60)
+        self.known_at(o, &g.tree, &g.loops, node)
     }
     pub fn decide(&mut self, o: &mut Ops, g: &mut Ground, node: u32, goal: T) -> Verdict {
         if self.goto(o, &g.tree, &mut g.loops, node) || self.quick.proves(&mut o.ar, goal) {
@@ -1308,23 +1363,149 @@ fn unsettled(tree: &Tree, loops: &[Loop], join: u32) -> Option<usize> {
     })
 }
 
-fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, out: &mut Vec<T>) {
-    joined_within(ar, tree, loops, join, limit, JOINS_IN_JOINS, out)
+#[derive(Clone, Default)]
+struct Said {
+    known: FxHashMap<T, bool>,
+    numbers: FxHashMap<T, T>,
+    either: Vec<T>,
 }
-fn joined_within(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, deeper: usize, out: &mut Vec<T>) {
+impl Said {
+    fn when(&mut self, ar: &Arena, t: T, is: bool) {
+        self.known.insert(t, is);
+        match (ar.op(t), is) {
+            (Op::Not, _) => self.when(ar, ar.arg(t, 0), !is),
+            (Op::And, true) | (Op::Or, false) => ar.args(t).iter().for_each(|x| self.when(ar, *x, is)),
+            (Op::Or, true) if ar.args(t).len() <= MOST_SAID_AT_ONCE => self.either.push(t),
+            (Op::Eq, true) => {
+                if let Some((v, k)) = number_of(ar, t) {
+                    self.numbers.insert(v, k);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn decides(&self, ar: &Arena, t: T) -> Option<bool> {
+        if let Some(is) = self.known.get(&t) {
+            return Some(*is);
+        }
+        let whole = match ar.op(t) {
+            Op::Not => return self.decides(ar, ar.arg(t, 0)).map(|is| !is),
+            Op::Eq => return number_of(ar, t).and_then(|(v, k)| self.numbers.get(&v).map(|n| *n == k)),
+            Op::And => true,
+            Op::Or => false,
+            _ => return None,
+        };
+        let mut all = Some(whole);
+        for x in ar.args(t) {
+            match self.decides(ar, *x) {
+                Some(is) if is != whole => return Some(is),
+                Some(_) => {}
+                None => all = None,
+            }
+        }
+        all
+    }
+}
+fn number_of(ar: &Arena, eq: T) -> Option<(T, T)> {
+    let (a, b) = (ar.arg(eq, 0), ar.arg(eq, 1));
+    match (ar.as_int(a), ar.as_int(b)) {
+        (None, Some(_)) => Some((a, b)),
+        (Some(_), None) => Some((b, a)),
+        _ => None,
+    }
+}
+fn most_relevant(limits: Limits) -> usize {
+    if limits.conflicts > 1000 { 260 } else { 80 }
+}
+fn all_said(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, deeper: usize, around: &mut Vec<T>) -> Option<usize> {
+    let n = tree.nodes[join as usize];
+    let NodeKind::Join { cond, a, b } = n.kind else { return Some(0) };
+    let (not, mut all) = (ar.not(cond), 0);
+    for (given, end) in [(cond, a), (not, b)] {
+        around.push(given);
+        let (mut here, mut at) = (Some(0), end);
+        while at != n.prev && at != ROOT && here.is_some() {
+            let more = match tree.nodes[at as usize].kind {
+                NodeKind::Fact(f) => Some(!around.contains(&f) as usize),
+                NodeKind::Head(l) => Some(loops[l as usize].kept.len()),
+                NodeKind::Join { .. } if deeper == 0 => None,
+                NodeKind::Join { .. } => all_said(ar, tree, loops, at, deeper - 1, around),
+                NodeKind::Root => Some(0),
+            };
+            here = here.zip(more).map(|(x, y)| x + y).filter(|n| *n <= MOST_OF_A_SIDE);
+            at = tree.nodes[at as usize].prev;
+        }
+        around.pop();
+        all += here?;
+    }
+    Some(all)
+}
+
+struct Arms<'t> {
+    tree: &'t Tree,
+    loops: &'t [Loop],
+    around: Vec<T>,
+    unless: Vec<(T, Option<usize>)>,
+    found: Vec<(T, Option<usize>)>,
+    is_met: bool,
+}
+impl Arms<'_> {
+    fn follow(&mut self, ar: &mut Arena, join: u32, said: &Said, around: Option<usize>) {
+        let (tree, loops) = (self.tree, self.loops);
+        let n = tree.nodes[join as usize];
+        let NodeKind::Join { cond, a, b } = n.kind else { return };
+        let is = said.decides(ar, cond);
+        self.is_met |= is == Some(true);
+        for (end, holds) in [(a, true), (b, false)] {
+            if is == Some(!holds) {
+                continue;
+            }
+            let not = ar.not(cond);
+            let (given, unless) = if holds { (cond, not) } else { (not, cond) };
+            self.around.push(given);
+            self.unless.push((unless, around));
+            let here = Some(self.unless.len() - 1);
+            for id in tree.between(end, n.prev) {
+                match tree.nodes[id as usize].kind {
+                    NodeKind::Fact(f) if is.is_some() && !self.around.contains(&f) => self.found.push((f, here)),
+                    NodeKind::Head(l) if is.is_some() => self.found.extend(loops[l as usize].kept.iter().map(|f| (*f, here))),
+                    NodeKind::Join { .. } => self.follow(ar, id, said, here),
+                    _ => {}
+                }
+            }
+            self.around.pop();
+        }
+    }
+    fn told(&self, ar: &mut Arena, fact: T, mut around: Option<usize>) -> T {
+        let mut any = vec![fact];
+        while let Some(i) = around {
+            any.push(self.unless[i].0);
+            around = self.unless[i].1;
+        }
+        ar.or(&any)
+    }
+}
+
+fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, out: &mut Vec<T>) {
+    joined_within(ar, tree, loops, join, limit, JOINS_IN_JOINS, &mut vec![], out)
+}
+fn joined_within(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, deeper: usize, around: &mut Vec<T>, out: &mut Vec<T>) {
     let n = tree.nodes[join as usize];
     let NodeKind::Join { cond, a, b } = n.kind else { return };
     let not = ar.not(cond);
     for (given, end) in [(cond, a), (not, b)] {
         let mut list = vec![];
+        around.push(given);
         for id in tree.between(end, n.prev) {
             match tree.nodes[id as usize].kind {
+                NodeKind::Fact(f) if around.contains(&f) => {}
                 NodeKind::Fact(f) => list.push(f),
                 NodeKind::Head(l) => list.extend(&loops[l as usize].kept),
-                NodeKind::Join { .. } if deeper > 0 => joined_within(ar, tree, loops, id, limit, deeper - 1, &mut list),
+                NodeKind::Join { .. } if deeper > 0 => joined_within(ar, tree, loops, id, limit, deeper - 1, around, &mut list),
                 NodeKind::Join { .. } | NodeKind::Root => {}
             }
         }
+        around.pop();
         let skip = list.len().saturating_sub(limit);
         for f in &list[skip..] {
             let f = ar.implies(given, *f);
