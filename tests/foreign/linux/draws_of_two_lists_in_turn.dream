@@ -1,0 +1,53 @@
+use gpu.vulkan.{Buffer, Gpu, Pass}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Placed}
+
+@shader.vertex
+fn covering(c: Corner) -> Placed<f32> {
+    let to = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32]
+    Placed { at: [to.x * 4.0 - 1.0, to.y * 4.0 - 1.0, 0.5, 1.0], seen: 0.0 }
+}
+
+@shader.fragment
+fn toned(seen: f32, tones: [f32]) -> [f32; 4] { [tones[1] + seen, 0.0, 0.0, 1.0] }
+
+fn paint(mut pass: Pass, tones: Buffer<f32>)
+    needs Foreign
+{
+    pass.paint(covering.with(), toned.with(tones), 3)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let (one, two) = (gpu.texture(1, 1), gpu.texture(1, 1))
+    defer one.close()
+    defer two.close()
+    let a = gpu.buffer([0.0f32, 10.0 / 255.0])
+    let b = gpu.buffer([0.0f32, 20.0 / 255.0])
+    let c = gpu.buffer([0.0f32, 30.0 / 255.0])
+    let d = gpu.buffer([0.0f32, 40.0 / 255.0])
+    defer a.close()
+    defer b.close()
+    defer c.close()
+    defer d.close()
+    var first = gpu.begin().draw(one, Some([0.0; 4]))
+    var second = gpu.begin().draw(two, Some([0.0; 4]))
+    paint(mut first, a)
+    paint(mut second, c)
+    paint(mut first, a)
+    paint(mut first, b)
+    paint(mut second, c)
+    paint(mut second, d)
+    paint(mut first, a)
+    paint(mut second, c)
+    first.end().send()
+    second.end().send()
+    Out.println("{gpu.read_texture(one)[2]} {gpu.read_texture(two)[2]}")
+}

@@ -2155,6 +2155,7 @@ fn many_rows(count: usize, groups: usize, each: usize) -> (u32, u32)
 @sealed
 pub struct Points<S, G> {
     made: static fn() -> Shader
+    taken: usize
     places: [Place; 8]
     given: G
     seen: [S; 0] = []
@@ -2163,6 +2164,7 @@ pub struct Points<S, G> {
 @sealed
 pub struct Colors<S, G> {
     made: static fn() -> Shader
+    taken: usize
     places: [Place; 8]
     given: G
     seen: [S; 0] = []
@@ -2570,6 +2572,12 @@ comptime fn names(item: Item) -> (Code, Code, Code) {
     (Code.ident(name), Code.ident("{name}_given"), Code.ident("{name}_on_card"))
 }
 
+comptime fn taken(parts: [Part]) -> Code {
+    var count = 0
+    for p in parts { if p.is_picture || !p.place.is_empty() { count += 1 } }
+    Code.int(count)
+}
+
 comptime fn places(parts: [Part]) -> Code {
     var all: Vec<Code> = []
     for p in parts { if !p.is_picture && !p.place.is_empty() { all.push(p.place) } }
@@ -2885,7 +2893,7 @@ pub macro vertex(args: Tokens, item: Item) -> Item
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnPoints { made: picked, places: $(places(parts)), given: move given }
+                OwnPoints { made: picked, taken: $(taken(parts)), places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2941,7 +2949,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnColors { made: picked, places: $(places(parts)), given: move given }
+                OwnColors { made: picked, taken: $(taken(parts)), places: $(places(parts)), given: move given }
             }
         }
     }

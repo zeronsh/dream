@@ -603,6 +603,8 @@ struct Core {
     is_sent_back: bool = false
     orders: [VkMemoryBarrier2; SIDES] = [VkMemoryBarrier2 {}; SIDES]
     writes: [VkWriteDescriptorSet; AT_ONCE] = [VkWriteDescriptorSet {}; AT_ONCE]
+    written: u32 = 0
+    written_for: usize = 0
     images: [VkDescriptorImageInfo; AT_ONCE] = [VkDescriptorImageInfo {}; AT_ONCE]
     first_wait: Wait = Wait {}
     brought_wait: Wait = Wait {}
@@ -701,10 +703,15 @@ impl Given {
         if old.buffer.at == info.buffer.at && old.offset == info.offset && old.range == info.range {
             return false
         }
+        self.place(at, info, block)
+        true
+    }
+
+    @inline
+    fn place(mut self, at: usize, info: VkDescriptorBufferInfo, block: usize) {
         self.buffers[at] = info
         self.blocks[at] = block
         self.changed |= 1 << at as u32
-        true
     }
 
     @inline
@@ -755,16 +762,15 @@ struct Last {
     events: u64 = 0
     layout: VkPipelineLayout = VkPipelineLayout {}
     buffers: [u32; 2] = [0; 2]
-    places: [u32; 2] = [0; 2]
-    all: u32 = 0
     kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
     held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
 }
 
 impl Last {
-    fn learn(mut self, side: usize, shader: Shader, places: [Place; PLACES]) -> bool {
+    fn learn(mut self, side: usize, shader: Shader, count: usize, places: [Place; PLACES]) -> bool {
         let facts = shader.facts
         let (buffers, all) = (facts[3] as usize, shader.takes())
+        if all != count { return false }
         if facts[1] != 255 {
             if facts[0] != 1 { return false }
             self.pushes = true
@@ -778,8 +784,6 @@ impl Last {
             self.held[side][i] = places[i].first
         }
         self.buffers[side] = buffers as u32
-        self.places[side] = all as u32
-        self.all += all as u32
         true
     }
 }
@@ -4625,6 +4629,7 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
         VK_PIPELINE_BIND_POINT_GRAPHICS
     }
     let (list, layout) = (look(c).slots[slot].commands, look(c).layouts[given.layout].at)
+    change(c, |mut c| c.written_for = 0)
     var left = changed & ((1 << (SAMPLERS_FROM + if pushes { 3 } else { 0 }) as u32) - 1)
     var count = 0
     while left != 0 || count != 0 {
@@ -4749,8 +4754,22 @@ fn bind_again(c: usize, slot: usize, mut given: Given, is_work: bool)
     if !look(c).can.push_bindings || given.has != given.layout {
         return bind(c, slot, mut given, is_work)
     }
-    var (left, count) = (given.changed, 0)
+    let (all, of) = (given.changed, addr_of(given.buffers).address())
     given.changed = 0
+    if look(c).written != all || look(c).written_for != of { write_again(c, given, all) }
+    look(c).calls.vkCmdPushDescriptorSetKHR.call((
+        look(c).slots[slot].commands,
+        if is_work { VK_PIPELINE_BIND_POINT_COMPUTE } else { VK_PIPELINE_BIND_POINT_GRAPHICS },
+        look(c).layouts[given.layout].at,
+        0u32,
+        all.count_ones(),
+        slice_ptr(look(c).writes)
+    ))
+}
+
+@noinline
+fn write_again(c: usize, given: Given, all: u32) {
+    var (left, count) = (all, 0)
     while left != 0 {
         let i = left.trailing_zeros() as usize
         left &= left - 1
@@ -4789,14 +4808,10 @@ fn bind_again(c: usize, slot: usize, mut given: Given, is_work: bool)
         })
         count += 1
     }
-    look(c).calls.vkCmdPushDescriptorSetKHR.call((
-        look(c).slots[slot].commands,
-        if is_work { VK_PIPELINE_BIND_POINT_COMPUTE } else { VK_PIPELINE_BIND_POINT_GRAPHICS },
-        look(c).layouts[given.layout].at,
-        0u32,
-        count as u32,
-        slice_ptr(look(c).writes)
-    ))
+    change(c, |mut c| {
+        c.written = all
+        c.written_for = if all >> ROOMS as u32 == 0 { addr_of(given.buffers).address() } else { 0 }
+    })
 }
 
 fn give_watch(core: usize, slot: usize, mut given: Given, shader: Shader, at: usize, by: usize)
@@ -5535,31 +5550,47 @@ impl Pass {
         }
     }
 
-    fn takes(mut self, side: usize, places: [Place; PLACES]) -> bool
+    @inline
+    fn takes(mut self, side: usize, count: usize, places: [Place; PLACES]) -> bool
         needs Foreign
     {
-        let c = self.commands.gpu.core
-        let buffers = self.last.buffers[side] as usize
-        for i in 0..min(self.last.places[side] as usize, PLACES) {
+        for i in 0..count {
             let block = places[i].first
-            if self.last.held[side][i] == block { continue }
-            if i < buffers && self.last.kinds[side][i] == 0 { continue }
-            if !(places[i].holder is Card) { return false }
-            let b = block_at(block)
-            if b.core != c || b.asker != self.number || b.asked[side] != look(c).events {
+            if self.last.held[side][i] != block &&
+                !self.take(side, i, block, places[i].holder is Card)
+            {
                 return false
             }
-            if i < buffers {
-                let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
-                self.given.set_buffer(side * 4 + i, info, block)
-            } else {
-                let kind = self.last.kinds[side][i]
-                if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
-                self.given.set_image(side * 4 + i - buffers, block)
-            }
-            self.last.held[side][i] = block
         }
         true
+    }
+
+    @noinline
+    fn take(mut self, side: usize, i: usize, block: usize, is_on_card: bool) -> bool
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let buffers = self.last.buffers[side] as usize
+        let kind = self.last.kinds[side][i]
+        if i < buffers && kind == 0 { return true }
+        if is_on_card {
+            let b = block_at(block)
+            if b.core == c && b.asker == self.number && b.asked[side] == look(c).events {
+                if i < buffers {
+                    let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
+                    self.given.place(side * 4 + i, info, block)
+                    self.last.held[side][i] = block
+                    return true
+                }
+                if (kind == 1) == b.is_depth && (kind == 2) == b.is_whole {
+                    self.given.set_image(side * 4 + i - buffers, block)
+                    self.last.held[side][i] = block
+                    return true
+                }
+            }
+        }
+        change(c, |mut c| c.slots[slot].is_pushed = 0)
+        false
     }
 
     fn draw_again(mut self, pushed: usize, vertices: usize, copies: usize)
@@ -5603,8 +5634,7 @@ impl Pass {
         let (first, second) = (points.made_by(), colors.made_by())
         if size_of<F>() <= PUSHED / 2 &&
             size_of<F>() % 4 == 0 &&
-            self.is_like(first, second, how, points.given) &&
-            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+            self.is_like(first, second, how, points.given)
         {
             if self.last.pushes {
                 let (c, slot) = (self.commands.gpu.core, self.commands.slot)
@@ -5614,8 +5644,12 @@ impl Pass {
                     keep_words(mut known, PUSHED / 8, colors.given)
                 })
             }
-            few_enough(vertices, copies)
-            return self.draw_again(PUSHED / 2 + size_of<F>(), vertices, copies)
+            if self.takes(0, points.taken, points.places) &&
+                self.takes(1, colors.taken, colors.places)
+            {
+                few_enough(vertices, copies)
+                return self.draw_again(PUSHED / 2 + size_of<F>(), vertices, copies)
+            }
         }
         self.paint_new(points, colors, vertices, copies, shape, Look { blend, depth, culls })
     }
@@ -5655,8 +5689,8 @@ impl Pass {
             events: look(c).events,
             layout: look(c).layouts[0].at
         }
-        if last.learn(0, points.shader(), points.places) &&
-            last.learn(1, colors.shader(), colors.places)
+        if last.learn(0, points.shader(), points.taken, points.places) &&
+            last.learn(1, colors.shader(), colors.taken, colors.places)
         {
             self.last = last
         }
@@ -5683,17 +5717,17 @@ impl Pass {
         if vertices == 0 || copies == 0 { return }
         let how = told(Replace, Writes, shape, culls)
         let first = points.made_by()
-        if self.is_like(first, 0, how, points.given) &&
-            (self.last.all == 0 || self.takes(0, points.places))
-        {
+        if self.is_like(first, 0, how, points.given) {
             if self.last.pushes {
                 let (c, slot) = (self.commands.gpu.core, self.commands.slot)
                 change(c, |mut c| {
                     keep_words(mut c.slots[slot].pushed, 0, points.given)
                 })
             }
-            few_enough(vertices, copies)
-            return self.draw_again(size_of<G>(), vertices, copies)
+            if self.takes(0, points.taken, points.places) {
+                few_enough(vertices, copies)
+                return self.draw_again(size_of<G>(), vertices, copies)
+            }
         }
         self.paint_new_depth(points, vertices, copies, shape, culls)
     }
@@ -5722,7 +5756,7 @@ impl Pass {
             events: look(c).events,
             layout: look(c).layouts[0].at
         }
-        if last.learn(0, points.shader(), points.places) { self.last = last }
+        if last.learn(0, points.shader(), points.taken, points.places) { self.last = last }
         calls_of(self.commands.gpu.core).vkCmdDraw.call((
             self.commands.list(),
             vertices as u32,

@@ -589,17 +589,23 @@ struct Last {
     how: u32 = 0
     events: u64 = 0
     buffers: [u32; 2] = [0; 2]
-    places: [u32; 2] = [0; 2]
-    all: u32 = 0
     read: [u32; 2] = [0; 2]
     kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
     held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
 }
 
 impl Last {
-    fn learn(mut self, side: usize, shader: Shader, places: [Place; 8], size: usize) -> bool {
+    fn learn(
+        mut self,
+        side: usize,
+        shader: Shader,
+        count: usize,
+        places: [Place; 8],
+        size: usize
+    ) -> bool {
         let facts = shader.facts
         let (buffers, all) = (facts[3] as usize, shader.takes())
+        if all != count { return false }
         for i in 0..all {
             let kind = facts[PLACES_FROM + i]
             if i < buffers && kind != 0 && (kind != 1 || !(places[i].holder is Card)) {
@@ -609,8 +615,6 @@ impl Last {
             self.held[side][i] = places[i].first
         }
         self.buffers[side] = buffers as u32
-        self.places[side] = all as u32
-        self.all += all as u32
         if facts[1] != 255 { self.read[side] = shader.bytes_read(size) as u32 }
         true
     }
@@ -3087,7 +3091,8 @@ impl Pass {
         if vertices == 0 || copies == 0 { return }
         let how = told(blend, depth, shape, culls)
         if self.is_like(points.made_by(), colors.made_by(), how) &&
-            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+            self.takes(0, points.taken, points.places) &&
+            self.takes(1, colors.taken, colors.places)
         {
             self.tell(0, points.given)
             self.tell(1, colors.given)
@@ -3121,8 +3126,8 @@ impl Pass {
             how: told(blend, depth, shape, culls),
             events: look(self.commands.gpu.core).events
         }
-        let is_light = last.learn(0, first, points.places, size_of<G>()) &&
-            last.learn(1, second, colors.places, size_of<F>())
+        let is_light = last.learn(0, first, points.taken, points.places, size_of<G>()) &&
+            last.learn(1, second, colors.taken, colors.places, size_of<F>())
         self.last = if is_light { last } else { Last {} }
     }
 
@@ -3134,26 +3139,44 @@ impl Pass {
             self.last.events == look(self.commands.gpu.core).events
     }
 
-    fn takes(mut self, side: usize, places: [Place; 8]) -> bool
+    @inline
+    fn takes(mut self, side: usize, count: usize, places: [Place; 8]) -> bool
+        needs Foreign
+    {
+        for i in 0..count {
+            let resource = places[i].first
+            if self.last.held[side][i] != resource &&
+                !self.take(side, i, resource, places[i].owner, places[i].holder is Card)
+            {
+                return false
+            }
+        }
+        true
+    }
+
+    @noinline
+    fn take(
+        mut self,
+        side: usize,
+        i: usize,
+        resource: usize,
+        owner: usize,
+        is_on_card: bool
+    ) -> bool
         needs Foreign
     {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
-        let buffers = self.last.buffers[side] as usize
-        for i in 0..min(self.last.places[side] as usize, PLACES) {
-            let resource = places[i].first
-            if self.last.held[side][i] == resource { continue }
-            if i >= buffers { return false }
-            if self.last.kinds[side][i] == 0 { continue }
-            if !(places[i].holder is Card) { return false }
-            belongs(places[i].owner, c)
-            turn(c, slot, resource, SEEN, 0)
-            dx.graphics_command_list_set_graphics_root_shader_resource_view(
-                self.commands.list(),
-                (side * DRAWN_PLACES + i) as u32,
-                dx.resource_get_gpu_virtual_address(resource)
-            )
-            self.last.held[side][i] = resource
-        }
+        if i >= self.last.buffers[side] as usize { return false }
+        if self.last.kinds[side][i] == 0 { return true }
+        if !is_on_card { return false }
+        belongs(owner, c)
+        turn(c, slot, resource, SEEN, 0)
+        dx.graphics_command_list_set_graphics_root_shader_resource_view(
+            self.commands.list(),
+            (side * DRAWN_PLACES + i) as u32,
+            dx.resource_get_gpu_virtual_address(resource)
+        )
+        self.last.held[side][i] = resource
         true
     }
 
@@ -3258,9 +3281,7 @@ impl Pass {
     {
         if vertices == 0 || copies == 0 { return }
         let how = told(Replace, Writes, shape, culls)
-        if self.is_like(points.made_by(), 0, how) &&
-            (self.last.all == 0 || self.takes(0, points.places))
-        {
+        if self.is_like(points.made_by(), 0, how) && self.takes(0, points.taken, points.places) {
             self.tell(0, points.given)
             few_enough(vertices, copies)
             return self.draw_again(vertices, copies)
@@ -3289,7 +3310,7 @@ impl Pass {
             how: told(Replace, Writes, shape, culls),
             events: look(self.commands.gpu.core).events
         }
-        let is_light = last.learn(0, first, points.places, size_of<G>())
+        let is_light = last.learn(0, first, points.taken, points.places, size_of<G>())
         self.last = if is_light { last } else { Last {} }
     }
 

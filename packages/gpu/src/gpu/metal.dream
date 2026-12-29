@@ -315,8 +315,6 @@ struct Last {
     how: u32 = 0
     events: u64 = 0
     buffers: [u32; 2] = [0; 2]
-    places: [u32; 2] = [0; 2]
-    all: u32 = 0
     values: [u32; 2] = [0; 2]
     read: [u32; 2] = [0; 2]
     kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
@@ -324,9 +322,17 @@ struct Last {
 }
 
 impl Last {
-    fn learn(mut self, side: usize, shader: Shader, places: [Place; PLACES], size: usize) -> bool {
+    fn learn(
+        mut self,
+        side: usize,
+        shader: Shader,
+        count: usize,
+        places: [Place; PLACES],
+        size: usize
+    ) -> bool {
         let facts = shader.facts
         let (buffers, all) = (facts[3] as usize, shader.takes())
+        if all != count { return false }
         for i in 0..all {
             let kind = facts[PLACES_FROM + i]
             if i < buffers && kind != 0 && !(places[i].holder is Card) { return false }
@@ -334,8 +340,6 @@ impl Last {
             self.held[side][i] = places[i].first
         }
         self.buffers[side] = buffers as u32
-        self.places[side] = all as u32
-        self.all += all as u32
         if facts[1] != 255 {
             self.values[side] = facts[1] as u32
             self.read[side] = shader.bytes_read(size) as u32
@@ -2205,34 +2209,46 @@ impl Pass {
             self.last.events == look(self.commands.gpu.core).events
     }
 
-    fn takes(mut self, side: usize, places: [Place; PLACES]) -> bool
+    @inline
+    fn takes(mut self, side: usize, count: usize, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        for i in 0..count {
+            let block = places[i].first
+            if self.last.held[side][i] != block &&
+                !self.take(side, i, block, places[i].holder is Card)
+            {
+                return false
+            }
+        }
+        true
+    }
+
+    @noinline
+    fn take(mut self, side: usize, i: usize, block: usize, is_on_card: bool) -> bool
         needs Foreign
     {
         let buffers = self.last.buffers[side] as usize
-        for i in 0..min(self.last.places[side] as usize, PLACES) {
-            let block = places[i].first
-            if self.last.held[side][i] == block { continue }
-            let kind = self.last.kinds[side][i]
-            if i < buffers && kind == 0 { continue }
-            if !(places[i].holder is Card) { return false }
-            let b = block_at(block)
-            if i < buffers {
-                let at = side * 4 + i
-                let own = object<MTLBuffer>(self.shown(block))
-                self.set.places[side * SIDE + at] = b.object
-                self.set_buffer(side, own, 0, at)
+        let kind = self.last.kinds[side][i]
+        if i < buffers && kind == 0 { return true }
+        if !is_on_card { return false }
+        let b = block_at(block)
+        if i < buffers {
+            let at = side * 4 + i
+            let own = object<MTLBuffer>(self.shown(block))
+            self.set.places[side * SIDE + at] = b.object
+            self.set_buffer(side, own, 0, at)
+        } else {
+            if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
+            self.set.places[side * SIDE + PICTURES + 8 + side * 4 + i - buffers] = b.object
+            let texture = object<MTLTexture>(self.shown(block))
+            if side == 0 {
+                self.encoder.setVertexTexture(texture, 8 + i - buffers)
             } else {
-                if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
-                self.set.places[side * SIDE + PICTURES + 8 + side * 4 + i - buffers] = b.object
-                let texture = object<MTLTexture>(self.shown(block))
-                if side == 0 {
-                    self.encoder.setVertexTexture(texture, 8 + i - buffers)
-                } else {
-                    self.encoder.setFragmentTexture(texture, 12 + i - buffers)
-                }
+                self.encoder.setFragmentTexture(texture, 12 + i - buffers)
             }
-            self.last.held[side][i] = block
         }
+        self.last.held[side][i] = block
         true
     }
 
@@ -2364,7 +2380,8 @@ impl Pass {
         if vertices == 0 || copies == 0 { return }
         let how = told(blend, depth, shape, culls)
         if self.is_like(points.made_by(), colors.made_by(), how) &&
-            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+            self.takes(0, points.taken, points.places) &&
+            self.takes(1, colors.taken, colors.places)
         {
             self.tell(0, points.given)
             self.tell(1, colors.given)
@@ -2398,8 +2415,8 @@ impl Pass {
             how: told(blend, depth, shape, culls),
             events: look(self.commands.gpu.core).events
         }
-        let is_light = last.learn(0, first, points.places, size_of<G>()) &&
-            last.learn(1, second, colors.places, size_of<F>())
+        let is_light = last.learn(0, first, points.taken, points.places, size_of<G>()) &&
+            last.learn(1, second, colors.taken, colors.places, size_of<F>())
         self.last = if is_light { last } else { Last {} }
         self.go(kind_of(shape), vertices, copies)
     }
@@ -2417,9 +2434,7 @@ impl Pass {
     {
         if vertices == 0 || copies == 0 { return }
         let how = told(Replace, Writes, shape, culls)
-        if self.is_like(points.made_by(), 0, how) &&
-            (self.last.all == 0 || self.takes(0, points.places))
-        {
+        if self.is_like(points.made_by(), 0, how) && self.takes(0, points.taken, points.places) {
             self.tell(0, points.given)
             return self.go(kind_of(shape), vertices, copies)
         }
@@ -2446,7 +2461,7 @@ impl Pass {
             how: told(Replace, Writes, shape, culls),
             events: look(self.commands.gpu.core).events
         }
-        let is_light = last.learn(0, first, points.places, size_of<G>())
+        let is_light = last.learn(0, first, points.taken, points.places, size_of<G>())
         self.last = if is_light { last } else { Last {} }
         self.go(kind_of(shape), vertices, copies)
     }
