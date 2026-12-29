@@ -1,0 +1,565 @@
+@ordered
+struct Mark { place: [f32; 2], tone: u32, deep: f32, next: u32, wide: f32 }
+
+struct Listed { wide: u32, high: u32, all: [u32] }
+
+struct Counted { wide: u32, high: u32, all: [[u32; 4]] }
+
+struct Shade { colors: [[f32; 4]; 4], words: [[u32; 4]; 4], far: f32? }
+
+struct Layer { format: Format, colors: Vec<[f32; 4]>, words: Vec<[u32; 4]> }
+
+struct Sheet {
+    wide: usize
+    high: usize
+    layers: Vec<Layer>
+    has_far: bool
+    far: Vec<f32>
+    room: Vec<f32>
+    doubt: Vec<u8>
+    area: [usize; 4]
+    shaded: usize = 0
+    is_far: bool = false
+    is_lost: bool = false
+}
+
+struct How {
+    vertices: usize
+    copies: usize
+    shape: Shape
+    blend: Blend
+    depth: card.Depth
+    culls: bool
+}
+
+struct Deeps { wide: u32, high: u32, all: [f32] }
+
+const UNKNOWN: u8 = 255
+
+const NO_SHADE: Shade = Shade { colors: [[0.0; 4]; 4], words: [[0; 4]; 4], far: None }
+
+fn only(a: u32, is_there: bool) -> u32? { if is_there { Some(a) } else { None } }
+
+fn packed(c: [f32; 4]) -> u32 {
+    let level = |x: f32| (x.min(1.0) * 255.0 + 0.5) as u32
+    level(c[0]) | level(c[1]) << 8 | level(c[2]) << 16 | level(c[3]) << 24
+}
+
+fn text(p: Picture, x: u32, y: u32) -> u32 { packed(p.texel(x, y)) }
+
+fn near(p: Picture, x: u32, y: u32) -> u32 {
+    let size = p.size()
+    packed(p.sample_nearest([(x as f32 + 0.5) / size[0] as f32, (y as f32 + 0.5) / size[1] as f32]))
+}
+
+@inline
+fn around(p: Picture, x: u32, y: u32, part: u32) -> u32 {
+    let size = p.size()
+    packed(p.gather([(x + 1) as f32 / size[0] as f32, (y + 1) as f32 / size[1] as f32], part))
+}
+
+fn size(p: Picture) -> u32 {
+    let s = p.size()
+    s[0] * 100 + s[1]
+}
+
+fn whole(n: Numbers, x: u32, y: u32, part: u32) -> u32 { n.texel(x, y)[part as usize] }
+
+fn wholes(n: Numbers, x: u32, y: u32) -> u32 {
+    let size = n.size()
+    let g = n.gather([(x + 1) as f32 / size[0] as f32, (y + 1) as f32 / size[1] as f32], 0)
+    g[0] ^ g[1] *% 3 ^ g[2] *% 5 ^ g[3] *% 7
+}
+
+fn text_here(p: Listed, x: u32, y: u32) -> u32 {
+    if x < p.wide && y < p.high { p.all[(y * p.wide + x) as usize] } else { 0 }
+}
+
+fn near_here(p: Listed, x: u32, y: u32) -> u32 {
+    text_here(p, x.min(p.wide - 1), y.min(p.high - 1))
+}
+
+fn around_here(p: Listed, x: u32, y: u32, part: u32) -> u32 {
+    let of = |x: u32, y: u32| near_here(p, x, y) >> part * 8 & 255
+    of(x, y + 1) | of(x + 1, y + 1) << 8 | of(x + 1, y) << 16 | of(x, y) << 24
+}
+
+fn size_here(p: Listed) -> u32 { p.wide * 100 + p.high }
+
+fn deep(p: Shadow, x: u32, y: u32) -> u32 { p.texel(x, y).to_bits() }
+
+fn deep_here(p: Deeps, x: u32, y: u32) -> u32 {
+    if x < p.wide && y < p.high { p.all[(y * p.wide + x) as usize].to_bits() } else { 0 }
+}
+
+fn nearer(p: Shadow, x: u32, y: u32, than: u32) -> u32 {
+    let size = p.size()
+    let at = [
+        ((x % size[0]) as f32 + 0.5) / size[0] as f32,
+        ((y % size[1]) as f32 + 0.5) / size[1] as f32
+    ]
+    if p.compare(at, than as f32 / 64.0 + 0.0078125) > 0.5 { 1 } else { 0 }
+}
+
+fn nearer_here(p: Deeps, x: u32, y: u32, than: u32) -> u32 {
+    let far = p.all[(y % p.high * p.wide + x % p.wide) as usize]
+    if than as f32 / 64.0 + 0.0078125 <= far { 1 } else { 0 }
+}
+
+fn all_whole(n: Counted, x: u32, y: u32) -> [u32; 4] {
+    if x < n.wide && y < n.high { n.all[(y * n.wide + x) as usize] } else { [0; 4] }
+}
+
+fn whole_here(n: Counted, x: u32, y: u32, part: u32) -> u32 { all_whole(n, x, y)[part as usize] }
+
+fn wholes_here(n: Counted, x: u32, y: u32) -> u32 {
+    let of = |x: u32, y: u32| all_whole(n, x.min(n.wide - 1), y.min(n.high - 1))[0]
+    of(x, y + 1) ^ of(x + 1, y + 1) *% 3 ^ of(x + 1, y) *% 5 ^ of(x, y) *% 7
+}
+
+fn random(x: u32) -> u32 {
+    let a = (x ^ x >> 16) *% 73244475
+    let b = (a ^ a >> 16) *% 73244475
+    b ^ b >> 16
+}
+
+fn tone(h: u32) -> [f32; 4] {
+    [
+        (h & 255) as f32 / 255.0,
+        (h >> 8 & 255) as f32 / 255.0,
+        (h >> 16 & 255) as f32 / 255.0,
+        (h >> 24) as f32 / 255.0
+    ]
+}
+
+fn hues(h: u32) -> [f32; 3] { tone(h).rgb }
+
+fn words(h: u32) -> [u32; 4] { [h, h *% 2654435769, h >> 7, u32.MAX - h] }
+
+fn eighths(h: u32) -> f32 { (h % 200) as f32 * 0.25 - 24.875 }
+
+fn steps(x: f32) -> u32 { ((x + 64.0) * 4.0) as u32 }
+
+fn is_near_a_step(x: f64) -> bool {
+    let y = (x + 64.0) * 4.0
+    (y - y.round()).abs() < 0.004
+}
+
+fn seen_at(p: [f32; 4], size: [f32; 2]) -> [f32; 4] {
+    [(p.x / size.x * 2.0 - 1.0) * p.w, (1.0 - p.y / size.y * 2.0) * p.w, p.z * p.w, p.w]
+}
+
+fn random_place(h: u32, size: [f32; 2]) -> [f32; 4] {
+    let x = (h % ((size.x as u32 + 8) * 16)) as f32 / 16.0 - 4.0
+    let y = (h / 1024 % ((size.y as u32 + 8) * 16)) as f32 / 16.0 - 4.0
+    [x, y, (h >> 26) as f32 / 64.0, [1.0, 1.0, 2.0, 0.5][(h >> 9 & 3) as usize]]
+}
+
+fn numbers_of(seed: u32, count: usize) -> Vec<u32>
+    needs Alloc
+{
+    var all: Vec<u32> = []
+    for i in 0..count { all.push(random(seed *% 7919 +% i as u32)) }
+    all
+}
+
+fn places_of(seed: u32, count: usize, size: [f32; 2]) -> Vec<[f32; 4]>
+    needs Alloc
+{
+    var all: Vec<[f32; 4]> = []
+    for i in 0..count {
+        var place = random_place(random(seed *% 104729 +% i as u32), size)
+        if seed % 3 == 0 { place.w = 1.0 }
+        if seed % 4 == 1 { place.z = (random(seed) % 65) as f32 / 64.0 }
+        all.push(place)
+    }
+    all
+}
+
+fn grid_of(seed: u32, count: usize, size: [f32; 2]) -> Vec<[f32; 4]>
+    needs Alloc
+{
+    var all: Vec<[f32; 4]> = []
+    for i in 0..count {
+        let (x, y) = ((i % 4) as f32 / 3.0, (i / 4) as f32 / 3.0)
+        let bent = (random(seed +% i as u32) % 33) as f32 / 16.0 - 1.0
+        all.push([(x * size.x).round() + bent, (y * size.y).round() - bent, x * 0.5 + 0.25, 1.0])
+    }
+    all
+}
+
+fn marks_of(seed: u32, count: usize) -> Vec<Mark>
+    needs Alloc
+{
+    var all: Vec<Mark> = []
+    for i in 0..count {
+        let h = random(seed *% 31337 +% i as u32)
+        all.push(Mark {
+            place: [(h % 41) as f32 - 4.0, (h / 64 % 41) as f32 - 4.0],
+            tone: h,
+            deep: (h >> 26) as f32 / 64.0,
+            next: h / 4096 % count as u32,
+            wide: [1.0, 2.0, 4.0, 1.0][(h >> 10 & 3) as usize]
+        })
+    }
+    all
+}
+
+fn bytes_of(all: [u32]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for x in all {
+        out.extend((x & 0xff00ff00 | x >> 16 & 255 | (x & 255) << 16).to_le_bytes())
+    }
+    out
+}
+
+fn sheet_of(wide: usize, high: usize, formats: [Format], has_far: bool) -> Sheet
+    needs Alloc
+{
+    var layers: Vec<Layer> = []
+    for format in formats {
+        layers.push(Layer { format, colors: [[0.0; 4]; wide * high], words: [[0; 4]; wide * high] })
+    }
+    Sheet {
+        wide,
+        high,
+        layers: move layers,
+        has_far,
+        far: [1.0; wide * high],
+        room: [0.0; wide * high],
+        doubt: [0; wide * high],
+        area: [0, 0, wide, high]
+    }
+}
+
+fn is_whole(format: Format) -> bool { format == Number || format == Format.Numbers }
+
+fn is_level(format: Format) -> bool { format == Color || format == Coverage }
+
+fn as_kept(format: Format, c: [f32; 4]) -> [f32; 4] {
+    match format {
+        Color => c.map(|x| (x.max(0.0).min(1.0) * 255.0).round() / 255.0)
+        Coverage => [(c[0].max(0.0).min(1.0) * 255.0).round() / 255.0, 0.0, 0.0, 0.0]
+        _ => c
+    }
+}
+
+fn begin(mut s: Sheet, clear: [f64; 4]?, clear_far: f64?) {
+    s.area = [0, 0, s.wide, s.high]
+    if clear is Some(c) {
+        for mut l in mut s.layers {
+            let format = l.format
+            for mut x in mut l.colors { x = as_kept(format, c.map(|v| v as f32)) }
+            for mut x in mut l.words { x = c.map(|v| v as u32) }
+        }
+    }
+    if clear_far is Some(d) {
+        for mut x in mut s.far { x = d as f32 }
+        for mut x in mut s.room { x = 0.0 }
+    }
+}
+
+fn mixed(from: [f32; 4], to: [f32; 4], blend: Blend) -> [f32; 4] {
+    let of = match blend {
+        Over | Blend.Add => from[3]
+        _ => 1.0
+    }
+    let kept = match blend {
+        Replace => 0.0
+        Blend.Add => 1.0
+        _ => 1.0 - from[3]
+    }
+    [
+        from[0] * of + to[0] * kept,
+        from[1] * of + to[1] * kept,
+        from[2] * of + to[2] * kept,
+        from[3] + to[3] * kept
+    ]
+}
+
+fn put(mut s: Sheet, at: usize, shade: Shade, blend: Blend) {
+    var is_mixed = false
+    for i in 0..s.layers.len {
+        let l = mut s.layers[i]
+        if is_whole(l.format) {
+            l.words[at] = shade.words[i]
+            continue
+        }
+        let how = if l.format == Exact { Blend.Replace } else { blend }
+        is_mixed |= how != Blend.Replace
+        let from = if is_level(l.format) {
+            shade.colors[i].map(|x| x.max(0.0).min(1.0))
+        } else {
+            shade.colors[i]
+        }
+        l.colors[at] = as_kept(l.format, mixed(from, l.colors[at], how))
+    }
+    if s.doubt[at] != UNKNOWN || !is_mixed && blend == Blend.Replace {
+        s.doubt[at] = if is_mixed {
+            min(s.doubt[at] + 1, 250)
+        } else if blend == Blend.Replace {
+            0
+        } else {
+            s.doubt[at]
+        }
+    }
+}
+
+struct Spot { x: i64, y: i64, z: f64, w: f64 }
+
+fn on_sheet(at: [f32; 4], s: Sheet) -> Spot {
+    let w = at.w as f64
+    let x = (at.x as f64 / w + 1.0) * 0.5 * s.wide as f64
+    let y = (1.0 - at.y as f64 / w) * 0.5 * s.high as f64
+    Spot { x: (x * 256.0).round() as i64, y: (y * 256.0).round() as i64, z: at.z as f64 / w, w }
+}
+
+fn side(a: Spot, b: Spot, x: i64, y: i64) -> i64 {
+    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+}
+
+fn length_of(a: Spot, b: Spot) -> f64 {
+    let (x, y) = ((b.x - a.x) as f64, (b.y - a.y) as f64)
+    (x * x + y * y).sqrt()
+}
+
+fn draw_here<S>(
+    mut s: Sheet,
+    how: How,
+    vertex: fn(Corner) -> Placed<S>,
+    between: fn(S, S, S, [f64; 3]) -> (S, bool),
+    fragment: fn(S, Pixel) -> Shade?
+) {
+    let triangles = if how.shape == Strip { how.vertices.max(2) - 2 } else { how.vertices / 3 }
+    for copy in 0..copies_of(how) {
+        for t in 0..triangles {
+            let first = if how.shape == Strip { t } else { t * 3 }
+            let turn = if how.shape == Strip { t % 2 } else { 0 }
+            let of = |k: usize| vertex(Corner { vertex: k as u32, instance: copy as u32 })
+            fill(
+                mut s,
+                how,
+                [of(first), of(first + 1 + turn), of(first + 2 - turn)],
+                between,
+                fragment
+            )
+        }
+    }
+}
+
+fn copies_of(how: How) -> usize { how.copies }
+
+fn fill<S>(
+    mut s: Sheet,
+    how: How,
+    three: [Placed<S>; 3],
+    between: fn(S, S, S, [f64; 3]) -> (S, bool),
+    fragment: fn(S, Pixel) -> Shade?
+) {
+    let (a, b, c) = (on_sheet(three[0].at, s), on_sheet(three[1].at, s), on_sheet(three[2].at, s))
+    let turned = side(a, b, c.x, c.y)
+    let is_front = turned < 0
+    if turned == 0 || how.culls && !is_front { return }
+    let is_level = a.z == b.z && b.z == c.z
+    if is_level && (a.z < 0.0 || a.z > 1.0) { return }
+    let whole = turned.abs() as f64
+    let long = [length_of(b, c), length_of(c, a), length_of(a, b)]
+    let steep = (a.z - b.z).abs() + (b.z - c.z).abs() + (c.z - a.z).abs()
+    let room = (0.00001 + steep * long[0].max(long[1]).max(long[2]) * 256.0 / whole * 0.0002) as f32
+    for y in s.area[1]..s.area[1] + s.area[3] {
+        for x in s.area[0]..s.area[0] + s.area[2] {
+            let (px, py) = (x as i64 * 256 + 128, y as i64 * 256 + 128)
+            let (of_a, of_b, of_c) = if is_front {
+                (side(c, b, px, py), side(a, c, px, py), side(b, a, px, py))
+            } else {
+                (side(b, c, px, py), side(c, a, px, py), side(a, b, px, py))
+            }
+            let away = [of_a as f64 / long[0], of_b as f64 / long[1], of_c as f64 / long[2]]
+            let least = away[0].min(away[1]).min(away[2])
+            if least <= -2.0 { continue }
+            let part = [of_a as f64 / whole, of_b as f64 / whole, of_c as f64 / whole]
+            let deep = if is_level { a.z } else { part[0] * a.z + part[1] * b.z + part[2] * c.z }
+            let at = y * s.wide + x
+            if s.doubt[at] == UNKNOWN && (s.has_far || how.blend != Blend.Replace) { continue }
+            let bent = [part[0] / a.w, part[1] / b.w, part[2] / c.w]
+            let sum = bent[0] + bent[1] + bent[2]
+            let (seen, is_unsure) =
+                between(three[0].seen, three[1].seen, three[2].seen, bent.map(|p| p / sum))
+            s.shaded += 1
+            if is_unsure || least < 2.0 {
+                s.doubt[at] = UNKNOWN
+                continue
+            }
+            let pixel = Pixel { x: x as f32 + 0.5, y: y as f32 + 0.5, is_front }
+            let Some(shade) = fragment(seen, pixel) else { continue }
+            let far = shade.far.or(deep as f32)
+            if s.has_far && how.depth != Ignores {
+                let is_exact = is_level && a.w == b.w && b.w == c.w || shade.far is Some(_)
+                let room = if is_exact { 0.0 } else { room }
+                if (far - s.far[at]).abs() < room + s.room[at] {
+                    s.doubt[at] = UNKNOWN
+                    continue
+                }
+                if !(far < s.far[at]) { continue }
+                if how.depth == Writes {
+                    s.far[at] = far
+                    s.room[at] = room
+                }
+            }
+            if s.is_far { continue }
+            put(mut s, at, shade, how.blend)
+        }
+    }
+}
+
+fn part_of(bytes: [u8], at: usize) -> u32 {
+    u32.from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn halved(bytes: [u8], at: usize) -> f32 {
+    let h = bytes[at] as u32 | (bytes[at + 1] as u32) << 8
+    let (deep, rest) = (h >> 10 & 31, h & 1023)
+    let size = if deep == 0 {
+        rest as f32 / 16777216.0
+    } else {
+        f32.from_bits((deep + 112) << 23 | rest << 13)
+    }
+    if h >> 15 == 1 { -size } else { size }
+}
+
+fn is_like(format: Format, a: [f32; 4], b: [f32; 4], doubt: u8) -> bool {
+    let room = match format {
+        Color | Coverage => (doubt as f32 * 1.01 + 0.1) / 255.0
+        Wide => (doubt as f32 + 1.0) / 500.0
+        _ => 0.0
+    }
+    for k in 0..4usize { if !((a[k] - b[k]).abs() <= room * a[k].abs().max(1.0)) { return false } }
+    true
+}
+
+fn color_in(format: Format, bytes: [u8], at: usize) -> [f32; 4] {
+    match format {
+        Coverage => [bytes[at] as f32 / 255.0, 0.0, 0.0, 0.0]
+        Wide => [
+            halved(bytes, at * 8),
+            halved(bytes, at * 8 + 2),
+            halved(bytes, at * 8 + 4),
+            halved(bytes, at * 8 + 6)
+        ]
+        Exact => [
+            f32.from_bits(part_of(bytes, at * 16)),
+            f32.from_bits(part_of(bytes, at * 16 + 4)),
+            f32.from_bits(part_of(bytes, at * 16 + 8)),
+            f32.from_bits(part_of(bytes, at * 16 + 12))
+        ]
+        _ => {
+            let b = bytes[at * 4..at * 4 + 4].iter().map(|x| x as f32 / 255.0)
+            var c = [0.0f32; 4]
+            for (i, x) in b.enumerate() { c[i] = x }
+            [c[2], c[1], c[0], c[3]]
+        }
+    }
+}
+
+fn compare_layer(mut s: Sheet, i: usize, bytes: [u8], what: str) -> usize
+    needs Out
+{
+    var wrong = 0usize
+    let format = s.layers[i].format
+    for at in 0..s.wide * s.high {
+        if is_whole(format) {
+            let is_one = format == Number
+            var there = [0u32; 4]
+            for k in 0..4usize {
+                there[k] = if !is_one {
+                    part_of(bytes, at * 16 + k * 4)
+                } else if k == 0 {
+                    part_of(bytes, at * 4)
+                } else {
+                    0
+                }
+            }
+            let own = s.layers[i].words[at]
+            let own = if is_one { [own[0], 0, 0, 0] } else { own }
+            if !is_unknown(s, at) && there != own {
+                wrong += 1
+                if wrong == 1 {
+                    Out.println("{what}: {at % s.wide}, {at / s.wide} is {there[..]:?} on the card, {own[..]:?} here")
+                }
+            }
+            s.layers[i].words[at] = there
+        } else {
+            let (there, own) = (color_in(format, bytes, at), s.layers[i].colors[at])
+            if !is_unknown(s, at) && !is_like(format, own, there, s.doubt[at]) {
+                wrong += 1
+                if wrong == 1 {
+                    Out.println("{what}: {at % s.wide}, {at / s.wide} is {there[..]:?} on the card, {own[..]:?} here, {s.doubt[at]} blended")
+                }
+            }
+            s.layers[i].colors[at] = there
+        }
+    }
+    if wrong > 0 { Out.println("{what}: {wrong} of {s.wide * s.high} pixels are wrong") }
+    wrong
+}
+
+fn compare_far(mut s: Sheet, bytes: [u8], what: str) -> usize
+    needs Out
+{
+    var wrong = 0usize
+    for at in 0..s.wide * s.high {
+        let (there, own) = (f32.from_bits(part_of(bytes, at * 4)), s.far[at])
+        if !is_unknown(s, at) && !((there - own).abs() < 0.00001 + s.room[at]) {
+            wrong += 1
+            if wrong == 1 {
+                Out.println("{what}: {at % s.wide}, {at / s.wide} is {there} deep on the card, {own} here")
+            }
+        }
+        s.far[at] = there
+        s.room[at] = 0.0
+    }
+    wrong
+}
+
+fn is_unknown(s: Sheet, at: usize) -> bool { s.is_lost || s.doubt[at] == UNKNOWN }
+
+fn unknown_in(s: Sheet) -> usize { (0..s.doubt.len).filter(|at| is_unknown(s, at)).count() }
+
+fn settle(mut s: Sheet) {
+    s.is_lost = false
+    for mut d in mut s.doubt { d = 0 }
+}
+
+fn as_listed(l: Layer) -> Vec<u32>
+    needs Alloc
+{
+    var all: Vec<u32> = []
+    for c in l.colors {
+        all.push(packed(if l.format == Coverage { [c[0], 0.0, 0.0, 1.0] } else { c }))
+    }
+    all
+}
+
+fn as_counted(l: Layer) -> Vec<[u32; 4]>
+    needs Alloc
+{
+    var all: Vec<[u32; 4]> = []
+    for w in l.words { all.push(if l.format == Number { [w[0], 0, 0, 1] } else { w }) }
+    all
+}
+
+fn bytes_of_words(all: [[u32; 4]]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for w in all { for x in w { out.extend(x.to_le_bytes()) } }
+    out
+}
+
+@shader.kernel(64)
+fn stirred(mut here: u32, by: u32) { here = random(here +% by) }
+
+@shader.kernel(64)
+fn shifted(mut here: [f32; 4], by: f32) { here.x += by }

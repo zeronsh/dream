@@ -8,9 +8,9 @@ pub enum Place {
     Page,
 }
 
-struct Maker<'d> {
-    dice: &'d mut Dice,
-    text: String,
+pub struct Maker<'d> {
+    pub dice: &'d mut Dice,
+    pub text: String,
     depth: usize,
     names: usize,
     changed: Vec<Vec<String>>,
@@ -19,17 +19,28 @@ struct Maker<'d> {
     helpers: usize,
     seed: u64,
     is_kernel: bool,
+    leaves: Vec<String>,
     left: usize,
 }
 
 const SHARED: [&str; 8] = ["add", "xor", "or", "and", "lower_to", "raise_to", "sub", "add"];
 
-impl Maker<'_> {
+impl<'d> Maker<'d> {
+    pub fn for_a_picture(dice: &'d mut Dice, seed: u64, helpers: usize, changed: &[&str], kept: &[String], leaves: Vec<String>) -> Maker<'d> {
+        let changed = changed.iter().map(|n| n.to_string()).collect();
+        Maker { dice, text: String::new(), depth: 1, names: 0, changed: vec![changed], kept: vec![kept.to_vec()], loops: 0, helpers, seed, is_kernel: false, leaves, left: 0 }
+    }
+    pub fn statements(&mut self, count: usize) {
+        self.left = count;
+        while self.left > 0 {
+            self.statement();
+        }
+    }
     fn name(&mut self, kind: &str) -> String {
         self.names += 1;
         format!("{kind}{}", self.names)
     }
-    fn line(&mut self, text: &str) {
+    pub fn line(&mut self, text: &str) {
         _ = writeln!(self.text, "{}{text}", "    ".repeat(self.depth));
     }
     fn number(&mut self) -> String {
@@ -40,7 +51,7 @@ impl Maker<'_> {
             _ => format!("{}u32", self.dice.next() as u32),
         }
     }
-    fn value(&mut self, depth: usize) -> String {
+    pub fn value(&mut self, depth: usize) -> String {
         if depth == 0 || self.dice.one_in(5) {
             let all: Vec<String> = self.changed.iter().chain(&self.kept).flatten().cloned().collect();
             return if all.is_empty() || self.dice.one_in(5) { self.number() } else { self.dice.of(&all).clone() };
@@ -77,7 +88,7 @@ impl Maker<'_> {
             }
         }
     }
-    fn condition(&mut self, depth: usize) -> String {
+    pub fn condition(&mut self, depth: usize) -> String {
         let (a, b) = (self.value(depth), self.value(depth.min(1)));
         match self.dice.below(6) {
             0 => format!("({a}) & {} != 0", 1 << self.dice.below(5)),
@@ -91,6 +102,10 @@ impl Maker<'_> {
     }
     fn leave(&mut self) {
         let value = self.value(2);
+        if !self.leaves.is_empty() {
+            let how = self.dice.of(&self.leaves).replace("VALUE", &value);
+            return self.line(&how);
+        }
         if !self.is_kernel {
             return self.line(&format!("return {value}"));
         }
@@ -225,24 +240,29 @@ impl Maker<'_> {
     }
 }
 
-const GIVEN: &str = "values: [u32], small: PICTURE, tall: PICTURE, numbers: NUMBERS";
+pub const GIVEN: &str = "values: [u32], small: PICTURE, tall: PICTURE, numbers: NUMBERS";
+
+pub fn helpers_of(dice: &mut Dice, seed: u64, text: &mut String) -> usize {
+    let helpers = dice.below(3);
+    for n in 0..helpers {
+        let left = 6 + dice.below(8);
+        let mut m = Maker { dice, text: String::new(), depth: 1, names: 0, changed: vec![vec![]], kept: vec![vec!["a".into(), "b".into()]], loops: 0, helpers: n, seed, is_kernel: false, leaves: vec![], left };
+        while m.left > 0 {
+            m.statement();
+        }
+        let last = m.value(2);
+        *text += &format!("fn help{seed}_{n}AT(a: u32, b: u32, {GIVEN}) -> u32 {{\n{}    {last}\n}}\n", m.text);
+    }
+    helpers
+}
 
 fn of_lanes(seed: u64) -> (String, usize) {
     let mut dice = Dice(seed.wrapping_mul(0x9876_5432_1fed_cba9));
     let group = *dice.of(&[1, 7, 16, 64]);
     let mut text = String::new();
-    let helpers = dice.below(3);
-    for n in 0..helpers {
-        let left = 6 + dice.below(8);
-        let mut m = Maker { dice: &mut dice, text: String::new(), depth: 1, names: 0, changed: vec![vec![]], kept: vec![vec!["a".into(), "b".into()]], loops: 0, helpers: n, seed, is_kernel: false, left };
-        while m.left > 0 {
-            m.statement();
-        }
-        let last = m.value(2);
-        text += &format!("fn help{seed}_{n}AT(a: u32, b: u32, {GIVEN}) -> u32 {{\n{}    {last}\n}}\n", m.text);
-    }
+    let helpers = helpers_of(&mut dice, seed, &mut text);
     let left = 10 + dice.below(25);
-    let mut m = Maker { dice: &mut dice, text: String::new(), depth: 1, names: 0, changed: vec![vec!["here".into()]], kept: vec![vec!["at.index".into()]], loops: 0, helpers, seed, is_kernel: true, left };
+    let mut m = Maker { dice: &mut dice, text: String::new(), depth: 1, names: 0, changed: vec![vec!["here".into()]], kept: vec![vec!["at.index".into()]], loops: 0, helpers, seed, is_kernel: true, leaves: vec![], left };
     m.line("here = at.index *% 2654435769");
     while m.left > 0 {
         m.statement();
