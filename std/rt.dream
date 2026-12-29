@@ -850,7 +850,7 @@ fn share_points() {
             exit(1)
         }
         cover_table().store(at as usize)
-        int_to_ptr<u8>(at as usize + bytes - 1).store(1)
+        if bytes != 0 { int_to_ptr<u8>(at as usize).add(bytes - 1).store(1) }
     }
 }
 
