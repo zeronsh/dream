@@ -126,6 +126,10 @@ fn seats(all: &[Leaf]) -> Vec<(u32, u8)> {
     all.iter().map(place).collect()
 }
 
+fn is_wanted(shaders: &str) -> bool {
+    std::env::var_os("DREAM_SHADERS").is_some_and(|s| s == shaders)
+}
+
 impl<'a> Cx<'a> {
     pub(crate) fn card(&self, asks: DefId, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Arc<Card>> {
         let known = self.cards.lock().unwrap().get(&glue).cloned();
@@ -163,7 +167,8 @@ impl<'a> Cx<'a> {
         let target = self.opts.target;
         let to = match target.os {
             Os::Web => Target::Text(Tongue::Wgsl),
-            os if os.is_apple() || std::env::var_os("DREAM_METAL_TEXTS").is_some() => Target::Text(Tongue::Metal),
+            os if os.is_apple() || is_wanted("metal") => Target::Text(Tongue::Metal),
+            _ if is_wanted("direct3d") => Target::Direct { exact: false },
             Os::Windows if !self.draws_with_vulkan() => Target::Direct { exact: false },
             Os::Windows => Target::Vulkan(Vulkan::default()),
             Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => Target::Vulkan(Vulkan::default()),

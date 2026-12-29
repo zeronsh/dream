@@ -1,0 +1,11 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "d3d12"
+    needs Foreign
+{
+    pub fn CreateEventW() -> usize
+    pub fn WaitForSingleObject() -> u32
+    pub fn CloseHandle() -> i32
+}

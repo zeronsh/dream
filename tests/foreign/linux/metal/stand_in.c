@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <unistd.h>
 typedef uint64_t u64; typedef size_t N;
 typedef struct Sel { void *run; const char *name; } Sel;
 enum { PLAIN = 1, BUFFER, TEXTURE, LIBRARY, FUNCTION, DRAWN, KERNEL, DEEP, QUEUE, LIST, DRAWS, WORKS, COPIES, STRING, PLAN_TEX, PLAN_PIPE, PLAN_PASS, PLAN_DEEP, COLOR, OPTIONS, ERROR, POOL };
@@ -22,7 +23,9 @@ struct Obj {
   Order *first, **last; bool is_done; int polls; Obj *list; Order now_order; Obj **held; N holds, room;
 };
 static Obj *waiting[4096]; static N waits;
-static Obj *obj(int kind) { Obj *o = calloc(1, sizeof *o); o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
+static long alive[32];
+__attribute__((destructor)) static void all_is_given_back(void) { for (int i = 0; i < 32; i++) if (alive[i]) { fprintf(stderr, "metal: %ld things of kind %d are never given back\n", alive[i], i); fflush(NULL); _exit(3); } }
+static Obj *obj(int kind) { alive[kind]++; Obj *o = calloc(1, sizeof *o); o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
 static void retain(Obj *o) { if (o && o->refs < (1L << 40)) o->refs++; }
 static void drop(Obj *o);
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0xff51afd7ed558ccdull; return h ^ h >> 32; }
@@ -34,7 +37,10 @@ static void drop(Obj *o) {
   if (o->kind == LIST) { for (N i = 0; i < o->holds; i++) drop(o->held[i]); free(o->held); while (o->first) { Order *n = o->first->next; for (int s = 0; s < 2; s++) for (int i = 0; i < 31; i++) free(o->first->buf[s][i].bytes); free(o->first); o->first = n; } }
   if (o->kind == BUFFER) { memset(o->at, 0xdd, o->len); free(o->at); }
   if (o->kind == DRAWS || o->kind == WORKS) { for (int s = 0; s < 2; s++) for (int i = 0; i < 31; i++) free(o->now_order.buf[s][i].bytes); drop(o->list); }
-  free(o->text); memset(o, 0xdd, sizeof *o); free(o);
+  if (o->kind == COPIES) drop(o->list);
+  if (o->kind == PLAN_PASS || o->kind == PLAN_PIPE) for (int i = 0; i < 9; i++) drop(o->part[i]);
+  if (o->kind == DRAWN || o->kind == KERNEL) { drop(o->one); drop(o->two); }
+  alive[o->kind]--; free(o->text); memset(o, 0xdd, sizeof *o); free(o);
 }
 static void hold(Obj *list, Obj *o) { if (!o) return; for (N i = 0; i < list->holds; i++) if (list->held[i] == o) return; if (list->holds == list->room) { list->room = list->room * 2 + 16; list->held = realloc(list->held, list->room * sizeof *list->held); } retain(o); list->held[list->holds++] = o; }
 static void find(Obj *f, const char *s) {
