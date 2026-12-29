@@ -229,6 +229,25 @@ impl Lane<'_> {
             self.b.switch_to(body);
         }
         self.i = ps[0];
+        if !is_tested_first && self.r.chance(25) {
+            let other = match self.r.below(3) {
+                0 => self.fixed[0],
+                1 => {
+                    let most = self.r.below(MOST as usize) as i64;
+                    self.b.i64(most)
+                }
+                _ => {
+                    let by = self.r.pick(&[-9i64, -8, -1, 1, 16]);
+                    let by = self.b.i64(by);
+                    self.b.bin(BinOp::Add, self.n, by)
+                }
+            };
+            let c = self.b.cmp(Cc::Ult, ps[0], other);
+            let body = self.b.block();
+            let out = self.answered(0, &ps);
+            self.b.br(c, body, &[], exit, &out);
+            self.b.switch_to(body);
+        }
         for (p, f) in ps[1..].iter().zip(&folds) {
             if self.style == Style::Wild && (f.0 == Fold::Last || self.r.chance(20)) {
                 self.items.push(*p);
