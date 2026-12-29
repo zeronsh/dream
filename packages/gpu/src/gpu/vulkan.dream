@@ -363,7 +363,7 @@ struct Wait {
     wrote: [u32; SIDES] = [0; SIDES]
     read: [u32; SIDES] = [0; SIDES]
     shown: [u32; SIDES] = [0; SIDES]
-    is_needed: bool = false
+    sides: u32 = 0
 }
 
 impl Wait {
@@ -373,7 +373,7 @@ impl Wait {
             self.read[from] |= other.read[from]
             self.shown[from] |= other.shown[from]
         }
-        self.is_needed = self.is_needed || other.is_needed
+        self.sides |= other.sides
     }
 }
 
@@ -1940,11 +1940,11 @@ fn ask(c: Core, asked: Use, mut wait: Wait) {
             if b.read > c.shown[r][side] {
                 wait.read[r] |= 1 << side as u32
                 wait.shown[r] |= 1 << side as u32
-                wait.is_needed = true
+                wait.sides |= 1 << r as u32
             }
         } else {
             wait.wrote[b.writer] |= 1 << side as u32
-            wait.is_needed = true
+            wait.sides |= 1 << b.writer as u32
         }
     }
     if !asked.writes { return }
@@ -1954,32 +1954,36 @@ fn ask(c: Core, asked: Use, mut wait: Wait) {
         left &= left - 1
         if b.read > c.ordered[r][side] {
             wait.read[r] |= 1 << side as u32
-            wait.is_needed = true
+            wait.sides |= 1 << r as u32
         }
     }
 }
 
 fn ask_all(asked: Use, mut wait: Wait) {
     let b = block_at(asked.block)
-    if b.wrote != 0 { wait.wrote[b.writer] |= 1 << asked.side as u32 }
+    if b.wrote != 0 {
+        wait.wrote[b.writer] |= 1 << asked.side as u32
+        wait.sides |= 1 << b.writer as u32
+    }
     for r in 0..SIDES {
         if b.readers >> r as u32 & 1 != 0 { wait.read[r] |= 1 << asked.side as u32 }
     }
-    if b.wrote != 0 || b.readers != 0 { wait.is_needed = true }
+    wait.sides |= b.readers
 }
 
 fn settle(c: usize, list: VkCommandBuffer, wait: Wait, until: u64)
     needs Foreign
 {
     var count = 0
-    for from in 0..SIDES {
-        let to = wait.wrote[from] | wait.read[from]
-        if to == 0 { continue }
+    var sides = wait.sides
+    while sides != 0 {
+        let from = sides.trailing_zeros() as usize
+        sides &= sides - 1
         var one = VkMemoryBarrier2 {
             srcStageMask: STAGE_OF[from],
             srcAccessMask: if wait.wrote[from] != 0 { WRITES_OF[from] } else { 0 }
         }
-        var left = to
+        var left = wait.wrote[from] | wait.read[from]
         while left != 0 {
             let side = left.trailing_zeros() as usize
             left &= left - 1
@@ -2110,7 +2114,7 @@ fn make_ready(c: usize, slot: usize, uses: Uses, painted: usize = 0)
     let list = look(c).slots[slot].commands
     if look(c).is_tangled {
         fence_all(c, list, [])
-    } else if wait.is_needed {
+    } else if wait.sides != 0 {
         settle(c, list, wait, look(c).step)
     }
     for i in 0..uses.count {
@@ -2549,7 +2553,7 @@ fn put_uploads(core: usize, slot: usize) -> bool
             c.ordered = own[1]
             c.shown = own[2]
         })
-    } else if look(c).first_wait.is_needed {
+    } else if look(c).first_wait.sides != 0 {
         let until = min(look(c).slots[slot].starts, look(c).uploads_from)
         settle(c, list, look(c).first_wait, until)
     }
@@ -2581,6 +2585,7 @@ fn note_uploads(c: usize, all: [Upload], serial: u64) {
 fn after_copies() -> Wait {
     var copies = Wait {}
     copies.wrote[BY_COPY] = 1 << BY_COPY as u32
+    copies.sides = 1 << BY_COPY as u32
     copies
 }
 
@@ -2615,7 +2620,7 @@ fn bring(core: usize, slot: usize)
     if look(c).uploads.len == 0 || look(c).open != 1 || look(c).is_tangled { return }
     if look(c).uploads.iter().any(|u| u.fills != Keeps || u.width != 0) { return }
     let list = look(c).slots[slot].commands
-    if look(c).first_wait.is_needed {
+    if look(c).first_wait.sides != 0 {
         let until = min(look(c).slots[slot].starts, look(c).uploads_from)
         settle(c, list, look(c).first_wait, until)
     }
@@ -5348,7 +5353,7 @@ impl Pass {
             }
             ask(look(c), asked, mut wait)
         }
-        if self.is_drawing && !wait.is_needed { return note(c, slot, uses) }
+        if self.is_drawing && wait.sides == 0 { return note(c, slot, uses) }
         bring(c, slot)
         if self.is_drawing {
             let is_drawn = (wait.wrote[BY_COLOR] | wait.wrote[BY_DEPTH] | wait.wrote[BY_ANY]) != 0
@@ -5380,12 +5385,12 @@ impl Pass {
                     continue
                 }
                 wait.wrote[from] |= 1 << side as u32
-                wait.is_needed = true
+                wait.sides |= 1 << from as u32
             }
         }
         if look(c).is_tangled || self.target.block == 0 && self.target.depth == 0 {
             fence_all(c, list, [])
-        } else if wait.is_needed {
+        } else if wait.sides != 0 {
             settle(c, list, wait, look(c).step)
         }
         if self.target.block != 0 && block_at(self.target.block).is_blank {
@@ -5970,7 +5975,7 @@ impl Work {
         if met.room is Some(at) {
             give_watch(c, slot, mut self.given, (met.made)(), at, BY_COMPUTE)
         }
-        if wait.is_needed { settle(c, look(c).slots[slot].commands, wait, look(c).step) }
+        if wait.sides != 0 { settle(c, look(c).slots[slot].commands, wait, look(c).step) }
         let (step, serial) = (next_step(c), look(c).slots[slot].serial)
         for i in 0..min(all, buffers) {
             if met.kinds[i] < 2 { continue }

@@ -5,6 +5,7 @@ use std.shader.{Corner, Picture, Placed}
 
 const PLACES: usize = 16
 const SETS: usize = 3
+const FRAMES: usize = 200
 
 struct Seen {
     at: f32
@@ -84,16 +85,58 @@ fn close(move set: Set)
     for p in move pictures { p.close() }
 }
 
-fn paint(mut pass: Pass, set: Set)
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+fn paint(mut pass: Pass, sets: [Set; SETS], of: [usize; PLACES])
     needs Foreign
 {
-    let (b, p) = (set.buffers[..], set.pictures[..])
     pass.paint(
-        all_points.with(b[0], b[1], b[2], b[3], p[0], p[1], p[2], p[3]),
-        all_colors.with(b[4], b[5], b[6], b[7], p[4], p[5], p[6], p[7]),
-        4,
-        shape: Strip
+        all_points.with(
+            sets[of[0]].buffers[0],
+            sets[of[1]].buffers[1],
+            sets[of[2]].buffers[2],
+            sets[of[3]].buffers[3],
+            sets[of[4]].pictures[0],
+            sets[of[5]].pictures[1],
+            sets[of[6]].pictures[2],
+            sets[of[7]].pictures[3]
+        ),
+        all_colors.with(
+            sets[of[8]].buffers[4],
+            sets[of[9]].buffers[5],
+            sets[of[10]].buffers[6],
+            sets[of[11]].buffers[7],
+            sets[of[12]].pictures[4],
+            sets[of[13]].pictures[5],
+            sets[of[14]].pictures[6],
+            sets[of[15]].pictures[7]
+        ),
+        3
     )
+}
+
+fn shown_by(of: [usize; PLACES]) -> [u8; PLACES] {
+    var all = [0u8; PLACES]
+    for i in 0..PLACES { all[i] = (of[i] * 40 + i / 8 * 4 + i % 8 + 1 + i % 8 / 4 * 16) as u8 }
+    all
+}
+
+fn reds(gpu: Gpu, into: Texture) -> [u8; PLACES]
+    needs Foreign, Alloc
+{
+    let read = gpu.read_texture(into)
+    var all = [0u8; PLACES]
+    for i in 0..PLACES { all[i] = read[i * 4 + 2] }
+    all
 }
 
 fn main()
@@ -109,12 +152,24 @@ fn main()
     let sets = [set_of(gpu, 0), set_of(gpu, 1), set_of(gpu, 2)]
     for order in [[0usize, 1, 0, 1], [0, 1, 2, 0], [2, 1, 1, 2]] {
         var pass = gpu.begin().draw(into, Some([0.0; 4]))
-        for k in order { paint(mut pass, sets[k]) }
+        for k in order { paint(mut pass, sets, [k; PLACES]) }
         pass.end().send()
-        let all = gpu.read_texture(into)
-        var reds = [0u8; PLACES]
-        for i in 0..PLACES { reds[i] = all[i * 4 + 2] }
-        Out.println("{order:?}: {reds:?}")
+        Out.println("{order:?}: {reds(gpu, into):?}")
     }
+    var dice = Dice { state: 77 }
+    var right = 0
+    for _ in 0..FRAMES {
+        var pass = gpu.begin().draw(into, Some([0.0; 4]))
+        for k in 0..SETS { paint(mut pass, sets, [k; PLACES]) }
+        var of = [SETS - 1; PLACES]
+        for _ in 0..1 + dice.below(4) {
+            let most = 1 + dice.below(PLACES)
+            for i in 0..PLACES { if dice.below(PLACES) < most { of[i] = dice.below(SETS) } }
+            paint(mut pass, sets, of)
+        }
+        pass.end().send()
+        if reds(gpu, into) == shown_by(of) { right += 1 }
+    }
+    Out.println("{right} of {FRAMES} frames right")
     for s in move sets { close(move s) }
 }
