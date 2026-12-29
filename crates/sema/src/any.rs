@@ -3,6 +3,7 @@ use crate::cx::{Cx, def_span};
 use crate::types::{Sink, TyEnv};
 use dream_ast::{self as ast, Ast};
 use dream_base::{Diag, List, Span, Symbol, sym};
+use dream_base::walk::Walk;
 use dream_thir::*;
 
 pub fn me() -> Ty {
@@ -83,10 +84,8 @@ pub fn why_not_called(p: &Program, method: DefId) -> Option<&'static str> {
 }
 
 pub fn lacks(p: &Program, trait_: DefId) -> Option<(DefId, &'static str)> {
-    let mut seen = vec![trait_];
-    let mut next = 0;
-    while let Some(d) = seen.get(next).copied() {
-        next += 1;
+    let mut walk = Walk::from([trait_]);
+    while let Some(d) = walk.next() {
         let Some(t) = p.traits.get(&d) else { continue };
         if let Some(found) = t.methods.iter().find_map(|m| Some((m.1, why_not_called(p, m.1)?))) {
             return Some(found);
@@ -98,9 +97,7 @@ pub fn lacks(p: &Program, trait_: DefId) -> Option<(DefId, &'static str)> {
             if s.args.iter().any(|a| a.any(&mut |x| matches!(x.kind(), TyKind::Param(0, _)))) {
                 return Some((s.def, "it speaks of `Self`, and two values behind a trait may be of different types"));
             }
-            if !seen.contains(&s.def) {
-                seen.push(s.def);
-            }
+            walk.add(s.def);
         }
     }
     None

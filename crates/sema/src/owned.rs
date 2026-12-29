@@ -2,6 +2,7 @@ use crate::cx::Cx;
 use crate::resolve::{LARGEST, holds, in_env, normalize_in};
 use dream_ast as ast;
 use dream_base::{Diag, FxHashSet, Span, sym};
+use dream_base::walk::Walk;
 use dream_thir::*;
 
 fn owned_trait(p: &Program) -> Option<DefId> {
@@ -10,18 +11,12 @@ fn owned_trait(p: &Program) -> Option<DefId> {
 
 pub fn asks(p: &Program, trait_: DefId) -> bool {
     let Some(owned) = owned_trait(p) else { return false };
-    let mut seen = vec![trait_];
-    let mut next = 0;
-    while next < seen.len() {
-        if seen[next] == owned {
+    let mut walk = Walk::from([trait_]);
+    while let Some(d) = walk.next() {
+        if d == owned {
             return true;
         }
-        for s in p.traits.get(&seen[next]).map_or(&[][..], |t| &t.supers) {
-            if !seen.contains(&s.def) {
-                seen.push(s.def);
-            }
-        }
-        next += 1;
+        walk.extend(p.traits.get(&d).map_or(&[][..], |t| &t.supers).iter().map(|s| s.def));
     }
     false
 }

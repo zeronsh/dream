@@ -1,5 +1,5 @@
 use crate::cx::head_key;
-use dream_base::{Symbol, sym};
+use dream_base::{FxHashMap, Symbol, sym};
 use dream_thir::*;
 use std::cell::Cell;
 
@@ -23,15 +23,21 @@ fn is_cut(search: impl FnOnce()) -> bool {
     CUT.replace(before)
 }
 
+const FEW_SUPERS: usize = 64;
 pub fn with_supers(p: &Program, ty: Ty, t: TraitRef) -> Vec<TraitRef> {
     if p.traits.get(&t.def).is_none_or(|t| t.supers.is_empty()) {
         return vec![t];
     }
     let mut all = vec![t];
     let mut below = vec![usize::MAX];
+    let mut times: FxHashMap<DefId, u32> = FxHashMap::default();
     let mut k = 0;
     while k < all.len() {
-        let round = std::iter::successors(Some(below[k]), |b| below.get(*b).copied()).take_while(|b| *b != usize::MAX).any(|b| all[b].def == all[k].def);
+        if all.len() > FEW_SUPERS && times.is_empty() {
+            all.iter().for_each(|t| *times.entry(t.def).or_default() += 1);
+        }
+        let is_once = !times.is_empty() && times.get(&all[k].def) == Some(&1);
+        let round = !is_once && std::iter::successors(Some(below[k]), |b| below.get(*b).copied()).take_while(|b| *b != usize::MAX).any(|b| all[b].def == all[k].def);
         let supers = p.traits.get(&all[k].def).filter(|_| !round).map_or(&[][..], |t| &t.supers[..]);
         if supers.is_empty() {
             k += 1;
@@ -40,9 +46,13 @@ pub fn with_supers(p: &Program, ty: Ty, t: TraitRef) -> Vec<TraitRef> {
         let args: Vec<Ty> = std::iter::once(ty).chain(all[k].args.iter().copied()).collect();
         for s in supers {
             let s = TraitRef { def: s.def, args: subst_tys(s.args, &args) };
-            if !all.contains(&s) {
+            let is_new = !times.is_empty() && !times.contains_key(&s.def);
+            if is_new || !all.contains(&s) {
                 all.push(s);
                 below.push(k);
+                if !times.is_empty() {
+                    *times.entry(s.def).or_default() += 1;
+                }
             }
         }
         k += 1;

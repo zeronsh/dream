@@ -40,6 +40,7 @@ pub mod system;
 pub mod token;
 pub mod unread;
 pub mod vocabulary;
+pub mod walk;
 pub mod wide;
 pub mod word;
 pub mod written;

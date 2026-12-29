@@ -5,6 +5,7 @@ use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
 use dream_base::Span;
+use dream_base::walk::Walk;
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -25,15 +26,13 @@ impl<'a> Checker<'a> {
     }
     fn stores_in_itself(&self, t: DefId) -> bool {
         let into_a_changed_one = |s: &FnSig| s.from.iter().any(|o| s.params.get(o.into as usize).is_some_and(|q| q.mode == Mode::Mut));
-        let mut all = vec![t];
-        let mut next = 0;
-        while let Some(t) = all.get(next).copied() {
-            next += 1;
+        let mut all = Walk::from([t]);
+        while let Some(t) = all.next() {
             let Some(known) = self.p.traits.get(&t) else { continue };
             if known.methods.iter().any(|m| self.p.fns.get(&m.1).is_some_and(into_a_changed_one)) {
                 return true;
             }
-            all.extend(known.supers.iter().map(|s| s.def).filter(|s| !all.contains(s)).collect::<Vec<_>>());
+            all.extend(known.supers.iter().map(|s| s.def));
         }
         false
     }

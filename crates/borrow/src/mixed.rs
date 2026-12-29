@@ -7,6 +7,7 @@ use crate::shared::content;
 use crate::state::Val;
 use crate::token::Token;
 use dream_base::{Diag, Span, Symbol, sym};
+use dream_base::walk::Walk;
 use dream_thir::*;
 
 fn names(t: Ty, i: u32) -> bool {
@@ -157,13 +158,11 @@ impl Checker<'_> {
     fn mixed_through_bounds(&mut self, sig: &FnSig, targs: Tys) -> Vec<usize> {
         let mut mixed: Vec<u32> = vec![];
         for b in (Builder { p: self.p, props: &mut self.s.props }).with_promises(&sig.generics.bounds) {
-            let mut asked = vec![b.trait_.def];
-            let mut next = 0;
+            let mut asked = Walk::from([b.trait_.def]);
             let mut is_mixing = false;
-            while let Some(d) = asked.get(next).copied().filter(|_| !is_mixing) {
-                next += 1;
+            while let Some(d) = asked.next().filter(|_| !is_mixing) {
                 let Some(tr) = self.p.traits.get(&d) else { continue };
-                asked.extend(tr.supers.iter().map(|s| s.def).filter(|d| !asked.contains(d)).collect::<Vec<_>>());
+                asked.extend(tr.supers.iter().map(|s| s.def));
                 is_mixing = tr.methods.iter().any(|(_, m)| {
                     let of = Some(b.ty.subst(targs));
                     self.flows.shown_by_its_bodies(self.p, *m, of, Question::MixesOfOurs).mixes || !is_bare(b.ty) && self.flows.shown_by_its_bodies(self.p, *m, of, Question::LinksOfOurs).links

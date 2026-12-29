@@ -6,6 +6,7 @@ use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
 use dream_base::{Span, sym};
+use dream_base::walk::Walk;
 use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
 use std::sync::Arc;
@@ -894,16 +895,13 @@ pub fn reaches_io(p: &Program, sig: &FnSig) -> bool {
     plain_self && sig.needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == io))
 }
 pub fn may_reach_channels(p: &Program, trait_: DefId) -> bool {
-    let mut seen = vec![trait_];
-    let mut next = 0;
-    while next < seen.len() {
-        let Some(t) = p.traits.get(&seen[next]) else { return false };
+    let mut walk = Walk::from([trait_]);
+    while let Some(d) = walk.next() {
+        let Some(t) = p.traits.get(&d) else { return false };
         if t.methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|sig| reaches_io(p, sig)) {
             return true;
         }
-        let supers = t.supers.iter().map(|s| s.def).filter(|s| !seen.contains(s)).collect::<Vec<_>>();
-        seen.extend(supers);
-        next += 1;
+        walk.extend(t.supers.iter().map(|s| s.def));
     }
     false
 }

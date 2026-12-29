@@ -368,3 +368,23 @@ fn associated_types_that_never_end_hide_nothing() {
     let ever_larger = "struct Mark<T> { n: usize, m: Option<static fn(Mark<Mark<T>>, Mark<(T, T)>) -> Mark<[T; 2]>> }\nfn of<T>(m: Mark<T>) -> Mark<T> { Mark { n: m.n, m: m.m } }\nfn main()\n    needs Out\n{\n    let m: Mark<u8> = Mark { n: 1, m: None }\n    Out.println(\"{of(m).n}\")\n}\n";
     assert!(checked("ever_larger", ever_larger).contains("E0234"));
 }
+
+#[test]
+fn thousands_of_traits_that_lead_to_one_another() {
+    const MANY: usize = 3000;
+    let one = |i: usize, head: String, inside: &str| format!("trait T{i}{head} {{ {inside}\n    fn f{i}(self) -> i64 }}\n");
+    let of_one = |i: usize, inside: &str| format!("impl T{i} for A {{ {inside}\n    fn f{i}(self) -> i64 {{ self.x }} }}\n");
+    let mut above = String::from("struct A { x: i64 }\n");
+    let mut led_to = above.clone();
+    for i in 0..MANY {
+        above += &one(i, if i == 0 { String::new() } else { format!(": T{}", i - 1) }, "");
+        above += &of_one(i, "");
+        let is_last = i + 1 == MANY;
+        led_to += &one(i, String::new(), &if is_last { String::new() } else { format!("type N: T{}", i + 1) });
+        led_to += &of_one(i, if is_last { "" } else { "type N = A" });
+    }
+    writeln!(above, "fn go<X: T{}>(x: X) -> i64 {{ x.f0() }}\nfn main() {{ _ = go(A {{ x: 1 }}) }}", MANY - 1).unwrap();
+    led_to += "fn go<X: T0>(x: X) -> i64 { x.f0() }\nfn main() { _ = go(A { x: 1 }) }\n";
+    is_checked_in_time("above", &above);
+    is_checked_in_time("led-to", &led_to);
+}

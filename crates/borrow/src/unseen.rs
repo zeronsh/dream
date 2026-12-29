@@ -8,6 +8,7 @@ use crate::state::Val;
 use crate::token::Token;
 use dream_base::Span;
 use dream_sema::resolve::candidates;
+use dream_base::walk::Walk;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
@@ -128,17 +129,12 @@ impl Checker<'_> {
             false
         });
         asked.extend(any.into_inner());
-        let mut next = 0;
-        while let Some((t, d)) = asked.get(next).copied() {
-            next += 1;
+        let mut walk = Walk::from(asked);
+        while let Some((t, d)) = walk.next() {
             let Some(tr) = self.p.traits.get(&d) else { continue };
-            for s in &tr.supers {
-                if !asked.contains(&(t, s.def)) {
-                    asked.push((t, s.def));
-                }
-            }
+            walk.extend(tr.supers.iter().map(|s| (t, s.def)));
         }
-        asked
+        walk.into_all()
     }
     pub fn hides_who_fills(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
         for (t, d) in self.traits_asked(callee, sig, op, i) {

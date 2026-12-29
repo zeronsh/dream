@@ -1,4 +1,5 @@
 use crate::folded::{Grown, may_be};
+use dream_base::walk::Walk;
 use dream_base::{FxHashMap, FxHashSet, sym};
 use dream_thir::*;
 use std::collections::VecDeque;
@@ -366,16 +367,11 @@ impl Props {
         }
         0
     }
-    pub fn of_traits(&mut self, p: &Program, mut traits: Vec<DefId>) -> u32 {
-        let (mut next, mut bits) = (0, 0);
-        while let Some(d) = traits.get(next).copied() {
-            next += 1;
+    pub fn of_traits(&mut self, p: &Program, traits: Vec<DefId>) -> u32 {
+        let (mut walk, mut bits) = (Walk::from(traits), 0);
+        while let Some(d) = walk.next() {
             let Some(tr) = p.traits.get(&d) else { continue };
-            for s in &tr.supers {
-                if !traits.contains(&s.def) {
-                    traits.push(s.def);
-                }
-            }
+            walk.extend(tr.supers.iter().map(|s| s.def));
             for sig in tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).filter(|s| s.has_self) {
                 bits |= self.of_method(p, sig);
             }
@@ -518,17 +514,13 @@ fn holds(t: Ty, is: &dyn Fn(Ty) -> bool) -> bool {
     }
 }
 pub fn fills_what_it_is_lent(p: &Program, trait_: DefId) -> bool {
-    let (mut all, mut next) = (vec![trait_], 0);
-    while let Some(t) = all.get(next).and_then(|d| p.traits.get(d)) {
-        next += 1;
+    let mut walk = Walk::from([trait_]);
+    while let Some(d) = walk.next() {
+        let Some(t) = p.traits.get(&d) else { continue };
         if t.methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|sig| lent_and_filled(sig).next().is_some()) {
             return true;
         }
-        for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|b| b.1.def)) {
-            if !all.contains(&d) && p.traits.contains_key(&d) {
-                all.push(d);
-            }
-        }
+        walk.extend(t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|b| b.1.def)));
     }
     false
 }

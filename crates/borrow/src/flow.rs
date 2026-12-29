@@ -10,8 +10,10 @@ use crate::later::{Later, Reach, Runs, Steps};
 use crate::reach::Found;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_sema::resolve::{self, is_wordwise};
+use dream_base::walk::{Met, Walk};
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Sources = u128;
@@ -206,9 +208,31 @@ struct Producer {
     makes: u64,
     from: Need,
 }
+fn params_in(t: Ty, known: &mut FxHashMap<Ty, u64>) -> u64 {
+    if let TyKind::Param(i, _) = t.kind() {
+        return 1 << i.min(63);
+    }
+    if !t.has(flags::PARAM) {
+        return 0;
+    }
+    let is_long = matches!(t.kind(), TyKind::Assoc { of, .. } if matches!(of.kind(), TyKind::Assoc { .. }));
+    if is_long && let Some(found) = known.get(&t) {
+        return *found;
+    }
+    let mut found = 0;
+    t.any_part(&mut |x| {
+        found |= params_in(x, known);
+        false
+    });
+    if is_long {
+        known.insert(t, found);
+    }
+    found
+}
 #[derive(Default)]
 struct Context {
     contains: Vec<u64>,
+    known: RefCell<FxHashMap<Ty, Shape>>,
     whole: u64,
     producers: Vec<Producer>,
 }
@@ -301,10 +325,17 @@ impl Builder<'_> {
                 s.lends = true;
             }
             TyKind::Assoc { of, args, .. } => {
+                let is_long = matches!(of.kind(), TyKind::Assoc { .. });
+                if is_long && let Some(known) = cx.known.borrow().get(&t) {
+                    return *known;
+                }
                 s = self.shape(cx, of);
                 s.add(self.shape_of_all(cx, args));
                 let any = s.generics();
                 (s.top, s.deep, s.owned, s.viewed, s.lends) = (any, any, any, true, true);
+                if is_long {
+                    cx.known.borrow_mut().insert(t, s);
+                }
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => {}
             TyKind::Any(of) => {
@@ -349,6 +380,7 @@ impl Builder<'_> {
                 && let TyKind::Adt(_, args) = b.kind()
             {
                 cx.contains[i] |= self.shape_of_all(&cx, args).generics();
+                cx.known.get_mut().clear();
             }
         }
         let bounds = self.with_promises(&g.bounds);
@@ -358,7 +390,12 @@ impl Builder<'_> {
                 let inside = self.shape_of_all(&cx, b.trait_.args).generics();
                 let owner = self.shape(&cx, b.ty).top;
                 let stores_items = resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.p.traits.get(&t.def).is_some_and(|t| !t.assoc.is_empty()));
-                bits(owner).for_each(|i| cx.contains[i] |= inside & !(1 << i) | (stores_items as u64) << i);
+                for i in bits(owner) {
+                    let all = cx.contains[i] | inside & !(1 << i) | (stores_items as u64) << i;
+                    if std::mem::replace(&mut cx.contains[i], all) != all {
+                        cx.known.get_mut().clear();
+                    }
+                }
             }
             if cx.contains == before {
                 break;
@@ -393,25 +430,15 @@ impl Builder<'_> {
         })
     }
     pub fn with_promises(&self, bounds: &[Bound]) -> Vec<Bound> {
-        let mentions = |t: Ty| {
-            let mut found = 0u64;
-            t.any(&mut |x| {
-                if let TyKind::Param(i, _) = x.kind() {
-                    found |= 1 << i.min(63);
-                }
-                false
-            });
-            found
-        };
+        let mut known: FxHashMap<Ty, u64> = FxHashMap::default();
         let mut out = bounds.to_vec();
-        let mut seen: Vec<(DefId, Vec<u64>)> = vec![];
+        let mut seen: Met<(DefId, Vec<u64>)> = Met::none();
         let mut left = bounds.to_vec();
         while let Some(b) = left.pop() {
-            let key = (b.trait_.def, std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).map(mentions).collect());
-            if seen.contains(&key) {
+            let key = (b.trait_.def, std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).map(|t| params_in(t, &mut known)).collect());
+            if !seen.is_new(key) {
                 continue;
             }
-            seen.push(key);
             let Some(t) = self.p.traits.get(&b.trait_.def) else { continue };
             let full: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
             left.extend(t.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &full) } }));
@@ -909,19 +936,14 @@ impl Builder<'_> {
                 })
         })
     }
-    fn put_in_through(&mut self, mut traits: Vec<DefId>) -> Option<Sink> {
+    fn put_in_through(&mut self, traits: Vec<DefId>) -> Option<Sink> {
         let p = self.p;
-        let mut next = 0;
-        while let Some(d) = traits.get(next).copied() {
-            next += 1;
+        let mut walk = Walk::from(traits);
+        while let Some(d) = walk.next() {
             let t = p.traits.get(&d)?;
-            for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)) {
-                if !traits.contains(&d) {
-                    traits.push(d);
-                }
-            }
+            walk.extend(t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)));
         }
-        Some(traits.into_iter().map(|d| self.put_in_through_one(d)).fold([0; 3], |into, own| [0, 1, 2].map(|k| into[k] | own[k])))
+        Some(walk.into_all().into_iter().map(|d| self.put_in_through_one(d)).fold([0; 3], |into, own| [0, 1, 2].map(|k| into[k] | own[k])))
     }
     fn put_in_through_one(&mut self, d: DefId) -> Sink {
         if let Some(known) = self.props.put_in.known(d) {
@@ -1098,16 +1120,12 @@ impl Builder<'_> {
         if called.iter().any(|t| matches!(t.kind(), TyKind::Fn(f) if gives(self, f))) {
             return true;
         }
-        let mut next = 0;
-        while let Some(d) = traits.get(next).copied() {
-            next += 1;
+        let mut walk = Walk::from(traits);
+        while let Some(d) = walk.next() {
             let Some(t) = p.traits.get(&d) else { continue };
-            for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)) {
-                if !traits.contains(&d) {
-                    traits.push(d);
-                }
-            }
+            walk.extend(t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)));
         }
+        let traits = walk.into_all();
         let own = sig.needs.iter().filter_map(|s| if let TyKind::Service(d, _) = s.kind() { Some(d) } else { None }).filter(|d| !p.is_std(*d));
         let of_services = own.filter_map(|d| p.services.get(&d)).flat_map(|s| &s.methods).map(|m| (m.1, true));
         let of_traits = traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods).map(|m| (m.1, false));
