@@ -1,0 +1,42 @@
+struct Bus<O> { things: Vec<u64>, tell: move fn(O) }
+
+impl<O> Bus<O> {
+    fn deliver(self, o: O) { (self.tell)(o) }
+
+    fn deliver_moved(self, move o: O) { (self.tell)(o) }
+}
+
+fn give<O>(b: Bus<O>, o: O) { (b.tell)(o) }
+
+fn made(i: u64) -> Bus<Vec<u64>>
+    needs Alloc
+{
+    let name = "bus {i}".to_string()
+    Bus { things: [1; 9], tell: move |o| { assert o.len > 0 && name.len > 4 } }
+}
+
+test "by a method, with a name and without" {
+    provide Alloc = Heap {}
+    for i in 0..3u64 {
+        let bus = made(i)
+        bus.deliver([i])
+        let l: Vec<u64> = [i, i]
+        bus.deliver(l)
+        bus.deliver_moved([i])
+        expect bus.things.len == 9 && l.len == 2
+    }
+}
+
+test "by a function" {
+    provide Alloc = Heap {}
+    let bus = made(4)
+    give(bus, [1])
+    expect bus.things.len == 9
+}
+
+test "numbers" {
+    provide Alloc = Heap {}
+    let bus: Bus<u64> = Bus { things: [1; 9], tell: move |o| {} }
+    bus.deliver(5)
+    expect bus.things.len == 9
+}

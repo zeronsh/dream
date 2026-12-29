@@ -1,0 +1,53 @@
+use std.thread.threads
+
+trait Finder {
+    fn find(self) -> Vec<u64>
+        needs shared Alloc
+}
+
+struct Simple {}
+
+impl Finder for Simple {
+    fn find(self) -> Vec<u64> { [] }
+}
+
+struct Threaded {}
+
+impl Finder for Threaded {
+    fn find(self) -> Vec<u64>
+        needs shared Alloc
+    {
+        threads(|mut t| { t.start(|| {}) })
+        [1]
+    }
+}
+
+struct Rule { allows: move fn(i64) -> bool }
+
+struct Game { things: Vec<u64>, rules: Vec<Rule>, finder: any Finder }
+
+impl Game {
+    fn step(self) -> usize
+        needs shared Alloc
+    {
+        self.finder.find().len + self.rules.iter().filter(|r| (r.allows)(3)).count()
+    }
+}
+
+fn round(i: i64) -> usize
+    needs shared Alloc
+{
+    let name = "rule {i}".to_string()
+    let rule = Rule { allows: move |n| n < i && name.len > 0 }
+    let g = Game { things: [1; 1000], rules: [move rule], finder: Simple {} }
+    g.step()
+}
+
+fn main(args: [str])
+    needs Out, shared Alloc
+{
+    let turns = args[1].to_i64() else { 0 }
+    var sum = 0usize
+    for i in 0..turns { sum += round(i) }
+    Out.println("{sum}")
+}

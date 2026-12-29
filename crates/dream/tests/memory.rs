@@ -103,6 +103,14 @@ fn a_loop_in_main_gives_back_what_it_replaces_where_threads_may_share_the_memory
     });
 }
 
+#[test]
+fn a_value_goes_back_after_a_method_behind_any_that_may_start_threads() {
+    for mode in ["--debug", "--release"] {
+        let ran = ran_in(8 << 20, &built("rules_of_a_game", mode), &["20000"]);
+        assert!(ran.status.success() && ran.stdout == b"19996\n", "{mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
 const KEPT_BESIDE: [&str; 10] = ["unnamed", "named", "replaced", "map_replaced", "grown", "called", "closure", "queue", "lines", "seen"];
 
 fn built_with(case: &str, folder: &str, args: &[&str]) -> PathBuf {

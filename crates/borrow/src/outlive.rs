@@ -34,7 +34,7 @@ fn of_a_function(p: &Program, flows: &Flows, def: DefId, param: usize) -> Later 
     if given.is_some_and(|t| flow::callback_type(t, &s.generics).is_some() && (p.is_std(def) || matches!(t.erase_views().kind(), TyKind::Param(..)))) {
         return flows.when_over(p, def, param);
     }
-    if if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def) } { Later::Yes } else { Later::No }
+    if if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def, param) } { Later::Yes } else { Later::No }
 }
 
 fn by_its_bodies(p: &Program, flows: &Flows, method: DefId, of: Ty, param: usize) -> Later {
@@ -53,32 +53,36 @@ fn is_known(p: &Program, t: Ty) -> bool {
     }
 }
 
-fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
-    let mut open = vec![def];
+fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId, param: usize) -> bool {
+    let mut open = vec![(def, param)];
     let mut next = 0;
-    while let Some(d) = open.get(next).copied() {
+    while let Some((d, param)) = open.get(next).copied() {
         next += 1;
         let s = p.sig(d);
         if next > MOST_FUNCTIONS || s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) {
             return true;
         }
-        let Some(b) = flows.bodies.body(d) else { return true };
+        let (Some(b), Some(of)) = (flows.bodies.body(d), s.params.get(param)) else { return true };
         let within = Outlive { p, flows, def: d, b };
+        let brought = within.runs_from(of.ty);
+        if brought == Runs::default() {
+            continue;
+        }
         for x in b.exprs.raw.iter() {
             let (callee, args) = match x.kind {
                 ExprKind::Call { callee, args, .. } => (callee, &b.args[args]),
                 ExprKind::FnItem(def, args) => {
-                    if !hand_on(p, flows, bodies_behind(p, def, args), &mut open) {
+                    if !hand_on(p, flows, bodies_behind(p, def, args), None, &mut open) {
                         return true;
                     }
                     continue;
                 }
                 _ => continue,
             };
-            for (i, _) in args.iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && within.may_hold(b.exprs[a.value].ty)) {
+            for (i, _) in args.iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && within.may_carry(b.exprs[a.value].ty, &brought)) {
                 let is_handed_on = match callee {
-                    Callee::Fn { def, args } if !p.is_std(def) => hand_on(p, flows, bodies_behind(p, def, args), &mut open),
-                    Callee::Trait { method, self_ty, .. } if !is_known(p, self_ty) || !p.is_std(method) => !p.sig(method).keeps && hand_on(p, flows, bodies_of(p, method, Some(self_ty)), &mut open),
+                    Callee::Fn { def, args } if !p.is_std(def) => hand_on(p, flows, bodies_behind(p, def, args), Some(i), &mut open),
+                    Callee::Trait { method, self_ty, .. } if !is_known(p, self_ty) || !p.is_std(method) => !p.sig(method).keeps && hand_on(p, flows, bodies_of(p, method, Some(self_ty)), Some(i), &mut open),
                     _ => !may_run_later(p, flows, callee, i).may_be(),
                 };
                 if !is_handed_on {
@@ -90,18 +94,34 @@ fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
     false
 }
 
-fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, open: &mut Vec<DefId>) -> bool {
+fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, param: Option<usize>, open: &mut Vec<(DefId, usize)>) -> bool {
     for d in to {
         let is_only_said = p.traits.contains_key(&p.defs[d].parent) && flows.bodies.body(d).is_none();
         if p.is_std(d) || is_only_said {
             if flows.is_announced(p, d) {
                 return false;
             }
-        } else if !open.contains(&d) {
-            open.push(d);
+            continue;
+        }
+        for i in param.map_or(0..p.sig(d).params.len(), |i| i..i + 1) {
+            if !open.contains(&(d, i)) {
+                open.push((d, i));
+            }
         }
     }
     true
+}
+
+#[derive(Default, PartialEq)]
+struct Runs {
+    named: Vec<Ty>,
+    holds: bool,
+    gives_all: bool,
+}
+impl Runs {
+    fn may_be_all(&mut self) {
+        (self.holds, self.gives_all) = (true, true);
+    }
 }
 
 pub fn ends_with_a_scope(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
@@ -263,8 +283,55 @@ impl Outlive<'_, '_> {
         self.runs_in(t, &mut held, &mut vec![]);
         held
     }
-    fn may_hold(&self, t: Ty) -> bool {
-        t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Opaque(..) | TyKind::Any(_))) || !self.held_in(t).is_empty()
+    fn runs_from(&self, t: Ty) -> Runs {
+        let mut runs = Runs::default();
+        self.walk_runs(t, &mut runs, &mut vec![]);
+        runs
+    }
+    fn may_carry(&self, t: Ty, brought: &Runs) -> bool {
+        let runs = self.runs_from(t);
+        runs.holds || runs.gives_all || brought.gives_all && !runs.named.is_empty() || runs.named.iter().any(|t| brought.named.contains(t))
+    }
+    fn walk_runs(&self, t: Ty, out: &mut Runs, open: &mut Vec<Ty>) {
+        if open.contains(&t) {
+            return;
+        }
+        open.push(t);
+        if open.len() > MOST_TYPES {
+            return out.may_be_all();
+        }
+        let sig = self.p.sig(self.def);
+        let has_methods = |b: &Bound| self.p.traits.get(&b.trait_.def).is_none_or(|t| !t.methods.is_empty() || !t.supers.is_empty());
+        if t.is_address() {
+            return;
+        }
+        if let Some(ft) = flow::callback_type(t, &sig.generics) {
+            out.holds = true;
+            ft.fails.iter().for_each(|t| self.walk_runs(*t, out, open));
+            let by_a_name = |t: Ty| matches!(t.erase_views().kind(), TyKind::Param(..)) && flow::callback_type(t, &sig.generics).is_none();
+            ft.params.iter().filter(|q| q.0 != Mode::Read || !by_a_name(q.1)).for_each(|q| self.walk_runs(q.1, out, open));
+            return self.walk_runs(ft.ret, out, open);
+        }
+        match t.kind() {
+            TyKind::Closure(of, c, _) if of == self.def && let Some(c) = self.b.closures.raw.get(c as usize) => {
+                c.captures.iter().for_each(|q| self.walk_runs(self.b.locals[q.local].ty, out, open));
+            }
+            TyKind::Param(i, _) => {
+                out.named.push(t);
+                out.gives_all |= !matches!(sig.generics.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Type | GenericKind::Errors)) || self.p.bounds_of(self.def).iter().any(|b| b.ty == t && has_methods(b));
+            }
+            TyKind::Adt(d, args) => {
+                if self.p.is_std(d) || self.p.is_trusted(d) {
+                    args.iter().for_each(|t| self.walk_runs(*t, out, open));
+                }
+                let fields = self.p.adts.get(&d).into_iter().flat_map(|a| a.variants.iter().flat_map(|v| &v.fields));
+                fields.for_each(|f| self.walk_runs(resolve::normalize(self.p, f.ty.subst(args)), out, open));
+            }
+            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Slice(x) | TyKind::Ptr(x) => self.walk_runs(x, out, open),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|t| self.walk_runs(*t, out, open)),
+            TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Simd(..) | TyKind::ConstInt(_) => {}
+            _ => out.may_be_all(),
+        }
     }
     fn root(&self, mut e: ExprId) -> Option<LocalId> {
         loop {
