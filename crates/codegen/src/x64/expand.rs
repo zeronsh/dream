@@ -31,7 +31,8 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
 
 pub fn before_avx(f: &Function, cpu: &Cpu) -> Option<Function> {
     let whole = expand(f, cpu, false);
-    if !whole.as_ref().unwrap_or(f).has_wider_or_masked(HALF) {
+    let returns_wider = f.sig.rets.iter().chain(f.sig.errs.iter().flatten()).any(|t| t.bytes() > HALF);
+    if !returns_wider && !whole.as_ref().unwrap_or(f).has_wider_or_masked(HALF) {
         return whole;
     }
     let mut now = whole.unwrap_or_else(|| f.clone());
