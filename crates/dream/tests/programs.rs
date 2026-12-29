@@ -389,8 +389,10 @@ fn an_optional_instruction_nobody_asked_for_is_noticed() {
 }
 
 fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
+    static OF_FOLDERS: Mutex<std::collections::BTreeMap<PathBuf, bool>> = Mutex::new(std::collections::BTreeMap::new());
     let is_link = |p: &Path| p.extension().is_some_and(|e| e == "dream") && std::fs::read_to_string(p).is_ok_and(|t| t.starts_with("../") && t.lines().count() == 1);
-    path.parent().unwrap().read_dir().unwrap().any(|e| is_link(&e.unwrap().path()))
+    let folder = path.parent().unwrap();
+    *OF_FOLDERS.lock().unwrap().entry(folder.to_owned()).or_insert_with(|| folder.read_dir().unwrap().any(|e| is_link(&e.unwrap().path())))
 }
 
 const CHECKED_TOGETHER: usize = 100;
