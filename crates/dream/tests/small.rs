@@ -229,14 +229,16 @@ fn what_a_person_wants_laid_in_is_laid_in_with_small() {
     let dir = scratch().join("laid-in");
     std::fs::create_dir_all(&dir).unwrap();
     let text = "struct S { a: [i64; 8] }\n\nMARK\nfn mix(mut s: S, i: usize, k: i64) -> i64 {\n    var h = s.a[i & 7] +% k\n    h = (h ^ (h >> 31)) *% 0x7fb5d329728ea185\n    h = (h ^ (h >> 27)) *% 0x1db54a32d192ed03\n    s.a[(i +% 1) & 7] = h ^ (h >> 33)\n    h\n}\n\nfn main(args: [str])\n    needs Out\n{\n    var s = S { a: [1; 8] }\n    var t = 0i64\n    for i in 0..args.len * 1000 {\n        t = t +% mix(mut s, i, 1)\n        if t & 1 == 0 { t = t +% mix(mut s, i * 3, 7) }\n        if t & 6 == 0 { t = t ^ mix(mut s, i * 5, 9) }\n    }\n    Out.println(\"{t}\")\n}\n";
-    let calls = |mark: &str| {
+    let calls = |target: &str, mark: &str| {
         let source = dir.join("mix.dream");
         std::fs::write(&source, text.replace("MARK\n", mark)).unwrap();
-        let built = compiler(&["build", "--small", "--no-cache", "--emit=ir", source.to_str().unwrap(), "-o", dir.join("mix").to_str().unwrap()]);
+        let built = compiler(&["build", "--small", "--no-cache", "--emit=ir", target, source.to_str().unwrap(), "-o", dir.join("mix").to_str().unwrap()]);
         assert_eq!(built.exit, 0, "{}", built.stderr);
         built.stdout.matches("call @mix.mix(").count()
     };
-    assert_eq!((calls(""), calls("@inline\n")), (3, 0));
+    for target in ["--target=x86_64-linux", "--target=aarch64-linux"] {
+        assert_eq!((calls(target, ""), calls(target, "@inline\n")), (3, 0), "{target}");
+    }
 }
 
 #[test]
