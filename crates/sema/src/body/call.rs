@@ -431,7 +431,7 @@ impl<'a> Fcx<'a> {
                         if self.cx.p.lang.items.get(&sym::TRIED) == Some(&t.def) {
                             self.body_of_a_test = g.value;
                         }
-                        self.callback(g.value, ft, inst[slot], &mut hidden, receiver)
+                        self.callback(g.value, ft, inst[slot], &mut hidden, receiver, may_keep(sig, i))
                     }
                     Some((slot, bound)) => {
                         let v = self.expr(g.value, NO);
@@ -1142,10 +1142,10 @@ impl<'a> Fcx<'a> {
         self.error(at)
     }
 
-    pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>, receiver: Option<ExprId>) -> ExprId {
+    pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>, receiver: Option<ExprId>, stays: bool) -> ExprId {
         let span = self.ast.exprs[e].span;
         let v = match self.ast.exprs[e].kind {
-            ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden, receiver),
+            ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden, receiver, stays),
             ast::ExprKind::Closure { .. } => {
                 let lent = receiver.and_then(|r| self.receiver_lent_to_block(e, ft, r));
                 let id = self.body.closures.next_id();
@@ -1168,7 +1168,7 @@ impl<'a> Fcx<'a> {
                     }
                     made
                 }
-                None => self.callback_value(e, ft, span),
+                None => self.callback_value(e, ft, span, stays),
             },
         };
         let t = self.shallow_ty(v);
@@ -1297,11 +1297,11 @@ impl<'a> Fcx<'a> {
             c.call_of_value(f, given, ret, fails, span)
         })
     }
-    fn callback_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span) -> ExprId {
+    fn callback_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span, stays: bool) -> ExprId {
         let v = self.expr(e, NO);
         let t = self.behind_a_view(self.shallow_ty(v));
         match self.callable(t) {
-            Some((takes, ret, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || (self.asks_for_more(&needs, ft).is_some() || self.gives_what_nobody_reads(ret, ft)) && takes.len() == ft.params.len() && self.is_written_again(e) => {
+            Some((takes, ret, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || (self.asks_for_more(&needs, ft).is_some() || !stays && self.gives_what_nobody_reads(ret, ft)) && takes.len() == ft.params.len() && self.is_written_again(e) => {
                 let before = self.diags.len();
                 let is_as_good = self.asks_for_more(&needs, ft).is_none() && !self.only_hands_over_otherwise(e, &takes, ft);
                 let made = self.eta_of_a_value(e, ft, span);
@@ -1315,7 +1315,7 @@ impl<'a> Fcx<'a> {
         }
     }
     fn gives_what_nobody_reads(&self, ret: Ty, ft: &FnTy) -> bool {
-        ft.kind != FnKind::Owned && self.s.infer.shallow(ft.ret) == Ty::UNIT && ![Ty::UNIT, Ty::NEVER].contains(&self.shallow_owned(ret))
+        ft.kind != FnKind::Owned && self.s.infer.shallow(ft.ret) == Ty::UNIT && self.shallow_owned(ret) != Ty::NEVER && !self.is_copy(ret)
     }
     fn asks_for_more(&self, needs: &[Ty], ft: &FnTy) -> Option<Ty> {
         let zonked: Vec<Ty> = ft.needs.iter().map(|n| self.zonk(*n)).collect();
@@ -1724,4 +1724,9 @@ impl<'a> Fcx<'a> {
 fn plain_fn() -> &'static FnTy {
     static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[], from: &[], like: DefId::NONE };
     &PLAIN
+}
+fn may_keep(sig: &FnSig, param: usize) -> bool {
+    let is_bare = matches!(sig.ret.kind(), TyKind::Never | TyKind::Int(_) | TyKind::Bool | TyKind::Char | TyKind::Float(_)) || sig.ret == Ty::UNIT;
+    let leads_on = |o: &Origin| o.into != Origin::ERROR && (param >= Origin::MOST || o.from & 1 << param != 0);
+    sig.callbacks != Callbacks::IN_TURN || sig.keeps || sig.params[param].mode == Mode::Move || sig.from.iter().any(leads_on) || sig.from.is_empty() && !is_bare
 }

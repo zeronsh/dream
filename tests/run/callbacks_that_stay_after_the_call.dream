@@ -1,0 +1,54 @@
+use std.alloc.Heap
+use std.sync.Atomic
+use std.thread.{Threads, threads}
+
+fn started<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(f) }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block"
+}
+
+fn numbers(seen: view Atomic<usize>)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(i)
+            let f = move || { seen.add(x.len()) }
+            t.start(f)
+            let y = text(i + 10)
+            let g = move || { seen.add(y.len()) }
+            started(mut t, g)
+        }
+    })
+}
+
+fn read_later(seen: view Atomic<usize>)
+    needs Alloc
+{
+    let x = text(1)
+    let f = |n: usize| { seen.add(n + x.len()) }
+    let all = (0..3usize).inspect(f)
+    for _ in all {}
+    var n = 0usize
+    let g = |i: usize| {
+        n += i
+        text(i)
+    }
+    let more = (0..3usize).inspect(g)
+    for _ in more {}
+    seen.add(n)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let seen = Atomic<usize>.new(0)
+    numbers(seen)
+    Out.println("{seen.load()}")
+    read_later(seen)
+    Out.println("{seen.load()}")
+}

@@ -23,6 +23,7 @@ wasi tests/run/a_task_that_says_it_needs_io_beside_cores.dream: tasks that move 
 wasi tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 wasi tests/run/a_thread_changes_what_a_callback_captured.dream: threads
 wasi tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads
+wasi tests/run/callbacks_that_stay_after_the_call.dream: threads
 wasi tests/run/channels_of_a_closure_beside_services.dream: Net, Signals
 wasi tests/run/channels_of_many_cores.dream: tasks that move between cores
 wasi tests/run/channels_where_one_thread_runs_until_others_start.dream: tasks that move between cores
@@ -98,6 +99,7 @@ web tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 web tests/run/a_thread_changes_what_a_callback_captured.dream: threads
 web tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads
 web tests/run/an_arena_of_tasks_with_files_nobody_announces.dream: what a page cannot do
+web tests/run/callbacks_that_stay_after_the_call.dream: threads
 web tests/run/channels_of_a_closure_beside_services.dream: Signals
 web tests/run/channels_of_many_cores.dream: tasks that move between cores
 web tests/run/channels_where_one_thread_runs_until_others_start.dream: tasks that move between cores
