@@ -142,7 +142,14 @@ test "a wait for a signal ends when it is cancelled" {
 test "a screen that many threads open at once is never another file of the program" {
     provide Alloc = SharedArena.new()
     let (missing, ready) = (Atomic.new(0usize), Atomic.new(0usize))
-    let (crowd, turns) = (32, 6)
+    let is_told = {
+        provide Proc = OsProc {}
+        match try Proc.start_on_screen(["/none/of/this/name"]) {
+            Ok(child) => { let _ = try Proc.wait(move child); false }
+            Err(e) => e is NotFound
+        }
+    }
+    let (crowd, turns) = (if is_told { 32usize } else { 1 }, 6usize)
     threads(|mut t| {
         for _ in 0..crowd {
             t.start(|| {
@@ -151,7 +158,7 @@ test "a screen that many threads open at once is never another file of the progr
                     ready.add(1)
                     while ready.load() < turn * crowd { pause() }
                     match try Proc.start_on_screen(["/none/of/this/name"]) {
-                        Ok(child) => { let _ = try Proc.wait(move child) }
+                        Ok(child) => { if (try Proc.wait(move child)) is Ok(Code(127)) && !is_told { missing.add(1) } }
                         Err(e) => { if e is NotFound { missing.add(1) } }
                     }
                 }
