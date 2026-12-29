@@ -1,0 +1,11 @@
+guard.Guard.gone: aligned(self.tell)
+guard.Guard.gone: inside(int_to_ptr(self.tell), 1)
+guard.Guard.gone: inside(ptr_add(int_to_ptr(self.tell), 1), 1)
+guard.Guard.gone: inside(ptr_add(int_to_ptr(self.tell), 2), 1)
+guard.Guard.gone: ready(ptr_add(int_to_ptr(self.tell), 1), 1)
+guard.Guard.gone: ready(ptr_add(int_to_ptr(self.tell), 2), 1)
+guard.Guard.gone: what a turn of this loop gives away is its own again in the next
+guard.Guard.gone: within(int_to_ptr(self.tell), 2)
+guard.Guard.grow: ready(p, old.min(new))
+guard.Guard.made: aligned(self.tell)
+guard.Guard.made: inside(int_to_ptr(self.tell), 1)

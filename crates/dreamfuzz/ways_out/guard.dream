@@ -1,0 +1,60 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.{addr_of_mut, int_to_ptr}
+
+pub const ROOM: usize = 256
+pub struct Guard { heap: Heap = Heap {}, at: [usize; ROOM] = [0; ROOM], long: [usize; ROOM] = [0; ROOM], open: usize = 0, tell: usize, blind: bool = false }
+impl Guard {
+    fn made(mut self, at: usize, size: usize) {
+        self.open += 1
+        int_to_ptr<usize>(self.tell).store(self.open)
+        if self.open > ROOM / 2 { self.blind = true }
+        if size == 0 || self.blind { return }
+        var k = (at >> 3) *% 40503 % ROOM
+        while self.at[k] > 1 { k = (k + 1) % ROOM }
+        self.at[k] = at
+        self.long[k] = size
+    }
+    fn gone(mut self, at: usize, size: usize) -> bool {
+        self.open -%= 1
+        int_to_ptr<usize>(self.tell).store(self.open)
+        if size == 0 || self.blind { return true }
+        var k = (at >> 3) *% 40503 % ROOM
+        for _ in 0..ROOM {
+            if self.at[k] == at || self.at[k] == 0 { break }
+            k = (k + 1) % ROOM
+        }
+        if self.at[k] != at { int_to_ptr<usize>(self.tell).add(1).store(int_to_ptr<usize>(self.tell).add(1).load() + 1); return false }
+        if self.long[k] != size { int_to_ptr<usize>(self.tell).add(2).store(int_to_ptr<usize>(self.tell).add(2).load() + 1); return false }
+        self.at[k] = 1
+        while self.at[k] == 1 && self.at[(k + 1) % ROOM] == 0 {
+            self.at[k] = 0
+            k = (k + ROOM - 1) % ROOM
+        }
+        true
+    }
+}
+impl Alloc for Guard {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.heap.alloc(size, align)
+        self.made(p.address(), size)
+        p
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if !self.gone(p.address(), old) { let q = self.heap.alloc(new, align); q.copy_from(p, old.min(new)); self.made(q.address(), new); return q }
+        let q = self.heap.grow(p, old, new, align)
+        self.made(q.address(), new)
+        q
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        if self.gone(p.address(), size) { self.heap.free(p, size, align) }
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.heap.alloc_zeroed(size, align)
+        self.made(p.address(), size)
+        p
+    }
+}
+
+pub fn guard(mut n: [usize; 3]) -> Guard { Guard { tell: addr_of_mut(mut n[0]).address() } }
