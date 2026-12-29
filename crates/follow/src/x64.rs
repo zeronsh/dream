@@ -359,16 +359,17 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
             }
         }
         Op::Push => {
-            let to = Cell { base: RSP, disp: -8 };
+            let to = Cell { base: RSP, disp: 0 };
+            let moves = Do::Add { to: RSP, from: RSP, by: -8 };
             match args[0].0 {
-                Arg::R(r) => out.0.push(Do::Move { to: Spot::Cell(to), from: Spot::Reg(r.0), bytes: 8 }),
+                Arg::R(r) if r.0 != RSP => out.0.extend([moves, Do::Move { to: Spot::Cell(to), from: Spot::Reg(r.0), bytes: 8 }]),
                 Arg::M(m) => {
                     out.address(&m);
-                    out.0.push(cell_of(&m).map_or(Do::Fill { at: to, bytes: 8 }, |c| Do::Move { to: Spot::Cell(to), from: Spot::Cell(c), bytes: 8 }));
+                    let from = cell_of(&m).map(|c| if c.base == RSP { Cell { disp: c.disp + 8, ..c } } else { c });
+                    out.0.extend([moves, from.map_or(Do::Fill { at: to, bytes: 8 }, |c| Do::Move { to: Spot::Cell(to), from: Spot::Cell(c), bytes: 8 })]);
                 }
-                _ => out.0.push(Do::Fill { at: to, bytes: 8 }),
+                _ => out.0.extend([moves, Do::Fill { at: to, bytes: 8 }]),
             }
-            out.0.push(Do::Add { to: RSP, from: RSP, by: -8 });
         }
         Op::Pop => {
             let from = Spot::Cell(Cell { base: RSP, disp: 0 });

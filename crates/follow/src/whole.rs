@@ -194,7 +194,7 @@ pub fn follow<A: Arch>(w: &Whole, id: FuncId) -> Result<(), Result<String, Strin
 }
 
 fn may_leave_a_slot(m: &Module, id: FuncId) -> bool {
-    let Some(f) = m.bodies[id].as_ref() else { return false };
+    let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return false };
     let is_known = |v: Value| f.as_iconst(v).is_some();
     let leaves = |p: Value, off: i32, bytes: u32| in_a_slot(f, p, off as i64).is_some_and(|(s, at)| at < 0 || at + bytes as i64 > f.slots.raw[s as usize].size as i64);
     let does = |i: &Inst| match *i {
@@ -237,7 +237,7 @@ impl<'a, A: Arch> One<'a, A> {
         if decl.sig.conv == Conv::Interrupt {
             return unknown("it answers interrupts");
         }
-        let body = w.m.bodies[id].as_ref();
+        let body = w.m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref());
         let relocs: Relocs = code.relocs.iter().map(|r| (r.offset, *r)).collect();
         let mut acts = BTreeMap::new();
         let mut starts = BTreeSet::from([0]);
@@ -290,7 +290,7 @@ impl<'a, A: Arch> One<'a, A> {
         let (params, given) = A::args(decl.sig.conv, &decl.sig.params, if w.gives { &decl.given } else { &[] });
         let params = regs_of(&params);
         let room = if A::LINK.is_none() { 8 } else { 0 } + if decl.sig.conv == Conv::Chain { A::CHAIN_STACK } else { given } as i64;
-        let places = body.map(|_| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect());
+        let places = body.filter(|_| code.knows_slots).map(|_| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect());
         Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, arch: std::marker::PhantomData })
     }
 
@@ -466,8 +466,8 @@ impl<'a, A: Arch> One<'a, A> {
             s.regs[l as usize] = Back(next);
             sp
         } else {
-            self.put(&mut s, b, sp - 8, 8, Back(next))?;
             self.set(&mut s, A::STACK, Frame(b, sp - 8))?;
+            self.put(&mut s, b, sp - 8, 8, Back(next))?;
             sp - 8
         };
         self.helps = true;
