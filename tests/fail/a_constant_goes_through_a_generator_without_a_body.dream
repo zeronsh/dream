@@ -1,0 +1,18 @@
+use std.alloc.Heap
+
+fn three(n: u64) -> Iter<u64>
+    needs Alloc
+
+fn first(n: u64) -> u64 {
+    provide Alloc = Heap {}
+    var all = three(n)
+    all.next() else { 0 }
+}
+
+const T: u64 = first(3)
+
+fn even(n: u64) -> u64
+    requires n < 8 || n >= T
+{ n * 2 }
+
+fn main() { _ = even(7) }

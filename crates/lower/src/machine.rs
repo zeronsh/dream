@@ -119,6 +119,13 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let ol = abi.ret;
     let ret_at = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.push_scope(Scope::Body { join: None, dst: ret_at, lay: ol });
+    if cx.bodies.body(def).is_none() {
+        fx.unsupported(&format!("an iterator from `{}`, which has no checked body,", cx.p.path(def)));
+        let Fx { b, sigs, .. } = fx;
+        let (f, forward) = b.take();
+        let f = finish(f, &forward, &mut [], &mut vec![]);
+        return Some(Machine { init: vec![], stateless: false, lay: head(cx, ty, def, args), f, sigs, reads: Reads::default(), warnings: vec![], closes: false, ends: false, starts_with_memory: false });
+    }
     let entry = fx.b.cur;
     let start = fx.b.fresh_block();
     let end = fx.b.join(0);

@@ -1,0 +1,7 @@
+error[E0231]: function `three` has no body
+ --> tests/fail/a_constant_goes_through_a_generator_without_a_body.dream:3:4
+  |
+3 | fn three(n: u64) -> Iter<u64>
+  |    ^^^^^
+
+1 error; `dream explain E0231` tells more
