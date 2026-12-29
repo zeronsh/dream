@@ -2041,6 +2041,22 @@ impl Canvas {
 }
 
 @internal
+pub fn held_places<const N: usize>(first: [Place; N]) -> [Place; 8] from first {
+    var all: [Place; 8] = blank()
+    for i in 0..min(N, 8) {
+        let p = first[i]
+        all[i] = Place {
+            holder: p.holder,
+            items: p.items,
+            first: p.first,
+            bytes: p.bytes,
+            owner: p.owner
+        }
+    }
+    all
+}
+
+@internal
 pub fn held_by<T, H: Held<T>>(held: H) -> Place from held { held.read_on_card() }
 
 @internal
@@ -2418,9 +2434,8 @@ comptime fn places(parts: [Part]) -> Code {
     var all: Vec<Code> = []
     for p in parts { if !p.is_picture && !p.place.is_empty() { all.push(p.place) } }
     for p in parts { if p.is_picture { all.push(p.place) } }
-    let used = all.len
-    for _ in used..8 { all.push(quote { OwnPlace {} }) }
-    quote { [$(all.join(", "))] }
+    if all.len == 8 { return quote { [$(all.join(", "))] } }
+    quote { held_places([$(all.join(", "))]) }
 }
 
 comptime fn made(glue: Code, stage: str, group: i64, code: str, facts: str) -> Code {

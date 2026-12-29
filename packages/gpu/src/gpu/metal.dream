@@ -215,6 +215,7 @@ const MOST_WAITING: usize = 64 << 20
 const ALIGNED: usize = 256
 const BY_VALUE: usize = 4096
 const KEPT: usize = 256
+const FOUND: usize = 256
 const TRIANGLES: usize = 3
 const STRIP: usize = 4
 const COMPLETED: usize = 4
@@ -399,6 +400,7 @@ struct Core {
     open: usize = 0
     serial: u64 = 0
     made: ptr<Made>? = None
+    found: [ptr<Made>?; FOUND] = [None; FOUND]
     depths: [usize; 3] = [0; 3]
     uploads: usize = 0
     uploads_serial: u64 = 0
@@ -1711,19 +1713,21 @@ fn known(
     has_depth: bool,
     rest: Rest
 ) -> usize? {
+    let is_it = |m: Made| m.first == first &&
+        m.second == second &&
+        m.format == format &&
+        m.blend == blend &&
+        m.has_depth == has_depth &&
+        m.rest == rest
+    let place = ((first >> 2) * 31 + (second >> 2)) % FOUND
+    if look(core).found[place] is Some(at) && is_it(made_at(at)) { return Some(made_at(at).state) }
     var next = look(core).made
     while next is Some(at) {
-        let m = made_at(at)
-        if m.first == first &&
-            m.second == second &&
-            m.format == format &&
-            m.blend == blend &&
-            m.has_depth == has_depth &&
-            m.rest == rest
-        {
-            return Some(m.state)
+        if is_it(made_at(at)) {
+            change(core, |mut c| c.found[place] = Some(at))
+            return Some(made_at(at).state)
         }
-        next = m.next
+        next = made_at(at).next
     }
     None
 }

@@ -41,6 +41,7 @@ struct Transfer {
     dst: Option<(Slot, u32)>,
     src: Option<(Slot, u32)>,
     len: u32,
+    in_parts: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -209,13 +210,17 @@ impl Promoter<'_> {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map(|n| n as u32);
                         let (dst, src) = (self.range((b, k), d, 0, len.unwrap_or(u32::MAX), false), self.range((b, k), s, 0, len.unwrap_or(u32::MAX), true));
                         let same = matches!((dst, src), (Some(d), Some(s)) if d.0 == s.0);
-                        let most = if dst.is_none() { MAX_COPY_OF_NEW } else { MAX_COPY };
+                        let most = match (dst, src) {
+                            (None, _) => MAX_COPY_OF_NEW,
+                            (Some(_), None) => u32::MAX - 1,
+                            _ => MAX_COPY,
+                        };
                         if same || len.is_none_or(|l| l > most) {
                             for (s, _) in [dst, src].into_iter().flatten() {
                                 self.slots[s.0 as usize].blocked = true;
                             }
                         } else if dst.is_some() || src.is_some() {
-                            self.copies.push(Transfer { dst, src, len: len.unwrap() });
+                            self.copies.push(Transfer { dst, src, len: len.unwrap(), in_parts: false });
                             for (s, _) in [dst, src].into_iter().flatten() {
                                 self.slots[s.0 as usize].bulk = true;
                             }
@@ -362,6 +367,14 @@ impl Promoter<'_> {
         if self.copies.iter().all(|c| c.len <= MAX_COPY) {
             return new;
         }
+        let mut only_read_in_parts: Vec<bool> = self.slots.iter().map(|s| s.kept.is_empty()).collect();
+        self.sets.iter().map(|x| x.0).chain(self.copies.iter().filter_map(|c| Some(c.src?.0))).for_each(|s| only_read_in_parts[s.0 as usize] = false);
+        for c in &mut self.copies {
+            if let (Some((s, _)), None, true) = (c.dst, c.src, c.len > MAX_COPY) {
+                c.in_parts = only_read_in_parts[s.0 as usize];
+                self.slots[s.0 as usize].blocked |= !c.in_parts;
+            }
+        }
         let mut stored: Vec<Option<Vec<(u32, u32)>>> = vec![None; self.slots.len()];
         for c in self.copies.iter().filter(|c| c.len > MAX_COPY) {
             if let Some((s, _)) = c.src {
@@ -404,7 +417,7 @@ impl Promoter<'_> {
         loop {
             self.close_over_copies(&mut regions);
             let mut filled = false;
-            for c in &self.copies {
+            for c in self.copies.iter().filter(|c| !c.in_parts) {
                 for (s, lo) in [c.dst, c.src].into_iter().flatten() {
                     if !self.slots[s.0 as usize].blocked {
                         filled |= fill_gaps(&mut regions[s.0 as usize], lo, lo + c.len);
@@ -991,13 +1004,13 @@ impl Renamer<'_> {
                 }
             })
             .collect();
-        for (rel, v, written) in parts {
+        for (rel, v, _) in parts.into_iter().filter(|p| p.2) {
             if pd {
                 let n = self.e.f.ty(v).bytes();
                 if let [c] = self.cells(d, rel as i64, n)[..] {
                     self.write(c, db + rel, v);
                 }
-            } else if written {
+            } else {
                 let known = align.min(rel.trailing_zeros().min(5) as u8);
                 let mem = Mem { align_log2: known, flags: 0, alias: AliasId::NONE };
                 self.emit_store(v, d, rel as i32, mem);

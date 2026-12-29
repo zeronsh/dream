@@ -122,6 +122,7 @@ const ROOMS: usize = 12
 const ROOMS_FROM: usize = 18
 const PUSHED: usize = 128
 const KEPT: usize = 256
+const FOUND: usize = 256
 const ASKS_FOR_TEXELS: u32 = 0
 const FIRST_WORD: u32 = 0x07230203
 const WATCHED: usize = 128
@@ -439,7 +440,7 @@ struct Slot {
     is_timed: bool = false
     tells: u32 = 0
     indices: u64 = 0
-    pushed: [u8; PUSHED] = [0; PUSHED]
+    pushed: [u32; PUSHED / 4] = [0; PUSHED / 4]
     is_pushed: u32 = 0
     unsent: u32 = 0
     area: VkRect2D = VkRect2D {}
@@ -577,6 +578,7 @@ struct Core {
     for_buffers: u32 = 0
     dying: Vec<Dying> = []
     made: Vec<Made> = []
+    found: [u32; FOUND] = [0; FOUND]
     uploads: Vec<Upload> = []
     uploads_from: u64 = 0
     brought: usize = 0
@@ -4670,18 +4672,21 @@ fn give_all<G>(
 }
 
 fn push_values(core: usize, slot: usize, from: usize, bytes: [u8]) {
-    let whole = bytes.len + 3 & ~3
-    if whole == 0 { return }
-    let parts = (((1u64 << (whole / 4) as u32) - 1) << (from / 4) as u32) as u32
-    let is_known = {
-        let own = look(core).slots[slot]
-        own.is_pushed & parts == parts && own.pushed[from..from + bytes.len] == bytes
-    }
-    if is_known { return }
+    let count = bytes.len / 4
+    if count == 0 { return }
+    let parts = (((1u64 << count as u32) - 1) << (from / 4) as u32) as u32
     change(core, |mut c| {
-        c.slots[slot].is_pushed |= parts
-        c.slots[slot].unsent |= parts
-        c.slots[slot].pushed[from..from + bytes.len].copy_from(bytes)
+        let own = mut c.slots[slot]
+        let known = mut own.pushed[from / 4..from / 4 + count]
+        var differs = ~own.is_pushed & parts
+        for i in 0..known.len {
+            let word = bytes.read<u32>(i * 4)
+            differs |= known[i] ^ word
+            known[i] = word
+        }
+        if differs == 0 { return }
+        own.is_pushed |= parts
+        own.unsent |= parts
     })
 }
 
@@ -4698,7 +4703,7 @@ fn send_values(core: usize, slot: usize)
         STAGES,
         from,
         to - from,
-        slice_ptr(look(core).slots[slot].pushed[from as usize..])
+        slice_ptr(look(core).slots[slot].pushed[from as usize / 4..]).cast<u8>()
     ))
 }
 
@@ -4774,18 +4779,20 @@ fn known(
     has_depth: bool,
     rest: u32
 ) -> Ready? {
-    for m in look(core).made {
-        if m.first == first &&
-            m.second == second &&
-            m.format == format &&
-            m.look == look_ &&
-            m.has_depth == has_depth &&
-            m.rest == rest
-        {
-            return Some(m.at)
-        }
+    let is_it = |m: Made| m.first == first &&
+        m.second == second &&
+        m.format == format &&
+        m.look == look_ &&
+        m.has_depth == has_depth &&
+        m.rest == rest
+    let place = ((first >> 2) * 31 + (second >> 2)) % FOUND
+    let at = look(core).found[place] as usize
+    if at < look(core).made.len && is_it(look(core).made[at]) {
+        return Some(look(core).made[at].at)
     }
-    None
+    let at = look(core).made.iter().position(is_it)?
+    change(core, |mut c| c.found[place] = at as u32)
+    Some(look(core).made[at].at)
 }
 
 fn keep(core: usize, made: Made) {

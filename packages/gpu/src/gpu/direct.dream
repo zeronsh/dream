@@ -2685,16 +2685,22 @@ fn orders_of(c: usize) -> usize
     at
 }
 
+fn place_of(c: usize, first: usize, second: usize) -> usize {
+    look(c).made.lower_bound(|m| m.first < first || m.first == first && m.second < second)
+}
+
 fn known(c: usize, first: usize, second: usize, how: Look) -> usize? {
-    for m in look(c).made {
-        if m.first == first && m.second == second && m.look == how { return Some(m.at) }
+    for m in look(c).made[place_of(c, first, second)..] {
+        if m.first != first || m.second != second { return None }
+        if m.look == how { return Some(m.at) }
     }
     None
 }
 
 fn keep(c: usize, made: Made) {
     provide Alloc = in_heap(heap_of(c))
-    change(c, |mut c| c.made.push(made))
+    let place = place_of(c, made.first, made.second)
+    change(c, |mut c| c.made.insert(place, made))
     owns(c, made.at)
 }
 
