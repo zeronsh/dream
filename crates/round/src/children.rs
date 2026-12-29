@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -10,6 +11,8 @@ pub struct Ended {
 
 const MARK: &str = "DREAM_PART_OF_A_ROUND";
 const LOOKS_AT_ITS_WORK_EVERY: u32 = 30;
+const SHARE_OF_WHO_ONLY_LOOKS: u128 = 100;
+const MILLISECONDS_OF_A_TICK: u128 = 10;
 
 static IS_ASKED_TO_STOP: AtomicBool = AtomicBool::new(false);
 
@@ -126,27 +129,38 @@ mod system {
     }
 }
 
-#[derive(PartialEq, Default)]
+#[derive(Default)]
 struct Trace {
     said: u64,
-    worked: Vec<(u32, u64)>,
+    worked: BTreeMap<u32, u64>,
+    since: u64,
+}
+impl Trace {
+    fn takes(&mut self, said: u64, worked: BTreeMap<u32, u64>, rest: Duration) -> bool {
+        self.since += worked.iter().map(|(process, now)| now.saturating_sub(self.worked.get(process).copied().unwrap_or(0))).sum::<u64>();
+        let is_new = said != self.said || self.since as u128 * MILLISECONDS_OF_A_TICK > rest.as_millis() / SHARE_OF_WHO_ONLY_LOOKS;
+        (self.said, self.worked) = (said, worked);
+        if is_new {
+            self.since = 0;
+        }
+        is_new
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn worked(mark: &str) -> Option<Vec<(u32, u64)>> {
+fn worked(mark: &str) -> Option<BTreeMap<u32, u64>> {
     let mark = format!("{MARK}={mark}");
     let work_of = |process: u32| {
         let all = std::fs::read(format!("/proc/{process}/environ")).ok()?;
         let stat = all.split(|b| *b == 0).any(|e| e == mark.as_bytes()).then(|| std::fs::read_to_string(format!("/proc/{process}/stat")).ok())??;
         Some((process, stat.rsplit(')').next()?.split_whitespace().skip(11).take(4).filter_map(|n| n.parse::<u64>().ok()).sum()))
     };
-    let mut all: Vec<(u32, u64)> = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|e| work_of(e.file_name().to_str()?.parse().ok()?)).collect();
-    all.sort();
+    let all: BTreeMap<u32, u64> = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|e| work_of(e.file_name().to_str()?.parse().ok()?)).collect();
     Some(all).filter(|a| !a.is_empty())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn worked(_: &str) -> Option<Vec<(u32, u64)>> {
+fn worked(_: &str) -> Option<BTreeMap<u32, u64>> {
     None
 }
 
@@ -189,21 +203,18 @@ impl Running {
             return false;
         }
         self.looked = Instant::now();
-        let now = worked(&self.mark).map(|worked| Trace { said: std::fs::metadata(&self.log).map_or(0, |m| m.len()), worked });
-        match now {
-            Some(now) if now == self.trace => self.changed.elapsed() > self.limits.rest,
-            now => {
-                (self.trace, self.changed) = (now.unwrap_or_default(), self.looked);
-                false
-            }
+        let said = std::fs::metadata(&self.log).map_or(0, |m| m.len());
+        if worked(&self.mark).is_none_or(|worked| self.trace.takes(said, worked, self.limits.rest)) {
+            self.changed = self.looked;
         }
+        self.changed.elapsed() > self.limits.rest
     }
     pub fn ended(&mut self) -> Option<Ended> {
         if self.stopped.is_none() {
             self.stopped = if self.began.elapsed() > self.limits.whole {
                 Some(format!("was stopped after {} s", self.limits.whole.as_secs()))
             } else if self.stands_still() {
-                Some(format!("was stopped: for {} s nothing of it worked and it said nothing", self.limits.rest.as_secs()))
+                Some(format!("was stopped: for {} s it hardly worked and said nothing", self.limits.rest.as_secs()))
             } else {
                 None
             };
@@ -242,6 +253,7 @@ mod tests {
         let cases = [
             ("waits", "exec sleep 50".to_owned(), false),
             ("waits_for_a_child", "sleep 50; true".to_owned(), false),
+            ("only_looks", "while sleep 0.5; do :; done".to_owned(), false),
             ("works", format!("began=$(date +%s); {works}"), true),
             ("speaks", "for i in 1 2 3 4 5; do sleep 1; echo $i; done".to_owned(), true),
             ("works_elsewhere", format!("began=$(date +%s); export began; setsid sh -c '{works}' & sleep 5.5"), true),
@@ -250,7 +262,7 @@ mod tests {
             for (name, does, is_right) in &cases {
                 threads.spawn(move || {
                     let how = how_it_ends(name, does);
-                    let stood_still = Err("was stopped: for 2 s nothing of it worked and it said nothing".to_owned());
+                    let stood_still = Err("was stopped: for 2 s it hardly worked and said nothing".to_owned());
                     assert_eq!(how, if *is_right { Ok(()) } else { stood_still }, "{name}");
                 });
             }
