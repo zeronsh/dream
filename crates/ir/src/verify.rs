@@ -15,6 +15,8 @@ pub fn module(m: &Module) -> Result<(), String> {
     Ok(())
 }
 
+pub const NO_ROOM_IN_A_CHAIN: &str = "a function of a chain has no context and no more parameters than every link has room for";
+
 fn signature(s: &Sig) -> Result<(), String> {
     let wide = |t: Type| t.bytes() > Type::MAX_PASSED_BYTES;
     if s.params.iter().any(|p| wide(p.ty)) || s.rets.iter().chain(s.errs.iter().flatten()).any(|t| wide(*t)) {
@@ -25,7 +27,7 @@ fn signature(s: &Sig) -> Result<(), String> {
         return Err("a place of a C convention in a signature of Dream".into());
     }
     if s.conv == Conv::Chain && (s.params.iter().any(|p| p.has(Param::CTX)) || !Conv::chains(&s.params)) {
-        return Err("a function of a chain has no context and no more parameters than every link has room for".into());
+        return Err(NO_ROOM_IN_A_CHAIN.into());
     }
     if !s.conv.is_own() && (s.errs.is_some() || s.params.iter().any(|p| p.has(Param::CTX))) {
         return Err("a C function neither fails nor has a context".into());
