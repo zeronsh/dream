@@ -354,7 +354,7 @@ impl Props {
                 Bound { ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } }
             });
             let more: Vec<Bound> = supers.chain(promised).collect();
-            let more = more.into_iter().map(|b| if near.is_stated { b } else { near.fit(b, &mut grown) });
+            let more = more.into_iter().map(|b| if near.is_stated || near.named.contains(&b.ty) { b } else { near.fit(b, &mut grown) });
             all.extend(more.filter(|b| seen.insert(*b)).collect::<Vec<_>>());
         }
         0

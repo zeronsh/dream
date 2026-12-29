@@ -4,6 +4,7 @@ use std::mem::{Discriminant, discriminant};
 
 const ALIKE: usize = 2;
 const APART: usize = 16;
+const MOST_CLOSED: usize = 64;
 const JOINED: i128 = i128::MIN + 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,18 +16,23 @@ enum Head {
 #[derive(Default)]
 pub struct Grown {
     forms: FxHashMap<Ty, (FxHashSet<Ty>, Vec<Ty>)>,
+    closed: FxHashMap<Ty, (FxHashSet<Ty>, Vec<Ty>)>,
     pub is_exact: bool,
 }
 impl Grown {
     pub fn new() -> Grown {
-        Grown { forms: FxHashMap::default(), is_exact: true }
+        Grown { is_exact: true, ..Grown::default() }
     }
     pub fn fit(&mut self, t: Ty) -> Ty {
         let x = folded(t);
         self.is_exact &= x == t;
         let open = open_in(x);
         let base = joined(open.clone());
-        let (forms, all) = self.forms.entry(with_base(x, base)).or_default();
+        let like = with_base(x, base);
+        if let Some(x) = self.fit_closed(x, like) {
+            return x;
+        }
+        let (forms, all) = self.forms.entry(like).or_default();
         if forms.len() < APART {
             forms.insert(x);
         }
@@ -47,6 +53,49 @@ impl Grown {
         let whole = joined(all.clone());
         map_args(x, &mut |x| if x.has(OPEN) { whole } else { x })
     }
+    fn fit_closed(&mut self, x: Ty, like: Ty) -> Option<Ty> {
+        let (likes, all) = self.closed.entry(map_args(x, &mut |_| Ty::const_int(JOINED))).or_default();
+        if likes.len() < MOST_CLOSED {
+            let mut grows = false;
+            map_args(like, &mut |x| {
+                grows |= !is_joined(x) && !matches!(head_of(x), Head::Leaf(_));
+                x
+            });
+            if grows {
+                likes.insert(like);
+            }
+            return None;
+        }
+        if likes.contains(&like) {
+            return None;
+        }
+        self.is_exact = false;
+        let before = all.len();
+        map_args(x, &mut |x| {
+            add_all(x, all);
+            x
+        });
+        if all.len() != before {
+            all.sort_unstable();
+            all.dedup();
+        }
+        let whole = joined(all.clone());
+        Some(map_args(x, &mut |x| if matches!(x.kind(), TyKind::ConstInt(_)) { x } else { whole }))
+    }
+}
+
+fn add_all(t: Ty, all: &mut Vec<Ty>) {
+    if is_mark(t) {
+        return;
+    }
+    if !is_joined(t) {
+        let base = joined(vec![]);
+        all.push(if matches!(head_of(t), Head::Leaf(_)) { t } else { t.map(&mut |x| if matches!(x.kind(), TyKind::ConstInt(_)) { x } else { base }) });
+    }
+    t.any_part(&mut |x| {
+        add_all(x, all);
+        false
+    });
 }
 
 pub fn may_be(found: Ty, t: Ty) -> bool {
