@@ -1348,7 +1348,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if let Some(l) = self.viewer(s) {
                 let ending = self.take_loose(loose, Until::EndOf(l));
                 if !self.b.dead() {
-                    ending.into_iter().for_each(|a| self.defer(a));
+                    ending.into_iter().for_each(|(env, a)| self.beside(Some(env), |s| s.defer(a)));
                 }
             }
             self.loose.truncate(loose);
@@ -1556,13 +1556,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
         self.call_def(drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
     }
-    pub fn take_loose(&mut self, from: usize, until: Until) -> Vec<Action> {
+    pub fn take_loose(&mut self, from: usize, until: Until) -> Vec<(u32, Action)> {
         if self.loose.len() == from {
             return vec![];
         }
         let mut taken = vec![];
         for x in self.loose.split_off(from) {
-            if x.frame == self.fr && x.until == until { taken.push(x.action) } else { self.loose.push(x) }
+            if x.frame == self.fr && x.until == until { taken.push((x.env, x.action)) } else { self.loose.push(x) }
         }
         taken
     }
@@ -1582,8 +1582,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             _ => return r,
         };
-        for a in loose.into_iter().rev() {
-            self.run_action(self.fr, self.frames[self.fr].env, a);
+        for (env, a) in loose.into_iter().rev() {
+            self.run_action(self.fr, env, a);
         }
         r
     }
