@@ -2081,11 +2081,10 @@ std.lock.leave_behind: ready(int_to_ptr(at), 1)
 std.lock.leave_behind: ready(int_to_ptr(made), 1)
 std.lock.leave_broken: Door keeps `guards(addr_of(ptr_load(gate).0), |v| parts(addr_of(ptr_load(gate).0), (HOLDERS - (v &% HOLDERS)) as usize, ALL))` when built
 std.lock.leave_broken: Door keeps `guards(addr_of(ptr_load(gate).1), |_| true)` when built
-std.lock.leave_broken: Door keeps `parted(addr_of(ptr_load(gate).2), 1, addr_of(ptr_load(gate).0), ALL)` when built
+std.lock.leave_broken: Door keeps `guards(addr_of(ptr_load(gate).2), |_| true)` when built
+std.lock.leave_broken: Door keeps `parted(addr_of(ptr_load(gate).3), 1, addr_of(ptr_load(gate).0), ALL)` when built
 std.lock.leave_broken: aligned(at)
-std.lock.leave_broken: parts(state_of(Door { gate: gate }), 1, ALL)
-std.lock.leave_broken: ready(state, 1)
-std.lock.leave_broken: ready(state, 1) && inside(state, 1)
+std.lock.leave_broken: parts(state_of(d), 1, ALL)
 std.lock.leave_broken: ready(word, 1) && inside(word, 1)
 std.lock.leave_broken: the new value guards `parts(addr_of(ptr_load(gate).0), (HOLDERS - (v &% HOLDERS)) as usize, ALL)`
 std.lock.leave_unmade: aligned(at)

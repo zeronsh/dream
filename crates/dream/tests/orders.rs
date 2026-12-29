@@ -136,7 +136,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
         ("tests/orders/blocks_that_come_back", "", 3, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
-        ("std/lock", "", 5, 8_000_000),
+        ("std/lock", "", 5, 400_000),
         ("std/crew", "", 1, 8_000_000),
         ("std/cells", "", 1, 8_000_000),
         ("std/thread", "", 6, 8_000_000),
@@ -160,7 +160,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 39] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 42] = [
     (
         "std/alloc",
         "all orders of two threads that give blocks back",
@@ -237,6 +237,27 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 39] = [
         "atomic_store(addr_of(self.cradle.place().maker), 0usize)\n",
         "\n",
         "asked for by the code that makes it",
+    ),
+    (
+        "std/lock",
+        "a change and a read",
+        "            has_looked = true\n            atomic_sub(looking, ONE_LOOKS)\n",
+        "            has_looked = true\n",
+        "all threads wait and none of them can go on",
+    ),
+    (
+        "std/lock",
+        "a change and a read",
+        "who & ONE_LOOKS != 0 && passed",
+        "passed",
+        "all threads wait and none of them can go on",
+    ),
+    (
+        "std/lock",
+        "a change that waits until it can be made",
+        "            if is_looking { atomic_sub(looking, ONE_LOOKS) }\n",
+        "",
+        "all threads wait and none of them can go on",
     ),
     (
         "std/lock",

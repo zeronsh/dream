@@ -35,6 +35,9 @@ const MOST_TURNS: u32 = 4
 const LOOKER: u32 = 0x40_0000
 const MANY_LOOK: u32 = 0x1000_0000
 const LOOKS: u32 = 20
+const ONE_LOOKS: u32 = 1
+const PASSED_OVER: u32 = 2
+const MOST_PASSED_OVER: u32 = 256
 const SUSPICIOUS_AFTER: u64 = 100_000_000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 const EVERYONE: usize = 0x7fff_ffff
@@ -48,6 +51,7 @@ const WAITERS_TURN_WORD: usize = 205
 struct Gate {
     state: u32 = 0
     called: u32 = 0
+    looking: u32 = 0
     watch: Watch = Watch {}
 }
 
@@ -64,6 +68,7 @@ struct Door {
         |v| parts(addr_of(gate.place().state), (HOLDERS - (v & HOLDERS)) as usize, ALL)
     )
     invariant guards(addr_of(gate.place().called), |_| true)
+    invariant guards(addr_of(gate.place().looking), |_| true)
     invariant parted(addr_of(gate.place().watch), 1, addr_of(gate.place().state), ALL)
 }
 
@@ -207,7 +212,9 @@ fn wait_patiently(p: ptr<Patience>, at: ptr<u32>, seen: u32)
     requires guards(at, |v| guarded(at, v))
 {
     sys.wait_on_for(at.address(), seen, SUSPICIOUS_AFTER)
-    if atomic_load(at) == seen { grow_suspicious(p) }
+    if atomic_load(at) != seen { return }
+    grow_suspicious(p)
+    if patience(1) == 0 && !p.peek().suspected { sys.wait_on(at.address(), seen) }
 }
 
 @cold
@@ -274,6 +281,8 @@ fn wait_to_change(d: Door)
     if holds(d.gate.address()) { refuse_second_time() }
     let state = state_of(d)
     let called = addr_of(d.gate.place().called)
+    let looking = addr_of(d.gate.place().looking)
+    var (is_looking, has_looked) = (false, false)
     var patience = Patience { stuck: Stuck { thread: 0, gate: d.gate.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
     var (others, looks) = (0u32, 0u32)
@@ -281,21 +290,32 @@ fn wait_to_change(d: Door)
     loop {
         let now = atomic_load(state)
         if is_free(now) {
-            if atomic_cas(state, now, now | CHANGED_BY_ONE | others).1 { break }
-            continue
+            if !atomic_cas(state, now, now | CHANGED_BY_ONE | others).1 { continue }
+            if is_looking { atomic_sub(looking, ONE_LOOKS) }
+            break
         }
         if is_broken(now) {
             calm_down(p)
             waiting.end()
             refuse_broken()
         }
-        if now & CHANGERS_WAIT == 0 {
-            if may_look_again(looks) {
+        if !is_looking && !has_looked {
+            let who = atomic_load(looking)
+            if who & ONE_LOOKS == 0 {
+                is_looking = atomic_cas(looking, who, who | ONE_LOOKS).1
+            }
+        }
+        if is_looking {
+            if may_look_again(looks) || looks == 0 {
                 looks += 1
                 continue
             }
-            if !atomic_cas(state, now, now | CHANGERS_WAIT).1 { continue }
+            is_looking = false
+            has_looked = true
+            atomic_sub(looking, ONE_LOOKS)
+            continue
         }
+        if now & CHANGERS_WAIT == 0 && !atomic_cas(state, now, now | CHANGERS_WAIT).1 { continue }
         others = CHANGERS_WAIT
         let call = atomic_load(called)
         let last = atomic_load(state)
@@ -306,6 +326,7 @@ fn wait_to_change(d: Door)
             wait_patiently(p, called, call)
         }
         looks = 0
+        has_looked = false
     }
     calm_down(p)
     waiting.end()
@@ -356,9 +377,21 @@ fn call_changer(d: Door) {
     futex_wake(called, 1)
 }
 
+fn is_left_to_who_looks(d: Door) -> bool {
+    let looking = addr_of(d.gate.place().looking)
+    if atomic_load(looking) & ONE_LOOKS == 0 { return false }
+    let who = atomic_add(looking, PASSED_OVER)
+    let passed = who / PASSED_OVER
+    if passed == MOST_PASSED_OVER {
+        atomic_sub(looking, (MOST_PASSED_OVER + 1) * PASSED_OVER)
+    }
+    who & ONE_LOOKS != 0 && passed < MOST_PASSED_OVER
+}
+
 @cold
 @noinline
 fn call_next(d: Door, seen: u32) {
+    if is_left_to_who_looks(d) { return }
     let state = state_of(d)
     var now = seen
     if now == CHANGERS_WAIT {
@@ -572,11 +605,11 @@ pub fn leave_behind(guard: usize) {
 }
 
 fn leave_broken(at: usize) {
-    let gate = int_to_ptr<Gate>(at)
-    let state = addr_of(gate.place().state)
-    if atomic_load(state) & HOLDERS != CHANGED_BY_ONE { return leave_after_read(Door { gate }) }
+    let d = Door { gate: int_to_ptr<Gate>(at) }
+    let state = state_of(d)
+    if atomic_load(state) & HOLDERS != CHANGED_BY_ONE { return leave_after_read(d) }
     atomic_xchg(state, BROKEN)
-    for word in [addr_of(gate.place().called), addr_of(gate.place().watch.changes)] {
+    for word in [addr_of(d.gate.place().called), addr_of(d.gate.place().watch.changes)] {
         atomic_add(word, 1u32)
         futex_wake(word, EVERYONE)
     }
@@ -642,6 +675,7 @@ pub struct Lock<T: Owned> {
         |v| parts(addr_of(room.place().gate.state), (HOLDERS - (v & HOLDERS)) as usize, ALL)
     )
     invariant guards(addr_of(room.place().gate.called), |_| true)
+    invariant guards(addr_of(room.place().gate.looking), |_| true)
     invariant parted(addr_of(room.place().gate.watch), 1, addr_of(room.place().gate.state), ALL)
     invariant parted(addr_of(room.place().value), 1, addr_of(room.place().gate.state), ALL)
 }
@@ -969,6 +1003,14 @@ test "all orders of two changes" {
         let l = Lock.new(0)
         threads(|t| { for _ in 0..2 { t.start(|| l.change(|mut x| x += 1)) } })
         expect l.read(|x| x) == 2
+    })
+}
+
+test "all orders of three changes" {
+    orders.every_order(|| {
+        let count: Lock<u32> = Lock.new(0)
+        threads(|t| { for _ in 0..3 { t.start(|| count.change(|mut n| n += 1)) } })
+        expect count.read(|n| n) == 3
     })
 }
 

@@ -21,17 +21,19 @@ std.alloc.SharedArena.keep_rest AIL8fccgEgIBMQABAAAAAAEBAQEBAQEBAw
 std.alloc.SharedArena.keep_rest 32 AIJ5E7sdEgIBMQABAAAAAAEBAQEBAQEBAw
 std.alloc.SharedArena.refill AILuF7POGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
 std.alloc.SharedArena.refill 32 AIIipRlHGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
-std.alloc.a heap gives back what lies free after a peak, and only that AIJwH_frIggDAQuEAgMBAQkVCUkEAQkVAQEBAQEAAQEBAAABAQEFAwE
-std.alloc.a heap gives back what lies free after a peak, and only that 32 AIKyae9rIggDAQ_0KAMBAQkVCUkEAQkVAQEBAQEAAQEBAQEBAQEFAwE
-std.alloc.a heap gives the memory of blocks of old sizes to new ones AIIYpQwWGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
-std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AIJvheA5GwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
-std.alloc.a list that was alone and outgrew its field grows in one place the next time AIIATBdAFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
-std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIIoIwhoFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
+std.alloc.a heap gives back what lies free after a peak, and only that AIL7MHykIwkDAQuEAgMBAAEJFQlJBAEJFQEBAQEBAAEBAQAAAQEBBQMB
+std.alloc.a heap gives back what lies free after a peak, and only that 32 AIJsJ5elIwkDAQ_0KAMBAAEJFQlJBAEJFQEBAQEBAAEBAQEBAQEBBQMB
+std.alloc.a heap gives the memory of blocks of old sizes to new ones AIL2yISlGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
+std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AIL0-CENGwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on AIK2CsomOQ4DARAIYAMBAAlJAwEJdQ8xAwwBAAkEAwEGAhE5jAMBAQEBAQEBBQEDAQUHAQEBAAUBBQEBBwEBAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on 32 AIIc8QTjOw4DARJogAEDAQAJSQMBC_UBDzEDDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBBQcBAQEABQEFAQEHAQEB
+std.alloc.a list that was alone and outgrew its field grows in one place the next time AIK2m2KbFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
+std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIJaQ7BZFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
 std.alloc.a shared arena uses again what died, whoever freed it AIJIqf4RKQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
 std.alloc.a shared arena uses again what died, whoever freed it 32 AIJ1-mtXKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
 std.alloc.blocks never overlap, whatever is freed between marks AIJu5Nk4GwMQCAAvAAQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
 std.alloc.blocks never overlap, whatever is freed between marks 32 AIIog4W4GwMQCAAxAPQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
-std.alloc.blocks of a natural size take little more memory than themselves AIJvQOVhDQMDAQYaAwEBAQEBAQM
+std.alloc.blocks of a natural size take little more memory than themselves AIJ3hQJADQMDAQYaAwEBAQEBAQM
 std.alloc.blocks of any size live on whatever is freed and grown between marks AIJuAdfCJgQDASkAAQAAOAMBAwEBAQEBAQEBAQEBAQEBBwEFAQEDBwEBAQEB
 std.alloc.blocks of any size live on whatever is freed and grown between marks 32 AIKDK7EPJwQDAS0APQAAgAMDAQMBAQEBAQEBAQEBAQEBAQcBBQEBAwcBAQEBAQ
 std.alloc.blocks_beside_zeros AIK3zQBIFQQeFaiKBxFAwgMBC9EAAwEBAwEBBA
@@ -43,12 +45,12 @@ std.alloc.count_fields AIKb34tLGwMhEAQAKDFVACgAAAAXEAADAwEBAQMBAQEAAQ
 std.alloc.count_fields 32 AIJvgpkLGwMhEEQAKDFV-AEKCgAXEAADAwEBAQMBAQEAAA
 std.alloc.exercise_sweeps AIK59oFKFAQQCAAYCGAWF0ogAgMBAQEBAQEB
 std.alloc.exercise_sweeps 32 AIIXYEh6FwQSaAAAGmiAWQAb6gUiAAMBAQEBAQEB
-std.alloc.free_in AIKGmPzXFwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
-std.alloc.free_in 32 AILDVBjBFwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
+std.alloc.free_in AILi_C5sFwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
+std.alloc.free_in 32 AIKW0vNvFwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
 std.alloc.open_spans 32 AIIOpxovEwMWcAAAGeEAAAYCAQEBAQMBBwE
 std.alloc.room_of_class 32 AILZFi12BwABBQUNAQE
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones AILa1lRiHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AIJZI6ThHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones AIIMJIDMHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AIJ4y2boHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
 std.alloc.what an arena took back to a mark is filled, and not handed out at once 32 AIIDqCd2EQIxAEAAAAAAMQBA_z8AAAEB
 std.bare.offered_by_tree AILIBvesOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQUBAQEBAQUBAQE
 std.bare.offered_by_tree 32 AIK8E6zTOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQMBAQEBAQUBAQEBAQUBAQE
@@ -199,25 +201,24 @@ std.float.shortest_slowly 32 AIJwNH2nGAADAQEDCAABAgMBAgAAAAICBQEBAQECAQ
 std.float.write_fixed AIKglYWTGwADAQEDAQMDAQIBAw8BAQEGAQEFAQEBAQEDAQ
 std.float.write_fixed 32 AIJciNxhGwADAQEDAQMDAQIBAw8BAQEGAQEFAQEBAQEDAQ
 std.float.write_scientific_slowly AIK79UemHgEfqgglCgEDAwEDAwEAAwMBAQEBAQECBwEBAQEDAw
-std.fuzz.Shrinking.less_bytes AIIfwD6SIQQBMQIAAAAAADEAAAAAACAxAEAAAAAAAQEBBwMDBQEDAw
-std.fuzz.Shrinking.less_bytes 32 AIKtjXn-IwQBMQIAAAAAADEAAAAAACAxAED_PwAAAQEBAQEHAwMFAQMD
-std.fuzz.Shrinking.less_together AIKFrfpcFQExAAASAAAAAQEBAwMBBQMBAwEBBQ
-std.fuzz.Shrinking.less_together 32 AIITTKnkFQExAAASAAAAAQEBAwMBBQMBAwEBBQ
-std.fuzz.Worker.change_text 32 AIJiwSiRUQMxAED_PwA8EMIRDTkCAQMBAgACAAADAgEBAAcBAwEBAQEBAQEDAQAAAQMBAQMBAwIAAQEAAAABAQAAAQYAAQECAAcCAQEAAAADAQcCAQEAAw
-std.fuzz.Worker.climb AILb4_zSHgMxAEAAAAAAATEAQAAAACgBAQEBAQEBAQEBAQEBAQ
-std.fuzz.Worker.climb 32 AIJGLkxEHgMxAEAAAAAAATEAQP8_ACgBAQEBAQEBAQEBAQEBAQ
-std.fuzz.Worker.follow AIL1LWSvHAIxAAAAAAAwMQBAAAAAAAEBAQEBAQEBAQEBAQE
-std.fuzz.Worker.follow 32 AIK89KxRHQIxAAAAAAAwMQBA_z8AAAEBAQEBAQEBAQEBAQEB
-std.fuzz.Worker.put_text AIL3yyT6DgABAQEBAQEBAQEBAQUB
-std.fuzz.Worker.put_text 32 AIKe3MRNDgABAQEBAQEBAQEBAQUB
-std.fuzz.Worker.shorten AIJw6uNAGQIxAQAAAAAgMQEAQAACAAEBAQUBAwMBBwM
-std.fuzz.Worker.shorten 32 AIL0LnPCGgIxAQAAAAAgMQEA_78ABAEBAQEFAQMDAQcD
-std.fuzz.Worker.swap_text AIISYTrBDAExAUADAAAgAQUAAQ
-std.fuzz.hunt AII0g5uFHAUBARAzGgAxAEAAAAAAAQEBAQEAAwUBAQEBAQE
-std.fuzz.hunt 32 AILNpX4eHAUBARAzGgAxAED_PwAAAQEBAQEAAwUBAQEBAQE
-std.fuzz.keep_corpus AIJrIAc6EAIxAAoAAAAAAwEBAQABAQE
-std.fuzz.keep_corpus 32 AIK85G0gEAIxAPoPAAAAAwEBAQABAQE
-std.fuzz.try_some 32 AILHmhYtFwIxAED_PwAAMQBA_z8gPAEBAQAFAQEB
+std.fuzz.Shrinking.less_bytes AIIrRlBcIQQBMQIAAAAAADEAAAAAACAxAEAAAAAAAQEBBwMDBQEDAw
+std.fuzz.Shrinking.less_bytes 32 AILunn62IwQBMQIAAAAAADEAAAAAACAxAED_PwAAAQEBAQEHAwMFAQMD
+std.fuzz.Shrinking.less_together AIKUXeAJFQExAAASAAAAAQEBAwMBBQMBAwEBBQ
+std.fuzz.Shrinking.less_together 32 AIInYH9ZFQExAAASAAAAAQEBAwMBBQMBAwEBBQ
+std.fuzz.Worker.change_text 32 AILHSpXYUQMxAED_PwA8EMIRDTkCAQMBAgACAAADAgEBAAcBAwEBAQEBAQEDAQAAAQMBAQMBAwIAAQEAAAABAQAAAQYAAQECAAcCAQEAAAADAQcCAQEAAw
+std.fuzz.Worker.climb 32 AILRvGKSHgMxAEAAAAAAATEAQP8_ACgBAQEBAQEBAQEBAQEBAQ
+std.fuzz.Worker.follow AILqEvqXHAIxAAAAAAAwMQBAAAAAAAEBAQEBAQEBAQEBAQE
+std.fuzz.Worker.follow 32 AIJ0RV8AHQIxAAAAAAAwMQBA_z8AAAEBAQEBAQEBAQEBAQEB
+std.fuzz.Worker.put_text AIIJHIZ1DgABAQEBAQEBAQEBAQUB
+std.fuzz.Worker.put_text 32 AIILjGVFDgABAQEBAQEBAQEBAQUB
+std.fuzz.Worker.shorten AILJ_cXXGQIxAQAAAAAgMQEAQAACAAEBAQUBAwMBBwM
+std.fuzz.Worker.shorten 32 AIKZ59CmGgIxAQAAAAAgMQEA_78ABAEBAQEFAQMDAQcD
+std.fuzz.Worker.swap_text AILX2PesDAExAUADAAAgAQUAAQ
+std.fuzz.hunt AIKWfSLvHAUBARAzGgAxAEAAAAAAAQEBAQEAAwUBAQEBAQE
+std.fuzz.hunt 32 AIJrRLGyHAUBARAzGgAxAED_PwAAAQEBAQEAAwUBAQEBAQE
+std.fuzz.keep_corpus AIK5u4qjEAIxAAoAAAAAAwEBAQABAQE
+std.fuzz.keep_corpus 32 AIIJyww8EAIxAPoPAAAAAwEBAQABAQE
+std.fuzz.try_some 32 AIJ8K5X0GQIxAED_PwAAMQBA_z8gPAEBAQEBAAUBAQE
 std.gzip.Inflater.coded AIJjozAnKgExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwEDAQEBAQEAAQ
 std.gzip.Inflater.coded 32 AIJKKu26KwExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwEDAQEBAQEAAQA
 std.gzip.Inflater.codes AIJY1o5jJwMxAw0AGAAoMcAAADCSkCfXZgFjCQEBAwEDAwECAQEDAQMDAAABAA
