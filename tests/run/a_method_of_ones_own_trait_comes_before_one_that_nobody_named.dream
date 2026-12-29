@@ -1,0 +1,38 @@
+trait Store {
+    fn write(self, mut out: Vec<u8>)
+        needs Alloc
+
+    fn read(self) -> usize
+}
+
+impl Store for u32 {
+    fn write(self, mut out: Vec<u8>)
+        needs Alloc
+    {
+        out.extend(self.to_le_bytes())
+    }
+
+    fn read(self) -> usize { self as usize }
+}
+
+trait Sink {
+    fn text(mut self, text: str)
+        needs Alloc
+}
+
+impl Sink for Vec<u8> {
+    fn text(mut self, text: str)
+        needs Alloc
+    {
+        self.extend(text.bytes())
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var out: Vec<u8> = []
+    7u32.write(mut out)
+    out.text("ab")
+    Out.println("{out:?} {9u32.read()}")
+}

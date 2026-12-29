@@ -113,11 +113,26 @@ impl<'a> Fcx<'a> {
         if !bounded.is_empty() {
             hits = bounded;
         }
+        if hits.len() > 1 && !self.cx.in_std(self.owner) {
+            let hidden = |h: &(DefId, DefId)| self.is_a_part_of_std(h.1) || !self.cx.may_use(h.1, self.owner);
+            if !hits.iter().all(hidden) {
+                hits.retain(|h| !hidden(h));
+            }
+            let far = |h: &(DefId, DefId)| self.cx.package_of(h.0) != self.cx.package_of(self.owner) && self.cx.lookup(self.scope, self.cx.name(h.0), TY).ty != h.0;
+            if !hits.iter().all(far) {
+                hits.retain(|h| !far(h));
+            }
+        }
         if hits.len() > 1 {
             let names: Vec<String> = hits.iter().map(|h| format!("`{}`", self.cx.name(h.0))).collect();
-            self.diags.push(Diag::error("E0241", span, format!("`{name}` is ambiguous: {} {} provide it for `{}`", names.join(" and "), if names.len() == 2 { "both" } else { "all" }, self.show(t))));
+            let mut said = Diag::error("E0241", span, format!("`{name}` is ambiguous: {} {} provide it for `{}`", names.join(" and "), if names.len() == 2 { "both" } else { "all" }, self.show(t)));
+            let last = hits[hits.len() - 1];
+            if self.cx.p.fns.get(&last.1).is_some_and(|f| f.has_self) {
+                said = said.note(format!("say which one by the name of its trait: `{}.{name}(..)`, with the value as the first argument", self.cx.name(last.0)));
+            }
+            self.diags.push(said);
         }
-        let (tr, m) = *hits.first()?;
+        let (tr, m) = *hits.last()?;
         Some(self.trait_target(tr, m, t, None, span))
     }
     fn bound_on(&self, t: Ty, tr: DefId) -> bool {
