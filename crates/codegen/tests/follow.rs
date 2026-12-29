@@ -43,7 +43,7 @@ fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usiz
     for (optimize, undecided) in [(false, undecided[0]), (true, undecided[1])] {
         let told = Mutex::new(Told::default());
         each_code(campaign(setting("FUZZ_FIRST").unwrap_or(0), setting("FUZZ_COUNT").unwrap_or(count)), optimize, &|m, code, cpu| {
-            let t = follow(m, code, cpu);
+            let t = follow(m, code, cpu, false);
             let mut told = told.lock().unwrap();
             told.followed += t.followed;
             t.not.into_iter().for_each(|(why, ids)| told.not.entry(why).or_default().extend(ids));
@@ -112,7 +112,7 @@ fn found_of(name: &str, at_least_of_1000: usize, damage: &(dyn Fn(&Code) -> Vec<
                 for wrong in damage(c) {
                     let mut all = code.to_vec();
                     all[k] = Some(wrong);
-                    let told = follow(m, &all, cpu);
+                    let told = follow(m, &all, cpu, false);
                     let is_found = !told.wrong.is_empty() || !told.not.is_empty();
                     let mut seen = seen.lock().unwrap();
                     *seen = (seen.0 + is_found as usize, seen.1 + 1);

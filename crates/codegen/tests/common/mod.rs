@@ -73,13 +73,12 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
         };
         done[id.0 as usize] = Some(code);
     }
-    let told = follow(m, &done, cpu);
+    let told = follow(m, &done, cpu, m.bodies.ids().any(debug));
     assert!(told.wrong.is_empty(), "@{}: {}", m.decls[told.wrong[0].0].name, told.wrong[0].1);
     done
 }
-pub fn follow(m: &Module, code: &[Option<Code>], cpu: &Cpu) -> dream_follow::Told {
-    let halved = (cpu.arch == Arch::X64 && !cpu.has_avx()).then(|| m.halved_to(16));
-    dream_follow::program(halved.as_ref().unwrap_or(m), code, Target::host(), true)
+pub fn follow(m: &Module, code: &[Option<Code>], cpu: &Cpu, some_debug: bool) -> dream_follow::Told {
+    dream_follow::program(m, code, Target::host(), dream_follow::Vectors::passed_by(Target::host(), cpu, some_debug), true)
 }
 pub fn varied_code(m: &Module, mixed: bool) -> (Vec<Option<Code>>, &'static Cpu) {
     let cpu = one_of(asked().collect(), m, mixed as usize);

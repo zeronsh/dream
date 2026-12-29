@@ -761,7 +761,7 @@ fn a_shift_without_flags_keeps_them_whatever_stands_above_its_number() {
 #[test]
 fn half_of_the_address_where_a_slot_ends_is_known() {
     let text = "func @f() -> i64 {\n  slot s0 32 align 8\nb0:\n  v0 = slotaddr s0+0\n  v1 = addr v0 + 32\n  v2 = ptrtoint.i64 v1\n  v3 = iconst.i64 63\n  v4 = and v2, v3\n  ret v4\n}\n";
-    let under = |mask: u8| Code { slots: vec![Some(-40)], frame_size: 48, ..leaf(&[0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x83, 0xe0, mask, 0x48, 0x83, 0xc4, 0x28, 0xc3]) };
+    let under = |mask: u8| Code { slots: vec![Some((-40, 32))], frame_size: 48, ..leaf(&[0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x83, 0xe0, mask, 0x48, 0x83, 0xc4, 0x28, 0xc3]) };
     assert_eq!(judged(text, &under(63)), Verdict::Proven);
     let wrong = judged(text, &under(31));
     assert!(matches!(wrong, Verdict::Failed(_)), "{wrong:?}");
@@ -774,7 +774,7 @@ fn half_of_an_address_put_aside_is_known_behind_a_branch() {
     let branches = [0x48, 0x85, 0xff, 0x75, 0x08, 0x48, 0x89, 0xf8, 0x48, 0x83, 0xc4, 0x38, 0xc3];
     let with = |at: u8, mask: u8| {
         let half = [0x8b, 0x44, 0x24, at, 0x83, 0xe0, mask, 0x48, 0x83, 0xc4, 0x38, 0xc3];
-        judged(text, &Code { slots: vec![Some(-56)], frame_size: 64, ..leaf(&[&puts_aside[..], &branches, &half].concat()) })
+        judged(text, &Code { slots: vec![Some((-56, 32))], frame_size: 64, ..leaf(&[&puts_aside[..], &branches, &half].concat()) })
     };
     assert_eq!(with(0x28, 63), Verdict::Proven);
     for wrong in [with(0x28, 31), with(0x2c, 63)] {
@@ -807,7 +807,7 @@ fn a_slot_aligned_when_it_runs_needs_room_to_move() {
     let id = m.find("f").unwrap();
     let mut code = compile(&m, Some(CPUS[0]))[id.0 as usize].take().unwrap();
     assert!(!matches!(judged(text, &code), Verdict::Failed(_)), "{:?}", judged(text, &code));
-    let (low, high) = (code.slots[0].unwrap(), code.slots[1].unwrap());
+    let ((low, _), (high, size)) = (code.slots[0].unwrap(), code.slots[1].unwrap());
     assert!(high >= low + 48);
     let shift = high - low - 32;
     let all = reached(&code).unwrap();
@@ -816,7 +816,7 @@ fn a_slot_aligned_when_it_runs_needs_room_to_move() {
     let last = place.0.end() as usize - 1;
     assert_eq!(code.bytes[last] as i32, place.1);
     code.bytes[last] -= shift as u8;
-    code.slots[1] = Some(high - shift);
+    code.slots[1] = Some((high - shift, size));
     assert!(matches!(judged(text, &code), Verdict::Failed(_)), "{:?}", judged(text, &code));
 }
 

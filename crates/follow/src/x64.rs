@@ -190,11 +190,11 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
                 (Alu::Add | Alu::Sub, [(Arg::R(r), 8), (Arg::I(by), _)]) => {
                     out.0.push(Do::Add { to: r.0, from: r.0, by: if o == Alu::Add { *by } else { -*by } });
                     out.sets(&[FLAGS]);
-                    out.0.push(if sp_moves { Do::Know(CARRY, false) } else { Do::Set(CARRY) });
+                    out.0.push(if sp_moves { Do::Know(CARRY, 0) } else { Do::Set(CARRY) });
                     return Ok(out.0);
                 }
-                (Alu::And, [(Arg::R(Reg::RSP), 8), (Arg::I(k), _)]) => {
-                    out.0.push(Do::Align(RSP, -*k));
+                (Alu::And, [(Arg::R(Reg::RSP), 8), (Arg::I(_), _)]) => {
+                    out.0.push(Do::Align { to: RSP, from: RSP });
                     out.flags();
                     return Ok(out.0);
                 }
@@ -215,7 +215,7 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
                 }
             }
             out.sets(&[FLAGS]);
-            out.0.push(if matches!(o, Alu::And | Alu::Or) || o == Alu::Xor { Do::Know(CARRY, false) } else { Do::Set(CARRY) });
+            out.0.push(if matches!(o, Alu::And | Alu::Or) || o == Alu::Xor { Do::Know(CARRY, 0) } else { Do::Set(CARRY) });
         }
         Op::Test => {
             match args {
@@ -223,7 +223,7 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
                 _ => args.iter().for_each(|a| out.take(*a)),
             }
             out.sets(&[FLAGS]);
-            out.0.push(Do::Know(CARRY, false));
+            out.0.push(Do::Know(CARRY, 0));
         }
         Op::Mov | Op::MovAbs if d.sz == Sz::Q => out.moves(args[0], args[1], 8),
         Op::Mov if d.sz == Sz::D => out.moves(args[0], args[1], 4),
@@ -387,7 +387,7 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
             }
             out.0.push(Do::Add { to: RSP, from: RSP, by: 8 });
         }
-        Op::Stc | Op::Clc => out.0.push(Do::Know(CARRY, d.op == Op::Stc)),
+        Op::Stc | Op::Clc => out.0.push(Do::Know(CARRY, (d.op == Op::Stc) as i64)),
         Op::Cmc => {
             out.reads(&[CARRY]);
             out.sets(&[CARRY]);
@@ -441,10 +441,10 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
     Ok(out.0)
 }
 
-fn if_carry(c: Cond) -> Option<bool> {
+fn if_carry(c: Cond) -> Option<(u8, bool)> {
     match c {
-        Cond::B => Some(true),
-        Cond::Ae => Some(false),
+        Cond::B => Some((CARRY, true)),
+        Cond::Ae => Some((CARRY, false)),
         _ => None,
     }
 }
@@ -454,6 +454,12 @@ impl Arch for X64 {
     const STACK: u8 = RSP;
     const LINK: Option<u8> = None;
     const KEPT_OF_A_VECTOR: u8 = 16;
+    const WHOLE_VECTOR: u8 = 64;
+    const FAILED: u8 = CARRY;
+    const GIVEN: u128 = 0;
+    const KEPT_BY_A_SWITCH: u128 = 0;
+    const RESUMES_ABOVE: i64 = 0;
+    const CHAIN_STACK: u32 = abi::chain_stack(true);
 
     fn is_vector(r: u8) -> bool {
         Reg(r).is_vec()
@@ -484,8 +490,8 @@ impl Arch for X64 {
         let goes = match (d.op, d.args().first().map(|a| a.0)) {
             (Op::Call, Some(a)) => Goes::Call(callee(a)?),
             (Op::Jcc(c), Some(a)) => match callee(a)? {
-                Callee::Here(to) => Goes::Either { to, if_carry: if_carry(c) },
-                to => Goes::LeaveIf { to, if_carry: if_carry(c) },
+                Callee::Here(to) => Goes::Either { to, when: if_carry(c), only: None },
+                to => Goes::LeaveIf { to, when: if_carry(c) },
             },
             (Op::Jmp, Some(a)) => {
                 let base = if let Arg::M(m) = a { m.index.zip(relocs.get(&m.at)).filter(|(x, _)| x.1 == 8 && m.base.is_none()).map(|(_, r)| r) } else { None };
@@ -518,6 +524,9 @@ impl Arch for X64 {
     }
     fn results(conv: Conv, tys: &[Type]) -> Vec<u8> {
         abi::rets(conv, tys).places.iter().filter_map(|p| if let Place::Reg(r) = p { Some(r.0) } else { None }).collect()
+    }
+    fn told(bits: u64) -> u128 {
+        bits as u128
     }
     fn lost(conv: Conv) -> u128 {
         abi::clobbers(conv).bits() as u128

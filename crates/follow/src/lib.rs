@@ -1,16 +1,53 @@
+mod a64;
 mod act;
+mod rv64;
 mod whole;
 mod x64;
 
 pub use whole::Told;
 
-use dream_ir::Module;
+use dream_cpu::Cpu;
+use dream_ir::{FuncId, Module};
 use dream_obj::{Arch, Code, Target};
 
-pub fn program(m: &Module, code: &[Option<Code>], target: Target, gives: bool) -> Told {
-    let w = whole::Whole { m, code, os: target.os, gives };
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vectors {
+    Whole,
+    Halved,
+    AsWords,
+}
+
+impl Vectors {
+    pub fn passed_by(target: Target, cpu: &Cpu, is_debug: bool) -> Vectors {
+        match target.arch {
+            Arch::X64 if cpu.has_avx() => Vectors::Whole,
+            Arch::Rv64 if is_debug || !cpu.has_vectors() => Vectors::AsWords,
+            _ => Vectors::Halved,
+        }
+    }
+}
+
+pub fn program(m: &Module, code: &[Option<Code>], target: Target, vectors: Vectors, gives: bool) -> Told {
+    asked(m, code, target, vectors, gives, None)
+}
+pub fn is_reached(m: &Module, code: &[Option<Code>], target: Target, vectors: Vectors, gives: bool, f: FuncId, at: u32) -> bool {
+    asked(m, code, target, vectors, gives, Some((f, at))).wrong.iter().any(|(id, why)| *id == f && why == whole::REACHED)
+}
+fn asked(m: &Module, code: &[Option<Code>], target: Target, vectors: Vectors, gives: bool, asked: Option<(FuncId, u32)>) -> Told {
+    let passed = match vectors {
+        Vectors::Whole => None,
+        Vectors::Halved => Some(m.halved_to(16)),
+        Vectors::AsWords => {
+            let mut m = m.clone();
+            m.without_vectors();
+            Some(m)
+        }
+    };
+    let w = whole::Whole { m: passed.as_ref().unwrap_or(m), code, os: target.os, gives, asked };
     match target.arch {
         Arch::X64 => whole::all::<x64::X64>(&w),
-        Arch::A64 | Arch::Rv64 | Arch::Wasm32 => Told::default(),
+        Arch::Rv64 => whole::all::<rv64::Rv64>(&w),
+        Arch::A64 => whole::all::<a64::A64>(&w),
+        Arch::Wasm32 => Told::default(),
     }
 }

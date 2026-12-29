@@ -119,9 +119,9 @@ pub fn validate(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
-pub fn follow(module: &Module, target: Target, cpu: CpuName, code: &[Option<Code>]) -> Result<(), String> {
-    let halved = is_before_avx(target, cpu).then(|| module.halved_to(16));
-    let told = dream_follow::program(halved.as_ref().unwrap_or(module), code, target, true);
+pub fn follow(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<(), String> {
+    let vectors = dream_follow::Vectors::passed_by(target, cpu, engine != Engine::Optimizing);
+    let told = dream_follow::program(module, code, target, vectors, true);
     match &told.wrong[..] {
         [] => Ok(()),
         wrong => Err(format!("the generated code is wrong\n{}", wrong.iter().map(|(f, why)| format!("@{} {why}", module.decls[*f].name)).collect::<Vec<_>>().join("\n"))),
@@ -265,10 +265,10 @@ mod tests {
         let (target, cpu) = (Target::X64_LINUX, Target::X64_LINUX.baseline_name());
         for engine in [Engine::Fast, Engine::Optimizing] {
             let mut code = compile(&module, target, engine, cpu, false, None).unwrap();
-            assert_eq!(follow(&module, target, cpu, &code), Ok(()));
+            assert_eq!(follow(&module, target, engine, cpu.get(), &code), Ok(()));
             let twice = module.decls.ids().find(|f| &*module.decls[*f].name == "twice").unwrap();
             code[twice.0 as usize].as_mut().unwrap().clobbers = 0;
-            assert!(follow(&module, target, cpu, &code).is_err_and(|e| e.contains("@twice") && e.contains("tells nobody")));
+            assert!(follow(&module, target, engine, cpu.get(), &code).is_err_and(|e| e.contains("@twice") && e.contains("tells nobody")));
         }
     }
 

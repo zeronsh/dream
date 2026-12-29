@@ -290,7 +290,7 @@ impl<'a> Lifter<'a> {
     fn check_slots(&self) -> Res<()> {
         let mut spans = vec![];
         for (s, at) in self.t.code.slots.iter().enumerate() {
-            let Some(at) = at else { continue };
+            let Some((at, _)) = at else { continue };
             let Some(d) = self.t.f.slots.raw.get(s) else { return bad("a frame place for a slot that does not exist") };
             let known = self.aligned_at.map_or(16, |a| a.1);
             let moves = ((1i64 << d.align_log2) - known).max(0);
@@ -766,7 +766,7 @@ impl<'a> Lifter<'a> {
     pub fn slot_near(&self, f: Frame) -> Option<(Slot, i64)> {
         let find = |end: i64| {
             self.t.code.slots.iter().enumerate().find_map(|(s, at)| {
-                let at = (*at)? as i64;
+                let at = (*at)?.0 as i64;
                 let d = self.t.f.slots.raw[s];
                 (f.off >= at && f.off < at + d.size as i64 + end).then_some((Slot(s as u32), at))
             })
@@ -799,7 +799,7 @@ impl<'a> Lifter<'a> {
     }
     pub fn slot_address(&mut self, f: Frame) -> Res<Value> {
         let (s, o) = self.slot_offset(f)?;
-        self.guessed |= self.leaving.iter().any(|(x, at)| *x != s && self.t.code.slots[x.0 as usize].is_some_and(|a| a as i64 + at == f.off));
+        self.guessed |= self.leaving.iter().any(|(x, at)| *x != s && self.t.code.slots[x.0 as usize].is_some_and(|a| a.0 as i64 + at == f.off));
         Ok(self.ins(Inst::SlotAddr(s, o as i32)))
     }
 

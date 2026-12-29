@@ -102,6 +102,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
     Check { program: "codegen.follow", tests: &[], of: Below(&["crates/codegen/", "crates/fast/", "crates/follow/", "crates/x64/"]), work: 75.0 },
+    Check { program: "codegen.followed_elsewhere", tests: &[], of: Below(&["crates/codegen/", "crates/fast/", "crates/follow/", "crates/a64/", "crates/rv64/"]), work: 75.0 },
     Check { program: "dream.generated", tests: &["loops_of_few_turns_give_the_same_with_and_without_optimizations"], of: Below(&["crates/opt/src/", "crates/codegen/src/"]), work: 50.0 },
     Check { program: "dream.generated", tests: &["loops_over_parts_of_lists_read_nothing_outside_of_them"], of: Below(&["crates/opt/src/", "crates/codegen/src/"]), work: 60.0 },
     Check { program: "dream.generated", tests: &["sums_and_stores_behind_conditions_give_the_same_on_every_processor"], of: Below(&["crates/opt/src/", "crates/codegen/src/", "crates/a64/", "crates/wasm/"]), work: 60.0 },
