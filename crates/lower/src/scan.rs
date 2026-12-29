@@ -892,7 +892,8 @@ impl Scan<'_> {
         }
         let mut left = {
             let types = crate::until::Types { is_alloc: &|t| self.is_alloc(t), shows_nothing: &|t| self.holds_no_view(t, &mut vec![]) };
-            let stays = |c| noticed.closures_that_stay.iter().any(|x| x.0 == c);
+            let is_whole = |c: ClosureId| b.closures[c].kind != FnKind::Once && !self.info.emptied_closures.contains(c.0 as usize);
+            let stays = |c| is_whole(c) && noticed.closures_that_stay.iter().any(|x| x.0 == c);
             let mut left = crate::until::boxes_that_stay(self.program, b, &types, &stays);
             left.extend(crate::until::names_that_stay(self.program, b, &types, &stays));
             left
