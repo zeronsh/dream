@@ -24,11 +24,11 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 346_500, size: 40_700, instructions: 363_000_000 },
-    Budget { name: "sort_strings", visits: 332_000, size: 36_300, instructions: 334_000_000 },
-    Budget { name: "json", visits: 1_229_000, size: 107_900, instructions: 1_150_000_000 },
-    Budget { name: "matmul", visits: 305_500, size: 28_950, instructions: 475_000_000 },
-    Budget { name: "many_functions", visits: 506_000, size: 47_300, instructions: 535_000_000 },
+    Budget { name: "word_count", visits: 336_500, size: 40_620, instructions: 359_000_000 },
+    Budget { name: "sort_strings", visits: 277_500, size: 30_480, instructions: 288_600_000 },
+    Budget { name: "json", visits: 1_174_000, size: 105_140, instructions: 1_146_000_000 },
+    Budget { name: "matmul", visits: 293_000, size: 27_820, instructions: 466_000_000 },
+    Budget { name: "many_functions", visits: 477_000, size: 47_190, instructions: 519_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
@@ -145,15 +145,15 @@ struct Edited {
 }
 
 const EDITED: [Edited; 9] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 1_690, with_the_whole_state: 3_450 },
-    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 4_200, with_the_whole_state: 6_850 },
-    Edited { name: "dgrep", mode: "--debug", cold: 1_890_000, after_an_edit: 35_000, with_the_whole_state: 74_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 14_700_000, after_an_edit: 185_000, with_the_whole_state: 318_000 },
+    Edited { name: "hello", mode: "--debug", cold: 5_900, after_an_edit: 1_525, with_the_whole_state: 3_450 },
+    Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_890, with_the_whole_state: 6_850 },
+    Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 33_600, with_the_whole_state: 74_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 14_240_000, after_an_edit: 173_300, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 18_000, with_the_whole_state: 91_500 },
-    Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 326_900, with_the_whole_state: 406_000 },
     Edited { name: "one_type_of_many", mode: "--debug", cold: 966_000, after_an_edit: 37_000, with_the_whole_state: 110_000 },
-    Edited { name: "kernels", mode: "--debug", cold: 88_000, after_an_edit: 20_500, with_the_whole_state: 32_000 },
-    Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 3_750, with_the_whole_state: 10_300 },
+    Edited { name: "kernels", mode: "--debug", cold: 86_200, after_an_edit: 20_500, with_the_whole_state: 32_000 },
+    Edited { name: "curve", mode: "--debug", cold: 418_000, after_an_edit: 3_490, with_the_whole_state: 10_300 },
 ];
 
 fn kernels(count: usize) -> String {
@@ -367,7 +367,7 @@ fn main() {}
 #[test]
 fn invariants_of_what_merely_lies_in_a_value_cost_little() {
     const FIELDS: [&str; 4] = ["one: Bits = Bits {}", "two: Vec<Bits> = []", "three: Vec<Lane> = []", "four: Vec<Lane?> = []"];
-    const ALLOWED: [u64; 4] = [10_300_000, 13_300_000, 14_300_000, 15_500_000];
+    const ALLOWED: [u64; 4] = [10_010_000, 12_920_000, 13_870_000, 15_040_000];
     let directory = compiler().place().join("held");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
@@ -411,7 +411,7 @@ fn changes_far_inside(depth: usize, fields: usize, changes: &[&str]) -> String {
 #[test]
 fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
     const TURNS: [usize; 3] = [1, 4, 8];
-    const ALLOWED: [(usize, usize, [u64; 3]); 6] = [(1, 2, [10, 30, 80]), (1, 6, [10, 30, 80]), (2, 2, [19, 83, 222]), (2, 6, [19, 83, 222]), (3, 2, [34, 175, 432]), (3, 6, [34, 175, 432])];
+    const ALLOWED: [(usize, usize, [u64; 3]); 6] = [(1, 2, [10, 29, 78]), (1, 6, [10, 30, 78]), (2, 2, [18, 80, 216]), (2, 6, [19, 81, 216]), (3, 2, [32, 169, 419]), (3, 6, [33, 170, 420])];
     let directory = compiler().place().join("inside");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
@@ -501,7 +501,7 @@ fn a_match_of_many_arms_is_proven_and_every_proof_is_found_again() {
 
 #[test]
 fn a_function_with_too_much_to_prove_ends_and_says_so() {
-    const ALLOWED: u64 = 38_000_000_000;
+    const ALLOWED: u64 = 36_800_000_000;
     let directory = compiler().place().join("too_much");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
@@ -769,7 +769,7 @@ fn main()
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn what_is_kept_for_the_next_build_takes_little_room() {
-    const ALLOWED: [(&str, &str, u64); 4] = [("hello", "--debug", 440_000), ("hello", "--release", 650_000), ("dgrep", "--debug", 15_600_000), ("dgrep", "--release", 22_800_000)];
+    const ALLOWED: [(&str, &str, u64); 4] = [("hello", "--debug", 99_600), ("hello", "--release", 133_100), ("dgrep", "--debug", 14_330_000), ("dgrep", "--release", 21_410_000)];
     let is_tight = instructions::memory_can_be_filled_on_demand();
     if !is_tight {
         println!("NOT IN PARTS: this system has no userfaultfd, so a state is packed for speed alone and may take half as much again");
