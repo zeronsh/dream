@@ -1,0 +1,70 @@
+use std.cores.Cores
+use std.task.TaskIo
+
+enum Bad {
+    Told(String)
+    Stopped
+}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn in_a_scope(k: usize) -> usize
+    needs Alloc, Io
+{
+    let (x, y) = (text(k), text(k + 1))
+    let r = try Io.scope |mut tasks| {
+        tasks.spawn(move || { if x.len > 0 { fail Told(move x) } })
+        tasks.spawn(move || { if y.len > 0 { fail Told(move y) } })
+    }
+    match r {
+        Ok(_) => 0
+        Err(Told(s)) => s.len
+        Err(Stopped) => 1
+    }
+}
+
+fn of_each(k: usize) -> usize
+    needs Alloc, Io
+{
+    let r = try Io.each([text(k), text(k + 1)].into_iter(), 2, |s| { fail Told(move s) })
+    match r {
+        Ok(_) => 0
+        Err(Told(s)) => s.len
+        Err(_) => 1
+    }
+}
+
+fn plain(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let r = try Io.each((0..5usize).iter(), 2, |i| { if x.len < i { fail Stopped } })
+    match r {
+        Ok(_) => 0
+        Err(Told(s)) => s.len
+        Err(_) => 1
+    }
+}
+
+fn all()
+    needs Out, Io
+{
+    provide Alloc = Heap {}
+    for k in 0..3usize { Out.println("{in_a_scope(k)} {of_each(k)} {plain(k)}") }
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Io = Cores.new(3)
+        all()
+    }
+    provide Io = TaskIo {}
+    all()
+}

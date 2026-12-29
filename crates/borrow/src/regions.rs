@@ -215,6 +215,8 @@ pub struct Homes {
     blank: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
     tried: FxHashMap<u32, bool>,
+    failing: FxHashMap<u32, bool>,
+    failing_closures: FxHashMap<u32, bool>,
     given_up: Vec<(ExprId, LocalId)>,
     run_or_not: FxHashMap<u32, bool>,
     absent: Vec<(ClosureId, LocalId)>,
@@ -442,6 +444,12 @@ impl Homes {
     pub fn hands_ours_out(&self, call: ExprId) -> bool {
         self.is_ours(call) || self.tried.get(&call.0) == Some(&true)
     }
+    pub fn loses_our_errors(&self, call: ExprId) -> bool {
+        self.fails_with_ours(call) || self.failing.get(&call.0) == Some(&true)
+    }
+    pub fn fails_with_our_errors(&self, c: ClosureId) -> bool {
+        self.failing_closures.get(&c.0) == Some(&true)
+    }
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
     }
@@ -482,6 +490,14 @@ impl Checker<'_> {
     pub fn note_tried(&mut self, call: ExprId, home: Set) {
         let ours = self.is_home(home);
         *self.homes.as_mut().unwrap().tried.entry(call.0).or_insert(ours) &= ours;
+    }
+    pub fn note_failing(&mut self, call: ExprId, home: Set) {
+        let ours = self.is_home(home);
+        *self.homes.as_mut().unwrap().failing.entry(call.0).or_insert(ours) &= ours;
+    }
+    pub fn note_failing_closure(&mut self, c: ClosureId, home: Set) {
+        let ours = self.is_home(home);
+        *self.homes.as_mut().unwrap().failing_closures.entry(c.0).or_insert(ours) &= ours;
     }
     pub fn note_caught(&mut self, call: ExprId, what: Ty, home: Set) {
         let ours = self.is_home(home);

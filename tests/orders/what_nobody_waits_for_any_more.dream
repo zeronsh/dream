@@ -1,0 +1,344 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.orders.every_order
+use std.sync.Atomic
+use std.task.{Cancelled, TaskIo}
+use std.time.millis
+
+struct Counting { inner: SharedHeap = SharedHeap {}, live: view Atomic<i64> }
+impl Counting { fn new(live: view Atomic<i64>) -> Counting { Counting { live } } }
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc(size, align)
+    }
+
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc_zeroed(size, align)
+    }
+
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old == 0 { self.live.add(1) };
+        self.inner.grow(p, old, new, align)
+    }
+
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if size > 0 { self.live.add(-1) };
+        self.inner.free(p, size, align)
+    }
+}
+
+enum Bad { Told { why: String } }
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "{i} is a text of its own"
+}
+
+fn bad(i: usize)
+    fails Bad
+    needs Alloc
+{
+    fail Told { why: text(i) }
+}
+
+fn race()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.race(|| bad(1)?, || bad(2)?);
+    expect r is Err(_)
+}
+
+fn both()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.both(|| bad(1)?, || { bad(2)?; text(2) });
+    expect r is Err(_)
+}
+
+fn scope()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.scope(|mut tasks| { tasks.spawn(|| bad(1)?); tasks.spawn(|| bad(2)?); text(3) });
+    expect r is Err(_)
+}
+
+fn each()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.each([1usize, 2].iter(), 2, |i| bad(i)?);
+    expect r is Err(_)
+}
+
+fn send_close()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new()
+    let c: Channel<String> = Channel.new(1)
+    Io.both(|| { c.send(text(1)) else {}; c.send(text(2)) else {} }, || {
+        c.receive_now();
+        c.close()
+    })
+}
+
+fn send_cancel()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new()
+    let c: Channel<String> = Channel.new(1)
+    c.send(text(0)) else {}
+    Io.race(|| { c.send(text(1)) else {} }, || { _ = c.receive_now() })
+    c.receive_now()
+}
+
+fn late(i: usize)
+    fails Bad, Cancelled
+    needs Alloc, Io
+{
+    let kept = text(i)
+    Io.yield()?
+    fail Told { why: "{kept} late" }
+}
+
+fn race_late()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.race(|| late(1)?, || late(2)?);
+    expect r is Err(_)
+}
+
+fn both_late()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.both(|| late(1)?, || { late(2)?; text(9) });
+    expect r is Err(_)
+}
+
+fn scope_late()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.scope(|mut tasks| {
+        tasks.spawn(|| late(1)?);
+        tasks.spawn(|| late(2)?);
+        tasks.spawn(|| bad(3)?);
+        text(3)
+    });
+    expect r is Err(_)
+}
+
+fn each_late()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.each([1usize, 2, 3].iter(), 3, |i| late(i)?);
+    expect r is Err(_)
+}
+
+fn within_late()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.within(millis(1), || { late(1)?; text(4) });
+    _ = r
+}
+
+fn cancelled_scope()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.race(
+        || {
+            Io.scope(|mut tasks| { tasks.spawn(|| late(1)?); tasks.spawn(|| late(2)?); text(5) })?
+        },
+        || { Io.yield()?; text(6) }
+    );
+    _ = r
+}
+
+fn cancelled_each()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new();
+    let r = try Io.race(|| { Io.each([1usize, 2].iter(), 2, |i| late(i)?)?; text(5) }, || {
+        Io.yield()?;
+        text(6)
+    });
+    _ = r
+}
+
+fn send_together()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new()
+    let c: Channel<String> = Channel.new(1)
+    c.send(text(0)) else {}
+    _ = try Io.both(
+        || {
+            _ = try Io.race(|| { c.send(text(1)) else {} }, || { Io.yield()? })
+        },
+        || { Io.yield()?; _ = c.receive_now() }
+    )
+    c.close()
+    while c.receive_now() is Some(_) {}
+}
+
+fn send_closing()
+    needs shared Alloc
+{
+    provide Io = TaskIo.new()
+    let c: Channel<String> = Channel.new(1)
+    _ = try Io.both(
+        || { c.send(text(1)) else {}; c.send(text(2)) else {}; c.send(text(3)) else {} },
+        || {
+            Io.yield()?
+            _ = c.receive_now()
+            c.close()
+        }
+    )
+}
+
+test "race" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); race() };
+        expect book.load() == 0
+    })
+}
+
+test "both" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); both() };
+        expect book.load() == 0
+    })
+}
+
+test "scope" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); scope() };
+        expect book.load() == 0
+    })
+}
+
+test "each" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); each() };
+        expect book.load() == 0
+    })
+}
+
+test "send_close" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_close() };
+        expect book.load() == 0
+    })
+}
+
+test "send_cancel" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_cancel() };
+        expect book.load() == 0
+    })
+}
+
+test "race_late" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); race_late() };
+        expect book.load() == 0
+    })
+}
+
+test "both_late" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); both_late() };
+        expect book.load() == 0
+    })
+}
+
+test "scope_late" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); scope_late() };
+        expect book.load() == 0
+    })
+}
+
+test "each_late" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); each_late() };
+        expect book.load() == 0
+    })
+}
+
+test "within_late" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); within_late() };
+        expect book.load() == 0
+    })
+}
+
+test "cancelled_scope" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); cancelled_scope() };
+        expect book.load() == 0
+    })
+}
+
+test "cancelled_each" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); cancelled_each() };
+        expect book.load() == 0
+    })
+}
+
+test "send_together" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_together() };
+        expect book.load() == 0
+    })
+}
+
+test "send_closing" {
+    every_order(|| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_closing() };
+        expect book.load() == 0
+    })
+}

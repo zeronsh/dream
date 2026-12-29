@@ -2932,6 +2932,7 @@ pub service Io {
         }
     }
 
+    @lang("Io.within")
     @never_loses("T")
     fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
         fails E, Cancelled
@@ -2965,6 +2966,7 @@ pub service Io {
         }
     }
 
+    @lang("Io.each")
     @overlapping
     @never_loses("T")
     fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
@@ -3079,12 +3081,7 @@ impl<E> Tasks<E> {
             let run = || {
                 let shared = int_to_ptr<Tasks<E>>(cores.extra_here())
                 let outcome = try own_copy(given).load()()
-                let party = shared.peek().group.address()
-                if outcome.err() is Some(e) && cores.is_first_in(party) {
-                    shared.peek().problem.store(Some(move e))
-                    cores.cancel_in(party)
-                    cores.cancel(shared.peek().owner, shared.peek().depth)
-                }
+                if outcome.err() is Some(e) { end_scope_with(shared, move e) }
             }
             let group = self.group.address()
             cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at[0])
@@ -3097,11 +3094,7 @@ impl<E> Tasks<E> {
             let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(outcome_here()).add(3).load())
             let outcome = try mine()
             if outcome is Err(_) { note(shared.address(), true) }
-            if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
-                shared.peek().problem.store(Some(move e))
-                cancel_group(shared.peek().group)
-                work_on(active_loop(), |mut s| s.cancel(shared.peek().owner, shared.peek().depth))
-            }
+            if outcome.err() is Some(e) { end_scope_with(shared, move e) }
         }
         begin_with(
             self.group,
@@ -3115,6 +3108,55 @@ impl<E> Tasks<E> {
         )
         self.own = 0
     }
+
+    @lang("Tasks.spawn_or_drop")
+    @internal
+    @raw
+    @overlapping
+    @keeps
+    pub fn spawn_or_drop(mut self, body: once fn() fails E)
+        needs Alloc
+    {
+        let scope = self.at[0]
+        let mine = addr_of(body).load()
+        self.spawn(move || {
+            mine() catch {
+                e => {
+                    if end_scope_with(int_to_ptr<Tasks<E>>(scope), move e) is Some(late) {
+                        dispose(late)
+                    }
+                }
+            }
+        })
+    }
+
+    @internal
+    pub fn place(self) -> usize { self.at[0] }
+}
+
+@internal
+pub fn keep_the_problem_at<E>(scope: usize, place: ptr<Option<E>>) {
+    addr_of(int_to_ptr<Tasks<E>>(scope).place().problem).store(place)
+}
+
+fn end_scope_with<E>(shared: ptr<Tasks<E>>, move problem: E) -> Option<E> {
+    let (group, place) = (shared.peek().group, shared.peek().problem)
+    let (owner, depth) = (shared.peek().owner, shared.peek().depth)
+    let party = group.address()
+    if moves() {
+        if !cores.is_first_in(party) { return Some(move problem) }
+        cores.cancel_in(party)
+    } else if place.peek() is Some(_) {
+        return Some(move problem)
+    }
+    place.store(Some(move problem))
+    if moves() {
+        cores.cancel(owner, depth)
+    } else {
+        cancel_group(group)
+        work_on(active_loop(), |mut s| s.cancel(owner, depth))
+    }
+    None
 }
 
 enum Manner {
@@ -3320,6 +3362,7 @@ impl<T> Channel<T> {
         self.state.peek().len
     }
 
+    @lang("Channel.send")
     pub fn send(self, move value: T)
         needs Io
         fails SendError
@@ -3345,6 +3388,18 @@ impl<T> Channel<T> {
         if s.peek().closed != 0 { fail Closed }
         self.put_last(move value)
         wake_one(addr_of(s.place().receivers))
+    }
+
+    @lang("Channel.send_or_drop")
+    @internal
+    @raw
+    pub fn send_or_drop(self, move value: T)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.send(addr_of(value).load()) catch {
+            e => { dispose(value); fail e }
+        }
     }
 
     @moves

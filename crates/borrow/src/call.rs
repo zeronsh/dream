@@ -2530,6 +2530,9 @@ impl<'a> Checker<'a> {
             }
         }
         self.provides.truncate(provides);
+        if self.homes.is_some() && self.reach {
+            self.note_failing_closure(c, error.home);
+        }
         let runs = passed.map_or(is_called_here, |(callee, i)| self.always_runs(callee, i));
         if !owned && let Some(homes) = self.homes.as_mut() {
             homes.note_whether_it_runs(c, runs);
