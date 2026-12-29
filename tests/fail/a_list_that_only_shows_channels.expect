@@ -1,0 +1,17 @@
+error[E0205]: `Channel<u32>` is not copyable: write `move a` to hand it over
+ --> tests/fail/a_list_that_only_shows_channels.dream:7:15
+  |
+7 |     for c in [a, b] { Out.println("{c.len()}") }
+  |               ^
+  = there is only one of it: a list that only shows it says so with its type, `let shown: Vec<view Channel<u32>> = [..]`
+  = try: for c in [move a, b] { Out.println("{c.len()}") }
+
+error[E0205]: `Channel<u32>` is not copyable: write `move b` to hand it over
+ --> tests/fail/a_list_that_only_shows_channels.dream:7:18
+  |
+7 |     for c in [a, b] { Out.println("{c.len()}") }
+  |                  ^
+  = there is only one of it: a list that only shows it says so with its type, `let shown: Vec<view Channel<u32>> = [..]`
+  = try: for c in [a, move b] { Out.println("{c.len()}") }
+
+2 errors; `dream explain E0205` tells more

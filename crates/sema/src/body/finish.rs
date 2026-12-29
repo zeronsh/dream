@@ -343,7 +343,7 @@ impl<'a> Fcx<'a> {
             let copies = self.has_copies(t);
             let d = if self.owns_place(v) {
                 let d = Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).insert_before(span, "move ");
-                if copies { d.note(format!("or `{short}.clone()` to keep the original")) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") }
+                if copies { d.note(format!("or `{short}.clone()` to keep the original")) } else if self.body.exprs.iter().any(|x| matches!(x.kind, ExprKind::Array(l) if self.body.expr_lists[l].contains(&v))) { d.note(format!("there is only one of it: a list that only shows it says so with its type, `let shown: Vec<view {shown}> = [..]`")) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") }
             } else {
                 let d = Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here"));
                 match self.body.exprs[v].kind {

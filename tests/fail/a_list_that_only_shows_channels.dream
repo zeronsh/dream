@@ -1,0 +1,8 @@
+fn main()
+    needs Alloc, Out
+{
+    let (a, b): (Channel<u32>, Channel<u32>) = (Channel.new(2), Channel.new(2))
+    let shown: Vec<view Channel<u32>> = [a, b]
+    for c in shown { Out.println("{c.len()}") }
+    for c in [a, b] { Out.println("{c.len()}") }
+}
