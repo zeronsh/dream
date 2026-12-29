@@ -121,6 +121,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.hold_what_is_used_up(e, v, p.clone(), vl);
                 let ops = self.arguments(callee, args);
                 self.leave_what_is_used_up(e, loose);
+                self.leave_rest_of_a_name(e, v, p, vl);
                 self.jumping = jumps;
                 let r = self.call_value(Some(e), p, vl, ops, l, dst, on_fail);
                 if l.ty == Ty::UNIT && matches!(r, Place::Val(_)) && !self.b.dead() { Self::unit() } else { r }
@@ -265,7 +266,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if i + 1 < args.len() && !is_watched && (o.mode != Mode::Move || self.takes_by_its_body(x)) {
                 self.hold_closure_in_hand(x, o.place);
             }
-            if let Some(call) = call.filter(|_| o.mode == Mode::Read) {
+            if i + 1 < args.len() && !is_watched {
+                self.hold_what_it_calls(x);
+            }
+            if let Some(call) = call.filter(|_| o.mode == Mode::Read && !crate::scan::never_calls(self.cx.p, callee, i)) {
                 self.hold_what_is_used_up(call, x, o.place.clone(), o.lay);
             }
             ops.push(o)

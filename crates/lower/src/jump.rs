@@ -115,8 +115,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.stays_behind(self.jumped.0, 0);
         }
         let loose = self.take_loose(self.jumped.1, Until::After(self.jumped.0));
-        for a in loose.into_iter().rev() {
-            self.run_action(self.fr, self.frames[self.fr].env, a);
+        for (env, a) in loose.into_iter().rev() {
+            self.run_action(self.fr, env, a);
         }
         let ret = self.frames[self.fr].ret;
         if abi.sig.rets != self.abi.sig.rets || abi.sig.errs != self.abi.sig.errs {

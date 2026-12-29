@@ -49,6 +49,8 @@ fn bad(c: bool) -> usize
     0
 }
 fn caught(f: once fn() -> usize fails usize) -> usize { match try f() { Ok(n) => n, Err(n) => n } }
+fn fails_on(f: once fn() -> usize fails usize) -> usize fails usize { f()? }
+fn with_one(f: once fn() -> usize, n: usize) -> usize { f() + n }
 fn nothing(c: bool) -> Option<usize> { if c { None } else { Some(0) } }
 service Runs { fn run(f: once fn() -> usize) -> usize; fn may(f: once fn() -> usize, c: bool) -> usize }
 struct Plain {}
@@ -65,10 +67,15 @@ OWNERS = {
     "list": "let t: Vec<String> = [\"{one()} a text on its own\"]",
     "job": "let u = text(7); let t: move fn() -> usize = move || u.len",
 }
+FAILING = "(match try R { Ok(n) => n, Err(n) => n })"
 BODIES = {
     "used up": ("eaten_W(move t)", "20", "R"),
     "only read": ("seen_W(t)", "20", "R"),
     "one used up, one read": ("eaten_W(move t) + q.len", "40", "R"),
+    "one used up, a var read": ("eaten_W(move t) + w.len", "40", "R"),
+    "one used up, a var changed": ("{ w.push_str(\"!\"); eaten_W(move t) + w.len }", "41", "R"),
+    "one used up, a var filled again": ("{ let v = move w; w = text(5); eaten_W(move t) + v.len }", "40", "R"),
+    "a var not on this way": ("if one() == 2 { eaten_W(move t) + eaten_text(move w) } else { w.len }", "20", "R"),
     "both used up": ("eaten_W(move t) + eaten_text(move q)", "40", "R"),
     "one changed": ("{ var v = move q; v.push_str(\"!\"); eaten_W(move t) + v.len }", "41", "R"),
     "on this way": ("if one() == 1 { eaten_W(move t) } else { 7 }", "20", "R"),
@@ -76,6 +83,8 @@ BODIES = {
     "one of two ways": ("if one() == 2 { eaten_W(move t) } else { eaten_text(move q) }", "20", "R"),
     "to a name": ("{ let v = move t; seen_W(v) }", "20", "R"),
     "through a function": ("eaten_W(same(move t))", "20", "R"),
+    "fails before that": ("{ if one() == 1 { fail 20usize }; eaten_W(move t) }", "20", FAILING),
+    "may fail before that": ("{ if one() == 2 { fail 30usize }; eaten_W(move t) }", "20", FAILING),
     "gives it": ("same(move t)", "20", "eaten_W(R)"),
     "gives it in a pair": ("(move t, q.len)", "40", "{ let (x, n) = R; eaten_W(move x) + n }"),
     "gives a new text": ("text(eaten_W(move t))", "21", "eaten_text(R)"),
@@ -108,6 +117,7 @@ CALLED = {
     "both": "(Io.both(C, || 1usize).0)",
     "race": "(match try Io.race(C, || { Io.sleep(millis(900000))?; panic(\"never\") }) { Ok(x) => x, _ => panic(\"lost\") })",
     "to a generic": "gives(C)",
+    "once, with its errors": "fails_on(C)",
 }
 NUMBERS = {
     "named and called": "{ let f = C; f() }",
@@ -129,8 +139,11 @@ NUMBERS = {
     "an argument has nothing": "loop { break (CN)(nothing(true) else { break 20 }) }",
     "an argument fails": "caught(|| (CN)(bad(true)?))",
     "an argument may fail": "caught(|| (CN)(bad(false)?))",
+    "an argument beside it fails": "caught(|| with_one(C, bad(true)?))",
+    "an argument beside it may fail": "caught(|| with_one(C, bad(false)?))",
+    "an argument beside it breaks": "loop { break with_one(C, if one() == 1 { break 20 } else { 0 }) }",
 }
-UNRUN = {"once, not on this way", "a service, not on this way", "a method of a trait, not on this way", "thrown away", "bound and never used", "taken and never called", "shown and never called", "an argument breaks", "an argument has nothing", "an argument fails"}
+UNRUN = {"once, not on this way", "a service, not on this way", "a method of a trait, not on this way", "thrown away", "bound and never used", "taken and never called", "shown and never called", "an argument breaks", "an argument has nothing", "an argument fails", "an argument beside it fails", "an argument beside it breaks"}
 WHERE = {
     "here": "OWNER; let r = USE",
     "in each turn": "var r = 0usize; for i in 0..3usize { OWNER; let x = USE; r = if i == 0 || r == x { x } else { 0 } }",
@@ -156,6 +169,8 @@ def cases():
     for owner, body, form, move, use, where, under in itertools.product(OWNERS, BODIES, FORMS, ["move ||", "||"], [*CALLED, *NUMBERS], WHERE, UNDER):
         if use in NUMBERS and BODIES[body][2] != "R":
             continue
+        if (use == "once, with its errors") > (BODIES[body][2] == FAILING):
+            continue
         case = (owner, body, form, move, use, where, under)
         if re.search(only, " | ".join(case)) and int(hashlib.md5(" | ".join(case).encode()).hexdigest()[:8], 16) % one_in == int(os.environ.get("SEED") or 0) % one_in:
             yield case
@@ -165,6 +180,8 @@ def body(case):
     owner, kind, form, move, use, where, _ = case
     inner, says, seen = BODIES[kind]
     before = "let q = text(7); " + OWNERS[owner]
+    if "a var" in kind:
+        before = "var w = text(one()); w.push_str(\"\"); " + before
     if kind == "a named one in it":
         before += "; let k = MOVE eaten_W(move t)"
     if kind == "one in a struct in it":
