@@ -10,7 +10,7 @@ SMALL = {
     "lru": 500000, "mandelbrot": 300, "matmul": 200, "nbody": 300000, "nqueens": 11, "regexes": 2000000, "sha256": 5000000, "sieve": 3000000,
     "sort_ints": 100000, "sort_strings": 40000, "spectral_norm": 500, "string_building": 20000, "word_count": 1500000,
 }
-FUSED = ("nbody", "spectral_norm")
+FUSED = ("mandelbrot", "nbody", "spectral_norm")
 
 
 def source(who, name):
@@ -26,14 +26,14 @@ def near(a, b):
         return False
 
 
-def right(who, name, path, size=None):
+def right(who, name, path, size=None, unfused=False):
     out = path.parent / f"{path.name}.out"
     once([path, *([size] if size else [])], out=out)
     said = out.read_text()
     if size:
         return said
     own = HERE / "programs" / f"{name}.{who}.expect"
-    wanted = (own if own.exists() else OLD / f"{name}.expect").read_text()
+    wanted = (own if own.exists() and not unfused else OLD / f"{name}.expect").read_text()
     if said != wanted and not (who in ("clang", "gcc") and near(said, wanted)):
         print(f"{who} {name}: wrong output")
         return None
@@ -58,7 +58,7 @@ def run(o):
         peak = Row("memory", n, "MB", 2, touch)
         size = Row("size", n, "kB", 1, 2)
         entries = [(who if mode == "release" else f"{who}-{mode}", out) for who, s, out, mode, _ in good if s.stem == n]
-        entries = [e for e in entries if right(e[0].split("-")[0], n, e[1]) is not None]
+        entries = [e for e in entries if right(e[0].split("-")[0], n, e[1], unfused=e[0].endswith("-unfused")) is not None]
         for r in range(o.rounds):
             for who, path in entries[r % len(entries):] + entries[:r % len(entries)]:
                 _, cpu, most = once([path])
