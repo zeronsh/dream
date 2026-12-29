@@ -21,8 +21,9 @@ fn exercise() -> String
     Fs.rename("third", "fourth")?
     let size = Fs.info("fourth")?.size
     let words = Fs.read_text("fourth")?.replace("\0", ".")
+    let system = Fs.read_text("/proc/sys/kernel/ostype")?
     for name in ["log", "other", "fourth"] { Fs.remove(name)? }
-    "{early} {late} {size} {words}"
+    "{early} {late} {size} {words} {system.trim()}"
 }
 
 fn main()
