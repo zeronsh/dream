@@ -51,6 +51,8 @@ fn place() -> Place {
 impl Place {
     fn mine<T>(self, count: usize, bytes: usize, last: bool) -> mut [T] {
         let from = if last { self.at + PAGE - count * bytes } else { self.at }
+        let before = mut mut_slice_from_raw(int_to_ptr<u8>(from), count * bytes)
+        for i in 0..before.len { before[i] = 0 }
         mut_slice_from_raw(int_to_ptr<T>(from), count)
     }
 }
