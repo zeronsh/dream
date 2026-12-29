@@ -117,10 +117,11 @@ pub struct Numbers {
     pub constants: Mutex<FxHashMap<(DefId, Ty), i128>>,
     pub used: Mutex<Vec<Number>>,
     pub aliases: Mutex<FxHashMap<DefId, Ty>>,
+    pub open: std::sync::atomic::AtomicBool,
 }
 impl Numbers {
     pub fn new(whole: bool) -> Numbers {
-        Numbers { values: dream_expand::Numbers::new(whole), constants: Mutex::default(), used: Mutex::default(), aliases: Mutex::default() }
+        Numbers { values: dream_expand::Numbers::new(whole), constants: Mutex::default(), used: Mutex::default(), aliases: Mutex::default(), open: Default::default() }
     }
 }
 
@@ -172,6 +173,7 @@ pub struct State {
     pub crowded: [InnerMap; 2],
     pub own_variants: FxHashMap<(DefId, Symbol), (DefId, u32)>,
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
+    pub traits_with_type: FxHashMap<Symbol, Vec<DefId>>,
     pub lang: LangIds,
     pub old: Extent,
     pub knows_impls: bool,
@@ -202,6 +204,7 @@ impl Default for State {
             crowded: Default::default(),
             own_variants: FxHashMap::default(),
             trait_methods: FxHashMap::default(),
+            traits_with_type: FxHashMap::default(),
             lang: LangIds::NONE,
             old: Extent::default(),
             knows_impls: false,

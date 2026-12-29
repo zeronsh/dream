@@ -1,6 +1,6 @@
 use crate::collect::{Collector, Owned, PROOF, blocks_with_items};
 use crate::cx::*;
-use crate::mentions::{By, Introduced, Reach, Sight, aliases, plain};
+use crate::mentions::{By, Introduced, Reach, Sight, aliases, names_behind, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
 use dream_ast::{Sheet, ItemId, ItemKind, TokenKind, TyKind};
@@ -113,6 +113,9 @@ impl<'a> Spread<'a> {
     fn introduced(&self) -> [&Introduced; 2] {
         [&self.s.mentions.introduced, &self.fresh]
     }
+    fn types_of(&self, traits: &[Symbol]) -> Vec<Symbol> {
+        traits.iter().flat_map(|t| self.introduced().into_iter().flat_map(|i| i.types_of(*t))).copied().collect()
+    }
     fn is_trait(&self, s: Symbol) -> bool {
         self.introduced().iter().any(|i| i.methods_of(s).is_some())
     }
@@ -190,6 +193,9 @@ impl<'a> Spread<'a> {
                 let mut all = vec![];
                 aliases(a, &u, &mut all);
                 all.into_iter().for_each(|s| self.name_in(ast, item, s));
+                let mut behind = vec![];
+                names_behind(a, &u, &mut behind);
+                self.types_of(&behind).into_iter().for_each(|s| self.name_in(ast, item, s));
             }
             ItemKind::Fn(_) if let Some(group) = group => self.member(self.reach_of_members(group), it.name.sym),
             ItemKind::Impl { of, items, .. } => {
@@ -217,19 +223,24 @@ impl<'a> Spread<'a> {
         let middle = tokens[..end].iter().position(|t| t.kind == TokenKind::KwFor).unwrap_or(0);
         let names = |part: &[dream_ast::token::Token]| -> Vec<Symbol> { part.iter().filter(|t| t.kind.can_be_a_name()).map(|t| plain(t.sym())).collect() };
         let of: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| !self.is_trait(*s)).collect();
-        for part in [names(&tokens[middle..end]), of] {
+        let traits: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| self.is_trait(*s)).collect();
+        let is_type = |t: &dream_ast::token::Token| t.kind == TokenKind::Gt || t.kind.can_be_a_name() && self.introduced().iter().any(|i| i.has_type(plain(t.sym())));
+        let of_itself = &tokens[middle..end];
+        let is_behind = of_itself.windows(2).any(|w| w[1].kind == TokenKind::Dot && is_type(&w[0])) || names(of_itself).iter().any(|s| self.introduced().iter().any(|i| i.is_other_name(*s)));
+        if is_behind {
+            self.uses_of(&traits);
+        }
+        for (part, is_of_trait) in [(names(&tokens[middle..end]), false), (of, true)] {
             let types: Vec<Symbol> = part.into_iter().filter(|s| self.introduced().iter().any(|i| i.has_type(*s))).collect();
             if !types.is_empty() {
+                if is_of_trait {
+                    self.types_of(&traits).into_iter().for_each(|s| self.name(s));
+                }
                 let is_direct = !tokens[..end].iter().any(|t| t.kind == TokenKind::Dot || t.kind.can_be_a_name() && t.sym() != plain(t.sym()));
                 return types.into_iter().for_each(|s| self.name_within(if is_direct { self.reach_of_type((ast, item), s) } else { Reach::Everywhere }, s));
             }
         }
-        let traits: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| self.is_trait(*s)).collect();
-        for t in &traits {
-            self.name(*t);
-            let methods = self.introduced().iter().filter_map(|i| i.methods_of(*t)).collect::<Vec<_>>().concat();
-            methods.into_iter().for_each(|m| self.member(Reach::Everywhere, m));
-        }
+        self.uses_of(&traits);
         if !traits.is_empty() {
             return;
         }
@@ -239,6 +250,14 @@ impl<'a> Spread<'a> {
         }
     }
 
+    fn uses_of(&mut self, traits: &[Symbol]) {
+        self.types_of(traits).into_iter().for_each(|s| self.name(s));
+        for t in traits {
+            self.name(*t);
+            let methods = self.introduced().iter().filter_map(|i| i.methods_of(*t)).collect::<Vec<_>>().concat();
+            methods.into_iter().for_each(|m| self.member(Reach::Everywhere, m));
+        }
+    }
     fn is_known(&self, s: Symbol) -> bool {
         crate::types::primitive(s).is_some() || self.introduced().iter().any(|i| i.has_alias(s)) || self.s.p.defs.iter().any(|d| d.name == s)
     }
@@ -444,6 +463,13 @@ fn forget(s: &mut State, gone: &[DefId]) {
             }
         }
         if let Some(t) = s.p.traits.get(d) {
+            for name in &t.assoc {
+                let Some(list) = s.traits_with_type.get_mut(name) else { continue };
+                list.retain(lives);
+                if list.is_empty() {
+                    s.traits_with_type.remove(name);
+                }
+            }
             for (name, _) in t.methods.iter().chain(&t.consts) {
                 let Some(list) = s.trait_methods.get_mut(name) else { continue };
                 list.retain(|x| lives(&x.0));

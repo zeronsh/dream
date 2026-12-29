@@ -1,3 +1,4 @@
+use crate::associated::count_of_errors;
 use crate::cx::{Cx, def_span};
 use crate::types::{Sink, TyEnv};
 use dream_ast::{self as ast, Ast};
@@ -125,11 +126,11 @@ impl Cx<'_> {
     pub fn lower_any(&self, a: &Ast, env: TyEnv, l: List<ast::TyId>, span: Span, s: &mut Sink) -> Ty {
         let me = me();
         let mut bounds = vec![];
-        let known = s.diags.len();
+        let known = count_of_errors(s.diags);
         for b in &a.ty_lists[l] {
             self.lower_whole_bound(a, env, me, *b, s, &mut bounds);
         }
-        if s.diags.len() > known || bounds.is_empty() {
+        if count_of_errors(s.diags) > known || bounds.is_empty() {
             return Ty::ERROR;
         }
         let mut k = 0;

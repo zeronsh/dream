@@ -12,11 +12,12 @@ error[E0215]: `Vec<u32>` has no associated type `Name`
    |                               ^
    = it needs an `impl` of a trait which declares it
 
-error[E0241]: `Place` is ambiguous: several traits give `u32` such a type
+error[E0241]: `Place` is ambiguous: `u32` has one from each of `Held` and `Kept`
   --> tests/fail/the_associated_type_of_a_type_without_one.dream:21:16
    |
 21 | fn both(x: u32.Place) {}
    |                ^^^^^
+   = give the one you mean a name of its own: with `type PlaceOf<T: Held> = T.Place`, `PlaceOf<u32>` is that of `Held`
 
 error[E0215]: `String` has no associated type `Place`
   --> tests/fail/the_associated_type_of_a_type_without_one.dream:23:19

@@ -103,7 +103,9 @@ impl Starts {
 impl Cx<'_> {
     pub fn build_headers(&mut self, found: &mut Vec<Owned>, again: bool) {
         self.knows_impls = false;
+        self.index_associated();
         self.pass(found, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
+        self.index_impls(found);
         let packages = self.sm.packages.clone();
         if packages.merged {
             found.extend(self.p.impls.iter_from(self.old.impls).filter(|(d, i)| i.ty != Ty::ERROR && self.reaches_outside(**d, i)).map(|(d, _)| (*d, Diag::error(crate::APART, self.p.defs[*d].span, self.module_name_of(*d)))));
@@ -111,8 +113,6 @@ impl Cx<'_> {
         if !packages.is_alone() || !packages.name.is_empty() {
             found.extend(self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.ty != Ty::ERROR).filter_map(|(d, i)| Some((*d, self.outside_of_its_package(*d, i)?))));
         }
-        self.index_impls(found);
-        self.knows_impls = true;
         self.check_projected_circles(found);
         self.settle_projections(found);
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
@@ -1005,6 +1005,8 @@ impl Cx<'_> {
             }
             impls.push(*d);
         }
+        self.settle_open(diags);
+        self.settle_impls(diags);
         self.index_own_clones();
         let mut found = vec![];
         for target in touched {
@@ -1016,7 +1018,12 @@ impl Cx<'_> {
     }
     fn check_overlap(&self, impls: &[DefId], found: &mut Vec<([Position; 2], Owned)>) {
         let mut groups: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
-        for d in impls {
+        let is_known = |d: &&DefId| {
+            let i = &self.p.impls[*d];
+            let args = if let ImplOf::Trait(TraitRef { args, .. }) | ImplOf::Service(_, args) = i.of { args } else { &[] };
+            !i.ty.has(flags::ERROR) && !args.iter().any(|t| t.has(flags::ERROR))
+        };
+        for d in impls.iter().filter(is_known) {
             groups.entry(head_key(self.p.impls[d].ty).unwrap_or(0)).or_default().push(*d);
         }
         let blanket = groups.remove(&0).unwrap_or_default();

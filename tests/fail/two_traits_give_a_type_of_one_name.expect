@@ -1,0 +1,92 @@
+error[E0215]: `Vec<u8>` has no associated type `One`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:14:22
+   |
+14 | impl Bag for Vec<u8>.One { type Item = u8 }
+   |                      ^^^
+   = it needs an `impl` of a trait which declares it
+
+error[E0215]: `String` has no associated type `One`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:15:21
+   |
+15 | impl Bag for String.One { type Item = u8 }
+   |                     ^^^
+   = it needs an `impl` of a trait which declares it
+
+error[E0241]: `One` is ambiguous: `Twice<u8>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:16:24
+   |
+16 | impl Bag for Twice<u8>.One { type Item = u8 }
+   |                        ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u8>>` is that of `First`
+
+error[E0241]: `One` is ambiguous: `Twice<u8>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:18:29
+   |
+18 | struct Field { x: Twice<u8>.One, y: Vec<u8>.One }
+   |                             ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u8>>` is that of `First`
+
+error[E0215]: `Vec<u8>` has no associated type `One`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:18:45
+   |
+18 | struct Field { x: Twice<u8>.One, y: Vec<u8>.One }
+   |                                             ^^^
+   = it needs an `impl` of a trait which declares it
+
+error[E0215]: `T` has no associated type `One`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:20:23
+   |
+20 | struct Open<T> { x: T.One, y: Twice<T>.One }
+   |                       ^^^
+   = add a trait bound which declares it
+
+error[E0241]: `One` is ambiguous: `Twice<T>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:20:40
+   |
+20 | struct Open<T> { x: T.One, y: Twice<T>.One }
+   |                                        ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<T>>` is that of `First`
+
+error[E0241]: `One` is ambiguous: `Twice<T>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:22:25
+   |
+22 | type Name<T> = Twice<T>.One
+   |                         ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<T>>` is that of `First`
+
+error[E0241]: `One` is ambiguous: `Twice<u32>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:24:17
+   |
+24 | struct Behind { x: Name<u32> }
+   |                 ^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u32>>` is that of `First`
+
+error[E0241]: `Out` is ambiguous: `u32` has one from each of `Turned<u16>` and `Turned<u8>`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:26:18
+   |
+26 | fn result(x: u32.Out) -> Twice<u8>.One { 3 }
+   |                  ^^^
+   = give the one you mean a name of its own: with `type OutOf<T: Turned<u16>> = T.Out`, `OutOf<u32>` is that of `Turned<u16>`
+
+error[E0241]: `One` is ambiguous: `Twice<u8>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:26:36
+   |
+26 | fn result(x: u32.Out) -> Twice<u8>.One { 3 }
+   |                                    ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u8>>` is that of `First`
+
+error[E0241]: `One` is ambiguous: `Twice<u8>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:29:22
+   |
+29 |     let x: Twice<u8>.One = 3
+   |                      ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u8>>` is that of `First`
+
+error[E0241]: `One` is ambiguous: `Twice<u8>` has one from each of `First` and `Second`
+  --> tests/fail/two_traits_give_a_type_of_one_name.dream:31:26
+   |
+31 |     let made = Twice<u8>.One.new()
+   |                          ^^^
+   = give the one you mean a name of its own: with `type OneOf<T: First> = T.One`, `OneOf<Twice<u8>>` is that of `First`
+
+13 errors; `dream explain E0215` tells more

@@ -1,4 +1,5 @@
 pub mod any;
+mod associated;
 mod body;
 mod collect;
 mod crossing;
@@ -102,6 +103,7 @@ impl Known {
         s.handler_methods.reserve(s.handler_methods.len() / 8);
         s.own_variants.reserve(s.own_variants.len() / 8);
         s.trait_methods.reserve(s.trait_methods.len() / 8);
+        s.traits_with_type.reserve(s.traits_with_type.len() / 8);
     }
 }
 

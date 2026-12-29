@@ -466,6 +466,53 @@ fn a_file_that_a_package_shares_with_the_program_beside_it_is_read_again_by_both
     }
 }
 
+const GIVES_A_TYPE: &str = "pub trait First {
+    type One
+    fn number(self) -> u32
+}
+pub trait Second { type One }
+
+pub struct Both<A, B> { pub a: A, pub b: B }
+pub struct Twice<A> { pub a: A }
+
+impl<A, B> First for Both<A, B> {
+    type One = A
+    fn number(self) -> u32 { 7 }
+}
+impl<A> First for Twice<A> {
+    type One = A
+    fn number(self) -> u32 { 8 }
+}
+impl<A> Second for Twice<A> { type One = u64 }
+";
+
+#[test]
+fn an_associated_type_of_another_package_is_found_as_its_methods_are() {
+    let p = Place::empty("associated");
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.package("core", GIVES_A_TYPE);
+    p.package("web", "use core.{Both, Second, Twice}\n\npub macro shown(input: Tokens) -> Code {\n    quote {\n        fn first(x: Both<u8, u8>.One) -> Both<u8, u8>.One { x }\n        fn large() -> Twice<u8>.One { 70000 }\n    }\n}\n");
+    let main = |uses: &str, more: &str| format!("use core.{{Both{uses}}}\nuse web.shown\n\nshown! {{}}\n\nfn main() needs Out {{\n    let both = Both {{ a: 1u32, b: true }}\n    let one: Both<u32, bool>.One = both.a\n    Out.println(\"{{both.number()}} {{one}} {{first(2)}} {{large()}}\")\n{more}}}\n");
+    p.write("apps/shop/src/main.dream", &main("", ""));
+    assert_eq!(p.succeeds("apps/shop", &["run"]), "7 1 2 70000\n");
+    let twice = "    let twice: Twice<bool>.One = true\n    Out.println(\"{twice}\")\n";
+    p.write("apps/shop/src/main.dream", &main(", Twice", twice));
+    let told = said(&p.dream("apps/shop", &["check"]));
+    let expected = ["error[E0241]: `One` is ambiguous: `Twice<bool>` has one from each of `First` and `Second`", "src/main.dream:10:28", "name the trait that is meant: `use core.First` or `use core.Second`", "1 error"];
+    assert!(expected.iter().all(|e| told.contains(e)), "{told}");
+    p.write("apps/shop/src/main.dream", &main(", First, Twice", twice));
+    assert_eq!(p.succeeds("apps/shop", &["run"]), "7 1 2 70000\ntrue\n");
+    p.package("core", &GIVES_A_TYPE.replace("impl<A, B> First for Both<A, B> {\n    type One = A\n", "impl<A, B> First for Both<A, B> {\n    type One = u64\n"));
+    let told = said(&p.dream("apps/shop", &["check"]));
+    assert!(told.contains("error[E0200]: expected `u64`, found `u32`") && told.contains("src/main.dream:8:36"), "{told}");
+    p.package("core", &GIVES_A_TYPE.replace("pub trait Second", "trait Second"));
+    p.package("web", "pub macro shown(input: Tokens) -> Code { quote { fn first(x: u8) -> u8 { x }  fn large() -> u8 { 3 } } }\n");
+    p.write("apps/shop/src/main.dream", &main(", Twice", twice));
+    let told = said(&p.dream("apps/shop", &["fix"]));
+    assert!(std::fs::read_to_string(p.folder.join("apps/shop/src/main.dream")).unwrap().contains("use core.First\n"), "{told}");
+    assert_eq!(p.succeeds("apps/shop", &["run"]), "7 1 2 3\ntrue\n");
+}
+
 #[test]
 fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
     let p = Place::new("remarks");

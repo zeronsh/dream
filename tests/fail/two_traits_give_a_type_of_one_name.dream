@@ -1,0 +1,32 @@
+trait First { type One }
+trait Second { type One }
+trait Turned<T> { type Out }
+
+struct Twice<A> { a: A }
+
+impl<A> First for Twice<A> { type One = A }
+impl<A> Second for Twice<A> { type One = u64 }
+impl Turned<u8> for u32 { type Out = u8 }
+impl Turned<u16> for u32 { type Out = u16 }
+
+trait Bag { type Item }
+
+impl Bag for Vec<u8>.One { type Item = u8 }
+impl Bag for String.One { type Item = u8 }
+impl Bag for Twice<u8>.One { type Item = u8 }
+
+struct Field { x: Twice<u8>.One, y: Vec<u8>.One }
+
+struct Open<T> { x: T.One, y: Twice<T>.One }
+
+type Name<T> = Twice<T>.One
+
+struct Behind { x: Name<u32> }
+
+fn result(x: u32.Out) -> Twice<u8>.One { 3 }
+
+fn main() {
+    let x: Twice<u8>.One = 3
+    let same: Twice<u64>.One = 3
+    let made = Twice<u8>.One.new()
+}

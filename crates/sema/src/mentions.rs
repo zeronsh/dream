@@ -68,18 +68,29 @@ pub struct Mentions {
 #[derive(Clone, Default)]
 pub struct Introduced {
     types: FxHashSet<Symbol>,
+    other_names: FxHashSet<Symbol>,
     aliases: FxHashSet<Symbol>,
     renamed: FxHashSet<Symbol>,
     traits: FxHashMap<Symbol, Vec<Symbol>>,
+    types_of_traits: FxHashMap<Symbol, Vec<Symbol>>,
 }
 impl Introduced {
     pub fn add(&mut self, a: &Ast, item: ItemId) {
         let it = &a.items[item];
         match it.kind {
-            ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => _ = self.types.insert(plain(it.name.sym)),
+            ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => {
+                self.types.insert(plain(it.name.sym));
+                if matches!(it.kind, ItemKind::TypeAlias { .. }) {
+                    self.other_names.insert(plain(it.name.sym));
+                }
+            }
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
                 let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
                 self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
+                let types: Vec<Symbol> = a.item_lists[items].iter().map(|m| &a.items[*m]).filter(|m| matches!(m.kind, ItemKind::TypeAlias { .. })).map(|m| plain(m.name.sym)).collect();
+                if !types.is_empty() {
+                    self.types_of_traits.entry(plain(it.name.sym)).or_default().extend(types);
+                }
             }
             ItemKind::Use(u) => {
                 let mut all = vec![];
@@ -94,11 +105,17 @@ impl Introduced {
     pub fn has_type(&self, s: Symbol) -> bool {
         self.types.contains(&s)
     }
+    pub fn is_other_name(&self, s: Symbol) -> bool {
+        self.other_names.contains(&s)
+    }
     pub fn has_alias(&self, s: Symbol) -> bool {
         self.aliases.contains(&s)
     }
     pub fn is_renamed(&self, s: Symbol) -> bool {
         self.renamed.contains(&s)
+    }
+    pub fn types_of(&self, of: Symbol) -> &[Symbol] {
+        self.types_of_traits.get(&of).map_or(&[], |t| &t[..])
     }
     pub fn methods_of(&self, of: Symbol) -> Option<&[Symbol]> {
         self.traits.get(&of).map(|m| &m[..])
@@ -315,6 +332,14 @@ pub fn aliases(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
     } else {
         let last = a.idents[u.path].last().map(|i| i.sym);
         out.extend(if u.alias.sym == sym::SELF_VALUE { last } else { Some(u.alias.sym).filter(|s| !s.as_str().contains('#')) });
+    }
+}
+
+pub fn names_behind(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
+    if u.braced {
+        a.uses[u.children].iter().for_each(|c| names_behind(a, c, out));
+    } else {
+        out.extend(a.idents[u.path].last().map(|i| plain(i.sym)));
     }
 }
 

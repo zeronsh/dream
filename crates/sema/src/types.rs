@@ -1,3 +1,4 @@
+use crate::associated::{Choice, count_of_errors, without_later};
 use crate::choices::Place;
 use crate::cx::*;
 use crate::from::Stated;
@@ -425,6 +426,37 @@ impl Cx<'_> {
     }
 
     pub fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
+        match self.asked_in(env, of, name) {
+            Some(Ok(t)) => return t,
+            Some(Err(d)) => {
+                diags.push(d);
+                return Ty::ERROR;
+            }
+            None => {}
+        }
+        if env.self_ty == Some(of)
+            && let Some(x) = env.assoc.iter().find(|x| x.0 == name.sym)
+        {
+            return x.1;
+        }
+        if !self.knows_impls {
+            if !matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. })
+                && let Some(trait_) = self.named_giver(env.scope, name.sym)
+            {
+                return Ty::new(TyKind::Assoc { of, trait_, args: &[], name: name.sym });
+            }
+            if let Some(open) = self.left_open(env.scope, of, name, diags) {
+                return open;
+            }
+        }
+        diags.push(match self.given(env.scope, || self.module_that_wrote(name.span), &env.generics.bounds, of, name) {
+            Choice::Of(g) => return g.ty,
+            Choice::Several(d) => d,
+            Choice::None | Choice::Open => self.no_projection(of, name),
+        });
+        Ty::ERROR
+    }
+    pub fn asked_in(&self, env: TyEnv, of: Ty, name: ast::Ident) -> Option<Result<Ty, Diag>> {
         let mut givers = vec![];
         for b in env.generics.bounds.iter().filter(|b| b.ty == of) {
             self.traits_with_assoc(of, b.trait_, name.sym, &mut vec![], &mut givers);
@@ -433,53 +465,14 @@ impl Cx<'_> {
             self.traits_with_assoc(of, t, name.sym, &mut vec![], &mut givers);
         }
         match givers[..] {
-            [] => {}
-            [t] => return Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym }),
+            [] => None,
+            [t] => Some(Ok(Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym }))),
             _ => {
                 let all: Vec<String> = givers.iter().map(|t| format!("`{}`", crate::print::trait_ref(&self.p, *t))).collect();
                 let d = Diag::error("E0241", name.span, format!("`{}` is ambiguous: `{}` has one from each of {}", name.sym, self.show(of), all.join(" and ")));
-                diags.push(d.note("keep one of these bounds, or let each trait give its type under a name of its own"));
-                return Ty::ERROR;
+                Some(Err(d.note("keep one of these bounds, or let each trait give its type under a name of its own")))
             }
         }
-        if env.self_ty == Some(of)
-            && let Some(x) = env.assoc.iter().find(|x| x.0 == name.sym)
-        {
-            return x.1;
-        }
-        if !matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) {
-            let home = self.scopes.get(env.scope).map(|s| s.module);
-            let is_met = |d: DefId| home.is_none_or(|home| self.is_in_sight(home, d));
-            let mut found: Vec<Ty> = self.p.impls.iter().filter(|(d, i)| i.ty == of && is_met(**d)).flat_map(|(_, i)| &i.assoc).filter(|x| x.0 == name.sym).map(|x| x.1).collect();
-            found.dedup();
-            match found[..] {
-                [] => {}
-                [t] => return t,
-                _ => {
-                    diags.push(Diag::error("E0241", name.span, format!("`{}` is ambiguous: several traits give `{}` such a type", name.sym, self.show(of))));
-                    return Ty::ERROR;
-                }
-            }
-            let mut asked = self.traits_that_ask(env.scope, name.sym);
-            if self.knows_impls {
-                asked.retain(|t| crate::resolve::assoc_type(&self.p, &env.generics.bounds, of, *t, &[], name.sym).is_some());
-            }
-            match asked[..] {
-                [] => {}
-                [trait_] => {
-                    let given = Ty::new(TyKind::Assoc { of, trait_, args: &[], name: name.sym });
-                    return if self.knows_impls { crate::resolve::normalize_in(&self.p, &env.generics.bounds, given) } else { given };
-                }
-                _ => {
-                    let mut all: Vec<String> = asked.iter().map(|t| format!("`{}`", self.name(*t))).collect();
-                    all.sort();
-                    diags.push(Diag::error("E0241", name.span, format!("`{}` is ambiguous: `{}` may have one from each of {}", name.sym, self.show(of), all.join(" and "))));
-                    return Ty::ERROR;
-                }
-            }
-        }
-        diags.push(self.no_projection(of, name));
-        Ty::ERROR
     }
     pub fn no_projection(&self, of: Ty, name: ast::Ident) -> Diag {
         let d = Diag::error("E0215", name.span, format!("`{}` has no associated type `{}`", self.show(of), name.sym));
@@ -488,23 +481,11 @@ impl Cx<'_> {
             _ => d.note("it needs an `impl` of a trait which declares it"),
         }
     }
-    fn traits_that_ask(&self, mut s: ScopeId, name: Symbol) -> Vec<DefId> {
-        let mut asked = vec![];
-        while s.is_some() {
-            let traits = self.scopes[s].names.values().map(|n| n.ty).filter(|d| d.is_some() && self.p.defs[*d].kind == DefKind::Trait && self.declared_generics(*d).is_empty());
-            asked.extend(traits.filter(|d| {
-                let ItemKind::Trait { items, .. } = self.item(*d).kind else { return false };
-                let a = self.ast(*d);
-                a.item_lists[items].iter().any(|i| matches!(a.items[*i].kind, ItemKind::TypeAlias { .. }) && a.items[*i].name.sym == name)
-            }));
-            s = self.scopes[s].parent;
-        }
-        asked.sort_unstable();
-        asked.dedup();
-        asked
-    }
     fn asked_of(&self, t: Ty) -> Vec<TraitRef> {
         let TyKind::Assoc { of, trait_, args, name } = t.kind() else { return vec![] };
+        if trait_.is_none() {
+            return vec![];
+        }
         let ItemKind::Trait { items, .. } = self.item(trait_).kind else { return vec![] };
         let a = self.ast(trait_);
         let Some(bounds) = a.item_lists[items].iter().find_map(|i| match a.items[*i].kind {
@@ -738,9 +719,11 @@ impl Cx<'_> {
         };
         let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] };
         let before = diags.len();
+        let known = count_of_errors(diags);
         ALIASES.with_borrow_mut(|a| a.open.push(d));
         let t = read_by(Reader::Header(d), || self.ty_at(self.ast(d), env, ty, &mut Sink { diags, infer: None }, depth + 1));
-        let sound = diags.len() == before;
+        without_later(diags, before);
+        let sound = count_of_errors(diags) == known;
         ALIASES.with_borrow_mut(|a| {
             a.open.pop();
             a.broken = !sound && links > 0;

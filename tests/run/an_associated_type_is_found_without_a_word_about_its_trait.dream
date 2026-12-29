@@ -1,0 +1,86 @@
+trait First {
+    type One
+    fn number(self) -> u32
+}
+
+trait Second { type One }
+
+trait Bag {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+trait Wants<T> { fn want(self, x: T) -> u32 }
+trait Turned<T> { type Out }
+trait Everywhere { type Same }
+
+struct Twice<A> { a: A }
+struct Both<A, B> { a: A, b: B }
+struct Plain {}
+
+impl<A> First for Twice<A> {
+    type One = A
+    fn number(self) -> u32 { 7 }
+}
+
+impl<A, B> Second for Both<A, B> { type One = B }
+
+impl<A: Copy> Bag for Twice<A> {
+    type Item = Both<A, bool>.One
+    fn get(self) -> Self.Item { true }
+}
+
+impl<T> Everywhere for T { type Same = Twice<T> }
+impl<A, B> Turned<A> for Both<A, B> { type Out = Twice<B> }
+impl<T> Turned<T> for Plain { type Out = u16 }
+
+struct Fields<T> { x: Twice<T>.One, y: Both<T, Twice<u16>>.One.One }
+enum Cases { Letter(Twice<char>.One), None }
+
+type Second_<T> = Both<T, u8>.One
+type Inner = Twice<Twice<bool>>.One
+struct Named { a: Second_<u32>, b: Inner.One }
+
+impl Bag for Both<u8, Twice<u16>.One> {
+    type Item = u8
+    fn get(self) -> Self.Item { self.a }
+}
+
+impl Wants<Twice<u64>.One> for u32 {
+    fn want(self, x: u64) -> u32 { x as u32 +% self }
+}
+
+fn take<T: Wants<Twice<u64>.One>>(t: T) -> u32 { t.want(5) }
+fn give(x: Twice<u8>.One) -> Both<u8, u16>.One { x as u16 +% 300 }
+fn generic<T: Copy>(x: T) -> Twice<T>.One { x }
+fn wrapped<T: Copy>(x: T) -> T.Same { Twice { a: x } }
+
+const NINE: Twice<u32>.One = 9
+
+macro written(input: Tokens) -> Code {
+    quote {
+        fn made(x: $input.One) -> Both<bool, u32>.One { x as u32 +% 1 }
+    }
+}
+
+written! { Twice<u8> }
+
+fn main()
+    needs Out, Alloc
+{
+    let both = Twice { a: 1u32 }
+    let one: Twice<u32>.One = both.a
+    Out.println("{both.number()} {one}")
+    let fields = Fields { x: 1u32, y: 60000 }
+    Out.println("{fields.x} {fields.y}")
+    let named = Named { a: 3, b: true }
+    Out.println("{named.a} {named.b}")
+    if Cases.Letter('x') is Letter(c) { Out.println("{c}") }
+    let list: Vec<Twice<u8>.One> = [1, 2]
+    let more = |x: Twice<u8>.One| x +% 1
+    Out.println("{list.len()} {more(1)} {take(7u32)} {give(1)} {generic(4u8)} {NINE} {made(8)}")
+    Out.println("{Both { a: 1u8, b: 2u16 }.get()} {Twice { a: 1u8 }.get()} {wrapped(6u8).a}")
+    let turned: Both<u8, char>.Out = Twice { a: 'z' }
+    let plain: Plain.Out = 65535
+    Out.println("{turned.a} {plain}")
+}

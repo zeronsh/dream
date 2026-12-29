@@ -69,7 +69,12 @@ impl<'a> Fcx<'a> {
                 }
                 Base::Ty(t) if name.sym.as_str().starts_with(|c: char| c.is_ascii_uppercase()) && self.variant_named(t, name.sym).is_none() => {
                     let env = self.env();
-                    let of = self.cx.projection(env, t, name, &mut vec![]);
+                    let mut told = vec![];
+                    let of = self.cx.projection(env, t, name, &mut told);
+                    if told.iter().any(|d| d.code == "E0241") {
+                        self.diags.extend(told);
+                        return Some(Base::Bad);
+                    }
                     (of != Ty::ERROR).then(|| Base::Ty(of))
                 }
                 _ => None,

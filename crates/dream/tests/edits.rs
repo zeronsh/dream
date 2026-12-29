@@ -1022,6 +1022,86 @@ fn builds_after_edits_of_packages_equal_clean_builds() {
 }
 
 #[test]
+fn an_impl_for_another_name_of_a_type_is_felt_when_that_name_changes() {
+    let root = fresh("other-names");
+    let source = |same: &str| format!("trait Count {{\n    type One\n    fn count(self) -> u32\n}}\nstruct Twice {{ a: u32 }}\nstruct Held {{ kept: Twice }}\ntrait Holds {{ type Kept }}\nimpl Holds for Held {{ type Kept = {same} }}\n{same_type}\nimpl Count for Same {{\n    type One = u8\n    fn count(self) -> u32 {{ 7 }}\n}}\nimpl Holds for Held.Kept {{ type Kept = u16 }}\nfn main() needs Out {{\n    let x: Twice.One = 3\n    let y: Twice.Kept = 4\n    Out.println(\"{{x}} {{y}} {{Twice {{ a: 1 }}.count()}}\")\n}}\n", same_type = if same == "Twice" { "type Same = Twice" } else { "struct Same { a: u32 }" });
+    let files = |same: &str| vec![("main.dream".to_owned(), source(same))];
+    let mut seen = vec![];
+    for same in ["Twice", "Same", "Twice"] {
+        save(&root, &files(same));
+        let clean = build(&root, &["check"], "--no-cache", "clean");
+        let after = build(&root, &["check"], "--cache=store", "program");
+        assert!(clean == after, "{same}\nafter: {}\nclean: {}", after.describe(), clean.describe());
+        seen.push(clean.code);
+    }
+    assert_eq!(seen, [Some(0), Some(1), Some(0)]);
+    remove(&root);
+}
+
+const GIVERS: [(&str, &[&str]); 4] = [
+    ("dream.toml", &["[dependencies]\np = { path = \"p\" }\nq = { path = \"q\" }\n"]),
+    ("q/dream.toml", &["[package]\nname = \"q\"\nversion = \"0.1.0\"\n"]),
+    ("p/dream.toml", &["[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nq = { path = \"../q\" }\n"]),
+    ("shapes.dream", &["use q.Twice\n\npub type Handed = Twice<u16>\npub struct Own { pub n: u32 }\n"]),
+];
+
+const PLACES_OF_GIVERS: [(&str, &[&str]); 21] = [
+    ("q/src/q.dream", &["pub trait First { type One  fn count(self) -> u8 { 1 } }", "pub trait First { type One  type Two  fn count(self) -> u8 { 1 } }", "pub trait First { type Two  fn count(self) -> u8 { 2 } }", "pub struct First {}"]),
+    ("q/src/q.dream", &["pub trait Second { type Two }", "pub trait Second { type One }", "pub trait Second { type One = u64 }", "trait Second { type One }"]),
+    ("q/src/q.dream", &["pub trait Turned<T> { type Out }", "pub trait Turned<T> { type One }"]),
+    ("q/src/q.dream", &["pub struct Twice<A> { pub a: A }\npub type Same<A> = Twice<A>", "pub struct Twice<A> { pub a: A }\npub struct Same<A> { pub a: A }"]),
+    ("q/src/q.dream", &["impl<A> First for Twice<A> { type One = A }", "impl<A> First for Twice<A> { type One = u8 }", "impl<A: Copy> First for Twice<A> { type One = A  type Two = u16 }", "impl First for Twice<u16> { type Two = u32 }", "impl<A> First for Same<A> { type One = u32 }", "impl<A> First for Twice<A> { type One = A }\nimpl First for u16 { type One = u8 }\nimpl Turned<u32> for u16.One { type Out = u8 }", "fn none_1() {}"]),
+    ("q/src/q.dream", &["fn none_2() {}", "impl<A> Second for Twice<A> { type One = u64 }", "impl<A> Second for Twice<A> { type Two = A }", "impl<A> Second for Twice<A> {}"]),
+    ("q/src/q.dream", &["fn none_3() {}", "impl<A> Turned<u8> for Twice<A> { type Out = A }", "impl<A> Turned<u8> for Twice<A> { type One = u32 }", "impl<T> Turned<T> for Twice<u16> { type Out = u64 }"]),
+    ("q/src/q.dream", &["fn none_4() {}", "impl First for u32 { type One = u8 }", "impl First for u32 { type One = u16  type Two = u8 }", "impl<T> Second for T { type Two = u32 }"]),
+    ("p/src/p.dream", &["use std.intrinsics.size_of\nuse q.Twice\nuse q.Turned", "use std.intrinsics.size_of\nuse q.Twice\nuse q.First", "use std.intrinsics.size_of\nuse q.Twice\nuse q.Second as Other"]),
+    ("p/src/p.dream", &["pub struct Kept { pub n: u32 }", "pub struct Kept { pub n: Twice<u16>.One }"]),
+    ("p/src/p.dream", &["pub trait Third { type Three }", "pub trait Third { type One }"]),
+    ("p/src/p.dream", &["impl Third for Twice<Kept> { type Three = u8 }", "impl Third for Twice<Kept> { type One = u8 }", "fn none_5() {}", "impl Third for u32 { type One = Twice<u8>.One }"]),
+    ("p/src/p.dream", &["pub fn size() -> usize { size_of<Twice<u16>.One>() }", "pub fn size() -> usize { size_of<Twice<Kept>.One>() }", "pub fn size() -> usize { 3 }"]),
+    ("p/src/p.dream", &["pub macro sized(input: Tokens) -> Code { quote { fn written() -> usize { size_of<Twice<u16>.One>() } } }", "pub macro sized(input: Tokens) -> Code { quote { fn written() -> usize { size_of<$input.One>() } } }"]),
+    ("main.dream", &["use q.Twice\nuse q.Turned", "use q.Twice\nuse q.First", "use q.Twice\nuse q.Second", "use q.Twice\nuse q.First as Named", "use q.Twice\nuse q.{First, Second}"]),
+    ("main.dream", &["use p.{Kept, size, sized}\nuse std.intrinsics.size_of\nuse q\nuse shapes\nuse shapes.{Handed, Own}\n\nsized! { Twice<u16> }\n"]),
+    ("main.dream", &["fn none_6() {}", "impl q.First for Own { type One = u8 }", "impl q.First for Own { type One = Twice<u16>.One }", "impl q.Second for shapes.Own { type One = u16 }", "impl q.Turned<Own> for u32 { type One = u16 }"]),
+    ("main.dream", &["struct Held { x: Twice<u16>.One }", "struct Held { x: Twice<Twice<u8>>.One.One }", "struct Held { x: u32.One }", "struct Held { x: Own.One }"]),
+    ("main.dream", &["type Name<T> = Twice<T>.One", "type Name<T> = Handed.One", "type Name<T> = Twice<T>.Two"]),
+    ("main.dream", &["fn part(x: Handed.One) -> usize { size_of<Handed.One>() }", "fn part(x: u32.One) -> usize { size_of<u32.One>() }", "fn part<T>(x: Twice<T>.One) -> usize { size_of<Twice<T>.One>() }", "fn part(x: Own.One) -> usize { size_of<Own.One>() }"]),
+    ("main.dream", &["fn main() needs Out { Out.println(\"{size()} {written()} {size_of<Held>()} {size_of<Name<u8>>()}\") }", "fn main() needs Out { let x: Twice<u16>.One = 7; Out.println(\"{x} {part(x)} {size_of<Held>()}\") }", "fn main() needs Out { let x: Twice<u16>.Out = 7; Out.println(\"{x} {size_of<Name<u16>>()}\") }", "fn main() needs Out { let x = Twice { a: 1u16 }.count(); Out.println(\"{x} {size()}\") }", "fn main() needs Out { let x: u32.One = 7; Out.println(\"{x} {part(x)} {size()}\") }"]),
+];
+
+const STARTS_OF_GIVERS: [&[(usize, usize)]; 6] = [&[], &[(1, 1), (5, 1), (8, 1), (14, 1)], &[(4, 4)], &[(7, 1), (17, 2), (19, 1), (20, 4)], &[(16, 1), (17, 3)], &[(4, 5)]];
+
+fn a_program_with_givers(seed: usize) -> Sources {
+    let start = STARTS_OF_GIVERS[seed % STARTS_OF_GIVERS.len()];
+    let mut sources: Sources = GIVERS.iter().map(|(file, text)| (file.to_string(), text[0].to_owned())).collect();
+    for (i, (file, ways)) in PLACES_OF_GIVERS.into_iter().enumerate() {
+        let way = ways[start.iter().find(|x| x.0 == i).map_or(0, |x| x.1)];
+        match sources.iter_mut().find(|s| s.0 == file) {
+            Some(s) => s.1 += &format!("{way}\n"),
+            None => sources.push((file.to_owned(), format!("{way}\n"))),
+        }
+    }
+    sources
+}
+fn edit_givers(r: &mut Rng, sources: &mut Sources) {
+    loop {
+        let (file, ways) = PLACES_OF_GIVERS[r.below(PLACES_OF_GIVERS.len())];
+        let way = ways[r.below(ways.len())];
+        let text = &mut sources.iter_mut().find(|s| s.0 == file).unwrap().1;
+        let had = ways.iter().find(|w| text.contains(&format!("{w}\n"))).unwrap();
+        if *had != way {
+            *text = text.replacen(&format!("{had}\n"), &format!("{way}\n"), 1);
+            return;
+        }
+    }
+}
+
+#[test]
+fn builds_after_edits_of_impls_that_give_a_type_equal_clean_builds() {
+    campaign("edits-givers", 100, 16, &ITEM_MODES, edit_givers, a_program_with_givers);
+}
+
+#[test]
 fn builds_after_edits_of_names_that_several_modules_have_equal_clean_builds() {
     let quick = campaign("edits-names", 24, 16, &ITEM_MODES, edit_names, |i| modules_with_the_same_names(i % 3 == 0));
     assert!(quick > 0.4, "{quick}");
