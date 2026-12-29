@@ -403,6 +403,11 @@ fn what_nobody_waits_for_any_more_is_given_back_once() {
     part_of_a_table("nobody_waits", 400);
 }
 
+#[test]
+fn many_handles_of_one_place() {
+    part_of_a_table("many_handles", 200);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn what_a_loop_gives_is_given_back_by_whoever_only_reads_it() {

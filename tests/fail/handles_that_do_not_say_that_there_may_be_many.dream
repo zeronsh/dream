@@ -1,0 +1,121 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{lasting, owned}
+
+struct Silent<T: Owned> { at: ptr<T> }
+
+struct Lasting<T: Owned> {
+    at: ptr<T>
+    invariant lasting(at, 1)
+}
+
+struct Owning<T: Owned> {
+    at: ptr<T>
+    invariant owned(at, 1)
+}
+
+struct Half {
+    at: ptr<String>
+    other: ptr<String>
+    invariant lasting(at, 1)
+}
+
+struct Showing<T> {
+    at: ptr<T>
+    invariant lasting(at, 1)
+}
+
+fn placed<T>(move value: T) -> ptr<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    at
+}
+
+impl<T: Owned> Silent<T> {
+    fn same(self) -> Silent<T> { Silent { at: self.at } }
+}
+
+impl<T: Owned> Lasting<T> {
+    fn same(self) -> Lasting<T> { Lasting { at: self.at } }
+}
+
+impl<T: Owned> Owning<T> {
+    fn same(self) -> Owning<T> { Owning { at: self.at } }
+}
+
+impl Half {
+    fn same(self) -> Half { Half { at: self.at, other: self.other } }
+}
+
+impl<T> Showing<T> {
+    fn same(self) -> Showing<T> { Showing { at: self.at } }
+}
+
+struct Room { name: String, one: Silent<u32> }
+
+fn keep_silent(mut all: Vec<Silent<u32>>, one: Silent<u32>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_in_a_room(mut room: Room, one: Silent<u32>) { room.one = one.same() }
+
+fn keep_owning(mut all: Vec<Owning<u32>>, one: Owning<u32>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_half(mut all: Vec<Half>, one: Half)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_showing(mut all: Vec<Showing<str>>, one: Showing<str>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_lasting(mut all: Vec<Lasting<String>>, one: Lasting<String>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn out_of_a_block() -> usize
+    needs Alloc
+{
+    var all: Vec<Lasting<u32>> = []
+    {
+        provide Alloc = Arena {}
+        let one = Lasting { at: placed<u32>(7) }
+        all.push(one.same())
+    }
+    all.len
+}
+
+fn out_of_a_block_by_a_call() -> usize
+    needs Alloc
+{
+    var all: Vec<Lasting<String>> = []
+    {
+        provide Alloc = Arena {}
+        let one = Lasting { at: placed<String>("text") }
+        keep_lasting(mut all, one)
+    }
+    all.len
+}
+
+fn handed_out_of_a_block() -> Lasting<u32> {
+    provide Alloc = Arena {}
+    let one = Lasting { at: placed<u32>(7) }
+    one.same()
+}
+
+fn main() {}

@@ -1,0 +1,77 @@
+error[E0505]: this stores a view from `one` in `all`, which the caller keeps
+  --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:62:5
+   |
+62 |     all.push(one.same())
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from one` after the type of `all`; otherwise store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
+   = try: fn keep_silent(mut all: Vec<Silent<u32>> from one, one: Silent<u32>)
+
+error[E0505]: this stores a view from `one` in `room`, which the caller keeps
+  --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:65:55
+   |
+65 | fn keep_in_a_room(mut room: Room, one: Silent<u32>) { room.one = one.same() }
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from one` after the type of `room`; otherwise store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
+   = try: fn keep_in_a_room(mut room: Room from one, one: Silent<u32>) { room.one = one.same() }
+
+error[E0505]: this stores a view from `one` in `all`, which the caller keeps
+  --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:70:5
+   |
+70 |     all.push(one.same())
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from one` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn keep_owning(mut all: Vec<Owning<u32>> from one, one: Owning<u32>)
+
+error[E0505]: this stores a view from `one` in `all`, which the caller keeps
+  --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:76:5
+   |
+76 |     all.push(one.same())
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from one` after the type of `all`; otherwise store an index, or a copy with memory of its own; where many `Half` may lead to one place, which lasts as long as its `Alloc`, the module of `Half` can say so: `invariant lasting(at, 1) && lasting(other, 1)` in the type, or `impl Copy for Half`
+   = try: fn keep_half(mut all: Vec<Half> from one, one: Half)
+
+error[E0505]: this stores a view from `one` in `all`, which the caller keeps
+  --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:82:5
+   |
+82 |     all.push(one.same())
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from one` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn keep_showing(mut all: Vec<Showing<str>> from (one, Alloc), one: Showing<str>)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:100:5
+    |
+ 96 |         provide Alloc = Arena {}
+    |                         -------- the memory belongs to this `provide` block
+ 97 |         let one = Lasting { at: placed<u32>(7) }
+ 98 |         all.push(one.same())
+    |         -------------------- `the block's memory` ends with this block
+ 99 |     }
+100 |     all.len
+    |     ^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:112:5
+    |
+108 |         provide Alloc = Arena {}
+    |                         -------- the memory belongs to this `provide` block
+109 |         let one = Lasting { at: placed<String>("text") }
+110 |         keep_lasting(mut all, one)
+    |         -------------------------- `the block's memory` ends with this block
+111 |     }
+112 |     all.len
+    |     ^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:118:5
+    |
+116 |     provide Alloc = Arena {}
+    |                     -------- the block's memory comes from here
+117 |     let one = Lasting { at: placed<u32>(7) }
+118 |     one.same()
+    |     ^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+8 errors; `dream explain E0505` tells more

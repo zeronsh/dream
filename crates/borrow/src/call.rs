@@ -1677,7 +1677,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => [0; 3],
             };
-            let hidden = hidden.filter(|_| self.props(op.ty) & props::REFS != 0).unwrap_or_default();
+            let hidden = hidden.filter(|_| self.props(op.ty) & props::FILLED_BY_RUNS != 0).unwrap_or_default();
             let told = self.without_the_places(callee, sig, i - first, told);
             if told != [0; 3] {
                 let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
@@ -1732,7 +1732,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let is_named = names_refs(i) || contract.sources((i - first) as u32).is_some();
-            if is_named && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
+            if is_named && self.props(op.ty) & props::FILLED_BY_RUNS != 0 && let Some(sink) = contract.params.get(i - first) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
                 let put = Builder { p: self.p, props: &mut self.s.props }.put_in_cells(op.ty);
                 let sink = [0, 1, 2].map(|slot| sink[slot] & put[slot] & !own);
@@ -1847,7 +1847,7 @@ impl<'a> Checker<'a> {
     }
     fn values_with_refs(&mut self, callee: Callee, contract: &Flow, first: usize) -> bool {
         if let Callee::Value(_) = callee {
-            return (first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & props::REFS != 0);
+            return (first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & props::FILLED_BY_RUNS != 0);
         }
         contract.callbacks.iter().enumerate().any(|(i, cb)| cb.is_some() && self.pending.get(first + i).copied().is_some_and(|op| self.closure_in(op.expr).is_none() && self.refs_given_to(op.ty).0))
     }
@@ -1860,7 +1860,7 @@ impl<'a> Checker<'a> {
             }),
             _ => flow::callback_type(value, self.sig.map_or(&Generics::default(), |s| &s.generics)),
         };
-        (ft.is_some_and(|ft| ft.params.iter().any(|q| self.props(q.1) & props::REFS != 0)), ft)
+        (ft.is_some_and(|ft| ft.params.iter().any(|q| self.props(q.1) & props::FILLED_BY_RUNS != 0)), ft)
     }
     fn link_through_values(&mut self, e: ExprId, callee: Callee, contract: &Flow, first: usize, site: &Site) {
         let mut runs: Vec<(&'static FnTy, Vec<(Ty, Val)>)> = vec![];
@@ -1890,7 +1890,7 @@ impl<'a> Checker<'a> {
             let own = ft.needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).then(|| self.alloc_region());
             let mut all = Val { owned: own.unwrap_or(Set::EMPTY), ..Val::NONE };
             for (t, v) in &given {
-                if self.props(*t) & props::REFS == 0 {
+                if self.props(*t) & props::FILLED_BY_RUNS == 0 {
                     continue;
                 }
                 all = self.join(all, *v);
@@ -1898,7 +1898,7 @@ impl<'a> Checker<'a> {
             all.top = Set::EMPTY;
             for (ty, val) in given {
                 let op = Operand { place: None, mode: Mode::Read, sliced: false, running: false, val, expr: e, ty, linear: false, called: false, poison: 0 };
-                if self.props(ty) & props::REFS != 0 && !self.link(&op, all, self.span(e)) {
+                if self.props(ty) & props::FILLED_BY_RUNS != 0 && !self.link(&op, all, self.span(e)) {
                     break;
                 }
             }

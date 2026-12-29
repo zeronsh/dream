@@ -102,7 +102,7 @@ impl Builder<'_> {
         })
     }
     fn may_view(&mut self, t: Ty) -> bool {
-        const KNOWN: u32 = props::O | props::LENDS | props::GROWS | props::REFS | props::LINKS | props::RAW | props::PARTS | props::CONFINED | props::SHARED;
+        const KNOWN: u32 = props::O | props::LENDS | props::GROWS | props::REFS | props::LINKS | props::FILLED_BY_RUNS | props::RAW | props::PARTS | props::CONFINED | props::SHARED;
         let blank = t.subst(&[Ty::UNIT; MOST]);
         hides(self.p, t) || views(self.p, t, MOST_DEEP) || self.props.of(self.p, blank) & !KNOWN != 0
     }

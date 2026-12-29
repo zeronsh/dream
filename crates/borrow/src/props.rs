@@ -27,6 +27,7 @@ pub const TASKS: u32 = 1 << 21;
 pub const TASKS_BEHIND: u32 = 1 << 22;
 pub const MAY_BE_TASKS: u32 = 1 << 23;
 pub const PARTS: u32 = 1 << 24;
+pub const FILLED_BY_RUNS: u32 = 1 << 25;
 pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
 pub const MAY_HOLD_TASKS: u32 = TASKS | TASKS_BEHIND | MAY_BE_TASKS | GENERIC | CONFINED | SHARED | HOLDS_RUNS;
 pub const MAY_HOLD_CELLS: u32 = REFS | CHANNELS | LINKS | GENERIC;
@@ -80,12 +81,12 @@ fn tasks_behind(content: u32) -> u32 {
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | FILLED_BY_RUNS | HOLDS_RUNS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | FILLED_BY_RUNS | HOLDS_RUNS)
 }
 
 impl Props {
@@ -186,7 +187,9 @@ impl Props {
                 let confined = [sym::CONFINED, sym::OF_TASKS].iter().any(|n| p.lang.items.get(n) == Some(&d));
                 let handle = p.is_handle(d);
                 let exclusive = p.defs[d].exclusive;
-                let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
+                let shared = p.defs[d].shared;
+                let many = handle && !exclusive && says_many(p, a, t);
+                let bound = if confined || handle && !shared { CONFINED } else { 0 };
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle && !exclusive { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= self.field(p, f.held(), args, handle) | if marks_a_run(f.ty) { TASKS } else { 0 };
@@ -202,15 +205,19 @@ impl Props {
                 }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     let content = self.of(p, args[0]);
-                    r = r & !(GROWS | CHANNELS) | REFS | if content & CHANNELS != 0 { content & (GROWS | CHANNELS) } else { 0 };
+                    r = r & !(GROWS | CHANNELS) | REFS | FILLED_BY_RUNS | if content & CHANNELS != 0 { content & (GROWS | CHANNELS) } else { 0 };
                     r |= if content & (REFS | GENERIC) != 0 || content & CHANNELS != 0 && self.is_filled_through_many(p, args[0]) { LINKS } else { 0 };
-                } else if handle && !exclusive && self.keeps_only_cells(p, a) {
-                    r = r & !(GROWS | CHANNELS) | REFS | LINKS;
+                } else if handle && !exclusive && let Some(content) = self.keeps_only_cells(p, a, &[]) {
+                    r = r & !(GROWS | CHANNELS) | REFS | FILLED_BY_RUNS | if many && content & O == 0 { 0 } else { LINKS };
+                } else if many && self.keeps_only_cells(p, a, args).is_some_and(|c| c & O == 0) {
+                    r = r & !(GROWS | CHANNELS) | REFS;
+                } else if many && !shared && r & (O | GROWS | V0 | V1 | REFS | GENERIC) == O | GROWS {
+                    r |= REFS | LINKS;
                 }
                 if r & LENDS == 0 && crate::flow::may_know_a_place(p, t) {
                     r |= LENDS;
                 }
-                if r & O != 0 && dream_sema::resolve::is_copy(p, t) {
+                if r & O != 0 && (many || dream_sema::resolve::is_copy(p, t)) {
                     r |= RAW;
                 }
                 r
@@ -219,7 +226,7 @@ impl Props {
             TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | self.of_runs(p, f),
             TyKind::Any(_) => {
                 let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
-                let links = if hidden == 0 { REFS | LINKS | MAY_BE_TASKS } else { 0 };
+                let links = if hidden == 0 { REFS | LINKS | FILLED_BY_RUNS | MAY_BE_TASKS } else { 0 };
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
                 UNKNOWN_CONTENT & !hidden | links | shared | CONFINED | self.behind_bounds(p, t) | self.filled_by_bounds(p, t)
             }
@@ -227,10 +234,10 @@ impl Props {
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, dream_sema::resolve::normalize(p, o.item.subst(args))));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & VIEWS_OWNED == 0 { VIEWS_OWNED } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS | REFS | LINKS | CHANNELS) | if item & (REFS | CHANNELS) != 0 { SHARED } else { 0 } | self.takes_over(p, f, args) & LINEAR
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS | REFS | LINKS | FILLED_BY_RUNS | CHANNELS) | if item & (REFS | CHANNELS) != 0 { SHARED } else { 0 } | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
-            TyKind::Param(..) | TyKind::Assoc { .. } if self.is_hollow => if t.has(flags::PARAM) { 0 } else { UNKNOWN_CONTENT | REFS },
+            TyKind::Param(..) | TyKind::Assoc { .. } if self.is_hollow => if t.has(flags::PARAM) { 0 } else { UNKNOWN_CONTENT | REFS | FILLED_BY_RUNS },
             TyKind::Param(..) | TyKind::Assoc { .. } => {
                 let is_owned = dream_sema::owned::is_owned_in(p, &self.bounds, t);
                 let memory = if is_owned && dream_sema::resolve::is_copy_in(p, &self.bounds, t) { O | GROWS } else { 0 };
@@ -281,7 +288,7 @@ impl Props {
             let given: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
             let known = |x: Ty| dream_sema::resolve::normalize_in(p, &self.bounds, x.subst(&given));
             if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(q, &|x| known(x) == t)) {
-                return REFS | LINKS;
+                return REFS | LINKS | FILLED_BY_RUNS;
             }
             let supers = tr.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } });
             let promised = tr.promises.iter().map(|(name, s)| {
@@ -362,8 +369,9 @@ impl Props {
     pub fn is_filled_through_many(&mut self, p: &Program, t: Ty) -> bool {
         put_into_one_of_many(p, t).into_iter().any(|x| self.of(p, x) & (O | V0 | V1 | GENERIC) != 0)
     }
-    fn keeps_only_cells(&mut self, p: &Program, a: &Adt) -> bool {
-        a.variants.iter().flat_map(|v| &v.fields).all(|f| self.behind(p, f.held()) & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0)
+    fn keeps_only_cells(&mut self, p: &Program, a: &Adt, args: Tys) -> Option<u32> {
+        let content = a.variants.iter().flat_map(|v| &v.fields).fold(0, |all, f| all | self.behind(p, f.held().subst(args)));
+        (content & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0).then_some(content)
     }
     fn behind(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
@@ -408,6 +416,9 @@ pub fn fills_what_it_is_lent(p: &Program, trait_: DefId) -> bool {
 fn is_alloc(p: &Program, service: Ty) -> bool {
     matches!(service.kind(), TyKind::Service(d, _) if p.lang.items.get(&sym::ALLOC) == Some(&d))
 }
+fn says_many(p: &Program, a: &Adt, t: Ty) -> bool {
+    a.lasts || dream_sema::resolve::is_copy(p, t)
+}
 fn handles_in(p: &Program, t: Ty, seen: &mut Vec<Ty>, see: &mut dyn FnMut(DefId, &Adt, Ty)) {
     if seen.contains(&t) {
         return;
@@ -426,6 +437,15 @@ fn handles_in(p: &Program, t: Ty, seen: &mut Vec<Ty>, see: &mut dyn FnMut(DefId,
         TyKind::Tuple(ts) => ts.iter().for_each(|x| handles_in(p, *x, seen, see)),
         _ => {}
     }
+}
+pub fn silent_handles(p: &Program, t: Ty) -> Vec<DefId> {
+    let mut out = vec![];
+    handles_in(p, t, &mut vec![], &mut |d, a, t| {
+        if !p.is_std(d) && !a.owns && !says_many(p, a, t) {
+            out.push(d);
+        }
+    });
+    out
 }
 fn put_into_one_of_many(p: &Program, t: Ty) -> Vec<Ty> {
     let mut out = vec![];

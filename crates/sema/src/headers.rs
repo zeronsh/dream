@@ -200,6 +200,9 @@ impl Cx<'_> {
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
                 let zero_keeps = invariant.is_some() && g.params.is_empty() && self.zero_keeps(a, src.scope, &v.fields, &a.expr_lists[invariants]);
+                let says = |word: &str, of_all: bool| !linear && invariant.is_some() && self.says_of(word, of_all, a, src.scope, &g, &v.fields, &a.expr_lists[invariants]);
+                let owns = says("owned", false);
+                let lasts = !owns && says("lasting", true);
                 let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
                 let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
                 let kinds = [(sym::C_STRUCT, if has(sym::PACKED) { CKind::Packed } else { CKind::Struct }), (sym::C_UNION, CKind::Union), (sym::C_OPAQUE, CKind::Opaque), (sym::C_NUMBER, CKind::Number)];
@@ -229,7 +232,7 @@ impl Cx<'_> {
                     }
                     found
                 });
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, bits, lends, variants: vec![v], invariant, zero_keeps })
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, bits, lends, variants: vec![v], invariant, zero_keeps, lasts, owns })
             }
             ItemKind::Enum { generics, variants } => {
                 self.without_callbacks(a, generics, diags);
@@ -244,7 +247,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, bits: None, lends: None, variants: vs, invariant: None, zero_keeps: false })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, bits: None, lends: None, variants: vs, invariant: None, zero_keeps: false, lasts: false, owns: false })
             }
             ItemKind::Trait { generics, supers, items } => {
                 self.without_callbacks(a, generics, diags);
@@ -857,15 +860,15 @@ impl Cx<'_> {
             }
         }
     }
-    fn is_always_copy(&self, t: Ty) -> bool {
+    fn may_be_many(&self, t: Ty) -> bool {
         let known = head_key(t).and_then(|k| self.p.impl_index.get(&(self.lang.copy, k)));
-        known.is_some_and(|all| all.iter().any(|d| self.p.impls[d].generics.bounds.is_empty()))
+        known.is_some_and(|all| all.iter().any(|d| self.p.impls[d].generics.bounds.iter().all(|b| b.trait_.def == self.lang.owned))) || t.as_adt().is_some_and(|(d, _)| self.p.adts.get(&d).is_some_and(|a| a.lasts))
     }
     fn owns(&self, t: Ty, x: Ty) -> bool {
         match t.kind() {
             _ if t == x => true,
             TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
-            TyKind::Adt(..) if self.is_always_copy(t) => false,
+            TyKind::Adt(..) if self.may_be_many(t) => false,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, true, &mut vec![])),
             TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) => self.owns(t, x),
@@ -884,6 +887,7 @@ impl Cx<'_> {
         let has = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j));
         match t.kind() {
             TyKind::Param(j, _) => i == j,
+            TyKind::Adt(..) if as_its_own && self.may_be_many(t) => false,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, as_its_own, seen) && self.holds_argument(d, j as u32, as_its_own, seen)),
             TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, as_its_own, seen)),
             TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,

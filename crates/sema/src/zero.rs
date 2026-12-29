@@ -18,6 +18,17 @@ fn fits(n: i128, t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if (int_min(i)..=int_max(i)).contains(&n))
 }
 
+fn said_together(a: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
+    match a.exprs[e].kind {
+        ExprKind::Paren(x) => said_together(a, x, out),
+        ExprKind::Binary(BinOp::And, l, r) => {
+            said_together(a, l, out);
+            said_together(a, r, out);
+        }
+        _ => out.push(e),
+    }
+}
+
 impl Cx<'_> {
     pub fn zero_keeps(&self, a: &Ast, scope: ScopeId, fields: &[Field], invariants: &[ExprId]) -> bool {
         let [f] = fields else { return false };
@@ -27,6 +38,25 @@ impl Cx<'_> {
         let g = Generics::default();
         let zero = Zero { cx: self, a, env: TyEnv { scope, generics: &g, self_ty: None, assoc: &[] }, field: f.name, ty: f.ty };
         invariants.iter().all(|e| zero.holds(*e) == Some(true))
+    }
+    pub fn says_of(&self, word: &str, of_all: bool, a: &Ast, scope: ScopeId, g: &Generics, fields: &[Field], invariants: &[ExprId]) -> bool {
+        let mut said = vec![];
+        for e in invariants {
+            said_together(a, *e, &mut said);
+        }
+        let env = TyEnv { scope, generics: g, self_ty: None, assoc: &[] };
+        let word = self.p.lang.items.get(&Symbol::intern(word));
+        let is_said = |f: &Field| {
+            let of = Zero { cx: self, a, env, field: f.name, ty: f.ty };
+            said.iter().any(|e| {
+                let ExprKind::Call { callee, args } = a.exprs[*e].kind else { return false };
+                let ExprKind::Path(p) = a.exprs[callee].kind else { return false };
+                a.args[args].first().is_some_and(|x| of.is_the_field(x.value)) && word.is_some() && self.function_named(a, env, p, "", &mut vec![]).as_ref() == word
+            })
+        };
+        let mut kept = fields.iter().filter(|f| self.p.holds_memory(f.ty)).peekable();
+        let says = |f: &Field| matches!(f.ty.kind(), TyKind::Ptr(_)) && is_said(f);
+        kept.peek().is_some() && if of_all { kept.all(says) } else { kept.any(says) }
     }
 }
 

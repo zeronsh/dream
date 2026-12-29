@@ -281,6 +281,8 @@ pub struct Adt {
     pub variants: Vec<Variant>,
     pub invariant: Option<DefId>,
     pub zero_keeps: bool,
+    pub lasts: bool,
+    pub owns: bool,
 }
 impl Adt {
     pub fn fields_of_c(&self) -> impl Iterator<Item = (&str, Option<(&str, u32)>)> {
