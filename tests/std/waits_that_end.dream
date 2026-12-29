@@ -3,12 +3,14 @@
 use std.address.Address
 use std.alloc.SharedArena
 use std.cores.Cores
-use std.intrinsics.on_windows
+use std.intrinsics.{on_windows, pause}
 use std.net.{Net, OsNet}
 use std.os.{Fs, IoError, OsEnv, OsFs, temporary_folder}
 use std.process.{OsProc, Proc}
 use std.signal.{OsSignals, Signals}
+use std.sync.Atomic
 use std.task.{Channel, TaskIo}
+use std.thread.threads
 use std.time.{millis, seconds}
 
 fn ends<E>(what: str, wait: once fn() fails E)
@@ -135,4 +137,26 @@ test "a wait for a signal ends when it is cancelled" {
     }
     provide Io = Cores.new(3)
     ends("a signal on several cores", || { Signals.next(watched)? })
+}
+
+test "a screen that many threads open at once is never another file of the program" {
+    provide Alloc = SharedArena.new()
+    let (missing, ready) = (Atomic.new(0usize), Atomic.new(0usize))
+    let (crowd, turns) = (32, 6)
+    threads(|mut t| {
+        for _ in 0..crowd {
+            t.start(|| {
+                provide Proc = OsProc {}
+                for turn in 1..=turns {
+                    ready.add(1)
+                    while ready.load() < turn * crowd { pause() }
+                    match try Proc.start_on_screen(["/none/of/this/name"]) {
+                        Ok(child) => { let _ = try Proc.wait(move child) }
+                        Err(e) => { if e is NotFound { missing.add(1) } }
+                    }
+                }
+            })
+        }
+    })
+    expect missing.load() == crowd * turns
 }

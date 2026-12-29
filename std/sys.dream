@@ -4275,7 +4275,7 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize
     if on_wasm() { return wasm.lacks_call() }
     let name = addr_of_mut(mut into.place().name).address()
     let ours = if on_bsd() {
-        short(c_call("posix_openpt", flags_on_bsd(0x102_0002), 0, 0, 0, 0, 0))
+        open_own_side()
     } else {
         linux(257, HERE, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0)
     }
@@ -4288,6 +4288,14 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize
     into.place().ours = ours as usize
     into.place().theirs = theirs as usize
     0
+}
+
+fn open_own_side() -> isize {
+    const OPEN_AGAIN: isize = -6
+    loop {
+        let ours = c_call("posix_openpt", flags_on_bsd(0x102_0002), 0, 0, 0, 0, 0)
+        if on_freebsd() || ours as i32 != -1 || last_error() != OPEN_AGAIN { return short(ours) }
+    }
 }
 
 fn name_with_number(start: [u8], number: u32) -> [u8; 32] {

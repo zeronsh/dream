@@ -118,9 +118,19 @@ impl Seen {
     }
 }
 
+fn own_side_of_a_terminal() -> i32 {
+    const OPEN_AGAIN: i32 = -6;
+    loop {
+        let master = posix_openpt(2 | NO_CONTROL | NOT_INHERITED);
+        if master >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(OPEN_AGAIN) {
+            return master;
+        }
+    }
+}
+
 fn terminal() -> (File, File, String) {
     static NAMES_LIE_IN_ONE_PLACE: Mutex<()> = Mutex::new(());
-    let master = posix_openpt(2 | NO_CONTROL | NOT_INHERITED);
+    let master = own_side_of_a_terminal();
     assert!(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a terminal");
     let name = {
         let _alone = NAMES_LIE_IN_ONE_PLACE.lock().unwrap();
