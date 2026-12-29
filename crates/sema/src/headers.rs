@@ -1420,7 +1420,8 @@ impl Cx<'_> {
             for s in &t.supers {
                 let mut full = vec![i.ty];
                 full.extend_from_slice(args);
-                let s = TraitRef { def: s.def, args: subst_tys(s.args, &full) };
+                let args: Vec<Ty> = s.args.iter().map(|x| crate::resolve::normalize_in(&self.p, &i.generics.bounds, x.subst(&full))).collect();
+                let s = TraitRef { def: s.def, args: intern_tys(&args) };
                 if self.p.lang.items.get(&sym::PLAIN) != Some(&target) && !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
                     let diag = Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty)));
                     let (at, needed) = (self.impl_span(d), self.name(s.def));

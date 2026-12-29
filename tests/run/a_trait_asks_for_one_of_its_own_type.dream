@@ -1,0 +1,42 @@
+trait Fill<V> {
+    fn put(self, v: V) -> u32
+}
+
+trait Parts: Fill<Option<Self.Y>> {
+    type Y
+    fn first(self) -> Self.Y
+}
+
+struct One {
+    n: u32
+}
+
+impl Fill<Option<u32>> for One {
+    fn put(self, v: Option<u32>) -> u32 { self.n + (v else { 1 }) }
+}
+
+impl Parts for One {
+    type Y = u32
+    fn first(self) -> u32 { self.n * 2 }
+}
+
+struct Of<T> {
+    t: T
+}
+
+impl<T: Copy> Fill<Option<(T, T)>> for Of<T> {
+    fn put(self, v: Option<(T, T)>) -> u32 { if v is Some(_) { 1 } else { 0 } }
+}
+
+impl<T: Copy> Parts for Of<T> {
+    type Y = (T, T)
+    fn first(self) -> (T, T) { (self.t, self.t) }
+}
+
+fn both<A: Parts>(a: A) -> u32 { a.put(Some(a.first())) + a.put(None) }
+
+fn main()
+    needs Out
+{
+    Out.println("{both(One { n: 4 })} {both(Of { t: 7u8 })}")
+}

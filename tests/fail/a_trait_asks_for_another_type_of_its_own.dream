@@ -1,0 +1,16 @@
+trait Fill<V> {
+    fn put(self, v: V) -> u32
+}
+trait Parts: Fill<Option<Self.Y>> {
+    type Y
+}
+
+struct One {}
+impl Fill<Option<u32>> for One {
+    fn put(self, v: Option<u32>) -> u32 { v else { 1 } }
+}
+impl Parts for One {
+    type Y = u16
+}
+
+fn main() {}
