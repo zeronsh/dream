@@ -301,7 +301,6 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
     let code = compile(m, cpu);
     let helpers = if optimizing { vec![] } else { dream_fast::helpers(false) };
     let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
-    let mut r = Rng::new(mix);
     for (id, body) in m.bodies.iter_enumerated() {
         let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };
         let expanded = match cpu {
@@ -314,6 +313,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
         if judged(right, &check) != Verdict::Proven {
             continue;
         }
+        let mut r = Rng::new(mix ^ (id.0 as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
         for _ in 0..PER_FUNCTION {
             let Some(wrong) = mutant(right, &all, &mut r) else { continue };
             if judged(&wrong.code, &|t| report.check(wrong.kind, t)) != Verdict::Proven {

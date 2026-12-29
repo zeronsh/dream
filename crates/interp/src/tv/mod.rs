@@ -27,6 +27,7 @@ struct Class {
     first: T,
     symbol: Option<T>,
     templated: bool,
+    widened: bool,
     stride: Stride,
 }
 struct Pair {
@@ -51,7 +52,7 @@ struct Pair {
 impl Pair {
     fn class_of(&mut self, v: T) -> usize {
         self.classes.iter().position(|c| c.first == v && (!c.templated || c.val == v)).unwrap_or_else(|| {
-            self.classes.push(Class { val: v, first: v, symbol: None, templated: false, stride: Stride::Unseen });
+            self.classes.push(Class { val: v, first: v, symbol: None, templated: false, widened: false, stride: Stride::Unseen });
             self.classes.len() - 1
         })
     }
@@ -226,7 +227,7 @@ impl<'a> Prover<'a> {
             }
             args.push(v);
         }
-        let classes: Vec<Class> = args.iter().map(|v| Class { val: *v, first: *v, symbol: None, templated: true, stride: Stride::Irregular }).collect();
+        let classes: Vec<Class> = args.iter().map(|v| Class { val: *v, first: *v, symbol: None, templated: true, widened: false, stride: Stride::Irregular }).collect();
         let n = args.len();
         self.pairs.push(Pair {
             cut: (Function::ENTRY, Function::ENTRY),
@@ -561,7 +562,7 @@ impl<'a> Prover<'a> {
         for v in va.iter().chain(vb) {
             let v = self.e.rewrite(c, *v).0;
             let k = classes.iter().position(|k| k.val == v).unwrap_or_else(|| {
-                classes.push(Class { val: v, first: v, symbol: None, templated: false, stride: Stride::Unseen });
+                classes.push(Class { val: v, first: v, symbol: None, templated: false, widened: false, stride: Stride::Unseen });
                 classes.len() - 1
             });
             of.push(k);
@@ -693,6 +694,31 @@ impl<'a> Prover<'a> {
         out
     }
 
+    fn join_widths(&mut self, p: usize, fresh: &[(usize, T)]) {
+        let whole = |ty: Type| ty.is_int() && !ty.is_vector();
+        for ops in [&[CastOp::Zext, CastOp::Sext][..], &[CastOp::Trunc]] {
+            for &(k, v) in fresh {
+                let ty = self.e.t.ty(v);
+                if !whole(ty) || self.pairs[p].classes[k].widened {
+                    continue;
+                }
+                for &(j, w) in fresh {
+                    let of = self.e.t.ty(w);
+                    let base = self.pairs[p].classes[j].clone();
+                    if j == k || !whole(of) || base.symbol != Some(base.val) || (of.scalar_bits() < ty.scalar_bits()) == (ops[0] == CastOp::Trunc) || of == ty {
+                        continue;
+                    }
+                    if let Some(o) = ops.iter().find(|o| self.e.t.cast(**o, ty, w) == v) {
+                        let val = self.e.t.cast(*o, ty, base.val);
+                        let class = &mut self.pairs[p].classes[k];
+                        (class.val, class.symbol, class.widened) = (val, None, true);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     fn arrive(&mut self, from: usize, p: usize, (va, ma): (&[T], T), (vb, mb): (&[T], T), c: &mut Ctx) -> Result<Mask, Stop> {
         self.pairs[p].sources.insert(from);
         let mut changed = false;
@@ -806,6 +832,7 @@ impl<'a> Prover<'a> {
         }
         let mut memo = FxHashMap::default();
         let mut stale: Vec<T> = vec![];
+        let mut fresh = vec![];
         for k in 0..count {
             let class = self.pairs[p].classes[k].clone();
             let g = std::mem::take(&mut groups[k]);
@@ -846,7 +873,7 @@ impl<'a> Prover<'a> {
             for (i, (v, l)) in g.into_iter().enumerate() {
                 let steady = expected.and_then(|w| self.e.same(c, v, w).ok()).inspect(|m| used = used.or(*m)).is_some();
                 let s = if steady { class.val } else { self.symbol(p, v, pointer) };
-                let new = if steady { Class { stride: Stride::Unseen, ..class.clone() } } else { Class { val: s, first: class.first, symbol: Some(s), templated: class.templated, stride: Stride::Unseen } };
+                let new = if steady { Class { stride: Stride::Unseen, ..class.clone() } } else { Class { val: s, first: class.first, symbol: Some(s), templated: class.templated, widened: class.widened, stride: Stride::Unseen } };
                 let at = if i == 0 {
                     self.pairs[p].classes[k] = new;
                     k
@@ -857,8 +884,12 @@ impl<'a> Prover<'a> {
                 for x in l {
                     self.pairs[p].of[x] = at;
                 }
+                if !steady {
+                    fresh.push((at, v));
+                }
             }
         }
+        self.join_widths(p, &fresh);
         while let Some(old) = stale.pop() {
             for k in 0..self.pairs[p].classes.len() {
                 let class = self.pairs[p].classes[k].clone();

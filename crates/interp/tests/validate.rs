@@ -912,3 +912,143 @@ fn a_product_that_is_too_large_is_seen_in_its_upper_half() {
     fails(half, &wide("zext", 33));
     fails(half, &wide("sext", 32));
 }
+
+#[test]
+fn a_masked_number_is_the_same_in_every_width() {
+    let long = "  v5 = iconst.i64 16\n  v6 = mul v0, v5\n  v7 = sub v6, v1\n  v8 = iconst.i64 496\n  v9 = and v7, v8\n  ret v9";
+    let short = |mask: u32, cast: &str| {
+        format!("  v5 = iconst.i32 16\n  v6 = trunc.i32 v0\n  v7 = mul v6, v5\n  v8 = trunc.i32 v1\n  v9 = sub v7, v8\n  v10 = iconst.i32 {mask}\n  v11 = and v9, v10\n  v12 = {cast}.i64 v11\n  ret v12")
+    };
+    holds(long, &short(496, "zext"));
+    holds(long, &short(496, "sext"));
+    fails(long, &short(497, "zext"));
+    fails(long, &short(240, "zext"));
+    let sign = "  v5 = iconst.i64 2147483648\n  v6 = and v0, v5\n  ret v6";
+    let top = |cast: &str| format!("  v5 = iconst.i32 -2147483648\n  v6 = trunc.i32 v0\n  v7 = and v6, v5\n  v8 = {cast}.i64 v7\n  ret v8");
+    holds(sign, &top("zext"));
+    fails(sign, &top("sext"));
+    let is_even = "  v5 = iconst.i64 6\n  v6 = and v0, v5\n  v7 = iconst.i64 0\n  v8 = cmp.eq v6, v7\n  v9 = zext.i64 v8\n  ret v9";
+    let of_a_byte = |mask: u32| format!("  v5 = iconst.i8 {mask}\n  v6 = trunc.i8 v0\n  v7 = and v6, v5\n  v8 = iconst.i8 0\n  v9 = cmp.eq v7, v8\n  v10 = zext.i64 v9\n  ret v10");
+    holds(is_even, &of_a_byte(6));
+    fails(is_even, &of_a_byte(7));
+}
+
+#[test]
+fn a_carry_is_a_comparison() {
+    let carries = |op: &str, k: &str| format!("  v5 = iconst.i64 {k}\n  v6, v7 = ovf.{op} v0, v5\n  v8 = zext.i64 v7\n  ret v8");
+    let compares = |cc: &str, k: &str| format!("  v5 = iconst.i64 {k}\n  v6 = cmp.{cc} v0, v5\n  v7 = zext.i64 v6\n  ret v7");
+    holds(&carries("usub", "1"), &compares("eq", "0"));
+    fails(&carries("usub", "1"), &compares("eq", "1"));
+    holds(&carries("usub", "9"), &compares("ult", "9"));
+    fails(&carries("usub", "9"), &compares("ule", "9"));
+    fails(&carries("ssub", "9"), &compares("ult", "9"));
+    holds(&carries("uadd", "5"), &compares("ugt", "-6"));
+    fails(&carries("uadd", "5"), &compares("uge", "-6"));
+    fails(&carries("sadd", "5"), &compares("ugt", "-6"));
+    let nothing_left = |op: &str| format!("  v5 = {op} v0, v1\n  v6 = iconst.i64 0\n  v7 = cmp.eq v5, v6\n  v8 = zext.i64 v7\n  ret v8");
+    let below = |cc: &str| format!("  v5 = cmp.{cc} v0, v1\n  v6 = zext.i64 v5\n  ret v6");
+    holds(&nothing_left("usubsat"), &below("ule"));
+    fails(&nothing_left("usubsat"), &below("ult"));
+    fails(&nothing_left("ssubsat"), &below("ule"));
+}
+
+#[test]
+fn a_loop_may_carry_a_number_in_two_widths() {
+    let before = "func @f(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = iconst.i64 63
+  v4 = iconst.i64 5
+  jump b1(v1)
+b1(v5: i64):
+  v6 = and v5, v3
+  v7 = addr v0 + v6 * 8 + 0
+  store v5, v7 + 0 align 8
+  v8 = add v5, v4
+  v9 = cmp.ult v8, v2
+  br v9, b1(v8), b2
+b2:
+  ret
+}";
+    let after = |first: &str, step: u32, cast: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i64, v2: i64) {{
+b0:
+  v3 = iconst.i32 63
+  v4 = iconst.i64 5
+  v5 = iconst.i32 {step}
+  v6 = trunc.i32 {first}
+  jump b1(v1, v6)
+b1(v7: i64, v8: i32):
+  v9 = and v8, v3
+  v10 = {cast}.i64 v9
+  v11 = addr v0 + v10 * 8 + 0
+  store v7, v11 + 0 align 8
+  v12 = add v7, v4
+  v13 = add v8, v5
+  v14 = cmp.ult v12, v2
+  br v14, b1(v12, v13), b2
+b2:
+  ret
+}}"
+        )
+    };
+    proven(before, &after("v1", 5, "zext"));
+    refuted(before, &after("v2", 5, "zext"));
+    refuted(before, &after("v1", 6, "zext"));
+    let counted = |widen: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i32) {{
+b0:
+  v2 = iconst.i32 1
+  v3 = iconst.i32 0
+  jump b1(v1)
+b1(v4: i32):
+  v5 = {widen}.i64 v4
+  store v5, v0 + 0 align 8 volatile
+  v6 = lshr v4, v2
+  v7 = cmp.ne v6, v3
+  br v7, b1(v6), b2
+b2:
+  ret
+}}"
+        )
+    };
+    let long = |cast: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i32) {{
+b0:
+  v2 = iconst.i32 1
+  v3 = iconst.i32 0
+  v8 = {cast}.i64 v1
+  jump b1(v1, v8)
+b1(v4: i32, v5: i64):
+  store v5, v0 + 0 align 8 volatile
+  v6 = lshr v4, v2
+  v9 = {cast}.i64 v6
+  v7 = cmp.ne v6, v3
+  br v7, b1(v6, v9), b2
+b2:
+  ret
+}}"
+        )
+    };
+    proven(&counted("zext"), &long("zext"));
+    refuted(&counted("sext"), &long("zext"));
+    refuted(&counted("zext"), &long("sext"));
+}
+
+#[test]
+fn the_lower_bits_of_what_is_read_are_read_alone() {
+    let whole = "  v5 = load.i64 v2 + 0 align 8\n  v6 = iconst.i64 16\n  v7 = mul v5, v6\n  v8 = add v7, v0\n  v9 = iconst.i64 496\n  v10 = and v8, v9\n  v11 = lshr v10, v5\n  ret v11";
+    let part = |at: u32, count: &str| {
+        format!(
+            "  v5 = load.i32 v2 + {at} align 4\n  v6 = iconst.i32 16\n  v7 = mul v5, v6\n  v8 = trunc.i32 v0\n  v9 = add v7, v8\n  v10 = iconst.i32 496\n  v11 = and v9, v10
+  v12 = zext.i64 v11\n  v13 = load.{count} v2 + 0 align 1\n  v14 = zext.i64 v13\n  v15 = lshr v12, v14\n  ret v15"
+        )
+    };
+    holds(whole, &part(0, "i32"));
+    holds(whole, &part(0, "i8"));
+    fails(whole, &part(4, "i32"));
+    fails(whole, &part(0, "i32").replace("496", "508"));
+    fails(whole, &part(0, "i8").replace("load.i8 v2 + 0", "load.i8 v2 + 1"));
+}

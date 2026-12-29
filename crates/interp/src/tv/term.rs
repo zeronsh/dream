@@ -411,8 +411,15 @@ impl Terms {
                 if self.is_int(a, 0) || self.is_int(b, 0) {
                     return self.bool(false);
                 }
+                let (known, x) = if self.as_int(a).is_some() { (self.as_int(a), b) } else { (self.as_int(b), a) };
+                if let (CkOp::UAdd, Some(k)) = (o, known) {
+                    let of = self.ty(x);
+                    let last = self.int(of, !k & all_ones(of));
+                    return self.compare(Cc::Ult, last, x);
+                }
                 self.keep(op, ty, &[a.min(b), a.max(b)])
             }
+            Ovf(CkOp::USub, ..) if !self.ty(a).is_vector() => self.compare(Cc::Ult, a, b),
             Ovf(..) if self.is_int(b, 0) => self.bool(false),
             _ => self.keep(op, ty, args),
         }
@@ -685,6 +692,10 @@ impl Terms {
                         let c = self.int(ty, j & k);
                         return self.binary(And, ty, x, c);
                     }
+                }
+                let x = self.low(a, bits - (k << (64 - bits)).leading_zeros(), 4);
+                if x != a {
+                    return self.binary(And, ty, x, b);
                 }
             }
             (Xor, Some(k)) if ty == Type::B1 && k == 1 => return self.not(a),
@@ -1012,6 +1023,16 @@ impl Terms {
                         if k & all_ones(ty) == all_ones(ty) {
                             return self.cast(CastOp::Trunc, ty, n.args[0]);
                         }
+                        if ty != Type::B1 {
+                            let (x, k) = (self.cast(CastOp::Trunc, ty, n.args[0]), self.int(ty, k & all_ones(ty)));
+                            return self.bin(BinOp::And, ty, x, k);
+                        }
+                    }
+                }
+                (CastOp::Zext, Op::Pure(Inst::Bin(BinOp::And, ..))) if from != Type::B1 => {
+                    if let Some(k) = self.as_int(n.args[1]) {
+                        let (x, k) = (self.widened(ty, n.args[0], 4), self.int(ty, k));
+                        return self.bin(BinOp::And, ty, x, k);
                     }
                 }
                 (CastOp::Zext, Op::Pure(Inst::Cast(CastOp::Zext, ..))) | (CastOp::Sext, Op::Pure(Inst::Cast(CastOp::Zext | CastOp::Sext, ..))) => {
@@ -1032,6 +1053,58 @@ impl Terms {
         self.keep(Inst::Cast(o, ty, V[0]), ty, &[a])
     }
 
+    fn low(&mut self, t: T, need: u32, depth: u32) -> T {
+        let ty = self.ty(t);
+        let bits = ty.scalar_bits();
+        if need >= bits || ty.is_vector() {
+            return t;
+        }
+        let n = self.nodes[t as usize].clone();
+        match n.op {
+            Op::Load => {
+                let least = Type::int_of_bytes(need.div_ceil(8).next_power_of_two());
+                if least == ty {
+                    return t;
+                }
+                let part = self.cast(CastOp::Trunc, least, t);
+                self.cast(CastOp::Zext, ty, part)
+            }
+            Op::Pure(Inst::Cast(CastOp::Zext | CastOp::Sext, ..)) if self.ty(n.args[0]).scalar_bits() >= need && self.ty(n.args[0]) != Type::B1 => {
+                let x = self.low(n.args[0], need, depth);
+                self.cast(CastOp::Zext, ty, x)
+            }
+            Op::Lin(c) if depth > 0 => {
+                let parts: Vec<_> = n.args.iter().zip(&n.coefs).map(|(x, k)| (self.low(*x, need, depth - 1), *k)).collect();
+                self.lin(ty, c, parts)
+            }
+            Op::Pure(Inst::Bin(o @ (BinOp::And | BinOp::Or | BinOp::Xor), ..)) if depth > 0 => {
+                let (x, y) = (self.low(n.args[0], need, depth - 1), self.low(n.args[1], need, depth - 1));
+                self.bin(o, ty, x, y)
+            }
+            _ => t,
+        }
+    }
+    fn widened(&mut self, ty: Type, t: T, depth: u32) -> T {
+        let n = self.nodes[t as usize].clone();
+        let from = self.ty(t);
+        match n.op {
+            Op::Pure(Inst::Cast(CastOp::Trunc, ..)) => {
+                let x = n.args[0];
+                let o = if self.ty(x).scalar_bits() < ty.scalar_bits() { CastOp::Zext } else { CastOp::Trunc };
+                if self.ty(x) == ty { x } else { self.cast(o, ty, x) }
+            }
+            Op::Lin(c) if depth > 0 => {
+                let same = |k: u64| sx(k, from.scalar_bits()) as u64 & all_ones(ty);
+                let parts: Vec<_> = n.args.iter().zip(&n.coefs).map(|(x, k)| (self.widened(ty, *x, depth - 1), same(*k))).collect();
+                self.lin(ty, same(c), parts)
+            }
+            Op::Pure(Inst::Bin(o @ (BinOp::And | BinOp::Or | BinOp::Xor), ..)) if depth > 0 => {
+                let (x, y) = (self.widened(ty, n.args[0], depth - 1), self.widened(ty, n.args[1], depth - 1));
+                self.bin(o, ty, x, y)
+            }
+            _ => self.cast(CastOp::Zext, ty, t),
+        }
+    }
     fn upper_half(&mut self, t: T) -> Option<(T, T)> {
         use Op::Pure;
         if self.ty(t) == Type::I64 && self.op(t) == Pure(Inst::Bin(BinOp::UMulHi, V[0], V[1])) {
@@ -1095,6 +1168,14 @@ impl Terms {
                 let x = self.arg(d, 0);
                 let z = self.int(self.ty(x), 0);
                 return self.compare(Cc::Eq, x, z);
+            }
+            if ty != Type::I64 && !ty.is_vector() && matches!(self.op(d), Op::Pure(Inst::Bin(BinOp::And, ..))) && self.as_int(self.arg(d, 1)).is_some() {
+                let (d, z) = (self.cast(CastOp::Zext, Type::I64, d), self.int(Type::I64, 0));
+                return self.compare(Cc::Eq, d, z);
+            }
+            if let Op::Pure(Inst::Bin(BinOp::USubSat, ..)) = self.op(d) {
+                let under = self.compare(Cc::Ult, self.arg(d, 1), self.arg(d, 0));
+                return self.not(under);
             }
             if let Some((a, b)) = self.upper_half(d) {
                 let over = self.pure(Inst::Ovf(CkOp::UMul, V[0], V[1]), Type::B1, &[a, b]);
@@ -1221,6 +1302,7 @@ impl Terms {
             x = match self.op(x) {
                 Op::Pure(Inst::Bin(BinOp::And, ..)) if self.as_int(self.arg(x, 1)).is_some_and(|k| k & need == need) => self.arg(x, 0),
                 Op::Pure(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, ..)) if self.ty(self.arg(x, 0)).scalar_bits() >= 8 && self.ty(x).scalar_bits() >= 8 => self.arg(x, 0),
+                Op::Load if self.ty(x).scalar_bits() > 8 => self.cast(CastOp::Trunc, Type::I8, x),
                 _ => break,
             };
         }
