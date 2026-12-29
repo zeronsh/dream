@@ -1,0 +1,38 @@
+linear struct Ticket { id: u32 }
+
+impl Ticket {
+    fn number(move self) -> u32 {
+        let Ticket { id } = self
+        id
+    }
+    fn matched(move self) -> u32 {
+        match self { Ticket { id } => id }
+    }
+    fn taken(move self) -> u32 {
+        let Ticket { id } = move self
+        id
+    }
+}
+
+struct Inner { a: u32 }
+
+@derive(Debug)
+struct Outer { i: Inner, all: Vec<Inner> }
+
+@derive(Hash)
+struct Hashed { i: Inner }
+
+@derive(Ord)
+struct Ordered { a: u32 }
+
+fn after(move f: move fn(i64) -> String) -> move fn(i64) -> String needs Alloc { move |x| f(x + 1) }
+
+const MARK: [u8; 4] = b"chat"
+const SHORT: [u8; 3] = b"chat"
+
+fn main()
+    needs Out, Alloc
+{
+    let show = after(move |x| "<{x}>".to_string())
+    Out.println(show(20))
+}

@@ -794,6 +794,14 @@ impl<'a> Fcx<'a> {
                 d = d.note("a file is opened first: `let file = Fs.open(path)?`; `Fs.read_text(path)` and `Fs.write_text(path, text)` take the path itself");
             }
             (TyKind::Slice(x), _) if x == Ty::U8 && self.is_text(g) => d = d.note("the bytes of a text are asked for: `.bytes()`").insert_after(span, ".bytes()"),
+            (TyKind::Array(x, n), TyKind::Slice(y)) if x == y => {
+                let bytes = self.bytes_one_by_one(span);
+                d = match (bytes, n.as_const()) {
+                    (Some(all), Some(n)) if all.len() as i128 == n as i128 => d.note("bytes in quotes are a view of them; an array holds its items itself, one by one").replace(span, format!("[{}]", all.join(", "))),
+                    (Some(all), Some(_)) => d.note(format!("bytes in quotes are a view of them, here of {}; an array holds its items itself, one by one", all.len())),
+                    _ => d.note("how many items a view has is known when the program runs: a pattern takes them out, `if xs is [a, b, c] { .. }`, and `[a, b, c]` is an array of them"),
+                };
+            }
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));
                 d = self.with_cast(d, span, w);
@@ -845,6 +853,12 @@ impl<'a> Fcx<'a> {
         self.diags.push(d);
     }
 
+    fn bytes_one_by_one(&self, span: Span) -> Option<Vec<String>> {
+        const MOST: usize = 64;
+        let text = self.cx.sm.text(span).strip_prefix("b\"")?.strip_suffix('"')?;
+        let is_plain = text.len() <= MOST && text.bytes().all(|c| matches!(c, b' '..=b'~') && !matches!(c, b'\\' | b'\'' | b'"'));
+        is_plain.then(|| text.chars().map(|c| format!("b'{c}'")).collect())
+    }
     fn is_text(&self, t: Ty) -> bool {
         t == Ty::STR || self.is_lang(t, self.cx.lang.string)
     }

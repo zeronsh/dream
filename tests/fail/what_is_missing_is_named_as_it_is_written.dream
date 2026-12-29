@@ -1,0 +1,27 @@
+struct Point { x: i32 }
+
+fn log(line: str) -> void {}
+
+fn total(xs: list[int], of: u8[4]) -> i64 { 0 }
+
+fn loaded(n: u32) -> u32 fails Bad { if n > 3 { fail Bad { at: n } }; n }
+
+struct Bad { at: u32 }
+
+fn shown(n: u32) -> u32 { loaded(n) catch { cause: Bad => cause.at } }
+
+fn left(n: u32) -> u32? {
+    let x = loaded(n) catch { return None }
+    Some(x)
+}
+
+test "a" {
+    let bad = 3
+    let r = try loaded(9)
+    expect r is Err(_) == bad < 7
+}
+
+fn main() {
+    let p = new Point(1)
+    go log("a")
+}

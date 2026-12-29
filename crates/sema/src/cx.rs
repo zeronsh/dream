@@ -546,14 +546,15 @@ impl<'a> Cx<'a> {
             None => s,
         }
     }
-    pub fn unread_module_with(&self, ty: DefId, name: Symbol) -> Option<String> {
+    pub fn unread_module_with(&self, ty: DefId, name: Symbol) -> Option<(String, bool)> {
         let home = self.sm.file(self.sm.file_of(self.p.defs[ty].span.lo)?);
         let root = home.path.ancestors().nth(home.module.split('.').count())?;
         let ty = self.p.defs[ty].name;
         let is_read = |module: &str| self.modules.contains_key(&Symbol::intern(module));
-        dream_base::package::modules_below(root).find(|(module, path)| {
-            !is_read(module) && std::fs::read_to_string(path).is_ok_and(|text| has_method(&text, ty.as_str(), name.as_str()))
-        }).map(|(module, _)| module)
+        dream_base::package::modules_below(root).filter(|(module, _)| !is_read(module)).find_map(|(module, path)| {
+            let text = std::fs::read_to_string(path).ok()?;
+            has_method(&text, ty.as_str(), name.as_str()).then(|| (module, has_type(&text, ty.as_str())))
+        })
     }
     pub fn show(&self, t: Ty) -> String {
         self.p.ty_str(t)
@@ -571,6 +572,13 @@ impl Fits for Sort {
             Sort::Any => true,
         }
     }
+}
+
+fn has_type(text: &str, ty: &str) -> bool {
+    text.lines().filter(|l| !l.starts_with([' ', '\t'])).any(|line| {
+        let mut words = line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()).skip_while(|w| !matches!(*w, "struct" | "enum" | "type" | "union"));
+        words.next().is_some() && words.next() == Some(ty)
+    })
 }
 
 fn has_method(text: &str, ty: &str, name: &str) -> bool {

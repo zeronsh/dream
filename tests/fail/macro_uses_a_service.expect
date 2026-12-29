@@ -24,26 +24,16 @@ error[E0112]: `usize` has no field or method `len`
 error[E0300]: `println` needs the service `Out`, which is not available here
  --> tests/fail/macro_uses_a_service.dream:4:9
   |
-3 | macro shout(input: Tokens) -> Code {
-  |       ----- add `needs Out` to this function, or `provide Out = ..` before the call
 4 |     Out.println("expanding")
   |         ^^^^^^^
-  = try:
-        macro shout(input: Tokens) -> Code
-            needs Out
-        {
+  = a macro runs while the program is compiled, where there is no `Out`: put the call into the code that it makes
 
 error[E0300]: `now` needs the service `Clock`, which is not available here
  --> tests/fail/macro_uses_a_service.dream:9:19
   |
-8 | macro time(input: Tokens) -> Code {
-  |       ---- add `needs Clock` to this function, or `provide Clock = ..` before the call
 9 |     let t = Clock.now()
   |                   ^^^
-  = try:
-        macro time(input: Tokens) -> Code
-            needs Clock
-        {
+  = a macro runs while the program is compiled, where there is no `Clock`: put the call into the code that it makes
 
 error[E0310]: `shout!` stopped: macros are pure: the service `Out` is not available
   --> tests/fail/macro_uses_a_service.dream:16:13

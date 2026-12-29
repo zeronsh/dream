@@ -72,6 +72,8 @@ impl<'a> Fcx<'a> {
             let owner = &self.cx.p.defs[self.owner];
             let d = if self.spec {
                 d.note("contracts and ghost functions cannot use services")
+            } else if self.cx.p.fns.get(&self.owner).is_some_and(|f| matches!(f.flavor, FnFlavor::Macro)) {
+                d.note(if name == "Alloc" { "a macro runs while the program is compiled: `provide Alloc = ..` before the call".to_owned() } else { format!("a macro runs while the program is compiled, where there is no `{name}`: put the call into the code that it makes") })
             } else if owner.kind == DefKind::Fn {
                 let d = d.label(owner.span, format!("add `needs {name}` to this function, or `provide {name} = ..` before the call"));
                 let outermost = self.cx.p.is_main(self.owner);
@@ -104,6 +106,20 @@ impl<'a> Fcx<'a> {
         }
         if let Some(last) = given.last() {
             return d.insert_after(self.ast.tys[*last].span, format!(", {name}"));
+        }
+        if clause == TokenKind::KwNeeds
+            && f.fails.is_empty()
+            && f.ret.is_some()
+            && let ast::TyKind::Fn { needs, .. } = self.ast.tys[f.ret].kind
+            && let Some(first) = self.ast.ty_lists[needs].first().map(|t| self.ast.tys[*t].span)
+            && self.ast.ty_lists[needs].iter().any(|t| written(self.ast.tys[*t].span, name))
+        {
+            let ret = self.ast.tys[f.ret].span;
+            let result = self.cx.sm.text(Span::new(ret.lo, first.lo));
+            let end = result.trim_end().strip_suffix("needs").map(str::trim_end).filter(|r| !r.starts_with('('));
+            if let Some(end) = end {
+                return d.note(format!("the `needs {name}` that stands here belongs to the callback that is given back: parentheses around the type of the callback make it one of this function")).insert_before(ret, "(").insert_after(Span::new(ret.lo, ret.lo + end.len() as u32), ")");
+            }
         }
         let Some(before) = f.body_tokens.start.checked_sub(1).map(|i| self.ast.tokens[i as usize]) else { return d };
         let indent = self.cx.sm.loc(self.cx.item(self.owner).span.lo).map_or(0, |l| l.col as usize - 1);

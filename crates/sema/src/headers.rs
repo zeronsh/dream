@@ -1422,8 +1422,15 @@ impl Cx<'_> {
                 full.extend_from_slice(args);
                 let s = TraitRef { def: s.def, args: subst_tys(s.args, &full) };
                 if self.p.lang.items.get(&sym::PLAIN) != Some(&target) && !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
-                    let d = Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty)));
-                    diags.push(crate::owned::explain(&self.p, &i.generics.bounds, i.ty, s.def, d));
+                    let diag = Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty)));
+                    let (at, needed) = (self.impl_span(d), self.name(s.def));
+                    let by_derive = at.is_made() && self.sm.fragment_of(at.lo).is_some_and(|f| f.by.as_str().starts_with("@derive("));
+                    if by_derive && matches!(needed.as_str(), "Eq" | "Ord" | "Clone") {
+                        let place = Span::new(self.sm.called(at).lo, self.sm.called(at).lo);
+                        diags.push(diag.note(format!("write `@derive({needed}, {what})`")).replace(place, format!("{needed}, ")));
+                        continue;
+                    }
+                    diags.push(crate::owned::explain(&self.p, &i.generics.bounds, i.ty, s.def, diag));
                 }
             }
         }

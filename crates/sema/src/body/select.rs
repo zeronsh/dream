@@ -342,7 +342,7 @@ impl<'a> Fcx<'a> {
         let fields = self.cx.p.adts[&a].variants.iter().flat_map(|v| &v.fields);
         fields.into_iter().any(|f| !resolve::is_copy_in(&self.cx.p, &self.generics.bounds, f.ty.subst(args)))
     }
-    fn unsatisfied(&mut self, ty: Ty, t: TraitRef, span: Span) {
+    pub(super) fn unsatisfied(&mut self, ty: Ty, t: TraitRef, span: Span) {
         let args = self.zonk_tys(t.args);
         if ty.has(flags::ERROR) || args.iter().any(|a| a.has(flags::ERROR)) {
             return;

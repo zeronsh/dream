@@ -331,6 +331,10 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
         progress::stop();
         return web::run(o);
     }
+    if o.command == Command::Fix && !fix::is_watched() && refresh_asked().1.is_none() {
+        progress::stop();
+        return fix::watch();
+    }
     let mut timings = Timings::start(o.time);
     let counted = merged.as_ref().map(|m| (m.space.root.clone(), true, m.counted()));
     let project = match merged {
@@ -342,8 +346,8 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
     if !matches!(result, Ok(Built::Apart)) {
         progress::stop();
     }
-    if o.command == Command::Fix && refresh_asked().1.is_none() {
-        fix::apply(&home, result.is_ok())?;
+    if o.command == Command::Fix && refresh_asked().1.is_none() && !matches!(result, Ok(Built::Apart)) {
+        fix::tell(&home, result.is_ok());
     }
     if matches!(result, Ok(Built::Apart)) || result.is_err() && space::forget_what_cannot_be_read(o) {
         return space::again();

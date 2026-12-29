@@ -189,7 +189,8 @@ impl Below {
 }
 
 pub fn modules_below(root: &Path) -> impl Iterator<Item = (String, PathBuf)> {
-    let mut folders = VecDeque::from([Below { prefix: String::new(), folder: root.to_owned(), through: vec![] }]);
+    let folder = if root.as_os_str().is_empty() { Path::new(".") } else { root }.to_owned();
+    let mut folders = VecDeque::from([Below { prefix: String::new(), folder, through: vec![] }]);
     std::iter::from_fn(move || {
         let at = folders.pop_front()?;
         let names = listed(&at.folder).unwrap_or_default();

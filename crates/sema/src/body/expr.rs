@@ -802,7 +802,11 @@ impl<'a> Fcx<'a> {
             }
         };
         self.diags.push(d);
-        let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };
+        let t = match a.kind() {
+            _ if op.is_compare() => Ty::BOOL,
+            TyKind::Simd(..) if a == b && matches!(s.trim_end_matches(['%', '|']), "+" | "-" | "*") => a,
+            _ => Ty::ERROR,
+        };
         self.push(ExprKind::Error, t, span)
     }
     pub fn operator_call(&mut self, tr: DefId, name: Option<Symbol>, ids: Vec<ExprId>, span: Span) -> Option<ExprId> {

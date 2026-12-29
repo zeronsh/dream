@@ -1,3 +1,15 @@
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:16:9
+   |
+13 |         provide Alloc = Arena(4096)
+   |                         ----------- the current `Alloc`
+   |                         |
+   |                         the memory is from here
+...
+16 |         inside(mut part)
+   |         ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
 error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:16:20
    |
@@ -417,4 +429,4 @@ error[E0502]: `kept` points into memory that no longer exists
     |                   ^^^^^^^^^^
     = `all` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
-44 errors; `dream explain E0504` tells more
+45 errors; `dream explain E0519` tells more

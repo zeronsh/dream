@@ -1,0 +1,96 @@
+error[E0508]: `self` is linear and is not consumed on every path
+ --> tests/fail/what_is_missing_is_named_and_offered.dream:4:20
+  |
+4 |     fn number(move self) -> u32 {
+  |                    ^^^^         - still there when this path ends
+5 |         let Ticket { id } = self
+  |                             ---- this only looks at what is in `self`
+  = a pattern takes apart what it is given with `move`: `move self`
+  = try: let Ticket { id } = move self
+
+error[E0508]: `self` is linear and is not consumed on every path
+ --> tests/fail/what_is_missing_is_named_and_offered.dream:8:21
+  |
+8 |     fn matched(move self) -> u32 {
+  |                     ^^^^         - still there when this path ends
+9 |         match self { Ticket { id } => id }
+  |               ---- this only looks at what is in `self`
+  = a pattern takes apart what it is given with `move`: `move self`
+  = try: match move self { Ticket { id } => id }
+
+error[E0240]: `Inner` does not implement `Debug`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:19:9
+   |
+19 | @derive(Debug)
+   |         ^^^^^
+   = in the code made by `@derive(Debug)`:
+   |     self.i.debug(mut out)
+   |            ^^^^^
+   = add `@derive(Debug)` to `Inner`
+   = try:
+         @derive(Debug)
+         struct Inner { a: u32 }
+
+error[E0240]: `Vec<Inner>` does not implement `Debug`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:19:9
+   |
+19 | @derive(Debug)
+   |         ^^^^^
+   = in the code made by `@derive(Debug)`:
+   |     self.all.debug(mut out)
+   |              ^^^^^
+   = add `@derive(Debug)` to `Inner`
+   = try:
+         @derive(Debug)
+         struct Inner { a: u32 }
+
+error[E0240]: `Inner` does not implement `Hash`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:22:9
+   |
+22 | @derive(Hash)
+   |         ^^^^
+   = in the code made by `@derive(Hash)`:
+   |     self.i.hash(mut h)
+   |            ^^^^
+   = add `@derive(Hash)` to `Inner`
+   = try:
+         @derive(Hash)
+         struct Inner { a: u32 }
+
+error[E0235]: `Ord` requires `Eq`, which `Ordered` does not implement
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:25:9
+   |
+25 | @derive(Ord)
+   |         ^^^
+   = in the code made by `@derive(Ord)`:
+   |     impl Ord for Ordered {
+   |     ^^^^^^^^
+   = write `@derive(Eq, Ord)`
+   = try: @derive(Eq, Ord)
+
+error[E0300]: an owned callback that captures allocates, which needs the service `Alloc`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:28:87
+   |
+28 | fn after(move f: move fn(i64) -> String) -> move fn(i64) -> String needs Alloc { move |x| f(x + 1) }
+   |    -----                                                                              ^^^^^^^^^^^^
+   |    |
+   |    add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+   = the `needs Alloc` that stands here belongs to the callback that is given back: parentheses around the type of the callback make it one of this function
+   = try: fn after(move f: move fn(i64) -> String) -> (move fn(i64) -> String) needs Alloc { move |x| f(x + 1) }
+
+error[E0200]: expected `[u8; 4]`, found `[u8]`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:30:23
+   |
+30 | const MARK: [u8; 4] = b"chat"
+   |                       ^^^^^^^
+   = bytes in quotes are a view of them; an array holds its items itself, one by one
+   = try: const MARK: [u8; 4] = [b'c', b'h', b'a', b't']
+
+error[E0200]: expected `[u8; 3]`, found `[u8]`
+  --> tests/fail/what_is_missing_is_named_and_offered.dream:31:24
+   |
+31 | const SHORT: [u8; 3] = b"chat"
+   |                        ^^^^^^^
+   = bytes in quotes are a view of them, here of 4; an array holds its items itself, one by one
+
+9 errors; `dream explain E0508` tells more

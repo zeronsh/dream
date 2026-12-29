@@ -45,6 +45,29 @@ error[E0207]: `+%` cannot be applied to `Simd<u8, 16>` and `Simd<u8, 16>`
    = `+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type
    = try: var b = a + a
 
+error[E0207]: `*%` cannot be applied to `Simd<u8, 16>` and `Simd<u8, 16>`
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:12:9
+   |
+12 |     b = b *% a
+   |         ^^^^^^
+   = `+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type
+   = try: b = b * a
+
+error[E0207]: `+|` cannot be applied to `Simd<u8, 16>` and `Simd<u8, 16>`
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:13:9
+   |
+13 |     b = b +| a
+   |         ^^^^^^
+   = `+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type
+
+error[E0207]: `+%` cannot be applied to `Simd<u8, 16>` and `Simd<u8, 16>`
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:14:5
+   |
+14 |     b +%= a
+   |     ^^^^^^^
+   = `+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type
+   = try: b += a
+
 error[E0300]: `new` needs the service `Alloc`, which is not available here
   --> tests/fail/what_vectors_and_closures_are_called_with.dream:15:17
    |
@@ -62,4 +85,4 @@ error[E0112]: `Box<i64>` has no field or method `into_inner`
    |                                      ^^^^^^^^^^ write `unbox`
    = try: Out.println("{b.to_array():?} {c.unbox()}")
 
-8 errors, 1 warning; `dream explain E0112` tells more
+11 errors, 1 warning; `dream explain E0112` tells more

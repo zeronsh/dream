@@ -261,7 +261,7 @@ impl<'a> Fcx<'a> {
                 best.offer(*n);
             }
         }
-        if let Some(s) = self.cx.suggest(self.scope, name.sym, VAL | VARIANT) {
+        if let Some(s) = self.cx.suggest(self.scope, name.sym, VAL | VARIANT).filter(|s| !self.is_a_macro(*s)) {
             best.offer(s);
         }
         let d = Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym));
@@ -276,6 +276,10 @@ impl<'a> Fcx<'a> {
         let d = self.counted(d, name.sym);
         let d = if self.self_ty.is_some() && self.has_member(name.sym) { d.note(format!("write `self.{}`", name.sym)) } else { d };
         self.diags.push(d);
+    }
+    fn is_a_macro(&self, name: Symbol) -> bool {
+        let d = self.cx.lookup(self.scope, name, VAL).val;
+        d.is_some() && self.cx.p.fns.get(&d).is_some_and(|f| matches!(f.flavor, dream_thir::FnFlavor::Macro))
     }
     fn has_member(&self, name: Symbol) -> bool {
         let Some(t) = self.self_ty else { return false };

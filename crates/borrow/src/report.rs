@@ -1653,7 +1653,27 @@ impl<'a> Checker<'a> {
         if let Some(g) = self.s.sets.get(gone).first().map(|g| self.s.tokens.gone[*g as usize]).filter(|g| !g.unset) {
             d = d.label(g.span, "consumed here on another path");
         }
+        if let Some(looked_at) = self.taken_apart_without_move(l) {
+            let d = d.label(looked_at, format!("this only looks at what is in `{name}`"));
+            return self.report(d.note(format!("a pattern takes apart what it is given with `move`: `move {name}`")).insert_before(looked_at, "move "));
+        }
         self.report(d.note(format!("consume `{name}` on this path too, or right after creating it write `defer` with the call that consumes it")));
+    }
+    fn taken_apart_without_move(&self, l: LocalId) -> Option<Span> {
+        let is_it = |e: ExprId| e.is_some() && matches!(self.b.exprs[e].kind, ExprKind::Local(x) if x == l);
+        let opens = |p: PatId| matches!(self.b.pats[p].kind, PatKind::Struct { .. } | PatKind::Variant { .. } | PatKind::Tuple(_));
+        let by_let = self.b.stmts.raw.iter().filter_map(|s| match s.kind {
+            StmtKind::Let { pat, init, mode: Mode::Read, .. } if is_it(init) && opens(pat) => Some(init),
+            _ => None,
+        });
+        let by_match = self.b.exprs.raw.iter().filter_map(|e| match e.kind {
+            ExprKind::Match { scrut, mode: Mode::Read, arms } if is_it(scrut) && self.b.arms[arms].iter().any(|a| opens(a.pat)) => Some(scrut),
+            _ => None,
+        });
+        let mut all = by_let.chain(by_match);
+        let first = all.next()?;
+        let span = self.b.exprs[first].span;
+        (all.next().is_none() && !span.is_made()).then_some(span)
     }
     pub fn check_held_across_yield(&mut self, span: Span) {
         if self.is_run_to_its_end() {

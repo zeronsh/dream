@@ -447,6 +447,9 @@ impl<'a> Checker<'a> {
         }
         self.note_whether_lent(e, callee, sig, list, first);
         let span = self.span(e);
+        if self.diags[known..].iter().any(|d| d.code == "E0504") && self.pending[first..].iter().any(|op| op.ty.has(flags::PARAM)) {
+            self.check_homes(callee, sig, list, first);
+        }
         if self.diags.len() == known && !self.reported.iter().any(|r| r.1 == span) {
             self.check_homes(callee, sig, list, first);
             self.give_to_services(callee, sig, targs, first, self.span(e));

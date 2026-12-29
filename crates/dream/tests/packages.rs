@@ -560,7 +560,7 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
     p.fails("app", &["check"], &["E0101", "`std.html` is no longer part of std", "dream add html"]);
     p.succeeds("app", &["fix"]);
     assert!(p.read("app/dream.toml").contains("html"), "{}", p.read("app/dream.toml"));
-    assert!(p.read("app/src/main.dream").contains("use html.html\nuse html.Html\n"), "{}", p.read("app/src/main.dream"));
+    assert!(p.read("app/src/main.dream").starts_with("use html.Html\n"), "{}", p.read("app/src/main.dream"));
     assert_eq!(p.prints(&["run"]), "<p>&lt;you&gt;</p> 18\n");
     let (listed, text) = (p.read("app/dream.toml"), p.read("app/src/main.dream"));
     p.succeeds("app", &["fix"]);

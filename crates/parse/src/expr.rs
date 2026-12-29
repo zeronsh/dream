@@ -146,7 +146,13 @@ impl Parser<'_> {
             let s = self.espan(e);
             match self.peek() {
                 KwCatch if !self.cx.head => {
-                    self.bump();
+                    let catch = self.bump().span();
+                    if self.at(LBrace) && matches!(self.nth(1).kind, KwReturn | KwFail | KwBreak | KwContinue) {
+                        self.catch_without_arms(catch);
+                        let block = self.block()?;
+                        e = self.mk(ExprKind::Else { value: e, block }, s);
+                        continue;
+                    }
                     let arms = if self.at(LBrace) {
                         self.arms()?
                     } else {

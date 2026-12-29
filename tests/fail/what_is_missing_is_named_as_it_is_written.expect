@@ -1,0 +1,55 @@
+error[E0110]: there is no type `void` in scope
+ --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:3:22
+  |
+3 | fn log(line: str) -> void {}
+  |                      ^^^^
+  = leave the result type out
+
+error[E0025]: type arguments are written in `< >`
+ --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:5:18
+  |
+5 | fn total(xs: list[int], of: u8[4]) -> i64 { 0 }
+  |                  ^^^^^
+  = try: fn total(xs: Vec<i64>, of: u8[4]) -> i64 { 0 }
+
+error[E0025]: 4 values of the type `u8` are written `[u8; 4]`
+ --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:5:31
+  |
+5 | fn total(xs: list[int], of: u8[4]) -> i64 { 0 }
+  |                               ^^^
+  = try: fn total(xs: list[int], of: [u8; 4]) -> i64 { 0 }
+
+error[E0028]: the pattern of an arm has no type beside it: `cause => ..`
+  --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:11:50
+   |
+11 | fn shown(n: u32) -> u32 { loaded(n) catch { cause: Bad => cause.at } }
+   |                                                  ^
+   = try: fn shown(n: u32) -> u32 { loaded(n) catch { cause => cause.at } }
+
+error[E0028]: `catch` takes arms, `catch { pattern => value }`; a block that does not look at the error follows `else`
+  --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:14:23
+   |
+14 |     let x = loaded(n) catch { return None }
+   |                       ^^^^^
+   = try: let x = loaded(n) else { return None }
+
+error[E0012]: comparisons cannot be chained: put the one whose answer is compared in parentheses, or join two of them with `&&`
+  --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:21:24
+   |
+21 |     expect r is Err(_) == bad < 7
+   |                        ^^
+
+error[E0026]: there is no `new`: write `Point { x: 1 }` to build a struct, `Point(1)` to call its function `new`
+  --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:25:13
+   |
+25 |     let p = new Point(1)
+   |             ^^^
+
+error[E0026]: a task is started with `Io.spawn(move || { .. })`
+  --> tests/fail/what_is_missing_is_named_as_it_is_written.dream:26:5
+   |
+26 |     go log("a")
+   |     ^^
+   = `let task = Io.spawn(move || log("a"))`, and `Io.wait(move task)` takes what it gives: no task is left behind
+
+8 errors; `dream explain E0110` tells more

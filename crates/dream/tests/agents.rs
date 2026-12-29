@@ -1,5 +1,10 @@
+use dream_base::json::Json;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const DO_NOT_HOLD: usize = 48;
 
 fn fresh(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agents").join(name);
@@ -164,6 +169,165 @@ fn a_bound_is_only_asked_for_where_all_callers_fit() {
     assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "5\n");
 }
 
+struct Mistake {
+    code: String,
+    msg: String,
+    is_error: bool,
+    at: std::ops::Range<usize>,
+    fix: Vec<(std::ops::Range<usize>, String)>,
+}
+
+impl Mistake {
+    fn moved(&self, at: usize) -> usize {
+        self.fix.iter().filter(|f| f.0.start < at || f.0.end <= at && f.0.start != f.0.end).fold(at, |to, (place, new)| (to + new.len()).saturating_sub(place.end.min(at) - place.start))
+    }
+    fn touches(&self, other: &Mistake) -> bool {
+        self.fix.iter().any(|(place, new)| {
+            let from = self.moved(place.start);
+            other.at.start <= from + new.len() && from <= other.at.end
+        })
+    }
+    fn hides_others(&self) -> bool {
+        ["E00", "E01"].iter().any(|c| self.code.starts_with(c))
+    }
+}
+
+fn mistakes(dir: &Path, name: &str) -> Vec<Mistake> {
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache", name]).current_dir(dir).env("DREAM_DIAGNOSTICS", "json").output().unwrap();
+    let text = |j: &Json, name: &str| j.get(name).text().unwrap_or("").to_owned();
+    stderr(&o).lines().filter_map(|l| Json::parse(l).ok()).filter(|j| j.get("code").text().is_some()).map(|j| {
+        let place = |f: &Json| f.at("location.start").index().unwrap() as usize..f.at("location.end").index().unwrap() as usize;
+        let is_here = j.get("fix").list().iter().all(|f| Path::new(f.at("location.file").text().unwrap()).ends_with(name));
+        let fix = j.get("fix").list().iter().filter(|_| is_here).map(|f| (place(f), text(f, "replacement"))).collect();
+        let at = if j.get("location").is_null() { 0..0 } else { place(&j) };
+        Mistake { at, code: text(&j, "code"), msg: text(&j, "message"), is_error: j.get("severity").text() == Some("error"), fix }
+    }).collect()
+}
+
+fn repaired(text: &str, mistake: &Mistake) -> String {
+    let (mut out, mut from, mut fix) = (String::new(), 0, mistake.fix.iter().collect::<Vec<_>>());
+    fix.sort_by_key(|f| (f.0.start, f.0.end));
+    for (place, new) in fix {
+        out += &text[from..place.start];
+        out += new;
+        from = place.end;
+    }
+    out + &text[from..]
+}
+
+fn new_ones<'a>(before: &[&Mistake], now: &'a [Mistake]) -> Vec<&'a Mistake> {
+    let mut left: Vec<(&str, &str)> = before.iter().map(|m| (&*m.code, &*m.msg)).collect();
+    let is_new = |m: &&Mistake| match left.iter().position(|l| *l == (&*m.code, &*m.msg)) {
+        Some(i) => {
+            left.swap_remove(i);
+            false
+        }
+        None => m.is_error,
+    };
+    now.iter().filter(is_new).collect()
+}
+
+fn programs_below(dir: &Path, all: &mut Vec<PathBuf>) {
+    for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() {
+            programs_below(&path, all);
+        } else if path.extension().is_some_and(|e| e == "dream") {
+            all.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_fix_that_does_not_hold_is_taken_back_and_the_others_stay() {
+    let count = |n: usize| format!("fn count{n}(xs: [u32]) -> usize {{\n    let mut n = 0\n    for x in xs {{ if x > {n} {{ n += 1 }} }}\n    n\n}}\n\n");
+    let counts = (0..12).map(count).collect::<String>();
+    let keep = "struct Shelf { shown: str }\n\nfn keep(mut into: Shelf, text: str) { into.shown = text }\n\n";
+    let main = "fn main()\n    needs Out, Alloc\n{\n    var shelf = Shelf { shown: \"none\" }\n    {\n        let own: String = \"made {count0([1, 2])}\"\n        keep(mut shelf, own)\n    }\n    Out.println(shelf.shown)\n}\n";
+    let text = format!("{counts}{keep}{main}");
+    let dir = with("held", &text);
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(fixed, text.replace("let mut n", "var n"), "{}", stdout(&o));
+    let told = stdout(&o);
+    assert!(told.lines().count() == 13 && told.contains("E0505 taken back, its caller at main.dream:") && !told.contains("nothing to repair"), "{told}");
+    assert!(stderr(&o).contains("error E0505") && !stderr(&o).contains("fix:"), "{}", stderr(&o));
+
+    let text = "test \"a\" {\n    let r: Result<u32, Bad> = Ok(1)\n    expect r is Err(_) == 3 < 7\n}\n\nstruct Bad\n\nfn main() {}\n";
+    let dir = with("held_nothing", text);
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text, "{}{}", stdout(&o), stderr(&o));
+}
+
+#[test]
+fn a_type_of_the_same_name_in_another_module_is_not_offered() {
+    let dir = with("same_name", "struct Ring { kept: Vec<u32> = [] }\n\nfn main() {\n    var r = Ring {}\n    r.push(1)\n}\n");
+    std::fs::write(dir.join("ring.dream"), "pub struct Ring<T> { all: Vec<T> = [] }\n\nimpl<T> Ring<T> {\n    pub fn push(mut self, move item: T) needs Alloc { self.all.push(item) }\n}\n").unwrap();
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(told.contains("the `Ring` of the module `ring` has one, which is another type: `ring.Ring`") && !told.contains("fix:"), "{told}");
+}
+
+#[test]
+fn what_is_offered_as_a_fix_is_one() {
+    const MOST_STEPS: usize = 8;
+    let fail = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fail");
+    let mut programs = vec![];
+    programs_below(&fail, &mut programs);
+    programs.retain(|p| std::fs::read_to_string(p.with_extension("expect")).is_ok_and(|t| t.contains("= try: ")));
+    programs.sort();
+    let (next, wrong, tried) = (AtomicUsize::new(0), Mutex::new(vec![]), AtomicUsize::new(0));
+    let try_all = |p: &Path| {
+        let shown = p.strip_prefix(&fail).unwrap().with_extension("").display().to_string();
+        let name = p.file_name().unwrap().to_str().unwrap();
+        let text = std::fs::read_to_string(p).unwrap();
+        let dir = fresh(&format!("offered_{}", shown.replace(['/', '\\'], "_")));
+        let beside: Vec<PathBuf> = if p.parent().unwrap().file_name() == fail.file_name() { vec![p.into()] } else { std::fs::read_dir(p.parent().unwrap()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect() };
+        beside.iter().for_each(|f| _ = std::fs::copy(f, dir.join(f.file_name().unwrap())).unwrap());
+        let first = mistakes(&dir, name);
+        for m in first.iter().filter(|m| !m.fix.is_empty()) {
+            tried.fetch_add(1, Ordering::Relaxed);
+            let others: Vec<&Mistake> = first.iter().filter(|x| !std::ptr::eq(*x, m)).collect();
+            let (mut before, mut last, mut steps) = (text.clone(), m, 0);
+            let mut met: Vec<Vec<Mistake>> = vec![];
+            let problem = loop {
+                before = repaired(&before, last);
+                std::fs::write(dir.join(name), &before).unwrap();
+                let now = mistakes(&dir, name);
+                let like = |x: &Mistake| (&*x.code, &*x.msg) == (&*m.code, &*m.msg);
+                if steps == 0 && now.iter().filter(|x| like(x)).count() > others.iter().filter(|x| like(x)).count() && now.iter().any(|x| like(x) && x.at.start.abs_diff(m.moved(m.at.start)) <= m.fix.iter().map(|f| f.1.len()).sum()) {
+                    break Some("it stays".to_owned());
+                }
+                steps += 1;
+                let new = new_ones(&others, &now);
+                match new.iter().find(|n| !n.fix.is_empty()) {
+                    Some(n) if steps < MOST_STEPS => {
+                        let at = now.iter().position(|x| std::ptr::eq(x, *n)).unwrap();
+                        met.push(now);
+                        last = &met.last().unwrap()[at];
+                    }
+                    _ => break new.iter().find(|n| !last.hides_others() || last.touches(n)).map(|n| format!("{}: {}", n.code, n.msg)),
+                }
+            };
+            wrong.lock().unwrap().extend(problem.map(|new| format!("{shown}: {}: {}\n    {new}", m.code, m.msg)));
+            std::fs::write(dir.join(name), &text).unwrap();
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some(p) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    try_all(p);
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    let tried = tried.into_inner();
+    assert!(tried > 500, "{tried}");
+    assert!(wrong.len() == DO_NOT_HOLD, "{} of {tried} fixes that are offered bring another error or do not help, {DO_NOT_HOLD} are known; this number only goes down:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 #[test]
 fn what_is_repaired_leaves_no_error_of_another_kind() {
     let fail = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fail");
@@ -264,7 +428,7 @@ fn a_clause_or_a_move_that_is_missing_is_written_once_and_where_it_counts() {
     for part in [
         "fn show(n: u32) needs Alloc, Out {",
         "fn show_all(n: u32) needs Alloc, Out {",
-        "fn count(n: u32) -> (move fn() -> u32 needs Alloc) needs Alloc {",
+        "fn count(n: u32) -> (move fn() -> u32) needs Alloc {",
         "fn double(n: u32) -> (move fn() -> u32) needs Alloc, Out {",
         "fn checked(n: u32) -> (move fn() -> u32) fails Odd needs Alloc {",
         "let next = move |x: u32| x + 1\n    let k = hold(next)\n",
@@ -300,7 +464,7 @@ fn what_holds_a_closure_that_runs_once_is_handed_over_where_nobody_needs_it_afte
 
 #[test]
 fn a_bound_is_asked_for_once_and_added_up_to_the_last_caller() {
-    let dir = with("owned", "fn sorted<T: Ord + Copy>(mut keys: [T] from scratch, mut scratch: [T], least: T) {\n    var turn = 0\n    while turn < 2 {\n        var i = 0\n        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }\n        i = 0\n        while i < keys.len && i < scratch.len { keys[i] = if scratch[i] < least { least } else { scratch[i] }; i += 1 }\n        turn += 1\n    }\n    keys.sort()\n}\nfn twice<K: Ord + Copy, U>(mut keys: [K], mut scratch: [K], least: K, u: U) { sorted(mut keys, mut scratch, least); sorted(mut keys, mut scratch, least) }\nstruct By<K> { k: K }\nimpl<K: Ord + Copy> By<K> {\n    fn thrice(self, mut keys: [K], mut scratch: [K]) { twice(mut keys, mut scratch, self.k, 1u32) }\n}\nfn all<A: Ord + Copy>(mut keys: [A], mut scratch: [A], least: A) { By { k: least }.thrice(mut keys, mut scratch) }\nfn main() needs Out {\n    var c = [3, 1, 2]\n    var d = [0, 0, 0]\n    all(mut c, mut d, 2)\n    Out.println(\"{c:?}\")\n}\n");
+    let dir = with("asked_once", "fn sorted<T: Ord + Copy>(mut keys: [T] from scratch, mut scratch: [T], least: T) {\n    var turn = 0\n    while turn < 2 {\n        var i = 0\n        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }\n        i = 0\n        while i < keys.len && i < scratch.len { keys[i] = if scratch[i] < least { least } else { scratch[i] }; i += 1 }\n        turn += 1\n    }\n    keys.sort()\n}\nfn twice<K: Ord + Copy, U>(mut keys: [K], mut scratch: [K], least: K, u: U) { sorted(mut keys, mut scratch, least); sorted(mut keys, mut scratch, least) }\nstruct By<K> { k: K }\nimpl<K: Ord + Copy> By<K> {\n    fn thrice(self, mut keys: [K], mut scratch: [K]) { twice(mut keys, mut scratch, self.k, 1u32) }\n}\nfn all<A: Ord + Copy>(mut keys: [A], mut scratch: [A], least: A) { By { k: least }.thrice(mut keys, mut scratch) }\nfn main() needs Out {\n    var c = [3, 1, 2]\n    var d = [0, 0, 0]\n    all(mut c, mut d, 2)\n    Out.println(\"{c:?}\")\n}\n");
     let told = stderr(&dream(&dir, &["check", "main.dream"]));
     assert_eq!(told.matches(" error E").count(), 2, "{told}");
     assert!(told.contains("2 more errors here with the same cause"), "{told}");
@@ -326,11 +490,15 @@ fn a_bound_is_not_offered_where_it_refuses_a_type_that_is_meant() {
     let dir = with("own", &text("i32"));
     assert_eq!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
     assert!(std::fs::read_to_string(dir.join("main.dream")).unwrap().contains("fn twice<A: Ranked + Owned>("));
-    let dir = with("open", &text("i32").replace("fn twice", "pub fn twice").replace("trait", "pub trait").replace("fn main() {}\n", ""));
+    let before = text("i32").replace("fn twice", "pub fn twice").replace("trait", "pub trait").replace("fn main() {}\n", "");
+    let dir = with("open", &before);
     let o = dream(&dir, &["fix", "main.dream"]);
     let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
     assert_ne!(o.status.code(), Some(0));
-    assert!(fixed.contains("pub fn twice<A: Ranked>(") && stderr(&o).contains("`twice` is public: `A: Owned` would also refuse types of other packages that borrow"), "{}{fixed}", stderr(&o));
+    assert!(fixed.contains("\nfn sorted<A: Ranked>(mut keys: [A] from scratch, ") && fixed.contains("pub fn twice<A: Ranked>(") && stdout(&o).contains("E0505 taken back, its caller at main.dream:"), "{}{}{fixed}", stdout(&o), stderr(&o));
+    let dir = with("open_owned", &before.replace("fn sorted<A: Ranked>", "fn sorted<A: Ranked + Owned>"));
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(told.contains("`twice` is public: `A: Owned` would also refuse types of other packages that borrow"), "{told}");
 }
 
 #[test]

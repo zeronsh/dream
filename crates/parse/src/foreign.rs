@@ -27,7 +27,7 @@ const BEFORE_VALUES: &[Foreign] = &[
     Foreign { words: &["new"], message: "there is no `new`: write `Point { x: 1 }` to build a struct, `Point(1)` to call its function `new`", change: Change::Delete },
     Foreign { words: &["await"], message: "there is no `await`: a call that waits looks like any other call", change: Change::Delete },
     Foreign { words: &["throw", "raise"], message: "an error is reported with `fail`", change: Change::Write("fail") },
-    Foreign { words: &["go", "spawn"], message: "a task is started with `Io.spawn(move { .. })`", change: Change::Nothing },
+    Foreign { words: &["go", "spawn"], message: "a task is started with `Io.spawn(move || { .. })`", change: Change::Nothing },
     Foreign { words: &["typeof", "instanceof", "sizeof"], message: "types are only known to the compiler: there is nothing to ask while the program runs", change: Change::Nothing },
     Foreign { words: &["del", "delete", "free"], message: "nothing is deleted by hand: memory is given back when the `Alloc` region it came from ends", change: Change::Nothing },
     Foreign { words: &["switch", "when", "select"], message: "a choice between patterns is written `match value { pattern => result }`", change: Change::Write("match") },
@@ -118,6 +118,11 @@ fn change(d: Diag, words: Span, next: Token, c: &Change) -> Diag {
 impl Parser<'_> {
     fn before(&self, n: usize) -> Token {
         if self.i >= n { self.token_at(self.i - n) } else { self.eof }
+    }
+    fn has_no_new(&self, ty: Symbol) -> bool {
+        let next = |i: usize, name: Symbol| self.toks.get(i + 1).is_some_and(|t| t.kind == Ident && t.sym() == name);
+        let is_here = (0..self.toks.len()).any(|i| matches!(self.toks[i].kind, KwStruct | KwEnum) && next(i, ty));
+        is_here && !(0..self.toks.len()).any(|i| self.toks[i].kind == KwFn && next(i, Symbol::intern("new")))
     }
     fn line_start(&self, i: usize) -> usize {
         let from = i.min(self.toks.len() - 1);
@@ -573,6 +578,11 @@ impl Parser<'_> {
         let at = self.i;
         let ty = self.ty()?;
         let t = self.short(at, self.i, "Type");
+        if ["void", "Void", "None", "unit", "Unit"].contains(&&*t) {
+            let from = if at > 0 { self.toks[at - 1 - symbol as usize].hi } else { s.lo };
+            self.mention(Diag::error(SIGNATURE, s, "a function that gives nothing says nothing about it: the body follows its parameters").replace(Span::new(from, self.prev.hi), ""));
+            return Ok(TyId::NONE);
+        }
         let d = Diag::error(SIGNATURE, s, format!("the return type is written `-> {t}`"));
         self.mention(if symbol { d.replace(s, " ->") } else { d.insert_before(s, "-> ") });
         Ok(ty)
@@ -667,7 +677,24 @@ impl Parser<'_> {
             Diag::error(SIGNATURE, open.to(self.token_at(close).span()), format!("a view of many `{element}` is written `[{element}]`, a growable list `Vec<{element}>`")).replace(whole, format!("[{element}]"))
         } else {
             let inside = self.short(self.i + 1, close, "T");
-            Diag::error(SIGNATURE, open.to(self.token_at(close).span()), "type arguments are written in `< >`").replace(whole, format!("{element}<{inside}>"))
+            let known = match &*element {
+                "list" | "List" | "array" | "Array" | "vector" | "Vector" | "vec" | "slice" => "Vec",
+                "dict" | "Dict" | "map" | "HashMap" | "hashmap" => "Map",
+                "set" | "HashSet" => "Set",
+                e => e,
+            };
+            let place = open.to(self.token_at(close).span());
+            if matches!(self.toks[self.i + 1].kind, Int) && close == self.i + 2 {
+                Diag::error(SIGNATURE, place, format!("{inside} values of the type `{element}` are written `[{element}; {inside}]`")).replace(whole, format!("[{element}; {inside}]"))
+            } else {
+                let d = Diag::error(SIGNATURE, place, "type arguments are written in `< >`");
+                let inside = match &*inside {
+                    "int" => "i64",
+                    "float" => "f64",
+                    i => i,
+                };
+                if known.starts_with(|c: char| c.is_ascii_uppercase()) { d.replace(whole, format!("{known}<{inside}>")) } else { d }
+            }
         };
         self.mention(d);
         self.seek(close + 1);
@@ -825,9 +852,18 @@ impl Parser<'_> {
     #[cold]
     pub(crate) fn chained_comparison(&mut self, operator: usize) -> R<ExprId> {
         let middle = self.short(operator + 1, self.i, "");
+        let way = |k: TokenKind| match k {
+            Lt | Le => 1,
+            Gt | Ge => 2,
+            _ => 0,
+        };
+        let (first, second) = (way(self.toks[operator].kind), way(self.peek()));
+        if first == 0 || first != second {
+            self.report(Diag::error("E0012", self.span(), "comparisons cannot be chained: put the one whose answer is compared in parentheses, or join two of them with `&&`"));
+            return Err(());
+        }
         let d = Diag::error("E0012", self.span(), "comparisons cannot be chained: join two of them with `&&`");
-        let d = if middle.is_empty() { d } else { d.insert_after(self.prev, format!(" && {middle}")) };
-        self.report(d);
+        self.report(if middle.is_empty() { d } else { d.insert_after(self.prev, format!(" && {middle}")) });
         Err(())
     }
     #[cold]
@@ -1014,12 +1050,27 @@ impl Parser<'_> {
         Ok(())
     }
     #[cold]
+    pub(crate) fn catch_without_arms(&mut self, catch: Span) {
+        self.mention(Diag::error(CONTROL, catch, "`catch` takes arms, `catch { pattern => value }`; a block that does not look at the error follows `else`").replace(catch, "else"));
+    }
+    #[cold]
     pub(crate) fn arm_arrow(&mut self, first: usize) -> R<()> {
         let start = self.toks[first];
         let scope = self.enclosing_brace(first);
         if owned(start) == "case" && self.i == first + 1 {
             self.mention_once(scope, Diag::error(CONTROL, start.span(), "an arm starts with the pattern itself: `pattern => value`").replace(Span::new(start.lo, self.cur.lo), ""));
             self.pattern()?;
+        }
+        if self.at(Colon) && self.nth(1).kind == Ident {
+            let is_named = |k: TokenKind| matches!(k, Ident | Dot);
+            let end = (self.i + 1..self.end).find(|j| !is_named(self.toks[*j].kind) || self.toks[*j].nl).unwrap_or(self.end);
+            if self.token_at(end).kind == FatArrow {
+                let name = self.short(first, self.i, "e");
+                let place = Span::new(self.before(1).span().hi, self.token_at(end - 1).hi);
+                self.mention_once(scope, Diag::error(CONTROL, self.span(), format!("the pattern of an arm has no type beside it: `{name} => ..`")).replace(place, ""));
+                self.seek(end + 1);
+                return Ok(());
+            }
         }
         if matches!(self.peek(), Colon | Arrow | Eq) {
             let s = self.bump().span();
@@ -1093,9 +1144,15 @@ impl Parser<'_> {
             }
             let d = Diag::error(WORD, ps, f.message);
             if word == "go" {
+                let from = self.i;
                 let r = self.expr().map(|_| ());
-                self.mention(d.replace(Span::new(ps.lo, c.lo), "Io.spawn(move { ").insert_after(self.prev, " })"));
+                let work = self.short(from, self.i, "work()");
+                self.mention(d.note(format!("`let task = Io.spawn(move || {work})`, and `Io.wait(move task)` takes what it gives: no task is left behind")));
                 return Some(r);
+            }
+            if word == "new" && c.kind == Ident && self.has_no_new(c.sym()) {
+                self.mention(d);
+                return Some(self.prec(0).map(|_| ()));
             }
             if word == "lambda" {
                 let line_end = (self.i..self.end).find(|j| self.toks[*j].nl).unwrap_or(self.end);

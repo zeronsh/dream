@@ -1,114 +1,210 @@
-use dream_base::located::Located;
 use crate::format::write_whole;
 use crate::{diagnostics, process};
+use dream_base::json::Json;
+use dream_base::located::Located;
 use dream_base::{Diag, FileId, SourceFile, SourceMap, Span};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, ExitCode, Stdio};
 
-const ROUND: &str = "DREAM_FIX_ROUND";
+const WATCHED: &str = "DREAM_FIX_IS_WATCHED";
+const MARK: char = '\x1e';
+const SHOW: &str = "show";
+const END: &str = "end";
 const MOST_ROUNDS: usize = 30;
-const MADE_OWNED: &str = "DREAM_FIX_MADE_OWNED";
-const OWNED: &str = " Owned";
-const TAKES_NOTHING: &str = " from ()";
-const ABOUT_VIEWS: [&str; 5] = ["E0200", "E0502", "E0503", "E0504", "E0505"];
-const MOST_KEPT: usize = 60_000;
-const MOST_KNOWN: usize = 2_000;
+const MOST_CHECKS: usize = 80;
 
-#[derive(Clone)]
-struct Signature {
-    code: String,
-    path: String,
-    old: String,
-    new: String,
+pub fn is_watched() -> bool {
+    std::env::var_os(WATCHED).is_some()
 }
 
-impl PartialEq for Signature {
-    fn eq(&self, other: &Signature) -> bool {
-        (&self.path, &self.old, &self.new) == (&other.path, &other.old, &other.new)
-    }
+fn place(span: Span, sources: &SourceMap) -> Option<Json> {
+    let file = sources.file(sources.file_of(span.lo)?);
+    Some(Json::object([("path", file.path.display().to_string().into()), ("from", (span.lo - file.base).into()), ("to", (span.hi - file.base).into())]))
 }
 
-impl Signature {
-    fn names(&self, text: &str) -> Vec<String> {
-        let named = |rest: &str| rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("").to_owned();
-        match ["fn ", "struct ", "enum "].iter().find_map(|k| self.old.strip_prefix(k)) {
-            Some(rest) => vec![named(rest)],
-            None => item_at(text, text.find(&self.new).unwrap_or(0)).split("fn ").skip(1).map(named).filter(|n| !n.is_empty()).collect(),
-        }
-    }
-    fn is_about_a_callback(&self) -> bool {
-        self.new.matches(TAKES_NOTHING).count() > self.old.matches(TAKES_NOTHING).count()
-    }
-    fn may_cause(&self, d: &Diag) -> bool {
-        if self.is_about_a_callback() {
-            return ABOUT_VIEWS.contains(&d.code);
-        }
-        !self.new.contains(OWNED) || self.old.contains(OWNED) || d.code == "E0240" && d.msg.ends_with("does not implement `Owned`") && !d.notes.iter().any(|n| n.contains("Owned"))
-    }
-}
-
-#[derive(Default)]
-struct MadeOwned {
-    known: BTreeSet<String>,
-    changed: Vec<Signature>,
-    refused: Vec<Signature>,
-}
-
-impl MadeOwned {
-    fn read() -> MadeOwned {
-        let text = std::env::var(MADE_OWNED).unwrap_or_default();
-        let mut made = MadeOwned::default();
-        for line in text.split('\x1e') {
-            match line.split('\x1f').collect::<Vec<_>>()[..] {
-                ["known", error] => _ = made.known.insert(error.into()),
-                [kind, code, path, old, new] => {
-                    let signature = Signature { code: code.into(), path: path.into(), old: old.into(), new: new.into() };
-                    if kind == "changed" { &mut made.changed } else { &mut made.refused }.push(signature);
-                }
-                _ => {}
+pub fn tell(folder: &Path, compiled: bool) {
+    let held = diagnostics::take_held();
+    let arranged = held.as_ref().map_or(vec![], |(diags, sources)| diagnostics::arrange(diags, sources));
+    let mut files = BTreeMap::new();
+    let mut told = vec![];
+    if let Some((_, sources)) = &held {
+        let on_disk = |s: Span| sources.file_of(s.lo).is_some_and(|f| !sources.file(f).module.starts_with("std") && sources.file(f).path.located().is_file());
+        for d in &arranged {
+            let is_sure = d.fix.iter().all(|f| on_disk(f.0));
+            for file in d.fix.iter().filter(|_| is_sure).filter_map(|f| sources.file_of(f.0.lo)).map(|f| sources.file(f)) {
+                let lister = match sources.packages.member_of(&file.module) {
+                    Some(m) if !m.is_ours => m.folder(),
+                    _ => folder,
+                };
+                files.insert(file.path.display().to_string(), (file.module.clone(), lister.display().to_string()));
             }
+            let fix = d.fix.iter().filter(|_| is_sure).filter_map(|(s, text)| Some(Json::object([("at", place(*s, sources)?), ("text", text.as_str().into())])));
+            told.push(Json::object([("is_error", d.is_error().into()), ("code", d.code.into()), ("msg", d.msg.as_str().into()), ("at", place(d.span, sources).unwrap_or(Json::Null)), ("fix", fix.collect::<Vec<_>>().into())]));
         }
-        made
     }
-    fn text(&self) -> String {
-        let signatures = |kind: &'static str, all: &[Signature]| all.iter().map(|s| [kind, &s.code, &s.path, &s.old, &s.new].join("\x1f")).collect::<Vec<_>>();
-        let known = self.known.iter().map(|e| format!("known\x1f{e}"));
-        known.chain(signatures("changed", &self.changed)).chain(signatures("refused", &self.refused)).collect::<Vec<_>>().join("\x1e")
+    let files: Vec<Json> = files.into_iter().map(|(path, (module, lister))| Json::object([("path", path.into()), ("module", module.into()), ("lister", lister.into())])).collect();
+    println!("{MARK}{}", Json::object([("compiled", compiled.into()), ("files", files.into()), ("told", told.into())]));
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    let Some(refused) = answer.trim_end().strip_prefix(SHOW) else { dream_base::system::leave(0) };
+    let Some((mut diags, sources)) = held else { return };
+    let refused: Vec<&Diag> = refused.split_whitespace().filter_map(|n| arranged.get(n.parse::<usize>().ok()?)).collect();
+    diags.iter_mut().filter(|d| refused.iter().any(|r| (r.span, r.code) == (d.span, d.code))).for_each(|d| d.fix.clear());
+    diagnostics::hold(diags, &sources);
+}
+
+#[derive(Clone, PartialEq)]
+struct Place {
+    path: String,
+    from: usize,
+    to: usize,
+}
+
+impl Place {
+    fn read(j: &Json) -> Option<Place> {
+        Some(Place { path: j.get("path").text()?.into(), from: j.get("from").index()? as usize, to: j.get("to").index()? as usize })
+    }
+    fn meets(&self, other: &Place) -> bool {
+        self.path == other.path && self.from <= other.to && other.from <= self.to
     }
 }
 
-fn asks_callers(d: &Diag) -> bool {
-    d.code == "E0504" && d.fix.iter().any(|f| f.1 == "String" || f.1 == "Vec<") || d.fix.iter().any(|f| f.1.ends_with(OWNED) || f.1 == TAKES_NOTHING)
+#[derive(Clone, PartialEq)]
+struct Edit {
+    at: Place,
+    text: String,
 }
 
-fn signature(d: &Diag, sources: &SourceMap) -> Option<Signature> {
-    let file = sources.file(sources.file_of(d.fix[0].0.lo)?);
-    let at = |place: u32| (place - file.base) as usize;
-    let before = &file.text[..at(d.fix[0].0.lo)];
-    let from = ["fn ", "impl", "struct ", "enum "].iter().filter_map(|k| before.rfind(k)).max()?;
-    let (mut new, mut last) = (String::new(), from);
-    for (span, text) in &d.fix {
-        new += &file.text[last..at(span.lo)];
-        new += text;
-        last = at(span.hi);
+#[derive(Clone, PartialEq)]
+struct Told {
+    is_error: bool,
+    code: String,
+    msg: String,
+    at: Option<Place>,
+    fix: Vec<Edit>,
+    since: usize,
+    is_revealed: bool,
+}
+
+impl Told {
+    fn read(j: &Json) -> Option<Told> {
+        let fix = j.get("fix").list().iter().map(|e| Some(Edit { at: Place::read(e.get("at"))?, text: e.get("text").text()?.into() })).collect::<Option<_>>()?;
+        Some(Told { is_error: *j.get("is_error") == Json::Bool(true), code: j.get("code").text()?.into(), msg: j.get("msg").text()?.into(), at: Place::read(j.get("at")), fix, since: 0, is_revealed: false })
     }
-    let rest = file.text[last..].lines().next().filter(|_| !file.text[from..].starts_with("fn ")).unwrap_or("");
-    new += rest;
-    last += rest.len();
-    Some(Signature { code: d.code.into(), path: file.path.display().to_string(), old: file.text[from..last].into(), new })
+    fn is_like(&self, other: &Told) -> bool {
+        (self.is_error, &self.code, &self.msg) == (other.is_error, &other.code, &other.msg) && self.at.as_ref().map(|p| &p.path) == other.at.as_ref().map(|p| &p.path)
+    }
+    fn stage(&self) -> Stage {
+        match self.code.as_bytes().get(2) {
+            _ if !self.is_error => Stage::Remark,
+            Some(b'0') => Stage::Text,
+            Some(b'1') => Stage::Names,
+            Some(b'2'..=b'4') => Stage::Types,
+            Some(b'5' | b'6') => Stage::Views,
+            _ => Stage::Proofs,
+        }
+    }
 }
 
-fn key(d: &Diag, sources: &SourceMap) -> String {
-    let line = sources.loc(d.span.lo).map_or(String::new(), |l| format!("{} {}", l.file.path.display(), l.file.text.lines().nth(l.line as usize - 1).unwrap_or("").trim()));
-    format!("{:x}", dream_base::hash::hash_bytes([d.code, &d.msg, &line].join("\n").as_bytes()))
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    Text,
+    Names,
+    Types,
+    Views,
+    Proofs,
+    Remark,
 }
 
-fn around<'a>(d: &Diag, sources: &'a SourceMap) -> &'a str {
-    let Some(file) = sources.file_of(d.span.lo).map(|f| sources.file(f)) else { return "" };
-    item_at(&file.text, (d.span.lo - file.base) as usize)
+struct Report {
+    compiled: bool,
+    files: BTreeMap<String, (String, String)>,
+    told: Vec<Told>,
 }
 
-fn item_at(text: &str, at: usize) -> &str {
+struct Check {
+    child: Child,
+    output: BufReader<ChildStdout>,
+    report: Option<Report>,
+}
+
+impl Check {
+    fn start() -> Result<Check, String> {
+        let program = std::env::current_exe().unwrap_or_default();
+        let mut command = Command::new(&program);
+        command.args(std::env::args_os().skip(1)).env(WATCHED, "1").envs(crate::progress::for_a_restart(dream_base::progress::has_a_line()));
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+        let mut check = Check { output: BufReader::new(child.stdout.take().expect("it is piped")), child, report: None };
+        let mut line = vec![];
+        while check.output.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            let text = String::from_utf8_lossy(&line);
+            if let Some(said) = text.strip_prefix(MARK) {
+                check.report = Json::parse(said.trim_end()).ok().and_then(|j| Report::read(&j));
+                break;
+            }
+            print!("{text}");
+            line.clear();
+        }
+        Ok(check)
+    }
+    fn answer(&mut self, text: &str) -> Result<ExitCode, String> {
+        if let Some(mut input) = self.child.stdin.take() {
+            let _ = writeln!(input, "{text}");
+        }
+        let _ = std::io::copy(&mut self.output, &mut std::io::stdout());
+        let status = self.child.wait().map_err(|e| format!("cannot wait for a check: {e}"))?;
+        Ok(ExitCode::from(process::status_of(status) as u8))
+    }
+}
+
+impl Report {
+    fn read(j: &Json) -> Option<Report> {
+        let file = |f: &Json| Some((f.get("path").text()?.to_owned(), (f.get("module").text()?.to_owned(), f.get("lister").text()?.to_owned())));
+        Some(Report { compiled: *j.get("compiled") == Json::Bool(true), files: j.get("files").list().iter().map(file).collect::<Option<_>>()?, told: j.get("told").list().iter().map(Told::read).collect::<Option<_>>()? })
+    }
+}
+
+struct Round {
+    before: Vec<Told>,
+    applied: Vec<Told>,
+    kept: Vec<(PathBuf, String)>,
+    edits: Vec<Edit>,
+    lines: Vec<String>,
+}
+
+impl Round {
+    fn moved(&self, p: &Place) -> Place {
+        let to = |at: usize, is_end: bool| {
+            let mut by = 0isize;
+            for e in self.edits.iter().filter(|e| e.at.path == p.path) {
+                if e.at.to <= at && !(is_end && e.at.from == at) {
+                    by += e.text.len() as isize - (e.at.to - e.at.from) as isize;
+                } else if e.at.from < at {
+                    by += e.at.from as isize - at as isize + if is_end { e.text.len() as isize } else { 0 };
+                }
+            }
+            (at as isize + by) as usize
+        };
+        Place { path: p.path.clone(), from: to(p.from, false), to: to(p.to, true) }
+    }
+    fn written(&self) -> Vec<Place> {
+        let mut by: BTreeMap<&str, isize> = BTreeMap::new();
+        self.edits.iter().map(|e| {
+            let by = by.entry(&e.at.path).or_default();
+            let from = (e.at.from as isize + *by) as usize;
+            *by += e.text.len() as isize - (e.at.to - e.at.from) as isize;
+            Place { path: e.at.path.clone(), from, to: from + e.text.len() }
+        }).collect()
+    }
+}
+
+fn read(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(Path::new(path).located()).map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+fn item_at(text: &str, at: usize) -> std::ops::Range<usize> {
     let starts = |line: &str| line.starts_with(|c: char| c.is_alphabetic() || c == '@');
     let (mut from, mut to, mut here) = (0, text.len(), 0);
     for line in text.split_inclusive('\n') {
@@ -119,7 +215,7 @@ fn item_at(text: &str, at: usize) -> &str {
         }
         here += line.len();
     }
-    &text[from..to]
+    from..to
 }
 
 fn calls(text: &str, name: &str) -> bool {
@@ -129,69 +225,27 @@ fn calls(text: &str, name: &str) -> bool {
     })
 }
 
-fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Result<bool, String> {
-    let new = diags.iter().filter(|d| d.is_error() && d.fix.is_empty() && !made.known.contains(&key(d, sources)));
-    let texts: Vec<(&Diag, &str)> = new.map(|d| (d, around(d, sources))).collect();
-    let blames = |s: &Signature| {
-        let names = sources.files.iter().find(|f| f.path.display().to_string() == s.path).map_or(vec![], |f| s.names(&f.text));
-        texts.iter().find(|(d, text)| s.may_cause(d) && (names.iter().any(|n| calls(text, n)) || s.is_about_a_callback() && text.contains(&s.new))).map(|t| t.0)
-    };
-    let (fitting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut made.changed).into_iter().partition(|s| blames(s).is_none());
-    made.changed = fitting;
-    let mut some = false;
-    for s in others.into_iter().rev() {
-        let Some(file) = sources.files.iter().find(|f| f.path.display().to_string() == s.path) else { continue };
-        let text = std::fs::read_to_string(file.path.located()).map_err(|e| format!("cannot read {}: {e}", s.path))?;
-        if text.matches(&s.new).count() == 1 {
-            write_whole(&file.path, &text.replacen(&s.new, &s.old, 1))?;
-            let why = blames(&s).and_then(|d| sources.loc(d.span.lo));
-            let line = text[..text.find(&s.new).unwrap_or(0)].matches('\n').count() + 1;
-            let caller = why.map_or(String::new(), |l| format!("{}:{}", l.file.path.display(), l.line));
-            println!("{}:{line}: {} taken back, its caller at {caller} does not fit: {}", s.path, s.code, s.old.split_whitespace().collect::<Vec<_>>().join(" "));
-            made.refused.push(s);
-            some = true;
-        }
-    }
-    Ok(some)
+fn declared_at(text: &str, at: usize) -> &str {
+    let before = &text[..at.min(text.len())];
+    let start = ["fn ", "struct ", "enum "].iter().filter_map(|k| Some(before.rfind(k)? + k.len())).max().unwrap_or(text.len());
+    text[start..].split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")
 }
 
-struct Edit {
-    span: Span,
-    text: String,
-    code: &'static str,
+fn line_of(text: &str, at: usize) -> usize {
+    text[..at.min(text.len())].matches('\n').count() + 1
 }
 
-fn chosen(diags: &[Diag], sources: &SourceMap, made: &mut MadeOwned) -> Vec<Edit> {
-    let on_disk = |s: Span| sources.file_of(s.lo).is_some_and(|f| !sources.file(f).module.starts_with("std") && sources.file(f).path.located().is_file());
-    let mut taken: Vec<Edit> = vec![];
-    for d in diags.iter().filter(|d| !d.fix.is_empty() && d.fix.iter().all(|f| on_disk(f.0))) {
-        let is_taken = |f: &(Span, String)| taken.iter().any(|t| t.span == f.0 && t.text == f.1);
-        let free = |s: Span| taken.iter().all(|t| s.hi < t.span.lo || t.span.hi < s.lo);
-        if d.fix.iter().all(|f| free(f.0) || f.0.lo == f.0.hi && is_taken(f)) {
-            if asks_callers(d) {
-                let Some(s) = signature(d, sources).filter(|s| !made.refused.contains(s) && made.known.len() < MOST_KNOWN && made.text().len() < MOST_KEPT) else { continue };
-                made.changed.push(s);
-            }
-            let new: Vec<_> = d.fix.iter().filter(|f| !is_taken(f)).collect();
-            taken.extend(new.into_iter().map(|(span, text)| Edit { span: *span, text: text.clone(), code: d.code }));
-        }
-    }
-    taken.sort_by_key(|e| e.span);
-    taken
-}
-
-fn shown(path: &str, text: &str, at: usize, edit: &Edit) -> String {
-    let line = text[..at].matches('\n').count() + 1;
+fn shown(text: &str, at: usize, edit: &Edit, code: &str) -> String {
     let from = text[..at].rfind('\n').map_or(0, |p| p + 1);
     let end = at + edit.text.len();
     let to = text[end..].find('\n').map_or(text.len(), |p| end + p);
     let written: Vec<&str> = text[from..to].split_whitespace().collect();
-    format!("{path}:{line}: {} {}\n", edit.code, written.join(" "))
+    format!("{}:{}: {code} {}", edit.at.path, line_of(text, at), written.join(" "))
 }
 
-fn imported(file: &SourceFile, text: &str) -> BTreeMap<String, usize> {
-    let new = SourceFile { text: text.into(), base: 1, ..file.clone() };
-    let ast = dream_parse::parse_file(FileId::NONE, &new).0;
+fn imported(path: &str, module: &str, text: &str) -> BTreeMap<String, usize> {
+    let file = SourceFile { path: path.into(), module: module.into(), text: text.into(), base: 1 };
+    let ast = dream_parse::parse_file(FileId::NONE, &file).0;
     let mut first: BTreeMap<String, usize> = BTreeMap::new();
     for path in crate::modules::imports(&ast, &ast.root) {
         *first.entry(path[0].to_owned()).or_default() += 1;
@@ -199,82 +253,255 @@ fn imported(file: &SourceFile, text: &str) -> BTreeMap<String, usize> {
     first
 }
 
-fn newly_imported(file: &SourceFile, text: &str) -> Vec<&'static str> {
-    let (before, now) = (imported(file, &file.text), imported(file, text));
-    crate::packages::OFFICIAL.iter().map(|o| o.name).filter(|name| now.get(*name) > before.get(*name)).collect()
+struct Refused {
+    key: String,
+    told: String,
 }
 
-fn tell_nothing(round: usize, compiled: bool) {
-    if round == 0 && compiled {
-        println!("nothing to repair");
-    }
+#[derive(Default)]
+struct Watch {
+    rounds: Vec<Round>,
+    stays: Vec<usize>,
+    refused: Vec<Refused>,
+    files: BTreeMap<String, (String, String)>,
+    texts: BTreeMap<String, String>,
+    listed: Vec<(usize, String)>,
+    most: usize,
+    checks: usize,
+    has_ended: bool,
 }
 
-pub fn apply(folder: &Path, compiled: bool) -> Result<(), String> {
-    let round: usize = std::env::var(ROUND).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-    let Some((mut diags, sources)) = diagnostics::take_held() else {
-        tell_nothing(round, compiled);
-        return Ok(());
-    };
-    let mut made = MadeOwned::read();
-    let arranged = diagnostics::arrange(&diags, &sources);
-    let start_over = |made: &MadeOwned| {
-        unsafe { std::env::set_var(MADE_OWNED, made.text()) };
-        Err(process::start_over_as(ROUND, &(round + 1).to_string()))
-    };
-    if take_back(&mut made, &arranged, &sources)? {
-        return start_over(&made);
+impl Watch {
+    fn text(&self, path: &str) -> &str {
+        self.texts.get(path).map_or("", |t| t)
     }
-    made.known.extend(arranged.iter().filter(|d| d.is_error() && d.fix.is_empty()).map(|d| key(d, &sources)));
-    let edits = if round < MOST_ROUNDS { chosen(&arranged, &sources, &mut made) } else { vec![] };
-    if made.changed.is_empty() {
-        made.known.clear();
+    fn look_at(&mut self, now: &[Told]) {
+        self.texts.clear();
+        let paths = now.iter().flat_map(|t| t.at.iter().chain(t.fix.iter().map(|e| &e.at))).map(|p| p.path.clone()).collect::<BTreeSet<_>>();
+        self.texts.extend(paths.into_iter().filter_map(|p| Some((read(&p).ok()?, p))).map(|(text, p)| (p, text)));
     }
-    if edits.is_empty() {
-        for d in diags.iter_mut().filter(|d| asks_callers(d)) {
-            if signature(d, &sources).is_some_and(|s| made.refused.contains(&s)) {
-                d.fix.clear();
+    fn key(&self, t: &Told) -> String {
+        let parts = t.fix.iter().map(|e| {
+            let text = self.text(&e.at.path);
+            let line = text.lines().nth(line_of(text, e.at.from) - 1).unwrap_or("").trim();
+            [&e.at.path, line, text.get(e.at.from..e.at.to).unwrap_or(""), &e.text].join("\n")
+        });
+        std::iter::once(t.code.clone()).chain(parts).collect::<Vec<_>>().join("\n")
+    }
+    fn is_refused(&self, t: &Told) -> bool {
+        !t.fix.is_empty() && self.refused.iter().any(|r| r.key == self.key(t))
+    }
+    fn may_be_tried(&self, t: &Told) -> bool {
+        !self.has_ended && !t.fix.is_empty() && !self.is_refused(t)
+    }
+
+    fn chosen(&self, now: &[Told]) -> (Vec<Told>, Vec<Edit>) {
+        let step = |t: &Told| match t.stage() {
+            Stage::Text | Stage::Names => 0,
+            Stage::Types => 1,
+            _ => 2,
+        };
+        let open: Vec<&Told> = now.iter().filter(|t| self.may_be_tried(t)).collect();
+        let first = open.iter().map(|t| step(t)).min();
+        let (mut applied, mut taken) = (vec![], Vec::<Edit>::new());
+        for t in open.into_iter().filter(|t| Some(step(t)) == first).take(self.most) {
+            let is_free = |e: &Edit| taken.iter().all(|x| !x.at.meets(&e.at));
+            if t.fix.iter().all(|e| is_free(e) || e.at.from == e.at.to && taken.contains(e)) {
+                taken.extend(t.fix.iter().filter(|e| !taken.contains(e)).cloned().collect::<Vec<_>>());
+                applied.push(t.clone());
             }
         }
-        if !diagnostics::hold(diags, &sources) {
-            tell_nothing(round, compiled);
-        }
-        return Ok(());
+        taken.sort_by(|a, b| (&a.at.path, a.at.from, a.at.to).cmp(&(&b.at.path, b.at.from, b.at.to)));
+        (applied, taken)
     }
-    let mut by_file: BTreeMap<u32, Vec<Edit>> = BTreeMap::new();
-    for e in edits {
-        by_file.entry(sources.file_of(e.span.lo).expect("a place in a file").0).or_default().push(e);
-    }
-    let mut names: BTreeMap<PathBuf, BTreeSet<&str>> = BTreeMap::new();
-    let mut written = vec![];
-    for (file, edits) in by_file {
-        let file = sources.file(FileId(file));
-        let (mut text, mut from, mut places) = (String::new(), 0, vec![]);
+
+    fn apply(&mut self, before: Vec<Told>, applied: Vec<Told>, edits: Vec<Edit>) -> Result<(), String> {
+        let mut by_file: BTreeMap<String, Vec<Edit>> = BTreeMap::new();
         for e in &edits {
-            text += &file.text[from..(e.span.lo - file.base) as usize];
-            places.push(text.len());
-            text += &e.text;
-            from = (e.span.hi - file.base) as usize;
+            by_file.entry(e.at.path.clone()).or_default().push(e.clone());
         }
-        text += &file.text[from..];
-        let lister = match sources.packages.member_of(&file.module) {
-            Some(m) if !m.is_ours => m.folder(),
-            _ => folder,
+        let (mut written, mut names, mut kept, mut lines) = (vec![], BTreeMap::<PathBuf, BTreeSet<&str>>::new(), vec![], vec![]);
+        for (path, edits) in by_file {
+            let old = read(&path)?;
+            let (mut text, mut from, mut places) = (String::new(), 0, vec![]);
+            for e in &edits {
+                text += old.get(from..e.at.from).ok_or_else(|| format!("{path} was changed by somebody else"))?;
+                places.push(text.len());
+                text += &e.text;
+                from = e.at.to;
+            }
+            text += old.get(from..).ok_or_else(|| format!("{path} was changed by somebody else"))?;
+            if let Some((module, lister)) = self.files.get(&path) {
+                let (was, is) = (imported(&path, module, &old), imported(&path, module, &text));
+                names.entry(lister.into()).or_default().extend(crate::packages::OFFICIAL.iter().map(|o| o.name).filter(|name| is.get(*name) > was.get(*name)));
+            }
+            let code = |e: &Edit| applied.iter().find(|t| t.fix.contains(e)).map_or("", |t| &t.code);
+            let mut new: Vec<String> = edits.iter().zip(places).map(|(e, at)| shown(&text, at, e, code(e))).collect();
+            new.dedup();
+            lines.extend(new);
+            written.push((PathBuf::from(&path), old, text));
+        }
+        let round = self.rounds.len();
+        for (folder, names) in names.into_iter().filter(|n| !n.1.is_empty()) {
+            let description = folder.join(dream_package::DESCRIPTION);
+            let old = std::fs::read_to_string(description.located()).ok();
+            self.listed.extend(crate::manage::list_official(&folder, &names.into_iter().collect::<Vec<_>>())?.into_iter().map(|line| (round, line)));
+            kept.extend(old.map(|old| (description, old)));
+        }
+        for (path, old, text) in written {
+            write_whole(&path, &text)?;
+            kept.push((path, old));
+        }
+        self.rounds.push(Round { before, applied, kept, edits, lines });
+        Ok(())
+    }
+
+    fn undo(&mut self, to: usize) -> Result<Vec<Told>, String> {
+        let mut before = vec![];
+        for round in self.rounds.drain(to..).rev() {
+            for (path, text) in &round.kept {
+                write_whole(path, text)?;
+            }
+            before = round.before;
+        }
+        self.listed.retain(|l| l.0 < to);
+        self.stays.clear();
+        Ok(before)
+    }
+
+    fn settle(&mut self, now: &mut [Told]) {
+        let count = self.rounds.len();
+        let Some(round) = self.rounds.last() else { return };
+        let is_at = |old: &Told, new: &Told| match (&old.at, &new.at) {
+            (Some(a), Some(b)) => round.moved(a).from == b.from && a.path == b.path,
+            (None, None) => true,
+            _ => false,
         };
-        names.entry(lister.to_owned()).or_default().extend(newly_imported(file, &text));
-        written.push((file, edits, places, text));
+        let is_near = |old: &Told, new: &Told| matches!((&old.at, &new.at), (Some(a), Some(b)) if round.moved(a).meets(b));
+        let mut left: Vec<&Told> = round.before.iter().filter(|t| !round.applied.contains(t)).collect();
+        let mut new: Vec<usize> = (0..now.len()).collect();
+        let ways: [&dyn Fn(&Told, &Told) -> bool; 3] = [&|a, b| a.is_like(b) && is_at(a, b), &|a, b| a.is_like(b), &|a, b| a.code == b.code && is_at(a, b)];
+        for fits in ways {
+            new.retain(|n| {
+                let Some(i) = left.iter().position(|old| fits(old, &now[*n])) else { return true };
+                let old = left.remove(i);
+                (now[*n].since, now[*n].is_revealed) = (old.since, old.is_revealed);
+                false
+            });
+        }
+        let like = |all: &[Told], t: &Told| all.iter().filter(|x| x.is_like(t)).count();
+        self.stays = (0..round.applied.len()).filter(|i| like(now, &round.applied[*i]) + like(&round.applied, &round.applied[*i]) > like(&round.before, &round.applied[*i]) && now.iter().any(|t| t.is_like(&round.applied[*i]) && is_near(&round.applied[*i], t))).collect();
+        let written = round.written();
+        for n in new {
+            let e = &now[n];
+            let is_shown_by = |d: &Told| match d.stage() {
+                Stage::Text | Stage::Names => true,
+                Stage::Types => e.stage() >= Stage::Types && matches!((&d.at, &e.at), (Some(d), Some(e)) if d.path == e.path && item_at(self.text(&e.path), e.from).contains(&round.moved(d).from)),
+                _ => false,
+            };
+            let is_revealed = e.at.as_ref().is_some_and(|p| !written.iter().any(|w| w.meets(p))) && round.applied.iter().any(is_shown_by);
+            (now[n].since, now[n].is_revealed) = (count, is_revealed);
+        }
     }
-    let mut listed = vec![];
-    for (folder, names) in names {
-        listed.extend(crate::manage::list_official(&folder, &names.into_iter().collect::<Vec<_>>())?);
+
+    fn blamed(&self, now: &[Told]) -> Option<(usize, Vec<(usize, String)>)> {
+        if !self.stays.is_empty() {
+            return Some((self.rounds.len() - 1, self.stays.iter().map(|i| (*i, "taken back, it does not help".to_owned())).collect()));
+        }
+        let e = now.iter().filter(|t| t.is_error && t.since > 0 && !t.is_revealed && !self.may_be_tried(t)).min_by_key(|t| t.since)?;
+        let (at, later) = self.rounds[e.since - 1..].split_first()?;
+        let mut places = at.written();
+        for round in later {
+            places.iter_mut().for_each(|p| *p = round.moved(p));
+        }
+        let of = |i: usize| at.edits.iter().zip(&places).filter(move |(e, _)| at.applied[i].fix.contains(e)).map(|x| x.1);
+        let Some(here) = &e.at else { return Some((e.since - 1, vec![])) };
+        let text = self.text(&here.path);
+        let spot = format!("{}:{}", here.path, line_of(text, here.from));
+        let it_brings = format!("taken back, it brings {} at {spot}", e.code);
+        let around = &text[item_at(text, here.from)];
+        let is_caller = |i: &usize| of(*i).any(|p| {
+            let name = declared_at(self.text(&p.path), p.from);
+            !name.is_empty() && calls(around, name)
+        });
+        let only = |all: Vec<usize>| if all.len() == 1 { Some(all[0]) } else { None };
+        let all = 0..at.applied.len();
+        let culprit = only(all.clone().filter(|i| of(*i).any(|p| p.meets(here))).collect()).map(|i| (i, it_brings.clone())).or_else(|| only(all.clone().filter(is_caller).collect()).map(|i| (i, format!("taken back, its caller at {spot} does not fit")))).or_else(|| only(all.collect()).map(|i| (i, it_brings)));
+        Some((e.since - 1, culprit.into_iter().collect()))
     }
-    for (file, edits, places, text) in written {
-        write_whole(&file.path, &text)?;
-        let path = file.path.display().to_string();
-        let mut lines: Vec<String> = edits.iter().zip(places).map(|(e, at)| shown(&path, &text, at, e)).collect();
-        lines.dedup();
-        print!("{}", lines.concat());
+
+    fn take_back(&mut self, round: usize, culprits: Vec<(usize, String)>) -> Result<Vec<Told>, String> {
+        let applied = self.rounds[round].applied.clone();
+        let before = self.undo(round)?;
+        self.look_at(&before);
+        self.most = (applied.len() / 2).max(1);
+        for (i, why) in culprits {
+            let t = &applied[i];
+            let first = &t.fix[0].at;
+            let text = self.text(&first.path);
+            let line = line_of(text, first.from);
+            let told = format!("{}:{line}: {} {why}: {}", first.path, t.code, text.lines().nth(line - 1).unwrap_or("").trim());
+            self.refused.push(Refused { key: self.key(t), told });
+            self.most = usize::MAX;
+        }
+        Ok(before)
     }
-    listed.iter().for_each(|line| println!("{line}"));
-    start_over(&made)
+}
+
+pub fn watch() -> Result<ExitCode, String> {
+    let mut w = Watch { most: usize::MAX, checks: 1, ..Watch::default() };
+    let mut check = Check::start()?;
+    let Some(first) = check.report.take() else { return check.answer(SHOW) };
+    let (mut now, mut compiled, mut is_current) = (first.told, first.compiled, true);
+    w.files = first.files;
+    loop {
+        w.look_at(&now);
+        if let Some((round, culprits)) = w.blamed(&now) {
+            now = w.take_back(round, culprits)?;
+            if is_current {
+                check.answer(END)?;
+                is_current = false;
+            }
+            continue;
+        }
+        let (applied, edits) = w.chosen(&now);
+        if edits.is_empty() {
+            break;
+        }
+        if is_current {
+            check.answer(END)?;
+        }
+        w.apply(std::mem::take(&mut now), applied, edits)?;
+        check = Check::start()?;
+        w.checks += 1;
+        w.has_ended |= w.checks >= MOST_CHECKS || w.rounds.len() >= MOST_ROUNDS;
+        let Some(report) = check.report.take() else {
+            check.answer(END)?;
+            is_current = false;
+            let last = w.rounds.len() - 1;
+            let alone = if w.rounds[last].applied.len() == 1 { vec![(0, "taken back, the compiler does not get through with it".to_owned())] } else { vec![] };
+            now = w.take_back(last, alone)?;
+            continue;
+        };
+        (now, compiled, is_current) = (report.told, report.compiled, true);
+        w.files.extend(report.files);
+        w.look_at(&now);
+        w.settle(&mut now);
+        w.most = w.most.saturating_mul(2);
+    }
+    if !is_current {
+        check = Check::start()?;
+        if let Some(report) = check.report.take() {
+            (now, compiled) = (report.told, report.compiled);
+            w.look_at(&now);
+        }
+    }
+    w.rounds.iter().flat_map(|r| &r.lines).chain(w.refused.iter().map(|r| &r.told)).chain(w.listed.iter().map(|l| &l.1)).for_each(|line| println!("{line}"));
+    if w.rounds.is_empty() && compiled && !now.iter().any(|t| t.is_error) {
+        println!("nothing to repair");
+    }
+    let refused = (0..now.len()).filter(|i| w.is_refused(&now[*i])).map(|i| format!(" {i}"));
+    let answer = format!("{SHOW}{}", refused.collect::<String>());
+    let _ = std::io::stdout().flush();
+    check.answer(&answer)
 }

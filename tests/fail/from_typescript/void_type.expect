@@ -1,8 +1,8 @@
-error[E0025]: the return type is written `-> void`
+error[E0025]: a function that gives nothing says nothing about it: the body follows its parameters
  --> tests/fail/from_typescript/void_type.dream:1:9
   |
 1 | fn log(): void {}
   |         ^
-  = try: fn log() -> void {}
+  = try: fn log() {}
 
 1 error; `dream explain E0025` tells more

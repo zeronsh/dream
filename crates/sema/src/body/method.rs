@@ -431,6 +431,11 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0103", name.span, format!("the fields of `{}` are private to its package", def.name)));
         }
     }
+    fn derived_with(&self, name: ast::Ident) -> Option<DefId> {
+        let by = self.cx.sm.fragment_of(name.span.lo).filter(|_| name.span.is_made())?.by;
+        let derived = by.as_str().strip_prefix("@derive(")?.split(')').next()?;
+        self.cx.trait_methods.get(&name.sym)?.iter().map(|m| m.0).find(|t| self.cx.name(*t).as_str() == derived)
+    }
     pub fn no_member(&mut self, t: Ty, name: ast::Ident, on_type: bool, given: Option<usize>) {
         let t = self.zonk(t);
         let t = self.see_through(t);
@@ -443,6 +448,9 @@ impl<'a> Fcx<'a> {
         }
         if t.as_adt().map_or_else(|| matches!(t.kind(), TyKind::Fn(_)) && self.is_refused_function(name.span), |a| self.was_refused(a.0)) {
             return;
+        }
+        if let Some(tr) = self.derived_with(name).filter(|_| !on_type) {
+            return self.unsatisfied(t, TraitRef { def: tr, args: &[] }, name.span);
         }
         let mut best = Closest::new(name.sym.as_str());
         if let Some((d, _)) = t.as_adt()
@@ -516,9 +524,13 @@ impl<'a> Fcx<'a> {
             && !self.cx.in_std(o)
             && let Some(module) = self.cx.unread_module_with(o, name.sym)
         {
-            self.cx.sm.unread.asked_for_module(&module);
-            let d = d.note(format!("it is in the module `{module}`, which nothing uses yet: add `use {module}`"));
-            return self.diags.push(self.cx.with_use(d, &module));
+            self.cx.sm.unread.asked_for_module(&module.0);
+            if module.1 {
+                let ty = self.cx.name(o);
+                return self.diags.push(d.note(format!("the `{ty}` of the module `{0}` has one, which is another type: `{0}.{ty}`", module.0)));
+            }
+            let d = d.note(format!("it is in the module `{0}`, which nothing uses yet: add `use {0}`", module.0));
+            return self.diags.push(self.cx.with_use(d, &module.0));
         }
         if name.sym.as_str() == "clone" && !on_type {
             let d = if self.has_copies(t) { self.suggest_derive(d, t, self.cx.lang.clone) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") };
