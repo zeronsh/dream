@@ -42,6 +42,9 @@ impl<'a> Checker<'a> {
     }
     fn known_to_cells(&mut self, t: Ty, only_what_may_leave: bool, only_what_goes_in: bool) -> Val {
         let mut v = Val::NONE;
+        if self.is_shared(t) && !self.has_cells_for_memory(t, 0) {
+            return v;
+        }
         let mut params = vec![];
         for (r, run) in self.runs.iter().enumerate() {
             let c = &self.b.closures[run.closure];
@@ -112,7 +115,7 @@ impl<'a> Checker<'a> {
         self.mask(v, t)
     }
 
-    pub fn has_cells_for_memory(&mut self, t: Ty, depth: u32) -> bool {
+    fn has_cells_for_memory(&mut self, t: Ty, depth: u32) -> bool {
         let k = self.props(t);
         if k & props::SHARED == 0 {
             return false;

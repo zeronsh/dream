@@ -1116,7 +1116,7 @@ impl<'a> Checker<'a> {
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY, beside: Set::EMPTY };
         let val = if self.is_written_text(l) { Val::NONE } else { val };
         let val = Val { home: if k & (props::GROWS | props::HOLDS_RUNS) != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
-        let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 && self.has_cells_for_memory(t, 0) {
+        let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 {
             let known = self.known_when_shared(t);
             self.join(val, known)
         } else {

@@ -688,7 +688,7 @@ impl Builder<'_> {
     fn find_whether_it_lends_owners(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
-        if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || self.hands_back(service) {
+        if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || self.hands_back(service) || !self.lends_views(service) {
             return false;
         }
         sv.methods.iter().any(|(_, m)| {

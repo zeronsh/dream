@@ -1,0 +1,49 @@
+use std.lock.Lock
+use std.signal.Signals
+
+service Stock { fn next() -> String }
+
+struct Shelf { left: mut Vec<String> }
+
+impl Stock for Shelf {
+    fn next(mut self) -> String { self.left.pop() else { panic("the shelf is empty") } }
+}
+
+struct Hub { texts: Lock<Vec<String>>, bells: Vec<Channel<()>>, counts: Vec<Lock<u32>> }
+
+fn add(hub: Hub, n: usize)
+    needs Alloc
+{
+    hub.texts.change |mut t| { t.push("text {n}") }
+    hub.counts[n].change |mut c| { c += 1 }
+}
+
+fn beside_the_system(count: usize) -> usize
+    needs Alloc, Io, Net, Signals
+{
+    let bells: Vec<Channel<()>> = (0..count).map(|_| Channel.new(1)).collect()
+    let hub = Hub { texts: Lock.new([]), move bells, counts: (0..count).map(|_| Lock.new(0)).collect() }
+    for n in 0..count { add(hub, n) }
+    hub.bells[0].send(()) else { }
+    hub.bells[0].len() + hub.texts.read(|t| t.len)
+}
+
+fn beside_one_that_gives_texts(count: usize) -> String
+    needs Alloc, Stock
+{
+    let bells: Vec<Channel<()>> = (0..count).map(|_| Channel.new(1)).collect()
+    let hub = Hub { texts: Lock.new([]), move bells, counts: (0..count).map(|_| Lock.new(0)).collect() }
+    for n in 0..count { add(hub, n) }
+    let own = Stock.next()
+    "{own}, {hub.texts.read(|t| t.join(", "))}, {hub.counts[1].read(|n| n)}"
+}
+
+fn main()
+    needs Alloc, Io, Net, Signals, Out
+{
+    Out.println("{beside_the_system(3)}")
+    var left: Vec<String> = ["last".to_string(), "first".to_string()]
+    provide Stock = Shelf { left: mut left }
+    Out.println(beside_one_that_gives_texts(2))
+    Out.println(Stock.next())
+}
