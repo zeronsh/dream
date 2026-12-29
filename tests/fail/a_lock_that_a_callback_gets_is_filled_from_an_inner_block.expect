@@ -1,0 +1,62 @@
+error[E0520]: this puts memory of this `provide` block in a `Lock<String>`, where it could be read after it ends
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:16:9
+   |
+16 |         on(h, |it| it.change(|mut x| { x = "a text of the block {n}" }))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: this puts memory of this `provide` block in a `Channel<String>`, where it could be read after it ends
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:27:9
+   |
+27 |         on(h, |it| (it.send("a text of the block {n}") else {}))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0519]: this puts memory into `room` that is not from the `Alloc` it was made with
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:40:20
+   |
+39 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+   |                         |
+   |                         the memory is from here
+40 |         change(mut room, |mut it| change(mut it, |mut it| it.one.change(|mut x| { x = "a text of the block {n}" })))
+   |                    ^^^^
+   = whoever takes a value out of a `Room` grows and frees it with the `Alloc` the `Room` came from: make both under the same one, or put in a copy that was made there
+
+error[E0502]: `room` points into memory that no longer exists
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:42:5
+   |
+39 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+40 |         change(mut room, |mut it| change(mut it, |mut it| it.one.change(|mut x| { x = "a text of the block {n}" })))
+   |         ------------------------------------------------------------------------------------------------------------ `the block's memory` ends with this block
+41 |     }
+42 |     room.one.read(|x| x.len)
+   |     ^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `fill` and `on` would grow or free the same memory with different `Alloc`s: it is from the `Alloc` around the current one
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:52:15
+   |
+50 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+51 |         let fill = |it: Lock<String>| it.change(|mut x| { x = "a text of the block {n}" })
+52 |         on(h, fill)
+   |               ^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0520]: this puts memory of this `provide` block in a `Lock<String>`, where it could be read after it ends
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:64:9
+   |
+64 |         both(h, inner, |a, b| b.change(|mut y| a.change(|mut x| { x = take(mut y) })))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: this puts memory of this `provide` block in a `Lock<String>`, where it could be read after it ends
+  --> tests/fail/a_lock_that_a_callback_gets_is_filled_from_an_inner_block.dream:75:39
+   |
+75 |         Io.scope(|mut s| { s.spawn(|| on(h, |it| it.change(|mut x| { x = "a text of the block {n}" }))) })
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+7 errors; `dream explain E0520` tells more

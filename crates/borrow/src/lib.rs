@@ -31,6 +31,7 @@ mod pattern;
 mod pin;
 mod place;
 mod props;
+mod puts;
 mod raw_views;
 mod refs;
 mod regions;
@@ -353,6 +354,9 @@ fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     }
     if !c.unsure.is_empty() {
         c.check_unsure();
+    }
+    if !c.told_late.is_empty() {
+        c.tell_what_callbacks_put();
     }
     c.announce();
     c.check_clauses_that_nothing_keeps();

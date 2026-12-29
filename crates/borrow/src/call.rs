@@ -1474,6 +1474,7 @@ impl<'a> Checker<'a> {
         self.note_callbacks_of_closures(callee, sig, first);
         self.check_callbacks_handed_on(callee, contract, sig, targs, first);
         self.check_callbacks_held(callee, sig, first);
+        self.check_put_by_callbacks(callee, first, self.span(e));
         if let Callee::Service { service, .. } = callee {
             self.service_views(service);
         }
