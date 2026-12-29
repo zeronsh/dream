@@ -1,0 +1,31 @@
+linear struct Door { n: u32 }
+fn shut(move d: Door) { let Door { n } = move d; _ = n }
+fn run(f: fn()) { f() }
+
+fn main() needs Out {
+    run(|| {
+        let d = Door { n: 1 }
+        expect false
+        return
+    })
+    Out.println("goes on")
+}
+
+test "a closure of a test goes on too" (n: u32) {
+    run(|| {
+        let d = Door { n }
+        expect false
+        return
+    })
+    let e = Door { n }
+    shut(move e)
+}
+
+test "a person returns" (n: u32) {
+    let d = Door { n }
+    if n == 3 {
+        expect false
+        return
+    }
+    shut(move d)
+}

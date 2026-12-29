@@ -1,0 +1,49 @@
+@derive(Debug)
+enum Bad { Said(String) }
+
+linear struct Key { n: usize }
+
+fn say(n: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    if n > 3 { fail Said("{n} is too much") }
+    n
+}
+
+fn take_key(n: usize) -> Key
+    fails Bad from ()
+{
+    if n > 9 { fail Said(String.new()) }
+    Key { n }
+}
+
+fn put_back(move k: Key) { let Key { .. } = move k }
+
+test "an error of a block's memory"(n: usize) {
+    provide Alloc = Arena.new(1000)
+    expect say(n)? <= 3
+}
+
+test "nothing at a place"(n: usize) {
+    let v: Vec<u32> = [1]
+    expect v.at(n)? == 1
+}
+
+test "a value that has to be used up"(n: usize) {
+    let first = take_key(1)?
+    let second = take_key(n)?
+    put_back(move first)
+    put_back(move second)
+}
+
+test "by a closure"(n: usize) {
+    let twice = |k: usize| say(k)? + say(k)?
+    expect twice(n)? <= 6
+}
+
+test "passes"(n: usize) {
+    let v = [1, 2, 3]
+    expect v.at(n % 3)? > 0
+    expect say(n % 4)? < 4
+}

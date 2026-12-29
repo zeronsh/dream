@@ -1205,7 +1205,7 @@ impl<'a> Checker<'a> {
         self.check_operand(&after);
         for k in pending..self.pending.len() {
             let op = self.pending[k];
-            if op.linear && self.reach {
+            if op.linear && self.reach && !self.quits_test {
                 self.report_lost_operand(&op, span);
             }
         }
@@ -1784,7 +1784,9 @@ impl<'a> Checker<'a> {
                 self.check_closure_exit(v, e, failing);
                 let closure = &self.b.closures[self.runs.last().unwrap().closure];
                 let v = self.without_given(v, closure);
+                let quits = std::mem::replace(&mut self.quits_test, !failing && self.b.stops_a_test.contains(&e));
                 self.leave_scopes(scope, pending, (v, e), true, span);
+                self.quits_test = quits;
                 self.free_text_left(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params(span);

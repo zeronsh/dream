@@ -254,12 +254,13 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Propagate { call, map }, ty, span)
     }
     pub fn leaves_test(&self) -> bool {
-        self.cx.p.defs[self.owner].kind == dream_thir::DefKind::Test && self.frames.len() == 1 && !self.in_defer()
+        self.frames.last().is_some_and(|f| f.is_test) && !self.in_defer()
     }
     pub fn fail_test(&mut self, ty: Ty, span: Span) -> ExprId {
         let no = self.push(ExprKind::Bool(false), Ty::BOOL, span);
         let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expect(no), span }]);
         let leave = self.push(ExprKind::Return(ExprId::NONE), Ty::NEVER, span);
+        self.body.stops_a_test.push(leave);
         let block = self.push(ExprKind::Block { stmts, tail: leave }, Ty::NEVER, span);
         self.push(ExprKind::Coerce(Coercion::NeverToAny, block), ty, span)
     }

@@ -1,0 +1,31 @@
+error[E0508]: `d` is linear and is not consumed on every path
+ --> tests/fail/a_door_is_left_behind_a_failed_expect.dream:7:13
+  |
+7 |         let d = Door { n: 1 }
+  |             ^
+8 |         expect false
+9 |         return
+  |         ------ still there when this path ends
+  = consume `d` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `d` is linear and is not consumed on every path
+  --> tests/fail/a_door_is_left_behind_a_failed_expect.dream:16:13
+   |
+16 |         let d = Door { n }
+   |             ^
+17 |         expect false
+18 |         return
+   |         ------ still there when this path ends
+   = consume `d` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `d` is linear and is not consumed on every path
+  --> tests/fail/a_door_is_left_behind_a_failed_expect.dream:25:9
+   |
+25 |     let d = Door { n }
+   |         ^
+...
+28 |         return
+   |         ------ still there when this path ends
+   = consume `d` on this path too, or right after creating it write `defer` with the call that consumes it
+
+3 errors; `dream explain E0508` tells more

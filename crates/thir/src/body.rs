@@ -35,6 +35,7 @@ pub struct Body {
     pub sinks: Vec<SinkAt>,
     pub needs_at: Vec<(Ty, Span)>,
     pub copies: Vec<CopyAt>,
+    pub stops_a_test: Vec<ExprId>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct SinkAt {

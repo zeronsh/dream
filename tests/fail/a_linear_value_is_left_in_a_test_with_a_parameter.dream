@@ -1,0 +1,20 @@
+linear struct Key { n: usize }
+
+fn put_back(move k: Key) { let Key { .. } = move k }
+
+test "left"(n: usize) {
+    let k = Key { n }
+    if n > 3 { return }
+    put_back(move k)
+}
+
+test "left by a closure"(n: usize) {
+    let f = || {
+        let k = Key { n }
+        if n > 3 { return }
+        put_back(move k)
+    }
+    f()
+}
+
+fn main() {}
