@@ -1,0 +1,203 @@
+use std.alloc.{Arena, Heap}
+use std.task.{Io, TaskIo}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n}".to_string()
+}
+
+fn job(n: usize) -> move fn() -> usize
+    needs Alloc
+{
+    let t = text(n)
+    move || t.len
+}
+
+fn plain(n: usize) -> move fn() -> usize
+    needs Alloc
+{
+    move || n + 13
+}
+
+fn quiet(n: usize) -> move fn()
+    needs Alloc
+{
+    let t = text(n)
+    move || { let _ = t.len }
+}
+
+fn jobs() -> Vec<move fn() -> usize>
+    needs Alloc
+{
+    var all: Vec<move fn() -> usize> = []
+    for i in 0..3usize { all.push(job(i)) }
+    all
+}
+
+fn started(move f: move fn() -> usize) -> usize
+    needs Alloc, Io
+{
+    Io.wait(Io.spawn(f))
+}
+
+test "each job a task" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    var sum = 0usize
+    for job in move jobs() {
+        sum += Io.wait(Io.spawn(job))
+    }
+    expect sum == 39
+}
+
+test "both" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let t = text(1)
+    let u = text(2)
+    let f: move fn() -> usize = move || t.len
+    let g: move fn() -> usize = move || u.len
+    let (a, b) = Io.both(f, g)
+    expect a + b == 26
+}
+
+test "a task that is stopped" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let t = text(1)
+    let f: move fn() -> usize = move || t.len
+    let task = Io.spawn(f)
+    Io.cancel(task)
+    expect Io.wait(move task) == 13
+}
+
+test "made outside, started below a Heap" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let f = job(1)
+    {
+        provide Alloc = Heap {}
+        expect Io.wait(Io.spawn(f)) == 13
+    }
+}
+
+test "holds nothing, made outside, started below a Heap" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let f = plain(1)
+    {
+        provide Alloc = Heap {}
+        expect Io.wait(Io.spawn(f)) == 14
+    }
+}
+
+test "made outside, started below an Arena in each turn" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let all: Vec<move fn() -> usize> = [job(1), plain(2), job(3)]
+    var sum = 0usize
+    for f in move all {
+        provide Alloc = Arena {}
+        let g = job(4)
+        sum += Io.wait(Io.spawn(f)) + Io.wait(Io.spawn(g))
+    }
+    expect sum == 80
+}
+
+test "started on one way" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    var sum = 0usize
+    for i in 0..4usize {
+        let f = job(i)
+        if i % 2 == 0 { sum += Io.wait(Io.spawn(f)) }
+    }
+    expect sum == 26
+}
+
+test "two of one kind, both are over late" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let f = job(1)
+    let g = job(2)
+    let a = Io.spawn(f)
+    let b = Io.spawn(g)
+    expect Io.wait(move a) + Io.wait(move b) == 26
+}
+
+test "made outside" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let f = quiet(1)
+    Io.scope(|mut s| { s.spawn(f) })
+}
+
+test "made within" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    Io.scope(|mut s| {
+        let f = quiet(1)
+        s.spawn(f)
+    })
+}
+
+test "in turn" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    Io.scope(|mut s| {
+        for i in 0..3usize {
+            let f = quiet(i)
+            s.spawn(f)
+        }
+    })
+}
+
+test "of a list" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    Io.scope(|mut s| {
+        let all: Vec<move fn()> = [quiet(1), quiet(2)]
+        for f in move all { s.spawn(f) }
+    })
+}
+
+test "handed to a function that starts it" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    expect started(move job(1)) == 13
+}
+
+test "taken out of a list within" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    var all: Vec<move fn()> = [quiet(1), quiet(2)]
+    Io.scope(|mut s| {
+        let f = all.remove(0)
+        s.spawn(f)
+    })
+}
+
+test "popped within" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    var all: Vec<move fn()> = [quiet(1), quiet(2), quiet(3)]
+    Io.scope(|mut s| {
+        if all.pop() is Some(f) { s.spawn(f) }
+    })
+    Io.scope(|mut s| {
+        while all.pop() is Some(f) { s.spawn(f) }
+    })
+}
+
+test "popped within a scope of a scope" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    var all: Vec<move fn()> = [quiet(1), quiet(2)]
+    Io.scope(|mut s| {
+        s.spawn(|| {})
+        Io.scope(|mut r| {
+            if all.pop() is Some(f) { r.spawn(f) }
+        })
+    })
+}

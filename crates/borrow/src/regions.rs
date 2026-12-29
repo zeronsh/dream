@@ -4,7 +4,7 @@ use crate::flow;
 use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
-use crate::state::Val;
+use crate::state::{Delta, Val};
 use crate::token::{NOWHERE, Token};
 use crate::{Asks, Borrow, Outcome};
 use dream_base::{BitSet, Diag, FxHashMap, List, Span, Symbol};
@@ -186,6 +186,12 @@ pub enum GivenBack {
 }
 
 #[derive(Default, Debug)]
+struct ToTasks {
+    from: FxHashMap<u32, Option<GivenBack>>,
+    within: FxHashMap<(u32, u32), Option<bool>>,
+}
+
+#[derive(Default, Debug)]
 pub struct Homes {
     pub(crate) lasting: BitSet,
     made: BitSet,
@@ -233,6 +239,7 @@ pub struct Homes {
     if_plain: Vec<(ClosureId, LocalId, Vec<u32>, Option<GivenBack>)>,
     brought: FxHashMap<u32, Set>,
     pub(crate) handed: BitSet,
+    to_tasks: Option<Box<ToTasks>>,
     over_where_they_begin: BitSet,
     pub(crate) moving: bool,
 }
@@ -323,6 +330,12 @@ impl Homes {
     }
     pub fn goes_with_a_task(&self, e: ExprId) -> bool {
         self.handed.contains(e.0 as usize)
+    }
+    pub fn whose_goes_with_a_task(&self, e: ExprId) -> Option<GivenBack> {
+        self.to_tasks.as_ref()?.from.get(&e.0).copied().flatten()
+    }
+    pub fn may_never_go(&self, e: ExprId) -> bool {
+        self.to_tasks.as_ref().is_some_and(|t| t.within.iter().any(|(at, surely)| at.0 == e.0 && (*surely != Some(true) || !self.surely_runs(ClosureId(at.1)))))
     }
     pub fn stays_until_over(&self, c: ClosureId) -> impl Iterator<Item = LocalId> + '_ {
         self.until_over.iter().filter(move |u| u.0 == c && !u.2 && !self.shows(c, u.1)).map(|u| u.1)
@@ -748,6 +761,32 @@ impl Checker<'_> {
         let &[of] = self.s.sets.get(home) else { return None };
         self.whose_region(of, self.provides.len()).map(GivenBack::To)
     }
+    pub fn note_handed_from(&mut self, e: ExprId, home: Set) {
+        let of = if home.is_empty() { None } else { self.given_back_to(home) };
+        let known = &mut self.homes.as_mut().unwrap().to_tasks.get_or_insert_default().from;
+        if *known.entry(e.0).or_insert(of) != of {
+            known.insert(e.0, None);
+        }
+        let Some(root) = root_of(self.b, e) else { return };
+        let born = self.s.state.born[root.0 as usize];
+        for r in self.runs.iter().filter(|r| born <= r.born) {
+            self.homes.as_mut().unwrap().to_tasks.get_or_insert_default().within.entry((e.0, r.closure.0)).or_insert(None);
+        }
+    }
+    pub fn note_surely_handed(&mut self, c: ClosureId, returns: Option<&Delta>) {
+        let Some(to_tasks) = &self.homes.as_ref().unwrap().to_tasks else { return };
+        let within: Vec<u32> = to_tasks.within.keys().filter(|k| k.1 == c.0).map(|k| k.0).collect();
+        for e in within {
+            let (way, root) = (fields_in(self.path_of(ExprId(e))), root_of(self.b, ExprId(e)));
+            let is_gone = |p: u32| {
+                let p = self.s.tokens.paths[p as usize];
+                p.is_exact() && way.starts_with(&fields_in(p))
+            };
+            let surely = returns.is_none_or(|d| root.is_some_and(|l| self.s.state.done_in(d, l.0, &self.s.sets).any(is_gone)));
+            let known = self.homes.as_mut().unwrap().to_tasks.as_mut().unwrap().within.get_mut(&(e, c.0)).unwrap();
+            *known = Some(known.unwrap_or(true) && surely);
+        }
+    }
     pub fn note_lent_from(&mut self, call: ExprId, homes: Option<Set>) {
         let of = if let Some(&[of]) = homes.map(|h| self.s.sets.get(h)) { self.whose_region(of, self.provides.len()) } else { None };
         let known = &mut self.homes.as_mut().unwrap().lent_from;
@@ -1061,6 +1100,13 @@ impl Checker<'_> {
             self.note_end(l);
         }
     }
+}
+
+fn root_of(b: &Body, mut e: ExprId) -> Option<LocalId> {
+    while let ExprKind::Field(x, _) = b.exprs[e].kind {
+        e = x;
+    }
+    if let ExprKind::Local(l) = b.exprs[e].kind { Some(l) } else { None }
 }
 
 fn is_field_or_all_of(b: &Body, mut e: ExprId, l: LocalId) -> bool {

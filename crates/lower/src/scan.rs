@@ -1048,8 +1048,12 @@ impl Scan<'_> {
             }
             allocs.push((i + 1, handler));
         }
+        if allocs.len() < 2 {
+            return;
+        }
         let takes_parts = b.closures[c].kind == FnKind::Once;
-        let taken: Vec<LocalId> = b.closures[c].captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Mut && takes_parts) && !q.ghost).map(|q| q.local).collect();
+        let mut taken: Vec<LocalId> = b.closures[c].captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Mut && takes_parts) && !q.ghost).map(|q| q.local).collect();
+        taken.extend(self.started_of_what_it_captured(c));
         for pair in allocs.windows(2) {
             let ((count, handler), (_, Some(next))) = (pair[0], pair[1]) else { continue };
             let takes: Vec<LocalId> = taken.iter().copied().filter(|l| handler.is_none_or(|h| h < *l) && *l < next).collect();
@@ -1107,9 +1111,43 @@ impl Scan<'_> {
         let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
         !is_known && !goes_away && c.captures.iter().any(|q| !q.ghost && matches!(self.b.locals[q.local].ty.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)))
     }
+    fn started_of_what_it_captured(&self, c: ClosureId) -> Vec<LocalId> {
+        let b = self.b;
+        let runs = |t: Ty| matches!(t.kind(), TyKind::Closure(..)) || dream_borrow::runs_in_a_box(t);
+        let captures = || b.closures[c].captures.iter().filter(|q| !q.ghost);
+        if captures().next().is_none() {
+            return vec![];
+        }
+        let captured: Vec<LocalId> = captures().filter(|q| q.mode == Mode::Read && runs(b.locals[q.local].ty)).map(|q| q.local).collect();
+        let may_hold_jobs: Vec<LocalId> = captures().filter(|q| q.mode != Mode::Move && matches!(b.locals[q.local].ty.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..))).map(|q| q.local).collect();
+        let starts = |callee: Callee| match callee {
+            Callee::Fn { def, .. } => def == self.lang.tasks_spawn || def == self.lang.threads_start,
+            Callee::Service { method, .. } => method == self.lang.io_spawn,
+            _ => false,
+        };
+        if captured.is_empty() && (may_hold_jobs.is_empty() || !b.locals.iter().any(|l| dream_borrow::runs_in_a_box(l.ty))) {
+            return captured;
+        }
+        let (mut given, mut open) = (vec![], vec![b.closures[c].body]);
+        while let Some(e) = open.pop() {
+            if let ExprKind::Call { callee, args, .. } = b.exprs[e].kind
+                && starts(callee)
+            {
+                given.extend(b.args[args].iter().filter_map(|a| if let ExprKind::Local(l) = b.exprs[a.value].kind { Some(l) } else { None }));
+            }
+            children(b, e, &mut |x| open.push(x));
+        }
+        let takes_one_out = given.iter().any(|l| dream_borrow::runs_in_a_box(b.locals[*l].ty) && !captures().any(|q| q.local == *l));
+        let mut started: Vec<LocalId> = captured.into_iter().filter(|l| given.contains(l)).collect();
+        if takes_one_out {
+            started.extend(may_hold_jobs);
+        }
+        started
+    }
     fn gets_memory(&self, c: ClosureId) -> bool {
         let b = self.b;
         let goes_away = self.may_go_away(c);
+        let id = c;
         let c = &b.closures[c];
         let may_own = |t: Ty| !dream_sema::resolve::is_copy(self.program, t);
         let gives = |t: Ty| match t.erase_views().kind() {
@@ -1120,7 +1158,7 @@ impl Scan<'_> {
         };
         let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
         let takes_over = c.params.iter().map(|q| (q.mode, q.local)).chain(c.captures.iter().filter(|q| !q.ghost).map(|q| (q.mode, q.local))).any(|(mode, l)| mode == Mode::Move && may_own(b.locals[l].ty));
-        !is_known && (!goes_away && takes_over || c.captures.iter().any(|q| gives(b.locals[q.local].ty)))
+        !is_known && (!goes_away && takes_over || c.captures.iter().any(|q| gives(b.locals[q.local].ty)) || !goes_away && !self.started_of_what_it_captured(id).is_empty())
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)

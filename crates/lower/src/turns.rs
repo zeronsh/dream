@@ -1357,7 +1357,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return true;
         }
         for x in nodes {
-            if outside.lends_the_alloc_of(x) != inside.lends_the_alloc_of(x) || outside.whose_made(x).is_some() && outside.whose_made(x) != inside.whose_made(x) && cx.owns(self.type_of(x)) != Owns::Nothing || outside.whose_replaced(x) != inside.whose_replaced(x) && cx.owns(self.type_of(replaced(b, x))) != Owns::Nothing {
+            if outside.whose_goes_with_a_task(x) != inside.whose_goes_with_a_task(x) || outside.lends_the_alloc_of(x) != inside.lends_the_alloc_of(x) || outside.whose_made(x).is_some() && outside.whose_made(x) != inside.whose_made(x) && cx.owns(self.type_of(x)) != Owns::Nothing || outside.whose_replaced(x) != inside.whose_replaced(x) && cx.owns(self.type_of(replaced(b, x))) != Owns::Nothing {
                 return true;
             }
             if let ExprKind::Closure(c) = b.exprs[x].kind
