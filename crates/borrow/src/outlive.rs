@@ -149,6 +149,12 @@ impl Held<'_, '_, '_> {
     fn may_hold(&mut self, t: Ty) -> bool {
         t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Opaque(..) | TyKind::Any(_))) || !self.within(t).is_empty()
     }
+    fn handed_in(&mut self, t: Ty) -> Vec<Ty> {
+        match t.erase_views().kind() {
+            TyKind::Adt(_, args) if crate::beside::is_scope(self.of.p, t.erase_views()) => args.iter().flat_map(|t| self.within(*t).to_vec()).collect(),
+            _ => self.within(t).to_vec(),
+        }
+    }
     fn holds(&mut self, t: Ty, some: &[Ty]) -> bool {
         !some.is_empty() && self.within(t).iter().any(|h| some.contains(h))
     }
@@ -158,12 +164,12 @@ impl Held<'_, '_, '_> {
         for x in of.b.exprs.raw.iter() {
             let ExprKind::Call { callee, args, .. } = x.kind else { continue };
             for (i, a) in of.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && !is_left_out(a.value)) {
-                let mut held = self.within(of.b.exprs[a.value].ty).to_vec();
+                let mut held = self.handed_in(of.b.exprs[a.value].ty);
                 let takes_all = |e: ExprId| matches!(of.b.exprs[e].kind, ExprKind::Closure(c) if of.b.closures[c].moves);
                 if held.is_empty() || takes_all(a.value) && ends_with_a_scope(of.p, of.flows, callee, i) {
                     continue;
                 }
-                of.root(a.value).into_iter().for_each(|l| held.extend(self.within(of.b.locals[l].ty)));
+                of.root(a.value).into_iter().for_each(|l| held.extend(self.handed_in(of.b.locals[l].ty)));
                 held.retain(|t| !later.contains(t));
                 if !held.is_empty() && may_run_later(of.p, of.flows, callee, i).may_be() {
                     later.extend(held);
@@ -172,6 +178,10 @@ impl Held<'_, '_, '_> {
         }
         later
     }
+}
+
+pub fn runs_in_a_box(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
 }
 
 pub struct Outlive<'a, 'f> {
@@ -184,7 +194,7 @@ pub struct Outlive<'a, 'f> {
 impl Outlive<'_, '_> {
     pub fn given_to_a_scope(&self) -> Vec<ExprId> {
         let mut given = vec![];
-        if !self.b.closures.iter().any(|c| self.is_a_whole(c)) {
+        if !self.b.closures.iter().any(|c| self.is_a_whole(c)) && !self.b.locals.iter().any(|l| runs_in_a_box(l.ty)) {
             return given;
         }
         for x in self.b.exprs.raw.iter() {
@@ -252,6 +262,9 @@ impl Outlive<'_, '_> {
         c.moves && c.captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && !resolve::is_copy_in(self.p, self.p.bounds_of(self.def), self.b.locals[q.local].ty))
     }
     fn is_named_whole(&self, mut e: ExprId) -> bool {
+        if runs_in_a_box(self.b.exprs[e].ty) {
+            return self.is_an_owner(e);
+        }
         let TyKind::Closure(d, c, _) = self.b.exprs[e].ty.kind() else { return false };
         if d != self.def || !self.b.closures.raw.get(c as usize).is_some_and(|c| self.is_a_whole(c)) {
             return false;
@@ -259,6 +272,9 @@ impl Outlive<'_, '_> {
         while let ExprKind::Field(x, _) = self.b.exprs[e].kind {
             e = x;
         }
+        self.is_an_owner(e)
+    }
+    fn is_an_owner(&self, e: ExprId) -> bool {
         matches!(self.b.exprs[e].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
     }
     pub fn keep_in(&self, homes: &mut Homes) {

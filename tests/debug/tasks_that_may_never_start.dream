@@ -1,0 +1,58 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+fn starts_a_name(k: usize)
+    needs Alloc, Io
+{
+    let t = "text number {k}".to_string()
+    let g = move || { let _ = t.len }
+    Io.scope(|mut s| { if k == 1 { s.spawn(g) } })
+}
+
+fn starts_a_job(k: usize)
+    needs Alloc, Io
+{
+    let t = "text number {k}".to_string()
+    let g: move fn() = move || { let _ = t.len }
+    Io.scope(|mut s| { if k == 1 { s.spawn(g) } })
+}
+
+struct Has<F> { f: F, n: usize }
+
+fn starts_a_field(k: usize)
+    needs Alloc, Io
+{
+    let t = "text number {k}".to_string()
+    let h = Has { f: move || { let _ = t.len }, n: 1 }
+    Io.scope(|mut s| { s.spawn(h.f) })
+}
+
+test "a name, started" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    starts_a_name(1)
+}
+
+test "a name, never started" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    starts_a_name(2)
+}
+
+test "a job, started" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    starts_a_job(1)
+}
+
+test "a job, never started" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    starts_a_job(2)
+}
+
+test "a field that is always started" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    starts_a_field(1)
+}

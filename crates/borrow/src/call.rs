@@ -819,13 +819,17 @@ impl<'a> Checker<'a> {
         }
         let pl = self.place(f);
         let declared = flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)).map(|ft| ft.kind == FnKind::Once);
-        if declared.unwrap_or_else(|| self.runs_once(self.ty(f))) || self.homes.as_ref().is_some_and(|h| h.goes_with_a_task(f)) {
+        let goes_with_a_task = self.homes.as_ref().is_some_and(|h| h.goes_with_a_task(f));
+        if declared.unwrap_or_else(|| self.runs_once(self.ty(f))) || goes_with_a_task {
             let callback = Place { reach: Reach::Owned, ..pl };
             let taken = if declared.is_some() && matches!(self.b.exprs[f].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Param(_))) { &callback } else { &pl };
             self.note_moving(taken, f);
             let v = self.move_out(taken, self.ty(f), self.span(f));
             if let Some(homes) = self.homes.as_mut() {
                 homes.moving = false;
+            }
+            if goes_with_a_task {
+                self.note_handed_from(f, v.home);
             }
             return v;
         }
@@ -2574,6 +2578,7 @@ impl<'a> Checker<'a> {
                 let elsewhere: Vec<u32> = written.iter().copied().filter(|l| !is_changed(*l) || !r.returns.as_ref().is_some_and(|d| self.s.state.is_of_the_same_home(d, *l))).collect();
                 self.note_what_it_changes(c, &written);
                 self.note_used_up(c, &missing, &over, &elsewhere);
+                self.note_surely_handed(c, r.returns.as_ref());
                 if owned && (passed.is_none() || closure.kind == FnKind::Once) && r.returns.is_some() {
                     self.note_never_taken(c, &missing, &written);
                 }

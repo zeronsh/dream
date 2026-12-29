@@ -7,7 +7,7 @@ use crate::pat::Step;
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
-use dream_borrow::{GivenBack, Homes, VARIANT, Whose};
+use dream_borrow::{GivenBack, Homes, VARIANT, Whose, runs_in_a_box};
 use dream_ir::{Hint, Type, Value};
 use dream_thir::*;
 use std::sync::Arc;
@@ -188,17 +188,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.may_own(l) && (self.frees_local(l) || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
     }
     fn may_die_here(&mut self, l: LocalId) -> bool {
-        let local = &self.body().locals[l];
         let is_free = self.frees_local(l) || self.dies_in_parts(l) && self.frees_by_itself();
         if !is_free {
             return false;
         }
-        let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
-        if ends_with_the_call || self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l)) {
+        if !self.is_ours_to_end(l) {
             return false;
         }
         let ty = self.type_of_local(l);
         self.cx.owns_in_place(ty) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
+    }
+    fn is_ours_to_end(&self, l: LocalId) -> bool {
+        let local = &self.body().locals[l];
+        let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
+        !ends_with_the_call && !self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l))
     }
     pub fn homes_here(&self) -> Arc<Option<Homes>> {
         let f = &self.frames[self.fr];
@@ -1645,7 +1648,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let b = self.body();
         args.iter().any(|a| match b.exprs[a.value].kind {
             ExprKind::Closure(c) => self.may_leave_something(c),
-            _ => matches!(b.exprs[a.value].ty.kind(), TyKind::Closure(..)) && self.homes_here().iter().any(|h| h.goes_with_a_task(a.value)),
+            _ => (matches!(b.exprs[a.value].ty.kind(), TyKind::Closure(..)) || runs_in_a_box(b.exprs[a.value].ty)) && self.homes_here().iter().any(|h| h.goes_with_a_task(a.value)),
         })
     }
     pub fn leave_with_the_task(&mut self, args: &[Arg]) -> Option<Addr> {
@@ -1724,17 +1727,40 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn leave_the_whole(&mut self, list: Addr, e: ExprId) {
         let (place, lay) = (self.place(e), self.lay_of(e));
+        if let ExprKind::Local(l) = self.kind(e)
+            && runs_in_a_box(lay.ty)
+        {
+            let whose = self.homes_here().as_ref().as_ref().and_then(|h| h.whose_goes_with_a_task(e));
+            let made_in = whose.and_then(|w| self.env_given_back_to(w));
+            let of = made_in.filter(|_| self.shows_nothing(lay.ty));
+            let is_left = of.is_some() && self.beside(of, |s| s.frees_here() && s.is_ours_to_end(l) && s.leave_in(list, Bind { place, lay }));
+            if of.is_none() || !is_left && self.beside(of, |s| s.frees_here()) || self.may_never_go(e) {
+                self.tell_this_closure(e, lay.ty, made_in);
+            }
+            return self.note_taken(l, e);
+        }
         let TyKind::Closure(_, id, _) = lay.ty.kind() else { return };
         if !self.is_run_once(ClosureId(id)) && self.cx.owns_in_place(lay.ty) {
             let of = crate::scan::root_local(self.body(), e).and_then(|l| self.env_of_the_named(l));
-            if !self.leave_a_closure(list, Bind { place, lay }, of) {
-                self.tell_kept(self.body().exprs[e].span, "this closure", lay.ty);
+            if !self.leave_a_closure(list, Bind { place, lay }, of) || self.may_never_go(e) {
+                self.tell_this_closure(e, lay.ty, of);
             }
         }
         if let ExprKind::Local(l) = self.kind(e) {
             self.note_taken(l, e);
         }
         self.note_part_taken(e);
+    }
+    fn shows_nothing(&self, runs: Ty) -> bool {
+        matches!(runs.kind(), TyKind::Fn(f) if [f.ret].iter().chain(f.fails).all(|t| !self.cx.turns.may_show(*t)))
+    }
+    fn tell_this_closure(&mut self, e: ExprId, ty: Ty, made_in: Option<u32>) {
+        let span = self.body().exprs[e].span;
+        let tell = |s: &mut Self| s.tell_kept(span, "this closure", ty);
+        if made_in.is_some() { self.beside(made_in, tell) } else { self.beside_an_alloc_that_takes_back(tell) }
+    }
+    fn may_never_go(&self, e: ExprId) -> bool {
+        self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_never_go(e))
     }
     fn env_of_the_named(&mut self, l: LocalId) -> Option<u32> {
         let homes = self.homes_here();
