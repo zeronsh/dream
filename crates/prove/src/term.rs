@@ -1267,6 +1267,30 @@ impl Arena {
     pub fn or(&mut self, ts: &[T]) -> T {
         self.junction(Op::Or, ts)
     }
+    pub fn all_of(&self, f: T) -> Vec<T> {
+        match self.op(f) {
+            Op::True => vec![],
+            Op::And => self.args(f).iter().flat_map(|x| self.all_of(*x)).collect(),
+            _ => vec![f],
+        }
+    }
+    pub fn premise_of(&self, f: T, then: T) -> Option<T> {
+        let [a, b] = self.args(f) else { return None };
+        let is = |x: T, y: T| self.op(f) == Op::Or && self.op(x) == Op::Not && self.all_of(y).contains(&then);
+        [(*a, *b), (*b, *a)].into_iter().find(|(x, y)| is(*x, *y)).map(|(x, _)| self.arg(x, 0))
+    }
+    pub fn speaks_of(&self, t: T, of: &[T]) -> bool {
+        let (mut work, mut seen) = (vec![t], FxHashSet::default());
+        while let Some(x) = work.pop() {
+            if of.contains(&x) {
+                return true;
+            }
+            if seen.insert(x) {
+                work.extend_from_slice(self.args(x));
+            }
+        }
+        false
+    }
     pub fn implies(&mut self, a: T, b: T) -> T {
         let na = self.not(a);
         self.or(&[na, b])

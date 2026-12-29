@@ -1,0 +1,376 @@
+struct Low {
+    n: u32 = 0
+    m: u32 = 0
+    invariant n < 9
+    invariant m <= 50
+}
+struct Tree {
+    xs: [u32; 3] = [0, 0, 0]
+    ys: [u32; 3] = [0, 0, 0]
+    invariant forall i in 0..3usize: xs[i] < 9
+    invariant forall i in 0..3usize: ys[i] < 50
+}
+struct Page {
+    tree: Tree = Tree {}
+    low: Low = Low {}
+    k: u32 = 0
+    invariant k < 100
+}
+fn see_low(l: Low) -> bool { l.n < 9 }
+fn see_tree(t: Tree) -> bool { true }
+fn see(p: Page) -> bool { p.k < 100 }
+fn turn_low(mut l: Low) { if l.n > 0 { l.n -= 1 } }
+fn turn_tree(mut t: Tree) { if t.xs[0] > 0 { t.xs[0] -= 1 } }
+fn turn(mut p: Page) { if p.k > 0 { p.k -= 1 } }
+
+fn changed_in_thirty_places(mut p: Page, c: u32, d: u32, e: bool) {
+    if c == 0 { turn_tree(mut p.tree) }
+    if c == 1 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 2 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 3 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 4 { turn_tree(mut p.tree) }
+    if c == 5 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 6 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 7 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 8 { turn_tree(mut p.tree) }
+    if c == 9 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 10 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 11 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 12 { turn_tree(mut p.tree) }
+    if c == 13 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 14 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 15 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 16 { turn_tree(mut p.tree) }
+    if c == 17 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 18 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 19 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 20 { turn_tree(mut p.tree) }
+    if c == 21 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 22 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 23 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 24 { turn_tree(mut p.tree) }
+    if c == 25 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 26 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 27 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 28 { turn_tree(mut p.tree) }
+    if c == 29 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    turn(mut p)
+}
+
+fn one_of_thirty_places_breaks_it(mut p: Page, c: u32, d: u32, e: bool) {
+    if c == 0 { turn_tree(mut p.tree) }
+    if c == 1 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 2 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 3 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 4 { turn_tree(mut p.tree) }
+    if c == 5 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 6 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 7 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 8 { turn_tree(mut p.tree) }
+    if c == 9 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 10 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 11 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 12 { turn_tree(mut p.tree) }
+    if c == 13 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 14 {
+        if d < 10 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 15 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 16 { turn_tree(mut p.tree) }
+    if c == 17 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 18 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 19 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 20 { turn_tree(mut p.tree) }
+    if c == 21 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 22 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 23 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 24 { turn_tree(mut p.tree) }
+    if c == 25 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    if c == 26 {
+        if d < 9 { p.low.n = d }
+        turn_low(mut p.low)
+    }
+    if c == 27 {
+        if e { return }
+        turn(mut p)
+    }
+    if c == 28 { turn_tree(mut p.tree) }
+    if c == 29 {
+        for _ in 0..3u32 { turn(mut p) }
+    }
+    turn(mut p)
+}
+
+fn changed_in_thirty_arms(mut p: Page, c: u32, d: u32, e: bool) {
+    match c {
+        0 | 1 => turn_tree(mut p.tree)
+        2 | 3 => turn(mut p)
+        4 | 5 => turn_low(mut p.low)
+        6 | 7 => turn_tree(mut p.tree)
+        8 | 9 => turn(mut p)
+        10 | 11 => turn_low(mut p.low)
+        12 | 13 => turn_tree(mut p.tree)
+        14 | 15 => turn(mut p)
+        16 | 17 => turn_low(mut p.low)
+        18 | 19 => turn_tree(mut p.tree)
+        20 | 21 => turn(mut p)
+        22 | 23 => turn_low(mut p.low)
+        24 | 25 => turn_tree(mut p.tree)
+        26 | 27 => turn(mut p)
+        28 | 29 => turn_low(mut p.low)
+        30 | 31 => turn_tree(mut p.tree)
+        32 | 33 => turn(mut p)
+        34 | 35 => turn_low(mut p.low)
+        36 | 37 => turn_tree(mut p.tree)
+        38 | 39 => turn(mut p)
+        40 | 41 => turn_low(mut p.low)
+        42 | 43 => turn_tree(mut p.tree)
+        44 | 45 => turn(mut p)
+        46 | 47 => turn_low(mut p.low)
+        48 | 49 => turn_tree(mut p.tree)
+        50 | 51 => turn(mut p)
+        52 | 53 => turn_low(mut p.low)
+        54 | 55 => turn_tree(mut p.tree)
+        56 | 57 => turn(mut p)
+        58 | 59 => turn_low(mut p.low)
+        _ => {}
+    }
+    turn(mut p)
+}
+
+fn one_of_thirty_arms_breaks_it(mut p: Page, c: u32, d: u32, e: bool) {
+    match c {
+        0 | 1 => turn_tree(mut p.tree)
+        2 | 3 => turn(mut p)
+        4 | 5 => turn_low(mut p.low)
+        6 | 7 => turn_tree(mut p.tree)
+        8 | 9 => turn(mut p)
+        10 | 11 => turn_low(mut p.low)
+        12 | 13 => turn_tree(mut p.tree)
+        14 | 15 => turn(mut p)
+        16 | 17 => turn_low(mut p.low)
+        18 | 19 => { p.tree.ys[1] = d }
+        20 | 21 => turn(mut p)
+        22 | 23 => turn_low(mut p.low)
+        24 | 25 => turn_tree(mut p.tree)
+        26 | 27 => turn(mut p)
+        28 | 29 => turn_low(mut p.low)
+        30 | 31 => turn_tree(mut p.tree)
+        32 | 33 => turn(mut p)
+        34 | 35 => turn_low(mut p.low)
+        36 | 37 => turn_tree(mut p.tree)
+        38 | 39 => turn(mut p)
+        40 | 41 => turn_low(mut p.low)
+        42 | 43 => turn_tree(mut p.tree)
+        44 | 45 => turn(mut p)
+        46 | 47 => turn_low(mut p.low)
+        48 | 49 => turn_tree(mut p.tree)
+        50 | 51 => turn(mut p)
+        52 | 53 => turn_low(mut p.low)
+        54 | 55 => turn_tree(mut p.tree)
+        56 | 57 => turn(mut p)
+        58 | 59 => turn_low(mut p.low)
+        _ => {}
+    }
+    turn(mut p)
+}
+
+fn a_loop_breaks_it_and_the_next_place_asks(mut p: Page, c: u32, d: u32, e: bool) {
+    if c == 0 {
+        for _ in 0..3u32 { p.k = d }
+    }
+    if c == 1 { turn_low(mut p.low) }
+    turn(mut p)
+}
+
+fn it_is_broken_after_a_loop_that_kept_it(mut p: Page, c: u32, d: u32, e: bool) {
+    if c == 0 {
+        for _ in 0..3u32 { turn(mut p) }
+        p.tree.xs[2] = d
+    }
+    if c == 1 { turn_low(mut p.low) }
+    turn(mut p)
+}
+
+fn one_side_of_two_breaks_it(mut p: Page, c: u32, d: u32, e: bool) {
+    if e {
+        if c == 3 { turn_low(mut p.low) } else { p.low.m = d }
+    }
+    if e { turn_tree(mut p.tree) }
+    turn(mut p)
+}
+
+fn an_arm_that_never_runs_breaks_it(mut p: Page, c: u32, d: u32, e: bool) {
+    if c == 0 {
+        for i1 in 0..3u32 {
+            turn(mut p)
+        }
+        if c == 1 {
+            if d < 100 {
+                turn_tree(mut p.tree)
+            }
+            match c {
+                0 | 1 => {
+                    turn(mut p)
+                    let s2 = see_low(p.low)
+                    turn(mut p)
+                }
+                4 => {
+                    p.low.m = d
+                }
+                _ => {
+                }
+            }
+        }
+    }
+    match c {
+        1 => {
+            turn_low(mut p.low)
+        }
+        _ => {
+        }
+    }
+}
+
+fn a_loop_and_then_a_field(mut p: Page, c: u32, d: u32, e: bool) {
+    match c {
+        0 => {
+        }
+        4 => {
+            for i1 in 0..1u32 {
+                turn(mut p)
+            }
+            p.tree.xs[2] = 5
+        }
+        5 => {
+            match c {
+                0 => {
+                    let s2 = see_tree(p.tree)
+                }
+                1 => {
+                    if d < 9 { p.tree.xs[2] = d }
+                    turn(mut p)
+                }
+                2 => {
+                    if d < 50 { p.tree.ys[2] = d }
+                    turn(mut p)
+                }
+                _ => {
+                    turn_low(mut p.low)
+                }
+            }
+        }
+        _ => {
+            turn(mut p)
+        }
+    }
+    turn_low(mut p.low)
+}
+
+fn main() {}

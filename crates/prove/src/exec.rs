@@ -145,6 +145,7 @@ pub fn bit(n: Need) -> u8 {
     }
 }
 
+const MOST_LEFT_TO_LOOPS: usize = 200;
 const JUNK: T = Arena::TRUE;
 
 macro_rules! ev {
@@ -497,7 +498,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         locals.sort();
         locals.dedup();
         let slot = self.memory_slot();
-        let mut whole = vec![];
+        let (mut whole, mut valid) = (vec![], vec![]);
         for l in locals {
             let old = self.fr.env[l.0 as usize];
             let of = |e: &Exit| e.delta.iter().find(|d| d.0 == l).map_or(old, |d| d.1);
@@ -520,6 +521,10 @@ impl<'a, 'p> Exec<'a, 'p> {
             if v != old {
                 self.fr.set(l, v);
             }
+            if l < slot && exits.iter().any(|e| of(e) != of(&last)) {
+                let all: Vec<(T, u32)> = exits.iter().chain([&last]).map(|e| (of(e), e.at)).collect();
+                valid.extend(self.valid_in_all(l, &all).map(|kept| (l, v, kept)));
+            }
         }
         while let Some(e) = exits.pop() {
             last.value = self.o.choose(e.cond, e.value, last.value);
@@ -532,7 +537,66 @@ impl<'a, 'p> Exec<'a, 'p> {
         for (l, v, surely) in whole {
             self.is_whole(v, self.fr.local_ty(l), surely);
         }
+        for (l, v, kept) in valid {
+            self.trust_once(v, self.fr.local_ty(l), kept);
+        }
         last.value
+    }
+    fn valid_in_all(&mut self, l: LocalId, exits: &[(T, u32)]) -> Option<Vec<(u32, T)>> {
+        let t = self.fr.local_ty(l);
+        if !self.guarded || self.o.memory.on || !self.o.carries(t) || exits.iter().any(|x| x.0.is_none()) {
+            return None;
+        }
+        let before = std::mem::take(&mut self.o.side);
+        let mut kept = vec![];
+        let is_changed = |o: &Ops, v: T| matches!(o.ar.op(v), Op::Upd | Op::Mk);
+        let (last, first): (Vec<_>, Vec<_>) = exits.iter().partition(|x| is_changed(self.o, x.0));
+        let is_known = first.into_iter().chain(last).all(|(v, at)| {
+            let valid = self.o.valid(v, t);
+            let of_all = std::mem::take(&mut self.o.side);
+            self.is_known_once(at, valid, &of_all, &mut kept).is_some()
+        });
+        self.o.side = before;
+        is_known.then_some(kept)
+    }
+    fn is_known_once(&self, at: u32, goal: T, of_all: &[T], kept: &mut Vec<(u32, T)>) -> Option<()> {
+        let ar = &self.o.ar;
+        let mut open = ar.all_of(goal);
+        let because = |open: &mut Vec<T>, f: T| {
+            let known = ar.all_of(f);
+            open.retain(|x| !known.contains(x));
+            for x in open.iter_mut() {
+                *x = ar.premise_of(f, *x).unwrap_or(*x);
+            }
+        };
+        of_all.iter().for_each(|f| because(&mut open, *f));
+        let mut here = at;
+        while here != ROOT && !open.is_empty() {
+            match self.tree.nodes[here as usize].kind {
+                NodeKind::Fact(f) => because(&mut open, f),
+                NodeKind::Head(l) => {
+                    let heads = &self.loops[l as usize].heads;
+                    open.retain(|x| {
+                        let is_of_this = ar.speaks_of(*x, heads);
+                        if is_of_this && !kept.contains(&(l, *x)) {
+                            kept.push((l, *x));
+                        }
+                        !is_of_this
+                    });
+                }
+                NodeKind::Once(i) => {
+                    let (once, before) = (&self.tree.once[i as usize], open.len());
+                    let known = ar.all_of(once.then);
+                    open.retain(|x| !known.contains(x));
+                    if open.len() < before {
+                        once.kept.iter().filter(|k| !kept.contains(k)).copied().collect::<Vec<_>>().into_iter().for_each(|k| kept.push(k));
+                    }
+                }
+                NodeKind::Root | NodeKind::Join { .. } => {}
+            }
+            here = self.tree.nodes[here as usize].prev;
+        }
+        (open.is_empty() && kept.len() <= MOST_LEFT_TO_LOOPS).then_some(())
     }
     fn stepped(&mut self, place: &Place, v: T, t: Ty, span: Span) -> T {
         self.owe(v, t, span, When::Passed, sym::EMPTY);
@@ -626,12 +690,26 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.guarded && self.o.carries(t) {
             let f = self.o.valid(v, t);
             self.assume(f);
-            if self.o.ar.op(f) == Op::App {
-                let inside: Vec<T> = self.o.owed(v, t, sym::EMPTY).into_iter().map(|p| p.goal).collect();
-                let inside = self.o.ar.and(&inside);
+            if let Some(inside) = self.inside_of(f, v, t) {
                 self.assume(inside);
             }
         }
+    }
+    fn inside_of(&mut self, whole: T, v: T, t: Ty) -> Option<T> {
+        if self.o.ar.op(whole) != Op::App {
+            return None;
+        }
+        let inside: Vec<T> = self.o.owed(v, t, sym::EMPTY).into_iter().map(|p| p.goal).collect();
+        Some(self.o.ar.and(&inside))
+    }
+    fn trust_once(&mut self, v: T, t: Ty, kept: Vec<(u32, T)>) {
+        self.flush();
+        let whole = self.o.valid(v, t);
+        let inside = self.inside_of(whole, v, t);
+        self.o.side.clear();
+        let then = inside.map_or(whole, |inside| self.o.ar.and(&[whole, inside]));
+        self.tree.once.push(Once { kept, then });
+        self.at = self.tree.push(self.at, NodeKind::Once(self.tree.once.len() as u32 - 1));
     }
     pub fn plainly<R>(&mut self, plain: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         let was = std::mem::replace(&mut self.o.memory.plain, plain);

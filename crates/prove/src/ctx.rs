@@ -12,6 +12,7 @@ pub enum NodeKind {
     Fact(T),
     Join { cond: T, a: u32, b: u32 },
     Head(u32),
+    Once(u32),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -19,13 +20,19 @@ pub struct Node {
     pub depth: u32,
     pub kind: NodeKind,
 }
+pub struct Once {
+    pub kept: Vec<(u32, T)>,
+    pub then: T,
+}
 #[derive(Default)]
 pub struct Tree {
     pub nodes: Vec<Node>,
+    pub once: Vec<Once>,
 }
 impl Tree {
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.once.clear();
         self.nodes.push(Node { prev: ROOT, depth: 0, kind: NodeKind::Root });
     }
     pub fn push(&mut self, prev: u32, kind: NodeKind) -> u32 {
@@ -35,6 +42,16 @@ impl Tree {
         let depth = self.nodes[prev as usize].depth + 1;
         self.nodes.push(Node { prev, depth, kind });
         self.nodes.len() as u32 - 1
+    }
+    pub fn known(&self, node: u32, loops: &[Loop]) -> NodeKind {
+        match self.nodes[node as usize].kind {
+            NodeKind::Once(i) => {
+                let once = &self.once[i as usize];
+                let holds = once.kept.iter().all(|(l, f)| loops[*l as usize].kept.contains(f));
+                if holds { NodeKind::Fact(once.then) } else { NodeKind::Root }
+            }
+            kind => kind,
+        }
     }
     pub fn leads_to(&self, from: u32, mut n: u32) -> bool {
         while n > from {

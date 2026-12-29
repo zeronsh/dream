@@ -441,7 +441,7 @@ fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
     assert!(!is_over, "a change deep inside a value is proven for more than itself\n{table}");
 }
 
-fn a_match_of_many_arms(arms: usize) -> String {
+fn many_arms(arms: usize, in_a_row: bool) -> String {
     const HEAD: &str = "struct Row { up: u32 }
 struct Tree {
     rows: Vec<Row> = []
@@ -474,29 +474,34 @@ impl Page {
         "if is_top { return true }\n            if n > 4 { p.tree.put(n) } else { p.tree.put(3) }",
         "if p.point(n) { return true }\n            if is_top { p.tree.put(n) }",
     ];
-    let all: String = (0..arms).map(|k| format!("        {} | {} => {{\n            {}\n        }}\n", 2 * k, 2 * k + 1, DOES[k % DOES.len()])).collect();
-    format!("{HEAD}fn edit(mut p: Page, what: u32, n: usize) -> bool {{\n    let is_top = n == 0\n    match what {{\n{all}        _ => return p.point(n)\n    }}\n    is_top\n}}\nfn main() {{}}\n")
+    let all: String = (0..arms).map(|k| if in_a_row { format!("    if what == {k} {{\n            {}\n    }}\n", DOES[k % DOES.len()]) } else { format!("        {} | {} => {{\n            {}\n        }}\n", 2 * k, 2 * k + 1, DOES[k % DOES.len()]) }).collect();
+    let all = if in_a_row { all } else { format!("    match what {{\n{all}        _ => return p.point(n)\n    }}\n") };
+    format!("{HEAD}fn edit(mut p: Page, what: u32, n: usize) -> bool {{\n    let is_top = n == 0\n{all}    is_top\n}}\nfn main() {{}}\n")
 }
 
 #[test]
-fn a_match_of_many_arms_is_proven_and_every_proof_is_found_again() {
-    const ALLOWED: [(usize, u64); 4] = [(7, 1_407), (10, 1_592), (30, 2_472), (100, 11_720)];
+fn many_arms_are_proven_and_every_proof_is_found_again() {
+    const ALLOWED: [(usize, bool, [u64; 2]); 6] = [(7, false, [24, 1_290]), (10, false, [32, 1_341]), (30, false, [80, 1_638]), (100, false, [225, 2_474]), (30, true, [89, 1_823]), (100, true, [325, 4_168])];
     let directory = compiler().place().join("many_arms");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
-    let mut table = String::new();
+    let mut table = format!("{:<22} {:>16} {:>24}\n", "millions: used / allowed", "check", "with --check-proofs");
     let mut is_over = false;
-    for (arms, allowed) in ALLOWED {
-        let source = directory.join(format!("arms_{arms}.dream"));
-        std::fs::write(&source, a_match_of_many_arms(arms)).unwrap();
-        let (done, instructions) = compiler().run(&["check", "--check-proofs", "--no-cache", "-j1", source.to_str().unwrap()]);
-        assert!(done.status.success(), "{arms} arms\n{}", String::from_utf8_lossy(&done.stderr));
-        let spent = instructions.unwrap_or(0) / 1_000_000;
-        writeln!(table, "{arms:>4} arms: {spent:>6} of {allowed} million").unwrap();
-        is_over |= spent > allowed;
+    for (arms, in_a_row, allowed) in ALLOWED {
+        let source = directory.join(format!("arms_{arms}_{in_a_row}.dream"));
+        std::fs::write(&source, many_arms(arms, in_a_row)).unwrap();
+        write!(table, "{:<22}", format!("{arms} {}", if in_a_row { "`if`s in a row" } else { "arms" })).unwrap();
+        for (more, allowed) in [&[][..], &["--check-proofs"]].into_iter().zip(allowed) {
+            let (done, instructions) = compiler().run(&[&["check", "--no-cache", "-j1"], more, &[source.to_str().unwrap()]].concat());
+            assert!(done.status.success(), "{arms} arms\n{}", String::from_utf8_lossy(&done.stderr));
+            let spent = instructions.unwrap_or(0) / 1_000_000;
+            write!(table, " {spent:>10} / {allowed:<8}").unwrap();
+            is_over |= spent > allowed;
+        }
+        writeln!(table).unwrap();
     }
     println!("{table}");
-    assert!(!is_over, "the proofs of a match of many arms take longer to find again\n{table}");
+    assert!(!is_over, "what is proven behind many arms, or its second look, takes longer\n{table}");
 }
 
 #[test]

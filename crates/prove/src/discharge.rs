@@ -224,7 +224,7 @@ impl Engine {
                 self.claim(ob.node, ob.goal);
                 continue;
             }
-            if matches!(ob.why, Why::Valid { .. }) {
+            if matches!(ob.why, Why::Valid { .. }) && !self.quick.proves(&mut o.ar, ob.goal) {
                 self.step_from_version_to_version(o, tree, loops, ob.node);
             }
             if let Some(whole) = o.whole_of(ob.goal)
@@ -515,7 +515,7 @@ impl Engine {
         let keep = tree.nodes[n as usize].depth as usize + 1 - todo.len();
         self.rewind(keep);
         for &id in todo.iter().rev() {
-            let kind = tree.nodes[id as usize].kind;
+            let kind = tree.known(id, loops);
             if let NodeKind::Head(l) = kind
                 && !loops[l as usize].settled
                 && !self.hasty
@@ -532,7 +532,7 @@ impl Engine {
             let mut dead = self.path.last().is_some_and(|s| s.dead);
             if !dead {
                 dead = !match kind {
-                    NodeKind::Root => true,
+                    NodeKind::Root | NodeKind::Once(_) => true,
                     NodeKind::Fact(f) => self.quick.assume(&mut o.ar, f),
                     NodeKind::Head(l) => self.quick.assume_all(&mut o.ar, &loops[l as usize].kept),
                     NodeKind::Join { .. } => {
@@ -865,7 +865,7 @@ impl Engine {
         }
         let mut facts = if node == self.beside.0 { self.beside.1.to_vec() } else { vec![] };
         for (at, loses) in &path {
-            match tree.nodes[*at as usize].kind {
+            match self.told_by(tree, loops, *at) {
                 NodeKind::Fact(f) => facts.push(f),
                 NodeKind::Head(l) => facts.extend(&loops[l as usize].kept),
                 NodeKind::Join { .. } if !loses => joined(&mut o.ar, tree, loops, *at, MOST_OF_A_SIDE, &mut facts),
@@ -889,15 +889,18 @@ impl Engine {
         let there: Vec<T> = arms.found[skip..].iter().map(|(f, unless)| arms.told(&mut o.ar, *f, *unless)).filter(|f| *f != Arena::TRUE).collect();
         (!there.is_empty()).then(|| [there, facts].concat())
     }
+    fn told_by(&self, tree: &Tree, loops: &[Loop], node: u32) -> NodeKind {
+        if self.is_checking_again { tree.known(node, loops) } else { tree.nodes[node as usize].kind }
+    }
     fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32) -> Vec<T> {
         let mut facts = if node == self.beside.0 { self.beside.1.to_vec() } else { vec![] };
         let mut at = node;
         while at != ROOT {
-            match tree.nodes[at as usize].kind {
+            match self.told_by(tree, loops, at) {
                 NodeKind::Fact(f) => facts.push(f),
                 NodeKind::Head(l) => facts.extend(&loops[l as usize].kept),
                 NodeKind::Join { .. } => joined(&mut o.ar, tree, loops, at, MOST_OF_A_SIDE, &mut facts),
-                NodeKind::Root => {}
+                NodeKind::Root | NodeKind::Once(_) => {}
             }
             at = tree.nodes[at as usize].prev;
         }
@@ -1430,7 +1433,7 @@ fn all_said(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, deeper: usiz
                 NodeKind::Head(l) => Some(loops[l as usize].kept.len()),
                 NodeKind::Join { .. } if deeper == 0 => None,
                 NodeKind::Join { .. } => all_said(ar, tree, loops, at, deeper - 1, around),
-                NodeKind::Root => Some(0),
+                NodeKind::Root | NodeKind::Once(_) => Some(0),
             };
             here = here.zip(more).map(|(x, y)| x + y).filter(|n| *n <= MOST_OF_A_SIDE);
             at = tree.nodes[at as usize].prev;
@@ -1502,7 +1505,7 @@ fn joined_within(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: 
                 NodeKind::Fact(f) => list.push(f),
                 NodeKind::Head(l) => list.extend(&loops[l as usize].kept),
                 NodeKind::Join { .. } if deeper > 0 => joined_within(ar, tree, loops, id, limit, deeper - 1, around, &mut list),
-                NodeKind::Join { .. } | NodeKind::Root => {}
+                NodeKind::Join { .. } | NodeKind::Root | NodeKind::Once(_) => {}
             }
         }
         around.pop();

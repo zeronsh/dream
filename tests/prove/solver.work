@@ -3,7 +3,7 @@ a_constant_that_chooses 0
 a_field_kept_by_a_call_in_a_loop 1493
 a_lemma_as_the_whole_body 9838
 a_line_of_cells 4297
-a_match_of_many_arms_that_change_what_they_were_given 862408
+a_match_of_many_arms_that_change_what_they_were_given 2083
 a_place_held_between_two 5287
 a_variant_changed_on_another_path 4859
 arithmetic 5789
@@ -12,7 +12,7 @@ bits_add_up 34426
 bits_in_order 17529
 bounds_beside_many_variables 2564
 broken_ghosts 9421
-broken_invariants 155931
+broken_invariants 155991
 broken_lemmas 1026661
 broken_loops_without_contracts 188
 broken_promises_about_constants 1869
@@ -29,7 +29,7 @@ claims_that_name_functions_with_checks 314294
 closures_that_change 1522
 constant_parameters_of_other_types 0
 contracts_behind_addresses 1692
-design 92307
+design 89823
 elements_keep_their_range 2208169
 false 110146
 false_after_a_call_with_an_address 842
@@ -53,9 +53,9 @@ fields_of_constant_tables 121068
 functions_that_check_something 10161
 functions_with_loops_keep_their_word 204
 ghosts_with_invariants 14971
-hidden 16533
+hidden 16403
 induction 50589743
-invariants 27918
+invariants 28670
 jumps 2348
 large_statements 1393895
 laws 1831086
@@ -98,6 +98,7 @@ what_a_box_holds 3608
 what_a_caught_failure_brings_out 2863
 what_exists 5423
 what_exists_in_a_value 11619
+what_holds_at_the_end_of_every_arm_holds_behind_them 20851227
 what_one_arm_of_many_said_is_known_behind_them 537152
 words_of_a_map 104704
 writes_in_a_row 48759943
