@@ -19,6 +19,7 @@ enum Of {
     Programs(&'static [&'static str]),
     Files(&'static str),
     All(&'static str, &'static [&'static str]),
+    WithNamedClosures(&'static str, &'static [&'static str]),
 }
 use Of::*;
 
@@ -43,7 +44,10 @@ const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/th
 const HEAPS: &str = "tests/heaps/";
 const WHO_GIVES_BACK: [&str; 6] = ["std/alloc", "std/task", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"];
 
+const WHO_HANDS_ON: [&str; 3] = ["crates/borrow/", "crates/sema/", "crates/thir/"];
+
 const CHECKS: &[Check] = &[
+    Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.generated", tests: &["values_of_every_shape_arrive_whichever_way_they_are_handed_over", "words_put_together_and_taken_apart_keep_every_bit"], of: Below(&["crates/lower/src/abi", "crates/opt/src/ipo/", "crates/opt/src/simplify/", "crates/codegen/src/", "crates/fast/src/", "crates/wasm/src/"]), work: 30.0 },
@@ -89,7 +93,7 @@ const CHECKS: &[Check] = &[
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
     Check { program: "prove.lib", tests: &["testing::program::programs", "testing::program::proofs_take_no_more_work"], of: Programs(&["tests/prove/"]), work: 0.0 },
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
-    Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 32.0 },
+    Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 32.0 },
     Check { program: "dream.packages", tests: &["programs_mean_the_same_when_their_code_is_in_a_package"], of: Below(&["std/", "packages/", "crates/borrow/", "crates/lower/"]), work: 20.0 },
     Check { program: "dreamfuzz.campaigns", tests: &["programs_behave_the_same_everywhere"], of: Programs(&["tests/run/"]), work: 0.0 },
     Check { program: "dream.under_wine", tests: &["fast_programs_and_std_run_under_wine"], of: Programs(&["tests/run/", "tests/std/"]), work: 0.0 },
@@ -143,6 +147,11 @@ fn programs_in(reach: &Reach, folder: &str) -> BTreeSet<String> {
     there.filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.ends_with(".dream")).map(|f| format!("{folder}{f}")).collect()
 }
 
+fn names_a_closure(text: &str) -> bool {
+    let is_one = |line: &str| line.trim_start().strip_prefix("let ").and_then(|l| l.split_once(" = ")).is_some_and(|(_, value)| value.trim_start_matches("move ").starts_with('|'));
+    text.lines().any(|l| l.split(['{', ';']).any(is_one))
+}
+
 fn concerns(check: &Check, reach: &Reach) -> Option<BTreeSet<String>> {
     match check.of {
         Everything => Some(BTreeSet::new()),
@@ -150,6 +159,10 @@ fn concerns(check: &Check, reach: &Reach) -> Option<BTreeSet<String>> {
         Below(folders) => reach.changed.iter().any(|f| folders.iter().any(|d| f.starts_with(d))).then(BTreeSet::new),
         Files(folder) => Some(reach.changed.iter().filter(|f| f.starts_with(folder)).cloned().collect()).filter(|f: &BTreeSet<String>| !f.is_empty()),
         All(folder, after) => reach.changed.iter().any(|f| after.iter().any(|d| f.starts_with(d))).then(|| programs_in(reach, folder)),
+        WithNamedClosures(folder, after) => reach.changed.iter().any(|f| after.iter().any(|d| f.starts_with(d))).then(|| {
+            let is_one = |f: &String| std::fs::read_to_string(reach.root.join(f)).is_ok_and(|text| names_a_closure(&text));
+            programs_in(reach, folder).into_iter().filter(is_one).collect()
+        }),
         Programs(folders) => Some(programs_below(reach, folders)).filter(|p| !p.is_empty()),
     }
 }
@@ -215,7 +228,11 @@ pub fn forgotten(reach: &Reach) -> Vec<String> {
 }
 
 fn name_of(check: &Check) -> String {
-    let over = if let All(folder, _) = check.of { format!(" over {}", folder.trim_end_matches('/')) } else { String::new() };
+    let over = match check.of {
+        All(folder, _) => format!(" over {}", folder.trim_end_matches('/')),
+        WithNamedClosures(folder, _) => format!(" over closures with names in {}", folder.trim_end_matches('/')),
+        _ => String::new(),
+    };
     format!("{}/{}{over}", check.program, check.tests.first().unwrap_or(&""))
 }
 
@@ -235,7 +252,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
-        let work = if about.is_empty() || matches!(check.of, Files(_) | All(..)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
+        let work = if about.is_empty() || matches!(check.of, Files(_) | All(..) | WithNamedClosures(..)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
         all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, work });
     }
     let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
@@ -362,6 +379,17 @@ mod tests {
     fn what_goes_back_too_early_is_looked_for_before_the_time_is_over() {
         for file in ["crates/lower/src/scan.rs", "crates/borrow/src/regions.rs"] {
             assert!(names(&after(&[file]))[..3].contains(&"a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"), "{file}");
+        }
+    }
+
+    #[test]
+    fn programs_that_hand_closures_on_by_name_run_first_after_a_change_of_who_checks_them() {
+        assert!(["let f = move || { a() };", "{ let x = 1; let f = |n: usize| n; g(f) }"].iter().all(|t| names_a_closure(t)));
+        assert!(!["run(|n| n)", "let x = a | b", "let n = xs.map(|x| x)"].iter().any(|t| names_a_closure(t)));
+        for file in ["crates/sema/src/body/call.rs", "crates/borrow/src/flow.rs"] {
+            let reach = after(&[file]);
+            let (check, about) = &chosen(&reach)[0];
+            assert!(check.tests == ["programs_to_debug"] && about.len() > 80 && about.contains("tests/run/named_closures_look_at_what_a_turn_made.dream"), "{file}: {about:?}");
         }
     }
 
