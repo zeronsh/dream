@@ -45,6 +45,7 @@ mod sets;
 mod shared;
 mod shown;
 pub use flow::holds_callback;
+pub use outlive::runs_in_a_box;
 pub use shown::shown_by_std;
 mod silent;
 mod slices;

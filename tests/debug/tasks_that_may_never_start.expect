@@ -1,0 +1,13 @@
+$ check --leaks tasks_that_may_never_start.dream
+tasks_that_may_never_start.dream:9:44: warning W0526: the memory of this closure, a `closure in starts_a_name`, is not given back to the `Heap` before that ends
+tasks_that_may_never_start.dream:17:44: warning W0526: the memory of this closure, a `move fn()`, is not given back to the `Heap` before that ends
+2 warnings
+--- exit status 0
+$ test tasks_that_may_never_start.dream
+FAILED a name, never started
+  tasks_that_may_never_start.dream:7: 1 block made here and never given back, 13 bytes
+FAILED a job, never started
+  tasks_that_may_never_start.dream:15: 1 block made here and never given back, 13 bytes
+  tasks_that_may_never_start.dream:16: 1 block made here and never given back, 24 bytes
+3 passed, 2 failed
+--- exit status 1

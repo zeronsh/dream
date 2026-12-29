@@ -259,6 +259,9 @@ impl State {
     pub fn over_in(&self, d: &Delta, is_root: impl Fn(u32) -> bool, sets: &Sets) -> Vec<u32> {
         d.changes.iter().filter(|c| sets.get(c.now.done).iter().any(|d| is_root(*d))).map(|c| c.cell).collect()
     }
+    pub fn done_in<'s>(&self, d: &'s Delta, cell: u32, sets: &'s Sets) -> impl Iterator<Item = u32> + 's {
+        d.changes.iter().filter(move |c| c.cell == cell).flat_map(|c| sets.get(c.now.done).iter().copied())
+    }
     pub fn widen(&mut self, d: Delta, sets: &mut Sets) -> bool {
         let mut grew = false;
         for c in &d.changes {
