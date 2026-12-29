@@ -182,6 +182,7 @@ impl Fcx<'_> {
             let known = self.diags.len();
             self.mismatch(span, want, made);
             self.lead_to_its_silent_signature(d, wanted, &stated, known);
+            self.lead_to_the_one_that_fits(e, d, wanted, known);
             return Some(self.error(span));
         }
         if wanted.from.is_empty() && sig.from.iter().any(|o| !o.is_given_back()) {
@@ -191,6 +192,31 @@ impl Fcx<'_> {
             self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("{}, and callers only know what the type says: write it as `{whole}`", if stores { "it stores views in what it is given" } else { "it asks for texts and lists that are written in the program" })).label(def_span(self.cx, d), "defined here"));
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
+    }
+    pub fn lead_to_the_one_that_fits(&mut self, e: ast::ExprId, d: DefId, wanted: &FnTy, known: usize) {
+        let ast::ExprKind::Field(b, _) = self.ast.exprs[e].kind else { return };
+        if self.diags.len() == known || self.diags[known..].iter().any(|d| d.code != "E0200") {
+            return;
+        }
+        let (whole, of) = (self.ast.exprs[e].span, self.ast.exprs[b].span);
+        let (text, called) = (self.cx.sm.text(whole), self.cx.sm.text(of));
+        let Some(at) = called.find('<').filter(|_| called.ends_with('>')) else { return };
+        let sig = &self.cx.p.fns[&d];
+        let before = self.s.infer.snapshot();
+        let inst = self.fresh_args(&sig.generics);
+        let mut alike = |a: Ty, b: Ty| {
+            let [a, b] = [a, b].map(|t| if let TyKind::View(x) = self.s.infer.shallow(t).kind() { x } else { t });
+            self.s.infer.unify(a, b)
+        };
+        let fits = sig.params.len() == wanted.params.len() && sig.params.iter().zip(wanted.params).all(|(p, q)| alike(q.1, p.ty.subst(&inst))) && (wanted.ret.is_unit() || alike(wanted.ret, sig.ret.subst(&inst)));
+        self.s.infer.rollback(before);
+        if fits {
+            let (short, rest) = (&called[..at], &text[called.len()..]);
+            let note = format!("`{text}` is that of `{called}` only: `{short}{rest}`, without the arguments, is the one that is wanted here");
+            self.diags.truncate(known + 1);
+            let d = self.diags.pop().unwrap();
+            self.diags.push(d.note(note).replace(Span::new(of.lo + at as u32, of.hi), ""));
+        }
     }
     fn lead_to_its_silent_signature(&mut self, d: DefId, wanted: &FnTy, stated: &[Origin], known: usize) {
         let (ast::ItemKind::Fn(f), [_], true) = (self.cx.item(d).kind, &self.diags[known..], self.cx.package_of(d) == self.cx.package_of(self.owner)) else { return };

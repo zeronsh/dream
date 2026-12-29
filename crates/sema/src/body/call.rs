@@ -1151,7 +1151,15 @@ impl<'a> Fcx<'a> {
                 made
             }
             _ => match self.function_value(e) {
-                Some((f, inst)) => self.eta(f, inst, ft, span),
+                Some((f, inst)) => {
+                    let known = self.diags.len();
+                    let named = if let Value::Fn(d) = f { Some(d) } else { None };
+                    let made = self.eta(f, inst, ft, span);
+                    if let Some(d) = named {
+                        self.lead_to_the_one_that_fits(e, d, ft, known);
+                    }
+                    made
+                }
                 None => self.callback_value(e, ft, span),
             },
         };
