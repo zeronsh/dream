@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -368,6 +369,44 @@ static void push(Timer t) {
     for (; i && before(t, timers[(i - 1) / 2]); i = (i - 1) / 2) timers[i] = timers[(i - 1) / 2];
     timers[i] = t;
 }
+typedef struct { float at[4]; } Bounds;
+typedef struct { float at[6]; } Turn;
+typedef struct { Bounds seen; bool some; } MaybeBounds;
+static float least(float a, float b) { return a < b ? a : b; }
+static float most(float a, float b) { return a > b ? a : b; }
+__attribute__((noinline)) static Bounds placed(Turn t, Bounds b) {
+    const float *m = t.at;
+    float x = m[0] * b.at[0] + m[2] * b.at[1] + m[4], y = m[1] * b.at[0] + m[3] * b.at[1] + m[5];
+    float w = b.at[2] - b.at[0], h = b.at[3] - b.at[1];
+    float ax = m[0] * w, bx = m[2] * h, ay = m[1] * w, by = m[3] * h;
+    return (Bounds){{ x + least(ax, 0) + least(bx, 0), y + least(ay, 0) + least(by, 0), x + most(ax, 0) + most(bx, 0), y + most(ay, 0) + most(by, 0) }};
+}
+__attribute__((noinline)) static MaybeBounds common(Bounds a, Bounds b) {
+    Bounds r = {{ most(a.at[0], b.at[0]), most(a.at[1], b.at[1]), least(a.at[2], b.at[2]), least(a.at[3], b.at[3]) }};
+    return (MaybeBounds){ r, r.at[0] < r.at[2] && r.at[1] < r.at[3] };
+}
+static u64 boxes(void) {
+    size_t n = 20000;
+    u64 dice = 21, total = 0;
+    Bounds *all = malloc(n * sizeof *all);
+    for (size_t i = 0; i < n; i++) {
+        float x = (float)roll(&dice, 1000), y = (float)roll(&dice, 1000);
+        float right = x + (float)(roll(&dice, 100) + 1);
+        all[i] = (Bounds){{ x, y, right, y + (float)(roll(&dice, 100) + 1) }};
+    }
+    for (u64 round = 0; round < 200; round++) {
+        Turn turn = {{ 0.5f, 0.25f, -0.125f, 0.75f, (float)(round & 31), 2 }};
+        Bounds window = {{ 100, 100, 500, 500 + (float)round }};
+        double area = 0;
+        for (size_t i = 0; i < n; i++) {
+            MaybeBounds r = common(placed(turn, all[i]), window);
+            if (r.some) area += (double)(r.seen.at[2] - r.seen.at[0]) * (double)(r.seen.at[3] - r.seen.at[1]);
+        }
+        total += (u64)(area * 64) ^ round;
+    }
+    return total;
+}
+
 static void replace_first(Timer t) {
     size_t i = 0;
     for (;;) {
@@ -409,6 +448,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "entities")) sum = entities();
     else if (!strcmp(what, "parser")) sum = parser();
     else if (!strcmp(what, "stream")) sum = stream();
+    else if (!strcmp(what, "boxes")) sum = boxes();
     else sum = events();
     printf("%s %.3f ms\n", what, (now() - from) / 1e6);
     fprintf(stderr, "%lu\n", sum);

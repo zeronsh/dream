@@ -832,6 +832,34 @@ impl Simplifier<'_> {
         Some(self.un(UnOp::Bswap, x))
     }
 
+    fn part_of(&self, v: Value, from: u32, to: Type, budget: u32) -> Option<Value> {
+        let ty = self.f.ty(v);
+        if budget == 0 || ty.is_vector() || !ty.is_int() || to == Type::B1 {
+            return None;
+        }
+        if from == 0 && ty == to {
+            return Some(v);
+        }
+        let (w, n) = (ty.scalar_bits(), to.scalar_bits());
+        if from + n > w {
+            return None;
+        }
+        let wanted = mask(n) << from;
+        let by = |c: Value| self.k(c).map(|c| c as u32 & (w - 1));
+        match self.def(v) {
+            Inst::Bin(BinOp::Or, x, y) => {
+                let rest = |z: Value| !self.is_constant(z) && Fact::tracks(ty) && self.fact(z).possible() & wanted == 0;
+                let x = if rest(y) { x } else { Some(y).filter(|_| rest(x))? };
+                self.part_of(x, from, to, budget - 1)
+            }
+            Inst::Bin(BinOp::And, x, c) if self.k(c).is_some_and(|c| c & wanted == wanted) => self.part_of(x, from, to, budget - 1),
+            Inst::Bin(BinOp::Shl, x, c) => self.part_of(x, from.checked_sub(by(c)?)?, to, budget - 1),
+            Inst::Bin(BinOp::LShr, x, c) => self.part_of(x, from + by(c)?, to, budget - 1),
+            Inst::Cast(CastOp::Zext | CastOp::Trunc, _, x) => self.part_of(x, from, to, budget - 1),
+            _ => None,
+        }
+    }
+
     fn trace_bytes(&self, v: Value, from: u32, to: u32, len: u32, out: &mut [Option<(Value, u32)>; 8], budget: &mut u32) -> Option<()> {
         *budget = budget.checked_sub(1)?;
         let ty = self.f.ty(v);
@@ -1477,6 +1505,7 @@ impl Simplifier<'_> {
                     _ => None,
                 }
             }
+            Trunc if let Some(part) = self.part_of(a, 0, to, 8) => Some(part),
             Trunc => match inner {
                 Inst::Cast(Exact, _, x) => Some(self.cast(Trunc, to, x)),
                 Inst::Cast(p @ (Zext | Sext), _, x) => {

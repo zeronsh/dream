@@ -392,6 +392,44 @@ fn stream(from: &mut Instant) -> u64 {
     rows.total.wrapping_add(rows.fields * 1000).wrapping_add(rows.rows)
 }
 
+type Bounds = [f32; 4];
+
+#[inline(never)]
+fn placed(m: [f32; 6], b: Bounds) -> Bounds {
+    let (x, y, w, h) = (m[0] * b[0] + m[2] * b[1] + m[4], m[1] * b[0] + m[3] * b[1] + m[5], b[2] - b[0], b[3] - b[1]);
+    let (ax, bx, ay, by) = (m[0] * w, m[2] * h, m[1] * w, m[3] * h);
+    [x + ax.min(0.0) + bx.min(0.0), y + ay.min(0.0) + by.min(0.0), x + ax.max(0.0) + bx.max(0.0), y + ay.max(0.0) + by.max(0.0)]
+}
+
+#[inline(never)]
+fn common(a: Bounds, b: Bounds) -> Option<Bounds> {
+    let r = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    (r[0] < r[2] && r[1] < r[3]).then_some(r)
+}
+
+fn boxes() -> u64 {
+    let mut dice = Dice(21);
+    let all: Vec<Bounds> = (0..20_000)
+        .map(|_| {
+            let (x, y) = (dice.roll(1000) as f32, dice.roll(1000) as f32);
+            [x, y, x + (dice.roll(100) + 1) as f32, y + (dice.roll(100) + 1) as f32]
+        })
+        .collect();
+    let mut total = 0u64;
+    for round in 0..200u64 {
+        let turn = [0.5, 0.25, -0.125, 0.75, (round & 31) as f32, 2.0];
+        let window = [100.0, 100.0, 500.0, 500.0 + round as f32];
+        let mut area = 0.0;
+        for b in &all {
+            if let Some(r) = common(placed(turn, *b), window) {
+                area += (r[2] - r[0]) as f64 * (r[3] - r[1]) as f64;
+            }
+        }
+        total = total.wrapping_add((area * 64.0) as u64 ^ round);
+    }
+    total
+}
+
 fn events() -> u64 {
     let (mut timers, mut dice) = (BinaryHeap::new(), Dice(12));
     for id in 0..10_000u64 {
@@ -424,6 +462,7 @@ fn main() {
         "entities" => entities(),
         "parser" => parser(&mut from),
         "stream" => stream(&mut from),
+        "boxes" => boxes(),
         _ => events(),
     };
     println!("{what} {:.3} ms", from.elapsed().as_nanos() as f64 / 1e6);

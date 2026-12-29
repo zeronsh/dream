@@ -519,6 +519,7 @@ pub struct Param {
     pub flags: u8,
     pub align_log2: u8,
     pub deref: u32,
+    pub floats: u32,
 }
 impl Param {
     pub const NOALIAS: u8 = 1;
@@ -537,7 +538,16 @@ impl Param {
         if self.has(Param::ON_STACK) { 1 << self.align_log2 } else { 1 }
     }
     pub fn new(ty: Type) -> Param {
-        Param { ty, flags: 0, align_log2: 0, deref: 0 }
+        Param { ty, flags: 0, align_log2: 0, deref: 0, floats: 0 }
+    }
+    pub fn floats_of(all: impl Iterator<Item = (u32, Type)>) -> u32 {
+        all.fold(0, |set, (off, ty)| {
+            let (first, size) = if ty == Type::F64 { (16, 8) } else { (0, 4) };
+            set | if (ty == Type::F32 || ty == Type::F64) && off % size == 0 && off / size < 16 { 1 << (first + off / size) } else { 0 }
+        })
+    }
+    pub fn known_floats(self) -> impl Iterator<Item = (u32, Type)> {
+        (0..32).filter(move |k| self.floats >> k & 1 != 0).map(|k| if k < 16 { (4 * k, Type::F32) } else { (8 * (k - 16), Type::F64) })
     }
     #[inline]
     pub fn has(self, f: u8) -> bool {

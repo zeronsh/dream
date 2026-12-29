@@ -10,7 +10,7 @@ KITS = {
     "tails": ("living", ["map", "list", "alloc", "sleep", "list_prepared", "alloc_prepared"]),
     "change": ("living", ["change"]),
     "tasks": ("tasks", ["thread_start", "spawn_and_wait", "a_thousand_tasks", "channel", "channel_of_threads", "lock_alone", "lock_crowd", "spread_small", "spread_big", "spread_uneven"]),
-    "patterns": ("patterns", ["interpreter", "callbacks", "shapes", "tree", "arena", "collector", "entities", "parser", "stream", "events"]),
+    "patterns": ("patterns", ["interpreter", "callbacks", "shapes", "tree", "arena", "collector", "entities", "parser", "stream", "events", "boxes"]),
     "library": ("library", [
         "lines", "count_words", "find", "utf8", "lower", "replace", "read_ints", "write_ints", "read_floats", "write_floats",
         "gunzip", "unzstd", "gzip", "zstd", "crc32", "sha256", "hash", "to_base64", "from_base64",

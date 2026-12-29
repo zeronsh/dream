@@ -457,6 +457,52 @@ fn events() -> u64 {
     sum + count
 }
 
+@inline(never)
+fn placed(m: [f32; 6], b: [f32; 4]) -> [f32; 4] {
+    let x = m[0] * b[0] + m[2] * b[1] + m[4]
+    let y = m[1] * b[0] + m[3] * b[1] + m[5]
+    let w = b[2] - b[0]
+    let h = b[3] - b[1]
+    let ax = m[0] * w
+    let bx = m[2] * h
+    let ay = m[1] * w
+    let by = m[3] * h
+    [x + std.num.min(ax, 0.0) + std.num.min(bx, 0.0), y + std.num.min(ay, 0.0) + std.num.min(by, 0.0), x + std.num.max(ax, 0.0) + std.num.max(bx, 0.0), y + std.num.max(ay, 0.0) + std.num.max(by, 0.0)]
+}
+
+@inline(never)
+fn common(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let r = [std.num.max(a[0], b[0]), std.num.max(a[1], b[1]), std.num.min(a[2], b[2]), std.num.min(a[3], b[3])]
+    if r[0] < r[2] && r[1] < r[3] { .Some(r) } else { .None }
+}
+
+@overflow(wrap)
+fn boxes() -> u64 {
+    let dice = Dice { state: 21 }
+    let all: Vec<[f32; 4]> = Vec.with_capacity(20000)
+    for _ in 0..20000u64 {
+        let x = dice.roll(1000).to_f32()
+        let y = dice.roll(1000).to_f32()
+        let w = (dice.roll(100) + 1).to_f32()
+        let h = (dice.roll(100) + 1).to_f32()
+        all.push([x, y, x + w, y + h])
+    }
+    let total: u64 = 0
+    for round in 0..200u64 {
+        let turn: [f32; 6] = [0.5, 0.25, -0.125, 0.75, (round & 31).to_f32(), 2.0]
+        let window: [f32; 4] = [100.0, 100.0, 500.0, 500.0 + round.to_f32()]
+        let area: f64 = 0.0
+        for b in all {
+            match common(placed(turn, b), window) {
+                .Some(r) => { area += (r[2] - r[0]).to_f64() * (r[3] - r[1]).to_f64() }
+                .None => {}
+            }
+        }
+        total += (area * 64.0).to_u64() ^ round
+    }
+    total
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     let what = if args.len() == 0 { "" } else { args[0] }
@@ -470,6 +516,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         else if what == "entities" { entities() }
         else if what == "parser" { parser(mut from) }
         else if what == "stream" { stream(mut from) }
+        else if what == "boxes" { boxes() }
         else { events() }
     let millis = (std.perf.now_ns() - from).to_f64() / 1000000.0
     try { std.sys.Stdio.write_out("$what $millis ms\n")? } catch { std.sys.IoError { .. } => {} }

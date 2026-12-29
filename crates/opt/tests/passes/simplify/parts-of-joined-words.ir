@@ -1,0 +1,69 @@
+func @two_floats(v0: f32, v1: f32) -> f32, f32 {
+b0:
+  v2 = bitcast.i32 v0
+  v3 = bitcast.i32 v1
+  v4 = zext.i64 v2
+  v5 = zext.i64 v3
+  v6 = iconst.i64 32
+  v7 = shl v5, v6
+  v8 = or v4, v7
+  v9 = trunc.i32 v8
+  v10 = lshr v8, v6
+  v11 = trunc.i32 v10
+  v12 = bitcast.f32 v9
+  v13 = bitcast.f32 v11
+  ret v12, v13
+}
+func @a_byte_of_three(v0: i8, v1: i8, v2: i16) -> i8, i8, i16 {
+b0:
+  v3 = zext.i32 v0
+  v4 = zext.i32 v1
+  v5 = zext.i32 v2
+  v6 = iconst.i32 8
+  v7 = iconst.i32 16
+  v8 = shl v4, v6
+  v9 = shl v5, v7
+  v10 = or v3, v8
+  v11 = or v10, v9
+  v12 = trunc.i8 v11
+  v13 = lshr v11, v6
+  v14 = trunc.i8 v13
+  v15 = lshr v11, v7
+  v16 = trunc.i16 v15
+  ret v12, v14, v16
+}
+func @overlapping(v0: i32, v1: i32) -> i32, i32 {
+b0:
+  v2 = zext.i64 v0
+  v3 = zext.i64 v1
+  v4 = iconst.i64 24
+  v5 = shl v3, v4
+  v6 = or v2, v5
+  v7 = trunc.i32 v6
+  v8 = iconst.i64 32
+  v9 = lshr v6, v8
+  v10 = trunc.i32 v9
+  ret v7, v10
+}
+func @across_the_border(v0: i32, v1: i32) -> i16 {
+b0:
+  v2 = zext.i64 v0
+  v3 = zext.i64 v1
+  v4 = iconst.i64 32
+  v5 = shl v3, v4
+  v6 = or v2, v5
+  v7 = iconst.i64 24
+  v8 = lshr v6, v7
+  v9 = trunc.i16 v8
+  ret v9
+}
+func @cleared(v0: i64, v1: i64) -> i8, i16 {
+b0:
+  v2 = iconst.i64 65280
+  v3 = and v0, v2
+  v4 = iconst.i64 8
+  v5 = lshr v3, v4
+  v6 = trunc.i8 v5
+  v7 = trunc.i16 v3
+  ret v6, v7
+}

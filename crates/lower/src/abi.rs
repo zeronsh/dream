@@ -1,5 +1,5 @@
 use crate::cx::{Cx, InstKey, Part};
-use crate::layout::{FieldLay, Kind, Lay, Layout};
+use crate::layout::{FieldLay, Kind, Lay, Layout, MAX_COMPS, Tag};
 use dream_ir::{Conv, FuncAttrs, Inline, Param, Sig, Type};
 use dream_obj::Os;
 use dream_thir::*;
@@ -8,6 +8,7 @@ pub const MAX_REGS: usize = 8;
 const MAX_IN_OUT: usize = 4;
 const MAX_WHOLE: u64 = 16;
 const MAX_WORDS: usize = 3;
+const MAX_IN_FLOATS: u64 = 8 * MAX_COMPS as u64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pass {
@@ -63,16 +64,80 @@ fn holds_pointers(l: Lay) -> bool {
         Kind::Array { elem, .. } => holds_pointers(elem),
     }
 }
-fn words(l: Lay) -> Vec<Word> {
-    let mut words = vec![];
-    if l.ssa || l.lazy() || l.dead || l.size > MAX_WHOLE || l.size.count_ones() as usize > MAX_WORDS || holds_pointers(l) {
-        return words;
+fn leaves(l: Lay, at: u32, out: &mut Vec<Word>) {
+    if l.size == 0 {
+        return;
     }
+    if l.ssa {
+        out.extend(l.comps.iter().map(|c| Word { off: at + c.off, ty: c.ty }));
+        return;
+    }
+    match &l.kind {
+        Kind::Scalar => {}
+        Kind::Struct(fields) => fields.iter().for_each(|f| leaves(f.lay, at + f.off, out)),
+        Kind::Array { elem, count } => (0..*count as u32).for_each(|k| leaves(elem, at + k * elem.size as u32, out)),
+        Kind::Enum { tag, variants } => {
+            match *tag {
+                Tag::None { .. } => {}
+                Tag::Direct { ty } => out.push(Word { off: at, ty }),
+                Tag::Niche { ty, off, .. } => out.push(Word { off: at + off, ty }),
+            }
+            variants.iter().filter(|v| !v.absent).flat_map(|v| &v.fields).for_each(|f| leaves(f.lay, at + f.off, out));
+        }
+    }
+}
+fn floats_alone(parts: &[Word]) -> Vec<Word> {
+    let end = |w: &Word| w.off + w.ty.bytes();
+    let alone = |w: &Word| w.ty.is_float() && !w.ty.is_vector() && parts.iter().all(|x| x == w || x.off >= end(w) || end(x) <= w.off);
+    let mut floats: Vec<Word> = parts.iter().filter(|w| alone(w)).copied().collect();
+    floats.sort_by_key(|w| w.off);
+    floats.dedup();
+    floats
+}
+fn floats_in_memory(l: Lay) -> u32 {
+    if l.lazy() || l.size > MAX_IN_FLOATS {
+        return 0;
+    }
+    let mut parts = vec![];
+    leaves(l, 0, &mut parts);
+    Param::floats_of(floats_alone(&parts).iter().map(|w| (w.off, w.ty)))
+}
+fn words(l: Lay) -> Vec<Word> {
+    if l.ssa || l.lazy() || l.dead || l.size > MAX_IN_FLOATS || holds_pointers(l) {
+        return vec![];
+    }
+    let mut parts = vec![];
+    leaves(l, 0, &mut parts);
+    let floats = floats_alone(&parts);
+    let size = l.size as u32;
+    if (1..=MAX_COMPS).contains(&floats.len()) {
+        let words = around(&floats, &parts, size);
+        if words.len() <= MAX_COMPS {
+            return words;
+        }
+    }
+    if l.size > MAX_WHOLE || size.count_ones() as usize > MAX_WORDS { vec![] } else { around(&[], &parts, size) }
+}
+fn around(floats: &[Word], parts: &[Word], size: u32) -> Vec<Word> {
+    let holds = |from: u32, to: u32| parts.iter().any(|p| p.off < to && from < p.off + p.ty.bytes());
+    let mut words = vec![];
     let mut off = 0;
-    while off < l.size as u32 {
-        let ty = Type::int_of_bytes(1 << (l.size as u32 - off).ilog2().min(3));
-        words.push(Word { off, ty });
-        off += ty.bytes();
+    let mut floats = floats.iter().peekable();
+    while off < size {
+        let word = match floats.next_if(|f| f.off == off) {
+            Some(f) => *f,
+            None => {
+                let room = floats.peek().map_or(size, |f| f.off) - off;
+                let most = room.ilog2().min(off.trailing_zeros()).min(3);
+                let is_enough = |k: &u32| !holds(off + (1 << k), off + (1 << most));
+                Word { off, ty: Type::int_of_bytes(1 << (0..most).find(is_enough).unwrap_or(most)) }
+            }
+        };
+        let end = off + word.ty.bytes();
+        if holds(off, end) {
+            words.push(word);
+        }
+        off = end;
     }
     words
 }
@@ -135,7 +200,8 @@ fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Wo
     };
     let count = |l: Lay| if l.ssa { classes(l) } else { (0, 0) };
     let (r, e) = (count(ret), errs.map_or((0, 0), count));
-    let mut used = ((r.0 + ret_words.len()).max(e.0), r.1.max(e.1));
+    let in_floats = ret_words.iter().filter(|w| w.ty.is_float()).count();
+    let mut used = ((r.0 + ret_words.len() - in_floats).max(e.0), (r.1 + in_floats).max(e.1));
     let mut outs = vec![];
     let mut params = vec![];
     for &(mode, ty, role) in s.params {
@@ -171,7 +237,7 @@ fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Wo
                 Mode::Mut if ty.has(flags::OPAQUE) => 0,
                 _ => Param::NOALIAS,
             };
-            sig.params.push(Param { flags: known | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(cx.pointer()) });
+            sig.params.push(Param { flags: known | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, floats: floats_in_memory(lay), ..Param::new(cx.pointer()) });
         } else {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);

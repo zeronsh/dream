@@ -1,0 +1,57 @@
+struct Turn { m: [f32; 4], to: [f32; 2] }
+struct Held { box: [f32; 4], layer: u32 }
+struct Mark { near: f64, at: [f32; 2], kind: u8 }
+
+@noinline
+fn four(x: f32, y: f32) -> [f32; 4] { [x + 1.0, y + 1.0, x * y, x - y] }
+
+@noinline
+fn wide(x: f64, y: f64) -> [f64; 3] { [x + y, x - y, x * y] }
+
+@noinline
+fn pair(x: f32, y: f32) -> ([f32; 2], f64) { ([x - y, y - x], (x * y) as f64) }
+
+@noinline
+fn held(x: f32, layer: u32) -> Held {
+    Held { box: [x, x + 1.0, x + 2.0, x + 3.0], layer: layer +% 1 }
+}
+
+@noinline
+fn mark(x: f32, k: u8) -> Mark { Mark { near: x as f64, at: [x + 0.5, x - 0.5], kind: k ^ 1 } }
+
+@noinline
+fn both(a: [f32; 4], b: [f32; 4]) -> [f32; 4]? {
+    let r = [max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])]
+    if r[0] < r[2] && r[1] < r[3] { Some(r) } else { None }
+}
+
+@noinline
+fn stored(mut all: [[f32; 4]], i: usize, v: [f32; 4]) { all[i & 3] = v }
+
+@inline
+fn map(t: Turn, x: f32, y: f32) -> [f32; 2] {
+    [t.m[0] * x + t.m[2] * y + t.to[0], t.m[1] * x + t.m[3] * y + t.to[1]]
+}
+
+@noinline
+fn around(t: Turn, x: f32, y: f32) -> f32 {
+    let a = map(t, x, y)
+    let b = map(t, x + 1.0, y)
+    min(a[0], b[0]) + max(a[1], b[1])
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as f32
+    let t = Turn { m: [0.5, 0.25, 0.125, 0.75], to: [n, 2.0] }
+    let r = four(n, 3.0)
+    Out.println("{r:?} {four(r[2], n):?} {wide(n as f64, 5.0):?} {pair(n, 9.0):?}")
+    let h = held(n, 7)
+    let m = mark(n, 6)
+    Out.println("{h.box:?} {h.layer} {m.near} {m.at:?} {m.kind}")
+    Out.println("{both(r, [0.0, 0.0, n + 8.0, 9.0]):?} {both(h.box, [0.0, 2.5, 9.0, 9.0]):?} {around(t, n, 4.0)}")
+    var all = [[0.0f32; 4]; 4]
+    for i in 0..args.len + 6 { stored(mut all, i, [n, i as f32, n * 2.0, n - 3.0]) }
+    Out.println("{all:?}")
+}

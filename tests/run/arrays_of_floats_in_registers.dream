@@ -1,0 +1,227 @@
+type Four = [f32; 4]
+struct Held { small: u8, box: Four, layer: u16 }
+struct Mixed { at: [f32; 2], count: u32, near: f64, sure: bool }
+struct Row { cells: [[f32; 2]; 2], end: f64 }
+struct Seven { m: [f32; 7] }
+struct Lane { n: u8, x: f32 }
+struct Lanes { all: [Lane; 3] }
+struct Empty { m: [f32; 0], k: f32 }
+
+enum Figure {
+    Nothing
+    Dot([f32; 2])
+    Box(Four)
+    Named(u32, [f32; 2])
+    Wide(f64, f64)
+    Raw([u8; 12])
+}
+
+enum Near { At([f64; 2]), Off(f64), Lost }
+
+@noinline
+fn number(bits: u32) -> f32 { f32.from_bits(bits) }
+
+@noinline
+fn four(a: u32, b: u32) -> Four { [number(a), number(b), number(a ^ b), number(a +% b)] }
+
+@noinline
+fn turned(a: Four) -> Four { [a[3], a[2], a[1], a[0]] }
+
+@noinline
+fn held(a: Four, k: u16) -> Held { Held { small: k as u8, box: turned(a), layer: k *% 257 } }
+
+@noinline
+fn mixed(a: [f32; 2], k: u32) -> Mixed {
+    Mixed { at: [a[1], a[0]], count: k *% 3, near: k as f64 / 4.0, sure: k & 1 == 1 }
+}
+
+@noinline
+fn row(m: Mixed) -> Row { Row { cells: [m.at, [m.at[1], m.count as f32]], end: m.near * 2.0 } }
+
+@noinline
+fn seven(a: Four) -> Seven { Seven { m: [a[0], a[1], a[2], a[3], a[2], a[1], a[0]] } }
+
+@noinline
+fn lanes(a: Four) -> Lanes {
+    Lanes { all: [Lane { n: 1, x: a[0] }, Lane { n: 2, x: a[1] }, Lane { n: 3, x: a[2] }] }
+}
+
+@noinline
+fn empty(k: f32) -> Empty { Empty { m: [], k } }
+
+@noinline
+fn figure(k: u32, a: Four) -> Figure {
+    match k % 6 {
+        0 => Nothing
+        1 => Dot([a[0], a[1]])
+        2 => Box(a)
+        3 => Named(k *% 0x01010101, [a[2], a[3]])
+        4 => Wide(k as f64, a[1] as f64)
+        _ => Raw([k as u8; 12])
+    }
+}
+
+@noinline
+fn near(k: u32) -> Near {
+    match k % 3 {
+        0 => At([k as f64, -0.0])
+        1 => Off(k as f64 + 0.5)
+        _ => Lost
+    }
+}
+
+@noinline
+fn some(a: Four, sure: bool) -> Four? { if sure { Some(a) } else { None } }
+
+@noinline
+fn deep(a: Four, k: u32) -> Four?? {
+    match k {
+        0 => None
+        1 => Some(None)
+        _ => Some(Some(a))
+    }
+}
+
+struct Wrong { at: [f32; 2], code: u32 }
+
+@noinline
+fn tried(a: Four, k: u32) -> Four
+    fails Wrong
+{
+    if k & 1 == 1 { fail Wrong { at: [a[1], a[2]], code: k } }
+    turned(a)
+}
+
+trait Shape {
+    fn bounds(self) -> Four
+    fn moved(self, by: [f32; 2]) -> Four?
+}
+
+struct Dotted { at: [f32; 2] }
+struct Ring { at: Four, wide: f32 }
+
+impl Shape for Dotted {
+    @noinline
+    fn bounds(self) -> Four { [self.at[0], self.at[1], self.at[0], self.at[1]] }
+
+    @noinline
+    fn moved(self, by: [f32; 2]) -> Four? { None }
+}
+
+impl Shape for Ring {
+    @noinline
+    fn bounds(self) -> Four {
+        [
+            self.at[0] - self.wide,
+            self.at[1] - self.wide,
+            self.at[2] + self.wide,
+            self.at[3] + self.wide
+        ]
+    }
+
+    @noinline
+    fn moved(self, by: [f32; 2]) -> Four? {
+        Some([self.at[0] + by[0], self.at[1] + by[1], self.at[2] + by[0], self.at[3] + by[1]])
+    }
+}
+
+@noinline
+fn far(shapes: [Box<any Shape>]) -> Four {
+    var r = [9.0, 9.0, -9.0, -9.0]
+    for s in shapes {
+        let b = s.bounds()
+        r = [min(r[0], b[0]), min(r[1], b[1]), max(r[2], b[2]), max(r[3], b[3])]
+        if s.moved([0.5, 0.25]) is Some(m) { r[2] = max(r[2], m[2] * 2.0) }
+    }
+    r
+}
+
+@noinline
+fn grown(mut a: Four, by: [f32; 2]) {
+    a[0] += by[0]
+    a[3] *= by[1]
+}
+
+@noinline
+fn walked(k: usize, a: Four, b: Four) -> Four {
+    if k == 0 { return a }
+    walked(k - 1, b, [a[1], a[2], a[3], a[0]])
+}
+
+@noinline
+fn applied(f: fn([f64; 3]) -> [f64; 3], x: f64) -> [f64; 3] { f(f([x, x + 1.0, x * 2.0])) }
+
+@noinline
+fn picked(a: Four, k: usize) -> f32 { a[k & 3] }
+
+@noinline
+fn kept(mut all: Vec<Four>, a: Four)
+    needs Alloc
+{
+    all.push(a)
+}
+
+fn bits(xs: [f32]) -> String
+    needs Alloc
+{
+    var s: String = ""
+    for x in xs { s.push_str("{x.to_bits():x} ") }
+    s
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let one = args.len as f32
+    let odd = four(0x7fa00001, 0xffc12345)
+    Out.println("{bits(odd)}{bits(turned(odd))}")
+    let h = held(odd, 700)
+    Out.println("{h.small} {bits(h.box)}{h.layer}")
+    let m = mixed([one, -0.0], 7)
+    let r = row(m)
+    Out.println("{m.at:?} {m.count} {m.near} {m.sure} {r.cells:?} {r.end}")
+    let a = [one, one + 1.0, one + 2.0, one + 3.0]
+    Out.println("{seven(a).m:?} {empty(one).k} {empty(one).m.len}")
+    for l in lanes(a).all { Out.println("{l.n} {l.x}") }
+    for k in 0..12u32 {
+        match figure(k, a) {
+            Nothing => Out.println("nothing")
+            Dot(d) => Out.println("dot {d:?}")
+            Box(b) => Out.println("box {b:?}")
+            Named(n, d) => Out.println("named {n:x} {d:?}")
+            Wide(x, y) => Out.println("wide {x} {y}")
+            Raw(b) => Out.println("raw {b:?}")
+        }
+    }
+    for k in 0..4u32 {
+        match near(k) {
+            At(p) => Out.println("at {p:?}")
+            Off(x) => Out.println("off {x}")
+            Lost => Out.println("lost")
+        }
+    }
+    Out.println("{some(a, true):?} {some(a, false):?}")
+    for k in 0..3u32 { Out.println("{deep(a, k):?}") }
+    for k in 0..2u32 {
+        let t = tried(a, k) catch {
+            Wrong { at, code } => { Out.println("wrong {at:?} {code}"); continue }
+        }
+        Out.println("{t:?}")
+    }
+    let shapes: Vec<Box<any Shape>> = [
+        Box.new(Dotted { at: [one, 12.0] }),
+        Box.new(Ring { at: a, wide: 0.5 }),
+        Box.new(Dotted { at: [-3.0, one] })
+    ]
+    Out.println("{far(shapes):?}")
+    var g = a
+    grown(mut g, [10.0, 0.5])
+    grown(mut g, [g[3], g[0]])
+    Out.println("{g:?} {walked(7, a, g):?} {picked(g, 3)} {picked(g, 4)}")
+    let k = one as f64
+    Out.println("{applied(|v| [v[2], v[0] + k, v[1]], 3.0):?}")
+    var all: Vec<Four> = []
+    kept(mut all, a)
+    kept(mut all, turned(a))
+    Out.println("{all:?}")
+}

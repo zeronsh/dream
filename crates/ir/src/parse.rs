@@ -311,6 +311,9 @@ impl P {
                 } else if self.eat_id("deref") {
                     p.deref = self.int()? as u32;
                     0
+                } else if self.eat_id("floats") {
+                    p.floats = self.int()? as u32;
+                    0
                 } else if self.eat_id("align") {
                     p.align_log2 = self.align()?;
                     0

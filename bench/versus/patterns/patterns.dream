@@ -492,6 +492,56 @@ fn stream(mut from: Instant) -> u64
     rows.total +% rows.fields *% 1000 +% rows.rows
 }
 
+type Bounds = [f32; 4]
+
+@noinline
+fn placed(m: [f32; 6], b: Bounds) -> Bounds {
+    let (x, y, w, h) = (
+        m[0] * b[0] + m[2] * b[1] + m[4],
+        m[1] * b[0] + m[3] * b[1] + m[5],
+        b[2] - b[0],
+        b[3] - b[1]
+    )
+    let (ax, bx, ay, by) = (m[0] * w, m[2] * h, m[1] * w, m[3] * h)
+    [
+        x + min(ax, 0.0) + min(bx, 0.0),
+        y + min(ay, 0.0) + min(by, 0.0),
+        x + max(ax, 0.0) + max(bx, 0.0),
+        y + max(ay, 0.0) + max(by, 0.0)
+    ]
+}
+
+@noinline
+fn common(a: Bounds, b: Bounds) -> Bounds? {
+    let r = [max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])]
+    if r[0] < r[2] && r[1] < r[3] { Some(r) } else { None }
+}
+
+fn boxes() -> u64
+    needs Alloc
+{
+    var dice = Dice { state: 21 }
+    let all: Vec<Bounds> = (0..20_000)
+        .map(|_| {
+            let (x, y) = (dice.roll(1000) as f32, dice.roll(1000) as f32)
+            [x, y, x + (dice.roll(100) + 1) as f32, y + (dice.roll(100) + 1) as f32]
+        })
+        .collect()
+    var total = 0u64
+    for round in 0..200u64 {
+        let turn = [0.5, 0.25, -0.125, 0.75, (round & 31) as f32, 2.0]
+        let window = [100.0, 100.0, 500.0, 500.0 + round as f32]
+        var area = 0.0
+        for b in all {
+            if common(placed(turn, b), window) is Some(r) {
+                area += (r[2] - r[0]) as f64 * (r[3] - r[1]) as f64
+            }
+        }
+        total +%= (area * 64.0) as u64 ^ round
+    }
+    total
+}
+
 @derive(Eq, Ord)
 struct Timer { at: u64, id: u64 }
 
@@ -531,6 +581,7 @@ fn main(args: [str])
         "entities" => entities()
         "parser" => parser(mut from)
         "stream" => stream(mut from)
+        "boxes" => boxes()
         _ => events()
     }
     Out.println("{what} {Clock.now().since(from).nanos as f64 / 1e6:.3} ms")

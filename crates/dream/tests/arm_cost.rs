@@ -10,7 +10,8 @@ use emulated::instructions;
 use std::path::Path;
 use std::process::Command;
 
-const BUDGETS: [(&str, &str, u64); 20] = [
+const BUDGETS: [(&str, &str, u64); 21] = [
+    ("../../crates/dream/tests/data/arrays_of_floats", "2000", 104_000),
     ("binary_trees", "10", 4_300_000),
     ("crc32", "200000", 879_000),
     ("dijkstra", "1000", 1_657_000),
@@ -37,7 +38,7 @@ fn build(name: &str) -> std::path::PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("arm-cost");
     std::fs::create_dir_all(&dir).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../bench/programs/{name}.dream"));
-    let program = dir.join(name);
+    let program = dir.join(source.file_stem().unwrap());
     let args = ["build", "--release", "--no-cache", "--target=aarch64-linux", "--cpu=cortex-a76", "-o"];
     let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(&program).arg(source).output().unwrap();
     assert!(built.status.success(), "{name} does not compile\n{}", String::from_utf8_lossy(&built.stderr));

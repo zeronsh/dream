@@ -1,0 +1,93 @@
+struct Four { a: f32, b: f32, c: f32, d: f32 }
+struct Two { x: f64, y: f64 }
+struct Turn { m: [f32; 4], to: [f32; 2] }
+struct Parts { a: f32, b: f32, c: f32, d: f32, x: f32, y: f32 }
+struct Point { x: f32, y: f32 }
+
+@noinline
+fn four(x: f32, y: f32) -> [f32; 4] { [x + 1.0, y + 1.0, x * y, x - y] }
+
+@noinline
+fn four_apart(x: f32, y: f32) -> Four { Four { a: x + 1.0, b: y + 1.0, c: x * y, d: x - y } }
+
+fn four_as_result_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var sum = k as f32
+    for x in xs {
+        let r = four(x as f32, sum)
+        sum = (r[0] - r[1] + r[2] * 0.001 + r[3]) * 0.1
+    }
+    sum as i64
+}
+
+fn four_as_result_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var sum = k as f32
+    for x in xs {
+        let r = four_apart(x as f32, sum)
+        sum = (r.a - r.b + r.c * 0.001 + r.d) * 0.1
+    }
+    sum as i64
+}
+
+@inline
+fn map(t: Turn, x: f32, y: f32) -> [f32; 2] {
+    [t.m[0] * x + t.m[2] * y + t.to[0], t.m[1] * x + t.m[3] * y + t.to[1]]
+}
+
+@inline
+fn map_apart(t: Parts, x: f32, y: f32) -> Point {
+    Point { x: t.a * x + t.c * y + t.x, y: t.b * x + t.d * y + t.y }
+}
+
+@noinline
+fn around(t: Turn, x: f32, y: f32) -> f32 {
+    let a = map(t, x, y)
+    let b = map(t, x + 1.0, y)
+    min(a[0], b[0]) + max(a[1], b[1])
+}
+
+@noinline
+fn around_apart(t: Parts, x: f32, y: f32) -> f32 {
+    let a = map_apart(t, x, y)
+    let b = map_apart(t, x + 1.0, y)
+    min(a.x, b.x) + max(a.y, b.y)
+}
+
+fn two_inside_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    let t = Turn { m: [0.5, 0.25, k as f32, 0.75], to: [1.0, 2.0] }
+    var sum = 0f32
+    for x in xs { sum = around(t, x as f32, sum) * 0.01 }
+    sum as i64
+}
+
+fn two_inside_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    let t = Parts { a: 0.5, b: 0.25, c: k as f32, d: 0.75, x: 1.0, y: 2.0 }
+    var sum = 0f32
+    for x in xs { sum = around_apart(t, x as f32, sum) * 0.01 }
+    sum as i64
+}
+
+@noinline
+fn grown(a: [f64; 2], k: f64) -> [f64; 2]? {
+    if a[0] > 1e9 { None } else { Some([a[0] + k, a[1] * k]) }
+}
+
+@noinline
+fn grown_apart(a: Two, k: f64) -> Two? {
+    if a.x > 1e9 { None } else { Some(Two { x: a.x + k, y: a.y * k }) }
+}
+
+fn some_or_none_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var sum = 0.0
+    for x in xs {
+        if grown([sum, x as f64], 0.5) is Some(r) { sum = r[0] - r[1] }
+    }
+    sum as i64 ^ k
+}
+
+fn some_or_none_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var sum = 0.0
+    for x in xs {
+        if grown_apart(Two { x: sum, y: x as f64 }, 0.5) is Some(r) { sum = r.x - r.y }
+    }
+    sum as i64 ^ k
+}
