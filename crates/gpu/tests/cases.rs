@@ -2253,3 +2253,48 @@ fn what_is_left_of_a_float_past_its_whole_part_is_at_most_one() {
     let made = in_text_for_the_web(&of_a_float(ODD_FLOATS[0], rest), Way::Optimized);
     assert!(!made.contains("word(") && !made.contains("2147483648.0f"), "{made}");
 }
+
+#[test]
+fn a_place_that_is_counted_in_an_outer_loop_stays_a_word() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = iconst.i64 2
+  v3 = iconst.i64 1
+  v6 = iconst.i64 0
+  jump b1(v6)
+b1(v7: i64):
+  v8 = iconst.i64 1
+  jump b2(v8)
+b2(v9: i64):
+  v10 = cmp.ult v9, v1
+  br v10, b3, b7
+b3:
+  v11 = addr v0 + v7 * 4 + 0
+  v12 = load.f32 v11 + 0 align 4
+  jump b4(v9)
+b4(v13: i64):
+  v14 = cmp.ult v13, v2
+  br v14, b5, b6
+b5:
+  v15 = iconst.i64 1
+  v16 = add v13, v15
+  jump b4(v16)
+b6:
+  v17 = cmp.ult v7, v3
+  check.bounds v17
+  store v12, v0 + 0 align 4
+  v18 = iconst.i64 1
+  v19 = add v9, v18
+  jump b2(v19)
+b7:
+  v20 = fconst.f32 0x0 ; 0
+  v21 = addr v0 + v7 * 4 + 0
+  store v20, v21 + 0 align 4
+  v22 = iconst.i64 1
+  jump b1(v22)
+}
+",
+    );
+}

@@ -49,7 +49,7 @@ async function run(code, groups, given, inputs) {
   const stores = inputs.map(text => buffer(bytes(text), GPUBufferUsage.STORAGE))
   const is_used = binding => binding === 2 ? /fn main[^]*\\btrouble\\b/.test(code) : code.split(new RegExp("\\\\bb" + binding + "\\\\b")).length > 2
   stores.forEach((buffer, binding) => { if (code.includes("@binding(" + binding + ")") && is_used(binding)) entries.push({ binding, resource: { buffer } }) })
-  if (given) entries.push({ binding: 3, resource: { buffer: buffer(bytes(given), GPUBufferUsage.UNIFORM) } })
+  if (given && code.split(/\\bg\\b/).length > 2) entries.push({ binding: 3, resource: { buffer: buffer(bytes(given), GPUBufferUsage.UNIFORM) } })
   const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
   const encoder = device.createCommandEncoder()
   const pass = encoder.beginComputePass()

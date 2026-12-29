@@ -1,7 +1,7 @@
 use dream_base::{FxHashMap, FxHashSet, List};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::entries::zero;
-use dream_ir::{Block, Builder, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
+use dream_ir::{Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
 
 const NESTS: u32 = 3;
 
@@ -55,14 +55,18 @@ fn made_again(f: &mut Function, v: Value, by: Block, before: Option<InstId>) -> 
     f.insts[own].first
 }
 
+fn is_no_word(ty: Type) -> bool {
+    ty.is_ptr() || ty == Type::I64
+}
+
 fn may_be_made_again(f: &Function, v: Value) -> bool {
-    f.def_inst(v).is_some_and(|op| op.is_const() || matches!(op, Inst::Addr { .. }))
+    f.def_inst(v).is_some_and(|op| op.is_const() || matches!(op, Inst::Addr { .. } | Inst::Cast(CastOp::Zext, Type::I64, _)))
 }
 
 fn places_where_they_are_used(f: &mut Function, outside: &[Block], is_inside: &impl Fn(Block) -> bool) -> bool {
     loop {
         let homes = homes(f);
-        let made_inside = |f: &Function, v: Value| homes.get(v.0 as usize).is_some_and(|h| is_inside(*h)) && (f.ty(v).is_ptr() || f.def_inst(v).is_some_and(|op| op.is_const()));
+        let made_inside = |f: &Function, v: Value| homes.get(v.0 as usize).is_some_and(|h| is_inside(*h)) && (is_no_word(f.ty(v)) || f.def_inst(v).is_some_and(|op| op.is_const()));
         let mut found = None;
         'all: for &b in outside {
             for i in &f.blocks[b].insts {
@@ -120,7 +124,7 @@ fn joined(f: &mut Function, l: &Left, cfg: &Cfg, loops: &Loops) {
     }
     let own = kinds.len();
     kinds.extend(lent.iter().map(|v| f.ty(*v)));
-    if kinds.iter().any(|ty| ty.is_ptr()) {
+    if kinds.iter().any(|ty| is_no_word(*ty)) {
         return;
     }
     let mut zeros: FxHashMap<Type, Value> = FxHashMap::default();
