@@ -166,7 +166,7 @@ pub fn strays(f: &Function) -> bool {
         loop {
             match f.def_inst(p) {
                 Some(Inst::Addr { base, index, scale, disp }) if index.is_none() || f.as_iconst(index).is_some() => {
-                    at += disp as i64 + if index.is_none() { 0 } else { f.as_iconst(index).unwrap().wrapping_mul(scale as i64) };
+                    at = at.wrapping_add(disp as i64).wrapping_add(if index.is_none() { 0 } else { f.as_iconst(index).unwrap().wrapping_mul(scale as i64) });
                     p = base;
                 }
                 Some(Inst::SlotAddr(s, o)) => {
@@ -422,10 +422,34 @@ impl<'a> Lifter<'a> {
         (if ty == Type::B1 { Piece::Bool(v) } else { Piece::Val(v) }, ty)
     }
 
+    fn is_of_the_caller(&self, v: Value) -> bool {
+        self.saved.contains(&v) && self.undefined.contains_key(&v)
+    }
+
+    fn is_a_lane_of_the_caller(&self, v: Value, kept: &Kept, edges: &FxHashMap<Value, Vec<Value>>) -> bool {
+        let of_an_instruction = kept.insts.iter().all(|i| {
+            let op = &self.f.insts[*i].op;
+            let mut uses = false;
+            self.f.operands(op, |x| uses |= x == v);
+            !uses || matches!(op, Inst::Insert(to, x, _) if *x == v && *to != v)
+        });
+        let leaves = |l: &[Value]| l.contains(&v);
+        let of_an_exit = self.exits.iter().any(|e| match e {
+            Exit::Br(c, ..) | Exit::Switch(c, ..) => *c == v,
+            Exit::Ret(l) | Exit::Fail(l) => leaves(l),
+            Exit::Invoke(c, l, ..) | Exit::Tail(c, l) => matches!(c, Callee::Indirect(x, _) if *x == v) || leaves(l),
+            _ => false,
+        });
+        let goes_on = kept.params.iter().any(|p| edges.get(p).is_some_and(|from| from.contains(&v)));
+        self.is_of_the_caller(v) && of_an_instruction && !of_an_exit && !goes_on
+    }
+
     fn settle(&mut self, parts: Parts) -> Parts {
         let mut out = vec![];
-        for (p, n) in joined(parts) {
-            if matches!(p, Piece::Slice(v, _) if self.saved.contains(&v) && self.undefined.contains_key(&v)) {
+        let parts = joined(parts);
+        let is_one = parts.len() == 1;
+        for (p, n) in parts {
+            if matches!(p, Piece::Slice(v, _) if self.is_of_the_caller(v)) || !is_one && matches!(p, Piece::Val(v) if self.is_of_the_caller(v)) {
                 out.push((Piece::Undef, n));
                 continue;
             }
@@ -1745,7 +1769,7 @@ impl Lifter<'_> {
             Def::Param(..) => false,
         };
         if let Some((v, why)) = self.undefined.iter().filter(|(v, _)| used(v)).min_by_key(|(v, _)| (self.partly.contains(v), v.0)) {
-            return Err(match (self.mixed, self.partly.contains(v) || self.strays) {
+            return Err(match (self.mixed, self.partly.contains(v) || self.strays || self.is_a_lane_of_the_caller(*v, &kept, &edges)) {
                 (true, _) => Stop::Unsupported(format!("{why}, or one whose bits are only partly defined")),
                 (false, true) => Stop::PartlyDefined(why.clone()),
                 (false, false) => Stop::Bad(why.clone()),
