@@ -1,4 +1,4 @@
-use model.Block
+use model.{Block, take_the_places_of_workers}
 use std.alloc.{SharedArena, SharedHeap}
 use std.collections.Deque
 use std.lock.Lock
@@ -55,7 +55,10 @@ pub fn resident() -> usize {
 pub fn over(before: usize, times: usize, turn: fn(u64)) -> [usize; 36] {
     var all: [usize; 36] = [0; 36]
     for k in 0..36usize {
-        for i in 0..times { turn((k * times + i) as u64 % 3) }
+        for i in 0..times {
+            turn((k * times + i) as u64 % 3)
+            take_the_places_of_workers()
+        }
         all[k] = resident() -| before
     }
     all

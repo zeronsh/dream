@@ -1,4 +1,4 @@
-use model.{Block, Flat}
+use model.{Block, Flat, take_the_places_of_workers}
 use std.alloc.{SharedArena, SharedHeap}
 use std.btree.{BTree, SortedSet}
 use std.collections.{Deque, MinHeap, Slab}
@@ -1536,6 +1536,56 @@ fn sent(seed: u64, steps: usize, bytes: usize, count: usize)
     same("lists through a channel", "close", seen, steps * 3)
 }
 
+fn pooled(seed: u64, steps: usize, bytes: usize, count: usize)
+    needs shared Alloc
+{
+    let held: Lock<Vec<(usize, usize, u8)>> = Lock.new(Vec.new())
+    for pool in 0..3usize {
+        {
+            provide Io = Cores.new(max(count, 1))
+            Io.scope(|mut tasks| {
+                for t in 0..count {
+                    tasks.spawn(|| {
+                        var r = Rnd { state: seed + (pool * 64 + t) as u64 *% 977 }
+                        for _ in 0..steps * 4 {
+                            let at = r.below(1000)
+                            let old = held.change(|mut all| {
+                                if all.len == 0 || all.len < 40 && at % 2 == 0 {
+                                    None
+                                } else {
+                                    Some(all.swap_remove(at % all.len))
+                                }
+                            })
+                            let most = if r.below(3) == 0 { bytes / 32 } else { 3000 }
+                            match old {
+                                None => {
+                                    let b = Block.new(
+                                        1 + r.amount(most),
+                                        r.below(255) as u8 + 1,
+                                        r.below(4) == 0
+                                    )
+                                    held.change(|mut all| all.push(b.parts()))
+                                }
+                                Some(parts) => {
+                                    let b = Block.of(parts)
+                                    if r.below(3) == 0 {
+                                        let b = b.grow(b.size + r.amount(most))
+                                        held.change(|mut all| all.push(b.parts()))
+                                    } else {
+                                        b.free()
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+            })
+        }
+        take_the_places_of_workers()
+    }
+    for parts in held.end() { Block.of(parts).free() }
+}
+
 struct Loaded { v: Vec<u8>, n: usize, path: String, last: str from () }
 
 impl Thing for Loaded {
@@ -1838,6 +1888,11 @@ fn main(args: [str])
         "sent" => {
             provide Alloc = SharedHeap {};
             sent(seed, steps, bytes, count);
+            seen.emptied = resident()
+        }
+        "pools" => {
+            provide Alloc = SharedHeap {};
+            for k in 0..8u64 { pooled(seed + k, steps, bytes, count) };
             seen.emptied = resident()
         }
         _ => panic("unknown")

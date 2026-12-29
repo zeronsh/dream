@@ -1,0 +1,73 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.cores.Cores
+use std.intrinsics.int_to_ptr
+use std.lock.Lock
+use std.map.Set
+use std.rt.map_memory
+use std.sync.Atomic
+use std.task.Io
+
+const BLOCK: usize = 300_000
+const BLOCKS: usize = 6
+const WORKER: usize = 65536
+
+fn made_and_dropped(k: usize, seen: view Lock<Set<usize>>) -> usize
+    needs shared Alloc
+{
+    var all = [0usize; BLOCKS]
+    for i in 0..BLOCKS {
+        let p = Alloc.alloc(BLOCK, 8)
+        p.store((k + i) as u8)
+        all[i] = p.address()
+        seen.change(|mut s| { _ = s.insert(p.address()) })
+    }
+    var wrong = 0usize
+    for i in 0..BLOCKS {
+        let p = int_to_ptr<u8>(all[i])
+        if p.load() != (k + i) as u8 { wrong += 1 }
+        Alloc.free(p, BLOCK, 8)
+    }
+    wrong
+}
+
+fn pools(count: usize, takes_their_places: bool) -> (usize, usize) {
+    provide Alloc = SharedHeap {}
+    let seen: Lock<Set<usize>> = Lock.new(Set.new())
+    var early = 0usize
+    let wrong: Atomic<usize> = Atomic.new(0)
+    for k in 0..count {
+        if k == count / 3 { early = seen.change(|mut s| s.len) }
+        {
+            provide Io = Cores.new(2)
+            let here: Atomic<u32> = Atomic.new(0)
+            Io.scope(|mut s| {
+                for t in 0..2usize {
+                    s.spawn(|| {
+                        _ = here.add(1)
+                        while here.load() < 2 {}
+                        _ = wrong.add(made_and_dropped(k + t, seen))
+                    })
+                }
+            })
+        }
+        if takes_their_places { for _ in 0..4usize { expect map_memory(WORKER) != 0 } }
+    }
+    (wrong.load(), seen.end().len - early)
+}
+
+test "a pool of cores uses again what the workers of the last one gave back" {
+    let (wrong, new) = pools(100, false)
+    expect wrong == 0 && new <= 5 * BLOCKS
+}
+
+test "and also when its workers lie at other addresses" {
+    let (wrong, new) = pools(100, true)
+    expect wrong == 0 && new <= 5 * BLOCKS
+}
+
+test "more pools than a shared heap has stores" {
+    let (wrong, new) = pools(600, true)
+    expect wrong == 0 && new <= 5 * BLOCKS
+}

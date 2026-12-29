@@ -2453,6 +2453,11 @@ pub fn empty_cache() {
 }
 
 @internal
+pub fn leave_as_worker() {
+    if !looks_at_all_orders() { leave_arenas() }
+}
+
+@internal
 pub fn leave_cache_in(room: ptr<usize>)
     requires lasting(room, 256)
 {
@@ -2567,6 +2572,7 @@ const SHARED_BYTES: usize = 40960
 const SHARED_SLOTS: usize = 511
 const MOST_LOOKED_AT: usize = 32
 const OF_MANY: usize = 1
+const LEFT: usize = 2
 const SHARED_LARGEST_STEP: usize = 4194304
 const SHARED_CLASSES: usize = 230
 const LONG_CLASSES: usize = 126
@@ -2821,17 +2827,26 @@ impl SharedArena {
         requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
-        var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
-        for _ in 0..MOST_LOOKED_AT {
-            if i >= SHARED_SLOTS { i = 0 }
-            let slot = self.slot_at(i)
-            let owner = atomic_load(addr_of(slot.place().owner))
-            if owner == me || owner == 0 && atomic_cas(addr_of(slot.place().owner), 0usize, me).1 {
-                return slot
+        let first = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
+        loop {
+            var left = SHARED_SLOTS
+            var i = first
+            for _ in 0..MOST_LOOKED_AT {
+                if i >= SHARED_SLOTS { i = 0 }
+                let slot = self.slot_at(i)
+                let owner = atomic_load(addr_of(slot.place().owner))
+                if owner == me { return slot }
+                if owner == LEFT && left == SHARED_SLOTS { left = i }
+                if owner == 0 {
+                    if left != SHARED_SLOTS { break }
+                    if atomic_cas(addr_of(slot.place().owner), 0usize, me).1 { return slot }
+                }
+                i += 1
             }
-            i += 1
+            if left == SHARED_SLOTS { return self.slot_of_many() }
+            let slot = self.slot_at(left)
+            if atomic_cas(addr_of(slot.place().owner), LEFT, me).1 { return slot }
         }
-        self.slot_of_many()
     }
 
     @cold
@@ -4095,10 +4110,13 @@ pub fn leave_arenas() {
     while at != 0 {
         let arena = arena_at(at)
         let slot = arena.own_slot()
-        if slot.address() != 0 && slot.peek().bins.at != 0 {
-            arena.empty_bins(slot)
-            arena.give_part(addr_of(slot.place().even), false)
-            arena.give_part(addr_of(slot.place().small), false)
+        if slot.address() != 0 {
+            if slot.peek().bins.at != 0 {
+                arena.empty_bins(slot)
+                arena.give_part(addr_of(slot.place().even), false)
+                arena.give_part(addr_of(slot.place().small), false)
+            }
+            atomic_store(addr_of(slot.place().owner), LEFT)
         }
         at = arena.table.peek().next
     }
@@ -8471,6 +8489,55 @@ test "all orders of a thread that leaves an arena while another sweeps it" {
         put_away(arena, 3000, 4)
         arena.release()
     })
+}
+
+fn who_begins_at(slot: usize, after: usize) -> usize {
+    var me = after
+    loop {
+        me += PAGE
+        if (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize == slot { return me }
+    }
+}
+
+test "all orders of two threads that want the store a third one left" {
+    if on_wasm() { return }
+    let (a, b) = (who_begins_at(7, 0), who_begins_at(7, who_begins_at(7, 0)))
+    let c = who_begins_at(7, b)
+    orders.every_order(|| {
+        var arena = SharedArena.new()
+        let first = arena.find_slot(a)
+        addr_of(first.place().step).store(70)
+        threads(|t| {
+            t.start(|| {
+                let slot = arena.find_slot(b)
+                addr_of(slot.place().step).store(slot.peek().step + 1)
+            })
+            t.start(|| {
+                let slot = arena.find_slot(c)
+                addr_of(slot.place().step).store(slot.peek().step + 1)
+            })
+            addr_of(first.place().step).store(80)
+            atomic_store(addr_of(first.place().owner), LEFT)
+        })
+        let (one, two) = (arena.find_slot(b), arena.find_slot(c))
+        expect one.address() != two.address() && arena.find_slot(b).address() == one.address()
+        expect one.peek().owner == b && two.peek().owner == c
+        for slot in [one, two] {
+            let is_left = slot.address() == first.address()
+            expect slot.peek().step == if is_left { 81usize } else { 1 }
+        }
+        arena.release()
+    })
+}
+
+test "a store that was left serves the next one, however many come" {
+    var arena = SharedArena.new()
+    for k in 1..3000usize {
+        let slot = arena.find_slot(k * PAGE * 17)
+        expect slot.address() != arena.slot_at(SHARED_SLOTS).address()
+        atomic_store(addr_of(slot.place().owner), LEFT)
+    }
+    arena.release()
 }
 
 test "all orders of a thread that takes what another sweeps" {
