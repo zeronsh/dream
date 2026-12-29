@@ -2261,12 +2261,12 @@ pub struct Flows<'p> {
     instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
     spare: Mutex<Vec<Props>>,
     changes: Slots<(Vec<crate::calm::Changes>, Reads)>,
-    telling: OnceLock<Vec<DefId>>,
+    telling: Slots<(bool, Reads)>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], starters: [Slots::new(n), Slots::new(n)], functions_in: Mutex::default(), later: Once::default(), handlers: OnceLock::new(), losses: Mutex::default(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: Slots::new(n), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], starters: [Slots::new(n), Slots::new(n)], functions_in: Mutex::default(), later: Once::default(), handlers: OnceLock::new(), losses: Mutex::default(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
         self.keeps_looks_at = BitSet::new(self.shown.len());
@@ -2283,8 +2283,16 @@ impl<'p> Flows<'p> {
         Some(look)
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
-        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || props::fills_what_it_is_lent(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::for_a_few().of_traits(p, vec![*t]) != 0;
-        bounds.iter().any(|b| self.telling.get_or_init(|| p.traits.keys().copied().filter(tells).collect()).contains(&b.trait_.def))
+        let tells = |t: DefId| dream_sema::owned::asks(p, t) || props::fills_what_it_is_lent(p, t) || crate::shared::may_reach_channels(p, t) || Props::for_a_few().of_traits(p, vec![t]) != 0;
+        let is_telling = |t: DefId| {
+            let (found, reads) = self.telling.get(t.0 as usize).cloned().unwrap_or_else(|| {
+                self.telling.set(t.0 as usize, tracked(|| tells(t)));
+                self.telling.get(t.0 as usize).cloned().unwrap_or_default()
+            });
+            replay(&reads);
+            found
+        };
+        bounds.iter().any(|b| p.traits.contains_key(&b.trait_.def) && is_telling(b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))
