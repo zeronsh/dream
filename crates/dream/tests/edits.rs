@@ -4,6 +4,8 @@ mod states;
 mod told;
 #[path = "common/patient.rs"]
 mod patient;
+#[path = "common/on_wine.rs"]
+mod on_wine;
 
 use dream_base::json::Json;
 use dream_base::par::par_for;
@@ -916,8 +918,22 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
     quick
 }
 
+fn may_be_removed(place: &Path) {
+    let Ok(found) = place.symlink_metadata() else { return };
+    if found.is_dir() {
+        std::fs::read_dir(place).into_iter().flatten().flatten().for_each(|e| may_be_removed(&e.path()));
+    } else if found.is_file() && found.permissions().readonly() {
+        let mut rights = found.permissions();
+        rights.set_readonly(false);
+        let _ = std::fs::set_permissions(place, rights);
+    }
+}
+
 fn remove(dir: &Path) {
     while std::fs::remove_dir_all(dir).is_err() && dir.exists() {
+        if on_wine::is_wine() {
+            may_be_removed(dir);
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
@@ -2697,6 +2713,9 @@ fn builds_that_write_the_same_program_leave_the_whole_result_of_one_of_them() {
 
 #[test]
 fn builds_with_a_damaged_store_equal_clean_builds() {
+    if on_wine::is_wine() {
+        return told::skipped("under wine", "the store can't be written anew there");
+    }
     let root = fresh("edits-damaged");
     par_for(8, 1, |worker| {
         let mut r = Rng::new(worker as u64);
@@ -2736,6 +2755,9 @@ fn builds_with_a_damaged_store_equal_clean_builds() {
 
 #[test]
 fn another_compiler_takes_nothing_from_the_store() {
+    if on_wine::is_wine() {
+        return told::skipped("under wine", "the store can't be written anew there");
+    }
     let dir = fresh("edits-upgrade");
     save(&dir, &several_modules());
     let newer = dir.join("dream");

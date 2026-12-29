@@ -1,10 +1,12 @@
 import argparse
 import concurrent.futures
 import ctypes
+import itertools
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -101,7 +103,7 @@ class Memory(ctypes.Structure):
 
 
 class Room:
-    PAUSES, GOES_ON, MEMORY, WORTH_IT, EVERY = 1024, 2048, 2048, 200, 0.1
+    PAUSES, GOES_ON, MEMORY, WORTH_IT, EVERY, REPEATS = 1024, 2048, 2048, 200, 0.1, float("inf")
 
     def __init__(self, folder, out, least):
         self.folder, self.least = folder, least
@@ -206,6 +208,9 @@ class Room:
             for p in left:
                 self.end(p)
 
+    def look_after(self, pid, run):
+        pass
+
     def wait(self):
         self.goes_on.wait()
 
@@ -225,8 +230,37 @@ class Room:
         print(f"memory      at least {self.lowest} MB could be committed, starts waited {self.waited:.0f} s, {self.ends} ended for want of it and repeated", flush=True)
 
 
+class Wine:
+    DRIVE_OF_THE_WHOLE_SYSTEM = "z:"
+
+    def __init__(self, tree):
+        at = tree.parts.index("drive_c")
+        self.drive, prefix = Path(*tree.parts[: at + 1]), Path(*tree.parts[:at])
+        self.environment = {**os.environ, "WINEPREFIX": str(prefix), "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree=;mshtml="}
+        for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+            self.environment.pop(name, None)
+        self.quietly("wineboot", "--init")
+        self.quietly("wineserver", "--wait")
+        (prefix / "dosdevices" / self.DRIVE_OF_THE_WHOLE_SYSTEM).unlink(missing_ok=True)
+        self.quietly("wineserver", "--persistent")
+        self.quietly("wine", "cmd", "/c", "exit")
+
+    def quietly(self, *command):
+        subprocess.run(command, env=self.environment, cwd=self.drive if self.drive.exists() else None, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+    def named(self, path):
+        return str(PureWindowsPath("C:\\", *Path(path).relative_to(self.drive).parts))
+
+    def end(self):
+        self.quietly("wineserver", "--kill")
+
+
+def is_in_wine(tree):
+    return os.name != "nt" and "drive_c" in tree.parts
+
+
 class NoRoom:
-    is_low = False
+    is_low, REPEATS = False, float("inf")
 
     def wait(self):
         pass
@@ -236,6 +270,12 @@ class NoRoom:
 
     def was_ended(self, pid):
         return False
+
+    def end_what_it_left(self, pid):
+        pass
+
+    def look_after(self, pid, run):
+        pass
 
     def tell(self):
         pass
@@ -248,11 +288,75 @@ def what_is_left(command, chosen, said):
     if not done or sum(len(n) + 1 for n in left) > LONGEST_LINE:
         return "", command
     kept = [l for l in said.splitlines() if l.startswith("SKIPPED: ") or re.match(r"test \S+(?: - should panic)? \.\.\. (?:ok|ignored)\b", l) and l.split()[1] not in left]
-    return "".join(l + "\n" for l in kept), [*command[:2], "--exact", *left]
+    threads = next(i for i, word in enumerate(command) if word.startswith("--test-threads="))
+    return "".join(l + "\n" for l in kept), [*command[: threads + 1], "--exact", *left]
+
+
+RUN = "DREAM_RUN_OF_A_TEST"
+RUNS = itertools.count()
+
+
+def all_of(run):
+    mark = f"{RUN}={run}".encode()
+    for pid in (int(p.name) for p in Path("/proc").iterdir() if p.name.isdigit()):
+        try:
+            if mark in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                yield pid
+        except OSError:
+            pass
+
+
+def end_all_of(run):
+    for pid in all_of(run):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+class RoomInWine(NoRoom):
+    EVERY, A_START_TAKES_LESS_THAN, REPEATS = 10, 60, 3
+
+    def __init__(self):
+        self.runs, self.ended, self.repeated = {}, set(), 0
+
+    def began(self, pid):
+        self.runs[pid] = (time.time(), {})
+
+    def look_after(self, pid, run):
+        now = time.time()
+        looked, since = self.runs[pid]
+        if now - looked < self.EVERY or pid in self.ended:
+            return
+        not_started = [p for p in all_of(run) if self.is_not_started(p)]
+        since = {p: since.get(p, now) for p in not_started}
+        self.runs[pid] = (now, since)
+        if any(now - s >= self.A_START_TAKES_LESS_THAN for s in since.values()):
+            self.ended.add(pid)
+            end_all_of(run)
+
+    def is_not_started(self, pid):
+        try:
+            maps = Path(f"/proc/{pid}/maps").read_text(errors="replace")
+        except OSError:
+            return False
+        return "/ntdll.dll" in maps and "/kernel32.dll" not in maps
+
+    def was_ended(self, pid):
+        del self.runs[pid]
+        if pid not in self.ended:
+            return False
+        self.ended.remove(pid)
+        self.repeated += 1
+        return True
+
+    def tell(self):
+        print(f"wine        {self.repeated} runs were ended because it had begun a program and not started it; what is left of one is repeated, {self.REPEATS} times at most", flush=True)
 
 
 def said_by(command, room, limit, chosen=(), **options):
-    before = ""
+    before, run, repeats = "", f"{os.getpid()}-{next(RUNS)}", 0
+    options["env"] = {**options["env"], RUN: run}
     while True:
         room.wait()
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
@@ -265,11 +369,17 @@ def said_by(command, room, limit, chosen=(), **options):
             except subprocess.TimeoutExpired:
                 if child.poll() is not None:
                     room.end_what_it_left(child.pid)
+                if not is_late:
+                    room.look_after(child.pid, run)
                 worked += 0 if room.is_low else 1
                 if worked >= limit and not is_late:
                     is_late = True
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True)
-        if not room.was_ended(child.pid):
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True)
+                    else:
+                        end_all_of(run)
+        repeats += 1
+        if not room.was_ended(child.pid) or repeats > room.REPEATS:
             return before + said.decode("utf-8", "replace").replace("\r\n", "\n"), "too late" if is_late else child.returncode
         if chosen:
             before, command = what_is_left(command, chosen, before + said.decode("utf-8", "replace").replace("\r\n", "\n"))
@@ -289,14 +399,14 @@ def written(tree, test):
     return names
 
 
-def run_one(tree, test, threads, limit, more, environment, out, room):
-    program = tree / test["file"]
+def run_one(tree, test, threads, limit, more, environment, out, room, started=lambda program: [program]):
+    program = started(tree / test["file"])
     start = time.time()
     options = {"cwd": tree / test["crate"], "env": environment}
-    listed = said_by([program, "--list"], room, limit, **options)[0]
+    listed = said_by([*program, "--list"], room, limit, **options)[0]
     known = [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
-    of_these = known if not more else [l[: -len(": test")] for l in said_by([program, "--list", *more], room, limit, **options)[0].splitlines() if l.endswith(": test")]
-    said, ended = said_by([program, f"--test-threads={threads}", *more], room, limit, of_these, **options)
+    of_these = known if not more else [l[: -len(": test")] for l in said_by([*program, "--list", *more], room, limit, **options)[0].splitlines() if l.endswith(": test")]
+    said, ended = said_by([*program, f"--test-threads={threads}", *more], room, limit, of_these, **options)
     (out / f"{test['crate'].replace('/', '-')}-{test['name']}-{test['kind']}.txt").write_text(said, "utf-8")
     verdicts = dict(re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (?:[^\n]*\n(?!test ))*?.*?\b(ok|FAILED|ignored)\b", said, re.M))
     of = lambda verdict: [n for n in known if verdicts.get(n) == verdict]
@@ -337,6 +447,14 @@ def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, 
         (scratch / own).mkdir(parents=True, exist_ok=True)
     environment = {"DREAM_VERIFY": "1", **os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "DREAM_CPUS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
     room = NoRoom()
+    started, wine = lambda program: [program], None
+    if is_in_wine(tree):
+        wine = Wine(tree)
+        started = lambda program: ["wine", wine.named(program)]
+        room = RoomInWine()
+        environment = {**environment, **wine.environment, "LOCALAPPDATA": wine.named(scratch / "local")}
+        for name in ("TMP", "TEMP", *(name for name in ("DISPLAY", "WAYLAND_DISPLAY") if name in environment)):
+            del environment[name]
     if os.name == "nt":
         environment["DREAM_ROOM"] = str(scratch / "room")
         room = Room(scratch / "room", out, least)
@@ -353,18 +471,19 @@ def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, 
 
     chosen = [t for t in listing["tests"] if not only or any(o in f"{t['crate']}/{t['name']}/{t['kind']}" for o in only)]
     results, start = [], time.time()
-    left_out = [] if shutil.which("node") else sorted({f"{t['crate']}/{t['name']}" for t in chosen} & NEEDS_NODE)
+    has_node = shutil.which("node") and not wine
+    left_out = [] if has_node else sorted({f"{t['crate']}/{t['name']}" for t in chosen} & NEEDS_NODE)
     chosen = [t for t in chosen if f"{t['crate']}/{t['name']}" not in left_out]
     first = {name: i for i, name in enumerate(LONGEST_FIRST)}
     chosen.sort(key=lambda t: (first.get(f"{t['crate']}/{t['name']}", len(first)), t["crate"] != "crates/dream"))
     beside_each_other = concurrent.futures.ThreadPoolExecutor(at_once)
-    for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out, room) for test in chosen])):
+    for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out, room, started) for test in chosen])):
         results.append(r)
         bad = r["failed"] + r["without_an_answer"]
         is_right = not bad and r["ended"] == 0
         if not is_right or r["known"]:
             print(f"{'ok  ' if is_right else 'FAIL'} {r['seconds']:7.1f} s {len(r['passed']):4} passed {len(bad):3} failed {len(r['skipped']):3} skipped {len(r['ignored']):3} ignored  {r['crate']}/{r['name']}" + ("" if is_right else f"  (ended with {r['ended']}): {' '.join(bad)}"), flush=True)
-    generators = [g for g in GENERATORS if not only or any(o in f"generator/{g}" for o in only)]
+    generators = [g for g in GENERATORS if not wine and (not only or any(o in f"generator/{g}" for o in only))]
     are_wrong = [g for g in generators if not generate(tree, g, first_seed, cores, environment, out, room)]
     results = sorted(with_what_is_absent(results), key=lambda r: (r["crate"], r["kind"], r["name"]))
     (out / "results.json").write_text(json.dumps({"commit": listing["commit"], "results": results}, indent=1))
@@ -377,6 +496,9 @@ def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, 
     print(f"left out    {' '.join(sorted(MADE_UP_PROGRAMS_FOR_CARDS))}: random programs reset the driver of a real card")
     for name in left_out:
         print(f"left out    {name}: this system has no node, which runs programs for WebAssembly")
+    if wine:
+        wine.end()
+        print("left out    generators: they start programs as Windows does, and this is wine")
     room.tell()
     count = lambda key: sum(len(r[key]) for r in results)
     wrong = [r for r in results if r["failed"] or r["without_an_answer"] or r["ended"] != 0]

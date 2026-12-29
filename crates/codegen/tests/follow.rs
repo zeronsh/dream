@@ -1,4 +1,4 @@
-#![cfg(target_arch = "x86_64")]
+#![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
 use common::{follow, varied_code};
