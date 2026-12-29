@@ -933,9 +933,9 @@ impl<'a> Checker<'a> {
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
                 Some(i) if self.comes_out_of_calls(l, i, helps) => d.note(format!("the cell comes out of a call here, and no `from` says that `{}` may go into it: take the cell itself as a parameter, such as `cell: Ref<T>`, and let the caller find it", self.root_text(self.b.params[i].0))),
-                Some(_) if !helps => d.note("no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index"),
+                Some(i) if !helps => d.note(format!("no `from` in the signature allows it: {}", self.instead_of_a_view(self.param_index(l).unwrap_or(0) as u32, i))),
                 Some(i) if self.param_index(l) == Some(i) && self.lends_its_cells(l) => self.say_who_may_link(d, l),
-                Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index", self.root_text(self.b.params[i].0))),
+                Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise {}", self.root_text(self.b.params[i].0), self.instead_of_a_view(self.param_index(l).unwrap_or(0) as u32, i))),
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
                 None if let (Some(into), Token::Param { local, .. }) = (self.closure_param(l), self.s.tokens.all[t as usize]) && self.closure_param(local).is_some_and(|of| of.0 == into.0 && of.1 != into.1) => d.note(TYPE_OF_CALLBACK),
@@ -1011,6 +1011,20 @@ impl<'a> Checker<'a> {
             i => format!("`{}`", self.root_text(self.b.params[i as usize].0)),
         }
     }
+    fn instead_of_a_view(&self, into: u32, source: usize) -> String {
+        let of = |i: usize| self.b.params.get(i).map(|l| self.b.locals[*l].ty);
+        let held = if into == Origin::RESULT { self.sig.map(|s| s.ret) } else { of(into as usize) };
+        let from = of(source).map(|t| props::silent_handles(self.p, t)).unwrap_or_default();
+        match held.map(|t| props::silent_handles(self.p, t)).unwrap_or_default().iter().find(|h| from.contains(h)) {
+            Some(h) => self.may_say_many(*h),
+            None => "store an owned copy (`.to_string()`, `.clone()`) or an index".into(),
+        }
+    }
+    fn may_say_many(&self, h: DefId) -> String {
+        let name = self.p.defs[h].name;
+        let kept: Vec<String> = self.p.adts[&h].variants.iter().flat_map(|v| &v.fields).filter(|f| self.p.holds_memory(f.ty)).map(|f| format!("lasting({}, 1)", f.name)).collect();
+        format!("store an index, or a copy with memory of its own; where many `{name}` may lead to one place, which lasts as long as its `Alloc`, the module of `{name}` can say so: `invariant {}` in the type, or `impl Copy for {name}`", kept.join(" && "))
+    }
     fn say_from(&self, d: Diag, into: u32, source: u32) -> Diag {
         let what = self.holder_name(into);
         if source == Origin::ALLOC && self.checks_contract && into == 0 && self.sig.is_some_and(|s| s.has_self) && !Flows::contract(self.p, self.def).1 {
@@ -1029,7 +1043,7 @@ impl<'a> Checker<'a> {
         }
         let name = |i: usize| self.root_text(self.b.params[i].0);
         let source = source.trailing_zeros() as usize;
-        let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
+        let copy = self.instead_of_a_view(into, source);
         if self.checks_contract && into == 0 && Flows::contract(self.p, self.def).1 {
             return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
         }

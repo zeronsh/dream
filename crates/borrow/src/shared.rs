@@ -285,7 +285,7 @@ impl<'a> Checker<'a> {
         self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(&op, v);
-        if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
+        if self.props(op.ty) & props::FILLED_BY_RUNS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
             return;
         }
         let known = self.diags.len();
@@ -590,7 +590,7 @@ impl<'a> Checker<'a> {
         self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(op, v);
-        if self.props(op.ty) & (props::REFS | props::GENERIC) != 0 && !self.link(op, v, span) {
+        if self.props(op.ty) & (props::FILLED_BY_RUNS | props::GENERIC) != 0 && !self.link(op, v, span) {
             return false;
         }
         if self.props(op.ty) & props::CHANNELS != 0 {

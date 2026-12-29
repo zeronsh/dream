@@ -1,0 +1,117 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{lasting, ready}
+
+struct Shown<T: Owned> {
+    at: ptr<T>
+    invariant lasting(at, 1) && ready(at, 1)
+}
+
+fn shown<T: Owned>(move value: T) -> Shown<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Shown { at }
+}
+
+impl<T: Owned> Shown<T> {
+    fn same(self) -> Shown<T> { Shown { at: self.at } }
+    fn here(self) -> view T from self { self.at.peek() }
+}
+
+struct Counter {
+    at: ptr<u32>
+    invariant ready(at, 1)
+}
+
+impl Copy for Counter {}
+
+fn counter(from_: u32) -> Counter
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<u32>(), align_of<u32>()).cast<u32>()
+    at.store(from_)
+    Counter { at }
+}
+
+impl Counter {
+    fn now(self) -> u32 { self.at.peek() }
+}
+
+struct Pair<T: Owned> { left: Shown<T>, right: Shown<T> }
+
+struct Room { one: Shown<String>, seen: Counter }
+
+fn keep<T: Owned>(mut all: Vec<Shown<T>>, one: Shown<T>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_numbers(mut all: Vec<Shown<u32>>, one: Shown<u32>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_texts(mut all: Vec<Shown<String>>, one: Shown<String>)
+    needs Alloc
+{
+    all.push(one.same())
+}
+
+fn keep_counters(mut all: Vec<Counter>, one: Counter)
+    needs Alloc
+{
+    all.push(one)
+}
+
+fn turned<T: Owned>(pair: Pair<T>) -> Pair<T> {
+    Pair { left: pair.right.same(), right: pair.left.same() }
+}
+
+fn move_in(mut room: Room, one: Shown<String>) { room.one = one.same() }
+
+fn run<T: Owned>(f: fn() -> Shown<T>) -> Shown<T> { f() }
+
+fn of_many(n: usize) -> Vec<Shown<String>>
+    needs Alloc
+{
+    var all: Vec<Shown<String>> = []
+    let first = shown<String>("the first of {n}")
+    for i in 0..n {
+        let one = shown<String>("text {i}")
+        keep_texts(mut all, if i % 2 == 0 { one.same() } else { first.same() })
+    }
+    keep(mut all, run(|| first.same()))
+    all
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var numbers: Vec<Shown<u32>> = []
+    for i in 0..3 {
+        let one = shown(i as u32 * 7)
+        keep_numbers(mut numbers, one)
+        keep(mut numbers, one.same())
+    }
+    for n in numbers { Out.print("{n.here()} ") }
+    Out.println("")
+    for t in of_many(4) { Out.println("{t.here()}") }
+    var counters: Vec<Counter> = []
+    let c = counter(40)
+    for _ in 0..3 { keep_counters(mut counters, c) }
+    for x in counters { Out.print("{x.now()} ") }
+    Out.println("{c.now()}")
+    let pair = turned(Pair { left: shown<String>("left"), right: shown<String>("right") })
+    Out.println("{pair.left.here()} {pair.right.here()}")
+    var room = Room { one: shown<String>("before {counters.len}"), seen: c }
+    {
+        let after = shown<String>("after {counters.len}")
+        move_in(mut room, after)
+    }
+    Out.println("{room.one.here()} {room.seen.now()}")
+}

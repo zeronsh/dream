@@ -1,0 +1,5 @@
+== check E0714 30
+== check E0714 43
+== check E0714 48
+== debug panic: reading 4 bytes that were freed
+== interp panic: reading 4 bytes that were freed

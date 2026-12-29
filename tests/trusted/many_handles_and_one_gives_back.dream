@@ -1,0 +1,59 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{lasting, owned, ready}
+
+struct Shown {
+    at: ptr<u32>
+    invariant lasting(at, 1) && ready(at, 1)
+}
+
+struct Both {
+    at: ptr<u32>
+    invariant lasting(at, 1) && owned(at, 1)
+}
+
+fn shown(n: u32) -> Shown
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<u32>(), align_of<u32>()).cast<u32>()
+    at.store(n)
+    Shown { at }
+}
+
+impl Shown {
+    fn same(self) -> Shown { Shown { at: self.at } }
+
+    fn end(self)
+        needs Alloc
+    {
+        Alloc.free(self.at.cast<u8>(), size_of<u32>(), align_of<u32>())
+    }
+}
+
+fn both(n: u32) -> Both
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<u32>(), align_of<u32>()).cast<u32>()
+    at.store(n)
+    Both { at }
+}
+
+impl Both {
+    fn same(self) -> Both { Both { at: self.at } }
+
+    fn end(self)
+        needs Alloc
+    {
+        Alloc.free(self.at.cast<u8>(), size_of<u32>(), align_of<u32>())
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = shown(3)
+    let b = a.same()
+    a.end()
+    Out.println("{b.at.load()}")
+}
