@@ -2166,6 +2166,8 @@ pub struct Flows<'p> {
     hands: Slots<(Arc<Hands>, Reads)>,
     steps: [Slots<(Arc<Steps>, Reads)>; 2],
     reached: [Slots<Found<Reach>>; 2],
+    starters: [Slots<Found<bool>>; 2],
+    functions_in: Mutex<FxHashMap<Ty, Found<Tys>>>,
     pub(crate) later: Once<(Runs, u32), Later>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (Option<crate::linear::Lost>, Arc<Reads>)>>,
@@ -2177,7 +2179,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], later: Once::default(), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], starters: [Slots::new(n), Slots::new(n)], functions_in: Mutex::default(), later: Once::default(), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
         self.keeps_looks_at = BitSet::new(self.shown.len());
@@ -2297,6 +2299,20 @@ impl<'p> Flows<'p> {
     pub fn set_reach(&self, of: Runs, found: Found<Reach>) {
         let (which, d) = of.place();
         self.reached[which].set(d, found);
+    }
+    pub fn known_to_start(&self, of: Runs) -> Option<Found<bool>> {
+        let (which, d) = of.place();
+        self.starters[which].get(d).cloned()
+    }
+    pub fn set_to_start(&self, of: Runs, found: Found<bool>) {
+        let (which, d) = of.place();
+        self.starters[which].set(d, found);
+    }
+    pub fn known_functions_in(&self, t: Ty) -> Option<Found<Tys>> {
+        self.functions_in.lock().unwrap().get(&t).cloned()
+    }
+    pub fn set_functions_in(&self, t: Ty, found: Found<Tys>) {
+        self.functions_in.lock().unwrap().insert(t, found);
     }
     pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
         self.skipped.set(d.0 as usize, (skipped, reads));
