@@ -161,7 +161,7 @@ fn places(sig: &Sig, given: &[u8]) -> Vec<Place> {
 }
 
 pub fn strays(f: &Function) -> bool {
-    let outside = |mut p: Value, off: i32, bytes: u32| {
+    let outside = |mut p: Value, off: i32, bytes: u64| {
         let mut at = off as i64;
         loop {
             match f.def_inst(p) {
@@ -171,15 +171,18 @@ pub fn strays(f: &Function) -> bool {
                 }
                 Some(Inst::SlotAddr(s, o)) => {
                     at += o as i64;
-                    return at < 0 || at + bytes as i64 > f.slots[s].size as i64;
+                    return at < 0 || bytes > (f.slots[s].size as i64 - at).max(0) as u64;
                 }
                 _ => return false,
             }
         }
     };
+    let known = |n: Value| f.as_iconst(n).map(|n| n as u64).filter(|n| *n > 0);
     f.blocks.iter().flat_map(|b| &b.insts).any(|i| match f.insts[*i].op {
-        Inst::Load(ty, p, o, _) | Inst::MaskLoad(ty, _, p, o, _) => outside(p, o, ty.bytes()),
-        Inst::Store(v, p, o, _) | Inst::MaskStore(v, _, p, o, _) => outside(p, o, f.ty(v).bytes()),
+        Inst::Load(ty, p, o, _) | Inst::MaskLoad(ty, _, p, o, _) => outside(p, o, ty.bytes() as u64),
+        Inst::Store(v, p, o, _) | Inst::MaskStore(v, _, p, o, _) => outside(p, o, f.ty(v).bytes() as u64),
+        Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) | Inst::MemEq(p, q, n) | Inst::MemCmp(p, q, n) => known(n).is_some_and(|n| outside(p, 0, n) || outside(q, 0, n)),
+        Inst::MemSet(p, _, n, _) => known(n).is_some_and(|n| outside(p, 0, n)),
         _ => false,
     })
 }

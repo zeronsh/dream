@@ -680,6 +680,22 @@ fn a_lane_that_is_never_accessed_may_lie_outside_of_its_slot() {
     assert!(matches!(v, Verdict::Inconclusive(_)), "{v:?}");
 }
 
+#[test]
+fn a_copy_behind_a_check_that_always_fails_may_read_past_its_slot() {
+    let text = |what: &str| {
+        format!(
+            "func @f(v0: ptr nonnull deref 32 align 8, v1: ptr nonnull deref 64 align 8) -> i64 {{\n  slot s0 16 align 16\n  slot s1 32 align 32\nb0:\n  v2 = slotaddr s0+0\n  v3 = iconst.i64 16\n  memcopy v2, v0, v3 align 8\n  v4 = slotaddr s1+0\n  v5 = iconst.i64 32\n  memcopy v4, v0, v5 align 8\n  v6 = iconst.i64 57\n  v7 = iconst.i64 9\n  v8 = cmp.ult v6, v7\n  check.bounds v8\n  {what}\n  v9 = load.i64 v4 + 0 align 8\n  ret v9\n}}\n"
+        )
+    };
+    for what in ["memcopy v4, v2, v6 align 1", "memmove v4, v2, v6 align 1", "memcopy v1, v2, v6 align 1", "memcopy v2, v1, v6 align 1"] {
+        let text = text(what);
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}"));
+        let code = compile(&m, None);
+        let v = check(&Target { m: &m, id: m.find("f").unwrap(), f: m.bodies[m.find("f").unwrap()].as_ref().unwrap(), code: code[0].as_ref().unwrap(), clobbers: &|_| CALLER_SAVED, helpers: &dream_fast::helpers(false), system: SYSTEM, before_avx: false });
+        assert!(!matches!(v, Verdict::Failed(_)), "{what}: {v:?}");
+    }
+}
+
 fn judged(text: &str, code: &Code) -> Verdict {
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
     let id = m.find("f").unwrap();
