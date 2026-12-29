@@ -1,0 +1,127 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.lock.Lock
+use std.task.Channel
+use std.time.micros
+
+fn work(rounds: u64) -> u64 {
+    var x = rounds
+    for _ in 0..rounds { x = x *% 6364136223846793005 +% 1442695040888963407 }
+    x
+}
+
+fn sums(places: usize, senders: u64, receivers: usize, each: u64) -> (u64, u64)
+    needs Io, Alloc
+    requires places > 0
+{
+    let pipe: Channel<u64> = Channel.new(places)
+    let all = Lock.new((0u64, 0u64))
+    Io.both(
+        || {
+            Io.scope(|mut tasks| {
+                for s in 0..senders {
+                    tasks.spawn(|| {
+                        for i in 0..each {
+                            if work((i * 7 + s) % 50) == 1 { continue }
+                            pipe.send(s * each + i) catch { _ => break }
+                        }
+                    })
+                }
+            })
+            pipe.close()
+        },
+        || {
+            Io.scope(|mut tasks| {
+                for r in 0..receivers {
+                    tasks.spawn(|| {
+                        var (count, sum) = (0u64, 0u64)
+                        while (pipe.receive() catch { _ => None }) is Some(x) {
+                            if work((x * 3 + r as u64) % 60) == 1 { continue }
+                            count += 1
+                            sum += x
+                        }
+                        all.change(|mut a| {
+                            a.0 += count
+                            a.1 += sum
+                        })
+                    })
+                }
+            })
+        }
+    )
+    all.read(|a| a)
+}
+
+fn in_order(places: usize, count: u64) -> bool
+    needs Io, Alloc
+    requires places > 0
+{
+    let pipe: Channel<String> = Channel.new(places)
+    var is_right = true
+    Io.both(
+        || {
+            for i in 0..count { pipe.send("letter number {i} of many") catch { _ => break } }
+            pipe.close()
+        },
+        || {
+            var next = 0u64
+            while (pipe.receive() catch { _ => None }) is Some(text) {
+                is_right &= text == "letter number {next} of many"
+                next += 1
+            }
+            is_right &= next == count
+        }
+    )
+    is_right
+}
+
+fn some_are_cancelled(count: u64) -> bool
+    needs Io, Alloc
+{
+    let pipe: Channel<String> = Channel.new(2)
+    let sent = Lock.new(0u64)
+    var got = 0u64
+    Io.both(
+        || {
+            Io.scope(|mut tasks| {
+                for s in 0..3u64 {
+                    tasks.spawn(|| {
+                        for i in 0..count {
+                            Io.within(micros(20), || {
+                                var was_sent = true
+                                pipe.send("{s} sends {i}") catch { _ => was_sent = false }
+                                if was_sent { sent.change(|mut n| n += 1) }
+                            }) catch { _ => {} }
+                        }
+                    })
+                }
+            })
+            pipe.close()
+        },
+        || {
+            while (pipe.receive() catch { _ => None }) is Some(text) {
+                got += 1
+                if work(text.len as u64 * (got % 40)) == 1 { break }
+            }
+        }
+    )
+    got == sent.read(|n| n)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    for places in [1usize, 2, 3, 5, 64] {
+        assert places > 0
+        Out.println("{places}: {sums(places, 4, 4, 5_000):?} {sums(places, 1, 3, 5_000):?} {sums(places, 5, 1, 2_000):?} {in_order(places, 5_000)}")
+    }
+    Out.println("{some_are_cancelled(2_000)}")
+    let kept: Channel<String> = Channel.new(3)
+    for i in 0..7 {
+        kept.send("a text that stays {i}") catch { _ => {} }
+        if i < 5 && (kept.receive() catch { _ => None }) is None { Out.println("nothing there") }
+    }
+    Out.println("{kept.len()} {kept.receive_now() else { "" }} {kept.len()}")
+}

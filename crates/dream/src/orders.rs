@@ -53,7 +53,7 @@ pub fn insert(m: &mut Module, sources: &SourceMap) -> Result<(), String> {
     let watched: Vec<FuncId> = m.bodies.ids().filter(|f| m.bodies[*f].is_some() && m.decls[*f].attrs.block.is_none() && m.decls[*f].sig.conv == Conv::Dream && !starts_with_any(&m.decls[*f].name, &NEVER)).collect();
     for f in watched {
         let is_shared = !starts_with_any(&m.decls[f].name, &OF_ONE_THREAD)
-            || starts_with_any(&m.decls[f].name, &["std.task.Channel<"]);
+            || starts_with_any(&m.decls[f].name, &["std.task.Channel<", "std.task.Edge."]);
         let mut body = m.bodies[f].take().unwrap();
         Watch::new(&mut body, m, &hooks, &mut sites, is_shared).everything()?;
         m.bodies[f] = Some(body);

@@ -1,10 +1,10 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_publish, blank, by_cores, call_addr, call_code,
-    closes_what_ended, crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare,
-    on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch,
-    publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere,
-    likely
+    addr_of, addr_of_mut, align_of, atomic_and, atomic_load, atomic_observe, atomic_or, atomic_peek,
+    atomic_publish, atomic_replace, blank, by_cores, call_addr, call_code, closes_what_ended,
+    crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare, on_bsd, on_cores,
+    on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of,
+    slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere, likely
 }
 use std.alloc.before_a_rest
 use std.bare
@@ -19,7 +19,21 @@ use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
     has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.line.{is_empty, Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
+use std.line.{
+    is_empty,
+    Line,
+    all_in,
+    at_waiter,
+    call,
+    call_all,
+    first_in,
+    is_called,
+    is_in_line,
+    line_up,
+    step_out,
+    waiter_at,
+    waiting_here,
+}
 use std.port
 use std.port.Operation
 use std.ptr.place_until_called
@@ -221,6 +235,12 @@ struct Group {
 }
 
 const NO_FILE: i32 = -1
+
+struct KeptBlock {
+    before: usize
+    start: usize
+    bytes: usize
+}
 
 @sealed
 pub struct Loop {
@@ -928,10 +948,9 @@ impl Loop {
         self.driver = Undecided
         self.guest = 0
         while self.blocks != 0 {
-            let header = int_to_ptr<usize>(self.blocks)
-            let next = header.load()
-            unmap_memory(header.add(1).load(), header.add(2).load())
-            self.blocks = next
+            let KeptBlock { before, start, bytes } = int_to_ptr<KeptBlock>(self.blocks).load()
+            unmap_memory(start, bytes)
+            self.blocks = before
         }
         self.uncut = [0; 2]
         self.stacks = 0
@@ -1018,9 +1037,7 @@ impl Loop {
     }
 
     fn keep_block(mut self, header: usize, start: usize, bytes: usize) {
-        int_to_ptr<usize>(header).store(self.blocks)
-        int_to_ptr<usize>(header).add(1).store(start)
-        int_to_ptr<usize>(header).add(2).store(bytes)
+        int_to_ptr<KeptBlock>(header).store(KeptBlock { before: self.blocks, start, bytes })
         self.blocks = header
     }
 
@@ -3297,25 +3314,49 @@ impl Release for TaskIo {
     }
 }
 
+const CLOSED: usize = 1
+const AWAITED: usize = 2
+const HELD: usize = 4
+const MARKS: usize = 7
+const STEP: usize = 8
+const FILLED: usize = 1
+const MOST_LOOKS: u32 = 7
+
+@align(64)
+struct Edge {
+    at: usize = 0
+    line: Queue = Queue { first: 0, last: 0 }
+}
+
+enum Outlook {
+    Goes
+    Ends
+    Stops
+}
+
+struct Place<T> {
+    value: T
+    number: usize
+}
+
 struct ChannelState<T> {
     items: ptr<T>
     capacity: usize
-    head: usize
-    len: usize
-    closed: u32
-    turn: u32
-    receivers: Queue
-    senders: Queue
-    invariant inside(items, capacity)
-    invariant head < capacity && len <= capacity
+    lap: usize
+    within: usize
+    end: usize
+    unmarked: u32
+    sent: Edge
+    taken: Edge
 }
 
 @sealed
 @moves
 pub struct Channel<T> {
     state: ptr<ChannelState<T>>
+    size: usize
     thread: OfTasks = OfTasks {}
-    invariant lasting(state, 1)
+    invariant lasting(state, 1) && inside(state.cast<u8>(), size)
 }
 
 pub enum SendError {
@@ -3327,39 +3368,166 @@ impl From<Cancelled> for SendError {
     fn from(move value: Cancelled) -> SendError { SendError.Cancelled }
 }
 
+@inline
+fn size_of_place<T>() -> usize { if on_cores() { size_of<Place<T>>() } else { size_of<T>() } }
+
+@inline
+fn align_of_channel<T>() -> usize {
+    max(align_of<ChannelState<T>>(), if on_cores() { align_of<Place<T>>() } else { align_of<T>() })
+}
+
+@inline
+fn before_places<T>() -> usize {
+    (size_of<ChannelState<T>>() + align_of_channel<T>() - 1) /
+        align_of_channel<T>() *
+        align_of_channel<T>()
+}
+
+@noinline
+fn look_again(looks: u32) -> u32 {
+    if looks < patience(MOST_LOOKS) {
+        for _ in 0..1u32 << looks { hold_on() }
+        return looks + 1
+    }
+    sys.give_way()
+    looks
+}
+
 impl<T> Channel<T> {
     pub fn new(capacity: usize) -> Channel<T>
         needs Alloc
         requires capacity > 0
     {
-        let room: Vec<T> = Vec.with_capacity(capacity)
-        let items = slice_ptr(room.leak())
-        let state = Alloc.alloc(size_of<ChannelState<T>>(), 8).cast<ChannelState<T>>()
+        let lap = STEP * capacity.next_power_of_two()
+        let size = before_places<T>() + capacity * size_of_place<T>()
+        let state = Alloc.alloc(size, align_of_channel<T>()).cast<ChannelState<T>>()
         state.store(ChannelState {
-            items,
+            items: state.cast<u8>().add(before_places<T>()).cast<T>(),
             capacity,
-            head: 0,
-            len: 0,
-            closed: 0,
-            turn: 0,
-            receivers: Queue { first: 0, last: 0 },
-            senders: Queue { first: 0, last: 0 }
+            lap,
+            within: lap - STEP,
+            end: STEP * capacity,
+            unmarked: 0,
+            sent: Edge {},
+            taken: Edge {}
         })
-        Channel { state }
+        let c = Channel { state, size }
+        if on_cores() { for i in 0..capacity { c.number_at(i * STEP).store(i * STEP) } }
+        c
     }
 
     @gives_back
     fn give_back(move self)
         needs Alloc
     {
-        let s = self.state.peek()
-        for i in 0..s.len { dispose(s.items.add((s.head + i) % s.capacity).peek()) }
-        Alloc.free(s.items.cast<u8>(), s.capacity * size_of<T>(), align_of<T>())
-        Alloc.free(self.state.cast<u8>(), size_of<ChannelState<T>>(), 8)
+        var at = self.taken().load() & ~MARKS
+        let end = self.sent().load() & ~MARKS
+        while at != end {
+            dispose(self.value_at(at).peek())
+            at = self.after(at)
+        }
+        Alloc.free(self.state.cast<u8>(), self.size, align_of_channel<T>())
+    }
+
+    @inline
+    fn after(self, at: usize) -> usize {
+        let s = self.state
+        let next = at +% STEP
+        if unlikely(next & s.peek().within == s.peek().end) {
+            next -% s.peek().end +% s.peek().lap
+        } else {
+            next
+        }
+    }
+
+    @inline
+    fn room_at(self, at: usize) -> ptr<u8> {
+        let index = (at & self.state.peek().within) / STEP
+        self.state.peek().items.cast<u8>().add(index *% size_of_place<T>())
+    }
+
+    @inline
+    fn place_at(self, at: usize) -> ptr<Place<T>>
+        ensures lasting(result, 1)
+    {
+        self.room_at(at).cast<Place<T>>()
+    }
+
+    @inline
+    fn value_at(self, at: usize) -> ptr<T>
+        ensures lasting(result, 1)
+    {
+        if on_cores() {
+            addr_of(self.place_at(at).place().value)
+        } else {
+            self.room_at(at).cast<T>()
+        }
+    }
+
+    @inline
+    fn number_at(self, at: usize) -> ptr<usize>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.place_at(at).place().number)
+    }
+
+    @inline
+    @moves
+    fn take_at(self, at: usize) -> T { self.value_at(at).load() }
+
+    @inline
+    fn sent(self) -> ptr<usize>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.state.place().sent.at)
+    }
+
+    @inline
+    fn taken(self) -> ptr<usize>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.state.place().taken.at)
+    }
+
+    @inline
+    fn sending(self) -> ptr<Edge>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.state.place().sent)
+    }
+
+    @inline
+    fn taking(self) -> ptr<Edge>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.state.place().taken)
+    }
+
+    @inline
+    fn receivers(self) -> ptr<Queue>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.sending().place().line)
+    }
+
+    @inline
+    fn senders(self) -> ptr<Queue>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.taking().place().line)
     }
 
     pub fn len(self) -> usize {
-        self.state.peek().len
+        let (taken, sent) = if on_cores() {
+            let taken = atomic_load(self.taken())
+            (taken, atomic_load(self.sent()))
+        } else {
+            (self.taken().load(), self.sent().load())
+        }
+        let (capacity, lap) = (self.state.peek().capacity, self.state.peek().lap)
+        let laps = ((sent & ~(lap - 1)) -% (taken & ~(lap - 1))) / lap
+        let ahead = (sent & (lap - 1)) / STEP
+        min(laps *% capacity +% ahead -% (taken & (lap - 1)) / STEP, capacity)
     }
 
     @lang("Channel.send")
@@ -3368,26 +3536,36 @@ impl<T> Channel<T> {
         fails SendError
     {
         Io.start()
-        let s = self.state
+        let (sent, taken) = (self.sent(), self.taken())
         if on_cores() {
             loop {
-                if unlikely(runs_beside_others()) { return self.send_in_turn(move value)? }
-                if likely(s.peek().len != s.peek().capacity) || s.peek().closed != 0 { break }
-                let line = line_of(addr_of(s.place().senders))
-                if !wait_in_line(line, addr_of(s.place().turn)) { fail Cancelled }
+                if unlikely(runs_beside_others()) { return self.send_beside(move value)? }
+                let at = sent.load()
+                let place = self.place_at(at)
+                if likely(place.peek().number == at) {
+                    let next = self.after(at)
+                    self.value_at(at).store(move value)
+                    addr_of(place.place().number).store(at +% FILLED)
+                    sent.store(next)
+                    return call_first(line_of(self.receivers()))
+                }
+                match self.wait_alone(self.taking()) {
+                    Goes => {}
+                    Ends => fail Closed
+                    Stops => fail Cancelled
+                }
             }
-            if s.peek().closed != 0 { fail Closed }
-            self.put_last(move value)
-            return call_first(line_of(addr_of(s.place().receivers)))
         }
-        while s.peek().len == s.peek().capacity && s.peek().closed == 0 {
+        while sent.load() -% taken.load() == self.state.peek().lap {
             stop_if_cancelled()?
-            push_back(addr_of(s.place().senders), this_task())
+            push_back(self.senders(), this_task())
             suspend()
         }
-        if s.peek().closed != 0 { fail Closed }
-        self.put_last(move value)
-        wake_one(addr_of(s.place().receivers))
+        let at = sent.load()
+        if at & CLOSED != 0 { fail Closed }
+        self.value_at(at).store(move value)
+        sent.store(self.after(at))
+        wake_one(self.receivers())
     }
 
     @lang("Channel.send_or_drop")
@@ -3408,61 +3586,33 @@ impl<T> Channel<T> {
         fails Cancelled
     {
         Io.start()
-        let s = self.state
+        let (sent, taken) = (self.sent(), self.taken())
         if on_cores() {
             loop {
-                if unlikely(runs_beside_others()) { return self.receive_in_turn()? }
-                if likely(s.peek().len != 0) { break }
-                if s.peek().closed != 0 { return None }
-                let line = line_of(addr_of(s.place().receivers))
-                if !wait_in_line(line, addr_of(s.place().turn)) { fail Cancelled }
+                if unlikely(runs_beside_others()) { return self.receive_beside()? }
+                let at = taken.load()
+                let place = self.place_at(at)
+                if likely(place.peek().number == at +% FILLED) {
+                    let (next, free) = (self.after(at), at +% self.state.peek().lap)
+                    let value = self.take_at(at)
+                    addr_of(place.place().number).store(free)
+                    taken.store(next)
+                    call_first(line_of(self.senders()))
+                    return Some(move value)
+                }
+                match self.wait_alone(self.sending()) {
+                    Goes => {}
+                    Ends => return None
+                    Stops => fail Cancelled
+                }
             }
-            let value = self.take_one()
-            call_first(line_of(addr_of(s.place().senders)))
-            return Some(move value)
         }
-        while s.peek().len == 0 && s.peek().closed == 0 {
+        while sent.load() == taken.load() {
             stop_if_cancelled()?
-            push_back(addr_of(s.place().receivers), this_task())
+            push_back(self.receivers(), this_task())
             suspend()
         }
         self.receive_now()
-    }
-
-    @noinline
-    fn send_in_turn(self, move value: T)
-        needs Io
-        fails SendError
-    {
-        let s = self.state
-        self.enter_for(true)?
-        if s.peek().closed != 0 {
-            pass_turn(addr_of(s.place().turn))
-            fail Closed
-        }
-        self.put_last(move value)
-        let next = first_in(line_of(addr_of(s.place().receivers)))
-        pass_turn(addr_of(s.place().turn))
-        call(next)
-    }
-
-    @noinline
-    @moves
-    fn receive_in_turn(self) -> Option<T>
-        needs Io
-        fails Cancelled
-    {
-        let s = self.state
-        self.enter_for(false)?
-        if s.peek().len == 0 {
-            pass_turn(addr_of(s.place().turn))
-            return None
-        }
-        let value = self.take_one()
-        let next = first_in(line_of(addr_of(s.place().senders)))
-        pass_turn(addr_of(s.place().turn))
-        call(next)
-        Some(move value)
     }
 
     @moves
@@ -3470,63 +3620,135 @@ impl<T> Channel<T> {
         needs Io
     {
         Io.start()
-        let s = self.state
-        if on_cores() {
-            let turn = addr_of(s.place().turn)
-            hold_turn(turn)
-            if s.peek().len == 0 {
-                pass_turn(turn)
-                return None
-            }
-            let value = self.take_one()
-            let next = first_in(line_of(addr_of(s.place().senders)))
-            pass_turn(turn)
-            call(next)
-            return Some(move value)
-        }
-        if s.peek().len == 0 { return None }
-        let value = self.take_one()
-        wake_one(addr_of(s.place().senders))
+        if on_cores() && runs_beside_others() { return self.take_beside() }
+        let at = self.taken().load()
+        if (self.sent().load() ^ at) & ~MARKS == 0 { return None }
+        let value = self.take_at(at)
+        if on_cores() { self.number_at(at).store((at & ~MARKS) +% self.state.peek().lap) }
+        self.taken().store(self.after(at))
+        if on_cores() { call_first(line_of(self.senders())) } else { wake_one(self.senders()) }
         Some(move value)
     }
 
-    @inline
-    fn put_last(self, move value: T) {
-        let s = self.state
-        let c = s.peek()
-        let (len, room) = (c.len, c.capacity - c.head)
-        let at = if len < room { c.head + len } else { len - room }
-        c.items.add(at).store(move value)
-        addr_of(s.place().len).store(len + 1)
+    @noinline
+    fn wait_alone(self, edge: ptr<Edge>) -> Outlook
+        needs Io
+        requires lasting(edge, 1)
+    {
+        if (self.sent().load() | self.taken().load()) & MARKS != 0 { return self.unmark() }
+        addr_of(self.state.place().unmarked).store(1)
+        if Edge.wait_at(edge) { Goes } else { Stops }
+    }
+
+    @cold
+    @noinline
+    fn unmark(self) -> Outlook {
+        let (sent, taken) = (self.sent(), self.taken())
+        if (sent.load() | taken.load()) & AWAITED == 0 { return Ends }
+        sent.store(sent.load() & ~AWAITED)
+        taken.store(taken.load() & ~AWAITED)
+        addr_of(self.state.place().unmarked).store(1)
+        Goes
+    }
+
+    @cold
+    @noinline
+    fn mark_who_waits(self) {
+        Edge.mark(self.sending())
+        Edge.mark(self.taking())
+        atomic_publish(addr_of(self.state.place().unmarked), 0u32)
     }
 
     @inline
+    fn has_unmarked(self) -> bool { atomic_observe(addr_of(self.state.place().unmarked)) != 0 }
+
+    @noinline
+    fn send_beside(self, move value: T)
+        needs Io
+        fails SendError
+    {
+        let (sent, taken) = (self.sent(), self.taken())
+        if unlikely(self.has_unmarked()) { self.mark_who_waits() }
+        var looks = 0u32
+        var at = atomic_peek(sent)
+        loop {
+            if at & CLOSED != 0 { fail Closed }
+            let place = at & ~MARKS
+            let number = self.number_at(at)
+            if at & HELD == 0 && atomic_observe(number) == place {
+                let mark = if at & AWAITED != 0 { HELD } else { 0 }
+                let (seen, is_mine) = atomic_replace<usize, 1>(sent, at, self.after(place) + mark)
+                if is_mine {
+                    let next = if mark != 0 { Edge.first_of(self.sending()) } else { 0 }
+                    self.value_at(at).store(move value)
+                    atomic_publish(number, place + FILLED)
+                    if mark != 0 { call(next) }
+                    return
+                }
+                at = seen
+                continue
+            }
+            let is_full = place -% (atomic_load(taken) & ~MARKS) == self.state.peek().lap
+            if at & HELD == 0 && is_full {
+                let full = (Edge.hold(self.taking()) & ~MARKS) +% self.state.peek().lap
+                let now = atomic_load(sent)
+                if now & CLOSED != 0 || now & ~MARKS != full {
+                    Edge.let_go(self.taking())
+                } else if !Edge.wait_at(self.taking()) {
+                    fail Cancelled
+                }
+                looks = 0
+            } else {
+                looks = look_again(looks)
+            }
+            at = atomic_peek(sent)
+        }
+    }
+
+    @noinline
     @moves
-    fn take_one(self) -> T {
-        let s = self.state
-        let head = s.peek().head
-        let value = s.peek().items.add(head).load()
-        addr_of(s.place().head).store(if head + 1 == s.peek().capacity { 0 } else { head + 1 })
-        addr_of(s.place().len).store(s.peek().len - 1)
-        move value
-    }
-
-    fn enter_for(self, sending: bool)
+    fn receive_beside(self) -> Option<T>
         needs Io
         fails Cancelled
     {
-        let s = self.state
-        let turn = addr_of(s.place().turn)
-        let (senders, receivers) = (addr_of(s.place().senders), addr_of(s.place().receivers))
-        let line = line_of(if sending { senders } else { receivers })
         loop {
-            hold_turn(turn)
-            if s.peek().closed != 0 ||
-                s.peek().len != (if sending { s.peek().capacity } else { 0 })
-            {
-                return
+            if self.take_beside() is Some(value) { return Some(move value) }
+            let now = Edge.hold(self.sending())
+            let is_empty = (now ^ atomic_load(self.taken())) & ~MARKS == 0
+            if !is_empty || now & CLOSED != 0 {
+                Edge.let_go(self.sending())
+                if is_empty { return None }
+            } else if !Edge.wait_at(self.sending()) {
+                fail Cancelled
             }
-            if !wait_in_line(line, turn) { fail Cancelled }
+        }
+    }
+
+    @moves
+    fn take_beside(self) -> Option<T> {
+        let (sent, taken) = (self.sent(), self.taken())
+        if unlikely(self.has_unmarked()) { self.mark_who_waits() }
+        var looks = 0u32
+        var at = atomic_peek(taken)
+        loop {
+            let place = at & ~MARKS
+            let number = self.number_at(at)
+            if at & HELD == 0 && atomic_observe(number) == place + FILLED {
+                let mark = if at & AWAITED != 0 { HELD } else { 0 }
+                let (seen, is_mine) = atomic_replace<usize, 1>(taken, at, self.after(place) + mark)
+                if is_mine {
+                    let next = if mark != 0 { Edge.first_of(self.taking()) } else { 0 }
+                    let value = self.take_at(at)
+                    atomic_publish(number, place +% self.state.peek().lap)
+                    if mark != 0 { call(next) }
+                    return Some(move value)
+                }
+                at = seen
+                continue
+            }
+            if atomic_load(sent) & ~MARKS == place { return None }
+            looks = look_again(looks)
+            at = atomic_peek(taken)
         }
     }
 
@@ -3534,22 +3756,91 @@ impl<T> Channel<T> {
         needs Io
     {
         Io.start()
-        let s = self.state
         if on_cores() {
-            let turn = addr_of(s.place().turn)
-            hold_turn(turn)
-            addr_of(s.place().closed).store(1)
-            let receivers = all_in(line_of(addr_of(s.place().receivers)))
-            let senders = all_in(line_of(addr_of(s.place().senders)))
-            pass_turn(turn)
+            Edge.hold(self.sending())
+            atomic_publish(self.sent(), atomic_peek(self.sent()) | CLOSED)
+            let receivers = all_in(line_of(self.receivers()))
+            Edge.let_go(self.sending())
+            Edge.hold(self.taking())
+            let senders = all_in(line_of(self.senders()))
+            Edge.let_go(self.taking())
             call_all(receivers)
             return call_all(senders)
         }
-        addr_of(s.place().closed).store(1)
+        self.sent().store(self.sent().load() | CLOSED)
         work_on(active_loop(), |mut l| {
-            l.wake_all(addr_of(s.place().receivers))
-            l.wake_all(addr_of(s.place().senders))
+            l.wake_all(self.receivers())
+            l.wake_all(self.senders())
         })
+    }
+}
+
+impl Edge {
+    fn mark(edge: ptr<Edge>)
+        requires lasting(edge, 1)
+    {
+        Edge.hold(edge)
+        Edge.let_go(edge)
+    }
+
+    fn hold(edge: ptr<Edge>) -> usize
+        requires lasting(edge, 1)
+    {
+        let at = addr_of(edge.place().at)
+        if !runs_beside_others() { return at.load() }
+        var looks = 0u32
+        var now = atomic_peek(at)
+        loop {
+            if now & HELD == 0 {
+                let (seen, is_mine) = atomic_replace<usize, 1>(at, now, now | HELD)
+                if is_mine { return now }
+                now = seen
+            } else {
+                looks = look_again(looks)
+                now = atomic_peek(at)
+            }
+        }
+    }
+
+    fn let_go(edge: ptr<Edge>)
+        requires lasting(edge, 1)
+    {
+        if !runs_beside_others() { return }
+        let mark = if is_empty(line_of(addr_of(edge.place().line))) { 0 } else { AWAITED }
+        let at = addr_of(edge.place().at)
+        atomic_publish(at, atomic_peek(at) & ~(HELD | AWAITED) | mark)
+    }
+
+    fn first_of(edge: ptr<Edge>) -> usize
+        requires lasting(edge, 1)
+        ensures result == 0 || lasting(waiter_at(result), 1)
+    {
+        let first = first_in(line_of(addr_of(edge.place().line)))
+        Edge.let_go(edge)
+        first
+    }
+
+    @noinline
+    fn wait_at(edge: ptr<Edge>) -> bool
+        needs Io
+        requires lasting(edge, 1)
+    {
+        let line = line_of(addr_of(edge.place().line))
+        var waiter = waiting_here()
+        let me = at_waiter(mut waiter)
+        let w = waiter_at(me)
+        line_up(line, me)
+        Edge.let_go(edge)
+        while !is_called(w) && !is_cancelled() { rest() }
+        if !is_cancelled() { return true }
+        Edge.hold(edge)
+        let was_called = !is_in_line(w)
+        if !was_called { step_out(line, me) }
+        let next = if was_called { first_in(line) } else { 0 }
+        Edge.let_go(edge)
+        call(next)
+        while was_called && !is_called(w) { rest() }
+        false
     }
 }
 
@@ -3580,6 +3871,20 @@ fn broken()
     fails TestError
 {
     fail Broken
+}
+
+test "a message that nobody received is given back with its channel" {
+    for left in 0..=3usize {
+        provide Alloc = Heap {}
+        provide Io = TaskIo.new()
+        let c = Channel<String>.new(3)
+        for i in 0..5usize {
+            c.send("a text {i} that is too long to be kept in place".to_string())?
+            expect c.receive()? is Some(_)
+        }
+        for i in 0..left { c.send("a text {i} that is too long to be kept in place".to_string())? }
+        expect c.len == left
+    }
 }
 
 test "two tasks take turns" {

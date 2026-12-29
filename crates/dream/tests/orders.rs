@@ -154,6 +154,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/thread", "", 6, 8_000_000),
         ("packages/walk/src/walk", "", 2, 8_000_000),
         ("std/task", "", 3, 8_000_000),
+        ("tests/orders/channels/channels", "", 8, 300_000),
     ];
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
@@ -172,7 +173,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 42] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 53] = [
     (
         "std/alloc",
         "all orders of two threads that give blocks back",
@@ -467,6 +468,83 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 42] = [
         "while atomic_load(bell) != AWAKE {\n        let limit",
         "all threads wait",
     ),
+    (
+        "std/task",
+        "written before a message",
+        "atomic_observe(number) == place + FILLED",
+        "atomic_peek(number) == place + FILLED",
+        "nothing orders the two",
+    ),
+    (
+        "std/task",
+        "written before a place became free",
+        "atomic_observe(number) == place {",
+        "atomic_peek(number) == place {",
+        "nothing orders the two",
+    ),
+    (
+        "std/task",
+        "written before a message",
+        "place + FILLED)\n                    if mark != 0 { call(next) }\n",
+        "place + FILLED)\n",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "written before a place became free",
+        "self.state.peek().lap)\n                    if mark != 0 { call(next) }\n",
+        "self.state.peek().lap)\n",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "two messages through one place",
+        "if !is_empty || now & CLOSED != 0 {",
+        "if now & CLOSED != 0 {",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "written before a place became free",
+        "now & CLOSED != 0 || now & ~MARKS != full",
+        "now & CLOSED != 0",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "closes behind its last message",
+        "let receivers = all_in(line_of(self.receivers()))",
+        "let receivers = 0usize",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "closes behind its last message",
+        "atomic_replace<usize, 1>(at, now, now | HELD)",
+        "atomic_replace<usize, 0>(at, now, now | HELD)",
+        "nothing orders the two",
+    ),
+    (
+        "std/task",
+        "two messages through one place",
+        "atomic_replace<usize, 1>(sent, at,",
+        "atomic_replace<usize, 0>(sent, at,",
+        "nothing orders the two",
+    ),
+    (
+        "std/task",
+        "written before a message",
+        "{ 0 } else { AWAITED }",
+        "{ 0 } else { 0 }",
+        "all threads wait",
+    ),
+    (
+        "std/task",
+        "one waits alone",
+        "atomic_observe(addr_of(self.state.place().unmarked)) != 0",
+        "false",
+        "",
+    ),
 ];
 
 fn copy_folder(from: &Path, to: &Path) {
@@ -486,7 +564,7 @@ fn missed(copy: &Path, (file, test, right, wrong, wanted): (&str, &str, &str, &s
     let o = Command::new(env!("CARGO_BIN_EXE_dream"))
         .args(["test", "--orders=0", "--cache", env!("CARGO_TARGET_TMPDIR")])
         .env("DREAM_ORDERS_AT_MOST", "8000000")
-        .arg(if test.starts_with("a block grows") { copy.join("grow.dream") } else { copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }) })
+        .arg(if test.starts_with("a block grows") { copy.join("grow.dream") } else if file == "std/task" { copy.join("channels/channels.dream") } else { copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }) })
         .arg(test)
         .env("DREAM_STD", copy.join("std"))
         .env("DREAM_PACKAGES", copy.join("packages"))
@@ -509,6 +587,7 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
             let _ = std::fs::remove_dir_all(&copy);
             ["std", "packages"].iter().for_each(|d| copy_folder(&root.join(d), &copy.join(d)));
             std::fs::copy(root.join("tests/orders/blocks_that_grow.dream"), copy.join("grow.dream")).unwrap();
+            copy_folder(&root.join("tests/orders/channels"), &copy.join("channels"));
             std::fs::write(copy.join("dream.toml"), "[workspace]\nmembers = [\"packages\"]\n").unwrap();
             std::iter::from_fn(|| MISTAKES.get(next.fetch_add(1, Ordering::Relaxed))).filter_map(|m| missed(&copy, *m)).collect::<Vec<_>>()
         };

@@ -1,0 +1,181 @@
+@trusted
+
+use std.cores.count_here
+use std.intrinsics.{addr_of, int_to_ptr, on_cores}
+use std.memory.lasting
+use std.orders.every_order
+use std.sync.Atomic
+use std.task.{Channel, TaskIo}
+use std.thread.threads
+
+fn channel(at: usize) -> ptr<Channel<u32>>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Channel<u32>>(at)
+}
+
+fn send_all(at: usize, values: [u32]) -> u32 {
+    provide Io = TaskIo.new()
+    var sent = 0u32
+    for x in values { if try channel(at).place().send(x) is Ok(_) { sent += x } }
+    sent
+}
+
+fn receive_all(at: usize) -> u32 {
+    provide Io = TaskIo.new()
+    var got = 0u32
+    while (channel(at).place().receive() catch { _ => None }) is Some(x) { got = got * 10 + x }
+    got
+}
+
+fn receive_one(at: usize) -> u32 {
+    provide Io = TaskIo.new()
+    (channel(at).place().receive() catch { _ => None }) else { 0 }
+}
+
+fn close(at: usize) {
+    provide Io = TaskIo.new()
+    channel(at).place().close()
+}
+
+test "this program knows more than one core" { expect on_cores() && count_here() == 1 }
+
+test "two messages through one place" {
+    every_order(|| {
+        let c = Channel<u32>.new(1)
+        let at = addr_of(c).address()
+        threads(|t| {
+            t.start(|| { expect send_all(at, [1, 2]) == 3 })
+            expect receive_one(at) == 1
+            expect receive_one(at) == 2
+        })
+    })
+}
+
+test "a channel that closes behind its last message" {
+    every_order(|| {
+        let c = Channel<u32>.new(2)
+        let at = addr_of(c).address()
+        threads(|t| {
+            t.start(|| {
+                expect send_all(at, [1]) == 1
+                close(at)
+            })
+            expect receive_all(at) == 1
+        })
+    })
+}
+
+test "what is sent beside a channel that closes arrives or is refused" {
+    every_order(|| {
+        let c = Channel<u32>.new(1)
+        let at = addr_of(c).address()
+        let sent = Atomic.new(0u32)
+        threads(|t| {
+            t.start(|| sent.store(send_all(at, [5])))
+            close(at)
+        })
+        expect receive_all(at) == sent.load()
+    })
+}
+
+test "two that send one message each" {
+    every_order(|| {
+        let c = Channel<u32>.new(2)
+        let at = addr_of(c).address()
+        threads(|t| {
+            t.start(|| { expect send_all(at, [1]) == 1 })
+            expect send_all(at, [2]) == 2
+        })
+        close(at)
+        let got = receive_all(at)
+        expect got == 12 || got == 21
+    })
+}
+
+test "two that receive one message each" {
+    every_order(|| {
+        let c = Channel<u32>.new(2)
+        let at = addr_of(c).address()
+        let sum = Atomic.new(0u32)
+        expect send_all(at, [1, 2]) == 3
+        threads(|t| {
+            t.start(|| { sum.add(receive_one(at)) })
+            sum.add(receive_one(at))
+        })
+        expect sum.load() == 3
+    })
+}
+
+fn write_and_send(text: Atomic<u32>, at: usize, x: u32) {
+    provide Io = TaskIo.new()
+    Io.start()
+    text.put(7)
+    channel(at).place().send(x) catch { _ => {} }
+}
+
+fn write_and_receive(text: Atomic<u32>, at: usize) {
+    provide Io = TaskIo.new()
+    Io.start()
+    text.put(7)
+    expect (channel(at).place().receive() catch { _ => None }) == Some(1)
+}
+
+test "what was written before a message is there after it" {
+    every_order(|| {
+        let (c, text) = (Channel<u32>.new(1), Atomic.new(0u32))
+        let at = addr_of(c).address()
+        threads(|t| {
+            t.start(|| write_and_send(text, at, 1))
+            provide Io = TaskIo.new()
+            expect (channel(at).place().receive() catch { _ => None }) == Some(1)
+            expect text.peek() == 7
+        })
+    })
+}
+
+test "what was written before a place became free is there after it was taken" {
+    every_order(|| {
+        let (c, text) = (Channel<u32>.new(1), Atomic.new(0u32))
+        let at = addr_of(c).address()
+        expect send_all(at, [1]) == 1
+        threads(|t| {
+            t.start(|| write_and_receive(text, at))
+            provide Io = TaskIo.new()
+            channel(at).place().send(2) catch { _ => {} }
+            expect text.peek() == 7
+        })
+    })
+}
+
+test "one waits alone before there is another thread" {
+    every_order(|| {
+        let c = Channel<u32>.new(1)
+        let at = addr_of(c).address()
+        var got = 0u32
+        provide Io = TaskIo.new()
+        Io.both(
+            || { got = (channel(at).place().receive() catch { _ => None }) else { 0 } },
+            || threads(|t| t.start(|| { expect send_all(at, [5]) == 5 }))
+        )
+        expect got == 5
+    })
+}
+
+test "a sender that is cancelled leaves no message behind that nobody finds" {
+    every_order(|| {
+        let c = Channel<u32>.new(1)
+        let at = addr_of(c).address()
+        expect send_all(at, [1]) == 1
+        threads(|t| {
+            t.start(|| {
+                provide Io = TaskIo.new()
+                Io.race(|| channel(at).place().send(2) catch { _ => {} }, || {
+                    Io.yield() catch { _ => {} }
+                })
+            })
+        })
+        close(at)
+        expect receive_all(at) == 1
+    })
+}
