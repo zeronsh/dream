@@ -32,6 +32,7 @@ const RUN: [&str; 4] = ["tests/run/", "tests/programs/", "tests/guide/", "exampl
 const MODULES: [&str; 5] = ["std/", "tests/std/", "tests/heaps/", "packages/", "tests/packages/"];
 const NOT_IN_RECORDS: [&str; 4] = ["testing/", "judge/", "trails.rs", "report.rs"];
 const RENEW: &str = "`DREAM_RENEW_PROOFS=1 cargo test --profile fastrel -p dream --test proofs the_records_of_std`, a build and `DREAM=target/fastrel/dream python3 crates/dreamfuzz/refreshed.py` write them anew";
+const RANDOM_PROGRAMS: &str = "random programs of `dreamfuzz` (crates/opt was changed: after the push, build it and let `dreamfuzz run valid 4000 SEED` run with a SEED that nobody had)";
 const COUNTED: &str = "dream.budget";
 
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
@@ -77,6 +78,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
+    Check { program: "dream.generated", tests: &["loops_of_few_turns_give_the_same_with_and_without_optimizations"], of: Below(&["crates/opt/src/", "crates/codegen/src/"]), work: 50.0 },
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["an_address_says_what_the_name_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["a_callback_says_the_same_on_every_way_it_travels"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 20.0 },
@@ -170,6 +172,7 @@ pub fn forgotten(reach: &Reach) -> Vec<String> {
 
 pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, left_out: &mut Vec<String>) -> Vec<Part> {
     let mut all: Vec<Part> = vec![];
+    left_out.extend(reach.changed.iter().any(|f| f.starts_with("crates/opt/src/")).then(|| RANDOM_PROGRAMS.to_owned()));
     for (check, about) in chosen(reach) {
         let Some(program) = programs.iter().find(|p| p.name == check.program) else {
             left_out.push(format!("{} (was not built)", check.program));
@@ -253,6 +256,7 @@ mod tests {
         assert!(found.contains(&"programs_do_not_grow") && found.contains(&COUNTED) && !found.contains(&"programs_run_on_wasm"));
         let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
         assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
+        assert!(found.contains(&"loops_of_few_turns_give_the_same_with_and_without_optimizations"));
         assert!(!names(&after(&["crates/opt/tests/edits.rs"])).contains(&"programs_do_not_grow"));
         assert!(["std/alloc.dream", "crates/opt/src/lib.rs"].iter().all(|file| chosen(&after(&[file])).iter().any(|c| c.0.tests.contains(&"chains_cost_what_loops_cost"))));
     }

@@ -229,6 +229,12 @@ fn heaps_that_lie_in_frames_give_what_heaps_with_pages_of_their_own_give() {
 }
 
 #[test]
+fn loops_of_few_turns_give_the_same_with_and_without_optimizations() {
+    let seed = seed_of_this_commit();
+    agrees("few_turns", seed, &[seed, number("DREAM_FUZZ", 200)]);
+}
+
+#[test]
 fn closures_that_are_kept_in_one_place_change_the_same_variable() {
     let seed = seed_of_this_commit();
     agrees("in_one_place", seed, &[seed % SHARE_OF_PLACES, SHARE_OF_PLACES]);
