@@ -1096,8 +1096,10 @@ impl<'a> Checker<'a> {
         let Some(source) = self.source_bit(t) else { return };
         let one = self.s.sets.one(t);
         self.note_sources(into, [one, Set::EMPTY]);
+        let owns_all = into == Origin::RESULT && self.sig.is_some_and(|s| self.props(s.ret) & (props::V0 | props::V1) == 0);
         let held = match source {
             Origin::ALLOC => "memory of `Alloc`".to_string(),
+            _ if owns_all => format!("memory that may belong to `{}`", self.root_text(self.b.params[source.trailing_zeros() as usize].0)),
             _ => format!("a view from `{}`", self.root_text(self.b.params[source.trailing_zeros() as usize].0)),
         };
         let unsaid = if self.flow.and_then(|f| f.sources(into)).is_some() { "`from` does not list" } else { "the signature does not say" };

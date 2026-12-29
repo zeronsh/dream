@@ -77,6 +77,30 @@ impl Checker<'_> {
         }
         never
     }
+    pub fn kept_behind_views(&mut self, callee: Callee, result: Ty, first: usize) -> Sources {
+        const SHARED: u32 = props::SHARED_OWNERS | props::SHARED | props::CHANNELS | props::LINKS;
+        let (p, k) = (self.p, self.props(result));
+        let Callee::Fn { def, .. } = callee else { return 0 };
+        if k & props::O == 0 || k & props::GENERIC == 0 || p.is_trusted(def) || p.is_std(def) {
+            return 0;
+        }
+        let sig = p.sig(def);
+        let asks_nothing = sig.generics.bounds.is_empty() && sig.from.is_empty() && sig.needs.iter().all(|n| matches!(n.kind(), TyKind::Service(_, [])));
+        let hides = |t: Ty| flow::callback_type(t, &sig.generics).is_some() || flow::holds_callback(p, t, false) || flow::holds_hidden(p, t) || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. }));
+        let own = vec![Ty::UNIT; self.sig.map_or(0, |s| s.generics.params.len())];
+        if !asks_nothing || sig.params.iter().any(|q| hides(q.ty)) || self.props(result.subst(&own)) & SHARED != 0 || flow::owns_an_open_type(p, result) {
+            return 0;
+        }
+        let blank = vec![Ty::UNIT; sig.generics.params.len()];
+        let mut never = 0;
+        for (i, q) in sig.params.iter().take(flow::MAX_PARAMS).enumerate().filter(|(_, q)| q.mode == Mode::Read) {
+            let given = self.pending[first + i].ty;
+            if self.props(given.subst(&own)) & SHARED == 0 && self.s.props.of(p, q.ty.subst(&blank)) & (props::COPIED_OWNERS | props::SHARED) == 0 {
+                never |= (flow::OWNED..=flow::PLACE).fold(0, |all, slot| all | source(i, slot));
+            }
+        }
+        never
+    }
     pub fn hands_cells_on(&mut self, callee: Callee, mode: Mode, i: usize) -> bool {
         match callee {
             Callee::Trait { .. } if i == 0 && mode != Mode::Mut => false,
