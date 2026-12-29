@@ -2184,6 +2184,7 @@ fn folder_of(module: str, name: str) -> String
 }
 
 @internal
+@lang("fuzz.tried")
 pub fn tried<E>(check: once fn() fails E) {
     if try check() is Err(_) { fail_test("  the test ended with an error that nobody handled\n") }
 }

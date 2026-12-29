@@ -428,6 +428,9 @@ impl<'a> Fcx<'a> {
                     Some((slot, bound)) if is_callback => {
                         let bound = self.settled_later(bound.subst(&inst), gspan);
                         let TyKind::Fn(ft) = bound.kind() else { unreachable!() };
+                        if self.cx.p.lang.items.get(&sym::TRIED) == Some(&t.def) {
+                            self.body_of_a_test = g.value;
+                        }
                         self.callback(g.value, ft, inst[slot], &mut hidden, receiver)
                     }
                     Some((slot, bound)) => {
@@ -1447,6 +1450,7 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         }
         let id = self.begin_closure(kind, owned);
+        self.frames.last_mut().unwrap().is_test = e == self.body_of_a_test;
         let mark = self.undo.len();
         let mut ps = vec![];
         let mut patterns = vec![];
@@ -1559,7 +1563,7 @@ impl<'a> Fcx<'a> {
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
         let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], copies: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], given: vec![], fails: vec![], from: vec![] });
-        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len(), defer: None });
+        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len(), defer: None, is_test: false });
         id
     }
     fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {

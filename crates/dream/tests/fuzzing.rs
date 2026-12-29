@@ -260,6 +260,16 @@ fn what_a_program_has_not_yet_written_is_written_once_when_a_seed_panics() {
 }
 
 #[test]
+fn a_question_mark_stops_a_test_with_parameters_where_it_stands() {
+    let dir = place("stopped", "stopped.dream");
+    let (said, passed) = ran(&dir, &["test", "stopped.dream"]);
+    assert!(!passed && said.contains("1 passed, 4 failed"), "{said}");
+    for wanted in ["stopped.dream:25: expected say(n)?", "stopped.dream:30: expected v.at(n)?", "stopped.dream:35: expected take_key(n)?", "stopped.dream:42: expected twice(n)?", "@case(10)"] {
+        assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+}
+
+#[test]
 fn no_more_tests_and_cases_run_at_once_than_asked_for() {
     let dir = place("alone", "alone.dream");
     for args in [&["test", "--again", "-j", "1", "alone.dream"][..], &["test", "-j", "1", "--fuzz=1", "alone.dream"]] {

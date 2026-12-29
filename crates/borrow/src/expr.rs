@@ -880,6 +880,7 @@ impl<'a> Checker<'a> {
         v
     }
     fn stmt(&mut self, s: &Stmt) {
+        self.has_failed = false;
         let (base, parts) = (self.scratch.len(), self.parts.count());
         match s.kind {
             StmtKind::Let { pat, init, els, mode } => self.let_stmt(pat, init, els, mode),
@@ -915,6 +916,7 @@ impl<'a> Checker<'a> {
                 self.only_states = ExprId::NONE;
                 self.must_hold = false;
                 self.learn(cond, true);
+                self.has_failed = matches!((s.kind, self.b.exprs[cond].kind), (StmtKind::Expect(_), ExprKind::Bool(false)));
             }
             StmtKind::Assume(cond) => {
                 self.must_hold = true;
@@ -1198,7 +1200,7 @@ impl<'a> Checker<'a> {
         self.check_operand(&after);
         for k in pending..self.pending.len() {
             let op = self.pending[k];
-            if op.linear && self.reach {
+            if op.linear && self.reach && !self.quits_test {
                 self.report_lost_operand(&op, span);
             }
         }
@@ -1742,6 +1744,7 @@ impl<'a> Checker<'a> {
         }
         let span = self.span(e);
         let was = std::mem::replace(&mut self.fails, failing);
+        let has_failed = std::mem::take(&mut self.has_failed) && !failing;
         match self.runs.last() {
             None => {
                 let v = if !failing && self.sig.is_some_and(|s| s.ret == Ty::UNIT) { Val::NONE } else { v };
@@ -1777,7 +1780,9 @@ impl<'a> Checker<'a> {
                 self.check_closure_exit(v, e, failing);
                 let closure = &self.b.closures[self.runs.last().unwrap().closure];
                 let v = self.without_given(v, closure);
+                let quits = std::mem::replace(&mut self.quits_test, has_failed);
                 self.leave_scopes(scope, pending, (v, e), true, span);
+                self.quits_test = quits;
                 self.free_text_left(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params(span);

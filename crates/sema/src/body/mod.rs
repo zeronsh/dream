@@ -107,6 +107,7 @@ struct Frame {
     services_base: usize,
     loops_base: usize,
     defer: Option<usize>,
+    is_test: bool,
 }
 struct LoopCx {
     id: LoopId,
@@ -198,6 +199,7 @@ pub struct Fcx<'a> {
     hoisted: Vec<order::Hoisted>,
     indexed: Vec<ExprId>,
     shows_texts: bool,
+    body_of_a_test: ast::ExprId,
     silent: Vec<(Span, [Span; 2])>,
     borrows_tuple: bool,
     old_ok: bool,
@@ -337,6 +339,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         hoisted: vec![],
         indexed: vec![],
         shows_texts: false,
+        body_of_a_test: ast::ExprId::NONE,
             silent: vec![],
         borrows_tuple: false,
         old_ok: false,
@@ -349,7 +352,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
 impl<'a> Fcx<'a> {
     fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
         let fails = if fails.iter().any(|t| t.has(flags::ASSOC)) { self.error_types(Ty::error_set(fails)) } else { fails };
-        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0, defer: None });
+        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0, defer: None, is_test: self.cx.p.defs[self.owner].kind == DefKind::Test });
     }
     fn nothing(self) -> Checked<'a> {
         self.close(vec![], false)
