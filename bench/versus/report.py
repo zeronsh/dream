@@ -15,6 +15,7 @@ WRITTEN = {
     "documents": f"{HERE}; C calls yyjson and PCRE2 with its JIT; {CRATES}",
     "tails": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
     "change": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
+    "tasks": f"{HERE}; channel: gcc and clang ask whether other threads run and would lock, as Dream does, gcc-of-one-thread has a queue that no other thread may touch; channel_of_threads: gcc and clang sleep when nothing comes and can be closed, as Dream does, clang-that-only-spins never sleeps and can not be closed",
     "net": "servers written for this comparison over what each language has: hyper and tokio, http.zig of Karl Seguin, odin-http of Laytan Laats, std of Blood",
     "people": "all by the authors of the tools: ripgrep of Andrew Gallant, fd of David Peter, jaq of Michael Faerber, jq of Stephen Dolan and others, bgrep, bfd and bjq of the makers of Blood, GNU grep and find, mawk, gawk; Dream: apps/ of this repository",
 }

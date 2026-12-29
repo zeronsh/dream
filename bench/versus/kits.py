@@ -33,6 +33,7 @@ EXTRA = {
 }
 MORE = {
     "living": [("clang", "mimalloc", {"c": MIMALLOC})],
+    "tasks": [("gcc", "gcc-of-one-thread", {"c": ["-DONE_THREAD"]}), ("clang", "clang-that-only-spins", {"c": ["-DSPINNING"]})],
 }
 FELT = {
     "tails": {"/mean": (3, 4), "/worst": (4, 3), "one_in_1000000": (4, 3)},
