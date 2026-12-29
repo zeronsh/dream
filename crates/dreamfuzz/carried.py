@@ -322,7 +322,7 @@ def judged(dream, seed, home, count):
         for _ in range(times):
             ran = finished([f"./{out}"], folder)
             if ran[0] != 0:
-                return "WRONG: " + ("a second time or to another Alloc" if b"given back twice" in ran[2] else "reads what was given back" if b"reads what" in ran[2] else f"ends with {ran[0]}"), seed, f"{way}: {ran[2][-600:].decode(errors='replace')}", ways
+                return "WRONG: " + ("a second time or to another Alloc" if b"given back twice" in ran[2] or b"already has back" in ran[2] else "reads what was given back" if b"reads what" in ran[2] else f"ends with {ran[0]}"), seed, f"{way}: {ran[2][-600:].decode(errors='replace')}", ways
             shown = b"\n".join(x for x in ran[1].split(b"\n") if not x.startswith(b"LEFT"))
             if first is None:
                 first = shown

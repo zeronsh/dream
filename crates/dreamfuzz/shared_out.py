@@ -230,12 +230,17 @@ def finished(command, folder, seconds=60):
     return p.returncode, p.stdout, p.stderr
 
 
+def told_by_the_ledger(ended):
+    code, out, said = ended
+    return code, out, said.replace(b"handed out again or already has back", b"was given back twice")
+
+
 def ran(dream, way, path, times=1):
     out = f"{path.stem}-{way[0].strip('-')}"
     built = finished([dream, "build", "--no-cache", "-j1", "--accept-assume", *way, "-o", out, path.name], path.parent)
     if built[0]:
         return [("refused", b"", built[2])]
-    seen = [finished([*[QEMU] * (ARM in way), f"./{out}"], path.parent, 30) for _ in range(times)]
+    seen = [told_by_the_ledger(finished([*[QEMU] * (ARM in way), f"./{out}"], path.parent, 30)) for _ in range(times)]
     (path.parent / out).unlink()
     return seen
 
