@@ -1,0 +1,23 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
+fn popped<T>(move l: Vec<move fn() -> T>) -> T { var l = move l; if l.pop() is Some(f) { f() } else { panic("none") } }
+fn of_an_option<T>(o: Option<move fn() -> T>) -> T { if o is Some(f) { f() } else { panic("none") } }
+fn of_a_pair<T>(o: (usize, move fn() -> T)) -> T { (o.1)() }
+fn all<T>(move l: Vec<move fn() -> T>) -> Vec<T> needs Alloc { var out: Vec<T> = []; for f in move l { out.push(f()) }; out }
+fn of_what_it_gives<T>(f: once fn() -> move fn() -> T) -> T { f()() }
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    let a = { let t = text(1); let v = t[..]; let l: Vec<move fn() -> str> = [move || v]; first(l) }
+    let b = { let t = text(2); let v = t[..]; popped([move || v]) }
+    let c = { let t = text(3); let v = t[..]; of_an_option(Some(move || v)) }
+    let d = { let t = text(4); let v = t[..]; of_a_pair((1, move || v)) }
+    let e = { let t = text(5); let v = t[..]; all([move || v]) }
+    let g = { let t = text(6); let v = t[..]; of_what_it_gives(move || { let f: move fn() -> str = move || v; f }) }
+    Out.println("{a} {b} {c} {d} {e[0]} {g}")
+}

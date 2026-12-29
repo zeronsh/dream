@@ -1,0 +1,53 @@
+use std.alloc.{Arena, Heap}
+
+struct Namer { f: move fn(usize) -> String }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+trait Label { fn text(self) -> String }
+impl Label for Namer { fn text(self) -> String { (self.f)(2) } }
+
+fn by_a_trait<T: Label>(t: T) -> String { t.text() }
+fn by_any(t: any Label) -> String { t.text() }
+fn into<T: Label>(t: T, mut out: Vec<String>) needs Alloc { out.push(t.text()) }
+fn draw(n: Namer, mut out: Vec<String>) needs Alloc { out.push((n.f)(7)) }
+fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
+fn popped<T>(move l: Vec<move fn() -> T>) -> T { var l = move l; if l.pop() is Some(f) { f() } else { panic("none") } }
+
+@noinline
+fn made_before() -> bool needs Alloc {
+    let f: move fn() -> String = move || text(7)
+    let l: Vec<move fn() -> String> = [move || text(7)]
+    let n = Namer { f: move |i| text(i) }
+    let a = { provide Alloc = Arena {}; f() }
+    let b = { provide Alloc = Arena {}; first(l) }
+    let c = { provide Alloc = Arena {}; n.text() }
+    let d = { provide Alloc = Arena {}; by_a_trait(n) }
+    let e = { provide Alloc = Arena {}; by_any(n) }
+    a == "a text of its own: 7" && b == a && c == "a text of its own: 2" && d == c && e == c
+}
+
+@noinline
+fn used_up_inside() -> bool {
+    provide Alloc = Arena {}
+    let f: move fn() -> String = move || text(7)
+    let l: Vec<move fn() -> String> = [move || text(7)]
+    let n = Namer { f: move |i| text(i) }
+    var out: Vec<String> = []
+    into(n, mut out)
+    draw(n, mut out)
+    f() == "a text of its own: 7" && first(l) == f() && out[0] == n.text() && out[1] == f()
+}
+
+@noinline
+fn views_that_stay() -> bool needs Alloc {
+    let t = text(7)
+    let v = t[..]
+    let l: Vec<move fn() -> str> = [move || v]
+    first(l) == popped([move || v])
+}
+
+test "all goes back" {
+    provide Alloc = Heap {}
+    expect made_before() && used_up_inside() && views_that_stay()
+}

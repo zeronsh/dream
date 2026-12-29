@@ -1,0 +1,80 @@
+use std.alloc.{Arena, Heap}
+
+struct Namer { f: move fn(usize) -> String }
+struct Job<T> { f: move fn() -> T }
+enum Bad { Here(String) }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+trait Label { fn text(self) -> String }
+impl Label for Namer { fn text(self) -> String { (self.f)(2) } }
+
+fn by_a_trait<T: Label>(t: T) -> String { t.text() }
+fn by_any(t: any Label) -> String { t.text() }
+fn into<T: Label>(t: T, mut out: Vec<String>) needs Alloc { out.push(t.text()) }
+fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    let a = {
+        provide Alloc = Arena {}
+        let f: move fn() -> String = move || text(1)
+        f()
+    }
+    let b = {
+        provide Alloc = Heap {}
+        let j: Job<Vec<u64>> = Job { f: move || [6u64, 7].to_vec() }
+        (j.f)()
+    }
+    let c = {
+        provide Alloc = Arena {}
+        let l: Vec<move fn() -> String> = [move || text(3)]
+        l[0]()
+    }
+    let d = {
+        provide Alloc = Arena {}
+        let l: Vec<move fn() -> String> = [move || text(4)]
+        first(l)
+    }
+    let e = {
+        provide Alloc = Arena {}
+        let l: Vec<move fn() -> String> = [move || text(5)]
+        let some = l[..]
+        first(some)
+    }
+    let g = {
+        provide Alloc = Arena {}
+        let n = Namer { f: move |i| text(i) }
+        n.text()
+    }
+    let h = {
+        provide Alloc = Arena {}
+        let n = Namer { f: move |i| text(i) }
+        by_a_trait(n)
+    }
+    let i = {
+        provide Alloc = Arena {}
+        let n = Namer { f: move |i| text(i) }
+        by_any(n)
+    }
+    var out: Vec<String> = []
+    {
+        provide Alloc = Arena {}
+        let n = Namer { f: move |i| text(i) }
+        into(n, mut out)
+    }
+    let k = {
+        provide Alloc = Arena {}
+        let f: move fn() -> usize fails Bad = move || { fail Bad.Here(text(8)) }
+        try f()
+    }
+    var last = text(9)
+    for n in 0..2usize {
+        provide Alloc = Arena {}
+        let f: move fn() -> String = move || text(n)
+        last = f()
+    }
+    Out.println("{a} {b[0]} {c} {d} {e} {g} {h} {i} {out[0]} {k is Err(_)} {last}")
+}

@@ -1220,6 +1220,37 @@ impl Builder<'_> {
         const GIVES: u32 = props::O | props::EXCLUSIVE | props::ITERATOR | props::GENERIC | props::RAW | props::HOLDS_RUNS;
         self.props.of(self.p, t) & GIVES == 0 && self.no_cell_owns_memory(t)
     }
+    pub fn holds_what_gives_memory(&mut self, t: Ty) -> bool {
+        if self.props.of(self.p, t) & props::CONFINED == 0 {
+            return false;
+        }
+        if let Some(known) = self.props.gives_memory.get(&t) {
+            return *known;
+        }
+        let given = std::cell::RefCell::new(vec![]);
+        leads_to_one(self.p, t, &|t| {
+            if let TyKind::Fn(ft) = t.kind()
+                && ft.kind == FnKind::Owned
+            {
+                given.borrow_mut().extend([ft.ret].iter().chain(ft.fails));
+            }
+            false
+        });
+        let gives = given.into_inner().into_iter().any(|t| self.props.of(self.p, t) & props::O != 0);
+        self.props.gives_memory.insert(t, gives);
+        gives
+    }
+    pub fn with_functions_inside(&mut self, flow: &Flow, declared: &FnSig, given: &[(Mode, Ty)]) -> Option<Flow> {
+        let hidden = |(q, (mode, t)): (&Param, &(Mode, Ty))| *mode == Mode::Read && q.ty != *t && callback_type(q.ty, &declared.generics).is_none() && self.holds_what_gives_memory(*t);
+        let is_hidden: Vec<bool> = declared.params.iter().zip(given).take(MAX_PARAMS).map(hidden).collect();
+        let more = (0..is_hidden.len()).filter(|i| is_hidden[*i]).fold(0, |a, i| a | source(i, OWNED));
+        if more == 0 {
+            return None;
+        }
+        let with = |s: Sink| [s[OWNED] | more, s[TOP], s[DEEP]];
+        let params = declared.params.iter().zip(&flow.params).map(|(q, s)| if q.mode == Mode::Mut { with(*s) } else { *s }).collect();
+        Some(Flow { result: with(flow.result), error: with(flow.error), item: with(flow.item), params, ..flow.clone() })
+    }
     fn no_cell_owns_memory(&mut self, t: Ty) -> bool {
         let p = self.p;
         let (mut all, mut next) = (vec![t], 0);
@@ -1266,6 +1297,7 @@ impl Builder<'_> {
             return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
+        let gives_memory: Vec<bool> = sig.params.iter().map(|q| q.0 == Mode::Read && self.holds_what_gives_memory(q.1)).collect();
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
             return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
@@ -1281,7 +1313,8 @@ impl Builder<'_> {
         }
         for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.iter().filter_map(|t| if let TyKind::Fn(ft) = t.kind() { Some((None, ft)) } else { None })) {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
-            let mut from = Need { callee: i.map_or(0, |i| source(i, OWNED) | source(i, DEEP)), ..Need::default() };
+            let callee = i.map_or_else(|| held_in(self.p, sig.params, &fn_types, ft), |i| source(i, OWNED) | source(i, DEEP));
+            let mut from = Need { callee, ..Need::default() };
             let named = Origin::of(ft.from, Origin::RESULT);
             let places = places_shown(ft);
             for (j, (m, t)) in ft.params.iter().enumerate() {
@@ -1325,6 +1358,9 @@ impl Builder<'_> {
             if *mode != Mode::Read {
                 handed_over |= source(i, OWNED) | source(i, DEEP);
             }
+            if gives_memory[i] {
+                handed_over |= source(i, OWNED);
+            }
             if *mode == Mode::Move && self.owns_nothing_it_could_give(sig.params[i].1) {
                 handed_over &= !(source(i, OWNED) | source(i, DEEP));
             }
@@ -1358,7 +1394,7 @@ impl Builder<'_> {
         let mut never_copied = 0;
         let named = Origin::of(&sig.from, Origin::RESULT).unwrap_or(0);
         for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Read) {
-            let is_open = fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
+            let is_open = gives_memory[i] || fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
             let given = if is_open { *t } else { t.subst(&vec![Ty::UNIT; generics.params.len()]) };
             if told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
                 kept_by_owner |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
@@ -1877,6 +1913,16 @@ fn givers_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services
     }
     givers_behind(p, next).0
 }
+fn held_in(p: &Program, params: &[(Mode, Ty)], callbacks: &[Option<&FnTy>], held: &FnTy) -> Sources {
+    let holds = |i: usize| {
+        let from = match callbacks[i] {
+            Some(ft) => std::iter::once(ft.ret).chain(ft.fails.iter().copied()).collect(),
+            None => vec![params[i].1],
+        };
+        givers_behind(p, from).0.iter().any(|t| matches!(t.kind(), TyKind::Fn(ft) if ft == held))
+    };
+    (0..params.len()).filter(|i| holds(*i)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP))
+}
 fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>) {
     let mut seen: FxHashSet<Ty> = FxHashSet::default();
     let mut found: Vec<Ty> = vec![];
@@ -2175,6 +2221,12 @@ impl<'p> Flows<'p> {
             if contract != d {
                 let own = builder.of_fn(p.sig(d), &p.sig(d).from, None, (false, false), tells);
                 (flow.fresh, flow.built, flow.shown) = (own.fresh, own.built, own.shown);
+                let given: Vec<(Mode, Ty)> = p.sig(d).params.iter().map(|q| (q.mode, q.ty)).collect();
+                if handler.is_none()
+                    && let Some(more) = builder.with_functions_inside(&flow, p.sig(contract), &given)
+                {
+                    flow = more;
+                }
             }
             flow.tells = if is_handler { tells.of_handler() } else { tells };
             let told = flow.told_to_callers().map(Box::new);

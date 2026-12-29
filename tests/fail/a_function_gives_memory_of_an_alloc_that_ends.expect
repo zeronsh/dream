@@ -1,0 +1,117 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:24:9
+   |
+22 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+23 |         let f: move fn() -> String = move || text(1)
+24 |         f()
+   |         ^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:29:9
+   |
+27 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+28 |         let j: Job<Vec<u64>> = Job { f: move || [6u64, 7].to_vec() }
+29 |         (j.f)()
+   |         ^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:34:9
+   |
+32 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+33 |         let l: Vec<move fn() -> String> = [move || text(3)]
+34 |         l[0]()
+   |         ^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:39:9
+   |
+37 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+38 |         let l: Vec<move fn() -> String> = [move || text(4)]
+39 |         first(l)
+   |         ^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:45:9
+   |
+42 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+...
+45 |         first(some)
+   |         ^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:50:9
+   |
+48 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+49 |         let n = Namer { f: move |i| text(i) }
+50 |         n.text()
+   |         ^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:55:9
+   |
+53 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+54 |         let n = Namer { f: move |i| text(i) }
+55 |         by_a_trait(n)
+   |         ^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:60:9
+   |
+58 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+59 |         let n = Namer { f: move |i| text(i) }
+60 |         by_any(n)
+   |         ^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:71:9
+   |
+69 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+70 |         let f: move fn() -> usize fails Bad = move || { fail Bad.Here(text(8)) }
+71 |         try f()
+   |         ^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:79:54
+   |
+64 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+65 |         let n = Namer { f: move |i| text(i) }
+66 |         into(n, mut out)
+   |         ---------------- `the block's memory` ends with this block
+...
+79 |     Out.println("{a} {b[0]} {c} {d} {e} {g} {h} {i} {out[0]} {k is Err(_)} {last}")
+   |                                                      ^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:79:77
+   |
+75 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+76 |         let f: move fn() -> String = move || text(n)
+77 |         last = f()
+   |         ---------- `the block's memory` ends with this block
+78 |     }
+79 |     Out.println("{a} {b[0]} {c} {d} {e} {g} {h} {i} {out[0]} {k is Err(_)} {last}")
+   |                                                                             ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+11 errors; `dream explain E0503` tells more

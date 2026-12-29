@@ -209,6 +209,7 @@ impl<'a> Checker<'a> {
     pub fn call(&mut self, e: ExprId, callee: Callee, args: List<Arg>) -> (Val, Val) {
         let list = &self.b.args[args];
         let (contract, sig, targs) = self.callee_contract(callee);
+        let contract = self.with_functions_inside(contract, sig, list);
         let (base, parts) = (self.pending.len(), self.parts.count());
         let keeps_order = sig.is_none_or(|s| s.intrinsic.is_none());
         let mut closures = false;
@@ -951,6 +952,11 @@ impl<'a> Checker<'a> {
     pub fn slot(&mut self, op: &Operand, slot: usize, wraps: bool, exclusive: bool) -> Set {
         let views = |c: &mut Self, v: Val| v.views(&mut c.s.sets);
         let exclusive = exclusive && op.mode == Mode::Mut;
+        if slot == OWNED && (op.sliced || is_view(op.ty) || matches!(op.ty.kind(), TyKind::Slice(_))) && self.gives_memory_by_a_function(op.ty) {
+            let v = op.place.map_or(op.val, |pl| pl.val);
+            let held = v.all(&mut self.s.sets);
+            return self.regions(held);
+        }
         match (op.place, slot) {
             (Some(pl), PLACE) => {
                 let s = self.borrow(&pl, exclusive);
@@ -984,6 +990,9 @@ impl<'a> Checker<'a> {
         let TyKind::Opaque(f, args) = t.kind() else { return None };
         Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))
     }
+    fn gives_memory_by_a_function(&mut self, t: Ty) -> bool {
+        Builder { p: self.p, props: &mut self.s.props }.holds_what_gives_memory(content_of(t))
+    }
     fn only_reads(&mut self, op: &Operand, slot: usize, lent: bool) -> bool {
         if let Some(item) = self.item_of(op.ty) {
             let item = item.subst(&self.copied);
@@ -991,7 +1000,7 @@ impl<'a> Checker<'a> {
         }
         let k = self.props(op.ty);
         let through_views = slot != OWNED && (lent || !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_))) && k & props::EXCLUSIVE == 0;
-        k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views)
+        k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views) && !self.gives_memory_by_a_function(op.ty)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool, seen: Option<&Viewed>) -> Set {
         let mut out = Set::EMPTY;
@@ -1161,6 +1170,19 @@ impl<'a> Checker<'a> {
             _ => true,
         };
         Val { owned: self.s.sets.filter(owned, stays), ..v }
+    }
+    fn with_functions_inside(&mut self, contract: Contract<'a>, sig: Option<&FnSig>, list: &[Arg]) -> Contract<'a> {
+        let Some(sig) = sig.filter(|s| s.intrinsic.is_none() && s.params.iter().any(|q| q.mode == Mode::Read && q.ty.has(flags::PARAM | flags::ASSOC))) else { return contract };
+        let given: Vec<(Mode, Ty)> = list.iter().map(|a| (a.mode, self.ty(a.value))).collect();
+        let more = Builder { p: self.p, props: &mut self.s.props }.with_functions_inside(&contract, sig, &given);
+        more.map_or(contract, |more| Contract::Callback(Arc::new(more)))
+    }
+    fn memory_of_a_kept_function(&mut self, callee: Callee, first: usize) -> Set {
+        let Callee::Value(f) = callee else { return Set::EMPTY };
+        match self.called_type(f).erase_views().kind() {
+            TyKind::Fn(ft) if ft.kind == FnKind::Owned => self.regions(self.pending[first - 1].val.owned),
+            _ => Set::EMPTY,
+        }
     }
     fn join_captured(&mut self, held: Val, v: Val, of: Ty) -> Val {
         if !self.s.state.has_cells || self.props(of) & (props::V0 | props::V1 | props::REFS | props::CHANNELS | props::GENERIC) != 0 {
@@ -1494,6 +1516,10 @@ impl<'a> Checker<'a> {
         let result = self.with_owners_shown(result, contract.held, t);
         let result = [result[OWNED] & !self.never_given_out_by_a_body(callee, k), result[TOP], result[DEEP]];
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&result, t, &site, places) };
+        let of_the_function = self.memory_of_a_kept_function(callee, first);
+        if k & props::O != 0 {
+            ok.owned = self.union(ok.owned, of_the_function);
+        }
         if let Some(item) = self.item_of(t) {
             let asked = sig.and_then(|s| match s.ret.kind() {
                 TyKind::Opaque(f, args) => s.generator.or_else(|| Some(self.p.opaque.get(&f)?.item.subst(args))),
@@ -1552,6 +1578,9 @@ impl<'a> Checker<'a> {
             let error = self.only_what_its_body_shows(callee, contract, first, true).unwrap_or(contract.error);
             let error = self.shown_by_its_closure(callee, contract, error, 1);
             let mut v = self.gather_all(&error, fails, &site, contract.places_as_views);
+            if self.props(fails) & props::O != 0 {
+                v.owned = self.union(v.owned, of_the_function);
+            }
             if lends {
                 v.top = self.union(v.top, site.services);
             }

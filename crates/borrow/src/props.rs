@@ -59,6 +59,7 @@ pub struct Props {
     among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
     pub stored: FxHashMap<Ty, Ty>,
     pub led_to: FxHashMap<DefId, Vec<Ty>>,
+    pub gives_memory: FxHashMap<Ty, bool>,
 }
 
 fn marks_a_run(t: Ty) -> bool {

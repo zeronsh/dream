@@ -1,0 +1,55 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:16:91
+   |
+16 |     let a = { let t = text(1); let v = t[..]; let l: Vec<move fn() -> str> = [move || v]; first(l) }
+   |                                        -----                                              ^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:17:47
+   |
+17 |     let b = { let t = text(2); let v = t[..]; popped([move || v]) }
+   |                                        -----  ^^^^^^^^^^^^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:18:47
+   |
+18 |     let c = { let t = text(3); let v = t[..]; of_an_option(Some(move || v)) }
+   |                                        -----  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:19:47
+   |
+19 |     let d = { let t = text(4); let v = t[..]; of_a_pair((1, move || v)) }
+   |                                        -----  ^^^^^^^^^^^^^^^^^^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:20:47
+   |
+20 |     let e = { let t = text(5); let v = t[..]; all([move || v]) }
+   |                                        -----  ^^^^^^^^^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_gives_a_view_that_ends.dream:21:47
+   |
+21 |     let g = { let t = text(6); let v = t[..]; of_what_it_gives(move || { let f: move fn() -> str = move || v; f }) }
+   |                                        -----  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `t` ends with this block
+   |                                        |
+   |                                        this value points into `t` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0503` tells more
