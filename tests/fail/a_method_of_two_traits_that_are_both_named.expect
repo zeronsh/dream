@@ -1,0 +1,8 @@
+error[E0241]: `write` is ambiguous: `Json` and `Store` both provide it for `u32`
+  --> tests/fail/a_method_of_two_traits_that_are_both_named.dream:22:10
+   |
+22 |     7u32.write(mut out)
+   |          ^^^^^
+   = say which one by the name of its trait: `Store.write(..)`, with the value as the first argument
+
+1 error; `dream explain E0241` tells more

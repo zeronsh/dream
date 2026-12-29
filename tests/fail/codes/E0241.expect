@@ -3,5 +3,6 @@ error[E0241]: `size` is ambiguous: `Left` and `Right` both provide it for `Box`
    |
 20 |     let n = Box {}.size()
    |                    ^^^^
+   = say which one by the name of its trait: `Right.size(..)`, with the value as the first argument
 
 1 error; `dream explain E0241` tells more
