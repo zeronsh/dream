@@ -235,6 +235,38 @@ fn checked(name: &str, text: &str) -> String {
     told
 }
 
+fn is_checked_in_time(name: &str, text: &str) {
+    let file = std::env::temp_dir().join(format!("dream-growth-{}-asked-{name}.dream", std::process::id()));
+    std::fs::write(&file, text).unwrap();
+    let dream = env!("CARGO_BIN_EXE_dream");
+    let mut check = Command::new(if cfg!(unix) { "sh" } else { dream });
+    if cfg!(unix) {
+        check.args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, dream]);
+    }
+    let ran = check.args(["check", "--no-cache"]).arg(&file).output().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(ran.status.success(), "{name}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+}
+
+#[test]
+fn methods_that_change_what_they_are_called_on() {
+    let methods = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
+    let of_one = |n: usize, more: &str| {
+        let head = |i: usize| format!("    fn m{i}(mut self{more})");
+        let (told, made) = (methods(n, &|i| head(i) + "\n"), methods(n, &|i| head(i) + " { self.n += 1 }\n"));
+        format!("struct S {{ n: u32 = 0 }}\ntrait T {{\n{told}}}\nimpl T for S {{\n{made}}}\nfn main() {{}}\n")
+    };
+    let of_many = |n: usize| {
+        let head = |i: usize| format!("fn m{i}(mut self, x: any T{}, mut y: any T{}, s: str)", (i + 1) % n, (i * 7 + 3) % n);
+        methods(n, &|i| format!("trait T{i} {{ {} }}\nstruct S{i} {{ n: usize }}\nimpl T{i} for S{i} {{ {} {{ self.n += 1 }} }}\n", head(i), head(i))) + "fn main() {}\n"
+    };
+    for n in [10, 40, 400] {
+        is_checked_in_time("one", &of_one(n, ""));
+        is_checked_in_time("callbacks", &of_one(n, ", f: fn(mut Self, str), move all: Vec<String>, x: any T"));
+        is_checked_in_time("many", &of_many(n));
+    }
+}
+
 const PARTS: &str = "\
 use std.lock.Lock
 

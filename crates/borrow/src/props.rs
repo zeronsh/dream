@@ -1,5 +1,6 @@
 use dream_base::{FxHashMap, sym};
 use dream_thir::*;
+use std::collections::VecDeque;
 
 pub const O: u32 = 1;
 pub const V0: u32 = 2;
@@ -45,6 +46,14 @@ struct Found {
     trusted: bool,
 }
 #[derive(Default)]
+pub struct PutIn {
+    known: FxHashMap<DefId, [u128; 3]>,
+    found: FxHashMap<DefId, [u128; 3]>,
+    asked_by: FxHashMap<DefId, Vec<DefId>>,
+    left: VecDeque<DefId>,
+    now: Option<DefId>,
+}
+#[derive(Default)]
 pub struct Props {
     few: Option<FxHashMap<Ty, u32>>,
     known: Vec<u32>,
@@ -54,7 +63,7 @@ pub struct Props {
     signatures: u32,
     pub linear_param: Option<u32>,
     pub linear_runs_to_its_end: bool,
-    pub asked: Vec<DefId>,
+    pub put_in: PutIn,
     bounds: Vec<Bound>,
     is_hollow: bool,
     among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
@@ -89,9 +98,51 @@ fn behind_ptr(content: u32) -> u32 {
     views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | FILLED_BY_RUNS | HOLDS_RUNS)
 }
 
+impl PutIn {
+    pub fn known(&mut self, of: DefId) -> Option<[u128; 3]> {
+        if let Some(known) = self.known.get(&of) {
+            return Some(*known);
+        }
+        let now = self.now?;
+        let asked_by = self.asked_by.entry(of).or_default();
+        if !asked_by.contains(&now) {
+            asked_by.push(now);
+        }
+        Some(*self.found.entry(of).or_insert_with(|| {
+            self.left.push_back(of);
+            [0; 3]
+        }))
+    }
+    pub fn start(&mut self, of: DefId) {
+        self.found.insert(of, [0; 3]);
+        self.left.push_back(of);
+    }
+    pub fn next(&mut self) -> Option<DefId> {
+        self.now = self.left.pop_front();
+        if self.now.is_none() {
+            self.asked_by.clear();
+            self.known.extend(self.found.drain());
+        }
+        self.now
+    }
+    pub fn learn(&mut self, of: DefId, more: [u128; 3]) {
+        let known = self.found.get_mut(&of).unwrap();
+        let all = [0, 1, 2].map(|k| known[k] | more[k]);
+        if all == *known {
+            return;
+        }
+        *known = all;
+        for d in self.asked_by.get(&of).into_iter().flatten() {
+            if !self.left.contains(d) {
+                self.left.push_back(*d);
+            }
+        }
+    }
+}
+
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
-        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::for_a_few() }
+        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, bounds, ..Props::for_a_few() }
     }
     pub fn hollow(bounds: Vec<Bound>) -> Props {
         Props { bounds, is_hollow: true, ..Props::for_a_few() }

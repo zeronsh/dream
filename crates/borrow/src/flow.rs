@@ -918,13 +918,27 @@ impl Builder<'_> {
                 }
             }
         }
+        Some(traits.into_iter().map(|d| self.put_in_through_one(d)).fold([0; 3], |into, own| [0, 1, 2].map(|k| into[k] | own[k])))
+    }
+    fn put_in_through_one(&mut self, d: DefId) -> Sink {
+        if let Some(known) = self.props.put_in.known(d) {
+            return known;
+        }
+        self.props.put_in.start(d);
+        while let Some(next) = self.props.put_in.next() {
+            let into = self.put_in_by_the_methods_of(next);
+            self.props.put_in.learn(next, into);
+        }
+        self.props.put_in.known(d).unwrap()
+    }
+    fn put_in_by_the_methods_of(&mut self, d: DefId) -> Sink {
+        let p = self.p;
         let mut into = [0; 3];
-        for (_, m) in traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods) {
+        for (_, m) in &p.traits[&d].methods {
             let sig = p.sig(*m);
-            if !sig.has_self || self.props.asked.contains(m) {
+            if !sig.has_self {
                 continue;
             }
-            self.props.asked.push(*m);
             let tells = self.tells(*m);
             let given = self.of_fn(sig, &sig.from, None, (false, false), tells).params[0];
             into = [0, 1, 2].map(|k| into[k] | given[k] & !sources_of(1) & !PARAMETRIC);
@@ -942,9 +956,8 @@ impl Builder<'_> {
                     into[DEEP] |= !sources_of(1) & !PARAMETRIC;
                 }
             }
-            self.props.asked.pop();
         }
-        Some(into)
+        into
     }
     fn places_handed_out(&self, sig: &FnSig) -> Vec<Ty> {
         let shown: Vec<_> = sig.params.iter().filter_map(|q| callback_type(q.ty, &sig.generics)).flat_map(|ft| ft.params).collect();
