@@ -646,6 +646,14 @@ impl Builder<'_> {
         lent(ret.subst(&known)) || sig.fails.iter().any(|t| lent(t.subst(&known)))
     }
     pub fn lends_owners(&mut self, service: Ty) -> bool {
+        if let Some(known) = self.props.lends_owners.get(&service) {
+            return *known;
+        }
+        let found = self.find_whether_it_lends_owners(service);
+        self.props.lends_owners.insert(service, found);
+        found
+    }
+    fn find_whether_it_lends_owners(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
         if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || self.hands_back(service) {
@@ -665,6 +673,14 @@ impl Builder<'_> {
         needs.iter().any(|s| !matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) && self.props.of(self.p, ret) & props::ITERATOR != 0
     }
     pub fn hands_out(&mut self, service: Ty) -> bool {
+        if let Some(known) = self.props.hands_out.get(&service) {
+            return *known;
+        }
+        let found = self.find_whether_it_hands_out(service);
+        self.props.hands_out.insert(service, found);
+        found
+    }
+    fn find_whether_it_hands_out(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
         let sealed = self.p.defs[d].sealed;

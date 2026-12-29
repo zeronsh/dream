@@ -60,6 +60,8 @@ pub struct Props {
     pub stored: FxHashMap<Ty, Ty>,
     pub led_to: FxHashMap<DefId, Vec<Ty>>,
     pub gives_memory: FxHashMap<Ty, bool>,
+    pub lends_owners: FxHashMap<Ty, bool>,
+    pub hands_out: FxHashMap<Ty, bool>,
 }
 
 fn marks_a_run(t: Ty) -> bool {
