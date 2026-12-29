@@ -744,6 +744,10 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             r.alu(r.split(vf, lane.scalar_bytes()));
             continue;
         }
+        if p.let_in.contains_key(&v) {
+            r.alu(r.split(vf, 2));
+            continue;
+        }
         match f.values[v].def {
             Def::Inst(i, _) => {
                 let op = f.insts[i].op;

@@ -265,6 +265,8 @@ impl Gen<'_> {
             self.lanewise(&[x, y], |g, a| g.ins(Inst::Bin(op, a[0], a[1])))
         } else if self.p.polys.contains_key(&v) {
             self.vector_iv(v, ty)
+        } else if let Some(&link) = self.p.let_in.get(&v) {
+            self.vec(link)
         } else {
             match self.f.values[v].def {
                 Def::Param(b, k) if b == self.p.shape.header => self.header_vec(v, k),
@@ -627,7 +629,7 @@ impl Gen<'_> {
         }
     }
 
-    fn block_mask(&mut self, b: Block, w: u32) -> Option<Parts> {
+    pub(super) fn block_mask(&mut self, b: Block, w: u32) -> Option<Parts> {
         if b == self.p.shape.header {
             return None;
         }

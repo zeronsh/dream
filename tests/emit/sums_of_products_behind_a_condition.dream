@@ -1,0 +1,46 @@
+@noinline
+fn with_if(xs: [u8]) -> i32 {
+    var s = 0i32
+    for x in xs { if x >= 20 { s +%= (x as i32) *% 3 } }
+    s
+}
+
+@noinline
+fn with_continue(xs: [i16]) -> i32 {
+    var s = 0i32
+    for x in xs {
+        if x < 20 { continue }
+        s +%= (x as i32) *% (x as i32)
+    }
+    s
+}
+
+@noinline
+fn by_another_list(xs: [i16], ys: [i16], n: usize) -> i32
+    requires n <= xs.len && n <= ys.len
+{
+    var s = 0i32
+    for i in 0..n { if ys[i] > 3 { s +%= (xs[i] as i32) *% (ys[i] as i32) } }
+    s
+}
+
+@noinline
+fn taken_away(xs: [i16]) -> i32 {
+    var s = 0i32
+    for x in xs { if x != 7 { s -%= (x as i32) *% 5 } }
+    s
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var a = [0u8; 100]
+    var b = [0i16; 100]
+    var c = [0i16; 100]
+    for i in 0..100usize {
+        a[i] = (i * 7 % 90 + args.len) as u8
+        b[i] = i as i16 * 321 - 16000
+        c[i] = i as i16 % 9
+    }
+    Out.println("{with_if(a)} {with_continue(b)} {by_another_list(b, c, 100)} {taken_away(b)}")
+}

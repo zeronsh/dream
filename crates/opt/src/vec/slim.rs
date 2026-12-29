@@ -1,7 +1,8 @@
 use super::divide;
 use super::r#gen::Gen;
 use super::plan::{Overflow, Plan, Planner, Red, User};
-use dream_base::FxHashMap;
+use crate::loops::scev::{Fact, edge_args};
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
 const DEPTH: u32 = 16;
@@ -18,6 +19,20 @@ pub struct Product {
     pub summed: bool,
     pub small: Option<Small>,
     pub of_squares: bool,
+    pub gate: Option<Gate>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Gate {
+    when: When,
+    link: Value,
+    choice: Value,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Is(Value, bool),
+    Runs(Block),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -118,6 +133,76 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
     p.of_i32 = of_i32;
 }
 
+fn gate_of(pl: &Planner, p: &Plan, r: &Red, link: Value) -> Option<Option<Gate>> {
+    let f = pl.function();
+    let Some(Inst::Bin(BinOp::Add | BinOp::Sub, before, term)) = f.def_inst(link) else { return None };
+    let before = if r.chain.contains(&before) { before } else { term };
+    let mut with: FxHashSet<Value> = FxHashSet::default();
+    with.insert(link);
+    let is_alone = pl.users.get(&link).is_some_and(|u| u.len() == 1);
+    let mut gate = None;
+    for &q in &r.chain {
+        if q == r.param || q == link {
+            continue;
+        }
+        match f.values[q].def {
+            Def::Param(b, k) => {
+                let args: Vec<(Block, Value)> = pl.s.n.cfg.preds[b].iter().map(|x| (*x, edge_args(f, *x, b)[k as usize])).collect();
+                let bring: Vec<(Block, Value)> = args.iter().copied().filter(|x| with.contains(&x.1)).collect();
+                if bring.is_empty() {
+                    continue;
+                }
+                if bring.len() < args.len() {
+                    let &[(from, more)] = &bring[..] else { return None };
+                    let ends_there = matches!(f.values[link].def, Def::Inst(i, _) if f.blocks[from].insts.contains(&i)) && matches!(f.blocks[from].term, Term::Jump(_));
+                    let less = args.iter().all(|x| x.0 == from || x.1 == before);
+                    if gate.is_some() || more != link || !less || !is_alone || !ends_there || from == p.shape.header {
+                        return None;
+                    }
+                    gate = Some(Gate { when: When::Runs(from), link, choice: q });
+                }
+                with.insert(q);
+            }
+            Def::Inst(i, _) => match f.insts[i].op {
+                Inst::Select(cond, x, y) if with.contains(&x) != with.contains(&y) => {
+                    let lets_in = with.contains(&x);
+                    let (more, less) = if lets_in { (x, y) } else { (y, x) };
+                    if gate.is_some() || more != link || less != before || !is_alone || p.minmax.contains_key(&q) {
+                        return None;
+                    }
+                    gate = Some(Gate { when: When::Is(cond, lets_in), link, choice: q });
+                    with.insert(q);
+                }
+                op => {
+                    let mut holds = false;
+                    f.operands(&op, |x| holds |= with.contains(&x));
+                    if holds {
+                        with.insert(q);
+                    }
+                }
+            },
+        }
+    }
+    with.contains(&r.next).then_some(gate)
+}
+
+fn has_no_sign(pl: &mut Planner, v: Value, facts: &[Fact]) -> bool {
+    let most = (1i128 << (pl.function().ty(v).scalar_bits() - 1)) - 1;
+    facts.iter().any(|x| {
+        let (cc, other) = if x.a == v { (x.cc, x.b) } else { (x.cc.swap(), x.a) };
+        if x.a != v && x.b != v {
+            return false;
+        }
+        match cc {
+            Cc::Sgt => pl.s.range(other, true).0 >= -1,
+            Cc::Sge | Cc::Eq => pl.s.range(other, true).0 >= 0,
+            Cc::Ult => pl.s.range(other, false).1 <= most + 1,
+            Cc::Ule => pl.s.range(other, false).1 <= most,
+            _ => false,
+        }
+    })
+}
+
 pub fn products(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
     let stores_pay = pl.cpu.arch == dream_cpu::Arch::X64;
@@ -138,27 +223,32 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
     for (v, a, b) in wide {
         let Def::Inst(own, _) = f.values[v].def else { continue };
         let only = |pl: &Planner, x: Value, i: InstId| pl.users.get(&x).is_some_and(|u| u.iter().all(|u| *u == User::Inst(i)));
-        let is_term = |pl: &Planner, v: Value| {
-            let chained = |r: &Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.adds_in_every_turn() && r.terms.iter().any(|t| t.0 == v);
-            let links = |r: &Red| r.chain.iter().filter_map(|c| if let Def::Inst(i, _) = f.values[*c].def { Some(User::Inst(i)) } else { None }).collect::<Vec<_>>();
-            let users = pl.users.get(&v);
-            p.reds.iter().any(|r| chained(r) && users.is_some_and(|u| u.len() == 1 && links(r).contains(&u[0])))
+        let as_term = |pl: &Planner, p: &Plan, v: Value| -> Option<Option<Gate>> {
+            let chained = |r: &&Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.terms.iter().any(|t| t.0 == v);
+            let Some(&[User::Inst(i)]) = pl.users.get(&v).map(|u| &u[..]) else { return None };
+            let link = f.insts[i].first;
+            p.reds.iter().filter(chained).filter(|r| r.chain.contains(&link)).find_map(|r| gate_of(pl, p, r, link))
         };
         let widened = match pl.users.get(&v).map(|u| &u[..]) {
-            Some(&[User::Inst(i)]) if stores_pay && is_term(pl, f.insts[i].first) => match f.insts[i].op {
+            Some(&[User::Inst(i)]) if stores_pay && as_term(pl, p, f.insts[i].first).is_some() => match f.insts[i].op {
                 Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), Type::I64, _) => Some(o),
                 _ => None,
             },
             _ => None,
         };
         let of_squares = widened.is_some() && a == b;
+        let term = match pl.users.get(&v).map(|u| &u[..]) {
+            Some(&[User::Inst(i)]) if widened.is_some() => f.insts[i].first,
+            _ => v,
+        };
+        let gate = as_term(pl, p, term);
         let (least, most) = pl.s.range(v, true);
         let two_fit = match widened {
             Some(CastOp::Sext) => 2 * least >= i32::MIN as i128 && 2 * most <= i32::MAX as i128,
             Some(_) => least >= 0,
             None => false,
         };
-        let summed = p.masked.is_none() && (is_term(pl, v) || of_squares || two_fit);
+        let summed = p.masked.is_none() && (widened.is_none() && gate.is_some() || of_squares || two_fit);
         let fixed = |x: Value| !pl.inside(x);
         let trivial = |x: Value| f.as_iconst(x).is_some_and(|c| c == 0 || c.unsigned_abs().is_power_of_two());
         if trivial(a) || trivial(b) || (fixed(a) || fixed(b)) && !summed || ![a, b].iter().all(|x| fixed(*x) || only(pl, *x, own)) {
@@ -167,27 +257,39 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
         if !summed && (a == b || p.masks || !stores_pay) {
             continue;
         }
-        if summed && pl.cpu.features.has(dream_cpu::Feature::RelaxedSimd) && !fixed(a) && !fixed(b) {
+        let gate = gate.flatten().filter(|_| summed);
+        if summed && gate.is_none() && pl.cpu.features.has(dream_cpu::Feature::RelaxedSimd) && !fixed(a) && !fixed(b) {
             let mut found = FxHashMap::default();
             let mut of_bytes = |pl: &mut Planner, x: Value| holds(pl, x, Type::I8, true) && exact(pl, p, x, Type::I8, DEPTH, &mut found) == Some(8);
             if of_bytes(pl, a) && of_bytes(pl, b) {
                 let small = [(b, Small::Second), (a, Small::First)].into_iter().find(|(x, _)| pl.s.range(*x, true).0 >= 0).map(|x| x.1);
                 if small.is_some() {
                     p.slim.extend(found);
-                    p.products.insert(v, Product { signed: true, summed, small, of_squares: false });
+                    p.products.insert(v, Product { signed: true, summed, small, of_squares: false, gate: None });
                     continue;
                 }
             }
         }
+        let mut facts = vec![];
+        match gate.map(|g| g.when) {
+            Some(When::Is(cond, lets_in)) => pl.s.learn(cond, lets_in, &mut facts, 0),
+            Some(When::Runs(b)) => pl.s.facts_at(b, &mut facts),
+            None => {}
+        }
+        let positive = |pl: &mut Planner, x: Value| match f.def_inst(x) {
+            Some(Inst::Cast(CastOp::Zext, _, x)) if f.ty(x) == Type::I16 => has_no_sign(pl, x, &facts),
+            _ => false,
+        };
         for signed in [true, false] {
             if !signed && summed {
                 continue;
             }
             let mut found = FxHashMap::default();
-            let mut fits = |pl: &mut Planner, x: Value| holds(pl, x, Type::I16, signed) && exact(pl, p, x, Type::I16, DEPTH, &mut found) == Some(16);
+            let mut fits = |pl: &mut Planner, x: Value| (holds(pl, x, Type::I16, signed) || positive(pl, x)) && exact(pl, p, x, Type::I16, DEPTH, &mut found) == Some(16);
             if fits(pl, a) && fits(pl, b) {
                 p.slim.extend(found);
-                p.products.insert(v, Product { signed, summed, small: None, of_squares });
+                p.products.insert(v, Product { signed, summed, small: None, of_squares, gate });
+                p.let_in.extend(gate.map(|g| (g.choice, g.link)));
                 break;
             }
         }
@@ -198,6 +300,18 @@ pub(super) fn product(g: &mut Gen, a: Value, b: Value, how: Product) -> Vec<Valu
     let (x, y) = match how.small {
         Some(small) => factors(g, a, b, small),
         None => (vector(g, a, Type::I16), vector(g, b, Type::I16)),
+    };
+    let mask = match how.gate.map(|h| h.when) {
+        Some(When::Is(cond, lets_in)) => Some((g.mask(cond, 2), lets_in)),
+        Some(When::Runs(b)) => g.block_mask(b, 2).map(|m| (m, true)),
+        None => None,
+    };
+    let x = match mask {
+        Some((mask, lets_in)) => {
+            let none = g.splat_const(Type::I16, g.f.ty(x[0]).lanes(), 0);
+            x.into_iter().zip(mask).map(|(x, m)| g.ins(if lets_in { Inst::Select(m, x, none) } else { Inst::Select(m, none, x) })).collect()
+        }
+        None => x,
     };
     let (count, lanes) = g.split(4);
     let half = g.f.ty(x[0]).lanes();

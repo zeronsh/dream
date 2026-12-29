@@ -1,0 +1,16 @@
+== release asm sums_of_products_behind_a_condition.with_if
+has vpmaddwd ymm
+lacks vpmulld
+lacks vpunpck
+== release asm sums_of_products_behind_a_condition.with_continue
+has vpmaddwd ymm
+lacks vpmulld
+lacks vpunpck
+== release asm sums_of_products_behind_a_condition.by_another_list
+has vpmaddwd ymm
+lacks vpmulld
+lacks vpunpck
+== release asm sums_of_products_behind_a_condition.taken_away
+has vpmaddwd ymm
+lacks vpmulld
+lacks vpunpck

@@ -39,6 +39,10 @@ class Function:
         self.y = self.x if r.random() < 0.6 else r.choice(INTS + FLOATS)
         self.z = r.choice(INTS + FLOATS)
         self.sums = [self.sum_type() for _ in range(r.choice([1, 1, 1, 2, 2, 3]))]
+        self.of_products = r.random() < 0.3
+        if self.of_products:
+            self.x, self.y, self.z = (r.choice(["i16", "i16", "u16", "u8", "i8"]) for _ in range(3))
+            self.sums = [r.choice(["i32", "i32", "u32", "i64"]) for _ in self.sums]
 
     def sum_type(self):
         if self.x in FLOATS:
@@ -54,6 +58,12 @@ class Function:
             return f"((x > 0.0) as {of})"
         return name if have == of else f"({name} as {of})"
 
+    def product(self):
+        r, n = self.r, self.r.randrange(len(self.sums))
+        of = self.sums[n]
+        a, b = self.read(of), self.read(of)
+        return f"s{n} = s{n} {r.choice(['+%', '+%', '+%', '-%'])} {r.choice([f'({a} *% {b})', f'({a} *% {b})', f'({a} *% {a})', f'({a} *% {r.choice([3, 5, 7, 100])})'])}"
+
     def term(self, of, depth=1):
         r, a = self.r, self.read(of)
         if of in FLOATS:
@@ -68,6 +78,8 @@ class Function:
 
     def step(self):
         r = self.r
+        if self.of_products and r.random() < 0.9:
+            return self.product()
         if r.random() < 0.2:
             k = r.randrange(2)
             of = ["i32", self.x][k]
