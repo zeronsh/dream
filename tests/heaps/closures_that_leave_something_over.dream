@@ -1,0 +1,162 @@
+use std.alloc.{Arena, Heap}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn eaten(move t: String) -> usize { t.len }
+fn same<T>(move x: T) -> T { x }
+struct Held<F> { f: F }
+fn hold<F>(move f: F) -> Held<F> { Held { f: move f } }
+fn once(f: once fn() -> usize) -> usize { f() }
+fn with_one(f: once fn() -> usize, n: usize) -> usize { f() + n }
+fn beside(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn sees<T>(x: T) -> usize { 20 }
+
+fn odd(i: usize) -> usize
+    fails u8
+{
+    if i % 2 == 0 { fail 1u8 }
+    i
+}
+
+@noinline
+fn handed_back(i: usize) -> usize
+    needs Alloc
+{
+    let w = text(i)
+    let t = text(i + 1)
+    let f = same(move || eaten(move t) + w.len)
+    f()
+}
+
+@noinline
+fn in_turns(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for i in 0..n {
+        let w = text(i)
+        let t = text(7)
+        let f = same(move || eaten(move t) + w.len)
+        sum += f()
+    }
+    sum
+}
+
+@noinline
+fn in_turns_with_a_heap_inside(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for i in 0..n {
+        let w = text(i)
+        let t = text(7)
+        let f = same(move || eaten(move t) + w.len)
+        provide Alloc = Heap {}
+        sum += f()
+        sum += text(8).len
+    }
+    sum
+}
+
+@noinline
+fn fails_before(i: usize) -> usize
+    fails u8
+    needs Alloc
+{
+    let t = text(i)
+    same(move || {
+        if i % 2 == 0 { fail 1u8 }
+        eaten(move t)
+    })()?
+}
+
+@noinline
+fn fails_beside(i: usize) -> usize
+    fails u8
+    needs Alloc
+{
+    let t = text(i)
+    beside(hold(move |x: usize| x + eaten(move t)).f, odd(i)?)
+}
+
+test "one is used up, another only read" {
+    provide Alloc = Heap {}
+    assert handed_back(1) == 40
+    let w = text(1)
+    let t = text(2)
+    let n = same(move || eaten(move t) + w.len)()
+    assert n == 40
+    assert text(3).len == 20
+}
+
+test "in each turn" {
+    provide Alloc = Heap {}
+    assert in_turns(3) == 120
+    assert in_turns_with_a_heap_inside(3) == 180
+    for i in 0..3usize {
+        let w = text(i)
+        let t = text(7)
+        let f = same(move || eaten(move t) + w.len)
+        assert f() == 40
+        assert text(4).len == 20
+    }
+    assert text(5).len == 20
+}
+
+test "a `var` is only read" {
+    provide Alloc = Heap {}
+    var w = text(1)
+    w.push_str("!")
+    let t = text(2)
+    let n = once(move || eaten(move t) + w.len)
+    assert n == 41
+}
+
+test "below another heap" {
+    provide Alloc = Heap {}
+    let w = text(1)
+    let t = text(2)
+    let f = same(move || eaten(move t) + w.len)
+    {
+        provide Alloc = Heap {}
+        assert f() == 40
+        assert text(3).len == 20
+    }
+    assert text(4).len == 20
+}
+
+test "it is only shown" {
+    provide Alloc = Heap {}
+    let t = text(1)
+    let n = sees(same(move || eaten(move t)))
+    assert n == 20
+}
+
+test "it fails before that" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..4usize { sum += fails_before(i) catch { _ => 1 } }
+    assert sum == 42
+}
+
+test "an argument beside it fails" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..4usize { sum += fails_beside(i) catch { _ => 1 } }
+    assert sum == 46
+}
+
+test "an argument beside it ends the turn" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..3usize {
+        let t = text(i)
+        sum += with_one(same(move || eaten(move t)), if i == 1 { continue } else { 1 })
+    }
+    assert sum == 42
+}

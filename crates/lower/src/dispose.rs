@@ -729,6 +729,60 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
+    fn made_for_a_name(&self, l: LocalId) -> Option<ExprId> {
+        let b = self.body();
+        b.closures.iter().flat_map(|c| &c.copies).find(|(pat, _)| matches!(b.pats[*pat].kind, PatKind::Bind { local, .. } if local == l)).map(|x| x.1)
+    }
+    pub fn leave_rest_of_a_name(&mut self, call: ExprId, name: ExprId, place: Place, lay: Lay) {
+        let ExprKind::Local(l) = self.kind(name) else { return };
+        let Some(id) = self.uses_itself_up(lay) else { return };
+        if self.b.dead() || matches!(place, Place::Known(_)) || !self.cx.owns_in_place(lay.ty) || !self.shows_nobody_what_it_took(id) {
+            return;
+        }
+        let seen = Action::DisposeSeen(Bind { place, lay });
+        if let Some(made) = self.made_for_a_name(l) {
+            if self.is_ours(made, lay) {
+                self.loosen(Until::After(call), seen);
+            }
+        } else if !self.stays_until_the_end(l) && !self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l)) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(name)) {
+            let Some(of) = self.env_of_the_rest(id) else { return };
+            self.beside(Some(of), |s| {
+                if s.frees_here() {
+                    s.loosen(Until::After(call), seen);
+                }
+            });
+        }
+    }
+    fn env_of_the_rest(&mut self, id: ClosureId) -> Option<u32> {
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        let b = self.body();
+        let made_in = self.frames[self.fr].closures_made.get(&id).copied()?;
+        let taken = crate::refill::taken_by(self.cx.p, b, &self.frames[self.fr].info.emptied_closures, id);
+        let mut env = None;
+        for q in b.closures[id].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && !taken.contains(q.local.0 as usize)) {
+            if self.cx.owns(self.mono(b.locals[q.local].ty)) == Owns::Nothing {
+                continue;
+            }
+            let of = self.beside(Some(made_in), |s| s.env_of_captured(homes, id, q.local, false))?;
+            if env.is_some_and(|x| x != of) {
+                return None;
+            }
+            env = Some(of);
+        }
+        env
+    }
+    pub fn hold_what_it_calls(&mut self, e: ExprId) {
+        let ExprKind::Closure(id) = self.kind(e) else { return };
+        let b = self.body();
+        for (pat, made) in &b.closures[id].copies {
+            let PatKind::Bind { local, .. } = b.pats[*pat].kind else { continue };
+            let held = self.bind_of(local);
+            if !self.b.dead() && self.uses_itself_up(held.lay).is_some() && self.cx.owns_in_place(held.lay.ty) && self.is_ours(*made, held.lay) {
+                self.loosen(Until::Used, Action::DisposeHeld(held));
+            }
+        }
+    }
     pub fn dispose_what_it_only_sees(&mut self, place: Place, lay: Lay) {
         let Some(id) = self.uses_itself_up(lay) else { return };
         let homes = [self.homes_here(), self.cx.homes(self.frames[self.fr].def)];
@@ -736,7 +790,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let taken = crate::refill::taken_by(self.cx.p, b, &self.frames[self.fr].info.emptied_closures, id);
         for (c, k) in b.closures[id].captures.iter().zip(0..) {
             let is_given_back = || homes.iter().any(|h| h.as_ref().as_ref().is_none_or(|h| h.over_with(id).any(|x| x.0 == c.local)));
-            if c.mode == Mode::Move && !c.ghost && !b.locals[c.local].mutable && !taken.contains(c.local.0 as usize) && !is_given_back() {
+            let is_as_it_came = |l: LocalId| !b.locals[l].mutable || homes.iter().any(|h| h.as_ref().as_ref().is_some_and(|h| h.stays_as_it_came(id, l)));
+            if c.mode == Mode::Move && !c.ghost && is_as_it_came(c.local) && !taken.contains(c.local.0 as usize) && !is_given_back() {
                 match place {
                     Place::Known(of) => self.let_go_of_a_captured(of, c.local),
                     _ => self.dispose_capture(place.clone(), lay, k),
@@ -1220,6 +1275,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             let t = self.mono(declared);
             match t.erase_views().kind() {
+                TyKind::Fn(f) if f.kind == FnKind::Owned && q.mode == Mode::Move && !b.locals[q.local].mutable => f.params.iter().all(|x| x.0 != Mode::Mut && !self.cx.turns.may_show(x.1) && !self.cx.turns.may_hold_cells(x.1)),
                 TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
                 _ => !self.cx.turns.may_hold_cells(t) && (q.mode != Mode::Mut || !self.cx.turns.may_show(t)),
             }
@@ -1316,7 +1372,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 (place, lay) = self.field(place, lay, *i);
             }
             let is_a_closure = matches!(lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some());
-            if !is_a_closure && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
+            if !is_a_closure && !matches!(lay.ty.kind(), TyKind::Fn(_)) && lay.ty.has(flags::CLOSURE | flags::OPAQUE) || !self.cx.owns_in_place(lay.ty) {
                 continue;
             }
             if !is_seen && !overlaps(l, way) && (of.is_some() || self.tells_leaks()) {

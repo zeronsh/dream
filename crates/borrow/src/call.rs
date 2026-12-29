@@ -2572,6 +2572,7 @@ impl<'a> Checker<'a> {
                 let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
                 let is_changed = |l: u32| closure.captures.iter().any(|q| q.local.0 == l && q.mode != Mode::Read && !q.ghost);
                 let elsewhere: Vec<u32> = written.iter().copied().filter(|l| !is_changed(*l) || !r.returns.as_ref().is_some_and(|d| self.s.state.is_of_the_same_home(d, *l))).collect();
+                self.note_what_it_changes(c, &written);
                 self.note_used_up(c, &missing, &over, &elsewhere);
                 if owned && (passed.is_none() || closure.kind == FnKind::Once) && r.returns.is_some() {
                     self.note_never_taken(c, &missing, &written);
