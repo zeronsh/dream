@@ -10,6 +10,7 @@ struct Last { x: str, seen: Ref<usize> }
 impl Counts for Last { fn count(self) -> usize { self.x.len } }
 impl Release for Last { fn release(mut self) { if self.x == "a text of its own: 7" { self.seen.set(self.seen.get() + 1) } } }
 fn boxed<T>(f: move fn() -> T) -> T { f() }
+@noinline fn eaten(move s: String) -> usize { s.len }
 fn lent<T>(f: fn() -> T) -> T { f() }
 """
 TEXT = f'(R == "{base.SAYS}")'
@@ -22,6 +23,10 @@ TOOK = {
     "a closure in a struct": ("let t = text(7)", "let g = sure(move || t[..])", "(g.f)()"),
     "a closure and a text": ("let t = text(7); let q = text(8)", "let g = move || t[..]", "(if q.len > 3 { g() } else { q[..] })"),
     "a closure that looks": ("let t = text(7)", "let g = || t[..]", "g()"),
+    "a text beside one that is used up": ("let t = text(7); let q = text(8)", "", "{ _ = eaten(move q); t[..] }"),
+    "a text beside one that is used up on a way": ("let t = text(7); let q = text(8)", "", "{ if used(1) != 0 { _ = eaten(move q) }; t[..] }"),
+    "a text beside a field that is used up": ("let t = (text(7), text(8))", "", "{ _ = eaten(move t.1); t.0[..] }"),
+    "a text beside one that a closure takes": ("let t = text(7); let q = text(8)", "", "{ let h = move || q.len; _ = h(); t[..] }"),
 }
 GIVES = {
     "a view": ("V", "str", TEXT, "z"),

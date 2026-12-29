@@ -1,0 +1,163 @@
+use std.alloc.Heap
+
+struct Two { a: String, b: String }
+
+struct Of { t: str, u: str }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own, long enough {n}"
+}
+
+@noinline
+fn eaten(move s: String) -> usize { s.len }
+
+@noinline
+fn run<T>(move f: once fn() -> T) -> T { f() }
+
+fn is_text(s: str, n: usize) -> bool {
+    provide Alloc = Heap {}
+    let same = text(n)
+    s == same
+}
+
+fn harmed() -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for k in 0..8usize { all.push(text(500 + k)) }
+    var wrong = 0usize
+    for k in 0..8usize {
+        if !is_text(all[k][..], 500 + k) { wrong += 1 }
+    }
+    wrong
+}
+
+fn called_by_its_name() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let t = text(100 + i)
+        let w = text(300 + i)
+        {
+            let f = move || {
+                _ = eaten(move t)
+                w[..]
+            }
+            let r = f()
+            if !is_text(r, 300 + i) { wrong += 1 }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn uses_it_up_on_one_way_only() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let t = text(100 + i)
+        let w = text(300 + i)
+        {
+            let f = move || {
+                if i % 2 == 0 { _ = eaten(move t) }
+                w[..]
+            }
+            let r = f()
+            if !is_text(r, 300 + i) { wrong += 1 }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn shows_two_of_them_in_a_struct() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let t = text(100 + i)
+        let w = text(300 + i)
+        let q = text(400 + i)
+        {
+            let f = move || {
+                _ = eaten(move t)
+                Of { t: w[..], u: q[..] }
+            }
+            let r = f()
+            if !is_text(r.t, 300 + i) || !is_text(r.u, 400 + i) { wrong += 1 }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn one_field_goes_and_the_other_is_shown() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let p = Two { a: text(100 + i), b: text(300 + i) }
+        {
+            let f = move || {
+                _ = eaten(move p.a)
+                Some(p.b[..])
+            }
+            match f() {
+                Some(r) => if !is_text(r, 300 + i) { wrong += 1 }
+                None => wrong += 1
+            }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn goes_into_another_closure() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let t = text(100 + i)
+        let w = text(300 + i)
+        {
+            let f = move || {
+                let g = move || t.len
+                _ = g()
+                w[..]
+            }
+            let r = f()
+            if !is_text(r, 300 + i) { wrong += 1 }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn handed_on_by_its_name() -> usize {
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for i in 0..5usize {
+        let t = text(100 + i)
+        let w = text(300 + i)
+        {
+            let f = move || {
+                _ = eaten(move t)
+                w[..]
+            }
+            let r = run(move f)
+            if !is_text(r, 300 + i) { wrong += 1 }
+        }
+        wrong += harmed()
+    }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    Out.println("called by its name: {called_by_its_name()}")
+    Out.println("uses it up on one way only: {uses_it_up_on_one_way_only()}")
+    Out.println("shows two of them in a struct: {shows_two_of_them_in_a_struct()}")
+    Out.println("one field goes and the other is shown: {one_field_goes_and_the_other_is_shown()}")
+    Out.println("goes into another closure: {goes_into_another_closure()}")
+    Out.println("handed on by its name: {handed_on_by_its_name()}")
+}
