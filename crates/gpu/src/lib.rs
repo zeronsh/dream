@@ -428,7 +428,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
         checks::near_loads_are_sure(&mut f);
     }
     checks::sure_way_first(&mut f);
-    checks::together(&module, &mut f, if *to == Target::Text(Tongue::Wgsl) { &[] } else { &counts });
+    checks::together(&module, &mut f, if for_metal { &counts } else { &[] });
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term
             && then.block == els.block
@@ -624,8 +624,8 @@ impl Ready {
         if *to == Target::Text(Tongue::Metal) {
             behind::tell_behind_loops(&self.module, &mut f);
             guards::let_the_loop_ask_first(&names, &self.own, &mut f);
+            clamped::hold_once(&mut f);
         }
-        clamped::hold_once(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
