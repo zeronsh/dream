@@ -127,13 +127,19 @@ fn called(text: &str, k: usize, a: &Ask) -> String {
     format!("static void run{k}(const Given &g, uint index, uint group, uint lane) {{ k{k}::{name}({}); }}\n", args.join(", "))
 }
 
+type Way<'a> = (&'a str, Vec<u32>, Option<u32>);
+
+fn way_of(a: &Ask) -> Way<'_> {
+    (&a.text, a.buffers.iter().map(|b| b.0).collect(), a.given.as_ref().map(|g| g.0))
+}
+
 fn run(dir: &Path, compiler: &str, all: &[&Ask]) -> Vec<Answer> {
     let mut kernels: Vec<&str> = vec![];
-    let mut known: HashMap<&str, usize> = HashMap::new();
+    let mut known: HashMap<Way, usize> = HashMap::new();
     let mut text = String::from("#include \"metal.h\"\n");
     let mut calls = String::new();
     for a in all {
-        let k = *known.entry(&a.text).or_insert(kernels.len());
+        let k = *known.entry(way_of(a)).or_insert(kernels.len());
         if k < kernels.len() {
             continue;
         }
@@ -162,7 +168,7 @@ let own = converted(&converted(own, "uint("), "int(");
         let mut input = (left.len() as u32).to_le_bytes().to_vec();
         for a in left {
             let places: Vec<&Vec<u8>> = a.buffers.iter().map(|b| &b.1).chain(a.given.iter().map(|g| &g.1)).collect();
-            for w in [known[&a.text[..]] as u32, a.runs, a.group, places.len() as u32] {
+            for w in [known[&way_of(a)] as u32, a.runs, a.group, places.len() as u32] {
                 input.extend(w.to_le_bytes());
             }
             for p in places {

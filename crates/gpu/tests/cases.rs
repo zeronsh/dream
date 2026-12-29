@@ -2298,3 +2298,19 @@ b7:
 ",
     );
 }
+
+#[test]
+fn what_metal_is_told_of_is_what_the_function_reads() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+}
+";
+    let Code::Text(made) = common::written(text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+    let bound: Vec<&str> = made.split("[[buffer(").skip(1).map(|t| t.split(')').next().unwrap()).collect();
+    assert!(!bound.contains(&"0") && bound.contains(&"1"), "{made}");
+    let read = text.replace("  ret v1\n", "  store v1, v0 + 8 align 8\n  ret v1\n");
+    let Code::Text(made) = common::written(&read, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+    assert!(made.contains("b0 [[buffer(0)]]") && made.contains("b1 [[buffer(1)]]"), "{made}");
+}

@@ -162,10 +162,15 @@ pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbe
     let body = std::mem::take(&mut w.out);
     w.sees_pictures();
     w.helps.join(own.1);
-    w.head(name, &own.0);
+    w.head(name, &own.0, &body);
     w.out.push_str(&body);
     w.out.push_str("}\n");
     Ok(w.out)
+}
+
+fn reads(body: &str, name: &str) -> bool {
+    let is_more = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    body.match_indices(name).any(|(at, _)| !body[..at].ends_with(is_more) && !body[at + name.len()..].starts_with(is_more))
 }
 
 pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> Result<(String, Helps, bool), Refusal> {
@@ -422,7 +427,7 @@ impl Writer<'_> {
         out
     }
 
-    fn head(&mut self, name: &str, own: &str) {
+    fn head(&mut self, name: &str, own: &str, body: &str) {
         let s = self.s;
         let mut out = String::new();
         let o = &mut out;
@@ -503,7 +508,7 @@ impl Writer<'_> {
                             Access::Shares => ("read_write", "atomic<u32>".into()),
                         };
                         _ = writeln!(o, "@group({group}) @binding({place}) var<storage, {mode}> b{place}: array<{ty}>;");
-                    } else {
+                    } else if reads(body, &format!("b{place}")) {
                         entry.push(match access {
                             Access::Reads => format!("const device {ty}* b{place} [[buffer({place})]]"),
                             Access::Writes => format!("device {ty}* b{place} [[buffer({place})]]"),
