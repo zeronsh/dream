@@ -39,8 +39,11 @@ const COUNTED: &str = "dream.budget";
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
 
 const CHECKS: &[Check] = &[
-    Check { program: "opt.alone", tests: &["every_change_of_every_pass_keeps_the_meaning"], of: Files("crates/opt/src/"), work: 60.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
+    Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 10.0 },
+    Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
+    Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
+    Check { program: "opt.alone", tests: &["every_change_of_every_pass_keeps_the_meaning"], of: Files("crates/opt/src/"), work: 60.0 },
     Check { program: "dream.generated", tests: &["what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from", "a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/"]), work: 80.0 },
     Check { program: "dream.generated", tests: &["an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program"], of: Below(&["std/alloc", "std/vec", "std/box", "crates/interp/", "crates/lower/"]), work: 11.0 },
@@ -89,9 +92,6 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["an_address_says_what_the_name_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["a_callback_says_the_same_on_every_way_it_travels"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 20.0 },
-    Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 30.0 },
-    Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 20.0 },
-    Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 60.0 },
     Check { program: "dream.orders", tests: &["mistakes_in_what_std_does_without_locks_are_found", "every_order_is_looked_at_once"], of: Below(&["std/", "crates/interp/"]), work: 61.0 },
 ];
 
@@ -250,6 +250,15 @@ mod tests {
     fn a_word_of_a_thread_is_looked_at_after_a_change_of_std_or_of_a_package() {
         for file in ["std/thread.dream", "packages/tls/src/tls/tickets.dream"] {
             assert!(names(&after(&[file])).contains(&"every_word_of_a_thread_has_one_name"), "{file}");
+        }
+    }
+
+    #[test]
+    fn builds_after_edits_are_among_the_first_that_run_after_a_change_of_what_they_rest_on() {
+        for file in ["crates/lower/src/cx.rs", "crates/dream/src/rebuild.rs", "crates/borrow/src/lib.rs"] {
+            let found = names(&after(&[file]));
+            let first = &found[..6.min(found.len())];
+            assert!(first.contains(&"edits_that_once_differed_equal_clean_builds") && first.contains(&"programs_with_shaders_are_rebuilt_as_clean_ones"), "{file}: {found:?}");
         }
     }
 
