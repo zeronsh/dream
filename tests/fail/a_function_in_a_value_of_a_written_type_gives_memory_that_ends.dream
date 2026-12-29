@@ -1,0 +1,32 @@
+use std.alloc.{Arena, Heap}
+
+struct Texts { f: move fn() -> String }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+fn first(l: [move fn() -> String]) -> String { l[0]() }
+fn first_seen(l: view Vec<move fn() -> String>) -> String { l[0]() }
+fn if_some(o: Option<move fn() -> String>) -> String { if o is Some(f) { f() } else { panic("none") } }
+fn if_some_seen(o: view Option<move fn() -> String>) -> String { if o is Some(f) { f() } else { panic("none") } }
+fn of_a_pair(p: (usize, move fn() -> String)) -> String { (p.1)() }
+fn of_a_struct(t: Texts) -> String { (t.f)() }
+fn of_structs(t: [Texts]) -> String { (t[0].f)() }
+fn all(l: [move fn() -> String]) -> Vec<String> needs Alloc { var out: Vec<String> = []; for f in l { out.push(f()) }; out }
+fn into(l: [move fn() -> String], mut out: Vec<String>) needs Alloc { for f in l { out.push(f()) } }
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    let a = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(1)]; l[0]() }
+    let b = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(2)]; first(l) }
+    let c = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(3)]; first_seen(l) }
+    let d = { provide Alloc = Arena {}; if_some(Some(move || text(4))) }
+    let e = { provide Alloc = Arena {}; let o: Option<move fn() -> String> = Some(move || text(5)); if_some_seen(o) }
+    let g = { provide Alloc = Arena {}; of_a_pair((1, move || text(6))) }
+    let h = { provide Alloc = Arena {}; of_a_struct(Texts { f: move || text(7) }) }
+    let i = { provide Alloc = Arena {}; let l: Vec<Texts> = [Texts { f: move || text(8) }]; of_structs(l) }
+    let j = { let l: Vec<move fn() -> String> = [move || text(9)]; provide Alloc = Arena {}; all(l).len }
+    let k = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(10)]; var last: String = ""; for f in l { last = f() }; last }
+    Out.println("{a} {b} {c} {d} {e} {g} {h} {i} {j} {k}")
+}

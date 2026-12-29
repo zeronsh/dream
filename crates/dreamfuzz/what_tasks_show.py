@@ -254,7 +254,7 @@ def ask(*args):
     return subprocess.run([DREAM, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, timeout=300).stdout
 
 
-FAULTS = ("WRONG", "LOST", "BROKEN")
+FAULTS = ("WRONG", "LOST", "BROKEN", "SILENT")
 
 
 def is_fine(c):
@@ -307,6 +307,9 @@ def judged(first, left):
     return found + [(ends.get(i, ("right, named" if i in named else "right", ""))[0], c, ends.get(i, ("", ""))[1]) for i, c in enumerate(left)]
 
 
+SILENT = None
+
+
 def main():
     KEEP.mkdir(parents=True, exist_ok=True)
     every = list(cases())
@@ -319,6 +322,8 @@ def main():
         batches = [of[i:i + AT_ONCE] for of in alike for i in range(0, len(of), AT_ONCE)]
         for found in pool.map(judged, range(len(batches)), batches):
             for kind, case, why in found:
+                if SILENT is not None and kind == "stays, silent" and " | ".join(case) not in SILENT:
+                    kind = "SILENT"
                 counts[kind] += 1
                 about[kind].update(case[:4])
                 if kind in FAULTS or re.search(os.environ.get("SHOW") or "^$", kind):

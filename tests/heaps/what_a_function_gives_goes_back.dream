@@ -14,6 +14,37 @@ fn draw(n: Namer, mut out: Vec<String>) needs Alloc { out.push((n.f)(7)) }
 fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
 fn popped<T>(move l: Vec<move fn() -> T>) -> T { var l = move l; if l.pop() is Some(f) { f() } else { panic("none") } }
 
+struct Texts { f: move fn() -> String }
+
+fn first_text(l: [move fn() -> String]) -> String { l[0]() }
+fn first_seen(l: view Vec<move fn() -> String>) -> String { l[0]() }
+fn if_some(o: Option<move fn() -> String>) -> String { if o is Some(f) { f() } else { panic("none") } }
+fn if_some_seen(o: view Option<move fn() -> String>) -> String { if o is Some(f) { f() } else { panic("none") } }
+fn of_a_pair(p: (usize, move fn() -> String)) -> String { (p.1)() }
+fn of_a_struct(t: Texts) -> String { (t.f)() }
+fn of_structs(t: [Texts]) -> String { (t[0].f)() }
+fn all(l: [move fn() -> String]) -> Vec<String> needs Alloc { var out: Vec<String> = []; for f in l { out.push(f()) }; out }
+fn into_a_list(l: [move fn() -> String], mut out: Vec<String> from l) needs Alloc { for f in l { out.push(f()) } }
+
+@noinline
+fn of_a_written_type() -> bool needs Alloc {
+    let l: Vec<move fn() -> String> = [move || text(7)]
+    let o: Option<move fn() -> String> = Some(move || text(7))
+    let p: (usize, move fn() -> String) = (1, move || text(7))
+    let t: Vec<Texts> = [Texts { f: move || text(7) }]
+    let a = { provide Alloc = Arena {}; l[0]() }
+    let b = { provide Alloc = Arena {}; first_text(l) }
+    let c = { provide Alloc = Arena {}; first_seen(l) }
+    let d = { provide Alloc = Arena {}; if_some(o) }
+    let e = { provide Alloc = Arena {}; if_some_seen(o) }
+    let g = { provide Alloc = Arena {}; of_a_pair(p) }
+    let h = { provide Alloc = Arena {}; of_a_struct(t[0]) }
+    let i = { provide Alloc = Arena {}; of_structs(t) }
+    var out = all(l)
+    into_a_list(l, mut out)
+    a == "a text of its own: 7" && b == a && c == a && d == a && e == a && g == a && h == a && i == a && out[0] == a && out[1] == a
+}
+
 @noinline
 fn made_before() -> bool needs Alloc {
     let f: move fn() -> String = move || text(7)
@@ -49,5 +80,5 @@ fn views_that_stay() -> bool needs Alloc {
 
 test "all goes back" {
     provide Alloc = Heap {}
-    expect made_before() && used_up_inside() && views_that_stay()
+    expect made_before() && used_up_inside() && of_a_written_type() && views_that_stay()
 }

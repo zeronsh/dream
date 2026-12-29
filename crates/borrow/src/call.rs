@@ -991,7 +991,7 @@ impl<'a> Checker<'a> {
         Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))
     }
     fn gives_memory_by_a_function(&mut self, t: Ty) -> bool {
-        Builder { p: self.p, props: &mut self.s.props }.holds_what_gives_memory(content_of(t))
+        Builder { p: self.p, props: &mut self.s.props }.holds_what_gives_memory(t)
     }
     fn only_reads(&mut self, op: &Operand, slot: usize, lent: bool) -> bool {
         if let Some(item) = self.item_of(op.ty) {

@@ -2,6 +2,7 @@ use crate::beside::{Beside, Hands};
 use crate::check::Shared;
 use crate::handlers::Handlers;
 use crate::pin::Generator;
+use crate::place::content_of;
 use crate::props::{self, LENDS, Props, is_scalar};
 use crate::shown::Shown;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Slots, Symbol, sym};
@@ -1187,7 +1188,7 @@ impl Builder<'_> {
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
             let is_named = i < 32 && named >> i & 1 != 0;
-            if !is_named && is_an_address(self.p, out) && props::is_of_c(self.p, crate::place::content_of(q.1)) {
+            if !is_named && is_an_address(self.p, out) && props::is_of_c(self.p, content_of(q.1)) {
                 r[TOP] |= sources_of(1 << i);
                 r[DEEP] |= sources_of(1 << i);
                 continue;
@@ -1221,6 +1222,7 @@ impl Builder<'_> {
         self.props.of(self.p, t) & GIVES == 0 && self.no_cell_owns_memory(t)
     }
     pub fn holds_what_gives_memory(&mut self, t: Ty) -> bool {
+        let t = content_of(t);
         if self.props.of(self.p, t) & props::CONFINED == 0 {
             return false;
         }
@@ -1394,9 +1396,9 @@ impl Builder<'_> {
         let mut never_copied = 0;
         let named = Origin::of(&sig.from, Origin::RESULT).unwrap_or(0);
         for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Read) {
-            let is_open = gives_memory[i] || fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
+            let is_open = fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
             let given = if is_open { *t } else { t.subst(&vec![Ty::UNIT; generics.params.len()]) };
-            if told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
+            if !gives_memory[i] && told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
                 kept_by_owner |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
             }
             if !gives_cells_only {

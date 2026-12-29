@@ -1,5 +1,6 @@
 import itertools
 import os
+import pathlib
 import re
 
 import what_tasks_show as base
@@ -42,6 +43,16 @@ KINDS = {
     "in a pair": ("", "of_pair((1usize, F))"),
     "by a method": ("let j: Sure<T> = Sure { f: F }", "j.give()"),
     "by a method, lent": ("let j: Sure<T> = Sure { f: F }", "of_a_struct(j)"),
+    "its type written, a function": ("let f: move fn() -> T = F", "called_W(f)"),
+    "its type written, in a list": ("let l: Vec<move fn() -> T> = [F]", "first_W(l)"),
+    "its type written, in a list by a view": ("let l: Vec<move fn() -> T> = [F]; let of: view Vec<move fn() -> T> = l", "first_seen_W(of)"),
+    "its type written, in a list taken": ("", "popt_W([F])"),
+    "its type written, in a list, all": ("let l: Vec<move fn() -> T> = [F]", "{ var all = all_given_W(l); all.remove(0) }"),
+    "its type written, in an option": ("let o: Option<move fn() -> T> = Some(F)", "if_some_W(o)"),
+    "its type written, in an option by a view": ("let o: Option<move fn() -> T> = Some(F); let of: view Option<move fn() -> T> = o", "if_some_seen_W(of)"),
+    "its type written, in a pair": ("let o: (usize, move fn() -> T) = (1usize, F)", "of_pair_W(o)"),
+    "its type written, in a struct": ("let j: Sure<T> = Sure { f: F }", "of_a_struct_W(j)"),
+    "its type written, in a struct in a list": ("let j: Vec<Sure<T>> = [Sure { f: F }]", "of_structs_W(j)"),
 }
 SAYS = base.SAYS
 TEXT = "R == \"" + SAYS + "\""
@@ -68,6 +79,25 @@ GIVES = {
     "a closure that shows": ("{ let u = t.to_string(); let g: move fn() -> str = move || u[..]; g }", "move fn() -> str", TEXT.replace("R", "r()")),
     "a closure over a view": ("{ let g: move fn() -> str = move || v; g }", "move fn() -> str", TEXT.replace("R", "r()")),
 }
+WRITTEN = """fn called_W(f: move fn() -> T) -> T { f() }
+fn first_W(l: [move fn() -> T]) -> T { l[0]() }
+fn first_seen_W(l: view Vec<move fn() -> T>) -> T { l[0]() }
+fn popt_W(move l: Vec<move fn() -> T>) -> T { var l = move l; if l.pop() is Some(f) { f() } else { panic("none") } }
+fn all_given_W(l: [move fn() -> T]) -> Vec<T> needs Alloc { var out: Vec<T> = []; for f in l { out.push(f()) }; out }
+fn if_some_W(o: Option<move fn() -> T>) -> T { if o is Some(f) { f() } else { panic("none") } }
+fn if_some_seen_W(o: view Option<move fn() -> T>) -> T { if o is Some(f) { f() } else { panic("none") } }
+fn of_pair_W(o: (usize, move fn() -> T)) -> T { (o.1)() }
+fn of_a_struct_W(j: Sure<T>) -> T { (j.f)() }
+fn of_structs_W(j: [Sure<T>]) -> T { (j[0].f)() }
+"""
+TYPES = sorted({t for _, t, _ in GIVES.values()})
+
+
+def written(text, t):
+    return re.sub(r"\bT\b", lambda _: t, re.sub(r"_W\b", f"_{TYPES.index(t)}", text))
+
+
+HEAD += "".join(written(WRITTEN, t) for t in TYPES)
 WHERE = {
     "here": "SETUP; let r = USE",
     "in a block": "let r = { SETUP; USE }",
@@ -98,7 +128,7 @@ def body(case):
     setup, use = KINDS[kind]
     inner, t, seen = GIVES[gives]
     closure = "move || " + inner
-    setup, use = [re.sub(r"\bT\b", lambda _: t, re.sub(r"\bF\b", lambda _: closure, x)) for x in (setup, use)]
+    setup, use = [written(re.sub(r"\bF\b", lambda _: closure, x), t) for x in (setup, use)]
     text = WHERE[where]
     text = re.sub(r"\bT\b", lambda _: t, text)
     text = text.replace("SETUP; ", setup + "; " if setup else "").replace("USE", use).replace("LOOK", seen)
@@ -110,8 +140,10 @@ def body(case):
 def is_fine(case):
     kind, gives, where, _ = case
     moves_an_owner = GIVES[gives][0].startswith("t.")
-    if moves_an_owner and (where in ("in each turn", "made before the turns") or kind in ("in a list, all", "a move fn of another")):
+    if moves_an_owner and (where in ("in each turn", "made before the turns") or kind in ("in a list, all", "its type written, in a list, all", "a move fn of another")):
         return False
+    if kind == "its type written, in a list, all" and where == "made before the arena":
+        return gives == "a number"
     if where in ("in an arena", "in a heap", "in a task with an arena"):
         return gives == "a number"
     if where == "made before the arena" and not KINDS[kind][0]:
@@ -119,6 +151,7 @@ def is_fine(case):
     return gives in NEW
 
 
-base.HEAD, base.cases, base.body, base.is_fine = HEAD, cases, body, is_fine
+SILENT = set(pathlib.Path(__file__).with_suffix(".silent").read_text().split("\n"))
+base.HEAD, base.cases, base.body, base.is_fine, base.SILENT = HEAD, cases, body, is_fine, SILENT
 if __name__ == "__main__":
     base.main()

@@ -1,0 +1,102 @@
+error[E0505]: this stores a view from `l` in `out`, which the caller keeps
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:15:84
+   |
+15 | fn into(l: [move fn() -> String], mut out: Vec<String>) needs Alloc { for f in l { out.push(f()) } }
+   |                                                                                    ^^^^^^^^^^^^^
+   = the signature has to say it: `from l` after the type of `out`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn into(l: [move fn() -> String], mut out: Vec<String> from l) needs Alloc { for f in l { out.push(f()) } }
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:21:94
+   |
+21 |     let a = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(1)]; l[0]() }
+   |                               --------                                                       ^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:22:94
+   |
+22 |     let b = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(2)]; first(l) }
+   |                               --------                                                       ^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:23:94
+   |
+23 |     let c = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(3)]; first_seen(l) }
+   |                               --------                                                       ^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:24:41
+   |
+24 |     let d = { provide Alloc = Arena {}; if_some(Some(move || text(4))) }
+   |                               --------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:25:101
+   |
+25 |     let e = { provide Alloc = Arena {}; let o: Option<move fn() -> String> = Some(move || text(5)); if_some_seen(o) }
+   |                               --------                                                              ^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:26:41
+   |
+26 |     let g = { provide Alloc = Arena {}; of_a_pair((1, move || text(6))) }
+   |                               --------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:27:41
+   |
+27 |     let h = { provide Alloc = Arena {}; of_a_struct(Texts { f: move || text(7) }) }
+   |                               --------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:28:93
+   |
+28 |     let i = { provide Alloc = Arena {}; let l: Vec<Texts> = [Texts { f: move || text(8) }]; of_structs(l) }
+   |                               --------                                                      ^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `l` and `all` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:29:98
+   |
+20 |     provide Alloc = Heap {}
+   |                     ------- the memory is from here
+...
+29 |     let j = { let l: Vec<move fn() -> String> = [move || text(9)]; provide Alloc = Arena {}; all(l).len }
+   |                                                                                    --------      ^
+   |                                                                                    |
+   |                                                                                    the current `Alloc`
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0503]: `last` points into memory that ends before it is used
+  --> tests/fail/a_function_in_a_value_of_a_written_type_gives_memory_that_ends.dream:30:145
+   |
+30 |     let k = { provide Alloc = Arena {}; let l: Vec<move fn() -> String> = [move || text(10)]; var last: String = ""; for f in l { last = f() }; last }
+   |                               --------                                                                                                          ^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+11 errors; `dream explain E0505` tells more
