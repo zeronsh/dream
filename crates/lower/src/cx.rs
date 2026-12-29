@@ -896,8 +896,8 @@ impl<'a> Cx<'a> {
             return;
         }
         let fresh = Cx { only_names: self.only_names, is_child: self.is_child, within: self.within.clone(), built_for: self.built_for, everywhere: self.everywhere, fuel: self.fuel, ..Cx::with(self.p, self.bodies, self.sources, self.opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()) };
-        let gone = crate::kept::Old::default();
-        for old in self.laid_out().into_iter().filter(|l| !crate::kept::is_of_old_code(l.ty, self.p, &gone)) {
+        let mut known = FxHashMap::default();
+        for old in self.laid_out().into_iter().filter(|l| !crate::kept::is_of_no_code(l.ty, self.p, &mut known)) {
             let holds_no_state = !old.ty.has(flags::OPAQUE | flags::CLOSURE);
             let computed;
             let new = if holds_no_state {

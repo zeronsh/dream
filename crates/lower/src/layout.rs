@@ -98,7 +98,7 @@ impl Layout {
             Kind::Enum { variants, .. } => variants.iter().map(|v| of(&v.fields)).collect(),
             Kind::Scalar | Kind::Array { .. } => vec![],
         };
-        sizes(self) == sizes(other) && places(self) == places(other) && format!("{:?} {:?}", self.comps, self.niche) == format!("{:?} {:?}", other.comps, other.niche)
+        sizes(self) == sizes(other) && places(self) == places(other) && self.comps == other.comps && self.niche == other.niche
     }
     pub fn zero(&self) -> bool {
         self.size == 0

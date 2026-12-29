@@ -237,12 +237,23 @@ fn forget(cx: &Cx, d: Dependent) {
 }
 
 pub(crate) fn is_of_old_code(t: Ty, p: &Program, old: &Old) -> bool {
-    t.any(&mut |t| match t.kind() {
+    t.any(&mut |t| names_old_code(t, p, old))
+}
+fn names_old_code(t: Ty, p: &Program, old: &Old) -> bool {
+    match t.kind() {
         TyKind::Closure(d, ..) => d.is_some() && (old.is_reshaped(d) || !p.has_body(d)),
         TyKind::Opaque(d, _) => old.has_changed(d) || !p.has_body(d),
         TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
         _ => false,
-    })
+    }
+}
+pub(crate) fn is_of_no_code(t: Ty, p: &Program, known: &mut FxHashMap<Ty, bool>) -> bool {
+    if let Some(is) = known.get(&t) {
+        return *is;
+    }
+    let is = names_old_code(t, p, &Old::default()) || t.any_part(&mut |part| is_of_no_code(part, p, known));
+    known.insert(t, is);
+    is
 }
 
 fn gather<T: Clone>(x: &mut T) {
