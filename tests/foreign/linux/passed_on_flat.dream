@@ -1,0 +1,103 @@
+@trusted
+
+use gpu.vulkan.{Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Pixel, Placed, Shader}
+
+struct Seen { from: [f32; 2], tint: [f32; 4], light: f32, bright: f32 }
+
+@ordered
+struct Tile { at: [f32; 2], tint: [f32; 4] }
+
+fn corner_of(c: Corner) -> [f32; 2] { [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0] }
+
+@shader.vertex
+fn tiled(c: Corner, tiles: [Tile], wide: f32) -> Placed<Seen> {
+    let tile = tiles[c.instance]
+    let from = corner_of(c)
+    var light = 0.0f32
+    for i in 0..c.instance + 2 { light += tiles[i & 1].at.x + 1.0 }
+    let place = tile.at + from * [wide, 1.0]
+    Placed { at: [place.x, place.y, 0.0, 1.0], seen: Seen { from, tint: tile.tint, light, bright: 0.5 } }
+}
+
+@shader.vertex
+fn faded(c: Corner, tiles: [Tile]) -> Placed<Seen> {
+    let from = corner_of(c)
+    var light = 0.0f32
+    for _ in 0..c.vertex { light += 1.0 }
+    let place = from * 2.0 - 1.0
+    Placed {
+        at: [place.x, place.y, 0.0, 1.0],
+        seen: Seen { from, tint: tiles[c.vertex & 1].tint, light, bright: 0.25 }
+    }
+}
+
+@shader.vertex
+fn halved(c: Corner, tiles: [Tile]) -> Placed<Seen> {
+    let from = corner_of(c)
+    let tint = if c.vertex < 2 { tiles[0].tint } else { tiles[1].tint }
+    Placed { at: [..from * 2.0 - 1.0, 0.0, 1.0], seen: Seen { from, tint, light: tiles[1].at.x + 1.0, bright: 1.0 } }
+}
+
+@shader.fragment
+fn colored(seen: Seen, at: Pixel) -> [f32; 4] {
+    let edge = if seen.from.x < 0.0 || at.x < 0.0 { 1.0 } else { 0.0 }
+    [seen.tint.x * seen.bright, seen.tint.y, seen.light / 8.0, 1.0 - edge]
+}
+
+@shader.fragment
+fn lit(from: [f32; 2]) -> [f32; 4] { [..from * 0.5 + 0.75, 0.0, 1.0] }
+
+@shader.vertex
+fn alone(c: Corner, all: [Tile]) -> Placed<[f32; 2]> {
+    let from = corner_of(c)
+    Placed { at: [..from * 2.0 - 1.0, 0.0, 1.0], seen: all[c.instance].at }
+}
+
+fn told(gpu: Gpu, picture: Texture)
+    needs Foreign, Out, Alloc
+{
+    let all = gpu.read_texture(picture)
+    let of = |at: usize| "{all[at * 4]},{all[at * 4 + 1]},{all[at * 4 + 2]},{all[at * 4 + 3]}"
+    Out.println("{of(0)} {of(3)} {of(12)} {of(15)}")
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let level = |points: Shader, colors: Shader| colors.level_from(points)
+    Out.println("{level(tiled.code(), colored.code())} {level(faded.code(), colored.code())}")
+    Out.println("{level(halved.code(), colored.code())} {level(alone.code(), lit.code())}")
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let tiles = gpu.buffer([
+        Tile { at: [-1.0, -1.0], tint: [0.4, 0.2, 0.0, 1.0] },
+        Tile { at: [0.0, -1.0], tint: [0.8, 0.6, 0.0, 1.0] }
+    ])
+    defer tiles.close()
+    let picture = gpu.texture(4, 4)
+    defer picture.close()
+    for _ in 0..2 {
+        var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+        pass.paint(tiled.with(tiles, 2.0), colored.with(), 3, copies: 2)
+        pass.end().send()
+        told(gpu, picture)
+        var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+        pass.paint(faded.with(tiles), colored.with(), 3)
+        pass.end().send()
+        told(gpu, picture)
+        var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+        pass.paint(halved.with(tiles), colored.with(), 3)
+        pass.end().send()
+        told(gpu, picture)
+        var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+        pass.paint(alone.with(tiles), lit.with(), 3)
+        pass.end().send()
+        told(gpu, picture)
+    }
+}

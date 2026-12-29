@@ -10,6 +10,7 @@ pub struct Bits {
 const END: u64 = 0;
 const ENTER: u64 = 1;
 const PLAIN: u64 = 3;
+const WHOLE: u32 = 4;
 
 impl Bits {
     pub fn start() -> Bits {
@@ -32,6 +33,9 @@ impl Bits {
             v >>= n - 1;
         }
         self.put(v, n);
+    }
+    fn whole(&mut self, v: u64) {
+        (0..WHOLE).for_each(|k| self.put(v >> (5 * k) & 31 | ((k + 1 < WHOLE) as u64) << 5, 6));
     }
     fn even(&mut self) {
         if self.n > 0 {
@@ -62,10 +66,23 @@ impl Bits {
         self.varied(all.len() as u64, 6);
         all.iter().for_each(|v| self.varied(*v, 6));
     }
+    pub fn record_with_a_place(&mut self, code: u64, first: u64, second: u64) -> u32 {
+        self.put(PLAIN, self.width);
+        self.varied(code, 6);
+        self.varied(2, 6);
+        self.varied(first, 6);
+        let at = self.out.len() as u32 * 8 + self.n;
+        self.whole(second);
+        at
+    }
     pub fn done(mut self) -> Vec<u8> {
         self.even();
         self.out
     }
+}
+
+pub fn whole(v: u32) -> u32 {
+    (0..WHOLE).fold(0, |all, k| all | (v >> (5 * k) & 31) << (6 * k))
 }
 
 pub fn signed(v: i64) -> u64 {

@@ -125,7 +125,8 @@ static void find(Obj *o, int side, const uint8_t *code, N bytes) {
 typedef struct { const uint8_t *at; N bytes; } Code;
 typedef struct { Obj *root; Code vertex, pixel; u64 unused[6], outputs[4]; uint8_t looks[428]; u64 inputs; u32 input_count, gap, more[14]; } Drawing;
 typedef struct { Obj *root; Code code; } Working;
-static int d_drawn(Obj *d, Drawing *p, void *id, Obj **o) { Obj *m = obj(PIPE); m->root = p->root; m->key = mix(words(p->looks, 428), words(p->more, 56)); find(m, 0, p->vertex.at, p->vertex.bytes); find(m, 1, p->pixel.at, p->pixel.bytes); *o = m; return 0; }
+static void passed(Code c) { FILE *f = c.bytes && getenv("SHOWS_WHAT_IS_PASSED") ? fopen("passed", "ab") : NULL; if (f) { fwrite(c.at, 1, c.bytes, f); fclose(f); } }
+static int d_drawn(Obj *d, Drawing *p, void *id, Obj **o) { Obj *m = obj(PIPE); m->root = p->root; m->key = mix(words(p->looks, 428), words(p->more, 56)); find(m, 0, p->vertex.at, p->vertex.bytes); find(m, 1, p->pixel.at, p->pixel.bytes); passed(p->pixel); *o = m; return 0; }
 static int d_worked(Obj *d, Working *p, void *id, Obj **o) { Obj *m = obj(PIPE); m->root = p->root; find(m, 0, p->code.at, p->code.bytes); *o = m; return 0; }
 static int d_list(Obj *d, u32 node, int kind, Obj *from, void *state, void *id, Obj **o) { *o = obj(LIST); (*o)->from = from; return 0; }
 static int d_supports(Obj *d, int what, void *into, u32 bytes) { return -1; }

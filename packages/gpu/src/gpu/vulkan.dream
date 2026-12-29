@@ -134,6 +134,8 @@ const FUNCTION: u32 = 54
 const HEAD_OF_CODE: usize = 5
 const SAYS_OF: u32 = 71
 const ITS_PLACE: u32 = 33
+const ITS_LOCATION: u32 = 30
+const IS_FLAT: u32 = 14
 const NEVER_WRITTEN: u32 = 24
 const POINTS_INTO: u32 = 65
 const STORES_AT_ONCE: u32 = 228
@@ -3400,7 +3402,14 @@ fn module_of(core: usize, words: [u32]) -> VkShaderModule
 
 fn rests(rest: u32) -> usize { (rest >> (MOST_TARGETS as u32 - 1) * BITS_OF_FORMAT) as usize }
 
-fn colors_for(core: usize, shader: Shader, target: Target, format: Format, blend: Blend) -> Code
+fn colors_for(
+    core: usize,
+    points: Shader,
+    shader: Shader,
+    target: Target,
+    format: Format,
+    blend: Blend
+) -> Code
     needs Foreign
 {
     let (count, rest) = (rests(target.rest) + 1, target.rest)
@@ -3411,7 +3420,7 @@ fn colors_for(core: usize, shader: Shader, target: Target, format: Format, blend
         mixed |= (Format.of_rest(rest, i).is_blended() as u32) << i as u32
     }
     shader.check_targets(count, whole, mixed, target.depth != 0, blend)
-    made_for(core, shader)
+    made_for(core, shader, shader.level_from(points))
 }
 
 @only_with(takes_more)
@@ -5134,7 +5143,29 @@ fn without_stores(words: [u32], place: u32) -> Vec<u32>
     made
 }
 
-fn made_for(core: usize, shader: Shader) -> Code
+fn with_flat(words: [u32], level: u32) -> Vec<u32>
+    needs Alloc
+{
+    var made: Vec<u32> = []
+    var (at, next, left) = (HEAD_OF_CODE, 0u32, level)
+    made.extend(words[..HEAD_OF_CODE])
+    while at < words.len && left != 0 {
+        let count = max(words[at] >> 16, 1) as usize
+        let line = words[at..min(at + count, words.len)]
+        at += count
+        made.extend(line)
+        if line.len == 4 && line[0] & 0xffff == SAYS_OF && line[2] == ITS_LOCATION && line[3] == next {
+            if left & 1 == 1 { made.extend([(3 << 16) | SAYS_OF, line[1], IS_FLAT]) }
+            next += 1
+            left >>= 1
+        }
+    }
+    if left != 0 { panic("a function of the GPU lacks what it is given") }
+    made.extend(words[min(at, words.len)..])
+    made
+}
+
+fn made_for(core: usize, shader: Shader, level: u32 = 0) -> Code
     needs Foreign
 {
     if !look(core).can.keep_nan {
@@ -5145,7 +5176,9 @@ fn made_for(core: usize, shader: Shader) -> Code
     let is_silent = place >= TOLD && place != 255 && !look(core).can.store_drawing[place - TOLD]
     provide Alloc = in_heap(heap_of(core))
     let quiet = if is_silent { without_stores(words, place as u32) } else { [] }
-    let Ok(at) = try module_of(core, if is_silent { quiet[..] } else { words }) else { refused() }
+    let whole = if is_silent { quiet[..] } else { words }
+    let flat = if level != 0 { with_flat(whole, level) } else { [] }
+    let Ok(at) = try module_of(core, if level != 0 { flat[..] } else { whole }) else { refused() }
     Code { at, places: places_in(words) }
 }
 
@@ -5741,7 +5774,7 @@ impl Pass {
         self.prepare(
             points,
             colors.shader().key(),
-            || colors_for(c, colors.shader(), target, format, blend),
+            || colors_for(c, points.shader(), colors.shader(), target, format, blend),
             shape,
             how
         )
@@ -5852,7 +5885,7 @@ impl Pass {
         self.prepare(
             points,
             colors.shader().key(),
-            || colors_for(c, colors.shader(), target, format, blend),
+            || colors_for(c, points.shader(), colors.shader(), target, format, blend),
             Triangles,
             how
         )

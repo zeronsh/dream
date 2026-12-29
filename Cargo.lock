@@ -15,6 +15,7 @@ dependencies = [
  "dream-fast",
  "dream-fmt",
  "dream-follow",
+ "dream-gpu",
  "dream-highlight",
  "dream-index",
  "dream-interp",

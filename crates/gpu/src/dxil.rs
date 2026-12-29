@@ -146,8 +146,13 @@ const NUMBERS: u32 = 1 << 16 | 2;
 const COMPARES: u32 = 2;
 const NO_ROW: u32 = u32::MAX;
 const FIRST_COPY: &str = "FIRST_COPY";
+const LEVEL: u32 = 1;
+const BETWEEN: u32 = 2;
+const MODE_OF_ELEMENT: usize = 13;
+const HEAD_OF_CODE: usize = 24;
+const PARTS: usize = 5;
 
-pub fn print(s: &Shader, exact: bool) -> Result<Vec<u8>, Refusal> {
+pub fn print(s: &Shader, exact: bool) -> Result<(Vec<u8>, Vec<u32>), Refusal> {
     let mut w = Writer { s, fits: sure::whole(s.m, s.f, Unfit::IsSomething), exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![], near: None };
     for b in s.f.blocks.ids() {
         for i in &s.f.blocks[b].insts {
@@ -172,7 +177,7 @@ impl Writer<'_> {
     }
     fn faces(&mut self) {
         let s = self.s;
-        let seat = |l: &Seat| Element { name: "TEXCOORD", index: l.location, kind: 0, ty: l.ty, row: l.location + 1, parts: l.parts, mode: if l.ty == Type::F32 { 2 } else { 1 }, used: 0 };
+        let seat = |l: &Seat| Element { name: "TEXCOORD", index: l.location, kind: 0, ty: l.ty, row: l.location + 1, parts: l.parts, mode: if l.ty == Type::F32 { BETWEEN } else { LEVEL }, used: 0 };
         let one = |name, kind, ty, row, parts, mode| Element { name, index: 0, kind, ty, row, parts, mode, used: 0 };
         match s.face.stage {
             Stage::Kernel(_) | Stage::Own => {}
@@ -1402,7 +1407,7 @@ impl Writer<'_> {
         if v == none { off } else { self.binary(12, v, off) }
     }
 
-    fn sealed(mut self, main: V) -> Vec<u8> {
+    fn sealed(mut self, main: V) -> (Vec<u8>, Vec<u32>) {
         let s = self.s;
         let (kind, letters) = match s.face.stage {
             Stage::Fragment => (0u32, "ps"),
@@ -1518,14 +1523,29 @@ impl Writer<'_> {
         let entry = self.m.note(Note::List(vec![Some(entry), Some(name), faces, resources, facts]));
         self.m.name("dx.entryPoints", entry);
 
-        let parts = vec![
+        let first = sides[0].0.iter().position(|e| e.kind == 0);
+        let last = sides[0].0.iter().filter(|e| self.may_be_level(e)).map(|e| e.index).max();
+        let (facts, modes) = self.facts_of_pipeline(kind, &sides[0].0, &sides[1].0, taken_rows, given_rows.0, &table);
+        let (code, turns) = self.m.print();
+        let mut parts = vec![
             Part { name: *b"SFI0", data: (if has_writes { 4u64 } else { 0 } | if self.near.is_some() { 0x4000 } else { 0 }).to_le_bytes().to_vec() },
             Part { name: *b"ISG1", data: signature(&sides[0].0, false) },
             Part { name: *b"OSG1", data: signature(&sides[1].0, true) },
-            Part { name: *b"PSV0", data: self.facts_of_pipeline(kind, &sides[0].0, &sides[1].0, taken_rows, given_rows.0, &table) },
-            Part { name: *b"DXIL", data: program(kind, self.m.print()) },
+            Part { name: *b"PSV0", data: facts },
         ];
-        container(&parts)
+        let from = |parts: &[Part]| 32 + PARTS * 4 + parts.iter().map(|p| 8 + p.data.len()).sum::<usize>() + 8;
+        let mut places = vec![];
+        if let (Some(first), Some(last)) = (first, last) {
+            let code_at = (from(&parts) + HEAD_OF_CODE) as u32 * 8;
+            places.extend((0..=last).rev().map(|l| turns.places.iter().find(|p| p.0 == l).map_or(0, |p| code_at + p.1)));
+            let facts_at = from(&parts[..PARTS - 2]);
+            places.extend([(facts_at + modes + first * 16) as u32, turns.by]);
+        }
+        parts.push(Part { name: *b"DXIL", data: program(kind, code) });
+        (container(&parts), places)
+    }
+    fn may_be_level(&self, e: &Element) -> bool {
+        matches!(self.s.face.stage, Stage::Fragment) && e.kind == 0 && e.mode == BETWEEN
     }
     fn element(&mut self, k: usize, e: &Element) -> u32 {
         let three = self.m.note_of(32, 3);
@@ -1533,13 +1553,19 @@ impl Writer<'_> {
         let more = self.m.notes(&[three, used]);
         let index = self.m.note_of(32, e.index as i64);
         let index = self.m.notes(&[index]);
+        let mode = if self.may_be_level(e) {
+            let (kind, own, level) = (self.m.int(8), self.m.whole(8, e.mode as i64), self.m.whole(8, LEVEL as i64));
+            self.m.note(Note::Either(kind, own, level, e.index))
+        } else {
+            self.m.note_of(8, e.mode as i64)
+        };
         let all = [
             self.m.note_of(32, k as i64),
             self.m.text(e.name),
             self.m.note_of(8, if e.ty == Type::F32 { 9 } else { 5 }),
             self.m.note_of(8, e.kind as i64),
             index,
-            self.m.note_of(8, e.mode as i64),
+            mode,
             self.m.note_of(32, 1),
             self.m.note_of(8, e.parts as i64),
             self.m.note_of(32, e.row as i32 as i64),
@@ -1564,7 +1590,7 @@ impl Writer<'_> {
         }
         (table, from, (to, to * 4))
     }
-    fn facts_of_pipeline(&self, kind: u32, taken: &[Element], given: &[Element], from: u32, to: u32, table: &[u32]) -> Vec<u8> {
+    fn facts_of_pipeline(&self, kind: u32, taken: &[Element], given: &[Element], from: u32, to: u32, table: &[u32]) -> (Vec<u8>, usize) {
         let s = self.s;
         let mut out: Vec<u8> = vec![];
         let word = |out: &mut Vec<u8>, k: u32| out.extend(k.to_le_bytes());
@@ -1622,12 +1648,13 @@ impl Writer<'_> {
         indices.iter().for_each(|k| word(&mut out, *k));
         if !own.is_empty() {
             word(&mut out, 16);
-            out.extend(own);
         }
+        let modes = out.len() + MODE_OF_ELEMENT;
+        out.extend(own);
         if from > 0 && to > 0 {
             table.iter().for_each(|k| word(&mut out, *k));
         }
-        out
+        (out, modes)
     }
 }
 

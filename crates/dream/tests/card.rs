@@ -360,11 +360,30 @@ fn whole_programs_for_a_card_are_understood() {
     }
 }
 
+fn word(bytes: &[u8], at: usize) -> usize {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+}
+
+fn shaders_in(bytes: &[u8]) -> Vec<&[u8]> {
+    let starts = (0..bytes.len() - 32).filter(|at| bytes[*at..].starts_with(b"DXBC") && word(bytes, at + 20) == 1 && word(bytes, at + 24) <= bytes.len() - at);
+    starts.map(|at| &bytes[at..at + word(bytes, at + 24)]).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn passed_on(shader: &[u8]) -> Vec<u8> {
+    const NAMED: u8 = 0;
+    let part = (0..word(shader, 28)).map(|k| word(shader, 32 + 4 * k)).find(|at| shader[*at..].starts_with(b"PSV0")).unwrap() + 8;
+    let taken = shader[part + 4 + 28] as usize;
+    let mut at = part + 4 + word(shader, part);
+    at += 4 + if word(shader, at) > 0 { 4 + word(shader, at) * word(shader, at + 4) } else { 0 };
+    at += 4 + word(shader, at);
+    at += 4 + 4 * word(shader, at);
+    (0..taken).map(|k| &shader[at + 4 + 16 * k..][..16]).filter(|e| e[11] == NAMED).map(|e| e[13]).collect()
+}
+
 fn checked_by_microsoft(tool: &std::ffi::OsStr, program: &std::path::Path) -> usize {
     let bytes = std::fs::read(program).unwrap();
-    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-    let starts = (0..bytes.len() - 32).filter(|at| bytes[*at..].starts_with(b"DXBC") && word(at + 20) == 1 && word(at + 24) <= bytes.len() - at);
-    let shaders: Vec<&[u8]> = starts.map(|at| &bytes[at..at + word(at + 24)]).collect();
+    let shaders = shaders_in(&bytes);
     for (k, shader) in shaders.iter().enumerate() {
         let file = program.with_extension(format!("{k}.dxil"));
         std::fs::write(&file, shader).unwrap();
@@ -445,7 +464,7 @@ impl StandIn {
         let mut build = Command::new(env!("CARGO_BIN_EXE_dream"));
         build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&self.dir);
         good(build.env("DREAM_STD", self.dir.join("std")).env("DREAM_PACKAGES", self.dir.join("packages")).env("DREAM_SHADERS", self.shaders).output().unwrap(), &file);
-        let o = Command::new("./program").current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
+        let o = Command::new("./program").current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).env("SHOWS_WHAT_IS_PASSED", "1").output().unwrap();
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
     }
 }
@@ -462,6 +481,32 @@ fn what_is_like_the_last_one_asks_a_card_for_the_same() {
                 Err(_) => assert!(ended && (said.starts_with("200 of 200 frames alike") || said.starts_with("300 of 300 lists alike")), "{host} {name}: {said}{wrong}"),
             }
         }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn what_is_the_same_on_all_corners_is_passed_on_flat() {
+    let Some(card) = StandIn::of("metal", "flat") else { return };
+    let (ended, said, passed) = card.run("passed_on_flat");
+    let expected = std::fs::read_to_string(card.dir.join("passed_on_flat.expect")).unwrap();
+    assert!(ended && said.lines().take(2).eq(expected.lines().take(2)), "{said}{passed}");
+    let mut passed: Vec<&str> = passed.lines().map(str::trim).collect();
+    passed.sort();
+    assert_eq!(passed, ["user(l0) user(l1) user(l2)", "user(l0) user(l1) user(l2), flat", "user(l0) user(l1), flat user(l2), flat", "user(l0), flat"]);
+
+    let Some(card) = StandIn::of("direct", "flat") else { return };
+    let (ended, said, wrong) = card.run("passed_on_flat");
+    assert!(ended && said.lines().take(2).eq(expected.lines().take(2)), "{said}{wrong}");
+    let bytes = std::fs::read(card.dir.join("passed")).unwrap();
+    let shaders = shaders_in(&bytes);
+    assert_eq!(shaders.iter().map(|s| passed_on(s)).collect::<Vec<_>>(), [vec![2, 1, 1], vec![2, 2, 2], vec![2, 2, 1], vec![1]]);
+    for shader in &shaders {
+        assert!(shader[4..20] == dream_gpu::seal(&shader[20..]), "a shader with another seal than its own");
+    }
+    match std::env::var_os("DREAM_DXV") {
+        Some(tool) => assert_eq!(checked_by_microsoft(&tool, &card.dir.join("passed")), 4),
+        None => shared::skipped("flat shaders by the checker of Microsoft", "DREAM_DXV names no dxv"),
     }
 }
 

@@ -48,12 +48,14 @@ const MOST_PICTURES: [u32; 3] = [4, 4, 4];
 const MOST_PUSHED: [u32; 3] = [128, 64, 64];
 const MOST_GIVEN: u64 = 4096;
 const MOST_LEAVES: usize = 60;
+const MOST_LOCATIONS: u32 = 15;
 const MOST_TARGETS: u32 = 8;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Leaf {
     pub ty: Type,
     pub at: u32,
+    pub rest: u8,
 }
 
 fn is_shown(name: &str) -> bool {
@@ -96,15 +98,19 @@ pub(crate) fn leaves(l: Lay, at: u32, out: &mut Vec<Leaf>) -> Result<(), String>
     }
     match &l.kind {
         _ if l.zero() => {}
-        Kind::Scalar if l.n() == 1 && !l.comps[0].ty.is_vector() && !l.comps[0].ty.is_ptr() && l.comps[0].ty.scalar_bits() <= 32 => out.push(Leaf { ty: l.comps[0].ty, at }),
+        Kind::Scalar if l.n() == 1 && !l.comps[0].ty.is_vector() && !l.comps[0].ty.is_ptr() && l.comps[0].ty.scalar_bits() <= 32 => out.push(Leaf { ty: l.comps[0].ty, at, rest: 0 }),
         Kind::Struct(fields) => {
             for f in fields {
                 leaves(f.lay, at + f.off, out)?;
             }
         }
         Kind::Array { elem, count } => {
+            let from = out.len();
             for k in 0..*count {
                 leaves(elem, at + k as u32 * elem.size as u32, out)?;
+            }
+            if matches!(elem.kind, Kind::Scalar) && out.len() - from <= 4 {
+                out[from..].iter_mut().rev().enumerate().for_each(|(k, l)| l.rest = k as u8);
             }
         }
         _ => return Err("something else than numbers of 32 bits or less".into()),
@@ -113,10 +119,18 @@ pub(crate) fn leaves(l: Lay, at: u32, out: &mut Vec<Leaf>) -> Result<(), String>
 }
 
 fn seats(all: &[Leaf]) -> Vec<(u32, u8)> {
+    let apart = seated(all, true);
+    if apart.last().is_some_and(|l| l.0 >= MOST_LOCATIONS) { seated(all, false) } else { apart }
+}
+
+fn seated(all: &[Leaf], keeps_together: bool) -> Vec<(u32, u8)> {
     let (mut location, mut part, mut old) = (0, 0, None);
+    let mut within = 0;
     let place = |l: &Leaf| {
         let kind = l.ty == Type::F32;
-        if old.is_some_and(|o| o != kind) || part == 4 {
+        let starts = within == 0;
+        within = l.rest;
+        if old.is_some_and(|o| o != kind) || part == 4 || keeps_together && starts && part + l.rest >= 4 {
             (location, part) = (location + 1, 0);
         }
         old = Some(kind);
@@ -428,7 +442,8 @@ impl<'a> Cx<'a> {
         if let Some(found) = self.bodies.finished_shader(key).and_then(|f| Finished::unpacked(f, &spans.items)) {
             return Ok(self.with_places(found));
         }
-        let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
+        let between = seats(&seen).iter().zip(&seen).filter(|((location, _), l)| l.ty == Type::F32 && *location < 32).fold(0u32, |all, ((location, _), _)| all | 1 << location);
+        let (mut joined, steady) = dream_gpu::joined_for(&module, shader, &inputs, &outputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
@@ -526,9 +541,15 @@ impl<'a> Cx<'a> {
                     t.extend(std::iter::repeat_n(' ', t.len().next_multiple_of(4) - t.len()));
                     t.into_bytes()
                 }
-                Code::Bytes(b) => b,
+                Code::Bytes(b, places) => {
+                    facts.extend(places.iter().flat_map(|p| p.to_le_bytes()));
+                    b
+                }
                 Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
             };
+            if !matches!(sort, Sort::Kernel) && by != Target::Text(Tongue::Wgsl) {
+                facts.extend((steady | between).to_le_bytes());
+            }
             Ok(Made { code, facts })
         };
         let otherwise = other.map(|(at, r)| Ok((at, made(&r)?))).transpose()?;

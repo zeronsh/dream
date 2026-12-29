@@ -1941,6 +1941,12 @@ impl Shader {
     pub fn keeps_together(self) -> bool { self.least > 0 }
 
     @raw
+    pub fn level_from(self, points: Shader) -> u32 {
+        let own = |facts: [u8]| if facts.len < 4 { 0 } else { facts[facts.len - 4..].read<u32>(0) }
+        own(self.facts) & own(points.facts)
+    }
+
+    @raw
     pub fn runs_with(self, least: u32, most: u32) -> bool {
         self.least == 0 || can_run_near(least | most << 8, self.least, self.group)
     }

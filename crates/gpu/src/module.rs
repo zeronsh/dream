@@ -1,4 +1,4 @@
-use crate::bits::{Bits, signed};
+use crate::bits::{Bits, signed, whole};
 use dream_base::FxHashMap;
 
 pub type Kind = u32;
@@ -73,7 +73,14 @@ pub struct Order {
 pub enum Note {
     Text(String),
     Value(Kind, V),
+    Either(Kind, V, V, u32),
     List(Vec<Option<u32>>),
+}
+
+#[derive(Default)]
+pub struct Turns {
+    pub places: Vec<(u32, u32)>,
+    pub by: u32,
 }
 
 #[derive(Default)]
@@ -222,7 +229,7 @@ impl Module {
         self.kind(Shape::Metadata);
     }
 
-    pub fn print(mut self) -> Vec<u8> {
+    pub fn print(mut self) -> (Vec<u8>, Turns) {
         self.ready();
         let mut made = vec![0u32; self.kinds.len()];
         let mut next = 0;
@@ -267,7 +274,7 @@ impl Module {
             b.record(8, &[f.of as u64, 0, f.does.is_some() as u64, 0, attributes, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         }
         self.print_known(&mut b, &order, &id);
-        self.print_notes(&mut b, &id);
+        let turns = self.print_notes(&mut b, &id);
         b.enter(14, 4);
         let names = self.globals.iter().map(|g| &g.name).chain(self.functions.iter().map(|f| &f.name));
         for (k, name) in names.enumerate() {
@@ -300,7 +307,7 @@ impl Module {
         }
         b.leave();
         b.leave();
-        b.done()
+        (b.done(), turns)
     }
     fn attributes(&self, b: &mut Bits) {
         const EACH: [&[u64]; 4] = [&[NOUNWIND, READNONE], &[NOUNWIND, READONLY], &[NOUNWIND], &[NODUPLICATE, NOUNWIND]];
@@ -366,12 +373,17 @@ impl Module {
         }
         b.leave();
     }
-    fn print_notes(&self, b: &mut Bits, id: &dyn Fn(V) -> u32) {
+    fn print_notes(&self, b: &mut Bits, id: &dyn Fn(V) -> u32) -> Turns {
+        let mut turns = Turns::default();
         b.enter(15, 3);
         for n in &self.notes {
             match n {
                 Note::Text(s) => b.record(1, &s.bytes().map(|c| c as u64).collect::<Vec<_>>()),
                 Note::Value(kind, v) => b.record(2, &[*kind as u64, id(*v) as u64]),
+                Note::Either(kind, v, other, location) => {
+                    turns.places.push((*location, b.record_with_a_place(2, *kind as u64, id(*v) as u64)));
+                    turns.by = whole(id(*v)) ^ whole(id(*other));
+                }
                 Note::List(all) => b.record(3, &all.iter().map(|k| k.map_or(0, |k| k as u64 + 1)).collect::<Vec<_>>()),
             }
         }
@@ -380,5 +392,6 @@ impl Module {
             b.record(10, &[*node as u64]);
         }
         b.leave();
+        turns
     }
 }

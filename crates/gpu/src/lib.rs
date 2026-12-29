@@ -58,6 +58,7 @@ mod shapes;
 mod slim;
 mod small;
 mod spirv;
+mod steady;
 mod steps;
 mod sooner;
 mod sums;
@@ -78,6 +79,7 @@ pub use inside::Within;
 pub use fused::{add_products_to_what_is_there, leave_out_nothing};
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use rare::work_out_where_it_is_told;
+pub use sealed::seal;
 pub use shader::{Access, Input, Interface, Output, Stage};
 pub use sooner::Count;
 pub use spirv::Vulkan;
@@ -168,7 +170,7 @@ pub enum Target {
 pub enum Code {
     Text(String),
     Words(Vec<u32>),
-    Bytes(Vec<u8>),
+    Bytes(Vec<u8>, Vec<u32>),
 }
 
 pub struct Made {
@@ -194,6 +196,10 @@ pub enum Fails {
 }
 
 pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target, fails: Fails) -> Result<Module, Refusal> {
+    joined_for(m, id, inputs, &[], told, to, fails).map(|(m, _)| m)
+}
+
+pub fn joined_for(m: &Module, id: FuncId, inputs: &[Input], outputs: &[Output], told: Told, to: &Target, fails: Fails) -> Result<(Module, u32), Refusal> {
     let mut calls;
     let (m, kept) = if let Target::Text(tongue) = to {
         calls = m.clone();
@@ -244,6 +250,7 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
         optimize_with(&mut out, &Opts::default(), BEFORE);
         is_at_rest = !given::read_first(out.bodies[id].as_mut().unwrap(), given);
     }
+    let steady = if inputs.contains(&Input::Vertex) { steady::locations_that_are_steady(&out, out.bodies[id].as_ref().unwrap(), inputs, outputs) } else { 0 };
     let keeps_its_words = *to == Target::Text(Tongue::Metal) && near::reads_again_what_it_writes_out(&out, out.bodies[id].as_ref().unwrap());
     let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| !keeps_its_words).map(|k| (id, k as u32));
     simplify_further(&mut out, is_at_rest, group);
@@ -257,7 +264,7 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
             drops::drop_where_it_fails(&mut out, id, &own, *tongue);
         }
     }
-    Ok(out)
+    Ok((out, steady))
 }
 
 fn answer_by_interface(m: &Module, f: &mut Function, name: &str, answer: bool) {
@@ -677,7 +684,7 @@ impl Ready {
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue, &face.inputs, &s.reads)?)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
-            Target::Direct { exact } => Code::Bytes(dxil::print(&s, *exact)?),
+            Target::Direct { exact } => dxil::print(&s, *exact).map(|(code, places)| Code::Bytes(code, places))?,
         })
     }
 }

@@ -711,7 +711,7 @@ fn written_for(p: &Program, target: &Target) -> Result<Written, String> {
     let (text, code) = match now.write(&face, if matches!(target, Target::Text(Tongue::Metal)) { "shader" } else { "main" }, target).map_err(|e| e.message)? {
         Code::Text(text) => (text, vec![]),
         Code::Words(code) => (String::new(), code),
-        Code::Bytes(code) => (String::new(), super::by_direct(&code, given)?),
+        Code::Bytes(code, _) => (String::new(), super::by_direct(&code, given)?),
     };
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
         std::fs::write(std::path::Path::new(&dir).join("last.text"), format!("{text}\n{}\n=== joined\n{m}\n=== ready\n{}\n=== own\n{}", p.module, now.module, now.own.iter().map(|o| o.1.module.to_string()).collect::<String>())).unwrap();

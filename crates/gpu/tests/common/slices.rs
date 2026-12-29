@@ -1245,7 +1245,7 @@ impl Whole {
             let (words, text, bytes) = match ready.write(&face, name, to).map_err(|e| e.message)? {
                 Code::Words(w) => (w, String::new(), vec![]),
                 Code::Text(t) => (vec![], t, vec![]),
-                Code::Bytes(b) => (vec![], String::new(), b),
+                Code::Bytes(b, _) => (vec![], String::new(), b),
             };
             Ok::<_, String>(Shader { words, text, bytes, ready })
         };

@@ -1226,7 +1226,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut parts = vec![];
         if matches!(l.kind, Kind::Scalar) && l.n() == 1 && l.comps[0].ty.is_ptr() {
-            parts.push(crate::card::Leaf { ty: l.comps[0].ty, at: 0 });
+            parts.push(crate::card::Leaf { ty: l.comps[0].ty, at: 0, rest: 0 });
         } else if crate::card::leaves(l, 0, &mut parts).is_err() {
             self.unsupported("a function of the graphics card that returns something else than numbers");
             return self.dead_place(l);

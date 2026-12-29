@@ -105,7 +105,11 @@ static Obj *F(m_name) { Obj *o = obj(STRING); o->text = strdup("stand-in"); retu
 static bool F(m_family, long f) { return true; }
 static bool F(m_responds, void *f) { return true; }
 static void F(m_nothing, N a, N b, N c) {}
-static Obj *F(m_library, Obj *text, Obj *how) { Obj *o = obj(LIBRARY); o->text = strdup(text->text); return o; }
+static void passed(char *text) {
+  for (char *at = text; getenv("SHOWS_WHAT_IS_PASSED") && strstr(text, "In seen") && (at = strstr(at, "[[user(")); at++) fprintf(stderr, "%.*s ", (int)(strstr(at, "]]") - at - 2), at + 2);
+  if (getenv("SHOWS_WHAT_IS_PASSED") && strstr(text, "In seen")) fputc('\n', stderr);
+}
+static Obj *F(m_library, Obj *text, Obj *how) { Obj *o = obj(LIBRARY); o->text = strdup(text->text); passed(o->text); return o; }
 static Obj *F(m_function, Obj *name) { Obj *o = obj(FUNCTION); if (!strstr(self->text, name->text)) { return NULL; } o->text = strdup(name->text); o->key = mix(text_of(self->text), text_of(name->text)); find(o, self->text); return o; }
 static Obj *F(m_pipeline, Obj *plan, Obj **e) { Obj *o = obj(DRAWN); o->one = plan->one; o->two = plan->two; retain(o->one); retain(o->two); u64 h = 1; for (int i = 0; i < 16; i++) h = mix(h, plan->set[i]); for (int i = 0; i < 9; i++) if (plan->part[i]) for (int k = 0; k < 16; k++) h = mix(h, plan->part[i]->set[k]); o->key = h; return o; }
 static Obj *F(m_kernel, Obj *f, Obj **e) { Obj *o = obj(KERNEL); o->one = f; retain(f); return o; }

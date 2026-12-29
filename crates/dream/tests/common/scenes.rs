@@ -94,11 +94,16 @@ fn seen_by(dice: &mut Dice, seed: u64, is_plain: bool, text: &mut String) -> Vec
     let mut fields: Vec<usize> = (0..dice.below(4)).map(|_| if is_plain { 3 + dice.below(2) } else { dice.below(5) }).collect();
     fields.insert(dice.below(fields.len() + 1), 5);
     let kind = |f: usize| FIELDS.get(f).map_or("u32", |f| f.0);
-    let of = |f: usize, i: usize| if f == 5 { "k: h % 256".into() } else { format!("f{i}: {}", FIELDS[f].1.replace('H', &format!("random(h +% {i})"))) };
+    let mut own = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let level: Vec<bool> = fields.iter().map(|_| own.one_in(2)).collect();
+    let of = |f: usize, i: usize| {
+        let from = if level[i] { "g" } else { "h" };
+        if f == 5 { format!("k: {from} % 256") } else { format!("f{i}: {}", FIELDS[f].1.replace('H', &format!("random({from} +% {i})"))) }
+    };
     let name = |f: usize, i: usize| if f == 5 { "k".into() } else { format!("f{i}") };
     let all = |each: &dyn Fn(usize, usize) -> String| fields.iter().enumerate().map(|(i, f)| each(*f, i)).collect::<Vec<_>>().join(", ");
     _ = writeln!(text, "struct Seen{seed} {{ {} }}\n", all(&|f, i| format!("{}: {}", name(f, i), kind(f))));
-    _ = writeln!(text, "fn put{seed}(h: u32, place: [f32; 4], size: [f32; 2]) -> Placed<Seen{seed}> {{\n    Placed {{ at: seen_at(place, size), seen: Seen{seed} {{ {} }} }}\n}}\n", all(&|f, i| of(f, i)));
+    _ = writeln!(text, "fn put{seed}(h: u32, g: u32, place: [f32; 4], size: [f32; 2]) -> Placed<Seen{seed}> {{\n    Placed {{ at: seen_at(place, size), seen: Seen{seed} {{ {} }} }}\n}}\n", all(&|f, i| of(f, i)));
     _ = writeln!(text, "fn between{seed}(a: Seen{seed}, b: Seen{seed}, c: Seen{seed}, p: [f64; 3]) -> (Seen{seed}, bool) {{\n    var is_unsure = false");
     let mut mixed = vec!["k: a.k".to_string()];
     let mut names = vec!["seen.k".to_string()];
@@ -154,16 +159,38 @@ fn lead(m: &mut Maker, k: &str, x: &str) -> String {
     }
 }
 
+fn level(dice: &mut Dice, m: &mut Maker) -> String {
+    let (by, taps) = (1 + dice.below(9), 1 + dice.below(6));
+    match dice.below(8) {
+        0 => format!("random(n +% {by})"),
+        1 => format!("random(c.instance *% {by} ^ n)"),
+        2 => format!("values[(c.instance *% {by} ^ n) % 256]"),
+        3 => format!("marks[marks[c.instance % {MARKS}].next].tone ^ n"),
+        4 | 5 => {
+            m.line("var led: u32 = n");
+            m.line(&format!("for tap in 0u32..{taps} + c.instance % 3 {{"));
+            m.line(&format!("    led = led *% 31 +% values[(c.instance *% {by} +% tap) % 256]"));
+            m.line(&format!("    if led % 8 < {} {{ led ^= listed[tap] }} else {{ led +%= marks[led % {MARKS}].tone }}", 1 + by));
+            m.line("}");
+            "led".into()
+        }
+        6 => format!("if c.vertex < {by} {{ n }} else {{ random(n) }}"),
+        _ => format!("random(c.vertex / 3 +% {by})"),
+    }
+}
+
 fn vertex(dice: &mut Dice, seed: u64, i: usize, helpers: usize, is_plain: bool, text: &mut String) -> Function {
     let name = format!("vert{seed}_{i}");
     let params = params(dice, &["n", "extent", "deep", "values", "small", "tall", "numbers", "places", "listed", "marks"]);
     let kept = ["c.vertex", "c.instance", "n"].map(String::from);
     let spread = if dice.one_in(4) { "VALUE" } else { "random((VALUE) +% c.vertex)" };
     let deep = if is_plain { format!("[..random_place({spread}, extent).xy, deep, 1.0]") } else { format!("random_place({spread}, extent)") };
-    let leaves = vec![format!("return put{seed}(VALUE, {deep}, extent)")];
+    let leaves = vec![format!("return put{seed}(VALUE, g, {deep}, extent)")];
     let is_lean = dice.one_in(2);
     let many = if is_lean { 0 } else { 1 + dice.below(8) };
     let mut m = Maker::for_a_picture(dice, seed, helpers, &["here"], &kept, leaves);
+    let level = level(&mut Dice((seed * 8 + i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)), &mut m);
+    m.line(&format!("let g: u32 = {level}"));
     m.line("var here: u32 = c.vertex *% 2654435769 ^ n +% c.instance *% 40503");
     m.statements(many);
     let first = lead(&mut m, "c.vertex / 3", "c.vertex");
@@ -190,7 +217,7 @@ fn vertex(dice: &mut Dice, seed: u64, i: usize, helpers: usize, is_plain: bool, 
     if m.dice.one_in(2) {
         m.line("place.x += (c.instance * 3) as f32");
     }
-    m.line(&format!("put{seed}(h, place, extent)"));
+    m.line(&format!("put{seed}(h, g, place, extent)"));
     let made = m.text;
     let params = used_and_some_unread(dice, params, &made);
     _ = writeln!(text, "VERTEX\nfn {name}AT(c: Corner, {}) -> Placed<Seen{seed}> {{\n{}}}\n", typed(&params), made);

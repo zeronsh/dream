@@ -1873,10 +1873,28 @@ foreign fn compiled(job: ptr<Job>)
     dispatch_semaphore_signal(j.ended)
 }
 
-fn text_of(shader: Shader) -> Own<NSString>
-    needs Foreign
+fn with_flat(text: str, level: u32) -> String
+    needs Alloc
 {
-    NSString.of(str.from_utf8_prefix(shader.code))
+    var (made, rest, left) = (String.new(), text, level)
+    while left != 0 {
+        let end = "[[user(l{left.trailing_zeros()})"
+        let Some(at) = rest.find(end[..]) else { panic("a function of the GPU lacks what it is given") }
+        let (own, more) = rest.split_at(at + end.len)
+        made.push_str(own)
+        made.push_str(", flat")
+        rest = more
+        left &= left - 1
+    }
+    made.push_str(rest)
+    made
+}
+
+fn text_of(shader: Shader, level: u32 = 0) -> Own<NSString>
+    needs Foreign, Alloc
+{
+    let text = str.from_utf8_prefix(shader.code)
+    if level == 0 { NSString.of(text) } else { NSString.of(with_flat(text, level)[..]) }
 }
 
 fn named(library: Own<MTLLibrary>) -> Own<MTLFunction>
@@ -1887,14 +1905,14 @@ fn named(library: Own<MTLLibrary>) -> Own<MTLFunction>
     library.newFunctionWithName(name.get()) else { panic("a function of the GPU has no name") }
 }
 
-fn function_of(gpu: Gpu, shader: Shader) -> Own<MTLFunction>
+fn function_of(gpu: Gpu, shader: Shader, level: u32 = 0) -> Own<MTLFunction>
     needs Foreign
 {
-    let text = text_of(shader)
+    provide Alloc = in_heap(heap_of(gpu.core))
+    let text = text_of(shader, level)
     defer text.release()
     let options = keeping_numbers()
     defer options.release()
-    provide Alloc = in_heap(heap_of(gpu.core))
     let library = gpu.device.newLibraryWithSource(text.get(), options.get()) catch {
         why => panic("this graphics card refuses a function made for it: {why}")
     }
@@ -1905,6 +1923,7 @@ fn function_of(gpu: Gpu, shader: Shader) -> Own<MTLFunction>
 fn both_of(gpu: Gpu, points: Shader, colors: Shader) -> (Own<MTLFunction>, Own<MTLFunction>)
     needs Foreign
 {
+    provide Alloc = in_heap(heap_of(gpu.core))
     let text = text_of(points)
     defer text.release()
     let options = keeping_numbers()
@@ -1918,7 +1937,7 @@ fn both_of(gpu: Gpu, points: Shader, colors: Shader) -> (Own<MTLFunction>, Own<M
     }
     let at = addr_of_mut(mut job)
     dispatch_async_f(dispatch_get_global_queue(0, 0), at, compiled)
-    let fragment = function_of(gpu, colors)
+    let fragment = function_of(gpu, colors, colors.level_from(points))
     dispatch_semaphore_wait(ended, FOREVER)
     dispatch_release(ended)
     let made = at.load().made

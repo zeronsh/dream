@@ -490,7 +490,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
             assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
             w
         }
-        Ok(Code::Bytes(b)) => match by_direct(&b, given.len()) {
+        Ok(Code::Bytes(b, _)) => match by_direct(&b, given.len()) {
             Ok(w) => w,
             Err(e) => return Native::Crashed(e),
         },

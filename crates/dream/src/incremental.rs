@@ -147,6 +147,7 @@ mod tests {
             ("@shader.kernel(64)\nfn divided", "@shader.kernel(32)\nfn divided", 1),
             ("x * 0.5", "x * 0.25", 2),
             ("corner.vertex == 1", "corner.vertex == 2", 1),
+            ("shade: shade(x)", "shade: shade(wide)", 1),
             ("0.0, 0.0, 1.0] }\n\nfn told", "0.0, 1.0, 1.0] }\n\nfn told", 1),
         ];
         for (from, to, made) in others {

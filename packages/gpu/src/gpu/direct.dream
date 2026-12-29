@@ -36,6 +36,7 @@ const DRAWN_PLACES: usize = 4
 const FIRST_VIEWS: u32 = 256
 const TABLE: u32 = 8
 const MOST_GROUPS: usize = 65535
+const HEAD_OF_SEAL: usize = 5
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const RAN: usize = 256
@@ -2904,7 +2905,7 @@ fn pipeline_for(
     c: usize,
     points: Shader,
     second: usize,
-    colors: once fn() -> Code,
+    colors: once fn() -> ((static fn() -> Shader)?, u32),
     how: Look
 ) -> usize
     needs Foreign
@@ -2927,13 +2928,16 @@ fn pipeline_for(
             blends[i] = Blend { is_on: 1, source, target, target_alpha: target }
         }
     }
+    provide Alloc = in_heap(heap_of(c))
+    let (made, level) = colors()
+    let pixel = if made is Some(f) { with_flat(f(), level) } else { [] }
     let first_copy = Element { name: FIRST_COPY.address() }
     let wish = Drawing {
         inputs: addr_of(first_copy).address(),
         input_count: 1,
         root: card_root(c),
         vertex: code_in(points.words()),
-        pixel: colors(),
+        pixel: code_in(pixel),
         blends,
         is_split: 1,
         raster: Raster { cull: if how.culls { 3 } else { 1 }, is_counter_clockwise: 1 },
@@ -2959,14 +2963,93 @@ fn pipeline_for(
     at
 }
 
-fn colors_for(shader: Shader, how: Look) -> Code {
+const MIXES: [u32; 64] = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a,
+    0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+    0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340,
+    0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8,
+    0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+    0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+    0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92,
+    0xffeff47d, 0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+    0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+]
+
+const TURNS: [u8; 16] = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+
+fn mix(mut state: [u32; 4], block: [u32]) {
+    var [a, b, c, d] = state
+    for i in 0..64usize {
+        let (f, g) = match i / 16 {
+            0 => (b & c | ~b & d, i)
+            1 => (d & b | ~d & c, 5 * i + 1)
+            2 => (b ^ c ^ d, 3 * i + 5)
+            _ => (c ^ (b | ~d), 7 * i)
+        }
+        let sum = a +% f +% MIXES[i] +% block[g % 16]
+        let by = TURNS[i / 16 * 4 + i % 4] as u32
+        a = d
+        d = c
+        c = b
+        b +%= sum << by | sum >> (32 - by)
+    }
+    state[0] +%= a
+    state[1] +%= b
+    state[2] +%= c
+    state[3] +%= d
+}
+
+fn seal(mut code: [u32]) {
+    var state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476]
+    let all = code[HEAD_OF_SEAL..]
+    let (bits, rest) = (all.len as u32 * 32, all.len % 16)
+    for from in 0..all.len / 16 { mix(mut state, all[from * 16..from * 16 + 16]) }
+    var last = [0u32; 16]
+    let is_long = rest >= 14
+    let from = if is_long { 0usize } else { 1 }
+    last[from..from + rest].copy_from(all[all.len - rest..])
+    last[from + rest] = 0x80
+    if is_long {
+        mix(mut state, last)
+        last = [0; 16]
+    }
+    last[0] = bits
+    last[15] = bits >> 2 | 1
+    mix(mut state, last)
+    code[1..5].copy_from(state)
+}
+
+fn with_flat(shader: Shader, level: u32) -> Vec<u32>
+    needs Alloc
+{
+    var made = shader.words().to_vec()
+    if level == 0 { return made }
+    let facts = shader.facts
+    let told = |from: usize| facts[facts.len - from..].read<u32>(0)
+    let (by, modes) = (told(8), told(12) as usize)
+    var left = level
+    while left != 0 {
+        let k = left.trailing_zeros() as usize
+        left &= left - 1
+        let (at, mode) = (told(16 + 4 * k), modes + 16 * k)
+        made[(at / 32) as usize] ^= by << at % 32
+        if at % 32 > 8 { made[(at / 32 + 1) as usize] ^= by >> (32 - at % 32) }
+        made[mode / 4] ^= 3 << (mode % 4 * 8) as u32
+    }
+    seal(mut made)
+    made
+}
+
+fn level_for(points: Shader, shader: Shader, how: Look) -> u32 {
     var (whole, mixed) = (0u32, 0u32)
     for i in 0..how.count {
         whole |= (how.formats[i].is_whole() as u32) << i as u32
         mixed |= (how.formats[i].is_blended() as u32) << i as u32
     }
     shader.check_targets(how.count, whole, mixed, how.has_depth, how.blend)
-    code_in(shader.words())
+    shader.level_from(points)
 }
 
 fn give_all<G>(
@@ -3343,8 +3426,12 @@ impl Pass {
             culls,
             ..self.look
         }
-        var given =
-            self.prepare(points, colors.shader().key(), || colors_for(colors.shader(), how), how)
+        var given = self.prepare(
+            points,
+            colors.shader().key(),
+            || (Some(colors.made), level_for(points.shader(), colors.shader(), how)),
+            how
+        )
         give_all(
             self.commands.gpu.core,
             self.commands.slot,
@@ -3386,7 +3473,7 @@ impl Pass {
     {
         if self.look.count > 0 { panic("this pass draws colors: `paint_meshes`") }
         let how = Look { depth: Writes, culls, ..self.look }
-        let given = self.prepare(points, 0, || Code {}, how)
+        let given = self.prepare(points, 0, || (None, 0), how)
         self.go_told(given, points.shader().facts[4] > 0, indices, draws)
     }
 
@@ -3425,7 +3512,7 @@ impl Pass {
         if self.look.count > 0 { panic("this pass draws colors: `paint`") }
         let first = points.shader()
         let how = Look { depth: Writes, culls, ..self.look }
-        let given = self.prepare(points, 0, || Code {}, how)
+        let given = self.prepare(points, 0, || (None, 0), how)
         self.go(given, first.facts[4] > 0, vertices, copies, shape)
         var last = Last {
             first: points.made_by(),
@@ -3440,7 +3527,7 @@ impl Pass {
         mut self,
         points: Points<S, G>,
         second: usize,
-        colors: once fn() -> Code,
+        colors: once fn() -> ((static fn() -> Shader)?, u32),
         how: Look
     ) -> Given
         needs Foreign
