@@ -1,0 +1,268 @@
+use gpu.vulkan.{Buffer, Gpu, Texture, Work}
+use std.c.Foreign
+use std.macros.{Code, Item, MacroError, Tokens}
+use std.shader
+use std.shader.{At, Group, Numbers, Scatter, Shadow, kernel}
+
+const COUNT: usize = 96
+const KEPT: usize = 5
+const SHOWN: usize = 3
+const TURNS: usize = 300
+
+struct Many { all: [u32; 40] }
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(32)
+fn both(at: At, from: [u32], more: [u32], mut here: u32) {
+    here = here +% from[at.index as usize % from.len] *% more[at.index as usize * 5 % more.len]
+}
+
+@shader.kernel(64)
+fn moved(at: At, from: [u32], out: Scatter<u32>, by: u32) {
+    out.put(at.index, from[(at.index + by) as usize])
+}
+
+@shader.kernel(64)
+fn tinted(at: At, tiles: Numbers, mut here: u32) {
+    here = here +% tiles.texel(at.index % 4, at.index / 4 % 4).x
+}
+
+@shader.kernel(64)
+fn chosen(at: At, mut here: u32, many: Many) { here ^= many.all[at.index as usize % 40] }
+
+@shader.kernel(64)
+fn summed(group: Group<64>, from: [u32], out: Scatter<u32>) {
+    let own = group.deal<u32, 64>(
+        |k, own| own.put(k.index, if k.run < 96 { from[k.run as usize % from.len] } else { 0 })
+    )
+    group.run(|k| if k.run < 96 { out.put(k.run, own.at(k.index) +% k.index) })
+}
+
+@shader.kernel(64)
+fn faded(at: At, depths: Shadow, mut here: u32, by: u32) {
+    here = here +% (depths.texel(at.index % 4, 0) * 8.0) as u32 +% by
+}
+
+@shader.kernel(64)
+fn shared(at: At, from: [u32], mut here: u32, by: u32) {
+    here ^= (by +% 9000000) / (from[at.index as usize % from.len] +% 1)
+}
+
+@shader.kernel(64)
+fn left(at: At, from: [u32], mut here: u32, by: u32) {
+    here = by +% here % (from[at.index as usize % from.len] +% 7)
+}
+
+macro each_of(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let count = args[0].text.to_u64() else { return item }
+    item.beside(quote {
+        $for i in 0..count {
+            @kernel(64)
+            fn $(Code.ident("kernel{i}"))(mut here: u32, by: u32) { here = here *% 3 +% $(Code.int(i as i64)) +% by }
+        }
+        fn run_that(mut work: Work, which: usize, mut on: Buffer<u32>, by: u32)
+            needs Foreign
+        {
+            $for i in 0..count {
+                if which == $(Code.int(i as i64)) { return work.run($(Code.ident("kernel{i}")).with(mut on, by)) }
+            }
+        }
+    })
+}
+
+@each_of(40)
+struct Kernels {}
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+struct Run { kind: usize, which: usize, into: usize, from: usize, more: usize, by: u32, seed: u32 }
+
+enum Step {
+    Runs(Run)
+    NewBuffer(usize, u32)
+    NewSkin(usize, u32)
+    Written(usize, u32)
+    Apart
+}
+
+linear struct Set { all: Vec<Buffer<u32>>, skins: Vec<Texture>, depths: Texture }
+
+fn values(seed: u32) -> [u32; COUNT] {
+    var dice = Dice { state: seed * 7919 + 1 }
+    var all = [0u32; COUNT]
+    for i in 0..COUNT { all[i] = dice.below(1000000) as u32 }
+    all
+}
+
+fn skin_of(gpu: Gpu, seed: u32) -> Texture
+    needs Foreign
+{
+    let on = gpu.texture(4, 4, Number)
+    var bytes = [0u8; 64]
+    let from = values(seed)
+    for i in 0..64usize { bytes[i] = from[i] as u8 }
+    on.write(0, 0, 4, 4, bytes)
+    on
+}
+
+fn set_of(gpu: Gpu) -> Set
+    needs Foreign, Alloc
+{
+    var (all, skins): (Vec<Buffer<u32>>, Vec<Texture>) = ([], [])
+    for i in 0..KEPT { all.push(gpu.buffer(values(i as u32))) }
+    for i in 0..SHOWN { skins.push(skin_of(gpu, i as u32)) }
+    let depths = gpu.texture(4, 4, Deep)
+    gpu.begin().draw_depth(depths).end().send()
+    Set { move all, move skins, move depths }
+}
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { all, skins, depths } = move set
+    for b in move all { b.close() }
+    for s in move skins { s.close() }
+    depths.close()
+}
+
+fn steps_of(mut dice: Dice) -> Vec<Step>
+    needs Alloc
+{
+    var steps: Vec<Step> = []
+    var last = Run { kind: dice.below(14), which: 0, into: 0, from: 1, more: 2, by: 1, seed: 1 }
+    for _ in 0..4 + dice.below(24) {
+        match dice.below(14) {
+            0 | 1 => last.kind = dice.below(14)
+            2 | 3 => last.which = dice.below(40)
+            4 | 5 => last.into = dice.below(KEPT)
+            6 | 7 => last.from = dice.below(KEPT)
+            8 => last.more = dice.below(KEPT)
+            9 => last.by = dice.below(COUNT) as u32
+            10 => steps.push(NewBuffer(dice.below(KEPT), dice.below(1000) as u32))
+            11 => steps.push(NewSkin(dice.below(SHOWN), dice.below(1000) as u32))
+            12 => steps.push(Written(dice.below(KEPT), dice.below(1000) as u32))
+            _ => steps.push(Apart)
+        }
+        if last.from == last.into { last.from = (last.into + 1) % KEPT }
+        if last.more == last.into { last.more = (last.into + 2) % KEPT }
+        last.seed = dice.below(3) as u32
+        steps.push(Runs(last))
+    }
+    steps
+}
+
+fn run_one(mut work: Work, r: Run, mut into: Buffer<u32>, set: Set)
+    needs Foreign
+{
+    let (from, more, skin) = (
+        r.from - (r.from > r.into) as usize,
+        r.more - (r.more > r.into) as usize,
+        r.from % SHOWN
+    )
+    match r.kind {
+        0 => work.run(added.with(mut into, r.by))
+        1 => work.run(mixed.with(set.all[from], mut into, r.by))
+        2 => work.run(both.with(set.all[from], set.all[more], mut into))
+        3 => work.run(moved.times(COUNT - r.by as usize, set.all[from], mut into, r.by))
+        4 => work.run(tinted.with(set.skins[skin], mut into))
+        5 => {
+            var many = Many { all: [r.seed; 40] }
+            many.all[r.by as usize % 40] = r.by
+            work.run(chosen.with(mut into, many))
+        }
+        6 => work.run(summed.times(COUNT, set.all[from], mut into))
+        7 => work.run(faded.with(set.depths, mut into, r.by))
+        8 => work.run(mixed.with([r.by, r.seed, 7], mut into, 1))
+        9 => work.run(shared.with(set.all[from], mut into, r.by))
+        10 => work.run(left.with(set.all[from], mut into, r.by))
+        _ => run_that(mut work, r.which, mut into, r.by)
+    }
+}
+
+fn change(gpu: Gpu, step: Step, mut set: Set)
+    needs Foreign, Alloc
+{
+    match step {
+        NewBuffer(i, seed) => {
+            set.all.remove(i).close()
+            set.all.insert(i, gpu.buffer(values(seed)))
+        }
+        NewSkin(i, seed) => {
+            set.skins.remove(i).close()
+            set.skins.insert(i, skin_of(gpu, seed))
+        }
+        Written(i, seed) => gpu.write(mut set.all[i], values(seed))
+        _ => {}
+    }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var (one, two) = (set_of(gpu), set_of(gpu))
+    var (alike, runs) = (0, 0)
+    for seed in 0..TURNS {
+        var dice = Dice { state: seed as u32 * 2654435 + 1 }
+        let steps = steps_of(mut dice)
+        var work = gpu.begin().compute()
+        for step in steps {
+            match step {
+                Runs(r) => {
+                    var into = one.all.remove(r.into)
+                    run_one(mut work, r, mut into, one)
+                    one.all.insert(r.into, move into)
+                }
+                Written(_, _) | Apart => {
+                    work.end().send()
+                    change(gpu, step, mut one)
+                    work = gpu.begin().compute()
+                }
+                _ => change(gpu, step, mut one)
+            }
+        }
+        work.end().send()
+        for step in steps {
+            if step is Runs(r) {
+                var into = two.all.remove(r.into)
+                var alone = gpu.begin().compute()
+                run_one(mut alone, r, mut into, two)
+                alone.end().send()
+                two.all.insert(r.into, move into)
+                runs += 1
+            } else {
+                change(gpu, step, mut two)
+            }
+        }
+        var is_alike = true
+        for i in 0..KEPT {
+            var (a, b) = ([0u32; COUNT], [0u32; COUNT])
+            gpu.read(one.all[i], mut a)
+            gpu.read(two.all[i], mut b)
+            if a != b { is_alike = false }
+        }
+        if is_alike { alike += 1 } else { Out.println("list {seed} differs") }
+    }
+    close(move one)
+    close(move two)
+    Out.println("{alike} of {TURNS} lists alike, {runs} runs")
+}

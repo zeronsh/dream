@@ -216,6 +216,7 @@ const ALIGNED: usize = 256
 const BY_VALUE: usize = 4096
 const KEPT: usize = 256
 const MOST_QUICK: usize = 64
+const RAN: usize = 256
 const FOUND: usize = 256
 const TRIANGLES: usize = 3
 const STRIP: usize = 4
@@ -309,6 +310,21 @@ struct Settled {
     values: [Values; 2] = [Values {}; 2]
 }
 
+struct Ran {
+    first: usize = 0
+    buffers: u32 = 0
+    all: u32 = 0
+    read: u32 = 0
+    values: u32 = 0
+    kinds: [u8; PLACES] = [0; PLACES]
+    key: usize = 0
+    state: usize = 0
+    width: usize = 0
+    down: usize = 0
+    serial: u64 = 0
+    watch: usize = 0
+}
+
 struct Last {
     first: usize = 0
     second: usize = 0
@@ -319,6 +335,15 @@ struct Last {
     read: [u32; 2] = [0; 2]
     kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
     held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
+}
+
+fn ran_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % RAN }
+
+@inline
+fn ran_of(all: [Ran; RAN], first: usize) -> usize {
+    let at = ran_by(first)
+    if all[at].first == first { return at }
+    if all[at ^ 1].first == first { at ^ 1 } else { RAN }
 }
 
 impl Last {
@@ -386,6 +411,27 @@ impl Settled {
         self.values[side].bytes[..bytes.len].copy_from(bytes)
         self.values[side].len = bytes.len
         true
+    }
+
+    @inline
+    fn differ<G>(mut self, side: usize, at: usize, bytes: [u8]) -> bool {
+        let (count, size) = (bytes.len, size_of<G>())
+        if size < 16 || size > MOST_QUICK || size % 4 != 0 {
+            return self.takes_values(side, at, bytes)
+        }
+        let known = mut self.values[side].bytes
+        var differs = 0u64
+        for i in 0..count / 8 {
+            let word = bytes.read<u64>(i * 8)
+            differs |= word ^ known.read<u64>(i * 8)
+            known.write(i * 8, word)
+        }
+        if count % 8 != 0 {
+            let word = bytes.read<u32>(count - 4)
+            differs |= (word ^ known.read<u32>(count - 4)) as u64
+            known.write(count - 4, word)
+        }
+        differs != 0
     }
 
     fn forgets(mut self, at: usize) {
@@ -459,6 +505,7 @@ struct Core {
     is_timed: bool = false
     took: i64? = None
     lost: usize = 0
+    ran: [Ran; RAN] = [Ran {}; RAN]
 }
 
 @sealed
@@ -2262,19 +2309,9 @@ impl Pass {
         if size < 16 || size > MOST_QUICK || size % 4 != 0 {
             return self.tell_new(side, at, bytes[..count])
         }
-        let known = mut self.set.values[side].bytes
-        var differs = 0u64
-        for i in 0..count / 8 {
-            let word = bytes.read<u64>(i * 8)
-            differs |= word ^ known.read<u64>(i * 8)
-            known.write(i * 8, word)
+        if self.set.differ<G>(side, at, bytes[..count]) {
+            self.set_bytes(side, slice_ptr(bytes), count, at)
         }
-        if count % 8 != 0 {
-            let word = bytes.read<u32>(count - 4)
-            differs |= (word ^ known.read<u32>(count - 4)) as u64
-            known.write(count - 4, word)
-        }
-        if differs != 0 { self.set_bytes(side, slice_ptr(bytes), count, at) }
     }
 
     fn tell_new(mut self, side: usize, at: usize, bytes: [u8])
@@ -2633,14 +2670,128 @@ impl Work {
         encoder.setTexture(object<MTLTexture>(own), at)
     }
 
+    @inline
     pub fn run<G>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
-        what.grid
+        if self.computer != 0 && what.canvas.width == 0 {
+            let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
+            if at < RAN && self.takes(at, what.places) {
+                self.tell(at, what.given)
+                return self.go(what.count)
+            }
+        }
+        self.run_new(what)
+    }
+
+    @noinline
+    fn takes(mut self, at: usize, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        let (core, slot) = (self.commands.gpu.core, self.commands.slot)
+        let encoder = object<MTLComputeCommandEncoder>(self.computer)
+        if look(core).ran[at].serial != 0 {
+            if look(core).ran[at].serial != look(core).slots[slot].serial { return false }
+            let from = look(core).ran[at].watch
+            if self.set.takes(TROUBLE, from + 1) {
+                encoder.setBuffer(object<MTLBuffer>(look(core).slots[slot].troubles), from, TROUBLE)
+            }
+        }
+        let (buffers, all) = (look(core).ran[at].buffers as usize, look(core).ran[at].all as usize)
+        let kinds = look(core).ran[at].kinds
+        for i in 0..min(all, PLACES) {
+            let kind = kinds[i]
+            if i < buffers && kind == 0 { continue }
+            if !(places[i].holder is Card) { return false }
+            let block = places[i].first
+            let b = block_at(block)
+            if i < buffers {
+                if self.set.takes(i, b.object) {
+                    encoder.setBuffer(object<MTLBuffer>(self.shown(block)), 0, i)
+                }
+                continue
+            }
+            if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
+            if self.set.takes(PICTURES + 8 + i - buffers, b.object) {
+                encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i - buffers)
+            }
+        }
+        if self.set.takes_shaders(look(core).ran[at].key, 0, Replace) {
+            encoder.setComputePipelineState(object<MTLComputePipelineState>(
+                look(core).ran[at].state
+            ))
+            self.set.width = look(core).ran[at].width
+            self.set.down = look(core).ran[at].down
+        }
+        true
+    }
+
+    @inline
+    fn tell<G>(mut self, ran: usize, given: G)
+        needs Foreign
+    {
+        let core = self.commands.gpu.core
+        let count = look(core).ran[ran].read as usize
+        if count == 0 { return }
+        let (bytes, at) = (bytes_at(addr_of(given)), look(core).ran[ran].values as usize)
+        let is_known = self.set.places[at] == ITS_VALUES && self.set.values[0].len == count
+        if self.set.differ<G>(0, at, bytes[..count]) || !is_known {
+            self.set.places[at] = ITS_VALUES
+            self.set.values[0].len = count
+            give_bytes(object<MTLComputeCommandEncoder>(self.computer), bytes[..count], at)
+        }
+    }
+
+    fn learn(self, first: usize, shader: Shader, size: usize)
+        needs Foreign
+    {
+        let (core, slot) = (self.commands.gpu.core, self.commands.slot)
+        let facts = shader.facts
+        var ran = Ran {
+            first,
+            buffers: facts[3] as u32,
+            all: facts[3] as u32 + facts[4] as u32,
+            key: shader.key(),
+            state: addr_of(kernel_of(self.commands.gpu, shader)).address(),
+            width: self.set.width,
+            down: self.set.down
+        }
+        for i in 0..min(ran.all as usize, PLACES) { ran.kinds[i] = facts[PLACES_FROM + i] }
+        if facts[1] != 255 {
+            ran.values = facts[1] as u32
+            ran.read = shader.bytes_read(size) as u32
+        }
+        if facts[2] != 255 {
+            ran.serial = look(core).slots[slot].serial
+            ran.watch = self.commands.watch(shader).1
+        }
+        change(core, |mut c| {
+            let at = ran_by(first)
+            let is_free = c.ran[at].first == 0 || c.ran[at].first == first
+            c.ran[if is_free { at } else { at ^ 1 }] = ran
+        })
+    }
+
+    @noinline
+    fn go(self, count: usize)
+        needs Foreign
+    {
+        object<MTLComputeCommandEncoder>(self.computer).dispatchThreads(
+            Counts { width: count, height: 1, depth: 1 },
+            Counts { width: self.set.width, height: 1, depth: 1 }
+        )
+    }
+
+    @noinline
+    fn run_new<G>(mut self, what: Run<G>)
+        needs Foreign
+    {
         let shader = what.shader()
         if self.set.first == shader.key() || fits(self.commands.gpu, shader) {
-            return self.run_as(shader, what.given, what)
+            self.run_as(shader, what.given, what)
+            if what.canvas.width == 0 { self.learn(what.made_by(), shader, size_of<G>()) }
+            return
         }
         keeps_near(0, 0)
         what.kept_apart(|shader, given| self.run_as(shader, given, what))

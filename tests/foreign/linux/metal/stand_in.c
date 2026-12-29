@@ -53,8 +53,23 @@ static u64 given(Obj *f, Bound *buf, Bound *tex) {
   for (int i = 0; i < 16; i++) if (f->reads_tex >> i & 1) { if (!tex[i].thing) { fprintf(stderr, "metal: no texture is bound at %d\n", i); abort(); } h = mix(mix(h, 64 + i), tex[i].thing->now); }
   return h;
 }
+static void tells_in_its_own_place(Obj *l) {
+  Obj *all[256]; u64 whose[256] = { 0 }; N count = 0, last = 0; Obj *room = NULL;
+  for (Order *o = l->first; o; o = o->next) if (o->what == 2) return;
+  for (Order *o = l->first; o; o = o->next) {
+    if (o->what != 3 || !(o->state->one->reads_buf >> 7 & 1)) continue;
+    Obj *f = o->state->one; Bound b = o->buf[0][7]; N k = b.from / 16;
+    if (!b.thing || (room && room != b.thing)) { fprintf(stderr, "metal: no room for what goes wrong\n"); abort(); }
+    if (k > 254 || count == 256) return;
+    if (whose[k] && whose[k] != f->key) { fprintf(stderr, "metal: two kernels tell at %zu\n", k); abort(); }
+    whose[k] = f->key; room = b.thing; if (k > last) last = k;
+    N i = 0; while (i < count && all[i] != f) i++;
+    if (i == count) all[count++] = f;
+  }
+  if (count && last >= count) { fprintf(stderr, "metal: a kernel tells at %zu of %zu\n", last, count); abort(); }
+}
 static void run(Obj *l) {
-  if (l->is_done) return; l->is_done = true;
+  if (l->is_done) return; l->is_done = true; tells_in_its_own_place(l);
   for (Order *o = l->first; o; o = o->next) { 
     if (o->what == 1) { for (int i = 0; i < 9; i++) if (o->targets[i] && o->load[i] == 2) { u64 h = 11; for (int k = 0; k < 4; k++) { u64 v; memcpy(&v, &o->clear[i][k], 8); if (v) h = mix(h, v + k); } o->targets[i]->now = h; } }
     else if (o->what == 2) {
