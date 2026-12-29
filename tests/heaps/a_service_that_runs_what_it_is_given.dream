@@ -1,0 +1,95 @@
+use std.signal.{FakeSignals, Signals}
+use std.time.seconds
+
+service Plain {
+    fn run<T>(body: once fn(u32) -> T) -> T
+    fn run_twice<T>(body: fn(u32) -> T) -> (T, T)
+
+    fn try_it<T, E>(body: once fn() -> T fails E) -> Option<T>
+        fails E
+}
+
+struct Runs { count: usize }
+
+fn many(n: usize) -> usize {
+    provide Alloc = Heap {}
+    let names: Vec<String> = (0..n).map(|i| "name {i} of the handler").collect()
+    names.iter().map(|t| t.len).sum()
+}
+
+impl Plain for Runs {
+    fn run<T>(mut self, body: once fn(u32) -> T) -> T {
+        self.count += many(3)
+        let made = body(self.count as u32)
+        self.count -= many(3)
+        made
+    }
+
+    fn run_twice<T>(mut self, body: fn(u32) -> T) -> (T, T) { (body(1), body(2)) }
+
+    fn try_it<T, E>(mut self, body: once fn() -> T fails E) -> Option<T>
+        fails E
+    {
+        Some(body()?)
+    }
+}
+
+enum Bad { Told { why: String } }
+
+fn work(mut log: Vec<String>)
+    needs Alloc, Signals
+{
+    log.push("b {log.len}")
+    log[0] = "c {log.len}"
+}
+
+fn beside(mut log: Vec<String>)
+    needs Alloc, Plain
+{
+    for i in 0..4usize {
+        log.push(Plain.run(|n| "text {n} of {i}"))
+        let (a, b) = Plain.run_twice(|n| [n.to_string(), "{i} once more"])
+        log.push(b[1].clone())
+        log[i] = a[0].clone()
+        let c = Plain.try_it(|| {
+            if i == 2 { fail Told { why: "it is {i}" } };
+            "whole {i}".to_string()
+        }) catch {
+            Told { why } => Some(move why)
+        }
+        if move c is Some(text) { log.push(move text) }
+    }
+}
+
+fn end(move log: Vec<String>) -> usize
+    needs Alloc
+{
+    log.iter().map(|t| t.len).sum()
+}
+
+test "beside signals" {
+    provide Alloc = Heap {}
+    let signals = FakeSignals.new()
+    provide Signals = signals.handler()
+    for _ in 0..3 {
+        var log: Vec<String> = ["a"]
+        work(mut log)
+        work(mut log)
+        expect log[0] == "c 3"
+        expect end(move log) == 9
+    }
+}
+
+test "the handler has a heap of its own" {
+    provide Alloc = Heap {}
+    let runs = Runs { count: 0 }
+    provide Plain = runs
+    for _ in 0..3 {
+        var log: Vec<String> = ["a"]
+        beside(mut log)
+        expect log[0] == "1" && log.len == 13
+        expect end(move log) == 94
+    }
+}
+
+fn main() {}

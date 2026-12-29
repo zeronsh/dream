@@ -1,0 +1,105 @@
+use std.lock.Lock
+
+struct Pool { all: Lock<Vec<String>> }
+
+trait Made {
+    fn made() -> Self
+        needs Alloc
+}
+
+service Lends {
+    fn lends<T>(f: fn(mut Vec<String>) -> T) -> T
+}
+
+service Shows {
+    fn shows<T>(f: fn(Pool) -> T) -> T
+}
+
+service Gives<T> {
+    fn give() -> T
+}
+
+service Makes {
+    fn make<T: Made>() -> T
+}
+
+service Runs {
+    fn run<T, E>(f: once fn(u32) -> T fails E) -> Option<T>
+        fails E
+}
+
+fn beside_lends(mut l: Vec<String>)
+    needs Alloc, Lends
+{
+    l.push("b")
+}
+
+fn beside_shows(mut l: Vec<String>)
+    needs Alloc, Shows
+{
+    l.push("b")
+}
+
+fn beside_gives(mut l: Vec<String>)
+    needs Alloc, Gives<String>
+{
+    l.push("b")
+}
+
+fn beside_makes(mut l: Vec<String>)
+    needs Alloc, Makes
+{
+    l.push("b")
+}
+
+fn beside_runs(mut l: Vec<String>)
+    needs Alloc, Runs
+{
+    l.push("b")
+}
+
+fn end(move l: Vec<String>)
+    needs Alloc
+{}
+
+fn with_lends()
+    needs Alloc, Lends
+{
+    var l: Vec<String> = []
+    beside_lends(mut l)
+    end(move l)
+}
+
+fn with_shows()
+    needs Alloc, Shows
+{
+    var l: Vec<String> = []
+    beside_shows(mut l)
+    end(move l)
+}
+
+fn with_gives()
+    needs Alloc, Gives<String>
+{
+    var l: Vec<String> = []
+    beside_gives(mut l)
+    end(move l)
+}
+
+fn with_makes()
+    needs Alloc, Makes
+{
+    var l: Vec<String> = []
+    beside_makes(mut l)
+    end(move l)
+}
+
+fn with_runs()
+    needs Alloc, Runs
+{
+    var l: Vec<String> = []
+    beside_runs(mut l)
+    end(move l)
+}
+
+fn main() {}

@@ -1,0 +1,29 @@
+error[E0519]: `end` may grow or free the memory of `l`, but it belongs to a service
+  --> tests/fail/what_a_service_may_lend_to_what_it_runs.dream:70:14
+   |
+70 |     end(move l)
+   |              ^
+   = the value that `l` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
+
+error[E0519]: `end` may grow or free the memory of `l`, but it belongs to a service
+  --> tests/fail/what_a_service_may_lend_to_what_it_runs.dream:78:14
+   |
+78 |     end(move l)
+   |              ^
+   = the value that `l` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
+
+error[E0519]: `end` may grow or free the memory of `l`, but it belongs to a service
+  --> tests/fail/what_a_service_may_lend_to_what_it_runs.dream:86:14
+   |
+86 |     end(move l)
+   |              ^
+   = the value that `l` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
+
+error[E0519]: `end` may grow or free the memory of `l`, but it belongs to a service
+  --> tests/fail/what_a_service_may_lend_to_what_it_runs.dream:94:14
+   |
+94 |     end(move l)
+   |              ^
+   = the value that `l` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
+
+4 errors; `dream explain E0519` tells more

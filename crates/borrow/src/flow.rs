@@ -671,9 +671,11 @@ impl Builder<'_> {
         self.p.lang.items.get(&sym::ALLOC) != Some(&d)
             && sv.methods.iter().any(|(_, m)| {
                 self.p.fns.get(m).is_none_or(|sig| {
-                    let mut grows = |t: Ty| self.props.of(self.p, t.subst(args)) & props::GROWS != 0 && !(sealed && self.is_given_or_handle(t, &sig.generics));
-                    let handed = grows(sig.ret) || sig.fails.iter().any(|t| grows(*t)) || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && grows(q.ty) || callback_type(q.ty, &sig.generics).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && grows(q.1))));
-                    handed && !self.needs_alloc(sig)
+                    if self.needs_alloc(sig) {
+                        return false;
+                    }
+                    let mut grows = |t: Ty| self.props.of(self.p, t.subst(args)) & props::GROWS != 0 && !(self.is_given_or_handle(t, &sig.generics, args.len()) && (sealed || self.callbacks_take_nothing_of_the_handler(sig, args)));
+                    grows(sig.ret) || sig.fails.iter().any(|t| grows(*t)) || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && grows(q.ty) || callback_type(q.ty, &sig.generics).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && grows(q.1))))
                 })
             })
     }
@@ -915,14 +917,25 @@ impl Builder<'_> {
     fn is_handle(&mut self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, args) if self.p.defs[d].sealed && self.props.of(self.p, Ty::adt(d, &vec![Ty::UNIT; args.len()])) & props::CONFINED != 0)
     }
-    fn is_given_or_handle(&mut self, t: Ty, g: &Generics) -> bool {
+    fn callbacks_take_nothing_of_the_handler(&mut self, sig: &FnSig, args: Tys) -> bool {
+        const OPEN: u32 = props::GROWS | props::GENERIC | props::SHARED | props::REFS | props::CHANNELS | props::HOLDS_RUNS | props::RAW;
+        sig.params.iter().all(|q| {
+            let Some(ft) = callback_type(q.ty, &sig.generics) else { return !holds_a_callback(self.p, q.ty) && !holds_hidden(self.p, q.ty) };
+            ft.needs.iter().all(|s| self.hands_back(*s))
+                && ft.params.iter().all(|(_, t)| {
+                    let is_plain = self.props.of(self.p, t.subst(args)) & OPEN == 0 && !holds_a_callback(self.p, *t) && !holds_hidden(self.p, *t);
+                    is_plain || matches!(t.kind(), TyKind::Param(..)) && self.is_given_or_handle(*t, &sig.generics, args.len())
+                })
+        })
+    }
+    fn is_given_or_handle(&mut self, t: Ty, g: &Generics, of_service: usize) -> bool {
         match t.kind() {
-            TyKind::Param(i, _) => g.params.get(i as usize).is_some_and(|q| matches!(q.kind, GenericKind::Type | GenericKind::Errors)) && !g.bounds.iter().any(|b| b.ty == t),
-            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.is_given_or_handle(*t, g)),
+            TyKind::Param(i, _) => i as usize >= of_service && g.params.get(i as usize).is_some_and(|q| matches!(q.kind, GenericKind::Type | GenericKind::Errors)) && !g.bounds.iter().any(|b| b.ty == t),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.is_given_or_handle(*t, g, of_service)),
             TyKind::Adt(d, args) => {
                 let own = self.props.of(self.p, Ty::adt(d, &vec![Ty::UNIT; args.len()]));
                 let is_handle = self.p.defs[d].sealed && own & props::CONFINED != 0;
-                (own & props::GROWS == 0 || is_handle) && args.iter().all(|t| self.is_given_or_handle(*t, g))
+                (own & props::GROWS == 0 || is_handle) && args.iter().all(|t| self.is_given_or_handle(*t, g, of_service))
             }
             _ => self.props.of(self.p, t) & props::GROWS == 0,
         }
