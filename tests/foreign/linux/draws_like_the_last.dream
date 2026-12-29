@@ -72,6 +72,7 @@ enum Step {
     NewMesh(usize, u32)
     NewSkin(usize, u32)
     Written(usize, u32)
+    Twice(usize, u32)
     Turned(usize, f32)
 }
 
@@ -120,21 +121,22 @@ fn steps_of(mut dice: Dice) -> Vec<Step>
     needs Alloc
 {
     var all: Vec<Step> = []
-    var used = [false; KEPT]
+    var (used, more_used) = ([false; KEPT], [false; KEPT])
     var last = drawn(mut dice)
     for _ in 0..4 + dice.below(24) {
         let i = dice.below(KEPT)
-        match dice.below(14) {
+        match dice.below(16) {
             0 => {
                 all.push(NewMesh(i, dice.below(1000) as u32))
                 used[i] = false
             }
             1 => all.push(NewSkin(i, dice.below(1000) as u32))
             2 if !used[i] => all.push(Written(i, dice.below(1000) as u32))
+            14 | 15 if !used[i] && !more_used[i] => all.push(Twice(i, dice.below(1000) as u32))
             3 if !used[i] => all.push(Turned(i, dice.part()))
             _ => {
                 let other = drawn(mut dice)
-                match dice.below(12) {
+                match dice.below(13) {
                     0 | 1 => last = other
                     2 => last.mesh = other.mesh
                     3 => last.more = other.more
@@ -148,11 +150,13 @@ fn steps_of(mut dice: Dice) -> Vec<Step>
                         last.vertices = other.vertices
                     }
                     10 => last.colors = other.colors
+                    11 => last.points = other.points
                     _ => last.color = other.color
                 }
                 last.size = other.size
                 last.deep = other.deep
                 used[last.mesh] = true
+                more_used[last.more] = true
                 used[last.tones] = true
                 all.push(Draw(last))
             }
@@ -263,6 +267,12 @@ fn change(gpu: Gpu, step: Step, mut set: Set)
             set.skins.insert(i, move skin)
         }
         Written(i, seed) => gpu.write(mut set.meshes[i], corners(seed))
+        Twice(i, seed) => {
+            gpu.write(mut set.meshes[i], corners(seed))
+            gpu.write(mut set.meshes[i], corners(seed + 1)[2..5], 2)
+            gpu.write(mut set.mores[i], [0.0, seed as f32 / 1000.0])
+            gpu.write(mut set.mores[i], [seed as f32 / 2000.0], 1)
+        }
         Turned(i, by) => gpu.run(turned.with(mut set.meshes[i], by))
         Draw(_) => {}
     }

@@ -989,6 +989,8 @@ fn make_chunk(c: usize, bytes: usize, memory: Memory, state: i32, flags: i32) ->
     Chunk { resource, at, place: dx.resource_get_gpu_virtual_address(resource), bytes }
 }
 
+fn is_a_list_open(core: usize) -> bool { look(core).slots.iter().any(|s| s.is_open) }
+
 fn drop_later(core: usize, thing: usize) {
     provide Alloc = in_heap(heap_of(core))
     change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
@@ -2085,10 +2087,12 @@ impl<T> Buffer<T> {
         needs Foreign
     {
         let Buffer { chunk, core, .. } = move self
-        for f in filling(core).fills {
-            if f.resource == chunk.resource && f.source is Own(waits) { com_release(waits) }
+        if !is_a_list_open(core) {
+            for f in filling(core).fills {
+                if f.resource == chunk.resource && f.source is Own(waits) { com_release(waits) }
+            }
+            fill_up(core, |mut f| f.fills.retain(|f| f.resource != chunk.resource))
         }
-        fill_up(core, |mut f| f.fills.retain(|f| f.resource != chunk.resource))
         drop_later(core, chunk.resource)
         is_closed(core)
     }
@@ -2136,7 +2140,9 @@ impl Texture {
         needs Foreign
     {
         let Texture { resource, core, .. } = move self
-        change(core, |mut c| c.uploads.retain(|u| u.resource != resource))
+        if !is_a_list_open(core) {
+            change(core, |mut c| c.uploads.retain(|u| u.resource != resource))
+        }
         drop_later(core, resource)
         is_closed(core)
     }
