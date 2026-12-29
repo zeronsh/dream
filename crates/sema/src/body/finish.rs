@@ -1,6 +1,7 @@
 use super::exhaust::{Coverer, Gap, MOST_NAMED};
 use super::select::Sel;
 use super::*;
+use crate::resolve::{UNBOUND, match_ty};
 use crate::types::{int_max, int_min};
 
 const OPEN: u8 = flags::INFER | flags::ASSOC | flags::VIEW;
@@ -11,6 +12,12 @@ fn is_final(t: Ty) -> bool {
 
 fn are_final(ts: Tys) -> bool {
     ts.iter().all(|t| !t.has(OPEN))
+}
+
+const MOST_ASKED: usize = 64;
+
+fn is_one_of(constants: &[(DefId, Tys)], k: ExprKind) -> bool {
+    matches!(k, ExprKind::Const(d, args) if constants.contains(&(d, args)))
 }
 
 impl<'a> Fcx<'a> {
@@ -31,6 +38,9 @@ impl<'a> Fcx<'a> {
             self.counts(t, span, what);
         }
         self.close_those_without_an_end();
+        if self.mean_this_impl() {
+            self.settle();
+        }
         self.report_open();
         self.check_changed_views();
         self.zonk_body();
@@ -252,11 +262,128 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn mean_this_impl(&mut self) -> bool {
+        if self.s.infer.open_vars().next().is_none() {
+            return false;
+        }
+        let cx = self.cx;
+        let p = &cx.p;
+        let mut around = self.owner;
+        while around.is_some() && !p.impls.contains_key(&around) {
+            around = p.defs[around].parent;
+        }
+        let Some(Impl { of: ImplOf::Trait(own), ty: own_self, .. }) = p.impls.get(&around) else { return false };
+        let mut found = false;
+        for e in self.body.exprs.iter() {
+            let (def, inst) = match e.kind {
+                ExprKind::Const(d, inst) | ExprKind::FnItem(d, inst) => (d, inst),
+                ExprKind::Call { callee: Callee::Fn { def, args } | Callee::Trait { method: def, args, .. }, .. } => (def, args),
+                _ => continue,
+            };
+            if !inst.iter().any(|t| self.s.infer.zonk(*t).has(flags::INFER)) {
+                continue;
+            }
+            let parent = p.defs[def].parent;
+            let (of, of_self) = match p.impls.get(&parent) {
+                Some(Impl { of: ImplOf::Trait(t), ty, .. }) => (TraitRef { def: t.def, args: intern_tys(&t.args.iter().map(|a| a.subst(inst)).collect::<Vec<_>>()) }, ty.subst(inst)),
+                None if parent == own.def => (TraitRef { def: parent, args: intern_tys(&inst[1..=own.args.len()]) }, inst[0]),
+                _ => continue,
+            };
+            if of.def != own.def || self.s.infer.zonk(of_self) != *own_self {
+                continue;
+            }
+            let before = self.s.infer.snapshot();
+            if of.args.iter().zip(own.args).all(|(a, b)| self.s.infer.unify(*a, *b)) {
+                self.s.infer.commit(before);
+                found = true;
+            } else {
+                self.s.infer.rollback(before);
+            }
+        }
+        found
+    }
+
+    fn asks_its_types(&mut self, constant: DefId, args: Tys) -> bool {
+        let known = |t: &Ty| {
+            let t = self.s.infer.zonk(*t);
+            if t.has(flags::INFER) { Ty::ERROR } else { t }
+        };
+        let args = intern_tys(&args.iter().map(known).collect::<Vec<_>>());
+        let (mut open, mut next) = (vec![(constant, args)], 0);
+        while let Some(&(d, args)) = open.get(next) {
+            next += 1;
+            if args.first() == Some(&Ty::ERROR) && self.cx.p.traits.contains_key(&self.cx.p.defs[d].parent) {
+                return true;
+            }
+            let (d, args) = self.of_the_only_impl(d, args).or_else(|| self.final_target(d, args)).unwrap_or((d, args));
+            let Some(body) = glance(self.cx, d) else { return true };
+            let unknown = |t: Ty| t.subst(args).has(flags::ERROR);
+            if body.locals.iter().any(|l| unknown(l.ty)) {
+                return true;
+            }
+            for e in body.exprs.iter() {
+                let (def, given) = match e.kind {
+                    ExprKind::Const(d, given) | ExprKind::FnItem(d, given) => (d, given),
+                    ExprKind::Call { callee: Callee::Fn { def, args } | Callee::Trait { method: def, args, .. }, .. } => (def, args),
+                    ExprKind::Call { callee: Callee::Service { args, .. }, .. } | ExprKind::Intrinsic { targs: args, .. } if args.iter().any(|t| unknown(*t)) => return true,
+                    _ => (DefId::NONE, &[][..]),
+                };
+                let given = subst_tys(given, args);
+                let asks = given.iter().any(|t| t.has(flags::ERROR));
+                if unknown(e.ty) && !matches!(e.kind, ExprKind::FnItem(..)) || asks && open.len() > MOST_ASKED {
+                    return true;
+                }
+                if asks && !open.contains(&(def, given)) {
+                    open.push((def, given));
+                }
+            }
+        }
+        false
+    }
+
+    fn of_the_only_impl(&self, member: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        let p = &self.cx.p;
+        let trait_ = p.defs[member].parent;
+        let of_trait = p.traits.get(&trait_)?.generics.params.len();
+        let (asked, more) = args.split_at(of_trait);
+        let mut fitting = p.impls.values().filter_map(|i| {
+            let ImplOf::Trait(t) = i.of else { return None };
+            let mut own = vec![UNBOUND; i.generics.params.len()];
+            let fits = t.def == trait_ && std::iter::once(i.ty).chain(t.args.iter().copied()).zip(asked).all(|(has, wants)| *wants == Ty::ERROR || match_ty(has, *wants, &mut own));
+            fits.then(|| (i, own.into_iter().map(|t| if t == UNBOUND { Ty::ERROR } else { t }).collect::<Vec<_>>()))
+        });
+        let (i, own) = fitting.next().filter(|_| fitting.next().is_none())?;
+        Some(i.methods.get(&self.cx.name(member)).map_or((member, args), |m| (*m, intern_tys(&[&own, more].concat()))))
+    }
+
+    fn which_constant(&self, span: Span) -> Option<Diag> {
+        let (d, args) = self.body.exprs.iter().find_map(|e| match e.kind {
+            ExprKind::Const(d, args) if e.span == span => Some((d, args)),
+            _ => None,
+        })?;
+        let of = self.s.infer.zonk(self.cx.p.impls.get(&self.cx.p.defs[d].parent).map_or(*args.first()?, |i| i.ty.subst(args)));
+        let (name, shown) = (self.cx.name(d), self.show(of));
+        let way = if of.has(flags::INFER) {
+            format!("write the type out, with a type for each `_`: `{shown}.{name}`")
+        } else {
+            format!("read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. {{ A.{name} }}`")
+        };
+        Some(Diag::error("E0201", span, format!("`{shown}` may have more than one `{name}`, and nothing here says which one is meant")).note(way))
+    }
+
     fn report_open(&mut self) {
         let open: Vec<u32> = self.s.infer.open_vars().collect();
         let mut reported = self.diags.iter().any(|d| d.is_error());
         let mut sure: Vec<u32> = vec![];
+        let mut same_for_all: Vec<(DefId, Tys)> = vec![];
         if !open.is_empty() && !reported {
+            let constants = self.body.exprs.iter().filter_map(|e| if let ExprKind::Const(d, args) = e.kind { Some((d, args)) } else { None });
+            let constants: Vec<_> = constants.filter(|c| !self.glances && c.1.iter().any(|t| self.s.infer.zonk(*t).has(flags::INFER))).collect();
+            for (d, args) in constants {
+                if !same_for_all.contains(&(d, args)) && !self.asks_its_types(d, args) {
+                    same_for_all.push((d, args));
+                }
+            }
             let mut used = |t: Ty| {
                 self.s.infer.zonk(t).any(&mut |x| {
                     if let TyKind::Infer(i) = x.kind()
@@ -269,7 +396,7 @@ impl<'a> Fcx<'a> {
             };
             self.body.locals.iter().filter(|l| l.ty.has(flags::INFER)).for_each(|l| used(l.ty));
             self.body.exprs.iter().filter(|e| e.ty.has(flags::INFER)).for_each(|e| used(e.ty));
-            self.body.exprs.iter().for_each(|e| self.chosen_args(e.kind).for_each(&mut used));
+            self.body.exprs.iter().filter(|e| !is_one_of(&same_for_all, e.kind)).for_each(|e| self.chosen_args(e.kind).for_each(&mut used));
         }
         for i in open {
             if !reported && sure.contains(&i) {
@@ -278,11 +405,13 @@ impl<'a> Fcx<'a> {
                     Some(l) => l.span,
                     None => {
                         let at = self.body.exprs.iter().find(|e| self.s.infer.zonk(e.ty).any(&mut |x| x.kind() == TyKind::Infer(i)));
-                        let called = || self.body.exprs.iter().find(|e| self.chosen_args(e.kind).any(|t| self.s.infer.zonk(t).any(&mut |x| x.kind() == TyKind::Infer(i))));
+                        let called = || self.body.exprs.iter().find(|e| !is_one_of(&same_for_all, e.kind) && self.chosen_args(e.kind).any(|t| self.s.infer.zonk(t).any(&mut |x| x.kind() == TyKind::Infer(i))));
                         at.or_else(called).map_or(self.s.infer.span(i), |e| e.span)
                     }
                 };
+                let of_a_constant = if local.is_none() { self.which_constant(span) } else { None };
                 let d = match local {
+                    None if let Some(d) = of_a_constant => d,
                     Some(l) if l.name != sym::EMPTY => Diag::error("E0201", span, format!("the type of `{}` cannot be determined", l.name)).note(match self.s.infer.zonk(l.ty).kind() {
                         TyKind::Array(..) => format!("write it down, for example `{}: Vec<u32>`", l.name),
                         TyKind::Infer(_) => format!("write it down: `{}: Type`", l.name),
@@ -327,8 +456,8 @@ impl<'a> Fcx<'a> {
             _ => (DefId::NONE, &[][..]),
         };
         let params = self.cx.p.fns.get(&d).map_or(&[][..], |s| &s.generics.params);
-        let of_intrinsic = if let ExprKind::Intrinsic { targs, .. } = k { targs } else { &[] };
-        let open = of_intrinsic.iter().filter(|a| a.has(flags::INFER)).copied();
+        let whole = if let ExprKind::Intrinsic { targs, .. } | ExprKind::Const(_, targs) = k { targs } else { &[] };
+        let open = whole.iter().filter(|a| a.has(flags::INFER)).copied();
         args.iter().zip(params).filter(|(a, p)| a.has(flags::INFER) && p.kind != GenericKind::Errors).map(|(a, _)| *a).chain(open)
     }
     fn check_given(&mut self) {

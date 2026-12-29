@@ -1,0 +1,22 @@
+error[E0201]: `Leaf` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_of_which_implementation.dream:19:22
+   |
+19 |     const C: usize = Leaf.C
+   |                      ^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+error[E0201]: the type of this expression cannot be determined
+  --> tests/fail/a_constant_of_which_implementation.dream:20:23
+   |
+20 |     fn c() -> usize { Leaf.c() }
+   |                       ^^^^^^^^
+   = add a type annotation or type arguments
+
+error[E0201]: `Leaf` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_of_which_implementation.dream:26:19
+   |
+26 |     Out.println("{Leaf.C}")
+   |                   ^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+3 errors; `dream explain E0201` tells more

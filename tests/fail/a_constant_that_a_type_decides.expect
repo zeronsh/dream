@@ -1,0 +1,36 @@
+error[E0201]: `Called` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_that_a_type_decides.dream:35:26
+   |
+35 |     const C: usize = 1 + Called.C
+   |                          ^^^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+error[E0201]: `Named` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_that_a_type_decides.dream:45:23
+   |
+45 | fn named() -> usize { Named.C }
+   |                       ^^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+error[E0201]: `Called` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_that_a_type_decides.dream:46:24
+   |
+46 | fn called() -> usize { Called.C }
+   |                        ^^^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+error[E0201]: `Sized` may have more than one `C`, and nothing here says which one is meant
+  --> tests/fail/a_constant_that_a_type_decides.dream:47:23
+   |
+47 | fn sized() -> usize { Sized.C }
+   |                       ^^^^^^^
+   = read it in a function whose bound names the types of the trait: `fn read<T, A: Trait<T>>(of: A, t: T) -> .. { A.C }`
+
+error[E0201]: `Own<_>` may have more than one `W`, and nothing here says which one is meant
+  --> tests/fail/a_constant_that_a_type_decides.dream:48:21
+   |
+48 | fn own() -> usize { Own.W }
+   |                     ^^^^^
+   = write the type out, with a type for each `_`: `Own<_>.W`
+
+5 errors; `dream explain E0201` tells more

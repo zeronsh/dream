@@ -1,0 +1,67 @@
+trait Has<T> {
+    const C: usize = 7
+    const D: usize
+    const E: usize
+}
+
+trait Wide {
+    const W: usize
+}
+
+impl Wide for u8 {
+    const W: usize = 1
+}
+
+impl Wide for u16 {
+    const W: usize = 2
+}
+
+fn seven<T>() -> usize { 7 }
+
+struct Leaf {}
+
+impl<T: Wide> Has<T> for Leaf {
+    const D: usize = Self.C + 1
+    const E: usize = T.W
+}
+
+struct A {}
+struct B {}
+
+impl<T: Wide> Has<T> for A {
+    const D: usize = B.D
+    const E: usize = seven<T>()
+}
+
+impl<T: Wide> Has<T> for B {
+    const C: usize = A.C + 1
+    const D: usize = 3
+    const E: usize = T.W
+}
+
+struct Of<U> {
+    u: Option<U>
+}
+
+impl<T, U: Wide> Has<T> for Of<U> {
+    const D: usize = U.W
+    const E: usize = Self.D + 1
+}
+
+struct Own<T> {
+    x: Option<T>
+}
+
+impl<T: Wide> Own<T> {
+    const N: usize = 9
+    const W: usize = T.W
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{Leaf.C} {Leaf.D}")
+    Out.println("{A.C} {A.D} {A.E} {B.C} {B.D}")
+    Out.println("{Of<u8>.D} {Of<u16>.D} {Of<u16>.E}")
+    Out.println("{Own.N} {Own<u16>.W}")
+}

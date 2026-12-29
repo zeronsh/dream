@@ -1,0 +1,43 @@
+trait Has<T> {
+    const C: usize
+    const D: bool
+    fn c() -> usize
+    fn d(self) -> usize
+    fn e(self) -> usize { Self.c() + Self.C }
+}
+struct Leaf {}
+struct Pair<A> { a: A }
+
+impl Has<u8> for Leaf {
+    const C: usize = 1
+    const D: bool = true && Self.C == 1
+    fn c() -> usize { 10 }
+    fn d(self) -> usize { Self.c() + Self.C }
+}
+
+impl Has<u16> for Leaf {
+    const C: usize = 2
+    const D: bool = true && Self.C == 1
+    fn c() -> usize { 20 }
+    fn d(self) -> usize { Self.c() + Self.C + self.e() }
+}
+
+impl<T, A: Has<T>> Has<T> for Pair<A> {
+    const C: usize = A.C + 100
+    const D: bool = !(A.D && Self.C == 101)
+    fn c() -> usize { A.c() + Self.C }
+    fn d(self) -> usize {
+        let all = || Self.c() + Self.C
+        all() + self.a.d()
+    }
+}
+
+fn all<T, A: Has<T>>(a: A, t: T) -> (usize, bool, usize, usize, usize) { (A.C, A.D, A.c(), a.d(), a.e()) }
+
+fn main()
+    needs Out
+{
+    for x in [all(Leaf {}, 1u8), all(Leaf {}, 1u16), all(Pair { a: Leaf {} }, 1u8), all(Pair { a: Leaf {} }, 1u16)] {
+        Out.println("{x.0} {x.1} {x.2} {x.3} {x.4}")
+    }
+}

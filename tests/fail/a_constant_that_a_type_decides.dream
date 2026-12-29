@@ -1,0 +1,50 @@
+use std.intrinsics.size_of
+
+trait Has<T> {
+    const C: usize
+}
+trait Wide {
+    const W: usize
+}
+impl Wide for u8 {
+    const W: usize = 1
+}
+impl Wide for u16 {
+    const W: usize = 2
+}
+
+fn wide<T: Wide>() -> usize { T.W }
+
+struct Named {}
+impl<T: Wide> Has<T> for Named {
+    const C: usize = T.W
+}
+
+struct Called {}
+impl<T: Wide> Has<T> for Called {
+    const C: usize = wide<T>() + 1
+}
+
+struct Sized {}
+impl<T> Has<T> for Sized {
+    const C: usize = size_of<T>()
+}
+
+struct Behind {}
+impl<T: Wide> Has<T> for Behind {
+    const C: usize = 1 + Called.C
+}
+
+struct Own<T> {
+    x: Option<T>
+}
+impl<T: Wide> Own<T> {
+    const W: usize = T.W
+}
+
+fn named() -> usize { Named.C }
+fn called() -> usize { Called.C }
+fn sized() -> usize { Sized.C }
+fn own() -> usize { Own.W }
+
+fn main() {}

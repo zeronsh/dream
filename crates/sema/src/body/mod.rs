@@ -88,6 +88,11 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out
 }
 
+struct How {
+    tells_handlers: bool,
+    glances: bool,
+}
+
 pub struct Checked<'a> {
     scratch: Scratch<'a>,
     pub body: Option<Box<Body>>,
@@ -162,6 +167,7 @@ pub struct Fcx<'a> {
     services: Vec<Ty>,
     provides: Vec<(usize, Option<Ty>)>,
     tells_handlers: bool,
+    glances: bool,
     named_handlers: bool,
     start_services: usize,
     pending: Vec<Obligation>,
@@ -219,6 +225,9 @@ pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Chec
     c
 }
 fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, tells_handlers: bool) -> Checked<'a> {
+    check_as(cx, owner, s, How { tells_handlers, glances: false })
+}
+fn check_as<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, how: How) -> Checked<'a> {
     let src = cx.src[owner];
     let sig = cx.p.fns.get(&owner);
     let kind = cx.p.defs[owner].kind;
@@ -228,7 +237,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, tells_handlers: bool)
         None => container.unwrap_or(&EMPTY),
     };
     let mut f = start(cx, owner, src, generics, self_ty, s);
-    f.tells_handlers = tells_handlers;
+    (f.tells_handlers, f.glances) = (how.tells_handlers, how.glances);
     let item = cx.item(owner);
     if src.thunk.is_some() && src.thunk_ty.is_none() {
         return f.invariants(sig.unwrap(), item.kind);
@@ -262,6 +271,13 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, tells_handlers: bool)
         }
         _ => f.nothing(),
     }
+}
+fn glance<'a>(cx: &'a Cx<'a>, of: DefId) -> Option<Box<Body>> {
+    if of.0 as usize >= cx.src.len() {
+        return None;
+    }
+    let c = check_as(cx, of, Scratch::default(), How { tells_handlers: false, glances: true });
+    c.body.filter(|b| b.value.0.is_some())
 }
 pub fn check_number<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, ty: Ty) -> (Option<Box<Body>>, Vec<Diag>) {
     let mut f = start(cx, owner, src, &EMPTY, None, Scratch::default());
@@ -299,6 +315,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         services: vec![],
         provides: vec![],
         tells_handlers: false,
+        glances: false,
         named_handlers: false,
         start_services: 0,
         pending: vec![],

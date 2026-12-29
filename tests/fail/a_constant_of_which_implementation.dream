@@ -1,0 +1,27 @@
+trait Has<T> {
+    const C: usize
+    fn c() -> usize
+}
+struct Leaf {}
+struct Other {}
+
+impl Has<u8> for Leaf {
+    const C: usize = 1
+    fn c() -> usize { 1 }
+}
+
+impl Has<u16> for Leaf {
+    const C: usize = 2
+    fn c() -> usize { 2 }
+}
+
+impl Has<u8> for Other {
+    const C: usize = Leaf.C
+    fn c() -> usize { Leaf.c() }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{Leaf.C}")
+}
