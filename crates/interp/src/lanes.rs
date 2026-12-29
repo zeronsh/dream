@@ -510,7 +510,7 @@ impl Lane<'_> {
         let ty = if own != Type::B1 && self.r.chance(40) { own } else { ty };
         if self.style == Style::Kinds && self.r.chance(85) {
             let ty = self.tys[self.r.range(1, 3)];
-            let ops = if ty.is_float() { [BinOp::FAdd, BinOp::FSub] } else { [BinOp::Add, BinOp::Sub] };
+            let ops = if ty.is_float() { [BinOp::FAdd, BinOp::FSub, BinOp::FMul] } else { [BinOp::Add, BinOp::Sub, BinOp::Mul] };
             return (Fold::By(self.r.pick(&ops)), ty);
         }
         if ty.is_float() {
@@ -571,7 +571,7 @@ impl Lane<'_> {
         {
             return self.signs_asked(f, ty, acc);
         }
-        let way = if self.style == Style::Kinds && self.r.chance(60) { self.r.pick(&[6, 6, 6, 7, 7, 7, 8]) } else { self.r.below(9) };
+        let way = if self.style == Style::Kinds && self.r.chance(60) { self.r.pick(&[5, 5, 6, 6, 6, 7, 7, 7, 8]) } else { self.r.below(9) };
         if way < 2 && f != Fold::Where {
             return self.step(f, ty, acc);
         }
@@ -590,12 +590,7 @@ impl Lane<'_> {
             5 if matches!(f, Fold::By(_)) => {
                 let Fold::By(op) = f else { unreachable!() };
                 let x = self.value(ty, DEPTH);
-                let none = match op {
-                    BinOp::Mul => 1,
-                    BinOp::And => -1,
-                    _ => 0,
-                };
-                let none = if ty.is_float() { self.number(ty, none) } else { self.b.iconst(ty, none) };
+                let none = self.neutral(op, ty);
                 let x = self.b.ins(Inst::Select(c, x, none));
                 self.b.bin(op, acc, x)
             }
@@ -800,6 +795,27 @@ impl Lane<'_> {
 
     fn one(&mut self, ty: Type) -> Value {
         if ty.is_float() { self.number(ty, 2) } else { self.b.iconst(ty, 1) }
+    }
+    fn neutral(&mut self, op: BinOp, ty: Type) -> Value {
+        if ty.is_float() {
+            let v = match op {
+                BinOp::FMul => 1.0,
+                BinOp::FMin => f64::INFINITY,
+                BinOp::FMax => f64::NEG_INFINITY,
+                BinOp::FAdd => self.r.pick(&[-0.0, 0.0]),
+                _ => self.r.pick(&[0.0, -0.0]),
+            };
+            return if ty == Type::F32 { self.b.f32(v as f32) } else { self.b.f64(v) };
+        }
+        let least = -1i64 << (ty.scalar_bits() - 1);
+        let v = match op {
+            BinOp::Mul => 1,
+            BinOp::And | BinOp::UMin => -1,
+            BinOp::SMin => !least,
+            BinOp::SMax => least,
+            _ => 0,
+        };
+        self.b.iconst(ty, v)
     }
     fn number(&mut self, ty: Type, halves: i64) -> Value {
         if ty == Type::F32 { self.b.f32(halves as f32 * 0.5) } else { self.b.f64(halves as f64 * 0.5) }

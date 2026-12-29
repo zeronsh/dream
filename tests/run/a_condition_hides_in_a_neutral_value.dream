@@ -1,0 +1,167 @@
+@noinline
+fn times(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (1.0f64, 1.0f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s *= if k != 1 { near[i] } else { 1.0 }
+        t *= if k != 2 { near[i] } else { 1.0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn times_named(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (1.0f64, 1.0f64)
+    for i in 0..n {
+        let k = kinds[i]
+        let ys = if k != 1 { near[i] } else { 1.0 }
+        s *= ys
+        let yt = if k != 2 { near[i] } else { 1.0 }
+        t *= yt
+    }
+    (s, t)
+}
+
+@noinline
+fn times_single(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f32, f32) {
+    var (s, t) = (1.0f32, 1.0f32)
+    for i in 0..n {
+        let k = kinds[i]
+        s *= if k != 1 { near[i] as f32 } else { 1.0 }
+        t *= if k != 2 { near[i] as f32 } else { 1.0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn plus_less_than_nothing(
+    xs: [f64],
+    near: [f64],
+    bits: [u32],
+    kinds: [u8],
+    n: usize
+) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s += if k != 1 { xs[i] } else { -0.0 }
+        t += if k != 2 { xs[i] } else { -0.0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn plus_nothing(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s += if k != 1 { xs[i] } else { 0.0 }
+        t += if k != 2 { xs[i] } else { 0.0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn less_nothing(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s -= if k != 1 { xs[i] } else { 0.0 }
+        t -= if k != 2 { xs[i] } else { 0.0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn least(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (1e30f64, 1e30f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s = s.min(if k != 1 { xs[i] } else { 1.0 / 0.0 })
+        t = t.min(if k != 2 { xs[i] } else { 1.0 / 0.0 })
+    }
+    (s, t)
+}
+
+@noinline
+fn most(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (-1e30f64, -1e30f64)
+    for i in 0..n {
+        let k = kinds[i]
+        s = s.max(if k != 1 { xs[i] } else { -1.0 / 0.0 })
+        t = t.max(if k != 2 { xs[i] } else { -1.0 / 0.0 })
+    }
+    (s, t)
+}
+
+@noinline
+fn all_bits(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (u32, u32) {
+    var (s, t) = (0xffff_ffffu32, 0xffff_ffffu32)
+    for i in 0..n {
+        let k = kinds[i]
+        s &= if k != 1 { bits[i] } else { 0xffff_ffff }
+        t &= if k != 2 { bits[i] } else { 0xffff_ffff }
+    }
+    (s, t)
+}
+
+@noinline
+fn any_bits(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (u32, u32) {
+    var (s, t) = (0u32, 0u32)
+    for i in 0..n {
+        let k = kinds[i]
+        s |= if k != 1 { bits[i] } else { 0 }
+        t |= if k != 2 { bits[i] } else { 0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn other_bits(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (u32, u32) {
+    var (s, t) = (0u32, 0u32)
+    for i in 0..n {
+        let k = kinds[i]
+        s ^= if k != 1 { bits[i] } else { 0 }
+        t ^= if k != 2 { bits[i] } else { 0 }
+    }
+    (s, t)
+}
+
+@noinline
+fn times_whole(xs: [f64], near: [f64], bits: [u32], kinds: [u8], n: usize) -> (u32, u32) {
+    var (s, t) = (1u32, 1u32)
+    for i in 0..n {
+        let k = kinds[i]
+        s *%= if k != 1 { bits[i] | 1 } else { 1 }
+        t *%= if k != 2 { bits[i] | 1 } else { 1 }
+    }
+    (s, t)
+}
+
+fn main()
+    needs Out
+{
+    let (mut xs, mut near) = ([0f64; 90], [0f64; 90])
+    let (mut bits, mut kinds) = ([0u32; 90], [0u8; 90])
+    for i in 0..90 {
+        xs[i] = (i * i + 1) as f64 - 50.0
+        near[i] = if i % 3 == 0 { 2.0 } else if i % 3 == 1 { 0.5 } else { -1.0 }
+        bits[i] = (i as u32) *% 2654435761
+        kinds[i] = (i * 7 / 3 % 4) as u8
+    }
+    for n in [0, 1, 7, 16, 33, 64, 90] {
+        Out.println("{n}")
+        Out.println("times {times(xs, near, bits, kinds, n):?}")
+        Out.println("times_named {times_named(xs, near, bits, kinds, n):?}")
+        Out.println("times_single {times_single(xs, near, bits, kinds, n):?}")
+        Out.println("plus_less_than_nothing {plus_less_than_nothing(xs, near, bits, kinds, n):?}")
+        Out.println("plus_nothing {plus_nothing(xs, near, bits, kinds, n):?}")
+        Out.println("less_nothing {less_nothing(xs, near, bits, kinds, n):?}")
+        Out.println("least {least(xs, near, bits, kinds, n):?}")
+        Out.println("most {most(xs, near, bits, kinds, n):?}")
+        Out.println("all_bits {all_bits(xs, near, bits, kinds, n):?}")
+        Out.println("any_bits {any_bits(xs, near, bits, kinds, n):?}")
+        Out.println("other_bits {other_bits(xs, near, bits, kinds, n):?}")
+        Out.println("times_whole {times_whole(xs, near, bits, kinds, n):?}")
+    }
+}
