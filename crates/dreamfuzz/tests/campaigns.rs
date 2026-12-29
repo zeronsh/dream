@@ -82,6 +82,17 @@ fn programs_behave_the_same_everywhere() {
 }
 
 #[test]
+fn a_heap_decides_nothing_by_bytes_that_nobody_wrote() {
+    let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
+    let programs: Vec<PathBuf> = ["long_blocks_where_values_with_gaps_lay", "a_text_outgrows_the_blocks_of_its_heap", "pairs_of_variants", "released_buffers"].iter().map(|name| run.join(format!("{name}.dream"))).collect();
+    for closes in ["never", "rests", "always"] {
+        let done = Command::new(FUZZER).args(&programs).env("DREAM_CLOSES", closes).current_dir(env!("CARGO_TARGET_TMPDIR")).output().unwrap();
+        let said = text(&done);
+        assert!(said.lines().filter(|l| l.ends_with(": agreed, Exit(0)")).count() == programs.len(), "{closes}: {said}");
+    }
+}
+
+#[test]
 fn valid_programs_print_what_the_reference_expects() {
     let done = fuzzer(&["run", "valid", "160", "1", "4", "1200", "valid", "0"]);
     assert!(done.status.success() && text(&done).contains("160 valid"), "{}", text(&done));

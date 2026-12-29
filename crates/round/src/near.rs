@@ -43,6 +43,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program"], of: Below(&["std/alloc", "std/vec", "std/box", "crates/interp/", "crates/lower/"]), work: 11.0 },
     Check { program: "dream.programs", tests: &["programs_with_much_memory_run_in_every_state_of_closing", "no_late_use_of_memory_is_right_by_luck", "an_interpreted_heap_asks_nothing_of_what_a_program_left_in_its_blocks"], of: Below(&CLOSED), work: 55.0 },
     Check { program: "dream.programs", tests: &["what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach"], of: Below(&CLOSED), work: 86.0 },
+    Check { program: "dreamfuzz.campaigns", tests: &["a_heap_decides_nothing_by_bytes_that_nobody_wrote"], of: Below(&CLOSED), work: 4.0 },
     Check { program: "dream.wasm", tests: &["programs_run_on_wasm"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["every_program_to_run_says_what_it_prints", "programs", "programs_to_debug", "small_programs"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["rejected_programs", "a_build_refuses_a_program_with_the_words_of_a_check"], of: Programs(&["tests/fail/"]), work: 0.0 },
@@ -241,6 +242,7 @@ mod tests {
     fn memory_that_is_closed_is_looked_at_after_a_change_of_who_gives_it_and_who_computes_with_it() {
         for file in ["std/alloc.dream", "std/gone.dream", "std/sys.dream", "crates/lower/src/consts.rs", "crates/lower/src/turns.rs"] {
             assert!(names(&after(&[file])).contains(&"programs_with_much_memory_run_in_every_state_of_closing"), "{file}");
+            assert!(names(&after(&[file])).contains(&"a_heap_decides_nothing_by_bytes_that_nobody_wrote"), "{file}");
         }
     }
 

@@ -4182,6 +4182,9 @@ const LEAST_FIELD: usize = 524288
 const LARGEST_FIELD: usize = 4194304
 const FIELD_ROWS: usize = 6
 const FIELD_BITS: usize = 128
+const FIELD_MARKS: usize = 256
+const MARKS_IN_FIELD: usize = 32
+const HAD_FIELD: usize = 1 << (usize.BITS - 1)
 const MOST_FIELDS: usize = 8
 const MOST_TURNS_WIDE: usize = 8
 const TIMES_ROOM: usize = 4
@@ -4275,8 +4278,6 @@ struct Field {
     used: usize
     idle: usize
     whole: Rest
-    by_turns: usize
-    outgrown: usize
     there: usize
 }
 
@@ -4344,6 +4345,26 @@ fn flip_bits(words: usize, from: usize, count: usize) {
         word.store(word.load() ^ (u64.MAX >> (64 -% some) as u32) << (at % 64) as u32)
         at +%= some
     }
+}
+
+struct Wiped {
+    count: usize
+    tried: usize
+}
+
+impl Copy for Wiped {}
+
+@inline
+fn marks_of(chunk: usize) -> usize { chunk +% WIPED_MARK * size_of<usize>() }
+
+@inline
+fn copy_marks(from: usize, to: usize) {
+    place_at<Wiped>(to).store(place_at<Wiped>(from).load())
+}
+
+@inline
+fn marks_in(field: usize, at: usize) -> usize {
+    field +% FIELD_MARKS +% at % MARKS_IN_FIELD * size_of<Wiped>()
 }
 
 fn find_pages(field: usize, count: usize) -> (usize, usize) {
@@ -4425,10 +4446,7 @@ impl Fields {
         self.count_taken(field, at, count)
         let block = field +% at *% PAGE
         let head = place_at<BlockHead>(block)
-        if interpreted() || addr_of(head.place().field).load() != field {
-            place_at<usize>(block).add(TRIED_MARK).store(0)
-            if interpreted() { place_at<usize>(block).add(WIPED_MARK).store(0) }
-        }
+        if !for_size() { copy_marks(marks_in(field, at), marks_of(block)) }
         addr_of(head.place().field).store(field)
         addr_of(head.place().bytes).store(count *% PAGE +% 1)
         addr_of(head.place().used).store(!is_new as usize)
@@ -4534,13 +4552,18 @@ impl Fields {
         addr_of(f.place().fresh).store(if is_used { pages } else { 1 })
         addr_of(f.place().idle).store(0)
         if on_windows() { addr_of(f.place().there).store(there) }
-        if is_used {
-            self.by_turns = max(self.by_turns, min(f.peek().by_turns, MOST_BY_TURNS))
-            let outgrown = f.peek().outgrown -% chunk
-            if outgrown <= LONGEST_IN_FIELD { self.outgrown = max(self.outgrown, outgrown) }
-        }
         self.asked = if is_used || is_wide { 0 } else { chunk }
-        ptr_set(int_to_ptr<u8>(chunk +% FIELD_BITS), 0, 128)
+        ptr_set(
+            int_to_ptr<u8>(chunk +% FIELD_BITS),
+            0,
+            FIELD_MARKS - FIELD_BITS + MARKS_IN_FIELD * size_of<Wiped>()
+        )
+        let marks = place_at<Wiped>(marks_of(chunk)).load()
+        if !on_wasm() && !closes_what_ended() && marks.count >= HAD_FIELD {
+            self.by_turns = max(self.by_turns, marks.count / 1024 % 128)
+            self.outgrown = max(self.outgrown, marks.count / 131072 % 512)
+            place_at<Wiped>(marks_in(chunk, 1)).store(marks)
+        }
         flip_bits(chunk +% FIELD_BITS, 1, pages -% 1)
         self.enter_row(chunk, row_of(pages -% 1))
         self.bytes +%= bytes
@@ -4559,7 +4582,11 @@ impl Fields {
         let free = f.peek().free +% count
         addr_of(f.place().free).store(free)
         self.taken -%= count
-        if free +% 1 == pages { return self.end(field) }
+        let is_last = free +% 1 == pages
+        if !for_size() {
+            copy_marks(marks_of(block), if is_last { marks_of(field) } else { marks_in(field, at) })
+        }
+        if is_last { return self.end(field) }
         let first = start_of_run(bits, at)
         let run = next_bit(bits, at, pages, u64.MAX) -% first
         if run > f.peek().longest { self.set_longest(field, run) }
@@ -4582,8 +4609,10 @@ impl Fields {
         self.bytes -%= f.whole.bytes
         let whole = f.whole
         if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
-        addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
-        addr_of(place_at<Field>(whole.at).place().outgrown).store(whole.at +% self.outgrown)
+        let wiped = addr_of(place_at<Field>(whole.at).place().wiped)
+        wiped.store(
+            HAD_FIELD +% self.outgrown *% 131072 +% self.by_turns *% 1024 +% wiped.load() % 1024
+        )
         mark_there(whole.at, f.there, whole.bytes)
         keep_chunk(whole.taken(), whole.bytes)
     }
@@ -6283,6 +6312,24 @@ test "lists that grow by turns get room behind them, in the next heap too" {
     expect moves[0] > 12 && moves[1] <= 10 && moves[2] <= 10 && moves[3] <= 10
 }
 
+test "a heap learns nothing from what a program left in a chunk" {
+    if closes_what_ended() || !is_only_reserved() { return }
+    empty_cache()
+    {
+        provide Alloc = Arena(1.kib)
+        for _ in 0..2000 { ptr_set(Alloc.alloc(800, 8), 0x55, 800) }
+    }
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    {
+        provide Alloc = in_heap(h.address())
+        let p = Alloc.alloc(40000, 8)
+        expect h.peek().fields.by_turns == 0 && h.peek().fields.outgrown == 0
+        Alloc.free(p, 40000, 8)
+    }
+    h.change(|mut h| h.release())
+}
+
 test "lists that grow one after the other lie close together" {
     if for_size() || !is_only_reserved() { return }
     empty_cache()
@@ -6762,6 +6809,7 @@ test "a heap joins its free blocks in parts while the program goes on" {
     for gives in [false, true] {
         var heap = Heap {}
         let h = addr_of_mut(mut heap)
+        h.change(|mut h| h.next_look = u64.MAX)
         provide Alloc = in_heap(h.address())
         var blocks: Vec<Block> = []
         var seed = 4711u64
@@ -6788,13 +6836,22 @@ test "a heap joins its free blocks in parts while the program goes on" {
         h.change(|mut h| h.joins_some())
         expect h.peek().joins != 0
         if gives { h.peek().looks().store(1) }
-        let chunks = chunks_of(addr_of(h.place().pages)).0
         let old = blocks.len
-        while chunks_of(addr_of(h.place().pages)).0 < chunks + 2 {
+        var taken_meanwhile = 0usize
+        while taken_meanwhile < 2 {
+            if h.peek().joins == 0 {
+                h.change(|mut h| h.joins_some())
+                if gives { h.peek().looks().store(1) }
+            }
+            let done = place_at<Join>(h.peek().joins).peek().blocks
+            let chunks = chunks_of(addr_of(h.place().pages)).0
             for size in [30000usize, 2000, 9000] {
                 blocks.push(Block { at: Alloc.alloc(size, 8), size, mark: 9 })
                 ptr_set(blocks[blocks.len - 1].at, 9, size)
             }
+            let goes_on =
+                h.peek().joins != 0 && place_at<Join>(h.peek().joins).peek().blocks >= done
+            if goes_on && chunks_of(addr_of(h.place().pages)).0 > chunks { taken_meanwhile += 1 }
         }
         for i in old..blocks.len {
             if i % 7 == 0 { continue }
