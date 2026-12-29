@@ -167,7 +167,8 @@ fn find_files(o: Options) -> i32
         alone: count == 1,
         on_terminal: terminal,
         started,
-        count: Atomic.new(0usize)
+        count: Atomic.new(0usize),
+        kept: Atomic.new(0usize)
     }
     let root_names: Vec<str> = roots.iter().map(|r| r.as_str()).collect()
     let extra: Vec<str> = ignore_files.iter().map(|f| f.as_str()).collect()
@@ -205,11 +206,7 @@ fn run_search(search: Search, walk: Walk, count: usize) -> i32 {
     provide Out = SharedOut.new()
     provide Err = OsErr {}
     var workers: Vec<Worker> = []
-    for _ in 0..count {
-        var worker = Worker {}
-        for m in search.matchers { worker.caches.push(m.cache()) }
-        workers.push(move worker)
-    }
+    for _ in 0..count { workers.push(Worker {}) }
     let shows = search.options.show_errors
     if search.options.tracked {
         for root in walk.roots {

@@ -682,6 +682,42 @@ fn dgrep_holds_little_of_many_matching_lines() {
     remove(&root);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn dfd_holds_little_of_many_names() {
+    use std::io::Read;
+    const PIPE: usize = 65536;
+    let place = scratch();
+    let dfd = built("dfd", "--release");
+    let root = place.join("names");
+    let mut names: Vec<String> = (0..12_000u32).map(|i| format!("folder_{:02}/{}_{i:05}.txt", i / 200, "a_long_name".repeat(18))).collect();
+    for name in &names {
+        let at = root.join(name);
+        if !at.parent().unwrap().exists() {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        }
+        std::fs::write(at, "").unwrap();
+    }
+    names.sort();
+    let wanted: usize = names.iter().map(|name| name.len() + 1).sum();
+    for words in [["-e", "txt"], ["--glob", "*_name_*.txt"], [r"_\d{5}\.txt$", "."]] {
+        let mut running = Command::new(&dfd).arg("-j16").args(words).current_dir(&root).stdout(Stdio::piped()).spawn().unwrap();
+        let mut out = running.stdout.take().unwrap();
+        let mut text = vec![0; wanted - 2 * PIPE];
+        out.read_exact(&mut text).unwrap();
+        let status = std::fs::read_to_string(format!("/proc/{}/status", running.id())).unwrap();
+        out.read_to_end(&mut text).unwrap();
+        assert!(running.wait().unwrap().success(), "{words:?}");
+        let most: usize = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB").parse().unwrap();
+        assert!(most < 8000, "{words:?}: {most} KB");
+        let text = String::from_utf8(text).unwrap();
+        let mut got: Vec<&str> = text.lines().map(|line| line.strip_prefix("./").unwrap_or(line)).collect();
+        got.sort();
+        assert!(got.iter().eq(names.iter()), "{words:?}: {} names", got.len());
+    }
+    remove(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn dfd_answers_as_recorded() {

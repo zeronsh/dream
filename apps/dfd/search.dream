@@ -10,6 +10,7 @@ use options.Options
 
 const KEPT: usize = 1000
 const FULL: usize = 32768
+const TOLD_AT_ONCE: usize = 64
 const PATIENCE: u64 = 100_000_000
 
 struct Mark {
@@ -53,6 +54,7 @@ pub struct Search {
     on_terminal: bool
     started: u64
     count: Atomic<usize>
+    kept: Atomic<usize>
 }
 
 fn has_ending(name: [u8], ending: str) -> bool {
@@ -113,6 +115,7 @@ impl Search {
     {
         let o = self.options
         if self.matchers.len > 0 {
+            if w.caches.len == 0 { for m in self.matchers { w.caches.push(m.cache()) } }
             if o.full_path { self.absolute(entry.path, mut w.full) }
             let text = if o.full_path { w.full[..] } else { entry.name }
             for i in 0..self.matchers.len {
@@ -196,6 +199,10 @@ impl Search {
         needs Alloc, Out
     {
         w.found += 1
+        if !w.streams {
+            if w.found % TOLD_AT_ONCE == 0 { self.kept.add(TOLD_AT_ONCE) }
+            w.streams = self.kept.load() > KEPT
+        }
         if w.streams {
             self.render(mut w, entry)
             if w.out.len >= FULL { flush(mut w) }
@@ -206,7 +213,6 @@ impl Search {
         let key = w.keys.len
         w.keys.extend(entry.path)
         w.marks.push(Mark { line, line_len: w.out.len - line, key, key_len: entry.path.len })
-        if w.found > KEPT { w.streams = true }
     }
 
     pub fn run_each(self, mut w: Worker, paths: [[u8]], next: Atomic<usize>)
