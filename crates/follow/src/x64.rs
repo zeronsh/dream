@@ -489,6 +489,7 @@ impl Arch for X64 {
             _ => Ok(Callee::Unknown),
         };
         let goes = match (d.op, d.args().first().map(|a| a.0)) {
+            (Op::Call, _) if matches!(linked(d.imm_at), Some(RelocTarget::TrapOfLibrary)) => Goes::End,
             (Op::Call, Some(a)) => Goes::Call(callee(a)?),
             (Op::Jcc(c), Some(a)) => match callee(a)? {
                 Callee::Here(to) => Goes::Either { to, when: if_carry(c), only: None },
