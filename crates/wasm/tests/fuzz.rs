@@ -1,7 +1,7 @@
 mod common;
 use common::{backends, can_run};
 use dream_cpu::CpuName;
-use dream_interp::diff::{Campaign, check_natives, check_natives_after, well_defined};
+use dream_interp::diff::{Campaign, Source, check_natives, check_natives_after, well_defined};
 use dream_interp::fuzz::Case;
 use dream_ir::{Inst, Module};
 use dream_opt::{Opts, optimize};
@@ -38,6 +38,14 @@ fn loop_kernels() {
 #[test]
 fn optimized_loop_kernels() {
     Campaign::kernels(first(), count(500)).expect_clean(&optimized);
+}
+#[test]
+fn loops_in_lanes() {
+    Campaign::of(Source::Lanes, first(), count(500)).expect_clean(&plain);
+}
+#[test]
+fn optimized_loops_in_lanes() {
+    Campaign::of(Source::Lanes, first(), count(1000)).expect_clean(&optimized);
 }
 #[test]
 fn edge_cases() {
@@ -98,7 +106,7 @@ fn programs_that_change_stacks_are_run() {
 #[test]
 fn most_programs_are_run() {
     const LOOKS: u64 = 400;
-    for (name, campaign, least) in [("random", Campaign::new(0, 0), 50), ("kernels", Campaign::kernels(0, 0), 50), ("edges", Campaign::edges(0, 0), 50), ("native", Campaign::native(0, 0), 50), ("tangles", Campaign::tangles(0, 0), 50)] {
+    for (name, campaign, least) in [("random", Campaign::new(0, 0), 50), ("kernels", Campaign::kernels(0, 0), 50), ("lanes", Campaign::of(Source::Lanes, 0, 0), 50), ("edges", Campaign::edges(0, 0), 50), ("native", Campaign::native(0, 0), 50), ("tangles", Campaign::tangles(0, 0), 50)] {
         let run = (0..LOOKS).filter(|seed| can_run(&campaign.case(*seed))).count() as u64 * 100 / LOOKS;
         assert!(run >= least, "{run}% of the programs of {name} are run");
     }

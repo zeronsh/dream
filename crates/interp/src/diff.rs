@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate, machine_hashes, machine_knows};
-use crate::{arms, corners, doubles, edges, guarded, kernels, lawful, rare, rings, scanners, turns};
+use crate::{arms, corners, doubles, edges, guarded, kernels, lanes, lawful, rare, rings, scanners, turns};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::{HostMem, Kind};
 use crate::mutate::mutate;
@@ -436,6 +436,7 @@ pub enum Source {
     Scanners,
     Doubles,
     Rare,
+    Lanes,
 }
 
 impl Source {
@@ -568,6 +569,7 @@ impl Campaign {
             Source::Turns => turns::generate(seed),
             Source::Doubles => doubles::generate(seed),
             Source::Rare => rare::generate(seed),
+            Source::Lanes => lanes::generate(seed),
             Source::Arms => arms::generate(seed),
             Source::Scanners => scanners::generate(seed),
             Source::Guarded => guarded::generate(seed),
@@ -583,6 +585,9 @@ impl Campaign {
         }
     }
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
+        self.run_by_seed(&|_, c| test(c))
+    }
+    pub fn run_by_seed(&self, test: &(dyn Fn(u64, &Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
         let found = Mutex::new(vec![]);
         let count = AtomicU64::new(0);
         let until = OnceLock::new();
@@ -592,7 +597,7 @@ impl Campaign {
             }
             let seed = self.first + i as u64;
             let c = self.case(seed);
-            let r = verify::module(&c.module).and_then(|_| guarded("the test", || test(&c)).and_then(|r| r));
+            let r = verify::module(&c.module).and_then(|_| guarded("the test", || test(seed, &c)).and_then(|r| r));
             if let Err(message) = r {
                 if count.fetch_add(1, Ordering::Relaxed) >= self.max_failures as u64 {
                     return;
@@ -601,7 +606,7 @@ impl Campaign {
                 if reduces {
                     eprintln!("seed {seed} fails and is made smaller for at most {} s: {}", LONGEST_REDUCTION.as_secs(), message.lines().next().unwrap_or_default());
                 }
-                let fails = |c: &Case| guarded("the test", || test(c)).and_then(|r| r).err();
+                let fails = |c: &Case| guarded("the test", || test(seed, c)).and_then(|r| r).err();
                 let kind = failure_kind(&message);
                 let reduced = if reduces { reduce(&c, *until.get_or_init(|| Instant::now() + LONGEST_REDUCTION), &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
                 let reduced_message = fails(&reduced).unwrap_or_default();
@@ -613,7 +618,10 @@ impl Campaign {
         v
     }
     pub fn expect_clean(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) {
-        let f = self.run(test);
+        self.expect_clean_by_seed(&|_, c| test(c));
+    }
+    pub fn expect_clean_by_seed(&self, test: &(dyn Fn(u64, &Case) -> Result<(), String> + Sync)) {
+        let f = self.run_by_seed(test);
         if !f.is_empty() {
             panic!("{} failing programs\n\n{}", f.len(), f.iter().map(|f| f.to_string()).collect::<Vec<_>>().join("\n\n"));
         }

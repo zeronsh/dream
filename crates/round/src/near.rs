@@ -36,6 +36,7 @@ const RENEW: &str = "`DREAM_RENEW_PROOFS=1 cargo test --profile fastrel -p dream
 const RANDOM_PROGRAMS: &str = "random programs of `dreamfuzz` (crates/opt was changed: after the push, build it and let `dreamfuzz run valid 4000 SEED` run with a SEED that nobody had)";
 const COUNTED: &str = "dream.budget";
 
+const PROOFS: [&str; 4] = ["proofs::proven_random_programs", "proofs::proven_loop_kernels", "proofs::proven_edge_cases", "proofs::proven_native_programs"];
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
 
 const CHECKS: &[Check] = &[
@@ -44,6 +45,9 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
     Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
     Check { program: "opt.alone", tests: &["every_change_of_every_pass_keeps_the_meaning"], of: Files("crates/opt/src/"), work: 60.0 },
+    Check { program: "opt.campaign", tests: &["generated_lanes_survive_the_optimizer_for_every_processor", "generated_lanes_are_defined_and_computed_in_vectors"], of: Below(&["crates/opt/src/loops/", "crates/opt/src/vec/", "crates/interp/src/"]), work: 20.0 },
+    Check { program: "codegen.fuzz", tests: &PROOFS, of: Below(&["crates/interp/src/"]), work: 6.0 },
+    Check { program: "fast.fuzz", tests: &PROOFS, of: Below(&["crates/interp/src/"]), work: 6.0 },
     Check { program: "dream.generated", tests: &["what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from", "a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/"]), work: 80.0 },
     Check { program: "dream.generated", tests: &["an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program"], of: Below(&["std/alloc", "std/vec", "std/box", "crates/interp/", "crates/lower/"]), work: 11.0 },

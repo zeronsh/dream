@@ -1,6 +1,6 @@
 use dream_codegen::{Ctx, compile};
 use dream_cpu::Cpu;
-use dream_interp::diff::Campaign;
+use dream_interp::diff::{Campaign, Source};
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::{Conv, Sig};
 use dream_ir::parse::parse_module;
@@ -19,9 +19,10 @@ fn random_programs_are_compiled_for_every_machine() {
         let cpu = Cpu::named(name).unwrap();
         let small = seed / 6 % 2 == 0;
         let anywhere = |c: Config| generate(seed, &Config { digests: false, newer: false, stacks: false, ..c });
-        let mut m = match seed / 12 % 3 {
+        let mut m = match seed / 12 % 4 {
             0 => anywhere(Config::native(seed)),
             1 => Campaign::kernels(seed, 1).case(seed),
+            2 => Campaign::of(Source::Lanes, seed, 1).case(seed),
             _ => anywhere(Config::tangled(seed)),
         }
         .module;

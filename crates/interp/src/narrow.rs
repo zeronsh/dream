@@ -127,6 +127,10 @@ fn counts_in_words(f: &mut Function) {
 }
 
 fn indexes_below_zero(f: &mut Function) {
+    let way = f.insts.len() % 8;
+    if way > 2 {
+        return;
+    }
     each_inst(f, |f, i, insts| {
         if let Inst::Addr { base, index, scale, disp } = f.insts[i].op
             && i.0 % 3 == 0
@@ -135,7 +139,7 @@ fn indexes_below_zero(f: &mut Function) {
         {
             let low = before(f, i, insts, Inst::Cast(CastOp::Trunc, Type::I32, index), Some(Type::I32));
             let back = before(f, i, insts, Inst::Iconst(Type::I32, -BACK), Some(Type::I32));
-            let back = if i.0 % 2 == 0 { before(f, i, insts, Inst::BlackBox(back), Some(Type::I32)) } else { back };
+            let back = if way == 0 && i.0 % 2 == 0 { before(f, i, insts, Inst::BlackBox(back), Some(Type::I32)) } else { back };
             let less = before(f, i, insts, Inst::Bin(BinOp::Add, low, back), Some(Type::I32));
             let index = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, less), Some(Type::I64));
             f.insts[i].op = Inst::Addr { base, index, scale, disp };

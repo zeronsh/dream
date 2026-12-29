@@ -10,6 +10,7 @@ pub mod fast;
 pub mod fuzz;
 pub mod guarded;
 pub mod kernels;
+pub mod lanes;
 pub mod lawful;
 pub mod narrow;
 pub mod nests;

@@ -49,6 +49,14 @@ fn optimized_loop_kernels() {
     Campaign::kernels(first(), count(1500)).expect_clean(&optimized);
 }
 #[test]
+fn loops_in_lanes() {
+    Campaign::of(Source::Lanes, first(), count(1500)).expect_clean(&plain);
+}
+#[test]
+fn optimized_loops_in_lanes() {
+    Campaign::of(Source::Lanes, first(), count(3000)).expect_clean(&optimized);
+}
+#[test]
 fn edge_cases() {
     Campaign::edges(first(), count(3000)).expect_clean(&plain);
 }

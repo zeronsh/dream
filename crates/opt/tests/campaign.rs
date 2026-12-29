@@ -59,7 +59,7 @@ fn generated_programs_survive_the_optimizer_for_wasm32_and_risc_v() {
     let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1000));
     for (name, narrow) in [("wasm", true), ("wasm-relaxed", true), ("rva23", false)] {
         let cpu = dream_cpu::Cpu::named(name).unwrap();
-        for (source, count) in [(Source::Programs, count / 2), (Source::Kernels, count), (Source::Corners, 2 * count)] {
+        for (source, count) in [(Source::Programs, count), (Source::Kernels, 2 * count), (Source::Corners, 4 * count)] {
             let c = Campaign { source, narrow, ..programs(first, count) };
             c.expect_clean(&|c| {
                 check_transform_of(source, c, &|m| {
@@ -68,6 +68,40 @@ fn generated_programs_survive_the_optimizer_for_wasm32_and_risc_v() {
             });
         }
     }
+}
+
+#[test]
+fn generated_lanes_survive_the_optimizer_for_every_processor() {
+    let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1000));
+    for name in ["x86-64-v2", "x86-64-v3", "alderlake", "znver4", "znver5", "sapphirerapids", "armv8-a", "apple-m1", "neoverse-v1", "rva23", "wasm", "wasm-relaxed"] {
+        let cpu = dream_cpu::Cpu::named(name).unwrap();
+        let c = Campaign { source: Source::Lanes, narrow: name.starts_with("wasm"), ..programs(first, count) };
+        c.expect_clean_by_seed(&|seed, c| {
+            let small = seed % 4 == 3;
+            check_transform(c, &|m| drop(optimize(m, &Opts { verify: true, cpu, small, ..Opts::from_env() }))).map_err(|e| format!("for {name}{}: {e}", if small { ", small" } else { "" }))
+        });
+    }
+}
+
+#[test]
+fn generated_lanes_are_defined_and_computed_in_vectors() {
+    const PROGRAMS: u64 = 600;
+    let mut few = vec![];
+    for (name, least) in [("x86-64-v3", 40), ("znver4", 45), ("armv8-a", 40), ("wasm", 22)] {
+        let cpu = dream_cpu::Cpu::named(name).unwrap();
+        let c = Campaign { source: Source::Lanes, narrow: name.starts_with("wasm"), ..Campaign::new(0, PROGRAMS) };
+        let wide = AtomicU64::new(0);
+        c.expect_clean(&|c| {
+            Source::Lanes.expected(c)?;
+            let mut m = c.module.clone();
+            optimize(&mut m, &Opts { verify: true, cpu, ..Opts::default() });
+            wide.fetch_add(m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.is_vector())) as u64, Relaxed);
+            Ok(())
+        });
+        eprintln!("{} of {PROGRAMS} in vectors for {name}", wide.load(Relaxed));
+        few.extend((wide.load(Relaxed) * 100 < least * PROGRAMS).then(|| format!("{} for {name}", wide.load(Relaxed))));
+    }
+    assert!(few.is_empty(), "computed in vectors of {PROGRAMS}: {few:?}");
 }
 
 #[test]

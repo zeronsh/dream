@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 
 type Counts = BTreeMap<String, u64>;
 
-const SOURCES: [Source; 13] = [Source::Turns, Source::Doubles, Source::Rare, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
+const SOURCES: [Source; 14] = [Source::Turns, Source::Lanes, Source::Doubles, Source::Rare, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
 const OF_THE_WHOLE: [(&str, &[&str]); 3] = [("ipo/merge.rs", &[MERGE]), ("ipo/signature.rs", &[SIGNATURE]), ("ipo/ways.rs", &["inline", "inline-heads"])];
+const PROCESSORS: [&str; 8] = ["x86-64-v3", "znver4", "armv8-a", "x86-64-v2", "x86-64-v3", "rva23", "neoverse-v1", "apple-m1"];
+const NARROW_PROCESSORS: [&str; 2] = ["wasm", "wasm-relaxed"];
 const FEWEST_CHANGES_OF_A_SELDOM_PASS: u64 = 20;
 const READ_ONCE: &str = "programs with memory that others change";
 const PROGRAMS: u64 = 150;
@@ -54,6 +56,11 @@ fn asked() -> Option<BTreeSet<String>> {
     files.split(',').map(passes_of).collect::<Option<Vec<_>>>().map(|all| all.into_iter().flatten().collect())
 }
 
+fn processor(of: &[&str], seed: u64) -> Opts<'static> {
+    let cpu = Cpu::named(of[seed as usize % of.len()]).unwrap();
+    Opts { cpu: if std::env::var_os("DREAM_CPU").is_some() { Opts::from_env().cpu } else { cpu }, ..Opts::from_env() }
+}
+
 struct Check {
     asked: Option<BTreeSet<String>>,
     counts: Mutex<Counts>,
@@ -86,21 +93,23 @@ impl Check {
             dream_ir::verify::module(after)?;
             source.compare_for(after_trap, &run(before, c.entry, &c.mem, FUZZ_LIMITS), after, c)
         };
+        let cpu = &opts.cpu.name;
         let opts = Opts { verify: true, validate: Some(&step), validate_whole: Some(&whole), small: opts.small, traps_return: opts.traps_return, cpu: opts.cpu, ..Opts::from_env() };
         let mut after = c.module.clone();
-        guarded("a pass", || change(&mut after, &opts))?;
+        guarded("a pass", || change(&mut after, &opts)).map_err(|e| format!("for {cpu}: {e}"))?;
         let old = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-        source.compare_for(after_trap, &old, &after, c).map_err(|e| format!("the whole program: {e}"))
+        source.compare_for(after_trap, &old, &after, c).map_err(|e| format!("the whole program for {cpu}: {e}"))
     }
 
-    fn every_way(&self, source: Source, c: &Case) -> Result<(), String> {
+    fn every_way(&self, source: Source, seed: u64, c: &Case) -> Result<(), String> {
         dream_ir::verify::module(&c.module).map_err(|e| format!("{source:?} made it wrong: {e}"))?;
         if source.expected(c).is_err() {
             return Ok(());
         }
         *self.counts.lock().unwrap().entry("programs".into()).or_default() += 1;
+        let of_the_seed = || processor(&PROCESSORS, seed);
         for (small, traps_return) in [(false, false), (true, true)] {
-            self.followed(source, c, &Opts { small, traps_return, ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
+            self.followed(source, c, &Opts { small, traps_return, ..of_the_seed() }, &|m, opts| drop(optimize(m, opts)))?;
         }
         if self.is_asked("work-in-place") && c.module.bodies[c.entry].iter().any(|f| f.slots.iter().any(|s| s.lent)) {
             let is_checked = check_reads_once(c, &|m| drop(optimize(m, &Opts { verify: true, ..Opts::from_env() }))).map_err(|e| format!("memory that others change: {e}"))?;
@@ -108,13 +117,13 @@ impl Check {
         }
         let narrow = Case { module: narrowed(c.module.clone()), ..c.clone() };
         if source.expected(&narrow).is_ok() {
-            self.followed(source, &narrow, &Opts { cpu: Cpu::named("wasm").unwrap(), ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
+            self.followed(source, &narrow, &processor(&NARROW_PROCESSORS, seed), &|m, opts| drop(optimize(m, opts)))?;
         }
         let mut tidied = c.clone();
         optimize_with(&mut tidied.module, &Opts { verify: true, ..Opts::default() }, &self.tidy);
         for pass in pipeline::ALL.iter().filter(|p| self.is_asked(p.name)) {
             for c in [c, &tidied] {
-                self.followed(source, c, &Opts::from_env(), &|m, opts| drop(optimize_with(m, opts, &[*pass, *pass])))?;
+                self.followed(source, c, &of_the_seed(), &|m, opts| drop(optimize_with(m, opts, &[*pass, *pass])))?;
             }
         }
         Ok(())
@@ -143,7 +152,7 @@ fn every_change_of_every_pass_keeps_the_meaning() {
             let begun = Instant::now();
             let before = check.counts.lock().unwrap().clone();
             let c = Campaign { reduce: setting("DREAM_FUZZ_REDUCE") != Some(0), ..Campaign::of(*source, next, count) };
-            wrong.extend(c.run(&|c| check.every_way(*source, c)).into_iter().map(|f| format!("{source:?} {f}")));
+            wrong.extend(c.run_by_seed(&|seed, c| check.every_way(*source, seed, c)).into_iter().map(|f| format!("{source:?} {f}")));
             let now = check.counts.lock().unwrap();
             let gain = |p: &String| now.get(p).unwrap_or(&0) - before.get(p).unwrap_or(&0);
             gains.push(check.asked.iter().flatten().map(|p| gain(p) as f64 / begun.elapsed().as_secs_f64()).collect::<Vec<_>>());
@@ -173,7 +182,7 @@ fn what_programs_seldom_have_is_made_on_purpose() {
     let seldom = [(Source::Rare, &["share-blocks", "free-entries", "work-in-place", "join-nests", "bit-orders", "part-ways", "residues"][..]), (Source::Doubles, &[MERGE, SIGNATURE][..])];
     for (source, passes) in seldom {
         let check = Check { asked: Some(passes.iter().map(|p| p.to_string()).collect()), counts: Mutex::default(), tidy: vec![] };
-        let wrong = Campaign { reduce: false, ..Campaign::of(source, 0, 700) }.run(&|c| check.every_way(source, c));
+        let wrong = Campaign { reduce: false, ..Campaign::of(source, 0, 700) }.run_by_seed(&|seed, c| check.every_way(source, seed, c));
         assert!(wrong.is_empty(), "{}", wrong[0]);
         let counts = check.counts.into_inner().unwrap();
         println!("{source:?}: {counts:?}");
