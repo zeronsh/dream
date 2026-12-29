@@ -187,14 +187,12 @@ impl Resolver<'_> {
     }
 
     fn look_alikes(&self, nodes: &BTreeMap<Key, Node>) -> Result<(), String> {
-        let names: BTreeSet<&str> = nodes.keys().map(|k| &k.0[..]).collect();
+        let names: Vec<&str> = nodes.keys().map(|k| &k.0[..]).collect::<BTreeSet<_>>().into_iter().collect();
         let asked = |name: &str| nodes.iter().filter(|(k, _)| k.0 == name).flat_map(|(_, n)| &n.asked).cloned().collect::<Vec<_>>();
-        for (i, a) in names.iter().enumerate() {
-            if let Some(b) = names.iter().skip(i + 1).find(|b| name::look_alike(a, b)) {
-                return Err(format!("`{a}` and `{b}` look alike: a program cannot have both, since one is taken for the other{}{}", who(&asked(a)), who(&asked(b))));
-            }
+        match name::two_alike(&names) {
+            Some((a, b)) => Err(format!("`{a}` and `{b}` look alike: a program cannot have both, since one is taken for the other{}{}", who(&asked(a)), who(&asked(b)))),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn best(&self, nodes: &BTreeMap<Key, Node>, keys: &[&Key], own: &[(String, Source)]) -> Result<Key, String> {

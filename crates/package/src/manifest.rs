@@ -215,12 +215,13 @@ impl Manifest {
                 (other, _) => return Err(unknown(other, section.line, SECTIONS, DESCRIPTION)),
             }
         }
-        for (i, d) in m.dependencies.iter().enumerate() {
+        let mut seen = name::Seen::default();
+        for d in &m.dependencies {
             if Some(&d.name) == m.name.as_ref() {
                 return Err(Mistake::at(d.line, format!("`{}` cannot depend on itself", d.name)));
             }
-            if let Some(other) = m.dependencies[..i].iter().find(|o| name::look_alike(&o.name, &d.name)) {
-                return Err(Mistake::at(d.line, format!("`{}` and `{}` look alike: a program cannot have both", other.name, d.name)));
+            if let Some(other) = seen.one_like(&d.name) {
+                return Err(Mistake::at(d.line, format!("`{other}` and `{}` look alike: a program cannot have both", d.name)));
             }
         }
         Ok(m)

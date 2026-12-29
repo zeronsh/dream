@@ -290,7 +290,7 @@ fn chosen(o: &Options) -> Result<Option<Chosen>, String> {
     {
         return Ok(None);
     }
-    let space = Workspace::at(root, manifest, true)?;
+    let space = Workspace::with_programs(root, manifest)?;
     let mut parts: Vec<Part> = vec![];
     for i in inputs {
         let within = root_around(i)?.filter(|r| is_same(&r.0, &space.root)).map(|r| r.2);
@@ -332,7 +332,7 @@ fn hosted(space: Workspace, mut parts: Vec<Part>, target: Target, apart: &Apart)
 fn around_document(file: &Path) -> Option<(PathBuf, Merged)> {
     let file = dream_base::system::whole(file).unwrap_or_else(|_| file.to_owned());
     let (root, manifest, _) = root_around(file.parent()?).ok()??;
-    let space = Workspace::at(root.clone(), manifest, true).ok()?;
+    let space = Workspace::with_programs(root.clone(), manifest).ok()?;
     let all = space.parts.clone();
     let merged = hosted(space, all, Target::host(), &Apart::read(&root.join(".dream")));
     let within = whole(&root).and_then(|r| Some(file.strip_prefix(r).ok()?.to_owned()))?;
@@ -351,7 +351,7 @@ pub fn at_root(description: &Path) -> Option<Merged> {
     let folder = description.parent().filter(|_| description.file_name().is_some_and(|n| n == DESCRIPTION))?;
     let (root, manifest, _) = root_around(folder).ok()??;
     let apart = Apart::read(&root.join(".dream"));
-    let space = Workspace::at(root, manifest, true).ok()?;
+    let space = Workspace::with_programs(root, manifest).ok()?;
     let all = space.parts.clone();
     Some(hosted(space, all, Target::host(), &apart)).filter(|m| !m.parts.is_empty())
 }
@@ -411,7 +411,7 @@ pub fn settle(o: Options) -> Result<Options, String> {
                 let (root, manifest, _) = root_around(&first)?.unwrap_or_default();
                 o.inputs = vec![root.join(&step)];
                 if o.command == Command::Build {
-                    let space = Workspace::at(root, manifest, true)?;
+                    let space = Workspace::with_programs(root, manifest)?;
                     made = space.parts.iter().find(|p| p.is_program() && p.path_to_name_it() == step).cloned().map(|p| (space, p));
                 }
             }
@@ -464,7 +464,7 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
         let command = if is_checked_only { Command::Check } else { o.command };
         let (apart, parts): (Vec<Part>, Vec<Part>) = parts.into_iter().partition(|p| apart.holds(p, command));
         if !parts.is_empty() {
-            let space = Workspace::at(space.root.clone(), space.manifest.clone(), true)?;
+            let space = Workspace::with_programs(space.root.clone(), space.manifest.clone())?;
             together.push(Step { name: format!("{TOGETHER}{target}"), title: None, merged: Some(Merged { space, parts }), is_checked_only, target: target.clone() });
         }
         if of_step.is_none() {

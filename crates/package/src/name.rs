@@ -1,4 +1,4 @@
-use dream_base::Symbol;
+use dream_base::{FxHashMap, Symbol};
 use dream_base::similar::Closest;
 
 pub const LONGEST: usize = 40;
@@ -41,6 +41,33 @@ pub fn look_alike(a: &str, b: &str) -> bool {
     a != b && at_a_glance(a) == at_a_glance(b)
 }
 
+#[derive(Default)]
+pub struct Seen<'a> {
+    by_look: FxHashMap<String, Vec<&'a str>>,
+}
+
+impl<'a> Seen<'a> {
+    pub fn one_like(&mut self, name: &'a str) -> Option<&'a str> {
+        let alike = self.by_look.entry(at_a_glance(name)).or_default();
+        let found = alike.iter().copied().find(|other| *other != name);
+        alike.push(name);
+        found
+    }
+}
+
+pub fn two_alike<'a>(names: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    let mut seen = Seen::default();
+    let mut found = None;
+    for name in names.iter().rev() {
+        if seen.one_like(name).is_some() {
+            found = Some(*name);
+        }
+    }
+    let first = found?;
+    let mut after = names.iter().skip_while(|n| **n != first);
+    after.find(|n| look_alike(first, n)).map(|second| (first, *second))
+}
+
 pub fn near<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let mut closest = Closest::new(name);
     let mut alike = None;
@@ -75,6 +102,10 @@ mod tests {
             assert!(look_alike(a, b), "{a} {b}");
         }
         assert!(!look_alike("json", "json") && !look_alike("json", "yaml"));
+        assert_eq!(two_alike(&["b", "json", "yaml", "json", "corn", "js_on", "com", "j50n"]), Some(("json", "js_on")));
+        assert_eq!(two_alike(&["json", "yaml", "json"]), None);
+        let mut seen = Seen::default();
+        assert_eq!(["json", "json", "corn", "js0n", "j_son", "com"].map(|n| seen.one_like(n)), [None, None, None, Some("json"), Some("json"), Some("corn")]);
         assert_eq!(near("actr", ["actor", "html"]), Some("actor".into()));
         assert_eq!(near("zebra", ["actor", "html"]), None);
     }

@@ -253,6 +253,85 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
     assert!(!is_over, "a build works more than its budget allows; `python3 crates/dreamfuzz/grown.py COMMIT`, with the last commit that was within, names those that made it dearer; make them cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
 }
 
+const MODULES_OF_A_PACKAGE: usize = 8;
+
+fn project(packages: usize, at: &Path) -> PathBuf {
+    let write = |file: String, text: String| {
+        let file = at.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write("dream.toml".into(), "[workspace]\nmembers = [\"packages\", \"apps\"]\n".into());
+    for p in 0..packages {
+        write(format!("packages/kit{p}/dream.toml"), format!("[package]\nname = \"kit{p}\"\nversion = \"0.1.0\"\npublic = [\"kit{p}\"]\n"));
+        let all: String = (0..MODULES_OF_A_PACKAGE).map(|m| format!("use kit{p}.part{m}.count{m}\n")).collect();
+        let sum: Vec<String> = (0..MODULES_OF_A_PACKAGE).map(|m| format!("count{m}(n)")).collect();
+        write(format!("packages/kit{p}/src/kit{p}.dream"), format!("{all}\npub fn total{p}(n: u32) -> u32 {{ {} }}\n", sum.join(" ^ ")));
+        for m in 0..MODULES_OF_A_PACKAGE {
+            let (used, made) = match (p, m) {
+                (0, 0) => (String::new(), "n".to_owned()),
+                (_, 0) => (format!("use kit{0}.total{0}\n\n", p - 1), format!("total{}(n)", p - 1)),
+                _ => (format!("use kit{p}.part{0}.{{Part{0}, count{0}}}\n\n", m - 1), format!("Part{} {{ n }}.next() ^ count{}(n)", m - 1, m - 1)),
+            };
+            let tests: String = (0..4).map(|t| format!("test \"part {p}.{m}.{t}\" {{ expect Part{m} {{ n: {t} }}.next() == {} }}\n", t * 3 + m)).collect();
+            write(format!("packages/kit{p}/src/kit{p}/part{m}.dream"), format!("{used}pub struct Part{m} {{ n: u32 }}\n\nimpl Part{m} {{\n    pub fn next(self) -> u32 {{\n        self.n *% 3 +% {m}\n    }}\n}}\n\npub fn count{m}(n: u32) -> u32 {{\n    {made}\n}}\n\n{tests}"));
+        }
+    }
+    let last = packages - 1;
+    write("apps/shown/src/main.dream".into(), format!("use kit{last}.total{last}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{total{last}(7)}}\")\n}}\n"));
+    at.join("packages/kit1/src/kit1/part3.dream")
+}
+
+#[test]
+fn an_edit_costs_little_for_each_module_of_a_large_project() {
+    const PACKAGES: [usize; 2] = [6, 48];
+    const THOUSANDS_FOR_A_MODULE: [(&str, &str, u64); 3] = [
+        ("a body", "    self.n *% 3 +% 3\n", 62),
+        ("a test", "expect Part3 { n: 1 }.next() == 6", 65),
+        ("a list of imports", "{Part2, count2}", 200),
+    ];
+    if !compiler().loads_a_state_in_parts() {
+        return println!("NOT IN PARTS: a build after an edit unpacks all of the last state here");
+    }
+    let costs = PACKAGES.map(|packages| {
+        let at = compiler().place().join(format!("project-{packages}"));
+        let (file, store) = (project(packages, &at), at.join("store"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        let args = ["check".to_owned(), "-j1".into(), format!("--cache={}", store.display()), at.to_str().unwrap().to_owned()];
+        let check = |prepare: &mut dyn FnMut()| {
+            let (done, count) = compiler().run_after(&args.each_ref().map(|a| a.as_str()), prepare);
+            assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+            count.unwrap_or(0) / 1000
+        };
+        THOUSANDS_FOR_A_MODULE.map(|(what, from, _)| {
+            assert!(text.contains(from), "{what}");
+            std::fs::write(&file, &text).unwrap();
+            check(&mut || _ = std::fs::remove_dir_all(&store));
+            let mut number = 0;
+            check(&mut || {
+                states::wait_until_nobody_writes(&store);
+                number += 1;
+                let to = match what {
+                    "a body" => format!("    self.n *% 3 +% 3 +% {number} -% {number}\n"),
+                    "a test" => format!("expect Part3 {{ n: 1 }}.next() == {number} + 6 - {number}"),
+                    _ => ["{count2, Part2}", "{Part2, count2, }"][number % 2].to_owned(),
+                };
+                std::fs::write(&file, text.replacen(from, &to, 1)).unwrap();
+            })
+        })
+    });
+    let modules = ((PACKAGES[1] - PACKAGES[0]) * MODULES_OF_A_PACKAGE) as u64;
+    let mut table = String::new();
+    let mut is_over = false;
+    for (i, (what, _, allowed)) in THOUSANDS_FOR_A_MODULE.iter().enumerate() {
+        let each = costs[1][i].saturating_sub(costs[0][i]) / modules;
+        is_over |= each > *allowed;
+        writeln!(table, "{what:<20} {:>8} {:>8} {each:>5} for each module more, {allowed} allowed", costs[0][i], costs[1][i]).unwrap();
+    }
+    println!("thousands of instructions after an edit in projects of {PACKAGES:?} packages\n{table}");
+    assert!(!is_over, "an edit of one module costs more the more modules a project has\n{table}");
+}
+
 const ASKED_OF_EVERY_IMPLEMENTATION: [(&str, &str, &str, &str, &str); 9] = [
     ("runs a callback", "(self, f: fn(usize) -> usize) -> usize", "f(self.text.len)", "self.a.n(f) + self.b.n(|x| f(x))", "it.n(|x| x + 1)"),
     ("lends to a callback", "(self, f: fn(str))", "f(self.text)", "self.a.n(f); self.b.n(|x| f(x))", "it.n(|x| { _ = x.len })"),

@@ -25,7 +25,7 @@ pub struct Part {
     pub systems: Systems,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Workspace {
     pub root: PathBuf,
     pub manifest: Manifest,
@@ -229,6 +229,10 @@ impl Workspace {
     pub fn around(folder: &Path, with_programs: bool) -> Result<Option<Workspace>, String> {
         root_around(folder)?.map(|(root, manifest, _)| Workspace::at(root, manifest, with_programs)).transpose()
     }
+    pub fn with_programs(root: PathBuf, manifest: Manifest) -> Result<Workspace, String> {
+        static LISTED: Known<Workspace> = Known::new();
+        LISTED.of(&root.clone(), || Workspace::at(root, manifest, true))
+    }
     pub fn at(root: PathBuf, manifest: Manifest, with_programs: bool) -> Result<Workspace, String> {
         let mut walk = Walk { root: &root, with_programs, parts: vec![], stamps: vec![Stamp::of(&root.join(DESCRIPTION))], left_out: vec![], folders: 0 };
         walk.look("", (None, Systems::default()), Some(&manifest), None)?;
@@ -260,10 +264,8 @@ impl Workspace {
         }
         let from_outside = || self.manifest.dependencies.iter().map(|d| &d.name[..]).filter(|d| !names.contains_key(d));
         let all: Vec<&str> = names.keys().copied().chain(from_outside()).collect();
-        for (i, a) in all.iter().enumerate() {
-            if let Some(b) = all[i + 1..].iter().find(|b| name::look_alike(a, b)) {
-                return Err(format!("`{a}` and `{b}` look alike: a workspace cannot have both, since one is taken for the other"));
-            }
+        if let Some((a, b)) = name::two_alike(&all) {
+            return Err(format!("`{a}` and `{b}` look alike: a workspace cannot have both, since one is taken for the other"));
         }
         for p in self.parts.iter().filter(|p| !p.folder.is_empty()) {
             if let Some(d) = p.manifest.dependencies.iter().find(|d| !names.contains_key(&d.name[..])) {
