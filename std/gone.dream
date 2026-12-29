@@ -90,8 +90,19 @@ pub const STACKS_AT_REST: usize = 4
 pub fn spoil_stack(from: usize, to: usize) {
     const MOST_FILLED: usize = 16384
     if to - from <= MOST_FILLED { return spoil(from, to - from) }
-    sys.forget_pages(from, to - MOST_FILLED - from)
-    spoil(to - MOST_FILLED, MOST_FILLED)
+    let filled = (to - MOST_FILLED) & ~4095
+    let seen = max((from + 4095) & ~4095, filled - sys.guard_bytes())
+    var marks = [0u8; sys.PAGES_ASKED]
+    if !sys.which_pages_are_there(seen, to - seen, mut marks) {
+        sys.forget_pages(from, filled - from)
+        return spoil(filled, to - filled)
+    }
+    var is_deeper = false
+    for at in (seen..to).step_by(4096) {
+        if marks[(at - seen) / 4096] & 1 == 0 { continue }
+        if at < filled { is_deeper = true } else { spoil(at, min(to - at, 4096)) }
+    }
+    if is_deeper { sys.forget_pages(from, filled - from) }
 }
 
 fn bytes_at(at: usize, bytes: usize) -> [u8] { slice_from_raw(int_to_ptr<u8>(at), bytes) }
@@ -349,4 +360,22 @@ test "a child of a fork closes memory although its parent was about to" {
     var code = 1i32
     while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == sys.INTERRUPTED {}
     expect code == 0
+}
+
+test "a stack that ended holds nothing of its task, and pages it never reached stay away" {
+    if gives_memory() || on_wasm() || interpreted() { return }
+    const SIZE: usize = 1048576
+    for depth in [100usize, 5000, 12000, 16384, 20000, 70000, 300000] {
+        let at = map_memory(SIZE)
+        let end = at + SIZE - 8
+        ptr_set(int_to_ptr<u8>(end - depth), 7, depth)
+        let before = sys.pages_there(at, SIZE)
+        spoil_stack(at, end)
+        if before != 0 && depth <= 12000 { expect sys.pages_there(at, SIZE) == before }
+        for i in 0..SIZE - 8 { expect int_to_ptr<u8>(at + i).load() != 7 }
+        for i in SIZE - 8 - min(depth, 12000)..SIZE - 8 {
+            expect int_to_ptr<u8>(at + i).load() == SPOILED
+        }
+        unmap_memory(at, SIZE)
+    }
 }
