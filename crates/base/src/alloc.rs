@@ -101,6 +101,10 @@ pub fn on_a_heap_that_stays<T>(run: impl FnOnce() -> T) -> T {
     result
 }
 
+pub fn on_a_heap_used_again<T>(run: impl FnOnce() -> T) -> T {
+    if image::current() == Zone::System { on_a_heap_that_stays(run) } else { run() }
+}
+
 struct Known(*mut Heaps);
 unsafe impl Send for Known {}
 static KNOWN: Lock<Vec<Known>> = Lock::new(vec![]);
@@ -398,6 +402,20 @@ mod tests {
             }
         }
         assert!(zeros(3 * PART).iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn threads_that_follow_each_other_take_the_same_heap() {
+        const BLOCKS: usize = 1000;
+        let layout = Layout::from_size_align(1000, STEP).unwrap();
+        let work = move || {
+            let all: Vec<usize> = (0..BLOCKS).map(|_| unsafe { ThreadHeap.alloc(layout) } as usize).collect();
+            all.iter().for_each(|p| unsafe { ThreadHeap.dealloc(*p as *mut u8, layout) });
+            all
+        };
+        let turns = 50;
+        let seen: std::collections::HashSet<usize> = (0..turns).flat_map(|_| std::thread::spawn(move || on_a_heap_used_again(work)).join().unwrap()).collect();
+        assert!(seen.len() < turns * BLOCKS / 4, "{turns} threads of {BLOCKS} blocks took {} places", seen.len());
     }
 
     #[test]

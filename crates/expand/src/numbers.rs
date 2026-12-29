@@ -4,6 +4,7 @@ use crate::eval::{Evaluator, Limits, STACK_SIZE};
 use crate::value::{IntTy, Value};
 use crate::world::{InVain, Layer, ModId, World};
 use dream_ast::{Ast, Sheet, ExprId, ItemId};
+use dream_base::alloc::on_a_heap_used_again;
 use dream_base::{Diag, FxHashMap, SourceMap, Symbol};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -64,7 +65,7 @@ impl Numbers {
             }
         };
         let n = std::thread::scope(|s| {
-            let worker = std::thread::Builder::new().name("constant".into()).stack_size(STACK_SIZE).spawn_scoped(s, run).expect("a thread for a constant");
+            let worker = std::thread::Builder::new().name("constant".into()).stack_size(STACK_SIZE).spawn_scoped(s, move || on_a_heap_used_again(run)).expect("a thread for a constant");
             worker.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
         });
         self.looked_into.lock().unwrap().extend(world.noted());

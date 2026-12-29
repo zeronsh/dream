@@ -20,6 +20,7 @@ mod world;
 pub use apply::{called, snake};
 use apply::{Batch, FileState, Outcome, Prepared};
 use dream_ast::{ItemId, Sheet, Token};
+use dream_base::alloc::on_a_heap_used_again;
 use dream_base::source::MADE;
 use dream_base::par::{par_convert, par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
@@ -321,7 +322,7 @@ impl Round {
                         }
                     }
                 };
-                std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion")
+                std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, move || on_a_heap_used_again(worker)).expect("a thread for macro expansion")
             };
             let started: Vec<_> = (0..threads).map(start).collect();
             started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));

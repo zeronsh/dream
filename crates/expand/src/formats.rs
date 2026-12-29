@@ -4,6 +4,7 @@ use crate::value::*;
 use crate::world::{ItemRef, ModId, World};
 use crate::Known;
 use dream_ast::{FnFlavor, ItemKind, Sheet, Token, TokenKind};
+use dream_base::alloc::on_a_heap_used_again;
 use dream_base::source::MADE;
 use dream_base::{SourceMap, Span, Symbol};
 use dream_parse::lexer::lex_inside_a_macro;
@@ -118,7 +119,7 @@ pub fn with_functions<T: Send>(asts: &[Sheet], sm: &SourceMap, known: &Known, jo
                 *done[i].lock().unwrap() = Some(run(&functions, i));
             }
         };
-        let start = |_| std::thread::Builder::new().name("format".into()).stack_size(STACK_SIZE).spawn_scoped(s, worker).expect("a thread for the functions that lay out");
+        let start = |_| std::thread::Builder::new().name("format".into()).stack_size(STACK_SIZE).spawn_scoped(s, move || on_a_heap_used_again(worker)).expect("a thread for the functions that lay out");
         let started: Vec<_> = (0..dream_base::par::threads().min(jobs)).map(start).collect();
         started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
     });

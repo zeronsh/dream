@@ -72,18 +72,38 @@ fn lengths_that_are_computed_have_hashes() {
     assert_ne!(of("N as usize"), of("(N + 1) as usize"));
 }
 
-#[test]
-fn programs_and_examples() {
+fn a_quarter_of_programs_and_examples(quarter: usize) {
     for dir in ["tests/run", "examples"] {
         let all: Vec<(String, String)> = programs(dir).into_iter().map(|(path, text)| (std::path::Path::new(&path).file_stem().unwrap().to_str().unwrap().to_owned(), text)).collect();
-        par_for(all.len(), 1, |i| {
-            let (name, text) = &all[i];
+        let own: Vec<_> = all.iter().skip(quarter).step_by(4).collect();
+        par_for(own.len(), 1, |i| {
+            let (name, text) = own[i];
             println!("{dir}/{name}");
             let beside = all.iter().filter(|(other, _)| other != name && text.contains(&format!("use {other}.")));
             let modules: Vec<(&str, &str)> = std::iter::once((&**name, &**text)).chain(beside.map(|(n, t)| (&**n, &**t))).collect();
             run(&modules, Options::default()).ok();
         });
     }
+}
+
+#[test]
+fn programs_and_examples_first_quarter() {
+    a_quarter_of_programs_and_examples(0);
+}
+
+#[test]
+fn programs_and_examples_second_quarter() {
+    a_quarter_of_programs_and_examples(1);
+}
+
+#[test]
+fn programs_and_examples_third_quarter() {
+    a_quarter_of_programs_and_examples(2);
+}
+
+#[test]
+fn programs_and_examples_last_quarter() {
+    a_quarter_of_programs_and_examples(3);
 }
 
 fn accept(cases: &[&str]) {
