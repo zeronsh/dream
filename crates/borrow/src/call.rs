@@ -2527,14 +2527,19 @@ impl<'a> Checker<'a> {
         }
         let is_ended_by_its_caller = owned && closure.captures.iter().any(|q| q.mode == Mode::Mut);
         let runs = runs || is_ended_by_its_caller;
+        if owned && self.homes.is_some() {
+            let given = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| self.mask(v, t));
+            self.note_shown_captures(c, given);
+        }
         for look in looks {
             let (l, may_stay, waits) = (look.l, look.may_stay, look.waits);
             let homes = self.homes.as_mut().unwrap();
             let gives_back_itself = passed.is_none() && closure.kind != FnKind::Once && (homes.is_captured_from_here(c, l) || homes.whose_captured(c, l).is_some());
+            let is_shown = waits && homes.shows(c, l);
             let is_taken = homes.end_look(c, look, runs, gives_back_itself);
             let stays = match passed {
                 _ if is_only_run => if is_taken { !runs } else { !may_stay },
-                Some(_) => !goes_over && !keeps_alloc && (is_taken == waits),
+                Some(_) => !goes_over && !keeps_alloc && (is_shown || is_taken == waits),
                 None => false,
             };
             if stays {

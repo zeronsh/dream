@@ -1,0 +1,80 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+struct Part { t: str, n: usize }
+struct Whole { name: String, n: usize }
+enum Seen { Here(str), Both(String, str) }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+@noinline
+fn noise() needs Alloc {
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################ {i}") }
+    assert all.len == 12
+}
+
+@noinline
+fn from_the_second(s: String) -> str { s[2..] }
+
+fn written_there() needs Alloc, Io, Out {
+    let (a, b, c, d) = (text(1), text(2), text(3), text(4))
+    let whole = Whole { name: text(5), n: 5 }
+    let one = Io.wait(Io.spawn(move || a[..]))
+    let two = Io.wait(Io.spawn(move || from_the_second(b)))
+    let three = Io.wait(Io.spawn(move || Part { t: c[..], n: 3 }))
+    let four = Io.wait(Io.spawn(move || if d.len > 3 { Some(d[..]) } else { None }))
+    let task = Io.spawn(move || whole.name[..])
+    noise()
+    let five = Io.wait(move task)
+    noise()
+    Out.println("{one}, {two}, {three.t} {three.n}, {four:?}, {five}")
+}
+
+fn by_its_name() needs Alloc, Io, Out {
+    let t = text(6)
+    let list: Vec<usize> = [1, 2, 3, 4]
+    let f = move || t[..]
+    let g = move || list[1..]
+    let (six, more) = (Io.wait(Io.spawn(f)), Io.wait(Io.spawn(g)))
+    noise()
+    Out.println("{six}, {more:?}")
+}
+
+fn a_task_in_a_task() needs Alloc, Io, Out {
+    let t = text(7)
+    let seven = Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || t[..]))))
+    noise()
+    Out.println(seven)
+}
+
+fn as_an_error() needs Alloc, Io, Out {
+    let (a, b, c) = (text(8), text(9), text(10))
+    let eight = try Io.wait(Io.spawn(move || { if a.len > 3 { fail Seen.Here(a[..]) }; 1usize }))
+    let nine = try Io.scope(|mut tasks| { tasks.spawn(move || { if b.len > 3 { fail Seen.Here(b) } }) })
+    let ten = try Io.scope(|mut tasks| { tasks.spawn(move || { if c.len > 3 { fail Seen.Both(text(11), c[..]) } }) })
+    noise()
+    if eight is Err(Here(t)) { Out.println(t) }
+    if nine is Err(Here(t)) { Out.println(t) }
+    if ten is Err(Both(own, t)) { Out.println("{own}, {t}") }
+}
+
+fn owned_ones() needs Alloc, Io, Out {
+    let (a, b) = (text(12), text(13))
+    let twelve = Io.wait(Io.spawn(move || a.to_string()))
+    let is_long = Io.wait(Io.spawn(move || if b.len > 3 { "long" } else { "short" }))
+    noise()
+    Out.println("{twelve}, {is_long}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    written_there()
+    by_its_name()
+    a_task_in_a_task()
+    as_an_error()
+    owned_ones()
+}

@@ -4,6 +4,7 @@ use crate::flow;
 use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
+use crate::state::Val;
 use crate::token::{NOWHERE, Token};
 use crate::{Asks, Borrow, Outcome};
 use dream_base::{BitSet, Diag, FxHashMap, List, Symbol};
@@ -105,17 +106,29 @@ impl Borrow<'_> {
         let outlive = crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body };
         let given = outlive.given_to_a_scope();
         let over = outlive.over_where_they_begin();
-        let mut homes = self.homes_where_goes(def, body, lent_alloc, &given, &over).or_else(|| {
+        let homes_where_goes = |given: &[ExprId]| {
+            let mut given = given.to_vec();
+            loop {
+                let homes = self.homes_where_goes(def, body, lent_alloc, &given, &over)?;
+                let is_quiet = |e: &ExprId| !matches!(body.exprs[*e].ty.kind(), TyKind::Closure(d, c, _) if d == def && homes.shows_what_it_took(ClosureId(c)));
+                if given.iter().all(is_quiet) {
+                    return Some(homes);
+                }
+                given.retain(is_quiet);
+                given = outlive.without_what_another_gets(given);
+            }
+        };
+        let mut homes = homes_where_goes(&given).or_else(|| {
             let mut sure = vec![];
             if given.len() > 1 {
                 for e in given.iter().take(MOST_TRIED) {
                     let more = outlive.without_what_another_gets([&sure[..], &[*e]].concat());
-                    if self.homes_where_goes(def, body, lent_alloc, &more, &over).is_some() {
+                    if homes_where_goes(&more).is_some() {
                         sure = more;
                     }
                 }
             }
-            if given.is_empty() { None } else { self.homes_where_goes(def, body, lent_alloc, &sure, &over) }
+            if given.is_empty() { None } else { homes_where_goes(&sure) }
         })?;
         outlive.keep_in(&mut homes);
         Some(homes)
@@ -188,6 +201,7 @@ pub struct Homes {
     looks: Vec<(ClosureId, LocalId)>,
     takes: Vec<(ClosureId, LocalId)>,
     until_over: Vec<(ClosureId, LocalId, bool)>,
+    shown: Vec<(ClosureId, LocalId)>,
     elsewhere: BitSet,
     under: FxHashMap<usize, (Set, u32)>,
     ends: FxHashMap<usize, Option<Whose>>,
@@ -302,7 +316,13 @@ impl Homes {
         self.handed.contains(e.0 as usize)
     }
     pub fn stays_until_over(&self, c: ClosureId) -> impl Iterator<Item = LocalId> + '_ {
-        self.until_over.iter().filter(move |u| u.0 == c && !u.2).map(|u| u.1)
+        self.until_over.iter().filter(move |u| u.0 == c && !u.2 && !self.shows(c, u.1)).map(|u| u.1)
+    }
+    pub(crate) fn shows(&self, c: ClosureId, l: LocalId) -> bool {
+        self.shown.contains(&(c, l))
+    }
+    pub fn shows_what_it_took(&self, c: ClosureId) -> bool {
+        self.shown.iter().any(|x| x.0 == c)
     }
     pub fn is_used_up_by_a_task(&self, c: ClosureId, l: LocalId) -> bool {
         self.until_over.contains(&(c, l, true))
@@ -334,6 +354,11 @@ impl Homes {
     pub(crate) fn begins_without(&mut self, c: ClosureId, l: LocalId) {
         if !self.absent.contains(&(c, l)) {
             self.absent.push((c, l));
+        }
+    }
+    pub(crate) fn show(&mut self, c: ClosureId, l: LocalId) {
+        if !self.shown.contains(&(c, l)) {
+            self.shown.push((c, l));
         }
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
@@ -702,6 +727,29 @@ impl Checker<'_> {
         let known = &mut self.homes.as_mut().unwrap().lent_from;
         if *known.entry(call.0).or_insert(of) != of {
             known.insert(call.0, None);
+        }
+    }
+    pub fn note_shown_captures(&mut self, c: ClosureId, given: [Val; 2]) {
+        let b = self.b;
+        let shown: Vec<u32> = given.iter().flat_map(|v| [v.owned, v.top, v.deep]).flat_map(|s| self.s.sets.get(s)).filter_map(|t| if let Token::Loan { root, .. } = self.s.tokens.all[*t as usize] { Some(root) } else { None }).collect();
+        for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && !shown.is_empty()) {
+            let mut within = vec![q.local];
+            let mut next = 0;
+            while let Some(l) = within.get(next).copied() {
+                next += 1;
+                b.locals[l].ty.any(&mut |t| {
+                    if let TyKind::Closure(d, id, _) = t.kind()
+                        && d == self.def
+                    {
+                        let more: Vec<LocalId> = b.closures[ClosureId(id)].captures.iter().map(|q| q.local).filter(|l| !within.contains(l)).collect();
+                        within.extend(more);
+                    }
+                    false
+                });
+            }
+            if within.iter().any(|l| shown.contains(&l.0)) {
+                self.homes.as_mut().unwrap().show(c, q.local);
+            }
         }
     }
     fn may_write(&self, c: ClosureId, l: LocalId) -> bool {
