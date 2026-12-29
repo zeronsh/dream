@@ -1,6 +1,6 @@
 import concurrent.futures, hashlib, os, pathlib, shutil, subprocess, sys, threading
 
-from setup import PLACE, SOURCES, TOOLS
+from setup import PLACE, PROCESSOR, SOURCES, TOOLS
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -25,7 +25,7 @@ def dream(source, out, mode, extra):
 
 def rust(source, out, mode, extra):
     if (HERE / extra.get("crate", "/nonexistent")).exists():
-        folder = PLACE / "cargo-built" / mode
+        folder = PLACE / "cargo-built" / PROCESSOR / mode
         profile = [] if mode == "debug" else ["--release"]
         name = source.stem
         return [
@@ -97,7 +97,7 @@ MAKERS = {"dream": dream, "rust": rust, "zig": zig, "odin": odin, "blood": blood
 
 
 def fingerprint(who, commands, source, extra):
-    h = hashlib.sha256(repr(commands).encode())
+    h = hashlib.sha256((repr(commands) + PROCESSOR).encode())
     beside = [p for p in source.parent.rglob("*") if p.is_file() and (p.suffix == source.suffix or p.suffix in (".h", ".toml")) and (p == source or "common" in str(p.relative_to(source.parent)))]
     for path in sorted(beside):
         h.update(path.read_bytes())

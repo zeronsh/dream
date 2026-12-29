@@ -84,6 +84,15 @@ MAKERS = {"blood": make_blood, "gcc": make_gcc, "qemu": make_qemu, "rust": make_
 SOURCES = PLACE / "sources"
 
 
+def processor():
+    told = ("vendor_id", "cpu family", "model", "stepping", "cache size", "flags", "CPU implementer", "CPU part", "Features")
+    lines = pathlib.Path("/proc/cpuinfo").read_text().split("\n\n")[0].splitlines()
+    return hashlib.sha256("\n".join(line for line in lines if line.split(":")[0].strip() in told).encode()).hexdigest()[:12]
+
+
+PROCESSOR = processor()
+
+
 def ready(folder, mark):
     path = folder / "version"
     return path.exists() and path.read_text() == mark
@@ -105,7 +114,7 @@ def source(name, about):
     from build import ENV
 
     to = SOURCES / name
-    mark = about["commit"] + repr(about["make"])
+    mark = about["commit"] + repr(about["make"]) + (PROCESSOR if about["make"] else "")
     if ready(to, mark):
         return
     print(f"{name} {about['version']} by {about['by']}, {about['licence']}", flush=True)
