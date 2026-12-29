@@ -273,38 +273,6 @@ fn index_too_large(f: &Function, t: &Test) -> Option<(Value, Value)> {
     }
 }
 
-fn low_zeros(f: &Function, v: Value, depth: u32) -> u32 {
-    let Some(depth) = depth.checked_sub(1) else { return 0 };
-    let of = |v: Value| low_zeros(f, v, depth);
-    let zeros = match f.def_inst(v) {
-        Some(Inst::Iconst(_, k)) => (k as u32).trailing_zeros(),
-        Some(Inst::Bin(BinOp::Shl, a, b)) => f.as_iconst(b).filter(|k| (0..32).contains(k)).map_or(0, |k| of(a) + k as u32),
-        Some(Inst::Bin(BinOp::Mul, a, b)) => of(a) + of(b),
-        Some(Inst::Bin(BinOp::And, a, b)) => of(a).max(of(b)),
-        Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::Or | BinOp::Xor | BinOp::UMin | BinOp::UMax, a, b)) => of(a).min(of(b)),
-        Some(Inst::Select(_, a, b)) => of(a).min(of(b)),
-        _ => 0,
-    };
-    zeros.min(32)
-}
-
-fn furthest(f: &Function, all: Vec<Value>) -> Vec<Value> {
-    let parts = |v: Value| match f.def_inst(v) {
-        Some(Inst::Bin(BinOp::Add | BinOp::Or, a, b)) if let Some(k) = f.as_iconst(b).map(|k| k as u32) && k.checked_ilog2().is_none_or(|top| top < low_zeros(f, a, 6)) => (a, k),
-        _ => (v, 0),
-    };
-    let mut kept: Vec<(Value, u32, Value)> = vec![];
-    for v in all {
-        let (base, k) = parts(v);
-        match kept.iter_mut().find(|x| x.0 == base) {
-            Some(x) if x.1 >= k => {}
-            Some(x) => *x = (base, k, v),
-            None => kept.push((base, k, v)),
-        }
-    }
-    kept.into_iter().map(|x| x.2).collect()
-}
-
 fn any(f: &mut Function, at: Block, tests: &[Test]) -> Value {
     let mut sums: Vec<Sum> = vec![];
     let mut bounds: Vec<(Value, Vec<Value>)> = vec![];
@@ -356,7 +324,6 @@ fn any(f: &mut Function, at: Block, tests: &[Test]) -> Value {
         }
     }
     for (n, indices) in bounds {
-        let indices = furthest(b.f, indices);
         let most = combined(&mut b, BinOp::UMax, indices);
         all.push(b.cmp(Cc::Ule, n, most));
     }
@@ -640,81 +607,4 @@ fn first_that_fails(f: &mut Function, items: &[Item], level: u32) -> Block {
     }
     tell(f, at, &tests);
     first
-}
-
-#[cfg(test)]
-mod tests {
-    use dream_interp::rng::Rng;
-    use dream_ir::{BinOp, Builder, FuncAttrs, Function, Inst, Param, Sig, Type, Value};
-
-    fn number(f: &Function, v: Value, given: &[u32]) -> u32 {
-        let of = |v: Value| number(f, v, given);
-        match f.def_inst(v) {
-            None => given[f.blocks[Function::ENTRY].params.iter().position(|p| *p == v).unwrap()],
-            Some(Inst::Iconst(_, k)) => k as u32,
-            Some(Inst::Select(c, a, b)) => of(if of(c) & 1 != 0 { a } else { b }),
-            Some(Inst::Bin(o, a, b)) => {
-                let (a, b) = (of(a), of(b));
-                match o {
-                    BinOp::Add => a.wrapping_add(b),
-                    BinOp::Sub => a.wrapping_sub(b),
-                    BinOp::Mul => a.wrapping_mul(b),
-                    BinOp::And => a & b,
-                    BinOp::Or => a | b,
-                    BinOp::Xor => a ^ b,
-                    BinOp::UMin => a.min(b),
-                    BinOp::UMax => a.max(b),
-                    BinOp::Shl => a << (b & 31),
-                    _ => unreachable!(),
-                }
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn the_furthest_of_a_row_is_the_largest_of_it() {
-        let mut fewer = 0;
-        for seed in 0..20000 {
-            let mut r = Rng::new(seed);
-            let sig = Sig { params: vec![Param::new(Type::I32), Param::new(Type::I32), Param::new(Type::B1)], ..Sig::default() };
-            let mut f = Function { sig, attrs: FuncAttrs::default(), ..Function::default() };
-            let mut b = Builder::start(&mut f);
-            let given = b.f.blocks[Function::ENTRY].params.clone();
-            let mut all = given[..2].to_vec();
-            for _ in 0..r.range(1, 7) {
-                let k = r.pick(&[1u32, 2, 4, 6, 8, 12, 16, 48, 1 << 20, 1 << 31, u32::MAX << 2, u32::MAX << 4]);
-                let near = b.iconst(Type::I32, k as i32 as i64);
-                let by = b.iconst(Type::I32, r.range(1, 6) as i64);
-                let (x, y) = (r.pick(&all), r.pick(&all));
-                let made = match r.below(6) {
-                    0 | 1 => b.bin(BinOp::Shl, x, by),
-                    2 => b.bin(r.pick(&[BinOp::Mul, BinOp::And]), x, near),
-                    3 => b.ins(Inst::Select(given[2], x, y)),
-                    4 => b.bin(r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Or, BinOp::Xor]), x, near),
-                    _ => b.bin(r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Or, BinOp::Xor, BinOp::UMin, BinOp::UMax, BinOp::Mul, BinOp::And]), x, y),
-                };
-                all.push(made);
-            }
-            let base = [all[all.len() - 1], r.pick(&all)];
-            let own = r.chance(30).then_some(base[0]);
-            let row: Vec<Value> = (0..r.range(2, 6))
-                .map(|_| {
-                    let k = b.iconst(Type::I32, ([4, 18, 40][r.below(3)] * r.below(64) / 64) as i64);
-                    b.bin(if r.chance(80) { BinOp::Add } else { BinOp::Or }, base[r.below(10) / 9], k)
-                })
-                .chain(own)
-                .collect();
-            b.ret(&[]);
-            let kept = super::furthest(&f, row.clone());
-            fewer += (kept.len() < row.len()) as u32;
-            for n in 0..40 {
-                let near = |r: &mut Rng| if n % 2 == 0 { r.next() as u32 } else { (r.below(40) as u32).wrapping_sub(20).rotate_right(r.below(8) as u32) };
-                let given = [near(&mut r), near(&mut r), n / 2 % 2];
-                let most = |all: &[Value]| all.iter().map(|v| number(&f, *v, &given)).max().unwrap();
-                assert_eq!(most(&row), most(&kept), "{seed}: {given:?}");
-            }
-        }
-        assert!(fewer > 5000, "{fewer}");
-    }
 }

@@ -242,8 +242,9 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
         is_at_rest = !given::read_first(out.bodies[id].as_mut().unwrap(), given);
     }
     let keeps_its_words = *to == Target::Text(Tongue::Metal) && near::reads_again_what_it_writes_out(&out, out.bodies[id].as_ref().unwrap());
-    let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| !keeps_its_words).map(|k| (id, k as u32));
-    simplify_further(&mut out, is_at_rest, group);
+    let is_metal = *to == Target::Text(Tongue::Metal);
+    let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| is_metal && !keeps_its_words).map(|k| (id, k as u32));
+    simplify_further(&mut out, is_at_rest, is_metal, group);
     if !kept.is_empty() {
         if own::write_out_what_is_told(&mut out, id, &kept) {
             optimize_with(&mut out, &Opts::default(), BEFORE);
@@ -320,14 +321,14 @@ fn answer_what_is_sure(m: &mut Module) {
 }
 
 pub fn simplified(m: &mut Module) {
-    simplify_further(m, false, None);
+    simplify_further(m, false, true, None);
 }
 
 pub fn simplified_in_groups(m: &mut Module, id: FuncId, group: u32) {
-    simplify_further(m, false, Some((id, group)));
+    simplify_further(m, false, true, Some((id, group)));
 }
 
-fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId, u32)>) {
+pub(crate) fn simplify_further(m: &mut Module, mut is_at_rest: bool, asks_first: bool, group: Option<(FuncId, u32)>) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     for id in m.bodies.ids().collect::<Vec<_>>() {
         if let Some(mut f) = m.bodies[id].take() {
@@ -364,7 +365,7 @@ fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId,
     let ids: Vec<FuncId> = m.bodies.ids().filter(|id| m.bodies[*id].is_some()).collect();
     for ((f, l), id) in m.bodies.iter_mut().flatten().zip(&limits).zip(ids) {
         let group = group.filter(|g| g.0 == id).map(|g| g.1);
-        ahead::ask_for_all(f, l, group, &|op| near::only_tells(decls, op));
+        ahead::ask_for_all(f, l, group, &|op| asks_first && near::only_tells(decls, op));
     }
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     const EACH_LEVEL: [Pass; 7] = [WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -439,7 +440,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
         checks::near_loads_are_sure(&mut f);
     }
     checks::sure_way_first(&mut f);
-    checks::together(&module, &mut f, if *to == Target::Text(Tongue::Wgsl) { &[] } else { &counts });
+    checks::together(&module, &mut f, if for_metal { &counts } else { &[] });
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term
             && then.block == els.block
@@ -635,8 +636,8 @@ impl Ready {
         if *to == Target::Text(Tongue::Metal) {
             behind::tell_behind_loops(&self.module, &mut f);
             guards::let_the_loop_ask_first(&names, &self.own, &mut f);
+            clamped::hold_once(&mut f);
         }
-        clamped::hold_once(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
