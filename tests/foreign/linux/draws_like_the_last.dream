@@ -1,0 +1,311 @@
+use gpu.vulkan.{Buffer, Depth, Gpu, Pass, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Blend, Corner, Picture, Placed, Shape}
+
+const SIDE: usize = 16
+const KEPT: usize = 6
+const TURNS: usize = 200
+
+@shader.vertex
+fn plain(c: Corner, at: [f32; 2], size: f32, deep: f32) -> Placed<[f32; 2]> {
+    let to = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32]
+    Placed { at: [at.x + to.x * size, at.y + to.y * size, deep, 1.0], seen: to }
+}
+
+@shader.vertex
+fn meshed(c: Corner, places: [[f32; 4]], more: [f32], size: f32) -> Placed<[f32; 2]> {
+    let p = places[c.vertex as usize % places.len]
+    let by = if more.len > 1 { more[1] } else { 0.0 }
+    Placed { at: [p.x * size + by, p.y * size, p.z, 1.0], seen: p.xy }
+}
+
+@shader.fragment
+fn filled(seen: [f32; 2], color: [f32; 4]) -> [f32; 4] { color + [seen.x, seen.y, 0.0, 0.0] * 0.0 }
+
+@shader.fragment
+fn always(seen: [f32; 2]) -> [f32; 4] { [seen.x * 0.0 + 0.25, 0.5, 0.75, 1.0] }
+
+@shader.fragment
+fn shown(seen: [f32; 2], skin: Picture, tones: [[f32; 4]], by: f32) -> [f32; 4] {
+    skin.sample_nearest(seen) * by + tones[1] * 0.25
+}
+
+@shader.kernel(64)
+fn turned(at: At, mut here: [f32; 4], by: f32) {
+    here = here * by + [0.125 * (at.index % 4) as f32; 4]
+}
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+
+    fn part(mut self) -> f32 { self.below(16) as f32 / 16.0 }
+}
+
+struct Draw {
+    points: usize
+    colors: usize
+    mesh: usize
+    more: usize
+    skin: usize
+    tones: usize
+    size: f32
+    deep: f32
+    color: [f32; 4]
+    vertices: usize
+    copies: usize
+    shape: Shape
+    blend: Blend
+    depth: Depth
+    culls: bool
+}
+
+enum Step {
+    Draw(Draw)
+    NewMesh(usize, u32)
+    NewSkin(usize, u32)
+    Written(usize, u32)
+    Turned(usize, f32)
+}
+
+linear struct Set { meshes: Vec<Buffer<[f32; 4]>>, mores: Vec<Buffer<f32>>, skins: Vec<Texture> }
+
+fn corners(seed: u32) -> [[f32; 4]; 6] {
+    var dice = Dice { state: seed * 7919 + 1 }
+    var all = [[0.0f32; 4]; 6]
+    for i in 0..6usize {
+        all[i] = [dice.part() * 2.0 - 1.0, dice.part() * 2.0 - 1.0, dice.part(), 0.5]
+    }
+    all
+}
+
+fn tiles(seed: u32) -> [u8; 64] {
+    var dice = Dice { state: seed * 104729 + 1 }
+    var all = [0u8; 64]
+    for i in 0..64usize { all[i] = dice.below(256) as u8 }
+    all
+}
+
+fn set_of(gpu: Gpu) -> Set
+    needs Foreign, Alloc
+{
+    var set = Set { meshes: [], mores: [], skins: [] }
+    for i in 0..KEPT {
+        set.meshes.push(gpu.buffer(corners(i as u32)))
+        set.mores.push(gpu.buffer([0.0f32, i as f32 / 8.0]))
+        let skin = gpu.texture(4, 4)
+        skin.write(0, 0, 4, 4, tiles(i as u32))
+        set.skins.push(move skin)
+    }
+    set
+}
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { meshes, mores, skins } = move set
+    for m in move meshes { m.close() }
+    for m in move mores { m.close() }
+    for s in move skins { s.close() }
+}
+
+fn steps_of(mut dice: Dice) -> Vec<Step>
+    needs Alloc
+{
+    var all: Vec<Step> = []
+    var used = [false; KEPT]
+    var last = drawn(mut dice)
+    for _ in 0..4 + dice.below(24) {
+        let i = dice.below(KEPT)
+        match dice.below(14) {
+            0 => {
+                all.push(NewMesh(i, dice.below(1000) as u32))
+                used[i] = false
+            }
+            1 => all.push(NewSkin(i, dice.below(1000) as u32))
+            2 if !used[i] => all.push(Written(i, dice.below(1000) as u32))
+            3 if !used[i] => all.push(Turned(i, dice.part()))
+            _ => {
+                let other = drawn(mut dice)
+                match dice.below(12) {
+                    0 | 1 => last = other
+                    2 => last.mesh = other.mesh
+                    3 => last.more = other.more
+                    4 => last.skin = other.skin
+                    5 => last.tones = other.tones
+                    6 => last.blend = other.blend
+                    7 => last.depth = other.depth
+                    8 => last.culls = !last.culls
+                    9 => {
+                        last.shape = other.shape
+                        last.vertices = other.vertices
+                    }
+                    10 => last.colors = other.colors
+                    _ => last.color = other.color
+                }
+                last.size = other.size
+                last.deep = other.deep
+                used[last.mesh] = true
+                used[last.tones] = true
+                all.push(Draw(last))
+            }
+        }
+    }
+    all
+}
+
+fn drawn(mut dice: Dice) -> Draw {
+    Draw {
+        points: dice.below(2),
+        colors: dice.below(3),
+        mesh: dice.below(KEPT),
+        more: dice.below(KEPT),
+        skin: dice.below(KEPT),
+        tones: dice.below(KEPT),
+        size: 0.5 + dice.part(),
+        deep: dice.part(),
+        color: [dice.part(), dice.part(), dice.part(), dice.part()],
+        vertices: 3 + dice.below(4),
+        copies: 1 + dice.below(2),
+        shape: if dice.below(2) == 0 { Triangles } else { Strip },
+        blend: [Replace, Over, Add, Premultiplied][dice.below(4)],
+        depth: [Depth.Writes, Compares, Ignores][dice.below(3)],
+        culls: dice.below(3) == 0
+    }
+}
+
+fn paint(mut pass: Pass, d: Draw, set: Set)
+    needs Foreign
+{
+    match (d.points, d.colors) {
+        (0, 0) => pass.paint(
+            plain.with([-0.5, -0.5], d.size, d.deep),
+            filled.with(d.color),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (0, 1) => pass.paint(
+            plain.with([-0.5, -0.5], d.size, d.deep),
+            always.with(),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (0, _) => pass.paint(
+            plain.with([-0.5, -0.5], d.size, d.deep),
+            shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (_, 0) => pass.paint(
+            meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+            filled.with(d.color),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (_, 1) => pass.paint(
+            meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+            always.with(),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        _ => pass.paint(
+            meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+            shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+    }
+}
+
+fn change(gpu: Gpu, step: Step, mut set: Set)
+    needs Foreign, Alloc
+{
+    match step {
+        NewMesh(i, seed) => {
+            set.meshes.remove(i).close()
+            set.meshes.insert(i, gpu.buffer(corners(seed)))
+        }
+        NewSkin(i, seed) => {
+            set.skins.remove(i).close()
+            let skin = gpu.texture(4, 4)
+            skin.write(0, 0, 4, 4, tiles(seed))
+            set.skins.insert(i, move skin)
+        }
+        Written(i, seed) => gpu.write(mut set.meshes[i], corners(seed))
+        Turned(i, by) => gpu.run(turned.with(mut set.meshes[i], by))
+        Draw(_) => {}
+    }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let (into, depths) = (gpu.texture(SIDE, SIDE), gpu.texture(SIDE, SIDE, Deep))
+    defer into.close()
+    defer depths.close()
+    var (one, two) = (set_of(gpu), set_of(gpu))
+    var (alike, draws, colored) = (0, 0, 0)
+    for seed in 0..TURNS {
+        var dice = Dice { state: seed as u32 * 2654435 + 1 }
+        let steps = steps_of(mut dice)
+        var pass = gpu.begin().draw_with(into, depths, Some([0.0; 4]))
+        for step in steps {
+            if step is Draw(d) { paint(mut pass, d, one) } else { change(gpu, step, mut one) }
+        }
+        pass.end().send()
+        let together = gpu.read_texture(into)
+        gpu.begin().draw_with(into, depths, Some([0.0; 4])).end().send()
+        for step in steps {
+            if step is Draw(d) {
+                var alone = gpu.begin().draw_with(into, depths, None, None)
+                paint(mut alone, d, two)
+                alone.end().send()
+                draws += 1
+            } else {
+                change(gpu, step, mut two)
+            }
+        }
+        let apart = gpu.read_texture(into)
+        if together == apart { alike += 1 } else { Out.println("frame {seed} differs") }
+        if together.iter().any(|b| b != 0) { colored += 1 }
+    }
+    close(move one)
+    close(move two)
+    Out.println("{alike} of {TURNS} frames alike, {draws} draws, {colored} with colors")
+}
