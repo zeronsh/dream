@@ -347,6 +347,39 @@ fn work_on_a_lent_copy_is_done_in_place() {
     assert!(before > many / 10, "{before}");
 }
 
+const NO_NUMBER_IS_ZERO: &str = "
+func @main(v0: ptr nonnull deref 1024 align 32) export {
+b0:
+  v1 = iconst.i64 32
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2)
+b1(v4: i64):
+  v5 = addr v0 + v4 * 2 + 960
+  v6 = load.i16 v5 + 0 align 2
+  v7 = zext.i64 v6
+  v8 = cmp.ne v7, v2
+  check.bounds v8
+  v9 = add v4, v3
+  v10 = cmp.ult v9, v1
+  br v10, b1(v9), b2
+b2:
+  ret
+}
+";
+
+#[test]
+fn what_is_looked_at_ahead_and_read_again_counts_once() {
+    let module = dream_ir::parse::parse_module(NO_NUMBER_IS_ZERO).unwrap();
+    let entry = module.find("main").unwrap();
+    for zero in [None, Some(960), Some(990), Some(1022)] {
+        let mut mem = vec![1; 1024];
+        zero.into_iter().for_each(|at| mem[at..at + 2].fill(0));
+        let c = on_a_lent_copy(&dream_interp::fuzz::Case { module: module.clone(), entry, mem });
+        assert_eq!(check_reads_once(&c, &|m| drop(optimize(m, &Opts { verify: true, ..Opts::from_env() }))), Ok(true), "{zero:?}");
+    }
+}
+
 fn seen_after_a_trap(source: Source) {
     let known = programs_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness")).into_iter().map(|p| p.1).collect();
     let c = Campaign { source, known, ..programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 2000)) };

@@ -243,7 +243,11 @@ pub fn check_reads_once(c: &Case, f: &dyn Fn(&mut Module)) -> Result<bool, Strin
         let after = run(&m, Shows::AnotherAt(byte, by));
         let mut seen = none.clone();
         (0..n).any(|_| {
-            let before = run(&c.module, Shows::Always(&seen));
+            let mut before = run(&c.module, Shows::Always(&seen));
+            let is_as_others_left_it = after.mem.get(byte) == Some(&c.mem[byte]) && before.mem.get(byte) == Some(&(c.mem[byte] ^ seen[byte]));
+            if is_as_others_left_it {
+                before.mem[byte] = after.mem[byte];
+            }
             let is_same = before.reads[byte] > 1 || refines(&before, &after).is_ok();
             seen[byte] = another(seen[byte], by);
             is_same

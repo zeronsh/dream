@@ -534,7 +534,7 @@ const MOST_DRAWN: usize = 12;
 pub const KINDS: u64 = 7;
 
 pub fn generate(seed: u64) -> Case {
-    let mut r = Rng::new(seed ^ 0x7261_7265);
+    let r = Rng::new(seed ^ 0x7261_7265);
     match seed % KINDS {
         0 => routines(r),
         1 => search(r),
