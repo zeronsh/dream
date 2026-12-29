@@ -92,23 +92,41 @@ fn change(r: &mut Rng, t: &mut Text, at: usize, sum: usize) -> usize {
     }
 }
 
+fn of_the_turn(r: &mut Rng, t: &mut Text, at: usize, last: usize) -> usize {
+    let k = t.put(format!("iconst.i64 {}", 3 + r.below(9)));
+    let more = t.put(format!("mul v{last}, v{k}"));
+    t.put(format!("add v{more}, v{at}"))
+}
+
+fn handed_on(r: &mut Rng, more: usize, [last, sum, early]: [usize; 3]) -> (usize, usize) {
+    match r.below(6) {
+        0 | 1 => (more, early),
+        2 => (last, more),
+        3 => (more, sum),
+        4 => (early, sum),
+        _ => (more, last),
+    }
+}
+
 fn program(r: &mut Rng) -> String {
     let stages = 2 + r.below(3);
     let mut t = Text { text: String::new(), next: 3 };
     t.line("func @scan(v0: ptr, v1: i64, v2: ptr) -> i64 export {\nb0:".into());
     let (zero, one) = (t.put("iconst.i64 0".into()), t.put("iconst.i64 1".into()));
-    t.line(format!("  jump h0(v{zero}, v{one})"));
+    t.line(format!("  jump h0(v{zero}, v{one}, v{one})"));
     let mut seen = vec![];
     for k in 0..stages {
-        let (at, sum) = (t.named(), t.named());
-        seen.extend([at, sum]);
+        let (at, sum, last) = (t.named(), t.named(), t.named());
+        seen.extend([at, sum, last]);
         let is_joined = r.below(2) == 0;
-        let behind = |at: usize, sum: usize| if k + 1 < stages { format!("h{}(v{at}, v{sum})", k + 1) } else { format!("z(v{at}, v{sum})") };
+        let behind = |at: usize, sum: usize| if k + 1 < stages { format!("h{}(v{at}, v{sum}, v{last})", k + 1) } else { format!("z(v{at}, v{sum})") };
         let next = |at: usize, sum: usize| if is_joined { format!("j{k}(v{sum})") } else { behind(at, sum) };
-        t.line(format!("h{k}(v{at}: i64, v{sum}: i64):"));
+        t.line(format!("h{k}(v{at}: i64, v{sum}: i64, v{last}: i64):"));
+        let early = if r.below(3) == 0 { of_the_turn(r, &mut t, at, last) } else { last };
         let ok = in_range(r, &mut t, at);
         branch(&mut t, ok, format!("c{k}"), next(at, sum));
         t.line(format!("c{k}:"));
+        let early = if r.below(3) == 0 { of_the_turn(r, &mut t, at, early) } else { early };
         let b = byte(r, &mut t, at);
         let q = question(r, &mut t, b);
         branch(&mut t, q, format!("l{k}"), format!("x{k}"));
@@ -116,7 +134,17 @@ fn program(r: &mut Rng) -> String {
         let one = t.put("iconst.i64 1".into());
         let after = t.put(format!("add v{at}, v{one}"));
         let more = if r.below(3) == 0 { change(r, &mut t, at, sum) } else { sum };
-        t.line(format!("  jump h{k}(v{after}, v{more})"));
+        let (more, kept) = handed_on(r, more, [last, sum, early]);
+        if r.below(2) == 0 {
+            let ok = in_range(r, &mut t, after);
+            branch(&mut t, ok, format!("p{k}"), next(after, more));
+            t.line(format!("p{k}:"));
+            let b = byte(r, &mut t, after);
+            let q = question(r, &mut t, b);
+            branch(&mut t, q, format!("h{k}(v{after}, v{more}, v{kept})"), format!("x{k}"));
+        } else {
+            t.line(format!("  jump h{k}(v{after}, v{more}, v{kept})"));
+        }
         t.line(format!("x{k}:"));
         let more = if r.below(3) == 0 { change(r, &mut t, at, sum) } else { sum };
         let q = question(r, &mut t, b);
@@ -125,11 +153,12 @@ fn program(r: &mut Rng) -> String {
         let one = t.put("iconst.i64 1".into());
         let after = t.put(format!("add v{at}, v{one}"));
         let more = change(r, &mut t, at, sum);
-        t.line(format!("  jump h{}(v{after}, v{more})", r.below(k + 1)));
+        let (more, kept) = handed_on(r, more, [last, sum, early]);
+        t.line(format!("  jump h{}(v{after}, v{more}, v{kept})", r.below(k + 1)));
         if is_joined {
-            let last = t.named();
-            t.line(format!("j{k}(v{last}: i64):"));
-            let sum = if r.below(2) == 0 { t.put(format!("add v{last}, v{at}")) } else { last };
+            let joined = t.named();
+            t.line(format!("j{k}(v{joined}: i64):"));
+            let sum = if r.below(2) == 0 { t.put(format!("add v{joined}, v{at}")) } else { joined };
             t.line(format!("  jump {}", behind(at, sum)));
         }
     }
@@ -145,7 +174,7 @@ fn program(r: &mut Rng) -> String {
     }
     t.line(format!("  ret v{all}\n}}"));
     let mut names: Vec<String> = vec!["z".into()];
-    (0..stages).for_each(|k| names.extend(["h", "c", "l", "x", "e", "j"].map(|n| format!("{n}{k}"))));
+    (0..stages).for_each(|k| names.extend(["h", "c", "l", "x", "e", "j", "p"].map(|n| format!("{n}{k}"))));
     let mut text = t.text;
     for (i, name) in names.iter().enumerate() {
         for (from, to) in [(" ", " "), ("\n", "\n")] {

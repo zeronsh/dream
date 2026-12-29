@@ -88,44 +88,73 @@ fn skips_of(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Vec<Ski
 
 struct Skip {
     edge: (Block, Block),
-    known: Vec<(Value, Now)>,
-    made: Vec<InstId>,
+    known: FxHashMap<Value, Now>,
+    made: Vec<Made>,
     through: Vec<Block>,
     to: Target,
     reads_again: bool,
 }
 
-fn take(f: &mut Function, s: Skip, defs: &mut FxHashMap<Value, Vec<(Block, Value)>>) {
-    let mut c = Cloner::default();
-    for (v, now) in &s.known {
-        if let Now::Above(now) = *now {
-            c.vals.set(*v, now);
-        }
-    }
-    let way = f.add_block();
-    f.blocks[way].cold = f.blocks[s.edge.0].cold;
-    f.blocks[way].term_span = f.blocks[s.edge.1].term_span;
-    for i in s.made {
-        let copy = c.inst(f, i);
-        f.blocks[way].insts.push(copy);
-        for (v, now) in &s.known {
-            if let Now::Made(from) = *now
-                && f.insts[i].results().any(|r| r == from)
-            {
-                c.vals.set(*v, c.vals.get(from));
+struct Made {
+    inst: InstId,
+    reads: Vec<(Value, Now)>,
+}
+
+struct Way {
+    block: Block,
+    remade: FxHashSet<Value>,
+    before: Vec<Value>,
+    made: FxHashMap<Value, Value>,
+}
+impl Way {
+    fn is(&mut self, f: &mut Function, now: Now) -> Value {
+        match now {
+            Now::Made(v) => self.made[&v],
+            Now::Above(v) if !self.remade.contains(&v) => v,
+            Now::Above(v) => {
+                let at = self.before.iter().position(|b| *b == v).unwrap_or_else(|| {
+                    let ty = f.ty(v);
+                    f.add_param(self.block, ty);
+                    self.before.push(v);
+                    self.before.len() - 1
+                });
+                f.blocks[self.block].params[at]
             }
         }
     }
+}
+
+fn take(f: &mut Function, s: Skip, defs: &mut FxHashMap<Value, Vec<(Block, Value)>>) {
+    let block = f.add_block();
+    f.blocks[block].cold = f.blocks[s.edge.0].cold;
+    f.blocks[block].term_span = f.blocks[s.edge.1].term_span;
+    let remade: Vec<(Block, Value)> = s.through.iter().flat_map(|&b| f.blocks[b].params.iter().copied().chain(f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results())).map(move |v| (b, v))).collect();
+    let mut way = Way { block, remade: remade.iter().map(|r| r.1).collect(), before: vec![], made: FxHashMap::default() };
+    let mut c = Cloner::default();
+    for made in s.made {
+        for (v, now) in made.reads {
+            let is = way.is(f, now);
+            c.vals.set(v, is);
+        }
+        let copy = c.inst(f, made.inst);
+        f.blocks[block].insts.push(copy);
+        way.made.extend(f.insts[made.inst].results().zip(f.insts[copy].results()));
+    }
+    let at_end = |v: Value| s.known.get(&v).copied().unwrap_or(Now::Above(v));
+    for v in f.vals[s.to.args].to_vec() {
+        let is = way.is(f, at_end(v));
+        c.vals.set(v, is);
+    }
     let to = c.target(f, s.to);
-    f.blocks[way].term = Term::Jump(to);
-    let none = f.vals.extend([]);
-    f.map_targets(s.edge.0, |t| if t.block == s.edge.1 { Target { block: way, args: none } } else { t });
-    for b in s.through {
-        let made = f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results());
-        for v in f.blocks[b].params.iter().copied().chain(made) {
-            defs.entry(v).or_insert_with(|| vec![(b, v)]).push((way, c.vals.get(v)));
+    f.blocks[block].term = Term::Jump(to);
+    for (b, v) in remade {
+        if let Some(now) = s.known.get(&v) {
+            let is = way.is(f, *now);
+            defs.entry(v).or_insert_with(|| vec![(b, v)]).push((block, is));
         }
     }
+    let before = f.vals.extend(way.before);
+    f.map_targets(s.edge.0, |t| if t.block == s.edge.1 { Target { block, args: before } } else { t });
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -149,7 +178,7 @@ struct Walk<'a> {
     above: Vec<Block>,
     facts: Vec<(Cc, Value, Right)>,
     now: FxHashMap<Value, Now>,
-    made: Vec<InstId>,
+    made: Vec<Made>,
     read: bool,
 }
 
@@ -306,9 +335,8 @@ impl<'a> Walk<'a> {
             reads_again |= is_answer && self.read;
             to = next;
         }
-        let known = self.now.iter().map(|(v, now)| (*v, *now)).collect();
-        let dear = self.made.iter().filter(|i| !is_leaf(&self.f.insts[**i].op)).count();
-        (answers > 0 && dear <= MADE).then_some(Skip { edge: self.edge, known, made: self.made, through, to, reads_again })
+        let dear = self.made.iter().filter(|m| !is_leaf(&self.f.insts[m.inst].op)).count();
+        (answers > 0 && dear <= MADE).then_some(Skip { edge: self.edge, known: self.now, made: self.made, through, to, reads_again })
     }
 
     fn forget(&mut self, b: Block) {
@@ -338,7 +366,9 @@ impl<'a> Walk<'a> {
                 _ => {
                     let there = self.is_there(i);
                     if there.is_none() {
-                        self.made.push(i);
+                        let mut reads = vec![];
+                        f.operands(op, |v| reads.push((v, self.now_of(v))));
+                        self.made.push(Made { inst: i, reads });
                     }
                     f.insts[i].results().for_each(|r| _ = self.now.insert(r, there.map_or(Now::Made(r), Now::Above)));
                 }

@@ -1,0 +1,48 @@
+@noinline
+fn over_one_place(xs: [u32], k: i64) -> u64 {
+    var s = 0u64
+    for i in 9223372036854775807u64..=9223372036854775808u64 {
+        s = s *% 31 +% (xs[(k as usize)] as u64)
+    }
+    s
+}
+
+@noinline
+fn until_it_comes_again(xs: [i16], k: usize) -> u64 {
+    var s = 1u64
+    var last = 0u64
+    var before = 0u64
+    for i in 2u64..=3u64 {
+        let x = xs[(k + 1) % 19] as u64
+        before = x
+        if last == x { break }
+        s = s *% 31 +% (s)
+    }
+    s *% 31 +% last *% 7 +% before
+}
+
+@noinline
+fn with_what_was_last(xs: [u32], k: usize) -> u64 {
+    var s = 1u64
+    var last = 5u64
+    var before = 3u64
+    for i in 7u64..=8u64 {
+        let x = xs[(k + 1) % 5] as u64
+        s = s *% 31 +% (s)
+        before = last
+        before = s
+        last = (xs[k] as u64) +% (xs[k] as u64 *% 31)
+        last = x
+    }
+    s *% 31 +% last *% 7 +% before
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let words: Vec<u32> = (0..32usize).iter().map(|i| (i *% 7 % 120) as u32).collect()
+    let shorts: Vec<i16> = (0..32usize).iter().map(|i| (i *% 7 % 120) as i16).collect()
+    Out.println("{over_one_place(words[4..17], 2)}")
+    Out.println("{until_it_comes_again(shorts[4..23], 4)}")
+    Out.println("{with_what_was_last(words[4..9], 1)}")
+}
