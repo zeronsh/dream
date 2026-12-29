@@ -385,7 +385,9 @@ impl<'a> Checker<'a> {
         d = if indexed(a.expr) && indexed(b.expr) {
             d.note("two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`")
         } else {
-            d.note(format!("copy what the call needs from `{y}` into a `let` first, or pass separate fields"))
+            let t = self.ty(b.expr);
+            let is_single = x == y && t.as_adt().is_some_and(|a| self.p.adts.get(&a.0).is_some_and(|a| a.linear));
+            d.note(if is_single { format!("there is one `{y}`, and what is changed is read by nobody else: give the call another one to write into, and `swap` the two when the next step begins with the result") } else { format!("copy what the call needs from `{y}` into a `let` first, or pass separate fields") })
         };
         let _ = call;
         self.report(d);
@@ -1223,7 +1225,14 @@ impl<'a> Checker<'a> {
                 _ => d,
             };
         } else {
-            d = d.note(self.advice_on(pl.expr).unwrap_or("it is a read-only view of something else".into()));
+            let by_a_parameter = self.lent_by_a_parameter(pl.expr);
+            d = match self.advice_on(pl.expr) {
+                Some(why) => d.note(why),
+                None => match by_a_parameter {
+                    Some((n, at)) => d.label(at, format!("a plain parameter lends a slice only to be read; declare it `mut {n}`")).insert_before(at, "mut "),
+                    None => d.note("it is a read-only view of something else"),
+                },
+            };
         }
         self.report(d);
     }
@@ -1234,6 +1243,14 @@ impl<'a> Checker<'a> {
         }
         let by = t.as_adt()?.0;
         Some((by, self.p.adts.get(&by)?.lends?))
+    }
+    fn lent_by_a_parameter(&self, mut e: ExprId) -> Option<(Symbol, Span)> {
+        while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.b.exprs[e].kind {
+            e = b;
+        }
+        let ExprKind::Local(l) = self.b.exprs[e].kind else { return None };
+        let l = &self.b.locals[l];
+        (l.kind == LocalKind::Param(Mode::Read) && matches!(l.ty.kind(), TyKind::Slice(_))).then_some((l.name, l.span))
     }
     fn advice_on(&self, mut e: ExprId) -> Option<String> {
         while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.b.exprs[e].kind {

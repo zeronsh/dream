@@ -233,7 +233,7 @@ impl Parser<'_> {
         self.marked_with(attrs, mark, List::EMPTY, span)
     }
     pub(crate) fn marked_with(&mut self, attrs: List<Attr>, mark: Symbol, args: List<ExprId>, span: Span) -> List<Attr> {
-        let mark = Attr { name: Name { sym: mark, span }, args, arguments: TokenRange::default(), applied: true, span };
+        let mark = Attr { name: Name { sym: mark, span }, args, arguments: TokenRange::default(), applied: true, refused: false, span };
         let all: Vec<Attr> = self.ast.attrs[attrs].iter().copied().chain([mark]).collect();
         self.ast.attrs.extend(all)
     }

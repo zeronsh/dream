@@ -1,0 +1,55 @@
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+enum Shape { Ball(f32), Box([f32; 3]) }
+
+struct Tree { left: Box<Tree>?, size: f32 }
+
+struct Named { name: String, size: f32 }
+
+struct Texture { of: usize }
+
+@shader.kernel(64)
+fn rows(at: At, all: [[f32]], mut out: f32) { out = all[at.index as usize][0] }
+
+@shader.kernel(64)
+fn names(at: At, all: [String], mut out: u32) { out = all[at.index as usize].len as u32 }
+
+@shader.kernel(64)
+fn shapes(at: At, all: [Shape], mut out: f32) { out = 0.0 }
+
+@shader.kernel(64)
+fn switches(at: At, all: [bool], mut out: f32) { out = if all[at.index as usize] { 1.0 } else { 0.0 } }
+
+@shader.kernel(64)
+fn perhaps(at: At, all: [u32?], mut out: u32) { out = all[at.index as usize] else { 0 } }
+
+@shader.kernel(64)
+fn trees(at: At, tree: Tree, mut out: f32) { out = tree.size }
+
+@shader.kernel(64)
+fn people(at: At, all: [Named], mut out: f32) { out = all[at.index as usize].size }
+
+@shader.kernel(64)
+fn mapped(at: At, by: fn(f32) -> f32, all: [f32], mut out: f32) { out = by(all[at.index as usize]) }
+
+@shader.kernel(64)
+fn read(at: At, all: Vec<f32>, mut out: f32) { out = all[at.index as usize] }
+
+@shader.kernel(64)
+fn grown(at: At, all: [f32], mut out: Vec<f32>) { out.push(all[at.index as usize]) }
+
+@shader.fragment
+fn colored(seen: [f32; 2], skin: Texture) -> [f32; 4] { skin.sample(seen) }
+
+@shader.vertex
+fn counted(at: At, size: f32) -> Placed<f32> { Placed { at: [size; 4], seen: 0.0 } }
+
+@shader.kernel(64)
+fn turned(c: Corner, mut out: f32) { out = c.vertex as f32 }
+
+fn main() {
+    var out = [0.0f32]
+    let _ = rows.with([[1.0f32][..]], mut out)
+    let _ = shapes.code()
+}

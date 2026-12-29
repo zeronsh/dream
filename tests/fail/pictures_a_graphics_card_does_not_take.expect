@@ -6,6 +6,7 @@ error[E0911]: this function runs on the graphics card, but chooses between two p
 ...
 7 |     one.sample(uv)
   |     ^^^^^^^^^^^^^^
+  = read both and choose between the colors
 
 error[E0911]: this function runs on the graphics card, but it takes 5 pictures; it can take 4
   --> tests/fail/pictures_a_graphics_card_does_not_take.dream:10:1

@@ -1,0 +1,24 @@
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+@shader.kernel(64)
+fn scaled(at: At, scaled: [f32], count: f32, given: f32, mut out: f32) {
+    out = scaled[at.index as usize] * count + given
+}
+
+@shader.vertex
+fn corner(c: Corner, corner: f32, shader: f32) -> Placed<f32> {
+    Placed { at: [corner, shader, 0.0, 1.0], seen: c.vertex as f32 }
+}
+
+@shader.fragment
+fn colored(seen: f32, colored: [f32; 4], places: f32) -> [f32; 4] { colored * seen * places }
+
+fn main()
+    needs Out
+{
+    let points = corner.with(1.0, 2.0)
+    let colors = colored.with([1.0; 4], 0.5)
+    _ = (move points, move colors)
+    Out.println("{scaled.code().group} {corner.code().group} {colored.code().group}")
+}

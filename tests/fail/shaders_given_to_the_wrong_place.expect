@@ -1,0 +1,92 @@
+error[E0200]: expected `Run<_>`, found `Points<[f32; 2], corner_given>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:29:11
+   |
+29 |     start(corner.with())
+   |           ^^^^^^^^^^^^^
+   = `run` starts a `@shader.kernel`; a `@shader.vertex` and a `@shader.fragment` belong into a pass: `pass.paint(vertex.with(..), fragment.with(..), 3)`
+
+error[E0200]: expected `Run<_>`, found `fn(At, [f32], mut f32)`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:30:11
+   |
+30 |     start(doubled)
+   |           ^^^^^^^
+   = the program does not call a function of the graphics card itself: `name.with(..)` says what it runs with
+
+error[E0200]: expected `Run<_>`, found `()`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:31:11
+   |
+31 |     start(doubled(At { index: 0, count: 1 }, [1.0], mut out[0]))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the program does not call a function of the graphics card itself: `name.with(..)` says what it runs with
+
+error[E0240]: `Vec<f32>` does not implement `Kept<f32>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:32:19
+   |
+32 |     start(doubled.with(whole, mut out))
+   |                   ^^^^
+   = a kernel changes what lies on the graphics card: make a buffer there, `var out = gpu.buffer(values)`, give it as `mut out`, and read it after the work was sent
+
+error[E0240]: `Vec<u32>` does not implement `Held<f32>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:32:19
+   |
+32 |     start(doubled.with(whole, mut out))
+   |                   ^^^^
+   = it holds `u32`, and the function of the graphics card takes `f32`: both must be the same type
+
+error[E0112]: `shared` has nothing called `with`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:33:18
+   |
+33 |     start(shared.with([1.0f32; 4], mut out))
+   |                  ^^^^
+   = how many runs there are does not follow from what it takes: `shared.times(count, ..)`
+
+error[E0240]: `Vec<f32>` does not implement `Kept<f32>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:34:17
+   |
+34 |     start(sized.with([Ball { at: [0.0; 3], size: 1.0 }; 4], mut out))
+   |                 ^^^^
+   = a kernel changes what lies on the graphics card: make a buffer there, `var out = gpu.buffer(values)`, give it as `mut out`, and read it after the work was sent
+
+error[E0240]: `[Ball; 4]` does not implement `Held<Ball>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:34:17
+   |
+34 |     start(sized.with([Ball { at: [0.0; 3], size: 1.0 }; 4], mut out))
+   |                 ^^^^
+   = a buffer holds the fields in the order they are written: put `@ordered` above `struct Ball`
+
+error[E0200]: expected `Colors<[f32; 2], _>`, found `Colors<[f32; 3], colored_given>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:35:26
+   |
+35 |     paint(corner.with(), colored.with())
+   |                          ^^^^^^^^^^^^^^
+   = the vertex passes on `[f32; 2]`, and the fragment takes `[f32; 3]` as its first parameter: both must be the same type
+
+error[E0200]: expected `Points<_, _>`, found `Colors<[f32; 3], colored_given>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:36:11
+   |
+36 |     paint(colored.with(), corner.with())
+   |           ^^^^^^^^^^^^^^
+   = the `@shader.vertex` comes first, then the `@shader.fragment`
+
+error[E0200]: expected `Colors<_, _>`, found `Points<[f32; 2], corner_given>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:36:27
+   |
+36 |     paint(colored.with(), corner.with())
+   |                           ^^^^^^^^^^^^^
+   = the `@shader.vertex` comes first, then the `@shader.fragment`
+
+error[E0200]: expected `Points<_, _>`, found `Run<doubled_given>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:37:11
+   |
+37 |     paint(doubled.with([1.0f32; 4], mut out), colored.with())
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a pass draws with a `@shader.vertex` and a `@shader.fragment`; a `@shader.kernel` is started with `run` between `gpu.begin().compute()` and `end()`
+
+error[E0240]: `Vec<f32>` does not implement `Kept<f32>`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:37:19
+   |
+37 |     paint(doubled.with([1.0f32; 4], mut out), colored.with())
+   |                   ^^^^
+   = a kernel changes what lies on the graphics card: make a buffer there, `var out = gpu.buffer(values)`, give it as `mut out`, and read it after the work was sent
+
+13 errors; `dream explain E0200` tells more

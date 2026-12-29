@@ -273,6 +273,7 @@ impl<'a> Fcx<'a> {
         owners.sort();
         owners.truncate(3);
         let d = if owners.is_empty() { did_you_mean(d, best.get()) } else { d.note(format!("write {}", owners.join(" or "))) };
+        let d = self.counted(d, name.sym);
         let d = if self.self_ty.is_some() && self.has_member(name.sym) { d.note(format!("write `self.{}`", name.sym)) } else { d };
         self.diags.push(d);
     }

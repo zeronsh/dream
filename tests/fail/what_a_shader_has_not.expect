@@ -1,0 +1,66 @@
+error[E0300]: an interpolated string that is kept allocates, which needs the service `Alloc`
+  --> tests/fail/what_a_shader_has_not.dream:13:16
+   |
+13 |     let text = "run {at.index}"
+   |                ^^^^^^^^^^^^^^^^
+   = a graphics card has no `Alloc`: nothing there makes lists or texts: a buffer that was made before takes what is written, and what is needed only inside of the function is an array of a fixed length, such as `[f32; 16]`
+
+error[E0300]: `told` needs the service `Alloc`, which is not available here
+  --> tests/fail/what_a_shader_has_not.dream:18:41
+   |
+18 | fn helped(at: At, mut out: u32) { out = told(at.index) as u32 }
+   |                                         ^^^^
+   = a graphics card has no `Alloc`: nothing there makes lists or texts: a buffer that was made before takes what is written, and what is needed only inside of the function is an array of a fixed length, such as `[f32; 16]`
+
+error[E0300]: `println` needs the service `Out`, which is not available here
+  --> tests/fail/what_a_shader_has_not.dream:22:9
+   |
+22 |     Out.println("run {at.index}")
+   |         ^^^^^^^
+   = a graphics card has no `Out`: write the number into a buffer, and print it after the card has finished
+
+error[E0300]: `now` needs the service `Clock`, which is not available here
+  --> tests/fail/what_a_shader_has_not.dream:27:46
+   |
+27 | fn timed(at: At, mut out: u32) { out = Clock.now().since(Clock.now()).as_millis() as u32 }
+   |                                              ^^^
+   = a graphics card has no `Clock`: ask for it before, and hand over what it gives
+
+error[E0111]: there is no `index` in scope
+  --> tests/fail/what_a_shader_has_not.dream:30:49
+   |
+30 | fn copied(from: [f32], mut to: f32) { to = from[index] }
+   |                                                 ^^^^^
+   = a kernel learns which run it is from a parameter `at: shader.At`: `at.index`
+
+error[E0111]: there is no `vertex_index` in scope
+  --> tests/fail/what_a_shader_has_not.dream:33:60
+   |
+33 | fn corner(size: f32) -> Placed<f32> { Placed { at: [size * vertex_index as f32; 4], seen: 0.0 } }
+   |                                                            ^^^^^^^^^^^^
+   = a vertex learns its number from a parameter `c: shader.Corner`: `c.vertex`, and `c.instance` for the copy
+
+error[E0200]: expected `usize`, found `At`
+  --> tests/fail/what_a_shader_has_not.dream:36:58
+   |
+36 | fn indexed(at: At, from: [f32], mut to: f32) { to = from[at] }
+   |                                                          ^^
+   = `.index` is the number of this run, a `u32`
+
+error[E0507]: `to[..]` cannot be changed
+  --> tests/fail/what_a_shader_has_not.dream:39:46
+   |
+39 | fn doubled(at: At, from: [f32], to: [f32]) { to[at.index as usize] = from[at.index as usize] * 2.0 }
+   |                                 --           ^^^^^^^^^^^^^^^^^^^^^
+   |                                 |
+   |                                 a plain parameter lends a slice only to be read; declare it `mut to`
+   = try: fn doubled(at: At, from: [f32], mut to: [f32]) { to[at.index as usize] = from[at.index as usize] * 2.0 }
+
+error[E0207]: `*` cannot be applied to `[[f32; 4]; 4]` and `[f32; 3]`
+  --> tests/fail/what_a_shader_has_not.dream:42:81
+   |
+42 | fn turned(at: At, by: [[f32; 4]; 4], from: [[f32; 3]], mut to: [f32; 4]) { to = by * from[at.index as usize] }
+   |                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a matrix of four columns takes four numbers: `[v.x, v.y, v.z, 1.0]` for a place, with `0.0` at the end for a direction
+
+9 errors; `dream explain E0300` tells more

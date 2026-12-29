@@ -2242,6 +2242,114 @@ comptime fn is_slice(t: Type) -> bool {
 
 comptime fn is_ours(t: Type, name: str) -> bool { t.name == name && t.module == "std.shader" }
 
+comptime fn is_number(t: Type) -> bool {
+    match t.text {
+        "f32" | "u32" | "i32" | "[f32; 2]" | "[f32; 3]" | "[f32; 4]" => true
+        _ => false
+    }
+}
+
+comptime fn is_function(t: Type) -> bool {
+    if !t.text.contains("fn(") { return false }
+    let words = ["fn", "once fn", "move fn", "static fn", "mut fn"]
+    words.iter().any(|w| t.text.starts_with("{w}("))
+}
+
+comptime fn unfit(t: Type, depth: usize) -> str? {
+    if is_number(t) { return None }
+    if is_slice(t) {
+        return Some("holds no slices, `{t.text}`: give all values as one slice and where each part begins as a `[u32]`")
+    }
+    if is_function(t) {
+        return Some("holds no functions: number them, keep the number as `u32` and call them in a `match`")
+    }
+    if t.text == "bool" {
+        return Some("holds no `bool`: write `u32`, 0 or 1, and compare it with 0")
+    }
+    if t.name == "Option" && t.args.len > 0 {
+        if unfit(t.args[0], depth + 1) is Some(why) { return Some(why) }
+        return Some("holds no `{t.text}`: write the value, and next to it a `u32` that says whether it is there")
+    }
+    if t.is_enum {
+        return Some("holds no `{t.text}`, an enum: write a `@ordered struct` with the number of the case as `u32` and what the cases carry")
+    }
+    if t.module == "std.string" || t.text == "str" {
+        return Some("holds no text: give what is needed of it as numbers, its bytes as `[u32]`")
+    }
+    if ["Vec", "Box", "Map", "Set", "Shared", "Rc", "Arc"].contains(t.name) &&
+        t.module.starts_with("std.")
+    {
+        return Some("holds nothing that points to other memory, as `{t.text}` does: keep the values in a buffer of their own and their places in it as `u32`")
+    }
+    if !t.is_struct || t.module.starts_with("std.") || depth == 8 { return None }
+    for f in t.fields {
+        if unfit(f.ty, depth + 1) is Some(why) {
+            let head = if depth == 0 { "holds no `{t.name}`, " } else { "holds none " }
+            return Some("{head}because of its `{f.name}`: it {why}")
+        }
+    }
+    None
+}
+
+comptime fn check_named(p: Param, ty: Type)
+    fails MacroError
+{
+    let (name, of) = (p.name, if ty.args.len > 0 { ty.args[0].text } else { "f32" })
+    if is_ours(ty, "At") || is_ours(ty, "Group") {
+        fail wrong(
+            "only the runs of a `@shader.kernel` are counted by `{ty.name}`: a vertex learns its number from `c: shader.Corner`",
+            p.span
+        )
+    }
+    if is_ours(ty, "Corner") {
+        fail wrong(
+            "only a `@shader.vertex` has a `Corner`: a kernel learns which run it is from `i: shader.At`",
+            p.span
+        )
+    }
+    if ty.name == "Texture" && !ty.module.starts_with("std.") {
+        fail wrong(
+            "a function of the graphics card takes a texture as `{name}: shader.Picture`: the `Texture` is given to it in `.with(..)`",
+            p.span
+        )
+    }
+    let is_vec = ty.name == "Vec" && ty.module == "std.vec"
+    if !is_vec && (ty.name != "Buffer" || ty.module.starts_with("std.")) { return }
+    if p.mode is Read {
+        fail wrong(
+            "a function of the graphics card takes what a `{ty.name}` holds as `{name}: [{of}]`: the `{ty.name}` is given to it in `.with(..)`",
+            p.span
+        )
+    }
+    fail wrong(
+        "a kernel changes what a `{ty.name}` holds, it cannot make it longer: take `mut {name}: {of}`, the place of its own run, or `{name}: shader.Scatter<{of}>`, whose `put` says where a value goes",
+        p.span
+    )
+}
+
+comptime fn check_param(p: Param)
+    fails MacroError
+{
+    let ty = p.ty.unwrap()
+    if is_number(ty) { return }
+    match ty.name {
+        "At" | "Group" | "Corner" | "Texture" | "Vec" | "Buffer" => check_named(p, ty)?
+        _ => {}
+    }
+    if is_function(ty) {
+        fail wrong(
+            "a function of the graphics card calls what was compiled with it, so it takes no function: call the function by its name, and write one kernel for each",
+            p.span
+        )
+    }
+    let held = if is_slice(ty) || is_ours(ty, "Scatter") || ty.name == "Atomics" {
+        ty.args[0]
+    } else {
+        ty
+    }
+    if unfit(held, 0) is Some(why) { fail wrong("a buffer of a graphics card {why}", p.span) }
+}
+
 comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     fails MacroError
 {
@@ -2279,6 +2387,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             has: nothing
         }
     }
+    check_param(p)?
     let room = Code.ident("b{number}")
     if p.mode is Move {
         fail wrong("a function of the graphics card cannot take over `{p.name}`", p.span)
@@ -2533,7 +2642,10 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let group = size.text.to_u64() else { fail wrong(how, size.span) }
     if group == 0 || group > 256 { fail wrong(how, size.span) }
     if item.result is Some(r) {
-        fail wrong("a kernel returns nothing: it changes what it takes as `mut`", r.span)
+        fail wrong(
+            "a kernel returns nothing: take `mut out: {r.text}` instead, the place of its own run, and write the result into it",
+            r.span
+        )
     }
     let (thing, given, glue) = names(item)
     let glue_near = Code.ident("{item.name}_near")
@@ -2594,7 +2706,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         quote {
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 let count = $(c.has)
-                $thing.times(count, $(all.join(", ")))
+                Self.times(count, $(all.join(", ")))
             }
         }
     } else {
@@ -2647,16 +2759,16 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                     let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
                     let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
                     if runs_near(near, least, $(Code.int(group as i64))) {
-                        return if card_early($glue_near, "near", $(Code.int(group as i64)), given) { $thing.near } else { $thing.near_otherwise }
+                        return if card_early($glue_near, "near", $(Code.int(group as i64)), given) { Self.near } else { Self.near_otherwise }
                     }
                 }
-                if card_early($glue, "kernel", $(Code.int(group as i64)), given) { $thing.code } else { $thing.otherwise }
+                if card_early($glue, "kernel", $(Code.int(group as i64)), given) { Self.code } else { Self.otherwise }
             }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let picked = $thing.chosen(given_at(mut given))
+                let picked = Self.chosen(given_at(mut given))
                 OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, rows: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
             }
         }
@@ -2720,12 +2832,12 @@ comptime fn painter(args: Tokens, item: Item) -> Item
             fn otherwise() -> OwnShader { $(made(glue, "kernel", group, "code_otherwise", "facts_otherwise")) }
             @inline
             fn chosen(given: usize) -> static fn() -> OwnShader {
-                if card_early($glue, "kernel", $(Code.int(group)), given) { $thing.code } else { $thing.otherwise }
+                if card_early($glue, "kernel", $(Code.int(group)), given) { Self.code } else { Self.otherwise }
             }
             pub fn with$(among(quote { Into: Drawn }, parts))(mut target: Into, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(lent(quote { target }, parts)) {
                 let canvas = canvas_in<Into>(mut target)
                 var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let picked = $thing.chosen(given_at(mut given))
+                let picked = Self.chosen(given_at(mut given))
                 OwnRun { made: picked, group: $(Code.int(wide as i64)), count: canvas.width as usize, rows: (canvas.width.div_ceil($(Code.int(wide as i64))), canvas.height.div_ceil($(Code.int(high as i64)))), places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
             }
         }
@@ -2768,11 +2880,11 @@ pub macro vertex(args: Tokens, item: Item) -> Item
             fn otherwise() -> OwnShader { $(made(glue, "vertex", 1, "code_otherwise", "facts_otherwise")) }
             @inline
             fn chosen(given: usize) -> static fn() -> OwnShader {
-                if card_early($glue, "vertex", 1, given) { $thing.code } else { $thing.otherwise }
+                if card_early($glue, "vertex", 1, given) { Self.code } else { Self.otherwise }
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let picked = $thing.chosen(given_at(mut given))
+                let picked = Self.chosen(given_at(mut given))
                 OwnPoints { made: picked, places: $(places(parts)), given: move given }
             }
         }
@@ -2824,11 +2936,11 @@ pub macro fragment(args: Tokens, item: Item) -> Item
             fn otherwise() -> OwnShader { $(made(glue, "fragment", 1, "code_otherwise", "facts_otherwise")) }
             @inline
             fn chosen(given: usize) -> static fn() -> OwnShader {
-                if card_early($glue, "fragment", 1, given) { $thing.code } else { $thing.otherwise }
+                if card_early($glue, "fragment", 1, given) { Self.code } else { Self.otherwise }
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let picked = $thing.chosen(given_at(mut given))
+                let picked = Self.chosen(given_at(mut given))
                 OwnColors { made: picked, places: $(places(parts)), given: move given }
             }
         }

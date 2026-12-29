@@ -6,5 +6,6 @@ error[E0911]: this function runs on the graphics card, but calculates with `f64`
 5 | fn halves(at: At, mut here: f32, exact: [f64]) {
 6 |     here = (exact[at.index as usize] / 2.0) as f32
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = write `f32`, or calculate it on the processor and hand over the result
 
 1 error; `dream explain E0911` tells more

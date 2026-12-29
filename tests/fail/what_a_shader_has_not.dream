@@ -1,0 +1,44 @@
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+fn told(i: u32) -> usize
+    needs Alloc
+{
+    let text = "run {i}"
+    text.len
+}
+
+@shader.kernel(64)
+fn written(at: At, mut out: u32) {
+    let text = "run {at.index}"
+    out = text.len as u32
+}
+
+@shader.kernel(64)
+fn helped(at: At, mut out: u32) { out = told(at.index) as u32 }
+
+@shader.kernel(64)
+fn printed(at: At, mut out: u32) {
+    Out.println("run {at.index}")
+    out = 1
+}
+
+@shader.kernel(64)
+fn timed(at: At, mut out: u32) { out = Clock.now().since(Clock.now()).as_millis() as u32 }
+
+@shader.kernel(64)
+fn copied(from: [f32], mut to: f32) { to = from[index] }
+
+@shader.vertex
+fn corner(size: f32) -> Placed<f32> { Placed { at: [size * vertex_index as f32; 4], seen: 0.0 } }
+
+@shader.kernel(64)
+fn indexed(at: At, from: [f32], mut to: f32) { to = from[at] }
+
+@shader.kernel(64)
+fn doubled(at: At, from: [f32], to: [f32]) { to[at.index as usize] = from[at.index as usize] * 2.0 }
+
+@shader.kernel(64)
+fn turned(at: At, by: [[f32; 4]; 4], from: [[f32; 3]], mut to: [f32; 4]) { to = by * from[at.index as usize] }
+
+fn main() {}

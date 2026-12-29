@@ -2,6 +2,7 @@ mod arrays;
 mod behind;
 mod boxes;
 mod call;
+mod cards;
 mod capture;
 mod effects;
 mod exhaust;
@@ -770,6 +771,10 @@ impl<'a> Fcx<'a> {
             return;
         }
         let lang = &self.cx.lang;
+        if let Some(why) = self.wrong_shader(w, g) {
+            self.diags.push(d.note(why));
+            return;
+        }
         match (w.kind(), g.kind()) {
             (TyKind::Fn(a), TyKind::Fn(b)) if !Origin::asks_no_more(b.from, a.from) => d = d.note("whoever calls it by the type that is wanted here may give any text: write `from ()` there too"),
             (TyKind::Bool, _) => {

@@ -65,6 +65,10 @@ impl<'a> Fcx<'a> {
             let name = self.show(want);
             let who = by.map_or("this".to_string(), |d| format!("`{}`", self.cx.name(d)));
             let d = Diag::error("E0300", span, format!("{who} needs the service `{name}`, which is not available here"));
+            if let Some(d) = self.without_a_service(d.clone(), &name) {
+                self.diags.push(d);
+                return;
+            }
             let owner = &self.cx.p.defs[self.owner];
             let d = if self.spec {
                 d.note("contracts and ghost functions cannot use services")

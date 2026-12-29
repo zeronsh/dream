@@ -206,7 +206,7 @@ impl Parser<'_> {
             } else {
                 List::EMPTY
             };
-            v.push(Attr { name, args, arguments, applied: false, span: self.spanning(s) });
+            v.push(Attr { name, args, arguments, applied: false, refused: false, span: self.spanning(s) });
         }
         Ok(self.ast.attrs.extend(v))
     }

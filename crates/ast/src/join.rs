@@ -212,7 +212,7 @@ macro_rules! all_structs {
             WhereClause { ty, bounds }
             Ty { kind, span }
             FnTyParam { name, mode, ty, from }
-            Attr { name, args, arguments, applied, span }
+            Attr { name, args, arguments, applied, refused, span }
             Item { kind, name, span, is_pub, attrs, tokens }
             Generics { params, wheres }
             FnDecl { flavor, generics, params, ret, from, needs, fails, fails_from, requires, ensures, body, body_tokens }

@@ -92,7 +92,9 @@ error[E0507]: `xs` cannot be changed
   --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:41:29
    |
 41 | fn q4(xs: [i64]) { part(mut xs)[0] = 1 }
-   |                             ^^
-   = it is a read-only view of something else
+   |       --                    ^^
+   |       |
+   |       a plain parameter lends a slice only to be read; declare it `mut xs`
+   = try: fn q4(mut xs: [i64]) { part(mut xs)[0] = 1 }
 
 10 errors; `dream explain E0502` tells more

@@ -3,6 +3,6 @@ error[E0503]: `line` is passed as `mut` while the same call also gets `line`
    |
 15 |     work.run(blurred.with(mut line, line))
    |                               ^^^^  ---- read by the same call here
-   = copy what the call needs from `line` into a `let` first, or pass separate fields
+   = there is one `line`, and what is changed is read by nobody else: give the call another one to write into, and `swap` the two when the next step begins with the result
 
 1 error; `dream explain E0503` tells more

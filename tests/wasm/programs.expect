@@ -12,6 +12,7 @@ wasi tests/run/a_callback_runs_on_another_thread.dream: threads
 wasi tests/run/a_closure_takes_values_on_another_thread.dream: threads
 wasi tests/run/a_connection_within_almost_a_second.dream: Net
 wasi tests/run/a_crowd_at_one_lock.dream: threads
+wasi tests/run/a_kernel_whose_parameters_are_called_as_it_is.dream: a graphics card
 wasi tests/run/a_limit_of_an_answer_longer_than_the_system_counts.dream: Net
 wasi tests/run/a_locked_file_is_closed.dream: Proc
 wasi tests/run/a_moved_closure_uses_up_a_part_or_the_whole.dream: tasks that move between cores

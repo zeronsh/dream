@@ -1,0 +1,38 @@
+use std.shader
+use std.shader.{At, Colors, Corner, Placed, Points, Run}
+
+struct Ball { at: [f32; 3], size: f32 }
+
+@shader.kernel(64)
+fn doubled(at: At, from: [f32], mut to: f32) { to = from[at.index as usize] * 2.0 }
+
+@shader.kernel(64)
+fn shared(at: At, from: [f32], mut to: [f32]) { to[0] = from[at.index as usize] }
+
+@shader.kernel(64)
+fn sized(at: At, all: [Ball], mut to: f32) { to = all[at.index as usize].size }
+
+@shader.vertex
+fn corner(c: Corner) -> Placed<[f32; 2]> { Placed { at: [c.vertex as f32; 4], seen: [0.0; 2] } }
+
+@shader.fragment
+fn colored(seen: [f32; 3]) -> [f32; 4] { [..seen, 1.0] }
+
+fn start<G>(_: Run<G>) {}
+fn paint<S, G, F>(_: Points<S, G>, _: Colors<S, F>) {}
+
+fn main()
+    needs Alloc
+{
+    var out: Vec<f32> = [0.0; 4]
+    let whole: Vec<u32> = [1; 4]
+    start(corner.with())
+    start(doubled)
+    start(doubled(At { index: 0, count: 1 }, [1.0], mut out[0]))
+    start(doubled.with(whole, mut out))
+    start(shared.with([1.0f32; 4], mut out))
+    start(sized.with([Ball { at: [0.0; 3], size: 1.0 }; 4], mut out))
+    paint(corner.with(), colored.with())
+    paint(colored.with(), corner.with())
+    paint(doubled.with([1.0f32; 4], mut out), colored.with())
+}

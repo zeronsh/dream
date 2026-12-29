@@ -441,6 +441,9 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0201", name.span, format!("the type of this value must be known before `.{}` can be used", name.sym)).note("add a type annotation where the value is introduced"));
             return;
         }
+        if t.as_adt().map_or_else(|| matches!(t.kind(), TyKind::Fn(_)) && self.is_refused_function(name.span), |a| self.was_refused(a.0)) {
+            return;
+        }
         let mut best = Closest::new(name.sym.as_str());
         if let Some((d, _)) = t.as_adt()
             && let Some(a) = self.cx.p.adts.get(&d)
@@ -554,9 +557,21 @@ impl<'a> Fcx<'a> {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
                 None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Fn(_) | TyKind::Tuple(..) | TyKind::Closure(..)) => d.note(format!("`dream api {}` lists what it has", self.name_for_api(t))),
+                None if on_type => match self.functions_of(&heads) {
+                    Some(all) if name.sym.as_str() == "with" && all.contains("`times`") => d.note(format!("how many runs there are does not follow from what it takes: `{}.times(count, ..)`", self.show(t))),
+                    Some(all) => d.note(format!("it has {all}")),
+                    None => d,
+                },
                 None => d,
             },
         });
+    }
+    fn functions_of(&self, heads: &[u64]) -> Option<String> {
+        const MOST: usize = 6;
+        let is_there = |m: &(DefId, DefId)| !self.is_out_of_sight(m.1);
+        let mut all: Vec<String> = self.cx.inherent.iter().filter(|(k, of)| heads.contains(&k.0) && of.iter().any(is_there)).map(|(k, _)| format!("`{}`", k.1)).collect();
+        all.sort();
+        (1..=MOST).contains(&all.len()).then(|| all.join(", "))
     }
     fn unwrapped_after(&self, name: Span) -> Option<Span> {
         let whole = self.cx.sm.text(Span::new(name.lo, self.ast.items.iter().map(|i| i.span).find(|s| s.lo <= name.lo && name.hi <= s.hi)?.hi));

@@ -159,6 +159,7 @@ pub struct Attr {
     pub args: List<ExprId>,
     pub arguments: TokenRange,
     pub applied: bool,
+    pub refused: bool,
     pub span: Span,
 }
 

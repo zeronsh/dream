@@ -206,6 +206,7 @@ impl<'a> Cx<'a> {
     fn refuse(&self, span: Span, r: Refusal) {
         let at = if r.span.is_none() { span } else { self.sources.called(r.span) };
         let d = Diag::error(REFUSED, at, format!("this function runs on the graphics card, but {}", r.message));
+        let d = if let Some(instead) = instead_of(&r.message) { d.note(instead) } else { d };
         self.error_once(if at == span { d } else { d.label(span, "the function for the graphics card") });
     }
 
@@ -641,4 +642,21 @@ impl<'a> Cx<'a> {
         let sig = Sig { params: params.into_iter().map(Param::new).collect(), rets: rets.to_vec(), ..Sig::default() };
         self.inst(InstKey { def: DefId::NONE, part: Part::Import(name, crate::c::kept(sig)), args: &[] }).0
     }
+}
+
+fn instead_of(what: &str) -> Option<&'static str> {
+    const ALL: [(&str, &str); 11] = [
+        ("which calls itself", "write it as a loop; what it has to remember goes into an array of a fixed length, such as `[u32; 32]`"),
+        ("`f64`", "write `f32`, or calculate it on the processor and hand over the result"),
+        ("the address of a function", "call each function by its name, and choose between them with a `match` over a number"),
+        ("chooses between two pictures", "read both and choose between the colors"),
+        ("which part of a picture", "write the number of the part as a constant, one call for each in a `match`"),
+        ("how a picture is read", "write one call for each way, in the two branches of an `if`"),
+        ("which programs change while they run", "hand its value over as a parameter"),
+        ("which holds addresses", "a table of numbers can be read there, a table of texts or of slices cannot: write all values in one array and where each part begins in a second one"),
+        ("fails with an error", "write what went wrong into a buffer, and read it after the card has finished"),
+        ("an address out of memory", "keep the place of a value as a `u32`, and take it out of the slice with that"),
+        ("an address in memory", "keep the place of a value as a `u32`, and take it out of the slice with that"),
+    ];
+    ALL.iter().find(|x| what.contains(x.0)).map(|x| x.1)
 }

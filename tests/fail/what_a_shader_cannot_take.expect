@@ -1,0 +1,79 @@
+error[E0311]: a buffer of a graphics card holds no slices, `[f32]`: give all values as one slice and where each part begins as a `[u32]`
+  --> tests/fail/what_a_shader_cannot_take.dream:13:17
+   |
+13 | fn rows(at: At, all: [[f32]], mut out: f32) { out = all[at.index as usize][0] }
+   |                 ^^^
+
+error[E0311]: a buffer of a graphics card holds no text: give what is needed of it as numbers, its bytes as `[u32]`
+  --> tests/fail/what_a_shader_cannot_take.dream:16:18
+   |
+16 | fn names(at: At, all: [String], mut out: u32) { out = all[at.index as usize].len as u32 }
+   |                  ^^^
+
+error[E0311]: a buffer of a graphics card holds no `Shape`, an enum: write a `@ordered struct` with the number of the case as `u32` and what the cases carry
+  --> tests/fail/what_a_shader_cannot_take.dream:19:19
+   |
+19 | fn shapes(at: At, all: [Shape], mut out: f32) { out = 0.0 }
+   |                   ^^^
+
+error[E0311]: a buffer of a graphics card holds no `bool`: write `u32`, 0 or 1, and compare it with 0
+  --> tests/fail/what_a_shader_cannot_take.dream:22:21
+   |
+22 | fn switches(at: At, all: [bool], mut out: f32) { out = if all[at.index as usize] { 1.0 } else { 0.0 } }
+   |                     ^^^
+
+error[E0311]: a buffer of a graphics card holds no `u32?`: write the value, and next to it a `u32` that says whether it is there
+  --> tests/fail/what_a_shader_cannot_take.dream:25:20
+   |
+25 | fn perhaps(at: At, all: [u32?], mut out: u32) { out = all[at.index as usize] else { 0 } }
+   |                    ^^^
+
+error[E0311]: a buffer of a graphics card holds no `Tree`, because of its `left`: it holds nothing that points to other memory, as `Box<Tree>` does: keep the values in a buffer of their own and their places in it as `u32`
+  --> tests/fail/what_a_shader_cannot_take.dream:28:18
+   |
+28 | fn trees(at: At, tree: Tree, mut out: f32) { out = tree.size }
+   |                  ^^^^
+
+error[E0311]: a buffer of a graphics card holds no `Named`, because of its `name`: it holds no text: give what is needed of it as numbers, its bytes as `[u32]`
+  --> tests/fail/what_a_shader_cannot_take.dream:31:19
+   |
+31 | fn people(at: At, all: [Named], mut out: f32) { out = all[at.index as usize].size }
+   |                   ^^^
+
+error[E0311]: a function of the graphics card calls what was compiled with it, so it takes no function: call the function by its name, and write one kernel for each
+  --> tests/fail/what_a_shader_cannot_take.dream:34:19
+   |
+34 | fn mapped(at: At, by: fn(f32) -> f32, all: [f32], mut out: f32) { out = by(all[at.index as usize]) }
+   |                   ^^
+
+error[E0311]: a function of the graphics card takes what a `Vec` holds as `all: [f32]`: the `Vec` is given to it in `.with(..)`
+  --> tests/fail/what_a_shader_cannot_take.dream:37:17
+   |
+37 | fn read(at: At, all: Vec<f32>, mut out: f32) { out = all[at.index as usize] }
+   |                 ^^^
+
+error[E0311]: a kernel changes what a `Vec` holds, it cannot make it longer: take `mut out: f32`, the place of its own run, or `out: shader.Scatter<f32>`, whose `put` says where a value goes
+  --> tests/fail/what_a_shader_cannot_take.dream:40:34
+   |
+40 | fn grown(at: At, all: [f32], mut out: Vec<f32>) { out.push(all[at.index as usize]) }
+   |                                  ^^^
+
+error[E0311]: a function of the graphics card takes a texture as `skin: shader.Picture`: the `Texture` is given to it in `.with(..)`
+  --> tests/fail/what_a_shader_cannot_take.dream:43:28
+   |
+43 | fn colored(seen: [f32; 2], skin: Texture) -> [f32; 4] { skin.sample(seen) }
+   |                            ^^^^
+
+error[E0311]: only the runs of a `@shader.kernel` are counted by `At`: a vertex learns its number from `c: shader.Corner`
+  --> tests/fail/what_a_shader_cannot_take.dream:46:12
+   |
+46 | fn counted(at: At, size: f32) -> Placed<f32> { Placed { at: [size; 4], seen: 0.0 } }
+   |            ^^
+
+error[E0311]: only a `@shader.vertex` has a `Corner`: a kernel learns which run it is from `i: shader.At`
+  --> tests/fail/what_a_shader_cannot_take.dream:49:11
+   |
+49 | fn turned(c: Corner, mut out: f32) { out = c.vertex as f32 }
+   |           ^
+
+13 errors; `dream explain E0311` tells more

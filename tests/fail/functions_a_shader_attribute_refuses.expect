@@ -22,7 +22,7 @@ error[E0311]: there is no `Out` on a graphics card: a function that runs there n
 15 |     needs Out
    |           ^^^
 
-error[E0311]: a kernel returns nothing: it changes what it takes as `mut`
+error[E0311]: a kernel returns nothing: take `mut out: u32` instead, the place of its own run, and write the result into it
   --> tests/fail/functions_a_shader_attribute_refuses.dream:21:21
    |
 21 | fn gives(at: At) -> u32 { at.index }

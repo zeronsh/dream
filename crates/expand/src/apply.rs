@@ -189,7 +189,10 @@ pub fn silence(ast: &mut Ast, site: Site) {
         Site::Item(i) | Site::Fuzzed(i) => ast.items[i].kind = ItemKind::Error,
         Site::Attributes(i) => {
             let attrs = ast.items[i].attrs;
-            ast.attrs.raw[attrs.start as usize..][..attrs.len as usize].iter_mut().for_each(|a| a.applied = true);
+            ast.attrs.raw[attrs.start as usize..][..attrs.len as usize].iter_mut().for_each(|a| {
+                a.refused |= !a.applied && !is_of_the_language(a.name.sym);
+                a.applied = true;
+            });
         }
         Site::Derive(..) | Site::Sampled(..) => {}
     }
@@ -674,7 +677,11 @@ pub fn attach(ast: &mut Ast, p: Prepared, depth: u32, o: &Options) -> Outcome {
             continue;
         }
         let start = ast.items[item].attrs.start as usize;
-        steps.iter().for_each(|s| ast.attrs.raw[start + s.attribute].applied = true);
+        let refused = failed.contains(&Site::Attributes(item));
+        steps.iter().for_each(|s| {
+            let a = &mut ast.attrs.raw[start + s.attribute];
+            (a.applied, a.refused) = (true, refused);
+        });
     }
     failed.iter().for_each(|s| silence(ast, *s));
     let mut lost_items = failed.iter().any(|s| s.may_make_macros());

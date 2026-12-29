@@ -797,6 +797,7 @@ impl<'a> Fcx<'a> {
                 }
                 _ if compound && let Some(why) = self.why_only_read(left) => d.note(why),
                 _ if let Some(e) = lender => self.told_what_is_lent(d, e),
+                "*" if let Some(why) = self.wrong_sizes(a, b) => d.note(why),
                 _ => d,
             }
         };

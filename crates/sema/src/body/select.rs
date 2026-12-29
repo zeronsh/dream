@@ -386,6 +386,9 @@ impl<'a> Fcx<'a> {
             TyKind::Adt(..) if t.def == self.cx.lang.copy => d.note("a type is copyable when all its parts are"),
             _ if self.cx.p.lang.items.get(&sym::PLAIN) == Some(&t.def) => d.note(resolve::PLAIN_RULE),
             _ if self.cx.p.lang.items.get(&sym::WORDWISE) == Some(&t.def) => d.note(resolve::WORDWISE_RULE),
+            _ if let Some(why) = self.unfit_for_a_buffer(ty, t, args) => d.note(why),
+            _ if let Some(why) = self.implemented_otherwise(ty, TraitRef { def: t.def, args }) => d.note(why),
+            TyKind::Adt(a, _) if self.cx.p.is_std(t.def) && self.cx.p.is_std(a) => d,
             TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),
             _ => d,
         };
