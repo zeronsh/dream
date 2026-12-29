@@ -159,7 +159,7 @@ const MOST_RUNS: usize = 4
 const UNIT: usize = 16
 const BYTES_PER_LOOK: usize = 64
 const LEAST_EVENTS: usize = 32
-const LARGEST_UNCOUNTED: usize = 12
+const LARGEST_UNCOUNTED: usize = 16
 const LEAST_SPARE: usize = 1048576
 const TIMES_PAUSED: u64 = 100
 const NANOS_PER_PAGE: u64 = 500
@@ -4344,10 +4344,10 @@ fn large_at(at: usize) -> Large
     Large { at }
 }
 
-const SIZE_CLASSES: usize = 41
+const SIZE_CLASSES: usize = 73
 const LARGEST_IN_LISTS: usize = 32768
 pub const LARGEST_TO_ADOPT: usize = LARGEST_IN_LISTS - 64
-const LARGE: usize = 41
+const LARGE: usize = 73
 const LARGEST_IN_FIELD: usize = 1048576
 const LONGEST_IN_FIELD: usize = LARGEST_IN_FIELD / PAGE + 1
 const LEAST_FIELD: usize = 524288
@@ -4377,7 +4377,7 @@ impl Copy for Run {}
 @lang("Heap")
 @sealed
 pub struct Heap {
-    lists: [Spare; 41] = [Spare { at: 0 }; 41]
+    lists: [Spare; 73] = [Spare { at: 0 }; 73]
     large: Large = Large { at: 0 }
     fields: Fields = Fields {}
     pages: Arena = Arena {}
@@ -4909,7 +4909,7 @@ impl Join {
         mut self,
         marks: usize,
         gives: bool,
-        mut lists: [Spare; 41],
+        mut lists: [Spare; 73],
         mut runs: [Run; 7]
     ) -> bool {
         if wants_short_waits() && self.unwiped != 0 {
@@ -4954,7 +4954,7 @@ impl Join {
         mut self,
         marks: usize,
         gives: bool,
-        mut lists: [Spare; 41],
+        mut lists: [Spare; 73],
         mut runs: [Run; 7]
     ) -> bool {
         let enough = self.sorted +% blocks_of_a_step()
@@ -4998,7 +4998,7 @@ impl Join {
 }
 
 @noinline
-fn put_back(mut lists: [Spare; 41], mut runs: [Run; 7], class: usize, from: usize, bytes: usize) {
+fn put_back(mut lists: [Spare; 73], mut runs: [Run; 7], class: usize, from: usize, bytes: usize) {
     if class < SIZE_CLASSES {
         place_at<Spare>(from).store(lists[class])
         lists[class] = list_at(from)
@@ -5067,8 +5067,8 @@ fn classes_of_small() -> [u8; 65] {
 
 fn class_between(bytes: usize) -> usize {
     let last = bytes - 1
-    let shift = usize.BITS as usize - 3 - (last | 64).leading_zeros() as usize
-    (shift - 4) * 4 + (last >> shift as u32) + 1
+    let shift = usize.BITS as usize - 4 - (last | 128).leading_zeros() as usize
+    (shift - 4) * 8 + (last >> shift as u32) + 1
 }
 
 @inline
@@ -5088,10 +5088,10 @@ fn longer_class(size: usize, align: usize) -> usize {
 
 @inline
 fn class_size(class: usize) -> usize {
-    if class <= 8 { return class * 16 }
-    let step = (class - 9) / 4
-    let quarter = (class - 9) % 4
-    (128 << step) + (quarter + 1) * (32 << step)
+    if class <= 16 { return class * 16 }
+    let step = (class - 17) / 8
+    let eighth = (class - 17) % 8
+    (256 << step) + (eighth + 1) * (32 << step)
 }
 
 @inline
@@ -5105,9 +5105,9 @@ fn kind_of_run(bytes: usize) -> usize
 fn class_within(bytes: usize) -> usize
     ensures result < SIZE_CLASSES
 {
-    if bytes < 128 { return bytes / 16 }
+    if bytes < 256 { return bytes / 16 }
     let top = usize.BITS as usize - 1 - bytes.leading_zeros() as usize
-    min(8 + (top - 7) * 4 + (bytes >> (top - 2) & 3), SIZE_CLASSES - 1)
+    min(16 + (top - 8) * 8 + (bytes >> (top - 3) & 7), SIZE_CLASSES - 1)
 }
 
 @cold
@@ -5720,7 +5720,7 @@ impl Release for Heap {
             if self.joins != 0 { self.end_join() }
         }
         self.pages.reset()
-        self.lists = [Spare { at: 0 }; 41]
+        self.lists = [Spare { at: 0 }; 73]
         self.came_back = 0
         if !for_size() {
             self.runs = [Run { from: 0, to: 0 }; 7]
@@ -5987,6 +5987,7 @@ test "size classes grow tightly" {
         expect class < SIZE_CLASSES
         expect class_size(class) >= size
         expect class_size(class - 1) < size
+        expect class_size(class) - size < max(16, size / 8 + 1)
         for align in [16usize, 32, 64] {
             let wider = size_class(size, align)
             expect class_size(wider) >= size && (align == 16 || class_size(wider) % align == 0)

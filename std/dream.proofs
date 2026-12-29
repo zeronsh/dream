@@ -21,36 +21,36 @@ std.alloc.SharedArena.keep_rest AIJTx59uEgIBMQABAAAAAAEBAQEBAQEBAw
 std.alloc.SharedArena.keep_rest 32 AILZMZWvEgIBMQABAAAAAAEBAQEBAQEBAw
 std.alloc.SharedArena.refill AIKIc-VjGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
 std.alloc.SharedArena.refill 32 AIKIg3elGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
-std.alloc.a heap gives back what lies free after a peak, and only that AIJ6zToUJAoDAQuEAgMBAAABCRUJSQQBCRUBAQEBAQABAQEAAAEBAQUDAQ
-std.alloc.a heap gives back what lies free after a peak, and only that 32 AIJKzCsPJAoDAQ_0KAMBAAABCRUJSQQBCRUBAQEBAQABAQEBAQEBAQUDAQ
-std.alloc.a heap gives the memory of blocks of old sizes to new ones AIKzaIxnGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
-std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AILs-Ge6GwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
-std.alloc.a heap joins its free blocks in parts while the program goes on AIIiYyL5Pw8DARAIYAMBAAlJDyAJCUQPMQMJBAwBAAkEAwEGAhE5jAMBAQEBAQEBBQEDAQEFAwcBAQEBAAUBBQEBBwEBAQ
-std.alloc.a heap joins its free blocks in parts while the program goes on 32 AII63JwMQQ8DARJogAEDAQAJSQ8gCQs0AQ8xAwkEDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBAQUDBwEBAQEABQEFAQEHAQEB
-std.alloc.a list that was alone and outgrew its field grows in one place the next time AILpZnAnFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
-std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIJrDMoDFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
+std.alloc.a heap gives back what lies free after a peak, and only that AIIDmg5CJAoDAQuEAgMBAAABCRUJSQQBCRUBAQEBAQABAQEAAAEBAQUDAQ
+std.alloc.a heap gives back what lies free after a peak, and only that 32 AII1cQQEJAoDAQ_0KAMBAAABCRUJSQQBCRUBAQEBAQABAQEBAQEBAQUDAQ
+std.alloc.a heap gives the memory of blocks of old sizes to new ones AILBe15VGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
+std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AIIJHVqaGwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on AILC-WI6Pw8DARAIYAMBAAlJDyAJCUQPMQMJBAwBAAkEAwEGAhE5jAMBAQEBAQEBBQEDAQEFAwcBAQEBAAUBBQEBBwEBAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on 32 AIKWtvFpQQ8DARJogAEDAQAJSQ8gCQs0AQ8xAwkEDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBAQUDBwEBAQEABQEFAQEHAQEB
+std.alloc.a list that was alone and outgrew its field grows in one place the next time AILPcj-JFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
+std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIJGzb7fFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
 std.alloc.a shared arena uses again what died, whoever freed it AIL3IRD_KQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
 std.alloc.a shared arena uses again what died, whoever freed it 32 AII0nLTpKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
 std.alloc.blocks never overlap, whatever is freed between marks AIIfwqxiGwMQCAAvAAQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
 std.alloc.blocks never overlap, whatever is freed between marks 32 AIJf_VqhGwMQCAAxAPQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
-std.alloc.blocks of a natural size take little more memory than themselves AIJMjWx8DQMDAQYaAwEBAQEBAQM
+std.alloc.blocks of a natural size take little more memory than themselves AIKhVXZ2DQMDAQYaAwEBAQEBAQM
 std.alloc.blocks of any size live on whatever is freed and grown between marks AIL9gD2MJgQDASkAAQAAOAMBAwEBAQEBAQEBAQEBAQEBBwEFAQEDBwEBAQEB
 std.alloc.blocks of any size live on whatever is freed and grown between marks 32 AIJZJ8F7JwQDAS0APQAAgAMDAQMBAQEBAQEBAQEBAQEBAQcBBQEBAwcBAQEBAQ
 std.alloc.blocks_beside_zeros AILJd139FQQeFaiKBxFAwgMBC9EAAwEBAwEBBA
 std.alloc.blocks_beside_zeros 32 AIJRABXgFwQi1YOqeAATQAsDAwEL0QADAQEDAQEE
-std.alloc.class_between AILDE9cSBgABAQEHAQ
-std.alloc.class_between 32 AIJsqPmGBgABAQEHAQ
-std.alloc.class_size 32 AIIWh8NKBQABBwUB
+std.alloc.class_between AIJ8X5SZBgABAQEHAQ
+std.alloc.class_between 32 AIJ61STkBgABAQEHAQ
+std.alloc.class_size 32 AILFSxmIBQABBwUB
 std.alloc.count_fields AILepMz3GwMhEAQAKDFVACgAAAAXEAADAwEBAQMBAQEAAQ
 std.alloc.count_fields 32 AILXAq0vGwMhEEQAKDFV-AEKCgAXEAADAwEBAQMBAQEAAA
 std.alloc.exercise_sweeps AILGF1R3FAQQCAAYCGAWF0ogAgMBAQEBAQEB
 std.alloc.exercise_sweeps 32 AILd61z1FwQSaAAAGmiAWQAb6gUiAAMBAQEBAQEB
-std.alloc.free_in AIKUeTVvFwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
-std.alloc.free_in 32 AII8aMr5FwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
+std.alloc.free_in AIJbmVZ8FwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
+std.alloc.free_in 32 AILU-Xq7FwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
 std.alloc.open_spans 32 AIIlmAACEwMWcAAAGeEAAAYCAQEBAQMBBwE
 std.alloc.room_of_class 32 AILZFi12BwABBQUNAQE
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones AILSGiMZHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AIJJT4GQHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones AIJAfR-BHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AILXVUxRHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
 std.alloc.what an arena took back to a mark is filled, and not handed out at once 32 AIKDGsYXEQIxAEAAAAAAMQBA_z8AAAEB
 std.bare.offered_by_tree AIIwM8ZcOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQUBAQEBAQUBAQE
 std.bare.offered_by_tree 32 AILXuLuLOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQMBAQEBAQUBAQEBAQUBAQE
