@@ -438,8 +438,8 @@ impl Gen<'_> {
         let (half, count) = (ty.scalar().vec(to), (ty.lanes() / to) as usize);
         let Def::Inst(i, _) = self.f.values[x].def else { unreachable!() };
         match self.f.insts[i].op {
-            Inst::Splat(_, s) if self.body.contains(&i) => vec![self.ins(Inst::Splat(half, s)); count],
-            Inst::Splat(_, s) => vec![self.hoisted(|g| g.ins(Inst::Splat(half, s))); count],
+            Inst::Splat(_, s) if self.pre.contains(&i) => vec![self.hoisted(|g| g.ins(Inst::Splat(half, s))); count],
+            Inst::Splat(_, s) => vec![self.ins(Inst::Splat(half, s)); count],
             Inst::Vconst(_, c) => {
                 let bytes = self.f.consts[c].clone();
                 bytes.chunks(half.bytes() as usize).map(|b| self.hoisted(|g| g.emit(|e| e.vconst(half, b.to_vec())))).collect()

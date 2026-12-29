@@ -1,0 +1,32 @@
+func @main(v0: ptr nonnull deref 512 align 32) export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 4
+  v4 = iconst.i32 0
+  v5 = iconst.i16 0
+  v6 = iconst.i16 50
+  v7 = iconst.i16 7
+  v8 = load.i64 v0 + 8 align 8
+  v9 = shl v8, v3
+  v10 = cmp.ne v9, v1
+  br v10, b1(v1, v4), b2(v4)
+b1(v11: i64, v12: i32):
+  v13 = load.i16 v0 + 0 align 2
+  v14 = cmp.ult v13, v6
+  check.assert v14
+  v15 = cmp.ne v13, v5
+  v16 = load.i16 v0 + 16 align 2
+  v17 = cmp.ne v16, v5
+  v18 = zext.i32 v17
+  v19 = select v15, v18, v4
+  v20 = add v12, v19
+  v21 = addr v0 + v11 * 2 + 256
+  store v7, v21 + 0 align 2
+  v22 = add v11, v2
+  v23 = cmp.ult v22, v9
+  br v23, b1(v22, v20), b2(v20)
+b2(v24: i32):
+  store v24, v0 + 32 align 4
+  ret
+}
