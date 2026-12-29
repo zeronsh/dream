@@ -82,6 +82,43 @@ def train(compiler, profiles):
             list(pool.map(compile_both_ways, enumerate(sorted(programs))))
 
 
+def of_small_builds(compiler, profiles):
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        subprocess.run([compiler, "new", "hello"], cwd=scratch, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        hello = scratch / "hello"
+        main = hello / "src" / "main.dream"
+        text = main.read_text()
+        out = scratch / "out"
+        jobs = [(["build", "--debug"], text), (["build", "--debug"], text), (["build", "--debug"], text.replace("Hello", "Hi")), (["build", "--debug"], text + "fn other(x: u64) -> u64 { x / 2 }\n"), (["check"], text), (["check"], text.replace("Hello", "Hi"))]
+        jobs += [(["build", mode, "--no-cache", ROOT / "examples" / f"{name}.dream", "-o", out], text) for mode in ("--debug", "--release") for name in TRIED]
+        found = []
+        for k, (command, now) in enumerate(jobs):
+            main.write_text(now)
+            where = profiles / f"small{k}"
+            env = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "XDG_CACHE_HOME": str(scratch / "cache"), "LLVM_PROFILE_FILE": str(where / "%p.profraw")}
+            subprocess.run([compiler, *command], cwd=hello, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            found.append(where)
+        return found
+
+
+def executed(profile):
+    text = subprocess.run([profdata(), "show", "--all-functions", profile], check=True, capture_output=True, text=True).stdout
+    return {name.split(";")[-1] for name in re.findall(r"^  (\S+):\n(?:    .*\n)*?    Block counts: \[.*[1-9].*\]$", text, re.M)}
+
+
+def places(small, everything):
+    seen = {}
+    for k, where in enumerate(small):
+        subprocess.run([profdata(), "merge", "-o", TARGET / f"small{k}.profdata", where], check=True)
+        for name in executed(TARGET / f"small{k}.profdata"):
+            seen[name] = seen.get(name, 0) + 1
+    often = sorted(seen, key=lambda name: (-seen[name], name))
+    order = TARGET / "order.txt"
+    order.write_text("".join(f"{name}\n" for name in [*often, *sorted(executed(everything) - seen.keys())]))
+    return [f"-Clink-arg=-Wl,--symbol-ordering-file={order}", "-Clink-arg=-Wl,--no-warn-symbol-ordering"]
+
+
 def tried(compiler):
     compiler = Path(compiler).resolve()
     ending = ".exe" if os.name == "nt" else ""
@@ -111,11 +148,19 @@ def tried(compiler):
     print(f"tried: hi, hello and {len(TRIED)} examples run as they should in debug, --release and --small", file=sys.stderr)
 
 
-def merged(host, profiles):
-    merge = os.environ.get("LLVM_PROFDATA") or Path(rustc("--print", "sysroot")) / "lib" / "rustlib" / host / "bin" / "llvm-profdata"
+def this_host():
+    return next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
+
+
+def profdata():
+    merge = os.environ.get("LLVM_PROFDATA") or Path(rustc("--print", "sysroot")) / "lib" / "rustlib" / this_host() / "bin" / "llvm-profdata"
     if not Path(merge).exists():
         sys.exit("the toolchain has no llvm-profdata: rustup component add llvm-tools, or name one in LLVM_PROFDATA")
-    subprocess.run([merge, "merge", "-o", TARGET / "all.profdata", profiles], check=True)
+    return merge
+
+
+def merged(*profiles):
+    subprocess.run([profdata(), "merge", "-o", TARGET / "all.profdata", *profiles], check=True)
     return TARGET / "all.profdata"
 
 
@@ -143,17 +188,22 @@ def main():
     if a.mode == "train":
         a.profiles.mkdir(parents=True, exist_ok=True)
         return train(a.compiler.resolve(), a.profiles.resolve())
-    host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
+    host = this_host()
     windows = "x86_64-pc-windows-gnu"
     if a.mode == "measure":
         return print(build(windows, TARGET / "measured", "-Cprofile-generate=profiles", *for_windows(a.sources.resolve())))
     if a.mode == "use":
-        return print(build(windows, TARGET, f"-Cprofile-use={merged(host, a.profiles)}"))
+        return print(build(windows, TARGET, f"-Cprofile-use={merged(a.profiles)}"))
     profiles = TARGET / "profiles"
     shutil.rmtree(profiles, ignore_errors=True)
     profiles.mkdir(parents=True)
-    train(build(host, TARGET / "measured", f"-Cprofile-generate={profiles}"), profiles)
-    compiler = build(host, TARGET, f"-Cprofile-use={merged(host, profiles)}")
+    measuring = build(host, TARGET / "measured", f"-Cprofile-generate={profiles}")
+    train(measuring, profiles)
+    shutil.rmtree(TARGET / "small", ignore_errors=True)
+    small = of_small_builds(measuring, TARGET / "small")
+    everything = merged(profiles, *small)
+    order = places(small, everything) if host == "x86_64-unknown-linux-gnu" else []
+    compiler = build(host, TARGET, f"-Cprofile-use={everything}", *order)
     tried(compiler)
     print(compiler)
 
