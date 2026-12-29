@@ -36,6 +36,11 @@ struct Scalar {
     ty: Type,
     read: bool,
 }
+impl Scalar {
+    fn is_like(&self, x: &Scalar) -> bool {
+        (self.slot, self.lo, self.ty) == (x.slot, x.lo, x.ty)
+    }
+}
 #[derive(Clone, Copy)]
 struct Transfer {
     dst: Option<(Slot, u32)>,
@@ -270,13 +275,13 @@ impl Promoter<'_> {
         }
     }
 
-    fn words_around(&self, a: &Scalar) -> Option<[Scalar; 2]> {
+    fn words_around(&self, a: &Scalar, halved: &[Scalar]) -> Option<[Scalar; 2]> {
         let (lo, hi) = (a.lo, a.lo + a.ty.bytes());
         let info = &self.slots[a.slot.0 as usize];
         if info.blocked || info.bulk || !info.kept.is_empty() || !a.ty.is_int() || a.ty.is_vector() || hi - lo > 8 {
             return None;
         }
-        let near = || self.scalars.iter().filter(|x| x.slot == a.slot && x.lo < hi && x.lo + x.ty.bytes() > lo);
+        let near = || self.scalars.iter().filter(|x| x.slot == a.slot && x.lo < hi && x.lo + x.ty.bytes() > lo && !halved.iter().any(|h| h.is_like(x)));
         let whole = |x: &&Scalar| x.ty.is_int() && !x.ty.is_vector() && matches!(x.ty.bytes(), 4 | 8);
         let second = near().filter(whole).find(|x| x.lo > lo && x.lo + x.ty.bytes() >= hi)?;
         let first = near().filter(whole).find(|x| x.lo <= lo && x.lo + x.ty.bytes() == second.lo)?;
@@ -287,23 +292,38 @@ impl Promoter<'_> {
 
     fn halve_loads_across_words(&mut self) -> bool {
         let cfg = self.cfg;
-        let mut halved = vec![];
+        let mut reads = vec![];
         for &b in &cfg.rpo {
-            for k in 0..self.f.blocks[b].insts.len() {
-                let i = self.f.blocks[b].insts[k];
+            for &i in &self.f.blocks[b].insts {
                 let Inst::Load(ty, p, off, m) = self.f.insts[i].op else { continue };
                 let Origin::At(slot, o) = self.at(p) else { continue };
                 let at = o + off as i64;
                 if at < 0 || at + ty.bytes() as i64 > self.f.slots[slot].size as i64 {
                     continue;
                 }
-                let read = Scalar { slot, lo: at as u32, ty, read: true };
-                if let Some(words) = self.words_around(&read) {
-                    halved.push((b, i, p, off, m, read, words));
-                }
+                reads.push((b, i, p, off, m, Scalar { slot, lo: at as u32, ty, read: true }));
             }
         }
-        for (b, i, p, off, m, read, [first, second]) in halved.iter().copied() {
+        let mut order: Vec<Scalar> = vec![];
+        for r in &reads {
+            if !order.iter().any(|o| o.is_like(&r.5)) {
+                order.push(r.5);
+            }
+        }
+        order.sort_by_key(|r| r.lo / 8 == (r.lo + r.ty.bytes() - 1) / 8);
+        let (mut halved, mut words): (Vec<Scalar>, Vec<[Scalar; 2]>) = (vec![], vec![]);
+        for r in order {
+            if words.iter().flatten().any(|w| w.is_like(&r)) {
+                continue;
+            }
+            if let Some(two) = self.words_around(&r, &halved) {
+                halved.push(r);
+                words.push(two);
+            }
+        }
+        for (b, i, p, off, m, read) in reads {
+            let Some(k) = halved.iter().position(|h| h.is_like(&read)) else { continue };
+            let [first, second] = words[k];
             let mut e = Emitter::new(self.f);
             e.span = e.f.spans[i];
             let mut half = |w: Scalar, by: i32| {
@@ -328,7 +348,7 @@ impl Promoter<'_> {
             self.f.blocks[b].insts.splice(at..at, made);
         }
         self.origin.resize(self.f.values.len(), Origin::Other);
-        self.scalars.retain(|a| !halved.iter().any(|h| (h.5.slot, h.5.lo, h.5.ty) == (a.slot, a.lo, a.ty)));
+        self.scalars.retain(|a| !halved.iter().any(|h| h.is_like(a)));
         !halved.is_empty()
     }
 

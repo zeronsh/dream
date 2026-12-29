@@ -517,7 +517,8 @@ def main():
     if len(sys.argv) < 3:
         sys.exit("usage: handed_over.py FIRST_SEED COUNT [WAYS_FOR_EACH]")
     first, count = int(sys.argv[1]), int(sys.argv[2])
-    each, known = int(sys.argv[3]) if len(sys.argv) > 3 else 3, ways()
+    known = ways()
+    each = int(sys.argv[3]) if len(sys.argv) > 3 else len(known)
     chosen = lambda seed: known if each >= len(known) else [known[(seed * each + i) % len(known)] for i in range(each)]
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("DREAM_FUZZ_JOBS") or os.cpu_count())) as pool:
         wrong = [x for x in pool.map(lambda seed: one(seed, chosen(seed)), range(first, first + count)) if x[1]]
