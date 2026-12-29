@@ -219,7 +219,8 @@ def look_at(name, chosen):
             wrong = [int(i) for i, n in done.items() if n != "0"]
         else:
             is_whole = re.search(r"\d+ passed", said) and "signal" not in said and code in (0, 1)
-            failed = {int(m[2]): m[1] for m in re.finditer(r"(?s)(.*?)^FAILED m(\d+)$", said, re.M)}
+            before, behind = r"(?sm)(?P<said>.*?)^FAILED m(?P<n>\d+)$", r"(?sm)^FAILED m(?P<n>\d+)$(?P<said>.*?)(?=^FAILED m|^\d+ passed|\Z)"
+            failed = {int(m["n"]): m["said"] for m in re.finditer(before if engine == "--interp" else behind, said)}
             kept.update(i for i, part in failed.items() if "never given back" in part and "expect" not in part)
             wrong = [i for i in failed if i not in kept]
             is_whole = is_whole and (code == 0) == (not failed)
