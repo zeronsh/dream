@@ -47,7 +47,9 @@ impl Alloc for Exact {
 
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         self.knows(p.address(), size)
-        for i in 0..size { p.add(i).store(0xee) }
+        let words = if p.address() % 8 == 0 { size / 8 } else { 0 }
+        for i in 0..words { p.cast<u64>().add(i).store(0xeeeeeeeeeeeeeeee) }
+        for i in words * 8..size { p.add(i).store(0xee) }
     }
 
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
@@ -67,7 +69,7 @@ fn within(room: ptr<u8>) -> Exact {
     Exact { from: room.address(), at: room.address(), to: room.address() + ROOM }
 }
 
-const ROOM: usize = 1 << 22
+const ROOM: usize = 1 << 25
 
 struct Three { a: u8, b: u8, c: u8 }
 impl Copy for Three {}
