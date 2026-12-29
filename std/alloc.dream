@@ -8721,8 +8721,18 @@ test "a chunk that lies in two mappings grows too" {
     unmap_memory(moved, 8 * LARGE_PAGE)
 }
 
+fn only_claims_to_fill_pages() -> bool {
+    const FILLS: usize = 23
+    let place = map_plain(PAGE)
+    let claims = sys.linux(28, place, PAGE, FILLS, 0, 0, 0) == 0
+    let is_there = sys.pages_there(place, PAGE) == 1
+    unmap_memory(place, PAGE)
+    claims && !is_there
+}
+
 test "what is prepared is used before memory that others left" {
     if !is_only_reserved() || closes_what_ended() || on_windows() || on_bsd() { return }
+    if only_claims_to_fill_pages() { return }
     empty_cache()
     let left = map_memory(2 * LARGE_PAGE)
     give_chunk(left, 2 * LARGE_PAGE)
@@ -8740,7 +8750,9 @@ test "what is prepared is there before it is used" {
     var v: Vec<u8> = Vec.with_capacity(3 * LARGE_PAGE)
     let from = (slice_ptr(v[..]).address() +% PAGE - 1) & ~(PAGE - 1)
     let is_seen = is_only_reserved() && !closes_what_ended() && !on_windows() && !on_bsd()
-    if is_seen { expect sys.pages_there(from, LARGE_PAGE) == LARGE_PAGE / PAGE }
+    if is_seen && !only_claims_to_fill_pages() {
+        expect sys.pages_there(from, LARGE_PAGE) == LARGE_PAGE / PAGE
+    }
     expect v.capacity() == 3 * LARGE_PAGE
     v.free()
 }
