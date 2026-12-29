@@ -1,0 +1,114 @@
+@trusted
+
+use gpu.{Mesh, Surface}
+use gpu.vulkan.{Buffer, Format, Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Picture, Placed, Scatter}
+use by_hand.made_by_hand
+
+const ROUNDS: usize = 1000
+const FIRST: usize = 200
+const KINDS: usize = 32
+
+foreign "stand_in"
+    needs Foreign
+{
+    fn a_window() -> usize
+    fn living(kind: usize) -> usize
+}
+
+@shader.kernel(64)
+fn added(mut here: u32, by: u32) { here = here *% 3 +% by }
+
+@shader.kernel(64)
+fn copied(at: At, from: [u32], out: Scatter<u32>) { out.put(at.index, from[at.index]) }
+
+@shader.vertex
+fn corner(c: Corner, at: [f32; 2]) -> Placed<[f32; 2]> {
+    let to = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32]
+    Placed { at: [at.x + to.x, at.y + to.y, 0.5, 1.0], seen: to }
+}
+
+@shader.fragment
+fn shown(seen: [f32; 2], skin: Picture) -> [f32; 4] { skin.sample_nearest(seen) }
+
+@shader.fragment
+fn plain(seen: [f32; 2]) -> [f32; 4] { [seen.x, seen.y, 0.0, 1.0] }
+
+fn nobody(_at: usize) {}
+
+fn things(gpu: Gpu, round: usize)
+    needs Foreign, Out, Alloc
+{
+    let count = 16 + round * 37 % 5000
+    let items: Vec<u32> = [round as u32; count]
+    let from = gpu.buffer(items)
+    var into = gpu.zeros<u32>(count)
+    let draws = gpu.draws([Mesh { first: 0, count: 3 }])
+    gpu.write(mut into, [1, 2, 3], 1)
+    gpu.run(copied.times(count, from, mut into))
+    gpu.run(added.with(mut into, 7))
+    var got: Vec<u32> = [0; count]
+    if round % 3 == 0 { gpu.read(into, mut got) }
+    for format in [
+        Format.Color, Format.Coverage, Format.Wide, Format.Deep, Format.Exact, Format.Number
+    ] {
+        let on = gpu.texture(4 + round % 9, 4, format)
+        if format == Deep {
+            gpu.begin().draw_depth(on).end().send()
+        } else if format == Color {
+            on.write(0, 0, 2, 2, [round as u8; 16])
+            let other = gpu.texture(8, 8, Color, painted: true)
+            gpu.draw(other, corner.with([0.0, 0.0]), shown.with(on), 4)
+            if round % 5 == 0 { _ = gpu.read_texture(other) }
+            other.close()
+        }
+        on.close()
+    }
+    let kept = gpu.begin().compute()
+    let other = gpu.begin().compute()
+    other.end().send()
+    kept.end().send()
+    draws.close()
+    into.close()
+    from.close()
+    made_by_hand(gpu, corner.code(), plain.code(), added.code())
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    let layer = gpu.layer(Surface.of(a_window(), nobody))
+    let skin = gpu.texture(4, 4)
+    skin.write(0, 0, 4, 4, [9; 64])
+    var (first, most, shown_ones) = ([0usize; KINDS], [0usize; KINDS], 0)
+    for round in 0..ROUNDS {
+        things(gpu, round)
+        if layer.next(100 + round % 700, 80 + round * 3 % 500, 2.0) is Some(picture) {
+            var pass = gpu.begin().draw_picture(picture, Some([0.0, 0.0, 0.0, 1.0]))
+            pass.paint(corner.with([0.5, 0.5]), shown.with(skin), 4, shape: Strip)
+            pass.end().show(move picture)
+            shown_ones += 1
+        }
+        if round % 50 == 0 {
+            let more = gpu.layer(Surface.of(a_window(), nobody))
+            more.close()
+        }
+        for kind in 0..KINDS {
+            let now = living(kind)
+            if round < FIRST { first[kind] = max(first[kind], now) }
+            most[kind] = max(most[kind], now)
+        }
+    }
+    for kind in 0..KINDS {
+        if most[kind] > first[kind] {
+            Out.println("kind {kind}: {first[kind]} in the first rounds, then {most[kind]}")
+        }
+    }
+    skin.close()
+    layer.close()
+    gpu.close()
+    Out.println("{shown_ones} of {ROUNDS} pictures shown")
+}

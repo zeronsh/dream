@@ -1,0 +1,18 @@
+@trusted
+
+use gpu.direct.Gpu
+use std.c.Foreign
+use std.shader.Shader
+
+pub fn made_by_hand(gpu: Gpu, points: Shader, colors: Shader, run: Shader)
+    needs Foreign, Out, Alloc
+{
+    match try gpu.pipeline_of(points.words(), colors.words()) {
+        Ok(made) => made.close()
+        Err(why) => Out.println("{why}")
+    }
+    match try gpu.kernel_of(run.words()) {
+        Ok(made) => made.close()
+        Err(why) => Out.println("{why}")
+    }
+}

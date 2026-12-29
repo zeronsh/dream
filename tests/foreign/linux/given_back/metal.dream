@@ -1,0 +1,23 @@
+@trusted
+
+use gpu.metal.{Gpu, Plan}
+use std.c.Foreign
+use std.shader.Shader
+
+const TEXT: str =
+    r"vertex float4 corner() { return 0; } fragment float4 paint() { return 0; } kernel void work() {}"
+
+pub fn made_by_hand(gpu: Gpu, _points: Shader, _colors: Shader, _run: Shader)
+    needs Foreign, Out, Alloc
+{
+    let Ok(shaders) = try gpu.shaders(TEXT) else { return Out.println("no shaders") }
+    match try gpu.pipeline(shaders, Plan { vertex: "corner", fragment: "paint" }) {
+        Ok(made) => made.close()
+        Err(why) => Out.println("{why}")
+    }
+    match try gpu.kernel(shaders, "work") {
+        Ok(made) => made.close()
+        Err(why) => Out.println("{why}")
+    }
+    shaders.close()
+}

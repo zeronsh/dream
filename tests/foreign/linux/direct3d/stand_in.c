@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <unistd.h>
 typedef uint64_t u64; typedef uint32_t u32; typedef size_t N;
-enum { DEVICE, QUEUE, ALLOCATOR, LIST, FENCE, HEAP, RESOURCE, ROOT, PIPE, BLOB, FACTORY, ADAPTER, SIGNATURE, KINDS };
+enum { DEVICE, QUEUE, ALLOCATOR, LIST, FENCE, HEAP, RESOURCE, ROOT, PIPE, BLOB, FACTORY, ADAPTER, SIGNATURE, CHAIN, HANDLE, KINDS };
 enum { VALUES = 2, TYPED = 3, RAW = 4, ROWS = 5, W_TYPED = 6, W_RAW = 7, W_ROWS = 8 };
 enum { FOR_TARGET = 4, FOR_WORK = 8, DEEP_WRITES = 16, DEEP_READS = 32, SEEN = 0xc0, TOLD = 0x200, INTO = 0x400, OUT_OF = 0x800 };
 typedef struct Obj Obj;
@@ -22,7 +22,7 @@ struct Obj {
   Obj *work_root, *draw_root, *pipe; u64 place[2][64]; u32 words[2][64][4]; bool has[2][64]; Obj *into[9]; u64 look[4]; u64 mesh[4], more[4];
   u64 done;
 };
-typedef struct Sent { Order *first; Obj **held; N holds; Obj *from; u64 fence; bool is_list, starts; Obj *list; struct Sent *next; } Sent;
+typedef struct Sent { Obj *shown; Order *first; Obj **held; N holds; Obj *from; u64 fence; bool is_list, starts; Obj *list; struct Sent *next; } Sent;
 static Sent *sent, **last_sent = &sent; static Obj *all[1 << 16]; static N everything; static Obj *the_fence; static void *tables[KINDS][64];
 #define FAIL(...) do { fprintf(stderr, "direct3d: " __VA_ARGS__); fputc('\n', stderr); abort(); } while (0)
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0xff51afd7ed558ccdull; return h ^ h >> 32; }
@@ -33,6 +33,7 @@ static Obj *obj(int kind) { alive[kind]++; Obj *o = calloc(1, sizeof *o); o->run
 static Obj *lies_at(u64 at) { for (N i = everything; i-- > 0;) if (at >= (u64)all[i]->at && at < (u64)all[i]->at + all[i]->len) return all[i]; FAIL("nothing lies at %lx", (long)at); }
 static u32 drop(Obj *o) {
   if (--o->refs > 0) return (u32)o->refs;
+  if (o->kind == CHAIN) for (int i = 0; i < 3; i++) if (o->into[i]) { if (o->into[i]->refs != 1) FAIL("a window is closed while a picture of it is held"); drop(o->into[i]); }
   if (o->waits) FAIL("a thing of kind %d is dropped while the card uses it", o->kind);
   if (o->kind == RESOURCE && o->at) { for (N i = 0; i < everything; i++) if (all[i] == o) { all[i] = all[--everything]; break; } memset(o->at, 0xdd, o->len); free(o->at); }
   if (o->kind == HEAP) free(o->at);
@@ -95,7 +96,8 @@ static void tells_in_its_own_place(Order *first) {
 }
 static void run_first(void) {
   Sent *s = sent; sent = s->next; if (!sent) last_sent = &sent;
-  if (s->is_list) {
+  if (s->shown) { if (s->shown->state != 0) FAIL("a picture is shown in state %x", s->shown->state); s->shown->waits--; }
+  else if (s->is_list) {
     if (s->starts) for (N i = 0; i < everything; i++) if (all[i]->home == 1) { all[i]->state = 0; all[i]->is_taken = all[i]->was_written = false; }
     tells_in_its_own_place(s->first);
     for (Order *o = s->first; o; o = o->next) run(o);
@@ -107,7 +109,7 @@ static void run_first(void) {
   free(s);
 }
 static u32 F_refs(Obj *o) { return (u32)++o->refs; }
-static int asks(Obj *o, void *id, void **into) { *into = NULL; return -1; }
+static int asks(Obj *o, void *id, void **into) { if (o->kind == CHAIN) { o->refs++; *into = o; return 0; } *into = NULL; return -1; }
 static int d_queue(Obj *d, void *p, void *id, Obj **o) { *o = obj(QUEUE); return 0; }
 static int d_allocator(Obj *d, int kind, void *id, Obj **o) { *o = obj(ALLOCATOR); return 0; }
 static void find(Obj *o, int side, const uint8_t *code, N bytes) {
@@ -214,6 +216,16 @@ static void l_clear_deep(Obj *l, Seat *s, int flags, float deep, u32 stencil, u3
 static void l_clear(Obj *l, Seat *s, float *c, u32 count, void *p) { Order *o = order(l, 6); o->a = s->thing; for (int i = 0; i < 4; i++) { u32 v; memcpy(&v, c + i, 4); o->n[i] = v; } hold(l, o->a); }
 static void l_mesh(Obj *l, u64 *p) { if (!p) { l->mesh[0] = 0; return; } l->mesh[0] = p[0]; l->mesh[1] = p[1]; }
 static void l_more(Obj *l, u32 first, u32 count, u64 *p) { if (!p) { l->more[0] = 0; return; } l->more[0] = p[0]; l->more[1] = p[1]; }
+static void faces(Obj *c, u32 w, u32 h) { for (int i = 0; i < 3; i++) { Obj *o = c->into[i] = obj(RESOURCE); o->home = 1; o->w = w; o->h = h; o->now = 0xbad; } c->count = 0; }
+typedef struct { u32 w, h; } Size;
+static int f_chain(Obj *f, Obj *queue, void *window, Size *p, void *full, void *only, Obj **o) { *o = obj(CHAIN); faces(*o, p->w, p->h); return 0; }
+static int f_window(Obj *f, void *window, u32 flags) { return 0; }
+static int c_show(Obj *c, u32 step, u32 flags) { Obj *o = c->into[c->count]; o->waits++; put_sent((Sent){ .shown = o }); c->count = (c->count + 1) % 3; return 0; }
+static int c_face(Obj *c, u32 i, void *id, Obj **o) { *o = c->into[i]; (*o)->refs++; return 0; }
+static int c_size(Obj *c, u32 count, u32 w, u32 h, int format, u32 flags) { for (int i = 0; i < 3; i++) { if (c->into[i]->refs != 1) FAIL("a window changes its size while a picture of it is held"); drop(c->into[i]); } faces(c, w, h); return 0; }
+static int c_most(Obj *c, u32 most) { return 0; }
+static N c_ready(Obj *c) { alive[HANDLE]++; return 8; }
+static u32 c_now(Obj *c) { return (u32)c->count; }
 static void *b_at(Obj *b) { return b; }
 static N b_size(Obj *b) { return sizeof *b; }
 static int f_adapter(Obj *f, u32 i, Obj **o) { *o = obj(ADAPTER); return 0; }
@@ -226,6 +238,7 @@ __attribute__((constructor)) static void begin(void) {
   M(QUEUE, 10, q_lists) M(QUEUE, 14, q_signal) M(ALLOCATOR, 8, a_reset) M(FENCE, 8, f_value) M(FENCE, 9, f_event) M(HEAP, 9, h_first) M(HEAP, 10, h_first) M(RESOURCE, 8, r_map) M(RESOURCE, 11, r_place)
   M(LIST, 9, l_close) M(LIST, 10, l_reset) M(LIST, 12, l_draw) M(LIST, 14, l_run) M(LIST, 15, l_copy) M(LIST, 16, l_picture) M(LIST, 20, l_shape) M(LIST, 21, l_ports) M(LIST, 22, l_cuts) M(LIST, 25, l_pipe) M(LIST, 26, l_barrier) M(LIST, 28, l_heaps) M(LIST, 29, l_work_root) M(LIST, 30, l_draw_root) M(LIST, 31, l_wt) M(LIST, 32, l_dt) M(LIST, 35, l_wc) M(LIST, 36, l_dc) M(LIST, 37, l_wv) M(LIST, 38, l_dv) M(LIST, 39, l_wr) M(LIST, 40, l_dr) M(LIST, 41, l_ww) M(LIST, 42, l_dw) M(LIST, 43, l_mesh) M(LIST, 44, l_more) M(LIST, 46, l_targets) M(LIST, 47, l_clear_deep) M(LIST, 48, l_clear) M(LIST, 59, l_told)
   M(BLOB, 3, b_at) M(BLOB, 4, b_size) M(FACTORY, 12, f_adapter) M(ADAPTER, 10, a_told)
+  M(FACTORY, 15, f_chain) M(FACTORY, 8, f_window) M(CHAIN, 8, c_show) M(CHAIN, 9, c_face) M(CHAIN, 13, c_size) M(CHAIN, 31, c_most) M(CHAIN, 33, c_ready) M(CHAIN, 36, c_now)
 }
 int CreateDXGIFactory2(u32 flags, void *id, Obj **o) { *o = obj(FACTORY); return 0; }
 int D3D12CreateDevice(Obj *adapter, int level, void *id, Obj **o) { *o = obj(DEVICE); return 0; }
@@ -240,6 +253,6 @@ int D3D12SerializeRootSignature(Whole *w, int version, Obj **o, void **why) {
   }
   return 0;
 }
-void *CreateEventW(void) { return (void *)8; }
-u32 WaitForSingleObject(void) { return 0; }
-int CloseHandle(void) { return 1; }
+long a_handle(long by) { alive[HANDLE] += by; return 8; }
+N a_window(void) { return 8; }
+N living(N kind) { return kind < KINDS ? (N)alive[kind] : 0; }

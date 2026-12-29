@@ -50,6 +50,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
+    Check { program: "dream.card", tests: &["what_is_like_the_last_one_asks_a_card_for_the_same", "all_that_a_program_takes_of_a_card_is_given_back"], of: Below(&["packages/gpu/", "tests/foreign/linux/metal/", "tests/foreign/linux/direct3d/", "tests/foreign/linux/given_back/"]), work: 14.0 },
     Check { program: "dream.generated", tests: &["values_of_every_shape_arrive_whichever_way_they_are_handed_over", "words_put_together_and_taken_apart_keep_every_bit"], of: Below(&["crates/lower/src/abi", "crates/opt/src/", "crates/codegen/src/", "crates/fast/src/", "crates/wasm/src/"]), work: 30.0 },
     Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
     Check { program: "dream.packages", tests: &[], of: Below(&["crates/sema/"]), work: 110.0 },
@@ -356,6 +357,13 @@ mod tests {
     fn a_change_of_what_draws_on_a_card_is_held_against_random_scenes() {
         for file in ["packages/gpu/src/gpu/vulkan.dream", "crates/gpu/src/text.rs", "std/shader.dream"] {
             assert!(names(&after(&[file])).contains(&"scenes_are_drawn_as_the_processor_works_them_out"), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_package_for_cards_counts_what_is_given_back() {
+        for file in ["packages/gpu/src/gpu/direct.dream", "packages/gpu/src/gpu/metal.dream", "tests/foreign/linux/direct3d/stand_in.c"] {
+            assert!(chosen(&after(&[file]))[..2].iter().any(|c| c.0.tests.contains(&"all_that_a_program_takes_of_a_card_is_given_back")), "{file}");
         }
     }
 

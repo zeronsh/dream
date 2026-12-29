@@ -395,69 +395,87 @@ fn runs_in_wine(dir: &std::path::Path, direct3d: &std::path::Path, name: &str) {
 }
 
 #[cfg(target_os = "linux")]
-const ALIKE: [&str; 5] = ["draws_like_the_last", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "runs_like_those_alone"];
+struct StandIn {
+    host: &'static str,
+    shaders: &'static str,
+    dir: std::path::PathBuf,
+}
 
 #[cfg(target_os = "linux")]
-fn alike_beside_a_stand_in(host: &str, shaders: &str, library: &str, changes: &dyn Fn(&dyn Fn(&str, &str, &str), &std::path::Path)) {
-    if !Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        return shared::skipped(&format!("what programs ask of {host}"), "there is no `cc`");
+impl StandIn {
+    fn of(host: &'static str, test: &str) -> Option<StandIn> {
+        if !Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            shared::skipped(&format!("what programs ask of {host}"), "there is no `cc`");
+            return None;
+        }
+        let root = repository();
+        let from = root.join("tests/foreign/linux");
+        let (shaders, library) = if host == "metal" { ("metal", "libobjc.so") } else { ("direct3d", "d3d12.dll") };
+        let me = StandIn { host, shaders, dir: folder(&format!("card-{test}-{host}"), &from) };
+        for part in ["std", "packages"] {
+            good(Command::new("cp").arg("-r").arg(root.join(part)).arg(me.dir.join(part)).output().unwrap(), part);
+        }
+        let names: &[&str] = if host == "metal" {
+            me.instead("std/objc.dream", "foreign \"objc selector\"", "foreign \"objc\"");
+            me.instead("std/objc.dream", "@symbol($(Code.str(m.selector)))", "@symbol($(Code.str(\"sel${m.selector}\")))");
+            let queue = "    fn dispatch_get_global_queue";
+            me.instead("packages/gpu/src/gpu/metal.dream", queue, &format!("}}\n\nforeign \"objc\"\n    needs ()\n{{\n{queue}"));
+            &["libMetal.framework.so", "libFoundation.framework.so", "libAppKit.framework.so", "libQuartzCore.framework.so", "libstand_in.so"]
+        } else {
+            me.instead("packages/gpu/src/gpu/direct.dream", "slice_ptr, windows_call\n}", "slice_ptr\n}\nuse gpu.stands_in.windows_call");
+            std::fs::copy(from.join("direct3d/stands_in.dream"), me.dir.join("packages/gpu/src/gpu/stands_in.dream")).unwrap();
+            &["dxgi.dll", "libd3d12.so", "libstand_in.so"]
+        };
+        good(Command::new("cc").args(["-O1", "-w", "-shared", "-fPIC", "-o"]).arg(me.dir.join(library)).arg(from.join(shaders).join("stand_in.c")).output().unwrap(), "stand_in.c");
+        for name in names {
+            std::os::unix::fs::symlink(library, me.dir.join(name)).unwrap();
+        }
+        Some(me)
     }
-    let root = repository();
-    let dir = folder(&format!("card-stand-in-for-{host}"), &root.join("tests/foreign/linux"));
-    for part in ["std", "packages"] {
-        good(Command::new("cp").arg("-r").arg(root.join(part)).arg(dir.join(part)).output().unwrap(), part);
-    }
-    let instead = |file: &str, from: &str, to: &str| {
-        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+
+    fn instead(&self, file: &str, from: &str, to: &str) {
+        let text = std::fs::read_to_string(self.dir.join(file)).unwrap();
         assert_eq!(text.matches(from).count(), 1, "{from} in {file}");
-        std::fs::write(dir.join(file), text.replace(from, to)).unwrap();
-    };
-    changes(&instead, &dir);
-    let own = root.join("tests/foreign/linux").join(shaders).join("stand_in.c");
-    good(Command::new("cc").args(["-O1", "-w", "-shared", "-fPIC", "-o"]).arg(dir.join(library)).arg(own).output().unwrap(), "stand_in.c");
-    for name in ALIKE {
+        std::fs::write(self.dir.join(file), text.replace(from, to)).unwrap();
+    }
+
+    fn run(&self, name: &str) -> (bool, String, String) {
         let file = format!("{name}.dream");
-        instead(&file, "gpu.vulkan", &format!("gpu.{host}"));
+        self.instead(&file, "gpu.vulkan", &format!("gpu.{}", self.host));
         let mut build = Command::new(env!("CARGO_BIN_EXE_dream"));
-        build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&dir);
-        good(build.env("DREAM_STD", dir.join("std")).env("DREAM_PACKAGES", dir.join("packages")).env("DREAM_SHADERS", shaders).output().unwrap(), &file);
-        let o = Command::new("./program").current_dir(&dir).env("LD_LIBRARY_PATH", &dir).output().unwrap();
-        let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        match std::fs::read_to_string(dir.join(format!("{name}.panic"))) {
-            Ok(panic) => assert!(!o.status.success() && wrong.contains(panic.trim()) && !said.contains("not here"), "{name}: {said}{wrong}"),
-            Err(_) => assert!(o.status.success() && (said.starts_with("200 of 200 frames alike") || said.starts_with("300 of 300 lists alike")), "{name}: {said}{wrong}"),
+        build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&self.dir);
+        good(build.env("DREAM_STD", self.dir.join("std")).env("DREAM_PACKAGES", self.dir.join("packages")).env("DREAM_SHADERS", self.shaders).output().unwrap(), &file);
+        let o = Command::new("./program").current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn what_is_like_the_last_one_asks_a_card_for_the_same() {
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "alike") else { return };
+        for name in ["draws_like_the_last", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "runs_like_those_alone"] {
+            let (ended, said, wrong) = card.run(name);
+            match std::fs::read_to_string(card.dir.join(format!("{name}.panic"))) {
+                Ok(panic) => assert!(!ended && wrong.contains(panic.trim()) && !said.contains("not here"), "{host} {name}: {said}{wrong}"),
+                Err(_) => assert!(ended && (said.starts_with("200 of 200 frames alike") || said.starts_with("300 of 300 lists alike")), "{host} {name}: {said}{wrong}"),
+            }
         }
     }
 }
 
 #[test]
 #[cfg(target_os = "linux")]
-fn what_is_like_the_last_one_asks_metal_for_the_same() {
-    alike_beside_a_stand_in("metal", "metal", "libobjc.so", &|instead, dir| {
-        instead("std/objc.dream", "foreign \"objc selector\"", "foreign \"objc\"");
-        instead("std/objc.dream", "@symbol($(Code.str(m.selector)))", "@symbol($(Code.str(\"sel${m.selector}\")))");
-        let queue = "    fn dispatch_get_global_queue";
-        instead("packages/gpu/src/gpu/metal.dream", queue, &format!("}}\n\nforeign \"objc\"\n    needs ()\n{{\n{queue}"));
-        for part in ["Metal", "Foundation", "AppKit", "QuartzCore"] {
-            std::os::unix::fs::symlink("libobjc.so", dir.join(format!("lib{part}.framework.so"))).unwrap();
-        }
-    });
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn what_is_like_the_last_one_asks_direct3d_for_the_same() {
-    alike_beside_a_stand_in("direct", "direct3d", "d3d12.dll", &|instead, dir| {
-        let file = "packages/gpu/src/gpu/direct.dream";
-        instead(file, "use gpu.dx\n", "use gpu.dx\nuse gpu.stands_in\n");
-        instead(file, "windows_call(\"CreateEventW@kernel32\", [0, 0, 0, 0])", "stands_in.CreateEventW()");
-        instead(file, "windows_call(\"WaitForSingleObject@kernel32\", [event, 0xffff_ffff])", "_ = stands_in.WaitForSingleObject()");
-        instead(file, "windows_call(\"CloseHandle@kernel32\", [k.event])", "_ = stands_in.CloseHandle()");
-        std::fs::copy(repository().join("tests/foreign/linux/direct3d/stands_in.dream"), dir.join("packages/gpu/src/gpu/stands_in.dream")).unwrap();
-        for name in ["dxgi.dll", "libd3d12.so"] {
-            std::os::unix::fs::symlink("d3d12.dll", dir.join(name)).unwrap();
-        }
-    });
+fn all_that_a_program_takes_of_a_card_is_given_back() {
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "given-back") else { return };
+        let from = repository().join("tests/foreign/linux/given_back");
+        std::fs::copy(from.join("all.dream"), card.dir.join("all.dream")).unwrap();
+        std::fs::copy(from.join(format!("{}.dream", card.shaders)), card.dir.join("by_hand.dream")).unwrap();
+        let (ended, said, wrong) = card.run("all");
+        assert!(ended && said == "1000 of 1000 pictures shown\n", "{host}: {said}{wrong}");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

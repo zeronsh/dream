@@ -127,6 +127,7 @@ static void F(m_wait) { until(self); }
 static N F(m_status) { if (!self->is_done && ++self->polls > 3) until(self); return self->is_done ? 4 : 3; }
 static double F(m_time) { return 0; }
 static Obj *F(m_none) { return NULL; }
+static Obj *F(m_face) { Obj *o = obj(TEXTURE); o->w = o->h = 64; o->now = 0xbad; return o; }
 static void bind(Obj *e, int side, Obj *b, N from, N at) { Bound *x = &e->now_order.buf[side][at]; free(x->bytes); *x = (Bound){ b, from, 0, 0 }; if (b->kind != BUFFER) { fprintf(stderr, "metal: no buffer\n"); abort(); } if (from >= b->len) { fprintf(stderr, "metal: beyond\n"); abort(); } hold(e->list, b); }
 static void bytes(Obj *e, int side, uint8_t *b, N len, N at) { Bound *x = &e->now_order.buf[side][at]; free(x->bytes); *x = (Bound){ 0, 0, malloc(len), len }; memcpy(x->bytes, b, len); }
 static void picture(Obj *e, int side, Obj *t, N at) { if (t->kind != TEXTURE) { fprintf(stderr, "metal: no texture\n"); abort(); } e->now_order.tex[side][at].thing = t; hold(e->list, t); }
@@ -205,7 +206,7 @@ S("newFunctionWithName:", m_function)
 S("newLibraryWithSource:options:error:", m_library)
 S("newRenderPipelineStateWithDescriptor:error:", m_pipeline)
 S("newTextureWithDescriptor:", m_texture)
-S("nextDrawable", m_none)
+S("nextDrawable", m_face)
 S("objectAtIndexedSubscript:", m_at)
 S("present", m_nothing)
 S("presentDrawable:", m_nothing)
@@ -278,6 +279,8 @@ void *objc_autoreleasePoolPush(void) { return (void *)8; }
 void objc_autoreleasePoolPop(void *p) {}
 Sel *sel_registerName(const char *n) { static Sel some[64]; static N have; for (N i = 0; i < have; i++) if (!strcmp(some[i].name, n)) return &some[i]; some[have] = (Sel){ (void *)m_none, strdup(n) }; return &some[have++]; }
 Obj *MTLCreateSystemDefaultDevice(void) { return obj(PLAIN); }
+N a_window(void) { static Obj *window; if (!window) { window = obj(PLAIN); alive[PLAIN]--; } return (N)window; }
+N living(N kind) { return kind < 32 ? (N)alive[kind] : 0; }
 typedef struct { long count; } Sema;
 void *dispatch_get_global_queue(long a, unsigned long b) { return (void *)8; }
 void dispatch_async_f(void *q, void *given, void (*run)(void *)) { run(given); }

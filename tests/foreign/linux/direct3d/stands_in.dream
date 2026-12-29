@@ -5,7 +5,15 @@ use std.c.Foreign
 foreign "d3d12"
     needs Foreign
 {
-    pub fn CreateEventW() -> usize
-    pub fn WaitForSingleObject() -> u32
-    pub fn CloseHandle() -> i32
+    fn a_handle(by: i64) -> i64
+}
+
+pub fn windows_call<const N: usize>(name: str, _words: [usize; N]) -> isize
+    needs Foreign
+{
+    match name {
+        "CreateEventW@kernel32" => a_handle(1) as isize
+        "CloseHandle@kernel32" => a_handle(-1) as isize
+        _ => 0
+    }
 }
