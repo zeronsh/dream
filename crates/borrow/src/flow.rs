@@ -1370,10 +1370,10 @@ impl Builder<'_> {
             return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
-        let gives_memory: Vec<bool> = sig.params.iter().map(|q| q.0 == Mode::Read && self.holds_what_gives_memory(q.1)).collect();
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
             return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
+        let gives_memory: Vec<bool> = sig.params.iter().map(|q| q.0 == Mode::Read && self.holds_what_gives_memory(q.1)).collect();
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.to_vec()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();

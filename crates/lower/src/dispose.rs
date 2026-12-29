@@ -179,8 +179,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         false
     }
+    fn may_own(&mut self, l: LocalId) -> bool {
+        let ty = self.type_of_local(l);
+        ty.has(flags::OPAQUE) || self.cx.owns_in_place(ty)
+    }
     pub fn may_die(&mut self, l: LocalId) -> bool {
-        matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && (self.frees_local(l) || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
+        matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.may_own(l) && (self.frees_local(l) || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
     }
     fn may_die_here(&mut self, l: LocalId) -> bool {
         let local = &self.body().locals[l];
@@ -686,7 +690,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Some(ClosureId(id)).filter(|_| d == self.frames[self.fr].def && self.frames[self.fr].info.emptied_closures.contains(id as usize))
     }
     pub fn hold_what_is_used_up(&mut self, call: ExprId, e: ExprId, place: Place, lay: Lay) {
-        if self.b.dead() || matches!(self.kind(e), ExprKind::Closure(_)) || self.is_place(e) || self.uses_itself_up(lay).is_none() || !self.cx.owns_in_place(lay.ty) || !self.is_ours(e, lay) {
+        if self.uses_itself_up(lay).is_none() || self.b.dead() || matches!(self.kind(e), ExprKind::Closure(_)) || self.is_place(e) || !self.cx.owns_in_place(lay.ty) || !self.is_ours(e, lay) {
             return;
         }
         self.loosen(Until::After(call), Action::DisposeHeld(Bind { place, lay }));

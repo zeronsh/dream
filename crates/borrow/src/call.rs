@@ -1181,6 +1181,9 @@ impl<'a> Checker<'a> {
     }
     fn with_functions_inside(&mut self, contract: Contract<'a>, sig: Option<&FnSig>, list: &[Arg]) -> Contract<'a> {
         let Some(sig) = sig.filter(|s| s.intrinsic.is_none() && s.params.iter().any(|q| q.mode == Mode::Read && q.ty.has(flags::PARAM | flags::ASSOC))) else { return contract };
+        if !list.iter().any(|a| a.mode == Mode::Read && self.gives_memory_by_a_function(self.ty(a.value))) {
+            return contract;
+        }
         let given: Vec<(Mode, Ty)> = list.iter().map(|a| (a.mode, self.ty(a.value))).collect();
         let more = Builder { p: self.p, props: &mut self.s.props }.with_functions_inside(&contract, sig, &given);
         more.map_or(contract, |more| Contract::Callback(Arc::new(more)))

@@ -1035,6 +1035,9 @@ impl Scan<'_> {
         }
     }
     fn is_used_up_by(&self, a: &Arg) -> bool {
+        if self.info.emptied_closures.words.is_empty() {
+            return false;
+        }
         let x = below_coercions(self.b, a.value);
         !matches!(self.b.exprs[x].kind, ExprKind::Closure(_)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Closure(..)) && self.gives_back_by_itself(self.b.exprs[x].ty)
     }

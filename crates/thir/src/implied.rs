@@ -22,6 +22,13 @@ pub const BY_EQ: (Symbol, &str) = (sym::EQ, "eq");
 pub const BY_ORD: (Symbol, &str) = (sym::ORD, "cmp");
 
 pub fn implied(p: &Program, b: &Body, e: ExprId, f: &mut dyn FnMut(Callee)) {
+    fn steps(b: &Body, q: PatId, f: &mut dyn FnMut(Callee)) {
+        pat_nodes(b, q, &mut |q| {
+            if let PatKind::IterSeq { next, .. } = b.pats[q].kind {
+                f(next)
+            }
+        })
+    }
     let named = |def: DefId, args: Tys| if p.traits.contains_key(&p.defs[def].parent) { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
     match b.exprs[e].kind {
         ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), _, l, _) => compared(p, b.ty(l), &[if matches!(op, BinOp::Eq | BinOp::Ne) { BY_EQ } else { BY_ORD }], f),
@@ -37,21 +44,11 @@ pub fn implied(p: &Program, b: &Body, e: ExprId, f: &mut dyn FnMut(Callee)) {
                 f(*method)
             }
         }),
-        _ => {}
-    }
-    let mut steps = |q: PatId| {
-        pat_nodes(b, q, &mut |q| {
-            if let PatKind::IterSeq { next, .. } = b.pats[q].kind {
-                f(next)
-            }
-        })
-    };
-    match b.exprs[e].kind {
-        ExprKind::Is(_, _, q) => steps(q),
-        ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| steps(a.pat)),
+        ExprKind::Is(_, _, q) => steps(b, q, f),
+        ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| steps(b, a.pat, f)),
         ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
             if let StmtKind::Let { pat, .. } = s.kind {
-                steps(pat)
+                steps(b, pat, f)
             }
         }),
         _ => {}

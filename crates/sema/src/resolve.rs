@@ -24,12 +24,19 @@ fn is_cut(search: impl FnOnce()) -> bool {
 }
 
 pub fn with_supers(p: &Program, ty: Ty, t: TraitRef) -> Vec<TraitRef> {
+    if p.traits.get(&t.def).is_none_or(|t| t.supers.is_empty()) {
+        return vec![t];
+    }
     let mut all = vec![t];
     let mut below = vec![usize::MAX];
     let mut k = 0;
     while k < all.len() {
         let round = std::iter::successors(Some(below[k]), |b| below.get(*b).copied()).take_while(|b| *b != usize::MAX).any(|b| all[b].def == all[k].def);
         let supers = p.traits.get(&all[k].def).filter(|_| !round).map_or(&[][..], |t| &t.supers[..]);
+        if supers.is_empty() {
+            k += 1;
+            continue;
+        }
         let args: Vec<Ty> = std::iter::once(ty).chain(all[k].args.iter().copied()).collect();
         for s in supers {
             let s = TraitRef { def: s.def, args: subst_tys(s.args, &args) };

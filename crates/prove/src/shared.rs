@@ -1,6 +1,7 @@
 use crate::calls_any;
 use crate::keys::Settled;
 use crate::visit::children;
+use dream_base::lock::Lock;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately};
 use dream_thir::*;
@@ -62,6 +63,12 @@ impl Effect {
     }
 }
 
+#[derive(Default)]
+pub struct Carrying {
+    pub something: BitSet,
+    pub nothing: BitSet,
+}
+
 pub struct Shared<'p> {
     before: Option<Before<'p>>,
     pub p: &'p Program,
@@ -76,6 +83,7 @@ pub struct Shared<'p> {
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub total: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
+    pub carrying: Arc<Lock<Carrying>>,
     pub any_ghost: bool,
     pub lending: Arc<Mutex<FxHashMap<DefId, bool>>>,
     pub handing_out: Arc<Mutex<FxHashMap<DefId, FxHashSet<DefId>>>>,
@@ -212,7 +220,7 @@ impl<'p> Shared<'p> {
     }
     fn within(wide: &'p Shared<'p>, within: Within<'p>, (any_invariant, any_ghost): (bool, bool)) -> Shared<'p> {
         let empty = Shared::empty(wide.p, wide.ids.clone());
-        Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), lending: wide.lending.clone(), handing_out: wide.handing_out.clone(), of_modules: wide.of_modules.clone(), values: wide.values.clone(), tables: wide.tables.clone(), before: wide.before.clone(), ..empty }
+        Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), carrying: wide.carrying.clone(), lending: wide.lending.clone(), handing_out: wide.handing_out.clone(), of_modules: wide.of_modules.clone(), values: wide.values.clone(), tables: wide.tables.clone(), before: wide.before.clone(), ..empty }
     }
     pub fn new(p: &'p Program) -> Shared<'p> {
         Shared::with(p, Shared::any(p))
@@ -247,7 +255,7 @@ impl<'p> Shared<'p> {
         Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, carrying: Arc::new(Lock::new(Carrying::default())), lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -299,7 +307,7 @@ impl<'p> Shared<'p> {
         }
         let others_are_steady = self.others_are_steady(d);
         let Some(b) = self.p.body(d) else { return FnInfo { steady_in_all: others_are_steady, ..FnInfo::default() } };
-        let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
+        let mut reach = Reach::of(self, d);
         reach.visit(d);
         let doing = reach.doing;
         let shape = sig.needs.is_empty()
@@ -321,7 +329,7 @@ impl<'p> Shared<'p> {
         self.p.traits.contains_key(&trait_) && ![self.ids.eq, self.ids.ord].contains(&trait_) && self.in_all_impls(method, true).iter().all(|d| *d == method || self.info(*d).deterministic)
     }
     fn shows_what_is_made_early(&self, d: DefId, b: &Body) -> bool {
-        let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
+        let mut reach = Reach::of(self, d);
         for e in done_while_compiling(b) {
             match b.exprs[e].kind {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => reach.visit(def),
@@ -846,16 +854,24 @@ impl Own {
 struct Reach<'a, 'p> {
     sh: &'a Shared<'p>,
     target: DefId,
-    seen: FxHashSet<DefId>,
+    seen: BitSet,
+    many: usize,
     recursive: bool,
     doing: Doing,
 }
-impl Reach<'_, '_> {
+impl<'a, 'p> Reach<'a, 'p> {
+    fn of(sh: &'a Shared<'p>, target: DefId) -> Reach<'a, 'p> {
+        Reach { sh, target, seen: BitSet::new(sh.p.defs.len()), many: 0, recursive: false, doing: Doing::default() }
+    }
     fn has_given_up(&self) -> bool {
-        self.seen.len() > MOST_LOOKED_INTO && self.recursive && self.doing.unsteady && self.doing.varies && self.doing.stirs
+        self.many > MOST_LOOKED_INTO && self.recursive && self.doing.unsteady && self.doing.varies && self.doing.stirs
     }
     fn visit(&mut self, d: DefId) {
-        if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
+        if !self.seen.insert(d.0 as usize) {
+            return;
+        }
+        self.many += 1;
+        if [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
             return;
         }
         if d == self.sh.ids.boxed[0] {
@@ -870,7 +886,7 @@ impl Reach<'_, '_> {
             self.doing.also(Doing { unsteady: true, stirs: true, writes: true, ..Doing::default() });
             return;
         }
-        if self.seen.len() > MOST_LOOKED_INTO {
+        if self.many > MOST_LOOKED_INTO {
             self.recursive = true;
             self.doing.also(Doing { unsteady: true, varies: true, stirs: true, ..Doing::default() });
             return;

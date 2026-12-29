@@ -99,12 +99,41 @@ impl Shared<'_> {
     }
     pub fn may_carry(&self, types: impl Iterator<Item = Ty>) -> bool {
         self.any_invariant && {
-            let mut parts = |t: Ty, out: &mut Vec<Ty>| self.parts(t, out);
-            let has_parts = |t: &Ty| !matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Never | TyKind::Str | TyKind::Ptr(_));
-            let mut last = None;
-            let news = types.filter(|t| last.replace(*t) != Some(*t) && has_parts(t));
-            leads(news.collect(), &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
+            let has_parts = |t: Ty| !matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Never | TyKind::Str | TyKind::Ptr(_));
+            let (mut last, mut news) = (None, vec![]);
+            let known = self.carrying.lock();
+            for t in types {
+                if last.replace(t) == Some(t) || known.nothing.contains(t.0 as usize) || !has_parts(t) {
+                    continue;
+                }
+                if known.something.contains(t.0 as usize) {
+                    return true;
+                }
+                news.push(t);
+            }
+            drop(known);
+            news.into_iter().any(|t| self.may_carry_one(t))
         }
+    }
+    fn may_carry_one(&self, t: Ty) -> bool {
+        let carries_nothing = |t: Ty| self.carrying.lock().nothing.contains(t.0 as usize);
+        if carries_nothing(t) {
+            return false;
+        }
+        let mut seen = FxHashSet::default();
+        let mut parts = |t: Ty, out: &mut Vec<Ty>| {
+            if !carries_nothing(t) {
+                self.parts(t, out);
+            }
+        };
+        let does = leads_over(vec![t], &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()), &mut seen);
+        let mut known = self.carrying.lock();
+        if does {
+            known.something.insert(t.0 as usize);
+        } else {
+            seen.iter().for_each(|t| _ = known.nothing.insert(t.0 as usize));
+        }
+        does
     }
     pub fn ghost(&self, t: Ty) -> Option<Ty> {
         match t.kind() {
@@ -139,8 +168,11 @@ const MANY: usize = 4096;
 const MOST_PARTS_BELOW: usize = 2;
 pub const BUT: &str = "valid but";
 
-fn leads(mut open: Vec<Ty>, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> bool) -> bool {
-    let (many, mut seen) = (MANY + open.len(), FxHashSet::default());
+fn leads(open: Vec<Ty>, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> bool) -> bool {
+    leads_over(open, parts, to, &mut FxHashSet::default())
+}
+fn leads_over(mut open: Vec<Ty>, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> bool, seen: &mut FxHashSet<Ty>) -> bool {
+    let many = MANY + open.len();
     while let Some(t) = open.pop() {
         if to(t) || seen.len() > many {
             return true;

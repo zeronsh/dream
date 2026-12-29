@@ -212,7 +212,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn claim_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
         let sig = self.cx.p.sig(def);
         let promises = self.cx.opts.contracts && !self.b.dead() && lay.ssa && sig.params.iter().all(|p| p.mode != Mode::Mut);
-        let Some(body) = self.cx.bodies.contract(def).filter(|b| promises && !b.ensures.is_empty()) else { return };
+        if !promises {
+            return;
+        }
+        let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty()) else { return };
         let Some(own) = body.result_local.0.some() else { return };
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
