@@ -113,6 +113,7 @@ pub struct World<'a> {
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
     in_vain: Mutex<Vec<InVain>>,
+    named: Mutex<FxHashSet<Symbol>>,
     wanted: Mutex<BTreeMap<(PathBuf, String), Text>>,
 }
 
@@ -154,7 +155,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -174,7 +175,7 @@ impl<'a> World<'a> {
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
@@ -227,6 +228,15 @@ impl<'a> World<'a> {
         if !all.contains(&of) {
             all.push(of);
         }
+    }
+    pub fn names_of_types(&self) -> FxHashSet<Symbol> {
+        self.named.lock().unwrap().clone()
+    }
+    pub fn type_named(&self, m: ModId, path: &[Symbol]) -> Option<Def> {
+        if m.0 as usize >= self.noted_from {
+            self.named.lock().unwrap().extend(path);
+        }
+        self.resolve_path(m, path)
     }
     pub fn named_head(&self, head: Head) -> Option<Symbol> {
         match head {

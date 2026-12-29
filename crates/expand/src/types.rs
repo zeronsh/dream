@@ -121,7 +121,7 @@ impl Evaluator<'_> {
                 let Some(last) = segs.last() else { return self.type_with(of, r, None, None, vec![]) };
                 let path: Vec<Symbol> = segs.iter().map(|s| Symbol::intern(base_name(s.name.sym))).collect();
                 let is_own = of.scope.generics.contains(&segs[0].name.sym);
-                let found = match self.world.resolve_path(of.scope.module, &path) {
+                let found = match self.world.type_named(of.scope.module, &path) {
                     Some(Def::Item(r)) if !is_own => Some(r),
                     _ => None,
                 };
@@ -170,7 +170,7 @@ impl Evaluator<'_> {
             let Some(TyKind::Path(p)) = ty.is_some().then(|| ast.tys[ty].kind) else { return (None, through) };
             let path: Vec<Symbol> = ast.segs[p.segs].iter().map(|s| Symbol::intern(base_name(s.name.sym))).collect();
             let is_own = ast.generic_params[generics.params].iter().any(|g| path.first() == Some(&g.name.sym));
-            match self.world.resolve_path(ModId(r.file), &path) {
+            match self.world.type_named(ModId(r.file), &path) {
                 Some(Def::Item(next)) if !is_own && through.len() < LONGEST_ROW_OF_ALIASES => r = next,
                 _ => return (None, through),
             }

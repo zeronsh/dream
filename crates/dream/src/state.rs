@@ -115,6 +115,7 @@ pub struct Macros {
     pub called: FxHashSet<Symbol>,
     pub read: FxHashSet<Symbol>,
     pub in_vain: FxHashSet<InVain>,
+    pub named: FxHashSet<Symbol>,
 }
 
 impl Macros {
@@ -134,7 +135,7 @@ impl Macros {
     }
 
     fn read_through_other_names(&mut self, asts: &[Sheet]) {
-        if self.read.is_empty() && self.in_vain.is_empty() {
+        if self.read.is_empty() && self.in_vain.is_empty() && self.named.is_empty() {
             return;
         }
         let mut stands_for: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
@@ -142,7 +143,7 @@ impl Macros {
         for a in asts {
             for item in a.items.ids() {
                 match a.items[item].kind {
-                    ItemKind::Use(tree) => imported(a, &tree, &mut vec![], &mut imports),
+                    ItemKind::Use(tree) => imported(a, &tree, &mut imports),
                     ItemKind::Enum { .. } => _ = enums.insert(a.items[item].name.sym),
                     ItemKind::TypeAlias { .. } => stands_for.entry(a.items[item].name.sym).or_default().extend(names_in(a, item)),
                     _ => {}
@@ -159,9 +160,11 @@ impl Macros {
             let named = stands_for.iter().flat_map(|(name, meant)| last.iter().filter(|v| meant.contains(&v.of)).map(|v| InVain { of: *name, ..*v }));
             last = named.filter(|v| self.in_vain.insert(*v)).collect();
         }
-        let mut open: Vec<Symbol> = self.read.iter().copied().collect();
-        while let Some(name) = open.pop() {
-            open.extend(stands_for.remove(&name).into_iter().flatten().filter(|n| self.read.insert(*n)));
+        for names in [&mut self.read, &mut self.named] {
+            let mut open: Vec<Symbol> = names.iter().copied().collect();
+            while let Some(name) = open.pop() {
+                open.extend(stands_for.get(&name).into_iter().flatten().filter(|n| names.insert(**n)));
+            }
         }
     }
 }
@@ -176,19 +179,22 @@ pub fn names_in(a: &Ast, item: ItemId) -> impl Iterator<Item = Symbol> {
     a.tokens[a.items[item].tokens.range()].iter().filter(|t| t.kind.can_be_a_name()).map(|t| t.sym())
 }
 
-fn imported(a: &Ast, tree: &UseTree, before: &mut Vec<Symbol>, out: &mut Vec<Import>) {
+pub fn imports_of(a: &Ast, tree: &UseTree, before: &mut Vec<Symbol>, each: &mut impl FnMut(Symbol, &[Symbol])) {
     let len = before.len();
     before.extend(a.idents[tree.path].iter().map(|i| i.sym));
     if tree.braced {
-        a.uses[tree.children].iter().for_each(|t| imported(a, t, before, out));
+        a.uses[tree.children].iter().for_each(|t| imports_of(a, t, before, each));
     } else {
         before.pop_if(|last| *last == sym::SELF_VALUE);
-        if let [.., meant] = before[..] {
-            let name = if tree.alias.sym == sym::SELF_VALUE { meant } else { tree.alias.sym };
-            out.push(Import { name, meant, within: before.len().checked_sub(2).map(|i| before[i]) });
+        if let Some(meant) = before.last().copied() {
+            each(if tree.alias.sym == sym::SELF_VALUE { meant } else { tree.alias.sym }, before);
         }
     }
     before.truncate(len);
+}
+
+fn imported(a: &Ast, tree: &UseTree, out: &mut Vec<Import>) {
+    imports_of(a, tree, &mut vec![], &mut |name, path| out.push(Import { name, meant: path[path.len() - 1], within: path.len().checked_sub(2).map(|i| path[i]) }));
 }
 
 impl Generated {
@@ -242,7 +248,7 @@ impl State {
         let Made { loaded, names, first_file, expanded, results, began, roots, given, trails, read } = made;
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed, in_vain) = checked.looked_into();
-        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed.iter().chain(missed).copied().filter(|f| *f as usize >= first_file).collect(), read: expanded.looked_up, in_vain: expanded.in_vain.into_iter().chain(in_vain.iter().copied()).collect(), ..Macros::default() };
+        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed.iter().chain(missed).copied().filter(|f| *f as usize >= first_file).collect(), read: expanded.looked_up, named: expanded.named, in_vain: expanded.in_vain.into_iter().chain(in_vain.iter().copied()).collect(), ..Macros::default() };
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);

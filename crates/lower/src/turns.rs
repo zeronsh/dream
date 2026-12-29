@@ -153,12 +153,17 @@ pub(crate) enum Asked {
     Leaves,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub(crate) struct Paths {
     asked: Asked,
     does: bool,
     calls: Vec<Code>,
     known: FxHashSet<Code>,
+}
+impl PartialEq for Paths {
+    fn eq(&self, other: &Paths) -> bool {
+        self.asked == other.asked && self.does == other.does && self.known == other.known
+    }
 }
 impl Paths {
     fn to(&mut self, code: Code) {

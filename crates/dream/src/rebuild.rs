@@ -11,7 +11,7 @@ use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_u
 use crate::packages::{self, Access};
 use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
-use crate::state::{Generated, Lowered, Macros, Renewed, State, names_in};
+use crate::state::{Generated, Lowered, Macros, Renewed, State, imports_of, names_in};
 use crate::timing::Timings;
 use crate::{diagnostics, generate, tested};
 use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind, TyId, TyKind, UseTree};
@@ -33,6 +33,7 @@ use dream_store::Store;
 use dream_thir::DefId;
 use dream_thir::reads::Read;
 use std::io::Read as _;
+use std::mem::Discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -269,6 +270,32 @@ fn matters_to_macros(macros: &Macros, known: &Known, asts: &[Sheet], a: &Ast, it
     names.iter().any(|n| macros.called.contains(n) || macros.read.contains(n) || n.as_str().starts_with("derive_"))
 }
 
+type Binding = (FileId, Symbol, Discriminant<ItemKind>, Vec<Symbol>);
+
+fn bound(asts: &[Sheet], items: impl Iterator<Item = (usize, ItemId)>, named: &FxHashSet<Symbol>) -> FxHashSet<Binding> {
+    let mut out = FxHashSet::default();
+    for (i, item) in items {
+        let (a, it) = (&asts[i], &asts[i].items[item]);
+        let kind = std::mem::discriminant(&it.kind);
+        match it.kind {
+            ItemKind::Use(tree) => imports_of(a, &tree, &mut vec![], &mut |name, path| {
+                if named.contains(&name) {
+                    out.insert((a.file.0, name, kind, path.to_vec()));
+                }
+            }),
+            _ if !named.contains(&it.name.sym) => {}
+            ItemKind::TypeAlias { .. } => _ = out.insert((a.file.0, it.name.sym, kind, names_in(a, item).collect())),
+            ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::Trait { .. } | ItemKind::Service { .. } | ItemKind::Fn(_) | ItemKind::Const { .. } => _ = out.insert((a.file.0, it.name.sym, kind, vec![])),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn binds_anew(macros: &Macros, asts: &[Sheet], gone: impl Iterator<Item = (usize, ItemId)>, fresh: impl Iterator<Item = (usize, ItemId)>) -> bool {
+    !macros.named.is_empty() && bound(asts, gone, &macros.named) != bound(asts, fresh, &macros.named)
+}
+
 fn made_before<'a>(asts: &'a [Sheet], r: &Reproduced) -> &'a [ItemId] {
     &asts[r.old].root[r.made.0 as usize..r.made.1 as usize]
 }
@@ -322,6 +349,9 @@ fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) 
     };
     let is_reproduced = |at: &(usize, ItemId)| reproduced.iter().any(|r| (r.ast, r.item) == *at);
     let is_missed = missed_by_macros(&state.macros, asts, &state.loaded.sources);
+    if binds_anew(&state.macros, asts, gone.iter().copied(), all.iter().filter(|at| !is_reproduced(at)).copied()) {
+        return false;
+    }
     let is_unseen = !all.iter().filter(|at| !is_reproduced(at)).chain(&gone).any(|(a, _)| is_missed(*a));
     all.extend(gone.into_iter().filter(is_needed));
     is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &state.names, asts, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
@@ -390,6 +420,9 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
                 });
                 let gone = made_before(asts, r).iter().filter(|old| !stays(**old)).map(|old| (r.old, *old));
                 let fresh = units.iter().filter(|u| u.was == Was::New).map(|u| (u.ast, u.item));
+                if binds_anew(macros, asts, gone.clone(), fresh.clone()) {
+                    return None;
+                }
                 if gone.chain(fresh).any(|(a, item)| is_missed(a) || matters_to_macros(macros, names, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
                     return None;
                 }
