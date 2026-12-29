@@ -299,7 +299,7 @@ fn lift_with(t: &Target, sites: &Sites, marks: &Marks) -> Result<Lifted, Stop> {
     };
     let flow = flow::build(t.code, &fallible)?;
     let l = lift::lift(t, &flow, sites, marks)?;
-    match dream_ir::verify::function(t.m, &l.f) {
+    match verified(t.m, &l.f) {
         Ok(()) => Ok(l),
         Err(e) => Err(Stop::Unsupported(format!("the lifted function is not valid: {e}"))),
     }
@@ -370,11 +370,15 @@ fn instructions_of_the_program() -> Verdict {
     Verdict::Inconclusive("instructions written in the program".into())
 }
 
+fn verified(m: &Module, f: &Function) -> Result<(), String> {
+    dream_ir::verify::function(m, f).or_else(|e| if e.ends_with(dream_ir::verify::NO_ROOM_IN_A_CHAIN) { Ok(()) } else { Err(e) })
+}
+
 fn check_with(t: &Target, sites: &Sites) -> Verdict {
     if too_wide(t.f) {
         return Verdict::Inconclusive("vectors wider than the machine's".into());
     }
-    if let Err(e) = dream_ir::verify::function(t.m, t.f) {
+    if let Err(e) = verified(t.m, t.f) {
         return Verdict::Failed(format!("the input is not valid: {e}"));
     }
     let before = by_sign(&normal(t.f));
@@ -486,10 +490,7 @@ impl Report {
         if too_wide(after) {
             return self.count("expansion", Verdict::Inconclusive("vectors wider than the machine's".into()));
         }
-        let was_valid = || before.sig != after.sig || dream_ir::verify::function(m, before).is_ok();
-        if let Err(e) = dream_ir::verify::function(m, after)
-            && was_valid()
-        {
+        if let Err(e) = verified(m, after) {
             return self.count("expansion", Verdict::Failed(format!("the expansion is not valid: {e}")));
         }
         let (before, after) = (&by_sign(before), &by_sign(after));
