@@ -61,7 +61,7 @@ pub struct Steps {
     to: Vec<Runs>,
 }
 
-fn bodies_behind(p: &Program, method: DefId, of: Option<Ty>) -> Vec<Runs> {
+pub(crate) fn bodies_behind(p: &Program, method: DefId, of: Option<Ty>) -> Vec<Runs> {
     match of {
         Some(t) if !asks_every_body(p, t) => bodies_of(p, method, of).into_iter().map(Runs::By).collect(),
         _ => vec![Runs::ByEach(method)],
