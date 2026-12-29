@@ -158,3 +158,16 @@ fn a_move_that_is_missing_is_found_where_nothing_was_there_before() {
 fn a_load_from_the_stack_that_is_missing_is_found_where_nothing_was_there_before() {
     found_of("a load", 360, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::R(_), _), (Arg::M(m), _)]) if m.base == Some(Reg::RSP)))));
 }
+#[test]
+fn an_extension_that_is_missing_is_found() {
+    let as_a_move = |c: &Code, (at, len): (u32, u32)| {
+        let mut c = c.clone();
+        let b = &mut c.bytes[at as usize..(at + len) as usize];
+        let k = b.iter().position(|b| *b == 0x0f).unwrap();
+        b[k] = 0x8b;
+        b[k + 1] = b[k + 2];
+        b[k + 2] = NOP;
+        c
+    };
+    found_of("an extension", 300, &|c| left_out(c, |o, a| matches!((o, a), (Op::Movzx | Op::Movsx, [(Arg::R(_), 4), (Arg::R(_), _)]))).into_iter().map(|p| as_a_move(c, p)).collect());
+}

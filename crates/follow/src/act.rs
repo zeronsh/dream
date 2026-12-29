@@ -1,3 +1,4 @@
+use crate::bits::Wide;
 use dream_ir::FuncId;
 
 pub const FLAGS: u8 = 126;
@@ -53,8 +54,10 @@ pub enum Do {
     Add { to: u8, from: u8, by: i64 },
     Align { to: u8, from: u8 },
     Place { to: u8, at: u32 },
+    Short { to: Spot, from: Spot, bytes: u8, signed: u8 },
     Look { at: Cell, bytes: u8 },
     Fill { at: Cell, bytes: u8 },
+    Clear { at: Cell, bytes: u8 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +96,7 @@ pub struct Act {
     pub at: u32,
     pub len: u32,
     pub does: Vec<Do>,
+    pub wide: Vec<Wide>,
     pub goes: Goes,
 }
 impl Act {

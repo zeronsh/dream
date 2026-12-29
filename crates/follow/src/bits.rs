@@ -1,0 +1,289 @@
+use crate::act::Cell;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bits {
+    pub said: u64,
+    pub zero: u64,
+    pub one: u64,
+    pub same: u8,
+}
+
+pub const ADDRESS: &str = "makes an address of";
+pub const COMPARES: &str = "compares";
+pub const FLAGS_AT: u8 = 96;
+
+pub fn mask(bits: u32) -> u64 {
+    if bits >= 64 { !0 } else { (1 << bits) - 1 }
+}
+fn more_than(same: u8) -> u8 {
+    if same < 62 { same + 1 } else { same }
+}
+fn run(x: u64) -> u64 {
+    mask(x.trailing_ones())
+}
+
+impl Bits {
+    pub const ALL: Bits = Bits { said: !0, zero: 0, one: 0, same: 63 };
+    const SMALL: Bits = Bits { said: !0, zero: !0xff, one: 0, same: 8 };
+    pub const NONE: Bits = Bits { said: 0, zero: 0, one: 0, same: 63 };
+
+    pub fn low(bits: u32) -> Bits {
+        Bits { said: mask(bits), ..Bits::NONE }
+    }
+    pub fn signed(bits: u32) -> Bits {
+        Bits { same: bits.clamp(1, 64) as u8 - 1, ..Bits::ALL }
+    }
+    pub fn of(n: u64) -> Bits {
+        Bits { said: !0, zero: !n, one: n, same: 0 }.settled()
+    }
+    fn settled(self) -> Bits {
+        let known = self.zero.leading_ones().max(self.one.leading_ones()).max(1);
+        Bits { said: self.said | self.zero | self.one, same: self.same.min(64 - known as u8), ..self }
+    }
+    pub fn cut(self, bits: u32) -> Bits {
+        if bits >= 64 {
+            return self;
+        }
+        let m = mask(bits);
+        Bits { said: self.said | !m, zero: self.zero | !m, one: self.one & m, same: 63 }.settled()
+    }
+    pub fn sign(self, bits: u32) -> Bits {
+        if bits >= 64 {
+            return self;
+        }
+        let up = 64 - bits;
+        let by = |x: u64| ((x << up) as i64 >> up) as u64;
+        Bits { said: by(self.said), zero: by(self.zero), one: by(self.one), same: self.same.min(bits as u8 - 1) }.settled()
+    }
+    pub fn with(self, o: Bits) -> Bits {
+        Bits { said: self.said & o.said, zero: self.zero & o.zero, one: self.one & o.one, same: self.same.max(o.same) }.settled()
+    }
+    pub fn or_as_well(self, o: Bits) -> Bits {
+        Bits { said: self.said | o.said, same: self.same.min(o.same), zero: self.zero & o.zero, one: self.one & o.one }
+    }
+    pub fn over(self, below: Bits, m: u64) -> Bits {
+        let go = |x: u64, y: u64| x & m | y & !m;
+        Bits { said: go(self.said, below.said), zero: go(self.zero, below.zero), one: go(self.one, below.one), same: 63 }.settled()
+    }
+    fn not(self) -> Bits {
+        Bits { zero: self.one, one: self.zero, ..self }
+    }
+    fn and(self, o: Bits) -> Bits {
+        let zero = self.zero | o.zero;
+        Bits { said: self.said & o.said | zero, zero, one: self.one & o.one, same: self.same.max(o.same) }.settled()
+    }
+    fn or(self, o: Bits) -> Bits {
+        self.not().and(o.not()).not()
+    }
+    fn xor(self, o: Bits) -> Bits {
+        Bits { said: self.said & o.said, zero: self.zero & o.zero | self.one & o.one, one: self.zero & o.one | self.one & o.zero, same: self.same.max(o.same) }.settled()
+    }
+    fn said_of_a_sum(self, o: Bits) -> u64 {
+        let (mut said, mut carry_is_zero, mut carry_is_said) = (0, true, true);
+        for i in 0..64 {
+            let of = |x: u64| x >> i & 1 == 1;
+            let all = of(self.said) && of(o.said) && carry_is_said;
+            said |= (all as u64) << i;
+            carry_is_zero = of(self.zero) as u8 + of(o.zero) as u8 + carry_is_zero as u8 >= 2;
+            carry_is_said = all || carry_is_zero;
+        }
+        said
+    }
+    fn sum(self, o: Bits, only_grows: bool) -> Bits {
+        let both = self.zero & o.zero;
+        let above = if only_grows { both.leading_ones().saturating_sub(1) } else { 0 };
+        let known = self.said & o.said;
+        let said = if only_grows && known != !0 { self.said_of_a_sum(o) } else { run(known) };
+        Bits { said, zero: mask(both.trailing_ones()) | !mask(64 - above), one: 0, same: more_than(self.same.max(o.same)) }.settled()
+    }
+    pub fn more(self, o: Bits, bits: u32, after: After) -> Bits {
+        let r = self.sum(o, false);
+        if let After::Signs = after { r.sign(bits) } else { r.cut(bits) }
+    }
+    fn times(self, o: Bits) -> Bits {
+        Bits { said: run(self.said & o.said), zero: mask(self.zero.trailing_ones().max(o.zero.trailing_ones())), one: 0, same: 63 }.settled()
+    }
+    pub fn left(self, by: u32) -> Bits {
+        let by = by & 63;
+        Bits { said: self.said << by | mask(by), zero: self.zero << by | mask(by), one: self.one << by, same: (self.same + by as u8).min(63) }.settled()
+    }
+    pub fn right(self, by: u32) -> Bits {
+        let by = by & 63;
+        let new = !(!0 >> by);
+        Bits { said: self.said >> by | new, zero: self.zero >> by | new, one: self.one >> by, same: 63 }.settled()
+    }
+    pub fn arithmetic(self, by: u32) -> Bits {
+        let by = by & 63;
+        let go = |x: u64| (x as i64 >> by) as u64;
+        Bits { said: go(self.said), zero: go(self.zero), one: go(self.one), same: self.same.saturating_sub(by as u8) }.settled()
+    }
+    fn turned(self, by: u32, bits: u32) -> Bits {
+        let by = by % bits;
+        let m = mask(bits);
+        let go = |x: u64| if by == 0 { x & m } else { ((x & m) >> by | x << (bits - by)) & m };
+        Bits { said: go(self.said), zero: go(self.zero), one: go(self.one), same: 63 }.settled()
+    }
+    fn by_groups(self, go: impl Fn(u64) -> u64) -> Bits {
+        Bits { said: go(self.said), zero: go(self.zero), one: go(self.one), same: 63 }.settled()
+    }
+    fn whole(self, bits: u32) -> Bits {
+        if self.said & mask(bits) == mask(bits) { Bits::ALL } else { Bits::NONE }
+    }
+    fn from_the_top(self, bits: u32) -> Bits {
+        let m = mask(bits);
+        let known = (self.one & m).checked_ilog2().map_or(0, |k| mask(k));
+        if self.said & m & !known == m & !known { Bits::SMALL } else { Bits::NONE }
+    }
+    fn from_the_bottom(self, bits: u32) -> Bits {
+        let m = mask(bits);
+        let one = self.one & m;
+        let needed = if one == 0 { m } else { mask(one.trailing_zeros() + 1) };
+        if self.said & needed == needed { Bits::SMALL } else { Bits::NONE }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Turn {
+    Left(u32),
+    Right(u32),
+    Arithmetic(u32),
+    Around(u32),
+    Widen { bits: u32, signed: bool, by: u32 },
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Of {
+    Reg(u8),
+    Number(u64),
+    Cell(Cell, u8),
+    Unknown,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct In {
+    pub of: Of,
+    pub turn: Option<Turn>,
+    pub not: bool,
+}
+impl In {
+    pub fn reg(r: u8) -> In {
+        In { of: Of::Reg(r), turn: None, not: false }
+    }
+    pub fn number(n: u64) -> In {
+        In { of: Of::Number(n), turn: None, not: false }
+    }
+    pub fn get(self, all: impl Fn(Of) -> Bits, bits: u32) -> Bits {
+        let x = all(self.of);
+        let x = match self.turn {
+            None => x,
+            Some(Turn::Left(by)) => x.left(by),
+            Some(Turn::Right(by)) => x.cut(bits).right(by),
+            Some(Turn::Arithmetic(by)) => x.sign(bits).arithmetic(by),
+            Some(Turn::Around(by)) => x.turned(by, bits),
+            Some(Turn::Widen { bits, signed: true, by }) => x.sign(bits).left(by),
+            Some(Turn::Widen { bits, by, .. }) => x.cut(bits).left(by),
+        };
+        if self.not { x.not() } else { x }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    Is,
+    And,
+    Or,
+    Xor,
+    Sum,
+    Minus,
+    Times,
+    One,
+    OneOf,
+    Any,
+    OneMoved,
+    Truth,
+    AndForFlags,
+    Whole,
+    ByLeft,
+    ByAnother { shrinks: bool },
+    Field { at: u32, bits: u32, signed: bool, by: u32 },
+    Top,
+    Bottom,
+    Count,
+    TurnBits,
+    TurnBytes,
+    TurnBytesOf(u32),
+    Put { at: u32, bits: u32 },
+    Pair(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum After {
+    Zeroes,
+    Signs,
+    Keeps(u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wide {
+    Make { to: u8, how: How, a: In, b: In, bits: u32, after: After },
+    More { to: u8, a: In, bits: u32, after: After },
+    Ask { of: In, bits: u32, mask: u64, signed: bool, what: &'static str },
+}
+
+fn amount(by: Bits, bits: u32) -> bool {
+    by.said & (bits as u64 - 1) == bits as u64 - 1
+}
+
+pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) -> Bits) -> Bits {
+    let (x, y) = (a.get(&all, bits), b.get(&all, bits));
+    let same = a == b && a.turn.is_none();
+    let r = match how {
+        How::Is => x,
+        How::And => x.and(y),
+        How::Or => x.or(y),
+        How::Xor if same => Bits::of(0),
+        How::Xor => x.xor(y),
+        How::Sum => x.sum(y, true),
+        How::Minus => x.sum(y, false),
+        How::Times => x.times(y),
+        How::One => x.with(y),
+        How::OneOf => if x.whole(bits) == Bits::ALL && y.whole(bits) == Bits::ALL { x.with(y) } else { Bits::NONE },
+        How::Any => Bits::ALL,
+        How::OneMoved => Bits { said: x.said & run(y.said), ..Bits::NONE },
+        How::Truth => Bits { said: !0, zero: !1, one: 0, same: 1 },
+        How::AndForFlags => x.and(y).whole(bits),
+        How::ByAnother { shrinks } => {
+            let is_said = x.whole(bits) == Bits::ALL && amount(y, bits);
+            let zero = if shrinks { !mask(64 - x.cut(bits).zero.leading_ones()) } else { 0 };
+            if is_said { Bits { zero, ..Bits::ALL }.settled() } else { Bits::NONE }
+        }
+        How::Field { at, bits, signed, by } => {
+            let x = x.right(at);
+            if signed { x.sign(bits) } else { x.cut(bits) }.left(by)
+        }
+        How::Whole => if x.whole(bits) == Bits::ALL { y.whole(bits) } else { Bits::NONE },
+        How::ByLeft => if amount(y, bits) { Bits { said: run(x.said), zero: mask(x.zero.trailing_ones()), one: 0, same: 63 }.settled() } else { Bits::NONE },
+        How::Top => x.from_the_top(bits),
+        How::Bottom => x.from_the_bottom(bits),
+        How::Count => if x.whole(bits) == Bits::ALL { Bits::SMALL } else { Bits::NONE },
+        How::TurnBits => x.by_groups(|x| x.reverse_bits() >> (64 - bits)),
+        How::TurnBytes => x.by_groups(|x| x.swap_bytes() >> (64 - bits)),
+        How::TurnBytesOf(2) => x.by_groups(|x| (x & 0x00ff_00ff_00ff_00ff) << 8 | x >> 8 & 0x00ff_00ff_00ff_00ff),
+        How::TurnBytesOf(_) => x.by_groups(|x| x.swap_bytes().rotate_right(32)),
+        How::Put { at, bits } => {
+            let m = mask(bits) << at;
+            let y = y.left(at);
+            let go = |x: u64, y: u64| x & !m | y & m;
+            Bits { said: go(x.said, y.said), zero: go(x.zero, y.zero), one: go(x.one, y.one), same: 63 }.settled()
+        }
+        How::Pair(by) => {
+            let (high, low) = (x.cut(bits), y.cut(bits).right(by));
+            if by == 0 { y } else { high.left(bits - by).or(low) }
+        }
+    };
+    match after {
+        After::Zeroes => r.cut(bits),
+        After::Signs => r.sign(bits),
+        After::Keeps(old) => {
+            r.over(all(Of::Reg(old)), mask(bits))
+        }
+    }
+}

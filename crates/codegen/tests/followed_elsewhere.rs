@@ -186,3 +186,54 @@ fn a_move_that_is_missing_is_found_elsewhere() {
 fn a_number_of_lanes_that_nobody_set_is_found() {
     found_of(Target::RV64_LINUX, "the lanes", 300, &left_out(Target::RV64_LINUX, |t| t.starts_with("vsetivli")));
 }
+
+fn as_a_move(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(&Code) -> Vec<Code> + Sync {
+    move |c| {
+        let is_riscv = target.arch == Arch::Rv64;
+        let lines = if is_riscv { dream_rv64::decode::disassemble(&c.bytes) } else { dream_a64::decode::disassemble(&c.bytes) };
+        let ends = lines.iter().skip(1).map(|l| l.0).chain([c.bytes.len() as u32]);
+        let places: Vec<(u32, u32)> = lines.iter().zip(ends).filter(|(l, _)| wanted(&l.1)).map(|(l, end)| (l.0, end)).collect();
+        let one = |(at, end): (u32, u32)| {
+            let mut c = c.clone();
+            let b = &mut c.bytes[at as usize..end as usize];
+            if b.len() == 2 {
+                b.copy_from_slice(&[1, 0]);
+                return c;
+            }
+            let w = u32::from_le_bytes((&*b).try_into().unwrap());
+            let (to, from) = if is_riscv { (w >> 7 & 31, w >> 15 & 31) } else { (w & 31, w >> 5 & 31) };
+            b.copy_from_slice(&if is_riscv { 0x13 | to << 7 | from << 15 } else { 0xaa00_03e0 | to | from << 16 }.to_le_bytes());
+            c
+        };
+        places.into_iter().map(one).collect()
+    }
+}
+#[test]
+fn an_extension_that_is_missing_is_found_elsewhere() {
+    let riscv = |t: &str| t.starts_with("andi x") && t.ends_with(", 255") || t.starts_with("sext.b") || t.starts_with("sext.h") || t.starts_with("zext.h");
+    found_of(Target::RV64_LINUX, "an extension", 150, &as_a_move(Target::RV64_LINUX, riscv));
+    let arm = |t: &str| ["uxtb", "uxth", "sxtb", "sxth", "sxtw"].iter().any(|n| t.starts_with(n)) || t.starts_with("and w") && (t.ends_with("#0xff") || t.ends_with("#0xffff"));
+    found_of(Target::A64_LINUX, "an extension", 120, &as_a_move(Target::A64_LINUX, arm));
+}
+
+fn cut_by_half(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(&Code) -> Vec<Code> + Sync {
+    move |c| {
+        let is_riscv = target.arch == Arch::Rv64;
+        let lines = if is_riscv { dream_rv64::decode::disassemble(&c.bytes) } else { dream_a64::decode::disassemble(&c.bytes) };
+        let ends = lines.iter().skip(1).map(|l| l.0).chain([c.bytes.len() as u32]);
+        let places: Vec<u32> = lines.iter().zip(ends).filter(|(l, end)| wanted(&l.1) && end - l.0 == 4).map(|(l, _)| l.0).collect();
+        let one = |at: u32| {
+            let mut c = c.clone();
+            let b = &mut c.bytes[at as usize..at as usize + 4];
+            let w = u32::from_le_bytes((&*b).try_into().unwrap());
+            b.copy_from_slice(&if is_riscv { w ^ 0x1000 } else { w & !(1 << 30) & !(0xfff << 10) | (w >> 10 & 0xfff) << 11 }.to_le_bytes());
+            c
+        };
+        places.into_iter().map(one).collect()
+    }
+}
+#[test]
+fn half_of_a_value_put_away_is_found_elsewhere() {
+    found_of(Target::RV64_LINUX, "half of a value", 650, &cut_by_half(Target::RV64_LINUX, |t| t.starts_with("sd x") && t.ends_with("(x2)")));
+    found_of(Target::A64_LINUX, "half of a value", 400, &cut_by_half(Target::A64_LINUX, |t| t.starts_with("str x") && t.contains("[sp")));
+}

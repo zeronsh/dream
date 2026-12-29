@@ -1,4 +1,5 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, Spot};
+use crate::bits::{ADDRESS, After, COMPARES, FLAGS_AT, How, In, Of, Turn, Wide, mask};
 use crate::whole::{Arch, Relocs, table};
 use dream_ir::{Conv, FuncDecl, Param, Sym, Type};
 use dream_obj::{Code, Os, RelocKind, RelocTarget};
@@ -75,11 +76,6 @@ impl Doing {
                 self.address(&m);
             }
         }
-        let spot = |a: Arg| match a {
-            Arg::R(r) => Some(Spot::Reg(r.0)),
-            Arg::M(m) => cell_of(&m).map(Spot::Cell),
-            _ => None,
-        };
         match (spot(to.0), spot(from.0)) {
             (Some(to), Some(from)) => self.0.push(Do::Move { to, from, bytes }),
             _ => {
@@ -90,6 +86,18 @@ impl Doing {
             }
         }
     }
+}
+
+fn spot(a: Arg) -> Option<Spot> {
+    match a {
+        Arg::R(r) => Some(Spot::Reg(r.0)),
+        Arg::M(m) => cell_of(&m).map(Spot::Cell),
+        _ => None,
+    }
+}
+fn is_short_move(args: &[(Arg, u8)]) -> bool {
+    let (to, from) = (spot(args[0].0), spot(args[1].0));
+    matches!((to, from), (Some(Spot::Cell(_)), Some(Spot::Reg(_)))) || matches!((to, from), (Some(Spot::Reg(_)), Some(Spot::Cell(_)))) && args[0].1 >= 4
 }
 
 fn keeps_the_first(o: Vop) -> bool {
@@ -227,6 +235,15 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
         }
         Op::Mov | Op::MovAbs if d.sz == Sz::Q => out.moves(args[0], args[1], 8),
         Op::Mov if d.sz == Sz::D => out.moves(args[0], args[1], 4),
+        Op::Mov | Op::Movzx | Op::Movsx if is_short_move(args) => {
+            for a in [args[0].0, args[1].0] {
+                if let Arg::M(m) = a {
+                    out.address(&m);
+                }
+            }
+            let (Some(to), Some(from)) = (spot(args[0].0), spot(args[1].0)) else { unreachable!() };
+            out.0.push(Do::Short { to, from, bytes: args[1].1.min(args[0].1), signed: if d.op == Op::Movsx { args[0].1 * 8 } else { 0 } });
+        }
         Op::Mov | Op::MovAbs | Op::Movnti | Op::Movbe | Op::Movzx | Op::Movsx | Op::Bsf | Op::Bsr | Op::Popcnt | Op::Lzcnt | Op::Tzcnt => {
             if let Arg::M(m) = args[0].0 {
                 out.address(&m);
@@ -442,6 +459,246 @@ pub fn does(d: &Decoded) -> Result<Vec<Do>, String> {
     Ok(out.0)
 }
 
+fn wide(d: &Decoded) -> Vec<Wide> {
+    let mut out = vec![];
+    let args = d.args();
+    let operand = |(a, bytes): (Arg, u8)| match a {
+        Arg::R(r) if !r.is_vec() && !r.is_mask() => In::reg(r.0),
+        Arg::SecondByte(r) => In { turn: Some(Turn::Right(8)), ..In::reg(r.0) },
+        Arg::I(n) => In::number(n as u64),
+        Arg::M(m) => cell_of(&m).map_or(In { of: Of::Unknown, ..In::number(0) }, |c| In { of: Of::Cell(c, bytes), ..In::number(0) }),
+        _ => In { of: Of::Unknown, ..In::number(0) },
+    };
+    let ask = |out: &mut Vec<Wide>, of: In, bits: u32, what| {
+        if let Of::Reg(_) = of.of {
+            out.push(Wide::Ask { of, bits: 64, mask: mask(bits), signed: false, what });
+        }
+    };
+    if !matches!(d.op, Op::Lea | Op::Nop) {
+        for (a, _) in args {
+            if let Arg::M(m) = a {
+                m.base.iter().chain(m.index.iter().map(|x| &x.0).filter(|x| !x.is_vec())).for_each(|r| ask(&mut out, In::reg(r.0), 64, ADDRESS));
+            }
+        }
+    }
+    let Some(&(first, bytes)) = args.first() else {
+        if let Op::SignToDx = d.op {
+            let bits = d.sz.bits();
+            let turn = Some(Turn::Arithmetic(bits - 1));
+            out.push(Wide::Make { to: RDX, how: How::Is, a: In { turn, ..In::reg(RAX) }, b: In::number(0), bits, after: After::Zeroes });
+        }
+        return out;
+    };
+    let bits = bytes as u32 * 8;
+    let to = match first {
+        Arg::R(r) if !r.is_vec() && !r.is_mask() => Some(r.0),
+        _ => None,
+    };
+    let after = |to: u8, bits: u32| if bits < 32 { After::Keeps(to) } else { After::Zeroes };
+    let x = operand(args[0]);
+    let y = args.get(1).map(|a| operand(*a));
+    let z = args.get(2).map(|a| operand(*a));
+    let none = In::number(0);
+    let make = |out: &mut Vec<Wide>, how, a: In, b: In| {
+        if let Some(to) = to {
+            out.push(Wide::Make { to, how, a, b, bits, after: after(to, bits) });
+        } else if let Arg::SecondByte(_) = first {
+        } else if let (Arg::M(_), Of::Reg(_)) = (first, b.of) {
+            ask(out, b, bits, "gives memory");
+        }
+    };
+    let flags = |out: &mut Vec<Wide>, how, a: In, b: In, bits: u32| out.push(Wide::Make { to: FLAGS_AT, how, a, b, bits, after: After::Signs });
+    let by_flags = |out: &mut Vec<Wide>| ask(out, In::reg(FLAGS_AT), 64, "chooses by a comparison of");
+    let of_a_shift = |by: In| if let Of::Number(k) = by.of { Some(k as u32 & if bits == 64 { 63 } else { 31 }) } else { None };
+    match d.op {
+        Op::Alu(o) => {
+            let y = y.unwrap();
+            let how = match o {
+                Alu::Add => How::Sum,
+                Alu::Adc | Alu::Sbb | Alu::Sub | Alu::Cmp => How::Minus,
+                Alu::And => How::And,
+                Alu::Or => How::Or,
+                Alu::Xor => How::Xor,
+            };
+            let is_same = x == y && matches!(o, Alu::Sub | Alu::Xor | Alu::Cmp);
+            if matches!(o, Alu::Adc | Alu::Sbb) {
+                by_flags(&mut out);
+            }
+            if o != Alu::Cmp {
+                if x == y && o == Alu::Sub { make(&mut out, How::Is, none, none) } else if x == y && o == Alu::Sbb { make(&mut out, How::Any, none, none) } else { make(&mut out, how, x, y) }
+            }
+            match o {
+                _ if is_same => flags(&mut out, How::Any, none, none, bits),
+                Alu::And => flags(&mut out, How::AndForFlags, x, y, bits),
+                Alu::Sbb if x == y => flags(&mut out, How::Any, none, none, bits),
+                _ => flags(&mut out, How::Whole, x, y, bits),
+            }
+        }
+        Op::Test => flags(&mut out, How::AndForFlags, x, y.unwrap(), bits),
+        Op::Mov | Op::MovAbs => {
+            let is_followed = matches!(first, Arg::M(m) if cell_of(&m).is_some()) || matches!(args[1].0, Arg::M(_)) && bits >= 32;
+            if !is_followed {
+                make(&mut out, How::Is, y.unwrap(), y.unwrap());
+            }
+        }
+        Op::Movnti | Op::Movbe => make(&mut out, How::Any, none, y.unwrap()),
+        Op::Movzx | Op::Movsx => make(&mut out, How::Field { at: 0, bits: args[1].1 as u32 * 8, signed: d.op == Op::Movsx, by: 0 }, y.unwrap(), none),
+        Op::Lea => {
+            let Arg::M(m) = args[1].0 else { return out };
+            let base = m.base.map_or(none, |r| In::reg(r.0));
+            let index = m.index.map_or(none, |(r, by)| In { turn: Some(Turn::Left(by.trailing_zeros())), ..In::reg(r.0) });
+            if m.base.is_some() || m.index.is_some() {
+                make(&mut out, How::Sum, base, index);
+                if let (Some(to), 1..) = (to, m.disp.unsigned_abs()) {
+                    out.push(Wide::More { to, a: In::number(m.disp as i64 as u64), bits, after: After::Zeroes });
+                }
+            }
+        }
+        Op::Xchg if matches!(args[1].0, Arg::R(_)) && to.is_some() => {
+            let (y, second) = (y.unwrap(), if let Arg::R(r) = args[1].0 { r.0 } else { return out });
+            if bits != 64 {
+                make(&mut out, How::Is, y, y);
+                out.push(Wide::Make { to: second, how: How::Is, a: x, b: x, bits, after: after(second, bits) });
+            }
+        }
+        Op::Xadd | Op::Xchg => {
+            ask(&mut out, x, bits, "gives memory");
+            ask(&mut out, y.unwrap(), bits, "gives memory");
+        }
+        Op::Cmpxchg => {
+            ask(&mut out, In::reg(RAX), bits, COMPARES);
+            ask(&mut out, y.unwrap(), bits, "gives memory");
+        }
+        Op::Imul => {
+            let (a, b) = if let Some(z) = z { (y.unwrap(), z) } else { (x, y.unwrap()) };
+            make(&mut out, How::Times, a, b);
+            flags(&mut out, How::Whole, a, b, bits);
+        }
+        Op::Unary(Un1::Not) => make(&mut out, How::Xor, x, In::number(!0)),
+        Op::Unary(Un1::Neg) => {
+            make(&mut out, How::Minus, none, x);
+            flags(&mut out, How::Whole, x, none, bits);
+        }
+        Op::Unary(Un1::Mul | Un1::Imul) => {
+            let rax = In::reg(RAX);
+            if bits == 8 {
+                out.push(Wide::Make { to: RAX, how: How::Whole, a: rax, b: x, bits: 8, after: After::Zeroes });
+            } else {
+                out.push(Wide::Make { to: RAX, how: How::Times, a: rax, b: x, bits, after: after(RAX, bits) });
+                out.push(Wide::Make { to: RDX, how: How::Whole, a: rax, b: x, bits, after: after(RDX, bits) });
+            }
+            flags(&mut out, How::Whole, rax, x, bits);
+        }
+        Op::Unary(Un1::Div | Un1::Idiv) => {
+            ask(&mut out, x, bits, "divides by");
+            ask(&mut out, In::reg(RAX), if bits == 8 { 16 } else { bits }, "divides");
+            if bits != 8 {
+                ask(&mut out, In::reg(RDX), bits, "divides");
+            }
+        }
+        Op::Inc | Op::Dec => {
+            make(&mut out, How::Minus, x, In::number(1));
+            flags(&mut out, How::Whole, x, none, bits);
+        }
+        Op::Shift(o) => {
+            let y = y.unwrap();
+            let turn = of_a_shift(y);
+            match (o, turn) {
+                (Shift::Shl, Some(k)) => make(&mut out, How::Is, In { turn: Some(Turn::Left(k)), ..x }, x),
+                (Shift::Shr, Some(k)) => make(&mut out, How::Is, In { turn: Some(Turn::Right(k)), ..x }, x),
+                (Shift::Sar, Some(k)) => make(&mut out, How::Is, In { turn: Some(Turn::Arithmetic(k)), ..x }, x),
+                (Shift::Rol, Some(k)) => make(&mut out, How::Is, In { turn: Some(Turn::Around(bits - k % bits)), ..x }, x),
+                (Shift::Ror, Some(k)) => make(&mut out, How::Is, In { turn: Some(Turn::Around(k)), ..x }, x),
+                (Shift::Shl, None) => make(&mut out, How::ByLeft, x, y),
+                (Shift::Shr | Shift::Sar, None) => make(&mut out, How::ByAnother { shrinks: true }, x, y),
+                (Shift::Rol | Shift::Ror, None) => make(&mut out, How::ByAnother { shrinks: false }, x, y),
+                _ => {}
+            }
+            flags(&mut out, How::Whole, x, none, bits);
+        }
+        Op::Shld | Op::Shrd => {
+            let (y, z) = (y.unwrap(), z.unwrap());
+            match (d.op, of_a_shift(z)) {
+                (_, Some(0)) => {}
+                (Op::Shld, Some(k)) => make(&mut out, How::Pair(bits - k), x, y),
+                (_, Some(k)) => make(&mut out, How::Pair(k), y, x),
+                _ => make(&mut out, How::ByAnother { shrinks: false }, x, z),
+            }
+            flags(&mut out, How::Whole, x, y, bits);
+        }
+        Op::Bt(o) => {
+            let y = y.unwrap();
+            if let Of::Number(k) = y.of {
+                let k = k as u32 % bits;
+                flags(&mut out, How::Field { at: k, bits: 1, signed: false, by: 0 }, x, y, bits);
+                match o {
+                    Bt::Test => {}
+                    Bt::Set => make(&mut out, How::Or, x, In::number(1 << k)),
+                    Bt::Reset => make(&mut out, How::And, x, In::number(!(1 << k))),
+                    Bt::Flip => make(&mut out, How::Xor, x, In::number(1 << k)),
+                }
+            } else {
+                flags(&mut out, How::ByAnother { shrinks: false }, x, y, bits);
+                if o != Bt::Test {
+                    make(&mut out, How::ByAnother { shrinks: false }, x, y);
+                }
+            }
+        }
+        Op::Popcnt | Op::Lzcnt | Op::Bsr | Op::Tzcnt | Op::Bsf => {
+            let how = match d.op {
+                Op::Popcnt => How::Count,
+                Op::Lzcnt | Op::Bsr => How::Top,
+                _ => How::Bottom,
+            };
+            make(&mut out, how, y.unwrap(), y.unwrap());
+            flags(&mut out, how, y.unwrap(), y.unwrap(), bits);
+        }
+        Op::Bswap => make(&mut out, How::TurnBytes, x, x),
+        Op::Crc32 => {
+            ask(&mut out, x, 32, "counts in");
+            ask(&mut out, y.unwrap(), args[1].1 as u32 * 8, "counts in");
+        }
+        Op::Set(_) => {
+            by_flags(&mut out);
+            make(&mut out, How::Truth, none, none);
+        }
+        Op::Cmov(_) => {
+            by_flags(&mut out);
+            make(&mut out, How::One, x, y.unwrap());
+        }
+        Op::Jcc(_) => by_flags(&mut out),
+        Op::Bls(_) => {
+            make(&mut out, How::Minus, y.unwrap(), y.unwrap());
+            flags(&mut out, How::Whole, y.unwrap(), none, bits);
+        }
+        Op::Vec(VCVTSI2SD | VCVTSI2SS) => {
+            if let Some(&(a, bytes)) = args.last() {
+                ask(&mut out, operand((a, bytes)), bytes as u32 * 8, "makes a float of");
+            }
+        }
+        Op::Vec(o) if to.is_some() && args.len() == 3 => {
+            let (y, z) = (y.unwrap(), z.unwrap());
+            match o {
+                ANDN => {
+                    make(&mut out, How::And, In { not: true, ..y }, z);
+                    flags(&mut out, How::AndForFlags, In { not: true, ..y }, z, bits);
+                }
+                SHLX => make(&mut out, How::ByLeft, y, z),
+                SHRX | SARX => make(&mut out, How::ByAnother { shrinks: true }, y, z),
+                RORX => make(&mut out, How::Is, In { turn: Some(Turn::Around(of_a_shift(z).unwrap_or(0))), ..y }, y),
+                BZHI | BEXTR => {
+                    make(&mut out, How::Whole, y, none);
+                    flags(&mut out, How::Whole, y, none, bits);
+                }
+                PDEP | PEXT => make(&mut out, How::Whole, y, z),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 fn if_carry(c: Cond) -> Option<(u8, bool)> {
     match c {
         Cond::B => Some((CARRY, true)),
@@ -517,7 +774,7 @@ impl Arch for X64 {
             },
             _ => Goes::On,
         };
-        Ok(Act { at, len: d.len, does, goes })
+        Ok(Act { at, len: d.len, does, wide: wide(&d), goes })
     }
     fn args(conv: Conv, params: &[Param], given: &[u8]) -> (Vec<Place>, u32) {
         let a = abi::args(conv, params);

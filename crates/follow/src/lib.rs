@@ -1,5 +1,6 @@
 mod a64;
 mod act;
+mod bits;
 mod rv64;
 mod whole;
 mod x64;

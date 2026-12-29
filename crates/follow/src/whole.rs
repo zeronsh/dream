@@ -1,4 +1,5 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
+use crate::bits::{Bits, FLAGS_AT, In, Of, Wide, made, mask};
 use dream_base::{FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
 use dream_ir::{Callee as Called, FuncId};
@@ -29,6 +30,18 @@ pub trait Arch {
     fn act(code: &Code, relocs: &Relocs, at: u32) -> Result<Act, String>;
     fn args(conv: Conv, params: &[Param], given: &[u8]) -> (Vec<Place>, u32);
     fn results(conv: Conv, tys: &[Type]) -> Vec<u8>;
+    const LOADS_WORDS_SIGNED: bool = false;
+    fn results_of(conv: Conv, tys: &[Type]) -> Vec<(u8, Type)> {
+        let all = Self::results(conv, tys);
+        let is_whole = all.len() == tys.len();
+        all.into_iter().zip(tys).map(|(r, ty)| (r, if is_whole { *ty } else { Type::F64 })).collect()
+    }
+    fn given_bits(ty: Type) -> Bits {
+        if ty == Type::B1 { Bits::of(0).over(Bits::low(8), !1) } else { Bits::low(ty.scalar_bits()) }
+    }
+    fn wanted_bits(ty: Type) -> (u64, u32) {
+        (mask(ty.scalar_bits().max(8)), 63)
+    }
     fn told(bits: u64) -> u128;
     fn lost(conv: Conv) -> u128;
     fn halves_kept(conv: Conv) -> u128;
@@ -108,6 +121,8 @@ struct State {
     flags: Holds,
     carry: Holds,
     cells: BTreeMap<(u32, i64), Holds>,
+    bits: Vec<Bits>,
+    parts: BTreeMap<(u32, i64), Bits>,
     lanes: Lanes,
 }
 
@@ -302,7 +317,17 @@ impl<'a, A: Arch> One<'a, A> {
             None => _ = cells.insert((CALLERS, 0), Caller(RETURN)),
             Some(l) => regs[l as usize] = Caller(RETURN),
         }
-        State { regs, flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, lanes: Lanes::Unsaid(NOBODY) }
+        let mut bits = vec![Bits::ALL; FLAGS_AT as usize + 1];
+        let mut parts = BTreeMap::new();
+        let decl = &self.w.m.decls[self.id];
+        let (places, _) = A::args(decl.sig.conv, &decl.sig.params, if self.w.gives { &decl.given } else { &[] });
+        for (p, param) in places.iter().zip(&decl.sig.params).filter(|p| p.1.ty.is_gpr()) {
+            match p {
+                Place::Reg(r) => bits[r.0 as usize] = A::given_bits(param.ty),
+                Place::Stack(o) => _ = parts.insert((CALLERS, *o as i64 + if A::LINK.is_none() { 8 } else { 0 }), A::given_bits(param.ty)),
+            }
+        }
+        State { regs, flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY) }
     }
 
     fn run(&mut self) -> Res<()> {
@@ -467,13 +492,19 @@ impl<'a, A: Arch> One<'a, A> {
             sp
         } else {
             self.set(&mut s, A::STACK, Frame(b, sp - 8))?;
-            self.put(&mut s, b, sp - 8, 8, Back(next))?;
+            self.put(&mut s, b, sp - 8, 8, Back(next), Bits::ALL)?;
             sp - 8
         };
+        let before = s.bits.clone();
         self.helps = true;
         let after = self.follow(to, s, Some((next, Frame(b, sp)))).map_err(|e| said(e, &format!("called at {at:#x}: ")));
         self.helps = false;
-        after
+        after.map(|s| {
+            s.map(|mut s| {
+                s.bits.iter_mut().zip(before).filter(|(now, before)| *now != before).for_each(|(now, _)| *now = Bits::signed(32));
+                s
+            })
+        })
     }
 
     fn why(&self, at: u32) -> String {
@@ -541,7 +572,7 @@ impl<'a, A: Arch> One<'a, A> {
     fn below(&self) -> i64 {
         if A::LINK.is_none() && self.w.os != Os::Windows { 128 } else { 0 }
     }
-    fn put(&self, s: &mut State, b: u32, at: i64, bytes: u8, h: Holds) -> Res<()> {
+    fn put(&self, s: &mut State, b: u32, at: i64, bytes: u8, h: Holds, v: Bits) -> Res<()> {
         if b == CALLERS && A::LINK.is_none() && at < 8 && at + bytes as i64 > 0 && !self.may_stray {
             return wrong("overwrites the way back".into());
         }
@@ -555,6 +586,9 @@ impl<'a, A: Arch> One<'a, A> {
         let mut k = first;
         while k < at + bytes as i64 {
             let whole = k >= at && k + GRANULE <= at + bytes as i64;
+            if !whole && !self.is_open(b, k.max(at)) && matches!(s.cells.get(&(b, k)), Some(Nothing(_)) | None) {
+                s.set_part((b, k), Bits::NONE);
+            }
             let part = match h {
                 _ if self.may_stray && b == CALLERS && !self.is_in_a_slot(k) && matches!(s.cells.get(&(b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells[&(b, k)],
                 Nothing(_) if whole || matches!(s.cells.get(&(b, k)), Some(Nothing(_)) | None) => h,
@@ -567,10 +601,12 @@ impl<'a, A: Arch> One<'a, A> {
             s.cells.insert((b, k), part);
             k += GRANULE;
         }
+        s.store(b, at, bytes as u32, v);
         Ok(())
     }
 
     fn set(&self, s: &mut State, r: u8, h: Holds) -> Res<()> {
+        s.bits[if r >= FLAGS { FLAGS_AT } else { r } as usize] = if let Number(n) = h { Bits::of(n as u64) } else { Bits::ALL };
         match r {
             FLAGS => s.flags = h,
             CARRY => s.carry = h,
@@ -579,6 +615,7 @@ impl<'a, A: Arch> One<'a, A> {
                     s.regs[r as usize] = h;
                     let below = s.cells.range((b, i64::MIN)..(b, off)).map(|c| *c.0).collect::<Vec<_>>();
                     below.iter().for_each(|k| _ = s.cells.remove(k));
+                    s.parts.retain(|k, _| k.0 != b || k.1 >= off);
                 }
                 _ => return wrong(format!("the stack pointer gets {h:?}")),
             },
@@ -603,6 +640,17 @@ impl<'a, A: Arch> One<'a, A> {
     }
     fn act(&self, act: &Act, s: &mut State) -> Res<()> {
         let at = act.at;
+        let mut results: Vec<(u8, Bits)> = vec![];
+        for w in &act.wide {
+            match *w {
+                Wide::Make { to, how, a, b, bits, after } => results.push((to, made(how, a, b, bits, after, |x| self.bits_of(s, x)))),
+                Wide::More { to, a, bits, after } => {
+                    let Some(k) = results.iter().rposition(|r| r.0 == to) else { continue };
+                    results[k].1 = results[k].1.more(a.get(|x| self.bits_of(s, x), bits), bits, after);
+                }
+                Wide::Ask { of, bits, mask, signed, what } => self.ask(s, of, bits, mask, signed, what)?,
+            }
+        }
         for d in &act.does {
             match *d {
                 Do::Read(r) => self.look(r, self.get(s, r))?,
@@ -662,8 +710,10 @@ impl<'a, A: Arch> One<'a, A> {
                 }
                 Do::Exchange(a, b) => {
                     let (x, y) = (s.regs[a as usize], s.regs[b as usize]);
+                    let (p, q) = (s.bits[a as usize], s.bits[b as usize]);
                     self.set(s, a, y)?;
                     self.set(s, b, x)?;
+                    (s.bits[a as usize], s.bits[b as usize]) = (q, p);
                 }
                 Do::Add { to, from, by } => {
                     let h = match s.regs[from as usize] {
@@ -688,6 +738,21 @@ impl<'a, A: Arch> One<'a, A> {
                     Frame(b, off) => self.align(s, at, to, b, off)?,
                     _ => self.set(s, to, Frame(at + 1, 0))?,
                 },
+                Do::Short { to: Spot::Cell(c), from: Spot::Reg(r), bytes, .. } => {
+                    self.look(r, s.regs[r as usize])?;
+                    let v = s.bits[r as usize];
+                    match self.place(s, c) {
+                        Some((b, off)) => self.put(s, b, off, bytes, Something, v)?,
+                        None => self.ask(s, In::reg(r), 64, mask(bytes as u32 * 8), false, "gives memory")?,
+                    }
+                }
+                Do::Short { to, from, bytes, signed } => {
+                    let (Spot::Reg(r), Spot::Cell(c)) = (to, from) else { continue };
+                    let v = self.place(s, c).map_or(Bits::ALL, |(b, off)| s.stored(b, off, bytes as u32 * 8));
+                    self.act(&Act { at, len: act.len, does: vec![Do::Look { at: c, bytes }, Do::Set(r)], wide: vec![], goes: Goes::On }, s)?;
+                    let bits = bytes as u32 * 8;
+                    s.bits[r as usize] = if signed == 0 { v.cut(bits) } else { v.sign(bits).cut(signed as u32) };
+                }
                 Do::Look { at: c, bytes } => {
                     let Some(bytes) = s.lanes.bytes(bytes) else { continue };
                     if let Some((b, off)) = self.place(s, c).filter(|_| c.base == A::STACK && !self.may_stray) {
@@ -701,7 +766,12 @@ impl<'a, A: Arch> One<'a, A> {
                 Do::Fill { at: c, bytes } => {
                     let bytes = s.lanes.bytes(bytes).unwrap_or(A::KEPT_OF_A_VECTOR);
                     if let Some((b, off)) = self.place(s, c) {
-                        self.put(s, b, off, bytes, Something)?;
+                        self.put(s, b, off, bytes, Something, Bits::ALL)?;
+                    }
+                }
+                Do::Clear { at: c, bytes } => {
+                    if let Some((b, off)) = self.place(s, c) {
+                        self.put(s, b, off, bytes, Something, Bits::of(0))?;
                     }
                 }
                 Do::Move { to, from, bytes } => {
@@ -714,7 +784,7 @@ impl<'a, A: Arch> One<'a, A> {
                             Spot::Reg(r) => self.set(s, r, Something)?,
                             Spot::Cell(c) => {
                                 if let Some((b, off)) = self.place(s, c) {
-                                    self.put(s, b, off, A::KEPT_OF_A_VECTOR, Something)?;
+                                    self.put(s, b, off, A::KEPT_OF_A_VECTOR, Something, Bits::ALL)?;
                                 }
                             }
                         }
@@ -744,6 +814,10 @@ impl<'a, A: Arch> One<'a, A> {
                             }
                         },
                     };
+                    let v = match from {
+                        Spot::Reg(r) => s.bits[r as usize],
+                        Spot::Cell(c) => self.place(s, c).map_or(Bits::ALL, |(b, off)| s.stored(b, off, bytes.min(8) as u32 * 8)),
+                    };
                     match to {
                         Spot::Reg(r) if r == A::STACK && !matches!(h, Frame(..)) => {
                             if let Nothing(_) = h {
@@ -759,12 +833,18 @@ impl<'a, A: Arch> One<'a, A> {
                                 h => h,
                             };
                             self.set(s, r, h)?;
+                            s.bits[r as usize] = match (h, from) {
+                                (Number(_), _) => s.bits[r as usize],
+                                (_, Spot::Cell(_)) if bytes == 4 && A::LOADS_WORDS_SIGNED && !A::is_vector(r) => v.sign(32),
+                                _ if bytes < 8 => v.cut(bytes as u32 * 8),
+                                _ => v,
+                            };
                             if by_lanes {
                                 (1..bytes.div_ceil(A::KEPT_OF_A_VECTOR)).try_for_each(|k| self.set(s, r + k, Something))?;
                             }
                         }
                         Spot::Cell(c) => match self.place(s, c) {
-                            Some((b, off)) => self.put(s, b, off, bytes, h)?,
+                            Some((b, off)) => self.put(s, b, off, bytes, h, v)?,
                             None => {
                                 self.look(c.base, s.regs[c.base as usize])?;
                                 if let Frame(..) = h {
@@ -772,24 +852,65 @@ impl<'a, A: Arch> One<'a, A> {
                                 }
                                 let r = if let Spot::Reg(r) = from { r } else { c.base };
                                 self.look(r, h)?;
+                                if let Spot::Reg(r) = from {
+                                    self.ask(s, In::reg(r), 64, mask(bytes as u32 * 8), false, "gives memory")?;
+                                }
                             }
                         },
                     }
                 }
             }
         }
+        for (r, v) in results.into_iter().filter(|r| r.0 == FLAGS_AT || !matches!(s.regs[r.0 as usize], Number(_))) {
+            s.bits[r as usize] = v;
+        }
         Ok(())
+    }
+    fn bits_of(&self, s: &State, of: Of) -> Bits {
+        match of {
+            Of::Reg(r) => s.bits[r as usize],
+            Of::Number(n) => Bits::of(n),
+            Of::Cell(c, bytes) => self.place(s, c).map_or(Bits::ALL, |(b, off)| s.stored(b, off, bytes as u32 * 8)),
+            Of::Unknown => Bits::ALL,
+        }
+    }
+    fn ask(&self, s: &State, of: In, bits: u32, want: u64, signed: bool, what: &str) -> Res<()> {
+        let v = of.get(|x| self.bits_of(s, x), bits);
+        let Of::Reg(r) = of.of else { return Ok(()) };
+        let holds = if r == FLAGS_AT { s.flags } else { s.regs[r as usize] };
+        if matches!(holds, Nothing(_)) {
+            return Ok(());
+        }
+        let name = if r == FLAGS_AT { "values".into() } else { A::name(r) };
+        if want & !v.said != 0 {
+            return wrong(format!("{what} {name}, but nobody has said its bits {:#x}", want & !v.said));
+        }
+        if signed && v.same == 63 {
+            return wrong(format!("{what} {name}, but its upper half is not its sign"));
+        }
+        Ok(())
+    }
+    fn wants(&self, s: &State, r: u8, ty: Type, what: &str) -> Res<()> {
+        if !ty.is_gpr() {
+            return Ok(());
+        }
+        let (said, same) = A::wanted_bits(ty);
+        self.ask(s, In::reg(r), 64, said, same < 63, what)
     }
 
     fn given(&self, s: &State, sig: &Sig, given: &[u8], who: &str) -> Res<()> {
         let (places, _) = A::args(sig.conv, &sig.params, if self.w.gives { given } else { &[] });
         for (k, (p, param)) in places.iter().zip(&sig.params).enumerate() {
             match p {
-                Place::Reg(r) => self.look(r.0, s.regs[r.0 as usize]).map_err(|e| said(e, &format!("argument {k} of {who}: ")))?,
+                Place::Reg(r) => self.look(r.0, s.regs[r.0 as usize]).and_then(|()| self.wants(s, r.0, param.ty, "gives")).map_err(|e| said(e, &format!("argument {k} of {who}: ")))?,
                 Place::Stack(o) => {
                     let Frame(b, sp) = s.regs[A::STACK as usize] else { continue };
                     if let Nothing(at) = self.held(s, b, sp + *o as i64, param.ty.bytes().min(64) as u8) {
                         return wrong(format!("argument {k} of {who} is not on the stack: {}", self.why(at)));
+                    }
+                    let want = A::wanted_bits(param.ty).0;
+                    if param.ty.is_gpr() && s.stored(b, sp + *o as i64, 64).said & want != want {
+                        return wrong(format!("argument {k} of {who} is on the stack, but not all of its bits"));
                     }
                 }
             }
@@ -818,13 +939,18 @@ impl<'a, A: Arch> One<'a, A> {
         };
         let below = s.cells.range((base, i64::MIN)..(base, sp)).map(|c| *c.0).collect::<Vec<_>>();
         below.iter().for_each(|k| _ = s.cells.remove(k));
+        s.parts.retain(|k, _| k.0 != base || k.1 >= sp);
         if known {
             let (_, room) = A::args(sigs[0].conv, &sigs[0].params, &[]);
-            (0..room as i64).step_by(8).for_each(|k| _ = s.cells.insert((base, sp + k), Nothing(at)));
+            (0..room as i64).step_by(8).for_each(|k| {
+                s.cells.insert((base, sp + k), Nothing(at));
+                s.parts.remove(&(base, sp + k));
+            });
         }
         let kept: u128 = sigs.iter().fold(u128::MAX, |all, s| all & A::halves_kept(s.conv));
         for r in regs(lost).filter(|r| (*r as usize) < A::COUNT && *r != A::STACK) {
             let old = s.regs[r as usize];
+            s.bits[r as usize] = Bits::ALL;
             s.regs[r as usize] = match old {
                 Caller(x) | HalfOfCaller(x) if kept >> r & 1 != 0 => HalfOfCaller(x),
                 Something | Number(_) if kept >> r & 1 != 0 => Something,
@@ -863,6 +989,18 @@ impl<'a, A: Arch> One<'a, A> {
                 }
                 None => set(s, results, Something),
             }
+        }
+        let given = if let Callee::Func(f) = c { regs_of(&A::args(sigs[0].conv, &sigs[0].params, if self.w.gives { &self.w.m.decls[f].given } else { &[] }).0) } else { 0 };
+        let mut told: BTreeMap<u8, Bits> = BTreeMap::new();
+        for (conv, tys) in sigs.iter().flat_map(|sig| [Some(&sig.rets), sig.errs.as_ref()].into_iter().flatten().map(|tys| (sig.conv, tys))) {
+            for (r, ty) in A::results_of(conv, tys) {
+                let b = if ty.is_gpr() { A::given_bits(ty) } else { Bits::ALL };
+                told.entry(r).and_modify(|t| *t = t.or_as_well(b)).or_insert(b);
+            }
+        }
+        for (r, b) in told {
+            let old = s.bits[r as usize];
+            s.bits[r as usize] = if lost >> r & 1 != 0 { b } else if given >> r & 1 != 0 { old.or_as_well(b) } else { old };
         }
         if let Callee::Func(f) = c {
             let d = &self.w.m.decls[f];
@@ -915,19 +1053,19 @@ impl<'a, A: Arch> One<'a, A> {
     fn returns(&self, s: &State) -> Res<()> {
         let sig = &self.w.m.decls[self.id].sig;
         self.kept(s, sig)?;
-        let ok = A::results(sig.conv, &sig.rets);
-        let needed: Vec<u8> = match (&sig.errs, self.get(s, A::FAILED)) {
+        let ok = A::results_of(sig.conv, &sig.rets);
+        let needed: Vec<(u8, Type)> = match (&sig.errs, self.get(s, A::FAILED)) {
             (None, _) => ok,
             (Some(_), Number(0)) => ok,
-            (Some(errs), Number(_)) => A::results(sig.conv, errs),
+            (Some(errs), Number(_)) => A::results_of(sig.conv, errs),
             (Some(_), Nothing(at)) => return wrong(format!("returns without telling whether it failed: {}", self.why(at))),
             (Some(_), Caller(r)) if !self.is_given(r) => return wrong("returns without telling whether it failed".into()),
             (Some(errs), _) => {
                 let errs = A::results(sig.conv, errs);
-                ok.into_iter().filter(|r| errs.contains(r)).collect()
+                ok.into_iter().filter(|r| errs.contains(&r.0)).map(|(r, _)| (r, Type::F64)).collect()
             }
         };
-        needed.into_iter().try_for_each(|r| self.look(r, s.regs[r as usize]).map_err(|e| said(e, "result: ")))
+        needed.into_iter().try_for_each(|(r, ty)| self.look(r, s.regs[r as usize]).and_then(|()| self.wants(s, r, ty, "gives back")).map_err(|e| said(e, "result: ")))
     }
 
     fn leaves(&self, c: Callee, s: &State) -> Res<()> {
@@ -938,7 +1076,7 @@ impl<'a, A: Arch> One<'a, A> {
                 let d = &self.w.m.decls[f];
                 let (places, _) = A::args(d.sig.conv, &d.sig.params, if self.w.gives { &d.given } else { &[] });
                 for (k, r) in places.iter().enumerate().filter_map(|(k, p)| if let Place::Reg(r) = p { Some((k, r.0)) } else { None }) {
-                    self.look(r, s.regs[r as usize]).map_err(|e| said(e, &format!("argument {k} of @{}: ", d.name)))?;
+                    self.look(r, s.regs[r as usize]).and_then(|()| self.wants(s, r, d.sig.params[k].ty, "gives")).map_err(|e| said(e, &format!("argument {k} of @{}: ", d.name)))?;
                 }
                 self.w.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(A::lost(d.sig.conv), |c| A::told(c.clobbers))
             }
@@ -957,6 +1095,41 @@ fn said(e: Stop, before: &str) -> Stop {
 }
 
 impl State {
+    fn part(&self, k: (u32, i64)) -> Bits {
+        self.parts.get(&k).copied().unwrap_or(Bits::ALL)
+    }
+    fn set_part(&mut self, k: (u32, i64), b: Bits) {
+        if b == Bits::ALL { _ = self.parts.remove(&k) } else { _ = self.parts.insert(k, b) }
+    }
+    fn stored(&self, b: u32, at: i64, bits: u32) -> Bits {
+        let first = at.div_euclid(GRANULE) * GRANULE;
+        let by = (at - first) as u32 * 8;
+        let low = self.part((b, first));
+        if by == 0 {
+            return low;
+        }
+        if by + bits <= 64 {
+            return low.right(by);
+        }
+        let high = self.part((b, first + GRANULE));
+        low.right(by).over(high.left(64 - by), mask(64 - by))
+    }
+    fn store(&mut self, b: u32, at: i64, bytes: u32, v: Bits) {
+        let first = at.div_euclid(GRANULE) * GRANULE;
+        let mut k = first;
+        while k < at + bytes as i64 {
+            let (from, to) = (at.max(k), (at + bytes as i64).min(k + GRANULE));
+            let m = mask((to - from) as u32 * 8) << ((from - k) * 8);
+            let v = match from - at {
+                0 => v.left((from - k) as u32 * 8),
+                by if by < 8 => v.right(by as u32 * 8),
+                _ => Bits::ALL,
+            };
+            let new = if m == !0 { v } else { v.over(self.part((b, k)), m) };
+            self.set_part((b, k), new);
+            k += GRANULE;
+        }
+    }
     fn with(&self, o: &State) -> State {
         State {
             regs: self.regs.iter().zip(&o.regs).map(|(a, b)| both(*a, *b)).collect(),
@@ -968,6 +1141,8 @@ impl State {
                 _ => Lanes::Varies,
             },
             cells: self.cells.iter().filter_map(|(k, a)| Some((*k, both(*a, *o.cells.get(k)?)))).collect(),
+            bits: self.bits.iter().zip(&o.bits).map(|(a, b)| a.with(*b)).collect(),
+            parts: self.parts.keys().chain(o.parts.keys()).map(|k| (*k, self.part(*k).with(o.part(*k)))).filter(|p| p.1 != Bits::ALL).collect(),
         }
     }
     fn is_known(&mut self, r: u8, failed: bool) {

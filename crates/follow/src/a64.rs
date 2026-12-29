@@ -1,4 +1,5 @@
 use crate::act::{Act, CARRY, Calc, Callee, Cell, Do, FLAGS, Goes, Spot};
+use crate::bits::{ADDRESS, After, COMPARES, FLAGS_AT, How, In, Of, Turn, Wide, mask};
 use crate::whole::{Arch, Relocs};
 use dream_a64::abi::{self, Assigner, Reg};
 use dream_a64::decode::{Arg, Decoded, Offset, decode};
@@ -105,6 +106,13 @@ fn size_of(name: &str, a: Arg) -> u8 {
     }
 }
 
+fn signed_to(name: &str, to: Arg) -> u8 {
+    match to {
+        Arg::Gp(w, _) if ["ldrs", "ldurs", "ldps"].iter().any(|n| name.starts_with(n)) => w.bits() as u8,
+        _ => 0,
+    }
+}
+
 fn accesses(out: &mut Doing, d: &Decoded, k: usize) {
     let Arg::Mem { base, offset } = d.args[k] else { unreachable!() };
     let base = base as u8;
@@ -142,14 +150,15 @@ fn accesses(out: &mut Doing, d: &Decoded, k: usize) {
             let cell = place.map(|disp| Cell { base, disp });
             match (cell, stores) {
                 (Some(c), true) if is_zero || !is_whole => {
-                    if !is_zero {
+                    if keeps_the_rest && !is_zero {
                         out.0.push(Do::Read(r));
                     }
-                    out.0.push(Do::Fill { at: c, bytes });
+                    out.0.push(if is_zero { Do::Clear { at: c, bytes } } else if keeps_the_rest { Do::Fill { at: c, bytes } } else { Do::Short { to: Spot::Cell(c), from: Spot::Reg(r), bytes, signed: 0 } });
                 }
                 (Some(c), true) => out.0.push(Do::Move { to: Spot::Cell(c), from: Spot::Reg(r), bytes }),
                 (Some(_), false) if is_zero => {}
-                (Some(c), false) if !is_whole => out.0.extend([Do::Look { at: c, bytes }, Do::Set(r)]),
+                (Some(c), false) if keeps_the_rest => out.0.extend([Do::Look { at: c, bytes }, Do::Set(r)]),
+                (Some(c), false) if !is_whole => out.0.push(Do::Short { to: Spot::Reg(r), from: Spot::Cell(c), bytes, signed: signed_to(d.name, a) }),
                 (Some(c), false) => out.0.push(Do::Move { to: Spot::Reg(r), from: Spot::Cell(c), bytes }),
                 (None, true) if !is_zero => out.0.push(Do::Read(r)),
                 (None, false) if !is_zero => out.0.push(Do::Set(r)),
@@ -261,6 +270,198 @@ fn does(d: &Decoded, linked: bool) -> Vec<Do> {
     out.0
 }
 
+fn number(a: Arg) -> Option<u64> {
+    match a {
+        Arg::Hex(v) | Arg::Dec(v) => Some(v as u64),
+        Arg::Bits(v) => Some(v),
+        _ => None,
+    }
+}
+fn general(a: Arg) -> Option<(u32, In)> {
+    match a {
+        Arg::Gp(w, ZERO) => Some((w.bits(), In::number(0))),
+        Arg::Gp(w, n) | Arg::GpOrSp(w, n) => Some((w.bits(), In::reg(n as u8))),
+        _ => None,
+    }
+}
+fn operand(a: &[Arg]) -> Option<In> {
+    if let Some(n) = number(a[0]) {
+        return Some(In::number(if let Some(Arg::Shift(Shift::Lsl, by)) = a.get(1) { n << by } else { n }));
+    }
+    let (_, x) = general(a[0])?;
+    let turn = match a.get(1) {
+        None | Some(Arg::Shift(_, 0)) => None,
+        Some(Arg::Shift(Shift::Lsl, by)) => Some(Turn::Left(*by)),
+        Some(Arg::Shift(Shift::Lsr, by)) => Some(Turn::Right(*by)),
+        Some(Arg::Shift(Shift::Asr, by)) => Some(Turn::Arithmetic(*by)),
+        Some(Arg::Shift(Shift::Ror, by)) => Some(Turn::Around(*by)),
+        Some(Arg::Extend(e, by)) => Some(Turn::Widen { bits: 8 << (*e as u32 & 3), signed: *e as u32 >= 4, by: *by }),
+        _ => return None,
+    };
+    Some(In { turn, ..x })
+}
+fn ask(out: &mut Vec<Wide>, of: In, bits: u32, what: &'static str) {
+    if let Of::Reg(..) = of.of {
+        out.push(Wide::Ask { of, bits, mask: mask(bits), signed: false, what });
+    }
+}
+
+fn wide(d: &Decoded) -> Vec<Wide> {
+    let mut out = vec![];
+    let a = &d.args[..];
+    let flags = In::reg(FLAGS_AT);
+    for x in a {
+        match *x {
+            Arg::Cond(c) if !matches!(c, Cond::Al | Cond::Nv) => ask(&mut out, flags, 64, "chooses by a comparison of"),
+            Arg::Mem { base, offset } => {
+                ask(&mut out, In::reg(base as u8), 64, ADDRESS);
+                if let Offset::Reg { index, extend, .. } = offset
+                    && index != ZERO
+                {
+                    ask(&mut out, In::reg(index as u8), 8 << (extend as u32 & 3), ADDRESS);
+                }
+            }
+            _ => {}
+        }
+    }
+    if a.iter().any(|a| matches!(a, Arg::Mem { .. })) {
+        if is_atomic(d.name) || d.name.starts_with("stx") || d.name.starts_with("stlx") || d.name.starts_with("stlr") {
+            let bits = |w: u32| if d.name.ends_with('b') { 8 } else if d.name.ends_with('h') { 16 } else { w };
+            let skip = !is_atomic(d.name) && !d.name.starts_with("stlr");
+            let data = a.iter().take_while(|a| !matches!(a, Arg::Mem { .. })).count();
+            let told = is_atomic(d.name) && !d.name.starts_with("cas");
+            a[..data - told as usize].iter().skip(skip as usize).for_each(|x| {
+                if let Some((w, x)) = general(*x) {
+                    ask(&mut out, x, bits(w), "gives memory");
+                }
+            });
+        } else if d.name.starts_with("st") && a.iter().any(|a| matches!(a, Arg::Mem { offset: Offset::Reg { .. } | Offset::PostReg(_), .. })) {
+            for (w, x) in a.iter().filter_map(|x| general(*x)) {
+                ask(&mut out, x, w.min(8 * size_of(d.name, a[0]) as u32), "gives memory");
+            }
+        }
+        return out;
+    }
+    let Some(&first) = a.first() else { return out };
+    match (d.name, a) {
+        ("cbz" | "cbnz", _) => {
+            let (bits, x) = general(first).unwrap();
+            ask(&mut out, x, bits, "goes by");
+            return out;
+        }
+        ("tbz" | "tbnz", [_, k, ..]) => {
+            let (Some((_, x)), Some(k)) = (general(first), number(*k)) else { return out };
+            out.push(Wide::Ask { of: x, bits: 64, mask: 1 << k, signed: false, what: "goes by" });
+            return out;
+        }
+        ("scvtf" | "ucvtf" | "fmov", [Arg::Fp(..), x, ..]) => {
+            if let Some((bits, x)) = general(*x) {
+                ask(&mut out, x, bits, "makes a float of");
+            }
+            return out;
+        }
+        ("ccmp" | "ccmn", [x, y, ..]) => {
+            let (bits, x) = general(*x).unwrap();
+            ask(&mut out, x, bits, COMPARES);
+            if let Some(y) = operand(&[*y]) {
+                ask(&mut out, y, bits, COMPARES);
+            }
+            return out;
+        }
+        _ => {}
+    }
+    let Some((bits, _)) = general(first) else { return out };
+    let to = if let Arg::Gp(_, n) | Arg::GpOrSp(_, n) = first { n as u8 } else { ZERO as u8 };
+    let sets_the_flags = sets_flags(d.name);
+    let mut make = |how, x: In, y: In| {
+        if to as u32 != ZERO || matches!(first, Arg::GpOrSp(..)) {
+            out.push(Wide::Make { to, how, a: x, b: y, bits, after: After::Zeroes });
+        }
+        if sets_the_flags {
+            let how = if let How::And = how { How::AndForFlags } else { How::Whole };
+            out.push(Wide::Make { to: FLAGS_AT, how, a: x, b: y, bits, after: After::Signs });
+        }
+    };
+    let of = |k: usize| a.get(k).and_then(|x| general(*x)).map(|x| x.1);
+    let n = |k: usize| a.get(k).and_then(|x| number(*x)).unwrap_or(0) as u32;
+    let not = |x: In| In { not: true, ..x };
+    let name = d.name.trim_end_matches('s');
+    match d.name {
+        "add" | "adds" | "sub" | "subs" | "and" | "ands" | "orr" | "eor" | "bic" | "bics" | "orn" | "eon" => {
+            let (Some(x), Some(y)) = (of(1), operand(&a[2..])) else { return out };
+            match name {
+                "add" => make(How::Sum, x, y),
+                "sub" => make(How::Minus, x, y),
+                "and" => make(How::And, x, y),
+                "bic" => make(How::And, x, not(y)),
+                "orr" => make(How::Or, x, y),
+                "orn" => make(How::Or, x, not(y)),
+                "eor" => make(How::Xor, x, y),
+                _ => make(How::Xor, x, not(y)),
+            }
+        }
+        "adc" | "adcs" | "sbc" | "sbcs" => make(How::Minus, of(1).unwrap(), of(2).unwrap()),
+        "sdiv" | "udiv" | "smulh" | "umulh" | "lsrv" | "asrv" | "rorv" => {
+            let (x, y) = (of(1).unwrap(), of(2).unwrap());
+            make(if d.name.ends_with("rv") { How::ByAnother { shrinks: d.name != "rorv" } } else { How::Whole }, x, y);
+        }
+        "lslv" => make(How::ByLeft, of(1).unwrap(), of(2).unwrap()),
+        "madd" | "msub" | "smaddl" | "umaddl" | "smsubl" | "umsubl" => {
+            let turn = match d.name {
+                "madd" | "msub" => None,
+                n => Some(Turn::Widen { bits: 32, signed: n.starts_with('s'), by: 0 }),
+            };
+            let (x, y, z) = (In { turn, ..of(1).unwrap() }, In { turn, ..of(2).unwrap() }, of(3).unwrap());
+            make(How::Times, x, y);
+            if to as u32 != ZERO {
+                out.push(Wide::More { to, a: z, bits, after: After::Zeroes });
+            }
+        }
+        "csel" | "csinc" | "csinv" | "csneg" => {
+            let (x, y) = (of(1).unwrap(), of(2).unwrap());
+            match d.name {
+                "csel" => make(How::One, x, y),
+                "csinv" => make(How::One, x, not(y)),
+                _ if x == y && y == In::number(0) && d.name == "csinc" => make(How::Truth, x, y),
+                _ => make(How::OneMoved, x, y),
+            }
+        }
+        "ubfm" | "sbfm" | "bfm" => {
+            let (r, s) = (n(2), n(3));
+            let x = of(1).unwrap();
+            if d.name == "bfm" {
+                let (at, len) = if s >= r { (0, s - r + 1) } else { (bits - r, s + 1) };
+                let x = In { turn: Some(Turn::Right(if s >= r { r } else { 0 })), ..x };
+                make(How::Put { at, bits: len }, of(0).unwrap(), x);
+            } else if s >= r {
+                let len = s - r + 1;
+                make(How::Field { at: r, bits: len, signed: d.name == "sbfm", by: 0 }, x, x);
+            } else {
+                make(How::Field { at: 0, bits: s + 1, signed: d.name == "sbfm", by: bits - r }, x, x);
+            }
+        }
+        "extr" => make(How::Pair(n(3)), of(1).unwrap(), of(2).unwrap()),
+        "clz" => make(How::Top, of(1).unwrap(), In::number(0)),
+        "cls" => make(How::Whole, of(1).unwrap(), In::number(0)),
+        "rbit" => make(How::TurnBits, of(1).unwrap(), In::number(0)),
+        "rev" => make(How::TurnBytes, of(1).unwrap(), In::number(0)),
+        "rev16" => make(How::TurnBytesOf(2), of(1).unwrap(), In::number(0)),
+        "rev32" => make(How::TurnBytesOf(4), of(1).unwrap(), In::number(0)),
+        _ if d.name.starts_with("crc32") => {
+            let size = match d.name.as_bytes()[d.name.len() - 1] {
+                b'b' => 8,
+                b'h' => 16,
+                b'w' => 32,
+                _ => 64,
+            };
+            ask(&mut out, of(1).unwrap(), 32, "counts in");
+            ask(&mut out, of(2).unwrap(), size, "counts in");
+        }
+        _ => {}
+    }
+    out
+}
+
 const SWITCHED_VALUE: u8 = 0;
 const ZEROES_A_LINE: u32 = 0xd50b_7420;
 
@@ -293,10 +494,10 @@ impl Arch for A64 {
     fn act(code: &Code, relocs: &Relocs, at: u32) -> Result<Act, String> {
         let w = word(code, at).ok_or("runs past the end of its code")?;
         if w & !31 == ZEROES_A_LINE {
-            return Ok(Act { at, len: 4, does: vec![Do::Read((w & 31) as u8)], goes: Goes::On });
+            return Ok(Act { at, len: 4, does: vec![Do::Read((w & 31) as u8)], wide: vec![], goes: Goes::On });
         }
         let d = decode(w).ok_or_else(|| format!("{w:#010x} is no instruction"))?;
-        let act = |does: Vec<Do>, goes| Ok(Act { at, len: 4, does, goes });
+        let act = |does: Vec<Do>, goes| Ok(Act { at, len: 4, does, wide: wide(&d), goes });
         let linked = relocs.get(&at).map(|r| r.target);
         let to = d.args.iter().find_map(|a| if let Arg::Target(by) = a { Some((at as i64 + by) as u32) } else { None });
         let callee = match linked {
