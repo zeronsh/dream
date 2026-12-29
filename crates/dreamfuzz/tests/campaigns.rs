@@ -67,6 +67,8 @@ fn programs_behave_the_same_everywhere() {
     let (programs, modules): (Vec<_>, Vec<_>) = programs.into_iter().partition(|p| p.with_extension("expect").exists());
     let stands_beside = |module: &Path, p: &Path| module.parent() == p.parent() && std::fs::read_to_string(p).unwrap().contains(&format!("use {}.", module.file_stem().unwrap().to_str().unwrap()));
     let programs: Vec<_> = programs.into_iter().filter(|p| !modules.iter().any(|m| stands_beside(m, p))).collect();
+    let wanted = std::env::var("DREAM_TEST").unwrap_or_default();
+    let programs: Vec<_> = programs.into_iter().filter(|p| wanted.split(',').any(|part| p.to_str().unwrap().contains(part))).collect();
     let names: Vec<&str> = programs.iter().map(|p| p.to_str().unwrap()).collect();
     let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
     let said: String = std::thread::scope(|s| {
@@ -78,7 +80,7 @@ fn programs_behave_the_same_everywhere() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let skipped: Vec<&str> = said.lines().filter(|l| l.contains("/promises/") && l.contains("not interpreted")).collect();
     assert!(skipped.is_empty(), "{}", skipped.join("\n"));
-    assert!(count(".dream: agreed, ") * 10 > programs.len() * 9, "only {} of {} programs could be judged\n{said}", count(".dream: agreed, "), programs.len());
+    assert!(!wanted.is_empty() || count(".dream: agreed, ") * 10 > programs.len() * 9, "only {} of {} programs could be judged\n{said}", count(".dream: agreed, "), programs.len());
 }
 
 #[test]

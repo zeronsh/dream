@@ -237,6 +237,13 @@ dream.strict/groups_leave_nothing_open_on_a_card 9.6 11.2 1
 dream.strict/programs_leave_nothing_open_on_a_card 75.0 84.0 1
 dream.system 18.7 21.6 1
 dream.trusted 12.1 22.0 1
+dream.under_wine/a_program_without_an_end_is_ended_by_its_work_or_its_rest 2.8 12.9 1
+dream.under_wine/fast_programs_and_std_run_under_wine 481.0 139.1 8
+dream.under_wine/programs_and_std_to_debug_run_under_wine 247.4 108.4 8
+dream.under_wine/what_is_beyond_wine_is_there 0.0 0.0 1
+dream.under_wine/what_wine_says_before_a_test_that_failed_hides_it_not 0.0 0.0 1
+dream.under_wine/wine::ended::only_what_a_test_has_started_is_ended 0.0 0.0 1
+dream.under_wine/wine::only_what_wine_did_not_start_is_repeated_and_only_once 0.0 0.0 1
 dream.waiting 8.4 9.4 1
 dream.wasm/a_made_up_case_that_fails_is_shown 1.0 1.1 1
 dream.wasm/a_program_runs_in_the_upper_half_of_the_memory 0.7 0.7 1
@@ -1025,6 +1032,9 @@ dream.system@what_reaches_the_system_stays_within_its_budget 8.6
 dream.trusted@a_module_whose_conditions_are_all_proven_never_stops 21.7
 dream.trusted@a_value_of_many_parts_is_known_to_be_whole 0.5
 dream.trusted@a_wrong_module_is_refused_and_stops_when_its_conditions_are_accepted 10.7
+dream.under_wine@a_program_without_an_end_is_ended_by_its_work_or_its_rest 12.8
+dream.under_wine@fast_programs_and_std_run_under_wine 139.1
+dream.under_wine@programs_and_std_to_debug_run_under_wine 108.4
 dream.waiting@programs_that_wait_anywhere_do_the_same_on_wasm 9.4
 dream.wasm@a_made_up_case_that_fails_is_shown 1.0
 dream.wasm@a_program_runs_in_the_upper_half_of_the_memory 0.7

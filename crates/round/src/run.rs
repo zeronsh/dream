@@ -11,7 +11,7 @@ const SHARES_OF_A_ROUND: f64 = 4.0;
 const MOST_CORES_OF_A_PART: usize = 8;
 const LEAST_LIMIT: f64 = 900.0;
 const LIMIT_OF_UNKNOWN: f64 = 3600.0;
-const NEED_CORES: [(&str, usize); 3] = [("dream.fuzzing", 2), ("dream.under_wine/fast_programs_and_std_run_under_wine", 4), ("dream.under_wine/programs_and_std_to_debug_run_under_wine", 4)];
+const NEED_CORES: [(&str, usize); 2] = [("dream.fuzzing", 2), ("dream.under_wine", 4)];
 const TIMES_AS_LONG: f64 = 5.0;
 const LINES_OF_A_REASON: usize = 8;
 const LETTERS_OF_A_REASON: usize = 300;
@@ -31,7 +31,7 @@ pub struct Done {
 }
 
 fn least(part: &Part, all_cores: usize) -> usize {
-    NEED_CORES.iter().find(|n| part.name.trim_start_matches("near:") == n.0).map_or(1, |n| n.1.min(all_cores))
+    NEED_CORES.iter().find(|n| part.program.name == n.0).map_or(1, |n| n.1.min(all_cores))
 }
 
 pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usize {
@@ -241,9 +241,9 @@ mod tests {
         assert_eq!([given(600.0, 610.0, 1), given(600.0, 155.0, 4), given(600.0, 310.0, 2), given(600.0, 600.0, 4)], [6, 6, 4, 1]);
         assert_eq!(share(&part, &Times::default(), 2, 10_400.0), 1);
         for (name, cores) in NEED_CORES {
-            let part = Part { name: name.into(), work: 1.0, ..part.clone() };
-            let near = Part { name: format!("near:{name}"), ..part.clone() };
-            assert_eq!([26, 1].map(|all| (share(&part, &Times::default(), all, 10_400.0), least(&near, all))), [(cores, cores), (1, 1)], "{name}");
+            let program = crate::parts::Program { name: name.into(), ..part.program.clone() };
+            let part = Part { name: format!("{name}/one_of_its_tests"), program, work: 1.0, ..part.clone() };
+            assert_eq!([26, 1].map(|all| (share(&part, &Times::default(), all, 10_400.0), least(&part, all))), [(cores, cores), (1, 1)], "{name}");
         }
     }
 
@@ -251,9 +251,7 @@ mod tests {
     fn what_needs_cores_is_there() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         for (name, _) in NEED_CORES {
-            let (program, test) = name.split_once('/').unwrap_or((name, ""));
-            let text = std::fs::read_to_string(root.join(program.replacen('.', "/tests/", 1)).with_extension("rs")).unwrap();
-            assert!(text.contains(&format!("fn {test}")), "there is no {name}");
+            assert!(root.join(name.replacen('.', "/tests/", 1)).with_extension("rs").is_file(), "there is no {name}");
         }
     }
 
