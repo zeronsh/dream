@@ -9,7 +9,7 @@ use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol, par::par_map};
 use dream_sema::resolve;
 use dream_borrow::{EndsWith, Homes, Leaving, Noticed, Outlives, RunsBeside, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
-use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
+use dream_thir::reads::{Instead, Read, Told, What, note, replay, unrecorded};
 use dream_thir::*;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -49,8 +49,8 @@ pub(crate) struct Turn {
     fails: bool,
 }
 
-type Kept<T, K = DefId> = Mutex<FxHashMap<K, (Arc<T>, Arc<Reads>)>>;
-type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
+type Kept<T, K = DefId> = Cached<K, Arc<T>>;
+pub(crate) type Cached<K, V> = Mutex<FxHashMap<K, Told<V>>>;
 
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
@@ -220,25 +220,18 @@ impl Instance for AsWritten {
     }
 }
 
-fn cached<K: Copy + Eq + std::hash::Hash, V: Copy>(of: &Cached<K, V>, k: K, make: impl FnOnce() -> V) -> V {
-    if let Some((v, reads)) = of.lock().unwrap().get(&k) {
-        replay(reads);
-        return *v;
+pub(crate) fn cached<K: Copy + Eq + std::hash::Hash, V: Clone>(of: &Cached<K, V>, k: K, make: impl FnOnce() -> V) -> V {
+    if let Some(known) = of.lock().unwrap().get(&k) {
+        return known.tell().clone();
     }
-    let (v, reads) = tracked(make);
-    of.lock().unwrap().insert(k, (v, Arc::new(reads)));
-    v
+    let new = Told::by(make);
+    let answer = new.tell().clone();
+    of.lock().unwrap().insert(k, new);
+    answer
 }
 
 fn once_for<T, K: Copy + Eq + std::hash::Hash>(of: &Kept<T, K>, d: K, make: impl FnOnce() -> T) -> Arc<T> {
-    if let Some((v, reads)) = of.lock().unwrap().get(&d) {
-        replay(reads);
-        return v.clone();
-    }
-    let (v, reads) = tracked(make);
-    let v = Arc::new(v);
-    of.lock().unwrap().insert(d, (v.clone(), Arc::new(reads)));
-    v
+    cached(of, d, || Arc::new(make()))
 }
 
 pub(crate) fn within(b: &Body, e: ExprId, each: &mut dyn FnMut(ExprId)) {
@@ -873,7 +866,7 @@ impl<'a> Cx<'a> {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => self.is_start(def),
             _ => false,
         };
-        !self.p.is_std(d) && separately(|| self.bodies.body(d).is_some_and(|b| b.exprs.iter().any(starts))).0
+        !self.p.is_std(d) && unrecorded(Instead::ComparedAfterEachEdit, || self.bodies.body(d).is_some_and(|b| b.exprs.iter().any(starts)))
     }
     fn starts_threads(&self) -> bool {
         *self.t.starts_threads.get_or_init(|| self.finds_a_start())

@@ -5,7 +5,7 @@ use crate::turns::{Owns, bound_in, caught, never_ends, within};
 use dream_base::par::par_map;
 use dream_base::{BitSet, Diag, FxHashSet, Span};
 use dream_borrow::Leaving;
-use dream_thir::reads::separately;
+use dream_thir::reads::{Instead, unrecorded};
 use dream_thir::*;
 
 const GROWS: &str = "GROWS";
@@ -307,7 +307,7 @@ impl Cx<'_> {
                 looked_at += 1;
                 let Some(b) = self.bodies.body(def).filter(|b| !self.has_a_heap_of_its_own(b)) else { continue };
                 let effort = effort + b.exprs.len();
-                let (called, _) = separately(|| {
+                let called = unrecorded(Instead::OnlyInAFirstBuild, || {
                     let away = self.run_in_a_heap_of_another(b);
                     b.exprs.iter_enumerated().filter(|x| !away.contains(x.0.0 as usize)).filter_map(|x| self.called_by(x.1, args)).collect::<Vec<_>>()
                 });
@@ -318,10 +318,10 @@ impl Cx<'_> {
             if some.is_empty() || all.len() > MOST_ASKED {
                 return None;
             }
-            let grows = par_map(some.len(), 4, |i| separately(|| self.grows_whoever_calls(some[i].def, some[i].args)).0);
+            let grows = par_map(some.len(), 4, |i| unrecorded(Instead::OnlyInAFirstBuild, || self.grows_whoever_calls(some[i].def, some[i].args)));
             if let Some((_, found)) = grows.iter().zip(some).filter(|x| *x.0).min_by_key(|x| x.1.effort) {
                 let way = std::iter::successors(Some(found), |r| all.get(r.from)).map(|r| r.def).collect();
-                return separately(|| self.who_keeps()).0.is_none().then_some(way);
+                return unrecorded(Instead::OnlyInAFirstBuild, || self.who_keeps()).is_none().then_some(way);
             }
             asked = all.len();
         }

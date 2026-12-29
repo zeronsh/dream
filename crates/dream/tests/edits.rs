@@ -1041,7 +1041,7 @@ fn an_edit_that_asks_for_the_least_of_an_atomic_builds() {
     for how in ["--debug", "-O"] {
         for (of, result) in [("add(v)", "19\n"), ("lower_to(v)", "3\n"), ("add(-v)", "-11\n"), ("raise_to(v)", "7\n")] {
             save(&dir, &[("main.dream".into(), text.replace("OF", of))].into_iter().collect());
-            let built = command(&COMPILER, &dir, &["build", how, "--cache=store", "main.dream", "-o", "program"]).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+            let built = command(&COMPILER, &dir, &["build", how, "--cache=store", "main.dream", "-o", "program"]).env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1").output().unwrap();
             assert!(built.status.success(), "{how} {of}: {}", String::from_utf8_lossy(&built.stderr));
             assert_eq!(String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap(), result, "{how} {of}");
             wait_for_new_states(&dir);
@@ -1292,7 +1292,7 @@ fn a_function_that_gave_closures_away_is_replaced() {
             save(&dir, &vec![("main.dream".into(), text.clone())]);
             let clean = build(&dir, how, "--no-cache", "clean");
             let mut compiler = command(&COMPILER, &dir, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let reused = build_with(compiler, &dir, how, "--cache=store", "program");
             assert!(reused == clean && clean.code == Some(0), "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             wait_for_new_states(&dir);
@@ -1772,7 +1772,7 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
         for text in [start, &same, start, &same] {
             save(&dir, &vec![("main.dream".into(), text.into())]);
             let mut compiler = command(&COMPILER, &dir, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
             assert!(clean.code == Some(0), "{}", clean.describe());
             assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
@@ -2022,7 +2022,7 @@ fn a_type_that_gets_another_name_while_a_question_about_it_is_kept_is_built_as_i
         for (i, name) in ["Count", "Tally", "Count", "Other"].iter().enumerate() {
             save(&dir, &vec![("main.dream".into(), text.replace("Count", name))]);
             let mut compiler = command(&COMPILER, &dir, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
             assert!(clean.code == Some(0), "{}", clean.describe());
             assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
@@ -2663,7 +2663,7 @@ fn a_mistake_that_is_hidden_behind_another_stops_no_compiler() {
             save(&dir, &vec![("main.dream".into(), text.clone())]);
             let cache = format!("--cache=store{}", how.len());
             for cache in ["--no-cache", &cache] {
-                let run = command(&COMPILER, &dir, how).args(["main.dream", cache, "-o", "program"].iter().take(if how == MODES[2] { 2 } else { 4 })).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+                let run = command(&COMPILER, &dir, how).args(["main.dream", cache, "-o", "program"].iter().take(if how == MODES[2] { 2 } else { 4 })).env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1").output().unwrap();
                 let told = String::from_utf8(run.stderr).unwrap();
                 assert!(run.status.code() == Some(!code.is_empty() as i32) && told.contains(code), "{how:?}, step {step}, {cache}\n{text}\n{told}");
             }
@@ -2893,7 +2893,7 @@ fn work_after_an_edit_does_not_look_at_code_that_is_gone() {
         for (step, text) in [source, &edited, source, &edited].into_iter().enumerate() {
             save(&dir, &vec![("main.dream".into(), text.to_owned())]);
             let mut compiler = command(&COMPILER, &dir, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let reused = build_with(compiler, &dir, how, "--cache=store", "program");
             let clean = build(&dir, how, "--no-cache", "clean");
             assert!(reused == clean && clean.code == Some(0), "{what}, {how:?}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
@@ -3398,7 +3398,7 @@ fn main() {}
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
-    let o = command(&COMPILER, dir, &["fix", "main.dream", cache]).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+    let o = command(&COMPILER, dir, &["fix", "main.dream", cache]).env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1").output().unwrap();
     let texts = sources.iter().map(|(name, _)| (name.clone(), std::fs::read_to_string(dir.join(name)).unwrap())).collect();
     (Built { quick: false, code: o.status.code(), diagnostics: String::from_utf8(o.stderr).unwrap(), program: Some(o.stdout) }, texts)
 }
@@ -3919,7 +3919,7 @@ fn programs_with_shaders_are_rebuilt_as_clean_ones() {
         for (text, is_quick) in all {
             save(&dir, &vec![("main.dream".into(), text.clone())]);
             let mut compiler = command(&COMPILER, &dir, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
             assert!(clean.code == Some(0), "{}", clean.describe());
             assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());

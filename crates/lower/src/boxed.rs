@@ -3,13 +3,12 @@ use crate::cx::{Cx, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
 use crate::machine::{DONE, Init, LEAVING};
+use crate::turns::cached;
 use dream_base::FxHashSet;
 use dream_ir::{BinOp, Cc, Hint, Type, Value};
 use dream_thir::cycles::{iterators_in, names_itself};
-use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
-use std::sync::Arc;
 
 const MOST_TYPES: usize = 400;
 
@@ -23,13 +22,7 @@ impl Cx<'_> {
         if self.lacks_handlers(def, args) || !self.needs(def, args).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if d == self.lang.alloc)) {
             return false;
         }
-        if let Some((known, reads)) = self.t.boxed.lock().unwrap().get(&ty).cloned() {
-            replay(&reads);
-            return known;
-        }
-        let (found, reads) = tracked(|| names_itself(self.bodies, def) && self.contains_itself(ty));
-        self.t.boxed.lock().unwrap().insert(ty, (found, Arc::new(reads)));
-        found
+        cached(&self.t.boxed, ty, || names_itself(self.bodies, def) && self.contains_itself(ty))
     }
     fn contains_itself(&self, ty: Ty) -> bool {
         let (mut seen, mut left) = (FxHashSet::default(), vec![ty]);
@@ -64,18 +57,15 @@ impl Cx<'_> {
         if !matches!(ty.kind(), TyKind::Opaque(..)) {
             return false;
         }
-        if let Some((known, reads)) = self.t.ending.lock().unwrap().get(&ty).cloned() {
-            replay(&reads);
-            return known;
-        }
         if ASKED.with_borrow(|asked| asked.contains(&ty)) {
             return true;
         }
-        ASKED.with_borrow_mut(|asked| asked.push(ty));
-        let (found, reads) = tracked(|| self.finds_what_ends(ty));
-        ASKED.with_borrow_mut(|asked| asked.pop());
-        self.t.ending.lock().unwrap().insert(ty, (found, Arc::new(reads)));
-        found
+        cached(&self.t.ending, ty, || {
+            ASKED.with_borrow_mut(|asked| asked.push(ty));
+            let found = self.finds_what_ends(ty);
+            ASKED.with_borrow_mut(|asked| asked.pop());
+            found
+        })
     }
     fn finds_what_ends(&self, ty: Ty) -> bool {
         let (mut seen, mut left) = (FxHashSet::default(), vec![ty]);

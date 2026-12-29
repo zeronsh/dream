@@ -11,7 +11,7 @@ use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, S
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
 use dream_obj::{Arch, EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
-use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
+use dream_thir::reads::{Instead, Read, Reads, note, replay, tracked, unrecorded};
 use dream_thir::*;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -156,6 +156,9 @@ pub struct Inst {
 
 const SHARDS: usize = 32;
 impl Shared {
+    pub(crate) fn laid_out(&self) -> Vec<Lay> {
+        self.layouts.iter().flat_map(|shard| shard.lock().unwrap().values().copied().collect::<Vec<_>>()).collect()
+    }
     pub(crate) fn layout_shard(&self, ty: Ty) -> &Mutex<FxHashMap<Ty, Lay>> {
         &self.layouts[ty.0 as usize % SHARDS]
     }
@@ -186,21 +189,16 @@ pub struct Shared {
 
 #[derive(Default)]
 pub(crate) struct Askers {
-    what_runs: Vec<DefId>,
     after: Vec<(DefId, DefId)>,
 }
 impl Askers {
     fn of(summaries: &dream_base::Slots<crate::scan::Scanned>) -> Askers {
         let mut found = Askers::default();
         for (d, x) in summaries.iter().map(|(i, x)| (DefId(i as u32), x)) {
-            found.what_runs.extend(x.asks_what_runs.then_some(d));
             found.after.extend(x.asked.iter().map(|asked| (*asked, d)));
         }
         found.after.sort_unstable();
         found
-    }
-    pub fn what_runs(&self) -> &[DefId] {
-        &self.what_runs
     }
     pub fn after(&self, asked: &[DefId]) -> Vec<DefId> {
         let of = |d: &DefId| {
@@ -243,8 +241,8 @@ pub struct Tables {
     pub(crate) consts: Mutex<FxHashMap<ConstKey, (Option<GlobalId>, Arc<Reads>)>>,
     pub(crate) stack_needs: Mutex<StackNeeds>,
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
-    pub(crate) boxed: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
-    pub(crate) ending: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
+    pub(crate) boxed: crate::turns::Cached<Ty, bool>,
+    pub(crate) ending: crate::turns::Cached<Ty, bool>,
     pub(crate) behind: Mutex<crate::behind::Behind>,
     pub(crate) crossings: Mutex<crate::crossing::Crossings>,
     pub(crate) starts_threads: OnceLock<bool>,
@@ -795,7 +793,7 @@ impl<'a> Cx<'a> {
             return known;
         }
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
-        let hands = || self.shared.hands.get_or_init(|| separately(|| crate::hands::Hands::of_program(self.p, self.bodies)).0);
+        let hands = || self.shared.hands.get_or_init(|| unrecorded(Instead::ComparedAfterEachEdit, || crate::hands::Hands::of_program(self.p, self.bodies)));
         infos.get_or_init(d.0 as usize, || Scanned::of(d, || crate::scan::scan(self.p, self.bodies, &hands, &|| self.noticed(d), &|asked| self.texts_that_end_with(d, asked), &self.lang, self.target_of(d), self.opts.card, d)))
     }
     pub(crate) fn runs_while_compiling(&self, d: DefId) -> bool {

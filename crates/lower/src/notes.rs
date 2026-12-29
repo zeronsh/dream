@@ -1,14 +1,16 @@
 use crate::cx::Cx;
 use crate::grows::Drops;
 use crate::kept::{Old, is_of_old_code};
+use crate::layout::Lay;
 use crate::lent::LetGo;
+use crate::shape::Shapes;
 use crate::turns::{Asked, Code, Habits, Paths};
 use dream_base::hash::FxHasher;
 use dream_base::par::{par_convert, par_map};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_borrow::RunsBeside;
 use dream_sema::resolve;
-use dream_thir::reads::{Read, Reads, note, separately};
+use dream_thir::reads::{Instead, Read, Reads, note, separately, unrecorded};
 use dream_thir::{Bound, DefId, TraitRef, Ty, TyKind, Tys, subst_tys};
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, BuildHasherDefault};
@@ -125,7 +127,22 @@ impl Cx<'_> {
             let new = fresh.scanned(d);
             assert!(**old == *new, "an edit changed what is known of `{}`, and it was not looked at again\nkept: {:?}\nnow: {new:?}", self.p.path(d), **old);
         }
+        for (d, old) in self.shared.shapes[0].iter().map(|(d, old)| (DefId(d as u32), old)).filter(|x| is_there(x.0)) {
+            assert!(old.look_like(&Shapes::of(self.bodies, d, || fresh.scanned(d))), "an edit changed the closures of `{}`, and they were not looked at again", self.p.path(d));
+        }
         let old_code = Old::default();
+        let stands = |t: Ty| !is_of_old_code(t, self.p, &old_code);
+        for old in self.shared.laid_out().into_iter().filter(|l| stands(l.ty)) {
+            let new = fresh.layout(old.ty);
+            let seen = |l: Lay| (l.size, l.align, l.ssa, l.dead, l.endless, format!("{:?} {:?}", l.comps, l.niche));
+            assert!(seen(old) == seen(new), "an edit changed how `{:?}` is laid out, and it was not looked at again\nkept: {old:?}\nnow: {new:?}", old.ty);
+        }
+        for (all, now) in [(&self.t.boxed, Cx::is_boxed as fn(&Self, Ty) -> bool), (&self.t.ending, Cx::may_have_to_end)] {
+            let kept: Vec<(Ty, bool)> = all.lock().unwrap().iter().map(|(t, known)| (*t, *known.answer_alone())).filter(|x| stands(x.0)).collect();
+            for (t, old) in kept {
+                assert!(now(&fresh, t) == old, "an edit changed what is known of the iterator `{t:?}`, and it was not asked again");
+            }
+        }
         for ((_, q), old) in self.shared.notes.answers().into_iter().filter(|((while_compiling, q), _)| !while_compiling && q.about().is_none_or(is_there)) {
             if self.can_be_asked(q, &old_code) {
                 assert!(fresh.ask(q) == old, "an edit changed an answer, and it was not asked again: {q:?} about `{}`", q.about().map_or(String::new(), |d| self.p.path(d)));
@@ -212,7 +229,7 @@ impl Cx<'_> {
         let keep = |bounds: &[Bound], args: Tys| bounds.iter().all(|b| resolve::holds(p, &[], b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }));
         let breaks = |t: Ty| matches!(t.kind(), TyKind::Adt(d, args) if !keep(&p.adts[&d].generics.bounds, args));
         let stands = || !args.iter().any(|t| is_of_old_code(*t, p, of_old_code) || t.any(&mut |t| breaks(t))) && keep(p.bounds_of(d), args);
-        separately(stands).0
+        unrecorded(Instead::AskedAnewEachTime, stands)
     }
     pub(crate) fn news(&self, changed: &[Read], on: impl Fn(&[Read]) -> Vec<Asking>) -> Vec<Read> {
         let mut seen: FxHashSet<Asking> = FxHashSet::default();
@@ -260,5 +277,21 @@ impl Cx<'_> {
         differ.extend(open.into_iter().flatten().map(|x| x.0));
         changed.iter().for_each(|r| _ = differ.remove(r));
         differ.into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn whoever_asks_apart_keeps_what_was_read_or_says_why_not() {
+        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for file in std::fs::read_dir(sources).unwrap().map(|f| f.unwrap().path()) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let own = text.split("#[cfg(test)]").next().unwrap();
+            for (i, line) in own.lines().enumerate().filter(|(_, l)| ["separately(", "tracked("].iter().any(|asks| l.contains(asks))) {
+                let is_kept = line.contains("reads)") || line.contains("(id, more)") || line.contains("notes.put(");
+                assert!(is_kept, "{}:{}: what was read is thrown away; `unrecorded` says why that is right\n{line}", file.display(), i + 1);
+            }
+        }
     }
 }

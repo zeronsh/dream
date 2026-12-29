@@ -1,5 +1,6 @@
 use crate::program::DefId;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Read(pub u32);
@@ -126,9 +127,58 @@ pub fn of_others<T>(d: DefId, f: impl FnOnce() -> T) -> (T, Reads) {
     (out, reads)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Instead {
+    ComparedAfterEachEdit,
+    AskedAnewEachTime,
+    OnlyInAFirstBuild,
+}
+
+pub fn unrecorded<T>(_: Instead, f: impl FnOnce() -> T) -> T {
+    separately(f).0
+}
+
+#[derive(Clone)]
+pub struct Told<T> {
+    answer: T,
+    reads: Arc<Reads>,
+}
+impl<T> Told<T> {
+    pub fn by(find: impl FnOnce() -> T) -> Told<T> {
+        let (answer, reads) = separately(find);
+        Told { answer, reads: Arc::new(reads) }
+    }
+    pub fn without(mut self, own: Read) -> Told<T> {
+        if self.reads.contains(&own) {
+            self.reads = Arc::new(self.reads.iter().copied().filter(|r| *r != own).collect());
+        }
+        self
+    }
+    pub fn tell(&self) -> &T {
+        replay(&self.reads);
+        &self.answer
+    }
+    pub fn rests_on(&self) -> &[Read] {
+        &self.reads
+    }
+    pub fn answer_alone(&self) -> &T {
+        &self.answer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_is_told_an_answer_rests_on_what_it_rests_on() {
+        let body = |n| Read::body(DefId(n));
+        let (told, before) = separately(|| Told::by(|| [3, 4].map(|n| note(body(n))).len()).without(body(3)));
+        assert_eq!((told.rests_on(), &*before), (&[body(4)][..], &[][..]));
+        let (answer, reads) = separately(|| *told.tell());
+        assert_eq!((answer, &*reads), (2, &[body(4)][..]));
+        assert!(separately(|| unrecorded(Instead::AskedAnewEachTime, || note(body(5)))).1.is_empty());
+    }
 
     #[test]
     fn inner_reads_belong_to_the_outer_computation_too() {

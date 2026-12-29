@@ -15,7 +15,7 @@ use dream_base::alloc::with_room;
 use dream_base::par::par_map;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
-use dream_thir::reads::{Read, Reads, What, replay, separately};
+use dream_thir::reads::{Instead, Read, Reads, What, replay, unrecorded};
 use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
 
@@ -104,10 +104,10 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     for (summaries, while_compiling) in [(&shared.infos, false), (&shared.infos_while_compiling, true)] {
         summaries.iter().for_each(|(d, s)| add(&s.reads, Dependent::Summary(DefId(d as u32), while_compiling)));
     }
-    shared.shapes.iter().flat_map(|s| s.iter()).for_each(|(d, s)| add(&s.reads, Dependent::Shapes(DefId(d as u32))));
+    shared.shapes.iter().flat_map(|s| s.iter()).for_each(|(d, s)| add(s.rests_on(), Dependent::Shapes(DefId(d as u32))));
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
-    t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(&b.1, Dependent::Boxed(*ty)));
-    t.ending.get_mut().unwrap().iter().for_each(|(ty, e)| add(&e.1, Dependent::Ending(*ty)));
+    t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(b.rests_on(), Dependent::Boxed(*ty)));
+    t.ending.get_mut().unwrap().iter().for_each(|(ty, e)| add(e.rests_on(), Dependent::Ending(*ty)));
     shared.images.each(|k, reads| add(reads, Dependent::Constant(k)));
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
@@ -131,7 +131,7 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
         _ => vec![],
     };
     let hands = &shared.hands;
-    let hands = || hands.get_or_init(|| separately(|| Hands::of_program(p, bodies)).0);
+    let hands = || hands.get_or_init(|| unrecorded(Instead::ComparedAfterEachEdit, || Hands::of_program(p, bodies)));
     let known = &shared.noticed;
     let noticed = |d: DefId| match known.of(d) {
         Some((n, reads)) => {
@@ -142,9 +142,8 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
     };
     for (summaries, askers, target, while_compiling) in [(&mut shared.infos, &shared.askers[0], target, false), (&mut shared.infos_while_compiling, &shared.askers[1], Target::for_comptime(target.is_narrow()), true)] {
         let by_hand = askers.after(&asked);
-        let asks_what_runs = askers.what_runs().iter().copied();
         let rests_on_what_changed = on(dependents, changed).filter_map(|x| if let Dependent::Summary(d, w) = x { (w == while_compiling).then_some(d) } else { None });
-        let mut asking: Vec<Read> = rests_on_what_changed.chain(asks_what_runs).chain(by_hand).map(Read::body).filter(|r| !changed.contains(r)).collect();
+        let mut asking: Vec<Read> = rests_on_what_changed.chain(by_hand).map(Read::body).filter(|r| !changed.contains(r)).collect();
         asking.sort_unstable();
         asking.dedup();
         let work: Vec<(&Read, DefId)> = changed.iter().chain(&asking).filter_map(|r| if let What::Body(d) = r.what() { summaries.get(d.0 as usize).map(|_| (r, d)) } else { None }).collect();

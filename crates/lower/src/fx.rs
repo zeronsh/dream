@@ -7,7 +7,7 @@ use crate::scan::{Info, Until};
 use crate::ssa::*;
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::*;
-use dream_thir::reads::{Reads, replay, tracked};
+use dream_thir::reads::{Told, replay};
 use dream_thir::{Body, ClosureId, DefId, ExprId, ExprKind, LocalId, LoopId, Mode, PatId, Ty, TyKind, Tys, flags};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -280,7 +280,7 @@ const LAYS_AT_ONCE: usize = 128;
 #[derive(Default)]
 pub struct Cache {
     lays: Vec<Option<Box<[Option<Lay>; LAYS_AT_ONCE]>>>,
-    lawful: FxHashMap<(DefId, Tys), (bool, Reads)>,
+    lawful: FxHashMap<(DefId, Tys), Told<bool>>,
 }
 impl Cache {
     #[inline]
@@ -579,7 +579,7 @@ where
     }
     pub fn lay(&mut self, t: Ty) -> Lay {
         if let Some(l) = self.cache.lay(t) {
-            dream_thir::reads::replay(&l.reads);
+            replay(&l.reads);
             if l.size == TOO_LARGE {
                 self.b.trap(TrapCode::Unreachable);
             }
@@ -596,13 +596,7 @@ where
         if args.is_empty() {
             return self.cx.facts_hold(d, args);
         }
-        if let Some((holds, reads)) = self.cache.lawful.get(&(d, args)) {
-            replay(reads);
-            return *holds;
-        }
-        let (holds, reads) = tracked(|| self.cx.facts_hold(d, args));
-        self.cache.lawful.insert((d, args), (holds, reads));
-        holds
+        *self.cache.lawful.entry((d, args)).or_insert_with(|| Told::by(|| self.cx.facts_hold(d, args))).tell()
     }
     pub fn type_of(&mut self, e: ExprId) -> Ty {
         let t = self.body().exprs[e].ty;

@@ -91,7 +91,6 @@ pub struct Info {
     pub asked: Seldom<Vec<DefId>>,
     pub only_lent: Option<Box<BitSet>>,
     pub asks_for_the_target: bool,
-    pub asks_what_runs: bool,
     pub face: Face,
 }
 
@@ -402,7 +401,6 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let glance = Glance::at(b);
     s.info.by_hand = glance.has_pointers || glance.disposes;
     s.info.ends_by_hand = glance.ends_by_hand.into();
-    s.info.asks_what_runs = b.closures.iter().any(|c| c.kind == FnKind::Once);
     s.info.plain = !s.info.by_hand;
     let is_io = |x: Ty| matches!(x.kind(), TyKind::Service(d, _) if p.lang.items.get(&dream_base::Symbol::intern("Io")) == Some(&d));
     if s.info.closure_alloc.iter().any(Option::is_some) && b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { service, .. } if is_io(service))) {

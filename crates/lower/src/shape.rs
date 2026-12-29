@@ -1,6 +1,6 @@
 use crate::cx::Cx;
 use crate::scan::Info;
-use dream_thir::reads::{Read, Reads, replay, separately};
+use dream_thir::reads::{Read, Told};
 use dream_thir::{Bodies, Body, Closure, DefId, FnKind, LocalKind, Mode, Ty};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -48,18 +48,17 @@ fn shapes(b: &Body, info: &Info) -> Vec<Shape> {
     b.closures.raw.iter().enumerate().map(of).collect()
 }
 
-pub(crate) struct Shapes {
-    all: Vec<Shape>,
-    pub reads: Reads,
-}
+pub(crate) struct Shapes(Told<Vec<Shape>>);
 
 impl Shapes {
     pub fn of<'i>(bodies: &dyn Bodies, d: DefId, info: impl FnOnce() -> &'i Info) -> Shapes {
-        let (all, reads) = separately(|| bodies.body(d).map_or(vec![], |b| shapes(b, info())));
-        Shapes { all, reads: reads.iter().copied().filter(|r| *r != Read::body(d)).collect() }
+        Shapes(Told::by(|| bodies.body(d).map_or(vec![], |b| shapes(b, info()))).without(Read::body(d)))
     }
     pub fn look_like(&self, other: &Shapes) -> bool {
-        self.all == other.all
+        self.0.answer_alone() == other.0.answer_alone()
+    }
+    pub fn rests_on(&self) -> &[Read] {
+        self.0.rests_on()
     }
 }
 
@@ -67,8 +66,7 @@ impl Cx<'_> {
     pub fn known_shape(&self, d: DefId, id: u32) -> Option<&Shape> {
         self.p.changeable.note_closures(d);
         let shapes = self.shared.shapes[self.runs_while_compiling(d) as usize].get_or_init(d.0 as usize, || Shapes::of(self.bodies, d, || self.scanned(d)));
-        replay(&shapes.reads);
-        shapes.all.get(id as usize)
+        shapes.0.tell().get(id as usize)
     }
     pub fn shape(&self, d: DefId, id: u32) -> &Shape {
         self.known_shape(d, id).unwrap_or_else(|| panic!("`{}` has no closure {id}", self.p.path(d)))
