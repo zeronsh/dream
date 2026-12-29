@@ -64,6 +64,7 @@ const CHECKS: &[Check] = &[
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
     Check { program: "dream.system", tests: &["every_word_of_a_thread_has_one_name"], of: Below(&["std/", "packages/"]), work: 1.0 },
+    Check { program: "dream.system", tests: &["what_reaches_the_system_stays_within_its_budget"], of: Below(&["std/"]), work: 10.0 },
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
     Check { program: "prove.lib", tests: &["testing::program::programs", "testing::program::proofs_take_no_more_work"], of: Programs(&["tests/prove/"]), work: 0.0 },
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },

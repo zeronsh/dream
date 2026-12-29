@@ -182,6 +182,7 @@ const NAMES: &[(i64, &str)] = &[
     (1, "write"),
     (3, "close"),
     (5, "fstat"),
+    (8, "lseek"),
     (7, "poll"),
     (9, "mmap"),
     (10, "mprotect"),

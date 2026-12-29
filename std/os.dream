@@ -1043,9 +1043,7 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        let file = Fs.open(path)?
-        defer Fs.close(move file)
-        Fs.read_all(file)?
+        String.from_utf8(Fs.load(path)?) else { fail NotText }
     }
 
     fn write_text(path: str, text: str)
@@ -1076,7 +1074,22 @@ pub service Fs {
     {
         let file = Fs.open(path)?
         defer Fs.close(move file)
-        Fs.read_bytes(file)?
+        let size = Fs.size_of_small(file)?
+        if size == 0 { return Fs.read_bytes(file)? }
+        var bytes: Vec<u8> = Vec.with_capacity(size + 1)
+        loop {
+            let n = Fs.read_from(file, bytes.len as u64, mut bytes.spare_slice())?
+            bytes.set_len(bytes.len + n)
+            if n == 0 || bytes.len == size { return bytes }
+            bytes.reserve(1)
+        }
+    }
+
+    @raw
+    fn size_of_small(file: File) -> usize
+        fails IoError
+    {
+        0
     }
 
     fn save(path: str, bytes: [u8])
@@ -2496,6 +2509,16 @@ impl Fs for OsFs {
         })?
         assert n <= into.len
         n
+    }
+
+    fn size_of_small(self, file: File) -> usize
+        fails IoError
+    {
+        const LARGEST: isize = 1 << 20
+        if on_windows() { return 0 }
+        let end = sys.end_of(file.fd as usize)
+        if end > LARGEST { self.seek(file, 0)? }
+        if end > 0 && end <= LARGEST { end as usize } else { 0 }
     }
 
     fn read_from(self, file: File, position: u64, mut into: [u8]) -> usize
@@ -4223,6 +4246,30 @@ fn exercise_database(folder: str)
     }
     expect again.bytes()[..12288] == pages.bytes()
     Fs.remove_all(folder)?
+}
+
+test "a file is loaded whole, whatever its size and whatever the system says of it" {
+    provide Fs = OsFs {}
+    let folder = place_for_test("whole")
+    Fs.create_dir(folder)?
+    defer Fs.remove_all(folder) else {}
+    for size in [0usize, 1, 4095, 4096, 70_000, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, 3_000_000] {
+        let wanted: Vec<u8> = (0..size).iter().map(|i| (i % 251) as u8).collect()
+        Fs.save("{folder}/some", wanted)?
+        expect Fs.load("{folder}/some")? == wanted
+    }
+    Fs.write_text("{folder}/some", "of letters: \u{e4}")?
+    expect Fs.read_text("{folder}/some")? == "of letters: \u{e4}"
+    Fs.save("{folder}/some", [255u8, 254])?
+    expect try Fs.read_text("{folder}/some") is Err(NotText)
+    expect try Fs.load(folder) is Err(_) && try Fs.load("{folder}/none") is Err(NotFound)
+    if Fs.exists("/proc/self/status") {
+        expect Fs.read_text("/proc/self/status")?.starts_with("Name:")
+    }
+    if Fs.exists("/sys/kernel/mm/transparent_hugepage/enabled") {
+        expect Fs.read_text("/sys/kernel/mm/transparent_hugepage/enabled")?.contains("never")
+    }
+    if Fs.exists("/dev/null") { expect Fs.load("/dev/null")?.len == 0 }
 }
 
 test "a pipe has no size, whatever waits in it" {
