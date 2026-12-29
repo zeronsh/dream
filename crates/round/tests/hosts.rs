@@ -11,7 +11,7 @@ const HOSTS: [&str; 5] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu
 const VECTORS_OF_RISCV: &str = "rv64,v=true,vext_spec=v1.0";
 
 const ONLY_THERE: [(&str, &str, &[&str]); 5] = [
-    ("link", "", &["start_up_code", "programs_ask_this_cpu"]),
+    ("link", "", &["start_up_code", "programs_ask_this_cpu", "a_cpu_without_what_the_program_needs"]),
     ("fast", "aarch64", &["assembly_that_changes_a_vector_register_changes_all_of_it"]),
     ("codegen", "aarch64", &["assembly_that_changes_a_vector_register_changes_all_of_it"]),
     ("codegen", "aarch64", &["records_of_all_shapes_arrive_in_a_c_function", "records_come_back_from_a_c_function", "a_function_called_by_c_keeps", "vectors_travel_in_registers", "what_lies_packed_on_the_stack"]),
@@ -79,7 +79,7 @@ fn what_only_other_processors_can_run_is_run_there() {
         let mut test = Command::new("cargo");
         test.current_dir(&root).args(["test", "--locked", "--no-fail-fast", "--lib", "--test", "start_*", "--test", "programs", "--test", if host.starts_with("aarch64") { "foreign_arm" } else { "riscv" }, "--color", "never", "--target", host, "--target-dir"]).arg(beside_this_test("hosts"));
         test.args(["base", "link", "fast", "codegen"].iter().filter(|k| of_host().any(|o| o.0 == **k)).map(|k| format!("--package=dream-{k}")));
-        test.arg("--").args(of_host().flat_map(|o| o.2));
+        test.args(["--", "--test-threads=1"]).args(of_host().flat_map(|o| o.2));
         test.env(its_linker, linker).env("QEMU_LD_PREFIX", files).env("CARGO_PROFILE_DEV_DEBUG", "0").env("CARGO_INCREMENTAL", "0").env_remove("RUSTFLAGS");
         if host.starts_with("riscv64") {
             test.env("QEMU_CPU", VECTORS_OF_RISCV);
