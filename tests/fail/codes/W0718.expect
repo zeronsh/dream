@@ -1,0 +1,66 @@
+error[E0714]: `W0718.dlclose` needs `agreed()`, which is not proven
+ --> tests/fail/codes/W0718.dream:6:8
+  |
+6 |     fn dlclose(library: ptr<u8>, how: i32) -> i32
+  |        ^^^^^^^
+  = `agreed(...)` says that the declaration is true, which nobody can check: of a function of C all that the header of its library says, the types, who frees what, what C keeps and what a result points into; of an `asm` function what its instructions do
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0718]: `dlclose` takes 2 arguments here and 1 argument there, and C has one function of this name
+   --> tests/fail/codes/W0718.dream:6:8
+    |
+  6 |     fn dlclose(library: ptr<u8>, how: i32) -> i32
+    |        ^^^^^^^
+   --> std/c.dream:292:8
+    |
+292 |     fn dlclose(library: ptr<u8>) -> i32
+    |        ------- declared here as well
+    = one of the two is wrong, and nobody else will say so: a call passes what its declaration says; the header of the library knows which
+
+error[E0714]: `W0718.dlopen` needs `agreed()`, which is not proven
+ --> tests/fail/codes/W0718.dream:7:8
+  |
+7 |     fn dlopen(file: CStr?, how: f64) -> ptr<u8>?
+  |        ^^^^^^
+  = `agreed(...)` says that the declaration is true, which nobody can check: of a function of C all that the header of its library says, the types, who frees what, what C keeps and what a result points into; of an `asm` function what its instructions do
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0718]: `dlopen` takes `how` as `f64` here and as `i32` there, and C has one function of this name
+   --> tests/fail/codes/W0718.dream:7:8
+    |
+  7 |     fn dlopen(file: CStr?, how: f64) -> ptr<u8>?
+    |        ^^^^^^
+   --> std/c.dream:290:8
+    |
+290 |     fn dlopen(file: CStr?, how: i32) -> ptr<u8>?
+    |        ------ declared here as well
+    = one of the two is wrong, and nobody else will say so: a call passes what its declaration says; the header of the library knows which
+
+error[E0714]: `W0718.dlerror` needs `agreed()`, which is not proven
+ --> tests/fail/codes/W0718.dream:8:8
+  |
+8 |     fn dlerror() -> i32
+  |        ^^^^^^^
+  = `agreed(...)` says that the declaration is true, which nobody can check: of a function of C all that the header of its library says, the types, who frees what, what C keeps and what a result points into; of an `asm` function what its instructions do
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0718]: `dlerror` returns `i32` here and `Option<CStr>` there, and C has one function of this name
+   --> tests/fail/codes/W0718.dream:8:8
+    |
+  8 |     fn dlerror() -> i32
+    |        ^^^^^^^
+   --> std/c.dream:293:8
+    |
+293 |     fn dlerror() -> CStr?
+    |        ------- declared here as well
+    = one of the two is wrong, and nobody else will say so: a call passes what its declaration says; the header of the library knows which
+
+error[E0714]: `W0718.dlsym` needs `agreed()`, which is not proven
+ --> tests/fail/codes/W0718.dream:9:8
+  |
+9 |     fn dlsym(library: usize, name: ptr<u8>)
+  |        ^^^^^
+  = `agreed(...)` says that the declaration is true, which nobody can check: of a function of C all that the header of its library says, the types, who frees what, what C keeps and what a result points into; of an `asm` function what its instructions do
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+4 errors, 3 warnings; `dream explain E0714` tells more

@@ -1,6 +1,6 @@
 use crate::cx::{Cx, def_span};
 use dream_ast::{ItemKind, TyKind as Written};
-use dream_base::{Diag, FxHashSet, Span, sym};
+use dream_base::{Diag, FxHashMap, FxHashSet, Span, Symbol, sym};
 use dream_thir::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,13 +13,32 @@ enum At {
     Given,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Passed {
+    Nothing,
+    Whole(u32),
+    Fraction(u32),
+    Unknown,
+}
+impl Passed {
+    fn differs(self, other: Passed) -> bool {
+        self != other && ![self, other].iter().any(|p| matches!(p, Passed::Nothing | Passed::Unknown))
+    }
+}
+
+fn has_many_shapes(symbol: &str) -> bool {
+    const TAKE_WHAT_IS_ASKED_FOR: [&str; 13] = ["open", "open64", "openat", "openat64", "fcntl", "fcntl64", "ioctl", "syscall", "prctl", "ptrace", "semctl", "mremap", "clone"];
+    let name = symbol.split_once('@').map_or(symbol, |n| n.0);
+    name.starts_with("objc_msgSend") || name.contains("printf") || name.contains("scanf") || TAKE_WHAT_IS_ASKED_FOR.contains(&name)
+}
+
 fn two_owners(span: Span, name: &str, other: String) -> Diag {
     let d = Diag::error("E0722", span, format!("`{name}` changes or makes more than one `foreign type`, and what it stores belongs to the memory of one of them"));
     d.note(format!("each has memory of its own that ends with it: only look at the others (`x: view {other}`), or keep them all in one type and hand out numbers for its parts, such as a `Key` or an index"))
 }
 
 impl Cx<'_> {
-    fn is_item(&self, d: DefId, name: dream_base::Symbol) -> bool {
+    fn is_item(&self, d: DefId, name: Symbol) -> bool {
         self.p.lang.items.get(&name) == Some(&d)
     }
     fn is_address(&self, t: Ty) -> bool {
@@ -164,6 +183,59 @@ impl Cx<'_> {
         for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.c.is_some()) {
             self.check_c_signature(*d, s, diags);
             found(*d, diags);
+        }
+        self.check_declared_alike(found);
+    }
+
+    fn passed_to_c(&self, t: Ty) -> Passed {
+        match t.kind() {
+            TyKind::Never | TyKind::Tuple([]) => Passed::Nothing,
+            TyKind::Bool => Passed::Whole(8),
+            TyKind::Int(i) => Passed::Whole(i.bits()),
+            TyKind::Float(FloatTy::F32) => Passed::Fraction(32),
+            TyKind::Float(FloatTy::F64) => Passed::Fraction(64),
+            TyKind::Ptr(_) | TyKind::Fn(_) | TyKind::Slice(_) | TyKind::View(_) => Passed::Whole(IntTy::Usize.bits()),
+            _ if self.is_address(t) || self.is_opaque(t) || t.as_adt().is_some_and(|(d, _)| self.is_item(d, sym::OPTION)) => Passed::Whole(IntTy::Usize.bits()),
+            TyKind::Adt(d, _) => match self.p.adts.get(&d) {
+                Some(a) if a.c == Some(CKind::Number) => a.variants.iter().flat_map(|v| &v.fields).next().map_or(Passed::Unknown, |f| self.passed_to_c(f.ty)),
+                _ => Passed::Unknown,
+            },
+            _ => Passed::Unknown,
+        }
+    }
+    fn told_apart(&self, here: &FnSig, there: &FnSig) -> Option<String> {
+        let (Some(by_address), Some(by_address_there)) = (here.place.as_ref().map(|p| p.1), there.place.as_ref().map(|p| p.1)) else { return None };
+        let count = |n: usize| if n == 1 { "1 argument".to_string() } else { format!("{n} arguments") };
+        if here.params.len() != there.params.len() {
+            return Some(format!("takes {} here and {} there", count(here.params.len()), count(there.params.len())));
+        }
+        let passed = |i: usize, p: &Param, addresses: u64| if p.mode == Mode::Mut || i < 64 && addresses >> i & 1 != 0 { Passed::Whole(IntTy::Usize.bits()) } else { self.passed_to_c(p.ty) };
+        for (i, (a, b)) in here.params.iter().zip(&there.params).enumerate() {
+            if passed(i, a, by_address).differs(passed(i, b, by_address_there)) {
+                return Some(format!("takes `{}` as `{}` here and as `{}` there", a.name, self.p.ty_str(a.ty), self.p.ty_str(b.ty)));
+            }
+        }
+        self.passed_to_c(here.ret).differs(self.passed_to_c(there.ret)).then(|| format!("returns `{}` here and `{}` there", self.p.ty_str(here.ret), self.p.ty_str(there.ret)))
+    }
+    fn check_declared_alike(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
+        let symbol = |s: &FnSig| s.place.as_ref().filter(|_| s.c == Some(CFn::Imported)).map(|p| p.0);
+        let ours: FxHashSet<Symbol> = self.p.fns.iter_from(self.old.fns).filter_map(|(_, s)| symbol(s)).collect();
+        if ours.is_empty() {
+            return;
+        }
+        let mut all: FxHashMap<Symbol, Vec<DefId>> = FxHashMap::default();
+        for (d, s) in self.p.of_c() {
+            if let Some(name) = symbol(s).filter(|n| ours.contains(n) && !has_many_shapes(n.as_str())) {
+                all.entry(name).or_default().push(d);
+            }
+        }
+        for (d, s) in self.p.fns.iter_from(self.old.fns) {
+            let alike = symbol(s).and_then(|name| all.get(&name)).map_or(&[][..], |a| &a[..]);
+            let Some(other) = alike.iter().copied().take_while(|o| o != d).find(|o| self.p.module_of(*o) != self.p.module_of(*d)) else { continue };
+            let Some(apart) = self.told_apart(s, self.p.sig(other)) else { continue };
+            let told = Diag::warning("W0718", def_span(self, *d), format!("`{}` {apart}, and C has one function of this name", self.name(*d)));
+            let told = told.label(def_span(self, other), "declared here as well").note("one of the two is wrong, and nobody else will say so: a call passes what its declaration says; the header of the library knows which");
+            found(*d, &mut vec![told]);
         }
     }
 

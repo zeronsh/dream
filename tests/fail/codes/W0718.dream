@@ -1,0 +1,12 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn dlclose(library: ptr<u8>, how: i32) -> i32
+    fn dlopen(file: CStr?, how: f64) -> ptr<u8>?
+    fn dlerror() -> i32
+    fn dlsym(library: usize, name: ptr<u8>)
+}
+
+fn main() {}
