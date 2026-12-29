@@ -298,6 +298,45 @@ fn a_question_to_every_implementation_is_asked_once() {
     assert!(!is_over, "five times as many implementations may take a check 8 times as many instructions, not more: a question to all of them is asked anew at each call\n{table}");
 }
 
+const LAST_OF_A_LARGE_STRUCT: [(&str, &str, &str); 2] = [
+    ("holds a text", "n: Option<String> = None", ""),
+    ("holds a function for a task", "f: move fn() = move || {}", "fn give(mut self, mut ts: Tasks<never> from self) needs Io, Alloc { self.all(); ts.spawn(self.last.f) }"),
+];
+
+#[test]
+fn a_large_struct_is_looked_at_once_and_not_for_each_of_its_methods() {
+    const SIZES: [(usize, usize); 4] = [(3, 3), (1000, 3), (3, 1000), (1000, 1000)];
+    let measured = par_map(LAST_OF_A_LARGE_STRUCT.len() * SIZES.len(), 1, |i| {
+        let (_, last, more) = LAST_OF_A_LARGE_STRUCT[i / SIZES.len()];
+        let (types, methods) = SIZES[i % SIZES.len()];
+        let mut text = format!("use std.alloc.Heap\nuse std.task.Tasks\nstruct Last {{ {last} }}\n");
+        (0..types).for_each(|i| writeln!(text, "struct T{i} {{ x: u32 = 0 }}").unwrap());
+        text += "struct Book {\n    n: u32 = 0\n";
+        (0..types).for_each(|i| writeln!(text, "    t{i}: T{i} = T{i} {{}}").unwrap());
+        writeln!(text, "    last: Last = Last {{}}\n}}\nimpl Book {{\n{more}\nfn all(mut self) {{").unwrap();
+        (0..methods).for_each(|i| writeln!(text, "self.m{i}()").unwrap());
+        text += "}\n";
+        (0..methods).for_each(|i| writeln!(text, "fn m{i}(mut self) {{ self.n = self.n ^ {i} }}").unwrap());
+        text += "}\nfn main() { provide Alloc = Heap {}; var b = Book {}; b.all() }\n";
+        let file = compiler().place().join(format!("large-{i}.dream"));
+        std::fs::write(&file, text).unwrap();
+        let (done, count) = compiler().run(&["check", "--no-cache", "-j1", file.to_str().unwrap()]);
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        count
+    });
+    let mut table = String::new();
+    let mut is_over = false;
+    for ((name, ..), counts) in LAST_OF_A_LARGE_STRUCT.iter().zip(measured.chunks(SIZES.len())) {
+        let [Some(few), Some(types), Some(methods), Some(both)] = counts else { continue };
+        let times = (both - few) as f64 / (types + methods - 2 * few) as f64;
+        let millions = [few, types, methods, both].map(|n| n / 1_000_000);
+        writeln!(table, "{name:<30} {millions:?} million, {times:.1} times as many").unwrap();
+        is_over |= times > 8.0;
+    }
+    println!("{table}");
+    assert!(!is_over, "a struct of 1,000 types with 1,000 methods may take a check 8 times as many instructions as the types and the methods each alone, not more: all its types are looked at anew for each method\n{table}");
+}
+
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
     const ALLOWED: u64 = 1_540_000_000;

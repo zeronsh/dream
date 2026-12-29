@@ -1,4 +1,3 @@
-use crate::unseen::bodies_of;
 use crate::flow::{self, Flows};
 use dream_base::FxHashMap;
 use dream_thir::reads::tracked;
@@ -209,12 +208,6 @@ impl Flows<'_> {
     }
 }
 
-pub fn bodies_behind(p: &Program, def: DefId, args: Tys) -> Vec<DefId> {
-    match args.first() {
-        Some(t) if p.traits.contains_key(&p.defs[def].parent) => bodies_of(p, def, Some(*t)),
-        _ => vec![def],
-    }
-}
 pub fn is_scope(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| ["Threads", "Tasks"].iter().any(|name| p.lang.get(name) == Some(d)))
 }

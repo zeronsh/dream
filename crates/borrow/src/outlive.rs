@@ -1,16 +1,11 @@
-use crate::beside::bodies_behind;
 use crate::flow::{self, Flows};
-use crate::later::{Later, Runs};
+use crate::later::{Later, Runs, bodies_behind};
+use crate::reach::{Found, Ways, reach};
 use crate::regions::Homes;
 use crate::unseen::{asks_every_body, bodies_of};
-use dream_base::{BitSet, FxHashMap};
-use dream_base::sym;
+use dream_base::{BitSet, FxHashMap, FxHashSet, sym};
 use dream_sema::resolve;
 use dream_thir::*;
-
-const MOST_TYPES: usize = 256;
-
-const MOST_FUNCTIONS: usize = 64;
 
 pub fn may_run_later(p: &Program, flows: &Flows, callee: Callee, param: usize) -> Later {
     match callee {
@@ -39,7 +34,7 @@ fn of_a_function(p: &Program, flows: &Flows, def: DefId, param: usize) -> Later 
     if p.is_std(def) {
         return as_told(flows.is_announced(p, def));
     }
-    flows.later.ask((Runs::By(def), u32::MAX), || as_told(starts_what_it_gets(p, flows, def)))
+    as_told(reach(&mut WhatStartsIt { p, flows }, Runs::By(def)))
 }
 
 fn by_its_bodies(p: &Program, flows: &Flows, method: DefId, of: Ty, param: usize) -> Later {
@@ -59,63 +54,73 @@ fn is_known(p: &Program, t: Ty) -> bool {
     }
 }
 
-fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
-    let mut open = vec![def];
-    let mut next = 0;
-    while let Some(d) = open.get(next).copied() {
-        next += 1;
-        let s = p.sig(d);
-        if next > MOST_FUNCTIONS || s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) {
-            return true;
-        }
-        let Some(b) = flows.bodies.body(d) else {
-            if p.left_out.contains(&d) {
-                continue;
-            }
-            return true;
-        };
-        let within = Outlive { p, flows, def: d, b };
-        for x in b.exprs.raw.iter() {
-            let (callee, args) = match x.kind {
-                ExprKind::Call { callee, args, .. } => (callee, &b.args[args]),
-                ExprKind::FnItem(def, args) => {
-                    if !hand_on(p, flows, bodies_behind(p, def, args), &mut open) {
-                        return true;
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            for (i, _) in args.iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && within.may_hold(b.exprs[a.value].ty)) {
-                let is_handed_on = match callee {
-                    Callee::Fn { def, args } if !p.is_std(def) => hand_on(p, flows, bodies_behind(p, def, args), &mut open),
-                    Callee::Trait { method, self_ty, .. } if !is_known(p, self_ty) || !p.is_std(method) => !p.sig(method).keeps && hand_on(p, flows, bodies_of(p, method, Some(self_ty)), &mut open),
-                    _ => !may_run_later(p, flows, callee, i).may_be(),
-                };
-                if !is_handed_on {
-                    return true;
-                }
-            }
-        }
+struct WhatStartsIt<'a, 'p> {
+    p: &'a Program,
+    flows: &'a Flows<'p>,
+}
+impl Ways for WhatStartsIt<'_, '_> {
+    type Node = Runs;
+    type Value = bool;
+    fn known(&self, node: Runs) -> Option<Found<bool>> {
+        self.flows.known_to_start(node)
     }
-    false
+    fn keep(&self, node: Runs, found: Found<bool>) {
+        self.flows.set_to_start(node, found);
+    }
+    fn steps(&mut self, node: Runs) -> (bool, Vec<Runs>) {
+        let to = match node {
+            Runs::By(d) => hands_on(self.p, self.flows, d),
+            Runs::ByEach(method) => Some(bodies_of(self.p, method, None).into_iter().map(Runs::By).collect()),
+        };
+        to.map_or_else(|| (true, vec![]), |to| (false, to))
+    }
+    fn with(one: bool, other: bool) -> bool {
+        one | other
+    }
+    fn is_all(found: bool) -> bool {
+        found
+    }
 }
 
-fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, open: &mut Vec<DefId>) -> bool {
-    for d in to {
-        let is_only_said = p.traits.contains_key(&p.defs[d].parent) && flows.bodies.body(d).is_none();
-        if p.is_std(d) || is_only_said {
-            if flows.is_announced(p, d) {
-                return false;
-            }
-        } else if !open.contains(&d) {
-            if open.len() > MOST_FUNCTIONS {
-                return false;
-            }
-            open.push(d);
-        }
+fn hands_on(p: &Program, flows: &Flows, d: DefId) -> Option<Vec<Runs>> {
+    let body = flows.bodies.body(d);
+    let is_only_said = p.traits.contains_key(&p.defs[d].parent) && body.is_none();
+    if p.is_std(d) || is_only_said {
+        return (!flows.is_announced(p, d)).then(Vec::new);
     }
-    true
+    let s = p.sig(d);
+    if s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) {
+        return None;
+    }
+    let Some(b) = body else { return p.left_out.contains(&d).then(Vec::new) };
+    let within = Outlive { p, flows, def: d, b };
+    let mut held = Held { of: &within, known: FxHashMap::default() };
+    let (mut to, mut seen) = (vec![], FxHashSet::default());
+    let behind = |def: DefId, args: Tys| match args.first() {
+        Some(t) if p.traits.contains_key(&p.defs[def].parent) => bodies_behind(p, def, Some(*t)),
+        _ => vec![Runs::By(def)],
+    };
+    for x in b.exprs.raw.iter() {
+        let more = match x.kind {
+            ExprKind::FnItem(def, args) => behind(def, args),
+            ExprKind::Call { callee, args, .. } => {
+                let mut may_hold = b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && held.may_hold(b.exprs[a.value].ty)).map(|(i, _)| i);
+                match callee {
+                    Callee::Fn { def, args } if !p.is_std(def) => may_hold.next().map_or_else(Vec::new, |_| behind(def, args)),
+                    Callee::Trait { method, self_ty, .. } if !is_known(p, self_ty) || !p.is_std(method) => match may_hold.next() {
+                        Some(_) if p.sig(method).keeps => return None,
+                        Some(_) => bodies_behind(p, method, Some(self_ty)),
+                        None => vec![],
+                    },
+                    _ if may_hold.any(|i| may_run_later(p, flows, callee, i).may_be()) => return None,
+                    _ => vec![],
+                }
+            }
+            _ => continue,
+        };
+        to.extend(more.into_iter().filter(|n| seen.insert(*n)));
+    }
+    Some(to)
 }
 
 pub fn ends_with_a_scope(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
@@ -140,6 +145,9 @@ impl Held<'_, '_, '_> {
     fn within(&mut self, t: Ty) -> &[Ty] {
         let of = self.of;
         self.known.entry(t).or_insert_with(|| of.held_in(t))
+    }
+    fn may_hold(&mut self, t: Ty) -> bool {
+        t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Opaque(..) | TyKind::Any(_))) || !self.within(t).is_empty()
     }
     fn holds(&mut self, t: Ty, some: &[Ty]) -> bool {
         !some.is_empty() && self.within(t).iter().any(|h| some.contains(h))
@@ -273,12 +281,28 @@ impl Outlive<'_, '_> {
         given
     }
     fn held_in(&self, t: Ty) -> Vec<Ty> {
-        let mut held = vec![];
-        self.runs_in(t, &mut held, &mut vec![]);
+        let mut held = self.functions_in(t).to_vec();
+        let mut next = 0;
+        while let Some(t) = held.get(next).copied() {
+            next += 1;
+            if let TyKind::Closure(of, c, _) = t.kind()
+                && of == self.def
+                && let Some(c) = self.b.closures.raw.get(c as usize)
+            {
+                for q in c.captures.iter().filter(|q| q.mode == Mode::Move) {
+                    let more: Vec<Ty> = self.functions_in(self.b.locals[q.local].ty).iter().copied().filter(|t| !held.contains(t)).collect();
+                    held.extend(more);
+                }
+            }
+        }
+        held.retain(|t| !matches!(t.kind(), TyKind::Param(..)) || self.p.fns.get(&self.def).is_none_or(|s| flow::callback_type(*t, &s.generics).is_some()));
         held
     }
-    fn may_hold(&self, t: Ty) -> bool {
-        t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Opaque(..) | TyKind::Any(_))) || !self.held_in(t).is_empty()
+    fn functions_in(&self, t: Ty) -> Tys {
+        if t.has_no_parts() {
+            return &[];
+        }
+        reach(&mut FunctionsIn { p: self.p, flows: self.flows }, t)
     }
     fn root(&self, mut e: ExprId) -> Option<LocalId> {
         loop {
@@ -290,41 +314,53 @@ impl Outlive<'_, '_> {
             }
         }
     }
-    fn runs_in(&self, t: Ty, out: &mut Vec<Ty>, open: &mut Vec<Ty>) {
-        if open.contains(&t) {
-            return;
+}
+
+struct FunctionsIn<'a, 'p> {
+    p: &'a Program,
+    flows: &'a Flows<'p>,
+}
+impl Ways for FunctionsIn<'_, '_> {
+    type Node = Ty;
+    type Value = Tys;
+    fn known(&self, node: Ty) -> Option<Found<Tys>> {
+        self.flows.known_functions_in(node)
+    }
+    fn keep(&self, node: Ty, found: Found<Tys>) {
+        self.flows.set_functions_in(node, found);
+    }
+    fn steps(&mut self, t: Ty) -> (Tys, Vec<Ty>) {
+        let is_one = match t.kind() {
+            TyKind::Closure(..) | TyKind::Param(..) => true,
+            TyKind::Fn(f) => f.kind == FnKind::Owned,
+            _ => false,
+        };
+        if is_one {
+            return (intern_tys(&[t]), vec![]);
         }
-        open.push(t);
-        if open.len() > MOST_TYPES {
-            out.push(t);
-            return;
+        let mut to = vec![];
+        let mut seen = FxHashSet::default();
+        let mut add = |t: Ty| if seen.insert(t) { to.push(t) };
+        t.any_part(&mut |x| {
+            add(x);
+            false
+        });
+        if let TyKind::Adt(d, args) = t.kind() {
+            let fields = self.p.adts.get(&d).into_iter().flat_map(|a| a.variants.iter().flat_map(|v| &v.fields));
+            fields.for_each(|f| add(resolve::normalize(self.p, f.ty.subst(args))));
         }
-        match t.kind() {
-            TyKind::Closure(of, c, _) => {
-                out.push(t);
-                if of == self.def
-                    && let Some(c) = self.b.closures.raw.get(c as usize)
-                {
-                    c.captures.iter().filter(|q| q.mode == Mode::Move).for_each(|q| self.runs_in(self.b.locals[q.local].ty, out, open));
-                }
-            }
-            TyKind::Fn(f) if f.kind == FnKind::Owned => out.push(t),
-            TyKind::Param(..) if flow::callback_type(t, &self.p.sig(self.def).generics).is_some() => out.push(t),
-            TyKind::Adt(d, args) => {
-                args.iter().for_each(|t| self.runs_in(*t, out, open));
-                let fields = self.p.adts.get(&d).into_iter().flat_map(|a| a.variants.iter().flat_map(|v| &v.fields));
-                fields.for_each(|f| self.runs_in(resolve::normalize(self.p, f.ty.subst(args)), out, open));
-            }
-            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Slice(x) => self.runs_in(x, out, open),
-            TyKind::Tuple(ts) => ts.iter().for_each(|t| self.runs_in(*t, out, open)),
-            _ => {
-                t.any(&mut |x| {
-                    if x != t {
-                        self.runs_in(x, out, open);
-                    }
-                    false
-                });
-            }
+        (&[], to)
+    }
+    fn with(one: Tys, other: Tys) -> Tys {
+        if other.iter().all(|t| one.contains(t)) {
+            return one;
         }
+        let mut all: Vec<Ty> = one.iter().chain(other).copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        intern_tys(&all)
+    }
+    fn is_all(_: Tys) -> bool {
+        false
     }
 }
