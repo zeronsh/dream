@@ -1,7 +1,7 @@
 use crate::call::Operand;
 use crate::cx::{Cx, Returning};
 use crate::fx::*;
-use crate::notes::Question;
+use crate::notes::{Question, Room};
 use crate::names::{self, Undisturbed};
 use crate::scan;
 use crate::ssa::*;
@@ -537,12 +537,12 @@ impl<'a> Cx<'a> {
         let Some(b) = self.bodies.body(d) else { return true };
         self.owns(self.p.sig(d).ret) == Owns::Nothing && self.info(d).yields == 0 && self.ends_with(d, b.value.0, Leaving::Anyhow)
     }
-    pub(crate) fn finds_it_tidy(&self, d: DefId, marks: bool) -> bool {
+    pub(crate) fn finds_it_tidy(&self, d: DefId, room: Room) -> bool {
         let (mut seen, mut work) = (vec![d], vec![d]);
         while let Some(d) = work.pop() {
             let h = self.habits(d);
-            let leaves = h.leaves || marks && h.strays;
-            if (leaves || !h.calls.is_empty()) && !(marks && self.is_so(Question::CleansUp(d))) {
+            let leaves = h.leaves || room.keeps_strays() && h.strays;
+            if (leaves || !h.calls.is_empty()) && !(room.has_turns() && self.is_so(Question::CleansUp(d))) {
                 if leaves {
                     return false;
                 }
@@ -933,7 +933,7 @@ impl<'a> Cx<'a> {
             _ => false,
         };
         if let Some((_, t)) = caught(b, e)
-            && !kept.contains(e.0 as usize)
+            && (!kept.contains(e.0 as usize) || matches!(x.kind, ExprKind::Catch { .. }) && self.owns(at.ty(x.ty)) == Owns::Nothing)
             && self.owns(at.ty(t)) != Owns::Nothing
         {
             return found.leaves = true;
@@ -1297,7 +1297,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.frames[self.fr].info.jumps > 0 && jumps_in(b, e) {
             return None;
         }
-        if returning == Returning::Useful && !self.leaves_garbage(e, is_arena) {
+        if returning == Returning::Useful && !self.leaves_garbage(e, if is_arena { Room::Arena } else { Room::Heap }) {
             return None;
         }
         if self.may_keep_by_hand(e) {
@@ -1390,10 +1390,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub(crate) fn is_turn_of_a_loop(&self, e: ExprId) -> bool {
         self.frames[self.fr].info.turns.contains(e.0 as usize)
     }
-    pub(crate) fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
+    pub(crate) fn leaves_garbage(&mut self, e: ExprId, room: Room) -> bool {
         let (cx, b, info) = (self.cx, self.body(), self.frames[self.fr].info);
         let found = cx.leaves(b, info, e, false, self);
-        found.leaves || marks && found.strays || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, marks)))
+        found.leaves || room.keeps_strays() && found.strays || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, room)))
     }
 
     fn runs_quietly(&mut self, e: ExprId) -> Option<When> {

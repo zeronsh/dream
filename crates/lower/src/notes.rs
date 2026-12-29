@@ -18,6 +18,21 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const PARTS: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Room {
+    Heap,
+    Arena,
+    SharedArena,
+}
+impl Room {
+    pub(crate) fn keeps_strays(self) -> bool {
+        self != Room::Heap
+    }
+    pub(crate) fn has_turns(self) -> bool {
+        self == Room::Arena
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Question {
     Ways(Asked, Code),
     Habits(DefId),
@@ -28,7 +43,7 @@ pub(crate) enum Question {
     WhoKeeps,
     ModulesOf(DefId),
     Does(Asked, Code),
-    IsTidy(DefId, bool),
+    IsTidy(DefId, Room),
     LetsGo(DefId, Tys),
     WhatItDrops(DefId),
     Drops(DefId, Tys, bool),
@@ -132,7 +147,7 @@ impl Cx<'_> {
             Question::WhoKeeps => Answer::Who(self.finds_who_keeps()),
             Question::ModulesOf(main) => Answer::Modules(Arc::new(self.find_modules_of(main))),
             Question::Does(asked, code) => self.find_a_way(asked, code),
-            Question::IsTidy(d, marks) => Answer::Yes(self.finds_it_tidy(d, marks)),
+            Question::IsTidy(d, room) => Answer::Yes(self.finds_it_tidy(d, room)),
             Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
             Question::WhatItDrops(d) => Answer::Drops(Arc::new(self.find_what_it_drops(d))),
             Question::Drops(d, args, has_turns) => Answer::Yes(self.finds_it_drops(d, args, has_turns)),

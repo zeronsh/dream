@@ -1,6 +1,6 @@
 use crate::cx::{Cx, OwnHeap, Returning, endless};
 use crate::fx::Fx;
-use crate::notes::Question;
+use crate::notes::{Question, Room};
 use crate::turns::{Owns, bound_in, caught, never_ends, within};
 use dream_base::par::par_map;
 use dream_base::{BitSet, Diag, FxHashSet, Span};
@@ -61,7 +61,7 @@ impl Cx<'_> {
         match t.kind() {
             TyKind::Any(_) | TyKind::Fn(_) => true,
             TyKind::Array(x, _) => self.goes_back_alone(x, open),
-            TyKind::Tuple(ts) => ts.iter().any(|t| self.goes_back_alone(*t, open)),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.goes_back_alone(*t, open)),
             TyKind::Adt(d, args) => {
                 let lang = &self.lang;
                 if [lang.string, lang.vec, lang.map, lang.deque, lang.boxed].contains(&d) || self.p.gives_back.contains_key(&d) {
@@ -224,7 +224,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !wants_a_heap && !may_warn || !cx.leaves_something(def, b, self.frames[self.fr].args, e, has_turns) {
             return;
         }
-        let goes_back = (has_turns || !self.leaves_garbage(e, false)) && cx.ends_with(def, e, Leaving::Anyhow) && (!has_turns || self.turn_in(e, true).is_some() || !self.leaves_garbage(e, true));
+        let goes_back = cx.ends_with(def, e, Leaving::Anyhow) && (has_turns && self.turn_in(e, true).is_some() || !self.leaves_garbage(e, if has_turns { Room::Arena } else { Room::SharedArena }));
         if goes_back {
             return;
         }

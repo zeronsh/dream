@@ -66,7 +66,7 @@ fn an_error_that_is_caught_and_a_list_that_is_replaced_go_back() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dies_in_a_call.dream")).unwrap();
     let main = "    needs Out, Alloc\n{\n    let turns";
     let given = |alloc: &str| text.replace(main, &format!("    needs Out\n{{\n    provide Alloc = {alloc} {{}}\n    let turns"));
-    let texts = [("of_its_own", text.clone()), ("arena", format!("use std.alloc.Arena\n{}", given("Arena"))), ("heap", format!("use std.alloc.Heap\n{}", given("Heap")))];
+    let texts = [("of_its_own", text.clone()), ("shared", text.replace("needs Alloc", "needs shared Alloc").replace("needs Out, Alloc", "needs Out, shared Alloc")), ("arena", format!("use std.alloc.Arena\n{}", given("Arena"))), ("heap", format!("use std.alloc.Heap\n{}", given("Heap")))];
     let cases = ["caught", "dropped", "replaced", "replaced_in_a_loop", "half_made", "left_by_an_error", "of_an_open_type"];
     par_for(cases.len() * texts.len() * 2, 1, |i| {
         let (case, (alloc, text), mode) = (cases[i % cases.len()], &texts[i / cases.len() % texts.len()], ["--debug", "--release"][i / cases.len() / texts.len()]);
@@ -78,6 +78,28 @@ fn an_error_that_is_caught_and_a_list_that_is_replaced_go_back() {
         assert!(built.status.success(), "{case} {alloc}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = ran_in(8 << 20, &program, &["500000"]);
         assert!(ran.status.success() && ran.stdout != b"0\n", "{case} {alloc} {mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
+#[test]
+fn a_loop_in_main_gives_back_what_it_replaces_where_threads_may_share_the_memory() {
+    const TURNS: [(&str, &str); 4] = [
+        ("replaced", "var a: Vec<u32> = [i; 20]\n        a = [i +% 1; 20]\n        sum +%= a[0] as u64"),
+        ("caught", "let k = checked(i) catch { _ => 1 }\n        sum +%= k as u64"),
+        ("else", "sum +%= checked(i) else { 1 } as u64"),
+        ("looked_at", "sum +%= if (try checked(i)) is Ok(k) { k as u64 } else { 1 }"),
+    ];
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dies_in_a_call.dream")).unwrap();
+    par_for(TURNS.len() * 2, 1, |i| {
+        let ((case, turn), mode) = (TURNS[i / 2], ["--debug", "--release"][i % 2]);
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join(format!("in-main-{case}{mode}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (source, program) = (folder.join("main.dream"), folder.join("program"));
+        std::fs::write(&source, text.replace("needs Out, Alloc", "needs Out, shared Alloc").replace("sum +%= caught(i)", turn)).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+        assert!(built.status.success(), "{case}: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = ran_in(8 << 20, &program, &["500000"]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{case} {mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
     });
 }
 
