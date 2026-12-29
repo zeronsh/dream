@@ -459,7 +459,7 @@ pub fn watch() -> Result<ExitCode, String> {
         if let Some((round, culprits)) = w.blamed(&now) {
             now = w.take_back(round, culprits)?;
             if is_current {
-                check.answer(END)?;
+                let _ = check.answer(END)?;
                 is_current = false;
             }
             continue;
@@ -469,14 +469,14 @@ pub fn watch() -> Result<ExitCode, String> {
             break;
         }
         if is_current {
-            check.answer(END)?;
+            let _ = check.answer(END)?;
         }
         w.apply(std::mem::take(&mut now), applied, edits)?;
         check = Check::start()?;
         w.checks += 1;
         w.has_ended |= w.checks >= MOST_CHECKS || w.rounds.len() >= MOST_ROUNDS;
         let Some(report) = check.report.take() else {
-            check.answer(END)?;
+            let _ = check.answer(END)?;
             is_current = false;
             let last = w.rounds.len() - 1;
             let alone = if w.rounds[last].applied.len() == 1 { vec![(0, "taken back, the compiler does not get through with it".to_owned())] } else { vec![] };
