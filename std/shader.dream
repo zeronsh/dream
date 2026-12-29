@@ -2097,8 +2097,10 @@ impl<T: Wordwise> Held<T> for Vec<T> {
 
 @sealed
 pub struct Run<G> {
-    shader: Shader
+    made: static fn() -> Shader
+    group: u32
     count: usize
+    rows: (u32, u32)
     places: [Place; 8]
     given: G
     canvas: Canvas = Canvas {}
@@ -2112,31 +2114,42 @@ const MOST_RUNS: u64 = 4294967296
 
 impl<G> Run<G> {
     @raw
+    pub fn shader(self) -> Shader { (self.made)() }
+
+    @raw
+    @inline
+    pub fn made_by(self) -> usize { fn_addr(self.made) }
+
+    @raw
     pub fn kept_apart(self, run: once fn(Shader, G)) {
-        let Some(shader_for) = apart_of(self.shader) else {
+        let Some(shader_for) = apart_of(self.shader()) else {
             panic("this graphics card runs a function in other groups than it was made for")
         }
         var given = addr_of(self.given).load()
         let shader = shader_for(given_at(mut given))
         run(shader, given)
     }
+}
 
-    @raw
-    pub fn rows(self) -> (u32, u32) {
-        if self.canvas.width > 0 {
-            let (across, down) = (self.shader.group, self.shader.down)
-            return (self.canvas.width.div_ceil(across), self.canvas.height.div_ceil(down))
-        }
-        let each = self.shader.group as usize
-        let groups = self.count.div_ceil(each)
-        if groups <= MOST_GROUPS { return (groups as u32, 1) }
-        let across = min(RUNS_OF_A_ROW.div_ceil(each), MOST_OF_A_ROW)
-        let down = groups.div_ceil(across)
-        if down > MOST_GROUPS || (across * each) as u64 * down as u64 >= MOST_RUNS {
-            panic("{self.count} runs are more than a graphics card counts")
-        }
-        (across as u32, down as u32)
+@internal
+@inline
+pub fn rows_of(count: usize, each: usize) -> (u32, u32)
+    requires each > 0
+{
+    let groups = count.div_ceil(each)
+    if groups <= MOST_GROUPS { (groups as u32, 1) } else { many_rows(count, groups, each) }
+}
+
+@noinline
+fn many_rows(count: usize, groups: usize, each: usize) -> (u32, u32)
+    requires each > 0
+{
+    let across = min(RUNS_OF_A_ROW.div_ceil(each), MOST_OF_A_ROW)
+    let down = groups.div_ceil(across)
+    if down > MOST_GROUPS || (across * each) as u64 * down as u64 >= MOST_RUNS {
+        panic("{count} runs are more than a graphics card counts")
     }
+    (across as u32, down as u32)
 }
 
 @sealed
@@ -2528,7 +2541,6 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
     let is_grouped = item.params.iter().any(|p| is_ours(p.ty.unwrap(), "Group"))
-    let chosen = if is_grouped { quote { $thing.near } } else { apart }
     let first = if is_grouped { quote { lane: u32, group: u32 } } else { quote { index: u32 } }
     let unused = if is_grouped {
         quote {
@@ -2603,39 +2615,49 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 $(Code.ident(item.name))($(passed.join(", ")))
             }
         }
-        @noinline
-        fn $apart(given: usize) -> OwnShader {
-            if card_early($glue, "kernel", $(Code.int(group as i64)), given) {
-                $thing.code()
-            } else {
-                $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
+        $if is_grouped {
+            @noinline
+            fn $apart(given: usize) -> OwnShader {
+                if card_early($glue, "kernel", $(Code.int(group as i64)), given) { $thing.code() } else { $thing.otherwise() }
             }
         }
         pub struct $thing {}
         impl $thing {
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
+            @noinline
+            fn otherwise() -> OwnShader { $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise")) }
             $if is_grouped {
                 @noinline
-                fn near(given: usize) -> OwnShader {
-                    let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
-                    let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
-                    if !runs_near(near, least, $(Code.int(group as i64))) { return $apart(given) }
-                    var shader = if card_early($glue_near, "near", $(Code.int(group as i64)), given) {
-                        $(made_near(glue_near, group as i64, "code", "facts"))
-                    } else {
-                        $(made_near(glue_near, group as i64, "code_otherwise", "facts_otherwise"))
-                    }
+                fn near() -> OwnShader {
+                    var shader = $(made_near(glue_near, group as i64, "code", "facts"))
                     note_apart(mut shader, $apart)
                     shader
                 }
+                @noinline
+                fn near_otherwise() -> OwnShader {
+                    var shader = $(made_near(glue_near, group as i64, "code_otherwise", "facts_otherwise"))
+                    note_apart(mut shader, $apart)
+                    shader
+                }
+            }
+            @inline
+            fn chosen(given: usize) -> static fn() -> OwnShader {
+                $if is_grouped {
+                    let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
+                    let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
+                    if runs_near(near, least, $(Code.int(group as i64))) {
+                        return if card_early($glue_near, "near", $(Code.int(group as i64)), given) { $thing.near } else { $thing.near_otherwise }
+                    }
+                }
+                if card_early($glue, "kernel", $(Code.int(group as i64)), given) { $thing.code } else { $thing.otherwise }
             }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let shader = $chosen(given_at(mut given))
-                OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
+                let picked = $thing.chosen(given_at(mut given))
+                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, rows: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2695,14 +2717,16 @@ comptime fn painter(args: Tokens, item: Item) -> Item
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "kernel", group, "code", "facts")) }
             @noinline
-            fn chosen(given: usize) -> OwnShader {
-                if card_early($glue, "kernel", $(Code.int(group)), given) { $thing.code() } else { $(made(glue, "kernel", group, "code_otherwise", "facts_otherwise")) }
+            fn otherwise() -> OwnShader { $(made(glue, "kernel", group, "code_otherwise", "facts_otherwise")) }
+            @inline
+            fn chosen(given: usize) -> static fn() -> OwnShader {
+                if card_early($glue, "kernel", $(Code.int(group)), given) { $thing.code } else { $thing.otherwise }
             }
             pub fn with$(among(quote { Into: Drawn }, parts))(mut target: Into, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(lent(quote { target }, parts)) {
                 let canvas = canvas_in<Into>(mut target)
                 var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let shader = $thing.chosen(given_at(mut given))
-                OwnRun { shader: move shader, count: canvas.width as usize, places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
+                let picked = $thing.chosen(given_at(mut given))
+                OwnRun { made: picked, group: $(Code.int(wide as i64)), count: canvas.width as usize, rows: (canvas.width.div_ceil($(Code.int(wide as i64))), canvas.height.div_ceil($(Code.int(high as i64)))), places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
             }
         }
     }
@@ -2748,8 +2772,8 @@ pub macro vertex(args: Tokens, item: Item) -> Item
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let made = $thing.chosen(given_at(mut given))
-                OwnPoints { made, places: $(places(parts)), given: move given }
+                let picked = $thing.chosen(given_at(mut given))
+                OwnPoints { made: picked, places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2804,8 +2828,8 @@ pub macro fragment(args: Tokens, item: Item) -> Item
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let made = $thing.chosen(given_at(mut given))
-                OwnColors { made, places: $(places(parts)), given: move given }
+                let picked = $thing.chosen(given_at(mut given))
+                OwnColors { made: picked, places: $(places(parts)), given: move given }
             }
         }
     }

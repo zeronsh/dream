@@ -1,0 +1,152 @@
+use gpu.Mesh
+use gpu.vulkan.{Buffer, Draws, Gpu, Kernel, Pass, Pipeline, Reading, Texture, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Placed}
+
+@shader.vertex
+fn wide(c: Corner, places: [[f32; 4]], from: u32) -> Placed<[f32; 2]> {
+    let p = places[(c.vertex + from) as usize % places.len]
+    Placed { at: [p.x, p.y, p.z, 1.0], seen: p.xy }
+}
+
+@shader.fragment
+fn filled(seen: [f32; 2], by: f32) -> [f32; 4] { [by, seen.x * 0.0 + 1.0, 0.0, 1.0] }
+
+@shader.kernel(64)
+fn moved(mut place: [f32; 4], by: f32) { place.x += by }
+
+struct Scene {
+    places: Buffer<[f32; 4]>
+    order: Buffer<u32>
+    draws: Draws
+    names: Vec<String>
+    painted: Vec<usize> = []
+}
+
+fn scene(gpu: Gpu) -> Scene
+    needs Foreign, Alloc
+{
+    Scene {
+        places: gpu.buffer([
+            [-1.0f32, -1.0, 0.5, 1.0],
+            [3.0, -1.0, 0.5, 1.0],
+            [-1.0, 3.0, 0.5, 1.0]
+        ]),
+        order: gpu.buffer([0u32, 1, 2]),
+        draws: gpu.draws([Mesh { first: 0, count: 3 }]),
+        names: ["first".to_string()]
+    }
+}
+
+fn finished(move scene: Scene)
+    needs Foreign
+{
+    let Scene { places, order, draws, .. } = move scene
+    places.close()
+    order.close()
+    draws.close()
+}
+
+fn painted(mut scene: Scene, mut pass: Pass)
+    needs Foreign, Alloc
+{
+    for i in 0..4 {
+        pass.paint(wide.with(scene.places, i as u32 * 3), filled.with(i as f32 / 3.0), 3)
+        scene.painted.push(i)
+    }
+    pass.only_in(0, 0, 4, 4)
+    pass.paint_meshes(wide.with(scene.places, 0), filled.with(0.0), scene.order, scene.draws)
+}
+
+fn painted_deep(scene: Scene, mut pass: Pass)
+    needs Foreign, Alloc
+{
+    pass.paint_depth(wide.with(scene.places, 0), 3)
+    pass.paint_depth_meshes(wide.with(scene.places, 0), scene.order, scene.draws)
+}
+
+fn painted_by_hand(scene: Scene, mut pass: Pass, picture: Texture, pipeline: Pipeline)
+    needs Foreign, Alloc
+{
+    pass.use_pipeline(pipeline)
+    pass.give(0, [1u32])
+    pass.give_buffer(1, scene.places)
+    pass.give_texture(0, picture)
+    pass.triangles(3)
+    pass.strip(4)
+}
+
+fn worked(mut scene: Scene, mut work: Work)
+    needs Foreign, Alloc
+{
+    for i in 0..4 {
+        work.run(moved.with(mut scene.places, i as f32))
+        scene.painted.push(i)
+    }
+    work.clear(mut scene.draws)
+    work.zero(mut scene.order)
+}
+
+fn worked_by_hand(scene: Scene, mut work: Work, picture: Texture, kernel: Kernel)
+    needs Foreign, Alloc
+{
+    work.give(0, [1u32])
+    work.give_buffer(1, scene.places)
+    work.give_texture(0, picture)
+    work.dispatch(kernel, 3)
+}
+
+fn read_back(scene: Scene, mut work: Work, picture: Texture) -> (Reading<[f32; 4]>, Reading<u8>)
+    needs Foreign, Alloc
+{
+    (work.read(scene.places), work.read_texture(picture))
+}
+
+fn seen(move places: Reading<[f32; 4]>, move colors: Reading<u8>, mut into: [u8]) -> Vec<f32>
+    needs Foreign, Alloc
+{
+    var all = [[0.0f32; 4]; 3]
+    places.take(mut all)
+    colors.take(mut into)
+    var out: Vec<f32> = []
+    for p in all { out.push(p.x) }
+    out
+}
+
+fn all_of_it(gpu: Gpu, deep: Texture, picture: Texture, pipeline: Pipeline, kernel: Kernel)
+    needs Foreign, Alloc
+{
+    let all = scene(gpu)
+    var pass = gpu.begin().draw_depth(deep)
+    painted_deep(all, mut pass)
+    pass.end().send()
+    var on = gpu.begin().draw(picture)
+    painted_by_hand(all, mut on, picture, pipeline)
+    on.end().send()
+    var work = gpu.begin().compute()
+    worked_by_hand(all, mut work, picture, kernel)
+    work.end().send()
+    finished(move all)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let into = gpu.texture(8, 8)
+    defer into.close()
+    var all = scene(gpu)
+    var pass = gpu.begin().draw(into, Some([0.0; 4]))
+    painted(mut all, mut pass)
+    pass.end().send()
+    var work = gpu.begin().compute()
+    worked(mut all, mut work)
+    let (places, colors) = read_back(all, mut work, into)
+    work.end().send()
+    var pixels = [0u8; 256]
+    let moved_to = seen(move places, move colors, mut pixels)
+    Out.println("{moved_to:?} {pixels[..4]:?} {pixels[252..]:?} {all.painted:?} {all.names:?}")
+    finished(move all)
+}

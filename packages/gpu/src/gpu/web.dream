@@ -1447,10 +1447,10 @@ impl ComputePass {
     {
         if what.count == 0 { return }
         self.has_pipeline = false
-        let (across, down) = what.rows()
-        ask(mut self.what, what.shader, what.places, addr_of(what.given).address(), size_of<G>())
+        let (across, down) = what.rows
+        ask(mut self.what, what.shader(), what.places, addr_of(what.given).address(), size_of<G>())
         self.what[WHOLE] = (what.canvas.width == 0 &&
-            what.count % what.shader.group as usize == 0 &&
+            what.count % what.group as usize == 0 &&
             down == 1) as u32
         self.what[CANVAS] = (what.canvas.width > 0) as u32 * 2
         self.what[CANVAS + 1] = what.canvas.place.first as u32

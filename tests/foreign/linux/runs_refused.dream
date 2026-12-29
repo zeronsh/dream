@@ -1,0 +1,147 @@
+use gpu.vulkan.{Buffer, Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Numbers, Placed, Shadow}
+
+@shader.kernel(64)
+fn mixed(at: At, from: [f32], mut here: f32) {
+    here = here * 0.5 + from[at.index as usize % from.len]
+}
+
+@shader.kernel(64)
+fn deep(at: At, depths: Shadow, mut here: f32) { here += depths.texel(at.index % 4, at.index / 4) }
+
+@shader.kernel(64)
+fn counted(at: At, tiles: Numbers, mut here: f32) {
+    here += tiles.texel(at.index % 4, at.index / 4).x as f32
+}
+
+@shader.vertex
+fn wide(c: Corner) -> Placed<f32> {
+    let at = [[-1.0f32, -1.0], [3.0, -1.0], [-1.0, 3.0]][c.vertex as usize % 3]
+    Placed { at: [..at, 0.5, 1.0], seen: 0.5 }
+}
+
+@shader.fragment
+fn gray(much: f32) -> [f32; 4] { [much, much, much, 1.0] }
+
+fn another_gpu(gpu: Gpu, other: Gpu)
+    needs Foreign, Out
+{
+    var (here, there) = (gpu.buffer([1.0f32; 16]), other.buffer([1.0f32; 16]))
+    let from = gpu.buffer([2.0f32; 16])
+    var work = gpu.begin().compute()
+    for _ in 0..3 { work.run(mixed.with(from, mut here)) }
+    work.run(mixed.with(from, mut there))
+    work.end().send()
+    from.close()
+    here.close()
+    there.close()
+}
+
+fn another_list(gpu: Gpu)
+    needs Foreign, Out
+{
+    var (here, there) = (gpu.buffer([1.0f32; 16]), gpu.buffer([1.0f32; 16]))
+    let (from, more) = (gpu.buffer([2.0f32; 16]), gpu.buffer([3.0f32; 16]))
+    var work = gpu.begin().compute()
+    for _ in 0..3 { work.run(mixed.with(from, mut here)) }
+    var second = gpu.begin().compute()
+    for _ in 0..3 { second.run(mixed.with(more, mut there)) }
+    work.run(mixed.with(from, mut there))
+    work.end().send()
+    second.end().send()
+    from.close()
+    more.close()
+    here.close()
+    there.close()
+}
+
+fn gone_depths(gpu: Gpu)
+    needs Foreign, Out
+{
+    var here = gpu.buffer([1.0f32; 16])
+    let (into, depths) = (gpu.texture(4, 4), gpu.texture(4, 4, Deep))
+    var pass = gpu.begin().draw_with(into, depths, Some([0.0; 4]))
+    pass.paint(wide.with(), gray.with(), 3)
+    var work = pass.end().compute()
+    for _ in 0..3 { work.run(deep.with(depths, mut here)) }
+    pass = work.end().draw_with(into, depths, Some([0.0; 4]), keeps_depth: false)
+    pass.paint(wide.with(), gray.with(), 3)
+    work = pass.end().compute()
+    work.run(deep.with(depths, mut here))
+    work.end().send()
+    here.close()
+    into.close()
+    depths.close()
+}
+
+fn another_kind(gpu: Gpu)
+    needs Foreign, Out
+{
+    var here = gpu.buffer([1.0f32; 16])
+    let (numbers, colors) = (gpu.texture(4, 4, Number), gpu.texture(4, 4))
+    numbers.write(0, 0, 4, 4, [1u8; 64])
+    colors.write(0, 0, 4, 4, [1u8; 64])
+    var work = gpu.begin().compute()
+    for _ in 0..3 { work.run(counted.with(numbers, mut here)) }
+    work.run(counted.with(colors, mut here))
+    work.end().send()
+    here.close()
+    numbers.close()
+    colors.close()
+}
+
+fn too_large(gpu: Gpu)
+    needs Foreign, Out
+{
+    var (here, from) = (gpu.buffer([1.0f32; 16]), gpu.buffer([2.0f32; 16]))
+    let large = gpu.zeros<f32>((1 << 25) + 16)
+    var work = gpu.begin().compute()
+    for _ in 0..3 { work.run(mixed.with(from, mut here)) }
+    work.run(mixed.with(large, mut here))
+    work.end().send()
+    from.close()
+    here.close()
+    large.close()
+}
+
+fn longer(gpu: Gpu)
+    needs Foreign
+{
+    let here = gpu.buffer([1.0f32; 16])
+    var into = [0.0f32; 17]
+    gpu.read(here, mut into)
+    here.close()
+}
+
+fn longer_from_a_list(gpu: Gpu)
+    needs Foreign
+{
+    let here = gpu.buffer([1.0f32; 16])
+    var into = [0.0f32; 17]
+    var work = gpu.begin().compute()
+    let read = work.read(here)
+    work.end().send()
+    read.take(mut into)
+    here.close()
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let second = Gpu.open() else { return }
+    defer second.close()
+    match args[1] {
+        "gpu" => another_gpu(gpu, second)
+        "list" => another_list(gpu)
+        "large" => too_large(gpu)
+        "longer" => longer(gpu)
+        "longer list" => longer_from_a_list(gpu)
+        "depths" => gone_depths(gpu)
+        _ => another_kind(gpu)
+    }
+    Out.println("not here")
+}

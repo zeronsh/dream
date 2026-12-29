@@ -30,10 +30,10 @@ fn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {
 }
 
 fn is_alike<G>(one: Run<G>, other: Run<G>) -> bool {
-    if !one.shader.keeps_together() { return true }
+    if !one.shader().keeps_together() { return true }
     var same = false
     one.kept_apart(|apart, given| {
-        same = apart.key() == other.shader.key() &&
+        same = apart.key() == other.shader().key() &&
             apart.words().len > 0 &&
             shader.bytes_at(addr_of(given)) == shader.bytes_at(addr_of(other.given))
     })

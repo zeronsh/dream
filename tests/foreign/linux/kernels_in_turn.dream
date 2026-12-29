@@ -1,0 +1,51 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.macros.{Code, Item, MacroError, Tokens}
+use std.shader
+use std.shader.kernel
+
+const KERNELS: usize = 300
+const COUNT: usize = 16
+
+macro each_of(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let count = args[0].text.to_u64() else { return item }
+    item.beside(quote {
+        $for i in 0..count {
+            @kernel(64)
+            fn $(Code.ident("kernel{i}"))(mut here: u32, by: u32) { here = here *% 3 +% $(Code.int(i as i64)) +% by }
+        }
+        fn run_that(mut work: Work, which: usize, mut on: Buffer<u32>, by: u32)
+            needs Foreign
+        {
+            $for i in 0..count {
+                if which == $(Code.int(i as i64)) { return work.run($(Code.ident("kernel{i}")).with(mut on, by)) }
+            }
+        }
+    })
+}
+
+@each_of(300)
+struct Kernels {}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var on = gpu.buffer([1u32; COUNT])
+    defer on.close()
+    var (wanted, state) = (1u32, 77u32)
+    var work = gpu.begin().compute()
+    for i in 0..KERNELS * 5 {
+        state = state *% 1664525 +% 1013904223
+        let which = if i < KERNELS * 3 { i % KERNELS } else { (state >> 9) as usize % KERNELS }
+        run_that(mut work, which, mut on, state >> 20)
+        wanted = wanted *% 3 +% which as u32 +% (state >> 20)
+    }
+    work.end().send()
+    var got = [0u32; COUNT]
+    gpu.read(on, mut got)
+    Out.println("{got == [wanted; COUNT]}")
+}

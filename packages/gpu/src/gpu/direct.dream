@@ -821,7 +821,7 @@ fn follows(group: Group<256>, answers: Scatter<u32>) {
 fn run_apart<G>(mut work: Work, what: Run<G>, mut is_done: bool)
     needs Foreign
 {
-    if !what.shader.keeps_together() { return }
+    if !what.shader().keeps_together() { return }
     learn_lanes(work.commands.gpu)
     if !(look(work.commands.gpu.core).lanes is Mixed) { return }
     what.kept_apart(|shader, given| work.run_as(shader, given, what))
@@ -1698,7 +1698,7 @@ impl Gpu {
             return
         }
         let chunk = make_chunk(c, bytes, Memory { kind: TO_CARD }, UPLOADED, 0)
-        int_to_ptr<u8>(chunk.at).copy_from(slice_ptr(items), bytes)
+        copy_to(chunk.at, items)
         needs_filling(self, Fill { resource, to, bytes, source: Own(chunk.resource) })
     }
 
@@ -1914,7 +1914,7 @@ impl<T: Wordwise> Reading<T> {
         wait_until(core, number)
         var (from, done) = (chunk.at, 0usize)
         while done < len {
-            into[done..][..row].copy_from(slice_from_raw(int_to_ptr<T>(from), row))
+            copy_back(mut into[done..][..row], from, row)
             done += row
             from += pitch
         }
@@ -2330,12 +2330,10 @@ fn chain_of(core: usize, front: usize) -> usize {
 impl Commands {
     fn list(self) -> usize { look(self.gpu.core).slots[self.slot].list }
 
-    fn put<T: Plain>(mut self, items: [T]) -> u64
+    fn put<T: Plain>(self, items: [T]) -> u64
         needs Foreign
     {
-        let (chunk, from) = room_of(self.gpu.core, self.slot, items.len * size_of<T>(), FOR_ITEMS)
-        int_to_ptr<T>(chunk.at + from).copy_from(slice_ptr(items), items.len)
-        chunk.place + from as u64
+        put_bytes(self.gpu.core, self.slot, items.as_bytes(), FOR_ITEMS)
     }
 
     fn draw_into(
@@ -2354,16 +2352,9 @@ impl Commands {
         begin_more(c, slot, target, first)
         var depth = 0usize
         begin_depths(c, slot, target, mut depth)
-        dx.graphics_command_list_om_set_render_targets(
-            list,
-            count as u32,
-            if count == 0 { 0 } else { addr_of(first).address() },
-            1,
-            if depth == 0 { 0 } else { addr_of(depth).address() }
-        )
+        set_targets(list, count, first, depth)
         let (width, height) = (width as u32, height as u32)
-        let port = Port { width: width as f32, height: height as f32 }
-        dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
+        set_port(list, Port { width: width as f32, height: height as f32 })
         set_edges(list, 0, 0, width, height)
         dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
         let Commands { gpu, slot, .. } = move self
@@ -2598,16 +2589,18 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
     dx.graphics_command_list_rs_set_scissor_rects(list, 1, addr_of(edges).address())
 }
 
+fn kept_at(chunk: Chunk, core: usize) -> Place { Place.on_card(chunk.resource, chunk.bytes, core) }
+
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
-        Place.on_card(self.chunk.resource, self.chunk.bytes, self.core)
+        kept_at(self.chunk, self.core)
     }
 
     fn count_on_card(self) -> usize { self.len }
 }
 
 impl<T> Kept<T> for Buffer<T> {
-    fn changed_on_card(mut self) -> Place { self.read_on_card() }
+    fn changed_on_card(mut self) -> Place { kept_at(self.chunk, self.core) }
 }
 
 impl Shown for Texture {
@@ -2933,6 +2926,62 @@ fn put_bytes(c: usize, slot: usize, bytes: [u8], aligned: usize) -> u64
     chunk.place + from as u64
 }
 
+fn set_targets(list: usize, count: usize, first: usize, depth: usize)
+    needs Foreign
+{
+    dx.graphics_command_list_om_set_render_targets(
+        list,
+        count as u32,
+        if count == 0 { 0 } else { addr_of(first).address() },
+        1,
+        if depth == 0 { 0 } else { addr_of(depth).address() }
+    )
+}
+
+fn set_port(list: usize, port: Port)
+    needs Foreign
+{
+    dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
+}
+
+fn set_corners(list: usize, corners: Corners)
+    needs Foreign
+{
+    dx.graphics_command_list_ia_set_index_buffer(list, addr_of(corners).address())
+}
+
+fn set_copies(list: usize, copies: Copies)
+    needs Foreign
+{
+    dx.graphics_command_list_ia_set_vertex_buffers(list, 0, 1, addr_of(copies).address())
+}
+
+fn copy_spot(list: usize, to: Spot, from: Spot)
+    needs Foreign
+{
+    dx.graphics_command_list_copy_texture_region(
+        list,
+        addr_of(to).address(),
+        0,
+        0,
+        0,
+        addr_of(from).address(),
+        0
+    )
+}
+
+fn copy_to(at: usize, items: [u8]) { int_to_ptr<u8>(at).copy_from(slice_ptr(items), items.len) }
+
+fn copy_back<T: Wordwise>(mut into: [T], at: usize, len: usize) {
+    into.copy_from(slice_from_raw(int_to_ptr<T>(at), len))
+}
+
+fn put_values<G>(c: usize, slot: usize, given: G, bytes: usize) -> u64
+    needs Foreign
+{
+    put_bytes(c, slot, bytes_at(addr_of(given))[..bytes], FOR_VALUES)
+}
+
 fn belongs(core: usize, to: usize) {
     if core != to { panic("this belongs to another `Gpu`") }
 }
@@ -3040,8 +3089,8 @@ impl Pass {
         if self.is_like(points.made_by(), colors.made_by(), how) &&
             (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
         {
-            self.tell(0, bytes_at(addr_of(points.given)))
-            self.tell(1, bytes_at(addr_of(colors.given)))
+            self.tell(0, points.given)
+            self.tell(1, colors.given)
             few_enough(vertices, copies)
             return self.draw_again(vertices, copies)
         }
@@ -3108,7 +3157,7 @@ impl Pass {
         true
     }
 
-    fn tell(self, side: usize, given: [u8])
+    fn tell<G>(self, side: usize, given: G)
         needs Foreign
     {
         let count = self.last.read[side] as usize
@@ -3117,7 +3166,7 @@ impl Pass {
         dx.graphics_command_list_set_graphics_root_constant_buffer_view(
             self.commands.list(),
             VALUES + side as u32,
-            put_bytes(c, slot, given[..count], FOR_VALUES)
+            put_values(c, slot, given, count)
         )
     }
 
@@ -3212,7 +3261,7 @@ impl Pass {
         if self.is_like(points.made_by(), 0, how) &&
             (self.last.all == 0 || self.takes(0, points.places))
         {
-            self.tell(0, bytes_at(addr_of(points.given)))
+            self.tell(0, points.given)
             few_enough(vertices, copies)
             return self.draw_again(vertices, copies)
         }
@@ -3313,7 +3362,7 @@ impl Pass {
             place: indices.chunk.place,
             bytes: min(indices.len, MOST_CORNERS) as u32 * 4
         }
-        dx.graphics_command_list_ia_set_index_buffer(list, addr_of(corners).address())
+        set_corners(list, corners)
         dx.graphics_command_list_ia_set_primitive_topology(list, 4)
         let words = draws.words.chunk
         let copies = Copies {
@@ -3321,7 +3370,7 @@ impl Pass {
             bytes: words.bytes as u32,
             step: (WORDS_OF_DRAW * 4) as u32
         }
-        dx.graphics_command_list_ia_set_vertex_buffers(list, 0, 1, addr_of(copies).address())
+        set_copies(list, copies)
         dx.graphics_command_list_execute_indirect(
             list,
             orders_of(c),
@@ -3438,13 +3487,13 @@ impl Work {
         if what.count == 0 { return }
         var is_done = false
         run_apart(mut self, what, mut is_done)
-        if !is_done { self.run_as(what.shader, what.given, what) }
+        if !is_done { self.run_as(what.shader(), what.given, what) }
     }
 
     fn run_as<G>(mut self, shader: Shader, values: G, what: Run<G>)
         needs Foreign
     {
-        let (across, down) = what.rows()
+        let (across, down) = what.rows
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let kernel = kernel_for(c, shader)
         if !self.given.is_ours {
@@ -3539,15 +3588,7 @@ impl Work {
             pitch: pitch as u32
         }
         let source = Spot { resource: texture.resource }
-        dx.graphics_command_list_copy_texture_region(
-            list,
-            addr_of(target).address(),
-            0,
-            0,
-            0,
-            addr_of(source).address(),
-            0
-        )
+        copy_spot(list, target, source)
         is_made(c)
         let (serial, len) = (look(c).slots[slot].serial, row * texture.height)
         Reading { chunk, core: c, serial, len, row, pitch, of: [] }

@@ -1,0 +1,284 @@
+use gpu.vulkan.{Buffer, Gpu, Texture, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Group, Numbers, Placed, Scatter}
+
+const COUNT: usize = 96
+const KEPT: usize = 5
+const SHOWN: usize = 3
+const TURNS: usize = 300
+
+struct Many { all: [u32; 40] }
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(32)
+fn both(at: At, from: [u32], more: [u32], mut here: u32) {
+    here = here +% from[at.index as usize % from.len] *% more[at.index as usize * 5 % more.len]
+}
+
+@shader.kernel(64)
+fn moved(at: At, from: [u32], out: Scatter<u32>, by: u32) {
+    out.put(at.index, from[(at.index + by) as usize])
+}
+
+@shader.kernel(64)
+fn tinted(at: At, tiles: Numbers, mut here: u32) {
+    here = here +% tiles.texel(at.index % 4, at.index / 4 % 4).x
+}
+
+@shader.kernel(64)
+fn chosen(at: At, mut here: u32, many: Many) { here ^= many.all[at.index as usize % 40] }
+
+@shader.kernel(64)
+fn summed(group: Group<64>, from: [u32], out: Scatter<u32>) {
+    let own = group.deal<u32, 64>(
+        |k, own| own.put(k.index, if k.run < 96 { from[k.run as usize % from.len] } else { 0 })
+    )
+    group.run(|k| if k.run < 96 { out.put(k.run, own.at(k.index) +% k.index) })
+}
+
+@shader.vertex
+fn corner(c: Corner, from: [u32]) -> Placed<f32> {
+    let at = [c.vertex as f32 % 2.0 - 1.0, (c.vertex / 2) as f32 * 2.0 - 1.0]
+    Placed {
+        at: [..at, 0.25, 1.0],
+        seen: (from[c.vertex as usize % from.len] % 256) as f32 / 255.0
+    }
+}
+
+@shader.fragment
+fn gray(much: f32) -> [f32; 4] { [much, much, much, 1.0] }
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+linear struct Kept { on: Buffer<u32>, all: [u32; COUNT] }
+
+linear struct Skin { on: Texture, all: [u32; 16] }
+
+fn values(seed: u32) -> [u32; COUNT] {
+    var dice = Dice { state: seed * 7919 + 1 }
+    var all = [0u32; COUNT]
+    for i in 0..COUNT { all[i] = dice.below(1000000) as u32 }
+    all
+}
+
+fn skin_of(gpu: Gpu, seed: u32) -> Skin
+    needs Foreign
+{
+    let on = gpu.texture(4, 4, Number)
+    if seed % 3 == 0 { return Skin { move on, all: [0; 16] } }
+    var (all, bytes) = ([0u32; 16], [0u8; 64])
+    let from = values(seed)
+    for i in 0..16usize {
+        all[i] = from[i]
+        for k in 0..4usize { bytes[i * 4 + k] = (from[i] >> (8 * k) as u32) as u8 }
+    }
+    on.write(0, 0, 4, 4, bytes)
+    Skin { move on, all }
+}
+
+fn new_kept(gpu: Gpu, seed: u32) -> Kept
+    needs Foreign
+{
+    let all = values(seed)
+    Kept { on: gpu.buffer(all), all }
+}
+
+fn end_kept(move kept: Kept)
+    needs Foreign
+{
+    let Kept { on, .. } = move kept
+    on.close()
+}
+
+fn end_skin(move skin: Skin)
+    needs Foreign
+{
+    let Skin { on, .. } = move skin
+    on.close()
+}
+
+fn run_one(
+    mut work: Work,
+    mut dice: Dice,
+    kind: usize,
+    mut into: Kept,
+    from: Kept,
+    more: Kept,
+    skin: Skin
+)
+    needs Foreign
+{
+    let by = dice.below(COUNT) as u32
+    let old = into.all
+    match kind {
+        0 => {
+            work.run(added.with(mut into.on, by))
+            for i in 0..COUNT { into.all[i] = old[i] *% 3 +% by +% i as u32 }
+        }
+        1 => {
+            work.run(mixed.with(from.on, mut into.on, by))
+            for i in 0..COUNT { into.all[i] = (old[i] ^ from.all[i]) +% by }
+        }
+        2 => {
+            work.run(both.with(from.on, more.on, mut into.on))
+            for i in 0..COUNT { into.all[i] = old[i] +% from.all[i] *% more.all[i * 5 % COUNT] }
+        }
+        3 => {
+            let count = COUNT - by as usize
+            work.run(moved.times(count, from.on, mut into.on, by))
+            for i in 0..count { into.all[i] = from.all[i + by as usize] }
+        }
+        4 => {
+            work.run(tinted.with(skin.on, mut into.on))
+            for i in 0..COUNT { into.all[i] = old[i] +% skin.all[i % 16] }
+        }
+        5 => {
+            var many = Many { all: [0; 40] }
+            for i in 0..40usize { many.all[i] = dice.below(100000) as u32 }
+            work.run(chosen.with(mut into.on, many))
+            for i in 0..COUNT { into.all[i] = old[i] ^ many.all[i % 40] }
+        }
+        6 => {
+            work.run(summed.times(COUNT, from.on, mut into.on))
+            for i in 0..COUNT { into.all[i] = from.all[i] +% (i % 64) as u32 }
+        }
+        7 => {
+            work.zero(mut into.on)
+            into.all = [0; COUNT]
+        }
+        _ => {
+            let own = [by, by * 3, 7]
+            work.run(mixed.with(own, mut into.on, 1))
+            for i in 0..COUNT { into.all[i] = (old[i] ^ own[i % 3]) +% 1 }
+        }
+    }
+}
+
+fn frame(
+    gpu: Gpu,
+    mut dice: Dice,
+    mut all: Vec<Kept>,
+    mut skins: Vec<Skin>,
+    picture: Texture
+) -> usize?
+    needs Foreign, Alloc
+{
+    let is_two = dice.below(6) == 0
+    for _ in 0..dice.below(3) {
+        let (i, from) = (dice.below(all.len), dice.below(COUNT))
+        let more = values(dice.below(1000) as u32)
+        gpu.write(mut all[i].on, more[from..], from)
+        for k in from..COUNT { all[i].all[k] = more[k] }
+    }
+    var apart = all.swap_remove(0)
+    var runs = 0
+    var commands = gpu.begin()
+    var last = [dice.below(9), 0, 1, 2]
+    for _ in 0..1 + dice.below(3) {
+        var work = commands.compute()
+        for _ in 0..1 + dice.below(12) {
+            match dice.below(10) {
+                0 | 1 => last = [dice.below(9), dice.below(all.len), dice.below(8), dice.below(8)]
+                2 => last[0] = dice.below(9)
+                3 | 4 => last[1] = dice.below(all.len)
+                5 | 6 => last[2] = dice.below(8)
+                7 => {
+                    let i = dice.below(skins.len)
+                    end_skin(skins.swap_remove(i))
+                    skins.push(skin_of(gpu, dice.below(1000) as u32))
+                }
+                8 => {
+                    let i = dice.below(all.len)
+                    end_kept(all.swap_remove(i))
+                    all.push(new_kept(gpu, dice.below(1000) as u32))
+                }
+                _ => {}
+            }
+            var into = all.swap_remove(last[1] % all.len)
+            run_one(
+                mut work,
+                mut dice,
+                last[0],
+                mut into,
+                all[last[2] % all.len],
+                all[last[3] % all.len],
+                skins[last[2] % skins.len]
+            )
+            runs += 1
+            all.push(move into)
+        }
+        commands = work.end()
+        if dice.below(3) == 0 {
+            var pass = commands.draw(picture, Some([0.0, 0.0, 0.0, 1.0]))
+            pass.paint(corner.with(all[0].on), gray.with(), 4, shape: Strip)
+            commands = pass.end()
+        }
+    }
+    if is_two {
+        var other = gpu.begin()
+        var work = other.compute()
+        run_one(mut work, mut dice, 0, mut apart, all[0], all[1], skins[0])
+        run_one(mut work, mut dice, 0, mut apart, all[0], all[1], skins[0])
+        other = work.end()
+        if dice.below(2) == 0 {
+            other.send()
+            commands.send()
+        } else {
+            commands.send()
+            other.send()
+        }
+    } else {
+        commands.send()
+    }
+    all.push(move apart)
+    if dice.below(3) > 0 { return Some(runs) }
+    for k in all {
+        var got = [0u32; COUNT]
+        gpu.read(k.on, mut got)
+        if got != k.all { return None }
+    }
+    Some(runs)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let picture = gpu.texture(8, 8)
+    defer picture.close()
+    var (all, skins): (Vec<Kept>, Vec<Skin>) = ([], [])
+    for i in 0..KEPT { all.push(new_kept(gpu, i as u32)) }
+    for i in 0..SHOWN { skins.push(skin_of(gpu, i as u32)) }
+    var dice = Dice { state: 4711 }
+    var (right, runs) = (0, 0)
+    for turn in 0..TURNS {
+        if frame(gpu, mut dice, mut all, mut skins, picture) is Some(n) {
+            right += 1
+            runs += n
+        } else {
+            Out.println("list {turn} is wrong")
+            break
+        }
+    }
+    Out.println("{right} of {TURNS} lists right, {runs} runs")
+    for k in move all { end_kept(move k) }
+    for s in move skins { end_skin(move s) }
+}

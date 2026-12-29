@@ -123,6 +123,7 @@ const ROOMS_FROM: usize = 18
 const PUSHED: usize = 128
 const KEPT: usize = 256
 const FOUND: usize = 256
+const MET: usize = 256
 const ASKS_FOR_TEXELS: u32 = 0
 const FIRST_WORD: u32 = 0x07230203
 const WATCHED: usize = 128
@@ -413,6 +414,16 @@ struct Made {
     at: Ready
 }
 
+struct Met {
+    first: usize
+    made: static fn() -> Shader
+    at: Ready
+    room: usize?
+    buffers: usize
+    all: usize
+    kinds: [u8; PLACES] = [0; PLACES]
+}
+
 struct Layout { places: u32, set: VkDescriptorSetLayout, at: VkPipelineLayout }
 
 struct Ready { at: VkPipeline, layout: usize = 0 }
@@ -582,6 +593,8 @@ struct Core {
     events: u64 = 0
     made: Vec<Made> = []
     found: [u32; FOUND] = [0; FOUND]
+    met: Vec<Met> = []
+    met_at: [u32; MET] = [0; MET]
     uploads: Vec<Upload> = []
     uploads_from: u64 = 0
     brought: usize = 0
@@ -2041,37 +2054,46 @@ impl Core {
     }
 }
 
+fn next_step(c: usize) -> u64 {
+    change(c, |mut c| {
+        c.step += 1
+        c.step
+    })
+}
+
+fn note_writer(c: usize, slot: usize, u: Use, step: u64, serial: u64) {
+    if block_at(u.block).is_cached && block_at(u.block).is_heard {
+        change(c, |mut c| c.slots[slot].tells |= 1 << u.side as u32)
+    }
+    change_block(u.block, |mut b| {
+        b.told = if b.is_heard { serial } else { 0 }
+        b.wrote = step
+        b.writer = u.side
+        b.readers = 0
+    })
+    let roles = block_at(u.block).roles
+    change(c, |mut c| c.note_write(roles, u.side, step))
+}
+
+fn note_reader(u: Use, step: u64) {
+    change_block(u.block, |mut b| {
+        b.read = step
+        b.readers |= 1 << u.side as u32
+        b.roles |= 1 << u.side as u32
+    })
+}
+
 fn note(c: usize, slot: usize, uses: Uses) {
     if uses.count == 0 { return }
-    let (step, serial) = change(c, |mut c| {
-        c.step += 1
-        (c.step, c.slots[slot].serial)
-    })
+    let (step, serial) = (next_step(c), look(c).slots[slot].serial)
     for i in 0..uses.count {
         let u = uses.at(i)
         change_block(u.block, |mut b| b.used = serial)
-        if !u.writes { continue }
-        if block_at(u.block).is_cached && block_at(u.block).is_heard {
-            change(c, |mut c| c.slots[slot].tells |= 1 << u.side as u32)
-        }
-        change_block(u.block, |mut b| {
-            b.told = if b.is_heard { serial } else { 0 }
-            b.wrote = step
-            b.writer = u.side
-            b.readers = 0
-        })
-        let roles = block_at(u.block).roles
-        change(c, |mut c| c.note_write(roles, u.side, step))
+        if u.writes { note_writer(c, slot, u, step, serial) }
     }
     for i in 0..uses.count {
         let u = uses.at(i)
-        if !u.writes {
-            change_block(u.block, |mut b| {
-                b.read = step
-                b.readers |= 1 << u.side as u32
-                b.roles |= 1 << u.side as u32
-            })
-        }
+        if !u.writes { note_reader(u, step) }
     }
 }
 
@@ -2992,7 +3014,7 @@ impl Gpu {
         needs Foreign
     {
         let buffer = self.room<T>(items.len)
-        self.fill(buffer.block, 0, slice_ptr(items).cast<u8>(), items.len * size_of<T>())
+        fill(self.core, buffer.block, 0, items)
         buffer
     }
 
@@ -3051,22 +3073,6 @@ impl Gpu {
         Buffer { block, core: self.core, len: count, of: [] }
     }
 
-    fn fill(self, block: usize, to: usize, from: ptr<u8>, bytes: usize)
-        needs Foreign
-    {
-        if bytes == 0 { return }
-        if look(self.core).carried.len > 0 { carry_new(self.core, block, to, from, bytes) }
-        let b = block_at(block)
-        if b.at != 0 && !b.is_waiting && was_done(self.core, b.used) {
-            int_to_ptr<u8>(b.at + to).copy_from(from, bytes)
-            return
-        }
-        let (buffer, start, room) = stage(self.core, bytes)
-        room.copy_from(from, bytes)
-        let seat = room.address()
-        upload(self.core, block, Upload { block, buffer, from: start, bytes, to, seat })
-    }
-
     pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
@@ -3082,7 +3088,7 @@ impl Gpu {
                 })
             }
             wait_until(self.core, max(b.used, block_at(buffer.block).told))
-            into.copy_from(slice_from_raw(int_to_ptr<T>(b.at), buffer.len))
+            copy_back(mut into, b.at, buffer.len)
             return
         }
         var work = self.begin().compute()
@@ -3098,8 +3104,7 @@ impl Gpu {
         if at > buffer.len || items.len > buffer.len - at {
             panic("{items.len} items do not fit into {buffer.len} places from {at}")
         }
-        let size = size_of<T>()
-        self.fill(buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
+        fill(self.core, filled(mut buffer), at, items)
     }
 
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
@@ -3315,10 +3320,8 @@ impl<T: Wordwise> Reading<T> {
             }
         }
         wait_until(core, serial)
-        into.copy_from(slice_from_raw(int_to_ptr<T>(chunk.at), len))
-        if turns {
-            turn_colors(mut mut_slice_from_raw(slice_ptr(into).cast<u8>(), len * size_of<T>()))
-        }
+        copy_back(mut into, chunk.at, len)
+        if turns { turn_colors_of(mut into) }
         keep_back(core, chunk)
         is_closed(core)
     }
@@ -3565,6 +3568,85 @@ fn group_in(words: [u32]) -> u32 {
 }
 
 @noinline
+fn fill<T: Wordwise>(c: usize, block: usize, at: usize, items: [T])
+    needs Foreign
+{
+    let (to, bytes) = (at * size_of<T>(), items.len * size_of<T>())
+    if bytes == 0 { return }
+    let from = slice_ptr(items.as_bytes())
+    if look(c).carried.len > 0 { carry_new(c, block, to, from, bytes) }
+    let b = block_at(block)
+    if b.at != 0 && !b.is_waiting && was_done(c, b.used) {
+        int_to_ptr<u8>(b.at + to).copy_from(from, bytes)
+        return
+    }
+    let (buffer, start, room) = stage(c, bytes)
+    room.copy_from(from, bytes)
+    let seat = room.address()
+    upload(c, block, Upload { block, buffer, from: start, bytes, to, seat })
+}
+
+fn copy_back<T: Wordwise>(mut into: [T], at: usize, len: usize) {
+    into.copy_from(slice_from_raw(int_to_ptr<T>(at), len))
+}
+
+fn turn_colors_of<T>(mut items: [T]) {
+    turn_colors(mut mut_slice_from_raw(slice_ptr(items).cast<u8>(), items.len * size_of<T>()))
+}
+
+@inline
+fn push_first(
+    c: usize,
+    list: VkCommandBuffer,
+    layout: VkPipelineLayout,
+    words: [u32; PUSHED / 4],
+    bytes: usize
+)
+    needs Foreign
+{
+    look(c).calls.vkCmdPushConstants.call((
+        list,
+        layout,
+        STAGES,
+        0u32,
+        bytes as u32,
+        slice_ptr(words).cast<u8>()
+    ))
+}
+
+fn see_through(c: usize, list: VkCommandBuffer, frame: VkViewport, area: VkRect2D)
+    needs Foreign
+{
+    calls_of(c).vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
+    keep_within(c, list, area)
+}
+
+fn keep_within(c: usize, list: VkCommandBuffer, area: VkRect2D)
+    needs Foreign
+{
+    calls_of(c).vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(area)))
+}
+
+fn begin_rendering(
+    c: usize,
+    list: VkCommandBuffer,
+    plan: VkRenderingInfo,
+    depth: VkRenderingAttachmentInfo?
+)
+    needs Foreign
+{
+    var plan = plan
+    if depth is Some(depth) { plan.pDepthAttachment = addr_of(depth).address() }
+    calls_of(c).vkCmdBeginRendering.call((list, addr_of(plan)))
+}
+
+fn copy_first(c: usize, list: VkCommandBuffer, from: VkBuffer, to: VkBuffer, bytes: usize)
+    needs Foreign
+{
+    let part = VkBufferCopy { size: bytes as u64 }
+    calls_of(c).vkCmdCopyBuffer.call((list, from, to, 1u32, addr_of(part)))
+}
+
 fn copy_out(
     c: usize,
     list: VkCommandBuffer,
@@ -4660,6 +4742,76 @@ fn must_fit(core: usize, bytes: usize) {
     }
 }
 
+@noinline
+fn bind_again(c: usize, slot: usize, mut given: Given, is_work: bool)
+    needs Foreign
+{
+    if !look(c).can.push_bindings || given.has != given.layout {
+        return bind(c, slot, mut given, is_work)
+    }
+    var (left, count) = (given.changed, 0)
+    given.changed = 0
+    while left != 0 && count < AT_ONCE {
+        let i = left.trailing_zeros() as usize
+        left &= left - 1
+        let is_buffer = i < ROOMS
+        let from = if is_buffer {
+            addr_of(given.buffers[i]).address()
+        } else {
+            let imageView = given.images[i - ROOMS]
+            change(
+                c,
+                |mut c| c.images[count] = VkDescriptorImageInfo {
+                    imageView,
+                    imageLayout: VK_IMAGE_LAYOUT_GENERAL
+                }
+            )
+            addr_of(look(c).images[count]).address()
+        }
+        change(c, |mut c| {
+            let w = mut c.writes[count]
+            w.dstSet = VkDescriptorSet {}
+            w.dstBinding = (if i < PLACES {
+                i
+            } else if is_buffer {
+                i + ROOMS_FROM - PLACES
+            } else {
+                i - ROOMS + PLACES
+            }) as u32
+            w.descriptorCount = 1
+            w.descriptorType = if is_buffer {
+                kind_of(i)
+            } else {
+                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+            }
+            w.pImageInfo = if is_buffer { 0 } else { from }
+            w.pBufferInfo = if is_buffer { from } else { 0 }
+        })
+        count += 1
+    }
+    look(c).calls.vkCmdPushDescriptorSetKHR.call((
+        look(c).slots[slot].commands,
+        if is_work { VK_PIPELINE_BIND_POINT_COMPUTE } else { VK_PIPELINE_BIND_POINT_GRAPHICS },
+        look(c).layouts[given.layout].at,
+        0u32,
+        count as u32,
+        slice_ptr(look(c).writes)
+    ))
+}
+
+fn give_watch(core: usize, slot: usize, mut given: Given, shader: Shader, at: usize, by: usize)
+    needs Foreign
+{
+    given.set_buffer(at, watch(core, slot, shader), 0)
+    change(core, |mut c| {
+        if c.slots[slot].is_apart {
+            c.slots[slot].tells |= 1 << by as u32
+        } else {
+            c.silent |= 1 << by as u32
+        }
+    })
+}
+
 fn give_all<G>(
     core: usize,
     slot: usize,
@@ -4706,29 +4858,30 @@ fn give_all<G>(
         }
         uses.add(block, by, false)
     }
-    if facts[2] != 255 {
-        let at = facts[2] as usize
-        given.set_buffer(
-            if at < PLACES { at } else { at - ROOMS_FROM + PLACES },
-            watch(core, slot, shader),
-            0
-        )
-        change(core, |mut c| {
-            if c.slots[slot].is_apart {
-                c.slots[slot].tells |= 1 << by as u32
-            } else {
-                c.silent |= 1 << by as u32
-            }
-        })
-    }
+    if facts[2] != 255 { give_watch(core, slot, mut given, shader, watched_at(facts[2]), by) }
     if facts[1] == 255 { return is_new }
-    let bytes = shader.read_of(bytes_at(addr_of(values)))
     if facts[0] == 1 {
-        push_values(core, slot, side * PUSHED / 2, bytes)
+        push_given(core, slot, side * PUSHED / 2, shader, values)
     } else {
-        given.set_buffer(PLACES + side, put_values(core, slot, side, bytes), 0)
+        given.set_buffer(PLACES + side, put_given(core, slot, side, shader, values), 0)
     }
     is_new
+}
+
+fn push_given<G>(core: usize, slot: usize, from: usize, shader: Shader, values: G) {
+    push_values(core, slot, from, shader.read_of(bytes_at(addr_of(values))))
+}
+
+fn put_given<G>(
+    core: usize,
+    slot: usize,
+    side: usize,
+    shader: Shader,
+    values: G
+) -> VkDescriptorBufferInfo
+    needs Foreign
+{
+    put_values(core, slot, side, shader.read_of(bytes_at(addr_of(values))))
 }
 
 fn push_values(core: usize, slot: usize, from: usize, bytes: [u8]) {
@@ -4828,6 +4981,42 @@ fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
         }
     })
     place
+}
+
+fn meet(core: usize, first: usize, made: static fn() -> Shader, shader: Shader, at: Ready) {
+    let facts = shader.facts
+    if facts[1] != 255 && facts[0] != 1 { return }
+    let i = look(core).met.iter().position(|m| m.first == first) else {
+        var met = Met {
+            first,
+            all: shader.takes(),
+            made,
+            at,
+            room: if facts[2] == 255 { None } else { Some(watched_at(facts[2])) },
+            buffers: facts[3] as usize
+        }
+        for i in 0..met.all { met.kinds[i] = facts[PLACES_FROM + i] }
+        provide Alloc = in_heap(heap_of(core))
+        change(core, |mut c| c.met.push(met))
+        look(core).met.len - 1
+    }
+    change(core, |mut c| {
+        let at = met_by(first)
+        c.met_at[if c.met_at[at] == 0 { at } else { at ^ 1 }] = i as u32 + 1
+    })
+}
+
+fn met_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % MET }
+
+@noinline
+fn met_beside(core: usize, first: usize) -> usize {
+    let at = look(core).met_at[met_by(first) ^ 1] as usize
+    if at != 0 && look(core).met[at - 1].first == first { at } else { 0 }
+}
+
+fn watched_at(at: u8) -> usize {
+    let at = at as usize
+    if at < PLACES { at } else { at - ROOMS_FROM + PLACES }
 }
 
 fn known(
@@ -4957,16 +5146,19 @@ fn pipeline_of(
 
 fn refused() -> never { panic("this graphics card refuses a function made for it") }
 
+fn filled<T>(mut _buffer: Buffer<T>) -> usize { _buffer.block }
+fn kept_at(block: usize, core: usize) -> Place { Place.on_card(block, block_at(block).bytes, core) }
+
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
-        Place.on_card(self.block, block_at(self.block).bytes, self.core)
+        kept_at(self.block, self.core)
     }
 
     fn count_on_card(self) -> usize { self.len }
 }
 
 impl<T> Kept<T> for Buffer<T> {
-    fn changed_on_card(mut self) -> Place { self.read_on_card() }
+    fn changed_on_card(mut self) -> Place { kept_at(self.block, self.core) }
 }
 
 impl Started for Draws {
@@ -4994,7 +5186,8 @@ fn told(blend: Blend, depth: Depth, shape: Shape, culls: bool) -> u32 {
 }
 
 @inline
-fn keep_words(mut known: [u32; PUSHED / 4], from: usize, bytes: [u8]) {
+fn keep_words<G>(mut known: [u32; PUSHED / 4], from: usize, given: G) {
+    let bytes = bytes_at(addr_of(given))
     for i in 0..bytes.len / 4 { known[from + i] = bytes.read<u32>(i * 4) }
 }
 
@@ -5091,7 +5284,7 @@ impl Pass {
         if !look(c).slots[slot].is_framed {
             return change(c, |mut c| c.slots[slot].area = area)
         }
-        calls_of(c).vkCmdSetScissor.call((self.commands.list(), 0u32, 1u32, addr_of(area)))
+        keep_within(c, self.commands.list(), area)
     }
 
     fn set_frame(self)
@@ -5107,8 +5300,7 @@ impl Pass {
             height: -height,
             maxDepth: 1.0
         }
-        calls_of(c).vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
-        calls_of(c).vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(look(c).slots[slot].area)))
+        see_through(c, list, frame, look(c).slots[slot].area)
     }
 
     fn targets(self) -> Uses {
@@ -5225,11 +5417,10 @@ impl Pass {
             } else {
                 0
             },
-            pColorAttachments: first(look(c).colors),
-            pDepthAttachment: if has_depth { addr_of(depth).address() } else { 0 }
+            pColorAttachments: first(look(c).colors)
         }
         self.is_drawing = true
-        calls_of(c).vkCmdBeginRendering.call((self.commands.list(), addr_of(plan)))
+        begin_rendering(c, self.commands.list(), plan, if has_depth { Some(depth) } else { None })
         self.set_frame()
     }
 
@@ -5371,71 +5562,14 @@ impl Pass {
         true
     }
 
-    @noinline
-    fn bind_again(mut self)
-        needs Foreign
-    {
-        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
-        if !look(c).can.push_bindings { return bind(c, slot, mut self.given, false) }
-        var (left, count) = (self.given.changed, 0)
-        self.given.changed = 0
-        while left != 0 && count < AT_ONCE {
-            let i = left.trailing_zeros() as usize
-            left &= left - 1
-            let is_buffer = i < ROOMS
-            let from = if is_buffer {
-                addr_of(self.given.buffers[i]).address()
-            } else {
-                let imageView = self.given.images[i - ROOMS]
-                change(
-                    c,
-                    |mut c| c.images[count] = VkDescriptorImageInfo {
-                        imageView,
-                        imageLayout: VK_IMAGE_LAYOUT_GENERAL
-                    }
-                )
-                addr_of(look(c).images[count]).address()
-            }
-            change(c, |mut c| {
-                let w = mut c.writes[count]
-                w.dstSet = VkDescriptorSet {}
-                w.dstBinding = (if is_buffer { i } else { i - ROOMS + PLACES }) as u32
-                w.descriptorCount = 1
-                w.descriptorType = if is_buffer {
-                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                } else {
-                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-                }
-                w.pImageInfo = if is_buffer { 0 } else { from }
-                w.pBufferInfo = if is_buffer { from } else { 0 }
-            })
-            count += 1
-        }
-        look(c).calls.vkCmdPushDescriptorSetKHR.call((
-            look(c).slots[slot].commands,
-            VK_PIPELINE_BIND_POINT_GRAPHICS,
-            look(c).layouts[self.given.layout].at,
-            0u32,
-            count as u32,
-            slice_ptr(look(c).writes)
-        ))
-    }
-
     fn draw_again(mut self, pushed: usize, vertices: usize, copies: usize)
         needs Foreign
     {
         let c = self.commands.gpu.core
-        if self.given.changed != 0 { self.bind_again() }
+        if self.given.changed != 0 { bind_again(c, self.commands.slot, mut self.given, false) }
         let own = look(c).slots[self.commands.slot]
         if self.last.pushes {
-            look(c).calls.vkCmdPushConstants.call((
-                own.commands,
-                self.last.layout,
-                STAGES,
-                0u32,
-                pushed as u32,
-                slice_ptr(own.pushed).cast<u8>()
-            ))
+            push_first(c, own.commands, self.last.layout, own.pushed, pushed)
         }
         look(c).calls.vkCmdDraw.call((own.commands, vertices as u32, copies as u32, 0u32, 0u32))
     }
@@ -5476,8 +5610,8 @@ impl Pass {
                 let (c, slot) = (self.commands.gpu.core, self.commands.slot)
                 change(c, |mut c| {
                     let known = mut c.slots[slot].pushed
-                    keep_words(mut known, 0, bytes_at(addr_of(points.given)))
-                    keep_words(mut known, PUSHED / 8, bytes_at(addr_of(colors.given)))
+                    keep_words(mut known, 0, points.given)
+                    keep_words(mut known, PUSHED / 8, colors.given)
                 })
             }
             few_enough(vertices, copies)
@@ -5555,7 +5689,7 @@ impl Pass {
             if self.last.pushes {
                 let (c, slot) = (self.commands.gpu.core, self.commands.slot)
                 change(c, |mut c| {
-                    keep_words(mut c.slots[slot].pushed, 0, bytes_at(addr_of(points.given)))
+                    keep_words(mut c.slots[slot].pushed, 0, points.given)
                 })
             }
             few_enough(vertices, copies)
@@ -5761,27 +5895,110 @@ impl Work {
         ))
     }
 
+    @noinline
+    fn takes(mut self, first: usize, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        let at = look(c).met_at[met_by(first)] as usize
+        if at == 0 || look(c).is_tangled { return false }
+        if look(c).met[at - 1].first == first {
+            return self.takes_as(look(c).met[at - 1], places)
+        }
+        let at = met_beside(c, first)
+        at != 0 && self.takes_as(look(c).met[at - 1], places)
+    }
+
+    @noinline
+    fn takes_as(mut self, met: Met, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        bring(c, slot)
+        let (buffers, all) = (met.buffers, min(met.all, PLACES))
+        var wait = Wait {}
+        for i in 0..all {
+            let kind = met.kinds[i]
+            if i < buffers && kind == 0 { continue }
+            if !(places[i].holder is Card) { return false }
+            let block = places[i].first
+            let b = block_at(block)
+            if b.core != c || b.is_spent || b.is_blank { return false }
+            if i < buffers {
+                let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
+                if self.given.set_buffer(i, info, block) { must_fit(c, b.bytes) }
+            } else {
+                if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
+                self.given.set_image(i - buffers, block)
+            }
+            ask(look(c), Use { block, side: BY_COMPUTE, writes: i < buffers && kind > 1 }, mut wait)
+        }
+        if met.room is Some(at) {
+            give_watch(c, slot, mut self.given, (met.made)(), at, BY_COMPUTE)
+        }
+        if wait.is_needed { settle(c, look(c).slots[slot].commands, wait, look(c).step) }
+        let (step, serial) = (next_step(c), look(c).slots[slot].serial)
+        for i in 0..min(all, buffers) {
+            if met.kinds[i] < 2 { continue }
+            let block = places[i].first
+            change_block(block, |mut b| b.used = serial)
+            note_writer(c, slot, Use { block, side: BY_COMPUTE, writes: true }, step, serial)
+        }
+        for i in 0..all {
+            if i < buffers && met.kinds[i] != 1 { continue }
+            let block = places[i].first
+            change_block(block, |mut b| b.used = serial)
+            note_reader(Use { block, side: BY_COMPUTE, writes: false }, step)
+        }
+        self.set_kernel(met.at)
+        self.given.layout = met.at.layout
+        true
+    }
+
+    @noinline
+    fn run_again(mut self, pushed: usize, across: u32, down: u32)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if self.given.changed != 0 || self.given.has != self.given.layout {
+            bind_again(c, self.commands.slot, mut self.given, true)
+        }
+        let own = look(c).slots[self.commands.slot]
+        if pushed != 0 {
+            push_first(c, own.commands, look(c).layouts[0].at, own.pushed, pushed)
+        }
+        look(c).calls.vkCmdDispatch.call((own.commands, across, down, 1u32))
+    }
+
+    @inline
     pub fn run<G>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
-        let (across, down) = what.rows()
+        let (across, down) = what.rows
+        if size_of<G>() <= PUSHED &&
+            size_of<G>() % 4 == 0 &&
+            what.canvas.width == 0 &&
+            self.takes(what.made_by(), what.places)
+        {
+            let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+            change(c, |mut c| keep_words(mut c.slots[slot].pushed, 0, what.given))
+            return self.run_again(size_of<G>(), across, down)
+        }
+        self.run_new(what, across, down)
+    }
+
+    @noinline
+    fn run_new<G>(mut self, what: Run<G>, across: u32, down: u32)
+        needs Foreign
+    {
+        let shader = what.shader()
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         bring(c, slot)
-        let kernel = kernel_of(c, what.shader)
+        let kernel = kernel_of(c, shader)
         self.given.layout = kernel.layout
         var uses = Uses {}
-        give_all(
-            c,
-            slot,
-            mut self.given,
-            mut uses,
-            what.shader,
-            what.places,
-            what.given,
-            0,
-            BY_COMPUTE
-        )
+        give_all(c, slot, mut self.given, mut uses, shader, what.places, what.given, 0, BY_COMPUTE)
         if what.canvas.width > 0 {
             if !look(c).can.write_any_format {
                 panic("this graphics card paints no pictures in kernels")
@@ -5793,6 +6010,7 @@ impl Work {
         self.set_kernel(kernel)
         bind(c, slot, mut self.given, true)
         calls_of(c).vkCmdDispatch.call((list, across, down, 1u32))
+        if what.canvas.width == 0 { meet(c, what.made_by(), what.made, shader, kernel) }
     }
 
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
@@ -5823,7 +6041,7 @@ impl Work {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
         let list = orders(mut self.commands)
         var uses = Uses {}
-        let block = buffer.changed_on_card().first
+        let block = filled(mut buffer)
         uses.add(block, BY_COPY, true)
         make_ready(c, slot, uses)
         let whole = block_at(block).buffer
@@ -5836,16 +6054,15 @@ impl Work {
         let c = self.commands.gpu.core
         var uses = Uses {}
         uses.add(draws.whole.block, BY_COPY, false)
-        uses.add(draws.words.block, BY_COPY, true)
+        uses.add(filled(mut draws.words), BY_COPY, true)
         make_ready(c, self.commands.slot, uses)
-        let part = VkBufferCopy { size: (draws.len * WORDS_OF_DRAW * 4) as u64 }
-        calls_of(c).vkCmdCopyBuffer.call((
-            self.commands.list(),
+        copy_first(
+            c,
+            orders(mut self.commands),
             block_at(draws.whole.block).buffer,
             block_at(draws.words.block).buffer,
-            1u32,
-            addr_of(part)
-        ))
+            draws.len * WORDS_OF_DRAW * 4
+        )
     }
 
     fn copies_from(self, block: usize)
@@ -5866,14 +6083,13 @@ impl Work {
         self.copies_from(buffer.block)
         let bytes = buffer.len * size_of<T>()
         let chunk = take_back(c, bytes)
-        let part = VkBufferCopy { size: max(bytes + 3 & ~3, 4) as u64 }
-        calls_of(c).vkCmdCopyBuffer.call((
-            self.commands.list(),
+        copy_first(
+            c,
+            orders(mut self.commands),
             block_at(buffer.block).buffer,
             chunk.buffer,
-            1u32,
-            addr_of(part)
-        ))
+            max(bytes + 3 & ~3, 4)
+        )
         let serial = look(c).slots[self.commands.slot].serial
         is_made(c)
         Reading { chunk, core: c, serial, len: buffer.len, of: [] }

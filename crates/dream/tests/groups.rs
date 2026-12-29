@@ -186,12 +186,12 @@ fn where_the_copies_of_a_mesh_begin_is_read_plainly() {
 #[test]
 fn an_edited_shader_leaves_the_function_that_runs_it_as_it_was() {
     let dir = folder("beside", &repository().join("tests/foreign/linux"));
-    let text = "use gpu.vulkan.{Buffer, Gpu}\nuse std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\n\n@shader.kernel(64)\nfn moved(mut here: u32, wide: u32) {\n    here += wide * 1000 / 7\n}\n\n@shader.kernel(16)\nfn spread(group: Group<16>, from: [u32], out: Scatter<u32>) {\n    group.run(|k| out.put(group.index * 1000 + k.index, from[k.index]))\n}\n\n@noinline\nfn runs(mut all: Buffer<u32>, from: Buffer<u32>) -> usize {\n    let first = moved.with(mut all, 3).shader.code.len\n    first + spread.times(5, from, mut all).shader.code.len\n}\n\nfn main()\n    needs Foreign, Out, Alloc\n{\n    let gpu = Gpu.open() else { return }\n    defer gpu.close()\n    var all = gpu.buffer([0u32; 64])\n    defer all.close()\n    let from = gpu.buffer([1u32; 16])\n    defer from.close()\n    Out.println(\"{runs(mut all, from) > 0}\")\n}\n";
+    let text = "@trusted\n\nuse gpu.vulkan.{Buffer, Gpu}\nuse std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\n\n@shader.kernel(64)\nfn moved(mut here: u32, wide: u32) {\n    here += wide * 1000 / 7\n}\n\n@shader.kernel(16)\nfn spread(group: Group<16>, from: [u32], out: Scatter<u32>) {\n    group.run(|k| out.put(group.index * 1000 + k.index, from[k.index]))\n}\n\n@noinline\nfn runs(mut all: Buffer<u32>, from: Buffer<u32>) -> usize {\n    let first = moved.with(mut all, 3).shader().code.len\n    first + spread.times(5, from, mut all).shader().code.len\n}\n\nfn main()\n    needs Foreign, Out, Alloc\n{\n    let gpu = Gpu.open() else { return }\n    defer gpu.close()\n    var all = gpu.buffer([0u32; 64])\n    defer all.close()\n    let from = gpu.buffer([1u32; 16])\n    defer from.close()\n    Out.println(\"{runs(mut all, from) > 0}\")\n}\n";
     let around = |number: &str| {
         std::fs::write(dir.join("beside.dream"), text.replace("1000", number)).unwrap();
         let built = good(dream(&dir, &["build", "--release", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "beside.dream", "-o", "beside"]), number);
         let of = |start: &str| built.split("\n}\n").filter_map(|f| f.split_once(start)).map(|(_, body)| body.to_string()).collect::<Vec<_>>();
-        (of("func @beside.runs("), of("func @beside.moved_apart("), of("func @beside.spread.near("))
+        (of("func @beside.runs("), of("func @beside.moved.code"), of("func @beside.spread.otherwise"))
     };
     let (before, after) = (around("1024"), around("1300"));
     assert!(before.0.len() == 1 && !before.1.is_empty() && !before.2.is_empty(), "{before:?}");
