@@ -2347,6 +2347,7 @@ fn prepare(e: ptr<Engine>, code: usize, arg: usize)
             freebsd.map_again(region + i * SHARE_BYTES, used)
         } else if used > 0 {
             sys.forget_pages(region + i * SHARE_BYTES, used)
+            sys.forget_guards(region + i * SHARE_BYTES, used)
         }
         thread(e, i).store(Thread {})
     }

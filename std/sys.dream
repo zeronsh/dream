@@ -860,6 +860,12 @@ pub fn guard(at: usize, bytes: usize) -> bool {
         forbid(at, bytes) >= 0
 }
 
+pub fn forget_guards(at: usize, bytes: usize) {
+    const REMOVES_GUARDS: usize = 103
+    if on_bsd() || on_windows() || on_wasm() || on_bare() { return }
+    linux(28, at, bytes, REMOVES_GUARDS, 0, 0, 0)
+}
+
 pub fn make_executable(at: usize, bytes: usize) -> isize {
     if on_wasm() { return -1 }
     if on_windows() { return windows.make_executable(at, bytes) }

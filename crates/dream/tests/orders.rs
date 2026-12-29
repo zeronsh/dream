@@ -32,7 +32,7 @@ fn orders_up_to(most: Option<u32>, file: &str, more: &[&str]) -> (String, bool) 
 #[test]
 fn every_order_is_looked_at_once() {
     let (said, passed) = orders("tests/orders/right.dream", &["--orders"]);
-    assert!(passed && said.contains("9 passed, 0 failed"), "{said}");
+    assert!(passed && said.contains("10 passed, 0 failed"), "{said}");
     for wanted in [
         "two that add: all 2 orders",
         "four that add: all 24 orders",
@@ -41,6 +41,7 @@ fn every_order_is_looked_at_once() {
         "under a lock: all ",
         "touch different things: all 2 orders",
         "read again and again: all 5 orders are right",
+        "fail one after the other: all 13 orders are right",
         "read by one step of a loop: all 3 orders that read an outdated value at most twice in a row are right",
     ] {
         assert!(said.contains(wanted), "{wanted}\n{said}");
@@ -120,7 +121,7 @@ fn orders_are_told_as_json() {
 #[test]
 fn tests_with_orders_run_once_without_the_option() {
     let (said, passed) = orders("tests/orders/right.dream", &[]);
-    assert!(passed && said.contains("10 passed, 0 failed"), "{said}");
+    assert!(passed && said.contains("11 passed, 0 failed"), "{said}");
 }
 
 #[test]

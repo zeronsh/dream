@@ -1,7 +1,7 @@
 use std.lock.Lock
 use std.orders.every_order
 use std.sync.Atomic
-use std.task.TaskIo
+use std.task.{Cancelled, TaskIo}
 use std.thread.threads
 
 test "two that add" {
@@ -113,5 +113,27 @@ test "a thread in the memory of another is waited for itself" {
             threads(|u| u.start(|| made.put(1)))
             expect made.peek() == 1
         })
+    })
+}
+
+enum Bad { Told { why: u32 } }
+
+fn late(i: u32)
+    needs Io
+    fails Bad, Cancelled
+{
+    Io.yield()?
+    fail Told { why: i }
+}
+
+test "tasks that fail one after the other" {
+    every_order(|| {
+        provide Io = TaskIo.new()
+        let r = try Io.scope(|mut t| {
+            t.spawn(|| late(1)?)
+            t.spawn(|| late(2)?)
+            t.spawn(|| fail Told { why: 3 })
+        })
+        expect r is Err(_)
     })
 }
