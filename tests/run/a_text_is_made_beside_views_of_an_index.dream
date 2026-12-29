@@ -1,0 +1,30 @@
+struct Index<S> {
+    source: S
+    blocks: Vec<u8>
+}
+
+struct Walk<S> {
+    index: view Index<S>
+    list: Vec<u8> = []
+}
+
+fn walk<S>(index: Index<S>) -> Walk<S> { Walk { index } }
+
+fn merge<T>(mut sources: Vec<T>) -> String {
+    sources.clear()
+    String.new()
+}
+
+fn run<S>(index: Index<S>) -> String
+    needs Alloc
+{
+    var all: Vec<Walk<S>> = []
+    all.push(walk(index))
+    merge(mut all)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{run(Index { source: 7, blocks: [1] }).len}")
+}

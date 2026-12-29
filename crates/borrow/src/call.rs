@@ -1520,7 +1520,7 @@ impl<'a> Checker<'a> {
             None => result,
         };
         let result = self.with_owners_shown(result, contract.held, t);
-        let result = [result[OWNED] & !self.never_given_out_by_a_body(callee, k), result[TOP], result[DEEP]];
+        let result = [result[OWNED] & !self.never_given_out_by_a_body(callee, k) & !self.kept_behind_views(callee, t, first), result[TOP], result[DEEP]];
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&result, t, &site, places) };
         let of_the_function = self.memory_of_a_kept_function(callee, first);
         if k & props::O != 0 {

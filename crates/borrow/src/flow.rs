@@ -2035,7 +2035,7 @@ fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>) {
 pub fn holds_a_callback(p: &Program, t: Ty) -> bool {
     leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Fn(_)))
 }
-fn holds_hidden(p: &Program, t: Ty) -> bool {
+pub fn holds_hidden(p: &Program, t: Ty) -> bool {
     leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
 }
 fn is_telling(p: &Program, t: Ty) -> bool {
@@ -2400,6 +2400,25 @@ pub fn keeps_a_linear_of_a_trusted_module(p: &Program, t: Ty) -> bool {
             work.push(x);
         });
         next += 1;
+    }
+    false
+}
+pub fn owns_an_open_type(p: &Program, t: Ty) -> bool {
+    let (mut work, mut next) = (vec![t], 0);
+    while let Some(&t) = work.get(next) {
+        next += 1;
+        match t.kind() {
+            TyKind::Ptr(x) => work.push(x),
+            TyKind::View(_) | TyKind::Slice(_) | TyKind::Str => {}
+            TyKind::Array(..) | TyKind::Tuple(_) | TyKind::ErrorSet(_) | TyKind::Adt(..) => parts(p, t, &mut |x| if !work.contains(&x) {
+                work.push(x);
+            }),
+            _ if is_scalar(t) => {}
+            _ => return true,
+        }
+        if work.len() > MOST_TYPES {
+            return true;
+        }
     }
     false
 }
