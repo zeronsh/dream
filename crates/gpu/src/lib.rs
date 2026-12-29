@@ -48,6 +48,7 @@ mod own;
 mod past;
 mod places;
 mod quiet;
+mod rare;
 mod rounds;
 mod row;
 mod rows;
@@ -76,9 +77,11 @@ pub use few::choose_among_few;
 pub use inside::Within;
 pub use fused::{add_products_to_what_is_there, leave_out_nothing};
 pub use legal::{Refusal, TROUBLE, Trouble};
+pub use rare::work_out_where_it_is_told;
 pub use shader::{Access, Input, Interface, Output, Stage};
 pub use sooner::Count;
 pub use spirv::Vulkan;
+pub use sums::ask_once_for_a_sum;
 pub use text::Tongue;
 
 use dream_ir::{RmwOp, Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
@@ -653,6 +656,7 @@ impl Ready {
             endless::every_loop_has_a_way_out(&mut f);
             f.compact();
         }
+        rare::work_out_where_it_is_told(&mut f);
         let f = &f;
         let jumps = match to {
             Target::Vulkan(_) => tree::Jumps::Merged,

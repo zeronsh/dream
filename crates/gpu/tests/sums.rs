@@ -1,4 +1,4 @@
-use dream_gpu::{add_products_to_what_is_there, leave_out_nothing};
+use dream_gpu::{add_products_to_what_is_there, ask_once_for_a_sum, leave_out_nothing, work_out_where_it_is_told};
 use dream_interp::diff::run;
 use dream_interp::val::Limits;
 use dream_interp::rng::Rng;
@@ -99,4 +99,73 @@ fn random_sums_keep_what_they_say_and_never_take_more() {
         fewer += (is < was) as u64;
     }
     assert!(fewer * 10 > ROUNDS, "{fewer} of {ROUNDS} take less");
+}
+
+fn asks(f: &Function) -> usize {
+    f.blocks[Function::ENTRY].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Cmp(..))).count()
+}
+
+#[test]
+fn a_sum_is_asked_once_and_compared_only_where_that_is_not_enough() {
+    let (mut past, mut close) = (0, 0);
+    for seed in 0..ROUNDS {
+        let mut r = Rng::new(seed ^ 0x5a77_0002);
+        let count = r.range(4, 12);
+        let is_seen = r.chance(20);
+        let mut text = String::from("func @f(v0: ptr) {\nb0:\n");
+        for k in 0..count {
+            text += &format!("  v{} = load.i32 v0 + {} align 4\n", k + 1, k * 4 + 16);
+        }
+        let (mut sum, mut asked) = (1, vec![]);
+        for k in 1..count {
+            let (s, c) = (20 + k, 40 + k);
+            let (a, b) = if r.chance(50) { (sum, k + 1) } else { (k + 1, sum) };
+            let than = if r.chance(70) { sum } else { k + 1 };
+            text += &format!("  v{s} = add v{a}, v{b}\n  v{c} = {}\n", if r.chance(70) { format!("cmp.ult v{s}, v{than}") } else { format!("cmp.ugt v{than}, v{s}") });
+            (sum, asked) = (s, [asked, vec![c]].concat());
+        }
+        let first = asked.clone();
+        if r.chance(30) {
+            text += "  v80 = iconst.i32 7\n  v81 = cmp.eq v2, v80\n";
+            asked.push(81);
+        }
+        let mut next = 82;
+        while asked.len() > 1 {
+            let (a, b) = (asked.remove(r.below(asked.len())), asked.remove(r.below(asked.len())));
+            text += &format!("  v{next} = or v{a}, v{b}\n");
+            asked.push(next);
+            next += 1;
+        }
+        text += &format!("  br v{}, b1, b2\nb1 cold:\n  v150 = iconst.i32 99\n", asked[0]);
+        let mut told = 150;
+        for (k, c) in first.iter().enumerate().rev() {
+            text += &format!("  v{} = iconst.i32 {}\n  v{} = select v{c}, v{}, v{told}\n", 160 + k, k + 1, 180 + k, 160 + k);
+            told = 180 + k;
+        }
+        text += &format!("  store v{told}, v0 + 4 align 4\n  ret\nb2:\n");
+        if is_seen {
+            let c = r.pick(&first);
+            text += &format!("  v200 = iconst.i32 1\n  v201 = iconst.i32 2\n  v202 = select v{c}, v200, v201\n  store v202, v0 + 8 align 4\n");
+        }
+        text += &format!("  store v{sum}, v0 + 0 align 4\n  ret\n}}\n");
+        let m = parse::parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+        let most = r.pick(&[u32::MAX, u32::MAX / 2, u32::MAX / count as u32 + 1, 1 << 28, 9]);
+        let given: Vec<u32> = (0..count).map(|_| r.below(most as usize) as u32 + r.chance(50) as u32).collect();
+        let whole: u64 = given.iter().map(|x| *x as u64).sum();
+        past += (whole > u32::MAX as u64) as u64;
+        close += (whole > 1 << 28 && whole <= u32::MAX as u64) as u64;
+        let mem: Vec<u8> = [0; 4].iter().chain(&given).flat_map(|x| x.to_le_bytes()).collect();
+        for stays_at_the_end in [false, true] {
+            let mut now = m.clone();
+            let f = now.bodies[FuncId(0)].as_mut().unwrap();
+            ask_once_for_a_sum(f, stays_at_the_end);
+            work_out_where_it_is_told(f);
+            if !is_seen {
+                assert!(asks(f) <= 2, "seed {seed}: more than one question\n{m}\n{now}");
+            }
+            let [was, is] = [&m, &now].map(|m| run(m, FuncId(0), &mem, Limits::default()));
+            assert_eq!(was.mem, is.mem, "seed {seed}\n{m}\n{now}");
+        }
+    }
+    assert!(past * 10 > ROUNDS && close * 10 > ROUNDS, "{past} past the end, {close} close to it, of {ROUNDS}");
 }
