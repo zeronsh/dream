@@ -245,6 +245,8 @@ pub enum Action {
     DisposeRest { list: Bind, from: Var },
     DisposeTaken { by: ClosureId },
     DisposeCaptured(Bind),
+    DisposeHeld(Bind),
+    DisposeSeen(Bind),
     TellKept { e: ExprId, ty: Ty },
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
@@ -329,6 +331,7 @@ pub struct Fx<'a, 'c> {
     pub lent: Vec<(usize, ExprId)>,
     pub cleared: FxHashSet<(usize, ExprId)>,
     pub taken_late: Vec<(usize, ClosureId)>,
+    pub handed_by: Option<ExprId>,
     pub texts: Vec<(usize, ExprId)>,
     pub takes_apart: Option<(usize, ExprId)>,
     pub is_apart: bool,
@@ -396,6 +399,7 @@ where
             lent: vec![],
             cleared: FxHashSet::default(),
             taken_late: vec![],
+            handed_by: None,
             texts: vec![],
             takes_apart: None,
             is_apart: false,
@@ -1233,7 +1237,7 @@ where
             if x.depth < depth || self.b.dead() {
                 break;
             }
-            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeCaptured(_) | Action::TellKept { .. } | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeCaptured(_) | Action::DisposeHeld(_) | Action::DisposeSeen(_) | Action::TellKept { .. } | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
                 self.run_action(x.frame, x.env, x.action);
             }
         }

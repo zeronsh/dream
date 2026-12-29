@@ -317,6 +317,12 @@ fn what_a_closure_gives_is_there_when_it_is_read() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_closure_without_a_name_gives_back_once() {
+    part_of_a_table("used_without_a_name", 40);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_value_is_there_wherever_it_came_from_and_went() {
     part_of_a_table("every_flow", 40);
 }

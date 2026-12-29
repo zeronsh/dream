@@ -63,6 +63,14 @@ pub fn emptied_closures(program: &Program, b: &Body) -> BitSet {
     }
 }
 
+pub fn taken_by(program: &Program, b: &Body, emptied: &BitSet, c: ClosureId) -> BitSet {
+    let mut assigned = BitSet::default();
+    b.closures[c].captures.iter().for_each(|x| _ = assigned.insert(x.local.0 as usize));
+    let mut s = Refill { b, program, assigned, moved: BitSet::default(), refilled: BitSet::default(), open: vec![], used_up: emptied.clone() };
+    s.expr(b.closures[c].body, false);
+    s.moved
+}
+
 impl Refill<'_> {
     fn is_place(&self, e: ExprId) -> bool {
         matches!(self.b.exprs[e].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..))

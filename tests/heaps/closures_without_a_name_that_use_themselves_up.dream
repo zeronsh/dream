@@ -1,0 +1,975 @@
+use std.alloc.{Arena, Heap, SharedHeap}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn same<T>(move x: T) -> T { x }
+fn eaten(move s: String) -> usize { s.len }
+fn doubled(f: once fn() -> usize) -> usize { f() * 2 }
+fn of_two(f: once fn() -> usize, n: usize) -> usize { f() * n }
+impl<F> Holds<F> { fn handed(move self) -> F { let Holds { f, name: _ } = move self; f } }
+trait Gives { fn give<F>(self, move f: F) -> F }
+impl Gives for usize { fn give<F>(self, move f: F) -> F { move f } }
+
+fn fails_too(move s: String) -> usize
+    fails usize
+{
+    if s.len > 3 { fail s.len }
+    3
+}
+
+struct Holds<F> { f: F, name: String }
+
+fn hold<F>(move f: F) -> Holds<F>
+    needs Alloc
+{
+    Holds { f: move f, name: text(3) }
+}
+
+fn leaves(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i);
+    same(move |n: usize| eaten(move t) + n)(if i % 2 == 0 { return 5 } else { 3 })
+}
+
+fn not_called(f: once fn() -> usize) -> usize { if false { f() } else { 3 } }
+fn maybe(f: once fn() -> usize, c: bool) -> usize { if c { f() } else { 3 } }
+fn onto(f: once fn() -> usize) -> usize { doubled(f) }
+
+service Runs {
+    fn run(f: once fn() -> usize) -> usize;
+    fn may(f: once fn() -> usize, c: bool) -> usize
+}
+
+struct Plain {}
+
+impl Runs for Plain {
+    fn run(self, f: once fn() -> usize) -> usize { f() + 1 }
+    fn may(self, f: once fn() -> usize, c: bool) -> usize { if c { f() } else { 3 } }
+}
+
+trait Does { fn does(self, f: once fn() -> usize, c: bool) -> usize }
+
+impl Does for usize {
+    fn does(self, f: once fn() -> usize, c: bool) -> usize { if c { f() } else { self } }
+}
+
+fn gives<R>(f: once fn() -> R) -> R { f() }
+
+fn gives_maybe<R>(f: once fn() -> R, c: bool, move other: R) -> R {
+    if c { f() } else { move other }
+}
+
+fn on_a_text(move s: String, f: once fn(String) -> usize) -> usize { f(s) }
+fn once(f: once fn() -> usize) -> usize { f() }
+
+fn leaves_seen(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i);
+    same(move |n: usize| t.len + n)(if i % 2 == 0 { return 5 } else { 3 })
+}
+
+fn block(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i);
+    let r = same(move |n: usize| eaten(move t) + n)(if i % 2 == 0 { return 5 } else { 3 });
+    r + 1
+}
+
+fn with(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+fn handed(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i);
+    let r = with(same(move |n: usize| eaten(move t) + n), if i % 2 == 0 { return 5 } else { 3 });
+    r + 1
+}
+
+fn once_of(t: usize) -> usize { t }
+
+@noinline
+fn one() -> usize { 1 }
+
+enum Has<F> { It(F), Not }
+
+test "as an argument" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = doubled(same(move || eaten(move t)));
+        expect r == 40
+    }
+}
+
+test "as an argument of two" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = of_two(same(move || eaten(move t)), text(i).len);
+        expect r == 400
+    }
+}
+
+test "twice the same" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = same(same(move || eaten(move t)))();
+        expect r == 20
+    }
+}
+
+test "one of two ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || if i % 2 == 0 { eaten(move t) } else { 20 })();
+        expect r == 20
+    }
+}
+
+test "that fails" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = same(move || fails_too(move t)?)() catch { n => n };
+        expect r == 20
+    }
+}
+
+test "in a struct" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = (hold(move || eaten(move t)).f)();
+        expect r == 20
+    }
+}
+
+test "in a struct with a name" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let h = hold(move || eaten(move t));
+        let r = (h.f)();
+        expect r == 20
+    }
+}
+
+test "holds another" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let g = move || eaten(move t);
+        let r = same(move || g())();
+        expect r == 20
+    }
+}
+
+test "of an if" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = (if i < 9 { same(move || eaten(move t)) } else { panic("no") })();
+        expect r == 20
+    }
+}
+
+test "of a block" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let r = { let t = text(i); same(move || eaten(move t)) } ();
+        expect r == 20
+    }
+}
+
+test "below an inner Heap" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = { provide Alloc = Heap {}; same(move || eaten(move t))() };
+        expect r == 20
+    }
+}
+
+test "below an Arena" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = { provide Alloc = Arena {}; same(move || eaten(move t))() };
+        expect r == 20
+    }
+}
+
+test "a list, one element eaten" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let l: Vec<String> = [text(i), text(9)];
+        let r = same(move || { var l = move l; if l.pop() is Some(x) { x.len } else { 0 } })();
+        expect r == 20
+    }
+}
+
+test "gives itself" {
+    provide Alloc = Heap {};
+    for i in 0..3usize { let t = text(i); let r = same(move || move t)(); expect r.len == 20 }
+}
+
+test "gives itself in a pair" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(move || (move t, q.len))();
+        expect r.0.len == r.1
+    }
+}
+
+test "no move" {
+    provide Alloc = Heap {};
+    for i in 0..4usize { let t = text(i); let r = same(|| eaten(move t))(); expect r == 20 }
+}
+
+test "a closure in it" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || { let g = move || eaten(move t); g() })();
+        expect r == 20
+    }
+}
+
+test "a closure in it, no move" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(|| { let g = || eaten(move t); g() })();
+        expect r == 20
+    }
+}
+
+test "called in it" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || (move || eaten(move t))())();
+        expect r == 20
+    }
+}
+
+test "a call in it" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = (move || same(move || eaten(move t))())();
+        expect r == 20
+    }
+}
+
+test "a call in it, named" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let f = same(move || same(move || eaten(move t))());
+        let r = f();
+        expect r == 20
+    }
+}
+
+test "three deep" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || same(move || same(move || eaten(move t))())())();
+        expect r == 20
+    }
+}
+
+test "of a pair" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = ((move || eaten(move t), 1usize).0)();
+        expect r == 20
+    }
+}
+
+test "of a function and a pair" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = (same((move || eaten(move t), text(3))).0)();
+        expect r == 20
+    }
+}
+
+test "of a struct written there" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = (Holds { f: move || eaten(move t), name: text(4) }.f)();
+        expect r == 20
+    }
+}
+
+test "of a method" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = hold(move || eaten(move t)).handed()();
+        expect r == 20
+    }
+}
+
+test "of a method of a trait" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = 3usize.give(move || eaten(move t))();
+        expect r == 20
+    }
+}
+
+test "of an option" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = (Some(move || eaten(move t)) else { panic("no") })();
+        expect r == 20
+    }
+}
+
+test "of a match" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = (match same(Some(move || eaten(move t))) { Some(f) => f, None => panic("no") })();
+        expect r == 20
+    }
+}
+
+test "not on this way" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || if i > 7 { eaten(move t) } else { 7 })();
+        expect r == 7
+    }
+}
+
+test "on some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(|| if i % 2 == 0 { eaten(move t) } else { 20 })();
+        expect r == 20
+    }
+}
+
+test "part of a pair" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let p = (move t, text(5));
+        let r = same(move || eaten(move p.0) + p.1.len)();
+        expect r == 40
+    }
+}
+
+test "another held in a struct" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let h = Holds { f: move || eaten(move t), name: text(2) };
+        let r = same(move || (h.f)() + h.name.len)();
+        expect r == 40
+    }
+}
+
+test "with an argument that owns" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move |a: String| eaten(move t) + a.len)(text(6));
+        expect r == 40
+    }
+}
+
+test "a loop takes it" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = same(move || {
+            var n = 0usize;
+            var o: Option<String> = Some(move t);
+            while o.take() is Some(x) { n += x.len };
+            n
+        })();
+        expect r == 20
+    }
+}
+
+test "never called, the argument leaves" {
+    provide Alloc = Heap {};
+    for i in 0..4usize { let r = leaves(i); expect r == (if i % 2 == 0 { 5 } else { 23 }) }
+}
+
+test "thrown away" {
+    provide Alloc = Heap {};
+    for i in 0..4usize { let t = text(i); _ = same(move || eaten(move t)) }
+}
+
+test "handed on, not called" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = not_called(same(move || eaten(move t)));
+        expect r == 3
+    }
+}
+
+test "on some ways, to a once fn" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = maybe(same(move || eaten(move t)), i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "on some ways, direct" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = maybe(move || eaten(move t), i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "handed on" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = onto(same(move || eaten(move t)));
+        expect r == 40
+    }
+}
+
+test "a field" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = doubled(Holds { f: move || eaten(move t), name: text(2) }.f);
+        expect r == 40
+    }
+}
+
+test "a field of a function" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = doubled(same(Holds { f: move || eaten(move t), name: text(2) }).f);
+        expect r == 40
+    }
+}
+
+test "a pair" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = doubled(same((move || eaten(move t), text(2))).0);
+        expect r == 40
+    }
+}
+
+test "an option" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = doubled(Some(move || eaten(move t)) else { panic("no") });
+        expect r == 40
+    }
+}
+
+test "changes only" {
+    provide Alloc = Heap {};
+    for i in 0..4usize { let t = text(i); let r = doubled(same(move || t.len)); expect r == 40 }
+}
+
+test "changes only, on some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = maybe(same(move || t.len), i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "a service" {
+    provide Alloc = Heap {};
+    provide Runs = Plain {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = Runs.run(same(move || eaten(move t)));
+        expect r == 21
+    }
+}
+
+test "a trait, some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = 3usize.does(same(move || eaten(move t)), i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "gives a text" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = gives(same(move || same(move t)));
+        expect r.len == 20
+    }
+}
+
+test "gives a number, some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = gives_maybe(same(move || eaten(move t)), i % 2 == 0, 3usize);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "gets a text too" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = on_a_text(text(7), same(move |x: String| eaten(move t) + x.len));
+        expect r == 40
+    }
+}
+
+test "of a method that takes itself" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = doubled(same(move || { let b = move t; b.len }));
+        expect r == 40
+    }
+}
+
+test "a block" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let r = doubled({ let t = text(i); move || eaten(move t) });
+        expect r == 40
+    }
+}
+
+test "a match" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let o = Some(move || eaten(move t));
+        let r = doubled(match move o { Some(f) => f, None => panic("no") });
+        expect r == 40
+    }
+}
+
+test "a match, some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let o = Some(move || eaten(move t));
+        let r = maybe(match move o { Some(f) => f, None => panic("no") }, i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "a field, some ways" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let r = maybe(Holds { f: move || eaten(move t), name: text(2) }.f, i % 2 == 0);
+        expect r == (if i % 2 == 0 { 20 } else { 3 })
+    }
+}
+
+test "two of them" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        let u = text(i);
+        let r = maybe(same(move || eaten(move t)), i % 2 == 0) +
+            maybe(same(move || eaten(move u)), i % 2 == 1);
+        expect r == 23
+    }
+}
+
+test "direct" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = (move || eaten(move t) + q.len)();
+        expect r == 40
+    }
+}
+
+test "named" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let f = move || eaten(move t) + q.len;
+        let r = f();
+        expect r == 40
+    }
+}
+
+test "not named" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(move || eaten(move t) + q.len)();
+        expect r == 40
+    }
+}
+
+test "not named, no move" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(|| eaten(move t) + { let v = move q; v.len })();
+        expect r == 40
+    }
+}
+
+test "gives text, direct" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = (move || (move t, q.len))();
+        expect r.1 == 20
+    }
+}
+
+test "gives text, not named" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(move || (move t, q.len))();
+        expect r.1 == 20
+    }
+}
+
+test "gives an own text, not named" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(move || text(eaten(move t) + q.len))();
+        expect r.len == 21
+    }
+}
+
+test "to a once fn" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = once(same(move || eaten(move t) + q.len));
+        expect r == 40
+    }
+}
+
+test "leaves" { provide Alloc = Heap {}; for i in 0..4usize { _ = leaves(i) } }
+test "leaves seen" { provide Alloc = Heap {}; for i in 0..4usize { _ = leaves_seen(i) } }
+test "block" { provide Alloc = Heap {}; for i in 0..4usize { _ = block(i) } }
+test "handed" { provide Alloc = Heap {}; for i in 0..4usize { _ = handed(i) } }
+
+test "breaks" {
+    provide Alloc = Heap {};
+    for i in 0..4usize {
+        let t = text(i);
+        _ = same(move |n: usize| eaten(move t) + n)(if i % 2 == 0 { continue } else { 3 })
+    }
+}
+
+test "shared" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let r = eaten(gives(same(|| same(move t))));
+    expect r == 20
+}
+
+test "shared, bound" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let s = gives(same(|| same(move t)));
+    expect s.len == 20
+}
+
+test "shared, not through same" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let r = eaten(gives(|| same(move t)));
+    expect r == 20
+}
+
+test "shared, number" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let r = gives(same(|| eaten(move t)));
+    expect r == 20
+}
+
+test "heap" {
+    provide Alloc = Heap {};
+    let t = text(7);
+    let r = eaten(gives(same(|| same(move t))));
+    expect r == 20
+}
+
+test "new text" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let r = eaten(gives(same(|| text(eaten(move t)))));
+    expect r == 21
+}
+
+test "called" {
+    provide Alloc = SharedHeap {};
+    let t = text(7);
+    let r = eaten(same(|| same(move t))());
+    expect r == 20
+}
+
+test "gives itself, again" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let f = move || same(move t);
+        let r = same(move f)();
+        expect r.len == 20
+    }
+}
+
+test "eats it, gives a number" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let f = move || eaten(move t);
+        let r = same(move f)();
+        expect r == 20
+    }
+}
+
+test "eats it, not named" {
+    provide Alloc = Heap {};
+    for i in 0..3usize { let t = text(i); let r = same(move || eaten(move t))(); expect r == 20 }
+}
+
+test "eats it by a name inside" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = same(move || { let u = move t; u.len })();
+        expect r == 20
+    }
+}
+
+test "eats one of two" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let q = text(i);
+        let r = same(move || { let u = move t; u.len + q.len })();
+        expect r == 40
+    }
+}
+
+test "by a pattern: if is" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        var r = 0usize;
+        if same(Some(move || eaten(move t))) is Some(f) { r = f() };
+        expect r == 20
+    }
+}
+
+test "by a pattern: if is, move" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = if same(Some(move || eaten(move t))) is Some(move f) { f() } else { 0 };
+        expect r == 20
+    }
+}
+
+test "by a pattern: match" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = match same(Some(move || eaten(move t))) { Some(f) => f(), None => 0 };
+        expect r == 20
+    }
+}
+
+test "by a pattern: match, not called" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = match same(Some(move || eaten(move t))) {
+            Some(f) => if one() == 2 { f() } else { 20 },
+            None => 0
+        };
+        expect r == 20
+    }
+}
+
+test "by a pattern: match of a struct" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = match same(Holds { f: move || eaten(move t), name: text(2) }) {
+            Holds { f, name } => f() + name.len
+        };
+        expect r == 40
+    }
+}
+
+test "by a pattern: match of an own enum" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = match same(Has.It(move || eaten(move t))) { Has.It(f) => once(f), Has.Not => 0 };
+        expect r == 20
+    }
+}
+
+test "by a pattern: let of a pair" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let (f, s) = same((move || eaten(move t), text(2)));
+        let r = f() + s.len;
+        expect r == 40
+    }
+}
+
+test "by a pattern: let of a pair, one unused" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let (f, _) = same((move || eaten(move t), text(2)));
+        let r = f();
+        expect r == 20
+    }
+}
+
+test "by a pattern: let of a struct" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let Holds { f, name } = same(Holds { f: move || eaten(move t), name: text(2) });
+        let r = f() + name.len;
+        expect r == 40
+    }
+}
+
+test "by a pattern: let else" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let Some(f) = same(Some(move || eaten(move t))) else { panic("no") };
+        let r = f();
+        expect r == 20
+    }
+}
+
+test "by a pattern: popped" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        var l: Vec<_> = [move || eaten(move t)];
+        var r = 0usize;
+        if l.pop() is Some(f) { r = f() };
+        expect r == 20
+    }
+}
+
+test "by a pattern: for of a list" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let l: Vec<_> = [move || eaten(move t)];
+        var r = 0usize;
+        for f in move l { r += f() };
+        expect r == 20
+    }
+}
+
+test "by a pattern: an option unwrapped" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = Some(move || eaten(move t)).unwrap()();
+        expect r == 20
+    }
+}
+
+test "by a pattern: an option taken" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        var o = Some(move || eaten(move t));
+        var r = 0usize;
+        if o.take() is Some(f) { r = f() };
+        expect r == 20
+    }
+}
+
+test "by a pattern: a loop breaks with it" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = (loop { break same(move || eaten(move t)) })();
+        expect r == 20
+    }
+}
+
+test "by a pattern: a result" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        let r = (same(Some(move || eaten(move t))) else { panic("no") })();
+        expect r == 20
+    }
+}
+
+test "by a pattern: a part of a var" {
+    provide Alloc = Heap {};
+    for i in 0..3usize {
+        let t = text(i);
+        var h = same(Holds { f: move || eaten(move t), name: text(2) });
+        h.name = text(5);
+        let r = (h.f)() + h.name.len;
+        expect r == 40
+    }
+}

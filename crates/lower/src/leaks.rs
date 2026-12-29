@@ -225,7 +225,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn is_held(&mut self, e: ExprId, l: Lay) -> bool {
         let info = self.frames[self.fr].info;
         let ends_with_the_heap = self.loose_whole(e).is_some_and(|until| !self.lasts_less(until));
-        (ends_with_the_heap || info.held.values().any(|h| h.iter().any(|h| h.value == e))) && self.is_ours(e, l)
+        (ends_with_the_heap || self.uses_itself_up(l).is_some() || info.held.values().any(|h| h.iter().any(|h| h.value == e))) && self.is_ours(e, l)
     }
     fn only_shows(&mut self, e: ExprId, depth: u32) -> bool {
         match self.kind(e) {

@@ -1427,6 +1427,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, "this value", ty));
             }
             Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay, false, None)),
+            Action::DisposeHeld(b) => self.marked(Mark::LetsGo, |s| s.let_go_of(b)),
+            Action::DisposeSeen(b) => self.marked(Mark::LetsGo, |s| s.dispose_what_it_only_sees(b.place, b.lay)),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) if self.frames[self.fr].info.rests.contains(l.0 as usize) => self.marked(Mark::LetsGo, |s| s.drop_rest(l)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {

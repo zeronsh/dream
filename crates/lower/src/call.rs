@@ -72,6 +72,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     None => self.freeing(def, targs, args),
                 };
                 let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
+                self.handed_by = Some(e);
                 self.tell_items_left(e, def, targs, args);
                 let r = self.beside(of, |s| s.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail));
                 self.note_whose_items(def, args, r);
@@ -84,6 +85,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => {
                         let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, d, a) };
+                        self.handed_by = Some(e);
                         let r = self.call_fn(callee, d, a, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                         self.tell_made_without_an_owner(e, d);
                         r
@@ -116,13 +118,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let ExprKind::Local(l) = self.kind(v) {
                     self.note_taken(l, v);
                 }
+                self.hold_what_is_used_up(e, v, p.clone(), vl);
                 let ops = self.arguments(callee, args);
+                self.leave_what_is_used_up(e, loose);
                 self.jumping = jumps;
                 let r = self.call_value(Some(e), p, vl, ops, l, dst, on_fail);
                 if l.ty == Ty::UNIT && matches!(r, Place::Val(_)) && !self.b.dead() { Self::unit() } else { r }
             }
         };
         self.lent.truncate(lent);
+        self.handed_by = None;
         self.give_back_loose(e, loose, r, l, dst)
     }
     fn changed_in_place(&mut self, e: ExprId, def: DefId, targs: Tys, args: &[Arg], l: Lay) -> Option<Place> {
@@ -214,6 +219,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn arguments(&mut self, callee: Callee, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
         let loose = self.loose.len();
+        let call = self.handed_by.take();
         let mut late = vec![];
         order::arguments(args, &mut |i, _, x| {
             let taken_late = self.is_taken_after(x, &args[i + 1..]);
@@ -259,9 +265,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if i + 1 < args.len() && !is_watched && (o.mode != Mode::Move || self.takes_by_its_body(x)) {
                 self.hold_closure_in_hand(x, o.place);
             }
+            if let Some(call) = call.filter(|_| o.mode == Mode::Read) {
+                self.hold_what_is_used_up(call, x, o.place.clone(), o.lay);
+            }
             ops.push(o)
         });
         self.let_go(loose);
+        if let Some(call) = call {
+            self.leave_what_is_used_up(call, loose);
+        }
         for (x, id, i) in late {
             if self.b.dead() {
                 break;

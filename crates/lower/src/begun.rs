@@ -1,4 +1,4 @@
-use crate::scan::children;
+use crate::scan::{children, root_local};
 use dream_base::Symbol;
 use dream_thir::order::stmt_children;
 use dream_thir::*;
@@ -74,10 +74,10 @@ pub fn calls_of_a_name(p: &Program, b: &Body, d: DefId, may_leave_unrun: &dyn Fn
         for (i, a) in b.args[args].iter().enumerate().filter(|(_, a)| a.mode == Mode::Read && a.value.is_some()) {
             if let TyKind::Closure(of, id, _) = b.exprs[a.value].ty.kind()
                 && of == d
-                && matches!(b.exprs[a.value].kind, ExprKind::Local(_) | ExprKind::Field(..))
+                && !matches!(b.exprs[a.value].kind, ExprKind::Closure(_))
                 && b.closures[ClosureId(id)].given.is_empty()
                 && stands_for(p, callee, i).is_some()
-                && may_leave_unrun(callee, i)
+                && (matches!(b.exprs[a.value].kind, ExprKind::Field(..)) && root_local(b, a.value).is_none() || may_leave_unrun(callee, i))
             {
                 found.push((e, i, ClosureId(id)));
             }

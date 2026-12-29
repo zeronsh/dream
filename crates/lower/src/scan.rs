@@ -788,6 +788,7 @@ impl Scan<'_> {
         for a in args {
             match a.mode {
                 Mode::Mut => {}
+                _ if self.is_used_up_by(a) => {}
                 _ if only_shows(b, a) => self.loosen(a.value, until),
                 _ => self.loosen_below(a.value, until),
             }
@@ -1026,6 +1027,17 @@ impl Scan<'_> {
         let named = b.exprs.raw.iter().filter(|x| matches!(x.kind, ExprKind::Local(l) if l == local)).count();
         sub.is_none() && called == named && !b.closures.iter().any(|x| x.captures.iter().any(|q| q.local == local))
     }
+    fn gives_back_by_itself(&self, callee: Ty) -> bool {
+        match callee.erase_views().kind() {
+            TyKind::Fn(f) => f.kind == FnKind::Once,
+            TyKind::Closure(_, id, _) => self.info.emptied_closures.contains(id as usize),
+            _ => false,
+        }
+    }
+    fn is_used_up_by(&self, a: &Arg) -> bool {
+        let x = below_coercions(self.b, a.value);
+        !matches!(self.b.exprs[x].kind, ExprKind::Closure(_)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Closure(..)) && self.gives_back_by_itself(self.b.exprs[x].ty)
+    }
     fn may_go_away(&self, c: ClosureId) -> bool {
         let b = self.b;
         let is_it = |t: Ty| matches!(t.kind(), TyKind::Closure(_, id, _) if id == c.0);
@@ -1122,7 +1134,9 @@ impl Scan<'_> {
                 }
                 ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => {
                     for a in &b.args[args] {
-                        self.loosen(a.value, Until::EndOf(by));
+                        if a.mode == Mode::Move || !self.is_used_up_by(a) {
+                            self.loosen(a.value, Until::EndOf(by));
+                        }
                         self.views(a.value, by);
                     }
                     return;
@@ -1193,7 +1207,13 @@ impl Scan<'_> {
         match b.exprs[x].kind {
             ExprKind::Slice { base, .. } | ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.loosen(base, until),
             ExprKind::Array(_) | ExprKind::VecLit(_) | ExprKind::Tuple(_) | ExprKind::Adt { .. } => self.shown_within(x).into_iter().for_each(|x| self.loosen(x, until)),
-            ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
+            ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => {
+                for a in &b.args[args] {
+                    if a.mode == Mode::Move || !self.is_used_up_by(a) {
+                        self.loosen(a.value, until);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1576,18 +1596,21 @@ impl Scan<'_> {
                 let only_lent = reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty);
                 if only_lent {
                     for a in args.iter().filter(|a| a.mode != Mode::Mut) {
+                        if self.is_used_up_by(a) {
+                            continue;
+                        }
                         if only_shows(self.b, a) { self.loosen(a.value, Until::After(e)) } else { self.loosen_below(a.value, Until::After(e)) }
                     }
                 } else {
                     let apart = self.lends_others(callee, args, fails);
                     for (i, a) in args.iter().enumerate().filter(|(_, a)| only_shows(self.b, a)) {
-                        if i < 32 && apart >> i & 1 != 0 || self.is_only_lent(callee, a) {
+                        if !self.is_used_up_by(a) && (i < 32 && apart >> i & 1 != 0 || self.is_only_lent(callee, a)) {
                             self.loosen(a.value, Until::After(e));
                         }
                     }
                 }
                 if let Callee::Value(f) = callee
-                    && !matches!(b.exprs[f].ty.erase_views().kind(), TyKind::Fn(f) if f.kind == FnKind::Once)
+                    && !self.gives_back_by_itself(b.exprs[f].ty)
                     && self.lends_nothing(b.exprs[e].ty, false)
                     && self.lends_nothing(fails, false)
                 {

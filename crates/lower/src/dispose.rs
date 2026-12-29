@@ -681,6 +681,53 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             None => self.loosen(Until::Used, Action::TellKept { e, ty: lay.ty }),
         }
     }
+    pub fn uses_itself_up(&self, lay: Lay) -> Option<ClosureId> {
+        let TyKind::Closure(d, id, _) = lay.ty.kind() else { return None };
+        Some(ClosureId(id)).filter(|_| d == self.frames[self.fr].def && self.frames[self.fr].info.emptied_closures.contains(id as usize))
+    }
+    pub fn hold_what_is_used_up(&mut self, call: ExprId, e: ExprId, place: Place, lay: Lay) {
+        if self.b.dead() || matches!(self.kind(e), ExprKind::Closure(_)) || self.is_place(e) || self.uses_itself_up(lay).is_none() || !self.cx.owns_in_place(lay.ty) || !self.is_ours(e, lay) {
+            return;
+        }
+        self.loosen(Until::After(call), Action::DisposeHeld(Bind { place, lay }));
+    }
+    pub fn leave_what_is_used_up(&mut self, call: ExprId, from: usize) {
+        for k in (from..self.loose.len()).rev() {
+            let Action::DisposeHeld(b) = self.loose[k].action else { continue };
+            if self.loose[k].until != Until::After(call) || self.loose[k].frame != self.fr {
+                continue;
+            }
+            let Some(id) = self.uses_itself_up(b.lay) else { continue };
+            if self.shows_nobody_what_it_took(id) {
+                self.loose[k].action = Action::DisposeSeen(b);
+            } else {
+                self.loose.remove(k);
+            }
+        }
+    }
+    pub fn dispose_what_it_only_sees(&mut self, place: Place, lay: Lay) {
+        let Some(id) = self.uses_itself_up(lay) else { return };
+        let homes = [self.homes_here(), self.cx.homes(self.frames[self.fr].def)];
+        let b = self.body();
+        let taken = crate::refill::taken_by(self.cx.p, b, &self.frames[self.fr].info.emptied_closures, id);
+        for (c, k) in b.closures[id].captures.iter().zip(0..) {
+            let is_given_back = || homes.iter().any(|h| h.as_ref().as_ref().is_none_or(|h| h.over_with(id).any(|x| x.0 == c.local)));
+            if c.mode == Mode::Move && !c.ghost && !b.locals[c.local].mutable && !taken.contains(c.local.0 as usize) && !is_given_back() {
+                match place {
+                    Place::Known(of) => self.let_go_of_a_captured(of, c.local),
+                    _ => self.dispose_capture(place.clone(), lay, k),
+                }
+            }
+        }
+    }
+    fn let_go_of_a_captured(&mut self, of: u32, l: LocalId) {
+        let Known::Closure { frame, .. } = self.known[of as usize] else { return };
+        let here = self.fr;
+        self.go(frame);
+        let b = self.bind_of(l);
+        self.go(here);
+        self.let_go_of(b);
+    }
     pub fn hold_moved_closure(&mut self, e: ExprId, place: Place, lay: Lay) {
         let Place::Known(k) = place else { return };
         let Known::Closure { frame, id, .. } = self.known[k as usize] else { return };
