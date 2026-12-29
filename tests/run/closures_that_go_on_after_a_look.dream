@@ -1,0 +1,137 @@
+use std.alloc.Heap
+use std.task.TaskIo
+
+struct Sure<T> { f: move fn() -> T }
+
+fn sure<T>(move f: move fn() -> T) -> Sure<T> { Sure { move f } }
+fn owned<T>(move f: move fn() -> T) -> T { f() }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn seen(r: str) -> bool
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################ {i}") }
+    all.len == 12 && r == "a text of its own: 7"
+}
+
+fn handed_on() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    _ = owned(move f)
+    seen(z)
+}
+
+fn handed_on_on_a_way(n: usize) -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    if n > 0 { _ = owned(move f) }
+    seen(z)
+}
+
+fn named_again() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    { let h: move fn() -> str = move f }
+    seen(z)
+}
+
+fn in_an_option() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || Some(t[..])
+    let z = f() else { "none" }
+    _ = owned(move f)
+    seen(z)
+}
+
+fn in_another() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let ok = {
+        let g = move || t[..]
+        let r = { let f = move || g(); f() }
+        seen(r)
+    }
+    ok
+}
+
+fn in_another_beside_a_text() -> bool
+    needs Alloc
+{
+    let (t, q) = (text(7), text(8))
+    let f = move || t[..]
+    let g = move || (f(), q[..])
+    let r = g()
+    seen(r.0) && r.1.len == 20
+}
+
+fn in_a_block_of_another() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    { let g = move || f().len; _ = g() }
+    seen(z)
+}
+
+fn its_holder_moves() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let j = sure(move || t[..])
+    let z = (j.f)()
+    { let k = move j }
+    seen(z)
+}
+
+fn out_of_its_holder() -> bool
+    needs Alloc
+{
+    let t = text(7)
+    let j = sure(move || t[..])
+    let z = (j.f)()
+    _ = owned(move j.f)
+    seen(z)
+}
+
+fn in_a_task() -> bool
+    needs Alloc
+{
+    provide Io = TaskIo.new()
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    let n = Io.wait(Io.spawn(move || f().len))
+    n == 20 && seen(z)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("handed on: {handed_on()} {handed_on_on_a_way(0)} {handed_on_on_a_way(1)}")
+    Out.println("named again: {named_again()}")
+    Out.println("in an option: {in_an_option()}")
+    Out.println("in another: {in_another()} {in_another_beside_a_text()} {in_a_block_of_another()}")
+    Out.println("its holder: {its_holder_moves()} {out_of_its_holder()}")
+    Out.println("in a task: {in_a_task()}")
+}

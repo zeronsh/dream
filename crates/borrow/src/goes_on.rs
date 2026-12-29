@@ -108,6 +108,10 @@ impl<'a> Uses<'a> {
             _ => _ = self.holders.insert(e, by.clone()),
         }
     }
+    fn is_used_beside(&self, l: LocalId, body: ExprId) -> bool {
+        let all = self.b.exprs.raw.iter().filter(|x| matches!(x.kind, ExprKind::Local(x) if x == l)).count();
+        all > uses_below(self.b, body, l)
+    }
     fn stays_here(&self, e: ExprId, all: &[Vec<LocalId>], shown: &[LocalId], open: &mut Vec<LocalId>) -> bool {
         let lasts = |beside: &Beside| shown.iter().all(|l| beside.contains(l));
         if self.fine.contains(&e) {
@@ -121,8 +125,15 @@ impl<'a> Uses<'a> {
         open.push(h.local);
         let shows_it = |c: usize| h.is_boxed || self.b.closures.raw[c].kind == FnKind::Once && all[c].contains(&h.local);
         let is_taken = self.b.closures.raw.iter().enumerate().any(|(i, c)| shows_it(i) && c.captures.iter().any(|q| q.local == h.local && !q.ghost && (c.moves || q.mode != Mode::Read)));
-        !is_taken && self.b.exprs.raw.iter().enumerate().all(|(e, x)| !matches!(x.kind, ExprKind::Local(l) if l == h.local) || self.stays_here(ExprId(e as u32), all, shown, open))
+        let goes_with_another = self.b.closures.raw.iter().any(|c| c.captures.iter().any(|q| q.local == h.local && !q.ghost && (c.moves || q.mode == Mode::Move)) && self.is_used_beside(h.local, c.body));
+        !is_taken && !goes_with_another && self.b.exprs.raw.iter().enumerate().all(|(e, x)| !matches!(x.kind, ExprKind::Local(l) if l == h.local) || self.stays_here(ExprId(e as u32), all, shown, open))
     }
+}
+
+fn uses_below(b: &Body, e: ExprId, l: LocalId) -> usize {
+    let mut n = matches!(b.exprs[e].kind, ExprKind::Local(x) if x == l) as usize;
+    order::children(b, e, &mut |x| n += uses_below(b, x, l));
+    n
 }
 
 fn place_of(b: &Body, mut e: ExprId) -> ExprId {
