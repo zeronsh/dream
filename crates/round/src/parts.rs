@@ -181,6 +181,15 @@ pub fn parts(programs: &[Program], times: &Times) -> Vec<Part> {
     parts
 }
 
+pub fn is_a_name(name: &str, parts: &[Part]) -> Result<(), String> {
+    if parts.iter().any(|p| p.name.contains(name)) {
+        return Ok(());
+    }
+    let have: Vec<&str> = parts.iter().filter(|p| p.tests.iter().any(|t| t.contains(name))).map(|p| &*p.name).collect();
+    let hint = if have.is_empty() { "nor has a test".to_owned() } else { format!("it is in tests of {}", have.join(", ")) };
+    Err(format!("no part has {name} in its name; {hint}"))
+}
+
 pub fn of_machine(parts: Vec<Part>, first: usize, last: usize, of: usize) -> Vec<Part> {
     let mut given = vec![0.0f64; of];
     parts.into_iter().filter(|p| {
@@ -239,6 +248,15 @@ mod tests {
         }
         let longest = parts.iter().find(|p| p.tests.contains(&"t3".to_owned())).unwrap();
         assert_eq!((longest.tests.len(), &*longest.name), (1, "k.long/t3"));
+    }
+
+    #[test]
+    fn a_name_that_no_part_has_is_an_error() {
+        let parts = some_parts();
+        assert_eq!(is_a_name("k.long", &parts), Ok(()));
+        assert_eq!(is_a_name("t3", &parts), Ok(()));
+        assert_eq!(is_a_name("other", &parts), Err("no part has other in its name; nor has a test".into()));
+        assert_eq!(is_a_name("t3", &cut(&program("k.short"), vec!["t3".into()], &Times::default())), Err("no part has t3 in its name; it is in tests of k.short".into()));
     }
 
     #[test]

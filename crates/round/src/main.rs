@@ -165,6 +165,9 @@ fn round(w: Wanted) -> Result<bool, String> {
     let count = all.len();
     let names_of = |parts: &[Part]| parts.iter().flat_map(|p| p.tests.iter().map(|t| (p.program.name.clone(), t.clone()))).collect::<Vec<_>>();
     let mut here = names_of(&all);
+    if reach.is_none() {
+        w.names.iter().try_for_each(|n| parts::is_a_name(n, &all))?;
+    }
     if let Some((first, last, of)) = w.machine {
         let listed: String = all.iter().flat_map(|p| [&*p.name, "\n"]).collect();
         let list = dream_base::content::hex(&dream_base::sha256::sha256(listed.as_bytes()));
