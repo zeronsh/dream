@@ -57,7 +57,7 @@ impl Check {
         self.asked.as_ref().is_none_or(|a| a.contains(pass))
     }
 
-    fn followed(&self, c: &Case, opts: &Opts, change: &dyn Fn(&mut Module, &Opts)) -> Result<(), String> {
+    fn followed(&self, source: Source, c: &Case, opts: &Opts, change: &dyn Fn(&mut Module, &Opts)) -> Result<(), String> {
         let after_trap = if opts.traps_return { AfterTrap::MemoryIsSeen } else { AfterTrap::NobodyLooks };
         let step = |m: &Module, id: FuncId, pass: &str, before: &Function, after: &Function| {
             if !self.is_asked(pass) {
@@ -66,16 +66,16 @@ impl Check {
             let [old, new] = [before, after].map(|f| {
                 let mut m = m.clone();
                 m.bodies[id] = Some(f.clone());
-                run(&m, c.entry, &c.mem, FUZZ_LIMITS)
+                m
             });
             *self.counts.lock().unwrap().entry(pass.to_owned()).or_default() += 1;
-            refines_for(after_trap, &old, &new)
+            source.compare_for(after_trap, &run(&old, c.entry, &c.mem, FUZZ_LIMITS), &new, c)
         };
         let opts = Opts { verify: true, validate: Some(&step), small: opts.small, traps_return: opts.traps_return, cpu: opts.cpu, ..Opts::from_env() };
         let mut after = c.module.clone();
         guarded("a pass", || change(&mut after, &opts))?;
-        let [old, new] = [&c.module, &after].map(|m| run(m, c.entry, &c.mem, FUZZ_LIMITS));
-        refines_for(after_trap, &old, &new).map_err(|e| format!("the whole program: {e}"))
+        let old = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+        source.compare_for(after_trap, &old, &after, c).map_err(|e| format!("the whole program: {e}"))
     }
 
     fn every_way(&self, source: Source, c: &Case) -> Result<(), String> {
@@ -84,17 +84,17 @@ impl Check {
         }
         *self.counts.lock().unwrap().entry("programs".into()).or_default() += 1;
         for (small, traps_return) in [(false, false), (true, true)] {
-            self.followed(c, &Opts { small, traps_return, ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
+            self.followed(source, c, &Opts { small, traps_return, ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
         }
         let narrow = Case { module: narrowed(c.module.clone()), ..c.clone() };
         if source.expected(&narrow).is_ok() {
-            self.followed(&narrow, &Opts { cpu: Cpu::named("wasm").unwrap(), ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
+            self.followed(source, &narrow, &Opts { cpu: Cpu::named("wasm").unwrap(), ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
         }
         let mut tidied = c.clone();
         optimize_with(&mut tidied.module, &Opts { verify: true, ..Opts::default() }, &self.tidy);
         for pass in pipeline::ALL.iter().filter(|p| self.is_asked(p.name)) {
             for c in [c, &tidied] {
-                self.followed(c, &Opts::from_env(), &|m, opts| drop(optimize_with(m, opts, &[*pass, *pass])))?;
+                self.followed(source, c, &Opts::from_env(), &|m, opts| drop(optimize_with(m, opts, &[*pass, *pass])))?;
             }
         }
         Ok(())

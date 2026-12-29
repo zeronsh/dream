@@ -16,6 +16,11 @@ pub enum Most {
     Sum(Vec<Most>),
     Product(Box<Most>, Box<Most>),
 }
+impl Most {
+    pub fn fits_always(&self) -> bool {
+        matches!(self, Most::Number(_) | Most::Widened(_))
+    }
+}
 
 pub fn checked_word(f: &Function, op: Inst) -> Option<Value> {
     let Inst::Check(c, TrapCode::Overflow) = op else { return None };

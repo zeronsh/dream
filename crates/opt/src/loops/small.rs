@@ -262,7 +262,7 @@ fn believe(f: &mut Function, w: &World) {
 }
 
 fn enter(f: &mut Function, n: &Nest, w: &World) {
-    if w.small.is_empty() && w.lengths.is_empty() && w.bounds.iter().all(|m| matches!(m, Most::Number(_))) {
+    if w.small.is_empty() && w.lengths.is_empty() && w.bounds.iter().all(Most::fits_always) {
         return believe(f, w);
     }
     let shape = n.shape[w.l].clone().unwrap();
