@@ -12,13 +12,15 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::OnceLock;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const NO_CONTROL: i32 = if cfg!(target_os = "linux") { 0o400 } else { 0x20000 };
 const NOT_INHERITED: i32 = if cfg!(target_os = "linux") { 0o2000000 } else { 0 };
 const SET_SIZE: std::ffi::c_ulong = if cfg!(target_os = "linux") { 0x5414 } else { 0x8008_7467 };
 const TAKE_CONTROL: std::ffi::c_ulong = if cfg!(target_os = "linux") { 0x540e } else { 0x2000_7461 };
+const GET_SIZE: std::ffi::c_ulong = if cfg!(target_os = "linux") { 0x5413 } else { 0x4008_7468 };
 const INTERRUPT: &[u8] = b"\x03";
 
 unsafe extern "C" {
@@ -108,12 +110,22 @@ impl Seen {
     }
 }
 
-fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(&Child, &str) -> Option<&'static [u8]>) -> Seen {
+fn terminal() -> (File, File) {
+    static NAMES_LIE_IN_ONE_PLACE: Mutex<()> = Mutex::new(());
     let master = posix_openpt(2 | NO_CONTROL | NOT_INHERITED);
     assert!(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a terminal");
-    let name = unsafe { CStr::from_ptr(ptsname(master)) }.to_str().unwrap().to_owned();
-    let mut master = unsafe { File::from_raw_fd(master) };
+    let name = {
+        let _alone = NAMES_LIE_IN_ONE_PLACE.lock().unwrap();
+        unsafe { CStr::from_ptr(ptsname(master)) }.to_str().unwrap().to_owned()
+    };
     let slave = File::options().read(true).write(true).custom_flags(NO_CONTROL).open(name).unwrap();
+    (unsafe { File::from_raw_fd(master) }, slave)
+}
+
+fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(&Child, &str) -> Option<&'static [u8]>) -> Seen {
+    const LOOKS_EVERY: Duration = Duration::from_millis(100);
+    const LONGEST_REST_AFTER_ITS_END: Duration = Duration::from_secs(5);
+    let (mut master, slave) = terminal();
     let size = [30u16, columns, 0, 0];
     assert_eq!(unsafe { ioctl(slave.as_raw_fd(), SET_SIZE, size.as_ptr()) }, 0);
     if !command.get_envs().any(|e| e.0 == "TERM") {
@@ -140,13 +152,31 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
             text
         })
     });
-    let (mut pieces, mut all, mut buffer) = (vec![], String::new(), [0; 4096]);
-    while let Ok(n) = master.read(&mut buffer)
-        && n > 0
-    {
-        let piece = String::from_utf8_lossy(&buffer[..n]).into_owned();
+    let (tell, told) = channel();
+    let mut reader = master.try_clone().unwrap();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while let Ok(n) = reader.read(&mut buffer)
+            && n > 0
+            && tell.send((start.elapsed(), String::from_utf8_lossy(&buffer[..n]).into_owned())).is_ok()
+        {}
+    });
+    let (mut pieces, mut all, mut rested) = (vec![], String::new(), Duration::ZERO);
+    loop {
+        let (at, piece) = match told.recv_timeout(LOOKS_EVERY) {
+            Ok(piece) => piece,
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                rested = if child.try_wait().unwrap().is_some() { rested + LOOKS_EVERY } else { Duration::ZERO };
+                if rested > LONGEST_REST_AFTER_ITS_END {
+                    break;
+                }
+                continue;
+            }
+        };
+        rested = Duration::ZERO;
         all += &piece;
-        pieces.push((start.elapsed(), piece));
+        pieces.push((at, piece));
         if let Some(keys) = answer(&child, &all) {
             master.write_all(keys).unwrap();
         }
@@ -202,6 +232,36 @@ fn after_a_word<'a>(line: &'a str, word: &str) -> Option<(usize, usize, &'a str)
     let (counts, rest) = line.strip_prefix(word)?.trim_start().split_once(' ')?;
     let (done, all) = counts.split_once('/')?;
     Some((done.parse().ok()?, all.parse().ok()?, rest))
+}
+
+#[test]
+fn terminals_that_are_made_at_once_are_not_mixed_up() {
+    let wrong: usize = std::thread::scope(|threads| {
+        let all: Vec<_> = (0..64u16).map(|k| threads.spawn(move || (0..40u16).filter(|i| !leads_to_its_own(1 + k * 40 + i)).count())).collect();
+        all.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert_eq!(wrong, 0, "terminals that lead to another one");
+}
+
+fn leads_to_its_own(columns: u16) -> bool {
+    let (master, slave) = terminal();
+    let (size, mut seen) = ([30u16, columns, 0, 0], [0u16; 4]);
+    assert_eq!(unsafe { (ioctl(master.as_raw_fd(), SET_SIZE, size.as_ptr()), ioctl(slave.as_raw_fd(), GET_SIZE, seen.as_mut_ptr())) }, (0, 0));
+    seen == size
+}
+
+#[test]
+fn a_terminal_that_stays_open_after_its_program_is_not_waited_for() {
+    let mut held = None;
+    let mut says_its_terminal = Command::new("sh");
+    says_its_terminal.args(["-c", "tty; read line; echo end"]);
+    let seen = on_a_terminal(&mut says_its_terminal, 80, true, |_, all| {
+        let name = all.lines().next().filter(|_| held.is_none() && all.contains('\n'))?;
+        held = Some(File::options().read(true).write(true).custom_flags(NO_CONTROL).open(name).unwrap());
+        Some(b"on\n")
+    });
+    assert!(held.is_some() && seen.status.success() && seen.all().ends_with("end\r\n"), "{:?}", seen.all());
+    assert!(seen.took < Duration::from_secs(60), "{:?}", seen.took);
 }
 
 #[test]
