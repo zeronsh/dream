@@ -73,7 +73,20 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
         };
         done[id.0 as usize] = Some(code);
     }
+    let told = follow(m, &done, cpu);
+    assert!(told.wrong.is_empty(), "@{}: {}", m.decls[told.wrong[0].0].name, told.wrong[0].1);
     done
+}
+pub fn follow(m: &Module, code: &[Option<Code>], cpu: &Cpu) -> dream_follow::Told {
+    let halved = (cpu.arch == Arch::X64 && !cpu.has_avx()).then(|| m.halved_to(16));
+    dream_follow::program(halved.as_ref().unwrap_or(m), code, Target::host(), true)
+}
+pub fn varied_code(m: &Module, mixed: bool) -> (Vec<Option<Code>>, &'static Cpu) {
+    let cpu = one_of(asked().collect(), m, mixed as usize);
+    (if mixed { compile_mixed(m, cpu, withheld(m), &|f| is_debug(m, f)) } else { compile_all(m, cpu, withheld(m)) }, cpu)
+}
+fn is_debug(m: &Module, f: FuncId) -> bool {
+    size(m).wrapping_add(f.0).wrapping_mul(0x9e37_79b9) >> 31 == 0
 }
 
 fn size(m: &Module) -> u32 {
@@ -133,8 +146,7 @@ pub fn execute_on(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     run_mixed(cpu, m, f, mem, &|_| false)
 }
 pub fn execute_mixed(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
-    let size = size(m);
-    run_mixed(varied_cpu(m, 3), m, f, mem, &|f| size.wrapping_add(f.0).wrapping_mul(0x9e37_79b9) >> 31 == 0)
+    run_mixed(varied_cpu(m, 3), m, f, mem, &|f| is_debug(m, f))
 }
 pub fn execute_debug(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     run_mixed(Target::host().baseline(), m, f, mem, &|_| true)

@@ -29,6 +29,7 @@ dream-x64 = { path = "crates/x64" }
 dream-asm = { path = "crates/asm" }
 dream-a64 = { path = "crates/a64" }
 dream-rv64 = { path = "crates/rv64" }
+dream-follow = { path = "crates/follow" }
 dream-fast = { path = "crates/fast" }
 dream-codegen = { path = "crates/codegen" }
 dream-link = { path = "crates/link" }

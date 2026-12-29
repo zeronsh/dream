@@ -1,0 +1,160 @@
+#![cfg(target_arch = "x86_64")]
+
+mod common;
+use common::{follow, varied_code};
+use dream_cpu::Cpu;
+use dream_follow::Told;
+use dream_interp::diff::{Campaign, means_the_same_here};
+use dream_ir::Module;
+use dream_obj::Code;
+use dream_x64::{Alu, Reg};
+use dream_x64::decode::{Arg, Op, decode};
+use std::sync::Mutex;
+
+type Test<'a> = &'a (dyn Fn(&Module, &[Option<Code>], &'static Cpu) + Sync);
+
+fn each_code(campaign: Campaign, optimize: bool, test: Test) {
+    campaign.expect_clean(&|c| {
+        if !means_the_same_here(&c.module) {
+            return Ok(());
+        }
+        let mut m = c.module.clone();
+        if optimize {
+            _ = dream_opt::optimize(&mut m, &common::options());
+        }
+        for mixed in [false, true] {
+            let (code, cpu) = varied_code(&m, mixed);
+            let mut m = m.clone();
+            if mixed {
+                m.decls.iter_mut().for_each(|d| d.given.clear());
+            }
+            test(&m, &code, cpu);
+        }
+        Ok(())
+    });
+}
+
+fn setting(name: &str) -> Option<u64> {
+    std::env::var(name).ok().map(|s| s.parse().unwrap())
+}
+
+fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usize; 2]) {
+    let is_usual = setting("FUZZ_FIRST").is_none() && setting("FUZZ_COUNT").is_none() && std::env::var_os("FUZZ_CPU").is_none();
+    for (optimize, undecided) in [(false, undecided[0]), (true, undecided[1])] {
+        let told = Mutex::new(Told::default());
+        each_code(campaign(setting("FUZZ_FIRST").unwrap_or(0), setting("FUZZ_COUNT").unwrap_or(count)), optimize, &|m, code, cpu| {
+            let t = follow(m, code, cpu);
+            let mut told = told.lock().unwrap();
+            told.followed += t.followed;
+            t.not.into_iter().for_each(|(why, ids)| told.not.entry(why).or_default().extend(ids));
+        });
+        let told = told.into_inner().unwrap();
+        let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
+        println!("{} followed, not: {not:?}", told.followed);
+        let found: usize = not.iter().map(|n| n.1).sum();
+        assert!(!is_usual || found == undecided, "{found} functions are left undecided, and {undecided} is written here; the number may only fall: {not:?}");
+    }
+}
+
+#[test]
+fn random_programs() {
+    all_followed(Campaign::new, 1000, [12, 5]);
+}
+#[test]
+fn loop_kernels() {
+    all_followed(Campaign::kernels, 1000, [0, 0]);
+}
+#[test]
+fn edge_cases() {
+    all_followed(Campaign::edges, 1000, [0, 0]);
+}
+#[test]
+fn rings() {
+    all_followed(Campaign::rings, 1000, [0, 0]);
+}
+#[test]
+fn corners() {
+    all_followed(Campaign::corners, 1000, [3, 3]);
+}
+#[test]
+fn guarded_programs() {
+    all_followed(Campaign::guarded, 1000, [0, 0]);
+}
+#[test]
+fn tangled_programs() {
+    all_followed(Campaign::tangles, 400, [1, 0]);
+}
+#[test]
+fn native_programs() {
+    all_followed(Campaign::native, 1000, [0, 4]);
+}
+
+const NOP: u8 = 0x90;
+
+fn left_out(code: &Code, wanted: impl Fn(Op, &[(Arg, u8)]) -> bool) -> Vec<(u32, u32)> {
+    let mut found = vec![];
+    let mut at = 0;
+    while (at as usize) < code.bytes.len() {
+        let Ok(d) = decode(&code.bytes, at) else { break };
+        if wanted(d.op, d.args()) {
+            found.push((at, d.len));
+        }
+        at += d.len;
+    }
+    found
+}
+
+fn found_of(name: &str, at_least_of_1000: usize, damage: &(dyn Fn(&Code) -> Vec<Code> + Sync)) {
+    let seen = Mutex::new((0, 0));
+    for (campaign, optimize) in [(Campaign::new(0, 60), false), (Campaign::rings(0, 60), true), (Campaign::kernels(0, 60), true)] {
+        each_code(campaign, optimize, &|m, code, cpu| {
+            for (k, c) in code.iter().enumerate().filter_map(|(k, c)| Some((k, c.as_ref()?))) {
+                for wrong in damage(c) {
+                    let mut all = code.to_vec();
+                    all[k] = Some(wrong);
+                    let told = follow(m, &all, cpu);
+                    let is_found = !told.wrong.is_empty() || !told.not.is_empty();
+                    let mut seen = seen.lock().unwrap();
+                    *seen = (seen.0 + is_found as usize, seen.1 + 1);
+                }
+            }
+        });
+    }
+    let (found, all) = seen.into_inner().unwrap();
+    println!("{name}: {found} of {all} found");
+    assert!(all > 100, "{name}: only {all} mistakes were made");
+    assert!(found * 1000 >= all * at_least_of_1000, "{name}: {found} of {all} found");
+}
+
+fn without(c: &Code, places: Vec<(u32, u32)>) -> Vec<Code> {
+    let one = |(at, len): (u32, u32)| {
+        let mut c = c.clone();
+        c.bytes[at as usize..(at + len) as usize].fill(NOP);
+        c
+    };
+    places.into_iter().map(one).collect()
+}
+
+#[test]
+fn a_save_or_restore_that_is_missing_is_found() {
+    found_of("a push or pop", 1000, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Push | Op::Pop, [(Arg::R(_), _)])))));
+}
+#[test]
+fn a_stack_that_is_not_given_back_is_found() {
+    found_of("the stack pointer", 1000, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::Add | Alu::Sub), [(Arg::R(Reg::RSP), _), (Arg::I(_), _)])))));
+}
+#[test]
+fn a_changed_register_that_nobody_is_told_of_is_found() {
+    found_of("a register", 830, &|c| {
+        let bits = (0..64).filter(|b| c.clobbers >> b & 1 != 0);
+        bits.map(|b| Code { clobbers: c.clobbers & !(1 << b), ..c.clone() }).collect()
+    });
+}
+#[test]
+fn a_move_that_is_missing_is_found_where_nothing_was_there_before() {
+    found_of("a move", 460, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::R(_), 8), (Arg::R(_), 8)])))));
+}
+#[test]
+fn a_load_from_the_stack_that_is_missing_is_found_where_nothing_was_there_before() {
+    found_of("a load", 360, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::R(_), _), (Arg::M(m), _)]) if m.base == Some(Reg::RSP)))));
+}

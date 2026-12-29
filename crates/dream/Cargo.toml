@@ -24,6 +24,7 @@ dream-x64.workspace = true
 dream-obj.workspace = true
 dream-fast.workspace = true
 dream-codegen.workspace = true
+dream-follow.workspace = true
 dream-link.workspace = true
 dream-store.workspace = true
 dream-package.workspace = true
