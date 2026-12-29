@@ -51,6 +51,17 @@ impl Made<'_, '_> {
                 let k = self.one_of(&[0, 1, 2, 3, 7, 8, 16, -1, i32::MAX as i64, i32::MIN as i64]);
                 self.int(k)
             }
+            1 if self.chance(4) => {
+                let all = self.given.clone();
+                let (x, y) = (self.one_of(&all), self.pool[self.r.below(self.pool.len())]);
+                let cond = self.b.cmp(Cc::Ult, y, x);
+                let [one, other, more] = [(); 3].map(|_| {
+                    let k = self.one_of(&[0, 1, 2, 3, 5, -1, -3, i32::MAX as i64, i32::MIN as i64]);
+                    self.int(k)
+                });
+                let which = self.b.ins(Inst::Select(cond, one, other));
+                self.b.bin(BinOp::Add, which, more)
+            }
             1 | 2 => {
                 let all = self.given.clone();
                 self.one_of(&all)
@@ -802,4 +813,133 @@ b2:
         once.to_string() != each.to_string()
     };
     assert_eq!([of("v5", 64), of("v3", 64), of("v12", 64), of("v5", 32), of("v5", 128)], [true, false, false, false, false]);
+}
+
+fn a_loop_of_sides(asked: &str) -> Module {
+    let text = format!("func @shader(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias, v3: i32) {{
+b0:
+  v4 = load.i32 v0 + 0 align 4
+  v5 = load.i32 v0 + 4 align 4
+  v6 = load.i32 v0 + 8 align 4
+  v7 = iconst.i32 0
+  v8 = iconst.i32 1
+  v9 = add v5, v3
+  v10 = cmp.ult v7, v6
+  br v10, b1(v7, v7), b5(v7)
+b1(v11: i32, v12: i32):
+  v13 = ck.uadd v9, v11
+  v14 = cmp.ult v13, v4
+  check.bounds v14
+  v15 = zext.i64 v13
+  v16 = addr v1 + v15 * 4 + 0
+  v17 = load.i32 v16 + 0 align 4
+  v18 = mul v17, v17
+  v19 = xor v18, v17
+  v20 = mul v19, v18
+  v21 = add v20, v17
+  v22 = cmp.ult v21, v5
+  br v22, b2, b3
+b2:
+  jump b4(v12)
+b3:
+  v23 = mul v21, v18
+  v24 = xor v23, v19
+  v25 = add v24, v12
+  jump b4(v25)
+b4(v26: i32):
+  v27 = add v11, v8
+  v28 = cmp.ult v27, {asked}
+  br v28, b1(v27, v26), b5(v26)
+b5(v29: i32):
+  store v29, v2 + 0 align 4
+  ret
+}}
+");
+    dream_ir::parse::parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"))
+}
+
+#[test]
+fn a_loop_that_is_asked_before_it_begins_is_there_once() {
+    let before = a_loop_of_sides("v6");
+    verify::module(&before).unwrap();
+    let mut after = before.clone();
+    simplified(&mut after);
+    verify::module(&after).unwrap();
+    let f = after.bodies.iter().flatten().next().unwrap();
+    let count = |is: &dyn Fn(&Inst) -> bool| f.blocks.iter().flat_map(|b| &b.insts).filter(|i| is(&f.insts[**i].op)).count();
+    assert_eq!(count(&|op| matches!(op, Inst::Bin(BinOp::Mul, ..))), 3, "{after}");
+    let (mut good, mut bad) = (0, 0);
+    let data: Vec<u32> = (0..32).map(|k: u32| k.wrapping_mul(2654435761) >> 7).collect();
+    for from in [0, 1, 5, 31, 32, 33, u32::MAX - 3, u32::MAX] {
+        for turns in [0, 1, 2, 3, 4, 27, 32, 33, u32::MAX] {
+            for index in 0..4 {
+                let given = [32, from, turns, 0, 0, 0, 0, 0];
+                let ((want, all), (got, own)) = (run(&before, &given, &data, &[index], FUEL), run(&after, &given, &data, &[index], FUEL));
+                match (&want, &got) {
+                    (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) if x == y => bad += 1,
+                    (Outcome::Returned(_), Outcome::Returned(_)) if all == own => good += 1,
+                    _ => panic!("{given:?} at {index}: wants {want:?} gets {got:?}\n{after}"),
+                }
+            }
+        }
+    }
+    assert!(good > 40 && bad > 40, "{good} {bad}");
+}
+
+#[test]
+fn a_loop_whose_end_hangs_on_what_it_works_out_keeps_its_questions() {
+    let mut m = a_loop_of_sides("v26");
+    let before = m.clone();
+    simplified(&mut m);
+    verify::module(&m).unwrap();
+    let data: Vec<u32> = (0..32).collect();
+    for given in [[32, 0, 3, 0, 0, 0, 0, 0], [32, 30, 9, 0, 0, 0, 0, 0], [32, 4, 1, 0, 0, 0, 0, 0]] {
+        let ((want, all), (got, own)) = (run(&before, &given, &data, &[0], FUEL), run(&m, &given, &data, &[0], FUEL));
+        match (&want, &got) {
+            (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => assert_eq!(x, y),
+            _ => assert!(all == own, "{given:?}: wants {want:?} gets {got:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_place_that_is_one_of_two_is_asked_once_for_all_lanes() {
+    let text = "func @shader(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias, v3: i32) {
+b0:
+  v4 = load.i32 v0 + 0 align 4
+  v5 = zext.i64 v3
+  v6 = addr v1 + v5 * 4 + 0
+  v7 = load.i32 v6 + 0 align 4
+  v8 = iconst.i32 9
+  v9 = cmp.ult v7, v8
+  v10 = iconst.i32 1
+  v11 = iconst.i32 2
+  v12 = select v9, v10, v11
+  v13 = add v12, v11
+  v14 = cmp.ult v13, v4
+  check.bounds v14
+  v15 = zext.i64 v13
+  v16 = addr v2 + v15 * 4 + 0
+  store v7, v16 + 0 align 4
+  ret
+}
+";
+    let before = parse::parse_module(text).unwrap();
+    let mut after = before.clone();
+    simplified(&mut after);
+    verify::module(&after).unwrap();
+    let f = after.bodies.iter().flatten().next().unwrap();
+    let asks_all = matches!(f.blocks[Function::ENTRY].term, Term::Br { .. }) && !f.blocks[Function::ENTRY].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Select(..)));
+    assert!(asks_all, "{after}");
+    for many in [0, 3, 4, 5, u32::MAX] {
+        for own in 0..5 {
+            let data = [0, 8, 9, 10, u32::MAX];
+            let given = [many, 0, 0, 0, 0, 0, 0, 0];
+            match (run(&before, &given, &data, &[own], FUEL), run(&after, &given, &data, &[own], FUEL)) {
+                ((Outcome::Trapped(x, _), _), (Outcome::Trapped(y, _), _)) if x == y => {}
+                ((Outcome::Returned(_), all), (Outcome::Returned(_), own)) if all == own => {}
+                (want, got) => panic!("{many} {own}: wants {want:?} gets {got:?}"),
+            }
+        }
+    }
 }

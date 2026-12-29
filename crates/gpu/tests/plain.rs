@@ -165,8 +165,9 @@ fn parts_that_go_round_past_the_last_number_end_at_their_end_as_metal() {
     let parts = common::around::PARTS;
     for (name, text) in programs.iter().filter(|p| !p.0.contains("of places")) {
         let dream_gpu::Code::Text(made) = common::written(text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
-        let turns = &made[made.find("while (true)").unwrap()..];
-        assert_eq!(turns.matches(" + ").count(), if name.ends_with("asked for") { 4 } else { 2 }, "{name}: {made}");
+        let turns = &made[made.rfind("while (true)").unwrap()..];
+        let loops = if name.ends_with("asked for") { 2 } else { 1 };
+        assert_eq!((turns.matches(" + ").count(), made.matches("while (true)").count()), (2, loops), "{name}: {made}");
     }
     let (ran, failed) = failures("around", (programs.len() * parts.len() * 2) as u64, 80, &|seed| {
         let (way, rest) = (if seed % 2 == 0 { Way::Plain } else { Way::Optimized }, seed as usize / 2);

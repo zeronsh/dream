@@ -1,5 +1,5 @@
 use crate::top::holds_at_first;
-use dream_base::{FxHashMap, Span};
+use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::{BinOp, Block, CastOp, Cc, CkOp, Def, Function, Hint, Inst, InstId, Param, Target, Term, Type, Value};
 use dream_opt::clone::Cloner;
@@ -328,6 +328,16 @@ impl Ahead<'_> {
         }
         Some(r)
     }
+    fn one_of_two(&self, v: Value, more: Value) -> Option<[i64; 2]> {
+        let own = match self.e.f.def_inst(v)? {
+            Inst::Select(_, x, y) => [self.known(x)?, self.known(y)?],
+            Inst::Cast(CastOp::Sext, _, x) if self.e.f.ty(x) == Type::B1 => [-1, 0],
+            Inst::Cast(CastOp::Zext, _, x) if self.e.f.ty(x) == Type::B1 => [0, 1],
+            _ => return None,
+        };
+        let more = self.known(more)?;
+        Some(own.map(|k| k.wrapping_add(more)))
+    }
     fn range_of(&mut self, v: Value, signed: bool) -> Option<Range> {
         use BinOp::*;
         let ty = self.e.f.ty(v);
@@ -370,6 +380,10 @@ impl Ahead<'_> {
                 let own = matches!(o, CkOp::SAdd | CkOp::SSub | CkOp::SMul);
                 let r = self.sums(o.wrapping(), x, y, own);
                 self.seen(r, own, signed)
+            }
+            Inst::Bin(Add, x, y) if ty == Type::I32 && let Some([x, y]) = self.one_of_two(x, y) => {
+                let (x, y) = (one(self.int(x)), one(self.int(y)));
+                Some(self.either(x, y, signed))
             }
             Inst::Bin(Add, x, y) if !signed && self.known(y).is_some_and(|k| (i32::MIN as i64..0).contains(&k)) => {
                 let by = self.int(-self.known(y).unwrap());
@@ -822,29 +836,34 @@ fn free_of(f: &mut Function, gone: &[InstId]) {
     }
 }
 
-fn same_for_all(f: &Function, n: &Nest) -> Vec<bool> {
-    let base = |mut p: Value| {
-        while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
-            p = base;
-        }
-        p
-    };
+fn base(f: &Function, mut p: Value) -> Value {
+    while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+        p = base;
+    }
+    p
+}
+
+fn only_read(f: &Function, n: &Nest) -> impl Fn(&Function, Value) -> bool + use<> {
     let mut is_written = vec![false; f.values.len()];
     for b in &n.cfg.rpo {
         for i in &f.blocks[*b].insts {
             if !matches!(f.insts[*i].op, Inst::Load(..) | Inst::Addr { .. } | Inst::Valid(..)) {
-                f.operands(&f.insts[*i].op, |v| if f.ty(v).is_ptr() { is_written[base(v).0 as usize] = true });
+                f.operands(&f.insts[*i].op, |v| if f.ty(v).is_ptr() { is_written[base(f, v).0 as usize] = true });
             }
         }
-        f.term_operands(&f.blocks[*b].term, |v| if f.ty(v).is_ptr() { is_written[base(v).0 as usize] = true });
+        f.term_operands(&f.blocks[*b].term, |v| if f.ty(v).is_ptr() { is_written[base(f, v).0 as usize] = true });
     }
-    let is_given = |p: Value| matches!(f.values[p].def, Def::Param(Function::ENTRY, k) if f.sig.params[k as usize].has(Param::NOALIAS)) && !is_written[p.0 as usize];
+    move |f, p| matches!(f.values[p].def, Def::Param(Function::ENTRY, k) if f.sig.params[k as usize].has(Param::NOALIAS)) && !is_written[p.0 as usize]
+}
+
+fn same_for_all(f: &Function, n: &Nest) -> Vec<bool> {
+    let is_given = only_read(f, n);
     let mut same = vec![false; f.values.len()];
     for b in &n.cfg.rpo {
         for i in &f.blocks[*b].insts {
             let node = &f.insts[*i];
             let is_same = match node.op {
-                Inst::Load(_, p, ..) => is_given(p),
+                Inst::Load(_, p, ..) => is_given(f, p),
                 op if op.is_const() => true,
                 Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) | Inst::Cmp(..) | Inst::Select(..) | Inst::Ck(..) => {
                     let mut all = true;
@@ -1011,6 +1030,98 @@ pub fn ask_before_loops(f: &mut Function, meets: &impl Fn(&Inst) -> bool) {
     }
 }
 
+fn reached(f: &Function, blocks: &[Block], header: Block, from: Block, without: Option<Block>) -> Vec<Block> {
+    let (mut met, mut open) = (vec![], vec![from]);
+    while let Some(b) = open.pop() {
+        f.successors(b, |t| if t.block != header && Some(t.block) != without && blocks.contains(&t.block) && !met.contains(&t.block) {
+            met.push(t.block);
+            open.push(t.block);
+        });
+    }
+    met
+}
+
+fn may_ask_alone(f: &Function, n: &Nest, l: LoopId) -> bool {
+    let blocks = &n.loops.loops[l].blocks;
+    let all = || blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| &f.insts[*i].op);
+    if all().any(|op| op.writes_mem()) {
+        return false;
+    }
+    let is_given = only_read(f, n);
+    let mut open: Vec<Value> = vec![];
+    all().filter(|op| is_asked(op)).for_each(|op| f.operands(op, |v| open.push(v)));
+    let shape = n.shape[l].as_ref().unwrap();
+    let ends: Vec<Block> = shape.exits.iter().map(|e| e.0).chain([shape.latch]).collect();
+    let decides = |b: Block| if let Term::Br { cond, .. } | Term::Switch { val: cond, .. } = f.blocks[b].term { Some(cond) } else { None };
+    let matters = |b: Block| ends.contains(&b) || f.blocks[b].insts.iter().any(|i| is_asked(&f.insts[*i].op));
+    let branches: Vec<(Block, Value, Vec<Block>)> = blocks.iter().filter_map(|b| Some((*b, decides(*b)?, reached(f, blocks, shape.header, *b, None)))).collect();
+    for (b, cond, after) in &branches {
+        let may_be_left_out = |x: Block| x != *b && ends.iter().any(|e| *e != x && (e == b || reached(f, blocks, shape.header, *b, Some(x)).contains(e)));
+        if ends.contains(b) || after.iter().any(|x| matters(*x) && may_be_left_out(*x)) {
+            open.push(*cond);
+        }
+    }
+    let mut met: FxHashSet<Value> = FxHashSet::default();
+    let mut steps = 0;
+    while let Some(v) = open.pop() {
+        if !n.defined_in(l, v) || !met.insert(v) {
+            continue;
+        }
+        match f.values[v].def {
+            Def::Param(b, k) => {
+                n.cfg.preds[b].iter().for_each(|from| f.successors(*from, |t| if t.block == b { open.push(f.vals[t.args][k as usize]) }));
+                if b != shape.header {
+                    open.extend(branches.iter().filter(|(_, _, after)| after.contains(&b)).map(|x| x.1));
+                }
+            }
+            Def::Inst(i, _) => {
+                let op = &f.insts[i].op;
+                if !(op.is_pure() || is_asked(op) || matches!(op, Inst::Load(_, p, ..) if is_given(f, base(f, *p)))) {
+                    return false;
+                }
+                steps += 1;
+                f.operands(op, |v| open.push(v));
+            }
+        }
+    }
+    steps * 2 <= all().count()
+}
+
+fn ask_alone(f: &mut Function, first_new: usize, to: Block) {
+    for b in (first_new..f.blocks.len()).map(|b| Block(b as u32)).filter(|b| *b != to) {
+        f.map_targets(b, |t| if (t.block.0 as usize) < first_new { Target { block: to, args: Default::default() } } else { t });
+    }
+}
+
+fn is_the_same(f: &Function, x: Value, y: Value, deep: usize) -> bool {
+    let (Some(a), Some(b)) = (f.def_inst(x), f.def_inst(y)) else { return x == y };
+    x == y || a == b && a.is_pure() || deep > 0 && match (a, b) {
+        (Inst::Bin(o, a, b), Inst::Bin(p, c, d)) => o == p && f.ty(x) == f.ty(y) && is_the_same(f, a, c, deep - 1) && is_the_same(f, b, d, deep - 1),
+        (Inst::Cmp(o, a, b), Inst::Cmp(p, c, d)) => {
+            let same = |c, d| is_the_same(f, a, c, deep - 1) && is_the_same(f, b, d, deep - 1);
+            o == p && same(c, d) || o == p.swap() && same(d, c)
+        }
+        _ => false,
+    }
+}
+
+fn is_refused(f: &Function, n: &Nest, at: Block, cond: Value) -> bool {
+    const DEEPEST: usize = 6;
+    let mut b = at;
+    while b != Function::ENTRY {
+        if let [from] = n.cfg.preds[b][..]
+            && let Term::Br { cond: own, then, els, .. } = f.blocks[from].term
+            && els.block == b
+            && then.block != b
+            && is_the_same(f, own, cond, DEEPEST)
+        {
+            return true;
+        }
+        b = n.cfg.idom[b];
+    }
+    false
+}
+
 fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>, meets: &impl Fn(&Inst) -> bool) {
     for (l, p) in found {
         let shape = n.shape[l].as_ref().unwrap();
@@ -1027,7 +1138,14 @@ fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan
         }
         if !p.needs.is_empty() {
             let fits = holds_all(f, pre, &p.needs);
-            in_two_versions(f, n, l, fits);
+            if is_refused(f, n, pre, fits) {
+                continue;
+            }
+            let (is_alone, first_new) = (may_ask_alone(f, n, l), f.blocks.len());
+            let fast = in_two_versions(f, n, l, fits);
+            if is_alone {
+                ask_alone(f, first_new, fast);
+            }
         }
         free_of(f, &p.gone);
     }
