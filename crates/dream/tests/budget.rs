@@ -123,9 +123,9 @@ fn compiling_stays_within_its_budget() {
     let mut over = String::new();
     let all = par_map(BUDGETS.len(), 1, |i| build(BUDGETS[i].name));
     for (b, spent) in BUDGETS.iter().zip(all) {
-        let (executed, allowed) = (spent.instructions.map_or("?".into(), |n| (n / 1_000_000).to_string()), b.instructions / 1_000_000);
+        let (executed, allowed) = (spent.instructions.map_or("?".into(), |n| (n / 1_000_000).to_string()), compiler().may_take(b.instructions) / 1_000_000);
         writeln!(table, "{:<16} {:>10} {:>10} {:>10} {:>10} {executed:>11} {allowed:>11}", b.name, spent.visits, b.visits, spent.size, b.size).unwrap();
-        if spent.visits > b.visits || spent.size > b.size || spent.instructions.is_some_and(|n| n > b.instructions) {
+        if spent.visits > b.visits || spent.size > b.size || spent.instructions.is_some_and(|n| n > compiler().may_take(b.instructions)) {
             write!(over, "\n{}\n{}", b.name, spent.passes).unwrap();
         }
     }
@@ -244,9 +244,10 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
     let mut is_over = false;
     for (row, (cold, edited)) in EDITED.iter().zip(measured) {
         let after_an_edit = if in_parts { row.after_an_edit } else { row.with_the_whole_state };
+        let from_nothing = compiler().may_take(row.cold);
         let show = |n: Option<u64>| n.map_or("?".into(), |n| (n / 1000).to_string());
-        writeln!(table, "{:<16} {:<11} {:>10} {:>10} {:>10} {:>10}", row.name, row.mode, show(cold), row.cold, show(edited), after_an_edit).unwrap();
-        is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
+        writeln!(table, "{:<16} {:<11} {:>10} {:>10} {:>10} {:>10}", row.name, row.mode, show(cold), from_nothing, show(edited), after_an_edit).unwrap();
+        is_over |= cold.is_some_and(|n| n > from_nothing * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
     }
     println!("{table}");
     assert!(!is_over, "a build works more than its budget allows; `python3 crates/dreamfuzz/grown.py COMMIT`, with the last commit that was within, names those that made it dearer; make them cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
@@ -303,8 +304,9 @@ fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());
-    println!("{instructions:?} of {ALLOWED}");
-    assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
+    let allowed = compiler().may_take(ALLOWED);
+    println!("{instructions:?} of {allowed}");
+    assert!(instructions.is_none_or(|n| n < allowed), "a check of apps/dgrep takes {instructions:?} instructions, more than {allowed}");
 }
 
 #[test]
@@ -379,8 +381,9 @@ fn invariants_of_what_merely_lies_in_a_value_cost_little() {
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
         instructions
     });
-    println!("{spent:?} of {ALLOWED:?}");
-    assert!(spent.iter().zip(ALLOWED).all(|(n, allowed)| n.is_none_or(|n| n < allowed)), "a function that holds a list within a list takes {spent:?} instructions with one to four fields that have invariants, more than {ALLOWED:?}");
+    let allowed = ALLOWED.map(|n| compiler().may_take(n));
+    println!("{spent:?} of {allowed:?}");
+    assert!(spent.iter().zip(allowed).all(|(n, allowed)| n.is_none_or(|n| n < allowed)), "a function that holds a list within a list takes {spent:?} instructions with one to four fields that have invariants, more than {allowed:?}");
 }
 
 const BITS: &str = "ghost fn member(words: [u64], i: usize) -> bool {
@@ -409,6 +412,10 @@ fn changes_far_inside(depth: usize, fields: usize, changes: &[&str]) -> String {
     format!("{BITS}struct L0 {{\n    n: u64 = 0\n{own}}}\n{around}fn row(mut t: L{depth}, i: usize, j: usize, k: usize) {{\n{body}}}\nfn main() {{}}\n")
 }
 
+fn whole_millions(by_the_processor: u64) -> u64 {
+    compiler().may_take((by_the_processor + 1) * 1_000_000 - 1) / 1_000_000
+}
+
 #[test]
 fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
     const TURNS: [usize; 3] = [1, 4, 8];
@@ -432,9 +439,9 @@ fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
     for ((depth, fields, allowed), spent) in ALLOWED.iter().zip(spent.chunks(TURNS.len())) {
         write!(table, "{:<24}", format!("{depth} deep, {fields} fields")).unwrap();
         for (n, allowed) in spent.iter().zip(allowed) {
-            let n = n.unwrap_or(0) / 1_000_000;
+            let (n, allowed) = (n.unwrap_or(0) / 1_000_000, whole_millions(*allowed));
             write!(table, "{n:>9} /{allowed:>5} ").unwrap();
-            is_over |= n > *allowed;
+            is_over |= n > allowed;
         }
         table += "\n";
     }
@@ -495,7 +502,7 @@ fn many_arms_are_proven_and_every_proof_is_found_again() {
         for (more, allowed) in [&[][..], &["--check-proofs"]].into_iter().zip(allowed) {
             let (done, instructions) = compiler().run(&[&["check", "--no-cache", "-j1"], more, &[source.to_str().unwrap()]].concat());
             assert!(done.status.success(), "{arms} arms\n{}", String::from_utf8_lossy(&done.stderr));
-            let spent = instructions.unwrap_or(0) / 1_000_000;
+            let (spent, allowed) = (instructions.unwrap_or(0) / 1_000_000, whole_millions(allowed));
             write!(table, " {spent:>10} / {allowed:<8}").unwrap();
             is_over |= spent > allowed;
         }
@@ -516,11 +523,12 @@ fn a_function_with_too_much_to_prove_ends_and_says_so() {
     std::fs::write(&source, changes_far_inside(3, 6, &changes).replace("k > 7", "k < 1")).unwrap();
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", source.to_str().unwrap()]);
     let said = String::from_utf8_lossy(&done.stderr);
-    println!("{instructions:?} of {ALLOWED}");
+    let allowed = compiler().may_take(ALLOWED);
+    println!("{instructions:?} of {allowed}");
     assert!(!done.status.success());
     let sentence = "error E0710: the `invariant` of `Bits` takes `row` more work to prove than one function gets: split it into functions that change less at once, or let the `invariant` call a `@folded` `ghost fn` of another file, which is not opened here";
     assert!(said.contains(sentence), "{said}");
-    assert!(instructions.is_none_or(|n| n < ALLOWED), "a function whose invariants cannot be proven takes {instructions:?} instructions, more than {ALLOWED}");
+    assert!(instructions.is_none_or(|n| n < allowed), "a function whose invariants cannot be proven takes {instructions:?} instructions, more than {allowed}");
 }
 
 const LARGE: [(&str, &str, &str, u64); 7] = [

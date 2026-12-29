@@ -113,6 +113,10 @@ fn not_checked<'a>(whys: impl Iterator<Item = &'a str>) -> String {
     if all.is_empty() { String::new() } else { format!("; NOT CHECKED: {}", all.join(", ")) }
 }
 
+fn counted(all: BTreeSet<&String>) -> String {
+    all.into_iter().map(|c| format!("; COUNTED: {c}")).collect()
+}
+
 fn together(root: &Path, files: &[String]) -> Result<bool, String> {
     let read = |f: &String| std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| Told::read(&t)).map_err(|e| format!("{f}: {e}"));
     let all = files.iter().map(read).collect::<Result<Vec<_>, _>>()?;
@@ -282,7 +286,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     }
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
-    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work{}", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len(), not_checked(skipped.keys().map(|w| w.as_str())));
+    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work{}{}", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len(), not_checked(skipped.keys().map(|w| w.as_str())), counted(done.iter().flat_map(|d| &d.counted).collect()));
     Ok(red.is_empty())
 }
 
@@ -303,6 +307,13 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_last_line_says_how_work_was_counted() {
+        let said = "\nCOUNTED: instructions of the compiler by valgrind\ntest a ... ok\nCOUNTED: instructions of the compiler by valgrind\n";
+        assert_eq!(super::counted(super::run::counted(said).iter().collect()), "; COUNTED: instructions of the compiler by valgrind");
+        assert_eq!(super::counted([].into()), "");
+    }
+
     #[test]
     fn the_last_line_names_what_was_not_checked() {
         assert_eq!(super::not_checked([].into_iter()), "");

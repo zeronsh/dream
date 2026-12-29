@@ -4,6 +4,8 @@ use std::process::{Command, Output};
 
 const WITHOUT_LOOPS_IN_ONE_INSTRUCTION: &str = "glibc.cpu.x86_rep_movsb_threshold=1000000000:glibc.cpu.x86_rep_stosb_threshold=1000000000";
 
+const BY_VALGRIND_PER_MILLE: u64 = 1_019;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Counts {
     Processor,
@@ -30,6 +32,12 @@ impl Compiler {
             _ if has_valgrind() => Counts::Valgrind,
             _ => panic!("nothing counts the work of the compiler here: `sysctl kernel.perf_event_paranoid=1` allows it to the processor, the package `valgrind` does it without"),
         };
+        let by = match counts {
+            Counts::Processor => "the processor",
+            Counts::Valgrind => "valgrind, which counts up to 1.9 percent more: the limits are higher by that",
+            Counts::Nothing => "nothing",
+        };
+        _ = std::io::Write::write_all(&mut std::io::stderr(), format!("\nCOUNTED: instructions of the compiler by {by}\n").as_bytes());
         let (place, taken) = super::taken::that_nobody_uses(place);
         let _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
@@ -51,6 +59,10 @@ impl Compiler {
 
     pub fn place(&self) -> &Path {
         &self.place
+    }
+
+    pub fn may_take(&self, by_the_processor: u64) -> u64 {
+        if self.counts == Counts::Valgrind { by_the_processor * BY_VALGRIND_PER_MILLE / 1000 } else { by_the_processor }
     }
 
     pub fn loads_a_state_in_parts(&self) -> bool {

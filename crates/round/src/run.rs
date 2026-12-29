@@ -26,6 +26,7 @@ pub struct Done {
     pub reasons: BTreeMap<String, String>,
     pub ignored: BTreeMap<String, String>,
     pub skipped: BTreeMap<String, BTreeSet<String>>,
+    pub counted: BTreeSet<String>,
     pub for_others: Vec<(String, String)>,
     pub tests: Vec<(String, f64)>,
     pub log: PathBuf,
@@ -108,6 +109,10 @@ pub fn left_out(said: &str) -> BTreeMap<String, BTreeSet<String>> {
         all.entry(why.to_owned()).or_default().extend(test.map(str::to_owned));
     }
     all
+}
+
+pub fn counted(said: &str) -> BTreeSet<String> {
+    said.lines().filter_map(|l| l.strip_prefix("COUNTED: ")).map(str::to_owned).collect()
 }
 
 pub fn for_others(said: &str) -> Vec<(String, String)> {
@@ -223,8 +228,8 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
     let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
     let was_running = |t: &String| said.contains(&format!("test {t} has been running for over ")).then(|| "\n    it was running".to_owned());
     let reasons = red.iter().map(|t: &String| (t.clone(), Some(reason(&said, t)).filter(|r| !r.is_empty()).or_else(|| was_running(t)).unwrap_or_default())).collect();
-    let (skipped, for_others) = (left_out(&said), for_others(&said));
-    Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, for_others, tests, log: seat.log.clone() }
+    let (skipped, counted, for_others) = (left_out(&said), counted(&said), for_others(&said));
+    Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, counted, for_others, tests, log: seat.log.clone() }
 }
 
 #[cfg(test)]
