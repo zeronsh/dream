@@ -136,6 +136,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
         ("tests/orders/blocks_that_come_back", "", 3, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
+        ("tests/orders/loops_that_are_short", "", 0, 20_000),
         ("std/lock", "", 5, 400_000),
         ("std/crew", "", 1, 8_000_000),
         ("std/cells", "", 1, 8_000_000),

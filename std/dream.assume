@@ -3381,9 +3381,6 @@ std.thread.outside: aligned(ptr_peek(start).group)
 std.thread.outside: inside(like(into, places[0]), 1)
 std.thread.outside: ready(int_to_ptr(ptr_peek(start).group), 1)
 std.thread.outside: ready(like(given, ptr_peek(start).body), 1)
-std.thread.par_ranges: Share keeps `lasting(int_to_ptr(shares), count) && lasting(int_to_ptr(held), 2)` when built
-std.thread.par_ranges: lasting(int_to_ptr(at), 1)
-std.thread.par_ranges: what a turn of this loop gives away is owned again in the next
 std.thread.par_workers: Post keeps `lasting(int_to_ptr(body), 2)` when built
 std.thread.par_workers: lasting(int_to_ptr(at), 1)
 std.thread.piece: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
@@ -3397,6 +3394,9 @@ std.thread.run_as_part: ready(given, 1)
 std.thread.run_as_part: ready(own, 1)
 std.thread.run_post: aligned(at)
 std.thread.run_post: aligned(ptr_peek(me).body)
+std.thread.run_ranges: Share keeps `lasting(int_to_ptr(shares), count) && lasting(int_to_ptr(held), 2)` when built
+std.thread.run_ranges: lasting(int_to_ptr(at), 1)
+std.thread.run_ranges: what a turn of this loop gives away is owned again in the next
 std.thread.run_share: aligned(at)
 std.thread.run_share: aligned(ptr_peek(me).held)
 std.thread.run_share: lent(ptr_add(int_to_ptr(ptr_peek(me).shares), index), 1)

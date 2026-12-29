@@ -73,6 +73,19 @@ const MOST_WORKERS: usize = 256
 const SPINS: u32 = 400
 const WOKEN_BY_ONE: usize = 2
 const MOST_PIECES: usize = 256
+const LOOPS: usize = 64
+const SHORT_NANOS: u64 = 3_000
+const WORTH_A_TRY_NANOS: u64 = 6_000
+const WORTH_A_TRY_AFTER_SLEEP_NANOS: u64 = 20_000
+const IS_SHORT: u32 = 1
+const IS_LONG: u32 = 2
+const LONGER_REST: u32 = 4
+const REST_BITS: u32 = 7 * LONGER_REST
+const MOST_REST: u32 = 5 * LONGER_REST
+const ONE_ROUND: u32 = 32
+const HAS_FAILED: u32 = ONE_ROUND
+const LOOP_SHIFT: u32 = 16
+const ALWAYS_SPREAD: u32 = 0xffff_0000
 
 struct Room {
     at: usize = 0
@@ -878,6 +891,7 @@ struct Pool {
     test: usize
     is_ending: u32
     first: Room
+    times: Apart<[u32; LOOPS]>
     left: Apart<u32>
     gate: Apart<u32>
     shares: Apart<[[u64; 8]; MOST_WORKERS]>
@@ -1233,6 +1247,49 @@ fn run_share(at: usize) -> usize
     }
 }
 
+fn time_of(p: ptr<Pool>, loop_: u64) -> ptr<u32>
+    requires lasting(p, 1)
+    ensures lasting(result, 1)
+{
+    addr_of(p.place().times.value[(loop_ >> 58) as usize])
+}
+
+fn known_of(at: ptr<u32>, loop_: u64) -> u32
+    requires lasting(at, 1)
+{
+    let (now, tag) = (atomic_peek(at), (loop_ >> 20) as u32 << LOOP_SHIFT)
+    if (now ^ tag) >> LOOP_SHIFT == 0 { now ^ tag } else { 0 }
+}
+
+fn keep(at: ptr<u32>, loop_: u64, known: u32)
+    requires lasting(at, 1)
+{
+    atomic_put(at, (loop_ >> 20) as u32 << LOOP_SHIFT | known)
+}
+
+fn after_a_long_one(before: u32) -> u32 {
+    let rest = min((before & REST_BITS) + LONGER_REST, MOST_REST)
+    IS_LONG | rest | ((1u32 << 2 * rest / LONGER_REST) - 1) * ONE_ROUND
+}
+
+fn begin_alone(held: ptr<usize>, count: usize) -> (usize, bool)
+    requires lent(held, 2)
+    ensures result.0 <= count
+{
+    let from = sys.nanos(Steady)
+    var (done, step, spent) = (0usize, max(count / 16, 1), 0u64)
+    while done < count && spent < SHORT_NANOS
+        invariant done <= count
+    {
+        let end = done + min(step, count - done)
+        call_with(held, done, end)
+        done = end
+        spent = sys.nanos(Steady) -| from
+        if spent < SHORT_NANOS / 4 { step = step +| step +| step +| step }
+    }
+    (done, spent < SHORT_NANOS)
+}
+
 @parallel
 pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
     if count == 0 { return }
@@ -1240,30 +1297,84 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         body(0, count)
         return
     }
-    let p = pool()
-    if !is_free(p) {
-        body(0, count)
-        return
-    }
-    let workers = min(p.peek().workers, MOST_WORKERS)
     let call = || {
         let [start, end] = piece().peek()
         body(start, end)
     }
     let held = [fn_addr(call), addr_of(call).address()]
+    run_ranges(slice_ptr(held), count, grain)
+}
+
+fn call_with(held: ptr<usize>, start: usize, end: usize)
+    requires lent(held, 2)
+{
+    let piece = [start, end]
+    thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
+    call_code(held.load(), held.add(1).load())
+}
+
+@noinline
+fn run_ranges(held: ptr<usize>, count: usize, grain: usize)
+    requires lent(held, 2)
+{
+    let p = pool()
+    if p.peek().workers <= 1 {
+        call_with(held, 0, count)
+        return
+    }
+    let loop_ = (held.load() as u64 ^ (count as u64) << 40) *% 0x9e37_79b9_7f4a_7c15
+    let time = time_of(p, loop_)
+    let known = if patience(1) == 0 { ALWAYS_SPREAD } else { known_of(time, loop_) }
+    let (first, is_short) = if known & IS_SHORT != 0 {
+        begin_alone(held, count)
+    } else {
+        (0, false)
+    }
+    if is_short {
+        if known != IS_SHORT { keep(time, loop_, IS_SHORT) }
+        return
+    }
+    if first > 0 {
+        let is_new = known & HAS_FAILED == 0
+        keep(time, loop_, if is_new { known | HAS_FAILED } else { after_a_long_one(known) })
+    }
+    if first == count { return }
+    if !is_free(p) {
+        call_with(held, first, count)
+        return
+    }
+    let workers = min(p.peek().workers, MOST_WORKERS)
     let shares = addr_of(p.place().shares.value).cast<Share>()
+    let left = count - first
     for i in 0..workers {
-        let (start, end) = (count * i / workers, count * (i + 1) / workers)
+        let (start, end) = (first + left * i / workers, first + left * (i + 1) / workers)
         shares.add(i).store(Share {
             range: (end as u64) << 32 | start as u64,
             shares: shares.address(),
             count: workers,
-            held: slice_ptr(held).address(),
+            held: held.address(),
             grain: max(grain, 1) as u32,
             padding: [0; 7]
         })
     }
+    let is_timed = first == 0 && known < ONE_ROUND
+    let (from, most) = if !is_timed {
+        (0, 0)
+    } else if atomic_peek(addr_of(p.place().sleeping)) == 0 {
+        (sys.nanos(Steady), WORTH_A_TRY_NANOS)
+    } else {
+        (sys.nanos(Steady), WORTH_A_TRY_AFTER_SLEEP_NANOS)
+    }
     run_everywhere(p, fn_addr(run_share), shares.address(), false)
+    if is_timed {
+        keep(time, loop_, if sys.nanos(Steady) -| from < most {
+            IS_SHORT | known & REST_BITS
+        } else {
+            after_a_long_one(known)
+        })
+    } else if first == 0 && known != ALWAYS_SPREAD {
+        keep(time, loop_, known - ONE_ROUND)
+    }
 }
 
 struct Post {
@@ -1417,6 +1528,50 @@ test "parallel loops cover every element once" {
         xs[..x as usize].par_map(|y| y).len
     })
     expect nested == (0..50usize).iter().collect()
+}
+
+fn count_with_work(seen: ptr<u32>, count: usize, turns: usize)
+    requires lasting(seen, 400)
+{
+    par_ranges(count, 1, |start, end| {
+        expect start < end && end <= count && count <= 400
+        wait_a_while(turns * (end - start))
+        for i in start..end { let _ = atomic_add(seen.add(i), 1u32) }
+    })
+}
+
+test "a loop that is short, then long, then short again covers every element once" {
+    var seen = [0u32; 400]
+    let at = addr_of_mut(mut seen).cast<u32>()
+    var rounds = 0u32
+    for (turns, times) in [(0usize, 40usize), (2000, 20), (0, 200), (50, 100), (2000, 1), (0, 20)] {
+        for _ in 0..times {
+            for count in [2usize, 3, 17, 400] { count_with_work(at, count, turns) }
+            rounds += 1
+        }
+    }
+    for i in 0..400usize {
+        let loops = (i < 2) as u32 + (i < 3) as u32 + (i < 17) as u32 + 1
+        expect seen[i] == rounds * loops
+    }
+}
+
+test "a short loop inside a short loop covers every element once" {
+    var seen = [0u32; 256]
+    let at = addr_of_mut(mut seen).cast<u32>()
+    for _ in 0..100usize {
+        par_ranges(16, 1, |from, to| {
+            for i in from..to {
+                par_ranges(16, 1, |start, end| {
+                    for j in start..end {
+                        expect i < 16 && j < 16
+                        let _ = atomic_add(at.add(i * 16 + j), 1u32)
+                    }
+                })
+            }
+        })
+    }
+    for i in 0..256usize { expect seen[i] == 100 }
 }
 
 test "a loop inside a loop waits for its own pieces only" {

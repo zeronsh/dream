@@ -1,0 +1,23 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, atomic_load, atomic_store}
+use std.orders.every_order
+use std.sync.{futex_wait, futex_wake}
+use std.thread.par_ranges
+
+test "a short loop is spread every time" {
+    every_order(|| {
+        for _ in 0..2 {
+            var is_done = 0u32
+            let done = addr_of_mut(mut is_done)
+            par_ranges(2, 1, |start, _| {
+                if start == 0 {
+                    while atomic_load(done) == 0 { futex_wait(done, 0) }
+                } else {
+                    atomic_store(done, 1u32)
+                    futex_wake(done, 1)
+                }
+            })
+        }
+    })
+}
