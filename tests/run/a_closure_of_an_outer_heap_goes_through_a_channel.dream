@@ -1,0 +1,42 @@
+use std.task.{Io, TaskIo}
+
+@noinline
+fn large(n: usize) -> String
+    needs Alloc
+{
+    var s: String = ""
+    while s.len < 300000 + n { s.push_str("a text that gets a piece of its own from the system") }
+    s
+}
+
+@noinline
+fn sent(c: Channel<move fn() -> usize> from f, move f: move fn() -> usize) -> bool
+    needs Io
+{
+    c.send(move f) else { return false }
+    true
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    var sum = 0usize
+    for i in 0..12usize {
+        let t = large(i)
+        let u = large(i + 1)
+        let f = move || t.len
+        {
+            provide Alloc = Heap {}
+            provide Io = TaskIo {}
+            let c: Channel<move fn() -> usize> = Channel.new(2)
+            c.send(move f) else { panic("closed") }
+            let g = c.receive_now() else { panic("empty") }
+            sum += g()
+            if !sent(c, move || u.len) { panic("closed") }
+            match c.receive_now() { Some(h) => sum += h(), None => panic("empty") }
+        }
+        all.push(large(i))
+    }
+    for t in all { assert t.ends_with("from the system") }
+    Out.println("{all.len} texts, {sum}")
+}

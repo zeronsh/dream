@@ -1,0 +1,40 @@
+error[E0503]: `h` points into memory that ends before it is used
+  --> tests/fail/a_box_of_numbers_outlives_its_alloc.dream:13:97
+   |
+13 |     let g: move fn() -> usize = { provide Alloc = Arena {}; let h: move fn() -> usize = move f; h }
+   |                                                   --------                                      ^ `the block's memory` ends with this block
+   |                                                   |
+   |                                                   the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_box_of_numbers_outlives_its_alloc.dream:17:15
+   |
+16 |     { provide Alloc = Arena {}; kept = move other }
+   |                       --------  ----------------- `the block's memory` ends with this block
+   |                       |
+   |                       the memory belongs to this `provide` block
+17 |     _ = g() + kept()
+   |               ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0520]: this puts memory of this `provide` block in a `Channel<move fn() -> usize>`, where it could be read after it ends
+  --> tests/fail/a_box_of_numbers_outlives_its_alloc.dream:21:33
+   |
+21 |     { provide Alloc = Arena {}; c.send(move third) else { return } }
+   |                                 ^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: the handler of `Keeps` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/a_box_of_numbers_outlives_its_alloc.dream:24:33
+   |
+22 |     provide Keeps = Keeper { l: None }
+   |                     ------------------ the handler lives as long as this block
+23 |     let last = move || a + b
+24 |     { provide Alloc = Arena {}; Keeps.keep(move last) }
+   |                       --------  ^^^^^^^^^^^^^^^^^^^^^
+   |                       |
+   |                       freed when this block ends
+   = what is moved into a method of `Keeps` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+4 errors; `dream explain E0503` tells more

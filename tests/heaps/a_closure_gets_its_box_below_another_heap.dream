@@ -1,0 +1,81 @@
+@noinline
+fn got(move f: move fn() -> usize) -> usize { f() }
+
+struct Held { f: move fn() -> usize }
+
+@noinline
+fn held(move h: Held) -> usize { (h.f)() }
+
+@noinline
+fn others(n: usize) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..400usize { all.push([n, i, n]) }
+    var sum = 0usize
+    for l in all { sum += l[1] }
+    sum
+}
+
+@noinline
+fn harmed(all: Vec<Vec<usize>>) -> usize {
+    var wrong = 0usize
+    for (i, l) in all.iter().enumerate() { wrong += (l[0] != i || l[1] != i || l[2] != i) as usize }
+    wrong
+}
+
+test "given below" {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..60usize {
+        let a = i
+        let b = i + 1
+        let c = i + 2
+        let f = move || a + b + c
+        {
+            provide Alloc = Heap {}
+            let more: Vec<usize> = Vec.with_capacity(300)
+            expect got(move f) + more.len == 3 * i + 3
+        }
+        all.push([i, i, i])
+        expect others(i) == 79800
+    }
+    expect harmed(all) == 0
+}
+
+test "in a struct, a text of the program" {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..60usize {
+        let a = "a text of the program"
+        let b = i
+        let f = move || a.len + b
+        {
+            provide Alloc = Heap {}
+            let more: Vec<usize> = Vec.with_capacity(300)
+            expect held(Held { f: move f }) + more.len == 21 + i
+        }
+        all.push([i, i, i])
+        expect others(i) == 79800
+    }
+    expect harmed(all) == 0
+}
+
+test "in a var, a small array" {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..60usize {
+        let a = [i, i + 1, i + 2]
+        let f = move || a[0] + a[2]
+        {
+            provide Alloc = Heap {}
+            let more: Vec<usize> = Vec.with_capacity(300)
+            var g: move fn() -> usize = move || i + 5
+            expect g() == i + 5
+            g = move f
+            expect g() + more.len == 2 * i + 2
+        }
+        all.push([i, i, i])
+        expect others(i) == 79800
+    }
+    expect harmed(all) == 0
+}

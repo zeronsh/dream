@@ -297,7 +297,9 @@ def look_at(name, chosen):
             is_whole = re.search(r"\d+ passed", said) and "signal" not in said and code in (0, 1)
             before, behind = r"(?sm)(?P<said>.*?)^FAILED m(?P<n>\d+)$", r"(?sm)^FAILED m(?P<n>\d+)$(?P<said>.*?)(?=^FAILED m|^\d+ passed|\Z)"
             failed = {int(m["n"]): m["said"] for m in re.finditer(before if engine == "--interp" else behind, said)}
-            kept.update(i for i, part in failed.items() if "never given back" in part and "expect" not in part)
+            told = [l for l in said.splitlines() if not re.match(r"FAILED m\d+$|\d+ passed, \d+ failed$|\s*$", l)]
+            only_kept = engine == "--interp" and told and all(re.search(r": \d+ blocks? made here and never given back, \d+ bytes$", l) for l in told)
+            kept.update(i for i, part in failed.items() if only_kept or "never given back" in part and "expect" not in part)
             wrong = [i for i in failed if i not in kept]
             is_whole = is_whole and (code == 0) == (not failed)
         if not is_whole and len(chosen) > 1:
@@ -340,4 +342,5 @@ def main():
     sys.exit(bool(count["WRONG"] or count["BROKEN"] or not count["RIGHT"]))
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,25 @@
+use std.alloc.Arena
+use std.task.TaskIo
+
+service Keeps { fn keep(move f: move fn() -> usize) }
+struct Keeper { l: Option<move fn() -> usize> }
+impl Keeps for Keeper { fn keep(mut self, move f: move fn() -> usize) { self.l = Some(move f) } }
+
+fn main() {
+    provide Alloc = Heap {}
+    let a = 1usize
+    let b = 2usize
+    let f = move || a + b
+    let g: move fn() -> usize = { provide Alloc = Arena {}; let h: move fn() -> usize = move f; h }
+    let other = move || a + b
+    var kept: move fn() -> usize = move || a
+    { provide Alloc = Arena {}; kept = move other }
+    _ = g() + kept()
+    provide Io = TaskIo {}
+    let c: Channel<move fn() -> usize> = Channel.new(2)
+    let third = move || a + b
+    { provide Alloc = Arena {}; c.send(move third) else { return } }
+    provide Keeps = Keeper { l: None }
+    let last = move || a + b
+    { provide Alloc = Arena {}; Keeps.keep(move last) }
+}

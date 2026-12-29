@@ -331,6 +331,12 @@ fn an_alloc_takes_over_only_memory_that_it_made() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_box_of_a_closure_goes_back_to_the_alloc_that_made_it() {
+    part_of_a_table("who_gets_the_box", 800);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_closure_gives_is_there_when_it_is_read() {
     part_of_a_table("what_closures_give", 40);
 }

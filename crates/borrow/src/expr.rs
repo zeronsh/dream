@@ -504,7 +504,8 @@ impl<'a> Checker<'a> {
                     self.check_reuse(a, ft.kind);
                     self.check_owned_origins(a, ft);
                 }
-                if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.takes_no_memory(c)) {
+                let v = if self.homes.is_some() && self.took_nothing_to_give_back(self.ty(a)) { Val { home: Set::EMPTY, ..v } } else { v };
+                if v.is_none() && self.boxes_nothing(a) {
                     return v;
                 }
                 let mut region = self.allocate(self.span(e));

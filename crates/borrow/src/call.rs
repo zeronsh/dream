@@ -788,6 +788,18 @@ impl<'a> Checker<'a> {
     pub fn takes_no_memory(&self, c: ClosureId) -> bool {
         self.b.closures[c].captures.is_empty() && self.b.closures[c].needs.is_empty()
     }
+    pub fn took_nothing_to_give_back(&mut self, t: Ty) -> bool {
+        const OWNERS: u32 = props::O | props::GROWS | props::GENERIC | props::RAW | props::HOLDS_RUNS | props::SHARED | props::REFS;
+        let TyKind::Closure(d, c, _) = t.kind() else { return self.props(t) & OWNERS == 0 };
+        let b = self.b;
+        d == self.def && b.closures[ClosureId(c)].needs.is_empty() && b.closures[ClosureId(c)].captures.iter().all(|q| q.ghost || self.took_nothing_to_give_back(b.locals[q.local].ty))
+    }
+    pub fn boxes_nothing(&self, e: ExprId) -> bool {
+        match self.ty(e).kind() {
+            TyKind::Closure(d, c, _) => d == self.def && self.takes_no_memory(ClosureId(c)),
+            _ => self.closure_in(e).is_none_or(|(c, _)| self.takes_no_memory(c)),
+        }
+    }
     pub fn home_of_what_it_gives(&self, op: &Operand) -> Set {
         match self.closure_in(op.expr).map(|(c, _)| self.made_by[c.0 as usize]) {
             Some(home) if !home.is_empty() => home,

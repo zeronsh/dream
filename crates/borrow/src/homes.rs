@@ -68,7 +68,10 @@ impl<'a> Checker<'a> {
                 && is_new
                 && op.poison == 0
             {
-                return self.report_foreign_letter(op, foreign);
+                self.report_foreign_letter(op, foreign);
+                if self.homes.is_none() {
+                    return;
+                }
             }
             self.rehome(r, Set::EMPTY, homes, &mut vec![]);
         }
