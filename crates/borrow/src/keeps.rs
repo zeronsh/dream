@@ -101,9 +101,6 @@ impl Flows<'_> {
                     Some(false) => continue,
                     None => {}
                 }
-                if p.traits.contains_key(&p.defs[d].parent) && p.consts.contains_key(&d) {
-                    return true;
-                }
                 if is_only_a_method(p, d) {
                     work.extend(bodies_of(p, d, None).into_iter().filter(|d| !p.is_std(*d) && seen.insert(*d)));
                 }

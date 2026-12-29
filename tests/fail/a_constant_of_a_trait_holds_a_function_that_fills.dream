@@ -1,0 +1,39 @@
+struct Holds<T> { c: static fn(mut Option<T>, T) }
+fn set<T: Copy>(mut into: Option<T>, it: T) { into = Some(it) }
+fn no<T: Copy>(mut into: Option<T>, it: T) { into = None }
+
+struct Leaf {}
+struct Only<A> { a: A }
+
+trait Gives<T> {
+    const FIRST: Holds<T>
+    const SECOND: Holds<T>
+}
+impl<T: Copy> Gives<T> for Leaf {
+    const FIRST: Holds<T> = Holds { c: no }
+    const SECOND: Holds<T> = Holds { c: set }
+}
+impl<T: Copy, A: Gives<T>> Gives<T> for Only<A> {
+    const FIRST: Holds<T> = A.SECOND
+    const SECOND: Holds<T> = A.FIRST
+}
+fn gives<T: Copy, A: Gives<T>>(_a: A) -> Holds<T> { A.FIRST }
+
+trait Usual<T: Copy> {
+    const FILL: Holds<T> = Holds { c: no }
+}
+impl<T: Copy> Usual<T> for Leaf {
+    const FILL: Holds<T> = Holds { c: set }
+}
+fn usual<T: Copy, A: Usual<T>>(_a: A) -> Holds<T> { A.FILL }
+
+fn main()
+    needs Alloc, Out
+{
+    var last: Option<str> = None
+    let first: Holds<str> = gives(Only { a: Leaf {} })
+    (first.c)(mut last, "{1}!")
+    let second: Holds<str> = usual(Leaf {})
+    (second.c)(mut last, "{2}!")
+    Out.println(last.or(""))
+}

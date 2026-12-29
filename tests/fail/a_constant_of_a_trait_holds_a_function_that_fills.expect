@@ -1,0 +1,15 @@
+error[E0505]: a callback that `gives` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_of_a_trait_holds_a_function_that_fills.dream:34:29
+   |
+34 |     let first: Holds<str> = gives(Only { a: Leaf {} })
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+error[E0505]: a callback that `usual` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/a_constant_of_a_trait_holds_a_function_that_fills.dream:36:30
+   |
+36 |     let second: Holds<str> = usual(Leaf {})
+   |                              ^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+
+2 errors; `dream explain E0505` tells more

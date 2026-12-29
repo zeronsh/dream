@@ -1,0 +1,69 @@
+trait Part {
+    const HAS: bool
+    const COUNT: usize = 1
+    const NESTED: bool = Self.COUNT > 2
+}
+trait Shown {
+    const LONG: bool
+}
+
+struct Word { text: str }
+struct Leaf {}
+struct Only<T> { it: T }
+struct Pair<A, B> { a: A, b: B }
+
+impl Part for Word { const HAS: bool = true }
+impl Part for Leaf { const HAS: bool = false }
+impl<T: Part> Part for Only<T> {
+    const HAS: bool = T.HAS
+    const COUNT: usize = T.COUNT
+}
+impl<A: Part, B: Part> Part for Pair<A, B> {
+    const HAS: bool = A.HAS || B.HAS
+    const COUNT: usize = A.COUNT + B.COUNT
+}
+
+impl Shown for Word { const LONG: bool = Word.HAS }
+impl<T: Shown + Part> Shown for Only<T> { const LONG: bool = T.LONG && T.HAS }
+
+struct Holds<T> { c: static fn(mut Option<T>, T) }
+fn set<T: Copy>(mut into: Option<T>, it: T) { into = Some(it) }
+fn no<T: Copy>(mut into: Option<T>, it: T) { into = None }
+
+trait Gives<T> {
+    const FIRST: Holds<T>
+    const SECOND: Holds<T>
+}
+impl<T: Copy> Gives<T> for Leaf {
+    const FIRST: Holds<T> = Holds { c: no }
+    const SECOND: Holds<T> = Holds { c: no }
+}
+impl<T: Copy, A: Gives<T>> Gives<T> for Only<A> {
+    const FIRST: Holds<T> = A.SECOND
+    const SECOND: Holds<T> = A.FIRST
+}
+
+fn asks<T: Part>(_it: T) -> bool { T.HAS }
+fn counts<T: Part>(_it: T) -> usize { if T.NESTED { T.COUNT * 10 } else { T.COUNT } }
+fn is_long<T: Shown>(_it: T) -> bool { T.LONG }
+fn gives<T: Copy, A: Gives<T>>(_a: A) -> Holds<T> { A.FIRST }
+fn keeps<T: Part>(mut all: Vec<T>, make: fn() -> T) -> bool
+    needs Alloc
+{
+    all.push(make())
+    T.HAS
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let word = Word { text: "a" }
+    Out.println("{asks(Only { it: word })} {asks(Only { it: Leaf {} })} {is_long(Only { it: Only { it: word } })}")
+    Out.println("{counts(Pair { a: word, b: Only { it: word } })} {counts(Pair { a: Pair { a: word, b: word }, b: word })}")
+    var all: Vec<Pair<Leaf, Leaf>> = []
+    Out.println("{keeps(mut all, || Pair { a: Leaf {}, b: Leaf {} })} {all.len}")
+    var last: Option<str> = Some("before")
+    let holds: Holds<str> = gives(Only { it: Only { it: Leaf {} } })
+    (holds.c)(mut last, "b")
+    Out.println(last.or("nothing"))
+}

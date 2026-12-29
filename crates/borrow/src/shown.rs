@@ -10,7 +10,7 @@ use crate::unseen::bodies_of;
 use crate::{Asks, Borrow};
 use dream_base::par::par_map;
 use dream_base::{FxHashSet, FxHashMap, Symbol};
-use dream_thir::reads::{Read, What, note, replay, separately, tracked};
+use dream_thir::reads::{Read, Reads, What, replay, separately, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -220,23 +220,19 @@ impl Flows<'_> {
         if tells_by_its_body(p, def) { self.shown_in_its_body(p, def) } else { ALL }
     }
     fn kept_by_a_constant(&self, p: &Program, def: DefId) -> Kept {
-        let parent = p.defs[def].parent;
-        if p.traits.contains_key(&parent) && self.bodies.body(def).is_none() {
-            note(Read::around(parent));
-            let is_given = |d: &DefId| p.defs[*d].name == p.defs[def].name && p.impls.get(&p.defs[*d].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == parent));
-            return if p.consts.keys().copied().filter(is_given).any(|d| !self.kept_by_a_constant(p, d).is_none()) { Kept::OPEN } else { Kept::default() };
-        }
         if let Some(known) = self.shown(def) {
             return known.keeps;
         }
-        let Some(body) = self.bodies.body(def) else { return Kept::default() };
-        let ((shown, reads), is_sure) = without_open_answers(|| tracked(|| self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() })).shown));
-        if is_sure {
-            self.set_shown(def, shown, reads);
-        } else {
-            replay(&reads);
+        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
+            return assumed.keeps;
         }
-        shown.keeps
+        let find = || {
+            let given = if p.traits.contains_key(&p.defs[def].parent) { bodies_of(p, def, None) } else { vec![] };
+            let is_kept = given.into_iter().any(|d| d != def && !self.kept_by_a_constant(p, d).is_none());
+            let own = self.bodies.body(def).map(|body| self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() })).shown.keeps);
+            Shown { keeps: own.unwrap_or_default().with(if is_kept { Kept::OPEN } else { Kept::default() }), ..Shown::default() }
+        };
+        self.settled(def, find, |_, _| {}).keeps
     }
     pub fn kept_by(&self, p: &Program, def: DefId) -> (Kept, u8) {
         if p.consts.contains_key(&def) {
@@ -282,19 +278,30 @@ impl Flows<'_> {
             return assumed;
         }
         let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return if p.left_out.contains(&def) { Shown::default() } else { ALL } };
+        let look = RefCell::new(None);
+        let find = || {
+            let seen = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }));
+            let found = seen.shown.with(left_open(p, def, body, &seen.followed));
+            look.replace(Some(seen));
+            found
+        };
+        self.settled(def, find, |look_is_whole, reads| {
+            if let Some(look) = look.take().filter(|look| look_is_whole && !look.knows_more) {
+                self.keep_look(def, look, reads);
+            }
+        })
+    }
+    fn settled(&self, def: DefId, mut find: impl FnMut() -> Shown, keep: impl FnOnce(bool, Reads)) -> Shown {
         let (at, first, assumed) = ROUND.with_borrow_mut(|r| {
             r.start(def);
             (r.open.len() - 1, r.seen.len(), r.assumed)
         });
         let around = ASIDE.take();
-        let mut look = None;
         let (leads_out, reads) = tracked(|| {
             self.bodies.body(def);
             loop {
                 let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
-                let seen = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }));
-                let found = seen.shown.with(left_open(p, def, body, &seen.followed));
-                look = Some(seen);
+                let found = find();
                 let back = ROUND.with_borrow_mut(|r| {
                     r.note(def, found);
                     let back = r.open[at].1;
@@ -315,9 +322,7 @@ impl Flows<'_> {
             replay(&reads);
             replay(&aside);
         });
-        if let Some(look) = look.filter(|look| !look.knows_more && ROUND.with_borrow(|r| r.assumed == assumed)) {
-            self.keep_look(def, look, reads);
-        }
+        keep(ROUND.with_borrow(|r| r.assumed == assumed), reads);
         let reads = all;
         ROUND.with_borrow_mut(|r| {
             let (_, back) = r.open.pop().unwrap();

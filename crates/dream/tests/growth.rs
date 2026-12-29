@@ -249,6 +249,32 @@ fn is_checked_in_time(name: &str, text: &str) {
 }
 
 #[test]
+fn constants_that_rest_on_the_same_one_of_every_part() {
+    let mut text = String::from(
+        "struct Holds<T> { c: static fn(mut Option<T>, T) }
+fn no<T: Copy>(mut into: Option<T>, it: T) { into = None }
+trait Part<T> {
+    const HAS: bool
+    const GIVES: Holds<T>
+}
+struct Leaf {}
+impl<T: Copy> Part<T> for Leaf {
+    const HAS: bool = true
+    const GIVES: Holds<T> = Holds { c: no }
+}
+",
+    );
+    for i in 0..3000 {
+        writeln!(text, "struct P{i}<A, B> {{ a: A, b: B }}\nimpl<T: Copy, A: Part<T>, B: Part<T>> Part<T> for P{i}<A, B> {{\n    const HAS: bool = A.HAS || B.HAS\n    const GIVES: Holds<T> = if A.HAS {{ A.GIVES }} else {{ B.GIVES }}\n}}").unwrap();
+    }
+    text += "struct Line<T> { t: T }\nimpl<T: Copy> Line<T> {\n";
+    (0..1000).for_each(|i| writeln!(text, "    const C{i}: Holds<T> = Line<T>.C{}", i + 1).unwrap());
+    text += "    const C1000: Holds<T> = Holds { c: no }\n}\nfn gives<T: Copy, A: Part<T>>(_a: A) -> Holds<T> { A.GIVES }\n";
+    text += "fn main() {\n    let a: Holds<str> = gives(P7 { a: P8 { a: Leaf {}, b: Leaf {} }, b: Leaf {} })\n    let b: Holds<str> = Line<str>.C0\n    var last: Option<str> = None\n    (a.c)(mut last, \"a\")\n    (b.c)(mut last, \"b\")\n}\n";
+    is_checked_in_time("constants", &text);
+}
+
+#[test]
 fn methods_that_change_what_they_are_called_on() {
     let methods = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
     let of_one = |n: usize, more: &str| {
