@@ -52,9 +52,16 @@ pub fn told(all: Vec<Diag>) -> Vec<Diag> {
 
 impl Cx<'_> {
     fn may_own(&self, t: Ty) -> bool {
-        t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns(t) != Owns::Nothing
+        t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns(t) != Owns::Nothing || self.takes_with_it(t).next().is_some()
+    }
+    fn takes_with_it(&self, t: Ty) -> impl Iterator<Item = Ty> {
+        let made = if let TyKind::Closure(d, c, args) = t.kind() { self.bodies.body(d).map(|b| (b, c, args)) } else { None };
+        made.into_iter().flat_map(move |(b, c, args)| b.closures[ClosureId(c)].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost).map(move |q| self.mono(b.locals[q.local].ty, args)))
     }
     pub(crate) fn goes_back_alone(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        if let TyKind::Closure(..) = t.kind() {
+            return self.takes_with_it(t).any(|t| self.goes_back_alone(t, open));
+        }
         if self.owns(t) == Owns::Nothing || open.contains(&t) {
             return false;
         }
