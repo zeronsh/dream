@@ -222,7 +222,7 @@ have happened: give a message a number of its own if it must not happen twice.",
 A test may have parameters: `test \"name\"(xs: [u8], n: u32) requires n > 0 { .. }`. `dream test` tries made up values; `dream test --fuzz FILE` tries millions, guided by the code they
 reach and by what is compared, for 10 seconds each (`--fuzz=60`). What fails is made small and shown as a line `@case(..)`: put it above the test and it is tried every time. Types of your own need
 `@derive(Sample)`. What was found stays in `.dream/fuzz`, `--replay=FILE` runs one of them. Write down what must hold for all inputs: that a way back gives the same, that a simple version agrees, that nothing panics.
-`every_order` runs a test in every order that threads, tasks and the memory of ARM allow, and says how many there are; `dream test --orders FILE` goes through them all, plain `dream test`
+`every_order` runs a test in every order that threads, tasks of `TaskIo` and the memory of ARM allow, and says how many there are; `dream test --orders FILE` goes through them all, plain `dream test`
 runs it once, in the order that comes. Keep such a test small: two or three threads, a few steps.
 In `sim.each_seed` (`dream guide durable`) `--fuzz` looks for rare states of a whole system; `sim.saw(who, doing, [numbers])` says which state a node is in, so that new ones are looked for.
 `dream test --coverage FILE` shows lines and branches that no test reaches, and which conditions are proven, tested or only assumed. All of these have `--diagnostics=json`.", [

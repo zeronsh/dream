@@ -1582,6 +1582,16 @@ pub fn task_note(at: usize, writes: bool) {
 }
 
 @internal
+pub fn cores_begins_beside_steps() {
+    if is_active() {
+        refuse(
+            engine(),
+            "`Cores` chooses by itself which task goes on, so not every order can be tried: provide a `TaskIo` in this test, or try orders by chance with `provide Io = FakeCores.by_chance(3, w.dice())` in `sim.each_seed(100, |w| ..)`"
+        )
+    }
+}
+
+@internal
 pub fn task_next_ready(l: ptr<Loop>) -> usize
     requires lasting(l, 1)
 {
@@ -2472,7 +2482,7 @@ fn run_once(e: ptr<Engine>, code: usize, arg: usize)
     refuse(e, "all threads wait and none of them can go on")
 }
 
-const HOOKS: usize = 44
+const HOOKS: usize = 45
 
 fn hooks() -> [usize; 48] {
     [
@@ -2520,7 +2530,7 @@ fn hooks() -> [usize; 48] {
         fn_addr(rt_patience),
         fn_addr(task_next_ready),
         fn_addr(task_note),
-        0,
+        fn_addr(cores_begins_beside_steps),
         0,
         0,
         0

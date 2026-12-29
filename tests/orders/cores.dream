@@ -1,0 +1,66 @@
+use std.cores.{Cores, FakeCores}
+use std.orders.every_order
+use std.sim
+use std.sync.Atomic
+use std.task.TaskIo
+
+fn adds_twice(sum: Atomic<u32>)
+    needs Io
+{
+    Io.scope(|mut s| {
+        s.spawn(|| sum.add(1))
+        s.spawn(|| sum.add(1))
+    })
+}
+
+test "tasks of cores with a time of their own" {
+    every_order(|| {
+        provide Io = Cores.with_fake_time(2)
+        let sum = Atomic.new(0u32)
+        adds_twice(sum)
+        expect sum.load() == 2
+    })
+}
+
+test "tasks of cores" {
+    every_order(|| {
+        provide Io = Cores.new(2)
+        let sum = Atomic.new(0u32)
+        adds_twice(sum)
+        expect sum.load() == 2
+    })
+}
+
+test "the first of two on cores" {
+    every_order(|| {
+        provide Io = Cores.with_fake_time(1)
+        let last = Atomic.new(0u32)
+        Io.race(|| last.store(1), || last.store(2))
+        expect last.load() > 0
+    })
+}
+
+test "tasks of one thread" {
+    every_order(|| {
+        provide Io = TaskIo.new()
+        let sum = Atomic.new(0u32)
+        Io.scope(|mut s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    Io.yield()?
+                    sum.add(1)
+                })
+            }
+        })?
+        expect sum.load() == 2
+    })
+}
+
+test "tasks of cores by chance" {
+    sim.each_seed(20, |w| {
+        provide Io = FakeCores.by_chance(3, w.dice())
+        let sum = Atomic.new(0u32)
+        adds_twice(sum)
+        expect sum.load() == 2
+    })
+}

@@ -96,6 +96,16 @@ fn orders_that_fail_are_found_and_shown_step_by_step() {
 }
 
 #[test]
+fn cores_that_choose_by_themselves_are_not_called_right() {
+    let (said, passed) = orders("tests/orders/cores.dream", &["--orders"]);
+    assert!(!passed && said.contains("1 passed, 3 failed") && !said.contains("panic"), "{said}");
+    assert!(said.contains("tasks of one thread: all 4 orders are right"), "{said}");
+    assert_eq!(said.matches("not every order can be tried: provide a `TaskIo` in this test").count(), 3, "{said}");
+    let (said, passed) = orders("tests/orders/cores.dream", &[]);
+    assert!(passed && said.contains("5 passed, 0 failed"), "{said}");
+}
+
+#[test]
 fn orders_without_an_end_are_told() {
     let (said, passed) = orders("tests/orders/endless.dream", &["--orders"]);
     assert!(!passed && said.contains("2 passed, 2 failed"), "{said}");

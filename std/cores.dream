@@ -3496,6 +3496,10 @@ pub struct Cores {
     invariant count <= MOST_CORES
 }
 
+@internal
+@noinline
+pub fn begins_beside_steps() {}
+
 impl Cores {
     pub fn all() -> Cores { Cores { count: min(cpu_count(), MOST_CORES) } }
 
@@ -3903,6 +3907,7 @@ pub fn cancel_in(party: usize)
 impl Cores {
     @noinline
     fn activate(mut self) {
+        begins_beside_steps()
         if self.at != NOT_STARTED {
             panic("tasks of one `Io` handler cannot be used while another one is running")
         }
