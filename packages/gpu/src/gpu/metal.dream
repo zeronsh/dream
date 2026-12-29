@@ -2637,7 +2637,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
-        what.rows
+        what.grid
         let shader = what.shader()
         if self.set.first == shader.key() || fits(self.commands.gpu, shader) {
             return self.run_as(shader, what.given, what)

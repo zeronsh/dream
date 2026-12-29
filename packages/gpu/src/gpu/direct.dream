@@ -3514,7 +3514,7 @@ impl Work {
     fn run_as<G>(mut self, shader: Shader, values: G, what: Run<G>)
         needs Foreign
     {
-        let (across, down) = what.rows
+        let (across, down) = what.grid
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let kernel = kernel_for(c, shader)
         if !self.given.is_ours {

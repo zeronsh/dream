@@ -2100,7 +2100,7 @@ pub struct Run<G> {
     made: static fn() -> Shader
     group: u32
     count: usize
-    rows: (u32, u32)
+    grid: (u32, u32)
     places: [Place; 8]
     given: G
     canvas: Canvas = Canvas {}
@@ -2119,6 +2119,10 @@ impl<G> Run<G> {
     @raw
     @inline
     pub fn made_by(self) -> usize { fn_addr(self.made) }
+
+    @raw
+    @inline
+    pub fn rows(self) -> (u32, u32) { self.grid }
 
     @raw
     pub fn kept_apart(self, run: once fn(Shader, G)) {
@@ -2777,7 +2781,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, rows: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
+                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, grid: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2846,7 +2850,7 @@ comptime fn painter(args: Tokens, item: Item) -> Item
                 let canvas = canvas_in<Into>(mut target)
                 var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnRun { made: picked, group: $(Code.int(wide as i64)), count: canvas.width as usize, rows: (canvas.width.div_ceil($(Code.int(wide as i64))), canvas.height.div_ceil($(Code.int(high as i64)))), places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
+                OwnRun { made: picked, group: $(Code.int(wide as i64)), count: canvas.width as usize, grid: (canvas.width.div_ceil($(Code.int(wide as i64))), canvas.height.div_ceil($(Code.int(high as i64)))), places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
             }
         }
     }

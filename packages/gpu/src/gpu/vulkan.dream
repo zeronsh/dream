@@ -6009,7 +6009,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
-        let (across, down) = what.rows
+        let (across, down) = what.grid
         if size_of<G>() <= PUSHED &&
             size_of<G>() % 4 == 0 &&
             what.canvas.width == 0 &&
