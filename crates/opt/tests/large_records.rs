@@ -310,3 +310,100 @@ b0:
     let after = m.to_string();
     assert!(!after.contains("memcopy") && after.matches("store").count() == 1, "{after}");
 }
+
+fn short(r: &mut Rng) -> String {
+    let size = 8 * (1 + r.below(8));
+    let mut m = Made { text: String::new(), next: 4 };
+    writeln!(m.text, "func @look(v0: ptr) -> i64 noinline {{\nb0:\n v1 = load.i8 v0 + 0 align 1\n v2 = zext.i64 v1\n ret v2\n}}").unwrap();
+    writeln!(m.text, "func @f(v0: ptr, v1: i64, v2: i32, v3: b1) noinline {{\n slot s0 {size} align 16\nb0:").unwrap();
+    let p = m.put("slotaddr s0+0".into());
+    let narrow = [1, 2, 4].map(|n| m.put(format!("trunc.i{} v1", n * 8)));
+    let vector = m.put("splat.i64x2 v1".into());
+    let mut parts = vec![];
+    let mut at = 0;
+    while at < size {
+        let n = [1, 2, 4, 4, 4, 8, 8, 16][r.below(8)];
+        if at % n == 0 && at + n <= size {
+            parts.push((at, n));
+            at += n;
+        }
+    }
+    for i in (1..parts.len()).rev() {
+        if r.below(3) == 0 {
+            parts.swap(i, r.below(i + 1));
+        }
+    }
+    if r.below(5) == 0 {
+        parts.remove(r.below(parts.len()));
+    }
+    if r.below(5) == 0 {
+        parts.push((r.below(size / 4) * 4, 4));
+    }
+    let mut block = 1;
+    for (at, n) in parts {
+        let v = match n {
+            1 => narrow[0],
+            2 => narrow[1],
+            4 => [narrow[2], 2][r.below(2)],
+            8 => 1,
+            _ => vector,
+        };
+        match r.below(12) {
+            0 => {
+                writeln!(m.text, " br v3, b{block}, b{}\nb{block}:\n store v{v}, v{p} + {at} align {}\n jump b{}\nb{}:", block + 1, n.min(8), block + 1, block + 1).unwrap();
+                block += 2;
+                continue;
+            }
+            1 => {
+                writeln!(m.text, " br v3, b{block}, b{}\nb{}:\n v{} = call @look(v{p})\n ret\nb{block}:", block + 1, block + 1, m.next).unwrap();
+                m.next += 1;
+                block += 2;
+            }
+            2 => m.line(format!("store v{}, v0 + {} align 1", narrow[0], r.below(size))),
+            _ => {}
+        }
+        m.line(format!("store v{v}, v{p} + {at} align {}", n.min(8)));
+    }
+    let from = if r.below(4) == 0 { r.below(size / 8) * 8 } else { 0 };
+    let len = m.put(format!("iconst.i64 {}", if r.below(6) == 0 { 1 + r.below(size - from) } else { size - from }));
+    let source = if from == 0 { p } else { m.put(format!("addr v{p} + {from}")) };
+    let to = m.put("addr v0 + 8".into());
+    m.line(format!("memcopy v{to}, v{source}, v{len} align {}", [1, 4, 8][r.below(3)]));
+    m.put(format!("call @look(v{p})"));
+    writeln!(m.text, " ret\n}}").unwrap();
+    let area = size + 16;
+    writeln!(m.text, "func @start(v0: i64, v1: i32, v2: b1, v3: i64) -> i64 export {{\n slot s0 {area} align 16\nb0:\n v4 = slotaddr s0+0\n v5 = iconst.i8 90\n v6 = iconst.i64 {area}\n memset v4, v5, v6 align 16\n call @f(v4, v0, v1, v2)\n v7 = addr v4 + v3 * 1 + 0\n v8 = load.i8 v7 + 0 align 1\n v9 = zext.i64 v8\n ret v9\n}}").unwrap();
+    m.text
+}
+
+#[test]
+fn a_short_record_written_in_parts_is_copied_in_these_parts() {
+    let setting = |name: &str, usual: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
+    let (first, count) = (setting("DREAM_FUZZ_FIRST", 0), setting("DREAM_FUZZ", 600));
+    let pass = pass_named("copy-apiece").unwrap();
+    let (mut apiece, mut compared) = (0, 0);
+    for seed in first..first + count {
+        let text = short(&mut Rng::new(seed));
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        verify::module(&m).unwrap();
+        let (mut alone, mut whole) = (m.clone(), m.clone());
+        optimize_with(&mut alone, &Opts { verify: true, ..Opts::default() }, &[pass]);
+        optimize(&mut whole, &Opts { verify: true, ..Opts::default() });
+        apiece += !alone.to_string().contains("memcopy") as u64;
+        let f = m.find("start").unwrap();
+        let area: i64 = text.rsplit_once(" slot s0 ").unwrap().1.split(' ').next().unwrap().parse().unwrap();
+        for (flag, at) in (0..2 * area).map(|k| (k >= area, k % area)) {
+            let run = |m| Machine::new(m).call(f, &[Val::i64(0x1122_3344_5566_7788), Val::i32(0x99aa_bbccu32 as i32), Val::b1(flag), Val::i64(at)]);
+            let before = run(&m);
+            if matches!(before, Outcome::UndefinedBehaviour(_)) {
+                continue;
+            }
+            for (after, what) in [(&alone, "copy-apiece"), (&whole, "all passes")] {
+                let same = matches!((&before, run(after)), (Outcome::Returned(a), Outcome::Returned(b)) if a.iter().zip(&b).all(|(a, b)| val_refines(a, b)));
+                assert!(same, "seed {seed}, {what}: byte {at} differs with {flag}\n{text}\n{after}");
+            }
+            compared += 1;
+        }
+    }
+    assert!(apiece * 4 > count && compared > count * 20, "{apiece} of {count} are copied in parts, {compared} bytes compared");
+}

@@ -1,5 +1,6 @@
 pub mod abreast;
 pub mod alias;
+pub mod apiece;
 pub mod aside;
 pub mod balance;
 pub mod bits;
