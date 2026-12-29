@@ -257,6 +257,13 @@ fn values_of_every_shape_arrive_whichever_way_they_are_handed_over() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn bytes_that_no_field_names_arrive_whichever_way_they_are_handed_over() {
+    let seed = seed_of_this_commit();
+    agrees("moved_whole", seed, &[seed, number("DREAM_FUZZ", 40)]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn words_put_together_and_taken_apart_keep_every_bit() {
     let seed = seed_of_this_commit();
     agrees("joined_words", seed, &[seed, number("DREAM_FUZZ", 24)]);

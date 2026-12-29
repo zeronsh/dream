@@ -64,16 +64,58 @@ fn holds_pointers(l: Lay) -> bool {
         Kind::Array { elem, .. } => holds_pointers(elem),
     }
 }
-fn leaves(l: Lay, at: u32, out: &mut Vec<Word>) {
-    if l.size == 0 {
-        return;
+fn is_told_by_its_parts(ty: Ty) -> bool {
+    match ty.kind() {
+        TyKind::Array(..) | TyKind::Tuple(_) | TyKind::Adt(..) | TyKind::Closure(..) | TyKind::ErrorSet(_) => true,
+        TyKind::Opaque(..) => false,
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::Str | TyKind::Slice(_) => false,
+        TyKind::MutRef(_) | TyKind::View(_) | TyKind::Ptr(_) | TyKind::Fn(_) | TyKind::Any(_) => false,
+        TyKind::Error | TyKind::Never | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Infer(_) => false,
     }
+}
+fn is_padding(from: u64, to: u64, align: u32) -> bool {
+    from.next_multiple_of(align as u64) >= to
+}
+fn fields_reach_everywhere(l: Lay, fields: &[FieldLay]) -> bool {
+    let mut held: Vec<&FieldLay> = fields.iter().filter(|f| !f.lay.zero()).collect();
+    held.sort_by_key(|f| f.off);
+    let mut end = 0;
+    for f in held {
+        if !is_padding(end, f.off as u64, f.lay.align) {
+            return false;
+        }
+        end = end.max(f.off as u64 + f.lay.size);
+    }
+    is_padding(end, l.size, l.align) && end > 0
+}
+fn is_told(l: Lay) -> bool {
+    is_told_by_its_parts(l.ty)
+        && match &l.kind {
+            Kind::Scalar => false,
+            Kind::Struct(fields) => fields_reach_everywhere(l, fields),
+            Kind::Array { elem, count } => elem.size.checked_mul(*count) == Some(l.size),
+            Kind::Enum { tag, variants } => {
+                let tag = match *tag {
+                    Tag::None { .. } => 0,
+                    Tag::Direct { ty } => ty.bytes(),
+                    Tag::Niche { ty, off, .. } => off + ty.bytes(),
+                };
+                let ends = variants.iter().filter(|v| !v.absent).flat_map(|v| &v.fields).map(|f| f.off as u64 + f.lay.size);
+                is_padding(ends.max().unwrap_or(0).max(tag as u64), l.size, l.align)
+            }
+        }
+}
+fn leaves(l: Lay, at: u32, out: &mut Vec<Word>) {
     if l.ssa {
         out.extend(l.comps.iter().map(|c| Word { off: at + c.off, ty: c.ty }));
         return;
     }
+    if !is_told(l) {
+        out.extend((0..l.size as u32).map(|k| Word { off: at + k, ty: Type::I8 }));
+        return;
+    }
     match &l.kind {
-        Kind::Scalar => {}
+        Kind::Scalar => unreachable!("{:?} is told by its components", l.ty),
         Kind::Struct(fields) => fields.iter().for_each(|f| leaves(f.lay, at + f.off, out)),
         Kind::Array { elem, count } => (0..*count as u32).for_each(|k| leaves(elem, at + k * elem.size as u32, out)),
         Kind::Enum { tag, variants } => {

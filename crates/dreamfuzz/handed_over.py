@@ -494,8 +494,8 @@ def judged(p, folder, mode, runner, broken):
     return f"ends with {ran.returncode}, line {first + 1} of {len(wanted)} is {said[first:first + 1]} and not {wanted[first:first + 1]}: {ran.stderr[-300:]}"
 
 
-def one(seed, chosen):
-    p, folder = Program(seed), KEEP / f"{seed}"
+def one(kind, seed, chosen):
+    p, folder = kind(seed), KEEP / f"{seed}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     (folder / "p.dream").write_text(p.source)
@@ -513,19 +513,20 @@ def one(seed, chosen):
     return seed, wrong
 
 
-def main():
+def main(kind):
     if len(sys.argv) < 3:
-        sys.exit("usage: handed_over.py FIRST_SEED COUNT [WAYS_FOR_EACH]")
+        sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} FIRST_SEED COUNT [WAYS_FOR_EACH]")
     first, count = int(sys.argv[1]), int(sys.argv[2])
     known = ways()
     each = int(sys.argv[3]) if len(sys.argv) > 3 else len(known)
     chosen = lambda seed: known if each >= len(known) else [known[(seed * each + i) % len(known)] for i in range(each)]
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("DREAM_FUZZ_JOBS") or os.cpu_count())) as pool:
-        wrong = [x for x in pool.map(lambda seed: one(seed, chosen(seed)), range(first, first + count)) if x[1]]
+        wrong = [x for x in pool.map(lambda seed: one(kind, seed, chosen(seed)), range(first, first + count)) if x[1]]
     print(f"{count - len(wrong)} right, {len(wrong)} wrong, {min(each, len(known))} of {len(known)} ways for each")
     for seed, said in wrong[:20]:
         print(f"{KEEP / str(seed)}: " + "\n".join(said))
     sys.exit(bool(wrong))
 
 
-main()
+if __name__ == "__main__":
+    main(Program)

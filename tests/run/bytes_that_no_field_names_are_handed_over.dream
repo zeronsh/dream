@@ -1,0 +1,124 @@
+@trusted
+
+use std.room.{Room, Space}
+
+struct Beside { at: u8, it: Room<u16, 2>, by: f32 }
+enum Either { Few(Room<u8, 4>), Whole(Space<f32, 2>, u8), Nothing }
+
+@noinline
+fn itself<T>(move x: T) -> T { move x }
+
+@noinline
+fn both<A, B>(move a: A, move b: B) -> (B, A) { (move b, move a) }
+
+@noinline
+fn perhaps<T>(move x: T, yes: bool) -> T? { if yes { Some(move x) } else { None } }
+
+@noinline
+fn room_of<T: Copy, const N: usize>(xs: [T]) -> Room<T, N> {
+    var r: Room<T, N> = Room.new()
+    for x in xs { r.push(x) }
+    r
+}
+
+@noinline
+fn space_of<T: Copy, const N: usize>(xs: [T]) -> Space<T, N> {
+    var s: Space<T, N> = Space.new()
+    for i in 0..N { s.spare()[i] = xs[i] }
+    s
+}
+
+@noinline
+fn told(x: Either) -> f32 {
+    match x {
+        Few(r) => {
+            var sum = 0.0f32
+            for b in r.as_slice() { sum += b as f32 }
+            sum
+        }
+        Whole(s, n) => s.filled(2)[0] * 10.0 + s.filled(2)[1] + n as f32
+        Nothing => -1.0
+    }
+}
+
+fn rooms()
+    needs Alloc, Out
+{
+    let a: Room<u32, 2> = room_of([1, 2])
+    Out.println("{a.clone().as_slice():?} {itself(a.clone()).as_slice():?}")
+    let b: Room<u8, 8> = room_of([1, 2, 3, 4, 5, 6, 7, 8])
+    let c: Room<u8, 4> = room_of([9, 10, 11])
+    let (d, e) = both(b.clone(), c.clone())
+    Out.println("{d.as_slice():?} {e.as_slice():?}")
+    let f: Room<u64, 1> = room_of([0x123456789abcdef])
+    if perhaps(f.clone(), true) is Some(g) { Out.println("{g.as_slice():?}") }
+    let h: Room<u32, 3> = room_of([7, 8, 9])
+    Out.println("{itself(h.clone()).as_slice():?}")
+    let i: Room<f32, 2> = room_of([1.5, 2.5])
+    let j: Room<f64, 1> = room_of([3.25])
+    let (k, l) = both(i.clone(), j.clone())
+    Out.println("{k.as_slice():?} {l.as_slice():?}")
+}
+
+fn spaces()
+    needs Out
+{
+    let a: Space<u8, 9> = itself(space_of([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+    Out.println("{a.filled(9):?}")
+    let b: Space<f32, 3> = itself(space_of([1.5, 2.5, 3.5]))
+    Out.println("{b.filled(3):?}")
+    let (c, d) = both(space_of<u16, 1>([700]), space_of<f64, 2>([0.5, 0.25]))
+    Out.println("{c.filled(2):?} {d.filled(1):?}")
+}
+
+fn inside()
+    needs Out
+{
+    let a = itself(Beside { at: 3, it: room_of([500, 600]), by: 0.5 })
+    Out.println("{a.at} {a.it.as_slice():?} {a.by}")
+    Out.println("{told(itself(Few(room_of([20, 30, 40]))))} {told(itself(Whole(space_of([4.0, 5.0]), 6)))} {told(itself(Nothing))}")
+    let b = itself([space_of<u8, 3>([1, 2, 3]), space_of<u8, 3>([4, 5, 6])])
+    Out.println("{b[0].filled(3):?} {b[1].filled(3):?}")
+}
+
+fn grown(from: f32, n: u32) -> Iter<f32> {
+    var s = from
+    for i in 0..n {
+        s = s * 1.5 + 1.0
+        yield s
+    }
+}
+
+fn mixed(from: u16, n: u8) -> Iter<u16> {
+    var s = from
+    for i in 0..n {
+        s = s *% 3 +% 1
+        yield s
+    }
+}
+
+fn halfway()
+    needs Alloc, Out
+{
+    var a = grown(1.0, 6)
+    var b = mixed(7, 5)
+    Out.println("{a.next():?} {b.next():?}")
+    var (c, d) = both(move a, move b)
+    Out.println("{c.next():?} {d.next():?}")
+    var e = itself(move d)
+    Out.println("{e.next():?}")
+    if perhaps(move e, true) is Some(f) { for x in f { Out.print("{x} ") } }
+    for x in c { Out.print("{x} ") }
+    Out.println("")
+    let v: Vec<u32> = (1..4u32).iter().flat_map(|n| (0..n).iter()).collect()
+    Out.println("{v:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    rooms()
+    spaces()
+    inside()
+    halfway()
+}
