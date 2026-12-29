@@ -90,6 +90,16 @@ pub struct Layout {
 pub type Lay = &'static Layout;
 
 impl Layout {
+    pub(crate) fn is_like(&self, other: &Layout) -> bool {
+        let sizes = |l: &Layout| (l.size.min(TOO_LARGE), l.align, l.ssa, l.dead, l.is_endless());
+        let of = |fields: &[FieldLay]| fields.iter().map(|f| f.off).collect::<Vec<u32>>();
+        let places = |l: &Layout| match &l.kind {
+            Kind::Struct(fields) => vec![of(fields)],
+            Kind::Enum { variants, .. } => variants.iter().map(|v| of(&v.fields)).collect(),
+            Kind::Scalar | Kind::Array { .. } => vec![],
+        };
+        sizes(self) == sizes(other) && places(self) == places(other) && format!("{:?} {:?}", self.comps, self.niche) == format!("{:?} {:?}", other.comps, other.niche)
+    }
     pub fn zero(&self) -> bool {
         self.size == 0
     }

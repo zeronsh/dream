@@ -156,14 +156,6 @@ pub struct Inst {
 
 const SHARDS: usize = 32;
 const LARGE: usize = 200;
-impl Shared {
-    pub(crate) fn laid_out(&self) -> Vec<Lay> {
-        self.layouts.iter().flat_map(|shard| shard.lock().unwrap().values().copied().collect::<Vec<_>>()).collect()
-    }
-    pub(crate) fn layout_shard(&self, ty: Ty) -> &Mutex<FxHashMap<Ty, Lay>> {
-        &self.layouts[ty.0 as usize % SHARDS]
-    }
-}
 pub const TEST_TABLE: u32 = 1;
 
 pub type ConstKey = (DefId, Tys, u32);
@@ -241,6 +233,7 @@ pub struct Tables {
     pub(crate) globals: Mutex<Globals>,
     pub(crate) consts: Mutex<FxHashMap<ConstKey, (Option<GlobalId>, Arc<Reads>)>>,
     pub(crate) stack_needs: Mutex<StackNeeds>,
+    pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub(crate) boxed: crate::turns::Cached<Ty, bool>,
     pub(crate) ending: crate::turns::Cached<Ty, bool>,
@@ -848,8 +841,16 @@ impl<'a> Cx<'a> {
         if self.runs_while_compiling(d) { self.opts.target } else { self.built_for }
     }
 
+    pub(crate) fn laid_out(&self) -> Vec<Lay> {
+        self.shared.layouts.iter().chain(&self.t.layouts).flat_map(|shard| shard.lock().unwrap().values().copied().collect::<Vec<_>>()).collect()
+    }
+    pub(crate) fn layout_shard(&self, ty: Ty) -> &Mutex<FxHashMap<Ty, Lay>> {
+        let may_hold_a_state = ty.has(flags::OPAQUE | flags::CLOSURE);
+        let of = if may_hold_a_state { &self.t.layouts } else { &self.shared.layouts };
+        &of[ty.0 as usize % SHARDS]
+    }
     pub fn layout(&self, ty: Ty) -> Lay {
-        let shard = &self.shared.layouts[ty.0 as usize % SHARDS];
+        let shard = self.layout_shard(ty);
         let known = shard.lock().unwrap().get(&ty).copied();
         if let Some(l) = known {
             replay(&l.reads);
@@ -881,11 +882,31 @@ impl<'a> Cx<'a> {
         Some(m)
     }
     pub fn machine(&self, ty: Ty) -> Arc<crate::machine::Machine> {
-        self.layout(ty);
-        self.known_machine(ty).unwrap_or_else(|| {
+        let laid_out = self.layout(ty);
+        let m = self.known_machine(ty).unwrap_or_else(|| {
             self.keep_machine(ty, crate::machine::alone(ty, || crate::machine::build(self, ty)));
             self.known_machine(ty).expect("it was just kept")
-        })
+        });
+        let has_room = (laid_out.size, laid_out.align) == (m.lay.size, m.lay.align) || self.is_boxed(ty) || !self.diags.lock().unwrap().is_empty();
+        assert!(has_room, "the state of `{ty:?}` has {} bytes, and its code uses {}", laid_out.size, m.lay.size);
+        m
+    }
+    pub(crate) fn lay_out_again(&self) {
+        if !dream_base::crash::checks_itself() || self.is_left() || !self.diags.lock().unwrap().is_empty() {
+            return;
+        }
+        let fresh = Cx { only_names: self.only_names, is_child: self.is_child, within: self.within.clone(), built_for: self.built_for, everywhere: self.everywhere, fuel: self.fuel, ..Cx::with(self.p, self.bodies, self.sources, self.opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()) };
+        for old in self.laid_out() {
+            let holds_no_state = !old.ty.has(flags::OPAQUE | flags::CLOSURE);
+            let computed;
+            let new = if holds_no_state {
+                computed = fresh.compute_layout(old.ty);
+                &computed
+            } else {
+                fresh.layout(old.ty)
+            };
+            assert!(old.is_like(new), "`{:?}` was laid out in one way when it was first asked for and in another way now\nfirst: {old:?}\nnow: {new:?}", old.ty);
+        }
     }
     pub fn tests(&self) -> Vec<DefId> {
         note(Read::tests());

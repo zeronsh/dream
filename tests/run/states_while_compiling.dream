@@ -1,0 +1,65 @@
+use std.alloc.{Arena, Heap}
+
+struct Held<I> { n: i64, it: I }
+
+fn three(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    let v: Vec<i64> = [n, n + 1, n + 2]
+    yield v[0]
+    yield v[1]
+    yield v[2]
+}
+
+fn firsts(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    for x in three(n) {
+        let v: Vec<i64> = [x; 3]
+        yield v[0] + v[2]
+    }
+}
+
+fn below_a_heap(n: i64) -> i64 {
+    provide Alloc = Heap {}
+    var (a, b) = (three(n), three(n + 1))
+    var c = firsts(n + 2)
+    var s = 1
+    while true {
+        let x = a.next() else { break }
+        s = s * 3 + x
+        s = s * 5 + (b.next() else { 0 })
+        s = s * 7 + (c.next() else { 0 })
+    }
+    s
+}
+
+fn below_an_arena(n: i64) -> i64 {
+    provide Alloc = Arena(4.kib)
+    var all = [three(n), three(n + 1), three(n + 2)]
+    var held = Held { n: 5, it: firsts(n) }
+    var last = three(n + 7)
+    var next = || last.next()
+    var s = held.n
+    for i in 0..4 {
+        for k in 0..3usize { s = s * 3 + (all[k].next() else { 1 }) }
+        s = s * 5 + (held.it.next() else { 2 })
+        s = s * 7 + (next() else { 3 })
+    }
+    s
+}
+
+const KNOWN: [i64; 2] = [below_a_heap(3), below_an_arena(3)]
+
+@noinline
+fn while_compiling() -> [i64; 2] { [comptime below_a_heap(4), comptime below_an_arena(4)] }
+
+@noinline
+fn in_the_program(n: i64) -> [i64; 2] { [below_a_heap(n), below_an_arena(n)] }
+
+fn main()
+    needs Out
+{
+    Out.println("{KNOWN:?} {in_the_program(3):?}")
+    Out.println("{while_compiling():?} {in_the_program(4):?}")
+}

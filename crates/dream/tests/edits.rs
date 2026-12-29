@@ -3116,7 +3116,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 60] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 61] = [(
+    "a generator that runs only while compiling keeps more from now on",
+    "// 317\nfn first_of(x: i64) -> usize\n    needs Alloc\n{\n    let v: Vec<i64> = [x]\n    v.len\n}\n\nfn twice(x: i64) -> Iter<i64>\n    needs Alloc\n{\n    let v: Vec<i64> = [x, x]\n    yield v[0]\n    yield v[1]\n}\n\nfn apply(f: fn(i64) -> usize) -> usize { f(2) }\n\nconst LENGTHS: usize = [1i64, 2]\n    .iter()\n    .map(|x| {\n        let v: Vec<i64> = [x, x]\n        v.len\n    })\n    .sum()\n\nconst APPLIED: usize = apply(|x| {\n    let v: Vec<i64> = [x]\n    v.len\n})\n\nconst NAMED: usize = apply(first_of)\nconst DOUBLED: i64 = twice(3).map(|x| x + (twice(x).max() else { 0 })).sum()\nconst SKIPPED: Option<i64> = (0..3i64).iter().skip_while(|x| [x] == [0]).min()\n\nfn inside() -> usize\n    needs Alloc\n{\n    comptime [1i64, 2, 3]\n        .iter()\n        .map(|x| {\n            let v: Vec<i64> = [x]\n            v.len\n        })\n        .sum()\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{LENGTHS} {APPLIED} {NAMED} {DOUBLED} {SKIPPED:?}\")\n    provide Alloc = Arena(1.kib)\n    Out.println(\"{inside()}\")\n    let c = comptime apply(|x| {\n        let v: Vec<i64> = [x]\n        v.len\n    })\n    Out.println(\"{c}\")\n}\n",
+    "// 317\nfn first_of(x: i64) -> usize\n    needs Alloc\n{\n    let v: Vec<i64> = [x]\n    v.len\n}\n\nfn twice(x: i64) -> Iter<i64>\n    needs Alloc\n{\n    let v: Vec<i64> = [x, x]\n    let v: Vec<i64> = [x, x]\n    yield v[0]\n    yield v[1]\n}\n\nfn apply(f: fn(i64) -> usize) -> usize { f(2) }\n\nconst LENGTHS: usize = [1i64, 2]\n    .iter()\n    .map(|x| {\n        let v: Vec<i64> = [x, x]\n        v.len\n    })\n    .sum()\n\nconst APPLIED: usize = apply(|x| {\n    let v: Vec<i64> = [x]\n    v.len\n})\n\nfn inside() -> usize\n    needs Alloc\n{\n    comptime [1i64, 2, 3]\n        .iter()\n        .map(|x| {\n            let v: Vec<i64> = [x]\n            v.len\n        })\n        .sum()\n}\n\n\nconst NAMED: usize = apply(first_of)\nconst DOUBLED: i64 = twice(3).map(|x| x + (twice(x).max() else { 0 })).sum()\nconst SKIPPED: Option<i64> = (0..3i64).iter().skip_while(|x| [x] == [0]).min()\n\nfn main()\n    needs Out\n{\n    Out.println(\"{LENGTHS} {APPLIED} {NAMED} {DOUBLED} {SKIPPED:?}\")\n    provide Alloc = Arena(1.kib)\n    Out.println(\"{inside()}\")\n    let c = comptime apply(|x| {\n        let v: Vec<i64> = [x]\n        v.len\n    })\n    Out.println(\"{c}\")\n}\n",
+), (
     "a name of a type that a derive sees stands for that of another module",
     "use std.sync.Atomics as P\n\ncomptime fn derive_homes(t: Type) -> Code {\n    var all = \"\"\n    for f in t.fields { all = \"{all} {f.name}:{f.ty.args[0].module}\" }\n    quote {\n        impl $(t.name) { fn homes() -> str { $all } }\n    }\n}\n\n@derive(Homes)\nstruct S { a: Option<P<u32>> }\n\nfn main()\n    needs Out\n{\n    Out.println(S.homes())\n}\n",
     "use std.refs.Ref as P\n\ncomptime fn derive_homes(t: Type) -> Code {\n    var all = \"\"\n    for f in t.fields { all = \"{all} {f.name}:{f.ty.args[0].module}\" }\n    quote {\n        impl $(t.name) { fn homes() -> str { $all } }\n    }\n}\n\n@derive(Homes)\nstruct S { a: Option<P<u32>> }\n\nfn main()\n    needs Out\n{\n    Out.println(S.homes())\n}\n",
@@ -4010,6 +4014,14 @@ fn programs_with_shaders_are_rebuilt_as_clean_ones() {
         }
     });
     remove(&root);
+}
+
+#[test]
+fn builds_after_edits_of_closures_and_iterators_equal_clean_builds() {
+    let asks_for_a_layout = |t: &str| ["-> Iter<", "move |", "comptime "].iter().any(|w| t.contains(w));
+    let corpus: Vec<Sources> = corpus_files().iter().map(|p| alone(p)).filter(|s| asks_for_a_layout(&s[0].1)).collect();
+    assert!(corpus.len() > 60);
+    campaign("edits-closures", 80, 6, &MODES, in_a_file(edit), |i| corpus[i % corpus.len()].clone());
 }
 
 #[test]

@@ -132,10 +132,9 @@ impl Cx<'_> {
         }
         let old_code = Old::default();
         let stands = |t: Ty| !is_of_old_code(t, self.p, &old_code);
-        for old in self.shared.laid_out().into_iter().filter(|l| stands(l.ty)) {
+        for old in self.laid_out().into_iter().filter(|l| stands(l.ty)) {
             let new = fresh.layout(old.ty);
-            let seen = |l: Lay| (l.size, l.align, l.ssa, l.dead, l.endless, format!("{:?} {:?}", l.comps, l.niche));
-            assert!(seen(old) == seen(new), "an edit changed how `{:?}` is laid out, and it was not looked at again\nkept: {old:?}\nnow: {new:?}", old.ty);
+            assert!(old.is_like(new), "an edit changed how `{:?}` is laid out, and it was not looked at again\nkept: {old:?}\nnow: {new:?}", old.ty);
         }
         for (all, now) in [(&self.t.boxed, Cx::is_boxed as fn(&Self, Ty) -> bool), (&self.t.ending, Cx::may_have_to_end)] {
             let kept: Vec<(Ty, bool)> = all.lock().unwrap().iter().map(|(t, known)| (*t, *known.answer_alone())).filter(|x| stands(x.0)).collect();

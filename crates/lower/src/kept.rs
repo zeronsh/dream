@@ -97,7 +97,7 @@ pub(crate) struct Numbering {
 }
 
 fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Read], Dependent)) {
-    for shard in &shared.layouts {
+    for shard in shared.layouts.iter().chain(&t.layouts) {
         shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
     }
     shared.notes.each(|reads, of| add(reads, Dependent::Note(of)));
@@ -225,7 +225,7 @@ fn with_news(cx: &Cx, dependents: &[(Read, Dependent)], mut changed: Vec<Read>) 
 fn forget(cx: &Cx, d: Dependent) {
     match d {
         Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) | Dependent::Shapes(_) | Dependent::Summary(..) => {}
-        Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
+        Dependent::Layout(ty) => _ = cx.layout_shard(ty).lock().unwrap().remove(&ty),
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
         Dependent::Ending(ty) => _ = cx.t.ending.lock().unwrap().remove(&ty),

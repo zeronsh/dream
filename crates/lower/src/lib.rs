@@ -256,6 +256,7 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
             cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
         if !cx.begins_again(&bodies) && !cx.says_it_exactly(&bodies, opts.heap) {
+            cx.lay_out_again();
             break ((0..first).chain(known..cx.inst_count()), roots, bodies);
         }
     };
@@ -457,6 +458,7 @@ fn run_from(cx: &mut Cx, key: InstKey) -> (FuncId, Lowered) {
         }
         let bodies = cx.run_beside_the_proof(|cx| run_to_the_end(cx, root));
         if !cx.begins_again(&bodies) {
+            cx.lay_out_again();
             return (root, bodies);
         }
     }

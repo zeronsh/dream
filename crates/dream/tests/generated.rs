@@ -235,6 +235,12 @@ fn loops_of_few_turns_give_the_same_with_and_without_optimizations() {
 }
 
 #[test]
+fn what_runs_while_compiling_gives_the_same_in_the_program() {
+    let seed = seed_of_this_commit();
+    agrees("while_compiling", seed, &[seed, number("DREAM_FUZZ", 40)]);
+}
+
+#[test]
 fn closures_that_are_kept_in_one_place_change_the_same_variable() {
     let seed = seed_of_this_commit();
     agrees("in_one_place", seed, &[seed % SHARE_OF_PLACES, SHARE_OF_PLACES]);
