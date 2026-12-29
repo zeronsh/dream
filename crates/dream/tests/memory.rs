@@ -680,3 +680,33 @@ fn a_loop_of_a_few_fixed_turns_asks_for_no_heap() {
         assert!(ran.status.success(), "{mode} {name}: {}", String::from_utf8_lossy(&ran.stderr));
     });
 }
+
+#[test]
+fn what_a_closure_took_with_it_counts_as_dropped_before_main_gets_a_heap() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join("taken_by_a_closure");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cases = [
+        ("called", "let t = line(i)\n        let f = move || t.len\n        n += f()", true),
+        ("lent", "let t = line(i)\n        let f = move || t.len\n        n += by(f)", true),
+        ("viewed", "let t = line(i)\n        let f = move || t[1..]\n        n += f().len", true),
+        ("used_up", "let t = line(i)\n        let f = move || { let own = t; own.len }\n        n += f()", true),
+        ("left_early", "let t = line(i)\n        let f = move || t.len\n        if i % 3 == 0 { continue }\n        n += f()", true),
+        ("two", "let t = line(i)\n        let u = line(i + 1)\n        let f = move || t.len + u.len\n        n += f()", true),
+        ("in_another", "let t = line(i)\n        let f = move || t.len\n        let g = move || f() + 1\n        n += g()", true),
+        ("a_number", "let t = i + 7\n        let f = move || t\n        n += f()", false),
+        ("borrowed", "let f = || i + kept.len\n        n += f()", false),
+    ];
+    let text = "@noinline\nfn line(n: usize) -> String needs Alloc { \"a line that is long enough to need memory of its own, {n}\" }\n\nfn by(f: fn() -> usize) -> usize { f() }\n\n@noinline\nfn turns(mut kept: Vec<usize>, mut n: usize, all: usize)\n    needs Alloc\n{\n    for i in 0..all {\n        BODY\n        kept.push(n)\n    }\n}\n\nfn main(args: [str])\n    needs Alloc, Out\n{\n    var kept: Vec<usize> = []\n    var n = 0usize\n    turns(mut kept, mut n, args.len * 100)\n    Out.println(\"{kept.len}\")\n}\n";
+    par_for(cases.len() * 2, 1, |i| {
+        let ((name, body, has_a_heap), mode) = (cases[i / 2], ["--debug", "--release"][i % 2]);
+        let (source, program) = (folder.join(format!("{name}{mode}.dream")), folder.join(format!("{name}{mode}")));
+        std::fs::write(&source, text.replace("BODY", body)).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "--diagnostics=text"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+        assert!(built.status.success(), "{mode} {name}: {}", String::from_utf8_lossy(&built.stderr));
+        let holds = std::fs::read(&program).unwrap().windows(15).any(|w| w == b"std.alloc.Heap.");
+        assert_eq!(holds, has_a_heap, "{mode} {name}");
+        let turns: &[u8] = if name == "left_early" { b"200\n" } else { b"300\n" };
+        let ran = Command::new(&program).args(["a", "b"]).output().unwrap();
+        assert!(ran.status.success() && ran.stdout == turns, "{mode} {name}: {}", String::from_utf8_lossy(&ran.stderr));
+    });
+}
