@@ -1138,7 +1138,29 @@ impl<'a> Checker<'a> {
             if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
                 self.end_local(r, results, span);
             }
+            for l in self.places_that_end_with(r) {
+                self.end_local(l, results, span);
+            }
         }
+    }
+    fn places_that_end_with(&self, r: u32) -> Vec<u32> {
+        let b = self.b;
+        let Some(local) = b.locals.raw.get(r as usize).filter(|l| l.ty.has(flags::CLOSURE) && matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move))) else { return vec![] };
+        let mut ending = vec![];
+        if self.s.state.cells[r as usize].gone.is_empty() {
+            local.ty.any(&mut |t| {
+                if let TyKind::Closure(d, c, _) = t.kind()
+                    && d == self.def
+                    && self.places_shown.get(c as usize).is_some_and(|x| x.is_some())
+                    && b.closures[ClosureId(c)].moves
+                {
+                    let taken = b.closures[ClosureId(c)].captures.iter().filter(|q| !q.ghost && !self.is_copy(b.locals[q.local].ty) && self.s.tokens.is_lent(q.local.0));
+                    ending.extend(taken.map(|q| q.local.0));
+                }
+                false
+            });
+        }
+        ending
     }
     fn end_local(&mut self, r: u32, results: bool, span: Span) {
         let floor = self.floor;

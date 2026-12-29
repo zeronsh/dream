@@ -2349,6 +2349,9 @@ impl Viewed {
         let mut wanted = self.top.iter().chain(&self.deep).peekable();
         wanted.peek().is_some() && !wanted.any(|w| contains(p, owner, *w, true))
     }
+    pub fn may_look_at_the_place_of(&self, p: &Program, owner: Ty) -> bool {
+        self.top.iter().chain(&self.deep).any(|w| *w != Ty::ERROR && holds_in_place(p, owner, *w))
+    }
     pub fn may_look_beside_cells(&self, p: &Program, owner: Ty) -> bool {
         let mut wanted = self.top.iter().chain(&self.deep).peekable();
         wanted.peek().is_none() || wanted.any(|w| contains_beside_cells(p, owner, *w))
@@ -2411,6 +2414,26 @@ fn element(memory: Ty) -> Ty {
 }
 pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
     contains_in(p, memory, wanted, recasts, &|_| false)
+}
+fn holds_in_place(p: &Program, owner: Ty, wanted: Ty) -> bool {
+    let several = matches!(wanted.kind(), TyKind::Slice(_) | TyKind::Str);
+    let item = element(wanted);
+    let mut work = vec![owner];
+    let mut next = 0;
+    while let Some(t) = work.get(next).copied() {
+        next += 1;
+        if behind_address(p, t).is_some() {
+            continue;
+        }
+        let found = if several { matches!(t.kind(), TyKind::Array(x, _) | TyKind::Simd(x, _) if x == item) } else { t == item };
+        if found || is_open(item) || is_open(t) || work.len() > MOST_TYPES {
+            return true;
+        }
+        parts(p, t, &mut |x| if !work.contains(&x) {
+            work.push(x);
+        });
+    }
+    false
 }
 fn is_cell(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.lang.items.get(&sym::REF) == Some(&d))

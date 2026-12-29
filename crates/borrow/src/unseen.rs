@@ -215,7 +215,7 @@ impl Checker<'_> {
         });
         self.s.sets.intern(&kept)
     }
-    fn type_at(&self, root: Ty, path: Path) -> Ty {
+    pub fn type_at(&self, root: Ty, path: Path) -> Ty {
         path.steps().filter(|_| path.is_known()).try_fold(root, |t, step| match (step, t.kind()) {
             (Step::Field(i), TyKind::Tuple(ts)) => ts.get(i as usize).copied(),
             (Step::Field(i), TyKind::Adt(d, args)) => self.p.adts.get(&d).filter(|a| a.variants.len() == 1).and_then(|a| a.variants[0].fields.get(i as usize)).map(|f| f.ty.subst(args)),

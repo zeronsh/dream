@@ -529,11 +529,49 @@ impl<'a> Fcx<'a> {
             }
             for a in &b.args[args] {
                 let ExprKind::Closure(c) = b.exprs[a.value].kind else { continue };
-                let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && !q.ghost);
+                let shown = b.closures[c].fails.iter().chain([&b.closures[c].ret]);
+                let mut handed_out = vec![];
+                shown.clone().for_each(|t| closures_in(self.owner, *t, &mut handed_out));
+                let looks_at = |l: LocalId| handed_out.iter().any(|k| !b.closures[*k].moves && all[k.0 as usize].iter().any(|q| q.local == l && q.mode == Mode::Read));
+                let is_kept_as_it_is = |t: Ty| matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::View(_) | TyKind::Slice(_) | TyKind::Str);
+                let shows = |q: &Capture| looks_at(q.local) && !is_kept_as_it_is(q.ty) || shown.clone().any(|r| self.may_show_a_place_in(*r, q.ty));
+                let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && !q.ghost && !shows(q));
                 out.extend(read.filter(|q| self.is_fixed(q.local, self.owners[q.local.0 as usize]) && self.is_copy(q.ty)).map(|q| (c, q.local)));
             }
         }
         out
+    }
+    fn may_show_a_place_in(&self, shown: Ty, owner: Ty) -> bool {
+        let views = self.kinds_within(shown);
+        let wanted: Vec<Ty> = views.iter().filter_map(|t| match t.kind() {
+            TyKind::Slice(_) | TyKind::Str => Some(*t),
+            TyKind::View(x) | TyKind::MutRef(x) => Some(x),
+            _ => None,
+        }).collect();
+        !wanted.is_empty() && self.kinds_within(owner).iter().any(|t| wanted.iter().any(|w| match (w.kind(), t.kind()) {
+            (TyKind::Slice(x), TyKind::Array(y, _)) => x == y,
+            (TyKind::Str, TyKind::Array(y, _)) => y == Ty::U8,
+            (TyKind::Slice(_) | TyKind::Str, _) => false,
+            _ => w == t,
+        }))
+    }
+    fn kinds_within(&self, t: Ty) -> Vec<Ty> {
+        const MOST: usize = 256;
+        let mut all = vec![t];
+        let mut next = 0;
+        while let Some(t) = all.get(next).copied().filter(|_| all.len() < MOST) {
+            next += 1;
+            let more: Vec<Ty> = match t.kind() {
+                TyKind::Array(x, _) => vec![x],
+                TyKind::Tuple(ts) => ts.to_vec(),
+                TyKind::Adt(d, args) => self.cx.p.adts.get(&d).into_iter().flat_map(|a| a.variants.iter().flat_map(|v| &v.fields)).map(|f| f.ty.subst(args)).collect(),
+                _ => vec![],
+            };
+            more.into_iter().for_each(|x| if !all.contains(&x) {
+                all.push(x);
+            });
+        }
+        all
     }
     fn is_fixed(&self, l: LocalId, maker: ClosureId) -> bool {
         let l = &self.body.locals[l];

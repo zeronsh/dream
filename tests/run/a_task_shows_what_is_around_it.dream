@@ -1,0 +1,60 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+struct Row { id: usize, cells: [u64; 4] }
+struct Shown { cells: [u64] }
+enum Bad { Here([u64]) }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+@noinline
+fn used(n: u64) -> u64 {
+    var a = [n; 1024]
+    for i in 0..1024usize { a[i] = a[i] *% 7 +% i as u64 }
+    a.iter().fold(0u64, |s, x| s *% 31 +% x)
+}
+
+fn cells_of(r: Row) -> [u64] { r.cells[..] }
+
+fn without_move() needs Alloc, Io, Out {
+    let (l, r, p) = ([1u64, 2, 3, 4], Row { id: 1, cells: [5, 6, 7, 8] }, (1u8, [9u64, 10]))
+    let large = [11u64; 512]
+    let texts = [text(12), text(13)]
+    let a = Io.wait(Io.spawn(|| l[..]))
+    let b = Io.wait(Io.spawn(|| r.cells[1..]))
+    let c = Io.wait(Io.spawn(|| p.1[..]))
+    let d = Io.wait(Io.spawn(|| cells_of(r)))
+    let e = Io.wait(Io.spawn(|| Shown { cells: l[2..] }))
+    let f = Io.wait(Io.spawn(|| large[500..]))
+    let g = Io.wait(Io.spawn(|| texts[..]))
+    let h = Io.wait(Io.spawn(|| || l[1]))
+    let i = Io.both(|| l[..2], || r.cells[..2])
+    let k = try Io.wait(Io.spawn(|| { if l[0] == 1 { fail Bad.Here(l[..]) }; 1usize }))
+    assert used(3) != 0
+    Out.println("{a:?} {b:?} {c:?} {d:?} {e.cells:?} {f.len} {f[0]} {g:?} {h()} {i:?}")
+    if k is Err(Here(v)) { Out.println("{v:?}") }
+}
+
+fn with_move() needs Alloc, Io, Out {
+    let l = [1u64, 2, 3, 4]
+    let (v, n, t) = (l[..], 7u64, text(14))
+    let a = Io.wait(Io.spawn(move || l))
+    let b = Io.wait(Io.spawn(move || l[1..].to_vec()))
+    let c = Io.wait(Io.spawn(move || v))
+    let d = Io.wait(Io.spawn(move || v[1..]))
+    let e = Io.wait(Io.spawn(move || || v[1] + n))
+    let f = Io.wait(Io.spawn(move || move || l[1] + n))
+    let g = Io.wait(Io.spawn(move || t[..6]))
+    let h = Io.wait(Io.spawn(move || l[3]))
+    assert used(3) != 0
+    Out.println("{a:?} {b:?} {c:?} {d:?} {e()} {f()} {g} {h}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    without_move()
+    with_move()
+}

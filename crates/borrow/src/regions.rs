@@ -7,7 +7,7 @@ use crate::sets::Set;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
 use crate::{Asks, Borrow, Outcome};
-use dream_base::{BitSet, Diag, FxHashMap, List, Symbol};
+use dream_base::{BitSet, Diag, FxHashMap, List, Span, Symbol};
 use dream_thir::*;
 use dream_thir::order;
 
@@ -729,24 +729,75 @@ impl Checker<'_> {
             known.insert(call.0, None);
         }
     }
+    fn kept_with(&self, l: LocalId) -> Vec<LocalId> {
+        let mut within = vec![l];
+        let mut next = 0;
+        while let Some(l) = within.get(next).copied() {
+            next += 1;
+            self.b.locals[l].ty.any(&mut |t| {
+                if let TyKind::Closure(d, id, _) = t.kind()
+                    && d == self.def
+                {
+                    let more: Vec<LocalId> = self.b.closures[ClosureId(id)].captures.iter().map(|q| q.local).filter(|l| !within.contains(l)).collect();
+                    within.extend(more);
+                }
+                false
+            });
+        }
+        within
+    }
+    pub fn place_it_shows(&mut self, c: ClosureId, given: [(Val, Ty); 2]) -> Option<(LocalId, Path, Span, bool)> {
+        let b = self.b;
+        let closure = &b.closures[c];
+        let kept: Vec<LocalId> = closure.captures.iter().filter(|q| !q.ghost && (closure.moves || q.mode == Mode::Move)).flat_map(|q| self.kept_with(q.local)).collect();
+        for (k, (v, t)) in given.into_iter().enumerate() {
+            let views = v.views(&mut self.s.sets);
+            for i in 0..self.s.sets.get(views).len() {
+                let Token::Loan { root, path, site, .. } = self.s.tokens.all[self.s.sets.get(views)[i] as usize] else { continue };
+                if kept.iter().any(|l| l.0 == root) && self.may_hand_out_the_place(t, LocalId(root), path) {
+                    return Some((LocalId(root), path, site, k == 1));
+                }
+            }
+        }
+        None
+    }
+    fn may_hand_out_the_place(&mut self, handed_out: Ty, l: LocalId, path: Path) -> bool {
+        let b = self.b;
+        let owner = self.type_at(b.locals[l].ty, path);
+        let mut work = vec![handed_out];
+        let mut next = 0;
+        while let Some(t) = work.get(next).copied() {
+            next += 1;
+            let views = self.viewed(t);
+            if views.may_look_at_the_place_of(self.p, owner) {
+                return true;
+            }
+            for t in views.open.iter().flatten() {
+                let TyKind::Closure(d, c, _) = t.kind() else { return true };
+                if d != self.def {
+                    return true;
+                }
+                let inner = &b.closures[ClosureId(c)];
+                let taken = |q: &Capture| inner.moves || q.mode == Mode::Move || q.mode == Mode::Read && is_kept_as_it_is(b.locals[q.local].ty);
+                let changes = inner.captures.iter().any(|q| !q.ghost && crate::may_change_what_others_name(self.p, b.locals[q.local].ty));
+                if inner.captures.iter().any(|q| !q.ghost && q.local == l && (changes || !taken(q))) {
+                    return true;
+                }
+                for q in inner.captures.iter().filter(|q| !q.ghost) {
+                    let t = b.locals[q.local].ty;
+                    if !work.contains(&t) {
+                        work.push(t);
+                    }
+                }
+            }
+        }
+        false
+    }
     pub fn note_shown_captures(&mut self, c: ClosureId, given: [Val; 2]) {
         let b = self.b;
         let shown: Vec<u32> = given.iter().flat_map(|v| [v.owned, v.top, v.deep]).flat_map(|s| self.s.sets.get(s)).filter_map(|t| if let Token::Loan { root, .. } = self.s.tokens.all[*t as usize] { Some(root) } else { None }).collect();
         for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && !shown.is_empty()) {
-            let mut within = vec![q.local];
-            let mut next = 0;
-            while let Some(l) = within.get(next).copied() {
-                next += 1;
-                b.locals[l].ty.any(&mut |t| {
-                    if let TyKind::Closure(d, id, _) = t.kind()
-                        && d == self.def
-                    {
-                        let more: Vec<LocalId> = b.closures[ClosureId(id)].captures.iter().map(|q| q.local).filter(|l| !within.contains(l)).collect();
-                        within.extend(more);
-                    }
-                    false
-                });
-            }
+            let within = self.kept_with(q.local);
             if within.iter().any(|l| shown.contains(&l.0)) {
                 self.homes.as_mut().unwrap().show(c, q.local);
             }
@@ -1009,4 +1060,7 @@ fn within_an_arena(body: &Body, block: ExprId, alloc: DefId, arena: DefId) -> (B
     let stmts = b.stmts.extend([provide]);
     b.exprs[block] = Expr { kind: ExprKind::Block { stmts, tail }, ..whole };
     (b, handler)
+}
+fn is_kept_as_it_is(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::View(_) | TyKind::Slice(_) | TyKind::Str)
 }

@@ -262,6 +262,7 @@ impl<'a> Checker<'a> {
             if wanted.is_some() && given_on.is_found() && overlap != Callbacks::IN_TURN {
                 self.check_errors_beside(a.value, sig, i, targs, callee);
             }
+            self.check_places_of_a_named_closure(a.value, callee, i, wanted == Some(FnKind::Once) && overlap != Callbacks::IN_TURN);
             if let Some((c, _)) = self.closure_in(a.value) {
                 closures = true;
                 self.take_copies(c);
@@ -2281,6 +2282,12 @@ impl<'a> Checker<'a> {
         }
         handed
     }
+    fn check_places_of_a_named_closure(&mut self, f: ExprId, callee: Callee, param: usize, is_moved_beside: bool) {
+        let TyKind::Closure(d, c, _) = self.ty(f).kind() else { return };
+        if d == self.def && self.reach && !matches!(self.b.exprs[f].kind, ExprKind::Closure(_)) && self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()) {
+            self.check_place_shown_by_a_task(ClosureId(c), self.span(f));
+        }
+    }
     fn note_given_up(&mut self, f: ExprId, callee: Callee, param: usize) {
         let TyKind::Closure(_, c, _) = self.ty(f).kind() else { return };
         if self.homes.is_none() || !self.runs_once(self.ty(f)) || self.always_runs(callee, param) || self.is_given_for_good(callee, param) {
@@ -2527,6 +2534,17 @@ impl<'a> Checker<'a> {
         }
         let is_ended_by_its_caller = owned && closure.captures.iter().any(|q| q.mode == Mode::Mut);
         let runs = runs || is_ended_by_its_caller;
+        if !closure.captures.is_empty() && self.reach {
+            let given = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| (self.mask(v, t), t));
+            let shown = self.place_it_shows(c, given);
+            if let Some(known) = self.places_shown.get_mut(c.0 as usize) {
+                *known = shown.or(*known);
+            }
+            let is_moved_beside = closure.kind == FnKind::Once && overlap != Callbacks::IN_TURN;
+            if passed.is_some_and(|(callee, i)| is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, i).may_be()) {
+                self.check_place_shown_by_a_task(c, self.span(e));
+            }
+        }
         if owned && self.homes.is_some() {
             let given = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| self.mask(v, t));
             self.note_shown_captures(c, given);

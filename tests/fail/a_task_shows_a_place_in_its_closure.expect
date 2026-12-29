@@ -1,0 +1,127 @@
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:14:30
+   |
+13 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+14 |     Io.wait(Io.spawn(move || l[..]))[1]
+   |                              ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `r.cells`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:19:30
+   |
+18 |     let r = Row { id: 1, cells: [1, 2, 3, 4] }
+   |         - the closure has a `r` of its own
+19 |     Io.wait(Io.spawn(move || r.cells[1..]))[1]
+   |                              ^^^^^^^^^^^^
+   = leave out `move`: the closure then looks at the `r` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `p.1`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:24:30
+   |
+23 |     let p = (1u8, [1u64, 2])
+   |         - the closure has a `p` of its own
+24 |     Io.wait(Io.spawn(move || p.1[..]))[1]
+   |                              ^^^^^^^
+   = leave out `move`: the closure then looks at the `p` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `r`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:29:39
+   |
+28 |     let r = Row { id: 1, cells: [1, 2, 3, 4] }
+   |         - the closure has a `r` of its own
+29 |     Io.wait(Io.spawn(move || cells_of(r)))[1]
+   |                                       ^
+   = leave out `move`: the closure then looks at the `r` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:34:45
+   |
+33 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+34 |     Io.wait(Io.spawn(move || Shown { cells: l[..] })).cells[1]
+   |                                             ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:39:50
+   |
+38 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+39 |     Io.wait(Io.spawn(move || if l[0] == 1 { Some(l[..]) } else { None })) is Some(_)
+   |                                                  ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:44:30
+   |
+43 |     let l = [text(1), text(2)]
+   |         - the closure has a `l` of its own
+44 |     Io.wait(Io.spawn(move || l[..]))[1].len
+   |                              ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the error of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:49:65
+   |
+48 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+49 |     try Io.wait(Io.spawn(move || { if l[0] == 1 { fail Bad.Here(l[..]) }; 1usize })) is Err(_)
+   |                                                                 ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:54:30
+   |
+53 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+54 |     Io.wait(Io.spawn(move || || l[1]))()
+   |                              ^^^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or write `move ||` for the closure that it hands out, which then has a `l` of its own
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:59:40
+   |
+58 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+59 |     Io.wait(Io.spawn(move || { let v = l[..]; || v[1] }))()
+   |                                        ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:64:21
+   |
+63 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+64 |     let f = move || l[..]
+   |                     ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:70:21
+   |
+69 |     let l = [text(1), text(2)]
+   |         - the closure has a `l` of its own
+70 |     Io.both(move || l[..], || 1usize).0[1].len
+   |                     ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result of a task would point into `l`, which ends with the task
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:75:50
+   |
+74 |     let l = [1u64, 2, 3, 4]
+   |         - the closure has a `l` of its own
+75 |     Io.wait(Io.spawn(move || Io.wait(Io.spawn(|| l[..]))))[1]
+   |                                                  ^^^^^
+   = leave out `move`: the closure then looks at the `l` around it, or hand out the value itself, or a copy of the part that is needed
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_task_shows_a_place_in_its_closure.dream:80:38
+   |
+80 |     let r = { let f = move || l[..]; f() }
+   |                               -----  ^^^ `l` ends with this block
+   |                               |
+   |                               this value points into `l` since here
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+14 errors; `dream explain E0504` tells more

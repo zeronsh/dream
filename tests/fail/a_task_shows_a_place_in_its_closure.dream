@@ -1,0 +1,84 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+struct Row { id: usize, cells: [u64; 4] }
+struct Shown { cells: [u64] }
+enum Bad { Here([u64]) }
+
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+fn cells_of(r: Row) -> [u64] { r.cells[..] }
+
+fn an_array() -> u64 needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || l[..]))[1]
+}
+
+fn a_field() -> u64 needs Io {
+    let r = Row { id: 1, cells: [1, 2, 3, 4] }
+    Io.wait(Io.spawn(move || r.cells[1..]))[1]
+}
+
+fn a_part_of_a_pair() -> u64 needs Io {
+    let p = (1u8, [1u64, 2])
+    Io.wait(Io.spawn(move || p.1[..]))[1]
+}
+
+fn by_a_function() -> u64 needs Io {
+    let r = Row { id: 1, cells: [1, 2, 3, 4] }
+    Io.wait(Io.spawn(move || cells_of(r)))[1]
+}
+
+fn in_a_struct() -> u64 needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || Shown { cells: l[..] })).cells[1]
+}
+
+fn in_an_option() -> bool needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || if l[0] == 1 { Some(l[..]) } else { None })) is Some(_)
+}
+
+fn texts() -> usize needs Alloc, Io {
+    let l = [text(1), text(2)]
+    Io.wait(Io.spawn(move || l[..]))[1].len
+}
+
+fn as_an_error() -> bool needs Io {
+    let l = [1u64, 2, 3, 4]
+    try Io.wait(Io.spawn(move || { if l[0] == 1 { fail Bad.Here(l[..]) }; 1usize })) is Err(_)
+}
+
+fn by_a_callback() -> u64 needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || || l[1]))()
+}
+
+fn by_a_view_in_a_callback() -> u64 needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || { let v = l[..]; || v[1] }))()
+}
+
+fn by_its_name() -> u64 needs Alloc, Io {
+    let l = [1u64, 2, 3, 4]
+    let f = move || l[..]
+    Io.wait(Io.spawn(f))[1]
+}
+
+fn both() -> usize needs Alloc, Io {
+    let l = [text(1), text(2)]
+    Io.both(move || l[..], || 1usize).0[1].len
+}
+
+fn in_a_task() -> u64 needs Io {
+    let l = [1u64, 2, 3, 4]
+    Io.wait(Io.spawn(move || Io.wait(Io.spawn(|| l[..]))))[1]
+}
+
+fn a_closure_of_a_block() -> usize needs Alloc {
+    let l = [text(1), text(2)]
+    let r = { let f = move || l[..]; f() }
+    r[1].len
+}
+
+fn main() {}

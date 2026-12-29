@@ -524,6 +524,31 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0507", span, format!("`{name}` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that"));
         self.report(d.note("give the field a new value with `=` instead"));
     }
+    pub fn check_place_shown_by_a_task(&mut self, c: ClosureId, span: Span) {
+        let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else { return };
+        let site = if site.is_none() { span } else { site };
+        let owner = self.path_text(l.0, path);
+        let what = if is_error { "the error" } else { "the result" };
+        let name = self.b.locals[l].name;
+        let d = Diag::error("E0504", site, format!("{what} of a task would point into `{owner}`, which ends with the task"));
+        let d = d.label(self.b.locals[l].span, format!("the closure has a `{name}` of its own"));
+        let closure = &self.b.closures[c];
+        let hands_out_a_look = closure.ret.any(&mut |t| {
+            let TyKind::Closure(d, k, _) = t.kind() else { return false };
+            let inner = &self.b.closures[ClosureId(if d == self.def { k } else { c.0 })];
+            !inner.moves && inner.captures.iter().any(|q| q.local == l)
+        });
+        let mut ways = vec![];
+        if closure.moves {
+            ways.push(format!("leave out `move`: the closure then looks at the `{name}` around it"));
+        }
+        if hands_out_a_look {
+            ways.push(format!("write `move ||` for the closure that it hands out, which then has a `{name}` of its own"));
+        } else {
+            ways.push("hand out the value itself, or a copy of the part that is needed".to_string());
+        }
+        self.report(d.note(ways.join(", or ")));
+    }
     pub fn report_error_escape(&mut self, t: u32, slot: usize, e: ExprId) {
         let known = self.diags.len();
         self.report_escape(t, slot, self.result_span(e), "the error");
