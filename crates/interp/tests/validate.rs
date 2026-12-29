@@ -892,3 +892,23 @@ fn what_is_needed_twice_is_compared_once() {
     proven(&plain, &chain("  v7 = or v1, v2\n  v9 = and v0, v7\n"));
     refuted(&plain, &chain("  v7 = or v1, v3\n  v9 = and v0, v7\n"));
 }
+
+#[test]
+fn a_product_that_is_too_large_is_seen_in_its_upper_half() {
+    let whole = "  v5, v6 = ovf.umul v0, v1\n  v7 = zext.i64 v6\n  v8 = xor v5, v7\n  ret v8";
+    let upper = |op: &str, against: u64| format!("  v5 = mul v0, v1\n  v6 = {op} v0, v1\n  v7 = iconst.i64 {against}\n  v8 = cmp.ne v6, v7\n  v9 = zext.i64 v8\n  v10 = xor v5, v9\n  ret v10");
+    holds(whole, &upper("umulhi", 0));
+    fails(whole, &upper("umulhi", 1));
+    fails(whole, &upper("smulhi", 0));
+    let half = "  v5 = trunc.i32 v0\n  v6, v7 = ovf.umul v4, v5\n  v8 = zext.i64 v6\n  v9 = zext.i64 v7\n  v10 = sub v8, v9\n  ret v10";
+    let wide = |cast: &str, shift: u32| {
+        format!(
+            "  v5 = trunc.i32 v0\n  v6 = {cast}.i64 v4\n  v7 = {cast}.i64 v5\n  v8 = mul v6, v7\n  v9 = trunc.i32 v8\n  v10 = zext.i64 v9\n  v11 = iconst.i64 {shift}\n  v12 = lshr v8, v11
+  v13 = iconst.i64 0\n  v14 = cmp.ne v12, v13\n  v15 = zext.i64 v14\n  v16 = sub v10, v15\n  ret v16"
+        )
+    };
+    holds(half, &wide("zext", 32));
+    fails(half, &wide("zext", 31));
+    fails(half, &wide("zext", 33));
+    fails(half, &wide("sext", 32));
+}

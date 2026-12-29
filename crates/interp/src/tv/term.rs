@@ -1000,6 +1000,13 @@ impl Terms {
                         self.cast(i, ty, x)
                     };
                 }
+                (CastOp::Trunc, Op::Pure(Inst::Bin(BinOp::Mul, ..))) if ty != Type::B1 => {
+                    let is_short = |x: &T| self.bound(*x) <= all_ones(ty) || matches!(self.op(*x), Op::Pure(Inst::Cast(CastOp::Sext, ..))) && self.ty(self.arg(*x, 0)).scalar_bits() <= ty.scalar_bits();
+                    if n.args.iter().all(is_short) {
+                        let (x, y) = (self.cast(CastOp::Trunc, ty, n.args[0]), self.cast(CastOp::Trunc, ty, n.args[1]));
+                        return self.bin(BinOp::Mul, ty, x, y);
+                    }
+                }
                 (CastOp::Trunc, Op::Pure(Inst::Bin(BinOp::And, ..))) => {
                     if let Some(k) = self.as_int(n.args[1]) {
                         if k & all_ones(ty) == all_ones(ty) {
@@ -1023,6 +1030,26 @@ impl Terms {
             return self.cast(CastOp::Bitcast, ty, n.args[0]);
         }
         self.keep(Inst::Cast(o, ty, V[0]), ty, &[a])
+    }
+
+    fn upper_half(&mut self, t: T) -> Option<(T, T)> {
+        use Op::Pure;
+        if self.ty(t) == Type::I64 && self.op(t) == Pure(Inst::Bin(BinOp::UMulHi, V[0], V[1])) {
+            return Some((self.arg(t, 0), self.arg(t, 1)));
+        }
+        let t = if matches!(self.op(t), Pure(Inst::Cast(CastOp::Trunc, Type::I32, _))) { self.arg(t, 0) } else { t };
+        if self.op(t) != Pure(Inst::Bin(BinOp::LShr, V[0], V[1])) || !self.is_int(self.arg(t, 1), 32) {
+            return None;
+        }
+        let p = self.arg(t, 0);
+        if self.op(p) != Pure(Inst::Bin(BinOp::Mul, V[0], V[1])) {
+            return None;
+        }
+        let (x, y) = (self.arg(p, 0), self.arg(p, 1));
+        if self.bound(x).max(self.bound(y)) > all_ones(Type::I32) {
+            return None;
+        }
+        Some((self.cast(CastOp::Trunc, Type::I32, x), self.cast(CastOp::Trunc, Type::I32, y)))
     }
 
     fn compare(&mut self, cc: Cc, a: T, b: T) -> T {
@@ -1068,6 +1095,10 @@ impl Terms {
                 let x = self.arg(d, 0);
                 let z = self.int(self.ty(x), 0);
                 return self.compare(Cc::Eq, x, z);
+            }
+            if let Some((a, b)) = self.upper_half(d) {
+                let over = self.pure(Inst::Ovf(CkOp::UMul, V[0], V[1]), Type::B1, &[a, b]);
+                return self.not(over);
             }
             let z = self.int(ty, 0);
             return self.keep(cmp(Cc::Eq), Type::B1, &[d, z]);

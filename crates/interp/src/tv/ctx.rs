@@ -6,6 +6,7 @@ use super::term::*;
 use crate::val::{Val, Words};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Mask([u64; 4]);
@@ -106,6 +107,8 @@ pub struct Engine {
     pub work: u64,
     pub sat_calls: u32,
     pub spare: Spare,
+    asked: FxHashMap<(Vec<T>, T, T), bool>,
+    atoms: FxHashMap<T, Rc<[T]>>,
 }
 
 pub const WORK: u64 = 1_500_000;
@@ -283,9 +286,11 @@ impl Engine {
         n
     }
 
-    fn atoms(&self, t: T, out: &mut FxHashSet<T>) {
-        let mut stack = vec![t];
-        let mut seen = FxHashSet::default();
+    fn atoms(&mut self, t: T) -> Rc<[T]> {
+        if let Some(known) = self.atoms.get(&t) {
+            return known.clone();
+        }
+        let (mut stack, mut seen, mut out) = (vec![t], FxHashSet::default(), vec![]);
         while let Some(t) = stack.pop() {
             if !seen.insert(t) {
                 continue;
@@ -293,45 +298,41 @@ impl Engine {
             match self.t.op(t) {
                 Op::Const(_) => {}
                 Op::Pure(_) | Op::Lin(_) | Op::Concat => stack.extend(self.t.args(t)),
-                _ => {
-                    out.insert(t);
-                }
+                _ => out.push(t),
             }
         }
+        let out: Rc<[T]> = out.into();
+        self.atoms.insert(t, out.clone());
+        out
     }
     fn solver(&mut self, c: &Ctx, goal: &Goal) -> Option<Mask> {
         if self.sat_calls >= SAT_CALLS || self.exhausted() {
             return None;
         }
-        self.sat_calls += 1;
-        let mut atoms = FxHashSet::default();
+        let mut atoms: FxHashSet<T> = FxHashSet::default();
         let every = matches!(goal, Goal::Never);
         match goal {
             Goal::Never => {}
-            Goal::Holds(g) => self.atoms(*g, &mut atoms),
+            Goal::Holds(g) => atoms.extend(self.atoms(*g).iter()),
             Goal::Same(a, b) => {
-                self.atoms(*a, &mut atoms);
-                self.atoms(*b, &mut atoms);
+                atoms.extend(self.atoms(*a).iter());
+                atoms.extend(self.atoms(*b).iter());
             }
         }
         let mut chosen: Vec<&Fact> = vec![];
-        let mut rest: Vec<(&Fact, FxHashSet<T>)> = c
-            .facts
-            .iter()
-            .filter(|f| !matches!(self.t.op(f.reduced), Op::Valid { .. } | Op::ValidLen { .. } | Op::Defined | Op::Const(_)))
-            .map(|f| {
-                let mut s = FxHashSet::default();
-                self.atoms(f.reduced, &mut s);
-                (f, s)
-            })
-            .collect();
+        let mut rest: Vec<(&Fact, Rc<[T]>)> = vec![];
+        for f in &c.facts {
+            if !matches!(self.t.op(f.reduced), Op::Valid { .. } | Op::ValidLen { .. } | Op::Defined | Op::Const(_)) {
+                rest.push((f, self.atoms(f.reduced)));
+            }
+        }
         while chosen.len() < 80 {
             let n = chosen.len();
             rest.retain(|(f, s)| {
                 let hit = every || s.iter().any(|a| atoms.contains(a));
                 if hit {
                     chosen.push(f);
-                    atoms.extend(s);
+                    atoms.extend(s.iter());
                 }
                 !hit
             });
@@ -339,12 +340,24 @@ impl Engine {
                 break;
             }
         }
+        let deps = chosen.iter().fold(Mask::default(), |m, f| m.or(f.deps));
+        let mut facts: Vec<T> = chosen.iter().map(|f| f.reduced * 2 + f.val as T).collect();
+        facts.sort_unstable();
+        facts.dedup();
+        let (a, b) = match goal {
+            Goal::Never => (T::MAX, T::MAX),
+            Goal::Holds(g) => (*g, T::MAX),
+            Goal::Same(a, b) => (*a.min(b), *a.max(b)),
+        };
+        let question = (facts, a, b);
+        if let Some(holds) = self.asked.get(&question) {
+            return holds.then_some(deps);
+        }
+        self.sat_calls += 1;
         let mut z = Blaster::with(&self.t, std::mem::take(&mut self.spare));
-        let mut m = Mask::default();
         for f in &chosen {
             let l = z.bits(f.reduced)[0];
             z.sat.add(&[if f.val { l } else { neg(l) }]);
-            m = m.or(f.deps);
         }
         let g = match goal {
             Goal::Never => BOT,
@@ -355,10 +368,11 @@ impl Engine {
             }
         };
         z.sat.add(&[neg(g)]);
-        let answer = if z.full { Answer::Unknown } else { z.sat.solve(300_000) };
+        let answer = if z.full { Answer::Unknown } else { z.sat.solve(150_000) };
         self.work += z.sat.size() as u64 + z.sat.spent;
         self.spare = z.spare();
-        (answer == Answer::Unsat).then_some(m)
+        self.asked.insert(question, answer == Answer::Unsat);
+        (answer == Answer::Unsat).then_some(deps)
     }
 
     pub fn infeasible(&mut self, c: &Ctx) -> Option<Mask> {

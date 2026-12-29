@@ -58,7 +58,7 @@ impl Solver {
         self.value.push(UNSET);
         self.level.push(0);
         self.reason.push(NONE);
-        self.activity.push(0.0);
+        self.activity.push(-1e-9 * v as f64);
         self.phase.push(0);
         if self.watches.len() == v as usize * 2 {
             self.watches.extend([vec![], vec![]]);
