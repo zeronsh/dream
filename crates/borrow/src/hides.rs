@@ -35,18 +35,16 @@ fn is_open(t: Ty) -> bool {
 
 fn open_parts(p: &Program, bounds: &[Bound], t: Ty) -> Vec<Ty> {
     let (mut all, mut next, mut found) = (vec![normalize_in(p, bounds, t)], 0, vec![]);
+    let mut seen: FxHashSet<Ty> = all.iter().copied().collect();
     while let Some(t) = all.get(next).copied() {
         next += 1;
-        if is_open(t) || next > MOST_TYPES {
+        if is_open(t) {
             found.push(t);
-            if next > MOST_TYPES {
-                break;
-            }
             continue;
         }
         let mut add = |x: Ty| {
             let x = normalize_in(p, bounds, x);
-            if x.has(flags::PARAM) && !all.contains(&x) {
+            if x.has(flags::PARAM) && seen.insert(x) {
                 all.push(x);
             }
         };

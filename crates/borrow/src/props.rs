@@ -1,4 +1,4 @@
-use dream_base::{FxHashMap, sym};
+use dream_base::{FxHashMap, FxHashSet, sym};
 use dream_thir::*;
 use std::collections::VecDeque;
 
@@ -36,7 +36,6 @@ pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
 const MOST_SIGNATURES: u32 = 64;
-const MOST_BOUNDS: usize = 64;
 const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | VIEWS_BEHIND | GROWS | RAW;
 
 #[derive(Clone, Copy)]
@@ -68,7 +67,7 @@ pub struct Props {
     is_hollow: bool,
     among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
     pub stored: FxHashMap<Ty, Ty>,
-    pub led_to: FxHashMap<DefId, Vec<Ty>>,
+    pub led_to: FxHashMap<DefId, Option<Vec<Ty>>>,
     pub gives_memory: FxHashMap<Ty, bool>,
     pub lends_owners: FxHashMap<Ty, bool>,
     pub hands_out: FxHashMap<Ty, bool>,
@@ -333,8 +332,12 @@ impl Props {
         let mut all: Vec<Bound> = own;
         all.extend(self.bounds.iter().copied());
         let mut next = 0;
-        while let Some(b) = all.get(next).copied().filter(|_| next < MOST_BOUNDS) {
+        let mut seen: FxHashSet<Bound> = all.iter().copied().collect();
+        while let Some(b) = all.get(next).copied() {
             next += 1;
+            if b.ty.size() > dream_sema::resolve::LARGEST {
+                return REFS | LINKS | FILLED_BY_RUNS;
+            }
             let Some(tr) = p.traits.get(&b.trait_.def) else { continue };
             let given: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
             let known = |x: Ty| dream_sema::resolve::normalize_in(p, &self.bounds, x.subst(&given));
@@ -347,11 +350,7 @@ impl Props {
                 Bound { ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } }
             });
             let more: Vec<Bound> = supers.chain(promised).collect();
-            for b in more {
-                if !all.contains(&b) {
-                    all.push(b);
-                }
-            }
+            all.extend(more.into_iter().filter(|b| seen.insert(*b)));
         }
         0
     }
