@@ -2568,6 +2568,28 @@ pub fn give_bytes(at: usize, size: usize)
     give_chunk(at, chunk_size_for(size))
 }
 
+@internal
+pub fn take_block(size: usize, align: usize) -> ptr<u8>
+    requires power_of_two(align)
+    ensures owned(result, size)
+    ensures inside(result, size)
+    ensures aligned_to(result.address(), align) && within(result, 0)
+{
+    if align > CHUNK_HEADER {
+        panic("a block of the system is not aligned to more than its header")
+    }
+    block_at(take_bytes(size), size, align)
+}
+
+@internal
+pub fn give_block(p: ptr<u8>, size: usize, align: usize)
+    requires owned(p, size)
+    requires inside(p, size)
+    requires aligned_to(p.address(), align)
+{
+    give_bytes(p.address(), size)
+}
+
 const SHARED_BYTES: usize = 40960
 const SHARED_SLOTS: usize = 511
 const MOST_LOOKED_AT: usize = 32

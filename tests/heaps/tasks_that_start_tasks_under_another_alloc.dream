@@ -1,0 +1,64 @@
+use std.alloc.{Arena, Heap, SharedHeap}
+use std.cores.Cores
+use std.task.{Io, TaskIo}
+
+struct Named { v: String }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n}".to_string()
+}
+
+test "a task of a task ends with a text of the outer Heap" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    for i in 0..3usize {
+        let t = text(i)
+        let r = {
+            provide Alloc = Arena {}
+            Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || t.len))))
+        }
+        expect r == 13
+    }
+}
+
+test "and with a struct that holds one" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    for i in 0..3usize {
+        let t = Named { v: text(i) }
+        let r = {
+            provide Alloc = Arena {}
+            Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || t.v.len))))
+        }
+        expect r == 13
+    }
+}
+
+test "and below an inner Heap, three tasks deep" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    for i in 0..3usize {
+        let t = text(i)
+        let r = {
+            provide Alloc = Heap {}
+            Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || t.len))))))
+        }
+        expect r == 13
+    }
+}
+
+test "and on several cores, a thousand times" {
+    provide Alloc = SharedHeap {}
+    provide Io = Cores.new(3)
+    var sum = 0usize
+    for i in 0..1000usize {
+        let t = Named { v: text(i % 10) }
+        sum += {
+            provide Alloc = Arena {}
+            Io.wait(Io.spawn(move || Io.wait(Io.spawn(move || t.v.len))))
+        }
+    }
+    expect sum == 13000
+}

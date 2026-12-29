@@ -1,3 +1,4 @@
+use std.alloc.{give_block, take_block}
 use std.memory.lent
 use std.task.{Cancelled, Tasks, is_cancelled, keep_the_problem_at}
 use std.time.Duration
@@ -6,14 +7,14 @@ use std.intrinsics.{
     int_to_ptr, size_of, slice_ptr, stack_need
 }
 
-const ENV_BYTES: usize = 32
+const ENV_BYTES: usize = 40
 const HEAD_BYTES: usize = 64
 
 struct Head {
     next: usize
     code: usize
     need: usize
-    env: [usize; 4]
+    env: [usize; 5]
 }
 
 @inline
@@ -33,18 +34,27 @@ fn bytes_beside<T>() -> usize { place_of<T>() + size_of<T>() }
 @internal
 @raw
 @noinline
-pub fn keep_until_over<T>(list: ptr<usize>, move value: T)
+pub fn keep_until_over<T>(list: ptr<usize>, move value: T, beside_the_heap: bool)
     needs Alloc
+    requires lent(list, 1)
 {
-    let at = Alloc.alloc(bytes_beside<T>(), align_beside<T>()).address()
+    let (bytes, align) = (bytes_beside<T>(), align_beside<T>())
+    let at = if beside_the_heap {
+        take_block(bytes, align).address()
+    } else {
+        Alloc.alloc(bytes, align).address()
+    }
     let give = move || {
         dispose(int_to_ptr<T>(at + place_of<T>()).load())
+        if beside_the_heap {
+            return give_block(int_to_ptr<u8>(at), bytes_beside<T>(), align_beside<T>())
+        }
         Alloc.free(int_to_ptr<u8>(at), bytes_beside<T>(), align_beside<T>())
     }
     let given = addr_of(give)
     if size_at(given) > ENV_BYTES { panic("what gives a value back has no room for its handler") }
     let head = int_to_ptr<Head>(at)
-    head.store(Head { next: list.load(), code: fn_addr(give), need: stack_need(give), env: [0; 4] })
+    head.store(Head { next: list.load(), code: fn_addr(give), need: stack_need(give), env: [0; 5] })
     int_to_ptr<u8>(addr_of(head.place().env).address()).copy_from(given.cast<u8>(), size_at(given))
     int_to_ptr<T>(at + place_of<T>()).store(move value)
     list.store(at)

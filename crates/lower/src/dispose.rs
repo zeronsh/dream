@@ -1630,7 +1630,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         matches!(o.lay.ty.erase_views().kind(), TyKind::Adt(d, _) if d == lang.threads || d == lang.tasks)
     }
     fn leave_in(&mut self, list: Addr, b: Bind) -> bool {
-        let def = self.cx.lang.kept_until_over;
+        let lang = self.cx.lang;
+        let is_elsewhere = self.current_alloc().and_then(|a| self.cx.allocator(a)).is_some_and(|d| d == lang.heap_elsewhere);
+        let def = lang.kept_until_over;
         if def.is_none() || b.lay.ty.has(flags::OPAQUE) {
             return false;
         }
@@ -1638,7 +1640,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let list = Operand { place: Place::Val(Vals::of(&[list])), lay: self.lay(Ty::ptr(Ty::USIZE)), mode: Mode::Read };
         let value = self.own_copy(b.place, b.lay);
         let unit = self.lay(Ty::UNIT);
-        self.call_def_with(def, intern_tys(&[b.lay.ty]), vec![list, Operand { place: value, lay: b.lay, mode: Mode::Move }], Lends::Nothing, unit, None, 0);
+        let elsewhere = self.b.iconst(Type::B1, is_elsewhere as i64);
+        let beside = Operand { place: Place::Val(Vals::of(&[elsewhere])), lay: self.lay(Ty::BOOL), mode: Mode::Read };
+        self.call_def_with(def, intern_tys(&[b.lay.ty]), vec![list, Operand { place: value, lay: b.lay, mode: Mode::Move }, beside], Lends::Nothing, unit, None, 0);
         true
     }
     pub fn end_closures_over(&mut self, e: ExprId) {
