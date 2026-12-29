@@ -292,8 +292,8 @@ impl<'a> Fcx<'a> {
         let mut unlisted = vec![];
         let is_same = kind == Some(want.kind)
             && Origin::fits(&from, want.from)
-            && self.callable(t).is_some_and(|(ps, ret, _, fails)| {
-                let is_same = ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret);
+            && self.callable(t).is_some_and(|(ps, ret, needs, fails)| {
+                let is_same = self.asks_for_more(&needs, want).is_none() && ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret);
                 self.bind_errors(want, &fails, &mut unlisted);
                 is_same
             });
@@ -1161,7 +1161,7 @@ impl<'a> Fcx<'a> {
             return v;
         }
         match self.callable(t) {
-            Some((ps, ret, _, fails)) => {
+            Some((ps, ret, needs, fails)) => {
                 let same = ps.len() == ft.params.len() && ps.iter().zip(ft.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1));
                 if !same || !self.s.infer.unify(ft.ret, ret) && ft.ret != Ty::UNIT && self.shallow_owned(ret) != Ty::NEVER {
                     let want = Ty::new(TyKind::Fn(ft));
@@ -1170,6 +1170,11 @@ impl<'a> Fcx<'a> {
                 } else {
                     let from = self.kind_and_origins(self.behind_a_view(t)).1;
                     self.check_asks_no_more(&from, ft, &ps, ret, span);
+                    if let Some(s) = self.asks_for_more(&needs, ft) {
+                        let given = (0..ps.len()).map(|i| format!("x{i}")).collect::<Vec<_>>().join(", ");
+                        let note = format!("give it a name and hand over a closure, which has the services of this place: `let f = {}` and `|{given}| f({given})`", self.cx.sm.text(span));
+                        self.diags.push(Diag::error("E0300", span, format!("this callback gets its `{}` from who calls it, and a parameter `{}` hands none over", self.show(s), self.show(Ty::new(TyKind::Fn(ft))))).note(note));
+                    }
                 }
                 self.bind_errors(ft, &fails, hidden);
             }
@@ -1280,7 +1285,7 @@ impl<'a> Fcx<'a> {
         let v = self.expr(e, NO);
         let t = self.behind_a_view(self.shallow_ty(v));
         match self.callable(t) {
-            Some((takes, ..)) if self.only_hands_over_otherwise(e, &takes, ft) => {
+            Some((takes, _, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || self.asks_for_more(&needs, ft).is_some() && takes.len() == ft.params.len() && self.is_written_again(e) => {
                 let before = self.diags.len();
                 let made = self.eta_of_a_value(e, ft, span);
                 if self.diags[before..].iter().any(|d| d.code == "E0200") {
@@ -1291,6 +1296,10 @@ impl<'a> Fcx<'a> {
             }
             _ => v,
         }
+    }
+    fn asks_for_more(&self, needs: &[Ty], ft: &FnTy) -> Option<Ty> {
+        let zonked: Vec<Ty> = ft.needs.iter().map(|n| self.zonk(*n)).collect();
+        needs.iter().map(|n| self.zonk(*n)).find(|n| !zonked.contains(n))
     }
     fn behind_a_view(&self, t: Ty) -> Ty {
         match t.kind() {
@@ -1310,6 +1319,14 @@ impl<'a> Fcx<'a> {
             ast::ExprKind::Path(p) => self.ast.single_ident(p).is_some(),
             ast::ExprKind::Field(b, _) => self.names_a_value(b),
             _ => false,
+        }
+    }
+    fn is_written_again(&self, e: ast::ExprId) -> bool {
+        match self.ast.exprs[e].kind {
+            ast::ExprKind::Index(b, i) => self.is_written_again(b) && (matches!(self.ast.exprs[i].kind, ast::ExprKind::Int { .. }) || self.names_a_value(i)),
+            ast::ExprKind::Field(b, _) => self.is_written_again(b),
+            ast::ExprKind::Paren(x) => self.is_written_again(x),
+            _ => self.names_a_value(e),
         }
     }
     fn called_by_eta(&mut self, f: Value, inst: Option<Vec<Ty>>, ft: &'static FnTy, mut ids: Vec<ExprId>, span: Span) -> ExprId {

@@ -1,0 +1,83 @@
+service Log {
+    fn name(n: usize) -> usize
+}
+struct By {
+    id: usize
+}
+impl Log for By {
+    fn name(self, n: usize) -> usize { self.id * 100 + n }
+}
+
+type Tells = move fn(usize) -> usize needs Log
+type Makes = move fn(usize) -> String needs Alloc
+
+struct Room {
+    tells: Tells
+    all: Vec<Makes>
+}
+trait Runs {
+    fn go(self, f: fn(usize) -> usize) -> usize
+}
+struct One {}
+impl Runs for One {
+    fn go(self, f: fn(usize) -> usize) -> usize {
+        provide Log = By { id: 9 }
+        f(3)
+    }
+}
+
+fn once_more<T>(f: fn(usize) -> T) -> T { inside(f) }
+fn inside<T>(f: fn(usize) -> T) -> T {
+    provide Alloc = Arena {}
+    provide Log = By { id: 9 }
+    f(1)
+}
+fn without(f: fn(usize) -> usize) -> usize { f(2) }
+
+fn told(f: Tells) -> usize
+    needs Log, Alloc
+{
+    let any_one: any Runs = One {}
+    inside(f) + once_more(f) + without(f) + any_one.go(f)
+}
+fn told_of_a_field(r: Room) -> usize
+    needs Log
+{
+    inside(r.tells) + [1 as usize, 2].iter().map(r.tells).sum()
+}
+fn made(f: Makes) -> String
+    needs Alloc
+{
+    inside(f)
+}
+fn made_of_an_element(r: Room, i: usize) -> String
+    needs Alloc
+{
+    inside(r.all[i])
+}
+fn made_in_a_loop(r: Room) -> Vec<String>
+    needs Alloc
+{
+    var out: Vec<String> = []
+    for f in r.all { out.push(once_more(f)) }
+    out
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Log = By { id: 1 }
+    Out.println("{told(move |n| Log.name(n))}")
+    {
+        provide Log = By { id: 2 }
+        Out.println("{told(move |n| Log.name(n))}")
+    }
+    let room = Room { tells: move |n| Log.name(n), all: [move |n| "a text that is made {n}", move |n| "ANOTHER TEXT THAT IS MADE {n}"] }
+    Out.println("{told_of_a_field(room)}")
+    let a = made(move |n| "the first text that is made {n}")
+    let b = made(move |n| "THE SECOND TEXT THAT IS MADE {n}")
+    let c = made_of_an_element(room, 0)
+    let d = made_of_an_element(room, 1)
+    let all = made_in_a_loop(room)
+    Out.println("{a}, {b}, {c}, {d}, {all[0]}, {all[1]}")
+}

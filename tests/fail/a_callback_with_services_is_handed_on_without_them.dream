@@ -1,0 +1,32 @@
+service Log {
+    fn name(n: usize) -> usize
+}
+type Tells = move fn(usize) -> usize needs Log
+
+fn inside(f: fn(usize) -> usize) -> usize { f(1) }
+fn makes() -> Tells
+    needs Alloc
+{
+    move |n| Log.name(n)
+}
+
+fn nobody_has_it(f: Tells) -> usize { inside(f) }
+fn of_a_list(all: Vec<Tells>) -> usize { inside(all[0]) }
+fn made_here() -> usize
+    needs Log, Alloc
+{
+    inside(makes())
+}
+fn made_here_and_named() -> usize
+    needs Log, Alloc
+{
+    let f = makes()
+    inside(f)
+}
+fn one_of_two(move f: Tells, move g: Tells, first: bool) -> usize
+    needs Log
+{
+    inside(if first { f } else { g })
+}
+
+fn main() {}

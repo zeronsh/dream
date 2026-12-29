@@ -1,0 +1,33 @@
+error[E0300]: this needs the service `Log`, which is not available here
+  --> tests/fail/a_callback_with_services_is_handed_on_without_them.dream:13:46
+   |
+13 | fn nobody_has_it(f: Tells) -> usize { inside(f) }
+   |    -------------                             ^
+   |    |
+   |    add `needs Log` to this function, or `provide Log = ..` before the call
+   = try: fn nobody_has_it(f: Tells) -> usize needs Log { inside(f) }
+
+error[E0300]: this needs the service `Log`, which is not available here
+  --> tests/fail/a_callback_with_services_is_handed_on_without_them.dream:14:49
+   |
+14 | fn of_a_list(all: Vec<Tells>) -> usize { inside(all[0]) }
+   |    ---------                                    ^^^^^^
+   |    |
+   |    add `needs Log` to this function, or `provide Log = ..` before the call
+   = try: fn of_a_list(all: Vec<Tells>) -> usize needs Log { inside(all[0]) }
+
+error[E0300]: this callback gets its `Log` from who calls it, and a parameter `fn(usize) -> usize` hands none over
+  --> tests/fail/a_callback_with_services_is_handed_on_without_them.dream:18:12
+   |
+18 |     inside(makes())
+   |            ^^^^^^^
+   = give it a name and hand over a closure, which has the services of this place: `let f = makes()` and `|x0| f(x0)`
+
+error[E0300]: this callback gets its `Log` from who calls it, and a parameter `fn(usize) -> usize` hands none over
+  --> tests/fail/a_callback_with_services_is_handed_on_without_them.dream:29:12
+   |
+29 |     inside(if first { f } else { g })
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = give it a name and hand over a closure, which has the services of this place: `let f = if first { f } else { g }` and `|x0| f(x0)`
+
+4 errors; `dream explain E0300` tells more
