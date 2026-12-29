@@ -321,13 +321,23 @@ impl<'a, A: Arch> One<'a, A> {
         let mut parts = BTreeMap::new();
         let decl = &self.w.m.decls[self.id];
         let (places, _) = A::args(decl.sig.conv, &decl.sig.params, if self.w.gives { &decl.given } else { &[] });
+        let mut packed = vec![];
         for (p, param) in places.iter().zip(&decl.sig.params).filter(|p| p.1.ty.is_gpr()) {
             match p {
                 Place::Reg(r) => bits[r.0 as usize] = A::given_bits(param.ty),
-                Place::Stack(o) => _ = parts.insert((CALLERS, *o as i64 + if A::LINK.is_none() { 8 } else { 0 }), A::given_bits(param.ty)),
+                Place::Stack(o) => {
+                    let at = *o as i64 + if A::LINK.is_none() { 8 } else { 0 };
+                    if at % GRANULE == 0 {
+                        parts.insert((CALLERS, at), A::given_bits(param.ty));
+                    } else {
+                        packed.push((at, param.ty));
+                    }
+                }
             }
         }
-        State { regs, flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY) }
+        let mut s = State { regs, flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY) };
+        packed.into_iter().for_each(|(at, ty)| s.store(CALLERS, at, ty.bytes(), A::given_bits(ty)));
+        s
     }
 
     fn run(&mut self) -> Res<()> {

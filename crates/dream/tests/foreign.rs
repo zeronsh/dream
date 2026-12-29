@@ -853,6 +853,32 @@ fn a_library_is_made_for_every_system_that_has_them() {
     });
 }
 
+#[test]
+fn small_arguments_that_share_a_word_of_the_stack_pass_the_check_of_the_finished_code() {
+    const KINDS: [&str; 8] = ["u8, u8", "i16, u8", "i32, i32", "u32, i8, u16", "bool, u8, i8, i16", "u8, u64, u8, u8", "f32, i32, u8", "i8, f32, bool, i32, u16"];
+    let functions = KINDS.iter().enumerate().map(|(k, kinds)| {
+        let all: Vec<&str> = "u64, u64, u64, u64, u64, u64, u64, u64".split(", ").chain(kinds.split(", ")).collect();
+        let params: Vec<String> = all.iter().enumerate().map(|(i, t)| format!("a{i}: {t}")).collect();
+        let given: Vec<String> = (0..all.len()).map(|i| format!("a{i}")).collect();
+        let sum: String = (0..all.len()).map(|i| format!("    n = n *% 31 +% a{i} as u64\n")).collect();
+        let (params, given, all) = (params.join(", "), given.join(", "), all.join(", "));
+        format!("@noinline\npub foreign fn taken{k}({params}) -> u64 {{\n    var n = 0u64\n{sum}    n\n}}\n\n@noinline\npub foreign fn handed{k}(f: foreign fn({all}) -> u64, {params}) -> u64\n    needs Foreign\n{{ f({given}) +% 1 }}\n\n")
+    });
+    let library = format!("@trusted\n\nuse std.c.Foreign\n\n{}", functions.collect::<String>());
+    const SYSTEMS: [&str; 5] = ["aarch64-macos", "aarch64-linux", "x86_64-linux", "riscv64-linux", "x86_64-freebsd"];
+    par_map(SYSTEMS.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("shared-word-{}", SYSTEMS[i]));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("words.dream"), &library).unwrap();
+        for mode in MODES {
+            let mut made = Command::new(env!("CARGO_BIN_EXE_dream"));
+            made.args(["build", "--no-cache", "--accept-assume", "words.dream", "-o", "libwords.a", &format!("--target={}", SYSTEMS[i])]).args(mode);
+            good(made.current_dir(&dir).env("DREAM_VERIFY", "1").output().unwrap(), SYSTEMS[i]);
+        }
+    });
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_library_that_the_program_would_not_find_is_an_error() {
