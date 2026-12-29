@@ -82,7 +82,8 @@ impl Fcx<'_> {
             Some((n, _)) if wanted == "Run" && DRAWN.contains(&n) => Some("`run` starts a `@shader.kernel`; a `@shader.vertex` and a `@shader.fragment` belong into a pass: `pass.paint(vertex.with(..), fragment.with(..), 3)`".into()),
             Some(("Run", _)) => Some("a pass draws with a `@shader.vertex` and a `@shader.fragment`; a `@shader.kernel` is started with `run` between `gpu.begin().compute()` and `end()`".into()),
             Some((n, _)) if DRAWN.contains(&n) && n != wanted => Some("the `@shader.vertex` comes first, then the `@shader.fragment`".into()),
-            Some((_, others)) if args.first() != others.first() => {
+            Some(("Shader", _)) => Some("`code()` is what the graphics card is given to read: `name.with(..)` says what the function runs with".into()),
+            Some((n, others)) if n == wanted && args.first() != others.first() => {
                 let (passed, taken) = if wanted == "Colors" { (args[0], others[0]) } else { (others[0], args[0]) };
                 Some(format!("the vertex passes on `{}`, and the fragment takes `{}` as its first parameter: both must be the same type", self.show(passed), self.show(taken)))
             }

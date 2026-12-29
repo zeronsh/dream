@@ -35,4 +35,6 @@ fn main()
     paint(corner.with(), colored.with())
     paint(colored.with(), corner.with())
     paint(doubled.with([1.0f32; 4], mut out), colored.with())
+    paint(corner.with(), colored.code())
+    start(doubled.code())
 }

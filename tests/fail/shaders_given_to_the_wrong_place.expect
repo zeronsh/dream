@@ -89,4 +89,18 @@ error[E0240]: `Vec<f32>` does not implement `Kept<f32>`
    |                   ^^^^
    = a kernel changes what lies on the graphics card: make a buffer there, `var out = gpu.buffer(values)`, give it as `mut out`, and read it after the work was sent
 
-13 errors; `dream explain E0200` tells more
+error[E0200]: expected `Colors<[f32; 2], _>`, found `Shader`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:38:26
+   |
+38 |     paint(corner.with(), colored.code())
+   |                          ^^^^^^^^^^^^^^
+   = `code()` is what the graphics card is given to read: `name.with(..)` says what the function runs with
+
+error[E0200]: expected `Run<_>`, found `Shader`
+  --> tests/fail/shaders_given_to_the_wrong_place.dream:39:11
+   |
+39 |     start(doubled.code())
+   |           ^^^^^^^^^^^^^^
+   = `code()` is what the graphics card is given to read: `name.with(..)` says what the function runs with
+
+15 errors; `dream explain E0200` tells more
