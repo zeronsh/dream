@@ -261,8 +261,10 @@ fn the_line_is_gone_when_the_program_speaks() {
     let run = on_a_terminal(&mut dream(&folder, &["run", "--release", "--no-cache", "main.dream"]), 100, true, |_, _| None);
     let left = run.left();
     let lines: Vec<&str> = left.lines().collect();
-    assert!(run.status.success() && !run.drawn().is_empty(), "{left}");
-    assert!(matches!(lines[..], [built, "the end 0"] if built.starts_with("Built in ")) || run.took < Duration::from_millis(600) && lines == ["the end 0"], "{left:?}");
+    let drawn = run.drawn().len();
+    assert!(run.status.success() && drawn > 0, "{left}");
+    let may_be_silent = 150 + 100 * (drawn - 1) <= 500;
+    assert!(matches!(lines[..], [built, "the end 0"] if built.starts_with("Built in ")) || may_be_silent && lines == ["the end 0"], "{left:?} after {drawn} lines, {:?}", run.took);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
