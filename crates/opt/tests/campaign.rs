@@ -78,7 +78,8 @@ fn generated_lanes_survive_the_optimizer_for_every_processor() {
         let c = Campaign { source: Source::Lanes, narrow: name.starts_with("wasm"), ..programs(first, count) };
         c.expect_clean_by_seed(&|seed, c| {
             let small = seed % 4 == 3;
-            check_transform(c, &|m| drop(optimize(m, &Opts { verify: true, cpu, small, ..Opts::from_env() }))).map_err(|e| format!("for {name}{}: {e}", if small { ", small" } else { "" }))
+            let (after, traps_return) = if seed % 4 >= 2 { (AfterTrap::MemoryIsSeen, true) } else { (AfterTrap::NobodyLooks, false) };
+            check_transform_for(after, Source::Lanes, c, &|m| drop(optimize(m, &Opts { verify: true, cpu, small, traps_return, ..Opts::from_env() }))).map_err(|e| format!("for {name}{}: {e}", if small { ", small" } else { "" }))
         });
     }
 }

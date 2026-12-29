@@ -998,6 +998,9 @@ pub(super) fn nest_part(cpu: &Cpu, f: &Function, blocks: &[Block], ends: Option<
         own.extend(f.blocks[b].params.iter().copied());
         for &i in &f.blocks[b].insts {
             let node = &f.insts[i];
+            if matches!(node.op, Inst::Fma(x, ..) if f.ty(x).is_vector() && !fuses_sums(cpu)) {
+                return None;
+            }
             if turned.insts.contains(&i) {
                 own.extend(node.results());
                 if let Some((_, side)) = turned.sides.iter().find(|s| s.0 == i) {

@@ -23,6 +23,7 @@ enum Fold {
     Last,
     Where,
     Appended,
+    Flag,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,11 +31,14 @@ enum Style {
     Plain,
     Wild,
     Appends,
+    Rows,
+    Alike,
 }
 
 struct Lane<'a> {
     style: Style,
     is_whole: bool,
+    places: Vec<Value>,
     r: Rng,
     b: Builder<'a>,
     ptrs: [Value; REGIONS],
@@ -59,7 +63,16 @@ pub fn generate(seed: u64) -> Case {
     for t in &mut tys {
         *t = r.pick(&[Type::I8, Type::I8, Type::I16, Type::I16, Type::I32, Type::I32, Type::I64, Type::F32, Type::F64, Type::B1]);
     }
-    let style = r.pick(&[Style::Plain, Style::Plain, Style::Plain, Style::Plain, Style::Plain, Style::Plain, Style::Plain, Style::Plain, Style::Wild, Style::Appends]);
+    let style = match r.below(20) {
+        0..=11 => Style::Plain,
+        12 => Style::Wild,
+        13 | 14 => Style::Appends,
+        15..=17 => Style::Rows,
+        _ => Style::Alike,
+    };
+    if style == Style::Alike {
+        tys = [r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I64, Type::F32, Type::F32, Type::F64]); REGIONS];
+    }
     if style == Style::Appends {
         let own = r.pick(&[Type::I32, Type::I32, Type::I64, Type::F32, Type::F64]);
         for t in &mut tys {
@@ -68,10 +81,11 @@ pub fn generate(seed: u64) -> Case {
     }
     let writes = r.range(1, 2);
     let mut at: [usize; REGIONS] = std::array::from_fn(|k| RESULTS + k * REGION + BASE);
-    let overlap = writes == 2 && r.chance(25);
+    let overlap = writes == 2 && r.chance(if style == Style::Appends { 50 } else { 25 });
     if overlap {
         tys[2] = tys[3];
-        at[2] = at[3] + r.pick(&[0usize, 8, 16, 24, 32, 64, 128]);
+        let far = r.pick(&[0usize, 8, 16, 24, 32, 64, 128]);
+        at[2] = if r.chance(50) { at[3] + far } else { at[3] - far };
     }
     let mut params = vec![];
     let is_whole = r.chance(if style == Style::Plain { 70 } else { 20 });
@@ -97,9 +111,13 @@ pub fn generate(seed: u64) -> Case {
         let n = b.param(REGIONS);
         let fixed = (0..fixed.len()).map(|k| b.param(REGIONS + 1 + k)).collect();
         let focus = r.below(OF_INTS);
-        let factors = std::array::from_fn(|_| if style == Style::Appends || r.chance(75) { 1 } else { r.pick(&[2, 2, 3, 4]) });
-        let mut l = Lane { style, is_whole, r: Rng::new(seed), b, ptrs, tys, n, i: Value::NONE, fixed, items: vec![], table, focus, exit: Block::NONE, writes, factors, is_behind: false, chosen: None, answers: None };
-        l.kernel()
+        let factors = std::array::from_fn(|_| if matches!(style, Style::Appends | Style::Rows | Style::Alike) || r.chance(75) { 1 } else { r.pick(&[2, 2, 3, 4]) });
+        let mut l = Lane { style, is_whole, places: vec![], r: Rng::new(seed), b, ptrs, tys, n, i: Value::NONE, fixed, items: vec![], table, focus, exit: Block::NONE, writes, factors, is_behind: false, chosen: None, answers: None };
+        match style {
+            Style::Rows => l.rows(),
+            Style::Alike => l.alike(),
+            _ => l.kernel(),
+        }
     };
     f.sig.rets = rets.clone();
     let sig = f.sig.clone();
@@ -176,6 +194,7 @@ impl Lane<'_> {
             }
         }
         let folds: Vec<(Fold, Type)> = match self.style {
+            Style::Plain if self.r.chance(8) => vec![(Fold::Flag, Type::B1)],
             Style::Appends => vec![(Fold::Appended, Type::I64)],
             _ => (0..self.r.pick(&[0, 1, 1, 1, 2, 2, 3])).map(|_| self.fold()).collect(),
         };
@@ -260,6 +279,155 @@ impl Lane<'_> {
         self.b.ret(&outs);
         tys
     }
+    fn rows(&mut self) -> Vec<Type> {
+        const MOST_ROWS: i64 = 16;
+        let (zero, one, most) = (self.b.i64(0), self.b.i64(1), self.b.i64(MOST_ROWS));
+        let rows = self.b.bin(BinOp::UMin, self.n, most);
+        let length = self.r.pick(&[2i64, 3, 4, 5, 7, 8, 12, 16]);
+        let length = self.b.i64(length);
+        let (head, inner, behind, exit) = (self.b.block(), self.b.block(), self.b.block(), self.b.block());
+        let some = self.b.cmp(Cc::Ne, rows, zero);
+        self.b.br(some, head, &[zero], exit, &[]);
+        self.b.switch_to(head);
+        let j = self.b.f.add_param(head, Type::I64);
+        (self.i, self.places) = (j, vec![j]);
+        if self.r.chance(50) {
+            let ty = self.some_ty();
+            self.leaf(ty);
+        }
+        let of_the_row = self.items.len();
+        let folds: Vec<(Fold, Type)> = (0..self.r.pick(&[0, 1, 1, 1, 2])).map(|_| self.fold()).collect();
+        let mut init = vec![zero];
+        for (_, ty) in &folds {
+            let start = if self.r.chance(80) { self.constant(*ty) } else { self.leaf(*ty) };
+            init.push(start);
+        }
+        self.items.truncate(of_the_row);
+        self.b.jump(inner, &init);
+        self.b.switch_to(inner);
+        let k = self.b.f.add_param(inner, Type::I64);
+        let sums: Vec<Value> = folds.iter().map(|f| self.b.f.add_param(inner, f.1)).collect();
+        let before = self.b.bin(BinOp::Mul, j, length);
+        let along = self.b.bin(BinOp::Add, before, k);
+        let before = self.b.bin(BinOp::Mul, k, most);
+        let across = self.b.bin(BinOp::Add, before, j);
+        let near = self.b.bin(BinOp::Add, j, k);
+        self.places = vec![along, along, across, across, k, near, j];
+        self.i = self.r.pick(&[along, across]);
+        if folds.is_empty() || self.r.chance(25) {
+            self.store();
+        }
+        let mut next = vec![];
+        for ((f, ty), p) in folds.iter().zip(&sums) {
+            next.push(self.folded(*f, *ty, *p));
+        }
+        let more = self.b.bin(BinOp::Add, k, one);
+        next.insert(0, more);
+        let c = self.b.cmp(Cc::Ult, more, length);
+        self.b.br(c, inner, &next, behind, &[]);
+        self.b.switch_to(behind);
+        self.items.truncate(of_the_row);
+        self.items.extend(&next[1..]);
+        self.chosen = None;
+        (self.i, self.places) = (j, vec![j]);
+        for v in &next[1..] {
+            let to = REGIONS - 1 - self.r.below(self.writes);
+            let v = if self.r.chance(30) { self.stored(self.tys[to]) } else { self.converted(*v, self.tys[to]) };
+            let at = self.b.addr(self.ptrs[to], j, self.tys[to].bytes(), 0);
+            self.b.store(v, at, 0);
+        }
+        let more = self.b.bin(BinOp::Add, j, one);
+        let c = self.b.cmp(Cc::Ult, more, rows);
+        self.b.br(c, head, &[more], exit, &[]);
+        self.b.switch_to(exit);
+        self.b.ret(&[]);
+        vec![]
+    }
+    fn alike(&mut self) -> Vec<Type> {
+        let ty = self.tys[0];
+        let (zero, one) = (self.b.i64(0), self.b.i64(1));
+        let members = self.r.pick(&[2usize, 2, 3, 4, 4, 4]);
+        let (head, exit) = (self.b.block(), self.b.block());
+        let some = self.b.cmp(Cc::Ne, self.n, zero);
+        self.b.br(some, head, &[zero], exit, &[]);
+        self.b.switch_to(head);
+        self.i = self.b.f.add_param(head, Type::I64);
+        let to = REGIONS - 1;
+        let mut values = self.each(ty, members, DEPTH);
+        if self.r.chance(15) {
+            let k = self.r.below(members);
+            values[k] = self.leaf(ty);
+        }
+        let p = self.b.addr(self.ptrs[to], self.i, ty.bytes() * members as u32, 0);
+        let left_out = if self.r.chance(15) { self.r.below(members) } else { members };
+        let first = self.r.below(members);
+        for k in (0..members).map(|k| (k + first) % members).filter(|k| *k != left_out) {
+            self.b.store(values[k], p, (k as u32 * ty.bytes()) as i32);
+        }
+        let i = self.b.bin(BinOp::Add, self.i, one);
+        let c = self.b.cmp(Cc::Ult, i, self.n);
+        self.b.br(c, head, &[i], exit, &[]);
+        self.b.switch_to(exit);
+        self.b.ret(&[]);
+        vec![]
+    }
+    fn each(&mut self, ty: Type, members: usize, depth: u32) -> Vec<Value> {
+        let kind = if depth == 0 { self.r.below(4) } else { 4 + self.r.below(8) };
+        match kind {
+            0 | 1 => {
+                let from = self.r.below(REGIONS);
+                let record = ty.bytes() * members as u32;
+                let turns = if self.r.chance(30) { self.r.pick(&[-3, -2, -1, 1, 2, 3]) } else { 0 };
+                let p = self.b.addr(self.ptrs[from], self.i, record, turns * record as i32);
+                let way = self.r.below(4);
+                (0..members)
+                    .map(|k| {
+                        let at = match way {
+                            0 | 1 => k,
+                            2 => members - 1 - k,
+                            _ => self.r.below(members),
+                        };
+                        self.b.load(ty, p, (at as u32 * ty.bytes()) as i32)
+                    })
+                    .collect()
+            }
+            2 => {
+                let from = self.r.below(REGIONS);
+                let p = self.b.addr(self.ptrs[from], self.i, ty.bytes(), 0);
+                let v = self.b.load(ty, p, 0);
+                vec![v; members]
+            }
+            3 => (0..members).map(|_| self.constant(ty)).collect(),
+            4 => {
+                let x = self.each(ty, members, depth - 1);
+                let op = if ty.is_float() { self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FSqrt]) } else { self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Abs]) };
+                x.into_iter().map(|x| self.b.un(op, x)).collect()
+            }
+            5 if ty.is_float() => {
+                let (x, y, z) = (self.each(ty, members, depth - 1), self.each(ty, members, depth - 1), self.each(ty, members, depth - 1));
+                (0..members).map(|k| self.b.ins(Inst::Fma(x[k], y[k], z[k]))).collect()
+            }
+            _ => {
+                let (x, y) = (self.each(ty, members, depth - 1), self.each(ty, members, depth - 1));
+                let ops: &[BinOp] = if ty.is_float() { &[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FMin, BinOp::FMax] } else { &[BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::SMin, BinOp::UMax] };
+                let op = self.r.pick(ops);
+                let other = match op {
+                    _ if self.r.chance(70) => op,
+                    BinOp::Add => BinOp::Sub,
+                    BinOp::Sub => BinOp::Add,
+                    BinOp::FAdd => BinOp::FSub,
+                    BinOp::FSub => BinOp::FAdd,
+                    op => op,
+                };
+                (0..members)
+                    .map(|k| {
+                        let (x, y) = if op.commutative() && self.r.chance(20) { (y[k], x[k]) } else { (x[k], y[k]) };
+                        self.b.bin(if k % 2 == 1 { other } else { op }, x, y)
+                    })
+                    .collect()
+            }
+        }
+    }
     fn answered(&self, k: usize, all: &[Value]) -> Vec<Value> {
         self.answers.map_or_else(|| all.to_vec(), |a| vec![a[k]])
     }
@@ -305,7 +473,7 @@ impl Lane<'_> {
             }
             Fold::Last => self.value(ty, DEPTH),
             Fold::Where => self.i,
-            Fold::Appended => self.one(ty),
+            Fold::Appended | Fold::Flag => self.one(ty),
         }
     }
     fn folded(&mut self, f: Fold, ty: Type, acc: Value) -> Value {
@@ -313,6 +481,11 @@ impl Lane<'_> {
             return self.append(acc);
         }
         let of = self.some_ty();
+        if f == Fold::Flag {
+            let c = self.cond(of, DEPTH);
+            let op = self.r.pick(&[BinOp::And, BinOp::Or, BinOp::Or]);
+            return self.b.bin(op, acc, c);
+        }
         let way = self.r.below(9);
         if way < 2 && f != Fold::Where {
             return self.step(f, ty, acc);
@@ -377,6 +550,18 @@ impl Lane<'_> {
         let c = if self.style == Style::Appends { self.compared(of) } else { self.cond(of, 1) };
         let one = self.b.i64(1);
         let v = self.stored(ty);
+        if self.r.chance(35) {
+            let limit = match self.r.below(3) {
+                0 => {
+                    let most = self.r.range(1, MOST as usize) as i64;
+                    self.b.i64(most)
+                }
+                1 => self.fixed[0],
+                _ => self.n,
+            };
+            let fits = self.b.cmp(Cc::Ult, at, limit);
+            self.b.emit(Inst::Check(fits, TrapCode::Bounds));
+        }
         let p = self.b.addr(self.ptrs[k], at, ty.bytes(), 0);
         if self.r.chance(if self.style == Style::Appends { 90 } else { 50 }) {
             self.b.store(v, p, 0);
@@ -507,6 +692,10 @@ impl Lane<'_> {
             return self.converted(through, to);
         }
         let op = match (from.is_float(), to.is_float()) {
+            (true, false) if to == Type::B1 => {
+                let c = self.number(from, 40);
+                return self.b.ins(Inst::Fcmp(Fcc::Gt, v, c));
+            }
             (_, false) if to == Type::B1 => {
                 let c = self.b.iconst(from, 20);
                 return self.b.cmp(Cc::Sgt, v, c);
@@ -525,6 +714,10 @@ impl Lane<'_> {
     }
     fn place(&mut self, k: usize) -> (Value, i32) {
         let size = self.tys[k].bytes();
+        if !self.places.is_empty() {
+            let at = self.r.pick(&self.places.clone());
+            return (self.b.addr(self.ptrs[k], at, size, 0), 0);
+        }
         let near = if self.r.chance(12) { self.r.pick(&[-1, 1, 2]) * size as i32 } else { 0 };
         let way = if self.style == Style::Appends && self.r.chance(90) { 19 } else { self.r.below(20) };
         match way {
