@@ -119,7 +119,11 @@ fn io_of(cx: &Cx<'_>, closure: Ty) -> Option<Ty> {
     let io = cx.p.lang.items.get(&Symbol::intern("Io"));
     let TyKind::Closure(d, id, args) = closure.kind() else { return None };
     let services = cx.env_of_closure(d, id).iter().map(|e| cx.mono(e.0, args));
-    services.zip(cx.closure_handlers(d, id, args)).find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(&d) == io)).map(|(_, r)| r)
+    let own = services.zip(cx.closure_handlers(d, id, args)).find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(&d) == io)).map(|(_, r)| r);
+    own.or_else(|| {
+        let shape = cx.known_shape(d, id).filter(|_| d.is_some())?;
+        shape.captures.iter().find_map(|q| io_of(cx, cx.mono_in_closure(d, id, q.declared, args).erase_views()))
+    })
 }
 
 pub fn waits_elsewhere(cx: &Cx<'_>, ty: Ty) -> bool {

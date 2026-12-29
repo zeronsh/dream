@@ -1363,6 +1363,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             {
                 return true;
             }
+            let is_tried = outside.hands_ours_out(x) && !inside.hands_ours_out(x) && cx.owns(self.type_of(x)) != Owns::Nothing;
+            let fails = outside.loses_our_errors(x) && !inside.loses_our_errors(x);
+            if is_tried || fails || matches!(b.exprs[x].kind, ExprKind::Closure(c) if outside.fails_with_our_errors(c) && !inside.fails_with_our_errors(c)) {
+                return true;
+            }
             let written = replaced(b, x);
             if outside.is_ours(x) && !inside.is_ours(x) && cx.owns(self.type_of(written)) != Owns::Nothing {
                 return true;

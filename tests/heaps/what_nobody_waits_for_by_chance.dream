@@ -1,0 +1,345 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.cores.FakeCores
+use std.sim.{World, each_seed}
+use std.sync.Atomic
+use std.task.Cancelled
+use std.time.millis
+
+struct Counting { inner: SharedHeap = SharedHeap {}, live: view Atomic<i64> }
+impl Counting { fn new(live: view Atomic<i64>) -> Counting { Counting { live } } }
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc(size, align)
+    }
+
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc_zeroed(size, align)
+    }
+
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old == 0 { self.live.add(1) };
+        self.inner.grow(p, old, new, align)
+    }
+
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if size > 0 { self.live.add(-1) };
+        self.inner.free(p, size, align)
+    }
+}
+
+enum Bad { Told { why: String } }
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "{i} is a text of its own"
+}
+
+fn bad(i: usize)
+    fails Bad
+    needs Alloc
+{
+    fail Told { why: text(i) }
+}
+
+fn race(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.race(|| bad(1)?, || bad(2)?);
+    expect r is Err(_)
+}
+
+fn both(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.both(|| bad(1)?, || { bad(2)?; text(2) });
+    expect r is Err(_)
+}
+
+fn scope(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.scope(|mut tasks| { tasks.spawn(|| bad(1)?); tasks.spawn(|| bad(2)?); text(3) });
+    expect r is Err(_)
+}
+
+fn each(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.each([1usize, 2].iter(), 2, |i| bad(i)?);
+    expect r is Err(_)
+}
+
+fn send_close(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice())
+    let c: Channel<String> = Channel.new(1)
+    Io.both(|| { c.send(text(1)) else {}; c.send(text(2)) else {} }, || {
+        c.receive_now();
+        c.close()
+    })
+}
+
+fn send_cancel(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice())
+    let c: Channel<String> = Channel.new(1)
+    c.send(text(0)) else {}
+    Io.race(|| { c.send(text(1)) else {} }, || { _ = c.receive_now() })
+    c.receive_now()
+}
+
+fn late(i: usize)
+    fails Bad, Cancelled
+    needs Alloc, Io
+{
+    let kept = text(i)
+    Io.yield()?
+    fail Told { why: "{kept} late" }
+}
+
+fn race_late(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.race(|| late(1)?, || late(2)?);
+    expect r is Err(_)
+}
+
+fn both_late(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.both(|| late(1)?, || { late(2)?; text(9) });
+    expect r is Err(_)
+}
+
+fn scope_late(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.scope(|mut tasks| {
+        tasks.spawn(|| late(1)?);
+        tasks.spawn(|| late(2)?);
+        tasks.spawn(|| bad(3)?);
+        text(3)
+    });
+    expect r is Err(_)
+}
+
+fn each_late(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.each([1usize, 2, 3].iter(), 3, |i| late(i)?);
+    expect r is Err(_)
+}
+
+fn within_late(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.within(millis(1), || { late(1)?; text(4) });
+    _ = r
+}
+
+fn cancelled_scope(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.race(
+        || {
+            Io.scope(|mut tasks| { tasks.spawn(|| late(1)?); tasks.spawn(|| late(2)?); text(5) })?
+        },
+        || { Io.yield()?; text(6) }
+    );
+    _ = r
+}
+
+fn cancelled_each(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice());
+    let r = try Io.race(|| { Io.each([1usize, 2].iter(), 2, |i| late(i)?)?; text(5) }, || {
+        Io.yield()?;
+        text(6)
+    });
+    _ = r
+}
+
+fn send_together(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice())
+    let c: Channel<String> = Channel.new(1)
+    c.send(text(0)) else {}
+    _ = try Io.both(
+        || {
+            _ = try Io.race(|| { c.send(text(1)) else {} }, || { Io.yield()? })
+        },
+        || { Io.yield()?; _ = c.receive_now() }
+    )
+    c.close()
+    while c.receive_now() is Some(_) {}
+}
+
+fn send_closing(w: World)
+    needs shared Alloc
+{
+    provide Io = FakeCores.by_chance(3, w.dice())
+    let c: Channel<String> = Channel.new(1)
+    _ = try Io.both(
+        || { c.send(text(1)) else {}; c.send(text(2)) else {}; c.send(text(3)) else {} },
+        || {
+            Io.yield()?
+            _ = c.receive_now()
+            c.close()
+        }
+    )
+}
+
+test "race" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); race(w) };
+        expect book.load() == 0
+    })
+}
+
+test "both" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); both(w) };
+        expect book.load() == 0
+    })
+}
+
+test "scope: spawn_or_drop" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); scope(w) };
+        expect book.load() == 0
+    })
+}
+
+test "each: each_or_drop" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); each(w) };
+        expect book.load() == 0
+    })
+}
+
+test "send_close" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_close(w) };
+        expect book.load() == 0
+    })
+}
+
+test "send_cancel" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_cancel(w) };
+        expect book.load() == 0
+    })
+}
+
+test "race_late" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); race_late(w) };
+        expect book.load() == 0
+    })
+}
+
+test "both_late" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); both_late(w) };
+        expect book.load() == 0
+    })
+}
+
+test "scope_late" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); scope_late(w) };
+        expect book.load() == 0
+    })
+}
+
+test "each_late" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); each_late(w) };
+        expect book.load() == 0
+    })
+}
+
+test "within_late: within_or_drop" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); within_late(w) };
+        expect book.load() == 0
+    })
+}
+
+test "cancelled_scope" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); cancelled_scope(w) };
+        expect book.load() == 0
+    })
+}
+
+test "cancelled_each" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); cancelled_each(w) };
+        expect book.load() == 0
+    })
+}
+
+test "send_together" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_together(w) };
+        expect book.load() == 0
+    })
+}
+
+test "send_closing" {
+    each_seed(1000, |w| {
+        provide Alloc = Arena {};
+        let book = Atomic.new(0i64);
+        { provide Alloc = Counting.new(book); send_closing(w) };
+        expect book.load() == 0
+    })
+}
