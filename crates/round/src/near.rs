@@ -48,14 +48,16 @@ const WHO_HANDS_ON: [&str; 3] = ["crates/borrow/", "crates/sema/", "crates/thir/
 
 const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
+    Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 40.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.card", tests: &["what_is_like_the_last_one_asks_a_card_for_the_same", "all_that_a_program_takes_of_a_card_is_given_back"], of: Below(&["packages/gpu/", "tests/foreign/linux/metal/", "tests/foreign/linux/direct3d/", "tests/foreign/linux/given_back/"]), work: 14.0 },
     Check { program: "dream.generated", tests: &["values_of_every_shape_arrive_whichever_way_they_are_handed_over", "words_put_together_and_taken_apart_keep_every_bit"], of: Below(&["crates/lower/src/abi", "crates/opt/src/", "crates/codegen/src/", "crates/fast/src/", "crates/wasm/src/"]), work: 30.0 },
-    Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
     Check { program: "dream.packages", tests: &[], of: Below(&["crates/sema/"]), work: 110.0 },
     Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
     Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
+    Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
+    Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 10.0 },
     Check { program: "dream.edits", tests: &["builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 80.0 },
     Check { program: "dream.edits", tests: &["an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 115.0 },
@@ -83,8 +85,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.promises", tests: &["std_does_nothing_undefined_in_its_tests"], of: Programs(&["std/", "packages/"]), work: 0.0 },
     Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
-    Check { program: "dream.cost", tests: &["programs_do_not_grow", "chains_cost_what_loops_cost"], of: Compiler, work: 84.0 },
-    Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
+    Check { program: "dream.cost", tests: &["chains_cost_what_loops_cost"], of: Compiler, work: 45.0 },
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "dream.growth", tests: &["a_hundred_thousand_errors_on_one_line", "an_expression_has_at_most_four_thousand_links", "a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make", "one_error_among_thousands_of_implementations_that_many_functions_lead_to"], of: Below(&["crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/parse/", "crates/sema/"]), work: 30.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
@@ -347,6 +348,16 @@ mod tests {
     }
 
     #[test]
+    fn what_a_program_may_weigh_is_asked_first() {
+        for file in ["packages/gpu/src/gpu/direct.dream", "std/vec.dream", "crates/codegen/src/lib.rs", "crates/opt/src/lib.rs", "crates/lower/src/lib.rs"] {
+            assert_eq!(names(&after(&[file]))[0], "programs_do_not_grow", "{file}");
+        }
+        for file in ["packages/gpu/src/gpu/direct.dream", "std/vec.dream", "crates/codegen/src/lib.rs"] {
+            assert!(names(&after(&[file]))[..6].contains(&"programs_stay_within_their_sizes"), "{file}");
+        }
+    }
+
+    #[test]
     fn a_change_of_the_texts_for_the_card_is_held_against_their_list() {
         for file in ["crates/gpu/src/text.rs", "packages/gpu/src/gpu/web.dream", "tests/web/kept.expect"] {
             assert!(names(&after(&[file])).contains(&"a_function_of_a_shader_stays_a_function"), "{file}");
@@ -363,7 +374,7 @@ mod tests {
     #[test]
     fn a_change_of_the_package_for_cards_counts_what_is_given_back() {
         for file in ["packages/gpu/src/gpu/direct.dream", "packages/gpu/src/gpu/metal.dream", "tests/foreign/linux/direct3d/stand_in.c"] {
-            assert!(chosen(&after(&[file]))[..2].iter().any(|c| c.0.tests.contains(&"all_that_a_program_takes_of_a_card_is_given_back")), "{file}");
+            assert!(chosen(&after(&[file])).iter().take(3).any(|c| c.0.tests.contains(&"all_that_a_program_takes_of_a_card_is_given_back")), "{file}");
         }
     }
 
