@@ -1,0 +1,33 @@
+use std.lock.Lock
+use std.alloc.Heap
+trait Fill<V: Owned>: Owned {
+    fn make(self) -> V needs Alloc
+    fn fill(self, view: V from Alloc, n: usize) needs Alloc
+}
+struct One { n: u32 }
+impl Fill<Option<Lock<String>>> for One {
+    fn make(self) -> Option<Lock<String>> needs Alloc { Some(Lock.new("abc".to_string())) }
+    fn fill(self, view: Option<Lock<String>> from Alloc, n: usize) needs Alloc {
+        if view is Some(l) { l.change(|mut p| { p = "abc and {n}".to_string() }) }
+    }
+}
+@noinline
+fn direct<X: Owned, C: Fill<Option<X>>>(part: C, view: Option<X>) needs Alloc {
+    provide Alloc = Heap {}
+    part.fill(view, 5)
+}
+@noinline
+fn other(n: usize) -> usize needs Alloc {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    for i in 0..n { all.push("zzz or {i % 10}".to_string()) }
+    all.len()
+}
+fn main() needs Alloc, Out {
+    let v = One { n: 1 }.make()
+    direct(One { n: 1 }, v)
+    let k = other(2000)
+    let w = "{k} xyz and 7 {1}".to_string()
+    if v is Some(l) { l.change(|mut p| Out.println("{p}")) }
+    Out.println(w)
+}

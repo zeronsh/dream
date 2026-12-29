@@ -709,3 +709,9 @@ fn a_program_that_has_grown_is_told_the_same() {
 fn a_cell_that_is_reached_through_many_traits_is_seen() {
     part_of_a_table("cells_far_off", 1000);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_trait_fills_is_seen_inside_of_what_holds_it() {
+    part_of_a_table("filled_through_a_bound", 1000);
+}

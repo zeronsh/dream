@@ -345,7 +345,7 @@ impl Props {
             let Some(tr) = p.traits.get(&b.trait_.def) else { continue };
             let given: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
             let known = |x: Ty| dream_sema::resolve::normalize_in(p, &self.bounds, x.subst(&given));
-            if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(q, &|x| near.may_be(known(x), t))) {
+            if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(known(q), &|x| near.may_be(x, t))) {
                 return REFS | LINKS | FILLED_BY_RUNS;
             }
             let supers = tr.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } });
@@ -510,8 +510,8 @@ pub fn lent_and_filled(sig: &FnSig) -> impl Iterator<Item = Ty> + '_ {
     sig.params.iter().enumerate().filter(move |(i, q)| q.mode != Mode::Mut && q.ty.has(flags::PARAM) && filled(*i)).map(|(_, q)| q.ty)
 }
 fn holds(t: Ty, is: &dyn Fn(Ty) -> bool) -> bool {
-    match t.kind() {
-        TyKind::Param(..) | TyKind::Assoc { .. } => is(t),
+    is(t) || match t.kind() {
+        TyKind::Param(..) | TyKind::Assoc { .. } => false,
         TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) | TyKind::Array(x, _) => holds(x, is),
         TyKind::Tuple(all) | TyKind::ErrorSet(all) | TyKind::Adt(_, all) => all.iter().any(|x| holds(*x, is)),
         _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) && is(x)),
