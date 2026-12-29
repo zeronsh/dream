@@ -1,0 +1,55 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+
+struct Part { n: u64, name: str }
+
+struct Handle { at: ptr<Part> }
+
+impl Handle {
+    fn new(n: u64) -> Handle
+        needs Alloc
+    {
+        let at = Alloc.alloc(2 * size_of<Part>(), align_of<Part>()).cast<Part>()
+        at.store(Part { n, name: "part" })
+        Handle { at }
+    }
+
+    fn end(self)
+        needs Alloc
+    {
+        Alloc.free(self.at.cast<u8>(), 2 * size_of<Part>(), align_of<Part>())
+    }
+}
+
+fn read(p: Part) -> u64 { p.n }
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Heap {}
+    let (what, how) = (args[1], args[2])
+    let whole = Handle.new(3)
+    let at = match what {
+        "never written" => whole.at.add(1)
+        "past the end" => whole.at.add(2)
+        _ => whole.at
+    }
+    if what == "freed" { whole.end() }
+    match how {
+        "field" => Out.println("{at.peek().n}")
+        "argument" => Out.println("{read(at.peek())}")
+        "view" => {
+            let p: view Part = at.peek()
+            Out.println("{p.name}")
+        }
+        "pattern" => {
+            let Part { n, .. } = at.peek()
+            Out.println("{n}")
+        }
+        "number" => Out.println("{at.cast<u64>().peek()}")
+        "text" => Out.println(at.add(0).peek().name)
+        _ => Out.println("{at.load().n}")
+    }
+    if what != "freed" { whole.end() }
+}

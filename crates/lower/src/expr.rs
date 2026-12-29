@@ -892,7 +892,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Intrinsic { op: Intrinsic::PtrPeek, args, .. } => {
                 let at = self.body().expr_lists[args][0];
-                let p = Place::Mem(Addr::ptr(self.scalar(at)));
+                let from = self.scalar(at);
+                if let TyKind::Ptr(t) = self.type_of(at).kind()
+                    && !self.b.dead()
+                {
+                    self.watch_value(from, t);
+                }
+                let p = Place::Mem(Addr::ptr(from));
                 let shown = if self.type_of(at) == Ty::ptr(want.ty) { want } else { self.viewed(want) };
                 self.fit(p, shown, want)
             }

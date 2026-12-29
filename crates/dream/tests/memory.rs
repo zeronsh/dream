@@ -435,6 +435,23 @@ fn a_checked_program_reserves_much_and_keeps_little() {
 }
 
 #[test]
+fn a_value_that_is_shown_where_it_lies_is_looked_at_like_one_that_is_loaded() {
+    let program = built("shown_where_it_lies", "--debug");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/shown_where_it_lies.dream");
+    let ways = ["field", "argument", "view", "pattern", "number", "text", "load"];
+    let states = [("nothing", ""), ("freed", "bytes that were freed"), ("never written", "bytes that nothing was written to"), ("past the end", "bytes past the end of their object")];
+    par_for(2 * ways.len() * states.len(), 1, |i| {
+        let (way, (state, told)) = (ways[i / 2 % ways.len()], states[i / 2 / ways.len()]);
+        let ran = match i % 2 {
+            0 => Command::new(&program).args([state, way]).output().unwrap(),
+            _ => Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "--interp", "--accept-assume", "--no-cache"]).arg(&source).args([state, way]).output().unwrap(),
+        };
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success() == told.is_empty() && said.contains(told), "{state} {way} {}: {} {said}", ["built", "interp"][i % 2], ran.status);
+    });
+}
+
+#[test]
 fn a_checked_program_may_hold_more_than_can_be_watched() {
     let ran = Command::new(built("vast", "--debug")).output().unwrap();
     assert!(ran.status.success() && ran.stdout == b"8\n", "{} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
