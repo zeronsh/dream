@@ -3,21 +3,21 @@ error[E0505]: a callback that `made` makes stores one of its arguments in anothe
    |
 74 |     let a: Holds<str> = made()
    |                         ^^^^^^
-   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `str` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `made` and wherever the callback goes from there
 
 error[E0505]: a callback that `listed` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:76:41
    |
 76 |     let b: move fn(mut Vec<str>, str) = listed()
    |                                         ^^^^^^^^
-   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `str` the argument may end before the place that keeps it: write its type as `move fn(mut a: Vec<T> from b, b: T)`, for `listed` and wherever the callback goes from there
 
 error[E0505]: a callback that `passed_on` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:77:25
    |
 77 |     let c: Holds<Two> = passed_on()
    |                         ^^^^^^^^^^^
-   = with `Two` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `Two` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `passed_on` and wherever the callback goes from there
 
 error[E0505]: a callback that `lent` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:78:5
@@ -31,21 +31,21 @@ error[E0505]: a callback that `filled` makes stores one of its arguments in anot
    |
 80 |     filled(mut all)
    |     ^^^^^^^^^^^^^^^
-   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `str` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `filled` and wherever the callback goes from there
 
 error[E0505]: a callback that `makes` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:81:25
    |
 81 |     let d: Holds<str> = Maker { n: 1 }.makes()
    |                         ^^^^^^^^^^^^^^^^^^^^^^
-   = with `str` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `str` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `makes` and wherever the callback goes from there
 
 error[E0505]: a callback that `makes` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:83:25
    |
 83 |     let f: Holds<str> = e.makes()
    |                         ^^^^^^^^^
-   = with `any Makes<str>` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`
+   = with `any Makes<str>` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `makes` and wherever the callback goes from there
 
 error[E0505]: a callback that `handed` makes stores one of its arguments in another, and the type of the callback does not say so
   --> tests/fail/a_generic_function_makes_a_callback_that_keeps_its_argument.dream:84:5

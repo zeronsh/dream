@@ -781,7 +781,7 @@ impl<'a> Checker<'a> {
         }
         if self.diags.is_empty() {
             match self.props(t) & props::CHANNELS {
-                0 => self.report_link(token, t, &[], span),
+                0 => self.report_link(token, (t, ExprId::NONE), &[], span),
                 _ => self.report_shared_store(token, t, span),
             }
         }

@@ -24,6 +24,6 @@ error[E0503]: this value points into memory that ends before it is used
 21 |         let f: move fn() -> [u64] = move || l[..]
 22 |         f()
    |         ^^^ `the block's memory` ends with this block
-   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+   = `f` is made in this block, so what it gives lies in the block's memory: make `f` before the `provide`, and it uses the `Alloc` that is there
 
 3 errors; `dream explain E0503` tells more

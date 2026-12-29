@@ -2,11 +2,10 @@ error[E0700]: cannot prove what `fast` requires
   --> tests/fail/newer_cpu_without_asking.dream:15:5
    |
  3 | @newer_cpu
-   | ---------- required here
+   | ---------- `fast` is `@newer_cpu`, which older processors cannot run
 ...
 15 |     fast(n)
    |     ^^^^^^^
-   = missing: `on_newer_cpu()`
-   = counterexample, as far as is known here: on_newer_cpu() = false
+   = ask first, with `use std.cpu.has_newer_cpu`: `if has_newer_cpu() { fast(..) } else { .. }`
 
 1 error; `dream explain E0700` tells more

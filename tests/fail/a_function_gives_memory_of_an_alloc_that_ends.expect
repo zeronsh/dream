@@ -6,7 +6,7 @@ error[E0503]: this value points into memory that ends before it is used
 23 |         let f: move fn() -> String = move || text(1)
 24 |         f()
    |         ^^^ `the block's memory` ends with this block
-   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+   = `f` is made in this block, so what it gives lies in the block's memory: make `f` before the `provide`, and it uses the `Alloc` that is there
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/a_function_gives_memory_of_an_alloc_that_ends.dream:29:9

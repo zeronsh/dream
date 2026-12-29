@@ -1,0 +1,34 @@
+error[E0520]: this puts what `name` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/what_is_told_names_what_the_program_has.dream:15:37
+   |
+15 |     let b = button(move |name: str| last.set(name))
+   |                                     ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `name` is lent for one run of the closure only: make `last` a `var` with a text of its own, `var last = "..".to_string()`, and write `last = name.to_string()` here, in a closure without `move`
+
+error[E0505]: `show` may store one of its arguments in another, which its type does not say
+  --> tests/fail/what_is_told_names_what_the_program_has.dream:24:36
+   |
+24 |     let action: static fn(Label) = show
+   |                                    ^^^^
+   = call `show` itself, where the arguments are known
+   = or let `show` take `label.shown` and `label.text` as two parameters, where the type can say it: `static fn(shown: Ref<str> from text, text: str)`
+
+error[E0505]: a callback that `keeper` makes stores one of its arguments in another, and the type of the callback does not say so
+  --> tests/fail/what_is_told_names_what_the_program_has.dream:33:16
+   |
+33 |     let keep = keeper("first")
+   |                ^^^^^^^^^^^^^^^
+   = with `str` the argument may end before the place that keeps it: write its type as `move fn(mut a: Option<T> from b, b: T)`, for `keeper` and wherever the callback goes from there
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_is_told_names_what_the_program_has.dream:45:9
+   |
+43 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+44 |         let make: move fn() -> String = move || "hello {name}".to_string()
+45 |         make()
+   |         ^^^^^^ `the block's memory` ends with this block
+   = `make` is made in this block, so what it gives lies in the block's memory: make `make` before the `provide`, and it uses the `Alloc` that is there
+
+4 errors; `dream explain E0520` tells more

@@ -424,6 +424,19 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
         }
         return in_general(o, d, f, scene);
     }
+    if let Why::Requires { callee, call, .. } = f.obligation.why
+        && let [only] = &missing[..]
+        && only.text == "on_newer_cpu()"
+    {
+        let (name, at) = (name(callee), only.span);
+        let d = d.label(at, format!("`{name}` is `@newer_cpu`, which older processors cannot run"));
+        let ask = format!("if has_newer_cpu() {{ {name}(..) }} else {{ .. }}");
+        return d.note(if body.exprs.iter().any(|e| e.span == call && matches!(e.kind, ExprKind::FnItem(..))) {
+            format!("write a function that asks first, `{ask}` with `use std.cpu.has_newer_cpu`, and take the address of that one")
+        } else {
+            format!("ask first, with `use std.cpu.has_newer_cpu`: `{ask}`")
+        });
+    }
     let many = missing.len() > 1;
     if many && !asked.is_empty() {
         d = d.label(clause, asked);

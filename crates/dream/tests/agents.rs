@@ -543,6 +543,11 @@ const FROM_BEFORE: &[(&str, &str, &str)] = &[
         "trait First { type One }\ntrait Second { type One }\nimpl First for u8 { type One = u64 }\nimpl<A> Second for A { type One = A }\nstruct OneOf { a: u8 }\nfn main() needs Out {\n    let x: OneOfFirst<u8> = 70000\n    Out.println(\"{x} {OneOf { a: 1 }.a}\")\n}\ntype OneOfFirst<T: First> = T.One\n",
         "70000 1\n",
     ),
+    (
+        "struct Pair<A, B> { a: A, b: B }\nimpl<A, B> Pair<A, B> {\n    fn size(self) -> usize { 8 }\n    fn first(self) -> A where A: Copy { self.a }\n}\nfn put(p: Pair<str, u32>, f: fn(Pair<str, u32>) -> usize) -> usize { f(p) }\nfn sum(p: Pair<str, u32>, f: static fn(Pair<str, u32>) -> usize) -> usize { f(p) }\nfn main() needs Out {\n    let all = [Pair { a: \"a\", b: 1u32 }]\n    let n = all.iter().map(Pair<u32, u32>.size).sum()\n    Out.println(\"{n} {put(all[0], Pair<u32, u32>.size)} {sum(all[0], Pair<u8, u8>.size)}\")\n    let f: static fn(Pair<str, u32>) -> str = Pair<u32, u32>.first\n    Out.println(f(all[0]))\n}\n",
+        "struct Pair<A, B> { a: A, b: B }\nimpl<A, B> Pair<A, B> {\n    fn size(self) -> usize { 8 }\n    fn first(self) -> A where A: Copy { self.a }\n}\nfn put(p: Pair<str, u32>, f: fn(Pair<str, u32>) -> usize) -> usize { f(p) }\nfn sum(p: Pair<str, u32>, f: static fn(Pair<str, u32>) -> usize) -> usize { f(p) }\nfn main() needs Out {\n    let all = [Pair { a: \"a\", b: 1u32 }]\n    let n = all.iter().map(Pair.size).sum()\n    Out.println(\"{n} {put(all[0], Pair.size)} {sum(all[0], Pair.size)}\")\n    let f: static fn(Pair<str, u32>) -> str = Pair.first\n    Out.println(f(all[0]))\n}\n",
+        "8 8 8\na\n",
+    ),
 ];
 
 #[test]

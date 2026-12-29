@@ -29,7 +29,7 @@ error[E0520]: this puts what `w` holds in a cell behind a `Ref<str>`, and both m
 19 |     each_word(text, |w| found.set(w))
    |                         ^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = `w` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+   = `w` is lent for one run of the closure only: make `found` a `var` with a text of its own, `var found = "..".to_string()`, and write `found = w.to_string()` here
 
 error[E0505]: this stores a view from `w` in `out`, which the caller keeps
   --> tests/fail/a_closure_keeps_what_it_is_lent.dream:22:102

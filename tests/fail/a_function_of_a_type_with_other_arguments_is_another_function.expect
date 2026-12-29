@@ -3,5 +3,7 @@ error[E0200]: expected `static fn(Pair<str, u32>) -> usize`, found `static fn(Pa
    |
 11 |     let _size: static fn(Pair<str, u32>) -> usize = Pair<u32, u32>.size
    |                                                     ^^^^^^^^^^^^^^^^^^^
+   = `Pair<u32, u32>.size` is that of `Pair<u32, u32>` only: `Pair.size`, without the arguments, is the one that is wanted here
+   = try: let _size: static fn(Pair<str, u32>) -> usize = Pair.size
 
 1 error; `dream explain E0200` tells more

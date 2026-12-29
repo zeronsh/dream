@@ -1,0 +1,58 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+struct Button<T> { pressed: move fn(T) }
+struct Label { text: str, shown: Ref<str> }
+
+fn button<T>(move pressed: move fn(T)) -> Button<T> { Button { move pressed } }
+fn show(label: Label) { label.shown.set(label.text) }
+fn keeper<T: Copy>(first: T) -> move fn(mut Option<T>, T) { move |mut kept: Option<T>, item: T| { kept = Some(item) } }
+
+fn a_text_in_a_cell()
+    needs Out, Alloc
+{
+    let last: Ref<str> = Ref.new("none")
+    let b = button(move |name: str| last.set(name))
+    (b.pressed)("name {1 + 1}")
+    Out.println(last.get())
+}
+
+fn an_address()
+    needs Out, Alloc
+{
+    let shown: Ref<str> = Ref.new("none")
+    let action: static fn(Label) = show
+    action(Label { text: "hello", shown })
+    Out.println(shown.get())
+}
+
+fn a_callback_that_is_made()
+    needs Out, Alloc
+{
+    var kept: Option<str> = None
+    let keep = keeper("first")
+    keep(mut kept, "two")
+    Out.println("{kept:?}")
+}
+
+fn a_closure_made_below()
+    needs Out, Alloc
+{
+    let name = "world"
+    let greeting = {
+        provide Alloc = Arena {}
+        let make: move fn() -> String = move || "hello {name}".to_string()
+        make()
+    }
+    Out.println("{greeting}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    a_text_in_a_cell()
+    an_address()
+    a_callback_that_is_made()
+    a_closure_made_below()
+}

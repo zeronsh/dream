@@ -13,6 +13,7 @@ use dream_thir::*;
 const MOST: usize = 12;
 const CALLBACKS: u8 = 1;
 const OPEN_TYPES: u8 = 2;
+const DEEPEST: usize = 4;
 
 fn is_unknown(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. })
@@ -356,7 +357,35 @@ impl Checker<'_> {
     fn report_what_is_kept(&mut self, def: DefId, seen: Ty, span: Span) {
         let (name, with) = (self.p.defs[def].name, self.p.ty_str(seen));
         let d = Diag::error("E0505", span, format!("a callback that `{name}` makes stores one of its arguments in another, and the type of the callback does not say so"));
-        self.report(d.note(format!("with `{with}` the argument may end before the place that keeps it: say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`")));
+        let sig = self.p.sig(def);
+        let written = std::iter::once(sig.ret).chain(sig.params.iter().map(|q| q.ty)).find_map(|t| self.callback_that_says_it(t, 0));
+        let how = match written {
+            Some(whole) => format!("write its type as `{whole}`, for `{name}` and wherever the callback goes from there"),
+            None => "say it where the type of the callback is written, as in `fn(mut into: Vec<T> from item, item: T)`".into(),
+        };
+        self.report(d.note(format!("with `{with}` the argument may end before the place that keeps it: {how}")));
+    }
+    fn callback_that_says_it(&self, t: Ty, depth: usize) -> Option<String> {
+        let mut found = None;
+        t.any(&mut |x| {
+            found = match x.kind() {
+                TyKind::Fn(ft) if ft.kind != FnKind::Address => self.with_the_one_that_fills(ft),
+                TyKind::Adt(d, args) if depth < DEEPEST && !self.p.is_std(d) => self.p.adts.get(&d).and_then(|a| a.variants.iter().flat_map(|v| &v.fields).find_map(|f| self.callback_that_says_it(f.ty.subst(args), depth + 1))),
+                _ => None,
+            };
+            found.is_some()
+        });
+        found
+    }
+    fn with_the_one_that_fills(&self, ft: &FnTy) -> Option<String> {
+        let holds = |into: Ty, from: Ty| into != from && into.any(&mut |x| x == from);
+        let mut pairs = ft.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Mut).flat_map(|(i, q)| ft.params.iter().enumerate().filter(move |(j, r)| *j != i && holds(q.1, r.1)).map(move |(j, _)| (i as u32, j as u32)));
+        let (Some((into, from)), None) = (pairs.next(), pairs.next()) else { return None };
+        if Origin::of(ft.from, into).is_some() {
+            return None;
+        }
+        let all: Vec<Origin> = ft.from.iter().copied().chain([Origin { into, from: 1 << from }]).collect();
+        Some(self.p.ty_str(Ty::func_like(ft.kind, ft.params, ft.ret, ft.needs, ft.fails, &all, ft.like)))
     }
     pub fn tell_what_is_kept(&mut self) {
         if !self.tells_cells {

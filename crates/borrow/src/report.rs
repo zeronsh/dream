@@ -344,8 +344,20 @@ impl<'a> Checker<'a> {
         {
             return self.report(d);
         }
-        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.lead_to_a_silent_type(self.remedy(ev, d), ev.token, true) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
+        let made_here = if ev.death == Death::ScopeEnd { self.closure_made_below(ev.token, op.expr) } else { None };
+        let d = if let Some(closure) = made_here {
+            d.note(format!("`{closure}` is made in this block, so what it gives lies in the block's memory: make `{closure}` before the `provide`, and it uses the `Alloc` that is there"))
+        } else if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.lead_to_a_silent_type(self.remedy(ev, d), ev.token, true) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
         self.report(d);
+    }
+    fn closure_made_below(&self, token: u32, mut e: ExprId) -> Option<String> {
+        let Some(Token::Region { handler }) = self.s.tokens.all.get(token as usize) else { return None };
+        while let ExprKind::Coerce(_, x) = self.b.exprs[e.some()?].kind {
+            e = x;
+        }
+        let ExprKind::Call { callee: Callee::Value(f), .. } = self.b.exprs[e].kind else { return None };
+        let ExprKind::Local(l) = self.b.exprs[f].kind else { return None };
+        (self.is_alloc_handler(*handler) && self.b.locals[l].span.lo > self.b.locals[*handler].span.hi).then(|| self.name(l)).flatten()
     }
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
         let ev = self.events[poison as usize];
@@ -845,7 +857,7 @@ impl<'a> Checker<'a> {
         let holder = self.p.ty_str(crate::shared::content(holder));
         self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note(note));
     }
-    pub fn report_link(&mut self, t: u32, holder: Ty, homes: &[u32], span: Span) {
+    pub fn report_link(&mut self, t: u32, (holder, cell): (Ty, ExprId), homes: &[u32], span: Span) {
         let what = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
             Token::Param { local, .. } => format!("what `{}` holds", self.root_text(local.0)),
@@ -871,7 +883,8 @@ impl<'a> Checker<'a> {
             let d = self.say_from(d, into, from);
             return self.report_unannounced(d, into, t);
         }
-        let way = self.way_into_a_cell(t, homes);
+        let is_of_one_run = matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if homes.iter().any(|h| self.are_of_one_run(local, *h)));
+        let way = self.kept_in_a_var(t, of, cell).filter(|_| !is_of_one_run).or_else(|| self.way_into_a_cell(t, homes));
         self.report(way.into_iter().fold(d, Diag::note));
     }
     fn says_who_fills(&mut self, t: u32, homes: &[u32]) -> Option<(u32, u32)> {
@@ -885,6 +898,15 @@ impl<'a> Checker<'a> {
     fn are_of_one_run(&self, l: LocalId, other: u32) -> bool {
         let Token::Param { local, .. } = self.s.tokens.all[other as usize] else { return false };
         matches!((self.closure_param(l), self.closure_param(local)), (Some(a), Some(b)) if a.0 == b.0 && a.1 != b.1)
+    }
+    fn kept_in_a_var(&self, t: u32, holder: Ty, cell: ExprId) -> Option<String> {
+        let l = self.lent_to_a_closure(t).filter(|l| self.b.locals[*l].ty == Ty::STR && matches!(holder.kind(), TyKind::Adt(_, &[Ty::STR])))?;
+        let ExprKind::Local(held) = self.b.exprs[cell.some()?].kind else { return None };
+        let is_made_here = matches!(self.b.locals[held].kind, LocalKind::Var);
+        let (name, cell) = (self.name(l)?, self.name(held).filter(|_| is_made_here)?);
+        let owns = self.b.closures.iter().any(|c| c.kind == FnKind::Owned && c.params.iter().any(|q| q.local == l));
+        let how = if owns { ", in a closure without `move`" } else { "" };
+        Some(format!("`{name}` is lent for one run of the closure only: make `{cell}` a `var` with a text of its own, `var {cell} = \"..\".to_string()`, and write `{cell} = {name}.to_string()` here{how}"))
     }
     fn way_into_a_cell(&self, t: u32, homes: &[u32]) -> Option<String> {
         const OF_A_SERVICE: &str = "what a service lends ends with its handler: hand it to a function that takes it as a parameter and makes the cell";
@@ -1025,7 +1047,7 @@ impl<'a> Checker<'a> {
         let kept: Vec<String> = self.p.adts[&h].variants.iter().flat_map(|v| &v.fields).filter(|f| self.p.holds_memory(f.ty)).map(|f| format!("lasting({}, 1)", f.name)).collect();
         format!("store an index, or a copy with memory of its own; where many `{name}` may lead to one place, which lasts as long as its `Alloc`, the module of `{name}` can say so: `invariant {}` in the type, or `impl Copy for {name}`", kept.join(" && "))
     }
-    fn say_from(&self, d: Diag, into: u32, source: u32) -> Diag {
+    fn say_from(&mut self, d: Diag, into: u32, source: u32) -> Diag {
         let what = self.holder_name(into);
         if source == Origin::ALLOC && self.checks_contract && into == 0 && self.sig.is_some_and(|s| s.has_self) && !Flows::contract(self.p, self.def).1 {
             return d.note("a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly".to_string());
@@ -1041,9 +1063,13 @@ impl<'a> Checker<'a> {
             let clause = self.clause(self.flow.and_then(|f| f.sources(into)).unwrap_or(0) & !own | source);
             return d.note(format!("the signature has to say it: `{}` after the type of {what}", clause.trim_start()));
         }
-        let name = |i: usize| self.root_text(self.b.params[i].0);
         let source = source.trailing_zeros() as usize;
+        let is_in_vain = self.may_not_say(into, source);
+        let name = |i: usize| self.root_text(self.b.params[i].0);
         let copy = self.instead_of_a_view(into, source);
+        if is_in_vain {
+            return d.note(copy);
+        }
         if self.checks_contract && into == 0 && Flows::contract(self.p, self.def).1 {
             return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
         }
@@ -1112,7 +1138,7 @@ impl<'a> Checker<'a> {
     pub fn announce(&mut self) {
         let may_name_alloc = self.sig.is_some_and(|s| s.needs.iter().any(|n| self.is_alloc(*n)));
         for (k, into, source) in std::mem::take(&mut self.unannounced) {
-            if source == Origin::ALLOC && !may_name_alloc {
+            if source == Origin::ALLOC && !may_name_alloc || source != Origin::ALLOC && self.may_not_say(into, source.trailing_zeros() as usize) {
                 continue;
             }
             let Some((at, bare)) = self.b.sinks.iter().find(|s| s.into == into).map(|s| (s.at, s.lends)) else { continue };
@@ -1705,20 +1731,9 @@ impl<'a> Checker<'a> {
         self.reach = true;
         for o in &sig.from {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|at| at.hi > at.lo) else { continue };
-            let targets = match o.into {
-                Origin::RESULT => vec![sig.generator.unwrap_or(sig.ret)],
-                Origin::ERROR => sig.fails.to_vec(),
-                into => vec![sig.params[into as usize].ty],
-            };
-            let may_keep = targets.iter().any(|t| self.may_keep_a_view(*t));
+            let targets = types_of(sig, o.into);
             let own = if o.is_given_back() { 0 } else { 1 << o.into };
-            let copies_owners = targets.iter().any(|t| self.props(*t) & props::SHARED_OWNERS != 0);
-            let named = flow::bits((o.from & !own & !Origin::ALLOC) as u64).find(|i| {
-                let q = &sig.params[*i];
-                let is_pointer = matches!(q.ty.kind(), TyKind::Ptr(_));
-                let is_copied = is_pointer || copies_owners && self.props(q.ty) & props::SHARED_OWNERS != 0;
-                (!is_pointer && self.may_keep_a_view(q.ty) || !is_copied && q.mode != Mode::Move && !q.ty.always_copy()) && (!may_keep || self.tells_nothing_of(*o, *i))
-            });
+            let named = flow::bits((o.from & !own & !Origin::ALLOC) as u64).find(|i| self.says_in_vain(sig, *o, &targets, *i));
             let Some(named) = named else { continue };
             let q = &sig.params[named];
             let kept = match q.ty.kind() {
@@ -1732,6 +1747,17 @@ impl<'a> Checker<'a> {
             let d = d.note(format!("a type that keeps by hand what it is given says so with a field: `keeps: Keeps<{kept}>` (`use std.memory.Keeps`)"));
             self.report(d.note("if only a copy is stored, leave the `from` out"));
         }
+    }
+    fn says_in_vain(&mut self, sig: &FnSig, o: Origin, targets: &[Ty], i: usize) -> bool {
+        let q = &sig.params[i];
+        let is_pointer = matches!(q.ty.kind(), TyKind::Ptr(_));
+        let is_copied = is_pointer || targets.iter().any(|t| self.props(*t) & props::SHARED_OWNERS != 0) && self.props(q.ty) & props::SHARED_OWNERS != 0;
+        (!is_pointer && self.may_keep_a_view(q.ty) || !is_copied && q.mode != Mode::Move && !q.ty.always_copy()) && (!targets.iter().any(|t| self.may_keep_a_view(*t)) || self.tells_nothing_of(o, i))
+    }
+    fn may_not_say(&mut self, into: u32, i: usize) -> bool {
+        let Some(sig) = self.sig.filter(|s| !self.checks_contract && self.p.is_trusted(self.def) && into != i as u32 && i < s.params.len()) else { return false };
+        let targets = types_of(sig, into);
+        !targets.iter().any(|t| self.may_keep_a_view(*t)) && self.says_in_vain(sig, Origin { into, from: 1 << i }, &targets, i)
     }
     fn tells_nothing_of(&mut self, o: Origin, i: usize) -> bool {
         let views = |s: Option<flow::Sink>| s.map(|s| (s[flow::TOP], s[flow::DEEP]));
@@ -1821,6 +1847,13 @@ impl<'a> Checker<'a> {
 }
 
 const CELL_OF_A_CALLBACK: &str = "the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`";
+fn types_of(sig: &FnSig, into: u32) -> Vec<Ty> {
+    match into {
+        Origin::RESULT => vec![sig.generator.unwrap_or(sig.ret)],
+        Origin::ERROR => sig.fails.to_vec(),
+        into => vec![sig.params[into as usize].ty],
+    }
+}
 const TYPE_OF_CALLBACK: &str = "the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`";
 const KEEPS_CAPTURED: &str = "a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)";
 

@@ -4,7 +4,7 @@ error[E0505]: `note` may store one of its arguments in another, which its type d
 41 | const NOTE: static fn(Seen) = note
    |                               ^^^^
    = call `note` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `note` take `s.last` and `s.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0505]: `hands_on` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:43:32
@@ -12,7 +12,7 @@ error[E0505]: `hands_on` may store one of its arguments in another, which its ty
 43 | fn made() -> static fn(Seen) { hands_on }
    |                                ^^^^^^^^
    = call `hands_on` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `hands_on` take `s.last` and `s.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0505]: `note` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:54:30
@@ -20,7 +20,7 @@ error[E0505]: `note` may store one of its arguments in another, which its type d
 54 |     let a: static fn(Seen) = note
    |                              ^^^^
    = call `note` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `note` take `s.last` and `s.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0505]: `each` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:55:32
@@ -36,7 +36,7 @@ error[E0505]: `keep` may store one of its arguments in another, which its type d
 57 |     let d: static fn(Of<str>) = keep
    |                                 ^^^^
    = call `keep` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `keep` take `o.last` and `o.value` as two parameters, where the type can say it: `static fn(last: Ref<str> from value, value: str)`
 
 error[E0505]: `pair` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:58:41
@@ -52,7 +52,7 @@ error[E0505]: `noted` may store one of its arguments in another, which its type 
 59 |     let f: static fn(Seen) = Seen.noted
    |                              ^^^^^^^^^^
    = call `noted` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `noted` take `self.last` and `self.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0505]: `note` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:60:24
@@ -60,7 +60,7 @@ error[E0505]: `note` may store one of its arguments in another, which its type d
 60 |     let g = Has { run: note }
    |                        ^^^^
    = call `note` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `note` take `s.last` and `s.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0505]: `note` may store one of its arguments in another, which its type does not say
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:71:13
@@ -68,7 +68,7 @@ error[E0505]: `note` may store one of its arguments in another, which its type d
 71 |         run(note, Seen { text, last })
    |             ^^^^
    = call `note` itself, where the arguments are known
-   = or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`
+   = or let `note` take `s.last` and `s.text` as two parameters, where the type can say it: `static fn(last: Ref<str> from text, text: str)`
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
   --> tests/fail/the_address_of_a_function_that_stores_one_part_of_its_argument_in_another.dream:76:9

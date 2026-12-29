@@ -3,32 +3,28 @@ error[E0505]: this stores a view from `one` in `all`, which the caller keeps
    |
 62 |     all.push(one.same())
    |     ^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from one` after the type of `all`; otherwise store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
-   = try: fn keep_silent(mut all: Vec<Silent<u32>> from one, one: Silent<u32>)
+   = store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
 
 error[E0505]: this stores a view from `one` in `room`, which the caller keeps
   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:65:55
    |
 65 | fn keep_in_a_room(mut room: Room, one: Silent<u32>) { room.one = one.same() }
    |                                                       ^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from one` after the type of `room`; otherwise store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
-   = try: fn keep_in_a_room(mut room: Room from one, one: Silent<u32>) { room.one = one.same() }
+   = store an index, or a copy with memory of its own; where many `Silent` may lead to one place, which lasts as long as its `Alloc`, the module of `Silent` can say so: `invariant lasting(at, 1)` in the type, or `impl Copy for Silent`
 
 error[E0505]: this stores a view from `one` in `all`, which the caller keeps
   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:70:5
    |
 70 |     all.push(one.same())
    |     ^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from one` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn keep_owning(mut all: Vec<Owning<u32>> from one, one: Owning<u32>)
+   = store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `one` in `all`, which the caller keeps
   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:76:5
    |
 76 |     all.push(one.same())
    |     ^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from one` after the type of `all`; otherwise store an index, or a copy with memory of its own; where many `Half` may lead to one place, which lasts as long as its `Alloc`, the module of `Half` can say so: `invariant lasting(at, 1) && lasting(other, 1)` in the type, or `impl Copy for Half`
-   = try: fn keep_half(mut all: Vec<Half> from one, one: Half)
+   = store an index, or a copy with memory of its own; where many `Half` may lead to one place, which lasts as long as its `Alloc`, the module of `Half` can say so: `invariant lasting(at, 1) && lasting(other, 1)` in the type, or `impl Copy for Half`
 
 error[E0505]: this stores a view from `one` in `all`, which the caller keeps
   --> tests/fail/handles_that_do_not_say_that_there_may_be_many.dream:82:5

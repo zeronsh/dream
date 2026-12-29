@@ -1,0 +1,18 @@
+macro fast(input: Tokens) -> Code {
+    quote {
+        @newer_cpu
+        fn double(n: u32) -> u32 { n + n }
+    }
+}
+
+fast! {}
+
+@newer_cpu
+fn triple(n: u32) -> u32 { n + n + n }
+
+fn main()
+    needs Out
+{
+    let twice: static fn(u32) -> u32 = double
+    Out.println("{twice(4)} {triple(4)}")
+}

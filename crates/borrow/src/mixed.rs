@@ -7,7 +7,7 @@ use crate::shared::content;
 use crate::state::Val;
 use crate::token::Token;
 use crate::unseen::bodies_of;
-use dream_base::{Diag, Span, sym};
+use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 
 fn names(t: Ty, i: u32) -> bool {
@@ -272,9 +272,29 @@ impl Checker<'_> {
             let name = self.p.defs[def].name;
             let d = Diag::error("E0505", span, format!("`{name}` may store one of its arguments in another, which its type does not say"));
             let d = d.note(format!("call `{name}` itself, where the arguments are known"));
-            let is_in_itself = (0..sig.params.len()).any(|i| self.links_in_itself(callee, i, sig.params[i].ty.subst(targs)));
-            self.report(if is_in_itself { d.note("or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`") } else { d });
+            let in_itself = (0..sig.params.len()).find(|i| self.links_in_itself(callee, *i, sig.params[*i].ty.subst(targs)));
+            let apart = in_itself.and_then(|i| self.cell_and_text_of(sig.params[i].ty.subst(targs)));
+            let d = match in_itself {
+                Some(i) => {
+                    let ty = |t: Ty| self.p.ty_str(t);
+                    d.note(match apart {
+                        Some([(cell, c), (text, t)]) => format!("or let `{name}` take `{0}.{cell}` and `{0}.{text}` as two parameters, where the type can say it: `static fn({cell}: {1} from {text}, {text}: {2})`", sig.params[i].name, ty(c), ty(t)),
+                        None => "or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`".into(),
+                    })
+                }
+                None => d,
+            };
+            self.report(d);
         }
+    }
+    fn cell_and_text_of(&mut self, t: Ty) -> Option<[(Symbol, Ty); 2]> {
+        let (d, args) = t.as_adt().filter(|(d, _)| !self.p.is_std(*d))?;
+        let [v] = &self.p.adts.get(&d)?.variants[..] else { return None };
+        let fields: Vec<(Symbol, Ty)> = v.fields.iter().filter(|_| !v.tuple).map(|f| (f.name, f.ty.subst(args))).collect();
+        let (cells, rest): (Vec<_>, Vec<_>) = fields.into_iter().partition(|f| self.holds_cells(f.1));
+        let seen: Vec<_> = rest.into_iter().filter(|f| self.props(f.1) & (props::V0 | props::V1) != 0).collect();
+        let ([cell], [text]) = (&cells[..], &seen[..]) else { return None };
+        matches!(cell.1.kind(), TyKind::Adt(_, &[x]) if x == text.1).then_some([*cell, *text])
     }
     pub fn check_mixing_handler(&mut self, service: Ty, value: ExprId) {
         let handler = self.ty(value);
