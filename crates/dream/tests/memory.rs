@@ -411,7 +411,7 @@ fn what_nobody_named_goes_back_at_the_end_of_each_turn() {
 fn what_a_closure_shows_goes_back_in_each_turn() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/shown_by_closures.dream")).unwrap();
     let forms: Vec<&str> = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0)).collect();
-    assert!(forms.len() == 27, "{forms:?}");
+    assert!(forms.len() == 35, "{forms:?}");
     for mode in ["--debug", "--release"] {
         let program = built("shown_by_closures", mode);
         let peaks = |form: &str| {

@@ -1,6 +1,6 @@
 $ check --leaks shown_and_kept.dream
 shown_and_kept.dream:21:22: warning W0526: the memory of this closure is not given back to the `Heap` before that ends: what it gives shows its `t`
-  also at 33:22, 44:22, 55:27, 66:26, 75:22, 97:18, 108:22
+  also at 33:22, 44:22, 55:27, 66:26, 75:22, 108:22, 122:22
 shown_and_kept.dream:66:15: warning W0526: what `owned` drops here is not given back to the `Heap` before that ends
 9 warnings
 --- exit status 0

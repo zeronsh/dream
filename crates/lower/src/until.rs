@@ -226,6 +226,18 @@ pub fn asked_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
     boxed_closure(b, e).or_else(|| named_closure(b, e))
 }
 
+pub fn box_of_a_name(b: &Body, e: ExprId) -> Option<ClosureId> {
+    let ExprKind::Coerce(Coercion::Closure, x) = b.exprs[e].kind else { return None };
+    match (b.exprs[x].kind, b.exprs[x].ty.kind(), b.exprs[e].ty.kind()) {
+        (ExprKind::Local(_), TyKind::Closure(_, c, _), TyKind::Fn(f)) if f.kind == FnKind::Owned => Some(ClosureId(c)),
+        _ => None,
+    }
+}
+
+pub fn closure_of_a_name(b: &Body, e: ExprId) -> Option<ClosureId> {
+    named_closure(b, e).or_else(|| box_of_a_name(b, e))
+}
+
 pub fn names_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(ClosureId) -> bool) -> Vec<BoxThatStays> {
     let is_asked = |e: ExprId| named_closure(b, e).is_some_and(|c| stays(c) && takes_no_closure(p, b, c));
     if !b.exprs.iter_enumerated().any(|x| is_asked(x.0)) {
@@ -242,16 +254,73 @@ pub fn names_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(
                 continue;
             }
             let PatKind::Bind { local, sub } = b.pats[pat].kind else { continue };
-            if sub.is_none() && !b.locals[local].mutable && ways.is_only_called(local) && ways.nothing_shown_leaves(block, at, types) {
+            if sub.is_none() && !b.locals[local].mutable && ways.is_only_called_or_handed_on(local) && ways.nothing_shown_leaves(block, at, init, types) {
+                let boxes = b.exprs.iter_enumerated().filter(|x| box_of_a_name(b, x.0).is_some() && matches!(x.1.kind, ExprKind::Coerce(_, y) if matches!(b.exprs[y].kind, ExprKind::Local(l) if l == local)));
+                let boxes: Vec<ExprId> = boxes.map(|x| x.0).collect();
+                if boxes.iter().any(|made| ways.is_below_a_provide_in(block, *made)) {
+                    continue;
+                }
                 found.push(BoxThatStays { made: init, statements: vec![init] });
+                found.extend(boxes.into_iter().map(|made| BoxThatStays { made, statements: vec![init] }));
             }
+        }
+    }
+    for (made, _) in b.exprs.iter_enumerated().filter(|x| is_asked(x.0)) {
+        if !matches!(ways.above(made), Above::Expr(up) if matches!(b.exprs[up].kind, ExprKind::Call { .. })) || !ways.nobody_else_holds(made) {
+            continue;
+        }
+        let Some(statement) = ways.statements_around(made).first().copied() else { continue };
+        let Above::Statement { block, .. } = ways.above(statement) else { continue };
+        let ExprKind::Block { stmts, .. } = b.exprs[block].kind else { continue };
+        let mut at = b.stmts[stmts].len();
+        for (i, s) in b.stmts[stmts].iter().enumerate() {
+            stmt_children(s, &mut |x| if x == statement {
+                at = i;
+            });
+        }
+        if ways.nothing_shown_leaves(block, at, made, types) {
+            found.push(BoxThatStays { made, statements: vec![statement] });
         }
     }
     found
 }
 
 impl Ways<'_> {
-    fn nothing_shown_leaves(&self, block: ExprId, at: usize, types: &Types<'_>) -> bool {
+    fn is_below_a_provide_in(&self, block: ExprId, made: ExprId) -> bool {
+        let mut e = made;
+        while e != block {
+            e = match self.above(e) {
+                Above::Nothing => return true,
+                Above::Expr(up) => up,
+                Above::Statement { block, .. } => block,
+            };
+            if matches!(self.b.exprs[e].kind, ExprKind::Block { stmts, .. } if self.b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Provide { .. }))) {
+                return true;
+            }
+        }
+        false
+    }
+    fn is_only_called_or_handed_on(&self, l: LocalId) -> bool {
+        let b = self.b;
+        let is_fine = |e: ExprId| {
+            let Above::Expr(up) = self.above(e) else { return false };
+            let (given, call) = match (box_of_a_name(b, up), self.above(up)) {
+                (Some(_), Above::Expr(call)) => (up, call),
+                (Some(_), _) => return false,
+                (None, _) => (e, up),
+            };
+            match b.exprs[call].kind {
+                ExprKind::Call { callee: Callee::Value(f), .. } if f == e => !self.holds(b.exprs[call].ty),
+                ExprKind::Call { callee: Callee::Fn { .. }, args, .. } => {
+                    let is_given = b.args[args].iter().any(|a| a.value == given && (a.mode == Mode::Move || given == e && a.mode == Mode::Read));
+                    is_given && self.is_a_plain_call(call, given) && !self.holds(b.exprs[call].ty)
+                }
+                _ => false,
+            }
+        };
+        !b.closures.iter().any(|c| c.captures.iter().any(|q| q.local == l)) && b.exprs.iter_enumerated().filter(|x| matches!(x.1.kind, ExprKind::Local(x) if x == l)).all(|x| is_fine(x.0))
+    }
+    fn nothing_shown_leaves(&self, block: ExprId, at: usize, made: ExprId, types: &Types<'_>) -> bool {
         let b = self.b;
         let shows_nothing = |e: ExprId| e.is_none() || (types.shows_nothing)(b.exprs[e].ty);
         let ExprKind::Block { stmts, tail } = b.exprs[block].kind else { return false };
@@ -299,11 +368,15 @@ impl Ways<'_> {
                         Callee::Fn { def, .. } => self.p.sig(def).needs.iter().all(|n| (types.is_alloc)(*n)),
                         _ => false,
                     };
-                    is_plain && args.iter().all(|a| shows_nothing(a.value) || self.root_of(a.value).is_some_and(|l| made_here.contains(&l)) || a.mode != Mode::Mut && only_shows(b.exprs[a.value].ty))
+                    is_plain && args.iter().all(|a| a.value == made || shows_nothing(a.value) || a.mode != Mode::Mut && self.took_nothing_that_shows(a.value, types) || self.root_of(a.value).is_some_and(|l| made_here.contains(&l)) || a.mode != Mode::Mut && only_shows(b.exprs[a.value].ty))
                 }
                 _ => true,
             }
         })
+    }
+    fn took_nothing_that_shows(&self, e: ExprId, types: &Types<'_>) -> bool {
+        let b = self.b;
+        asked_closure(b, e).is_some_and(|c| b.closures[c].moves && b.closures[c].captures.iter().all(|q| q.ghost || (types.shows_nothing)(b.locals[q.local].ty)))
     }
     fn root_of(&self, mut e: ExprId) -> Option<LocalId> {
         loop {

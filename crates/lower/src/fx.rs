@@ -240,7 +240,7 @@ pub enum Action {
     GiveBack(Bind),
     Dispose(Bind),
     EndIfMade { made: Var, value: Bind },
-    EndBoxIfMade { made: Var, value: Bind, of: Ty },
+    EndBoxIfMade { made: Var, value: Bind, of: Ty, is_empty: bool },
     TellIfMade { made: Var, of: LocalId, ty: Ty },
     EndLeftOf { of: LocalId, made: Var },
     DisposeUnlessBegun { mark: Bind, closure: Bind },

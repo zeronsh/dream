@@ -6,6 +6,8 @@ struct Of { t: str, n: usize }
 fn sure<T>(move f: move fn() -> T) -> Sure<T> { Sure { move f } }
 fn boxed<T>(f: move fn() -> T) -> T { f() }
 fn owned<T>(move f: move fn() -> T) -> T { f() }
+fn given<T>(move f: fn() -> T) -> T { f() }
+fn opened<T, F: move fn() -> T>(move f: F) -> T { f() }
 fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
 fn if_some<T>(o: Option<move fn() -> T>) -> T { if o is Some(f) { f() } else { panic("none") } }
 
@@ -262,6 +264,80 @@ fn read_in_an_if(i: usize) -> usize
     }
 }
 
+fn given_at_once(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let r = given(move || t[..])
+    r.len
+}
+
+fn opened_at_once(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let r = opened(move || t[..])
+    r.len
+}
+
+fn given_by_name(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let f = move || t[..]
+    let r = given(move f)
+    r.len
+}
+
+fn opened_by_name(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let f = move || t[..]
+    let r = opened(move f)
+    r.len
+}
+
+fn boxed_by_name(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let f = move || t[..]
+    let r = owned(move f)
+    r.len
+}
+
+fn by_name_on_a_way(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let f = move || t[..]
+    if used(i) % 3 == 0 { return 0 }
+    if used(i) % 3 == 1 { owned(move f).len } else { 1 }
+}
+
+fn by_name_in_a_block(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let r = {
+        let f = move || t[..]
+        let n = f().len
+        n + given(move f).len
+    }
+    r
+}
+
+fn two_at_once(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let q = text(i)
+    let r = opened(move || t[..])
+    let k = given(move || q[..])
+    r.len + k.len
+}
+
 fn once(form: str, i: usize) -> usize
     needs Alloc
 {
@@ -293,6 +369,14 @@ fn once(form: str, i: usize) -> usize
         "from_a_loop_around" => from_a_loop_around(i),
         "read_in_a_block" => read_in_a_block(i),
         "read_in_an_if" => read_in_an_if(i),
+        "given_at_once" => given_at_once(i),
+        "opened_at_once" => opened_at_once(i),
+        "given_by_name" => given_by_name(i),
+        "opened_by_name" => opened_by_name(i),
+        "boxed_by_name" => boxed_by_name(i),
+        "by_name_on_a_way" => by_name_on_a_way(i),
+        "by_name_in_a_block" => by_name_in_a_block(i),
+        "two_at_once" => two_at_once(i),
         _ => panic("no form is named {form}")
     }
 }

@@ -898,7 +898,9 @@ impl Scan<'_> {
             left.extend(crate::until::names_that_stay(self.program, b, &types, &stays));
             left
         };
-        left.retain(|x| !self.info.raw.as_ref().is_some_and(|r| r.has(x.made)));
+        let is_raw = |e: ExprId| self.info.raw.as_ref().is_some_and(|r| r.has(e));
+        let raw_names: Vec<ClosureId> = left.iter().filter(|x| is_raw(x.made)).filter_map(|x| crate::until::closure_of_a_name(b, x.made)).collect();
+        left.retain(|x| !is_raw(x.made) && !crate::until::closure_of_a_name(b, x.made).is_some_and(|c| raw_names.contains(&c)));
         let mut out = 0;
         while !left.is_empty() {
             let asked: Vec<(EndsWith, Vec<ExprId>)> = left.iter().map(|x| (EndsWith::BlockOf { root: x.statements[out], text: x.made }, vec![x.made])).collect();
@@ -907,6 +909,12 @@ impl Scan<'_> {
                 self.info.held.values_mut().for_each(|h| h.retain(|h| h.value != text));
                 self.info.held.entry(root).or_default().push(Held { value: text, is_last: false, changes: false, is_an_asked_text: false, is_an_asked_box: true });
                 left.retain(|x| x.made != text);
+            }
+            for stays in &left {
+                let Some(id) = crate::until::closure_of_a_name(b, stays.made) else { continue };
+                if let Some(held) = self.info.held.get_mut(&stays.statements[out]) {
+                    held.retain(|h| !h.is_an_asked_box || crate::until::closure_of_a_name(b, h.value) != Some(id));
+                }
             }
             out += 1;
             left.retain(|x| x.statements.len() > out);

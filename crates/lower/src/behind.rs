@@ -549,13 +549,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn end_box(&mut self, value: Bind, of: Ty) {
+    pub fn end_box(&mut self, value: Bind, of: Ty, is_empty: bool) {
         if matches!(value.lay.ty.kind(), TyKind::Closure(..)) {
             return self.dispose_captured(value.place, value.lay, false, None);
         }
         let pair = self.read(value.place, value.lay);
         let l = self.lay(of);
-        self.dispose_captures(Place::Mem(Addr::ptr(pair[0])), l);
+        if !is_empty {
+            self.dispose_captures(Place::Mem(Addr::ptr(pair[0])), l);
+        }
         self.free_behind(pair[0], l);
     }
     fn free_behind(&mut self, ptr: Value, l: Lay) {

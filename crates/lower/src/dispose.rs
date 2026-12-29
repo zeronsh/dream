@@ -607,12 +607,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn closure_boxed_by(&mut self, e: ExprId) -> Ty {
         let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
-        let id = crate::until::asked_closure(self.body(), e).expect("only what a closure is made of is asked about");
+        let id = crate::until::asked_closure(self.body(), e).or_else(|| crate::until::box_of_a_name(self.body(), e)).expect("only what a closure is made of is asked about");
         let n = self.cx.generic_count(def);
         self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))))
     }
     fn is_an_asked_box(&self, e: ExprId) -> bool {
         self.frames[self.fr].info.held.values().flatten().any(|h| h.is_an_asked_box && h.value == e)
+    }
+    fn ends_with_all_its_boxes(&mut self, root: ExprId, asked: ExprId) -> bool {
+        let b = self.body();
+        let Some(id) = crate::until::closure_of_a_name(b, asked) else { return true };
+        let info = self.frames[self.fr].info;
+        info.held.get(&root).into_iter().flatten().filter(|h| h.is_an_asked_box && crate::until::closure_of_a_name(b, h.value) == Some(id)).all(|h| {
+            let lay = self.lay_of(h.value);
+            matches!(lay.ty.kind(), TyKind::Closure(..)) || !lay.ty.has(flags::OPAQUE | flags::CLOSURE) && self.is_ours(h.value, lay)
+        })
+    }
+    pub fn keep_only_boxes_of_names(&mut self, from: usize) {
+        if self.made_in_branches.len() > from {
+            let made = self.made_in_branches.split_off(from);
+            let b = self.body();
+            self.made_in_branches.extend(made.into_iter().filter(|x| x.frame == self.fr && crate::until::box_of_a_name(b, x.e).is_some()));
+        }
     }
     pub fn is_held_in_a_box(&self, id: ClosureId) -> bool {
         let b = self.body();
@@ -630,12 +646,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if !has_a_name && (held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || if held.is_an_asked_text { !self.gives_back_what(true) } else { !self.is_ours(held.value, lay) }) {
                 continue;
             }
+            if held.is_an_asked_box && !self.ends_with_all_its_boxes(root, held.value) {
+                continue;
+            }
             let (made, at) = (self.flag(false), self.temp(lay));
             let value = Bind { place: Place::Mem(at), lay };
             self.made_in_branches.push(MadeInBranch { frame: self.fr, e: held.value, made, value, changes: held.changes });
             if held.is_an_asked_box {
                 let of = self.closure_boxed_by(held.value);
-                actions.push(Action::EndBoxIfMade { made, value, of });
+                let is_empty = crate::until::box_of_a_name(self.body(), held.value).is_some();
+                actions.push(Action::EndBoxIfMade { made, value, of, is_empty });
                 continue;
             }
             actions.push(Action::EndIfMade { made, value });

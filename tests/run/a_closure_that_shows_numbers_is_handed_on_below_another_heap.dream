@@ -1,0 +1,61 @@
+use std.alloc.{Arena, Heap}
+
+@noinline
+fn ends_of(move f: move fn() -> [usize]) -> usize {
+    let r = f()
+    r[0] + r[r.len - 1]
+}
+
+@noinline
+fn filled(n: usize) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..60usize { all.push([n, i, n, n]) }
+    var sum = 0usize
+    for l in all { sum += l[1] }
+    sum
+}
+
+fn wrong_in(all: Vec<Vec<usize>>) -> usize {
+    var wrong = 0usize
+    for k in 0..all.len {
+        for x in all[k] {
+            if x != k { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    var sum = 0usize
+    for i in 0..200usize {
+        let numbers = [i, i + 1, i + 2, i + 3]
+        {
+            let show = move || numbers[..]
+            {
+                provide Alloc = Heap {}
+                sum += ends_of(move show)
+            }
+            sum += 1
+        }
+        all.push([i, i, i, i])
+        sum += filled(i) & 1
+        let others = [i, 1, 2, i]
+        {
+            let show = move || others[..]
+            if i % 2 == 0 {
+                provide Alloc = Arena {}
+                let more: Vec<usize> = Vec.with_capacity(30)
+                sum += ends_of(move show) + more.len
+            }
+        }
+        all.push([0, 0, 0, 0])
+        for x in 0..4usize { all[all.len - 1][x] = all.len - 1 }
+        for x in 0..4usize { all[all.len - 2][x] = all.len - 2 }
+    }
+    Out.println("{sum}, {wrong_in(all)} wrong")
+}

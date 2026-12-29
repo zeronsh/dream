@@ -1320,6 +1320,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let d = if deferred { self.error_dst(l, dst) } else { dst };
         let built = if deferred { None } else { self.built_in_place(stmts, tail, l, dst) };
+        let made_before = self.made_in_branches.len();
         for (i, s) in body.stmts[stmts].iter().enumerate() {
             if self.b.dead() {
                 break;
@@ -1340,7 +1341,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 _ => self.stmt(s),
             }
-            self.made_in_branches.truncate(held);
+            self.keep_only_boxes_of_names(held);
             if !self.b.dead() {
                 let is_set = !matches!(s.kind, StmtKind::Let { init: ExprId::NONE, .. });
                 self.dropped(s).into_iter().for_each(|l| self.defer_drop(l, is_set));
@@ -1353,13 +1354,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.loose.truncate(loose);
         }
-        let (loose, held) = (self.loose.len(), self.made_in_branches.len());
+        let loose = self.loose.len();
         if tail.is_some() {
             self.hold_until_the_end(tail);
         }
         let r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
         self.loose.truncate(loose);
-        self.made_in_branches.truncate(held);
+        self.made_in_branches.truncate(made_before);
         let r = self.close_with(depth, r, l);
         self.frames[self.fr].env = env;
         self.frames[self.fr].names.truncate(names);
@@ -1415,7 +1416,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::GiveBack(b) => self.marked(Mark::LetsGo, |s| s.give_back(b)),
             Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.let_go_of(value) })),
-            Action::EndBoxIfMade { made, value, of } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| s.end_box(value, of))),
+            Action::EndBoxIfMade { made, value, of, is_empty } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| s.end_box(value, of, is_empty))),
             Action::TellIfMade { made, of, ty } => self.if_set(made, |s| {
                 let (span, what) = (s.body().locals[of].span, format!("`{}`", s.body().locals[of].name));
                 s.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));

@@ -27,6 +27,13 @@ struct Eats { f: move fn(move Vec<usize>) -> usize }
 @noinline fn asked(f: fn() -> usize) -> usize { f() }
 @noinline fn given(move f: fn() -> usize) -> usize { f() }
 @noinline fn once(move f: once fn() -> usize) -> usize { f() }
+@noinline fn shown(move f: move fn() -> [usize]) -> usize { let r = f(); r[0] + r[r.len - 1] }
+@noinline fn shown_long(move f: move fn() -> [usize]) -> usize {
+    let r = f()
+    let n = around(r[0])
+    r[0] + r[r.len - 1] + n - around(r[0])
+}
+@noinline fn looked_at(f: fn() -> [usize]) -> usize { let r = f(); r[0] + r[r.len - 1] }
 @noinline fn opened<F: move fn() -> usize>(move f: F) -> usize { f() }
 @noinline fn first_run(move l: Vec<move fn() -> usize>) -> usize { l[0]() }
 @noinline fn held(move h: Held) -> usize { (h.f)() + h.n - h.n }
@@ -186,8 +193,15 @@ BOXED = {
     "eats a list, by a name": "let e = move |move l: Vec<usize>| l.len + one; let k = Eats { f: move e }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
     "eats a list, given": "bad += (eaten(move |l| l.len + one) != 4) as usize + (eaten(move |l| l.len + 1) != 4) as usize + (f() != E) as usize",
     "eats a list, name of further out": "let k = Eats { f: move eats }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
+    "shows an array": "bad += (shown(move s) != 5) as usize + (f() != E) as usize",
+    "shows an array in a block": "{ let own = beside(9); bad += (shown_long(move s) != 5) as usize + harmed(own) }; bad += (f() != E) as usize",
+    "shows an array on a way": "if one == 1 { bad += (shown_long(move s) != 5) as usize } else { noise += 1 }; bad += (f() != E) as usize",
+    "shows an array twice": "bad += (looked_at(s) != 5) as usize; { let r = s(); bad += (r[3] != 4) as usize }; bad += (shown(move s) != 5) as usize + (f() != E) as usize",
+    "shows an array, written there": "bad += (shown(move || many[..]) != 5) as usize; { let r = s(); bad += (r[3] != 4) as usize }; bad += (f() != E) as usize",
+    "shows an array, one heap further in": "{ provide Alloc = Heap {}; let own = beside(9); bad += (shown_long(move s) != 5) as usize + harmed(own) }; bad += (f() != E) as usize",
     "never called": "let g: move fn() -> usize = move f; noise += 1",
 }
+SHOWS = "; let many = [one, 2, 3, 4]; let s = move || many[..]"
 OUTSIDE = {
     "eats a list, name of further out": "let eats = move |move l: Vec<usize>| l.len + one",
     "in a var of outside": "var outer_fn: move fn() -> usize = move || 1usize",
@@ -213,7 +227,8 @@ def body(i, case):
         text = text.replace("TOOK; ", took + "; " if took else "").replace("TOOK", took)
         return re.sub(r"\bE\b", f"{says}usize", re.sub(r"\bF\b", lambda _: closure, text))
 
-    far, near, inside = (said(x) for x in MADE[where])
+    shows = SHOWS if how.startswith("shows") else ""
+    far, near, inside = (said(x.replace("let f = F", "let f = F" + shows)) for x in MADE[where])
     use = said(BOXED[how])
     outside = OUTSIDE.get(how, "")
     return f"""

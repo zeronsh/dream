@@ -1,0 +1,121 @@
+use std.alloc.Heap
+
+struct Of { text: str, n: usize }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn used(n: usize) -> usize { n }
+
+fn is_text(r: str, n: usize) -> bool
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################## {i}") }
+    all.len == 12 && r == "a text of its own: {n}"
+}
+
+fn given<T>(move f: fn() -> T) -> T { f() }
+fn opened<T, F: move fn() -> T>(move f: F) -> T { f() }
+fn boxed<T>(move f: move fn() -> T) -> T { f() }
+fn lent<T>(f: fn() -> T) -> T { f() }
+
+test "handed on to each kind of function" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let a = {
+        let f = move || t[..]
+        is_text(given(move f), 7)
+    }
+    let q = text(8)
+    let b = {
+        let f = move || q[..]
+        let r = opened(move f)
+        is_text(r, 8)
+    }
+    let s = text(9)
+    let c = {
+        let f = move || s[..]
+        let r = boxed(move f)
+        is_text(r, 9)
+    }
+    expect a && b && c
+}
+
+test "written straight into a call that boxes nothing" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..6usize {
+        let t = text(i)
+        let q = text(i + 1)
+        let r = given(move || t[..])
+        if is_text(r, i) && is_text(opened(move || q[..]), i + 1) { sum += 1 }
+    }
+    expect sum == 6
+}
+
+test "looked at, lent and then handed on" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let ok = {
+        let f = move || Of { text: t[..], n: 1 }
+        let a = f()
+        let b = lent(f)
+        let c = boxed(move f)
+        is_text(a.text, 7) && is_text(b.text, 7) && is_text(c.text, 7) && c.n == 1
+    }
+    expect ok
+}
+
+test "handed on, on some ways" {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    var sum = 0usize
+    for i in 0..9usize {
+        let t = text(i)
+        let f = move || t[..]
+        if used(i) % 3 == 0 {
+            all.push("left early {i}")
+            continue
+        }
+        if used(i) % 3 == 1 {
+            let r = boxed(move f)
+            if is_text(r, i) { sum += 1 }
+        }
+    }
+    expect sum == 3 && all.len == 3
+}
+
+test "handed on in the last turn of a loop" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let n = {
+        let f = move || t[..]
+        var turns = 0usize
+        loop {
+            turns += 1
+            if turns == 3 {
+                let r = boxed(move f)
+                if !is_text(r, 7) { break 0 }
+                break turns
+            }
+        }
+    }
+    expect n == 3
+}
+
+test "with a list and numbers in it" {
+    provide Alloc = Heap {}
+    let t = [text(7), text(8)]
+    let numbers = [7u8, 8, 9]
+    let ok = {
+        let f = move || (t[..], numbers[..])
+        let r = boxed(move f)
+        is_text(r.0[0], 7) && is_text(r.0[1], 8) && r.1[2] == 9
+    }
+    expect ok
+}

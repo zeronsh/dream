@@ -374,6 +374,8 @@ impl<'a> Checker<'a> {
                         } else {
                             v.home = self.union(v.home, self.held_by[c.0 as usize]);
                         }
+                    } else if let Some(end) = self.end_of_a_box(e) {
+                        (v.owned, v.deep) = (self.union(v.owned, end), self.union(v.deep, end));
                     }
                     made[k] = self.join(made[k], v);
                     self.pending[first + i].val = made[k];
