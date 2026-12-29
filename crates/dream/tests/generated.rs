@@ -721,6 +721,12 @@ fn a_callback_of_a_generic_function_says_what_it_keeps() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_constant_of_a_trait_is_what_its_type_says() {
+    part_of_a_table("every_constant", 100);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_address_says_what_the_name_says() {
     part_of_a_table("what_an_address_says", 25);
 }
