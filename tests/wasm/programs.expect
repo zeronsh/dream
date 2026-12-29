@@ -28,6 +28,7 @@ wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
 wasi tests/run/closures_with_values_of_an_outer_alloc.dream: threads
 wasi tests/run/environment_by_name.dream: Proc
+wasi tests/run/errors_of_tasks_of_cores_beside_a_heap.dream: tasks that move between cores
 wasi tests/run/exit_writes_what_is_pending.dream: Proc
 wasi tests/run/files_in_memory_are_not_files_of_the_system.dream: Proc
 wasi tests/run/function_values_on_other_cores.dream: tasks that move between cores
@@ -99,6 +100,7 @@ web tests/run/children_that_do_not_start.dream: Proc
 web tests/run/closures_with_values_of_an_outer_alloc.dream: threads
 web tests/run/design/everyday_syntax.dream: Fs
 web tests/run/environment_by_name.dream: Proc
+web tests/run/errors_of_tasks_of_cores_beside_a_heap.dream: tasks that move between cores
 web tests/run/exit_writes_what_is_pending.dream: Proc
 web tests/run/files_in_memory_are_not_files_of_the_system.dream: Fs, Proc
 web tests/run/files_on_every_system.dream: Fs

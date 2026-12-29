@@ -1,0 +1,128 @@
+use std.alloc.SharedHeap
+use std.cores.Cores
+use std.time.millis
+
+enum Bad {
+    Told { why: String, all: Vec<String> }
+    Stopped
+}
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "{i} is a text of its own"
+}
+
+fn told(i: usize) -> Bad
+    needs Alloc
+{
+    Told { why: text(i), all: [text(i + 1), text(i + 2)] }
+}
+
+fn after(ms: i64, i: usize, is_right: bool) -> String
+    needs Alloc, Io
+    fails Bad
+{
+    if ms > 0 { Io.sleep(millis(ms)) catch { _ => fail told(i) } }
+    if !is_right { fail told(i) }
+    text(i)
+}
+
+fn number_of(bad: Bad) -> usize {
+    match bad {
+        Told { why, all } => why.len + all.len
+        Stopped => 0
+    }
+}
+
+fn ways(i: usize) -> usize
+    needs Alloc, Io
+{
+    let (a, b) = (i & 1 == 0, i & 2 == 0)
+    let (x, y) = (if i & 4 == 0 { 0i64 } else { 2 }, if i & 8 == 0 { 0i64 } else { 1 })
+    var sum = 0usize
+    let r = try Io.race(|| after(x, i, a)?, || after(y, i + 1, b)?)
+    match r {
+        Ok(s) => { sum += s.len }
+        Err(e) => { sum += number_of(e) }
+    }
+    let c = Io.race(|| after(x, i, a)?, || after(y, i + 1, b)?) catch { e => number_in(move e) }
+    sum += c.len
+    let q = try Io.both(|| after(x, i, a)?, || after(y, i + 1, b)?)
+    match q {
+        Ok(s) => { sum += s.0.len + s.1.len }
+        Err(e) => { sum += number_of(e) }
+    }
+    let w = try Io.within(millis(1), || after(x, i, a)?)
+    match w {
+        Ok(Some(s)) => { sum += s.len }
+        Ok(None) => { sum += 1 }
+        Err(Cancelled) => { sum += 2 }
+        Err(e) => { sum += 3 }
+    }
+    let k = try Io.race_each([1usize, 2, 3, 4], |n| after((n as i64 - 1) * y, n, n & i != 0)?)
+    if k is Ok(s) { sum += s.len }
+    sum
+}
+
+fn number_in(move e: Bad) -> String
+    needs Alloc
+{
+    "{number_of(e)}"
+}
+
+fn many(i: usize, limit: usize) -> usize
+    needs Alloc, Io
+    requires limit > 0
+{
+    let numbers = [1usize, 2, 3, 4, 5]
+    let made = try Io.map(numbers, limit, |n| after((n % 3) as i64, n, n < i)?)
+    var sum = 0usize
+    if made is Ok(all) { sum += all.len }
+    if (try Io.each(numbers.iter(), limit, |n| { after((n % 3) as i64, n, n < i)? })) is Ok(_) {
+        sum += 1
+    }
+    let done = try Io.scope(|mut tasks| {
+        for n in 1..6usize {
+            tasks.spawn(move || { after((n % 3) as i64, n, n < i)? })
+        }
+        if i == 2 { fail told(7) }
+        text(i)
+    })
+    if done is Ok(s) { sum += s.len }
+    sum
+}
+
+test "on several cores" {
+    provide Alloc = SharedHeap {}
+    {
+        provide Io = Cores.new(3)
+        for _ in 0..3 {
+            for i in 0..16usize { ways(i) }
+            for i in 0..7usize {
+                for limit in 1..6usize { many(i, limit) }
+            }
+        }
+    }
+}
+
+test "senders and receivers on several cores" {
+    provide Alloc = SharedHeap {}
+    provide Io = Cores.new(4)
+    for i in 0..30usize {
+        let c: Channel<String> = Channel.new(1 + i % 3)
+        Io.scope |mut tasks| {
+            for k in 0..4usize {
+                tasks.spawn(|| { for n in 0..20usize { c.send(text(k + n)) else { return } } })
+            }
+            tasks.spawn(|| {
+                for _ in 0..30 { if c.receive() else { None } is Some(t) { expect t.len > 21 } }
+            })
+            tasks.spawn(|| { Io.yield() else {}; if i % 2 == 0 { c.close() } })
+            Io.yield() else {}
+            if i % 2 == 1 { c.close() }
+        }
+    }
+}
+
+fn main() {}

@@ -1,7 +1,9 @@
 use std.memory.lent
-use std.task.{Cancelled, Tasks}
+use std.task.{Cancelled, Tasks, is_cancelled, keep_the_problem_at}
+use std.time.Duration
 use std.intrinsics.{
-    addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need
+    addr_of, addr_of_mut, align_of, atomic_cas, atomic_xchg, call_code, dispose, fn_addr,
+    int_to_ptr, size_of, slice_ptr, stack_need
 }
 
 const ENV_BYTES: usize = 32
@@ -175,6 +177,50 @@ fn drops<T>(move all: Vec<T>)
     needs Alloc
 {}
 
+@lang("each_or_drop")
+@internal
+@raw
+@overlapping
+@never_loses("T")
+pub fn each_or_drop<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
+    needs Io, Alloc
+    requires limit > 0
+    fails E, Cancelled
+{
+    var first: Option<E> = None
+    var is_one = 0u32
+    let (slot, is_taken) = (addr_of_mut(mut first), addr_of_mut(mut is_one))
+    Io.each(move items, limit, |x| {
+        body(move x) catch {
+            e => {
+                if atomic_xchg(is_taken, 1u32) == 0 { slot.store(Some(move e)) } else { dispose(e) }
+                fail Stopped.Here
+            }
+        }
+    }) catch {
+        Stopped.Here => {}
+        Cancelled => fail Cancelled
+    }
+    if slot.load() is Some(e) { fail e }
+}
+
+@lang("within_or_drop")
+@internal
+@overlapping
+pub fn within_or_drop<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
+    needs Io, Alloc
+    fails E, Cancelled
+{
+    var made: Option<Result<T, E>> = None
+    let done = try Io.within(limit, || {
+        made = Some(try body())
+        if made is Some(Err(_)) { fail Stopped.Here }
+    })
+    if done is Err(Cancelled) { fail Cancelled }
+    if done is Ok(None) { return None }
+    Some((move made).unwrap()?)
+}
+
 @lang("map_or_drop")
 @internal
 @raw
@@ -184,28 +230,36 @@ pub fn map_or_drop<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) 
     requires limit > 0
     fails E, Cancelled
 {
-    var found: Vec<Option<U>> = Vec.with_capacity(items.len)
+    var found: Vec<Option<Result<U, E>>> = Vec.with_capacity(items.len)
     for _ in 0..items.len { found.push(None) }
     let (at, count) = (slice_ptr(found), found.len)
+    var first = usize.MAX
+    let which = addr_of_mut(mut first)
     let done = try Io.each((0..count).iter(), limit, |i| {
-        if i < count { at.add(i).store(Some(body(items[i])?)) }
-    })
-    let results = all_of(move found)
-    match move done {
-        Ok(_) => results
-        Err(e) => {
-            drops(move results)
-            fail e
+        if i < count {
+            let made = try body(items[i])
+            let is_bad = made is Err(_)
+            at.add(i).store(Some(move made))
+            if is_bad {
+                atomic_cas(which, usize.MAX, i)
+                fail Stopped.Here
+            }
         }
-    }
+    })
+    let failed = if which.load() is i && i < found.len { found[i].take() } else { None }
+    let results = all_of(move found)
+    if done is Ok(_) { return results }
+    drops(move results)
+    if move failed is Some(Err(e)) { fail e }
+    fail Cancelled
 }
 
-fn all_of<U>(move found: Vec<Option<U>>) -> Vec<U>
+fn all_of<U, E>(move found: Vec<Option<Result<U, E>>>) -> Vec<U>
     needs Alloc
 {
     var results: Vec<U> = Vec.with_capacity(found.len)
     for x in move found {
-        if (move x) is Some(v) { results.push(move v) }
+        if (move x) is Some(Ok(v)) { results.push(move v) }
     }
     results
 }
@@ -219,12 +273,26 @@ pub fn scope_or_drop<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
     fails E, F
 {
     var made: Option<Result<T, F>> = None
-    Io.scope(|mut tasks| {
+    var first: Option<E> = None
+    let problem = addr_of_mut(mut first)
+    var failed = false
+    Io.scope(|mut tasks: Tasks<E>| {
+        keep_the_problem_at(tasks.place(), problem)
         made = Some(try body(mut tasks))
-        if made is Some(Err(_)) { fail Stopped.Here }
+        if made is Some(Err(_)) {
+            failed = !is_cancelled()
+            fail Stopped.Here
+        }
     }) catch {
         Stopped.Here => {}
         e => fail e
+    }
+    if problem.load() is Some(e) {
+        if !failed {
+            dispose(made)
+            fail e
+        }
+        dispose(e)
     }
     (move made).unwrap()?
 }

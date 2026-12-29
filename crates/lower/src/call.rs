@@ -1,5 +1,6 @@
 use crate::homes::Mark;
 use crate::abi::{self, FnAbi, Pass};
+use crate::crossing;
 use crate::cx::{InstKey, Part, Returning, Told};
 use crate::fx::*;
 use crate::layout::*;
@@ -66,7 +67,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.give_back_loose(e, loose, r, l, dst);
                 }
                 let unmet = self.unmet(e, def, targs);
-                let (def, of) = self.freeing(def, targs, args);
+                let (def, of) = match self.gives_back_what_stays(def, targs, args) {
+                    Some(to) => (to, None),
+                    None => self.freeing(def, targs, args),
+                };
                 let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
                 self.tell_items_left(e, def, targs, args);
                 let r = self.beside(of, |s| s.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail));
@@ -97,7 +101,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.check_requirements(def, args, &mut ops);
                 }
                 let r = match self.watched_allocation(service, method, ops, l, dst) {
-                    Err(ops) if let Some(def) = self.drops_what_loses(e, method, l) => {
+                    Err(ops) if let Some(def) = self.drops_what_loses(e, method, targs, l) => {
                         let lends = if self.cx.lets_go(def, targs) { Lends::Here } else { Lends::Nothing };
                         self.call_def_with(def, targs, ops, lends, l, dst, on_fail)
                     }
@@ -141,10 +145,45 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_def(change, targs, vec![whole], unit, None, 0);
         Some(if self.b.dead() { self.dead_place(l) } else { Place::Mem(at) })
     }
-    fn drops_what_loses(&mut self, e: ExprId, method: DefId, l: Lay) -> Option<DefId> {
+    fn drops_what_loses(&mut self, e: ExprId, method: DefId, targs: Tys, l: Lay) -> Option<DefId> {
         let lang = self.cx.lang;
-        let to = [(lang.io_race, lang.race_and_drop), (lang.io_both, lang.both_or_drop), (lang.io_race_each, lang.race_each_and_drop), (lang.io_map, lang.map_or_drop), (lang.io_scope, lang.scope_or_drop)].into_iter().find(|x| x.0 == method)?.1;
-        (to.is_some() && self.frees_here() && self.cx.owns_in_place(l.ty) && !self.is_seen_by_a_pointer(e) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.hands_ours_out(e))).then_some(to)
+        let forms = [
+            (lang.io_race, lang.race_and_drop, 1..3),
+            (lang.io_both, lang.both_or_drop, 2..4),
+            (lang.io_race_each, lang.race_each_and_drop, 2..3),
+            (lang.io_map, lang.map_or_drop, 2..3),
+            (lang.io_scope, lang.scope_or_drop, 1..3),
+            (lang.io_within, lang.within_or_drop, 1..2),
+            (lang.io_each, lang.each_or_drop, 1..2),
+        ];
+        let (_, to, errors) = forms.into_iter().find(|x| x.0 == method && x.1.is_some())?;
+        let has_values = method != lang.io_within && self.cx.owns_in_place(l.ty);
+        let has_errors = targs[errors].iter().any(|t| self.cx.owns_in_place(*t));
+        if !has_values && !has_errors || !self.frees_here() || self.is_seen_by_a_pointer(e) || method == lang.io_each && !self.may_give_back_in_a_task(None) {
+            return None;
+        }
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        ((!has_values || homes.hands_ours_out(e)) && (!has_errors || homes.loses_our_errors(e))).then_some(to)
+    }
+    fn may_give_back_in_a_task(&self, task: Option<Ty>) -> bool {
+        let alloc = self.cx.alloc_service();
+        let stays_here = self.io_here().is_some_and(|io| crossing::keeps_tasks_here(self.cx, io));
+        let is_known = |task: Ty| !self.cx.opts.target.moves_tasks || crossing::waits_elsewhere(self.cx, task);
+        stays_here && task.is_none_or(is_known) || self.env_type(alloc).is_some_and(|by| crossing::may_be_used_by_all(self.cx, alloc, by))
+    }
+    fn gives_back_what_stays(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> Option<DefId> {
+        let lang = self.cx.lang;
+        let to = [(lang.channel_send, lang.channel_send_or_drop), (lang.tasks_spawn, lang.tasks_spawn_or_drop)].into_iter().find(|x| x.0 == def && x.1.is_some())?.1;
+        let (what, given) = (*targs.first()?, args.get(1)?.value);
+        let task = (def == lang.tasks_spawn).then(|| self.type_of(given));
+        if !self.cx.owns_in_place(what) || !self.frees_here() || self.is_seen_by_a_pointer(given) || task.is_some() && !self.may_give_back_in_a_task(task) {
+            return None;
+        }
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        let is_ours = if def == lang.channel_send { homes.is_ours(given) } else { matches!(self.kind(given), ExprKind::Closure(c) if homes.fails_with_our_errors(c)) };
+        is_ours.then_some(to)
     }
     fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
         let args = self.mono_list(args);

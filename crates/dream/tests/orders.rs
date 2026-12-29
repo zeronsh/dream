@@ -49,6 +49,16 @@ fn every_order_is_looked_at_once() {
 }
 
 #[test]
+fn what_nobody_waits_for_any_more_is_given_back_once_in_every_order() {
+    let (said, passed) = orders("tests/orders/what_nobody_waits_for_any_more.dream", &["--orders"]);
+    assert!(passed && said.contains("15 passed, 0 failed"), "{said}");
+    for wanted in ["scope_late: all ", "each_late: all ", "cancelled_scope: all ", "cancelled_each: all ", "send_together: all "] {
+        let count = said.split_once(wanted).and_then(|(_, rest)| rest.split(' ').next()?.parse::<u32>().ok());
+        assert!(count.is_some_and(|n| n > 1), "{wanted}\n{said}");
+    }
+}
+
+#[test]
 fn random_programs_have_as_many_orders_as_the_model_of_memory_allows() {
     let (said, passed) = orders("tests/orders/counted.dream", &["--orders"]);
     assert!(passed && said.contains("60 passed, 0 failed"), "{said}");
