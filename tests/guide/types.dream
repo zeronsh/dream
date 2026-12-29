@@ -25,6 +25,14 @@ impl Area for Shape {
     }
 }
 
+fn grow(mut s: Shape) {
+    match mut s {
+        Circle(r) => r *= 2.0
+        Rect { w, .. } => w += 1.0
+        Empty => s = Circle(1.0)
+    }
+}
+
 struct Grid<T, const W: usize> {
     cells: Vec<T>
 }
@@ -65,7 +73,10 @@ const SIZE: usize = 2 * 4
 fn main()
     needs Alloc, Out
 {
-    let shapes = [Circle(1.0), Rect { w: 2.0, h: 2.0 }, Empty]
+    var shapes = [Circle(1.0), Rect { w: 2.0, h: 2.0 }, Empty]
+    for s in shapes { Out.println(s.describe()) }
+    for mut s in mut shapes { grow(mut s) }
+    if shapes[1] is Rect { mut h, .. } { h = 4.0 }
     for s in shapes { Out.println(s.describe()) }
     var mixed: Vec<any Area> = [Circle(2.0), Plot { side: 3.0, owner: "Ada".to_string() }]
     mixed.push(Rect { w: 1.0, h: 5.0 })

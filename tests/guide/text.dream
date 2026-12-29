@@ -20,4 +20,5 @@ fn main()
     Out.println("{owned} {owned.replace("b", "-")} {"=".repeat(5)}")
     Out.println("[{42:>6}] [{42:<6}] [{42:^6}] [{42:06}] [{255:x}] [{3.14159:.2}] [{"q":>3}] [{"q":?}] \{\}")
     Out.println(r"raw \n {text}")
+    Out.println(r#"{"name": "a\b"}"#)
 }

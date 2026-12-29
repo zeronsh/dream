@@ -1,0 +1,25 @@
+use std.address.Address
+use std.net.OsNet
+use std.os.IoError
+use std.task.TaskIo
+
+fn opened(n: u32) -> u32
+    needs Io, Alloc
+    fails IoError
+{
+    provide Net = OsNet {}
+    let l = Net.listen(Address.local(0))?
+    Net.unlisten(move l)
+    n * 10
+}
+
+fn main()
+    needs shared Alloc, Out
+    fails IoError
+{
+    let served = [1, 2].par_map |n| {
+        provide Io = TaskIo.new()
+        try opened(n)
+    }
+    for s in served { Out.println("{s?}") }
+}

@@ -1,0 +1,10 @@
+use shop.prices
+use shop.prices.Price
+
+fn main()
+    needs Alloc, Out
+{
+    let all = [Price.new("tea", 249), Price.new("cake", 380)]
+    for p in all { Out.println("{p.name}: {p.cents}") }
+    Out.println("{prices.total(all)}")
+}

@@ -100,7 +100,7 @@ pub const STATEMENTS: &[Habit] = &[
 pub const TOPICS: &[Topic] = &[
     topic!("types", "structs, enums, traits, generics, numbers", "\
 Variants are written without the name of their enum wherever the type is known. A `match` covers every case; its arms are separated by
-newlines or commas, and `_` stands for the rest. `T?` is `Option<T>`. A trait may have default bodies, and constants: `const SIDES: u32`, read as `T.SIDES`. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
+newlines or commas, and `_` stands for the rest. `match mut s` changes what is inside in place, or all of `s`. `T?` is `Option<T>`. A trait may have default bodies, and constants: `const SIDES: u32`, read as `T.SIDES`. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
 Display, Json)` writes the usual ones; a struct whose parts are all copyable is copied without asking, unless it has an `impl Clone` of its own. `/` truncates toward zero.
 `any Area` is a value of any type that has the trait, owned like every other: in lists, fields and results, `view any Area` lends one. A generic
 function is compiled for each type, `any` is one type whose methods are looked up when the program runs. `B: Bag<Item = u8>` also says what an
@@ -108,8 +108,21 @@ associated type is.
 A type parameter may stand for a view. Where a value is kept beyond what it was made from (read out of a text, received from a task), ask for
 `T: Owned`: it holds for every type that borrows nothing, and the compiler says so when it is missing or not needed.", [
         ("Rect { w, h } if w == h", "a guard"),
+        ("Circle(r) => r *= 2.0", "`r` is a name for the number in `s`"),
+        ("is Rect { mut h, .. }", "one part of one case, to be changed"),
         ("Vec<any Area> =", "values of different types in one list"),
     ]),
+    Topic {
+        name: "modules",
+        title: "a program of several files, `pub`, comments above items",
+        text: "\
+Every file is a module. `use shop.prices` reads `shop/prices.dream`, seen from the folder of the file that is built, and `prices.total(..)` calls into it; `use shop.prices.{Price, total}` takes single
+names. Only what has `pub` can be used from other files; the fields of a `pub struct` are seen with it. Files may use each other in a circle. The comment right above an item, `//` or `///`, is what an
+editor shows with its name. `dream run main.dream`, `check` and `test` take all files that `main.dream` uses; `dream api shop/prices.dream Price` shows the signatures. Code for several programs: `dream guide packages`.",
+        program: concat!(include_str!("../../../tests/guide/modules.dream"), "\n// shop/prices.dream\n", include_str!("../../../tests/guide/shop/prices.dream")),
+        notes: &[("fn rounded", "without `pub`: only for this file"), ("prices.total", "through the name of the module")],
+        session: "",
+    },
     topic!("effects", "services, handlers, errors", "\
 A service is a set of functions whose meaning the caller decides. `provide S = handler` sets it for the rest of the block, also for everything
 called from there: that is how tests replace the file system, the clock or the output. Handlers are structs that implement the service; a field
@@ -173,11 +186,12 @@ and `char_indices` are right; for parts of something else cut `text.bytes()`, an
 Conversions give an `Option`: to_i64 to_u32 to_usize to_f64. `words()` splits at white space, `lines()` at line ends, `split(p)` at a char or a str.
 Formats: `{x:>8}` right, `{x:<8}` left, `{x:^8}` middle, `{x:08}` zeros, `{x:x}` hex, `{x:b}` binary, `{x:.2}` decimals, `{x:?}` debug.", [
         ("r\"raw", "nothing is replaced in a raw string"),
+        ("r#\"", "one with quotes inside; `r##\"..\"##` when `\"#` occurs too"),
         ("let owned: String", "the type asks for an owned copy"),
     ]),
     topic!("files", "files, folders, arguments, environment, processes", "\
 `args[0]` is the program. Relative paths start at the current folder. `Fs.read_text` and `Fs.write_text` handle a whole file at once; `Fs.open` gives a linear `File`
-that must be closed on every path, which `defer` does. A failing `main` prints `error: ..` and exits with status 1; `Proc.exit(n)` ends at once.", [
+that must be closed on every path, which `defer` does. What `Out` prints into a pipe or a file is held back until it is much or the program ends: `Out.flush()` before a long wait shows it at once. A failing `main` prints `error: ..` and exits with status 1; `Proc.exit(n)` ends at once.", [
         ("defer Fs.close(move file)", "runs on every way out"),
         ("e => fail e", "all other errors go on"),
     ]),
@@ -185,6 +199,7 @@ that must be closed on every path, which `defer` does. A failing `main` prints `
 Tasks of `Io` run on one thread and switch only where they wait. `Io.both` runs two things, `Io.scope` any number and ends when all have ended; the first failure cancels
 the others, which then fail with `Cancelled` where they wait. `Io.race(|| .., || ..)` and `Io.race_each(items, |x| ..)` give what ends first, value or error; the others are cancelled and
 over by then. `Io.within(limit, || ..)` gives `None` when the time is up. `par_map`, `par_each` and `par_change` of lists use all cores; their closures may not change captured variables.
+The `Net` and `Io` of `main` serve one thread. A closure of `par_map` that needs them provides its own: `provide Io = TaskIo.new()` and `provide Net = OsNet {}` (std.task, std.net).
 Tasks that change one value share it in a `Lock`. A server accepts a connection within the task that serves it: `tasks.spawn || { let socket = Net.accept(listener)?; .. }`.
 A function whose parallel closures need memory says `needs shared Alloc`. Its callers say the same, up to `main` or to a `provide Alloc = SharedArena.new()`; `SharedHeap {}` gives back what is dropped, as a server needs it.", [
         ("Io.within(millis(5))", "None: the time was up"),

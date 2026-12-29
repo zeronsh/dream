@@ -1,0 +1,13 @@
+pub struct Price { name: String, cents: u32 }
+
+impl Price {
+    pub fn new(name: str, cents: u32) -> Price
+        needs Alloc
+    {
+        Price { name: name.to_string(), cents: rounded(cents) }
+    }
+}
+
+pub fn total(all: [Price]) -> u32 { all.iter().map(|p| p.cents).sum() }
+
+fn rounded(cents: u32) -> u32 { (cents + 2) / 5 * 5 }
