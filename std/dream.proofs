@@ -12,30 +12,30 @@ std.aes.eight blocks at once are eight blocks AIJBIZEsEgUPZwoPZwobcOaYAAlgCSkQAg
 std.aes.eight blocks at once are eight blocks 32 AIIGt01iEgUPZwoPZwobcOaYAAlgCSkQAg
 std.aes.published blocks AIK2ehEuDwQTZ6IAD2cKDUAACSkKAA
 std.aes.published blocks 32 AIJ-ECbADwQTZ6IAD2cKDUAACSkKAA
-std.alloc.Arena.take_hole AIITppqFFgEJBAEBAQEBAQEBAQEBAQEBAQEBAQE
-std.alloc.Arena.take_hole 32 AIIjSlfWFwELNAABAQEBAQEBAQEBAQEBAQEBAQEB
+std.alloc.Arena.take_hole AIJ4iE_5FgEJBAEBAQEBAQEBAQEBAQEBAQEBAQE
+std.alloc.Arena.take_hole 32 AIIVy5s-FwELNAABAQEBAQEBAQEBAQEBAQEBAQEB
 std.alloc.Fields.add AIL_ZOURFgERwFUBAQMBAQMDAQEBAQEBAQEBAQE
 std.alloc.Fields.add 32 AIJwPZkJFwETwHUBAQEDAQEDAwEBAQEBAQEBAQEB
-std.alloc.SharedArena.give_runs 32 AIJZQW5VJgULFAAkJgAomQEKUQABCzUAAQEFAAEBAAEFAAABAAEBAQEBAQEB
-std.alloc.SharedArena.keep_rest AIJTx59uEgIBMQABAAAAAAEBAQEBAQEBAw
-std.alloc.SharedArena.keep_rest 32 AILZMZWvEgIBMQABAAAAAAEBAQEBAQEBAw
-std.alloc.SharedArena.refill AIKIc-VjGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
-std.alloc.SharedArena.refill 32 AIKIg3elGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
-std.alloc.a heap gives back what lies free after a peak, and only that AIIDmg5CJAoDAQuEAgMBAAABCRUJSQQBCRUBAQEBAQABAQEAAAEBAQUDAQ
-std.alloc.a heap gives back what lies free after a peak, and only that 32 AII1cQQEJAoDAQ_0KAMBAAABCRUJSQQBCRUBAQEBAQABAQEBAQEBAQUDAQ
-std.alloc.a heap gives the memory of blocks of old sizes to new ones AILBe15VGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
-std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AIIJHVqaGwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
-std.alloc.a heap joins its free blocks in parts while the program goes on AILC-WI6Pw8DARAIYAMBAAlJDyAJCUQPMQMJBAwBAAkEAwEGAhE5jAMBAQEBAQEBBQEDAQEFAwcBAQEBAAUBBQEBBwEBAQ
-std.alloc.a heap joins its free blocks in parts while the program goes on 32 AIKWtvFpQQ8DARJogAEDAQAJSQ8gCQs0AQ8xAwkEDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBAQUDBwEBAQEABQEFAQEHAQEB
-std.alloc.a list that was alone and outgrew its field grows in one place the next time AILPcj-JFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
-std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIJGzb7fFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
-std.alloc.a shared arena uses again what died, whoever freed it AIL3IRD_KQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
-std.alloc.a shared arena uses again what died, whoever freed it 32 AII0nLTpKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
-std.alloc.blocks never overlap, whatever is freed between marks AIIfwqxiGwMQCAAvAAQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
-std.alloc.blocks never overlap, whatever is freed between marks 32 AIJf_VqhGwMQCAAxAPQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
-std.alloc.blocks of a natural size take little more memory than themselves AIKhVXZ2DQMDAQYaAwEBAQEBAQM
-std.alloc.blocks of any size live on whatever is freed and grown between marks AIL9gD2MJgQDASkAAQAAOAMBAwEBAQEBAQEBAQEBAQEBBwEFAQEDBwEBAQEB
-std.alloc.blocks of any size live on whatever is freed and grown between marks 32 AIJZJ8F7JwQDAS0APQAAgAMDAQMBAQEBAQEBAQEBAQEBAQcBBQEBAwcBAQEBAQ
+std.alloc.SharedArena.give_runs 32 AIJR6M5KJgULFAAkJgAomQEKUQABCzUAAQEFAAEBAAEFAAABAAEBAQEBAQEB
+std.alloc.SharedArena.keep_rest AIK3OuSjEgIBMQABAAAAAAEBAQEBAQEBAw
+std.alloc.SharedArena.keep_rest 32 AILKapBzEgIBMQABAAAAAAEBAQEBAQEBAw
+std.alloc.SharedArena.refill AIKrbfkgGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
+std.alloc.SharedArena.refill 32 AIK31lMNGgABAQEBAQEBAQEBAQEBAwEBAQEBAQMBAQEB
+std.alloc.a heap gives back what lies free after a peak, and only that AIIc-phpJAoDAQuEAgMBAAABCRUJSQQBCRUBAQEBAQABAQEAAAEBAQUDAQ
+std.alloc.a heap gives back what lies free after a peak, and only that 32 AIKyRotjJAoDAQ_0KAMBAAABCRUJSQQBCRUBAQEBAQABAQEBAQEBAQUDAQ
+std.alloc.a heap gives the memory of blocks of old sizes to new ones AIKJjfBdGgYZEABAIVAAAEABAQMBAwEBAQEBAQEBAQMB
+std.alloc.a heap gives the memory of blocks of old sizes to new ones 32 AILrMqFKGwYZEABAJFAHAAACAQEDAQMBAQEBAQEBAQEDAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on AIKfrKpiPw8DARAIYAMBAAlJDyAJCUQPMQMJBAwBAAkEAwEGAhE5jAMBAQEBAQEBBQEDAQEFAwcBAQEBAAUBBQEBBwEBAQ
+std.alloc.a heap joins its free blocks in parts while the program goes on 32 AIJhA_BVQQ8DARJogAEDAQAJSQ8gCQs0AQ8xAwkEDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBAQUDBwEBAQEABQEFAQEHAQEB
+std.alloc.a list that was alone and outgrew its field grows in one place the next time AIKkHAjbFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
+std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIKuOXdVFQIxAPr_AQAgMQAAAAAABgEBBwENAQ
+std.alloc.a shared arena uses again what died, whoever freed it AIIzph6hKQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
+std.alloc.a shared arena uses again what died, whoever freed it 32 AIL6b_iKKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
+std.alloc.blocks never overlap, whatever is freed between marks AIIT7ZXjGwMQCAAvAAQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
+std.alloc.blocks never overlap, whatever is freed between marks 32 AILHPoygGwMQCAAxAPQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
+std.alloc.blocks of a natural size take little more memory than themselves AIKMrY6UDQMDAQYaAwEBAQEBAQM
+std.alloc.blocks of any size live on whatever is freed and grown between marks AIItEg9vJgQDASkAAQAAOAMBAwEBAQEBAQEBAQEBAQEBBwEFAQEDBwEBAQEB
+std.alloc.blocks of any size live on whatever is freed and grown between marks 32 AILH95X0JwQDAS0APQAAgAMDAQMBAQEBAQEBAQEBAQEBAQcBBQEBAwcBAQEBAQ
 std.alloc.blocks_beside_zeros AILJd139FQQeFaiKBxFAwgMBC9EAAwEBAwEBBA
 std.alloc.blocks_beside_zeros 32 AIJRABXgFwQi1YOqeAATQAsDAwEL0QADAQEDAQEE
 std.alloc.class_between AIJ8X5SZBgABAQEHAQ
@@ -43,15 +43,15 @@ std.alloc.class_between 32 AIJ61STkBgABAQEHAQ
 std.alloc.class_size 32 AILFSxmIBQABBwUB
 std.alloc.count_fields AILepMz3GwMhEAQAKDFVACgAAAAXEAADAwEBAQMBAQEAAQ
 std.alloc.count_fields 32 AILXAq0vGwMhEEQAKDFV-AEKCgAXEAADAwEBAQMBAQEAAA
-std.alloc.exercise_sweeps AILGF1R3FAQQCAAYCGAWF0ogAgMBAQEBAQEB
-std.alloc.exercise_sweeps 32 AILd61z1FwQSaAAAGmiAWQAb6gUiAAMBAQEBAQEB
-std.alloc.free_in AIJbmVZ8FwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
-std.alloc.free_in 32 AILU-Xq7FwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
+std.alloc.exercise_sweeps AILLFX14FAQQCAAYCGAWF0ogAgMBAQEBAQEB
+std.alloc.exercise_sweeps 32 AIKhX5k6FwQSaAAAGmiAWQAb6gUiAAMBAQEBAQEB
+std.alloc.free_in AILeMbP7FwQBGwUAAAATFQAALwUAAAAAAAEBAQEB
+std.alloc.free_in 32 AILiXdVGFwQBHsUBAAATFQAAMQU_AAAAAAEBAQEB
 std.alloc.open_spans 32 AIIlmAACEwMWcAAAGeEAAAYCAQEBAQMBBwE
 std.alloc.room_of_class 32 AILZFi12BwABBQUNAQE
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones AIJAfR-BHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
-std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AILXVUxRHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
-std.alloc.what an arena took back to a mark is filled, and not handed out at once 32 AIKDGsYXEQIxAEAAAAAAMQBA_z8AAAEB
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones AIKIfp-PHAQxAEAAAAA4MQAEAAAAAAlJMQBAAAAAPAEBAwU
+std.alloc.threads give blocks back to the Heap of another while that one takes new ones 32 AIKhuNTsHAQxAED_DwA4MQD0PwAAAAlJMQBA_w8APAEBAwU
+std.alloc.what an arena took back to a mark is filled, and not handed out at once 32 AIKq7FEeEQIxAEAAAAAAMQBA_z8AAAEB
 std.bare.offered_by_tree AIIwM8ZcOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQUBAQEBAQUBAQE
 std.bare.offered_by_tree 32 AILXuLuLOgQuGQQAAgAABwUaFRgYABAVAAEBAQEBAwEBAQEBAQEBAQEBAQEBAQEBAQMBAQEBAQUBAQEBAQUBAQE
 std.big.Base.of 32 AIKO5n1oCgEcVQwAAAECAQA
@@ -174,8 +174,8 @@ std.deflate.code_lengths AIIRnhn7GgQxdgcSE4I5MboeAkAwJAs_Aw4mAwUFAgkC
 std.deflate.code_lengths 32 AII5W86_GgQxdgcSE4I5MboeAkAwJAs_Aw4mAwUFAgkC
 std.deflate.packed_lengths AIIhx4d_HgQhAAAAIBAJEzGAAAAAAAAhQAAAAAIJAAEBAQMBAw
 std.deflate.packed_lengths 32 AIJFGhXuHwQhAAAAIBAJEzGAAAAAAAAnQD8AAAACCQABAQEDAQM
-std.deflate.squeeze AIKDvhRFSgQPAQwx_8zMzAwAMQLQAAAAADEC0AAAADwBAQEJAwADBQEDAQABAQAAABAHAQkFAgAAAAAAAAADAAAAAAAAAAAGAQMBBQUCAAIL
-std.deflate.squeeze 32 AIIRO43ySgQPAQwx_8zMzAwAMQLQDwAAADEC0A8AADwBAQEJAwADBQEDAQABAQAAABAHAQkFAgAAAAAAAAADAAAAAAAAAAAGAQMBBQUCAAIL
+std.deflate.squeeze AIJA3T_fSgQPAQwx_8zMzAwAMQLQAAAAADEC0AAAADwBAQEJAwADBQEDAQABAQAAABAHAQkFAgAAAAAAAAADAAAAAAAAAAAGAQMBBQUCAAIL
+std.deflate.squeeze 32 AIJvWnIISgQPAQwx_8zMzAwAMQLQDwAAADEC0A8AADwBAQEJAwADBQEDAQABAQAAABAHAQkFAgAAAAAAAAADAAAAAAAAAAAGAQMBBQUCAAIL
 std.dex.write AIIGFIJpLwwV6SUCCvUACwQACQQJBB6Ch2cGAQEBCQQDAwEAAQEBBwELAQEBAQEBBQEBAQEF
 std.dex.write 32 AIJ5vAWhMgwV6SUCCvUADTQACzQACzQAIBoenhkBAQELNAADAwEAAQEBBwELAQEBAQEBBQEBAQEF
 std.digest.mix_by_instructions AIKF7Q5kMAkbcOaYABaTYQYbcOaYAB3fmL0DHXOywgMxNw8bKw7zGXKyPBFnKx1AgDIGCAIMOg
@@ -223,8 +223,8 @@ std.gzip.Inflater.coded AIItmuPNKgExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwED
 std.gzip.Inflater.coded 32 AILvgL6wKwExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwEDAQEBAQEAAQA
 std.gzip.Inflater.codes AILEjRWsJwMxAw0AGAAoMcAAADCSkCfXZgFjCQEBAwEDAwECAQEDAQMDAAABAA
 std.gzip.Inflater.codes 32 AIJYW9kLLwMxAz0AGAAoMcAAACMJOSvXZgEPlgABAQEBAQMBAQMDAQIBAQEBAQMBAwMAAAEA
-std.gzip.a letter and a copy of short codes AILpI3DWHggKBAABEXUDBggBADEABAAAAAAP0TABAAIBAAABAQ
-std.gzip.a letter and a copy of short codes 32 AILLJKMqHggKBAABEXUDBggBADEABAAAAAAP0TABAAIBAAABAQ
+std.gzip.a letter and a copy of short codes AIJUMj14HggKBAABEXUDBggBADEABAAAAAAP0TABAAIBAAABAQ
+std.gzip.a letter and a copy of short codes 32 AIKDsaD4HggKBAABEXUDBggBADEABAAAAAAP0TABAAIBAAABAQ
 std.gzip.build AIJm_6WEWQoJJzHcgDMIM0wTZw4ACz8DMQy31SUwNDHfRf8DQyAxdAQBleDDMdDJnwAZACUxQGACAxUjAwADAgENAwEDAQIFAQcAAwUEAwABAQsCAQEBAAEDAQUBAwEB
 std.gzip.build 32 AILzi502VQoJJzHcgDMIM0wTZw4ACz8DMQy21S8xNDHfRf8DQyAxdAQBleDDMdDJ_wEaACUxQGACAxUjAwADAgENAQEDAQIFAQcAAwUEAgELBAEBAwMBBQEDAQE
 std.gzip.shape_of AIIfGiDRBwABAQUDAQU
@@ -251,8 +251,8 @@ std.json.put_plain AoWYzqkhCMADdQcupwDRMvmEl9l5tAjAA3UHLqcy-YLEpCSTHQElAACAwwMBA
 std.json.put_plain 32 AoWYzqkhCMADdQcupwDRMvmEl9l5tAjAA3UHLqcy-YI5JrUCHQEmAAAAhwcBAQEBAQEAKAMFAg8CAAQCCAMGCAMI
 std.json.put_unescaped AIKrB4F8HgExDgAAADMwAwMGBAEFCQ8GAQEGBQACAAAHAQEBAA
 std.json.put_unescaped 32 AIJC3NxMHgExDgAAADMwAwMGBAEFCQ8GAQEGBQACAAAHAQEBAA
-std.json.texts of every length with an escape at every place AIKtGpcnFAIaCADAADEQAYAA8LABAQMCAwUD
-std.json.texts of every length with an escape at every place 32 AIIWiHVzFAIaCADAADEQAYAA8LABAQMCAwUD
+std.json.texts of every length with an escape at every place AIK5nKQkFAIaCADAADEQAYAA8LABAQMCAwUD
+std.json.texts of every length with an escape at every place 32 AIIh9QXCFAIaCADAADEQAYAA8LABAQMCAwUD
 std.jsonindex.Index.classify_turned AIKbqMoVEwIkAICBmQExJEAPAI_ABhkEBwY
 std.jsonindex.Index.classify_turned 32 AIKVE5Y-EwIkAICBmQExJEAPAI_ABhkEBwY
 std.jsonindex.Index.escapes AIIxIAVYFAIk4sJhAAASCBgABwcBAQUAAQEB
@@ -602,8 +602,8 @@ std.zstd.swiftly AIKK8LJQHAExcCwAAMDMAwUFAAcBAQEBBAEBBwkAAwECAQE
 std.zstd.swiftly 32 AILdYCVRGwExcCwAAMDMAwUFAAcBAQEBBAUDCQADAQIBAQ
 std.zstd.taken AILHVWnACwExMzPMDEREAQRP
 std.zstd.taken 32 AILTC0RbCwExMzPMDEREAQRP
-std.zstd.zstd that was written is read in pieces AILSn_rBHgQOwBgxAAAAAABIMQAEAAAAADEABAAAAAABAQUBBA
-std.zstd.zstd that was written is read in pieces 32 AIJNPGsjHgQOwBgxAAAAAABIMQAEAAAAADEABAAAAAABAQcBBA
+std.zstd.zstd that was written is read in pieces AIJVU6RnHgQOwBgxAAAAAABIMQAEAAAAADEABAAAAAABAQUBBA
+std.zstd.zstd that was written is read in pieces 32 AII-JQdCHgQOwBgxAAAAAABIMQAEAAAAADEABAAAAAABAQcBBA
 std.zstdpack.Packer.run AIJjBAYAMQExAwAAAAAAAwMBAgAAAAEBAQEBAQEBAQEBAQEBAQAAAQAAAQEBAQABAQEAAQAAAAA
 std.zstdpack.Packer.run 32 AIK8Cz-nLwExAwAAAAAAAwMBAgAAAAEBAQEBAQEBAQEBAQEAAAEAAAEBAQEAAQEBAAEAAAAA
 std.zstdpack.Planner.guess AIIh9jPQHgQx_9_MzP87Mf_fzMz_OzH_38zM_zsx_9eZ2f8PDQ
