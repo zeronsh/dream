@@ -60,7 +60,7 @@ fn cache_of_the_user() -> Option<PathBuf> {
 
 pub fn states_kept_for_the_user(dir: &Path) -> Vec<PathBuf> {
     let Ok(project) = dir.canonicalize() else { return vec![] };
-    let caches = dir.parent().map(|root| root.join("of_all")).into_iter().chain(cache_of_the_user());
+    let caches = dir.parent().map(|root| root.join("of_all")).into_iter().chain([".dream/of_user", ".of_user"].map(|own| dir.join(own))).chain(cache_of_the_user());
     let folders = caches.flat_map(|cache| std::fs::read_dir(cache.join("dream/states"))).flatten().flatten().map(|e| e.path());
     folders.filter(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| Path::new(&p).canonicalize().is_ok_and(|p| p == project))).collect()
 }
