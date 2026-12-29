@@ -154,7 +154,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/thread", "", 6, 8_000_000),
         ("packages/walk/src/walk", "", 2, 8_000_000),
         ("std/task", "", 3, 8_000_000),
-        ("tests/orders/channels/channels", "", 8, 300_000),
+        ("tests/orders/channels/channels", "", 9, 8_000_000),
     ];
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
