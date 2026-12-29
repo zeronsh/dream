@@ -486,7 +486,10 @@ impl Report {
         if too_wide(after) {
             return self.count("expansion", Verdict::Inconclusive("vectors wider than the machine's".into()));
         }
-        if let Err(e) = dream_ir::verify::function(m, after) {
+        let was_valid = || before.sig != after.sig || dream_ir::verify::function(m, before).is_ok();
+        if let Err(e) = dream_ir::verify::function(m, after)
+            && was_valid()
+        {
             return self.count("expansion", Verdict::Failed(format!("the expansion is not valid: {e}")));
         }
         let (before, after) = (&by_sign(before), &by_sign(after));

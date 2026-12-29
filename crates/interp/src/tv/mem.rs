@@ -247,7 +247,7 @@ impl Terms {
             let d = d as i64;
             return if d >= m as i64 || d <= -(n as i64) {
                 Overlap::Disjoint
-            } else if d >= 0 && d as u64 + n <= m {
+            } else if d >= 0 && (d as u64).checked_add(n).is_some_and(|end| end <= m) {
                 Overlap::Within(d as u32)
             } else {
                 Overlap::Partial
