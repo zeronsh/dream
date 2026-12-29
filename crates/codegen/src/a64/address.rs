@@ -210,7 +210,7 @@ impl Isel<'_, A64> {
                     }
                 }
                 Some(Inst::Bin(BinOp::Shl, a, b)) if !self.needed(idx) => {
-                    if let Some(k) = self.iconst(b).filter(|k| (0..=4).contains(k) && *scale << k <= 16) {
+                    if let Some(k) = self.iconst(b).filter(|k| (0..=4).contains(k) && (*scale as u64) << k <= 16) {
                         *scale <<= k;
                         idx = a;
                         continue;

@@ -320,6 +320,69 @@ fn products_with_constants_at_their_limits() {
     together.agreed();
 }
 #[test]
+fn places_far_away() {
+    const TO: i32 = 64;
+    let mut together = Together::default();
+    let mut programs = 0;
+    let scales = [1, 2, 3, 8, 12, 16, 17, 1 << 12, 1 << 20, (1 << 20) + 1, 1 << 27, 1 << 28, (1 << 28) + 1, 1 << 29, (1 << 29) + 1, 1 << 30, (1 << 30) + 4, i32::MAX as u32, 1 << 31, (1 << 31) + 1, u32::MAX];
+    for (at, scale) in scales.into_iter().enumerate() {
+        for by in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(16), Some(31), Some(33), Some(63)] {
+            for wide in [None, Some(CastOp::Zext), Some(CastOp::Sext)] {
+                for (more, disp) in [(0, 0), (0, 24), (1, 0), (-3, -4096)] {
+                    let mut m = Module::default();
+                    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+                    let main = m.declare("main", sig.clone(), FuncAttrs::default());
+                    let mut f = Function { sig, ..Default::default() };
+                    let mut b = Builder::start(&mut f);
+                    let mem = b.param(0);
+                    let mut index = match wide {
+                        None => b.load(Type::I64, mem, 0),
+                        Some(o) => {
+                            let x = b.load(Type::I32, mem, 0);
+                            b.ins(Inst::Cast(o, Type::I64, x))
+                        }
+                    };
+                    if more != 0 {
+                        let k = b.i64(more);
+                        index = b.ins(Inst::Bin(BinOp::Add, index, k));
+                    }
+                    if let Some(by) = by {
+                        let k = b.i64(by);
+                        index = b.ins(Inst::Bin(BinOp::Shl, index, k));
+                    }
+                    let far = b.load(Type::I64, mem, 16);
+                    let start = b.addr(mem, far, 1, TO - disp);
+                    let p = b.addr(start, index, scale, disp);
+                    let found = b.load(Type::I64, p, 0);
+                    b.store(found, mem, RESULTS);
+                    b.store(found, p, 8);
+                    let zero = b.i64(0);
+                    b.ret(&[zero]);
+                    m.define(main, f);
+                    verify::module(&m).unwrap();
+                    let memories = [1u64, 3, 0x8000_0001, 0x1_0000_0003, u64::MAX].map(|x| {
+                        let read = match wide {
+                            None => x,
+                            Some(CastOp::Zext) => x as u32 as u64,
+                            Some(_) => x as i32 as u64,
+                        };
+                        let index = read.wrapping_add(more as u64) << by.unwrap_or(0);
+                        let mut data = vec![0; 1024];
+                        data[..8].copy_from_slice(&x.to_le_bytes());
+                        data[16..24].copy_from_slice(&index.wrapping_mul(scale as u64).wrapping_neg().to_le_bytes());
+                        data[TO as usize..][..8].copy_from_slice(&(at as u64 + 7).to_le_bytes());
+                        data
+                    });
+                    programs += memories.len();
+                    together.add(m, main, memories.into());
+                }
+            }
+        }
+    }
+    assert_eq!(together.agreed(), programs, "not every program is defined");
+}
+
+#[test]
 fn lanes() {
     check("lanes", 500, |go| {
         for ty in types().into_iter().filter(|t| t.is_vector()) {
