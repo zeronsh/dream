@@ -472,13 +472,21 @@ impl<'a> Cx<'a> {
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
         let (handlers, changing_handlers) = handlers(p);
+        Cx::knows(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), [handlers, changing_handlers, companions(p)])
+    }
+    pub(crate) fn beside(&self, opts: Opts) -> Cx<'a> {
+        let known = [&self.shared.handlers, &self.shared.changing_handlers, &self.shared.companions].map(BitSet::clone);
+        Cx::knows(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), known)
+    }
+    fn knows(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, known: [BitSet; 3]) -> Cx<'a> {
+        let [handlers, changing_handlers, companions] = known;
         let shared = Shared {
             noticed: Answers::default(),
             layouts: Default::default(),
             lazy: Default::default(),
             handlers,
             changing_handlers,
-            companions: companions(p),
+            companions,
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
@@ -490,7 +498,7 @@ impl<'a> Cx<'a> {
             images: Default::default(),
             notes: Default::default(),
         };
-        Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
+        Cx::with(p, bodies, sources, opts, lang, roles, Arc::new(shared), Tables::default())
     }
     pub(crate) fn knowing(mut self, noticed: Answers) -> Cx<'a> {
         Arc::get_mut(&mut self.shared).unwrap().noticed = noticed;
