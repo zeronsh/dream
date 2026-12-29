@@ -1,0 +1,10 @@
+use std.task.Channel
+
+struct Desk { name: String, calls: Channel<String> }
+
+fn leave(move d: Desk) -> String {
+    let Desk { name, .. } = move d
+    name
+}
+
+fn main() {}

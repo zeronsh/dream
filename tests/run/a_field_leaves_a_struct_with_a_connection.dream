@@ -1,0 +1,65 @@
+use std.address.{Address, Ip}
+use std.fakenet.FakeNet
+use std.lock.Lock
+use std.net.Socket
+use std.os.IoError
+use std.task.Channel
+
+struct Client { name: String, link: Socket }
+struct Desk { name: String, calls: Channel<u32>, count: Lock<u32> }
+
+enum Seat {
+    Taken(String, Lock<u32>)
+    Free
+}
+
+fn end(move c: Client) -> String
+    needs Net
+{
+    let Client { name, link } = move c
+    Net.close(move link)
+    name
+}
+
+fn name_of(move c: Client) -> String
+    needs Net
+{
+    Net.close(move c.link)
+    move c.name
+}
+
+fn leave(move d: Desk) -> String {
+    let Desk { name, count, .. } = move d
+    count.change(|mut n| n += 1)
+    name
+}
+
+fn first(move pair: (Vec<String>, Channel<u32>)) -> Vec<String> {
+    let (names, _) = move pair
+    names
+}
+
+fn stand_up(move s: Seat) -> Option<String> {
+    match move s {
+        Taken(name, _) => Some(move name)
+        Free => None
+    }
+}
+
+fn main()
+    needs Alloc, Io, Out
+    fails IoError
+{
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let at = Address { ip: Ip.LOCAL, port: 700 }
+    let door = Net.listen(at)?
+    defer Net.unlisten(move door)
+    let one = Net.connect(at)?
+    Out.println(end(Client { name: "one".to_string(), link: move one }))
+    let two = Net.connect(at)?
+    Out.println(name_of(Client { name: "two".to_string(), link: move two }))
+    Out.println(leave(Desk { name: "desk".to_string(), calls: Channel.new(2), count: Lock.new(1) }))
+    Out.println("{first((["a".to_string(), "b".to_string()], Channel.new(1))):?}")
+    Out.println("{stand_up(Taken("window".to_string(), Lock.new(1))):?} {stand_up(Free):?}")
+}

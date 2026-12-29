@@ -1,0 +1,8 @@
+error[E0504]: the result may be memory of the caller's `Alloc`, and the signature does not say so
+ --> tests/fail/a_text_beside_a_channel_of_texts.dream:7:5
+  |
+7 |     name
+  |     ^^^^
+  = others who hold a channel or a lock may put memory of theirs into it: with `needs Alloc` in the signature callers know that what they get may belong to their `Alloc`
+
+1 error; `dream explain E0504` tells more

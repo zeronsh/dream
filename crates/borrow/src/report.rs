@@ -814,6 +814,7 @@ impl<'a> Checker<'a> {
                     Diag::error("E0504", span, format!("{what} takes a view from `{name}` that the signature does not announce")).note(format!("callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `{name}` shares with others is given away only by a signature that says `from {name}` (for a method of a trait, the one in the trait)"))
                 }
             }
+            Token::Caller { alloc: true } if matches!(what, "the result" | "the error") && self.runs.is_empty() => Diag::error("E0504", span, format!("{what} may be memory of the caller's `Alloc`, and the signature does not say so")).note("others who hold a channel or a lock may put memory of theirs into it: with `needs Alloc` in the signature callers know that what they get may belong to their `Alloc`"),
             Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
         };
         let d = self.lead_to_a_silent_type(d, t, true);
