@@ -5,8 +5,8 @@ use std.fakedisk.{FakeDisk, FakeFiles, Wear}
 use std.fakenet.{FakeNet, FakeNetHandler, Weather}
 use std.hash.Hash
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_windows,
-    ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_code, fn_addr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_wasm,
+    on_windows, ptr_copy, ptr_move, size_of, slice_ptr, str_bytes, thread_ptr, call_code, fn_addr
 }
 use std.rand.Random
 use std.rt.{env_block, exit, jobs_of_tests, text_of_system, this_test_is, write_all, write_err}
@@ -34,6 +34,7 @@ const SIGNAL_OF_ALARM: i32 = 14
 const SIGNAL_OF_WORK: i32 = 27
 const NONE: usize = usize.MAX
 const OF_A_PANIC: i32 = 101
+const MOST_WORDS: usize = 1048576
 
 @sealed
 pub struct World {
@@ -235,6 +236,9 @@ struct Board {
     stop: usize = 0
     job: Job = Job {}
     section: usize = 0
+    words: [usize; 16] = [NONE; 16]
+    said_from: [usize; 16] = [0; 16]
+    failed_at: [usize; 16] = [NONE; 16]
 }
 
 struct Run {
@@ -317,12 +321,46 @@ fn fail_test(text: str) {
     int_to_ptr<u8>(status).store(TEST_FAILED)
 }
 
-fn silence() {
+fn silence(words: usize) {
     let name = [b'/', b'd', b'e', b'v', b'/', b'n', b'u', b'l', b'l', 0]
     let file = sys.open(slice_ptr(name).address(), 2, 2, 2, 0)
     if file < 0 { return }
     sys.become(file as usize, 1)
-    sys.become(file as usize, 2)
+    if words == NONE { sys.become(file as usize, 2) } else if !on_windows() { sys.become(words, 2) }
+}
+
+fn words_of(board: ptr<Board>, worker: usize, job: Job) -> usize
+    requires lent(board, 1)
+{
+    let looks_for_bad = job.is_quiet && (job.count != 0 || job.until != 0)
+    if looks_for_bad { board.peek().words[worker] } else { NONE }
+}
+
+fn keep_words(board: ptr<Board>, worker: usize)
+    requires lent(board, 1)
+{
+    if on_wasm() { return }
+    let words = sys.memory_file(slice_ptr(str_bytes("words\0")).address())
+    if words >= 0 { addr_of(board.place().words[worker]).store(words as usize) }
+}
+
+fn listen(board: ptr<Board>, worker: usize)
+    requires lent(board, 1)
+{
+    let words = board.peek().words[worker]
+    if on_wasm() || words == NONE { return }
+    let end = max(sys.end_of(words), 0) as usize
+    let from = if end > MOST_WORDS && sys.cut(words, 0) == 0 { 0 } else { end }
+    addr_of(board.place().said_from[worker]).store(from)
+}
+
+fn tell_what_it_said(words: usize, from: usize, end: usize) {
+    var text = [0u8; 4096]
+    if on_wasm() || words == NONE || end <= from { return }
+    let n = sys.read_from(words, slice_ptr(text).address(), min(end - from, text.len), from)
+    if n <= 0 { return }
+    write_err("it failed with:\n")
+    write_err(str.from_utf8_prefix(text[..min(n as usize, text.len)]))
 }
 
 fn begin_child(board: ptr<Board>, worker: usize)
@@ -339,11 +377,12 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
 {
     if on_windows() {
         if board.peek().section == 0 { return -1 }
+        let words = words_of(board, worker, job)
         addr_of(board.place().job).store(job)
         return windows.start_seat(
             board.peek().section,
             windows.FOR_SEEDS * windows.SEATS_OF_KIND + worker,
-            2
+            if words == NONE { 2 } else { words }
         )
     }
     let child = fork()
@@ -354,7 +393,7 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
 fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> never
     requires lent(board, 1)
 {
-    if job.is_quiet { silence() }
+    if job.is_quiet { silence(words_of(board, worker, job)) }
     begin_child(board, worker)
     if job.until != 0 { wander(board, worker, job.until, body) }
     if job.count != 0 { look_for_bad(board, worker, job.count, body) }
@@ -386,6 +425,7 @@ fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails
         atomic_add(addr_of(board.place().next), 1usize)
         limit_run(LONGEST_RUN)
         watch_states(seen)
+        listen(board, worker)
         atomic_store(addr_of(board.place().running[worker]), 0)
         attempt(board, worker, Run { count }, body)
         atomic_store(addr_of(board.place().running[worker]), NONE)
@@ -404,10 +444,11 @@ fn look_for_bad<E>(board: ptr<Board>, worker: usize, count: usize, body: fn(Worl
         atomic_store(addr_of(board.place().running[worker]), i)
         limit_run(LONGEST_RUN)
         put_seed(board, worker, i)
+        listen(board, worker)
         attempt(board, worker, Run {}, body)
         atomic_store(addr_of(board.place().running[worker]), NONE)
         if board.peek().status[worker] == TEST_FAILED {
-            note_bad(board, i)
+            note_bad(board, worker, i)
             exit(0)
         }
     }
@@ -420,9 +461,10 @@ fn put_seed(board: ptr<Board>, worker: usize, seed: usize)
     addr_of(board.place().steps[worker][0]).store(Step { seed: seed as u64 })
 }
 
-fn note_bad(board: ptr<Board>, i: usize)
+fn note_bad(board: ptr<Board>, worker: usize, i: usize)
     requires lent(board, 1)
 {
+    addr_of(board.place().failed_at[worker]).store(i)
     let first = addr_of(board.place().first_bad)
     loop {
         let before = atomic_load(first)
@@ -590,6 +632,7 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     var children = [0isize; 16]
     var bad = NONE
     for w in 0..workers {
+        keep_words(board, w)
         children[w] = start_child(board, w, job, body)
         if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
     }
@@ -603,7 +646,7 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         if is_inside && job.until == 0 {
             let seed = board.peek().running[w]
             tell_how_it_ended("seed {seed}", code)
-            note_bad(board, seed)
+            note_bad(board, w, seed)
         } else if code == WANTS_MORE << 8 && !is_inside {
             children[w] = start_child(board, w, job, body)
         } else if (code != 0 || is_inside) && job.until != 0 {
@@ -621,7 +664,21 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         }
     }
     let first = board.peek().first_bad
-    if first == NONE && bad == NONE { return }
+    let found_by = if bad != NONE {
+        bad
+    } else {
+        board.peek().failed_at.iter().position(|at| at == first).or(0)
+    }
+    let (words, said_from) = (board.peek().words[found_by], board.peek().said_from[found_by])
+    let said_until = if on_wasm() || words == NONE { 0 } else { max(sys.end_of(words), 0) as usize }
+    for w in 0..workers {
+        let other = board.peek().words[w]
+        if other != NONE && other != words { sys.close(other) }
+    }
+    if first == NONE && bad == NONE {
+        if words != NONE { sys.close(words) }
+        return
+    }
     if bad == NONE {
         put_seed(board, 0, first)
     } else {
@@ -647,6 +704,7 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     )
     if !is_bad(board, run, false, body) {
         write_err("it does not fail when it runs alone: something outside of the simulated world decides\n")
+        tell_what_it_said(words, said_from, said_until)
     }
     fail_test("")
 }

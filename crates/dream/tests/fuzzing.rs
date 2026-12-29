@@ -193,6 +193,16 @@ fn a_run_of_a_simulated_world_that_ends_the_program_says_so() {
     }
 }
 
+#[test]
+fn a_run_of_a_simulated_world_that_fails_only_once_says_with_what() {
+    let dir = place("only_once", "fine.dream");
+    let text = "use std.sim\n\ntest \"a\" {\n    sim.each_seed(50, |w| {\n        if w.seed == 20 && !Fs.exists(\"been\") {\n            Fs.write_text(\"been\", \"here\") catch { _ => {} }\n            panic(\"no room for one more\")\n        }\n    })\n}\n";
+    std::fs::write(dir.join("once.dream"), text).unwrap();
+    std::fs::remove_file(dir.join("been")).ok();
+    let (said, passed) = ran(&dir, &["test", "once.dream"]);
+    assert!(!passed && said.contains("it does not fail when it runs alone") && said.contains("it failed with:\npanic: no room for one more"), "{said}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_for_windows_starts_itself_again_for_its_cases() {
