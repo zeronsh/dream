@@ -1480,7 +1480,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !matches!(until, Until::EndOf(l) if !self.ends_early(l))
     }
     fn ends_early(&self, l: LocalId) -> bool {
-        self.cx.opts.leaks || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
+        self.frees_each() || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
     fn may_hold_what_is_of_others(&self, l: LocalId) -> bool {
         self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l) && !h.dies(l))

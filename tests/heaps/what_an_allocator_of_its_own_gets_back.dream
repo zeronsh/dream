@@ -1,0 +1,95 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.sync.Atomic
+
+struct Counting { inner: SharedHeap = SharedHeap {}, live: view Atomic<i64> }
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc(size, align)
+    }
+
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc_zeroed(size, align)
+    }
+
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old == 0 { self.live.add(1) };
+        self.inner.grow(p, old, new, align)
+    }
+
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if size > 0 { self.live.add(-1) };
+        self.inner.free(p, size, align)
+    }
+}
+
+struct Two { a: String, l: Vec<String> }
+
+@noinline
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "{i} is a text that has a block of its own"
+}
+
+@noinline
+fn two(i: usize) -> Two
+    needs Alloc
+{
+    Two { a: text(i), l: [text(i + 1)] }
+}
+
+@noinline
+fn list(i: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(i + 1)]
+}
+
+@noinline
+fn h()
+    needs Alloc
+{
+    let r = two(1)
+}
+
+@noinline
+fn hs()
+    needs shared Alloc
+{
+    let r = two(1)
+}
+
+test "what a function made" {
+    provide Alloc = Arena {}
+    let n = Atomic.new(0i64)
+    {
+        provide Alloc = Counting { live: n }
+        h()
+    }
+    expect n.load() == 0
+}
+
+test "what a function made that asks for a shared one" {
+    provide Alloc = Arena {}
+    let n = Atomic.new(0i64)
+    {
+        provide Alloc = Counting { live: n }
+        hs()
+    }
+    expect n.load() == 0
+}
+
+test "what stands beside the provide" {
+    provide Alloc = Arena {}
+    let n = Atomic.new(0i64)
+    {
+        provide Alloc = Counting { live: n }
+        let r = two(1)
+    }
+    expect n.load() == 0
+}
