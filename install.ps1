@@ -30,6 +30,7 @@ $ProgressPreference = 'SilentlyContinue'
         }
         Move-Item "$work\out\dream.exe" "$bin\dream.exe"
         Remove-Item "$bin\dream.*.old-*", "$bin\dream.std.[0-9]*", "$bin\dream.std32.[0-9]*" -ErrorAction SilentlyContinue
+        & "$bin\dream.exe" make-std | Out-Null
         Write-Output "installed $(& "$bin\dream.exe" --version) in $bin"
         $path = [Environment]::GetEnvironmentVariable('Path', 'User')
         if (-not $env:DREAM_KEEP_PATH -and ($path -split ';') -notcontains $bin) {
