@@ -238,6 +238,30 @@ fn from_a_loop_around(i: usize) -> usize
     r.len
 }
 
+fn read_in_a_block(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    let ok = {
+        let f = move || t[..]
+        let r = f()
+        r.len
+    }
+    ok
+}
+
+fn read_in_an_if(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    if used(1) == 1 {
+        let f = move || t[..]
+        f().len
+    } else {
+        0
+    }
+}
+
 fn once(form: str, i: usize) -> usize
     needs Alloc
 {
@@ -267,6 +291,8 @@ fn once(form: str, i: usize) -> usize
         "of_two_ways" => of_two_ways(i),
         "on_no_way" => on_no_way(i),
         "from_a_loop_around" => from_a_loop_around(i),
+        "read_in_a_block" => read_in_a_block(i),
+        "read_in_an_if" => read_in_an_if(i),
         _ => panic("no form is named {form}")
     }
 }
@@ -278,7 +304,11 @@ fn main(args: [str])
     var sum = 0usize
     let turns = args[2].to_usize() else { panic("how many turns?") }
     for i in 0..turns {
-        if args[1] == "all" { all.push(text(i)) } else { sum += once(args[1], i) }
+        if args[1] == "all" {
+            all.push(text(i))
+        } else {
+            sum += once(args[1], i)
+        }
     }
     Out.println("{sum + all.len} {Proc.usage().peak_memory / 1024}")
 }

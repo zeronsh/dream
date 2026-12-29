@@ -550,6 +550,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn end_box(&mut self, value: Bind, of: Ty) {
+        if matches!(value.lay.ty.kind(), TyKind::Closure(..)) {
+            return self.dispose_captured(value.place, value.lay, false, None);
+        }
         let pair = self.read(value.place, value.lay);
         let l = self.lay(of);
         self.dispose_captures(Place::Mem(Addr::ptr(pair[0])), l);

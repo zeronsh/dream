@@ -879,7 +879,13 @@ impl Scan<'_> {
         if noticed.closures_that_stay.is_empty() {
             return;
         }
-        let mut left = crate::until::boxes_that_stay(self.program, b, &|t| self.is_alloc(t), &|c| noticed.closures_that_stay.iter().any(|x| x.0 == c));
+        let mut left = {
+            let types = crate::until::Types { is_alloc: &|t| self.is_alloc(t), shows_nothing: &|t| self.holds_no_view(t, &mut vec![]) };
+            let stays = |c| noticed.closures_that_stay.iter().any(|x| x.0 == c);
+            let mut left = crate::until::boxes_that_stay(self.program, b, &types, &stays);
+            left.extend(crate::until::names_that_stay(self.program, b, &types, &stays));
+            left
+        };
         left.retain(|x| !self.info.raw.as_ref().is_some_and(|r| r.has(x.made)));
         let mut out = 0;
         while !left.is_empty() {

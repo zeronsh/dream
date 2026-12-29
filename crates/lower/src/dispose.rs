@@ -605,7 +605,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn closure_boxed_by(&mut self, e: ExprId) -> Ty {
         let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
-        let id = crate::until::boxed_closure(self.body(), e).expect("only what a box is made of is asked about");
+        let id = crate::until::asked_closure(self.body(), e).expect("only what a closure is made of is asked about");
         let n = self.cx.generic_count(def);
         self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))))
     }
@@ -614,7 +614,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn is_held_in_a_box(&self, id: ClosureId) -> bool {
         let b = self.body();
-        self.made_in_branches.iter().any(|x| x.frame == self.fr && crate::until::boxed_closure(b, x.e) == Some(id) && self.is_an_asked_box(x.e))
+        self.made_in_branches.iter().any(|x| x.frame == self.fr && crate::until::asked_closure(b, x.e) == Some(id) && self.is_an_asked_box(x.e))
     }
     pub fn prepare_to_hold(&mut self, root: ExprId) -> Vec<Action> {
         if self.b.dead() || !self.holds_something(root) {
@@ -624,7 +624,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut actions = vec![];
         for held in info.held.get(&root).into_iter().flatten() {
             let lay = self.lay_of(held.value);
-            if held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || if held.is_an_asked_text { !self.gives_back_what(true) } else { !self.is_ours(held.value, lay) } {
+            let has_a_name = held.is_an_asked_box && matches!(lay.ty.kind(), TyKind::Closure(..));
+            if !has_a_name && (held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || if held.is_an_asked_text { !self.gives_back_what(true) } else { !self.is_ours(held.value, lay) }) {
                 continue;
             }
             let (made, at) = (self.flag(false), self.temp(lay));
@@ -666,7 +667,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let x = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e && !(x.changes && goes_elsewhere)).copied()?;
         self.note_owned_text(e);
         let Place::Mem(at) = x.value.place else { return None };
-        self.put(at, r.clone(), l);
+        let whole = if let Place::Known(_) = r { self.settle(r.clone(), l) } else { r.clone() };
+        self.put(at, whole, l);
         let yes = self.b.iconst(Type::B1, 1);
         self.b.set(x.made, yes);
         x.changes.then_some(x.value.place)

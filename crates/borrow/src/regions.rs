@@ -94,7 +94,7 @@ impl Borrow<'_> {
         let Some(body) = self.flows.bodies.body(def) else { return vec![] };
         let is_fine = |texts: &[(EndsWith, Vec<ExprId>)]| {
             let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { texts, ..Asks::default() }));
-            let is_a_box = |e: &&ExprId| matches!(body.exprs[**e].ty.kind(), TyKind::Fn(_));
+            let is_a_box = |e: &&ExprId| matches!(body.exprs[**e].ty.kind(), TyKind::Fn(_) | TyKind::Closure(..));
             let mut boxes = texts.iter().flat_map(|x| &x.1).filter(is_a_box).peekable();
             let is_strict = boxes.peek().is_some();
             boxes.all(|e| out.boxes_that_end.contains(e)) && !out.diags.iter().any(|d| d.is_error() && (is_strict || d.code != "E0519"))

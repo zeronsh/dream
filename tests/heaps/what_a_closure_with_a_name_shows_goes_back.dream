@@ -1,0 +1,158 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn used(n: usize) -> usize { n }
+
+fn is_text(r: str, n: usize) -> bool
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################## {i}") }
+    all.len == 12 && r == "a text of its own: {n}"
+}
+
+fn odd(n: usize) -> usize
+    fails usize
+{
+    if n % 2 == 1 { fail n }
+    n
+}
+
+test "read in its block" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let ok = {
+        let f = move || t[..]
+        let r = f()
+        is_text(r, 7)
+    }
+    expect ok
+}
+
+test "beside a list in turns" {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    var sum = 0usize
+    for i in 0..20usize {
+        let t = text(i)
+        let ok = {
+            let f = move || t[..]
+            let r = f()
+            is_text(r, i)
+        }
+        if ok { sum += 1 }
+        all.push("kept {i}")
+    }
+    expect sum == 20 && all.len == 20
+}
+
+test "called on some ways and in turns" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..6usize {
+        let t = text(i)
+        let n = if used(i) % 2 == 0 {
+            let f = move || t[..]
+            var n = 0usize
+            for _ in 0..3 { n += f().len }
+            if n > 100 { n } else { f().len }
+        } else {
+            1
+        }
+        sum += n
+    }
+    expect sum == 63
+}
+
+test "what it shows in an option and in a pair" {
+    provide Alloc = Heap {}
+    let (t, q) = (text(7), text(8))
+    {
+        let f = move || Some((t[..], q[..]))
+        let o = f()
+        expect o is Some(x) && x.0.len + x.1.len == 40
+    }
+}
+
+test "parts of a list, of an array and of a pair" {
+    provide Alloc = Heap {}
+    let l: Vec<String> = [text(7), text(8)]
+    let a = [text(7), text(8)]
+    let p = (text(7), text(8))
+    let n = {
+        let f = move || l[0][..]
+        let g = move || a[1][..]
+        let h = move || p.0[..]
+        let (x, y, z) = (f(), g(), h())
+        x.len + y.len + z.len
+    }
+    expect n == 60
+}
+
+test "a var that is filled again behind the block" {
+    provide Alloc = Heap {}
+    var t = text(7)
+    let ok = {
+        let f = move || t[..]
+        let r = f()
+        is_text(r, 7)
+    }
+    t = text(9)
+    expect ok && is_text(t, 9)
+}
+
+test "a text of another heap" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let ok = {
+        provide Alloc = Heap {}
+        let q = text(7)
+        let ok = {
+            let f = move || (t[..], q[..])
+            let r = f()
+            r.0 == r.1 && r.0.len == 20
+        }
+        ok
+    }
+    expect ok
+}
+
+fn left_early(n: usize) -> usize
+    needs Alloc
+    fails usize
+{
+    let t = text(n)
+    {
+        let f = move || t[..]
+        let r = f()
+        if n == 4 { return r.len }
+        let k = odd(n)?
+        k + r.len
+    }
+}
+
+test "ways out" {
+    provide Alloc = Heap {}
+    for _ in 0..3 {
+        let a = left_early(4) else { 0 }
+        let b = left_early(5) else { 1 }
+        let c = left_early(6) else { 2 }
+        expect a == 20 && b == 1 && c == 26
+    }
+    var n = 0usize
+    for i in 0..6usize {
+        let t = text(i)
+        let f = move || t[..]
+        let r = f()
+        if i % 2 == 1 { continue }
+        if i == 4 { break }
+        n += r.len
+    }
+    expect n == 40
+}

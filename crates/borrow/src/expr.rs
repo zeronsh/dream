@@ -317,7 +317,10 @@ impl<'a> Checker<'a> {
                 self.otherwise(ok, block, self.reach)
             }
             ExprKind::Closure(c) => {
-                let (v, err) = self.closure(e, c, None, (Callbacks::IN_TURN, None), None);
+                let (mut v, err) = self.closure(e, c, None, (Callbacks::IN_TURN, None), None);
+                if let Some(end) = self.end_of_a_box(e) {
+                    (v.owned, v.deep) = (self.union(v.owned, end), self.union(v.deep, end));
+                }
                 self.with_errors(v, err)
             }
             ExprKind::Assign { place, .. } => self.assign(e, place, x.span),

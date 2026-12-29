@@ -22,12 +22,12 @@ pub fn boxed_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
     }
 }
 
-pub fn boxes_that_stay(p: &Program, b: &Body, is_alloc: &dyn Fn(Ty) -> bool, stays: &dyn Fn(ClosureId) -> bool) -> Vec<BoxThatStays> {
+pub fn boxes_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(ClosureId) -> bool) -> Vec<BoxThatStays> {
     let boxes: Vec<ExprId> = b.exprs.iter_enumerated().map(|x| x.0).filter(|e| boxed_closure(b, *e).is_some_and(|c| stays(c) && takes_no_closure(p, b, c))).collect();
     if boxes.is_empty() {
         return vec![];
     }
-    let ways = Ways::of(p, b, is_alloc);
+    let ways = Ways::of(p, b, types.is_alloc);
     let found = boxes.into_iter().filter(|e| ways.nobody_else_holds(*e)).map(|made| BoxThatStays { made, statements: ways.statements_around(made) });
     found.filter(|x| !x.statements.is_empty()).collect()
 }
@@ -207,5 +207,145 @@ impl<'a> Ways<'a> {
                 },
             }
         }
+    }
+}
+
+pub struct Types<'a> {
+    pub is_alloc: &'a dyn Fn(Ty) -> bool,
+    pub shows_nothing: &'a dyn Fn(Ty) -> bool,
+}
+
+pub fn named_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
+    match (b.exprs[e].kind, b.exprs[e].ty.kind()) {
+        (ExprKind::Closure(c), TyKind::Closure(..)) if b.closures[c].moves => Some(c),
+        _ => None,
+    }
+}
+
+pub fn asked_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
+    boxed_closure(b, e).or_else(|| named_closure(b, e))
+}
+
+pub fn names_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(ClosureId) -> bool) -> Vec<BoxThatStays> {
+    let is_asked = |e: ExprId| named_closure(b, e).is_some_and(|c| stays(c) && takes_no_closure(p, b, c));
+    if !b.exprs.iter_enumerated().any(|x| is_asked(x.0)) {
+        return vec![];
+    }
+    let ways = Ways::of(p, b, types.is_alloc);
+    let mut found = vec![];
+    for (block, x) in b.exprs.iter_enumerated() {
+        let ExprKind::Block { stmts, .. } = x.kind else { continue };
+        let all = &b.stmts[stmts];
+        for (at, s) in all.iter().enumerate() {
+            let StmtKind::Let { pat, init, els, .. } = s.kind else { continue };
+            if init.is_none() || els.is_some() || !is_asked(init) {
+                continue;
+            }
+            let PatKind::Bind { local, sub } = b.pats[pat].kind else { continue };
+            if sub.is_none() && !b.locals[local].mutable && ways.is_only_called(local) && ways.nothing_shown_leaves(block, at, types) {
+                found.push(BoxThatStays { made: init, statements: vec![init] });
+            }
+        }
+    }
+    found
+}
+
+impl Ways<'_> {
+    fn nothing_shown_leaves(&self, block: ExprId, at: usize, types: &Types<'_>) -> bool {
+        let b = self.b;
+        let shows_nothing = |e: ExprId| e.is_none() || (types.shows_nothing)(b.exprs[e].ty);
+        let ExprKind::Block { stmts, tail } = b.exprs[block].kind else { return false };
+        let all = &b.stmts[stmts];
+        if !shows_nothing(block) || !shows_nothing(tail) || all.iter().any(|s| matches!(s.kind, StmtKind::Provide { .. } | StmtKind::Defer(_))) {
+            return false;
+        }
+        let (mut made_here, mut inside) = (vec![], vec![]);
+        for s in &all[at..] {
+            if let StmtKind::Let { pat, .. } = s.kind {
+                names_of(b, pat, &mut |l| made_here.push(l));
+            }
+            stmt_children(s, &mut |x| below(b, x, &mut |e| inside.push(e)));
+        }
+        if tail.is_some() {
+            below(b, tail, &mut |e| inside.push(e));
+        }
+        for e in &inside {
+            match b.exprs[*e].kind {
+                ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| if let StmtKind::Let { pat, .. } = s.kind {
+                    names_of(b, pat, &mut |l| made_here.push(l));
+                }),
+                ExprKind::For { pat, .. } | ExprKind::Is(_, _, pat) => names_of(b, pat, &mut |l| made_here.push(l)),
+                ExprKind::Match { arms, .. } | ExprKind::Catch { arms, .. } | ExprKind::CatchResult { arms, .. } => b.arms[arms].iter().for_each(|a| names_of(b, a.pat, &mut |l| made_here.push(l))),
+                _ => {}
+            }
+        }
+        inside.iter().all(|e| {
+            let x = &b.exprs[*e];
+            match x.kind {
+                ExprKind::Assign { place, value } | ExprKind::AssignOp { place, value, .. } => shows_nothing(value) && shows_nothing(place) || self.root_of(place).is_some_and(|l| made_here.contains(&l)),
+                ExprKind::Break { value, .. } | ExprKind::Return(value) => shows_nothing(value),
+                ExprKind::Fail { value, .. } => shows_nothing(value),
+                ExprKind::Propagate { call, .. } => matches!(b.exprs[call].kind, ExprKind::Call { fails, .. } if (types.shows_nothing)(fails)),
+                ExprKind::PropagateOption(_) => true,
+                ExprKind::PropagateResult { value, .. } => shows_nothing(value),
+                ExprKind::Yield(_) | ExprKind::Intrinsic { .. } => false,
+                ExprKind::Call { jumps: true, .. } => false,
+                ExprKind::Call { callee, args, .. } => {
+                    let args = &b.args[args];
+                    if args.iter().all(|a| shows_nothing(a.value)) {
+                        return true;
+                    }
+                    let is_plain = match callee {
+                        Callee::Fn { def, .. } => self.p.sig(def).needs.iter().all(|n| (types.is_alloc)(*n)),
+                        _ => false,
+                    };
+                    is_plain && args.iter().all(|a| shows_nothing(a.value) || self.root_of(a.value).is_some_and(|l| made_here.contains(&l)) || a.mode != Mode::Mut && only_shows(b.exprs[a.value].ty))
+                }
+                _ => true,
+            }
+        })
+    }
+    fn root_of(&self, mut e: ExprId) -> Option<LocalId> {
+        loop {
+            match self.b.exprs[e].kind {
+                ExprKind::Local(l) => return Some(l),
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) => e = x,
+                _ => return None,
+            }
+        }
+    }
+}
+
+fn only_shows(t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Simd(..) => true,
+        TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => only_shows(x),
+        TyKind::Tuple(ts) => ts.iter().all(|t| only_shows(*t)),
+        _ => false,
+    }
+}
+
+fn below(b: &Body, e: ExprId, out: &mut dyn FnMut(ExprId)) {
+    out(e);
+    children(b, e, &mut |x| below(b, x, out));
+}
+
+fn names_of(b: &Body, pat: PatId, out: &mut dyn FnMut(LocalId)) {
+    if pat.is_none() {
+        return;
+    }
+    match b.pats[pat].kind {
+        PatKind::Bind { local, sub } => {
+            out(local);
+            names_of(b, sub, out);
+        }
+        PatKind::Struct { fields } | PatKind::Variant { fields, .. } => b.field_pats[fields].iter().for_each(|f| names_of(b, f.1, out)),
+        PatKind::Tuple(items) | PatKind::Or(items) | PatKind::IterSeq { items, .. } => b.pat_lists[items].iter().for_each(|p| names_of(b, *p, out)),
+        PatKind::ErrorCase { pat, .. } => names_of(b, pat, out),
+        PatKind::Seq { before, rest, after, .. } => {
+            b.pat_lists[before].iter().chain(&b.pat_lists[after]).for_each(|p| names_of(b, *p, out));
+            names_of(b, rest, out);
+        }
+        PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
     }
 }
