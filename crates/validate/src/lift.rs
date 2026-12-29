@@ -803,6 +803,19 @@ impl<'a> Lifter<'a> {
         Ok(self.ins(Inst::SlotAddr(s, o as i32)))
     }
 
+    fn address_as_value(&mut self, f: Frame) -> Res<Piece> {
+        let v = self.slot_address(f)?;
+        Ok(Piece::Val(self.as_ty(v, Type::I64)))
+    }
+    fn part_of_an_address(&mut self, at: Frame, n: i64) -> Res<()> {
+        let Some((start, f)) = self.s.address_around(at, n) else { return Ok(()) };
+        if self.slot_near(f).is_some() {
+            let v = self.address_as_value(f)?;
+            self.s.put(start, &[(v, 8)]);
+        }
+        Ok(())
+    }
+
     fn indexed_slot(&mut self, f: Frame, disp: i64) -> Res<Value> {
         if self.slot_near(f).is_some() {
             return self.slot_address(f);
@@ -911,6 +924,7 @@ impl<'a> Lifter<'a> {
 
     pub fn frame_parts(&mut self, f: Frame, n: u8) -> Res<Parts> {
         self.check_cell(f, n as i64, false)?;
+        self.part_of_an_address(f, n as i64)?;
         let parts = self.s.cell(f, n as i64);
         if !self.strays || !self.computes_with_garbage() {
             return Ok(parts);
@@ -1673,9 +1687,10 @@ impl<'a> Lifter<'a> {
                         && let [(Piece::Frame(f), 8)] = self.s.gprs[r as usize][..]
                         && self.slot_near(f).is_some()
                     {
-                        let v = self.slot_address(f)?;
-                        let v = self.as_ty(v, Type::I64);
-                        self.s.gprs[r as usize] = vec![(Piece::Val(v), 8)];
+                        self.s.gprs[r as usize] = vec![(self.address_as_value(f)?, 8)];
+                    }
+                    if let Loc::Frame(f) = loc {
+                        self.part_of_an_address(f, n as i64)?;
                     }
                     let parts = match loc {
                         Loc::Gpr(r) => part(&self.s.gprs[r as usize], off, n),
