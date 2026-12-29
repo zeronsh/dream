@@ -1,0 +1,9 @@
+$ check --leaks lent_or_given.dream
+lent_or_given.dream:31:9: warning W0526: the memory of `gone`, a `Rec`, is not given back to the `Heap` before that ends
+1 warning
+--- exit status 0
+$ test lent_or_given.dream
+FAILED a closure that is given away does not
+  lent_or_given.dream:8: 1 block made here and never given back, 13 bytes
+1 passed, 1 failed
+--- exit status 1

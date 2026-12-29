@@ -1,0 +1,43 @@
+use std.alloc.Heap
+
+struct Rec { text: String }
+
+fn rec(n: usize) -> Rec
+    needs Alloc
+{
+    Rec { text: "text number {n}".to_string() }
+}
+
+@noinline
+fn lent(f: once fn() -> usize, k: usize) -> usize { f() + k }
+
+@noinline
+fn given(move f: once fn() -> usize, k: usize) -> usize { f() + k }
+
+fn lends_what_is_from_outside(k: usize) -> usize
+    needs Alloc
+{
+    let far = |n: usize| rec(n)
+    provide Alloc = Heap {}
+    let kept = far(k)
+    lent(move || kept.text.len, k)
+}
+
+fn gives_what_is_from_outside(k: usize) -> usize
+    needs Alloc
+{
+    let far = |n: usize| rec(n)
+    provide Alloc = Heap {}
+    let gone = far(k)
+    given(move || gone.text.len, k)
+}
+
+test "a closure that is lent leaves its values to the caller" {
+    provide Alloc = Heap {}
+    expect lends_what_is_from_outside(3) == 16
+}
+
+test "a closure that is given away does not" {
+    provide Alloc = Heap {}
+    expect gives_what_is_from_outside(3) == 16
+}

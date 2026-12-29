@@ -1161,7 +1161,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return };
-        for q in c.captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && homes.is_captured_from_elsewhere(id, q.local)) {
+        for q in c.captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && homes.is_captured_from_elsewhere(id, q.local) && !homes.only_looks_at(id, q.local)) {
             let local = &self.body().locals[q.local];
             let ty = self.mono(local.ty);
             let gets_its_alloc = homes.whose_captured(id, q.local).is_some_and(|w| self.gets_the_alloc_of(id, w));
