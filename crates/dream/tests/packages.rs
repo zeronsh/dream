@@ -1170,6 +1170,10 @@ fn a_type_that_a_program_gives_with_a_trait_of_its_own_changes_no_package() {
     let main = |more: &str| format!("use lists\n\ntrait Mine {{ type Out }}\nimpl Mine for u32 {{ type Out = u8 }}\n{more}\nfn main()\n    needs Out\n{{\n    Out.println(\"{{lists.wide(3_000_000_000)}}\")\n}}\n");
     p.write("app/main.dream", &main(""));
     assert_eq!(p.prints(&["run", "main.dream"]), "6000000000\n");
-    p.write("app/main.dream", &main("fn mine(x: u32.Out) -> u32.Out { x }\n"));
-    p.fails("app", &["check", "main.dream"], &["main.dream:5", "`Out` is ambiguous: several traits give `u32` such a type"]);
+    let own = "fn mine(x: u32.Out) -> u32.Out { x }\n";
+    let shows = |more: &str| main(more).replace("{lists.wide(3_000_000_000)}", "{lists.wide(3_000_000_000)} {mine(200) +% 100}");
+    p.write("app/main.dream", &shows(own));
+    assert_eq!(p.prints(&["run", "main.dream"]), "6000000000 44\n");
+    p.write("app/main.dream", &shows(own).replacen("use lists\n", "use lists\nuse lists.Wide\n", 1));
+    p.fails("app", &["check", "main.dream"], &["main.dream:6", "`Out` is ambiguous: `u32` has one from each of `Wide` and `Mine`"]);
 }
