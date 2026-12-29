@@ -46,6 +46,7 @@ const WHO_GIVES_BACK: [&str; 6] = ["std/alloc", "std/task", "crates/borrow/", "c
 const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
+    Check { program: "dream.generated", tests: &["values_of_every_shape_arrive_whichever_way_they_are_handed_over", "words_put_together_and_taken_apart_keep_every_bit"], of: Below(&["crates/lower/src/abi", "crates/opt/src/ipo/", "crates/opt/src/simplify/", "crates/codegen/src/", "crates/fast/src/", "crates/wasm/src/"]), work: 30.0 },
     Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 10.0 },
     Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
     Check { program: "dream.packages", tests: &[], of: Below(&["crates/sema/"]), work: 110.0 },

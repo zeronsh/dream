@@ -248,6 +248,20 @@ fn sums_and_stores_behind_conditions_give_the_same_on_every_processor() {
     agrees("behind_conditions", seed, &[seed, number("DREAM_FUZZ", 24)]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn values_of_every_shape_arrive_whichever_way_they_are_handed_over() {
+    let seed = seed_of_this_commit();
+    agrees("handed_over", seed, &[seed, number("DREAM_FUZZ", 40)]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn words_put_together_and_taken_apart_keep_every_bit() {
+    let seed = seed_of_this_commit();
+    agrees("joined_words", seed, &[seed, number("DREAM_FUZZ", 24)]);
+}
+
 #[test]
 fn what_runs_while_compiling_gives_the_same_in_the_program() {
     let seed = seed_of_this_commit();

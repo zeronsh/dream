@@ -724,10 +724,28 @@ fn random_signatures_agree_with_c() {
     }
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures");
-    let programs = std::env::var("DREAM_ROUNDS").unwrap_or("8".into());
-    for mode in ["-O", "--small"] {
-        let o = Command::new("python3").args(["crates/dreamfuzz/foreign.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(mode)).env("DREAM_FUZZ_OPTIMIZED", mode).output().unwrap();
-        assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let judge = |target: &str, files: &str, programs: &str| {
+        for mode in ["-O", "--small"] {
+            let mut python = Command::new("python3");
+            python.args(["crates/dreamfuzz/foreign.py", "1", &std::env::var("DREAM_ROUNDS").unwrap_or(programs.into()), "4"]).current_dir(&root);
+            python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target).join(mode)).env("DREAM_FUZZ_OPTIMIZED", mode);
+            if !target.is_empty() {
+                python.env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", files);
+            }
+            let o = python.output().unwrap();
+            assert!(o.status.success(), "{target} {mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+    };
+    judge("", "", "8");
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        for machine in ["aarch64", "riscv64"] {
+            let files = format!("{}/{machine}-linux-gnu", std::env::var("DREAM_CROSS").unwrap_or("/usr".into()));
+            if has(&format!("{machine}-linux-gnu-gcc")) && Path::new(&files).exists() && has(&format!("qemu-{machine}")) {
+                judge(&format!("{machine}-linux"), &files, "4");
+            } else {
+                skipped(&format!("random signatures of C on {machine}"), &format!("this system has no C compiler for {machine} or runs no programs for it (the packages gcc-{machine}-linux-gnu and qemu-user do)"));
+            }
+        }
     }
 }
 

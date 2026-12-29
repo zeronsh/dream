@@ -17,6 +17,7 @@ LINUX_ON_ARM = platform.machine() == "aarch64" or os.environ.get("DREAM_FUZZ_TAR
 RISCV = platform.machine() == "riscv64" or os.environ.get("DREAM_FUZZ_TARGET") == "riscv64-linux"
 OTHER = "riscv64" if RISCV else "aarch64"
 FOR_OTHER = [f"--target={OTHER}-linux"] if (LINUX_ON_ARM or RISCV) and platform.machine() != OTHER else []
+EMULATOR = [f"qemu-{OTHER}"] if FOR_OTHER and shutil.which(f"qemu-{OTHER}") else []
 ARM = APPLE or LINUX_ON_ARM
 X86 = not ARM and not RISCV
 SHARED = "dylib" if APPLE else "so"
@@ -744,7 +745,7 @@ def judge(seed):
     else:
         steps += [[*made, "-o", "run"]]
     if not WINDOWS:
-        steps += [["./run"]]
+        steps += [[*EMULATOR, "./run"]]
     for s in steps:
         failed = attempt(folder, s)
         if failed:
