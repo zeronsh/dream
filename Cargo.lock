@@ -14,6 +14,7 @@ dependencies = [
  "dream-expand",
  "dream-fast",
  "dream-fmt",
+ "dream-follow",
  "dream-highlight",
  "dream-index",
  "dream-interp",
@@ -82,6 +83,7 @@ dependencies = [
  "dream-base",
  "dream-cpu",
  "dream-fast",
+ "dream-follow",
  "dream-interp",
  "dream-ir",
  "dream-link",
@@ -128,6 +130,19 @@ dependencies = [
  "dream-ast",
  "dream-base",
  "dream-parse",
+]
+
+[[package]]
+name = "dream-follow"
+version = "0.3.9-dev"
+dependencies = [
+ "dream-a64",
+ "dream-base",
+ "dream-cpu",
+ "dream-ir",
+ "dream-obj",
+ "dream-rv64",
+ "dream-x64",
 ]
 
 [[package]]

@@ -283,7 +283,8 @@ where
         code.asks_system = self.asks_system;
         code.looks_outside = self.looks_outside;
         code.clobbers = M::clobbers(self.f.sig.conv);
-        code.slots = self.slot_at.iter().map(|at| Some(at - frame.below)).collect();
+        code.knows_slots = true;
+        code.slots = self.slot_at.iter().zip(self.f.slots.iter()).map(|(at, s)| Some((at - frame.below, s.size))).collect();
         code
     }
 

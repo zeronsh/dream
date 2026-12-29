@@ -119,6 +119,15 @@ pub fn validate(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
+pub fn follow(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<(), String> {
+    let vectors = dream_follow::Vectors::passed_by(target, cpu, engine != Engine::Optimizing);
+    let told = dream_follow::program(module, code, target, vectors, true);
+    match &told.wrong[..] {
+        [] => Ok(()),
+        wrong => Err(format!("the generated code is wrong\n{}", wrong.iter().map(|(f, why)| format!("@{} {why}", module.decls[*f].name)).collect::<Vec<_>>().join("\n"))),
+    }
+}
+
 pub fn compile_again(module: &Module, target: Target, cpu: CpuName, functions: &[(FuncId, Function)]) -> Vec<Code> {
     par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile_on(target, is_before_avx(target, cpu), module, functions[i].0, &functions[i].1))
 }
@@ -249,6 +258,39 @@ fn cached(module: &Module, id: FuncId, f: &Function, tuned_for: u64, store: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_code_is_not_told_as_wrong_on_any_system_nor_when_it_comes_from_the_store() {
+        let text = "func @top(v0: i64, v1: ptr) -> i64 export {\n  slot s0 64 align 8\nb0:\n  v2 = slotaddr s0+0\n  store v0, v2 + 8 align 8\n  v3 = call @other(v2, v1)\n  v4 = load.i64 v2 + 16 align 8\n  v5 = add v3, v4\n  v6 = add v5, v0\n  v7 = cmp.slt v6, v0\n  br v7, b1, b2\nb1:\n  trap.bounds\nb2:\n  ret v6\n}\ndeclare @other(ptr, ptr) -> i64\n";
+        let mut module = dream_ir::parse::parse_module(text).unwrap();
+        let mut all = vec![];
+        for target in [Target::X64_LINUX, Target::X64_WINDOWS, Target::A64_LINUX, Target::RV64_LINUX].into_iter().flat_map(|t| [t, t.with(Form::Library)]) {
+            for engine in [Engine::Fast, Engine::Optimizing] {
+                let mut code = compile(&module, target, engine, target.baseline_name(), false, None).unwrap();
+                assert_eq!(follow(&module, target, engine, target.baseline_name().get(), &code), Ok(()), "{target:?}");
+                code.iter_mut().flatten().for_each(|c| (c.knows_slots, c.slots) = (false, vec![]));
+                assert_eq!(follow(&module, target, engine, target.baseline_name().get(), &code), Ok(()), "{target:?} from the store");
+                all.push((target, engine, code));
+            }
+        }
+        module.bodies.raw.clear();
+        for (target, engine, code) in all {
+            assert_eq!(follow(&module, target, engine, target.baseline_name().get(), &code), Ok(()), "{target:?} without bodies");
+        }
+    }
+
+    #[test]
+    fn code_that_destroys_what_its_caller_still_needs_is_told() {
+        let module = dream_ir::parse::parse_module("func @top(v0: i64) -> i64 export {\nb0:\n  v1 = call @twice(v0)\n  v2 = add v1, v0\n  ret v2\n}\nfunc @twice(v0: i64) -> i64 noinline {\nb0:\n  v1 = mul v0, v0\n  v2 = xor v1, v0\n  v3 = mul v2, v1\n  ret v3\n}\n").unwrap();
+        let (target, cpu) = (Target::X64_LINUX, Target::X64_LINUX.baseline_name());
+        for engine in [Engine::Fast, Engine::Optimizing] {
+            let mut code = compile(&module, target, engine, cpu, false, None).unwrap();
+            assert_eq!(follow(&module, target, engine, cpu.get(), &code), Ok(()));
+            let twice = module.decls.ids().find(|f| &*module.decls[*f].name == "twice").unwrap();
+            code[twice.0 as usize].as_mut().unwrap().clobbers = 0;
+            assert!(follow(&module, target, engine, cpu.get(), &code).is_err_and(|e| e.contains("@twice") && e.contains("tells nobody")));
+        }
+    }
 
     #[test]
     fn callers_see_what_their_callees_really_change() {

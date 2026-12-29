@@ -139,7 +139,8 @@ pub struct Code {
     pub looks_outside: bool,
     pub makes_no_texts: bool,
     pub clobbers: u64,
-    pub slots: Vec<Option<i32>>,
+    pub knows_slots: bool,
+    pub slots: Vec<Option<(i32, u32)>>,
     pub endings: Option<Box<Endings>>,
 }
 

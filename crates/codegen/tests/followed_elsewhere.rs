@@ -1,0 +1,188 @@
+use dream_codegen::{Ctx, compile};
+use dream_cpu::Cpu;
+use dream_follow::{Told, Vectors};
+use dream_interp::diff::{Campaign, Source};
+use dream_interp::fuzz::{Config, generate};
+use dream_ir::{Conv, FuncId, Module, Sig};
+use dream_obj::{Arch, Code, Target};
+use dream_opt::ipo::CallGraph;
+use std::sync::Mutex;
+
+fn setting(name: &str) -> Option<u64> {
+    std::env::var(name).ok().map(|s| s.parse().unwrap())
+}
+
+fn program(seed: u64) -> Module {
+    let anywhere = |c: Config| generate(seed, &Config { digests: false, newer: false, ..c }).module;
+    let of = |s: Source| Campaign::of(s, seed, 1).case(seed).module;
+    match seed % 8 {
+        0 | 1 => anywhere(Config::native(seed)),
+        2 | 3 => of(Source::Kernels),
+        4 | 5 => of(Source::Lanes),
+        6 => anywhere(Config::tangled(seed)),
+        _ => of(Source::Edges),
+    }
+}
+fn is_known_to(target: Target, m: &Module) -> bool {
+    let too_long = |s: &Sig| s.conv == Conv::Chain && !Conv::chains(&s.without_vectors().params);
+    target.arch != Arch::Rv64 || !m.decls.iter().any(|d| !d.sig.conv.is_own() || too_long(&d.sig)) && !m.sigs.iter().any(too_long)
+}
+
+fn code_of(m: &mut Module, seed: u64, target: Target, cpu: &Cpu) -> Vec<Option<Code>> {
+    let kind = seed / 8 % 4;
+    let is_debug = |f: FuncId| kind == 3 || kind == 2 && (seed + f.0 as u64).wrapping_mul(0x9e37_79b9) >> 7 & 1 == 0;
+    let small = seed / 32 % 3 == 0;
+    if seed / 96 % 3 != 0 {
+        dream_opt::optimize(m, &dream_opt::Opts { cpu, small, ..dream_opt::Opts::default() });
+    }
+    if kind >= 2 {
+        m.decls.iter_mut().for_each(|d| d.given.clear());
+    }
+    let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
+    let components = CallGraph::build(m).components();
+    for &id in (0..components.len()).flat_map(|c| components.members(c)) {
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
+        let f = m.bodies[id].as_ref().unwrap();
+        let code = if is_debug(id) {
+            dream_fast::compile_on(target, false, m, id, f)
+        } else {
+            let withheld_registers = if seed / 5 % 3 == 0 { seed as u32 / 15 % 13 } else { 0 };
+            compile(m, id, f, &Ctx { cpu, check: true, target, small, withheld_registers, clobbers: &clobbers, scalar_calls: kind >= 2 && target.arch == Arch::Rv64, ..Ctx::default() })
+        };
+        done[id.0 as usize] = Some(code);
+    }
+    done
+}
+
+fn passed(seed: u64, target: Target, cpu: &Cpu) -> Vectors {
+    Vectors::passed_by(target, cpu, seed / 8 % 4 >= 2)
+}
+
+fn all_followed(target: Target, count: u64) {
+    let first = setting("FUZZ_FIRST").unwrap_or(0);
+    let count = setting("FUZZ_COUNT").unwrap_or(count);
+    let cpus: Vec<&Cpu> = Cpu::all(target.arch).collect();
+    let all = Mutex::new((Told::default(), vec![]));
+    dream_base::par::par_map(count as usize, 1, |k| {
+        let seed = first + k as u64;
+        let mut m = program(seed);
+        if !is_known_to(target, &m) {
+            return;
+        }
+        let cpu = cpus[(seed / 3 % cpus.len() as u64) as usize];
+        let code = code_of(&mut m, seed, target, cpu);
+        let vectors = passed(seed, target, cpu);
+        let told = dream_follow::program(&m, &code, target, vectors, true);
+        let mut all = all.lock().unwrap();
+        all.0.followed += told.followed;
+        told.not.into_iter().for_each(|(why, ids)| all.0.not.entry(why).or_default().extend(ids));
+        all.1.extend(told.wrong.into_iter().map(|(f, why)| format!("seed {seed} for {}: @{} {why}", cpu.name, m.decls[f].name)));
+    });
+    let (told, mut wrong) = all.into_inner().unwrap();
+    wrong.sort();
+    let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
+    println!("{} followed, not: {not:?}", told.followed);
+    assert!(not.iter().map(|n| n.1).sum::<usize>() * 100 <= told.followed, "not followed: {not:?}");
+    assert!(wrong.is_empty(), "{} functions are wrong\n{}", wrong.len(), wrong.iter().take(setting("SHOW").unwrap_or(20) as usize).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn programs_for_riscv_are_followed() {
+    all_followed(Target::RV64_LINUX, 4000);
+}
+#[test]
+fn programs_for_arm_are_followed() {
+    all_followed(Target::A64_LINUX, 4000);
+}
+
+type Damage<'a> = &'a (dyn Fn(&Code) -> Vec<Code> + Sync);
+
+fn found_of(target: Target, what: &str, at_least_of_1000: usize, damage: Damage) {
+    let cpus: Vec<&Cpu> = Cpu::all(target.arch).collect();
+    let seen = Mutex::new((0, 0));
+    dream_base::par::par_map(200, 1, |k| {
+        let seed = k as u64 * 7;
+        let mut m = program(seed);
+        if !is_known_to(target, &m) {
+            return;
+        }
+        let cpu = cpus[(seed / 3 % cpus.len() as u64) as usize];
+        let code = code_of(&mut m, seed, target, cpu);
+        let vectors = passed(seed, target, cpu);
+        let told = dream_follow::program(&m, &code, target, vectors, true);
+        assert!(told.wrong.is_empty(), "seed {seed} for {}: {:?}", cpu.name, told.wrong);
+        if !told.not.is_empty() {
+            return;
+        }
+        for (k, c) in code.iter().enumerate().filter_map(|(k, c)| Some((k, c.as_ref()?))) {
+            for wrong in damage(c).into_iter().take(6) {
+                let mut all = code.clone();
+                all[k] = Some(wrong);
+                let told = dream_follow::program(&m, &all, target, vectors, true);
+                let is_found = !told.wrong.is_empty() || !told.not.is_empty();
+                let at = wrong_at(c, all[k].as_ref().unwrap());
+                if !is_found && at.is_some_and(|at| !starts(target, c).any(|s| s & !1 == at as u32 & !1 && dream_follow::is_reached(&m, &code, target, vectors, true, FuncId(k as u32), s))) {
+                    continue;
+                }
+                let mut seen = seen.lock().unwrap();
+                *seen = (seen.0 + is_found as usize, seen.1 + 1);
+            }
+        }
+    });
+    let (found, all) = seen.into_inner().unwrap();
+    println!("{target:?} {what}: {found} of {all} found");
+    assert!(all > 60, "{what}: only {all} mistakes were made");
+    assert!(found * 1000 >= all * at_least_of_1000, "{what}: {found} of {all} found");
+}
+
+fn starts(target: Target, c: &Code) -> impl Iterator<Item = u32> {
+    (if target.arch == Arch::Rv64 { dream_rv64::decode::disassemble(&c.bytes) } else { dream_a64::decode::disassemble(&c.bytes) }).into_iter().map(|l| l.0)
+}
+fn wrong_at(a: &Code, b: &Code) -> Option<usize> {
+    a.bytes.iter().zip(&b.bytes).position(|(a, b)| a != b)
+}
+
+fn left_out(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(&Code) -> Vec<Code> + Sync {
+    instead(target, if target.arch == Arch::Rv64 { &[1, 0] } else { &[0x1f, 0x20, 0x03, 0xd5] }, wanted)
+}
+fn instead(target: Target, other: &'static [u8], wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(&Code) -> Vec<Code> + Sync {
+    move |c| {
+        let lines = if target.arch == Arch::Rv64 { dream_rv64::decode::disassemble(&c.bytes) } else { dream_a64::decode::disassemble(&c.bytes) };
+        let ends = lines.iter().skip(1).map(|l| l.0).chain([c.bytes.len() as u32]);
+        let places: Vec<(u32, u32)> = lines.iter().zip(ends).filter(|(l, _)| wanted(&l.1) && !c.relocs.iter().any(|r| (r.offset..r.offset + 8).contains(&l.0))).map(|(l, end)| (l.0, end)).collect();
+        let one = |(at, end): (u32, u32)| {
+            let mut c = c.clone();
+            c.bytes[at as usize..end as usize].chunks_exact_mut(other.len()).for_each(|b| b.copy_from_slice(other));
+            c
+        };
+        places.into_iter().map(one).collect()
+    }
+}
+
+#[test]
+fn a_way_back_that_is_lost_is_found_elsewhere() {
+    found_of(Target::RV64_LINUX, "a restore", 1000, &instead(Target::RV64_LINUX, &[0x81, 0x40], |t| t.starts_with("ld x1,")));
+    found_of(Target::A64_LINUX, "a restore", 1000, &instead(Target::A64_LINUX, &[0x1e, 0, 0x80, 0xd2], |t| t.starts_with("ldp x29, x30")));
+    found_of(Target::RV64_LINUX, "a save", 900, &left_out(Target::RV64_LINUX, |t| t.starts_with("sd x1,")));
+    found_of(Target::A64_LINUX, "a save", 900, &left_out(Target::A64_LINUX, |t| t.starts_with("stp x29, x30")));
+}
+#[test]
+fn a_stack_that_is_not_given_back_is_found_elsewhere() {
+    found_of(Target::RV64_LINUX, "the stack pointer", 990, &left_out(Target::RV64_LINUX, |t| t.starts_with("addi x2, x2")));
+    found_of(Target::A64_LINUX, "the stack pointer", 1000, &left_out(Target::A64_LINUX, |t| t.starts_with("add sp, sp") || t.starts_with("sub sp, sp")));
+}
+#[test]
+fn a_changed_register_that_nobody_is_told_of_is_found_elsewhere() {
+    let each = |c: &Code| (0..64).filter(|b| c.clobbers >> b & 1 != 0).map(|b| Code { clobbers: c.clobbers & !(1 << b), ..c.clone() }).collect();
+    found_of(Target::RV64_LINUX, "a register", 600, &each);
+    found_of(Target::A64_LINUX, "a register", 600, &each);
+}
+#[test]
+fn a_move_that_is_missing_is_found_elsewhere() {
+    found_of(Target::RV64_LINUX, "a move", 300, &left_out(Target::RV64_LINUX, |t| t.starts_with("addi x") && t.ends_with(", 0") && !t.contains("x0,")));
+    found_of(Target::A64_LINUX, "a move", 300, &left_out(Target::A64_LINUX, |t| t.starts_with("mov x") && t.contains(", x")));
+}
+#[test]
+fn a_number_of_lanes_that_nobody_set_is_found() {
+    found_of(Target::RV64_LINUX, "the lanes", 300, &left_out(Target::RV64_LINUX, |t| t.starts_with("vsetivli")));
+}

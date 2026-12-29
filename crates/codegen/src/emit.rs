@@ -171,7 +171,8 @@ where
     let mut c = e.finish();
     let below = M::frame_bytes(&e.frame);
     c.frame_size = M::RETURN_ADDRESS + below + e.extra_stack;
-    c.slots = e.frame.slots.iter().map(|at| at.map(|at| at as i32 - below as i32)).collect();
+    c.knows_slots = true;
+    c.slots = e.frame.slots.iter().zip(&f.slots).map(|(at, s)| at.map(|at| (at as i32 - below as i32, s.0))).collect();
     c.callees = e.callees;
     c.callees.sort();
     c.callees.dedup();

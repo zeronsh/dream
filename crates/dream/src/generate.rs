@@ -282,6 +282,9 @@ fn has_debug_info(o: &Options) -> bool {
 }
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
+    if dream_opt::checks_itself() {
+        timings.phase("follow", || backend::follow(program.module, o.target, o.engine, o.cpu.get(), program.code))?;
+    }
     let image = image(o, program, pieces, output, timings)?;
     let image = if apk::is_app(o) { timings.phase("package", || apk::package(o, &program.needs, &image, output))? } else { image };
     let stamp = write_image(o, output, &image, timings)?;

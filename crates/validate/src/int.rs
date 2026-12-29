@@ -607,7 +607,7 @@ impl Lifter<'_> {
                     return self.realign(-k);
                 }
                 Alu::And if k < 0 && (k & k.wrapping_neg()) == -k && -k > 16 => {
-                    let at = |s: usize| self.t.code.slots[s].map(|a| a as i64);
+                    let at = |s: usize| self.t.code.slots[s].map(|a| a.0 as i64);
                     let found = self.t.f.slots.iter_enumerated().find(|(s, x)| 1i64 << x.align_log2 == -k && at(s.0 as usize).is_some_and(|a| a - k - 16 == f.off && !f.aligned && (a - 8) % 16 == 0));
                     if let Some((s, _)) = found {
                         let v = self.ins(Inst::SlotAddr(s, 0));

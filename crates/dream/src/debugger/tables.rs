@@ -340,7 +340,7 @@ impl Tables {
 
     fn slot(&self, frame: &Frame, function: FuncId, slot: Slot) -> Option<u64> {
         let (code, _) = self.code[function.0 as usize].as_ref()?;
-        let offset = code.slots.get(slot.0 as usize).copied().flatten()?;
+        let (offset, _) = code.slots.get(slot.0 as usize).copied().flatten()?;
         Some(if offset >= 0 { frame.sp } else { frame.cfa - SLOTS_BELOW_CFA }.wrapping_add(offset as i64 as u64))
     }
 
