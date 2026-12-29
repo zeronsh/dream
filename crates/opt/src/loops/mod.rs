@@ -5,6 +5,7 @@ pub mod carry;
 pub mod checks;
 pub mod edit;
 mod fixed;
+pub mod ends;
 pub mod fits;
 pub mod forms;
 pub mod ivs;
@@ -152,6 +153,7 @@ fn forget_claims(f: &mut Function, k: &mut Known) -> bool {
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
     c |= forget_claims(f, k);
+    c |= ends::run(f, k);
     c |= room::run(f, k, m);
     c |= shares::run(f, k);
     c |= small::run(f, k);

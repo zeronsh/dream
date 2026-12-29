@@ -1,0 +1,175 @@
+func @two_lists(v0: ptr readonly nonnull, v1: i64, v2: ptr readonly nonnull, v3: i64) -> i32 export {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i32 0
+  v6 = iconst.i64 1
+  v7 = iconst.i32 3
+  valid v0, v1 * 4
+  valid v2, v3 * 4
+  v8 = cmp.ult v4, v1
+  br v8, b1(v4, v5), b5(v5)
+b1(v10: i64, v11: i32):
+  v12 = addr v0 + v10 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  v14 = cmp.ult v10, v3
+  br v14, b2, b5(v11)
+b2:
+  v15 = addr v2 + v10 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = cmp.sgt v16, v7
+  br v17, b3, b4(v11)
+b3:
+  v18 = xor v13, v16
+  v19 = add v11, v18
+  jump b4(v19)
+b4(v20: i32):
+  v21 = add v10, v6
+  v22 = cmp.ult v21, v1
+  br v22, b1(v21, v20), b5(v20)
+b5(v30: i32):
+  ret v30
+}
+
+func @three_lists(v0: ptr readonly nonnull, v1: i64, v2: ptr readonly nonnull, v3: i64, v4: ptr readonly nonnull, v5: i64) -> i32 export {
+b0:
+  v6 = iconst.i64 0
+  v7 = iconst.i32 0
+  v8 = iconst.i64 1
+  valid v0, v1 * 4
+  valid v2, v3 * 4
+  valid v4, v5 * 4
+  v9 = cmp.ult v6, v1
+  br v9, b1(v6, v7), b5(v7)
+b1(v10: i64, v11: i32):
+  v12 = addr v0 + v10 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  v14 = cmp.ult v10, v3
+  br v14, b2, b5(v11)
+b2:
+  v15 = addr v2 + v10 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = cmp.uge v10, v5
+  br v17, b5(v11), b3
+b3:
+  v18 = addr v4 + v10 * 4 + 0
+  v19 = load.i32 v18 + 0 align 4
+  v20 = cmp.slt v19, v13
+  br v20, b4(v11), b6
+b6:
+  v21 = add v13, v16
+  v22 = add v21, v19
+  v23 = add v11, v22
+  jump b4(v23)
+b4(v24: i32):
+  v25 = add v10, v8
+  v26 = cmp.ult v25, v1
+  br v26, b1(v25, v24), b5(v24)
+b5(v30: i32):
+  ret v30
+}
+
+func @with_a_sign(v0: ptr nonnull, v1: i64, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 100
+  v40 = iconst.i64 200
+  v41 = smin v1, v40
+  valid v0, v40 * 4
+  v8 = cmp.slt v4, v41
+  br v8, b1(v4), b5(v4)
+b1(v10: i64):
+  v14 = cmp.sge v10, v3
+  br v14, b5(v10), b2
+b2:
+  v15 = addr v0 + v10 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = iconst.i32 5
+  v18 = add v16, v17
+  store v18, v15 + 0 align 4
+  v21 = add v10, v6
+  v22 = cmp.slt v21, v41
+  br v22, b1(v21), b5(v21)
+b5(v30: i64):
+  v31 = add v30, v7
+  ret v31
+}
+
+func @ends_that_differ(v0: ptr readonly nonnull, v1: i64, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 -1
+  v40 = iconst.i64 200
+  v41 = umin v1, v40
+  valid v0, v40 * 4
+  v8 = cmp.ult v4, v41
+  br v8, b1(v4, v4), b5(v4)
+b1(v10: i64, v11: i64):
+  v14 = cmp.ult v10, v3
+  br v14, b2, b5(v7)
+b2:
+  v15 = addr v0 + v10 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = sext.i64 v16
+  v18 = add v11, v17
+  v21 = add v10, v6
+  v22 = cmp.ult v21, v41
+  br v22, b1(v21, v18), b5(v18)
+b5(v30: i64):
+  ret v30
+}
+
+func @found_before_both_ends(v0: ptr readonly nonnull, v1: i64, v2: ptr readonly nonnull, v3: i64, v5: i32) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v6 = iconst.i64 1
+  valid v0, v1 * 4
+  valid v2, v3 * 4
+  v8 = cmp.ult v4, v1
+  br v8, b1(v4), b5(v4)
+b1(v10: i64):
+  v12 = addr v0 + v10 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  v14 = cmp.ult v10, v3
+  br v14, b2, b5(v10)
+b2:
+  v15 = addr v2 + v10 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = cmp.sgt v16, v13
+  br v17, b3, b4
+b3:
+  v18 = cmp.sgt v13, v5
+  br v18, b5(v4), b4
+b4:
+  v21 = add v10, v6
+  v22 = cmp.ult v21, v1
+  br v22, b1(v21), b5(v21)
+b5(v30: i64):
+  ret v30
+}
+
+func @writes_before_it_asks(v0: ptr nonnull, v1: i64, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v6 = iconst.i64 1
+  v40 = iconst.i64 200
+  v41 = umin v1, v40
+  valid v0, v40 * 4
+  v17 = iconst.i32 5
+  v8 = cmp.ult v4, v41
+  br v8, b1(v4), b5(v4)
+b1(v10: i64):
+  v15 = addr v0 + v10 * 4 + 0
+  store v17, v15 + 0 align 4
+  v14 = cmp.ult v10, v3
+  br v14, b2, b5(v10)
+b2:
+  v18 = iconst.i32 7
+  store v18, v15 + 0 align 4
+  v21 = add v10, v6
+  v22 = cmp.ult v21, v41
+  br v22, b1(v21), b5(v21)
+b5(v30: i64):
+  ret v30
+}

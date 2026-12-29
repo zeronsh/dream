@@ -104,7 +104,7 @@ def function(r, k):
     names = ["a", "b", "n"]
     if r.random() < 0.2:
         names = ["p.first", "p.count", "n"]
-    way = r.randrange(16)
+    way = r.randrange(20)
     cut = part(r, of, names)
     counted = False
     end = "}"
@@ -127,6 +127,14 @@ def function(r, k):
         head, counted = f"for k in {first}..{last} {{\nlet i = rows{r.choice(['', '', cut])}[{at}]", True
     elif way == 14:
         head, end = f"for t in 0usize..3 {{\nfor i in rows[t * {whole(r.choice(names), of)}..{r.choice([bound(r, of, names), f't * {whole(names[2], of)} + {whole(names[0], of)}'])}] {{", "}\n}"
+    elif way < 18:
+        head, fields = f"for (i, j) in rows{cut}.iter().zip(others{r.choice(['', part(r, of, names), part(r, of, names)])}.iter()) {{", [*fields, "j"]
+    elif way == 18:
+        more = [r.choice(["", part(r, of, names), part(r, of, names)]) for _ in range(2)]
+        head, fields = f"for ((i, j), h) in rows{cut}.iter().zip(others{more[0]}.iter()).zip(others{more[1]}.iter()) {{", [*fields, "j", "h"]
+    elif way == 19:
+        a, b = bound(r, of, names), bound(r, of, names)
+        head = f"for k in 0..{a} {{\nif k >= {b} {{ break }}\nlet i = rows[k]"
     else:
         other = r.choice(COUNTS)
         names = [f"({x} as {other})" for x in ("a", "b", "n")]

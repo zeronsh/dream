@@ -1,0 +1,69 @@
+@noinline
+fn two(xs: [i32], ys: [i32]) -> i32 {
+    var s = 0i32
+    for (x, y) in xs.iter().zip(ys.iter()) { s +%= x ^ y }
+    s
+}
+
+@noinline
+fn two_with_a_condition(xs: [i32], ys: [i32]) -> i32 {
+    var s = 0i32
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y <= 3 { continue }
+        s +%= x ^ y
+    }
+    s
+}
+
+@noinline
+fn three(xs: [i32], ys: [i32], zs: [i32]) -> i32 {
+    var s = 0i32
+    for ((x, y), z) in xs.iter().zip(ys.iter()).zip(zs.iter()) { if z > x { s +%= x ^ y } }
+    s
+}
+
+@noinline
+fn by_hand(xs: [i32], ys: [i32]) -> i32 {
+    var s = 0i32
+    for k in 0..xs.len {
+        if k >= ys.len { break }
+        if ys[k] != 5 { s +%= xs[k] }
+    }
+    s
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let numbers = |by: i32| (0..70i32).iter().map(|k| k *% by % 23 - 4).collect()
+    let (xs, ys, zs) = (numbers(7), numbers(11), numbers(5))
+    var all = 0i32
+    for a in 0..71usize {
+        for b in 0..71usize {
+            var one_by_one = 0i32
+            for k in 0..min(a, b) { one_by_one +%= two(xs[k..k + 1], ys[k..k + 1]) }
+            if two(xs[..a], ys[..b]) != one_by_one { Out.println("two: {a} {b}") }
+            one_by_one = 0
+            for k in 0..min(a, b) {
+                one_by_one +%= two_with_a_condition(xs[k..k + 1], ys[k..k + 1])
+            }
+            if two_with_a_condition(xs[..a], ys[..b]) != one_by_one {
+                Out.println("two with a condition: {a} {b}")
+            }
+            one_by_one = 0
+            for k in 0..min(a, b) { one_by_one +%= by_hand(xs[k..k + 1], ys[k..k + 1]) }
+            if by_hand(xs[..a], ys[..b]) != one_by_one { Out.println("by hand: {a} {b}") }
+            for c in [0usize, 1, 9, 33, 70] {
+                one_by_one = 0
+                for k in 0..min(a, min(b, c)) {
+                    one_by_one +%= three(xs[k..k + 1], ys[k..k + 1], zs[k..k + 1])
+                }
+                if three(xs[..a], ys[..b], zs[..c]) != one_by_one {
+                    Out.println("three: {a} {b} {c}")
+                }
+                all +%= one_by_one
+            }
+        }
+    }
+    Out.println("{all} {two(xs, ys)} {two_with_a_condition(xs, ys)} {by_hand(xs, ys)}")
+}

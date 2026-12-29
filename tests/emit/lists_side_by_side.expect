@@ -1,0 +1,12 @@
+== release loops lists_side_by_side.two
+has i32x8
+lacks i64x
+== release loops lists_side_by_side.two_with_a_condition
+has i32x8
+lacks i64x
+== release loops lists_side_by_side.three
+has i32x8
+lacks i64x
+== release loops lists_side_by_side.by_hand
+has i32x8
+lacks i64x

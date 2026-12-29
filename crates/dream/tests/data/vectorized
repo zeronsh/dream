@@ -2,7 +2,7 @@ bench/actors/actors.dream
 bench/actors/killed.dream
 bench/collections/collections.dream
 bench/collections/maps.dream
-bench/cores/server.dream
+bench/cores/cores.dream
 bench/expert/allocators.dream
 bench/expert/bitboard.dream
 bench/expert/byte_parser.dream
@@ -11,6 +11,7 @@ bench/expert/collector_raw/main.dream
 bench/expert/image_filter.dream
 bench/expert/ordered_tree.dream
 bench/expert/records.dream
+bench/files/files.dream
 bench/foreign/steps.dream
 bench/frames/filters/filters.dream
 bench/frames/scene/page.dream
@@ -44,6 +45,7 @@ bench/outside/game/knucleotide.dream
 bench/outside/game/mandelbrot.dream
 bench/outside/game/mandelbrot_vectors.dream
 bench/outside/game/pidigits.dream
+bench/outside/game/regexredux.dream
 bench/outside/game/revcomp.dream
 bench/outside/game/spectralnorm.dream
 bench/outside/game/spectralnorm_vectors.dream
@@ -88,11 +90,10 @@ bench/threaded/floor/main.dream
 bench/threaded/raw/raw.dream
 bench/tools/orders.dream
 bench/tools/pack.dream
+bench/tools/server/server.dream
 bench/tools/words.dream
-bench/versus/disk/disk.dream
 bench/versus/library/library.dream
 bench/versus/patterns/patterns.dream
-bench/versus/server/server.dream
 bench/versus/tasks/tasks.dream
 examples/actors/main.dream
 examples/archive/main.dream
@@ -115,7 +116,6 @@ examples/spineless/main.dream
 examples/spreadsheet.dream
 examples/text_buffer.dream
 tests/emit/assembly.dream
-tests/emit/associative.dream
 tests/emit/atomics.dream
 tests/emit/bounds.dream
 tests/emit/byte_lanes.dream
@@ -130,6 +130,7 @@ tests/emit/fusion.dream
 tests/emit/gathered_bits.dream
 tests/emit/groups_in_place.dream
 tests/emit/lists_in_the_heads_of_loops.dream
+tests/emit/lists_side_by_side.dream
 tests/emit/members.dream
 tests/emit/names_and_small_structs.dream
 tests/emit/names_of_given_places.dream
@@ -146,6 +147,7 @@ tests/emit/rows.dream
 tests/emit/rows_summed.dream
 tests/emit/running_values.dream
 tests/emit/sums_behind_checks.dream
+tests/emit/sums_of_products_behind_a_condition.dream
 tests/emit/tables.dream
 tests/emit/threaded.dream
 tests/emit/turns.dream
@@ -543,9 +545,9 @@ tests/emit/values_of_blocks.dream
 2 of 2 http@0.1.0/src/http/hpack.dream: for b in text { bits += LENGTHS[b] as usize }
 2 of 2 http@0.1.0/src/http/hpack.dream: while size < 31 {
 2 of 2 http@0.1.0/src/http/http2.dream: for i in 0..name.len { short[i] = lowered(name[i]) }
-2 of 2 http@0.1.0/src/http/http2.dream: for s in l.on {
+3 of 3 http@0.1.0/src/http/http2.dream: for s in l.on {
 2 of 2 http@0.1.0/src/http/httpwire.dream: for b in bytes[end..] { if b < 0x20 && b != 9 || b == 127 { return false } }
-5 of 5 http@0.1.0/src/http/httpwire.dream: for i in 0..bytes.len {
+6 of 6 http@0.1.0/src/http/httpwire.dream: for i in 0..bytes.len {
 2 of 2 http@0.1.0/src/http/httpwire.dream: while end > start && (bytes[end - 1] == b' ' || bytes[end - 1] == 9) { end -= 1 }
 2 of 2 http@0.1.0/src/http/httpwire.dream: while start < end && (bytes[start] == b' ' || bytes[start] == 9) { start += 1 }
 1 of 1 http@0.1.0/src/http/websocket.dream: for i in 0..16usize { w[i] = block.read_be<u32>(i * 4) }
@@ -599,33 +601,33 @@ tests/emit/values_of_blocks.dream
 1 of 1 packages/tls/src/tls/rsa.dream: for k in 0..size { factor[k] |= mask & from[k] }
 1 of 1 packages/tls/src/tls/rsa.dream: while from < bytes.len && bytes[from] == 0 { from += 1 }
 1 of 1 regex@0.1.0/src/regex.dream: while from < text.len && text[from] & 0xc0 == 0x80 { from += 1 }
-5 of 5 regex@0.1.0/src/regex/pattern.dream: [UNKNOWN; 16]
-1 of 1 regex@0.1.0/src/regex/pattern.dream: for b in 128..256usize { classes[768 + b] = classes[b] }
-1 of 1 regex@0.1.0/src/regex/pattern.dream: for way in program.ways(first, count).rev() {
-2 of 2 regex@0.1.0/src/regex/patternexact.dream: for b in edge + 1..256 { table[b] |= bit }
-2 of 2 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 1 }
-1 of 1 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 2 }
-1 of 1 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table[128..256] { b |= bit }
-1 of 1 regex@0.1.0/src/regex/patternexact.dream: while at < text.len && text[at] & 0xc0 == 0x80 { at += 1 }
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: [1; 8]
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: all.iter().any(|s| s.len == 0)
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256u32 {
-2 of 5 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256usize {
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for four in some { more.push(four | (b as u64) << shift) }
-1 of 2 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize {
-6 of 7 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize { self.words[i] |= other.words[i] }
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for i in from..to { out.push((order[i].1, k - 1)) }
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in all { n += s.len }
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in all { shortest = min(shortest, s.len) }
-1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in self.all { most = max(most, s.len) }
-1 of 1 regex@0.1.0/src/regex/patternruns.dream: while count > 0 && bytes.len - at - count * 64 < LONGEST_RUN + 1 { count -= 1 }
-3 of 3 regex@0.1.0/src/regex/patternsteps.dream: for arc in self.arcs_of(first, count) {
-1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..count { rows.push(i) }
-1 of 2 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..n {
-1 of 8 regex@0.1.0/src/regex/patternsteps.dream: for i in 1..n {
-1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for limit in [0x7fu32, 0x7ff, 0xd7ff, 0xdfff, 0xffff] {
+12 of 12 regex@0.1.0/src/regex/pattern.dream: [UNKNOWN; 16]
+2 of 2 regex@0.1.0/src/regex/pattern.dream: for b in 128..256usize { classes[768 + b] = classes[b] }
+2 of 2 regex@0.1.0/src/regex/pattern.dream: for way in program.ways(first, count).rev() {
+4 of 4 regex@0.1.0/src/regex/patternexact.dream: for b in edge + 1..256 { table[b] |= bit }
+4 of 4 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 1 }
+2 of 2 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 2 }
+2 of 2 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table[128..256] { b |= bit }
+3 of 3 regex@0.1.0/src/regex/patternexact.dream: while at < text.len && text[at] & 0xc0 == 0x80 { at += 1 }
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: [1; 8]
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: all.iter().any(|s| s.len == 0)
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256u32 {
+4 of 10 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256usize {
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: for four in some { more.push(four | (b as u64) << shift) }
+2 of 4 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize {
+12 of 14 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize { self.words[i] |= other.words[i] }
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: for i in from..to { out.push((order[i].1, k - 1)) }
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: for s in all { n += s.len }
+2 of 2 regex@0.1.0/src/regex/patternliterals.dream: for s in all { shortest = min(shortest, s.len) }
+3 of 3 regex@0.1.0/src/regex/patternliterals.dream: for s in self.all { most = max(most, s.len) }
+2 of 2 regex@0.1.0/src/regex/patternruns.dream: while count > 0 && bytes.len - at - count * 64 < LONGEST_RUN + 1 { count -= 1 }
+4 of 4 regex@0.1.0/src/regex/patternsteps.dream: for arc in self.arcs_of(first, count) {
+2 of 2 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..count { rows.push(i) }
+2 of 4 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..n {
+2 of 10 regex@0.1.0/src/regex/patternsteps.dream: for i in 1..n {
+2 of 2 regex@0.1.0/src/regex/patternsteps.dream: for limit in [0x7fu32, 0x7ff, 0xd7ff, 0xdfff, 0xffff] {
 1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for way in ways[1..].rev() {
-6 of 6 regex@0.1.0/src/regex/patternsteps.dream: while from > 0 && at - from < 4 && bytes[from] & 0xc0 == 0x80 { from -= 1 }
+14 of 14 regex@0.1.0/src/regex/patternsteps.dream: while from > 0 && at - from < 4 && bytes[from] & 0xc0 == 0x80 { from -= 1 }
 1 of 2 regex@0.1.0/src/regex/patterntracks.dream: for _ in 0..width { put(mut self.table, Entry { next: 0, note: UNKNOWN }) }
 1 of 1 regex@0.1.0/src/regex/patterntracks.dream: for i in 0..count { put(mut self.lists, self.path[i]) }
 1 of 1 regex@0.1.0/src/regex/patterntracks.dream: for i in 0..self.ends.len {
@@ -645,7 +647,7 @@ tests/emit/values_of_blocks.dream
 3 of 3 std/checksum.dream: for i in 0..whole * 3 / 4 - data.len { out[whole - 1 - i] = b'=' }
 1 of 3 std/collections.dream: for c in first +% 1..n
 1 of 1 std/collections.dream: for w in self.words { n += w.count_ones() as usize }
-5 of 5 std/cores.dream: for i in 0..GUARDED_AT_ONCE {
+6 of 6 std/cores.dream: for i in 0..GUARDED_AT_ONCE {
 3 of 3 std/curve25519.dream: for i in 0..5usize {
 3 of 3 std/curve25519.dream: for j in 0..4usize {
 4 of 4 std/deflate.dream: [DEAR; 514]
@@ -683,9 +685,9 @@ tests/emit/values_of_blocks.dream
 4 of 4 std/digest.dream: for i in 0..8usize { digest[..].write_be<u64>(i * 8, last.state[i]) }
 4 of 4 std/digest.dream: for i in 0..8usize { state[i] +%= added[i] }
 1 of 1 std/dns.dream: for b in label.bytes() {
-39 of 39 std/float.dream: for x in mut out.written(start)[place..] { swap(mut x, mut next) }
+43 of 43 std/float.dream: for x in mut out.written(start)[place..] { swap(mut x, mut next) }
 4 of 42 std/float.dream: while i < b.len
-36 of 82 std/float.dream: while i > 0 {
+38 of 86 std/float.dream: while i > 0 {
 30 of 30 std/fmt.dream: for i in 0..count {
 4 of 7 std/gzip.dream: while self.count <= 56 && self.at < data.len {
 16 of 16 std/hash.dream: [K1; 8]
@@ -700,9 +702,9 @@ tests/emit/values_of_blocks.dream
 27 of 27 std/modular.dream: for w in x { all |= w }
 4 of 5 std/net.dream: for i in 0..16usize { bytes[i] = (words[1 + i / 8] >> (i % 8 * 8) as u32) as u8 }
 1 of 5 std/os.dream: for b in name.bytes() { if b == b'=' || b == 0 { return None } }
-16 of 16 std/path.dream: while n > least && separates(path[n - 1]) { n -= 1 }
+15 of 15 std/path.dream: while n > least && separates(path[n - 1]) { n -= 1 }
 5 of 11 std/refs.dream: for i in 1..len
-8 of 8 std/ring.dream: for i in 0..p[0] { slots.add(i as usize).store(i) }
+9 of 9 std/ring.dream: for i in 0..p[0] { slots.add(i as usize).store(i) }
 3 of 3 std/seal.dream: for i in 0..4u32 {
 11 of 11 std/seal.dream: for i in 0..a.len { differs |= a[i] ^ b[i] }
 7 of 7 std/seal.dream: for i in 0..n { data[at + i] ^= stream[i] }
@@ -710,44 +712,44 @@ tests/emit/values_of_blocks.dream
 3 of 3 std/seal.dream: powers[i][k]
 3 of 3 std/seal.dream: while i < n {
 1 of 1 std/simd.dream: [simd_extract(self, 0); N]
-2 of 12 std/slice.dream: for i in 0..n / 2 { self.swap(i, n - 1 - i) }
-16 of 24 std/slice.dream: for i in 0..n {
-40 of 68 std/slice.dream: for i in 0..self.len {
-4 of 97 std/slice.dream: for i in 0..self.len { p.add(i).store(value) }
-23 of 52 std/slice.dream: for x in self { yield x }
-16 of 16 std/sort.dream: [p.load(); 256]
-16 of 17 std/sort.dream: for _ in 0..back {
-7 of 53 std/sort.dream: for i in 0..n
-35 of 207 std/sort.dream: for i in 0..n {
-72 of 73 std/sort.dream: for i in 1..n { differs |= order_number(p.add(i).peek().it, order) ^ first }
-16 of 16 std/sort.dream: for i in at..end { p.add(i).store(kinds[d]) }
-17 of 17 std/sort.dream: for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
-11 of 11 std/sort.dream: for j in 0..i {
-11 of 11 std/sort.dream: for j in 0..many { p.add(start + j).store(nth<Held<Placed>>(other, j).load()) }
-16 of 16 std/sort.dream: if to > kept { wanted = key_at(aside, to -% kept -% 1) }
+3 of 12 std/slice.dream: for i in 0..n / 2 { self.swap(i, n - 1 - i) }
+15 of 22 std/slice.dream: for i in 0..n {
+44 of 73 std/slice.dream: for i in 0..self.len {
+4 of 108 std/slice.dream: for i in 0..self.len { p.add(i).store(value) }
+27 of 56 std/slice.dream: for x in self { yield x }
+19 of 19 std/sort.dream: [p.load(); 256]
+19 of 20 std/sort.dream: for _ in 0..back {
+8 of 55 std/sort.dream: for i in 0..n
+39 of 233 std/sort.dream: for i in 0..n {
+81 of 83 std/sort.dream: for i in 1..n { differs |= order_number(p.add(i).peek().it, order) ^ first }
+19 of 19 std/sort.dream: for i in at..end { p.add(i).store(kinds[d]) }
+20 of 20 std/sort.dream: for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
+12 of 12 std/sort.dream: for j in 0..i {
+12 of 12 std/sort.dream: for j in 0..many { p.add(start + j).store(nth<Held<Placed>>(other, j).load()) }
+19 of 19 std/sort.dream: if to > kept { wanted = key_at(aside, to -% kept -% 1) }
 8 of 8 std/sort.dream: while at < end && a[at] == b[at] { at += 1 }
 27 of 27 std/space.dream: for i in 0..n {
 1 of 1 std/states.dream: for v in 0..MOST_WHO {
-93 of 129 std/str.dream: for i in 0..N { all[i] = table[i & 15] }
+91 of 126 std/str.dream: for i in 0..N { all[i] = table[i & 15] }
 2 of 2 std/str.dream: for s in self { total += s.len }
-8 of 89 std/str.dream: while i < b.len
+8 of 87 std/str.dream: while i < b.len
 17 of 17 std/str.dream: while i < self.len && is_space_byte(self[i])
 10 of 10 std/str.dream: while i > low && b[i] & 0xc0 == 0x80
-18 of 18 std/str.dream: while n < b.len && n + 1 < wanted && b[n] & 0xc0 == 0x80 { n += 1 }
+17 of 17 std/str.dream: while n < b.len && n + 1 < wanted && b[n] & 0xc0 == 0x80 { n += 1 }
 18 of 18 std/str.dream: while n > 0 && is_space_byte(self[n - 1])
 6 of 6 std/string.dream: for mut b in mut text { b = if b -% 65 < 26 { b + 32 } else { b } }
 4 of 4 std/string.dream: for mut b in mut text { b = if b -% 97 < 26 { b - 32 } else { b } }
 1 of 5 std/sync.dream: for i in 0..len
-11 of 11 std/sys.dream: for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
-11 of 12 std/task.dream: for i in 0..count {
-1 of 7 std/thread.dream: for i in first + 1..piece_start(count, pieces, k + 1) {
-4 of 11 std/thread.dream: for i in start..end { to.add(i).store(f(from.add(i).peek())) }
-26 of 44 std/traits.dream: for i in 0..items.len {
-1 of 1 std/unicode.dream: for c in 65..91u32 { pairs.push((c, c + 32)) }
-1 of 1 std/unicode.dream: for i in 0..pairs.len { pairs.push((pairs[i].1, pairs[i].0)) }
-1 of 1 std/unicode.dream: for i in 1..sorted.len {
-1 of 1 std/unicode.dream: while c <= to {
-12 of 71 std/vec.dream: for i in 0..n
+12 of 12 std/sys.dream: for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
+12 of 13 std/task.dream: for i in 0..count {
+1 of 3 std/thread.dream: for i in first + 1..piece_start(count, pieces, k + 1) {
+1 of 9 std/thread.dream: for i in start..end { to.add(i).store(f(from.add(i).peek())) }
+28 of 46 std/traits.dream: for i in 0..items.len {
+2 of 2 std/unicode.dream: for c in 65..91u32 { pairs.push((c, c + 32)) }
+2 of 2 std/unicode.dream: for i in 0..pairs.len { pairs.push((pairs[i].1, pairs[i].0)) }
+2 of 2 std/unicode.dream: for i in 1..sorted.len {
+2 of 2 std/unicode.dream: while c <= to {
+13 of 78 std/vec.dream: for i in 0..n
 2 of 2 std/zstd.dream: for i in 0..count {
 2 of 2 std/zstd.dream: for i in 0..sizing { size |= (data[next + i] as u64) << (i as u32 * 8 & 63) }
 2 of 2 std/zstd.dream: for i in from..to { self.huffman[i] = entry }
@@ -806,6 +808,11 @@ tests/emit/values_of_blocks.dream
 2 of 2 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[g.first as usize..(g.first + g.count) as usize] {
 1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[rows.len - n..] {
 1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for k in 0..n {
+1 of 1 tests/emit/lists_side_by_side.dream: (0..70i32).iter().map(|k| k *% by % 23 - 4).collect()
+1 of 1 tests/emit/lists_side_by_side.dream: for ((x, y), z) in xs.iter().zip(ys.iter()).zip(zs.iter()) { if z > x { s +%= x ^ y } }
+1 of 1 tests/emit/lists_side_by_side.dream: for (x, y) in xs.iter().zip(ys.iter()) {
+1 of 1 tests/emit/lists_side_by_side.dream: for (x, y) in xs.iter().zip(ys.iter()) { s +%= x ^ y }
+1 of 1 tests/emit/lists_side_by_side.dream: for k in 0..xs.len {
 1 of 1 tests/emit/members.dream: for b in text { if b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' { n += 1 } }
 1 of 1 tests/emit/members.dream: for x in xs { if x == wanted { return true } }
 1 of 1 tests/emit/members.dream: text.iter().map(|b| b as i32).collect()
@@ -849,6 +856,10 @@ tests/emit/values_of_blocks.dream
 1 of 1 tests/emit/sums_behind_checks.dream: [7i64; 200]
 1 of 1 tests/emit/sums_behind_checks.dream: for i in 0..at.len { b[i] = a[at[i] as usize] }
 1 of 1 tests/emit/sums_behind_checks.dream: for i in at { s = s +% a[i as usize] as i64 }
+1 of 1 tests/emit/sums_of_products_behind_a_condition.dream: for i in 0..n { if ys[i] > 3 { s +%= (xs[i] as i32) *% (ys[i] as i32) } }
+1 of 1 tests/emit/sums_of_products_behind_a_condition.dream: for x in xs {
+1 of 1 tests/emit/sums_of_products_behind_a_condition.dream: for x in xs { if x != 7 { s -%= (x as i32) *% 5 } }
+1 of 1 tests/emit/sums_of_products_behind_a_condition.dream: for x in xs { if x >= 20 { s +%= (x as i32) *% 3 } }
 1 of 1 tests/emit/tables.dream: for i in 0..1000usize {
 1 of 1 tests/emit/tables.dream: for i in 0..a.len.min(b.len) { b[i] = DIGITS[(a[i] >> 4) as usize] }
 1 of 1 tests/emit/tables.dream: for i in 0..a.len.min(b.len) { b[i] = LETTERS[(a[i] & 63) as usize] }

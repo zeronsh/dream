@@ -216,6 +216,28 @@ fn loops_for_wide_vectors_and_masks_preserve_behaviour() {
 }
 
 #[test]
+fn a_loop_over_several_lists_ends_with_the_shortest() {
+    all_files(&|f, _| {
+        let known = &mut Default::default();
+        dream_opt::loops::canon::run(f, known);
+        dream_opt::loops::ends::run(f, known);
+    });
+    let m = parse::parse_module(include_str!("loops/ends.ir")).unwrap();
+    for (name, ends, vectors) in [("two_lists", 1, true), ("three_lists", 1, true), ("with_a_sign", 1, true), ("ends_that_differ", 2, false), ("found_before_both_ends", 2, false), ("writes_before_it_asks", 2, false)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        let mut known = Default::default();
+        dream_opt::loops::canon::run(&mut f, &mut known);
+        dream_opt::loops::ends::run(&mut f, &mut known);
+        let nest = known.nest(&f);
+        let exits: Vec<usize> = nest.shape.iter().flatten().map(|s| s.exits.len()).collect();
+        assert_eq!(exits, [ends], "@{name}:\n{}", print::function(Some(&m), name, &f));
+        dream_opt::loops::optimize(&mut f, &m);
+        let has = f.values.iter().any(|v| v.ty.is_vector());
+        assert!(has || !vectors, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn masks_cover_what_is_left_of_a_loop() {
     let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
     for name in ["apart", "in_place", "picked"] {
