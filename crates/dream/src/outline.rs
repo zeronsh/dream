@@ -827,7 +827,10 @@ pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[I
             }
             let (from, to) = (brought.get(&a.sym()), brings.get(&b.sym()));
             let marked_names = a.sym().as_str().split_once('#').zip(b.sym().as_str().split_once('#'));
-            let Some(((name, was), (same, is))) = marked_names.filter(|_| from.is_none() && to.is_none()) else { return a.val == b.val && from == to };
+            if from != to {
+                return false;
+            }
+            let Some(((name, was), (same, is))) = marked_names else { return a.val == b.val };
             let is_number = |mark: &str| mark.starts_with(|c: char| c.is_ascii_digit());
             name == same && (was == is || is_number(was) && is_number(is)) && *marks.entry(was).or_insert_with(|| if marked.insert(is) { is } else { "" }) == is
         };

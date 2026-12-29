@@ -4016,6 +4016,34 @@ fn programs_with_shaders_are_rebuilt_as_clean_ones() {
     remove(&root);
 }
 
+const NAMES_A_VARIABLE_LIKE_A_FUNCTION: &str = "struct Seen { shade: i64 }\n\ncomptime fn picked_from(name: str) -> Code { quote { $(Code.ident(name)) } }\n\npub fn picked(x: i64) -> i64 { x * 2 + 1 }\n\nmacro twice(args: Tokens, item: Item) -> Item\n{\n    item.beside(quote {\n        pub struct $(Code.ident(\"Twice{item.name}\")) {}\n        impl $(Code.ident(\"Twice{item.name}\")) {\n            pub fn both(seen: Seen) -> i64 {\n                let picked = picked($(Code.ident(item.name))(seen))\n                picked + $(Code.ident(item.name))(seen)\n            }\n        }\n    })\n}\n\n@twice\nfn shown(seen: Seen) -> i64 { seen.shade + 1 }\n\n@twice\nfn hidden(seen: Seen) -> i64 { seen.shade - 1 }\n\nfn main()\n    needs Out\n{\n    let seen = Seen { shade: 20 }\n    Out.println(\"{Twiceshown.both(seen)} {Twicehidden.both(seen)}\")\n}\n";
+
+#[test]
+fn a_macro_may_name_a_variable_like_a_function_of_its_module() {
+    let steps = [
+        ("seen.shade + 1 ", "seen.shade + 2 ", true),
+        ("seen.shade - 1 ", "seen.shade - 3 ", true),
+        ("hidden(seen: Seen)", "hidden(seen: Seen, more: i64 = 1)", false),
+        ("seen.shade - 3 ", "seen.shade - 3 * more ", true),
+        ("x * 2 + 1", "x * 3 + 1", true),
+    ];
+    let dir = fresh("edits-names-of-macros");
+    let mut text = NAMES_A_VARIABLE_LIKE_A_FUNCTION.to_owned();
+    for (from, to, is_quick) in [("", "", false)].into_iter().chain(steps) {
+        assert!(from.is_empty() || text.matches(from).count() == 1, "{from}");
+        text = if from.is_empty() { text } else { text.replace(from, to) };
+        save(&dir, &vec![("main.dream".into(), text.clone())]);
+        let mut compiler = command(&COMPILER, &dir, &[]);
+        compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
+        let (clean, reused) = (build(&dir, MODES[0], "--no-cache", "clean"), build_with(compiler, &dir, MODES[0], "--cache=store", "program"));
+        assert!(clean.code == Some(0), "{}", clean.describe());
+        assert!(reused == clean, "{text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        assert!(reused.quick || !is_quick, "{text}\nwas built anew after `{to}`");
+        wait_for_new_states(&dir);
+    }
+    remove(&dir);
+}
+
 #[test]
 fn builds_after_edits_of_closures_and_iterators_equal_clean_builds() {
     let asks_for_a_layout = |t: &str| ["-> Iter<", "move |", "comptime "].iter().any(|w| t.contains(w));
