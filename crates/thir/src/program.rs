@@ -809,7 +809,10 @@ impl Program {
         None
     }
     pub fn meet(&self, a: DefId, b: DefId) -> bool {
-        self.homes.is_empty() || self.worlds.meet(self.home_of(a), self.home_of(b))
+        self.meets_home(self.home_of(a), b)
+    }
+    pub fn meets_home(&self, a: Option<u32>, b: DefId) -> bool {
+        self.homes.is_empty() || self.worlds.meet(a, self.home_of(b))
     }
     pub fn module_of(&self, mut d: DefId) -> DefId {
         while self.defs[d].kind != DefKind::Module && self.defs[d].parent.is_some() {

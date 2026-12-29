@@ -139,6 +139,7 @@ pub struct Shared {
     pub without: Option<Vec<Bound>>,
     pub asks_what_closures_show: bool,
     pub tells_nobody: bool,
+    pub given: Option<Vec<crate::linear::Given>>,
     pub with_copies: FxHashMap<(DefId, u64), std::sync::Arc<Flow>>,
 }
 
