@@ -1,0 +1,120 @@
+use std.alloc.{Arena, Heap}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn used(n: usize) -> usize { n }
+
+fn owned<T>(move f: move fn() -> T) -> T { f() }
+fn same<T>(move v: T) -> T { v }
+
+fn in_a_loop() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let r = loop {
+        let f = move || t[..]
+        break f()
+    }
+    r.len
+}
+
+fn below_an_arena() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let r = {
+        provide Alloc = Arena {}
+        let f = move || t[..]
+        f()
+    }
+    r.len
+}
+
+fn in_a_box_or_not() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let r = {
+        let f = move || t[..]
+        if used(1) == 1 { f() } else { owned(move f) }
+    }
+    r.len
+}
+
+fn through_a_function() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let r = {
+        let f = same(move || t[..])
+        f()
+    }
+    r.len
+}
+
+fn below_another_heap() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    provide Alloc = Heap {}
+    let r = { owned(move || t[..]) }
+    r.len
+}
+
+fn in_a_block() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let r = {
+        let f = move || t[..]
+        f()
+    }
+    r.len
+}
+
+fn read_in_its_block() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let n = {
+        let f = move || t[..]
+        let r = f()
+        r.len
+    }
+    n
+}
+
+fn handed_on_after_a_look() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let f = move || t[..]
+    let z = f()
+    _ = owned(move f)
+    z.len
+}
+
+fn in_another() -> usize
+    needs Alloc
+{
+    let t = text(7)
+    let n = {
+        let g = move || t[..]
+        let r = { let f = move || g(); f() }
+        r.len
+    }
+    n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{in_a_loop() + below_an_arena() + in_a_box_or_not() + through_a_function() + below_another_heap() + in_a_block() + read_in_its_block() + handed_on_after_a_look() + in_another()}")
+}

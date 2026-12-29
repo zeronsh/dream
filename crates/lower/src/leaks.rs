@@ -513,6 +513,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let taken: Vec<Ty> = self.body().closures[id].captures.iter().filter(|q| !q.ghost && q.mode == Mode::Move).map(|q| self.body().locals[q.local].ty).collect();
         taken.into_iter().any(|t| self.cx.owns(self.mono(t)) != Owns::Nothing)
     }
+    fn takes_what_an_outer_alloc_made(&mut self, id: ClosureId) -> bool {
+        let taken: Vec<(LocalId, Ty)> = self.body().closures[id].captures.iter().filter(|q| !q.ghost && q.mode == Mode::Move).map(|q| (q.local, self.body().locals[q.local].ty)).collect();
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return false };
+        let here = self.frames[self.fr].env;
+        taken.into_iter().any(|(l, t)| self.cx.owns(self.mono(t)) != Owns::Nothing && self.env_of_captured(homes, id, l, false).is_some_and(|of| of != here))
+    }
     pub fn tell_what_shows_for_good(&mut self, e: ExprId, id: ClosureId, is_boxed: bool) -> bool {
         let f = &self.frames[self.fr];
         if !self.cx.shape(f.def, id.0).stays {
@@ -521,8 +528,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let takes_back = match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
             None => self.cx.provides_heaps(),
-        };
-        if (is_boxed || self.took_memory(id)) && takes_back && !self.b.dead() && self.tells_leaks() && !self.may_be_lent_an_alloc() && self.is_of_the_user(self.frames[self.fr].def) {
+        } || !is_boxed && self.an_outer_alloc_takes_back() && self.takes_what_an_outer_alloc_made(id);
+        if (is_boxed || self.took_memory(id)) && !self.is_held_in_a_box(id) && takes_back && !self.b.dead() && self.tells_leaks() && !self.may_be_lent_an_alloc() && self.is_of_the_user(self.frames[self.fr].def) {
             let noticed = self.cx.noticed(self.frames[self.fr].def);
             let l = noticed.closures_that_stay.iter().find(|x| x.0 == id).unwrap().1;
             let name = self.body().locals[l].name;

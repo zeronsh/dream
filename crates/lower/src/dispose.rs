@@ -603,6 +603,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             });
         }
     }
+    fn closure_boxed_by(&mut self, e: ExprId) -> Ty {
+        let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
+        let id = crate::until::boxed_closure(self.body(), e).expect("only what a box is made of is asked about");
+        let n = self.cx.generic_count(def);
+        self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))))
+    }
+    fn is_an_asked_box(&self, e: ExprId) -> bool {
+        self.frames[self.fr].info.held.values().flatten().any(|h| h.is_an_asked_box && h.value == e)
+    }
+    pub fn is_held_in_a_box(&self, id: ClosureId) -> bool {
+        let b = self.body();
+        self.made_in_branches.iter().any(|x| x.frame == self.fr && crate::until::boxed_closure(b, x.e) == Some(id) && self.is_an_asked_box(x.e))
+    }
     pub fn prepare_to_hold(&mut self, root: ExprId) -> Vec<Action> {
         if self.b.dead() || !self.holds_something(root) {
             return vec![];
@@ -617,6 +630,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let (made, at) = (self.flag(false), self.temp(lay));
             let value = Bind { place: Place::Mem(at), lay };
             self.made_in_branches.push(MadeInBranch { frame: self.fr, e: held.value, made, value, changes: held.changes });
+            if held.is_an_asked_box {
+                let of = self.closure_boxed_by(held.value);
+                actions.push(Action::EndBoxIfMade { made, value, of });
+                continue;
+            }
             actions.push(Action::EndIfMade { made, value });
         }
         actions
@@ -1446,7 +1464,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(after, &[]);
         self.b.seal(after);
     }
-    fn env_of_captured(&self, homes: &Homes, id: ClosureId, l: LocalId, is_left: bool) -> Option<u32> {
+    pub fn env_of_captured(&self, homes: &Homes, id: ClosureId, l: LocalId, is_left: bool) -> Option<u32> {
         let whose = homes.whose_captured(id, l);
         let is_from_here = homes.is_captured_from_here(id, l) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, l);
         is_from_here.then_some(self.frames[self.fr].env).or_else(|| whose.and_then(|w| self.env_with(w)))

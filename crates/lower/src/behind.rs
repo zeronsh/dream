@@ -549,6 +549,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    pub fn end_box(&mut self, value: Bind, of: Ty) {
+        let pair = self.read(value.place, value.lay);
+        let l = self.lay(of);
+        self.dispose_captures(Place::Mem(Addr::ptr(pair[0])), l);
+        self.free_behind(pair[0], l);
+    }
     fn free_behind(&mut self, ptr: Value, l: Lay) {
         let l = self.solid(l);
         if !l.zero() && !self.b.dead() {

@@ -46,6 +46,7 @@ pub struct Held {
     pub is_last: bool,
     pub changes: bool,
     pub is_an_asked_text: bool,
+    pub is_an_asked_box: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -454,6 +455,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     }
     s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     s.hold_until_the_end();
+    s.ask_for_boxes(texts);
     s.info.refilled = crate::refill::refilled(p, b).into();
     s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
     s.info
@@ -864,6 +866,32 @@ impl Scan<'_> {
             } else {
                 self.info.viewing.insert(l.0 as usize);
             }
+        }
+    }
+    fn ask_for_boxes(&mut self, asks: &dyn Fn(&[(EndsWith, Vec<ExprId>)]) -> Vec<EndsWith>) {
+        let b = self.b;
+        let takes = |c: &Closure| c.kind != FnKind::Once && c.captures.iter().any(|q| !q.ghost && (c.moves || q.mode == Mode::Move));
+        let may_show = |c: &Closure| [c.ret].iter().chain(&c.fails).any(|t| !self.lends_nothing(*t, false));
+        if !self.info.plain || !self.has_alloc || !b.closures.raw.iter().any(|c| takes(c) && may_show(c)) {
+            return;
+        }
+        let noticed = (self.noticed)();
+        if noticed.closures_that_stay.is_empty() {
+            return;
+        }
+        let mut left = crate::until::boxes_that_stay(self.program, b, &|t| self.is_alloc(t), &|c| noticed.closures_that_stay.iter().any(|x| x.0 == c));
+        left.retain(|x| !self.info.raw.as_ref().is_some_and(|r| r.has(x.made)));
+        let mut out = 0;
+        while !left.is_empty() {
+            let asked: Vec<(EndsWith, Vec<ExprId>)> = left.iter().map(|x| (EndsWith::BlockOf { root: x.statements[out], text: x.made }, vec![x.made])).collect();
+            for with in asks(&asked) {
+                let EndsWith::BlockOf { root, text } = with else { continue };
+                self.info.held.values_mut().for_each(|h| h.retain(|h| h.value != text));
+                self.info.held.entry(root).or_default().push(Held { value: text, is_last: false, changes: false, is_an_asked_text: false, is_an_asked_box: true });
+                left.retain(|x| x.made != text);
+            }
+            out += 1;
+            left.retain(|x| x.statements.len() > out);
         }
     }
     fn is_noted_as_lent(&mut self, a: &Arg) -> bool {
@@ -1431,7 +1459,7 @@ impl Scan<'_> {
         }
         let is_made = matches!(b.exprs[x].kind, ExprKind::Array(_) | ExprKind::Coerce(Coercion::Boxed, _)) || self.is_made_in_every_way(x);
         if is_made && !self.stores_no_memory(t) {
-            self.held.push((self.root, Held { value: x, is_last: self.is_last, changes, is_an_asked_text: false }));
+            self.held.push((self.root, Held { value: x, is_last: self.is_last, changes, is_an_asked_text: false, is_an_asked_box: false }));
         }
     }
     fn is_made_in_every_way(&self, x: ExprId) -> bool {
@@ -1759,7 +1787,7 @@ impl Scan<'_> {
         match b.exprs[e].kind {
             ExprKind::Coerce(Coercion::StrToString, x) => self.ends_of(x).into_iter().for_each(|x| _ = self.become_strings.insert(x.0 as usize)),
             ExprKind::Interp { scratch: false, .. } if self.root.is_some() && self.root != e && b.exprs[e].ty == Ty::STR && !self.become_strings.contains(e.0 as usize) => {
-                self.loose_texts.push((self.root, Held { value: e, is_last: self.is_last, changes: false, is_an_asked_text: true }));
+                self.loose_texts.push((self.root, Held { value: e, is_last: self.is_last, changes: false, is_an_asked_text: true, is_an_asked_box: false }));
             }
             _ => {}
         }

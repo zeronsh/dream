@@ -116,6 +116,10 @@ impl State {
             self.stamps.resize(cells, 0);
         }
     }
+    pub fn tick(&mut self) -> u32 {
+        self.clock += 1;
+        self.clock
+    }
     #[inline]
     pub fn declare(&mut self, i: usize, c: Cell) {
         self.clock += 1;

@@ -158,12 +158,12 @@ impl<'a> Checker<'a> {
                 owner
             }
             Some(Token::Region { handler }) => {
-                let l = &self.b.locals[*handler];
+                let span = self.span_of_a_handler(*handler);
                 if self.is_alloc_handler(*handler) {
-                    d = d.label(l.span, "the memory belongs to this `provide` block");
+                    d = d.label(span, "the memory belongs to this `provide` block");
                     "the block's memory".to_string()
                 } else {
-                    d = d.label(l.span, "this handler serves only its `provide` block");
+                    d = d.label(span, "this handler serves only its `provide` block");
                     "the handler".to_string()
                 }
             }
@@ -357,7 +357,7 @@ impl<'a> Checker<'a> {
         }
         let ExprKind::Call { callee: Callee::Value(f), .. } = self.b.exprs[e].kind else { return None };
         let ExprKind::Local(l) = self.b.exprs[f].kind else { return None };
-        (self.is_alloc_handler(*handler) && self.b.locals[l].span.lo > self.b.locals[*handler].span.hi).then(|| self.name(l)).flatten()
+        (self.is_alloc_handler(*handler) && self.b.locals[l].span.lo > self.span_of_a_handler(*handler).hi).then(|| self.name(l)).flatten()
     }
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
         let ev = self.events[poison as usize];
@@ -787,7 +787,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Token::Region { handler } if !self.is_alloc_handler(handler) => {
-                Diag::error("E0504", span, format!("{what} needs a handler that ends with this `provide` block")).label(self.b.locals[handler].span, "the handler comes from here").note("let the caller provide the service (add it to `needs`), or collect the result inside the block")
+                Diag::error("E0504", span, format!("{what} needs a handler that ends with this `provide` block")).label(self.span_of_a_handler(handler), "the handler comes from here").note("let the caller provide the service (add it to `needs`), or collect the result inside the block")
             }
             Token::Region { handler } if self.ends_with_its_call(handler) => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this function returns to C")).note(KEPT_BY_C)
@@ -796,7 +796,7 @@ impl<'a> Checker<'a> {
                 Diag::error("E0504", span, format!("{what} holds memory of the `Alloc` that this callback is handed, and the function it is given to does not say that it passes such memory on")).note("its result or error is a type parameter there: take the callback as `fn(..)`, or write out the type that it gives")
             }
             Token::Region { handler } => {
-                Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
+                Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.span_of_a_handler(handler), "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
             }
             Token::Param { local, slot: held } => {
                 let name = self.root_text(local.0);
@@ -870,7 +870,7 @@ impl<'a> Checker<'a> {
         let holder = self.p.ty_str(crate::shared::content(holder));
         let d = Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables");
         let d = match self.s.tokens.all[t as usize] {
-            Token::Region { handler } if self.is_alloc_handler(handler) => d.label(self.b.locals[handler].span, "freed when this block ends"),
+            Token::Region { handler } if self.is_alloc_handler(handler) => d.label(self.span_of_a_handler(handler), "freed when this block ends"),
             _ => d,
         };
         let mut parts = vec![];
@@ -951,8 +951,8 @@ impl<'a> Checker<'a> {
         let runs = (flow::Builder { p: self.p, props: &mut self.s.props }).starts_tasks(held);
         let d = match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.ends_with_its_call(handler) => d.note(KEPT_BY_C),
-            Token::Region { handler } if runs => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("a task in `{name}` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks")),
-            Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
+            Token::Region { handler } if runs => d.label(self.span_of_a_handler(handler), "freed when this block ends").note(format!("a task in `{name}` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks")),
+            Token::Region { handler } => d.label(self.span_of_a_handler(handler), "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
                 Some(i) if self.comes_out_of_calls(l, i, helps) => d.note(format!("the cell comes out of a call here, and no `from` says that `{}` may go into it: take the cell itself as a parameter, such as `cell: Ref<T>`, and let the caller find it", self.root_text(self.b.params[i].0))),
@@ -1493,6 +1493,9 @@ impl<'a> Checker<'a> {
     fn ends_with_its_call(&self, h: LocalId) -> bool {
         self.sig.is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && self.alloc_handlers.first() == Some(&h)
     }
+    fn span_of_a_handler(&self, h: LocalId) -> Span {
+        self.b.locals.raw.get(h.0 as usize).map_or(Span::NONE, |l| l.span)
+    }
     pub fn is_alloc_handler(&self, h: LocalId) -> bool {
         self.alloc_handlers.contains(&h)
     }
@@ -1501,10 +1504,10 @@ impl<'a> Checker<'a> {
         if let [t] = *self.s.sets.get(here)
             && let Token::Region { handler } = self.s.tokens.all[t as usize]
         {
-            d = d.label(self.b.locals[handler].span, "the current `Alloc`");
+            d = d.label(self.span_of_a_handler(handler), "the current `Alloc`");
         }
         if let Token::Region { handler } = self.s.tokens.all[foreign as usize] {
-            d = d.label(self.b.locals[handler].span, "the memory is from here");
+            d = d.label(self.span_of_a_handler(handler), "the memory is from here");
         }
         d
     }
@@ -1570,7 +1573,7 @@ impl<'a> Checker<'a> {
         let name = self.p.ty_str(service);
         let mut d = Diag::error("E0520", span, format!("the handler of `{name}` may keep {what}, which it could outlive"));
         if let Token::Region { handler } = self.s.tokens.all[t as usize] {
-            d = d.label(self.b.locals[handler].span, "freed when this block ends");
+            d = d.label(self.span_of_a_handler(handler), "freed when this block ends");
         }
         if let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) {
             d = d.label(self.b.locals[h].span, "the handler lives as long as this block");
@@ -1582,7 +1585,7 @@ impl<'a> Checker<'a> {
         let name = self.p.ty_str(service);
         let mut d = Diag::error("E0519", span, format!("the handler of `{name}` may keep memory from here, but it was provided under another `Alloc`"));
         if let Some(Token::Region { handler }) = self.s.sets.get(here).first().map(|t| self.s.tokens.all[*t as usize]) {
-            d = d.label(self.b.locals[handler].span, "the current `Alloc`");
+            d = d.label(self.span_of_a_handler(handler), "the current `Alloc`");
         }
         if let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) {
             d = d.label(self.b.locals[h].span, "the handler is provided here");

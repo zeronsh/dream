@@ -504,7 +504,10 @@ impl<'a> Checker<'a> {
                 if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.takes_no_memory(c)) {
                     return v;
                 }
-                let region = self.allocate(self.span(e));
+                let mut region = self.allocate(self.span(e));
+                if let Some(end) = self.end_of_a_box(e) {
+                    region = self.union(region, end);
+                }
                 let deep = if self.shows_its_own_memory(self.ty(a), v) { self.union(v.deep, region) } else { v.deep };
                 Val { owned: self.union(v.owned, region), deep, home: if self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
             }

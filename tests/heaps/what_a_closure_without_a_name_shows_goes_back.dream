@@ -1,0 +1,455 @@
+use std.alloc.Heap
+
+struct Sure<T> { f: move fn() -> T }
+struct Of { t: str, n: usize }
+
+fn sure<T>(move f: move fn() -> T) -> Sure<T> { Sure { move f } }
+fn boxed<T>(f: move fn() -> T) -> T { f() }
+fn owned<T>(move f: move fn() -> T) -> T { f() }
+fn first<T>(l: [move fn() -> T]) -> T { l[0]() }
+fn if_some<T>(o: Option<move fn() -> T>) -> T { if o is Some(f) { f() } else { panic("none") } }
+
+@noinline
+fn used(n: usize) -> usize { n }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn is_text(r: str, n: usize) -> bool
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################## {i}") }
+    all.len == 12 && r == "a text of its own: {n}"
+}
+
+fn in_a_field(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let j = sure(move || t[..])
+    let r = (j.f)()
+    is_text(r, i)
+}
+
+fn sure_at_once(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = (sure(move || t[..]).f)()
+    is_text(r, i)
+}
+
+fn in_a_box(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = boxed(move || t[..])
+    is_text(r, i)
+}
+
+fn handed_over(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = owned(move || t[..])
+    is_text(r, i)
+}
+
+fn in_a_block(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = { boxed(move || t[..]) }
+    is_text(r, i)
+}
+
+fn block_owned(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = { owned(move || t[..]) }
+    is_text(r, i)
+}
+
+fn two_blocks(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = { { let a = used(1); { boxed(move || t[..]) } } }
+    is_text(r, i)
+}
+
+fn in_an_if(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = if used(1) == 1 { boxed(move || t[..]) } else { "no" }
+    is_text(r, i)
+}
+
+fn in_a_struct_in_an_if(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = if used(1) == 1 { let j = sure(move || t[..]); (j.f)() } else { "no" }
+    is_text(r, i)
+}
+
+fn in_a_match(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = match used(1) { 1 => boxed(move || t[..]), _ => "no" }
+    is_text(r, i)
+}
+
+fn from_a_loop(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = loop { break boxed(move || t[..]) }
+    is_text(r, i)
+}
+
+fn from_a_later_turn(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    var k = 0usize
+    let r = loop { k += 1; if k == 3 { break boxed(move || t[..]) } }
+    is_text(r, i)
+}
+
+fn in_a_list(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let l: Vec<move fn() -> str> = [move || t[..]]
+    let r = l[0]()
+    is_text(r, i)
+}
+
+fn list_for(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let l: Vec<move fn() -> str> = [move || t[..]]
+    var r = ""
+    for f in l { r = f() }
+    is_text(r, i)
+}
+
+fn list_first(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let l: Vec<move fn() -> str> = [move || t[..]]
+    let r = first(l)
+    is_text(r, i)
+}
+
+fn out_of_an_option(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = { if_some(Some(move || t[..])) }
+    is_text(r, i)
+}
+
+fn in_a_struct(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let j = Sure { f: move || t[..] }
+    let r = (j.f)()
+    is_text(r, i)
+}
+
+fn struct_in_block(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let j = { Sure { f: move || t[..] } }
+    let r = (j.f)()
+    is_text(r, i)
+}
+
+fn by_type(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let f: move fn() -> str = move || t[..]
+    let r = { f() }
+    is_text(r, i)
+}
+
+fn in_an_option(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let o = { boxed(move || Some(t[..])) }
+    let r = if o is Some(x) { x } else { "no" }
+    is_text(r, i)
+}
+
+fn in_what_it_gives(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let o = { boxed(move || Of { t: t[..], n: 1 }) }
+    let r = o.t
+    is_text(r, i)
+}
+
+fn beside_another(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let q = text(i + 1)
+    let l: Vec<move fn() -> str> = { [move || t[..], move || q[..]] }
+    let r = l[0]()
+    is_text(r, i)
+}
+
+fn of_two_ways(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let q = text(i)
+    let r = if used(1) == 2 { boxed(move || t[..]) } else { boxed(move || q[..]) }
+    is_text(r, i)
+}
+
+fn on_no_way(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let q = text(i)
+    let r = if used(1) == 2 { boxed(move || t[..]) } else { q[..] }
+    is_text(r, i)
+}
+
+fn from_a_loop_around(i: usize) -> bool
+    needs Alloc
+{
+    let t = text(i)
+    let r = 'out: loop { loop { break 'out boxed(move || t[..]) } }
+    is_text(r, i)
+}
+
+fn odd(n: usize) -> usize
+    needs Alloc
+    fails String
+{
+    if n % 2 == 1 { fail "odd {n}".to_string() }
+    n
+}
+
+fn before_an_error(n: usize) -> usize
+    needs Alloc
+    fails String
+{
+    let t = text(n)
+    let r = { boxed(move || t[..]) }
+    let k = odd(n)?
+    if is_text(r, n) { k } else { 0 }
+}
+
+fn after_an_error(n: usize) -> usize
+    needs Alloc
+    fails String
+{
+    let t = text(n)
+    let r = if odd(n)? == n { boxed(move || t[..]) } else { "no" }
+    if is_text(r, n) { n } else { 0 }
+}
+
+fn before_a_return(n: usize) -> usize
+    needs Alloc
+{
+    let t = text(n)
+    let r = { boxed(move || t[..]) }
+    if n % 2 == 1 { return r.len }
+    r.len + 1
+}
+
+fn before_the_next_turn() -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for i in 0..6usize {
+        let t = text(i)
+        let r = { boxed(move || t[..]) }
+        if i % 2 == 1 { continue }
+        if i == 4 { break }
+        sum += r.len
+    }
+    sum
+}
+
+test "in a field" {
+    provide Alloc = Heap {}
+    expect in_a_field(7)
+    for i in 0..20usize { expect in_a_field(i) }
+}
+
+test "sure at once" {
+    provide Alloc = Heap {}
+    expect sure_at_once(7)
+    for i in 0..20usize { expect sure_at_once(i) }
+}
+
+test "in a box" {
+    provide Alloc = Heap {}
+    expect in_a_box(7)
+    for i in 0..20usize { expect in_a_box(i) }
+}
+
+test "handed over" {
+    provide Alloc = Heap {}
+    expect handed_over(7)
+    for i in 0..20usize { expect handed_over(i) }
+}
+
+test "in a block" {
+    provide Alloc = Heap {}
+    expect in_a_block(7)
+    for i in 0..20usize { expect in_a_block(i) }
+}
+
+test "block owned" {
+    provide Alloc = Heap {}
+    expect block_owned(7)
+    for i in 0..20usize { expect block_owned(i) }
+}
+
+test "two blocks" {
+    provide Alloc = Heap {}
+    expect two_blocks(7)
+    for i in 0..20usize { expect two_blocks(i) }
+}
+
+test "in an if" {
+    provide Alloc = Heap {}
+    expect in_an_if(7)
+    for i in 0..20usize { expect in_an_if(i) }
+}
+
+test "in a struct in an if" {
+    provide Alloc = Heap {}
+    expect in_a_struct_in_an_if(7)
+    for i in 0..20usize { expect in_a_struct_in_an_if(i) }
+}
+
+test "in a match" {
+    provide Alloc = Heap {}
+    expect in_a_match(7)
+    for i in 0..20usize { expect in_a_match(i) }
+}
+
+test "from a loop" {
+    provide Alloc = Heap {}
+    expect from_a_loop(7)
+    for i in 0..20usize { expect from_a_loop(i) }
+}
+
+test "from a later turn" {
+    provide Alloc = Heap {}
+    expect from_a_later_turn(7)
+    for i in 0..20usize { expect from_a_later_turn(i) }
+}
+
+test "in a list" {
+    provide Alloc = Heap {}
+    expect in_a_list(7)
+    for i in 0..20usize { expect in_a_list(i) }
+}
+
+test "list for" {
+    provide Alloc = Heap {}
+    expect list_for(7)
+    for i in 0..20usize { expect list_for(i) }
+}
+
+test "list first" {
+    provide Alloc = Heap {}
+    expect list_first(7)
+    for i in 0..20usize { expect list_first(i) }
+}
+
+test "out of an option" {
+    provide Alloc = Heap {}
+    expect out_of_an_option(7)
+    for i in 0..20usize { expect out_of_an_option(i) }
+}
+
+test "in a struct" {
+    provide Alloc = Heap {}
+    expect in_a_struct(7)
+    for i in 0..20usize { expect in_a_struct(i) }
+}
+
+test "struct in block" {
+    provide Alloc = Heap {}
+    expect struct_in_block(7)
+    for i in 0..20usize { expect struct_in_block(i) }
+}
+
+test "by type" {
+    provide Alloc = Heap {}
+    expect by_type(7)
+    for i in 0..20usize { expect by_type(i) }
+}
+
+test "in an option" {
+    provide Alloc = Heap {}
+    expect in_an_option(7)
+    for i in 0..20usize { expect in_an_option(i) }
+}
+
+test "in what it gives" {
+    provide Alloc = Heap {}
+    expect in_what_it_gives(7)
+    for i in 0..20usize { expect in_what_it_gives(i) }
+}
+
+test "beside another" {
+    provide Alloc = Heap {}
+    expect beside_another(7)
+    for i in 0..20usize { expect beside_another(i) }
+}
+
+test "of two ways" {
+    provide Alloc = Heap {}
+    expect of_two_ways(7)
+    for i in 0..20usize { expect of_two_ways(i) }
+}
+
+test "on no way" {
+    provide Alloc = Heap {}
+    expect on_no_way(7)
+    for i in 0..20usize { expect on_no_way(i) }
+}
+
+test "from a loop around" {
+    provide Alloc = Heap {}
+    expect from_a_loop_around(7)
+    for i in 0..20usize { expect from_a_loop_around(i) }
+}
+
+test "ways out" {
+    provide Alloc = Heap {}
+    for _ in 0..4 {
+        let a = before_an_error(4) else { 0 }
+        let b = before_an_error(5) else { 1 }
+        let c = after_an_error(4) else { 0 }
+        let d = after_an_error(5) else { 1 }
+        expect a == 4 && b == 1 && c == 4 && d == 1
+        expect before_a_return(4) == 21 && before_a_return(5) == 20 && before_the_next_turn() == 40
+    }
+}

@@ -1,0 +1,68 @@
+use std.alloc.Heap
+use std.task.TaskIo
+
+struct Sure<T> { f: move fn() -> T }
+fn sure<T>(move f: move fn() -> T) -> Sure<T> { Sure { move f } }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn slow(n: usize) -> usize { var a = n; for i in 0..200000usize { a = a *% 31 +% i }; a % 2 }
+
+fn in_a_struct() -> usize
+    needs Alloc, Io
+{
+    let t = text(7)
+    let j = {
+        let g = sure(move || t[..])
+        Io.spawn(move || {
+            slow(1)
+            let s = (g.f)()
+            if s == "a text of its own: 7" { s.len } else { 0 }
+        })
+    }
+    let u = text(8)
+    u.len + Io.wait(move j)
+}
+
+fn by_a_name() -> usize
+    needs Alloc, Io
+{
+    let t = text(7)
+    let j = {
+        let g = move || t[..]
+        Io.spawn(move || {
+            slow(1)
+            let s = g()
+            if s == "a text of its own: 7" { s.len } else { 0 }
+        })
+    }
+    let u = text(8)
+    u.len + Io.wait(move j)
+}
+
+fn before_the_task() -> usize
+    needs Alloc, Io
+{
+    let t = text(7)
+    let j = {
+        let g = move || t[..]
+        let s = g()
+        Io.spawn(move || { slow(1); if s == "a text of its own: 7" { s.len } else { 0 } })
+    }
+    let u = text(8)
+    u.len + Io.wait(move j)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    for _ in 0..3 { Out.println("{in_a_struct()} {by_a_name()} {before_the_task()}") }
+}

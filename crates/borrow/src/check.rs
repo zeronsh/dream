@@ -204,6 +204,8 @@ pub struct Checker<'a> {
     pub temps: FxHashMap<ExprId, u32>,
     pub ends_with: FxHashMap<ExprId, EndsWith>,
     pub text_roots: FxHashMap<ExprId, u32>,
+    pub roots_born: FxHashMap<u32, u32>,
+    pub boxes_that_end: Vec<ExprId>,
     pub items: FxHashMap<ExprId, u32>,
     pub params: Vec<u8>,
     pub mutated: BitSet,
@@ -366,6 +368,8 @@ impl<'a> Checker<'a> {
             temps: FxHashMap::default(),
             ends_with: FxHashMap::default(),
             text_roots: FxHashMap::default(),
+            roots_born: FxHashMap::default(),
+            boxes_that_end: vec![],
             items: FxHashMap::default(),
             params: vec![NOT_A_PARAM; n],
             mutated: BitSet::new(n),
@@ -575,7 +579,20 @@ impl<'a> Checker<'a> {
             None => self.s.tokens.new_root(),
         };
         self.text_roots.insert(statement, root);
+        let now = self.s.state.tick();
+        self.roots_born.insert(root, now);
         self.locals.push(root);
+    }
+    pub fn end_of_a_box(&mut self, e: ExprId) -> Option<Set> {
+        let Some(EndsWith::BlockOf { root, .. }) = self.ends_with.get(&e).copied() else { return None };
+        let Some(root) = self.text_roots.get(&root).copied().filter(|r| self.locals.contains(r)) else {
+            self.report(Diag::error("E0502", self.span(e), "this closure is not made in a block that ends"));
+            return None;
+        };
+        if !self.boxes_that_end.contains(&e) {
+            self.boxes_that_end.push(e);
+        }
+        Some(self.token(Token::Region { handler: LocalId(root) }))
     }
     pub fn free_text(&mut self, from: usize, span: Span) {
         for i in from..self.scratch.len() {

@@ -387,6 +387,29 @@ fn what_nobody_named_goes_back_at_the_end_of_each_turn() {
 }
 
 #[test]
+fn what_a_closure_shows_goes_back_in_each_turn() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/shown_by_closures.dream")).unwrap();
+    let forms: Vec<&str> = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0)).collect();
+    assert!(forms.len() == 25, "{forms:?}");
+    for mode in ["--debug", "--release"] {
+        let program = built("shown_by_closures", mode);
+        let peaks = |form: &str| {
+            ["1000", "4000"].map(|turns| {
+                let ran = ran_in(1 << 30, &program, &[form, turns]);
+                assert!(ran.status.success(), "{mode} {form}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+                String::from_utf8_lossy(&ran.stdout).split_whitespace().nth(1).unwrap().parse::<u64>().unwrap()
+            })
+        };
+        let [few, many] = peaks("all");
+        assert!(many > few + 40_000, "{mode}: texts that are kept take {few} KB after 1,000 turns, {many} KB after 4,000");
+        par_for(forms.len(), 1, |i| {
+            let [few, many] = peaks(forms[i]);
+            assert!(many <= few + 1000, "{mode} {}: {few} KB after 1,000 turns, {many} KB after 4,000", forms[i]);
+        });
+    }
+}
+
+#[test]
 fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
     for mode in ["--debug", "--release"] {
         let program = built("sorted", mode);

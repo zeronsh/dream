@@ -1415,6 +1415,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::GiveBack(b) => self.marked(Mark::LetsGo, |s| s.give_back(b)),
             Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.let_go_of(value) })),
+            Action::EndBoxIfMade { made, value, of } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| s.end_box(value, of))),
             Action::TellIfMade { made, of, ty } => self.if_set(made, |s| {
                 let (span, what) = (s.body().locals[of].span, format!("`{}`", s.body().locals[of].name));
                 s.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));

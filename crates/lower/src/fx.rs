@@ -239,6 +239,7 @@ pub enum Action {
     GiveBack(Bind),
     Dispose(Bind),
     EndIfMade { made: Var, value: Bind },
+    EndBoxIfMade { made: Var, value: Bind, of: Ty },
     TellIfMade { made: Var, of: LocalId, ty: Ty },
     EndLeftOf { of: LocalId, made: Var },
     DisposeUnlessBegun { mark: Bind, closure: Bind },
@@ -1237,7 +1238,7 @@ where
             if x.depth < depth || self.b.dead() {
                 break;
             }
-            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeCaptured(_) | Action::DisposeHeld(_) | Action::DisposeSeen(_) | Action::TellKept { .. } | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeCaptured(_) | Action::DisposeHeld(_) | Action::DisposeSeen(_) | Action::TellKept { .. } | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. } | Action::EndBoxIfMade { .. }) {
                 self.run_action(x.frame, x.env, x.action);
             }
         }

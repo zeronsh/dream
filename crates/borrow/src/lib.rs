@@ -274,6 +274,7 @@ struct Outcome {
     only_lent: BitSet,
     shown_by_closures: Vec<[flow::Sources; 2]>,
     not_assumed: Option<Vec<in_cells::Entered>>,
+    boxes_that_end: Vec<ExprId>,
 }
 #[derive(Clone, Copy, Default)]
 struct Asks<'a> {
@@ -369,5 +370,5 @@ fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     let mut closures_that_show = BitSet::new(took.len());
     took.iter().enumerate().filter(|x| !x.1.is_empty()).for_each(|x| _ = closures_that_show.insert(x.0));
     let closures_that_stay = goes_on::closures_that_go_on(b, &took);
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, followed: std::mem::take(&mut c.followed), knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), closures_that_show, closures_that_stay, parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), shown_by_closures: std::mem::take(&mut c.shown_by_closures), not_assumed }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, followed: std::mem::take(&mut c.followed), knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), closures_that_show, closures_that_stay, parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), shown_by_closures: std::mem::take(&mut c.shown_by_closures), not_assumed, boxes_that_end: std::mem::take(&mut c.boxes_that_end) }
 }

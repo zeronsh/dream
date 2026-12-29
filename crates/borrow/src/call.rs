@@ -361,7 +361,10 @@ impl<'a> Checker<'a> {
                         v = self.with_errors(v, err);
                     }
                     if *owned && !(v.is_none() && self.takes_no_memory(*c)) {
-                        let region = self.allocate(self.span(e));
+                        let mut region = self.allocate(self.span(e));
+                        if let Some(end) = self.end_of_a_box(e) {
+                            region = self.union(region, end);
+                        }
                         v.owned = self.union(v.owned, region);
                         if !self.shows_what_it_took[c.0 as usize].is_empty() {
                             v.deep = self.union(v.deep, region);
@@ -2841,7 +2844,8 @@ impl<'a> Checker<'a> {
         !self.runs.is_empty() && self.born_since(root, self.runs.len() - 1)
     }
     fn born_since(&self, root: u32, r: usize) -> bool {
-        self.s.state.born[root as usize] > self.runs[r].born
+        let born = self.s.state.born.get(root as usize).copied().or_else(|| self.roots_born.get(&root).copied());
+        born.is_none_or(|b| b > self.runs[r].born)
     }
     fn temp_in_run(&self, root: u32) -> bool {
         !self.runs.is_empty() && self.temp_since(root, self.runs.len() - 1)
