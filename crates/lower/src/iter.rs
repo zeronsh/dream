@@ -298,7 +298,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn run_generator(&mut self, k: u32, to: YieldTo) {
-        let Known::Iter { def, mut args, mut params, mut env, ours, lent, near, .. } = self.known[k as usize].clone() else { unreachable!() };
+        let Known::Iter { def, mut args, mut params, mut env, ours, lent, near, arena, .. } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         self.count_splice();
@@ -312,7 +312,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let lent_to_empty = lent.filter(|_| is_emptied && ours.is_none()).map(|n| (self.fr, self.env_push(env, n.service, n.ty, n.addr)));
         let ours = ours.filter(|_| !lends && lent.is_none() || !self.cx.info(def).plain).or(lent_to_empty);
         let given = ours.and_then(|of| self.keep_what_is_not_given(&mut params[0].0, of));
-        let brk = if ours.is_some() { self.b.join(0) } else { over };
+        let arena = arena.filter(|_| ours.is_none() && lent.is_none());
+        if let Some(of) = arena {
+            self.give_back_when_it_ends(&mut params[0].0, of);
+        }
+        let ends = ours.is_some() || arena.is_some();
+        let brk = if ends { self.b.join(0) } else { over };
         self.push_scope(Scope::Body { join: Some(brk), dst: None, lay: unit });
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
@@ -339,7 +344,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(caller);
         self.b.span = span;
         self.scopes.pop();
-        if ours.is_some() {
+        if ends {
             self.b.seal(brk);
             self.close_scopes(depth);
             self.b.goto(over, &[]);
@@ -352,7 +357,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn gives_what_is_ours(&mut self, iter: ExprId) -> bool {
         self.frees_here() && !self.is_seen_by_a_pointer(iter) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(iter))
     }
-    fn keep_what_is_not_given(&mut self, list: &mut Bind, of: (usize, u32)) -> Option<Var> {
+    fn stay_as_it_came(&mut self, list: &mut Bind) {
         list.place = if list.lay.ssa {
             Place::Val(self.read(list.place, list.lay))
         } else {
@@ -360,6 +365,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.put(t, list.place, list.lay);
             Place::Mem(t)
         };
+    }
+    fn give_back_when_it_ends(&mut self, list: &mut Bind, arena: EnvNode) {
+        self.stay_as_it_came(list);
+        let (frame, base) = (self.fr, self.b.base());
+        let env = self.env_push(self.frames[frame].env, arena.service, arena.ty, arena.addr);
+        self.push_scope(Scope::Defer { frame, env, action: Action::GiveBack(*list), base, exits: vec![] });
+    }
+    fn keep_what_is_not_given(&mut self, list: &mut Bind, of: (usize, u32)) -> Option<Var> {
+        self.stay_as_it_came(list);
         self.let_go_of_what_is_not_given(*list, of)
     }
     pub fn let_go_of_what_is_not_given(&mut self, list: Bind, (frame, env): (usize, u32)) -> Option<Var> {

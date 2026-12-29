@@ -100,6 +100,15 @@ fn one_or_other<T>(move a: Vec<T>, n: usize) -> Vec<T>
     o.into_iter().collect()
 }
 
+fn first_of<T>(move a: Vec<T>) -> usize {
+    var n = 0usize
+    for _ in a.into_iter() {
+        n += 1
+        if n == 1 { return n }
+    }
+    n
+}
+
 @noinline
 fn gathered<T>(move it: Iter<T>) -> Vec<T>
     needs Alloc
@@ -163,7 +172,16 @@ WAYS = {
     "in a box": ("let kept = Box.new(move a)", "kept.iter().map(|v| ITEM).collect()"),
     "swapped": ("var o: Vec<TYPE> = []\n    swap(mut o, mut a)", "o.into_iter().collect()"),
     "one by one": ("", "{ var o: Vec<TYPE> = []; for v in a.into_iter() { o.push(move v) }; move o }"),
+    "summed": ("", "{ var n = 0usize; for v in a.into_iter() { n += VALUE }; wrong += (n > 200 * COUNT) as usize; FRESH }"),
+    "left in the middle": ("", "{ for (k, v) in a.into_iter().enumerate() { if k * 2 >= COUNT { break }; wrong += (VALUE != k % 200) as usize }; FRESH }"),
+    "beside lists as long": ("", "{ var n = 0usize; for v in a.into_iter() { if n % 97 == 0 { let y = { FRESH }; wrong += (y.len != COUNT) as usize }; wrong += (VALUE != n % 200) as usize; n += 1 }; FRESH }"),
+    "to numbers and back": ("", "{ let n: Vec<usize> = a.into_iter().map(|v| VALUE).collect(); let y = { FRESH }; wrong += (y.len != n.len) as usize; n.into_iter().map(|k| MADE(k)).collect() }"),
+    "to pairs and back": ("", "{ let n: Vec<(TYPE, usize)> = a.into_iter().map(|v| (move v, 7usize)).collect(); let y = { FRESH }; wrong += (y.len != n.len) as usize; n.into_iter().map(|move p| p.0).collect() }"),
+    "one of them returns": ("", "{ let n = first_of(move a); wrong += (n != 1) as usize; FRESH }"),
+    "some by hand": ("var it = a.into_iter()", "{ var n = 0usize; if it.next() is Some(v) { n = VALUE + 1 }; for v in it { wrong += (VALUE != n % 200) as usize; n += 1 }; FRESH }"),
+    "zipped": ("", "{ let y = { FRESH }; a.into_iter().zip(y.into_iter()).map(|move p| p.0).collect() }"),
 }
+FRESH = "var o: Vec<TYPE> = Vec.with_capacity(COUNT); for k in 0..COUNT { o.push(MADE(k)) }; move o"
 USES = {
     "only read": "",
     "one more": "x.push(MADE(0))",
@@ -185,6 +203,7 @@ def body(i, case):
     before, take = WAYS[way]
 
     def said(text):
+        text = text.replace("FRESH", FRESH)
         text = re.sub(r"MADE\(((?:[^()]|\([^()]*\))*)\)", lambda m: made.format(k=m[1]), text)
         return text.replace("ITEM", "v.to_string()" if kind == "texts" else "v").replace("VALUE", value.format(v="v")).replace("TYPE", ty).replace("COUNT", f"{size}usize")
 

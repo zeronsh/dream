@@ -20,6 +20,27 @@ fn turn(n: usize, form: str) -> u64
 {
     var xs: Vec<u64> = []
     for i in 0..n { xs.push(i as u64) }
+    match form {
+        "looped" => {
+            var sum = 0u64
+            for x in xs.into_iter() { sum +%= x }
+            return sum
+        }
+        "left_early" => {
+            for x in xs.into_iter() { if x == 50 { return x } }
+            return 0
+        }
+        "summed" => return xs.into_iter().map(|x| x *% 3).sum()
+        "narrowed" => {
+            let ys: Vec<u32> = xs.into_iter().map(|x| x as u32).collect()
+            return ys[n - 1] as u64
+        }
+        "widened" => {
+            let ys: Vec<(u64, u64)> = xs.into_iter().map(|x| (x, x)).collect()
+            return ys[n - 1].1
+        }
+        _ => {}
+    }
     let ys: Vec<u64> = match form {
         "collected" => xs.into_iter().collect()
         "mapped" => xs.into_iter().map(|x| x *% 3).collect()

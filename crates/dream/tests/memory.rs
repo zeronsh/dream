@@ -63,7 +63,7 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
 
 #[test]
 fn a_list_collected_below_a_shared_arena_lies_where_the_one_it_came_from_lay() {
-    let forms = [("collected", "575850000"), ("mapped", "1727550000"), ("filtered", "383922000"), ("handed_on", "575850000"), ("in_a_function", "1727550000")];
+    let forms = [("collected", "575850000"), ("mapped", "1727550000"), ("filtered", "383922000"), ("handed_on", "575850000"), ("in_a_function", "1727550000"), ("looped", "575850000"), ("left_early", "2500000"), ("summed", "1727550000"), ("narrowed", "7425000"), ("widened", "7425000")];
     for mode in ["--debug", "--release"] {
         let program = built("collected_below_a_shared_arena", mode);
         par_for(forms.len(), 1, |i| {

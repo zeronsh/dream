@@ -942,7 +942,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if item.zero() || !self.current_alloc().is_some_and(|record| self.cx.is_arena(record)) {
             return None;
         }
-        let mut made_by = None;
+        let (mut made_by, mut taken) = (None, None);
         loop {
             let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
             if def != self.cx.lang.vec_into_iter && !self.cx.face(def).thins {
@@ -954,7 +954,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     if ours.is_some() || lent.is_some() {
                         return None;
                     }
-                    made_by = *arena;
+                    (made_by, taken) = (*arena, Some(k));
                     (params[0].0.place, params[0].0.lay)
                 }
                 _ => {
@@ -974,6 +974,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.claimed(fits);
                 }
                 let here = self.env_find(self.cx.alloc_service());
+                if let Some(Known::Iter { arena, .. }) = taken.map(|k| &mut self.known[k as usize]) {
+                    *arena = None;
+                }
                 if made_by.is_some_and(|by| by.ty == here.ty && by.addr == here.addr) {
                     return (v[0], v[2]);
                 }
