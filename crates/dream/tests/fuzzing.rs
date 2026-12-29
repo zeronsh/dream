@@ -119,6 +119,10 @@ test \"ends the program badly\"(x: u8) {
     if x == 78 { Proc.exit(1) }
 }
 
+test \"ends the program like a part of the search\"(x: u8) {
+    if x == 76 { Proc.exit(8) }
+}
+
 test \"goes too deep\"(x: u16) {
     if x > 60000 { expect deep(1 << 40) == 1 }
 }
@@ -133,9 +137,59 @@ fn a_case_that_ends_the_program_or_never_ends_is_told() {
     let dir = place("endings", "fine.dream");
     std::fs::write(dir.join("endings.dream"), ENDINGS).unwrap();
     let (said, passed) = ran(&dir, &["test", "--fuzz=2", "endings.dream"]);
-    assert!(!passed && said.contains("1 passed, 4 failed"), "{said}");
-    for wanted in ["@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1", "@case(60001)\npanic: stack overflow"] {
+    assert!(!passed && said.contains("1 passed, 5 failed"), "{said}");
+    for wanted in ["@case(76)\n  it ends the program, with status 8", "@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1", "@case(60001)\npanic: stack overflow"] {
         assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+}
+
+#[test]
+fn a_case_at_the_edge_of_the_stack_overflows_it_each_time() {
+    let text = "fn deep(n: u64) -> u64 { if n == 0 { 0 } else { deep(n - 1) + n % 7 } }\n\ntest \"deep\"(n: u16) { expect deep(n as u64 * 16) != 1 }\n";
+    for args in [&["test", "--fuzz=2", "edge.dream"][..], &["test", "edge.dream"]] {
+        let dir = place("edge", "fine.dream");
+        std::fs::write(dir.join("edge.dream"), text).unwrap();
+        let (said, passed) = ran(&dir, args);
+        assert!(!passed && said.contains(")\npanic: stack overflow") && said.contains("--replay="), "{said}");
+        let kept = saved(&dir).into_iter().find(|p| p.file_name().unwrap().to_string_lossy().starts_with("failed-")).unwrap();
+        for _ in 0..3 {
+            let (said, passed) = ran(&dir, &["test", &format!("--replay={}", kept.display()), "edge.dream"]);
+            assert!(!passed && said.contains(")\npanic: stack overflow"), "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_test_that_ends_the_program_is_told_with_its_status() {
+    let dir = place("status", "fine.dream");
+    let text = "test \"none\" { Proc.exit(0) }\n\ntest \"three\" {\n    Out.println(\"said\")\n    Proc.exit(3)\n}\n\ntest \"case\"(n: u8) {\n    if n == 7 { Proc.exit(8) }\n    expect n < 8\n}\n\ntest \"panics\" { panic(\"oh\") }\n\ntest \"fine\" { expect 1 + 1 == 2 }\n";
+    std::fs::write(dir.join("status.dream"), text.replace("test \"case\"", "@case(7)\n@case(5)\ntest \"case\"")).unwrap();
+    let (said, passed) = ran(&dir, &["test", "status.dream"]);
+    assert!(!passed && said.contains("1 passed, 4 failed"), "{said}");
+    for wanted in ["FAILED none\n  it ends the program, with status 0\n", "FAILED three\n  it ends the program, with status 3\n", "FAILED case\n  it ends the program, with status 8\n", "FAILED panics\npanic: oh at "] {
+        assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_test_that_a_signal_ends_says_so() {
+    let dir = place("signal", "fine.dream");
+    let text = "@trusted\n\nuse std.sys\n\ntest \"a\" { sys.linux(62, sys.linux(39, 0, 0, 0, 0, 0, 0) as usize, 9, 0, 0, 0, 0) }\n\ntest \"b\" { panic(\"oh\") }\n";
+    std::fs::write(dir.join("signal.dream"), text).unwrap();
+    let (said, passed) = ran(&dir, &["test", "signal.dream"]);
+    assert!(!passed && said.contains("FAILED a\n  signal 9 ends it\nFAILED b\npanic: oh"), "{said}");
+}
+
+#[test]
+fn a_run_of_a_simulated_world_that_ends_the_program_says_so() {
+    let dir = place("left", "fine.dream");
+    for status in [0, 7, 9] {
+        let text = format!("use std.sim\n\ntest \"a\" {{\n    sim.each_seed(1, |_| {{ Proc.exit({status}) }})\n}}\n");
+        std::fs::write(dir.join("left.dream"), text).unwrap();
+        let (said, passed) = ran(&dir, &["test", "left.dream"]);
+        let wanted = format!("seed 0 ended the program, with status {status}");
+        assert!(!passed && said.contains(&wanted) && said.contains("seed 0 of 1 fails"), "{said}");
     }
 }
 
@@ -156,7 +210,7 @@ fn a_program_for_windows_starts_itself_again_for_its_cases() {
     std::fs::write(dir.join("endings.dream"), ENDINGS.replace("deep(1 << 40)", "deep(1)")).unwrap();
     for (program, seconds, wanted) in [
         ("found", "10", &["0 passed, 2 failed", "@case(b\"DREAMBOX\\xef\\xbe\\xad\\xde\\xcb\\xd5\")", "@case(\"magic\", 77123)"][..]),
-        ("endings", "2", &["2 passed, 3 failed", "@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1"][..]),
+        ("endings", "2", &["2 passed, 4 failed", "@case(76)\n  it ends the program, with status 8", "@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1"][..]),
         ("worlds", "", &["0 passed, 1 failed", "seed 35 of 200 fails; `dream test --seed 35:1 ..` runs it again, with chance only in its first 1 decisions"][..]),
     ] {
         let file = format!("{program}.exe");

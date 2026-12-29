@@ -572,6 +572,7 @@ const MOST_TEST_WORKERS: usize = 64
 const POINTS_FILE: usize = 200
 const RESULTS_FILE: i32 = 201
 const MOST_TEST_OUTPUT: usize = 16384
+const HAS_NOT_ENDED: usize = usize.MAX
 
 @internal
 pub const NAME_WORD: usize = 223
@@ -586,20 +587,60 @@ fn new_log() -> usize {
     if file < 0 { 2 } else { file as usize }
 }
 
-fn show_output(file: usize, from: usize, to: usize, json: bool) {
+fn look_at_output(file: usize, from: usize, to: usize, look: fn([u8])) {
     if file == 2 || to <= from { return }
     let at = sys.map_file(file, to)
     if sys.failed(at) { return }
-    let shown = min(to - from, MOST_TEST_OUTPUT)
-    let bytes = slice_from_raw(int_to_ptr<u8>(at as usize + from), shown)
-    if json {
-        write_all(1, ",")
-        write_json("output", whole_text(bytes))
-    } else {
-        write_bytes(2, bytes)
-    }
-    if !json && shown < to - from { write_err("\n.. {to - from - shown} more bytes\n") }
+    look(slice_from_raw(int_to_ptr<u8>(at as usize + from), to - from))
     unmap_memory(at as usize, to)
+}
+
+fn show_output(file: usize, from: usize, to: usize, json: bool) {
+    look_at_output(file, from, to, |all| {
+        let bytes = all[..min(all.len, MOST_TEST_OUTPUT)]
+        if json {
+            write_all(1, ",")
+            write_json("output", whole_text(bytes))
+        } else {
+            write_bytes(2, bytes)
+            if bytes.len < all.len { write_err("\n.. {all.len - bytes.len} more bytes\n") }
+        }
+    })
+}
+
+@internal
+pub fn says_why(text: str) -> bool {
+    text.lines().any(|l| l.starts_with("panic: ") || l.starts_with("fatal: "))
+}
+
+@internal
+pub fn tell_its_end(file: i32, code: i32) {
+    if code & 127 != 0 {
+        write_all(file, "  signal {code & 127} ends it\n")
+    } else {
+        write_all(file, "  it ends the program, with status {code >> 8 & 255}\n")
+    }
+}
+
+fn end_unfinished_test(all: Tests, log: usize, code: i32) -> bool {
+    for i in 0..all.names.len {
+        let place = all.logs.add(i * 3)
+        let state = all.status.add(i).load()
+        let is_begun = state == TEST_RUNNING || state == TEST_FAILED
+        if !is_begun || place.load() != log || place.add(2).load() != HAS_NOT_ENDED { continue }
+        all.status.add(i).store(TEST_FAILED)
+        if log != 2 {
+            let from = place.add(1).load()
+            var is_told = false
+            look_at_output(log, from, end_of_file(log), |b| {
+                is_told = says_why(whole_text(b))
+            })
+            if !is_told { tell_its_end(log as i32, code) }
+        }
+        place.add(2).store(end_of_file(log))
+        return true
+    }
+    false
 }
 
 fn is_chosen(name: str, wanted: [str]) -> bool {
@@ -785,6 +826,7 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         let place = all.logs.add(i * 3)
         place.store(log)
         place.add(1).store(end_of_file(log))
+        place.add(2).store(HAS_NOT_ENDED)
         atomic_store(addr_of(at_work().place().now), i)
         this_test_is(status.address())
         thread_ptr().add(NAME_WORD).store(slice_ptr(all.names).add(i).address())
@@ -954,21 +996,11 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         for w in 0..workers {
             if children[w] != child { continue }
             children[w] = 0
+            let how = addr_of(code).load()
             if begins_anew(all) && all.arrived.add(w).load() == IS_AWAITED {
                 all.arrived.add(w).store(LOST)
-            } else if addr_of(code).load() == 0 {
+            } else if !end_unfinished_test(all, logs[w], how) && how == 0 {
                 break
-            }
-            let end = end_of_file(logs[w])
-            for i in 0..all.names.len {
-                let place = all.logs.add(i * 3)
-                let state = all.status.add(i).load()
-                let unfinished =
-                    state == TEST_RUNNING || state == TEST_FAILED && place.add(2).load() == 0
-                if unfinished && place.load() == logs[w] {
-                    all.status.add(i).store(TEST_FAILED)
-                    place.add(2).store(end)
-                }
             }
             if atomic_load(all.next) >= names.len { break }
             children[w] = start_worker(all, run, logs[w], section, w)

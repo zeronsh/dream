@@ -4,16 +4,16 @@ use std.memory.{lasting, lent}
 use std.alloc.Arena
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_or, atomic_publish,
-    atomic_store, call_code, cover_table, fn_addr, int_to_ptr, mul_wide, on_wasm, on_windows,
-    ptr_copy, ptr_eq_bytes, ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
-    thread_ptr, trap
+    atomic_store, black_box, call_code, cover_table, fn_addr, int_to_ptr, mul_wide, on_wasm,
+    on_windows, ptr_copy, ptr_eq_bytes, ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes,
+    str_from_bytes, thread_ptr, trap
 }
 use std.os.{IoError, OsFs}
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
 use std.rt.{
     wants_json, write_json, env_block, jobs_of_tests, exit, text_of_system, write_all, write_err,
-    this_test_is
+    this_test_is, says_why, tell_its_end
 }
 use std.sample.{Sample, write_text}
 use std.sys
@@ -42,6 +42,7 @@ const FOUND: i32 = 3
 const AGAIN: i32 = 9
 const DONE: i32 = 8
 const ENDED_BY_ITSELF: i32 = 1 << 16
+const ROOM_LEFT: usize = 65536
 const TURN_NANOS: u64 = 2_000_000_000
 const QUICK_CASES: usize = 200
 const QUICK_NANOS: u64 = 100_000_000
@@ -85,6 +86,8 @@ struct Job {
     nanos: u64 = 0
     len: usize = 0
     is_logged: bool = false
+    is_roomy: bool = false
+    ended: i32 = 0
 }
 
 const HUNTS: usize = 1
@@ -154,6 +157,12 @@ impl Shared {
         int_to_ptr<Board>(self.table)
     }
 
+    fn job(self, who: usize) -> ptr<Job>
+        ensures lasting(result, 1)
+    {
+        addr_of(self.board().place().jobs[who])
+    }
+
     fn new(bytes: usize) -> Shared {
         let head = round(BOARD_BYTES + round(coverage().len, 64) + 64 + SITES, 4096)
         let (at, section) = place_of_cases(bytes)
@@ -164,7 +173,8 @@ impl Shared {
     }
 
     fn room() -> usize {
-        let index = round(BOARD_BYTES + round(coverage().len, 64) + 64 + SITES, 4096) + seats() * SLOT_BYTES
+        let index =
+            round(BOARD_BYTES + round(coverage().len, 64) + 64 + SITES, 4096) + seats() * SLOT_BYTES
         if on_wasm() { index } else { index + MOST_ENTRIES * 64 + LOG_BYTES }
     }
 
@@ -536,7 +546,7 @@ impl Worker {
         self.looked = t
         if t >= self.until {
             self.note_done()
-            exit(DONE)
+            leave(self.shared, self.me, DONE)
         }
         if t - self.rung > 500_000_000 {
             sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
@@ -558,7 +568,7 @@ impl Worker {
                 if shows() { return }
                 trap()
             }
-            if !self.shared.board().peek().is_alone { exit(FOUND) }
+            if !self.shared.board().peek().is_alone { leave(self.shared, self.me, FOUND) }
             if shows() { return }
             write_err("  a case fails, found after {self.done} cases:\n")
             show_cases(self.shared, true)
@@ -1443,8 +1453,8 @@ fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, nanos: u64) -> nev
     loop {
         w.note_done()
         let t = now()
-        if t >= until || atomic_load(addr_of(board.place().stop)) != 0 { exit(DONE) }
-        if t - start > TURN_NANOS { exit(AGAIN) }
+        if t >= until || atomic_load(addr_of(board.place().stop)) != 0 { leave(shared, me, DONE) }
+        if t - start > TURN_NANOS { leave(shared, me, AGAIN) }
         let n = shared.count()
         var untold = NONE
         for k in 0..min(n, 64) {
@@ -1574,7 +1584,7 @@ struct Outcome {
 
 fn start_job(shared: Shared, who: usize, job: Job, enter: Entered, log: usize) -> isize {
     needs_memory(shared.slot(who).address(), SLOT_BYTES)
-    addr_of(shared.board().place().jobs[who]).store(job)
+    shared.job(who).store(job)
     if on_windows() {
         let section = shared.board().peek().section
         if section == 0 { return -1 }
@@ -1589,8 +1599,27 @@ fn start_job(shared: Shared, who: usize, job: Job, enter: Entered, log: usize) -
     child
 }
 
+fn leave(shared: Shared, who: usize, how: i32) -> never {
+    addr_of(shared.job(who).place().ended).store(how)
+    exit(how)
+}
+
 fn work(shared: Shared, who: usize, enter: Entered) -> never {
-    let job = addr_of(shared.board().place().jobs[who]).load()
+    let job = shared.job(who).load()
+    if job.is_roomy { work_on(shared, who, enter, job) }
+    with_less_stack(|| work_on(shared, who, enter, job))
+    exit(DONE)
+}
+
+@noinline
+fn with_less_stack(run: fn()) {
+    let room = [0u8; ROOM_LEFT]
+    _ = black_box(addr_of(room).address())
+    run()
+    _ = black_box(addr_of(room).address())
+}
+
+fn work_on(shared: Shared, who: usize, enter: Entered, job: Job) -> never {
     if job.is_logged { sys.become(2, 1) }
     if job.kind != PLAYS { silence() }
     if job.kind == HUNTS { hunt(shared, who, enter, job.seed, job.nanos) }
@@ -1602,7 +1631,7 @@ fn work(shared: Shared, who: usize, enter: Entered) -> never {
         sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
         w.play()
     }
-    exit(DONE)
+    leave(shared, who, DONE)
 }
 
 fn started(child: isize) -> isize {
@@ -1614,10 +1643,27 @@ fn took_too_long(code: i32) -> bool {
     code & 127 == SIGNAL_OF_ALARM || code & 127 == SIGNAL_OF_WORK
 }
 
-fn wait_for(child: isize) -> i32 {
+fn wait_for(shared: Shared, who: usize, child: isize) -> i32 {
     loop {
         let (ended, how) = wait_for_any([child], child as usize)
-        if ended != INTERRUPTED { return how }
+        if ended != INTERRUPTED { return outcome_of(shared, who, how) }
+    }
+}
+
+fn outcome_of(shared: Shared, who: usize, how: i32) -> i32 {
+    if how & 127 != 0 { return how }
+    let told = shared.job(who).peek().ended
+    if told == 0 || how >> 8 & 255 != told { return how | ENDED_BY_ITSELF }
+    if told == DONE { 0 } else { how }
+}
+
+fn tell_the_end(code: i32, text: str) {
+    if took_too_long(code) {
+        write_err("  it takes longer than {LONGEST_CASE} seconds\n")
+    } else if code == 0 {
+        write_err("  it does not fail each time\n")
+    } else if code & (127 | ENDED_BY_ITSELF) != 0 && !says_why(text) {
+        tell_its_end(2, code)
     }
 }
 
@@ -1630,8 +1676,7 @@ fn wait_for_any(children: [isize], which: usize) -> (isize, i32) {
     } else {
         sys.wait_for_child(which, addr_of_mut(mut how).address())
     }
-    if child < 0 { return (child, 0) }
-    (child, if how == 0 { ENDED_BY_ITSELF } else if how == DONE << 8 { 0 } else { how })
+    (child, if child < 0 { 0 } else { how })
 }
 
 fn what_it_says(file: usize, from: usize) -> u64 {
@@ -1658,12 +1703,19 @@ fn emptied(log: usize) -> usize {
     max(sys.end_of(log), 0) as usize
 }
 
-fn attempt(shared: Shared, enter: Entered, words: [u64], log: usize) -> Outcome {
+fn attempt(
+    shared: Shared,
+    enter: Entered,
+    words: [u64],
+    log: usize,
+    is_roomy: bool = false
+) -> Outcome {
     let from = if log == NONE { 0 } else { emptied(log) }
     needs_memory(shared.words(MOST_WORKERS), words.len * 8)
     ptr_copy(int_to_ptr<u64>(shared.words(MOST_WORKERS)), slice_ptr(words), words.len)
-    let job = Job { kind: PLAYS, len: words.len, is_logged: log != NONE }
-    let code = wait_for(started(start_job(shared, MOST_WORKERS, job, enter, log)))
+    let job = Job { kind: PLAYS, len: words.len, is_logged: log != NONE, is_roomy }
+    let code =
+        wait_for(shared, MOST_WORKERS, started(start_job(shared, MOST_WORKERS, job, enter, log)))
     let says = if log != NONE && code != 0 { what_it_says(log, from) } else { 0 }
     Outcome { code, says, from }
 }
@@ -1685,7 +1737,7 @@ impl Shrinking {
     {
         if self.attempts >= MOST_ATTEMPTS || now() > self.until { return false }
         self.attempts += 1
-        let got = attempt(self.shared, self.enter, next, self.log)
+        let got = attempt(self.shared, self.enter, next, self.log, true)
         if got.code != self.wanted.code || got.says != self.wanted.says { return false }
         let slot = self.shared.slot(MOST_WORKERS)
         let used = slot.peek().used
@@ -1997,14 +2049,14 @@ fn distill(shared: Shared, enter: Entered) -> never {
         w.play()
         if w.news() > 0 { addr_of(e.place().kept).store(1) }
     }
-    exit(DONE)
+    leave(shared, MOST_WORKERS + 1, DONE)
 }
 
 fn keep_corpus(shared: Shared, enter: Entered, folder: str) -> usize
     needs Alloc, Fs
 {
     let quiet = start_job(shared, MOST_WORKERS + 1, Job { kind: DISTILLS }, enter, NONE)
-    if quiet < 0 || wait_for(quiet) != 0 { return shared.count() }
+    if quiet < 0 || wait_for(shared, MOST_WORKERS + 1, quiet) != 0 { return shared.count() }
     var kept = 0usize
     var names: Set<String> = Set.new()
     var are_all_there = true
@@ -2048,14 +2100,12 @@ fn report(
     if wanted.code == 0 {
         let how = if took_too_long(code) {
             "it took longer than {LONGEST_CASE} seconds".to_string()
-        } else if code == ENDED_BY_ITSELF {
-            "it ended the program".to_string()
         } else if code & 127 != 0 {
             "signal {code & 127}".to_string()
-        } else if code >> 8 == FOUND {
+        } else if code & ENDED_BY_ITSELF == 0 {
             "`expect`".to_string()
         } else {
-            "exit status {code >> 8}".to_string()
+            "exit status {code >> 8 & 255}".to_string()
         }
         write_err("  a case failed ({how}), but not when it ran alone: the test keeps something between two cases, or something outside of it decides\n")
         save(folder, "failed-{hash_of_words(all):016x}", all)
@@ -2086,15 +2136,7 @@ fn report(
     show_cases(shared, false)
     let text = text_of(log, last.from)
     write_err(text)
-    if took_too_long(last.code) {
-        write_err("  it takes longer than {LONGEST_CASE} seconds\n")
-    } else if last.code == ENDED_BY_ITSELF {
-        write_err("  it ends the program, with status 0\n")
-    } else if last.code & 127 != 0 {
-        write_err("  signal {last.code & 127} ends it\n")
-    } else if last.code >> 8 != FOUND && text.lines().all(|l| l.starts_with("    @case(")) {
-        write_err("  it ends the program, with status {last.code >> 8}\n")
-    }
+    tell_the_end(last.code, text)
     if is_kept {
         write_err("  `dream test --replay={folder}/{file} ..` runs it again\n")
     }
@@ -2190,7 +2232,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
         slot.store(Tape { words: shared.words(0), room: TAPE_WORDS - 16, len: words.len })
         ptr_copy(int_to_ptr<u64>(shared.words(0)), slice_ptr(words), words.len)
         use_tape(slot.address())
-        enter_case(entered)
+        with_less_stack(|| enter_case(entered))
         use_tape(0)
         return
     }
@@ -2211,7 +2253,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
     let Some(seconds) = setting("DREAM_FUZZ=") else {
         let child = start_job(shared, 0, Job { kind: TRIES, seed }, entered, NONE)
         if child > 0 {
-            let code = wait_for(child)
+            let code = wait_for(shared, 0, child)
             if code != 0 { return report(shared, entered, 0, code, name, folder, false) }
         } else {
             addr_of(board.place().is_alone).store(true)
@@ -2250,6 +2292,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
         if child < 0 { break }
         let Some(w) = children.iter().position(|c| c == child) else { continue }
         children[w] = 0
+        let code = outcome_of(shared, w, code)
         if code == AGAIN << 8 && board.peek().stop == 0 {
             turn = turn *% 0x5851_f42d_4c95_7f2d +% 1
             children[w] = begin(w, turn)
