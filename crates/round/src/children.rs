@@ -1,11 +1,15 @@
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 pub struct Ended {
     pub how: Result<(), String>,
     pub worked: f64,
 }
+
+const MARK: &str = "DREAM_PART_OF_A_ROUND";
+const LOOKS_AT_ITS_WORK_EVERY: u32 = 30;
 
 static IS_ASKED_TO_STOP: AtomicBool = AtomicBool::new(false);
 
@@ -122,19 +126,57 @@ mod system {
     }
 }
 
+#[derive(PartialEq, Default)]
+struct Trace {
+    said: u64,
+    worked: Vec<(u32, u64)>,
+}
+
+#[cfg(target_os = "linux")]
+fn worked(mark: &str) -> Option<Vec<(u32, u64)>> {
+    let mark = format!("{MARK}={mark}");
+    let work_of = |process: u32| {
+        let all = std::fs::read(format!("/proc/{process}/environ")).ok()?;
+        let stat = all.split(|b| *b == 0).any(|e| e == mark.as_bytes()).then(|| std::fs::read_to_string(format!("/proc/{process}/stat")).ok())??;
+        Some((process, stat.rsplit(')').next()?.split_whitespace().skip(11).take(4).filter_map(|n| n.parse::<u64>().ok()).sum()))
+    };
+    let mut all: Vec<(u32, u64)> = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|e| work_of(e.file_name().to_str()?.parse().ok()?)).collect();
+    all.sort();
+    Some(all).filter(|a| !a.is_empty())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn worked(_: &str) -> Option<Vec<(u32, u64)>> {
+    None
+}
+
+pub struct Limits {
+    pub whole: Duration,
+    pub rest: Duration,
+}
+
 pub struct Running {
     child: Child,
     began: Instant,
-    limit: Duration,
-    is_late: bool,
+    limits: Limits,
+    log: PathBuf,
+    mark: String,
+    trace: Trace,
+    changed: Instant,
+    looked: Instant,
+    stopped: Option<String>,
 }
 
 impl Running {
-    pub fn start(mut command: Command, limit: Duration, is_behind: bool) -> std::io::Result<Running> {
+    pub fn start(mut command: Command, limits: Limits, log: &Path, is_behind: bool) -> std::io::Result<Running> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let mark = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        command.env(MARK, &mark);
         if is_behind {
             system::behind_others(&mut command);
         }
-        Ok(Running { child: starts_alone(&mut command)?, began: Instant::now(), limit, is_late: false })
+        let (child, now) = (starts_alone(&mut command)?, Instant::now());
+        Ok(Running { child, began: now, limits, log: log.to_owned(), mark, trace: Trace::default(), changed: now, looked: now, stopped: None })
     }
     pub fn stop(mut self) {
         end_with_its_own(&mut self.child);
@@ -142,16 +184,76 @@ impl Running {
     pub fn seconds(&self) -> f64 {
         self.began.elapsed().as_secs_f64()
     }
+    fn stands_still(&mut self) -> bool {
+        if self.looked.elapsed() < self.limits.rest / LOOKS_AT_ITS_WORK_EVERY {
+            return false;
+        }
+        self.looked = Instant::now();
+        let now = worked(&self.mark).map(|worked| Trace { said: std::fs::metadata(&self.log).map_or(0, |m| m.len()), worked });
+        match now {
+            Some(now) if now == self.trace => self.changed.elapsed() > self.limits.rest,
+            now => {
+                (self.trace, self.changed) = (now.unwrap_or_default(), self.looked);
+                false
+            }
+        }
+    }
     pub fn ended(&mut self) -> Option<Ended> {
-        if !self.is_late && self.began.elapsed() > self.limit {
-            self.is_late = true;
-            system::end(&mut self.child);
+        if self.stopped.is_none() {
+            self.stopped = if self.began.elapsed() > self.limits.whole {
+                Some(format!("was stopped after {} s", self.limits.whole.as_secs()))
+            } else if self.stands_still() {
+                Some(format!("was stopped: for {} s nothing of it worked and it said nothing", self.limits.rest.as_secs()))
+            } else {
+                None
+            };
+            if self.stopped.is_some() {
+                system::end(&mut self.child);
+            }
         }
         let mut ended = system::ended(&mut self.child)?;
         system::end(&mut self.child);
-        if self.is_late {
-            ended.how = Err(format!("was stopped after {} s", self.limit.as_secs()));
+        if let Some(why) = self.stopped.take() {
+            ended.how = Err(why);
         }
         Some(ended)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn how_it_ends(name: &str, does: &str) -> Result<(), String> {
+        let log = std::env::temp_dir().join(format!("dream-round-{name}-{}", std::process::id()));
+        let file = std::fs::File::create(&log).unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", does]).stdin(std::process::Stdio::null()).stdout(file);
+        let limits = Limits { whole: Duration::from_secs(60), rest: Duration::from_secs(2) };
+        let mut running = Running::start(command, limits, &log, false).unwrap();
+        let ended = std::iter::repeat_with(|| (std::thread::sleep(Duration::from_millis(10)), running.ended()).1).find_map(|e| e).unwrap();
+        std::fs::remove_file(log).unwrap();
+        ended.how
+    }
+
+    #[test]
+    fn a_part_is_stopped_when_nothing_of_it_works_and_never_while_something_does() {
+        let works = "k=0; until [ $(($(date +%s) - began)) -ge 5 ]; do k=$((k + 1)); done";
+        let cases = [
+            ("waits", "exec sleep 50".to_owned(), false),
+            ("waits_for_a_child", "sleep 50; true".to_owned(), false),
+            ("works", format!("began=$(date +%s); {works}"), true),
+            ("speaks", "for i in 1 2 3 4 5; do sleep 1; echo $i; done".to_owned(), true),
+            ("works_elsewhere", format!("began=$(date +%s); export began; setsid sh -c '{works}' & sleep 5.5"), true),
+        ];
+        std::thread::scope(|threads| {
+            for (name, does, is_right) in &cases {
+                threads.spawn(move || {
+                    let how = how_it_ends(name, does);
+                    let stood_still = Err("was stopped: for 2 s nothing of it worked and it said nothing".to_owned());
+                    assert_eq!(how, if *is_right { Ok(()) } else { stood_still }, "{name}");
+                });
+            }
+        });
     }
 }

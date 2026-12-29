@@ -1,4 +1,4 @@
-use crate::children::{Running, is_asked_to_stop};
+use crate::children::{Limits, Running, is_asked_to_stop};
 use crate::cores::{self, Cores};
 use crate::parts::{Part, STOPPED};
 use crate::times::{Times, Took};
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 const SHARES_OF_A_ROUND: f64 = 4.0;
 const MOST_CORES_OF_A_PART: usize = 8;
 const LEAST_LIMIT: f64 = 900.0;
+const LONGEST_REST: Duration = Duration::from_secs(900);
 const LIMIT_OF_UNKNOWN: f64 = 3600.0;
 const NEED_CORES: [(&str, usize); 2] = [("dream.fuzzing", 2), ("dream.under_wine", 4)];
 const TIMES_AS_LONG: f64 = 5.0;
@@ -129,14 +130,14 @@ struct Seat {
 }
 
 impl Round<'_> {
-    fn limit(&self, part: &Part) -> Duration {
+    fn limits(&self, part: &Part) -> Limits {
         let known = self.times.parts.get(&part.name).map_or(LIMIT_OF_UNKNOWN, |t| (t.worked.max(t.lasted) * TIMES_AS_LONG).max(LEAST_LIMIT));
-        Duration::from_secs_f64(self.limit.unwrap_or(known))
+        Limits { whole: Duration::from_secs_f64(self.limit.unwrap_or(known)), rest: LONGEST_REST }
     }
 
     fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str, is_behind: bool) -> Result<Seat, String> {
         let log = self.logs.join(format!("{}{suffix}", part.name.replace(['/', ':', '<', '>'], "_")));
-        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part), is_behind));
+        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limits(&part), &log, is_behind));
         let running = running.map_err(|e| format!("{} does not start: {e}", part.name))?;
         let tests = only.unwrap_or_else(|| part.tests.iter().cloned().collect());
         Ok(Seat { part, tests, cores, running, log })
@@ -220,7 +221,8 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
     let (missing, ignored, tests) = read(&said, &seat.tests);
     let how = if how.is_ok() && !missing.is_empty() { Err(format!("ended without {} of its tests", missing.len())) } else { how };
     let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
-    let reasons = red.iter().map(|t: &String| (t.clone(), reason(&said, t))).collect();
+    let was_running = |t: &String| said.contains(&format!("test {t} has been running for over ")).then(|| "\n    it was running".to_owned());
+    let reasons = red.iter().map(|t: &String| (t.clone(), Some(reason(&said, t)).filter(|r| !r.is_empty()).or_else(|| was_running(t)).unwrap_or_default())).collect();
     let (skipped, for_others) = (left_out(&said), for_others(&said));
     Done { part: seat.part.clone(), how, took, red, reasons, ignored, skipped, for_others, tests, log: seat.log.clone() }
 }
