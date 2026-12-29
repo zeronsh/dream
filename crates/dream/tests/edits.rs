@@ -778,7 +778,7 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
             let incremental = || {
                 let compiler = || {
                     let mut compiler = compiler();
-                    compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+                    compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
                     match seed % 4 {
                         1 => _ = compiler.env("DREAM_REFRESH", "always"),
                         3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
@@ -3005,7 +3005,15 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 56] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 58] = [(
+    "a function that got a callback in a struct keeps it from now on, and the text that it shows is given a name by whoever calls it",
+    "use std.alloc.Heap\n\nstruct Kept { f: Vec<move fn() -> usize needs Out> }\nstruct Runs { f: move fn() -> usize needs Out }\n\nimpl Kept {\n    fn keep_runs(mut self, move r: Runs)\n        needs Alloc\n    {\n    }\n}\n\nfn text(t: str) -> usize\n    needs Out\n{\n    Out.println(\"|{t}\");\n    t.len\n}\n\nfn start(mut c: Kept, s: str)\n    needs Alloc\n{\n    for _ in 0..3 {\n        let w: str = \"{s} struct\"\n        c.keep_runs(move Runs { f: move || text(w) })\n    }\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var k = Kept { f: [] }\n    start(mut k, \"abc and more\")\n    let z: [String] = [\"zzzzzzzzzzzzzzzzz {3}\".to_string(), \"yyyyyyyyyyyyyyyyy {3}\".to_string()]\n    for i in 0..k.f.len { _ = (k.f[i])() }\n    Out.println(z[0])\n}\n",
+    "use std.alloc.Heap\n\nstruct Kept { f: Vec<move fn() -> usize needs Out> }\nstruct Runs { f: move fn() -> usize needs Out }\n\nimpl Kept {\n    fn keep_runs(mut self, move r: Runs)\n        needs Alloc\n    {\n        self.f.push(move r.f)\n    }\n}\n\nfn text(t: str) -> usize\n    needs Out\n{\n    Out.println(\"|{t}\");\n    t.len\n}\n\nfn start(mut c: Kept, s: str)\n    needs Alloc\n{\n    for _ in 0..3 {\n        let w: str = \"{s} struct\"\n        c.keep_runs(move Runs { f: move || text(w) })\n    }\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var k = Kept { f: [] }\n    start(mut k, \"abc and more\")\n    let z: [String] = [\"zzzzzzzzzzzzzzzzz {3}\".to_string(), \"yyyyyyyyyyyyyyyyy {3}\".to_string()]\n    for i in 0..k.f.len { _ = (k.f[i])() }\n    Out.println(z[0])\n}\n",
+), (
+    "a function that got a callback in a struct keeps it from now on, and the text that it shows stands in a list",
+    "use std.alloc.Heap\n\nstruct Kept { f: Vec<move fn() -> usize needs Out> }\nstruct Runs { f: move fn() -> usize needs Out }\n\nimpl Kept {\n    fn keep_runs(mut self, move r: Runs)\n        needs Alloc\n    {\n    }\n}\n\nfn text(t: str) -> usize\n    needs Out\n{\n    Out.println(\"|{t}\");\n    t.len\n}\n\nfn start(mut c: Kept, s: str)\n    needs Alloc\n{\n    for v in [\"{s} struct\"] { c.keep_runs(move Runs { f: move || text(v) }) }\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var k = Kept { f: [] }\n    start(mut k, \"abc and more\")\n    let z: [String] = [\"zzzzzzzzzzzzzzzzz {3}\".to_string(), \"yyyyyyyyyyyyyyyyy {3}\".to_string()]\n    for i in 0..k.f.len { _ = (k.f[i])() }\n    Out.println(z[0])\n}\n",
+    "use std.alloc.Heap\n\nstruct Kept { f: Vec<move fn() -> usize needs Out> }\nstruct Runs { f: move fn() -> usize needs Out }\n\nimpl Kept {\n    fn keep_runs(mut self, move r: Runs)\n        needs Alloc\n    {\n        self.f.push(move r.f)\n    }\n}\n\nfn text(t: str) -> usize\n    needs Out\n{\n    Out.println(\"|{t}\");\n    t.len\n}\n\nfn start(mut c: Kept, s: str)\n    needs Alloc\n{\n    for v in [\"{s} struct\"] { c.keep_runs(move Runs { f: move || text(v) }) }\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var k = Kept { f: [] }\n    start(mut k, \"abc and more\")\n    let z: [String] = [\"zzzzzzzzzzzzzzzzz {3}\".to_string(), \"yyyyyyyyyyyyyyyyy {3}\".to_string()]\n    for i in 0..k.f.len { _ = (k.f[i])() }\n    Out.println(z[0])\n}\n",
+), (
     "a type is an error only for a function that is left out for the errors around it",
     "fn many<T>(move one: Maker<T>) -> Maker<Vec<T>>\n{\n    Maker { run: move |n: usize| {\n        var out: Vec<T> = []\n        move out\n    } }\n}\nfn longer(move one: Maker<String>) -> Maker<String>\n{\n    Maker { run: move |n: usize| {\n    } }\n}\nstruct Miss { at: usize }\nstruct Maker<T> { run: move fn(usize) -> T needs Alloc fails Miss }\n",
     "fn many<T>(move one: Maker<T>) -> Maker<Vec<T>>\n{\n    Maker { run: move |n: usize| {\n        var out: Vec<T> = []\n        move out\n    } }\n}\nfn longer(move one: Maker<String>) -> Maker<String>\n    fn more(self) -> u32 { 1 }\n{\n    Maker { run: move |n: usize| {\n    } }\n}\nstruct Miss { at: usize }\nstruct Maker<T> { run: move fn(usize) -> T needs Alloc fails Miss }\n",
@@ -3417,7 +3425,7 @@ fn edits_that_once_differed_equal_clean_builds() {
             build(&root, how, "--cache=store", "program");
             save(&root, &after);
             let mut compiler = command(&COMPILER, &root, &[]);
-            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
             let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build_with(compiler, &root, how, "--cache=store", "program"));
             assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }

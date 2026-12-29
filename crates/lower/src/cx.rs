@@ -2,6 +2,7 @@ use crate::abi::{self, FnAbi};
 use crate::fx::Provider;
 use crate::made::Within;
 use crate::layout::*;
+use crate::scan::Scanned;
 use crate::shape::Captured;
 use dream_borrow::Answers;
 use dream_base::hash::StableHasher;
@@ -172,8 +173,8 @@ pub struct Shared {
     changing_handlers: BitSet,
     pub(crate) companions: BitSet,
     pub(crate) laws: crate::laws::Known,
-    pub(crate) infos: dream_base::Slots<crate::scan::Info>,
-    pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
+    pub(crate) infos: dream_base::Slots<crate::scan::Scanned>,
+    pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Scanned>,
     pub(crate) askers: [Askers; 2],
     pub(crate) shapes: [dream_base::Slots<crate::shape::Shapes>; 2],
     pub(crate) hands: OnceLock<crate::hands::Hands>,
@@ -189,7 +190,7 @@ pub(crate) struct Askers {
     after: Vec<(DefId, DefId)>,
 }
 impl Askers {
-    fn of(summaries: &dream_base::Slots<crate::scan::Info>) -> Askers {
+    fn of(summaries: &dream_base::Slots<crate::scan::Scanned>) -> Askers {
         let mut found = Askers::default();
         for (d, x) in summaries.iter().map(|(i, x)| (DefId(i as u32), x)) {
             found.what_runs.extend(x.asks_what_runs.then_some(d));
@@ -794,7 +795,8 @@ impl<'a> Cx<'a> {
             return known;
         }
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
-        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p, self.bodies)), &|| self.noticed(d), &|asked| self.texts_that_end_with(d, asked), &self.lang, self.target_of(d), self.opts.card, d)).0)
+        let hands = || self.shared.hands.get_or_init(|| separately(|| crate::hands::Hands::of_program(self.p, self.bodies)).0);
+        infos.get_or_init(d.0 as usize, || Scanned::of(d, || crate::scan::scan(self.p, self.bodies, &hands, &|| self.noticed(d), &|asked| self.texts_that_end_with(d, asked), &self.lang, self.target_of(d), self.opts.card, d)))
     }
     pub(crate) fn runs_while_compiling(&self, d: DefId) -> bool {
         self.is_child && (d.is_none() || self.always_runs_while_compiling(d))

@@ -2,7 +2,7 @@ use crate::Opts;
 use crate::begun::{calls_of_a_name, closures_that_may_not_run, with_a_closure_around, with_marks};
 use crate::scan::{children, only_states, root_local, runs, strip};
 use dream_base::{BitSet, Hash128, List, Slots};
-use dream_thir::reads::{Reads, replay, separately};
+use dream_thir::reads::{Reads, of_others, replay, separately};
 use dream_thir::*;
 use std::sync::OnceLock;
 
@@ -20,9 +20,9 @@ impl<'a> Lean<'a> {
         Lean { p, whole, relies: opts.contracts && !opts.tests, keeps_all: opts.check_facts, made: Slots::new(p.defs.len()), borrow: OnceLock::new() }
     }
     fn made_of(&self, d: DefId, whole: &Body) -> (Option<Box<Body>>, Reads) {
-        let lean = separately(|| self.lean(d, whole)).0;
+        let (lean, of_contracts) = of_others(d, || self.lean(d, whole));
         if whole.closures.is_empty() || self.p.fns.get(&d).is_some_and(|s| s.flavor == FnFlavor::Ghost) {
-            return (lean, Reads::default());
+            return (lean, of_contracts);
         }
         let is_owned = |t: Ty| !dream_sema::resolve::is_copy(self.p, t);
         let may_leave_unrun = |callee, i| self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.whole)).may_leave_unrun(callee, i);
@@ -35,6 +35,7 @@ impl<'a> Lean<'a> {
                 b
             });
             let found = closures_that_may_not_run(around.as_deref().unwrap_or(b), &is_owned, &may_leave_unrun);
+            replay(&of_contracts);
             (around, found)
         });
         let lean = around.or(lean);

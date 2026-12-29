@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 const PARTS: usize = 32;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Question {
     Ways(Asked, Code),
     Habits(DefId),
@@ -89,6 +89,9 @@ impl Notes {
         let (answer, reads) = n.known.get_or_insert(new);
         (answer.clone(), (!reads.is_empty()).then(|| Read::note(n.number)))
     }
+    fn answers(&self) -> Vec<(Asking, Answer)> {
+        self.parts.iter().flat_map(|part| part.lock().unwrap().iter().filter_map(|(of, n)| Some((*of, n.known.as_ref()?.0.clone()))).collect::<Vec<_>>()).collect()
+    }
     pub fn each(&self, mut see: impl FnMut(&[Read], Asking)) {
         for part in &self.parts {
             part.lock().unwrap().iter().for_each(|(of, n)| n.known.iter().for_each(|k| see(&k.1, *of)));
@@ -101,7 +104,34 @@ impl Notes {
     }
 }
 
+impl Question {
+    fn about(self) -> Option<DefId> {
+        match self {
+            Question::Ways(_, (d, _)) | Question::Does(_, (d, _)) | Question::Habits(d) | Question::CleansUp(d) | Question::LetGo(d) => Some(d),
+            Question::ModulesOf(d) | Question::IsTidy(d, _) | Question::LetsGo(d, _) | Question::WhatItDrops(d) | Question::Drops(d, ..) | Question::ComesBack(d, _) | Question::Beside(d) => Some(d),
+            Question::SomeKeep | Question::SomeMakeByHand | Question::WhoKeeps => None,
+        }
+    }
+}
+
 impl Cx<'_> {
+    pub(crate) fn compare_what_is_kept(&self) {
+        if std::env::var_os("DREAM_COMPARES_ANSWERS").is_none() {
+            return;
+        }
+        let fresh = Cx::new(self.p, self.bodies, self.sources, self.opts);
+        let is_there = |d: DefId| d.is_some() && self.p.has_body(d);
+        for (d, old) in self.shared.infos.iter().map(|(d, old)| (DefId(d as u32), old)).filter(|x| is_there(x.0)) {
+            let new = fresh.scanned(d);
+            assert!(**old == *new, "an edit changed what is known of `{}`, and it was not looked at again\nkept: {:?}\nnow: {new:?}", self.p.path(d), **old);
+        }
+        let old_code = Old::default();
+        for ((_, q), old) in self.shared.notes.answers().into_iter().filter(|((while_compiling, q), _)| !while_compiling && q.about().is_none_or(is_there)) {
+            if self.can_be_asked(q, &old_code) {
+                assert!(fresh.ask(q) == old, "an edit changed an answer, and it was not asked again: {q:?} about `{}`", q.about().map_or(String::new(), |d| self.p.path(d)));
+            }
+        }
+    }
     fn ask(&self, q: Question) -> Answer {
         let of = (self.is_child(), q);
         self.shared.notes.answer(&of).unwrap_or_else(|| match q {

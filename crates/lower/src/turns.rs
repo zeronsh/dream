@@ -144,7 +144,7 @@ pub struct Turns<'a> {
 
 pub(crate) type Code = (DefId, Option<u32>);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub(crate) enum Asked {
     #[default]
     Waits,

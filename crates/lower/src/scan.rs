@@ -4,6 +4,7 @@ use dream_base::{BitSet, Bits, FxHashMap, FxHashSet, Seldom};
 use dream_borrow::{EndsWith, Noticed};
 use dream_obj::Target;
 pub use dream_thir::order::{children, stmt_children};
+use dream_thir::reads::{Reads, of_others};
 use dream_thir::*;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -89,10 +90,27 @@ pub struct Info {
     pub rests: Seldom<BitSet>,
     pub asked: Seldom<Vec<DefId>>,
     pub only_lent: Option<Box<BitSet>>,
-    pub asks_for_texts: bool,
     pub asks_for_the_target: bool,
     pub asks_what_runs: bool,
     pub face: Face,
+}
+
+pub struct Scanned {
+    info: Info,
+    pub reads: Reads,
+}
+impl Scanned {
+    pub fn of(d: DefId, scan: impl FnOnce() -> Info) -> Scanned {
+        let (info, reads) = of_others(d, scan);
+        Scanned { info, reads }
+    }
+}
+impl std::ops::Deref for Scanned {
+    type Target = Info;
+    #[inline]
+    fn deref(&self) -> &Info {
+        &self.info
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -823,7 +841,6 @@ impl Scan<'_> {
         if asked.is_empty() {
             return;
         }
-        self.info.asks_for_texts = true;
         for with in texts(&asked) {
             let l = match with {
                 EndsWith::Name(l) => l,

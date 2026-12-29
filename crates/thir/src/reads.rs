@@ -119,6 +119,13 @@ pub fn separately<T>(f: impl FnOnce() -> T) -> (T, Reads) {
     out
 }
 
+pub fn of_others<T>(d: DefId, f: impl FnOnce() -> T) -> (T, Reads) {
+    let (out, reads) = separately(f);
+    let is_its_own = |r: &Read| [Read::body(d), Read::summary(d), Read::closures(d)].contains(r);
+    let reads = if reads.iter().any(is_its_own) { reads.iter().copied().filter(|r| !is_its_own(r)).collect() } else { reads };
+    (out, reads)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

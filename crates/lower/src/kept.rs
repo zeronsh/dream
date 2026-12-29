@@ -6,6 +6,7 @@ use crate::notes::Asking;
 use crate::entry::{self, Compiled};
 use crate::behind::Pairs;
 use crate::crossing;
+use crate::scan::Scanned;
 use crate::shape::Shapes;
 use crate::{Lowered, Opts, Warnings, in_order, run_all, run_queue, warnings_of};
 use dream_obj::Target;
@@ -14,7 +15,7 @@ use dream_base::alloc::with_room;
 use dream_base::par::par_map;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
-use dream_thir::reads::{Read, Reads, What};
+use dream_thir::reads::{Read, Reads, What, replay, separately};
 use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
 
@@ -83,6 +84,7 @@ enum Dependent {
     Shapes(DefId),
     Constant(ConstKey),
     Note(Asking),
+    Summary(DefId, bool),
 }
 
 pub(crate) struct Numbering {
@@ -99,6 +101,9 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
         shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
     }
     shared.notes.each(|reads, of| add(reads, Dependent::Note(of)));
+    for (summaries, while_compiling) in [(&shared.infos, false), (&shared.infos_while_compiling, true)] {
+        summaries.iter().for_each(|(d, s)| add(&s.reads, Dependent::Summary(DefId(d as u32), while_compiling)));
+    }
     shared.shapes.iter().flat_map(|s| s.iter()).for_each(|(d, s)| add(&s.reads, Dependent::Shapes(DefId(d as u32))));
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
     t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(&b.1, Dependent::Boxed(*ty)));
@@ -126,19 +131,30 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
         _ => vec![],
     };
     let hands = &shared.hands;
-    let hands = || hands.get_or_init(|| Hands::of_program(p, bodies));
+    let hands = || hands.get_or_init(|| separately(|| Hands::of_program(p, bodies)).0);
     let known = &shared.noticed;
-    let noticed = |d: DefId| known.of(d).map_or_else(|| Arc::new(dream_borrow::Borrow::with(p, bodies).noticed(d)), |(n, _)| n.clone());
-    for (summaries, askers, target) in [(&mut shared.infos, &shared.askers[0], target), (&mut shared.infos_while_compiling, &shared.askers[1], Target::for_comptime(target.is_narrow()))] {
+    let noticed = |d: DefId| match known.of(d) {
+        Some((n, reads)) => {
+            replay(reads);
+            n.clone()
+        }
+        None => Arc::new(dream_borrow::Borrow::with(p, bodies).noticed(d)),
+    };
+    for (summaries, askers, target, while_compiling) in [(&mut shared.infos, &shared.askers[0], target, false), (&mut shared.infos_while_compiling, &shared.askers[1], Target::for_comptime(target.is_narrow()), true)] {
         let by_hand = askers.after(&asked);
         let asks_what_runs = askers.what_runs().iter().copied();
-        let is_checked_again = |x: &crate::scan::Info| !x.asks_what_runs && (x.only_lent.is_some() || x.asks_for_texts);
-        let checked_again = known.functions().filter(|d| summaries.get(d.0 as usize).is_some_and(is_checked_again)).chain(asks_what_runs).filter(|d| !by_hand.contains(d));
-        let asking: Vec<Read> = checked_again.chain(by_hand.iter().copied()).map(Read::body).filter(|r| !changed.contains(r)).collect();
+        let rests_on_what_changed = on(dependents, changed).filter_map(|x| if let Dependent::Summary(d, w) = x { (w == while_compiling).then_some(d) } else { None });
+        let mut asking: Vec<Read> = rests_on_what_changed.chain(asks_what_runs).chain(by_hand).map(Read::body).filter(|r| !changed.contains(r)).collect();
+        asking.sort_unstable();
+        asking.dedup();
         let work: Vec<(&Read, DefId)> = changed.iter().chain(&asking).filter_map(|r| if let What::Body(d) = r.what() { summaries.get(d.0 as usize).map(|_| (r, d)) } else { None }).collect();
-        let news = par_map(work.len(), 8, |i| crate::scan::scan(p, bodies, &hands, &|| noticed(work[i].1), &|asked| dream_borrow::Borrow::with(p, bodies).texts_that_end_with(work[i].1, asked), lang, target, false, work[i].1));
+        let news = par_map(work.len(), 8, |i| Scanned::of(work[i].1, || crate::scan::scan(p, bodies, &hands, &|| noticed(work[i].1), &|asked| dream_borrow::Borrow::with(p, bodies).texts_that_end_with(work[i].1, asked), lang, target, false, work[i].1)));
         for ((r, d), new) in work.into_iter().zip(news) {
-            let Some(old) = summaries.get(d.0 as usize).filter(|old| **old != new) else { continue };
+            let Some(old) = summaries.get(d.0 as usize) else { continue };
+            if **old == *new {
+                summaries.replace(d.0 as usize, new);
+                continue;
+            }
             if old.face != new.face {
                 all.push(Read::summary(d));
             }
@@ -209,7 +225,7 @@ fn with_news(cx: &Cx, dependents: &[(Read, Dependent)], mut changed: Vec<Read>) 
 
 fn forget(cx: &Cx, d: Dependent) {
     match d {
-        Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) | Dependent::Shapes(_) => {}
+        Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) | Dependent::Shapes(_) | Dependent::Summary(..) => {}
         Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
@@ -685,6 +701,7 @@ impl Kept {
                 work.extend_from_slice(&made.get(f)?.uses);
             }
         }
+        cx.compare_what_is_kept();
         if !crossing::is_looked_at(&cx, before) || *cx.outgrown.get_mut() || !cx.diags.get_mut().unwrap().is_empty() {
             return None;
         }
