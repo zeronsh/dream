@@ -341,8 +341,9 @@ fn base(form: Form) -> u64 {
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let base = base(p.target.form);
     let is_library = p.target.form == Form::Library;
-    let plan = plan(p, pieces, &options, |_| Home::Readonly)?;
+    let mut plan = plan(p, pieces, &options, |_| Home::Readonly)?;
     no_sections(p, &plan)?;
+    plan.text.keep_in_pages(p, pieces, &options, 0);
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &live.externs)?;
     let exports = ExportTable::new(p, &plan);

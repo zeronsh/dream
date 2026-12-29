@@ -184,8 +184,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let has_own_threads = start::runs_when_loaded(p.target).is_none();
     let note = note(p.target.os);
     let base = if lies_anywhere { 0 } else { BASE_ADDRESS };
-    let plan = plan(p, pieces, &options, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
-    let Plan { live, ref text, readonly_size, .. } = plan;
+    let mut plan = plan(p, pieces, &options, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
+    let Plan { live, readonly_size, .. } = plan;
     no_sections(p, &plan)?;
     let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
@@ -207,12 +207,14 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
             placed_tables.push(*file.sections.last().expect("it was just added"));
         }
     }
-    let readonly_align = if text.rodata_size == 0 && !live.globals.iter().any(|g| p.module.globals[*g].align_log2 > 3) { 8 } else { alignment };
+    let readonly_align = if plan.text.rodata_size == 0 && !live.globals.iter().any(|g| p.module.globals[*g].align_log2 > 3) { 8 } else { alignment };
     let readonly_address = base + file.next.next_multiple_of(readonly_align);
     let readonly_offset = file.add(Section { name: ".rodata", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: readonly_address, size: readonly_size, align: readonly_align, ..Default::default() });
     let text_align = text_alignment(live, pieces);
     let text_offset = file.next.next_multiple_of(1 << text_align);
     let text_address = next_segment(machine.largest_page, readonly_address + readonly_size, text_offset);
+    plan.text.keep_in_pages(p, pieces, &options, text_address);
+    let text = &plan.text;
     let text_section = file.sections.len() as u16;
     file.add(Section { name: ".text", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address: text_address, size: text.size, align: 1 << text_align, ..Default::default() });
     let mut text_end = text_address + text.size;

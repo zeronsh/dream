@@ -1,4 +1,5 @@
-use crate::pieces::{Pieces, code_of};
+use crate::pages::{Piece, arranged};
+use crate::pieces::{Pieces, Shape, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE};
 use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, endings, macho, pe, relax, stack_needs};
 use dream_base::par::par_for;
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub const ADDRESS_LIMIT: u64 = 1 << 31;
 const CHUNK_BYTES: usize = 96 << 10;
 const NOWHERE: u32 = u32::MAX;
+const NEAR_FUNCTIONS: usize = 8;
 const GAP_FILL: [u8; 4] = [0xcc, 0, 0, 0];
 const INSTRUCTION_ALIGNMENT: [u64; 4] = [1, 4, 1, 2];
 const LARGEST_ALIGNMENT_LOG2: u8 = 12;
@@ -113,18 +115,9 @@ pub struct Text {
 fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &[FuncId]) -> Text {
     let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::size(p.target, options) as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
     let mut pools: FxHashMap<(&[u8], u32), u32> = FxHashMap::default();
-    let mut chunk_start = 0;
-    let mut chunk_bytes = 0;
-    let mut sizes = Sizes::default();
-    t.sizes.push(sizes);
-    for (i, &function) in order.iter().enumerate() {
+    for &function in order {
         let shape = pieces.shape(function);
-        let align = match shape.align_log2 {
-            0 if shape.cold => INSTRUCTION_ALIGNMENT[p.target.arch as usize],
-            0 => 16,
-            a => 1u64 << a,
-        };
-        let offset = t.size.next_multiple_of(align);
+        let offset = t.size.next_multiple_of(alignment_of(p, shape));
         t.size = offset + shape.code as u64;
         let mut owns_rodata = false;
         let rodata = if shape.rodata == 0 {
@@ -140,16 +133,59 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &
         };
         t.functions.push(Placed { function, offset: offset as u32, rodata, owns_rodata, name: t.names_size });
         t.names_size += shape.name + 1;
-        sizes = sizes.after(Sizes { traps: if p.has_reports() { shape.traps as usize } else { 0 }, lines: shape.lines as usize, frames: shape.frame as usize });
-        chunk_bytes += shape.code as usize + shape.rodata as usize;
-        if chunk_bytes >= CHUNK_BYTES || i + 1 == order.len() {
-            t.chunks.push(chunk_start..i + 1);
-            t.sizes.push(sizes);
-            chunk_start = i + 1;
-            chunk_bytes = 0;
+    }
+    t.divide(p, pieces);
+    t
+}
+
+fn alignment_of(p: &Program<'_>, shape: Shape) -> u64 {
+    match shape.align_log2 {
+        0 if shape.cold => INSTRUCTION_ALIGNMENT[p.target.arch as usize],
+        0 => 16,
+        a => 1u64 << a,
+    }
+}
+
+impl Text {
+    fn divide(&mut self, p: &Program<'_>, pieces: &Pieces) {
+        let mut chunk_start = 0;
+        let mut chunk_bytes = 0;
+        let mut sizes = Sizes::default();
+        self.chunks.clear();
+        self.sizes.clear();
+        self.sizes.push(sizes);
+        for (i, f) in self.functions.iter().enumerate() {
+            let shape = pieces.shape(f.function);
+            sizes = sizes.after(Sizes { traps: if p.has_reports() { shape.traps as usize } else { 0 }, lines: shape.lines as usize, frames: shape.frame as usize });
+            chunk_bytes += shape.code as usize + shape.rodata as usize;
+            if chunk_bytes >= CHUNK_BYTES || i + 1 == self.functions.len() {
+                self.chunks.push(chunk_start..i + 1);
+                self.sizes.push(sizes);
+                chunk_start = i + 1;
+                chunk_bytes = 0;
+            }
         }
     }
-    t
+
+    pub fn keep_in_pages(&mut self, p: &Program<'_>, pieces: &Pieces, options: &Options, address: u64) {
+        if p.target.arch != Arch::X64 || !options.keeps_in_pages {
+            return;
+        }
+        let shapes: Vec<Piece> = self.functions.iter().map(|f| pieces.shape(f.function)).map(|s| Piece { size: s.code as u64, align: alignment_of(p, s) }).collect();
+        let mut place = vec![usize::MAX; p.module.decls.len()];
+        self.functions.iter().enumerate().for_each(|(i, f)| place[f.function.0 as usize] = i);
+        let called = |t: &Sym| if let Sym::Func(f) = t { place[f.0 as usize] } else { usize::MAX };
+        let first_near = |i: usize| {
+            let near = i.saturating_sub(NEAR_FUNCTIONS)..i;
+            pieces.targets(self.functions[i].function).iter().map(called).filter(|to| near.contains(to)).min()
+        };
+        let begin = address + start::size(p.target, options) as u64;
+        let places = arranged(&shapes, begin, first_near);
+        let mut old: Vec<Option<Placed>> = std::mem::take(&mut self.functions).into_iter().map(Some).collect();
+        self.functions = places.iter().map(|&(i, at)| Placed { offset: (at - address) as u32, ..old[i].take().expect("each function has one place") }).collect();
+        self.size = places.last().map_or(self.size, |&(i, at)| at - address + shapes[i].size);
+        self.divide(p, pieces);
+    }
 }
 
 fn file_names(sources: &SourceMap, files: &[u32]) -> Vec<u8> {
