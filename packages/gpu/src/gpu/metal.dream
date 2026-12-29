@@ -317,6 +317,7 @@ struct Ran {
     read: u32 = 0
     values: u32 = 0
     kinds: [u8; PLACES] = [0; PLACES]
+    takes: u32 = 0
     key: usize = 0
     state: usize = 0
     width: usize = 0
@@ -1879,7 +1880,9 @@ fn with_flat(text: str, level: u32) -> String
     var (made, rest, left) = (String.new(), text, level)
     while left != 0 {
         let end = "[[user(l{left.trailing_zeros()})"
-        let Some(at) = rest.find(end[..]) else { panic("a function of the GPU lacks what it is given") }
+        let Some(at) = rest.find(end[..]) else {
+            panic("a function of the GPU lacks what it is given")
+        }
         let (own, more) = rest.split_at(at + end.len)
         made.push_str(own)
         made.push_str(", flat")
@@ -2696,7 +2699,7 @@ impl Work {
         if what.count == 0 { return }
         if self.computer != 0 && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
-            if at < RAN && self.takes(at, what.places) {
+            if at < RAN && self.takes(look(self.commands.gpu.core).ran[at], what.places) {
                 self.tell(at, what.given)
                 return self.go(what.count)
             }
@@ -2705,23 +2708,26 @@ impl Work {
     }
 
     @noinline
-    fn takes(mut self, at: usize, places: [Place; PLACES]) -> bool
+    fn takes(mut self, ran: Ran, places: [Place; PLACES]) -> bool
         needs Foreign
     {
         let (core, slot) = (self.commands.gpu.core, self.commands.slot)
         let encoder = object<MTLComputeCommandEncoder>(self.computer)
-        if look(core).ran[at].serial != 0 {
-            if look(core).ran[at].serial != look(core).slots[slot].serial { return false }
-            let from = look(core).ran[at].watch
-            if self.set.takes(TROUBLE, from + 1) {
-                encoder.setBuffer(object<MTLBuffer>(look(core).slots[slot].troubles), from, TROUBLE)
+        if ran.serial != 0 {
+            if ran.serial != look(core).slots[slot].serial { return false }
+            if self.set.takes(TROUBLE, ran.watch + 1) {
+                encoder.setBuffer(
+                    object<MTLBuffer>(look(core).slots[slot].troubles),
+                    ran.watch,
+                    TROUBLE
+                )
             }
         }
-        let (buffers, all) = (look(core).ran[at].buffers as usize, look(core).ran[at].all as usize)
-        let kinds = look(core).ran[at].kinds
-        for i in 0..min(all, PLACES) {
-            let kind = kinds[i]
-            if i < buffers && kind == 0 { continue }
+        let buffers = ran.buffers as usize
+        var left = ran.takes
+        while left != 0 {
+            let i = left.trailing_zeros() as usize % PLACES
+            left &= left - 1
             if !(places[i].holder is Card) { return false }
             let block = places[i].first
             let b = block_at(block)
@@ -2731,17 +2737,16 @@ impl Work {
                 }
                 continue
             }
+            let kind = ran.kinds[i]
             if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
             if self.set.takes(PICTURES + 8 + i - buffers, b.object) {
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i - buffers)
             }
         }
-        if self.set.takes_shaders(look(core).ran[at].key, 0, Replace) {
-            encoder.setComputePipelineState(object<MTLComputePipelineState>(
-                look(core).ran[at].state
-            ))
-            self.set.width = look(core).ran[at].width
-            self.set.down = look(core).ran[at].down
+        if self.set.takes_shaders(ran.key, 0, Replace) {
+            encoder.setComputePipelineState(object<MTLComputePipelineState>(ran.state))
+            self.set.width = ran.width
+            self.set.down = ran.down
         }
         true
     }
@@ -2776,7 +2781,10 @@ impl Work {
             width: self.set.width,
             down: self.set.down
         }
-        for i in 0..min(ran.all as usize, PLACES) { ran.kinds[i] = facts[PLACES_FROM + i] }
+        for i in 0..min(ran.all as usize, PLACES) {
+            ran.kinds[i] = facts[PLACES_FROM + i]
+            if i >= ran.buffers as usize || ran.kinds[i] != 0 { ran.takes |= 1 << i as u32 }
+        }
         if facts[1] != 255 {
             ran.values = facts[1] as u32
             ran.read = shader.bytes_read(size) as u32

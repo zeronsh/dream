@@ -459,6 +459,16 @@ impl Slot {
         }
     }
 
+    @inline
+    fn known_place(self, resource: usize, now: i32) -> u64? {
+        if self.seats.len == 0 { return None }
+        let n = self.seats[seat_of(resource) & self.seats.len - 1] as usize
+        if n == 0 { return None }
+        let turned = self.turned[n - 1]
+        if turned.resource != resource || turned.now != now || turned.place == 0 { return None }
+        Some(turned.place)
+    }
+
     @noinline
     fn seat_more(mut self)
         needs Alloc
@@ -1315,15 +1325,25 @@ fn turned(core: usize, slot: usize, resource: usize, to: i32, rest: i32) -> usiz
     if before != to {
         change_state(list, resource, before, to)
     } else if to == FOR_WORK {
-        let barrier = Barrier { kind: 2, resource, part: 0 }
-        dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
+        wait_for_writes(list, resource)
     }
     at
+}
+
+fn wait_for_writes(list: usize, resource: usize)
+    needs Foreign
+{
+    let barrier = Barrier { kind: 2, resource, part: 0 }
+    dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
 }
 
 fn turned_place(core: usize, slot: usize, resource: usize, to: i32) -> u64
     needs Foreign
 {
+    if look(core).slots[slot].known_place(resource, to) is Some(place) {
+        if to == FOR_WORK { wait_for_writes(look(core).slots[slot].list, resource) }
+        return place
+    }
     let at = turned(core, slot, resource, to, 0)
     let known = look(core).slots[slot].turned[at].place
     if known != 0 { return known }
@@ -3718,7 +3738,7 @@ impl Work {
         if what.count == 0 { return }
         if self.given.is_ours && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
-            if at < RAN && self.takes(at, what.places) {
+            if at < RAN && self.takes(look(self.commands.gpu.core).ran[at], what.places) {
                 self.tell(at, what.given)
                 return self.go(what.grid.0, what.grid.1)
             }
@@ -3727,21 +3747,23 @@ impl Work {
     }
 
     @noinline
-    fn takes(mut self, at: usize, places: [Place; PLACES]) -> bool
+    fn takes(mut self, ran: Ran, places: [Place; PLACES]) -> bool
         needs Foreign
     {
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
-        let tells = look(c).ran[at].tells
+        let tells = ran.tells
         if tells != 0 {
-            if look(c).ran[at].serial != look(c).slots[slot].serial { return false }
-            let place = look(c).ran[at].place
-            if self.set.takes(tells as usize, place) {
-                dx.graphics_command_list_set_compute_root_unordered_access_view(list, tells, place)
+            if ran.serial != look(c).slots[slot].serial { return false }
+            if self.set.takes(tells as usize, ran.place) {
+                dx.graphics_command_list_set_compute_root_unordered_access_view(
+                    list,
+                    tells,
+                    ran.place
+                )
             }
         }
-        let (count, kinds) = (look(c).ran[at].count as usize, look(c).ran[at].kinds)
-        for i in 0..min(count, PLACES) {
-            let kind = kinds[i]
+        for i in 0..min(ran.count as usize, PLACES) {
+            let kind = ran.kinds[i]
             if kind == 0 { continue }
             if !(places[i].holder is Card) { return false }
             belongs(places[i].owner, c)
@@ -3763,10 +3785,9 @@ impl Work {
                 )
             }
         }
-        let kernel = look(c).ran[at].kernel
-        if self.set.kernel != kernel {
-            self.set.kernel = kernel
-            dx.graphics_command_list_set_pipeline_state(list, kernel)
+        if self.set.kernel != ran.kernel {
+            self.set.kernel = ran.kernel
+            dx.graphics_command_list_set_pipeline_state(list, ran.kernel)
         }
         true
     }
