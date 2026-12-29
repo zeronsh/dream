@@ -1760,7 +1760,8 @@ impl Gpu {
             made = new_resource(device, Memory { kind: 1 }, Shape { flags: 5, ..shape }, GIVEN)
         }
         let is_written = format == Color && made is Some(_)
-        let resource = made.or_try(new_resource(device, Memory { kind: 1 }, shape, GIVEN)) else {
+        if made is None { made = new_resource(device, Memory { kind: 1 }, shape, GIVEN) }
+        let Some(resource) = made else {
             panic("no memory on the GPU for a texture of {width} x {height}")
         }
         if format == Deep { ask_blank(self.core, resource) }
