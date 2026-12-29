@@ -29,6 +29,7 @@ const SEPARATELY_MAPPED: i32 = 16 << 20;
 unsafe extern "C" {
     fn madvise(at: *mut u8, len: usize, advice: i32) -> i32;
     fn mprotect(at: *mut u8, len: usize, protection: i32) -> i32;
+    #[cfg(target_env = "gnu")]
     fn mallopt(parameter: i32, value: i32) -> i32;
     fn sysconf(name: i32) -> i64;
     fn close_range(first: u32, last: u32, flags: u32) -> i32;
@@ -45,6 +46,11 @@ mod in_its_folder {
     }
     #[used]
     static KEPT_IN_A_STATIC_PROGRAM: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = posix_spawn_file_actions_addchdir_np;
+}
+
+#[cfg(not(target_env = "gnu"))]
+unsafe fn mallopt(_: i32, _: i32) -> i32 {
+    0
 }
 
 pub(crate) fn prefer_huge_pages(at: usize, len: usize) {

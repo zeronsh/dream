@@ -27,11 +27,14 @@ pub const RANDOMS: u64 = 10000;
 pub const TANGLES: u64 = 400;
 pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
+fn asked() -> impl Iterator<Item = &'static Cpu> {
+    let only = std::env::var("FUZZ_CPU").ok();
+    Cpu::all(Target::host().arch).filter(move |c| only.as_ref().is_none_or(|o| *o == c.name))
+}
 pub fn runnable() -> Vec<&'static Cpu> {
     static FOUND: LazyLock<Vec<&'static Cpu>> = LazyLock::new(|| {
         let have = Features::of_this_machine();
-        let only = std::env::var("FUZZ_CPU").ok();
-        Cpu::all(Target::host().arch).filter(|c| only.as_ref().is_none_or(|o| *o == c.name)).filter(|c| features_used(c.arch, c.features).minus(have).is_empty()).collect()
+        asked().filter(|c| features_used(c.arch, c.features).minus(have).is_empty()).collect()
     });
     FOUND.clone()
 }
@@ -86,7 +89,10 @@ pub fn fits(cpu: &Cpu, m: &Module) -> bool {
     cpu.arch != Arch::X64 || cpu.has_avx() || m.decls.iter().map(|d| &d.sig).chain(m.sigs.iter()).all(returns) && !m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| is_newer(&i.op)))
 }
 fn varied_cpu(m: &Module, turn: usize) -> &'static Cpu {
-    let cpus: Vec<_> = runnable().into_iter().filter(|c| fits(c, m)).collect();
+    one_of(runnable(), m, turn)
+}
+fn one_of(all: Vec<&'static Cpu>, m: &Module, turn: usize) -> &'static Cpu {
+    let cpus: Vec<_> = all.into_iter().filter(|c| fits(c, m)).collect();
     if cpus.is_empty() { Target::host().baseline() } else { cpus[(size(m) as usize / 7 + turn) % cpus.len()] }
 }
 fn withheld(m: &Module) -> u32 {
@@ -112,12 +118,12 @@ pub fn frame_sizes(m: &Module) -> Vec<u32> {
     compile_all(m, Target::host().baseline(), 0).iter().flatten().map(|c| c.frame_size).collect()
 }
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
-    let cpu = varied_cpu(m, 0);
+    let cpu = one_of(asked().collect(), m, 0);
     let code = compile_all(m, cpu, withheld(m));
     check_code(m, &code, cpu, report)
 }
 pub fn validate_every_way(m: &Module, report: &Report) -> Result<(), String> {
-    runnable().into_iter().flat_map(|cpu| (0..MOST_WITHHELD).map(move |n| (cpu, n))).try_for_each(|(cpu, n)| check_code(m, &compile_all(m, cpu, n), cpu, report).map_err(|e| format!("{} without {n} registers: {e}", cpu.name)))
+    asked().filter(|c| fits(c, m)).flat_map(|cpu| (0..MOST_WITHHELD).map(move |n| (cpu, n))).try_for_each(|(cpu, n)| check_code(m, &compile_all(m, cpu, n), cpu, report).map_err(|e| format!("{} without {n} registers: {e}", cpu.name)))
 }
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {

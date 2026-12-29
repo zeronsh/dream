@@ -413,6 +413,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         }
         return match test(t, &unmarked(&before), &unmarked(unpaired.as_ref().unwrap_or(&after))) {
             passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
+            passes::Verdict::Tested(1..) => Verdict::Inconclusive("volatile or atomic accesses: the values were tested, not their order".into()),
             _ => Verdict::Inconclusive("volatile or atomic accesses".into()),
         };
     }
@@ -474,6 +475,7 @@ pub struct Counts {
 pub struct Report {
     backends: Mutex<BTreeMap<String, Counts>>,
     reasons: Mutex<BTreeMap<String, u64>>,
+    undecided: Mutex<BTreeMap<(String, String), u64>>,
 }
 
 impl Report {
@@ -500,6 +502,12 @@ impl Report {
         self.count("expansion", v)
     }
     fn count(&self, backend: &str, v: Verdict) -> Verdict {
+        let kind = |why: &str| match why.split(" at 0x").next().unwrap_or(why) {
+            w if w.starts_with("entering b") => "the ways through the function do not match".to_string(),
+            w if w.starts_with("a result changed") => "a result has another form".into(),
+            w if w.starts_with("the result needs") => "a promise about memory is missing".into(),
+            w => w.to_string(),
+        };
         let mut all = self.backends.lock().unwrap();
         let c = all.entry(backend.to_string()).or_default();
         let why = match &v {
@@ -509,6 +517,7 @@ impl Report {
             }
             Verdict::Tested(0, why) | Verdict::Inconclusive(why) => {
                 c.inconclusive += 1;
+                *self.undecided.lock().unwrap().entry((backend.to_string(), kind(why))).or_default() += 1;
                 why
             }
             Verdict::Tested(_, why) => {
@@ -520,12 +529,14 @@ impl Report {
                 why
             }
         };
-        let kind = why.split(" at 0x").next().unwrap_or(why);
-        *self.reasons.lock().unwrap().entry(kind.to_string()).or_default() += 1;
+        *self.reasons.lock().unwrap().entry(kind(why)).or_default() += 1;
         v
     }
     pub fn counts(&self, backend: &str) -> Counts {
         self.backends.lock().unwrap().get(backend).cloned().unwrap_or_default()
+    }
+    pub fn undecided(&self, backend: &str) -> BTreeMap<String, u64> {
+        self.undecided.lock().unwrap().iter().filter(|((b, _), _)| b == backend).map(|((_, why), n)| (why.clone(), *n)).collect()
     }
     pub fn reasons(&self) -> Vec<(String, u64)> {
         let mut all: Vec<(String, u64)> = self.reasons.lock().unwrap().iter().map(|(k, n)| (k.clone(), *n)).collect();

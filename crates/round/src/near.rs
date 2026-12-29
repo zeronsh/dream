@@ -77,6 +77,7 @@ const CHECKS: &[Check] = &[
     Check { program: "round.hosts", tests: &["everything_in_the_repository_compiles"], of: Below(&["crates/", "Cargo."]), work: 220.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
     Check { program: "round.hosts", tests: &["what_only_other_processors_can_run_is_run_there"], of: Below(&["crates/link/", "crates/codegen/", "crates/fast/", "crates/a64/", "crates/rv64/", "crates/cpu/"]), work: 200.0 },
+    Check { program: "round.hosts", tests: &["some_random_programs_are_right_on_arm", "some_random_programs_are_right_on_riscv"], of: Below(&["crates/codegen/", "crates/fast/", "crates/asm/", "crates/a64/", "crates/rv64/"]), work: 80.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
     Check { program: "dream.browser", tests: &["a_function_of_a_shader_stays_a_function"], of: Below(&["crates/gpu/src/", "packages/gpu/", "tests/web/kept."]), work: 6.0 },
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start", "a_mistake_of_the_compiler_ends_every_script_that_starts_it"], of: Below(&["crates/", "bench/", "tests/freebsd/"]), work: 1.0 },

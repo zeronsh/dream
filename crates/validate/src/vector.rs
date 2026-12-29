@@ -119,7 +119,8 @@ fn two_steps(table: u8) -> Option<(BinOp, BinOp, [usize; 3])> {
 }
 
 pub fn predicate(k: i64) -> Option<(Fcc, bool)> {
-    Some(match k {
+    const IS_QUIET: i64 = 16;
+    Some(match k & !IS_QUIET {
         0 => (Fcc::Eq, false),
         1 => (Fcc::Lt, false),
         2 => (Fcc::Le, false),
@@ -128,6 +129,10 @@ pub fn predicate(k: i64) -> Option<(Fcc, bool)> {
         5 => (Fcc::Lt, true),
         6 => (Fcc::Le, true),
         7 => (Fcc::Ord, false),
+        9 => (Fcc::Ge, true),
+        10 => (Fcc::Gt, true),
+        13 => (Fcc::Ge, false),
+        14 => (Fcc::Gt, false),
         _ => return None,
     })
 }

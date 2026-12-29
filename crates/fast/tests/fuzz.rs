@@ -103,8 +103,9 @@ mod proofs {
     use common::{BACKEND, validate, validate_every_way};
     use dream_validate::Report;
 
-    fn proven(campaign: Campaign, optimize: bool, at_least: u64) {
+    fn proven(campaign: Campaign, optimize: bool, at_least: u64, undecided: [u64; 2]) {
         let report = Report::default();
+        let is_usual = ["FUZZ_FIRST", "FUZZ_COUNT", "FUZZ_CPU"].iter().all(|n| std::env::var_os(n).is_none());
         Campaign { reduce: false, ..campaign }.expect_clean(&|c| match optimize {
             true => {
                 let mut m = c.module.clone();
@@ -113,39 +114,43 @@ mod proofs {
             }
             false => validate(&c.module, &report),
         });
-        println!("{report}");
         let c = report.counts(BACKEND);
         let all = c.proven + c.tested + c.inconclusive;
         assert!(100 * c.proven >= at_least * all, "{report}");
+        let [of_the_optimizer, of_debug_code] = undecided;
+        let undecided = if BACKEND == "optimizing" { of_the_optimizer } else { of_debug_code };
+        let why = report.undecided(BACKEND);
+        assert!(!is_usual || c.inconclusive <= undecided, "{} functions of these programs are neither proven nor tested, and there were {undecided}: {why:#?}", c.inconclusive);
+        assert!(!is_usual || c.inconclusive == undecided || cfg!(not(target_os = "linux")), "only {} functions are neither proven nor tested any more: write that instead of {undecided}, so that it stays", c.inconclusive);
     }
 
     #[test]
     fn proven_random_programs() {
-        proven(Campaign::new(first(), count(60)), false, 38);
+        proven(Campaign::new(first(), count(60)), false, 38, [13, 10]);
     }
     #[test]
     fn proven_optimized_random_programs() {
-        proven(Campaign::new(first(), count(40)), true, 16);
+        proven(Campaign::new(first(), count(40)), true, 16, [5, 4]);
     }
     #[test]
     fn proven_loop_kernels() {
-        proven(Campaign::kernels(first(), count(100)), false, 75);
+        proven(Campaign::kernels(first(), count(100)), false, 75, [2, 2]);
     }
     #[test]
     fn proven_optimized_loop_kernels() {
-        proven(Campaign::kernels(first(), count(30)), true, 25);
+        proven(Campaign::kernels(first(), count(30)), true, 25, [3, 3]);
     }
     #[test]
     fn proven_edge_cases() {
-        proven(Campaign::edges(first(), count(150)), false, 75);
+        proven(Campaign::edges(first(), count(150)), false, 75, [28, 25]);
     }
     #[test]
     fn proven_optimized_edge_cases() {
-        proven(Campaign::edges(first(), count(60)), true, 50);
+        proven(Campaign::edges(first(), count(60)), true, 50, [10, 7]);
     }
     #[test]
     fn proven_native_programs() {
-        proven(Campaign::native(first(), count(60)), false, 25);
+        proven(Campaign::native(first(), count(60)), false, 25, [30, 31]);
     }
 
     #[test]
