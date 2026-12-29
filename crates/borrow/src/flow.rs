@@ -4,10 +4,12 @@ use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::place::content_of;
 use crate::props::{self, LENDS, Props, is_scalar};
-use crate::shown::Shown;
+use crate::shown::{QUESTIONS, Question, Shown};
+use crate::later::{Later, Reach, Runs, Steps};
+use crate::reach::Found;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_sema::resolve::{self, is_wordwise};
-use dream_thir::reads::{Reads, replay};
+use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -2123,19 +2125,44 @@ pub fn bits(mut m: u64) -> impl Iterator<Item = usize> {
     })
 }
 
+pub struct Once<K, V>(Mutex<FxHashMap<K, (V, Arc<Reads>)>>);
+impl<K, V> Default for Once<K, V> {
+    fn default() -> Once<K, V> {
+        Once(Mutex::default())
+    }
+}
+impl<K: Copy + Eq + std::hash::Hash, V: Clone> Once<K, V> {
+    pub fn ask(&self, key: K, find: impl FnOnce() -> V) -> V {
+        let known = self.0.lock().unwrap().get(&key).cloned();
+        if let Some((found, reads)) = known {
+            replay(&reads);
+            return found;
+        }
+        let (found, reads) = tracked(find);
+        self.0.lock().unwrap().insert(key, (found.clone(), Arc::new(reads)));
+        found
+    }
+}
+
 pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
     of_def: Slots<Box<(Flow, Option<Box<Flow>>)>>,
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
     pub(crate) shown: Slots<(Shown, Reads)>,
+    by_each: [Slots<(Shown, Reads)>; QUESTIONS],
+    pub(crate) given_out: Once<DefId, Sources>,
+    pub(crate) that_hide: Once<DefId, Arc<[DefId]>>,
     looks: Slots<Mutex<Option<(crate::Outcome, Reads)>>>,
     keeps_looks_at: BitSet,
-    makers: Slots<(bool, Reads)>,
-    fillers: Slots<(bool, Reads)>,
+    pub(crate) makers: Slots<Found<bool>>,
+    pub(crate) fillers: Slots<Found<bool>>,
     hides: Slots<(Arc<crate::hides::Hides>, Reads)>,
     beside: Slots<(Option<Beside>, Reads)>,
     hands: Slots<(Arc<Hands>, Reads)>,
+    steps: [Slots<(Arc<Steps>, Reads)>; 2],
+    reached: [Slots<Found<Reach>>; 2],
+    pub(crate) later: Once<(Runs, u32), Later>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (Option<crate::linear::Lost>, Arc<Reads>)>>,
     instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
@@ -2146,7 +2173,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], later: Once::default(), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
         self.keeps_looks_at = BitSet::new(self.shown.len());
@@ -2209,26 +2236,17 @@ impl<'p> Flows<'p> {
     pub fn set_shown(&self, d: DefId, shown: Shown, reads: Reads) {
         self.shown.set(d.0 as usize, (shown, reads));
     }
-    pub fn known_to_make(&self, d: DefId) -> Option<bool> {
-        self.makers.get(d.0 as usize).map(|(makes, reads)| {
+    pub fn known_by_each(&self, method: DefId, asked: Question) -> Option<Shown> {
+        self.by_each[asked as usize].get(method.0 as usize).map(|(shown, reads)| {
             replay(reads);
-            *makes
+            *shown
         })
     }
-    pub fn set_makes(&self, d: DefId, makes: bool, reads: Reads) {
-        self.makers.set(d.0 as usize, (makes, reads));
+    pub fn set_shown_by_each(&self, method: DefId, asked: Question, shown: Shown, reads: Reads) {
+        self.by_each[asked as usize].set(method.0 as usize, (shown, reads));
     }
     pub fn has_body(&self, d: DefId) -> bool {
         self.bodies.body(d).is_some()
-    }
-    pub fn known_to_fill(&self, d: DefId) -> Option<bool> {
-        self.fillers.get(d.0 as usize).map(|(makes, reads)| {
-            replay(reads);
-            *makes
-        })
-    }
-    pub fn set_to_fill(&self, d: DefId, makes: bool, reads: Reads) {
-        self.fillers.set(d.0 as usize, (makes, reads));
     }
     pub fn known_to_hide(&self, d: DefId) -> Option<Arc<crate::hides::Hides>> {
         self.hides.get(d.0 as usize).map(|(found, reads)| {
@@ -2256,6 +2274,25 @@ impl<'p> Flows<'p> {
     }
     pub fn set_hands(&self, d: DefId, found: Arc<Hands>, reads: Reads) {
         self.hands.set(d.0 as usize, (found, reads));
+    }
+    pub fn known_steps(&self, of: Runs) -> Option<Arc<Steps>> {
+        let (which, d) = of.place();
+        self.steps[which].get(d).map(|(found, reads)| {
+            replay(reads);
+            found.clone()
+        })
+    }
+    pub fn set_steps(&self, of: Runs, found: Arc<Steps>, reads: Reads) {
+        let (which, d) = of.place();
+        self.steps[which].set(d, (found, reads));
+    }
+    pub fn known_reach(&self, of: Runs) -> Option<Found<Reach>> {
+        let (which, d) = of.place();
+        self.reached[which].get(d).cloned()
+    }
+    pub fn set_reach(&self, of: Runs, found: Found<Reach>) {
+        let (which, d) = of.place();
+        self.reached[which].set(d, found);
     }
     pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
         self.skipped.set(d.0 as usize, (skipped, reads));

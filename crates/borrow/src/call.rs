@@ -774,9 +774,9 @@ impl<'a> Checker<'a> {
     }
     fn runs_in_place(&self, t: Ty) -> bool {
         let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. }) };
-        let iter = self.p.lang.items.get(&sym::ITER).copied();
-        iter.into_iter().for_each(|i| note(Read::around(i)));
-        self.p.impls.values().filter(|im| matches!(im.of, ImplOf::Trait(t) if Some(t.def) == iter)).all(|im| match im.ty.kind() {
+        let Some(iter) = self.p.lang.items.get(&sym::ITER).copied() else { return true };
+        note(Read::around(iter));
+        resolve::candidates(self.p, iter, t).map(|i| &self.p.impls[&i]).all(|im| match im.ty.kind() {
             TyKind::Adt(of, pattern) if of == d => pattern.iter().zip(args).all(|(p, a)| self.can_move_running(*a) || self.is_iterator(&im.generics, *p) && self.runs_in_place(*a)),
             _ => true,
         })

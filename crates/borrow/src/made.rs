@@ -2,12 +2,13 @@ use crate::check::Checker;
 use crate::flow::{Flows, callback_type};
 use crate::linear::is_by_hand;
 use crate::props::{self, Props};
+use crate::reach::{Found, Ways, reach};
 use crate::sets::Set;
 use crate::token::Token;
 use dream_base::{FxHashSet, sym};
 use dream_sema::resolve::candidates;
 use dream_thir::order::{children, stmt_children};
-use dream_thir::reads::{Read, note, tracked};
+use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
 #[derive(Default)]
@@ -106,34 +107,36 @@ fn is_alloc(p: &Program, service: Ty) -> bool {
     matches!(service.kind(), TyKind::Service(d, _) if p.lang.items.get(&sym::ALLOC) == Some(&d))
 }
 
+struct MakesCells<'a, 'p> {
+    p: &'a Program,
+    flows: &'a Flows<'p>,
+    props: &'a mut Props,
+}
+impl Ways for MakesCells<'_, '_> {
+    type Node = DefId;
+    type Value = bool;
+    fn known(&self, d: DefId) -> Option<Found<bool>> {
+        self.flows.makers.get(d.0 as usize).cloned()
+    }
+    fn keep(&self, d: DefId, found: Found<bool>) {
+        self.flows.makers.set(d.0 as usize, found);
+    }
+    fn steps(&mut self, d: DefId) -> (bool, Vec<DefId>) {
+        let mut asked = Asked::default();
+        let makes = self.flows.makes_on_its_own(self.p, self.props, d, &mut asked) || asked.makes;
+        (makes, asked.fns)
+    }
+    fn with(one: bool, other: bool) -> bool {
+        one | other
+    }
+    fn is_all(found: bool) -> bool {
+        found
+    }
+}
+
 impl Flows<'_> {
     pub fn makes_cells(&self, p: &Program, props: &mut Props, def: DefId) -> bool {
-        if let Some(known) = self.known_to_make(def) {
-            return known;
-        }
-        let mut seen: FxHashSet<DefId> = [def].into_iter().collect();
-        let mut work = vec![def];
-        let (makes, reads) = tracked(|| {
-            while let Some(d) = work.pop() {
-                match self.known_to_make(d) {
-                    Some(true) => return true,
-                    Some(false) => continue,
-                    None => {}
-                }
-                let mut asked = Asked::default();
-                if self.makes_on_its_own(p, props, d, &mut asked) || asked.makes {
-                    return true;
-                }
-                work.extend(asked.fns.into_iter().filter(|f| seen.insert(*f)));
-            }
-            false
-        });
-        if makes {
-            self.set_makes(def, true, reads);
-        } else {
-            seen.into_iter().for_each(|d| self.set_makes(d, false, reads.clone()));
-        }
-        makes
+        reach(&mut MakesCells { p, flows: self, props }, def)
     }
     fn makes_on_its_own(&self, p: &Program, props: &mut Props, def: DefId, asked: &mut Asked) -> bool {
         let Some(sig) = p.fns.get(&def) else { return true };

@@ -2,12 +2,12 @@ use crate::check::Checker;
 use crate::flow::{self, Flows};
 use crate::hides::callee_of;
 use crate::props;
-use crate::shown::{Asked, tells_by_its_body};
+use crate::reach::{Found, Ways, reach};
+use crate::shown::{Asked, Question, tells_by_its_body};
 use crate::token::Token;
-use crate::unseen::bodies_of;
+use crate::unseen::{asks_every_body, bodies_of};
 use dream_base::{Diag, FxHashSet, Span};
 use dream_sema::resolve::{normalize, with_supers};
-use dream_thir::reads::tracked;
 use dream_thir::*;
 
 const MOST: usize = 12;
@@ -55,7 +55,7 @@ impl Kept {
         all.dedup();
         if all.len() > MOST || self.is_open || other.is_open { Kept::OPEN } else { Kept { of: intern_tys(&all), is_open: false } }
     }
-    fn only(all: &[Ty]) -> Kept {
+    pub fn only(all: &[Ty]) -> Kept {
         Kept { of: intern_tys(all), is_open: false }
     }
 }
@@ -89,46 +89,55 @@ fn may_fill(b: &Body, c: &Closure) -> bool {
 
 impl Flows<'_> {
     pub fn makes_what_may_fill(&self, p: &Program, def: DefId) -> bool {
-        if let Some(known) = self.known_to_fill(def) {
-            return known;
+        reach(&mut MakesWhatMayFill { p, flows: self }, def)
+    }
+}
+
+struct MakesWhatMayFill<'a, 'p> {
+    p: &'a Program,
+    flows: &'a Flows<'p>,
+}
+impl Ways for MakesWhatMayFill<'_, '_> {
+    type Node = DefId;
+    type Value = bool;
+    fn known(&self, d: DefId) -> Option<Found<bool>> {
+        self.flows.fillers.get(d.0 as usize).cloned()
+    }
+    fn keep(&self, d: DefId, found: Found<bool>) {
+        self.flows.fillers.set(d.0 as usize, found);
+    }
+    fn steps(&mut self, d: DefId) -> (bool, Vec<DefId>) {
+        let p = self.p;
+        let mut to: Vec<DefId> = if is_only_a_method(p, d) { bodies_of(p, d, None).into_iter().filter(|x| *x != d && !p.is_std(*x)).collect() } else { vec![] };
+        let Some(b) = self.flows.bodies.body(d).filter(|_| !p.is_std(d)) else { return (false, to) };
+        if b.closures.raw.iter().any(|c| may_fill(b, c)) {
+            return (true, vec![]);
         }
-        let mut seen: FxHashSet<DefId> = [def].into_iter().collect();
-        let mut work = vec![def];
-        let (makes, reads) = tracked(|| {
-            while let Some(d) = work.pop() {
-                match self.known_to_fill(d) {
-                    Some(true) => return true,
-                    Some(false) => continue,
-                    None => {}
-                }
-                if is_only_a_method(p, d) {
-                    work.extend(bodies_of(p, d, None).into_iter().filter(|d| !p.is_std(*d) && seen.insert(*d)));
-                }
-                let Some(b) = self.bodies.body(d).filter(|_| !p.is_std(d)) else { continue };
-                if b.closures.raw.iter().any(|c| may_fill(b, c)) {
-                    return true;
-                }
-                for x in &b.exprs.raw {
-                    if matches!(x.kind, ExprKind::FnItem(..)) && matches!(x.ty.kind(), TyKind::Fn(ft) if may_fill_by_its_type(ft)) {
-                        return true;
-                    }
-                    for (next, args) in runs(x).filter(|x| x.1.iter().any(|t| t.has(flags::PARAM))) {
-                        if !p.is_std(next) && seen.insert(next) {
-                            work.push(next);
-                        }
-                        work.extend(through_bounds(p, next, args).into_iter().map(|x| x.def).filter(|d| seen.insert(*d)));
-                    }
-                }
+        let mut seen: FxHashSet<DefId> = to.iter().copied().collect();
+        for x in &b.exprs.raw {
+            if matches!(x.kind, ExprKind::FnItem(..)) && matches!(x.ty.kind(), TyKind::Fn(ft) if may_fill_by_its_type(ft)) {
+                return (true, vec![]);
             }
-            false
-        });
-        if makes {
-            seen = [def].into_iter().collect();
+            for (next, args) in runs(x).filter(|x| x.1.iter().any(|t| t.has(flags::PARAM))) {
+                if !p.is_std(next) && seen.insert(next) {
+                    to.push(next);
+                }
+                to.extend(through_bounds(p, next, args).into_iter().map(|x| x.def).filter(|d| seen.insert(*d)));
+            }
         }
-        for d in seen {
-            self.set_to_fill(d, makes, reads.clone());
-        }
-        makes
+        (false, to)
+    }
+    fn with(one: bool, other: bool) -> bool {
+        one | other
+    }
+    fn is_all(found: bool) -> bool {
+        found
+    }
+}
+
+impl Flows<'_> {
+    pub fn kept_if_it_may_fill(&self, p: &Program, def: DefId) -> Kept {
+        if self.makes_what_may_fill(p, def) { self.kept_by(p, def).0 } else { Kept::default() }
     }
 }
 
@@ -136,14 +145,15 @@ struct Reached {
     def: DefId,
     args: Tys,
     is_exact: bool,
+    by_each: bool,
 }
 
 impl Reached {
     fn by(def: DefId, args: Tys, of: Ty) -> Reached {
         let of = if let TyKind::View(x) = of.kind() { x } else { of };
         match of.kind() {
-            TyKind::Opaque(f, own) if f == def => Reached { def, args: own, is_exact: true },
-            _ => Reached { def, args, is_exact: false },
+            TyKind::Opaque(f, own) if f == def => Reached { def, args: own, is_exact: true, by_each: false },
+            _ => Reached { def, args, is_exact: false, by_each: false },
         }
     }
 }
@@ -189,6 +199,14 @@ fn through_bounds(p: &Program, def: DefId, args: Tys) -> Vec<Reached> {
     found
 }
 fn reached_by(p: &Program, callee: Callee) -> Vec<Reached> {
+    let every_body = match callee {
+        Callee::Trait { method, self_ty, args } if asks_every_body(p, self_ty) => Some((method, args)),
+        Callee::Service { method, args, .. } => Some((method, args)),
+        _ => None,
+    };
+    if let Some((method, args)) = every_body {
+        return [Reached { def: method, args, is_exact: false, by_each: true }].into_iter().chain(through_bounds(p, method, args)).collect();
+    }
     let (def, args, all, of) = match callee {
         Callee::Fn { def, args } => (def, args, if p.is_std(def) { vec![] } else { vec![def] }, None),
         Callee::Trait { method, self_ty, args } => (method, args, bodies_of(p, method, Some(self_ty)), Some(self_ty)),
@@ -196,7 +214,7 @@ fn reached_by(p: &Program, callee: Callee) -> Vec<Reached> {
         Callee::Value(_) => return vec![],
     };
     let is_exact = matches!(callee, Callee::Fn { .. });
-    let own = all.into_iter().filter(|d| !p.is_std(*d) && p.sig(*d).has_body).map(|def| of.map_or(Reached { def, args, is_exact }, |t| Reached::by(def, args, t)));
+    let own = all.into_iter().filter(|d| !p.is_std(*d) && p.sig(*d).has_body).map(|def| of.map_or(Reached { def, args, is_exact, by_each: false }, |t| Reached::by(def, args, t)));
     own.chain(through_bounds(p, def, args)).collect()
 }
 
@@ -253,7 +271,7 @@ impl Checker<'_> {
             Callee::Value(_) => true,
             Callee::Fn { def, .. } if !self.p.is_std(def) => Asked::ToTell.ask(|| self.flows.kept_by(self.p, def).1) & what != 0,
             Callee::Fn { .. } => false,
-            _ => reached_by(self.p, callee).iter().any(|x| self.p.sig(x.def).has_body),
+            _ => reached_by(self.p, callee).iter().any(|x| if x.by_each { self.flows.shown_by_its_bodies(self.p, x.def, None, Question::IsThere).links } else { self.p.sig(x.def).has_body }),
         }
     }
     fn note_callbacks_let_out(&mut self, callee: Callee, targs: Tys, given: &[Ty]) {
@@ -308,21 +326,23 @@ impl Checker<'_> {
         }
         let is_seen = targs.iter().any(|t| self.names_what_sees(*t));
         if is_seen || self.tells_cells {
-            self.check_what_is_reached(targs, is_seen, &|_| vec![Reached { def, args: targs, is_exact: true }], self.span(e));
+            self.check_what_is_reached(targs, is_seen, &|_| vec![Reached { def, args: targs, is_exact: true, by_each: false }], self.span(e));
         }
     }
     fn check_what_is_reached(&mut self, targs: Tys, is_seen: bool, reached: &dyn Fn(&Program) -> Vec<Reached>, span: Span) {
         let asked = if is_seen { Asked::ForItself } else { Asked::ToTell };
         let kept: Vec<(Reached, Kept)> = asked.ask(|| {
-            let all = reached(self.p).into_iter().filter(|x| self.flows.makes_what_may_fill(self.p, x.def));
-            all.map(|x| { let kept = self.flows.kept_by(self.p, x.def).0; (x, kept) }).filter(|x| !x.1.is_none()).collect()
+            let kept = |x: &Reached| if x.by_each { self.flows.shown_by_its_bodies(self.p, x.def, None, Question::Keeps).keeps } else { self.flows.kept_if_it_may_fill(self.p, x.def) };
+            reached(self.p).into_iter().map(|x| { let kept = kept(&x); (x, kept) }).filter(|x| !x.1.is_none()).collect()
         });
         for (x, kept) in kept {
             let known: Vec<Ty> = if x.is_exact && !kept.is_open { kept.of.iter().map(|t| normalize(self.p, t.subst(x.args))).collect() } else { x.args.to_vec() };
             let is_exact = x.is_exact && !kept.is_open;
             if let Some(t) = known.iter().copied().find(|t| if is_exact { self.sees_through(*t) } else { self.names_what_sees(*t) }) {
                 let seen = targs.iter().copied().find(|x| self.names_what_sees(*x)).unwrap_or(t);
-                return self.report_what_is_kept(x.def, seen, span);
+                let keeps = |d: &DefId| !self.p.is_std(*d) && self.p.sig(*d).has_body && !self.flows.kept_if_it_may_fill(self.p, *d).is_none();
+                let def = if x.by_each { bodies_of(self.p, x.def, None).into_iter().find(keeps).unwrap_or(x.def) } else { x.def };
+                return self.report_what_is_kept(def, seen, span);
             }
             let mut open = vec![];
             known.iter().for_each(|t| unknown_in(*t, &mut open));

@@ -84,7 +84,11 @@ pub fn note(read: Read) {
 #[inline]
 pub fn replay(reads: &[Read]) {
     if !reads.is_empty() {
-        RECORDER.with_borrow_mut(|r| r.reads.extend_from_slice(reads));
+        RECORDER.with_borrow_mut(|r| {
+            if !r.reads[r.mark..].ends_with(reads) {
+                r.reads.extend_from_slice(reads);
+            }
+        });
     }
 }
 
@@ -97,7 +101,7 @@ pub fn tracked<T>(f: impl FnOnce() -> T) -> (T, Reads) {
         if r.len() == mark {
             return Reads::default();
         }
-        r[mark..].sort_unstable();
+        r[mark..].sort();
         let mut kept = mark + 1;
         for i in mark + 1..r.len() {
             if r[kept - 1] != r[i] {

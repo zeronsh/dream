@@ -57,12 +57,12 @@ pub fn only_runs(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bo
     let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
     let s = p.sig(def);
     let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
-    s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(p, flows, callee, param) == crate::beside::Later::No
+    s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(p, flows, callee, param) == crate::later::Later::No
 }
 
 pub fn may_go_to_no_task(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
     let Callee::Fn { def, .. } = callee else { return false };
-    if once_params(Some(p.sig(def))) >> param & 1 == 0 || always_runs(p, flows, callee, param) || crate::outlive::may_run_later(p, flows, callee, param) != crate::beside::Later::WithAScope {
+    if once_params(Some(p.sig(def))) >> param & 1 == 0 || always_runs(p, flows, callee, param) || crate::outlive::may_run_later(p, flows, callee, param) != crate::later::Later::WithAScope {
         return false;
     }
     let Some(body) = flows.bodies.body(def).filter(|_| !p.is_std(def)) else { return false };

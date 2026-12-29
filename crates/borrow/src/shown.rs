@@ -6,7 +6,7 @@ use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
-use crate::unseen::bodies_of;
+use crate::unseen::{asks_every_body, bodies_of};
 use crate::{Asks, Borrow};
 use dream_base::par::par_map;
 use dream_base::{FxHashSet, FxHashMap, Symbol};
@@ -70,11 +70,33 @@ fn is_told_to_tell() -> bool {
     ROUND.with_borrow(|r| !r.is_empty())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    By(DefId),
+    ByEach(DefId, Question),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Question {
+    Links,
+    LinksOfOurs,
+    Mixes,
+    MixesOfOurs,
+    InItself,
+    WhatItGives,
+    Fills,
+    Lends,
+    Keeps,
+    IsThere,
+}
+pub const QUESTIONS: usize = 10;
+
 #[derive(Default)]
 struct Round {
-    open: Vec<(DefId, usize)>,
-    found: FxHashMap<DefId, Shown>,
-    seen: Vec<(DefId, usize)>,
+    open: Vec<(Node, usize)>,
+    found: FxHashMap<Node, Shown>,
+    seen: Vec<(Node, usize)>,
+    back: FxHashMap<Node, usize>,
     has_grown: bool,
     rests_on: Option<usize>,
     assumed: usize,
@@ -95,24 +117,30 @@ impl Round {
     fn is_empty(&self) -> bool {
         self.open.is_empty()
     }
-    fn met(&mut self, def: DefId) -> Option<Shown> {
-        let at = self.open.iter().position(|o| o.0 == def).or_else(|| self.seen.iter().find(|s| s.0 == def).map(|s| s.1))?;
+    fn met(&mut self, node: Node) -> Option<Shown> {
+        let at = self.back.get(&node).copied()?;
         self.leads_back_to(at);
         self.assumed += 1;
         self.rests_on = Some(self.rests_on.map_or(at, |x| x.min(at)));
-        Some(self.found[&def])
+        Some(self.found[&node])
     }
     fn leads_back_to(&mut self, at: usize) {
         if let Some(o) = self.open.last_mut() {
             o.1 = o.1.min(at);
         }
     }
-    fn start(&mut self, def: DefId) {
-        self.found.entry(def).or_default();
-        self.open.push((def, usize::MAX));
+    fn start(&mut self, node: Node) {
+        self.found.entry(node).or_default();
+        self.back.insert(node, self.open.len());
+        self.open.push((node, usize::MAX));
     }
-    fn note(&mut self, def: DefId, shown: Shown) {
-        let known = self.found.get_mut(&def).unwrap();
+    fn forget_from(&mut self, first: usize) -> Vec<(Node, usize)> {
+        let gone = self.seen.split_off(first);
+        gone.iter().for_each(|(node, _)| _ = self.back.remove(node));
+        gone
+    }
+    fn note(&mut self, node: Node, shown: Shown) {
+        let known = self.found.get_mut(&node).unwrap();
         self.has_grown |= shown.with(*known) != *known;
         *known = shown.with(*known);
     }
@@ -223,7 +251,7 @@ impl Flows<'_> {
         if let Some(known) = self.shown(def) {
             return known.keeps;
         }
-        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
+        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(Node::By(def))) {
             return assumed.keeps;
         }
         let find = || {
@@ -232,7 +260,7 @@ impl Flows<'_> {
             let own = self.bodies.body(def).map(|body| self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() })).shown.keeps);
             Shown { keeps: own.unwrap_or_default().with(if is_kept { Kept::OPEN } else { Kept::default() }), ..Shown::default() }
         };
-        self.settled(def, find, |_, _| {}).keeps
+        self.settled(Node::By(def), find, |_, _| {}).keeps
     }
     pub fn kept_by(&self, p: &Program, def: DefId) -> (Kept, u8) {
         if p.consts.contains_key(&def) {
@@ -257,8 +285,8 @@ impl Flows<'_> {
             shown.mixes && !shown.by_hand
         }
     }
-    pub fn links_in_itself(&self, p: &Program, def: DefId, i: usize) -> bool {
-        p.sig(def).has_body && p.fns.get(&def).is_some_and(is_plain) && self.shown_in_its_body(p, def).own >> i.min(31) & 1 != 0
+    pub fn links_in_itself(&self, p: &Program, def: DefId) -> u32 {
+        if p.sig(def).has_body && p.fns.get(&def).is_some_and(is_plain) { self.shown_in_its_body(p, def).own } else { 0 }
     }
     pub fn links_what_it_gives(&self, p: &Program, def: DefId) -> u32 {
         if !p.sig(def).has_body {
@@ -274,7 +302,7 @@ impl Flows<'_> {
         if let Some(known) = self.shown(def).or_else(|| known_of_std(p, def)) {
             return known;
         }
-        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
+        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(Node::By(def))) {
             return assumed;
         }
         let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return if p.left_out.contains(&def) { Shown::default() } else { ALL } };
@@ -285,29 +313,31 @@ impl Flows<'_> {
             look.replace(Some(seen));
             found
         };
-        self.settled(def, find, |look_is_whole, reads| {
+        self.settled(Node::By(def), find, |look_is_whole, reads| {
             if let Some(look) = look.take().filter(|look| look_is_whole && !look.knows_more) {
                 self.keep_look(def, look, reads);
             }
         })
     }
-    fn settled(&self, def: DefId, mut find: impl FnMut() -> Shown, keep: impl FnOnce(bool, Reads)) -> Shown {
+    fn settled(&self, node: Node, mut find: impl FnMut() -> Shown, keep: impl FnOnce(bool, Reads)) -> Shown {
         let (at, first, assumed) = ROUND.with_borrow_mut(|r| {
-            r.start(def);
+            r.start(node);
             (r.open.len() - 1, r.seen.len(), r.assumed)
         });
         let around = ASIDE.take();
         let (leads_out, reads) = tracked(|| {
-            self.bodies.body(def);
+            if let Node::By(def) = node {
+                self.bodies.body(def);
+            }
             loop {
                 let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
                 let found = find();
                 let back = ROUND.with_borrow_mut(|r| {
-                    r.note(def, found);
+                    r.note(node, found);
                     let back = r.open[at].1;
                     let is_settled = back != at || !r.has_grown;
                     if !is_settled {
-                        r.seen.truncate(first);
+                        r.forget_from(first);
                     }
                     r.has_grown |= had_grown;
                     is_settled.then_some(back)
@@ -326,22 +356,90 @@ impl Flows<'_> {
         let reads = all;
         ROUND.with_borrow_mut(|r| {
             let (_, back) = r.open.pop().unwrap();
-            let shown = r.found[&def];
+            let shown = r.found[&node];
             if leads_out {
-                r.seen.push((def, back));
+                r.back.insert(node, back);
+                r.seen.push((node, back));
                 r.leads_back_to(back);
                 return shown;
             }
-            for (member, _) in r.seen.split_off(first) {
-                self.set_shown(member, r.found.remove(&member).unwrap(), reads.clone());
+            for (member, _) in r.forget_from(first) {
+                self.set_node(member, r.found.remove(&member).unwrap(), reads.clone());
             }
-            r.found.remove(&def);
+            r.back.remove(&node);
+            r.found.remove(&node);
             if r.open.is_empty() {
                 r.found.clear();
             }
-            self.set_shown(def, shown, reads);
+            self.set_node(node, shown, reads);
             shown
         })
+    }
+    fn set_node(&self, node: Node, shown: Shown, reads: Reads) {
+        match node {
+            Node::By(def) => self.set_shown(def, shown, reads),
+            Node::ByEach(method, asked) => self.set_shown_by_each(method, asked, shown, reads),
+        }
+    }
+    fn shown_by_one(&self, p: &Program, method: DefId, d: DefId, asked: Question) -> Shown {
+        let of = Shown::default();
+        match asked {
+            Question::Links => Shown { links: self.links_by_its_body(p, d), ..of },
+            Question::LinksOfOurs => Shown { links: !p.is_std(d) && self.links_by_its_body(p, d), ..of },
+            Question::Mixes => Shown { mixes: self.mixes_by_its_body(p, d), ..of },
+            Question::MixesOfOurs => Shown { mixes: !p.is_std(d) && self.mixes_by_its_body(p, d), ..of },
+            Question::InItself => Shown { own: self.links_in_itself(p, d), ..of },
+            Question::WhatItGives => Shown { own: self.links_what_it_gives(p, d), ..of },
+            Question::Fills => Shown { fills_cells: self.fills_by_its_body(p, d), ..of },
+            Question::IsThere => Shown { links: !p.is_std(d) && p.sig(d).has_body, ..of },
+            Question::Keeps if p.is_std(d) || !p.sig(d).has_body => of,
+            Question::Keeps => {
+                let keeps = self.kept_if_it_may_fill(p, d);
+                let is_one = !keeps.is_none() && !keeps.is_open;
+                Shown { keeps: if is_one { Kept::only(&[Ty::UNIT]) } else { keeps }, ..of }
+            }
+            Question::Lends => {
+                let asks_for_itself = p.services.contains_key(&p.defs[method].parent) && p.sig(d).has_self && !p.sig(method).has_self;
+                let of_a_body = |i: usize| match asks_for_itself {
+                    true => self.lent_in_its_body(p, d, i + 1).without_itself(),
+                    false => self.lent_in_its_body(p, d, i),
+                };
+                Shown { lent: std::array::from_fn(of_a_body), ..of }
+            }
+        }
+    }
+    fn shown_by_all(&self, p: &Program, method: DefId, of: Option<Ty>, asked: Question) -> Shown {
+        let is_declared = |d: DefId| p.traits.contains_key(&p.defs[d].parent) || p.services.contains_key(&p.defs[d].parent);
+        let mut found = Shown::default();
+        let mut has_one = false;
+        for d in bodies_of(p, method, of) {
+            if asked == Question::Lends && !p.sig(d).has_body && is_declared(d) {
+                continue;
+            }
+            has_one = true;
+            found = found.with(self.shown_by_one(p, method, d, asked));
+            if found.links || found.mixes || found.fills_cells || found.keeps.is_open {
+                break;
+            }
+        }
+        match asked {
+            Question::Lends if !has_one => Shown { lent: [Lent::OPEN; GROWN], ..found },
+            Question::Fills if !has_one => Shown { fills_cells: true, ..found },
+            _ => found,
+        }
+    }
+    pub fn shown_by_its_bodies(&self, p: &Program, method: DefId, of: Option<Ty>, asked: Question) -> Shown {
+        if of.is_some_and(|t| !asks_every_body(p, t)) {
+            return self.shown_by_all(p, method, of, asked);
+        }
+        if let Some(known) = self.known_by_each(method, asked) {
+            return known;
+        }
+        let node = Node::ByEach(method, asked);
+        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(node)) {
+            return assumed;
+        }
+        self.settled(node, || self.shown_by_all(p, method, None, asked), |_, _| {})
     }
 }
 
@@ -363,12 +461,12 @@ impl Checker<'_> {
         !matches!(callee, Callee::Fn { def, .. } if !self.flows.shown_by(self.p, def).fills_cells)
     }
     pub fn may_fill_cells_by_its_bodies(&mut self, callee: Callee) -> bool {
-        let of = match callee {
-            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
-            Callee::Service { method, .. } => bodies_of(self.p, method, None),
+        let (method, of) = match callee {
+            Callee::Trait { method, self_ty, .. } => (method, Some(self_ty)),
+            Callee::Service { method, .. } => (method, None),
             _ => return self.may_fill_cells(callee),
         };
-        of.is_empty() || of.into_iter().any(|d| self.flows.fills_by_its_body(self.p, d))
+        self.flows.shown_by_its_bodies(self.p, method, of, Question::Fills).fills_cells
     }
     pub fn fills_cells_on_its_own(&mut self, callee: Callee) -> bool {
         matches!(callee, Callee::Fn { def, .. } if { let shown = self.flows.shown_by(self.p, def); shown.fills_cells && !shown.by_hand })
@@ -437,23 +535,13 @@ impl Checker<'_> {
         }
     }
     pub fn lent_by_its_bodies(&self, callee: Callee, i: usize) -> Lent {
-        let of = match callee {
-            Callee::Fn { def, .. } => vec![def],
-            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
-            Callee::Service { method, .. } => bodies_of(self.p, method, None),
-            _ => vec![],
+        let (method, of) = match callee {
+            Callee::Fn { def, .. } => return self.flows.lent_in_its_body(self.p, def, i),
+            Callee::Trait { method, self_ty, .. } => (method, Some(self_ty)),
+            Callee::Service { method, .. } => (method, None),
+            Callee::Value(_) => return Lent::OPEN,
         };
-        let is_of_a_declaration = |d: DefId| self.p.traits.contains_key(&self.p.defs[d].parent) || self.p.services.contains_key(&self.p.defs[d].parent);
-        let with_a_body: Vec<DefId> = of.into_iter().filter(|d| self.p.sig(*d).has_body || !is_of_a_declaration(*d)).collect();
-        if with_a_body.is_empty() {
-            return Lent::OPEN;
-        }
-        let asks_for_itself = |d: DefId| self.p.sig(d).has_self && matches!(callee, Callee::Service { method, .. } if !self.p.sig(method).has_self);
-        let of_a_body = |d: DefId| match asks_for_itself(d) {
-            true => self.flows.lent_in_its_body(self.p, d, i + 1).without_itself(),
-            false => self.flows.lent_in_its_body(self.p, d, i),
-        };
-        with_a_body.into_iter().fold(Lent::default(), |all, d| all.with(of_a_body(d)))
+        if i >= GROWN { Lent::OPEN } else { self.flows.shown_by_its_bodies(self.p, method, of, Question::Lends).lent[i] }
     }
     pub fn note_given_to_callback(&mut self, l: LocalId, sets: [Set; 3]) {
         let Some(i) = self.param_index(l).filter(|i| self.tells_cells && self.reach && *i < GROWN) else { return };

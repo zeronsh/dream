@@ -2,11 +2,10 @@ use crate::check::{Checker, Operand};
 use crate::flow::{Builder, Flows};
 use crate::props;
 use crate::sets::Set;
-use crate::shown::aside;
+use crate::shown::{Question, aside};
 use crate::shared::content;
 use crate::state::Val;
 use crate::token::Token;
-use crate::unseen::bodies_of;
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 
@@ -23,32 +22,37 @@ impl Checker<'_> {
         self.p.traits.contains_key(&parent) || self.p.services.contains_key(&parent) || Flows::contract(self.p, d).0 != d
     }
     fn mixes_in_a_body(&self, callee: Callee) -> bool {
-        let of = match callee {
-            Callee::Fn { def, .. } => vec![def],
-            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
-            Callee::Service { method, .. } => bodies_of(self.p, method, None),
-            Callee::Value(_) => vec![],
-        };
-        of.into_iter().any(|d| self.flows.mixes_by_its_body(self.p, d))
-    }
-    fn links_what_it_gives(&self, callee: Callee, i: usize) -> bool {
-        let (of, i) = match callee {
-            Callee::Fn { def, .. } => (vec![def], i),
-            Callee::Trait { self_ty, .. } if i == 0 && self_ty.has(flags::PARAM) => (vec![], i),
-            Callee::Trait { method, self_ty, .. } => (bodies_of(self.p, method, Some(self_ty)), i),
-            Callee::Service { method, .. } => (bodies_of(self.p, method, None), i + 1),
-            Callee::Value(_) => (vec![], i),
-        };
-        of.into_iter().any(|d| self.flows.links_what_it_gives(self.p, d).checked_shr(i as u32).is_some_and(|own| own & 1 != 0))
-    }
-    fn links_in_itself(&mut self, callee: Callee, i: usize, t: Ty) -> bool {
-        let (of, i) = match callee {
-            Callee::Fn { def, .. } => (vec![def], i),
-            Callee::Trait { method, self_ty, .. } => (bodies_of(self.p, method, Some(self_ty)), i),
-            Callee::Service { method, .. } => (bodies_of(self.p, method, None), i + 1),
+        let (method, of) = match callee {
+            Callee::Fn { def, .. } => return self.flows.mixes_by_its_body(self.p, def),
+            Callee::Trait { method, self_ty, .. } => (method, Some(self_ty)),
+            Callee::Service { method, .. } => (method, None),
             Callee::Value(_) => return false,
         };
-        self.holds_cells(t) && of.into_iter().any(|d| self.flows.links_in_itself(self.p, d, i)) && self.holds_a_view_beside_a_cell(t)
+        self.flows.shown_by_its_bodies(self.p, method, of, Question::Mixes).mixes
+    }
+    fn links_what_it_gives(&self, callee: Callee, i: usize) -> bool {
+        let of = |method, of| self.flows.shown_by_its_bodies(self.p, method, of, Question::WhatItGives).own;
+        let (own, i) = match callee {
+            Callee::Fn { def, .. } => (self.flows.links_what_it_gives(self.p, def), i),
+            Callee::Trait { self_ty, .. } if i == 0 && self_ty.has(flags::PARAM) => return false,
+            Callee::Trait { method, self_ty, .. } => (of(method, Some(self_ty)), i),
+            Callee::Service { method, .. } => (of(method, None), i + 1),
+            Callee::Value(_) => return false,
+        };
+        own.checked_shr(i as u32).is_some_and(|own| own & 1 != 0)
+    }
+    fn links_in_itself(&mut self, callee: Callee, i: usize, t: Ty) -> bool {
+        if !self.holds_cells(t) {
+            return false;
+        }
+        let of = |method, of| self.flows.shown_by_its_bodies(self.p, method, of, Question::InItself).own;
+        let (own, i) = match callee {
+            Callee::Fn { def, .. } => (self.flows.links_in_itself(self.p, def), i),
+            Callee::Trait { method, self_ty, .. } => (of(method, Some(self_ty)), i),
+            Callee::Service { method, .. } => (of(method, None), i + 1),
+            Callee::Value(_) => return false,
+        };
+        own >> i.min(31) & 1 != 0 && self.holds_a_view_beside_a_cell(t)
     }
     fn holds_a_view_beside_a_cell(&mut self, t: Ty) -> bool {
         self.props(t) & props::V1 != 0 && Builder { p: self.p, props: &mut self.s.props }.has_views_for_cells(t)
@@ -56,7 +60,7 @@ impl Checker<'_> {
     fn links_through_a_trait(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
         self.traits_asked(callee, sig, op, i).into_iter().any(|(t, d)| {
             let Some(tr) = self.p.traits.get(&d) else { return false };
-            tr.methods.iter().filter(|(_, m)| self.p.sig(*m).has_self).any(|(_, m)| bodies_of(self.p, *m, Some(t)).into_iter().any(|d| self.flows.links_what_it_gives(self.p, d) & 1 != 0))
+            tr.methods.iter().filter(|(_, m)| self.p.sig(*m).has_self).any(|(_, m)| self.flows.shown_by_its_bodies(self.p, *m, Some(t), Question::WhatItGives).own & 1 != 0)
         })
     }
     pub fn check_what_it_gives(&mut self, callee: Callee, sig: Option<&FnSig>, i: usize, op: &Operand, is_told: bool, span: Span) {
@@ -142,13 +146,13 @@ impl Checker<'_> {
         self.mask(Val { owned, ..v }, stored)
     }
     fn links_in_a_contract(&self, callee: Callee) -> bool {
-        let of = match callee {
-            Callee::Fn { def, .. } if self.is_a_contract(def) => vec![def],
-            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
-            Callee::Service { method, .. } => bodies_of(self.p, method, None),
-            _ => vec![],
+        let (method, of) = match callee {
+            Callee::Fn { def, .. } => return self.is_a_contract(def) && !self.p.is_std(def) && self.flows.links_by_its_body(self.p, def),
+            Callee::Trait { method, self_ty, .. } => (method, Some(self_ty)),
+            Callee::Service { method, .. } => (method, None),
+            Callee::Value(_) => return false,
         };
-        of.into_iter().any(|d| !self.p.is_std(d) && self.flows.links_by_its_body(self.p, d))
+        self.flows.shown_by_its_bodies(self.p, method, of, Question::LinksOfOurs).links
     }
     fn mixed_through_bounds(&mut self, sig: &FnSig, targs: Tys) -> Vec<usize> {
         let mut mixed: Vec<u32> = vec![];
@@ -161,8 +165,8 @@ impl Checker<'_> {
                 let Some(tr) = self.p.traits.get(&d) else { continue };
                 asked.extend(tr.supers.iter().map(|s| s.def).filter(|d| !asked.contains(d)).collect::<Vec<_>>());
                 is_mixing = tr.methods.iter().any(|(_, m)| {
-                    let of = bodies_of(self.p, *m, Some(b.ty.subst(targs)));
-                    of.into_iter().any(|d| !self.p.is_std(d) && (self.flows.mixes_by_its_body(self.p, d) || !is_bare(b.ty) && self.flows.links_by_its_body(self.p, d)))
+                    let of = Some(b.ty.subst(targs));
+                    self.flows.shown_by_its_bodies(self.p, *m, of, Question::MixesOfOurs).mixes || !is_bare(b.ty) && self.flows.shown_by_its_bodies(self.p, *m, of, Question::LinksOfOurs).links
                 });
             }
             if is_mixing {

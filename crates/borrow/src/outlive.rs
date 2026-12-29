@@ -1,7 +1,8 @@
-use crate::beside::{Later, bodies_behind};
+use crate::beside::bodies_behind;
 use crate::flow::{self, Flows};
+use crate::later::{Later, Runs};
 use crate::regions::Homes;
-use crate::unseen::bodies_of;
+use crate::unseen::{asks_every_body, bodies_of};
 use dream_base::{BitSet, FxHashMap};
 use dream_base::sym;
 use dream_sema::resolve;
@@ -32,9 +33,13 @@ fn of_a_function(p: &Program, flows: &Flows, def: DefId, param: usize) -> Later 
     let s = p.sig(def);
     let given = s.params.get(param).map(|q| q.ty);
     if given.is_some_and(|t| flow::callback_type(t, &s.generics).is_some() && (p.is_std(def) || matches!(t.erase_views().kind(), TyKind::Param(..)))) {
-        return flows.when_over(p, def, param);
+        return flows.later.ask((Runs::By(def), param as u32), || flows.when_over(p, def, param));
     }
-    if if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def) } { Later::Yes } else { Later::No }
+    let as_told = |is_kept| if is_kept { Later::Yes } else { Later::No };
+    if p.is_std(def) {
+        return as_told(flows.is_announced(p, def));
+    }
+    flows.later.ask((Runs::By(def), u32::MAX), || as_told(starts_what_it_gets(p, flows, def)))
 }
 
 fn by_its_bodies(p: &Program, flows: &Flows, method: DefId, of: Ty, param: usize) -> Later {
@@ -42,7 +47,8 @@ fn by_its_bodies(p: &Program, flows: &Flows, method: DefId, of: Ty, param: usize
         return Later::Yes;
     }
     let has_a_body = |d: &DefId| *d != method || flows.bodies.body(*d).is_some();
-    bodies_of(p, method, Some(of)).into_iter().filter(has_a_body).fold(Later::No, |all, d| all.or(of_a_function(p, flows, d, param)))
+    let ask = || bodies_of(p, method, Some(of)).into_iter().filter(has_a_body).fold(Later::No, |all, d| all.or(of_a_function(p, flows, d, param)));
+    if asks_every_body(p, of) { flows.later.ask((Runs::ByEach(method), param as u32), ask) } else { ask() }
 }
 
 fn is_known(p: &Program, t: Ty) -> bool {
@@ -103,6 +109,9 @@ fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, open: &mut Vec<DefId>) ->
                 return false;
             }
         } else if !open.contains(&d) {
+            if open.len() > MOST_FUNCTIONS {
+                return false;
+            }
             open.push(d);
         }
     }
@@ -119,7 +128,7 @@ pub fn ends_with_a_scope(p: &Program, flows: &Flows, callee: Callee, param: usiz
     let is_scope = |t: Ty| t.any(&mut |x| crate::beside::is_scope(p, x));
     let mut scopes = s.params.iter().filter(|q| is_scope(q.ty));
     let has_one = scopes.next().is_some_and(|q| q.mode == Mode::Mut && crate::beside::is_scope(p, q.ty.erase_views())) && scopes.next().is_none();
-    has_one && s.params.get(param).is_some_and(is_run) && may_run_later(p, flows, callee, param) == crate::beside::Later::WithAScope
+    has_one && s.params.get(param).is_some_and(is_run) && may_run_later(p, flows, callee, param) == crate::later::Later::WithAScope
 }
 
 struct Held<'o, 'a, 'f> {

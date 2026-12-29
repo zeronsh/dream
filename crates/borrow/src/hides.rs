@@ -5,6 +5,7 @@ use dream_base::{Diag, FxHashSet, Span, sym};
 use dream_sema::resolve::{find_impl_in, normalize_in, with_supers};
 use dream_thir::reads::{Read, note, tracked};
 use dream_thir::*;
+use std::sync::Arc;
 
 const CHOSEN_ELSEWHERE: Ty = Ty::ERROR;
 const MOST_TYPES: usize = 256;
@@ -81,11 +82,12 @@ struct Search<'a> {
     steps: usize,
     only_open: bool,
     not_followed: Vec<DefId>,
+    of_each: Vec<(DefId, Tys)>,
 }
 
 impl<'a> Search<'a> {
     fn new(p: &'a Program, bounds: &'a [Bound]) -> Search<'a> {
-        Search { p, bounds, seen: FxHashSet::default(), calls: vec![], steps: 0, only_open: false, not_followed: vec![] }
+        Search { p, bounds, seen: FxHashSet::default(), calls: vec![], steps: 0, only_open: false, not_followed: vec![], of_each: vec![] }
     }
     fn methods_not_followed(&self) -> Vec<DefId> {
         let p = self.p;
@@ -154,11 +156,12 @@ impl<'a> Search<'a> {
         if args.len() == count {
             return;
         }
-        for im in p.impl_index.iter().filter(|(k, _)| k.0 == trait_).flat_map(|(_, all)| all) {
-            let i = &p.impls[im];
-            let (Some(m), true) = (i.methods.get(&name), args.len() > count) else { continue };
-            let all: Vec<Ty> = i.generics.params.iter().map(|_| CHOSEN_ELSEWHERE).chain(args[count..].iter().copied()).collect();
-            self.calls.push((*m, intern_tys(&all)));
+        if !self.only_open {
+            self.of_each.push((method, intern_tys(&args[count..])));
+            return;
+        }
+        for m in methods_of_impls(p, method) {
+            self.calls.push((m, with_what_is_chosen_elsewhere(p, m, &args[count..])));
         }
     }
     fn of_bounds(&mut self, bounds: &[Bound], args: Tys) {
@@ -230,6 +233,14 @@ impl<'a> Search<'a> {
     }
 }
 
+fn methods_of_impls(p: &Program, method: DefId) -> impl Iterator<Item = DefId> + '_ {
+    let (parent, name) = (p.defs[method].parent, p.defs[method].name);
+    p.impls_of_trait.get(&parent).into_iter().flatten().filter_map(move |i| p.impls[i].methods.get(&name).copied())
+}
+fn with_what_is_chosen_elsewhere(p: &Program, m: DefId, own: Tys) -> Tys {
+    let of_the_impl = p.impls.get(&p.defs[m].parent).map_or(0, |i| i.generics.params.len());
+    intern_tys(&std::iter::repeat_n(CHOSEN_ELSEWHERE, of_the_impl).chain(own.iter().copied()).collect::<Vec<_>>())
+}
 fn with_all_params(p: &Program, method: DefId, known: &[Ty]) -> Tys {
     filled(p, method, known, CHOSEN_ELSEWHERE)
 }
@@ -246,14 +257,24 @@ pub fn callee_of(p: &Program, def: DefId, args: Tys) -> Callee {
 }
 
 impl Flows<'_> {
-    pub fn hides(&self, p: &Program, def: DefId) -> std::sync::Arc<Hides> {
+    pub fn hides(&self, p: &Program, def: DefId) -> Arc<Hides> {
         if let Some(known) = self.known_to_hide(def) {
             return known;
         }
         let (found, reads) = tracked(|| self.find_hidden(p, def));
-        let found = std::sync::Arc::new(found);
+        let found = Arc::new(found);
         self.set_hides(def, found.clone(), reads);
         found
+    }
+    fn that_hide(&self, p: &Program, method: DefId) -> Arc<[DefId]> {
+        self.that_hide.ask(method, || {
+            let hides = |m: &DefId| p.fns.get(m).is_some_and(|s| s.generics.bounds.iter().any(|b| has_types(p, b.trait_.def))) && {
+                let found = self.hides(p, *m);
+                found.is_lost.is_some() || !found.types.is_empty()
+            };
+            note(Read::around(p.defs[method].parent));
+            methods_of_impls(p, method).filter(hides).collect()
+        })
     }
     fn find_hidden(&self, p: &Program, root: DefId) -> Hides {
         let mut out = Hides::default();
@@ -344,7 +365,12 @@ impl Checker<'_> {
                 return;
             }
         }
-        for (def, args) in search.calls {
+        let of_each = search.of_each.iter().flat_map(|(method, own)| {
+            let p = self.p;
+            self.flows.that_hide(p, *method).to_vec().into_iter().map(move |m| (m, with_what_is_chosen_elsewhere(p, m, own)))
+        });
+        let calls: Vec<(DefId, Tys)> = search.calls.into_iter().chain(of_each).collect();
+        for (def, args) in calls {
             if !self.may_choose_what_is_shared(def, args) {
                 continue;
             }

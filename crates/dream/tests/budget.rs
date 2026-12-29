@@ -252,6 +252,50 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
     assert!(!is_over, "a build works more than its budget allows; `python3 crates/dreamfuzz/grown.py COMMIT`, with the last commit that was within, names those that made it dearer; make them cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
 }
 
+const ASKED_OF_EVERY_IMPLEMENTATION: [(&str, &str, &str, &str, &str); 8] = [
+    ("runs a callback", "(self, f: fn(usize) -> usize) -> usize", "f(self.text.len)", "self.a.n(f) + self.b.n(|x| f(x))", "it.n(|x| x + 1)"),
+    ("lends to a callback", "(self, f: fn(str))", "f(self.text)", "self.a.n(f); self.b.n(|x| f(x))", "it.n(|x| { _ = x.len })"),
+    ("has a type of its own", "<U: Part>(self, u: U, f: fn(usize) -> usize) -> usize", "f(self.text.len)", "self.a.n(u, f) + self.b.n(self.a, |x| f(x))", "it.n(it, |x| x + 1)"),
+    ("puts in what it is", "(self, mut l: Vec<str> from self)", "l.push(self.text)", "self.a.n(mut l); self.b.n(mut l)", "{ var l: Vec<str> = []; it.n(mut l) }"),
+    ("puts in what it gets", "(self, mut l: Vec<str> from s, s: str)", "l.push(s)", "self.a.n(mut l, s); self.b.n(mut l, s)", "{ var l: Vec<str> = []; it.n(mut l, \"a\") }"),
+    ("puts into a cell", "(self, r: Ref<str> from s, s: str)", "r.set(s)", "self.a.n(r, s); self.b.n(r, s)", "it.n(Ref.new(\"a\"), \"b\")"),
+    ("gives a callback", "(self) -> Holds<str>", "Holds { c: no }", "if 1 > 2 { self.a.n() } else { self.b.n() }", "it.n()"),
+    ("asks an object", "(self) -> usize", "self.text.len", "hidden(self.a) + hidden(self.b)", "hidden(it)"),
+];
+
+#[test]
+fn a_question_to_every_implementation_is_asked_once() {
+    let measured = par_map(ASKED_OF_EVERY_IMPLEMENTATION.len(), 1, |i| {
+        let (name, takes, leaf, body, call) = ASKED_OF_EVERY_IMPLEMENTATION[i];
+        let program = |many: usize| {
+            let mut text = format!("use std.refs.Ref\nstruct Holds<T> {{ c: static fn(mut Option<T>, T) }}\nfn no<T: Copy>(mut into: Option<T>, it: T) {{ into = None }}\ntrait Part {{ fn n{takes} needs Alloc }}\nstruct Leaf {{ text: str }}\nimpl Part for Leaf {{ fn n{takes} needs Alloc {{ {leaf} }} }}\n");
+            if name == "asks an object" {
+                text += "fn hidden(x: any Part) -> usize needs Alloc { x.n() }\n";
+            }
+            for i in 0..many {
+                writeln!(text, "struct P{i}<A, B> {{ a: A, b: B }}\nimpl<A: Part, B: Part> Part for P{i}<A, B> {{ fn n{takes} needs Alloc {{ {body} }} }}").unwrap();
+            }
+            writeln!(text, "fn ask<T: Part>(it: T) needs Alloc {{ _ = {call} }}\nfn main() needs Alloc {{ ask(P0 {{ a: Leaf {{ text: \"a\" }}, b: P1 {{ a: Leaf {{ text: \"b\" }}, b: Leaf {{ text: \"c\" }} }} }}) }}").unwrap();
+            let file = compiler().place().join(format!("asked-{i}-{many}.dream"));
+            std::fs::write(&file, text).unwrap();
+            let (done, count) = compiler().run(&["check", "--no-cache", "-j1", file.to_str().unwrap()]);
+            assert!(done.status.success(), "{name}: {}", String::from_utf8_lossy(&done.stderr));
+            count
+        };
+        [2, 200, 1000].map(program)
+    });
+    let mut table = String::new();
+    let mut is_over = false;
+    for (asked, counts) in ASKED_OF_EVERY_IMPLEMENTATION.iter().zip(measured) {
+        let [Some(few), Some(some), Some(many)] = counts else { continue };
+        let times = (many - few) as f64 / (some - few) as f64;
+        writeln!(table, "{:<24} {:>6} {:>6} {:>6} million, {times:.1} times as many", asked.0, few / 1_000_000, some / 1_000_000, many / 1_000_000).unwrap();
+        is_over |= times > 8.0;
+    }
+    println!("{table}");
+    assert!(!is_over, "five times as many implementations may take a check 8 times as many instructions, not more: a question to all of them is asked anew at each call\n{table}");
+}
+
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
     const ALLOWED: u64 = 1_540_000_000;

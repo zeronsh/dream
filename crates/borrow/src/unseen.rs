@@ -3,6 +3,7 @@ use crate::path::{Path, Step};
 use crate::flow::{self, Builder, Flows, Sources, source};
 use crate::props;
 use crate::sets::Set;
+use crate::shown::Question;
 use crate::state::Val;
 use crate::token::Token;
 use dream_base::Span;
@@ -12,6 +13,11 @@ use dream_thir::*;
 
 pub fn is_open(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..))
+}
+
+pub fn asks_every_body(p: &Program, of: Ty) -> bool {
+    let of = if let TyKind::View(x) = of.kind() { x } else { of };
+    is_open(of) && !matches!(of.kind(), TyKind::Opaque(f, _) if p.sig(f).generator.is_some())
 }
 
 pub fn bodies_of(p: &Program, method: DefId, of: Option<Ty>) -> Vec<DefId> {
@@ -37,20 +43,24 @@ pub fn bodies_of(p: &Program, method: DefId, of: Option<Ty>) -> Vec<DefId> {
 
 impl Flows<'_> {
     fn links_in_a_body(&self, p: &Program, method: DefId, of: Option<Ty>) -> bool {
-        bodies_of(p, method, of).into_iter().any(|d| self.links_by_its_body(p, d))
+        self.shown_by_its_bodies(p, method, of, Question::Links).links
     }
 }
 
+const SHARED: u32 = props::COPIED_OWNERS | props::SHARED | props::CHANNELS | props::LINKS;
+
 impl Checker<'_> {
     pub fn never_given_out_by_a_body(&mut self, callee: Callee, result: u32) -> Sources {
-        const SHARED: u32 = props::COPIED_OWNERS | props::SHARED | props::CHANNELS | props::LINKS;
         let Callee::Trait { method, self_ty, .. } = callee else { return 0 };
         if result & props::O == 0 || result & (props::REFS | props::CHANNELS) == 0 || result & (props::REFS | props::GENERIC) == props::REFS {
             return 0;
         }
+        if asks_every_body(self.p, self_ty) { self.flows.given_out.ask(method, || self.never_given_out_by(method, None)) } else { self.never_given_out_by(method, Some(self_ty)) }
+    }
+    fn never_given_out_by(&mut self, method: DefId, of: Option<Ty>) -> Sources {
         let params = self.p.sig(method).params.iter().take(flow::MAX_PARAMS).enumerate();
         let mut never = params.filter(|(_, q)| q.mode == Mode::Read).fold(0, |all, (i, _)| all | source(i, flow::OWNED));
-        for d in bodies_of(self.p, method, Some(self_ty)) {
+        for d in bodies_of(self.p, method, of) {
             if d == method {
                 never = if self.flows.has_body(d) { 0 } else { never };
                 continue;
@@ -112,7 +122,7 @@ impl Checker<'_> {
             for (_, m) in &tr.methods {
                 let sig = self.p.sig(*m);
                 let shows = sig.params.iter().enumerate().any(|(i, q)| if i == 0 && sig.has_self { q.mode == Mode::Mut } else { flow::callback_type(q.ty, &sig.generics).is_none() && self.props(q.ty) & (props::REFS | props::GENERIC) != 0 });
-                if shows && bodies_of(self.p, *m, Some(t)).into_iter().any(|d| !self.p.is_std(d) && self.flows.links_by_its_body(self.p, d)) {
+                if shows && self.flows.shown_by_its_bodies(self.p, *m, Some(t), Question::LinksOfOurs).links {
                     return true;
                 }
             }

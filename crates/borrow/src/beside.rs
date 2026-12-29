@@ -1,8 +1,9 @@
 use crate::unseen::bodies_of;
 use crate::flow::{self, Flows};
-use crate::props;
+use dream_base::FxHashMap;
 use dream_thir::reads::tracked;
 use dream_thir::*;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 pub type Beside = Arc<[Callbacks]>;
@@ -63,14 +64,17 @@ impl Given {
     }
 }
 
-struct Walk<'a> {
+pub struct Walk<'a> {
     b: &'a Body,
     def: DefId,
     seen: Vec<u32>,
 }
 
-impl Walk<'_> {
-    fn params_in(&mut self, t: Ty, out: &mut Vec<u32>) {
+impl<'a> Walk<'a> {
+    pub fn new(b: &'a Body, def: DefId) -> Walk<'a> {
+        Walk { b, def, seen: vec![] }
+    }
+    pub fn params_in(&mut self, t: Ty, out: &mut Vec<u32>) {
         match t.kind() {
             TyKind::Param(k, _) => {
                 if !out.contains(&k) {
@@ -91,27 +95,6 @@ impl Walk<'_> {
                     false
                 });
             }
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Later {
-    No,
-    InTheResult,
-    WithAScope,
-    Yes,
-}
-
-impl Later {
-    pub fn may_be(self) -> bool {
-        matches!(self, Later::Yes | Later::WithAScope)
-    }
-    pub fn or(self, other: Later) -> Later {
-        match (self, other) {
-            (Later::No, x) | (x, Later::No) => x,
-            (a, b) if a == b => a,
-            _ => Later::Yes,
         }
     }
 }
@@ -144,24 +127,25 @@ impl Flows<'_> {
     fn settle_beside(&self, p: &Program, def: DefId) -> Option<Beside> {
         let blank = |d: DefId| vec![Callbacks::IN_TURN; p.sig(d).generics.params.len()];
         let mut met: Vec<(DefId, Arc<Hands>, Vec<Callbacks>)> = vec![(def, self.hands_of(p, def), blank(def))];
+        let mut place: FxHashMap<DefId, usize> = [(def, 0)].into_iter().collect();
         let mut next = 0;
         while let Some((_, hands, _)) = met.get(next) {
             next += 1;
             for h in hands.clone().on.iter() {
-                if !met.iter().any(|m| m.0 == h.to) {
+                if let Entry::Vacant(free) = place.entry(h.to) {
+                    free.insert(met.len());
                     met.push((h.to, self.hands_of(p, h.to), blank(h.to)));
                 }
             }
         }
-        let all: Vec<DefId> = met.iter().map(|m| m.0).collect();
         for (_, hands, out) in &mut met {
             hands.known.iter().for_each(|(k, how)| out[*k as usize] = out[*k as usize].and(*how));
         }
         loop {
             let mut grew = false;
-            for i in 0..met.len() {
+            for i in (0..met.len()).rev() {
                 for h in met[i].1.clone().on.iter() {
-                    let from = all.iter().position(|d| *d == h.to).unwrap();
+                    let from = place[&h.to];
                     let how = met[from].2[h.generic as usize];
                     let how = if h.is_once { how.of_one_run() } else { how };
                     let own = &mut met[i].2[h.own as usize];
@@ -178,93 +162,6 @@ impl Flows<'_> {
     }
     pub fn is_announced(&self, p: &Program, def: DefId) -> bool {
         p.sig(def).keeps || p.sig(def).c.is_some()
-    }
-    pub fn when_over(&self, p: &Program, def: DefId, param: usize) -> Later {
-        let of = p.sig(def);
-        let is_in_the_result = of.generator.is_some() || of.ret.has(flags::OPAQUE);
-        let mut with_a_scope = false;
-        let mut open = vec![def];
-        let mut next = 0;
-        while let Some(d) = open.get(next).copied() {
-            next += 1;
-            if starts_in_a_scope(p, d) {
-                with_a_scope = true;
-                continue;
-            }
-            let s = p.sig(d);
-            let parent = p.defs[d].parent;
-            let is_only_said = p.traits.contains_key(&parent) && self.bodies.body(d).is_none();
-            let hands_out = d != def && (s.generator.is_some() || s.ret.has(flags::OPAQUE));
-            if s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || p.services.contains_key(&parent) {
-                return Later::Yes;
-            }
-            if p.is_std(d) || is_only_said {
-                continue;
-            }
-            let body = self.bodies.body(d);
-            if body.is_none() && p.left_out.contains(&d) {
-                continue;
-            }
-            let Some(b) = body.filter(|_| !p.is_trusted(d)) else { return Later::Yes };
-            if !self.hands_on_what_it_runs(p, d, b, &mut open) {
-                return Later::Yes;
-            }
-        }
-        let is_shown = match of.params.get(param).map(|q| q.ty.erase_views().kind()) {
-            Some(TyKind::Param(k, _)) => {
-                let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i == k));
-                shows(of.ret) && !is_in_the_result || of.params.iter().enumerate().any(|(i, q)| i != param && shows(q.ty))
-            }
-            _ => !p.is_std(def),
-        };
-        match is_shown {
-            true => Later::Yes,
-            false if with_a_scope && !self.has_only_own_scopes(p, of) => if is_in_the_result { Later::Yes } else { Later::WithAScope },
-            false if is_in_the_result => Later::InTheResult,
-            false => Later::No,
-        }
-    }
-    fn has_only_own_scopes(&self, p: &Program, sig: &FnSig) -> bool {
-        const NOT_KNOWN: u32 = props::TASKS | props::TASKS_BEHIND | props::MAY_BE_TASKS | props::CONFINED;
-        let is_bound = |k: usize| sig.generics.bounds.iter().any(|b| b.ty.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i as usize == k)));
-        let as_known = |(k, g): (usize, &GenericParam)| if g.kind == GenericKind::Type && !is_bound(k) { Ty::UNIT } else { Ty::param(k as u32, g.name) };
-        let known: Vec<Ty> = sig.generics.params.iter().enumerate().map(as_known).collect();
-        self.apart(|shared| {
-            let mut brings_none = |t: Ty| shared.props.of(p, t) & NOT_KNOWN == 0 && !t.any(&mut |x| is_scope(p, x) || matches!(x.kind(), TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Fn(..)));
-            let is_of_std = |t: &Ty| matches!(t.kind(), TyKind::Service(d, _) if p.is_std(d));
-            sig.needs.iter().all(is_of_std)
-                && sig.params.iter().all(|q| match flow::callback_type(q.ty, &sig.generics) {
-                    Some(f) => brings_none(f.ret.subst(&known)) && f.fails.iter().all(|t| brings_none(t.subst(&known))) && f.needs.iter().all(is_of_std),
-                    None => brings_none(q.ty.subst(&known)),
-                })
-        })
-    }
-    fn hands_on_what_it_runs(&self, p: &Program, def: DefId, b: &Body, open: &mut Vec<DefId>) -> bool {
-        let sig = p.sig(def);
-        let is_callback = |k: u32| flow::callback_type(Ty::param(k, sig.generics.params[k as usize].name), &sig.generics).is_some();
-        for x in b.exprs.raw.iter() {
-            let (args, to) = match x.kind {
-                ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => (args, bodies_behind(p, def, args)),
-                ExprKind::Call { callee: Callee::Trait { method, self_ty, args }, .. } if !p.sig(method).keeps => (args, bodies_of(p, method, Some(self_ty))),
-                ExprKind::Call { callee: Callee::Service { method, .. }, .. } if p.defs[p.defs[method].parent].sealed && p.is_std(method) && !self.is_announced(p, method) => continue,
-                ExprKind::Call { callee: Callee::Trait { args, .. } | Callee::Service { args, .. }, .. } => (args, vec![]),
-                _ => continue,
-            };
-            let mut own = vec![];
-            args.iter().for_each(|t| Walk { b, def, seen: vec![] }.params_in(*t, &mut own));
-            if !own.into_iter().any(is_callback) {
-                continue;
-            }
-            if to.is_empty() {
-                return false;
-            }
-            for to in to {
-                if !open.contains(&to) && !(starts_in_a_scope(p, to) && self.has_only_own_scopes(p, sig)) {
-                    open.push(to);
-                }
-            }
-        }
-        true
     }
     fn hands_of(&self, p: &Program, def: DefId) -> Arc<Hands> {
         if let Some(known) = self.known_hands(def) {
@@ -294,7 +191,7 @@ impl Flows<'_> {
             let sig = p.sig(d);
             for (k, t) in args.iter().enumerate().take(sig.generics.params.len()) {
                 let mut own = vec![];
-                Walk { b, def, seen: vec![] }.params_in(*t, &mut own);
+                Walk::new(b, def).params_in(*t, &mut own);
                 for own in own {
                     if how != Callbacks::IN_TURN {
                         out.known.push((own, how.of_one_run()));
@@ -321,7 +218,7 @@ pub fn bodies_behind(p: &Program, def: DefId, args: Tys) -> Vec<DefId> {
 pub fn is_scope(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| ["Threads", "Tasks"].iter().any(|name| p.lang.get(name) == Some(d)))
 }
-fn starts_in_a_scope(p: &Program, d: DefId) -> bool {
+pub fn starts_in_a_scope(p: &Program, d: DefId) -> bool {
     ["Threads.start", "Tasks.spawn"].iter().any(|name| p.lang.get(name) == Some(d))
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
