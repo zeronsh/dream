@@ -1769,7 +1769,8 @@ fn begin_with(
     kept: usize,
     kept_len: usize,
     extra: usize,
-    keeps: usize
+    keeps: usize,
+    comes_back: bool = true
 ) -> usize
     requires group.address() == 0 || lasting(group, 1)
     ensures result != 0 && lasting(fiber_at(result), 1)
@@ -1784,7 +1785,12 @@ fn begin_with(
     let info_at = at - 48 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
     let below = if class & 64 == 0 { 0 } else { sys.room_below_guard() }
-    let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task), below)
+    let (entry, told) = if comes_back || on_wasm() {
+        (fn_addr(enter_task), at)
+    } else {
+        (code, env)
+    }
+    let first = sys.prepare_stack(info_at, memory, end, entry, below)
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(3).load())
     let (lent, ends) = (scratch_here(), ends_of_texts())
@@ -1831,7 +1837,7 @@ fn begin_with(
     pausing(me)
     addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
-    leave_for(me, at, at)
+    leave_for(me, at, told)
     at
 }
 
@@ -2855,7 +2861,8 @@ pub service Io {
             given.address(),
             size_at(given),
             0,
-            0
+            0,
+            false
         )
         Task { fiber, borrows: [] }
     }
