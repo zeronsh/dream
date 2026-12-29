@@ -1,0 +1,38 @@
+@noinline
+fn off(mut g: [bool], h: usize) {
+    for y in 0..h { for x in 0..2 { if g[y * 2 + x] { g[y * 2 + x] = false } } }
+}
+
+@noinline
+fn on(mut g: [bool], by: [bool], h: usize) {
+    for y in 0..h { for x in 0..3 { if by[y * 3 + x] && !g[y * 3 + x] { g[y * 3 + x] = true } } }
+}
+
+@noinline
+fn turned(mut g: [bool], by: [u8], h: usize) {
+    for y in 0..h { for x in 0..4 { if by[y] == x as u8 { g[y * 4 + x] = !g[y * 4 + x] } } }
+}
+
+fn main()
+    needs Out
+{
+    for h in [0, 1, 7, 16, 33, 60] {
+        let (mut a, mut b, mut c, mut d) = ([false; 240], [false; 240], [false; 240], [0u8; 240])
+        for i in 0..240 {
+            a[i] = i * 7 % 5 < 2
+            b[i] = i * 11 % 7 < 3
+            c[i] = i % 3 == 0
+            d[i] = (i * 13 % 6) as u8
+        }
+        off(mut a[..], h)
+        on(mut b[..], c[..], h)
+        turned(mut c[..], d[..], h)
+        var (s, t, u) = (0, 0, 0)
+        for i in 0..240 {
+            if a[i] { s += i * i }
+            if b[i] { t += i * i }
+            if c[i] { u += i * i }
+        }
+        Out.println("{h}: {s} {t} {u}")
+    }
+}

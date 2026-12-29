@@ -96,6 +96,10 @@ pub fn generate(seed: u64) -> Case {
     }
     let mut params = vec![];
     let is_whole = r.chance(if matches!(style, Style::Plain | Style::Kinds) { 70 } else { 20 });
+    let mut far = [0i32; REGIONS];
+    if r.chance(6) {
+        far[r.below(REGIONS)] = i32::MAX - r.pick(&[7, 15, 16, 31, 40, 63, 64, 100, 255, 400]);
+    }
     for k in 0..REGIONS {
         let mut p = Param::new(Type::PTR);
         p.flags = Param::NONNULL;
@@ -103,7 +107,7 @@ pub fn generate(seed: u64) -> Case {
         if !(overlap && k >= 2) {
             p.flags |= if r.chance(70) { Param::NOALIAS } else { 0 } | if k + writes < REGIONS && r.chance(60) { Param::READONLY } else { 0 };
         }
-        params.push(p);
+        params.push(if far[k] == 0 { p } else { Param::new(Type::PTR) });
     }
     let fixed = [Type::I64, r.pick(&INTS), Type::I32, r.pick(&FLOATS)];
     params.push(Param::new(Type::I64));
@@ -113,8 +117,11 @@ pub fn generate(seed: u64) -> Case {
     let table = m.globals.push(Global { name: "table".into(), data, zeroed: 0, align_log2: 0, writable: false, relocs: vec![] });
     let mut f = Function { sig: Sig { params, rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let rets = {
-        let b = Builder::start(&mut f);
-        let ptrs = std::array::from_fn(|k| b.param(k));
+        let mut b = Builder::start(&mut f);
+        let ptrs = std::array::from_fn(|k| {
+            let p = b.param(k);
+            if far[k] == 0 { p } else { b.addr(p, Value::NONE, 1, far[k]) }
+        });
         let n = b.param(REGIONS);
         let fixed = (0..fixed.len()).map(|k| b.param(REGIONS + 1 + k)).collect();
         let focus = r.below(OF_INTS);
@@ -147,7 +154,7 @@ pub fn generate(seed: u64) -> Case {
     {
         let mut b = Builder::start(&mut f);
         let mem = b.param(0);
-        let mut args: Vec<Value> = at.iter().map(|a| b.addr(mem, Value::NONE, 1, *a as i32)).collect();
+        let mut args: Vec<Value> = at.iter().zip(far).map(|(a, far)| b.addr(mem, Value::NONE, 1, *a as i32 - far)).collect();
         for (k, (ty, v)) in given.iter().enumerate() {
             args.push(match *ty {
                 Type::F32 => b.f32(*v as f32 * 0.5),

@@ -88,6 +88,10 @@ pub fn identity(op: RedOp, ty: Type) -> i64 {
     }
 }
 
+fn ends_in_reach(ty: Type, off: i32) -> bool {
+    off.checked_add(ty.bytes() as i32).is_some()
+}
+
 impl Gen<'_> {
     pub(super) fn ins(&mut self, op: Inst) -> Value {
         let tys = self.f.result_types(&op).expect("not a call");
@@ -381,6 +385,9 @@ impl Gen<'_> {
     fn narrow_loads(&mut self, v: Value, to: u32) -> Option<Parts> {
         let Def::Inst(i, 0) = self.f.values[v].def else { return None };
         let Inst::Load(ty, p, off, mem) = self.f.insts[i].op else { return None };
+        if !ends_in_reach(ty, off) {
+            return None;
+        }
         let at = self.body.iter().rposition(|x| *x == i).filter(|_| !self.in_pre)?;
         let piece = ty.scalar().vec(to);
         let insts: Vec<InstId> = (0..ty.lanes() / to).map(|k| self.f.make_inst(Inst::Load(piece, p, off + (k * piece.bytes()) as i32, mem), &[piece], self.span)).collect();
@@ -421,7 +428,7 @@ impl Gen<'_> {
         let Def::Inst(i, 0) = self.f.values[x].def else { return false };
         match self.f.insts[i].op {
             Inst::Splat(..) | Inst::Vconst(..) => true,
-            Inst::Load(.., mem) => !mem.has(Mem::ONCE) && self.body.contains(&i),
+            Inst::Load(ty, _, off, mem) => !mem.has(Mem::ONCE) && ends_in_reach(ty, off) && self.body.contains(&i),
             Inst::Un(..) | Inst::Bin(..) | Inst::Cmp(..) | Inst::Fcmp(..) if !self.body.contains(&i) || self.readers(x) > readers => false,
             Inst::Un(_, a) => self.may_be_halved(a, 1),
             Inst::Bin(_, a, b) | Inst::Cmp(_, a, b) | Inst::Fcmp(_, a, b) => self.may_be_halved(a, 1) && self.may_be_halved(b, 1),
@@ -1968,7 +1975,10 @@ impl Gen<'_> {
             .iter()
             .map(|m| {
                 let mut p = match self.p.kept.get(&m[0].inst) {
-                    Some(old) => self.vec(*old),
+                    Some(old) => match self.f.values[*old].def {
+                        Def::Inst(i, _) if self.f.ty(*old) == Type::B1 => self.load_vec(i),
+                        _ => self.vec(*old),
+                    },
                     None => self.stored(m[0].store.unwrap()),
                 };
                 for x in &m[!self.p.kept.contains_key(&m[0].inst) as usize..] {

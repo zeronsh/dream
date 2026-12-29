@@ -1,0 +1,26 @@
+func @kernel(v0: ptr, v1: ptr noalias nonnull deref 256, v2: i64) noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = addr v0 + v5 * 1 + 0
+  v7 = load.i8 v6 + 2147483640 align 1
+  v8 = zext.i32 v7
+  v9 = addr v1 + v5 * 4 + 0
+  store v8, v9 + 0 align 4
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10), b2
+b2:
+  ret
+}
+
+func @main(v0: ptr) export {
+b0:
+  v1 = addr v0 + -2147483640
+  v3 = addr v0 + 256
+  v2 = iconst.i64 64
+  call @kernel(v1, v3, v2)
+  ret
+}
