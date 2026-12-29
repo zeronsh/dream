@@ -274,6 +274,10 @@ fn what_an_address_stores_is_written_into_the_types_it_has() {
         let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
         assert!(o.status.success() && fixed.contains(right) && fixed.contains("fn keep(mut into: Option<str> from text, text: str)"), "{}{}{fixed}", stdout(&o), stderr(&o));
         assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "Some(\"a\")\n");
+        std::fs::write(dir.join("main.dream"), &text).unwrap();
+        let again = dream(&dir, &["fix", "main.dream"]);
+        let read = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+        assert!(again.status.success() && read == fixed, "after a check of the repaired program: {}{}{read}", stdout(&again), stderr(&again));
     }
 }
 

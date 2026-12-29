@@ -683,7 +683,8 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let (mut lost, mut around) = (vec![], vec![]);
         let changed = if is_reshaped {
             let noted = Noted { headers: std::mem::take(&mut found.headers), bodies: std::mem::take(&mut found.checked) };
-            let Reshaped { changed, gone, around: near, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, left_out, noting.as_ref()))?;
+            let by_names: Vec<DefId> = found.borrowed.iter().filter(|f| f.1.code == "W0528").map(|f| f.0).collect();
+            let Reshaped { changed, gone, around: near, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, &by_names, left_out, noting.as_ref()))?;
             (found.headers, found.checked) = (noted.headers, noted.bodies);
             for all in [&mut found.headers, &mut found.checked, &mut found.borrowed, &mut found.proven] {
                 drop_owned(all, &gone);

@@ -732,7 +732,7 @@ impl<'a> Collector<'a> {
 }
 
 impl Known {
-    pub fn reshape(&mut self, asts: &[Sheet], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, left_out: &[DefId], uses: Option<&Uses>) -> Option<Reshaped> {
+    pub fn reshape(&mut self, asts: &[Sheet], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, by_names: &[DefId], left_out: &[DefId], uses: Option<&Uses>) -> Option<Reshaped> {
         if !crate::recursion::iterators_in_circles(&self.0.p).is_empty() {
             return None;
         }
@@ -757,7 +757,7 @@ impl Known {
         let plan = Plan { shape, first_file, fates: nodes.map(|(n, f)| ((n.ast as usize, n.item), *f)).collect() };
         let mut again = spread.again;
         let had_mains = (self.0.p.main, self.0.p.mains.clone());
-        again.extend(noted.bodies.iter().map(|b| b.0).chain(left_out.iter().copied()));
+        again.extend(noted.bodies.iter().map(|b| b.0).chain(by_names.iter().chain(left_out).copied()));
         for u in shape.iter().flatten().flatten() {
             again.extend([u].into_iter().chain(&u.members).filter_map(|u| if let Was::Rewritten(d) = u.was { Some(d) } else { None }));
         }

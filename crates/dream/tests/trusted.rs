@@ -564,6 +564,12 @@ fn the_type_of_a_copy_is_brought_into_scope_or_only_told() {
     std::fs::write(dir.join("main.dream"), &other).unwrap();
     let (shown, told) = again_of_a_copy(&dir);
     assert!(shown == "1 9\n" && told.contains("W0528") && !told.contains("= try:"), "{shown}{told}");
+    let o = dream(&dir, &["check", "main.dream"]);
+    let told = String::from_utf8_lossy(&o.stderr);
+    assert!(told.contains("W0528") && !told.contains("= try:"), "{told}");
     dream(&dir, &["fix", "main.dream"]);
     assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), other);
+    std::fs::write(dir.join("main.dream"), main).unwrap();
+    assert!(dream(&dir, &["fix", "main.dream"]).status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), fixed);
 }
