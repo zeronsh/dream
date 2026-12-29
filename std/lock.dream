@@ -4,7 +4,7 @@ use std.crowd.{Waiting, fall_after_another, is_in_one, stop}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
     atomic_put, atomic_replace, atomic_store, atomic_sub, atomic_xchg, dispose, in_library,
-    int_to_ptr, pause, size_of, thread_ptr, unlikely
+    int_to_ptr, on_macos, pause, size_of, thread_ptr, unlikely
 }
 use std.memory.{
     Passes, aligned, fixed, guarded, guards, held, inside, lasting, lent, mine, parted, parts, ready
@@ -299,7 +299,12 @@ fn wait_to_change(d: Door)
             waiting.end()
             refuse_broken()
         }
-        if !is_looking && !has_looked {
+        if on_macos() {
+            if now & CHANGERS_WAIT == 0 && may_look_again(looks) {
+                looks += 1
+                continue
+            }
+        } else if !is_looking && !has_looked {
             let who = atomic_load(looking)
             if who & ONE_LOOKS == 0 {
                 is_looking = atomic_cas(looking, who, who | ONE_LOOKS).1
@@ -378,6 +383,7 @@ fn call_changer(d: Door) {
 }
 
 fn is_left_to_who_looks(d: Door) -> bool {
+    if on_macos() { return false }
     let looking = addr_of(d.gate.place().looking)
     if atomic_load(looking) & ONE_LOOKS == 0 { return false }
     let who = atomic_add(looking, PASSED_OVER)

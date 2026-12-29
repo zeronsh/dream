@@ -615,6 +615,38 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
 }
 
 #[test]
+fn what_a_lock_does_on_macos_is_right_in_every_order() {
+    const ONLY_THERE: &str = "if on_macos()";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let right = std::fs::read_to_string(root.join("std/lock.dream")).unwrap();
+    assert_eq!(right.matches(ONLY_THERE).count(), 2);
+    let there = right.replace(ONLY_THERE, "if true");
+    let mistaken = there.replace("if true { return false }", "if true { return true }");
+    assert_ne!(there, mistaken);
+    std::thread::scope(|s| {
+        for (name, text, is_right) in [("right", there, true), ("mistaken", mistaken, false)] {
+            let std = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lock-on-macos-{name}"));
+            let _ = std::fs::remove_dir_all(&std);
+            copy_folder(&root.join("std"), &std);
+            std::fs::write(std.join("lock.dream"), text).unwrap();
+            s.spawn(move || {
+                let o = Command::new(env!("CARGO_BIN_EXE_dream"))
+                    .args(["test", "--orders=0", "--cache", env!("CARGO_TARGET_TMPDIR")])
+                    .arg(std.join("lock.dream"))
+                    .env("DREAM_ORDERS_AT_MOST", "400000")
+                    .env("DREAM_STD", &std)
+                    .env_remove("DREAM_DIAGNOSTICS")
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+                assert_eq!(o.status.success(), is_right, "{name}\n{said}");
+                assert!(if is_right { said.matches(": all ").count() == 5 } else { said.contains("all threads wait") }, "{name}\n{said}");
+            });
+        }
+    });
+}
+
+#[test]
 fn a_queue_that_others_steal_from_needs_each_of_its_fences() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let whole = std::fs::read_to_string(root.join("bench/expert/stealing.dream")).unwrap();
