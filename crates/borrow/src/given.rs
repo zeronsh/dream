@@ -133,6 +133,7 @@ impl<'a> Checker<'a> {
             let slots: &[usize] = match op.mode {
                 _ if is_callback => &[OWNED, DEEP],
                 Mode::Read if self.is_copy(op.ty) => &[OWNED, TOP, DEEP],
+                Mode::Read if self.gives_memory_by_a_function(op.ty) => if bits & (props::V0 | props::V1) == 0 { &[OWNED] } else { &[OWNED, TOP, DEEP] },
                 Mode::Read if bits & (props::V0 | props::V1) == 0 => continue,
                 Mode::Read => &[TOP, DEEP],
                 _ => &[OWNED, TOP, DEEP],
@@ -169,8 +170,13 @@ impl<'a> Checker<'a> {
             }
             (v.owned, v.deep, v.home) = (self.union(v.owned, here), self.union(v.deep, here), self.union(v.home, here));
         }
+        let mut known = self.s.sets.get(v.owned).to_vec();
+        known.retain(|t| self.is_known_by_its_home(*t));
+        if !known.is_empty() {
+            v.owned = self.s.sets.filter(v.owned, |t| !known.contains(&t));
+        }
         let all = v.all(&mut self.s.sets);
-        if let Some(t) = self.s.sets.get(all).to_vec().into_iter().find(|t| !self.outlives(*t, holder)) {
+        if let Some(t) = self.s.sets.get(all).to_vec().into_iter().find(|t| !self.outlives(*t, holder) && !self.is_given_out_by_a_parameter(*t, holder)) {
             return self.report_given(t, service, span);
         }
         let foreign = self.s.sets.get(v.home).iter().copied().find(|t| !self.s.sets.get(around).contains(t) && (matches!(holder, Holder::Here(_)) || !matches!(self.s.tokens.all[*t as usize], Token::Param { .. })));
@@ -183,6 +189,20 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_known_by_its_home(&mut self, t: u32) -> bool {
+        let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { return false };
+        let Local { kind, ty, .. } = self.b.locals[local];
+        let is_content = slot as usize == OWNED || slot as usize == DEEP && matches!(ty.erase_views().kind(), TyKind::Slice(_));
+        is_content && kind == LocalKind::Param(Mode::Read) && self.closure_param(local).is_some() && self.gives_memory_by_a_function(ty) && Builder { p: self.p, props: &mut self.s.props }.gives_only_what_grows(ty)
+    }
+    fn is_given_out_by_a_parameter(&mut self, t: u32, holder: Holder) -> bool {
+        let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { return false };
+        let Local { kind, ty, .. } = self.b.locals[local];
+        if slot as usize != OWNED || kind != LocalKind::Param(Mode::Read) || !self.gives_memory_by_a_function(ty) {
+            return false;
+        }
+        holder == Holder::Callers && self.closure_param(local).is_none() && !(Flows::contract(self.p, self.def).1 && self.param_index(local) == Some(0))
+    }
     fn outlives(&self, t: u32, holder: Holder) -> bool {
         let born = |root: u32| self.s.state.born[root as usize];
         match (self.s.tokens.all[t as usize], holder) {

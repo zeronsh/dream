@@ -1,0 +1,66 @@
+error[E0520]: the handler of `Took` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:42:5
+   |
+40 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+41 |     let h = Held { f: move |k| text(k) }
+42 |     fed(h, 3)
+   |     ^^^^^^^^^
+   = what is moved into a method of `Took` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+error[E0520]: the handler of `Heard` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:50:5
+   |
+48 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+49 |     let m = Makes { f: move |k| Word { text: text(k) } }
+50 |     heard(m)
+   |     ^^^^^^^^
+   = what is moved into a method of `Heard` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+error[E0520]: the handler of `Took` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:58:5
+   |
+56 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+57 |     let l: Vec<Held> = [Held { f: move |k| text(k) }]
+58 |     from_a_list(l)
+   |     ^^^^^^^^^^^^^^
+   = what is moved into a method of `Took` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+error[E0519]: `go` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:67:5
+   |
+65 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+66 |     let h = Held { f: move |k| text(k) }
+67 |     go(h)
+   |     ^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `go` and `call` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:76:10
+   |
+74 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+75 |     let h = Held { f: move |k| text(k) }
+76 |     call(go, h)
+   |          ^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: the handler of `Took` may keep memory from here, but it was provided under another `Alloc`
+  --> tests/fail/a_handler_outlives_what_a_kept_function_gives.dream:88:5
+   |
+86 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+87 |     provide Took = By { kept: [text(1)] }
+   |                    ---------------------- the handler is provided here
+88 |     fed(h, 3)
+   |     ^^^^^^^^^
+   = what is moved into a method of `Took` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or let the method take it without `move` and copy it
+
+6 errors; `dream explain E0520` tells more

@@ -1,0 +1,139 @@
+use std.alloc.Heap
+
+struct Held { f: move fn(usize) -> String }
+struct Outer { h: Held, n: usize }
+struct Job { g: move fn() -> usize }
+struct Makes { f: move fn(usize) -> Job }
+
+service Took {
+    fn take(move x: String) -> usize
+    fn say() -> usize
+}
+
+service Jobs {
+    fn put(move x: Job) -> usize
+    fn run() -> usize
+}
+
+struct By { kept: Vec<String> }
+
+impl Took for By {
+    fn take(mut self, move x: String) -> usize { self.kept[0] = move x; self.kept.len }
+    fn say(self) -> usize { self.kept[0].len }
+}
+
+struct Board { kept: Vec<Job> }
+
+impl Jobs for Board {
+    fn put(mut self, move x: Job) -> usize { self.kept[0] = move x; self.kept.len }
+    fn run(self) -> usize { let j = self.kept[0]; (j.g)() }
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own, which needs a block: {n}"
+}
+
+fn job(n: usize) -> Job
+    needs Alloc
+{
+    let s = text(n)
+    Job { g: move || s.len + n }
+}
+
+fn fed(h: Held, n: usize) -> usize
+    needs Took
+{
+    Took.take((h.f)(n))
+}
+
+fn by_a_name(h: Held) -> usize
+    needs Took
+{
+    let x = (h.f)(3)
+    Took.take(move x)
+}
+
+fn from_inside(o: Outer) -> usize
+    needs Took
+{
+    Took.take((o.h.f)(o.n))
+}
+
+fn from_an_option(o: Option<Held>) -> usize
+    needs Took
+{
+    match o {
+        Some(h) => Took.take((h.f)(3)),
+        None => 0,
+    }
+}
+
+fn from_a_list(l: [Held]) -> usize
+    needs Took
+{
+    var n = 0usize
+    for h in l { n += Took.take((h.f)(3)) }
+    n
+}
+
+fn a_job(m: Makes) -> usize
+    needs Jobs
+{
+    Jobs.put((m.f)(4))
+}
+
+impl Held {
+    fn go(self) -> usize
+        needs Took
+    {
+        Took.take((self.f)(3))
+    }
+}
+
+fn call<T>(c: fn(T) -> usize, t: T) -> usize { c(t) }
+
+fn all<T>(l: [T], c: fn(T) -> usize) -> usize {
+    var n = 0usize
+    for x in l { n += c(x) }
+    n
+}
+
+test "a function hands on what a kept function gave" {
+    provide Alloc = Heap {}
+    provide Took = By { kept: [text(100)] }
+    let h = Held { f: move |k| text(k) }
+    expect fed(h, 3) + by_a_name(h) + h.go() == 3
+    expect Took.say() == 41
+    expect from_an_option(Some(Held { f: move |k| text(k) })) == 1
+    expect from_inside(Outer { h: Held { f: move |k| text(k) }, n: 12 }) == 1
+    expect Took.say() == 42
+}
+
+test "a list of them" {
+    provide Alloc = Heap {}
+    provide Took = By { kept: [text(100)] }
+    let l: Vec<Held> = [Held { f: move |k| text(k) }, Held { f: move |k| text(k * 10) }]
+    expect from_a_list(l) == 2
+    expect all(l, |h| fed(h, 3)) == 2
+    expect Took.say() == 42
+}
+
+test "in closures that get it" {
+    provide Alloc = Heap {}
+    provide Took = By { kept: [text(100)] }
+    let through = |h: Held| fed(h, 3)
+    let at_once = |h: Held| Took.take((h.f)(30))
+    let h = Held { f: move |k| text(k) }
+    expect through(h) + at_once(h) + call(through, h) + call(at_once, h) == 4
+    expect Took.say() == 42
+}
+
+test "a kept function gives a kept function" {
+    provide Alloc = Heap {}
+    provide Jobs = Board { kept: [job(1)] }
+    let m = Makes { f: move |k| job(k) }
+    expect a_job(m) == 1
+    expect Jobs.run() == 45
+}

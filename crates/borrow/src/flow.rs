@@ -1300,6 +1300,17 @@ impl Builder<'_> {
         if let Some(known) = self.props.gives_memory.get(&t) {
             return *known;
         }
+        let gives = self.given_by_functions_in(t).into_iter().any(|t| self.props.of(self.p, t) & props::O != 0);
+        self.props.gives_memory.insert(t, gives);
+        gives
+    }
+    pub fn gives_only_what_grows(&mut self, t: Ty) -> bool {
+        self.given_by_functions_in(content_of(t)).into_iter().all(|t| {
+            let k = self.props.of(self.p, t);
+            k & props::O == 0 || k & props::GROWS != 0 && k & props::CONFINED == 0
+        })
+    }
+    fn given_by_functions_in(&self, t: Ty) -> Vec<Ty> {
         let given = std::cell::RefCell::new(vec![]);
         leads_to_one(self.p, t, &|t| {
             if let TyKind::Fn(ft) = t.kind()
@@ -1309,9 +1320,7 @@ impl Builder<'_> {
             }
             false
         });
-        let gives = given.into_inner().into_iter().any(|t| self.props.of(self.p, t) & props::O != 0);
-        self.props.gives_memory.insert(t, gives);
-        gives
+        given.into_inner()
     }
     pub fn with_functions_inside(&mut self, flow: &Flow, declared: &FnSig, given: &[(Mode, Ty)]) -> Option<Flow> {
         let hidden = |(q, (mode, t)): (&Param, &(Mode, Ty))| *mode == Mode::Read && q.ty != *t && callback_type(q.ty, &declared.generics).is_none() && self.holds_what_gives_memory(*t);

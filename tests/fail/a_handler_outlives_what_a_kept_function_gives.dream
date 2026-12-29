@@ -1,0 +1,91 @@
+use std.alloc.{Arena, Heap}
+
+struct Held { f: move fn(usize) -> String }
+struct Makes { f: move fn(usize) -> any Says }
+trait Says { fn says(self) -> usize }
+struct Word { text: String }
+impl Says for Word { fn says(self) -> usize { self.text.len } }
+service Took { fn take(move x: String) -> usize }
+service Heard { fn hear(move x: any Says) -> usize }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn fed(h: Held, n: usize) -> usize
+    needs Took
+{
+    Took.take((h.f)(n))
+}
+
+fn heard(m: Makes) -> usize
+    needs Heard
+{
+    Heard.hear((m.f)(3))
+}
+
+fn from_a_list(l: [Held]) -> usize
+    needs Took
+{
+    Took.take((l[0].f)(3))
+}
+
+fn call<T>(c: fn(T) -> usize, t: T) -> usize { c(t) }
+
+fn made_in_a_block() -> usize
+    needs Took
+{
+    provide Alloc = Arena {}
+    let h = Held { f: move |k| text(k) }
+    fed(h, 3)
+}
+
+fn hidden_by_a_trait() -> usize
+    needs Heard
+{
+    provide Alloc = Arena {}
+    let m = Makes { f: move |k| Word { text: text(k) } }
+    heard(m)
+}
+
+fn one_of_a_list() -> usize
+    needs Took
+{
+    provide Alloc = Arena {}
+    let l: Vec<Held> = [Held { f: move |k| text(k) }]
+    from_a_list(l)
+}
+
+fn a_closure_that_gets_it() -> usize
+    needs Took
+{
+    let go = |h: Held| fed(h, 3)
+    provide Alloc = Arena {}
+    let h = Held { f: move |k| text(k) }
+    go(h)
+}
+
+fn a_closure_of_a_generic_function() -> usize
+    needs Took
+{
+    let go = |h: Held| Took.take((h.f)(3))
+    provide Alloc = Arena {}
+    let h = Held { f: move |k| text(k) }
+    call(go, h)
+}
+
+struct By { kept: Vec<String> }
+impl Took for By { fn take(mut self, move x: String) -> usize { self.kept[0] = move x; 1 } }
+
+fn a_handler_below_another_alloc() -> usize
+    needs Alloc
+{
+    let h = Held { f: move |k| text(k) }
+    provide Alloc = Heap {}
+    provide Took = By { kept: [text(1)] }
+    fed(h, 3)
+}
+
+fn main() {}

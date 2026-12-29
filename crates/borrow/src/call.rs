@@ -993,7 +993,7 @@ impl<'a> Checker<'a> {
         let TyKind::Opaque(f, args) = t.kind() else { return None };
         Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))
     }
-    fn gives_memory_by_a_function(&mut self, t: Ty) -> bool {
+    pub fn gives_memory_by_a_function(&mut self, t: Ty) -> bool {
         Builder { p: self.p, props: &mut self.s.props }.holds_what_gives_memory(t)
     }
     fn only_reads(&mut self, op: &Operand, slot: usize, lent: bool) -> bool {

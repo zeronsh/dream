@@ -114,13 +114,6 @@ error[E0519]: `many` may grow or free the memory of `v`, but it came with a para
     |                  ^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
 
-error[E0520]: the handler of `Shelf` may keep what belongs to `k`, which it could outlive
-   --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:120:33
-    |
-120 | fn give(k: Maker) needs Shelf { Shelf.put((k.f)()) }
-    |                                 ^^^^^^^^^^^^^^^^^^
-    = what is moved into a method of `Shelf` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
-
 error[E0519]: the handler of `Shelf` may keep memory from here, but it was provided under another `Alloc`
    --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:124:5
     |
@@ -139,4 +132,4 @@ error[E0519]: this callback hands out memory of another `Alloc` than the one it 
     |                         ^^^^^^^
     = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
 
-16 errors; `dream explain E0519` tells more
+15 errors; `dream explain E0519` tells more
