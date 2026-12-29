@@ -253,7 +253,7 @@ def one(seed):
     source = KEEP / f"{seed}.dream"
     source.write_text(p.source)
     program, wrong, r = KEEP / f"{seed}.out", "", random.Random(seed)
-    for way in [["-O"], *r.sample(WAYS, 3)]:
+    for way in [["-O"], ["--small"], *r.sample(WAYS, 3)]:
         target = next((w[9:-6] for w in way if w.startswith("--target")), "")
         here = "--interp" in way
         ran = subprocess.run([DREAM, "run" if here else "build", *way, "--no-cache", "-j1", source, *([] if here else ["-o", program])], capture_output=True, text=True, timeout=120)

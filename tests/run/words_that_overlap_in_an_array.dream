@@ -1,0 +1,53 @@
+@noinline
+fn seen<T: Copy>(x: T) -> T { x }
+
+@noinline
+fn fill_the_stack(with: u64) -> u64 {
+    var x = [with; 64]
+    x[(with % 64) as usize] = 7
+    var h = 1u64
+    for v in x { h = (h ^ v).rotate_left(5) }
+    h
+}
+
+@noinline
+fn of_bytes(a: u8, b: u8, c: u8) -> (u32, u64, u64, u32) {
+    let x = [a, b, c, a ^ b, b ^ c, a ^ c, a +% 1, b +% 1, c +% 1, a, a, b]
+    (x.read<u32>(0), x.read<u64>(0), x.read<u64>(4), x.read<u32>(8))
+}
+
+@noinline
+fn changed_between(a: u8, b: u8) -> (u32, u64, u64, u32) {
+    var x = [a, b, a, b, b, a, b, a, a, a, b, b]
+    let q = x.read<u64>(0)
+    x[5] = b +% 1
+    (x.read<u32>(0), q, x.read<u64>(4), x.read<u32>(8))
+}
+
+@noinline
+fn backwards(a: u8, b: u8) -> (u32, u64, u64, u32) {
+    let x = [a, b, a, b, b, a, b, a, a, a, b, b]
+    let s = x.read<u32>(8)
+    let r = x.read<u64>(4)
+    let q = x.read<u64>(0)
+    (x.read<u32>(0), q, r, s)
+}
+
+@noinline
+fn further_in(a: u8, b: u8) -> (u32, u64, u64, u32) {
+    let x = [a, b, a, b, b, a, b, a, a, a, b, b, a, a, a, b, b, a, a, b]
+    (x.read<u32>(4), x.read<u64>(4), x.read<u64>(8), x.read<u32>(12))
+}
+
+fn main()
+    needs Out
+{
+    var h = 0x0123_4567_89ab_cdefu64
+    for k in 0..3u8 {
+        h ^= fill_the_stack(h)
+        let (a, b, c) = (seen(k), seen(k + 90), seen(33u8))
+        let all = [of_bytes(a, b, c), changed_between(a, b), backwards(a, b), further_in(b, c)]
+        for (p, q, r, s) in all { Out.println("{p:x} {q:x} {r:x} {s:x}") }
+    }
+    Out.println("{h}")
+}

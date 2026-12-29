@@ -13,6 +13,7 @@ impl Gen<'_> {
             12 | 13 if self.c.vectors => self.placed_lane(),
             14 | 15 if self.c.memory => return self.changed_after_the_test(depth, nest),
             19 => self.widened_product(),
+            20 if self.c.memory => self.words_that_overlap(),
             16..=18 => return self.long_number(depth, nest),
             21..=23 if nest => return self.asked_again(depth),
             _ => self.awkward_factor(),
@@ -234,6 +235,39 @@ impl Gen<'_> {
             self.vals.push((ty, w));
         }
     }
+    fn words_that_overlap(&mut self) {
+        let part = self.r.pick(&[Type::I8, Type::I16, Type::I16, Type::I32]);
+        let size = 4 * self.r.range(3, 6) as u32;
+        let align = self.r.pick(&[2, 4, 8]);
+        let slot = self.b().slot(size, align);
+        let p = self.raw(Inst::SlotAddr(slot, 0));
+        for at in (0..size).step_by(part.bytes() as usize) {
+            let v = self.operand(part);
+            self.eff(Inst::Store(v, p, at as i32, Mem::align(1)));
+        }
+        let from = 4 * self.r.below((size / 4 - 2) as usize) as u32;
+        let mut reads = vec![(Type::I32, from), (Type::I64, from), (Type::I64, from + 4), (Type::I32, from + 8)];
+        reads.retain(|_| self.r.chance(90));
+        for _ in 0..self.r.below(3) {
+            let ty = self.r.pick(&[Type::I32, Type::I64]);
+            let step = self.r.pick(&[4, part.bytes()]);
+            reads.push((ty, step * self.r.below(((size - ty.bytes()) / step) as usize + 1) as u32));
+        }
+        for k in (1..reads.len()).rev() {
+            reads.swap(k, self.r.below(k + 1));
+        }
+        let change = self.r.below(reads.len() + 1);
+        for (k, (ty, at)) in reads.into_iter().enumerate() {
+            if k == change {
+                let v = self.operand(part);
+                let at = part.bytes() * self.r.below((size / part.bytes()) as usize) as u32;
+                self.eff(Inst::Store(v, p, at as i32, Mem::align(1)));
+            }
+            let v = self.raw(Inst::Load(ty, p, at as i32, Mem::align(1)));
+            self.keep(v);
+        }
+    }
+
     fn long_number(&mut self, depth: usize, nest: bool) -> bool {
         let words = self.r.pick(&[2, 3, 3, 4, 6, 12]);
         let subtracts = self.r.chance(50);

@@ -1,0 +1,137 @@
+@noinline
+fn seen<T: Copy>(x: T) -> T { x }
+
+fn mix(h: u64, x: u64) -> u64 { h ^ x.rotate_left(23) }
+enum Mark { Near(f32), Far(u32, f32) }
+enum Shape { Dot(u8, f64), Box3(f32, f32, f32) }
+service Row { fn ask(x: [i16; 6], y: Mark) -> [i16; 6] }
+struct Held { q: [i16; 6] }
+
+impl Row for Held {
+    fn ask(self, x: [i16; 6], y: Mark) -> [i16; 6] { self.q }
+}
+
+service Other { fn ask(x: [i16; 6], y: Mark) -> [i16; 6] }
+struct Kept { q: [i16; 6] }
+
+impl Other for Kept {
+    fn ask(self, x: [i16; 6], y: Mark) -> [i16; 6] { self.q }
+}
+
+fn asked(x: [i16; 6], y: Mark) -> ([i16; 6], Mark)
+    needs Row
+{
+    (Row.ask(x, y), y)
+}
+
+fn of_part(h: u64, x: i16) -> u64 {
+    mix(h, x as u16 as u64)
+}
+
+fn of_row(h: u64, x: [i16; 6]) -> u64 {
+    var g = h
+    g = of_part(g, x[0])
+    g = of_part(g, x[1])
+    g = of_part(g, x[2])
+    g = of_part(g, x[3])
+    g = of_part(g, x[4])
+    g = of_part(g, x[5])
+    g
+}
+
+fn of_float(h: u64, x: f32) -> u64 {
+    mix(h, x.to_bits() as u64)
+}
+
+fn of_number(h: u64, x: u32) -> u64 {
+    mix(h, x as u32 as u64)
+}
+
+fn of_mark(h: u64, x: Mark) -> u64 {
+    match x {
+        Near(y0) => of_float(mix(h, 90), y0),
+        Far(y0, y1) => of_float(of_number(mix(h, 91), y0), y1)
+    }
+}
+
+fn of_both(h: u64, x: ([i16; 6], Mark)) -> u64 {
+    var g = h
+    g = of_row(g, x.0)
+    g = of_mark(g, x.1)
+    g
+}
+
+fn exchange(mut x: [i16; 6], i: usize, v: i16) -> i16 {
+    let old = x[i]
+    x[i] = v
+    old
+}
+
+fn of_shape(h: u64, x: Shape) -> u64 {
+    0
+}
+
+fn same(x: Shape) -> Shape {
+    let y = x
+    y
+}
+
+fn asked_again(x: [i16; 6], y: Mark) -> ([i16; 6], Mark)
+    needs Other
+{
+    (Other.ask(x, y), y)
+}
+
+@noinline
+fn first(h0: u64, z: usize) -> u64
+    needs Alloc, Io, Out
+{
+    var v1: [i16; 6] = [
+        21413i16,
+        seen(0i16),
+        (-1i16),
+        seen((-7530i16)),
+        seen(i16.MIN),
+        seen(i16.MIN)
+    ]
+    var v2: Mark = Far(4294967295u32, 0)
+    var h = h0
+    provide Row = Held { q: v1 }
+    let r10 = asked(v1, v2)
+    h = of_both(h, r10)
+    Out.println("{h}")
+    Out.println("{h}")
+    let r21 = exchange(mut v1, z + 3, seen(16124i16))
+    let r41 = v1
+    h = of_row(h, r41)
+    Out.println("{h}")
+    h
+}
+
+@noinline
+fn second(h0: u64, z: usize) -> u64
+    needs Alloc, Io, Out
+{
+    var v2: [i16; 6] = [seen(i16.MIN), 0i16, i16.MIN, seen((-1i16)), seen(0i16), (-23890i16)]
+    var v3: Mark = Near(0)
+    var v4: Shape = seen(Box3(0, 0, 0))
+    var h = h0
+    let r116 = same(v4)
+    h = of_shape(h, r116)
+    Out.println("{h}")
+    provide Other = Kept { q: v2 }
+    let r129 = asked_again(v2, v3)
+    h = of_both(h, r129)
+    Out.println("{h}")
+    Out.println("{h}")
+    h
+}
+
+fn main(args: [str])
+    needs Alloc, Io, Out
+{
+    let z = args.len - args.len
+    var h = 1u64
+    h = first(h, z)
+    h = second(h, z)
+}

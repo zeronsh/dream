@@ -530,8 +530,49 @@ fn lent(mut r: Rng) -> Case {
     on_a_lent_copy_given_back(&c, || !r.chance(kept))
 }
 
+fn words_that_overlap(r: Rng) -> Case {
+    let mut t = Text::new(r);
+    let (part, bytes) = t.r.pick(&[("i8", 1), ("i16", 2), ("i16", 2), ("i32", 4)]);
+    let size = 4 * t.r.range(3, 6);
+    let own = t.set("slotaddr s0 + 0");
+    let mut sum = t.number("i64", 1);
+    for at in (0..size).step_by(bytes) {
+        let v = t.set(&format!("load.{part} v0 + {at} align 1"));
+        t.say(&format!("store {v}, {own} + {at} align 1"));
+    }
+    let from = 4 * t.r.below(size / 4 - 2);
+    let mut reads = vec![("i32", from), ("i64", from), ("i64", from + 4), ("i32", from + 8)];
+    reads.retain(|_| t.r.chance(90));
+    for _ in 0..t.r.below(3) {
+        let (ty, long) = t.r.pick(&[("i32", 4), ("i64", 8)]);
+        let step = t.r.pick(&[4, bytes]);
+        reads.push((ty, step * t.r.below((size - long) / step + 1)));
+    }
+    for k in (1..reads.len()).rev() {
+        reads.swap(k, t.r.below(k + 1));
+    }
+    let change = t.r.below(2 * reads.len() + 1);
+    let turn = t.number("i64", 0x9e37_79b9_7f4a_7c15u64 as i64);
+    for (k, (ty, at)) in reads.into_iter().enumerate() {
+        if k == change {
+            let (from, to) = (t.r.below(MEMORY / bytes) * bytes, t.r.below(size / bytes) * bytes);
+            let v = t.set(&format!("load.{part} v0 + {from} align 1"));
+            t.say(&format!("store {v}, {own} + {to} align 1"));
+        }
+        let mut v = t.set(&format!("load.{ty} {own} + {at} align 1"));
+        if ty == "i32" {
+            v = t.set(&format!("zext.i64 {v}"));
+        }
+        let mixed = t.set(&format!("xor {sum}, {v}"));
+        sum = t.set(&format!("mul {mixed}, {turn}"));
+    }
+    t.say(&format!("ret {sum}"));
+    let align = t.r.pick(&[2, 4, 8]);
+    t.case("", &format!(" slot s0 {size} align {align}\n"))
+}
+
 const MOST_DRAWN: usize = 12;
-pub const KINDS: u64 = 7;
+pub const KINDS: u64 = 8;
 
 pub fn generate(seed: u64) -> Case {
     let r = Rng::new(seed ^ 0x7261_7265);
@@ -542,6 +583,7 @@ pub fn generate(seed: u64) -> Case {
         3 => remainders(r),
         4 => chained(r),
         5 => entered_by_c(r),
+        6 => words_that_overlap(r),
         _ => lent(r),
     }
 }
