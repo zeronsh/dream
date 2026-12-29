@@ -265,7 +265,7 @@ struct Writer<'a> {
     v: &'a Vulkan,
     out: Sections,
     next: Id,
-    known: FxHashMap<(u16, Vec<u32>), Id>,
+    known: FxHashMap<u16, FxHashMap<Vec<u32>, Id>>,
     lib: Id,
     ids: Vec<Id>,
     homes: FxHashMap<Home, (Id, Id)>,
@@ -415,7 +415,7 @@ impl Writer<'_> {
         self.next - 1
     }
     fn global(&mut self, op: u16, words: &[u32]) -> Id {
-        if let Some(id) = self.known.get(&(op, words.to_vec())) {
+        if let Some(id) = self.known.get(&op).and_then(|k| k.get(words)) {
             return *id;
         }
         let id = self.id();
@@ -424,7 +424,7 @@ impl Writer<'_> {
         all.push(id);
         all.extend(&words[at..]);
         put(&mut self.out.globals, op, &all);
-        self.known.insert((op, words.to_vec()), id);
+        self.known.entry(op).or_default().insert(words.to_vec(), id);
         id
     }
     fn ty(&mut self, ty: Type) -> Id {
@@ -1412,7 +1412,7 @@ impl Writer<'_> {
                 }
                 let which = match s.called(&node.op).unwrap_or("") {
                     ASKS_FOR_TEXELS => {
-                        let is_new = !self.known.contains_key(&(op::SPEC_CONSTANT_TRUE, vec![own]));
+                        let is_new = !self.known.get(&op::SPEC_CONSTANT_TRUE).is_some_and(|k| k.contains_key(&[own][..]));
                         let asks = self.global(op::SPEC_CONSTANT_TRUE, &[own]);
                         if is_new {
                             self.mark(asks, &[DECORATE_SPEC_ID, SPEC_ASKS_FOR_TEXELS]);
