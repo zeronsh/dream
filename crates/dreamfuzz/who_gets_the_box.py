@@ -11,8 +11,19 @@ struct Few { a: usize, b: u8, c: usize }
 impl Copy for Few {}
 struct Held { f: move fn() -> usize, n: usize }
 struct Loose<F> { f: F, n: usize }
+struct Eats { f: move fn(move Vec<usize>) -> usize }
 
 @noinline fn got(move f: move fn() -> usize) -> usize { f() }
+@noinline fn fed(e: Eats) -> usize
+    needs Alloc
+{
+    (e.f)([1, 2, 3])
+}
+@noinline fn eaten(move f: move fn(move Vec<usize>) -> usize) -> usize
+    needs Alloc
+{
+    f([1, 2, 3])
+}
 @noinline fn asked(f: fn() -> usize) -> usize { f() }
 @noinline fn given(move f: fn() -> usize) -> usize { f() }
 @noinline fn once(move f: once fn() -> usize) -> usize { f() }
@@ -169,9 +180,16 @@ BOXED = {
     "in what ends by hand": "let g: move fn() -> usize = move f; bad += (g() != E) as usize; _ = move g",
     "in a task": "provide Io = TaskIo {}; bad += (Io.wait(Io.spawn(f)) != E) as usize",
     "in a task, boxed": "provide Io = TaskIo {}; let g: move fn() -> usize = move f; bad += (Io.wait(Io.spawn(move || g())) != E) as usize",
+    "eats a list, took nothing": "let k = Eats { f: move |l| l.len + 1 }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
+    "eats a list": "let k = Eats { f: move |l| l.len + one }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
+    "eats a list, by a name, took nothing": "let e = move |move l: Vec<usize>| l.len + 1; let k = Eats { f: move e }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
+    "eats a list, by a name": "let e = move |move l: Vec<usize>| l.len + one; let k = Eats { f: move e }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
+    "eats a list, given": "bad += (eaten(move |l| l.len + one) != 4) as usize + (eaten(move |l| l.len + 1) != 4) as usize + (f() != E) as usize",
+    "eats a list, name of further out": "let k = Eats { f: move eats }; bad += ((k.f)([one, 2, 3]) != 4) as usize + (fed(k) != 4) as usize + (f() != E) as usize",
     "never called": "let g: move fn() -> usize = move f; noise += 1",
 }
 OUTSIDE = {
+    "eats a list, name of further out": "let eats = move |move l: Vec<usize>| l.len + one",
     "in a var of outside": "var outer_fn: move fn() -> usize = move || 1usize",
     "set by a function, outside": "var outer_fn: move fn() -> usize = move || one",
     "swapped into a struct, outside": "var outer_held = Held { f: move || one, n: 1 }",

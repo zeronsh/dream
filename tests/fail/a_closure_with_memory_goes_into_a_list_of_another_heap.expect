@@ -1,0 +1,65 @@
+error[E0519]: `of_a_list` and `push` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_closure_with_memory_goes_into_a_list_of_another_heap.dream:15:21
+   |
+ 4 |     provide Alloc = Heap {}
+   |                     ------- the memory is from here
+...
+13 |         provide Alloc = Heap {}
+   |                         ------- the current `Alloc`
+14 |         var l: Vec<move fn() -> usize> = []
+15 |         l.push(move of_a_list)
+   |                     ^^^^^^^^^
+   = `push` takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)
+
+error[E0519]: `of_a_box` and `push` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_closure_with_memory_goes_into_a_list_of_another_heap.dream:16:21
+   |
+ 4 |     provide Alloc = Heap {}
+   |                     ------- the memory is from here
+...
+13 |         provide Alloc = Heap {}
+   |                         ------- the current `Alloc`
+...
+16 |         l.push(move of_a_box)
+   |                     ^^^^^^^^
+   = `push` takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)
+
+error[E0519]: `made` and `push` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_closure_with_memory_goes_into_a_list_of_another_heap.dream:17:21
+   |
+ 4 |     provide Alloc = Heap {}
+   |                     ------- the memory is from here
+...
+13 |         provide Alloc = Heap {}
+   |                         ------- the current `Alloc`
+...
+17 |         l.push(move made)
+   |                     ^^^^
+   = `push` takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)
+
+error[E0519]: `g` and `push` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_closure_with_memory_goes_into_a_list_of_another_heap.dream:22:25
+   |
+13 |         provide Alloc = Heap {}
+   |                         ------- the memory is from here
+...
+20 |             provide Alloc = Heap {}
+   |                             ------- the current `Alloc`
+21 |             var m: Vec<move fn() -> usize> = []
+22 |             m.push(move g)
+   |                         ^
+   = `push` takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `kept`, but it is from another `Alloc`
+  --> tests/fail/a_closure_with_memory_goes_into_a_list_of_another_heap.dream:30:9
+   |
+ 4 |     provide Alloc = Heap {}
+   |                     ------- the memory is from here
+...
+29 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+30 |         kept.push(move other)
+   |         ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `kept` inside of it, or go on with a copy (`.clone()`)
+
+5 errors; `dream explain E0519` tells more

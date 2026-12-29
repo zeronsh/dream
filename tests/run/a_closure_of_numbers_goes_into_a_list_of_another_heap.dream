@@ -1,0 +1,52 @@
+use std.alloc.{Arena, Heap}
+
+struct Few { a: usize, b: u8 }
+
+@noinline
+fn put(mut l: Vec<move fn() -> usize>, move f: move fn() -> usize)
+    needs Alloc
+{
+    l.push(move f)
+}
+
+@noinline
+fn filled(n: usize) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<usize>> = []
+    for i in 0..60usize { all.push([n, i, n, n]) }
+    var sum = 0usize
+    for l in all { sum += l[1] }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..50usize {
+        let few = Few { a: i, b: 2 }
+        let numbers = [i, 1, 2, 3]
+        let f = move || i + 1
+        let g = move || few.a + few.b as usize
+        let h = move || numbers[0] + numbers[3]
+        let again = move || f() + g()
+        {
+            provide Alloc = Heap {}
+            var l: Vec<move fn() -> usize> = []
+            l.push(move h)
+            put(mut l, move again)
+            for _ in 0..9usize { l.push(move || 1usize) }
+            sum += filled(i) & 1
+            for k in l { sum += k() }
+        }
+        let last = move || i + few.a
+        {
+            provide Alloc = Arena {}
+            var l: Vec<move fn() -> usize> = [move || i]
+            l.push(move last)
+            sum += l[0]() + l[1]()
+        }
+    }
+    Out.println("{sum}")
+}

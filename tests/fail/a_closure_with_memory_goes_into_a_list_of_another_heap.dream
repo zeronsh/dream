@@ -1,0 +1,32 @@
+use std.alloc.{Arena, Heap}
+
+fn main() {
+    provide Alloc = Heap {}
+    let a = 1usize
+    let f = move || a
+    let list: Vec<usize> = [1, 2]
+    let of_a_list = move || list[0] + a
+    let boxed: move fn() -> usize = move || a
+    let of_a_box = move || boxed() + a
+    let made: move fn() -> usize = move || a
+    {
+        provide Alloc = Heap {}
+        var l: Vec<move fn() -> usize> = []
+        l.push(move of_a_list)
+        l.push(move of_a_box)
+        l.push(move made)
+        let g: move fn() -> usize = move f
+        {
+            provide Alloc = Heap {}
+            var m: Vec<move fn() -> usize> = []
+            m.push(move g)
+        }
+    }
+    let other = move || a
+    var kept: Vec<move fn() -> usize> = []
+    kept.push(move || a)
+    {
+        provide Alloc = Arena {}
+        kept.push(move other)
+    }
+}

@@ -504,16 +504,18 @@ impl<'a> Checker<'a> {
                     self.check_reuse(a, ft.kind);
                     self.check_owned_origins(a, ft);
                 }
-                let v = if self.homes.is_some() && self.took_nothing_to_give_back(self.ty(a)) { Val { home: Set::EMPTY, ..v } } else { v };
+                let is_all_its_own = self.took_nothing_to_give_back(self.ty(a));
+                let v = if is_all_its_own && self.homes.is_some() { Val { home: Set::EMPTY, ..v } } else { v };
                 if v.is_none() && self.boxes_nothing(a) {
                     return v;
                 }
+                let v = if is_all_its_own { Val { home: Set::EMPTY, ..v } } else { v };
                 let mut region = self.allocate(self.span(e));
                 if let Some(end) = self.end_of_a_box(e) {
                     region = self.union(region, end);
                 }
                 let deep = if self.shows_its_own_memory(self.ty(a), v) { self.union(v.deep, region) } else { v.deep };
-                Val { owned: self.union(v.owned, region), deep, home: if self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
+                Val { owned: self.union(v.owned, region), deep, home: if is_all_its_own || self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
             }
             Coercion::Boxed => {
                 let v = self.expr(a);
