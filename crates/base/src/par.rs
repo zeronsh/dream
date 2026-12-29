@@ -642,9 +642,13 @@ impl<T: Send> Queue<T> {
         let mut q = self.state.lock().unwrap();
         q.urgent.push(Urgent(weight, item));
         let asleep = q.asleep > 0;
+        let invited = q.invites();
         drop(q);
         if asleep {
             self.wake.notify_one();
+        }
+        if let Some((crew, helpers)) = invited {
+            invite(crew, helpers);
         }
     }
     pub fn run<S: Send>(&self, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {

@@ -155,6 +155,7 @@ pub struct Inst {
 }
 
 const SHARDS: usize = 32;
+const LARGE: usize = 200;
 impl Shared {
     pub(crate) fn laid_out(&self) -> Vec<Lay> {
         self.layouts.iter().flat_map(|shard| shard.lock().unwrap().values().copied().collect::<Vec<_>>()).collect()
@@ -740,7 +741,8 @@ impl<'a> Cx<'a> {
             if self.omits.parks && self.leaves_out(&key) {
                 self.omits.parked.lock().unwrap().push(id);
             } else if self.is_asked_for(&key) {
-                self.queue.push(id);
+                let size = self.p.bodies.get(key.def).and_then(|b| b.as_ref()).map_or(0, |b| b.exprs.len());
+                if size >= LARGE { self.queue.push_urgent(size, id) } else { self.queue.push(id) }
             }
         }
         (id, abi)
