@@ -8,6 +8,7 @@ const MOST_BYTES: i64 = 64;
 const MOST_PIECES: usize = 16;
 const MOST_ABOVE: usize = 24;
 const MOST_SCANNED: usize = 160;
+const WORD: i64 = 8;
 const WIDEST_MOVE: i64 = 32;
 
 #[derive(Clone, Copy)]
@@ -29,7 +30,7 @@ fn run(b: &mut Body) -> Change {
     if found.is_empty() {
         return Change::None;
     }
-    let widest = WIDEST_MOVE.min(b.cx.opts.cpu.vector_bytes() as i64);
+    let widest = (b.cx.opts.cpu.vector_bytes() as i64).clamp(WORD, WIDEST_MOVE);
     let cfg = b.cfg();
     let mut changed = false;
     for (at, i) in found {

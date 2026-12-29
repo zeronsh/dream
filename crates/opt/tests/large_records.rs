@@ -1,3 +1,4 @@
+use dream_cpu::CpuName;
 use dream_interp::diff::val_refines;
 use dream_interp::{Machine, Outcome, Val, rng::Rng};
 use dream_ir::{parse::parse_module, verify};
@@ -381,14 +382,16 @@ fn a_short_record_written_in_parts_is_copied_in_these_parts() {
     let setting = |name: &str, usual: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
     let (first, count) = (setting("DREAM_FUZZ_FIRST", 0), setting("DREAM_FUZZ", 600));
     let pass = pass_named("copy-apiece").unwrap();
+    let cpus = [CpuName::BASELINE, CpuName::ARMV8, CpuName::RV64GC, CpuName::RVA23, CpuName::WASM].map(CpuName::get);
     let (mut apiece, mut compared) = (0, 0);
     for seed in first..first + count {
         let text = short(&mut Rng::new(seed));
         let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         verify::module(&m).unwrap();
         let (mut alone, mut whole) = (m.clone(), m.clone());
-        optimize_with(&mut alone, &Opts { verify: true, ..Opts::default() }, &[pass]);
-        optimize(&mut whole, &Opts { verify: true, ..Opts::default() });
+        let cpu = cpus[seed as usize % cpus.len()];
+        optimize_with(&mut alone, &Opts { verify: true, cpu, ..Opts::default() }, &[pass]);
+        optimize(&mut whole, &Opts { verify: true, cpu, ..Opts::default() });
         apiece += !alone.to_string().contains("memcopy") as u64;
         let f = m.find("start").unwrap();
         let area: i64 = text.rsplit_once(" slot s0 ").unwrap().1.split(' ').next().unwrap().parse().unwrap();
@@ -400,7 +403,7 @@ fn a_short_record_written_in_parts_is_copied_in_these_parts() {
             }
             for (after, what) in [(&alone, "copy-apiece"), (&whole, "all passes")] {
                 let same = matches!((&before, run(after)), (Outcome::Returned(a), Outcome::Returned(b)) if a.iter().zip(&b).all(|(a, b)| val_refines(a, b)));
-                assert!(same, "seed {seed}, {what}: byte {at} differs with {flag}\n{text}\n{after}");
+                assert!(same, "seed {seed}, {what}, {}: byte {at} differs with {flag}\n{text}\n{after}", cpu.name);
             }
             compared += 1;
         }
