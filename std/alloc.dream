@@ -2671,6 +2671,15 @@ struct Slot {
     small: Run
 }
 
+struct Left {
+    next: usize
+    even: Run
+    small: Run
+    step: usize
+}
+
+impl Copy for Left {}
+
 struct Table {
     first: Chunk
     has_stock: usize
@@ -2680,6 +2689,7 @@ struct Table {
     long: Large
     resting: Large
     crowd: u32
+    left: usize
     runs: usize
     apart: [usize; 7]
     looking: u32
@@ -2911,14 +2921,62 @@ impl SharedArena {
                 if owner == LEFT && left == SHARED_SLOTS { left = i }
                 if owner == 0 {
                     if left != SHARED_SLOTS { break }
-                    if atomic_cas(addr_of(slot.place().owner), 0usize, me).1 { return slot }
+                    if atomic_cas(addr_of(slot.place().owner), 0usize, me).1 {
+                        self.take_over(slot)
+                        return slot
+                    }
                 }
                 i += 1
             }
             if left == SHARED_SLOTS { return self.slot_of_many() }
             let slot = self.slot_at(left)
-            if atomic_cas(addr_of(slot.place().owner), LEFT, me).1 { return slot }
+            if atomic_cas(addr_of(slot.place().owner), LEFT, me).1 {
+                self.take_over(slot)
+                return slot
+            }
         }
+    }
+
+    fn take_over(self, slot: ptr<Slot>)
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let first = addr_of(self.table.place().left)
+        if atomic_load(first) == 0 || slot.peek().bins.at != 0 { return }
+        let turn = addr_of(self.table.place().turn)
+        take_long_turn(turn)
+        let at = first.load()
+        if at != 0 { atomic_store(first, place_at<Left>(at).load().next) }
+        end_long_turn(turn)
+        if at == 0 { return }
+        let left = place_at<Left>(at).load()
+        addr_of(slot.place().even).store(left.even)
+        addr_of(slot.place().small).store(left.small)
+        addr_of(slot.place().step).store(left.step)
+        _ = self.set_bins(slot, at)
+    }
+
+    fn leave_over(self, slot: ptr<Slot>)
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let (at, even, small, step) = (
+            slot.peek().bins.at,
+            slot.peek().even,
+            slot.peek().small,
+            slot.peek().step
+        )
+        if at == 0 { return }
+        addr_of(slot.place().bins).store(Bins { at: 0 })
+        addr_of(slot.place().even).store(Run { from: 0, to: 0 })
+        addr_of(slot.place().small).store(Run { from: 0, to: 0 })
+        addr_of(slot.place().step).store(0)
+        let first = addr_of(self.table.place().left)
+        let turn = addr_of(self.table.place().turn)
+        take_long_turn(turn)
+        place_at<Left>(at).store(Left { next: first.load(), even, small, step })
+        atomic_store(first, at)
+        end_long_turn(turn)
     }
 
     @cold
@@ -4187,6 +4245,7 @@ pub fn leave_arenas() {
                 arena.empty_bins(slot)
                 arena.give_part(addr_of(slot.place().even), false)
                 arena.give_part(addr_of(slot.place().small), false)
+                arena.leave_over(slot)
             }
             atomic_store(addr_of(slot.place().owner), LEFT)
         }
@@ -8647,6 +8706,57 @@ test "a store that was left serves the next one, however many come" {
         atomic_store(addr_of(slot.place().owner), LEFT)
     }
     arena.release()
+}
+
+fn leave_as(arena: SharedArena, slot: ptr<Slot>)
+    requires lasting(arena.table, 1)
+    requires lasting(slot, 1)
+{
+    arena.empty_bins(slot)
+    arena.leave_over(slot)
+    atomic_store(addr_of(slot.place().owner), LEFT)
+}
+
+test "what a store left goes to the next one, wherever that has its place" {
+    var arena = SharedArena.new()
+    var (book, rest) = (0usize, Run { from: 0, to: 0 })
+    for k in 1..3000usize {
+        let slot = arena.find_slot(k * PAGE * 17)
+        let at = arena.take_slowly(slot, shared_class(3000, 8), 3000, 8)
+        arena.put(arena.bins(slot), shared_class(3000, 8), at)
+        if k == 1 { (book, rest) = (slot.peek().bins.at, slot.peek().even) }
+        expect slot.peek().bins.at == book
+        expect slot.peek().even.from == rest.from && slot.peek().even.to == rest.to
+        leave_as(arena, slot)
+        expect slot.peek().bins.at == 0 && slot.peek().even.to == 0
+    }
+    let (one, two) = (arena.find_slot(PAGE), arena.find_slot(2 * PAGE))
+    expect one.peek().bins.at == book && two.peek().bins.at == 0
+    arena.release()
+}
+
+test "all orders of a thread that leaves its store while two come" {
+    if on_wasm() { return }
+    let (a, b) = (who_begins_at(7, 0), who_begins_at(9, 0))
+    let c = who_begins_at(11, b)
+    orders.every_order(|| {
+        var arena = SharedArena.new()
+        let first = arena.find_slot(a)
+        let book = arena.bins(first).at
+        threads(|t| {
+            t.start(|| { _ = arena.find_slot(b) })
+            t.start(|| { _ = arena.find_slot(c) })
+            leave_as(arena, first)
+        })
+        let has = |slot: ptr<Slot>| if slot.peek().bins.at == book { 1usize } else { 0 }
+        let (one, two, three) = (arena.find_slot(b), arena.find_slot(c), arena.find_slot(a))
+        expect has(one) + has(two) + has(three) == 1
+        for slot in [one, two, three] {
+            expect slot.peek().bins.at == book ||
+                slot.peek().bins.at == 0 && slot.peek().even.to == 0
+        }
+        arena.release()
+    })
 }
 
 test "all orders of a thread that takes what another sweeps" {

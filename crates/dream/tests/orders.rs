@@ -153,7 +153,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "a close while others wait", 0, 670_000),
         (desk, "", 4, 50_000),
         ("std/cores", "", 22, 8_000_000),
-        ("std/alloc", "", 11, 8_000_000),
+        ("std/alloc", "", 12, 8_000_000),
         ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
         ("tests/orders/blocks_that_come_back", "", 3, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
@@ -183,7 +183,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 53] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 54] = [
     (
         "std/alloc",
         "all orders of two threads that give blocks back",
@@ -217,6 +217,13 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 53] = [
         "all orders of a thread that leaves an arena while another sweeps it",
         "        take_long_turn(turn)\n        let first = self.table.peek().first\n",
         "        let first = self.table.peek().first\n",
+        "nothing orders the two",
+    ),
+    (
+        "std/alloc",
+        "all orders of a thread that leaves its store while two come",
+        "        take_long_turn(turn)\n        let at = first.load()\n",
+        "        let at = atomic_load(first)\n        take_long_turn(turn)\n",
         "nothing orders the two",
     ),
     (
