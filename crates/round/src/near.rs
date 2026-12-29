@@ -49,7 +49,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
-    Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 52.0 },
+    Check { program: "dream.cost", tests: &["programs_do_not_grow", "chains_cost_what_loops_cost"], of: Compiler, work: 84.0 },
     Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
@@ -251,6 +251,7 @@ mod tests {
         let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
         assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
         assert!(!names(&after(&["crates/opt/tests/edits.rs"])).contains(&"programs_do_not_grow"));
+        assert!(["std/alloc.dream", "crates/opt/src/lib.rs"].iter().all(|file| chosen(&after(&[file])).iter().any(|c| c.0.tests.contains(&"chains_cost_what_loops_cost"))));
     }
 
     #[test]

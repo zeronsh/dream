@@ -5237,7 +5237,6 @@ impl Heap {
         place_at<usize>(self.joins +% size_of<usize>())
     }
 
-    @noinline
     fn end_piece(mut self) -> usize {
         let piece = place_at<usize>(self.joins).load()
         if piece != 0 { self.open(self.pages.pos, piece) }
