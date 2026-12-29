@@ -146,6 +146,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`
     |     ^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any App` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: App`; `trait App: Owned` says that it holds no views at all
 
 error[E0520]: this puts memory of this `provide` block in a `Known`, where it could be read after it ends
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:121:5
@@ -161,6 +162,7 @@ error[E0520]: this puts a view into `l` in a cell behind a `any App`, and both m
     |     ^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = a cell may hold a view of what was there before it: make the cell too in a function that takes `l` as a parameter
+    = `any App` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: App`; `trait App: Owned` says that it holds no views at all
 
 error[E0502]: `s` points into memory that no longer exists
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:134:13
@@ -185,6 +187,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`
     |     ^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any App` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: App`; `trait App: Owned` says that it holds no views at all
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<any App>`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:163:5
@@ -196,6 +199,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<any 
     |     ^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any App` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: App`; `trait App: Owned` says that it holds no views at all
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Holds`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:164:5
@@ -207,6 +211,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Holds`, 
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any App` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: App`; `trait App: Owned` says that it holds no views at all
 
 error[E0505]: this stores a view from `x` in `self`, which the caller keeps
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:171:37
@@ -221,7 +226,7 @@ error[E0505]: this stores a view from `x` in `self`, which the caller keeps
 182 |     fn give(mut self, x: Ref<u32>) { for mut a in mut self.all { a.add(x) } }
     |                                                                  ^^^^^^^^
     = the signature has to say it: `from x` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-    = `any Adds` may hide something that is shared, which would keep this: `trait Adds: Owned` says that it never does
+    = `any Adds` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Adds`; `trait Adds: Owned` says that it holds no views at all
     = try: fn give(mut self from x, x: Ref<u32>) { for mut a in mut self.all { a.add(x) } }
 
 error[E0505]: this stores a view from `b` in `a`, which the caller keeps
@@ -230,7 +235,7 @@ error[E0505]: this stores a view from `b` in `a`, which the caller keeps
 186 |     a.add(b.one())
     |     ^^^^^^^^^^^^^^
     = the signature has to say it: `from b` after the type of `a`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-    = `any Adds` may hide something that is shared, which would keep this: `trait Adds: Owned` says that it never does
+    = `any Adds` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Adds`; `trait Adds: Owned` says that it holds no views at all
     = try: fn between(move a: any Adds from b, move b: any Adds) {
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
@@ -242,6 +247,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`,
     |     ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any Adds` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Adds`; `trait Adds: Owned` says that it holds no views at all
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:194:5
@@ -253,5 +259,6 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`,
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+    = `any Adds` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Adds`; `trait Adds: Owned` says that it holds no views at all
 
 25 errors, 1 warning; `dream explain E0520` tells more

@@ -20,7 +20,7 @@ error[E0505]: this stores a view from `v` in `v`, which the caller keeps
 25 |     for i in 0..3 { into.push(give(v)) }
    |                               ^^^^^^^
    = a caller cannot see that one part of `v` is stored in another: write `mut v`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = `any Shown` may hide something that is shared, which would keep this: `trait Shown: Owned` says that it never does
+   = `any Shown` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Shown`; `trait Shown: Owned` says that it holds no views at all
    = a `A` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Shown` and borrows
 
 error[E0502]: `a` points into memory that no longer exists

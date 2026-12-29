@@ -222,7 +222,7 @@ error[E0505]: this stores a view from `v` in `f`, which the caller keeps
 251 | fn put_eK2mutany(v: str, mut f: any G) needs Alloc { deep_eK2mutany(v, mut f) }
     |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^
     = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-    = `any G` may hide something that is shared, which would keep this: `trait G: Owned` says that it never does
+    = `any G` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: G`; `trait G: Owned` says that it holds no views at all
     = try: fn put_eK2mutany(v: str, mut f: any G from v) needs Alloc { deep_eK2mutany(v, mut f) }
 
 warning[W0521]: `f` is `mut` but never changed
@@ -238,7 +238,7 @@ error[E0505]: this stores a view from `v` in `f`, which the caller keeps
 261 | fn put_gK2<M: G>(v: str, move f: M) { var b = move f; deep_gK2(v, mut b) }
     |                                                       ^^^^^^^^^^^^^^^^^^
     = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-    = `any G` may hide something that is shared, which would keep this: `trait G: Owned` says that it never does
+    = `any G` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: G`; `trait G: Owned` says that it holds no views at all
     = a `M` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
     = try: fn put_gK2<M: G>(v: str, move f: M from v) { var b = move f; deep_gK2(v, mut b) }
 

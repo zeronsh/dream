@@ -783,6 +783,7 @@ impl<'a> Checker<'a> {
                 }
                 match self.text_beside(root).filter(|_| what == "the closure's result") {
                     Some(text) => d.note(format!("`{text}` is a `str`, so the result only shows texts and owns none: write `{text}.to_string()`, then it owns both")),
+                    None if what == "the closure's result" && self.is_an_owned_text_shown(root) => d.note("the result is a `str` here, because another closure of the call gives one or the place it goes to asks for one: write `String` there, `let text: String = ..`, and each hands out a text of its own"),
                     None => d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)"),
                 }
             }
@@ -1027,6 +1028,10 @@ impl<'a> Checker<'a> {
             _ => self.source_of(t).map(|i| 1 << i),
         }
     }
+    fn is_an_owned_text_shown(&self, root: u32) -> bool {
+        let shown = |e: ExprId| self.b.exprs.iter_enumerated().any(|(_, x)| matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, x) if x == e));
+        self.runs.last().is_some_and(|r| self.b.closures[r.closure].ret == Ty::STR) && self.temps.iter().any(|(e, r)| *r == root && shown(*e))
+    }
     fn holder_name(&self, into: u32) -> String {
         match into {
             Origin::RESULT => "the result".into(),
@@ -1058,6 +1063,9 @@ impl<'a> Checker<'a> {
         }
         if source == Origin::ALLOC && into < Origin::ERROR && self.sig.is_some_and(|s| !s.needs.iter().any(|n| self.is_alloc(*n))) {
             return d.note(format!("nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `{}`", self.p.defs[self.def].name));
+        }
+        if source == Origin::ALLOC && self.flow.and_then(|f| f.sources(into)).is_some_and(|s| s & Origin::ALLOC != 0) {
+            return d;
         }
         if source == Origin::ALLOC {
             let own = if into >= Origin::ERROR { 0 } else { 1 << into };

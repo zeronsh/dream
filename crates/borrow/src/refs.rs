@@ -84,6 +84,7 @@ impl<'a> Checker<'a> {
             if let Some(t) = odd {
                 self.report_link(t, (op.ty, op.expr), &homes, span);
                 self.lead_to_a_text_of_a_service(op, &[given, homes].concat(), known);
+                self.tell_what_any_may_hide(op.ty, known);
                 return false;
             }
         }
@@ -95,6 +96,7 @@ impl<'a> Checker<'a> {
                 if !homes.iter().all(|h| self.outlives_cell(t, *h) || is_given && self.region_of(t) == self.region_of(*h)) {
                     self.report_link(t, (op.ty, op.expr), &homes, span);
                     self.lead_to_a_text_of_a_service(op, &[vec![t], homes].concat(), known);
+                    self.tell_what_any_may_hide(op.ty, known);
                     return false;
                 }
             }
@@ -118,13 +120,17 @@ impl<'a> Checker<'a> {
         if self.diags.len() == known {
             self.check_expected(op, v, span);
         }
-        if self.diags.len() > known
-            && let Some(name) = self.may_hide_what_is_shared(op.ty)
-        {
-            let d = self.diags.last_mut().unwrap();
-            d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
-        }
+        self.tell_what_any_may_hide(op.ty, known);
         self.diags.len() == known
+    }
+    fn tell_what_any_may_hide(&mut self, t: Ty, known: usize) {
+        if self.diags.len() == known {
+            return;
+        }
+        if let Some(name) = self.may_hide_what_is_shared(t) {
+            let d = self.diags.last_mut().unwrap();
+            d.notes.push(format!("`any {name}` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: {name}`; `trait {name}: Owned` says that it holds no views at all"));
+        }
     }
     pub fn that_cells_may_keep(&mut self, cells: Set, views: Set) -> Set {
         let views = self.kept_in_cells_of(cells, views);

@@ -1,0 +1,18 @@
+trait Words { fn step(mut self) -> usize needs Alloc }
+struct Lens { texts: [String] }
+impl Words for Lens { fn step(mut self) -> usize needs Alloc { self.texts.len } }
+fn total(mut all: Vec<any Words>) -> usize needs Alloc {
+    var sum = 0
+    for mut w in mut all { sum += w.step() }
+    sum
+}
+fn text(k: str) -> String needs Alloc { "{k}!" }
+fn main() needs Alloc, Io, Out {
+    let (a, k) = ("x".to_string(), "y".to_string())
+    let got = Io.race(|| "{a}", || text(k))
+    Out.println(got)
+    let texts: Vec<String> = ["ab".to_string()]
+    var all: Vec<any Words> = []
+    all.push(Lens { texts })
+    Out.println("{total(mut all)}")
+}
