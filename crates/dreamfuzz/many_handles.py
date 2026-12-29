@@ -93,6 +93,11 @@ impl Gives for Giver { fn give(self) -> H { self.one.same() } }
 fn given<G: Gives>(g: G) -> H { g.give() }
 fn given_behind(g: any Gives) -> H { g.give() }
 fn fill(one: HFROM(value), move value: V) { one.put(move value) }
+fn change<R>(mut room: Room, act: fn(mut Room) -> R) -> R { act(mut room) }
+fn change_twice<R>(mut room: Room, act: fn(mut Room) -> R) -> R { change(mut room, |mut it| act(mut it)) }
+fn change_with(mut room: Room, one: H, act: fn(mut Room, H)) { act(mut room, one) }
+fn on<T>(one: T, act: fn(T)) { act(one) }
+fn on_mut<T>(mut one: T, act: fn(mut T)) { act(mut one) }
 """
 
 
@@ -115,7 +120,7 @@ class Program:
         self.lines, self.said, self.is_bad = [], [], False
         self.names = [{}]
         self.n = 0
-        self.ways = [w for w in range(18) for _ in range(self.r.choice([1, 1, 2, 4]))]
+        self.ways = [w for w in range(19) for _ in range(self.r.choice([1, 1, 2, 4]))]
         self.risk = self.r.choice([0, 0.2, 0.5])
 
     def name(self, of):
@@ -316,6 +321,8 @@ class Program:
                         c.text, c.of = text, of
         elif way == 17:
             self.one_of_two()
+        elif way == 18:
+            self.by_a_callback()
         elif way == 11 and len(self.blocks) < 4:
             self.block()
         elif way == 12:
@@ -402,6 +409,42 @@ class Program:
             self.add(r.choice([f"{n}.put({code})", f"fill({n}, {code})"]))
             cell.text, cell.of = text, of
 
+    def by_a_callback(self):
+        r = self.r
+        a = self.handle()
+        if a and r.random() < 0.4:
+            code, text, of = self.made()
+            cell = a[2]
+            if of in (0, cell.block) or r.random() < max(self.risk, 0.3):
+                self.add(r.choice([f"on({a[1]}, |it| {{ it.put({code}) }})", f"on([{a[1]}.same()], |it| {{ it[0].put({code}) }})", f"on({a[1]}, |it| on(it, |it| {{ it.put({code}) }}))"]))
+                cell.text, cell.of = text, of
+            return
+        l = self.pick("room")
+        if not l:
+            return
+        cells = self.value(l[1])[1]
+        way = r.randrange(4)
+        call = f"{r.choice(['change', 'change_twice'] + ['on_mut'] * (way != 2))}(mut {l[1]}, "
+        if way == 0:
+            x = self.expression(l[0])
+            if x:
+                self.add(f"{call}|mut it| {{ it.one = {x[0]} }})")
+                cells[0] = x[1]
+        elif way == 1:
+            x = self.expression(l[0])
+            if x:
+                self.add(f"change_with(mut {l[1]}, {x[0]}, |mut it, one| {{ it.one = one.same() }})")
+                cells[0] = x[1]
+        elif way == 2 and not self.is_gone(cells[0]):
+            n = self.name("h")
+            self.add(f"let {n} = {call}|mut it| it.one.same())")
+            self.names[-1][n] = ("handle", cells[0])
+        elif way == 3 and not self.is_gone(cells[0]):
+            code, text, of = self.made()
+            if of in (0, cells[0].block) or r.random() < max(self.risk, 0.3):
+                self.add(f"{call}|mut it| {{ it.one.put({code}) }})")
+                cells[0].text, cells[0].of = text, of
+
     def lists_made_here(self, a):
         if self.blocks[-1] != self.blocks[a[0]]:
             self.names[a[0]].pop(a[1])
@@ -433,7 +476,7 @@ class Program:
             self.see(self.value(n)[1], n)
 
     def for_all(self, line):
-        if not line.startswith("fn ") or "Room" in line or "<R>" in line or "Gives" in line or line.startswith("fn mix"):
+        if not line.startswith("fn ") or "Room" in line or "<R>" in line or "<T>" in line or "Gives" in line or line.startswith("fn mix"):
             return line
         line = line.replace(f"Shown<{self.content}>", "Shown<T>").replace(f"move value: {self.content}", "move value: T")
         return re.sub(r"^fn (\w+)\(", r"fn \1<T: Owned>(", line)

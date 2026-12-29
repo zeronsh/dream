@@ -1,0 +1,104 @@
+use std.lock.Lock
+use std.task.Channel
+
+fn on<T>(h: T, act: fn(T)) { act(h) }
+
+fn change<T>(mut h: T, act: fn(mut T)) { act(mut h) }
+
+fn both<T>(a: T, b: T, act: fn(T, T)) { act(a, b) }
+
+fn a_lock(n: usize) -> usize
+    needs Alloc
+{
+    let h = Lock<String>.new("outer")
+    {
+        provide Alloc = Arena {}
+        on(h, |it| it.change(|mut x| { x = "a text of the block {n}" }))
+    }
+    h.read(|x| x.len)
+}
+
+fn a_channel(n: usize) -> usize
+    needs Alloc, Io
+{
+    let h = Channel<String>.new(1)
+    {
+        provide Alloc = Arena {}
+        on(h, |it| (it.send("a text of the block {n}") else {}))
+    }
+    (h.receive_now() else { "" }).len
+}
+
+struct Room { one: Lock<String> }
+
+fn in_a_room(n: usize) -> usize
+    needs Alloc
+{
+    var room = Room { one: Lock<String>.new("outer") }
+    {
+        provide Alloc = Arena {}
+        change(mut room, |mut it| change(mut it, |mut it| it.one.change(|mut x| { x = "a text of the block {n}" })))
+    }
+    room.one.read(|x| x.len)
+}
+
+fn by_a_closure_with_a_name(n: usize) -> usize
+    needs Alloc
+{
+    let h = Lock<String>.new("outer")
+    {
+        provide Alloc = Arena {}
+        let fill = |it: Lock<String>| it.change(|mut x| { x = "a text of the block {n}" })
+        on(h, fill)
+    }
+    h.read(|x| x.len)
+}
+
+fn from_one_to_the_other(n: usize) -> usize
+    needs Alloc
+{
+    let h = Lock<String>.new("outer")
+    {
+        provide Alloc = Arena {}
+        let inner = Lock<String>.new("a text of the block {n}")
+        both(h, inner, |a, b| b.change(|mut y| a.change(|mut x| { x = take(mut y) })))
+    }
+    h.read(|x| x.len)
+}
+
+fn from_a_task(n: usize) -> usize
+    needs Alloc, Io
+{
+    let h = Lock<String>.new("outer")
+    {
+        provide Alloc = Arena {}
+        Io.scope(|mut s| { s.spawn(|| on(h, |it| it.change(|mut x| { x = "a text of the block {n}" }))) })
+    }
+    h.read(|x| x.len)
+}
+
+fn made_there(n: usize) -> usize
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    let h = Lock<String>.new("inner")
+    on(h, |it| it.change(|mut x| { x = "a text of the block {n}" }))
+    var room = Room { one: Lock<String>.new("inner") }
+    change(mut room, |mut it| it.one.change(|mut x| { x = "a text of the block {n}" }))
+    h.read(|x| x.len) + room.one.read(|x| x.len)
+}
+
+fn only_looked_at(n: usize) -> usize
+    needs Alloc
+{
+    let h = Lock<String>.new("outer")
+    var all: Vec<usize> = [0]
+    {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        on(h, |it| it.change(|mut x| { all[0] = x.len + text.len }))
+    }
+    all[0]
+}
+
+fn main() {}

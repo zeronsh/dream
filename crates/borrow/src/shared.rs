@@ -393,6 +393,8 @@ impl<'a> Checker<'a> {
             let of = self.homes_of_channels(self.s.state.cells[*l as usize].val, self.b.locals[LocalId(*l)].ty);
             self.union(all, of)
         });
+        let all = self.s.sets.get(given).to_vec();
+        self.note_put_through_params(params, &all, op.ty);
         let homes = self.regions(homes);
         let homes = self.that_may_hold_cells(homes);
         let homes = self.s.sets.get(homes).to_vec();
