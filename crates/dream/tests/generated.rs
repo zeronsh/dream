@@ -335,6 +335,12 @@ fn a_closure_without_a_name_gives_back_once() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_large_struct_is_given_back_as_a_small_one_is() {
+    part_of_a_table("large_structs", 60);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_value_is_there_wherever_it_came_from_and_went() {
     part_of_a_table("every_flow", 80);
 }
