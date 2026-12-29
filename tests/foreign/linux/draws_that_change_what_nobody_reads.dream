@@ -1,0 +1,288 @@
+use gpu.vulkan.{Buffer, Gpu, Pass, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed, Shadow, Spot}
+
+const SETS: usize = 3
+const FRAMES: usize = 60
+
+struct Much { more: [[f32; 4]; 5] }
+
+@shader.vertex
+fn wide(c: Corner, _p: Picture, tone: [f32], _b: [f32], q: Picture) -> Placed<[f32; 3]> {
+    let (x, y) = ((c.vertex & 1) as f32, (c.vertex >> 1) as f32)
+    Placed {
+        at: [x * 4.0 - 1.0, y * 4.0 - 1.0, 0.5, 1.0],
+        seen: [tone[1], q.texel(0, 0).x, x * 8.0]
+    }
+}
+
+@shader.vertex
+fn far(c: Corner, _p: Picture, _b: [f32], q: Picture) -> Placed<f32> {
+    let (x, y) = ((c.vertex & 1) as f32, (c.vertex >> 1) as f32)
+    Placed { at: [x * 4.0 - 1.0, y * 4.0 - 1.0, q.texel(0, 0).x * 0.5, 1.0], seen: 0.0 }
+}
+
+@shader.fragment
+fn told(seen: [f32; 3], _b: [f32], _p: Picture, tone: [f32], q: Picture) -> [f32; 4] {
+    let of = [seen.x, seen.y, tone[1], q.texel(0, 0).x]
+    [of[seen.z as usize % 4], 0.0, 0.0, 1.0]
+}
+
+@shader.vertex
+fn full(
+    c: Corner,
+    a: [f32],
+    b: [f32],
+    d: [f32],
+    e: [f32],
+    p: Picture,
+    q: Picture,
+    r: Picture,
+    s: Picture,
+    by: Much
+) -> Placed<[f32; 2]> {
+    let (x, y) = ((c.vertex & 1) as f32, (c.vertex >> 1) as f32)
+    let all = a[1] +
+        b[1] +
+        d[1] +
+        e[1] +
+        p.texel(0, 0).x +
+        q.texel(0, 0).x +
+        r.texel(0, 0).x +
+        s.texel(0, 0).x
+    Placed { at: [x * 4.0 - 1.0, y * 4.0 - 1.0, 0.5, 1.0], seen: [all * by.more[4].x, x * 8.0] }
+}
+
+@shader.fragment
+fn filled(
+    seen: [f32; 2],
+    a: [f32],
+    b: [f32],
+    d: [f32],
+    e: [f32],
+    p: Picture,
+    q: Picture,
+    r: Picture,
+    s: Picture,
+    by: Much
+) -> [f32; 4] {
+    let all = a[1] +
+        b[1] +
+        d[1] +
+        e[1] +
+        p.sample([0.5, 0.5]).x +
+        q.sample_nearest([0.5, 0.5]).x +
+        r.texel(0, 0).x +
+        s.texel(0, 0).x
+    [if seen.y < 2.0 { seen.x } else { all * by.more[4].x }, 0.0, 0.0, 1.0]
+}
+
+@shader.kernel(1)
+fn noted(mut into: [f32; 4], _p: Picture, _b: [f32], tone: [f32], q: Picture) {
+    into = [tone[1], q.texel(0, 0).x, 0.0, 0.0]
+}
+
+@shader.kernel(1)
+fn deepest(mut into: [f32; 4], from: Shadow) { into = [from.texel(0, 0), 0.0, 0.0, 0.0] }
+
+@shader.kernel(4, 1)
+fn spread(at: Spot, _p: Picture, tone: [f32], q: Picture) -> [f32; 4] {
+    [if at.x % 2 == 0 { tone[1] } else { q.texel(0, 0).x }, 0.0, 0.0, 1.0]
+}
+
+linear struct Set {
+    buffers: Vec<Buffer<f32>>
+    pictures: Vec<Texture>
+}
+
+fn set_of(gpu: Gpu, k: usize) -> Set
+    needs Foreign, Alloc
+{
+    var set = Set { buffers: [], pictures: [] }
+    for i in 0..8usize {
+        set.buffers.push(gpu.buffer([0.0f32, red_of(k, i) as f32 / 255.0]))
+        let picture = gpu.texture(1, 1)
+        picture.write(0, 0, 1, 1, [0, 0, red_of(k, i + 8) as u8, 255])
+        set.pictures.push(move picture)
+    }
+    set
+}
+
+fn red_of(k: usize, i: usize) -> usize { k * 5 + i + 1 }
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { buffers, pictures } = move set
+    for b in move buffers { b.close() }
+    for p in move pictures { p.close() }
+}
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+fn change(mut dice: Dice, mut of: [usize; 8]) {
+    let most = 1 + dice.below(8)
+    for i in 0..8usize { if dice.below(8) < most { of[i] = dice.below(SETS) } }
+}
+
+fn paint(mut pass: Pass, sets: [Set; SETS], of: [usize; 8])
+    needs Foreign
+{
+    pass.paint(
+        wide.with(
+            sets[of[0]].pictures[0],
+            sets[of[1]].buffers[1],
+            sets[of[2]].buffers[2],
+            sets[of[3]].pictures[3]
+        ),
+        told.with(
+            sets[of[4]].buffers[4],
+            sets[of[5]].pictures[5],
+            sets[of[6]].buffers[6],
+            sets[of[7]].pictures[7]
+        ),
+        3,
+        depth: Ignores
+    )
+}
+
+fn paint_depth(mut pass: Pass, sets: [Set; SETS], of: [usize; 8])
+    needs Foreign
+{
+    pass.paint_depth(
+        far.with(sets[of[0]].pictures[0], sets[of[2]].buffers[2], sets[of[3]].pictures[3]),
+        3
+    )
+}
+
+fn paint_full(mut pass: Pass, sets: [Set; SETS], k: usize)
+    needs Foreign
+{
+    let by = Much { more: [[1.0; 4]; 5] }
+    let (b, p) = (sets[k].buffers[..], sets[k].pictures[..])
+    pass.paint(
+        full.with(b[0], b[1], b[2], b[3], p[0], p[1], p[2], p[3], by),
+        filled.with(b[4], b[5], b[6], b[7], p[4], p[5], p[6], p[7], by),
+        3
+    )
+}
+
+fn reds(gpu: Gpu, from: Texture) -> [usize; 4]
+    needs Foreign, Alloc
+{
+    let read = gpu.read_texture(from)
+    var all = [0usize; 4]
+    for i in 0..4usize { all[i] = read[i * 4 + 2] as usize }
+    all
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let into = gpu.texture(4, 1)
+    defer into.close()
+    let deep = gpu.texture(4, 1, Deep)
+    defer deep.close()
+    var canvases = [gpu.texture(4, 1, painted: true), gpu.texture(4, 1, painted: true)]
+    var notes = [gpu.buffer([[0.0f32; 4]]), gpu.buffer([[0.0f32; 4]]), gpu.buffer([[0.0f32; 4]])]
+    var depths = gpu.buffer([[0.0f32; 4]])
+    defer depths.close()
+    let sets = [set_of(gpu, 0), set_of(gpu, 1), set_of(gpu, 2)]
+    var dice = Dice { state: 77 }
+    var (drawn, deeps, noted_right, painted, filled_right) = (0, 0, 0, 0, 0)
+    for _ in 0..FRAMES {
+        var of = [0usize; 8]
+        var pass = gpu.begin().draw(into, Some([0.0; 4]))
+        for _ in 0..1 + dice.below(5) {
+            change(mut dice, mut of)
+            paint(mut pass, sets, of)
+        }
+        pass.end().send()
+        let wanted = [red_of(of[1], 1), red_of(of[3], 11), red_of(of[6], 6), red_of(of[7], 15)]
+        if reds(gpu, into) == wanted { drawn += 1 }
+
+        of = [2; 8]
+        var pass = gpu.begin().draw_depth(deep)
+        paint_depth(mut pass, sets, of)
+        for _ in 0..1 + dice.below(4) {
+            of[0] = dice.below(SETS)
+            of[2] = dice.below(SETS)
+            of[3] = min(of[3], dice.below(SETS))
+            paint_depth(mut pass, sets, of)
+        }
+        pass.end().send()
+        var work = gpu.begin().compute()
+        work.run(deepest.with(mut depths, deep))
+        work.end().send()
+        var least = [[0.0f32; 4]]
+        gpu.read(depths, mut least)
+        if (least[0][0] * 510.0 + 0.5) as usize == red_of(of[3], 11) { deeps += 1 }
+
+        var notes_wanted = [[0usize; 2]; 3]
+        var painted_wanted = [[0usize; 2]; 2]
+        var work = gpu.begin().compute()
+        for k in 0..12usize {
+            change(mut dice, mut of)
+            let (x, y, z) = (
+                sets[of[0]].pictures[..],
+                sets[of[3]].pictures[..],
+                sets[of[1]].buffers[..]
+            )
+            if dice.below(3) == 0 {
+                let at = k % 2
+                work.run(spread.with(mut canvases[at], x[0], z[1], y[3]))
+                painted_wanted[at] = [red_of(of[1], 1), red_of(of[3], 11)]
+            } else {
+                let at = k % 3
+                work.run(noted.with(mut notes[at], x[0], sets[of[2]].buffers[2], z[1], y[3]))
+                notes_wanted[at] = [red_of(of[1], 1), red_of(of[3], 11)]
+            }
+        }
+        work.end().send()
+        var is_right = true
+        for k in 0..3usize {
+            if notes_wanted[k][0] == 0 { continue }
+            var got = [[0.0f32; 4]]
+            gpu.read(notes[k], mut got)
+            for i in 0..2usize {
+                if (got[0][i] * 255.0 + 0.5) as usize != notes_wanted[k][i] { is_right = false }
+            }
+        }
+        if is_right { noted_right += 1 }
+        is_right = true
+        for k in 0..2usize {
+            let [a, b] = painted_wanted[k]
+            if a != 0 && reds(gpu, canvases[k]) != [a, b, a, b] { is_right = false }
+        }
+        if is_right { painted += 1 }
+
+        let k = dice.below(SETS)
+        var pass = gpu.begin().draw(into, Some([0.0; 4]))
+        for i in 0..SETS { paint_full(mut pass, sets, (k + i) % SETS) }
+        pass.end().send()
+        var sums = [0usize; 2]
+        for i in 0..8usize {
+            sums[i / 4] += red_of((k + SETS - 1) % SETS, i) + red_of((k + SETS - 1) % SETS, i + 8)
+        }
+        if reds(gpu, into) == [sums[0], sums[0], sums[1], sums[1]] { filled_right += 1 }
+    }
+    Out.println("of {FRAMES}: {drawn} drawn, {deeps} deep, {noted_right} noted, {painted} painted, {filled_right} full")
+    for s in move sets { close(move s) }
+    for c in move canvases { c.close() }
+    for n in move notes { n.close() }
+}

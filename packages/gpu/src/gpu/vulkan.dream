@@ -4612,6 +4612,67 @@ fn kind_of(room: usize) -> i32 {
     }
 }
 
+@inline
+fn write_place(c: usize, count: usize, made: VkDescriptorSet, given: Given, i: usize) -> bool {
+    if i < ROOMS {
+        if given.buffers[i].buffer.at == 0 { return false }
+        change(c, |mut c| {
+            let w = mut c.writes[count]
+            w.dstSet = made
+            w.dstBinding = (if i < PLACES { i } else { i + ROOMS_FROM - PLACES }) as u32
+            w.descriptorCount = 1
+            w.descriptorType = kind_of(i)
+            w.pImageInfo = 0
+            w.pBufferInfo = addr_of(given.buffers[i]).address()
+        })
+        return true
+    }
+    if i >= SAMPLERS_FROM { return write_sampler(c, count, i - SAMPLERS_FROM) }
+    let place = i - ROOMS
+    let is_shown = place < PLACES
+    let imageView = if is_shown { given.images[place] } else { given.canvases[place - PLACES] }
+    if imageView.at == 0 { return false }
+    change(
+        c,
+        |mut c| c.images[count] = VkDescriptorImageInfo {
+            imageView,
+            imageLayout: VK_IMAGE_LAYOUT_GENERAL
+        }
+    )
+    let image = addr_of(look(c).images[count]).address()
+    change(c, |mut c| {
+        let w = mut c.writes[count]
+        w.dstSet = made
+        w.dstBinding = (if is_shown { PLACES + place } else { PLACES * 2 + place }) as u32
+        w.descriptorCount = 1
+        w.descriptorType = if is_shown {
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+        } else {
+            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+        }
+        w.pImageInfo = image
+        w.pBufferInfo = 0
+    })
+    true
+}
+
+@noinline
+fn write_sampler(c: usize, count: usize, k: usize) -> bool {
+    let sampler = [look(c).near, look(c).smooth, look(c).shaded][k]
+    change(c, |mut c| c.images[count] = VkDescriptorImageInfo { sampler })
+    let image = addr_of(look(c).images[count]).address()
+    change(
+        c,
+        |mut c| c.writes[count] = VkWriteDescriptorSet {
+            dstBinding: SAMPLED_BY[k],
+            descriptorCount: 1,
+            descriptorType: VK_DESCRIPTOR_TYPE_SAMPLER,
+            pImageInfo: image
+        }
+    )
+    true
+}
+
 fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
     needs Foreign
 {
@@ -4648,62 +4709,9 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
             }
             continue
         }
-        let image = addr_of(look(c).images[count]).address()
         let i = left.trailing_zeros() as usize
         left &= left - 1
-        if i < ROOMS {
-            if given.buffers[i].buffer.at == 0 { continue }
-            change(
-                c,
-                |mut c| c.writes[count] = VkWriteDescriptorSet {
-                    dstSet: made,
-                    dstBinding: (if i < PLACES { i } else { i + ROOMS_FROM - PLACES }) as u32,
-                    descriptorCount: 1,
-                    descriptorType: kind_of(i),
-                    pBufferInfo: addr_of(given.buffers[i]).address()
-                }
-            )
-        } else if i >= SAMPLERS_FROM {
-            let k = i - SAMPLERS_FROM
-            let sampler = [look(c).near, look(c).smooth, look(c).shaded][k]
-            change(c, |mut c| c.images[count] = VkDescriptorImageInfo { sampler })
-            change(
-                c,
-                |mut c| c.writes[count] = VkWriteDescriptorSet {
-                    dstBinding: SAMPLED_BY[k],
-                    descriptorCount: 1,
-                    descriptorType: VK_DESCRIPTOR_TYPE_SAMPLER,
-                    pImageInfo: image
-                }
-            )
-        } else {
-            let place = i - ROOMS
-            let is_shown = place < PLACES
-            let view = if is_shown { given.images[place] } else { given.canvases[place - PLACES] }
-            if view.at == 0 { continue }
-            change(
-                c,
-                |mut c| c.images[count] = VkDescriptorImageInfo {
-                    imageView: view,
-                    imageLayout: VK_IMAGE_LAYOUT_GENERAL
-                }
-            )
-            change(
-                c,
-                |mut c| c.writes[count] = VkWriteDescriptorSet {
-                    dstSet: made,
-                    dstBinding: (if is_shown { PLACES + place } else { PLACES * 2 + place }) as u32,
-                    descriptorCount: 1,
-                    descriptorType: if is_shown {
-                        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-                    } else {
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
-                    },
-                    pImageInfo: image
-                }
-            )
-        }
-        count += 1
+        if write_place(c, count, made, given, i) { count += 1 }
     }
     if pushes { return }
     calls_of(c).vkCmdBindDescriptorSets.call((
@@ -4756,12 +4764,16 @@ fn must_fit(core: usize, bytes: usize) {
 fn bind_again(c: usize, slot: usize, mut given: Given, is_work: bool)
     needs Foreign
 {
-    if !look(c).can.push_bindings || given.has != given.layout {
+    let all = given.changed & look(c).layouts[given.layout].places
+    if !look(c).can.push_bindings || given.has != given.layout || all >> AT_ONCE as u32 != 0 {
         return bind(c, slot, mut given, is_work)
     }
-    let (all, of) = (given.changed, addr_of(given.buffers).address())
+    if (look(c).written != all || look(c).written_for != addr_of(given.buffers).address()) &&
+        !write_again(c, given, all)
+    {
+        return bind(c, slot, mut given, is_work)
+    }
     given.changed = 0
-    if look(c).written != all || look(c).written_for != of { write_again(c, given, all) }
     look(c).calls.vkCmdPushDescriptorSetKHR.call((
         look(c).slots[slot].commands,
         if is_work { VK_PIPELINE_BIND_POINT_COMPUTE } else { VK_PIPELINE_BIND_POINT_GRAPHICS },
@@ -4773,50 +4785,20 @@ fn bind_again(c: usize, slot: usize, mut given: Given, is_work: bool)
 }
 
 @noinline
-fn write_again(c: usize, given: Given, all: u32) {
+fn write_again(c: usize, given: Given, all: u32) -> bool {
     var (left, count) = (all, 0)
     while left != 0 {
-        let i = left.trailing_zeros() as usize
-        left &= left - 1
-        let is_buffer = i < ROOMS
-        let from = if is_buffer {
-            addr_of(given.buffers[i]).address()
-        } else {
-            let imageView = given.images[i - ROOMS]
-            change(
-                c,
-                |mut c| c.images[count] = VkDescriptorImageInfo {
-                    imageView,
-                    imageLayout: VK_IMAGE_LAYOUT_GENERAL
-                }
-            )
-            addr_of(look(c).images[count]).address()
+        if !write_place(c, count, VkDescriptorSet {}, given, left.trailing_zeros() as usize) {
+            return false
         }
-        change(c, |mut c| {
-            let w = mut c.writes[count]
-            w.dstSet = VkDescriptorSet {}
-            w.dstBinding = (if i < PLACES {
-                i
-            } else if is_buffer {
-                i + ROOMS_FROM - PLACES
-            } else {
-                i - ROOMS + PLACES
-            }) as u32
-            w.descriptorCount = 1
-            w.descriptorType = if is_buffer {
-                kind_of(i)
-            } else {
-                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-            }
-            w.pImageInfo = if is_buffer { 0 } else { from }
-            w.pBufferInfo = if is_buffer { from } else { 0 }
-        })
+        left &= left - 1
         count += 1
     }
     change(c, |mut c| {
         c.written = all
         c.written_for = if all >> ROOMS as u32 == 0 { addr_of(given.buffers).address() } else { 0 }
     })
+    all != 0
 }
 
 fn give_watch(core: usize, slot: usize, mut given: Given, shader: Shader, at: usize, by: usize)
