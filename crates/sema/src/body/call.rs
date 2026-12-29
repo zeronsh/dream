@@ -1293,10 +1293,11 @@ impl<'a> Fcx<'a> {
         let v = self.expr(e, NO);
         let t = self.behind_a_view(self.shallow_ty(v));
         match self.callable(t) {
-            Some((takes, _, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || self.asks_for_more(&needs, ft).is_some() && takes.len() == ft.params.len() && self.is_written_again(e) => {
+            Some((takes, ret, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || (self.asks_for_more(&needs, ft).is_some() || self.gives_what_nobody_reads(ret, ft)) && takes.len() == ft.params.len() && self.is_written_again(e) => {
                 let before = self.diags.len();
+                let is_as_good = self.asks_for_more(&needs, ft).is_none() && !self.only_hands_over_otherwise(e, &takes, ft);
                 let made = self.eta_of_a_value(e, ft, span);
-                if self.diags[before..].iter().any(|d| d.code == "E0200") {
+                if self.diags[before..].iter().any(|d| d.code == "E0200" || is_as_good) {
                     self.diags.truncate(before);
                     return v;
                 }
@@ -1304,6 +1305,9 @@ impl<'a> Fcx<'a> {
             }
             _ => v,
         }
+    }
+    fn gives_what_nobody_reads(&self, ret: Ty, ft: &FnTy) -> bool {
+        ft.kind != FnKind::Owned && self.s.infer.shallow(ft.ret) == Ty::UNIT && ![Ty::UNIT, Ty::NEVER].contains(&self.shallow_owned(ret))
     }
     fn asks_for_more(&self, needs: &[Ty], ft: &FnTy) -> Option<Ty> {
         let zonked: Vec<Ty> = ft.needs.iter().map(|n| self.zonk(*n)).collect();

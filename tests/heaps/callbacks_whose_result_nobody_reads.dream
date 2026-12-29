@@ -1,0 +1,115 @@
+use std.alloc.Heap
+
+enum Full { Full }
+struct Hold {}
+trait Has { fn has(self, act: fn(usize)) }
+impl Has for Hold { fn has(self, act: fn(usize)) { act(3) } }
+
+fn on(h: usize, act: fn(usize)) { act(h) }
+
+@noinline
+fn far(h: usize, act: fn(usize)) {
+    act(h)
+    act(h)
+}
+
+fn once_on(h: usize, act: once fn(usize)) { act(h) }
+fn onto<T>(move x: T, act: fn(T)) { act(x) }
+fn any_of(k: any Has, act: fn(usize)) { k.has(act) }
+
+fn sure(n: usize) -> String
+    needs Alloc
+{
+    "a text {n}".to_string()
+}
+
+fn put(n: usize) -> String
+    needs Alloc
+    fails Full
+{
+    if n == 9 { fail Full }
+    "a text {n}".to_string()
+}
+
+test "try" {
+    provide Alloc = Heap {}
+    let act = |o: usize| { try put(o) }
+    on(3, act)
+    far(9, act)
+    act(4)
+}
+
+test "catch" {
+    provide Alloc = Heap {}
+    let act = |o: usize| { put(o) catch { Full => sure(o) } }
+    on(3, act)
+    far(9, act)
+}
+
+test "a call" {
+    provide Alloc = Heap {}
+    let act = |o: usize| { sure(o) }
+    on(3, act)
+    far(3, act)
+    any_of(Hold {}, act)
+    let again = act
+    on(3, again)
+}
+
+test "a function with a name" {
+    provide Alloc = Heap {}
+    let act = sure
+    on(3, act)
+    far(3, act)
+}
+
+test "a changed variable" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    let act = |mut o: usize| {
+        n += o
+        sure(o)
+    }
+    on(3, |x| {
+        var y = x
+        act(mut y)
+    })
+    expect n == 3
+}
+
+test "counts" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    let act = |o: usize| {
+        n += o
+        sure(o)
+    }
+    on(3, act)
+    far(3, act)
+    expect n == 9
+}
+
+test "once" {
+    provide Alloc = Heap {}
+    let text = sure(4)
+    let act = move |o: usize| { "{text} {o}".to_string() }
+    once_on(3, act)
+}
+
+test "generic" {
+    provide Alloc = Heap {}
+    let act = |o: str| { o.to_string() }
+    onto("some text", act)
+    let two = |o: usize| { (o, sure(o)) }
+    onto(3usize, two)
+}
+
+test "a list" {
+    provide Alloc = Heap {}
+    let act = |o: usize| {
+        let v: Vec<String> = [sure(o), sure(o + 1)]
+        v
+    }
+    on(3, act)
+    [1, 2, 3usize].iter().each(act)
+}
