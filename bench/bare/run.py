@@ -1,4 +1,5 @@
-import pathlib, re, subprocess, sys, tempfile, time
+import os, pathlib, re, subprocess, sys, tempfile, time
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 20

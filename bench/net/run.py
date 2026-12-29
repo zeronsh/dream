@@ -1,4 +1,5 @@
 import argparse, json, os, pathlib, re, signal, subprocess, sys, time
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 EVENTS = ["instructions:u", "instructions:k", "raw_syscalls:sys_enter"]

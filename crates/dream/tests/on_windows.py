@@ -335,7 +335,7 @@ def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, 
     scratch = tree / "target" / "tmp"
     for own in ("temporary", "local"):
         (scratch / own).mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "DREAM_CPUS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
+    environment = {"DREAM_VERIFY": "1", **os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "DREAM_CPUS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
     room = NoRoom()
     if os.name == "nt":
         environment["DREAM_ROOM"] = str(scratch / "room")

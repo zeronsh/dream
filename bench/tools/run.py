@@ -1,6 +1,7 @@
 import argparse, collections, concurrent.futures, hashlib, json, os, pathlib, random, socket, statistics, subprocess, sys, time
 
 import data
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 BENCH = HERE.parent

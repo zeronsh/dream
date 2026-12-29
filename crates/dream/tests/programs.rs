@@ -1004,6 +1004,40 @@ fn no_test_ends_programs_that_it_did_not_start() {
 }
 
 #[test]
+fn a_mistake_of_the_compiler_ends_every_script_that_starts_it() {
+    let scripts: Vec<(PathBuf, String)> = ["crates", "bench", "tests"].iter().flat_map(|d| cases(d, "py", false)).map(|f| (f.clone(), std::fs::read_to_string(f).unwrap())).collect();
+    let words = |line: &str| line.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_owned).collect::<Vec<_>>();
+    let imported = |of: usize| -> Vec<usize> {
+        let (file, text) = &scripts[of];
+        let names = text.lines().filter(|l| l.starts_with("import ") || l.starts_with("from ")).flat_map(|l| words(l.split(" import ").next().unwrap())).collect::<Vec<_>>();
+        let with_name = |n: &String| {
+            let all = || (0..scripts.len()).filter(|k| *k != of && scripts[*k].0.file_stem().unwrap().to_str() == Some(n));
+            all().find(|k| scripts[*k].0.parent() == file.parent()).or_else(|| all().next())
+        };
+        names.iter().filter_map(with_name).collect()
+    };
+    let starts_the_compiler = |text: &str| {
+        let is_named = ["dream\"", "dream'", "dream)", "DREAM", "options.dream", "o.dream"].iter().any(|n| text.contains(n));
+        is_named && ["subprocess", "Popen", "posix_spawn"].iter().any(|n| text.contains(n)) && ["build", "run", "check", "test"].iter().any(|n| text.contains(&format!("\"{n}\"")) || text.contains(&format!("'{n}'")))
+    };
+    let mut wrong = vec![];
+    for k in (0..scripts.len()).filter(|k| starts_the_compiler(&scripts[*k].1)) {
+        let mut all = vec![k];
+        let mut at = 0;
+        while at < all.len() {
+            let more = imported(all[at]);
+            more.into_iter().for_each(|m| if !all.contains(&m) { all.push(m) });
+            at += 1;
+        }
+        if !all.iter().any(|k| scripts[*k].1.contains("DREAM_VERIFY")) {
+            wrong.push(scripts[k].0.display().to_string());
+        }
+    }
+    assert!(scripts.len() > 100, "the scripts were not found");
+    assert!(wrong.is_empty(), "without DREAM_VERIFY the compiler builds slower code after a mistake of its own and only warns: `1` where programs are tested, `0` where they are measured\n{}", wrong.join("\n"));
+}
+
+#[test]
 fn every_word_of_the_block_of_a_thread_has_one_use() {
     let mut names: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>> = Default::default();
     for file in cases("std", "dream", false) {

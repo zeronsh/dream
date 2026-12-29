@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST = "builds_and_builds_after_an_edit_stay_within_their_budget"

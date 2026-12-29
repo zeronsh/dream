@@ -1,4 +1,5 @@
 import collections, concurrent.futures, os, pathlib, random, shutil, subprocess, sys, tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 HERE = pathlib.Path(__file__).resolve().parent
 MODES = [["--debug"], ["-O"], ["--small"], ["-O", "--cpu=native"]]

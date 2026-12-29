@@ -4,6 +4,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent / "expert"))
 from run import find_perf, measure
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 PROGRAMS = {
     "database": (HERE / "database.dream", HERE / "database.rs", []),

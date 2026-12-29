@@ -1,4 +1,5 @@
 import argparse, concurrent.futures, fcntl, math, os, pathlib, re, subprocess, sys, tempfile
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 PROGRAMS = pathlib.Path(__file__).resolve().parent / "programs"
 ROOT = PROGRAMS.parent.parent

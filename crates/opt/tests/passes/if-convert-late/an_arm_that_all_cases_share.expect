@@ -1,0 +1,29 @@
+
+func @below(v0: i8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i8 2
+  v4 = cmp.ule v0, v3
+  br v4, b1, b3
+b1:
+  v5 = iconst.i64 5
+  jump b2
+b2:
+  v6 = add v1, v5
+  ret v6
+b3:
+  ret v2
+}
+
+func @beside(v0: i8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 5
+  v4 = iconst.i8 2
+  v5 = cmp.ule v0, v4
+  v6 = select v5, v3, v2
+  jump b1(v6)
+b1(v7: i64):
+  v8 = add v1, v7
+  ret v8
+}

@@ -1,4 +1,5 @@
 import json, os, subprocess, sys, time
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 SETS = {
     'scene': ('100000 1920 1080', '', 100),

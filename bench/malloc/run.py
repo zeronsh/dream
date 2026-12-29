@@ -1,4 +1,5 @@
 import argparse, glob, os, pathlib, subprocess, sys, tempfile, time
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORK = ["trees", "mixed", "given_away", "growing", "checked", "short_lived"]

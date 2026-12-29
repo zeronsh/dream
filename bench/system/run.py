@@ -1,4 +1,5 @@
 import argparse, collections, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent

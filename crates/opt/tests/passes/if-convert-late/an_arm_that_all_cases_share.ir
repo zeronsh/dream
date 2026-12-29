@@ -1,0 +1,27 @@
+func @below(v0: i8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  switch v0 [0: b1, 1: b1, 2: b1, else b3]
+b1:
+  v3 = iconst.i64 5
+  jump b2
+b2:
+  v4 = add v1, v3
+  ret v4
+b3:
+  ret v2
+}
+
+func @beside(v0: i8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  switch v0 [0: b1, 1: b1, 2: b1, else b3]
+b1:
+  v3 = iconst.i64 5
+  jump b2(v3)
+b2(v4: i64):
+  v5 = add v1, v4
+  ret v5
+b3:
+  jump b2(v2)
+}

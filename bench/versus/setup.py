@@ -1,4 +1,5 @@
 import hashlib, json, os, pathlib, shutil, subprocess, sys
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 PLACE = pathlib.Path(os.environ.get("DREAM_VERSUS", "/home/user/versus"))

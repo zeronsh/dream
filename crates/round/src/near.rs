@@ -17,6 +17,7 @@ enum Of {
     Compiler,
     Below(&'static [&'static str]),
     Programs(&'static [&'static str]),
+    Files(&'static str),
 }
 use Of::*;
 
@@ -38,6 +39,7 @@ const COUNTED: &str = "dream.budget";
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
 
 const CHECKS: &[Check] = &[
+    Check { program: "opt.alone", tests: &["every_change_of_every_pass_keeps_the_meaning"], of: Files("crates/opt/src/"), work: 60.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: "dream.generated", tests: &["what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from", "a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/"]), work: 80.0 },
     Check { program: "dream.generated", tests: &["an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 40.0 },
@@ -75,7 +77,7 @@ const CHECKS: &[Check] = &[
     Check { program: "round.hosts", tests: &["what_only_other_processors_can_run_is_run_there"], of: Below(&["crates/link/", "crates/codegen/", "crates/fast/", "crates/a64/", "crates/rv64/", "crates/cpu/"]), work: 200.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
     Check { program: "dream.browser", tests: &["a_function_of_a_shader_stays_a_function"], of: Below(&["crates/gpu/src/", "packages/gpu/", "tests/web/kept."]), work: 6.0 },
-    Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
+    Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start", "a_mistake_of_the_compiler_ends_every_script_that_starts_it"], of: Below(&["crates/", "bench/", "tests/freebsd/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.generated", tests: &["loops_of_few_turns_give_the_same_with_and_without_optimizations"], of: Below(&["crates/opt/src/", "crates/codegen/src/"]), work: 50.0 },
@@ -106,6 +108,7 @@ fn concerns(check: &Check, reach: &Reach) -> Option<BTreeSet<String>> {
         Everything => Some(BTreeSet::new()),
         Compiler => reach.changed.iter().any(|f| is_of_the_compiler(f)).then(BTreeSet::new),
         Below(folders) => reach.changed.iter().any(|f| folders.iter().any(|d| f.starts_with(d))).then(BTreeSet::new),
+        Files(folder) => Some(reach.changed.iter().filter(|f| f.starts_with(folder)).cloned().collect()).filter(|f: &BTreeSet<String>| !f.is_empty()),
         Programs(folders) => Some(programs_below(reach, folders)).filter(|p| !p.is_empty()),
     }
 }
@@ -186,7 +189,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
-        let work = if about.is_empty() { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
+        let work = if about.is_empty() || matches!(check.of, Files(_)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
         all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, work });
     }
     let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
@@ -266,6 +269,14 @@ mod tests {
         for file in ["crates/gpu/src/text.rs", "packages/gpu/src/gpu/web.dream", "tests/web/kept.expect"] {
             assert!(names(&after(&[file])).contains(&"a_function_of_a_shader_stays_a_function"), "{file}");
         }
+    }
+
+    #[test]
+    fn a_changed_pass_is_followed_change_by_change() {
+        let reach = after(&["crates/opt/src/skips.rs", "crates/opt/tests/skips.rs"]);
+        let found = chosen(&reach).into_iter().find(|c| c.0.program == "opt.alone").unwrap();
+        assert_eq!(found.1.iter().collect::<Vec<_>>(), ["crates/opt/src/skips.rs"]);
+        assert!(!chosen(&after(&["crates/opt/tests/skips.rs"])).iter().any(|c| c.0.program == "opt.alone"));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+os.environ.setdefault("DREAM_VERIFY", "1")
 
 SCALARS = {"u8": 255, "u16": 65535, "u32": 2**32 - 1, "u64": 2**64 - 1, "i16": 32767, "bool": 1}
 WHOLE = 2**64 - 1

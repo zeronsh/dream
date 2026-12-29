@@ -1,4 +1,5 @@
 import concurrent.futures, json, os, pathlib, statistics, subprocess, sys
+os.environ.setdefault("DREAM_VERIFY", "0")
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent

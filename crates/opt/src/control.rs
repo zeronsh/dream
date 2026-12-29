@@ -1152,6 +1152,7 @@ fn cases_that_are_the_answer(f: &mut Function, cfg: &Cfg, claims: &Asked) -> boo
         for w in &mut ways {
             if let Term::Jump(on) = f.blocks[w.1.block].term
                 && w.1.args.is_empty()
+                && !cfg.dominates(w.1.block, on.block)
                 && claims.work(f, w.1.block).all(|i| is_leaf(&f.insts[i].op))
             {
                 made.extend(f.blocks[w.1.block].insts.iter().map(|i| f.insts[*i].first));
