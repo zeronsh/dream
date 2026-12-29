@@ -1,0 +1,43 @@
+@derive(Debug)
+enum Bad {
+    Text(String)
+    NoNumber(str)
+    Both(String, str)
+}
+
+fn number(args: [str]) -> u64
+    needs Alloc
+    fails Bad from (args, Alloc)
+{
+    let value = args[0]
+    let read = || {
+        if value.len > 4 { fail Text("{value.len} letters".to_string()) }
+        value.to_u64() else { fail NoNumber(value) }
+    }
+    read()?
+}
+
+fn seen(args: [str]) -> Bad from args {
+    let first = || NoNumber(args[0])
+    first()
+}
+
+fn both(args: [str]) -> Option<Bad> from (args, Alloc)
+    needs Alloc
+{
+    let last = args.last() else { return None }
+    let make = || Both(last.to_string(), last)
+    Some(make())
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for words in [["12", "a"], ["twelve", "b"], ["x", "c"]] {
+        match try number(words) {
+            Ok(n) => Out.println("{n}")
+            Err(bad) => Out.println("{bad:?}")
+        }
+        Out.println("{seen(words):?} {both(words):?}")
+    }
+}

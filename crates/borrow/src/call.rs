@@ -1015,6 +1015,7 @@ impl<'a> Checker<'a> {
                 if from & PRODUCED & source(CALLEE, slot) != 0 && !keeps_its_own {
                     let s = self.slot(&op, slot, false, false);
                     let s = self.only_what_may_be_seen(&op, (s, slot), seen);
+                    let s = if into == OWNED && slot == DEEP && !shares && self.closure_given_by(op.expr).is_some() { self.without_what_is_viewed(s) } else { s };
                     out = self.union(out, s);
                 }
             }
@@ -1051,6 +1052,10 @@ impl<'a> Checker<'a> {
             out = self.union(out, cx.services);
         }
         out
+    }
+    fn without_what_is_viewed(&mut self, s: Set) -> Set {
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Loan { .. }) && !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize != OWNED))
     }
     fn only_what_may_be_seen(&mut self, op: &Operand, (held, slot): (Set, usize), seen: Option<&Viewed>) -> Set {
         let Some(seen) = seen.filter(|v| v.knows_no_callback()) else { return held };
@@ -2252,7 +2257,8 @@ impl<'a> Checker<'a> {
     }
 
     fn owns_what_it_can_grow(&mut self, t: Ty) -> bool {
-        self.props(t) & (props::GROWS | props::ITERATOR | props::CONFINED | props::SHARED | props::EXCLUSIVE | props::GENERIC | props::LINEAR | props::STORES_LINEAR) == props::GROWS
+        let k = self.props(t);
+        k & (props::GROWS | props::ITERATOR | props::CONFINED | props::SHARED | props::EXCLUSIVE | props::GENERIC | props::STORES_LINEAR) == props::GROWS && (k & props::LINEAR == 0 || k & props::RAW == 0 && !flow::keeps_a_linear_of_a_trusted_module(self.p, t))
     }
     pub fn passes_on(&mut self, t: Ty) -> bool {
         self.props(t) & props::PASSES != 0

@@ -1,0 +1,6 @@
+12
+NoNumber("12") Some(Both("a", "a"))
+Text("6 letters")
+NoNumber("twelve") Some(Both("b", "b"))
+NoNumber("x")
+NoNumber("x") Some(Both("c", "c"))

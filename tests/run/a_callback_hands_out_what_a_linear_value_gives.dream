@@ -1,0 +1,47 @@
+use std.mem.take
+
+linear struct Client {
+    buffer: Vec<u8> = []
+    names: Vec<String> = []
+    last: String = String.new()
+}
+
+impl Client {
+    fn next(mut self) -> String
+        needs Alloc
+    {
+        self.buffer.push(self.names.len as u8)
+        "line {self.buffer.len}"
+    }
+
+    fn insist<T>(mut self, work: fn(mut Client) -> T) -> T { work(mut self) }
+
+    fn two(mut self) -> String
+        needs Alloc
+    {
+        self.insist |mut c| {
+            let first = c.next()
+            c.last = c.next()
+            first
+        }
+    }
+
+    fn end(move self) { let Client { .. } = move self }
+}
+
+fn with<T>(mut c: Client, work: fn(mut Client) -> T) -> T { work(mut c) }
+
+fn main()
+    needs Alloc, Out
+{
+    var c = Client { names: ["a".to_string(), "b".to_string()] }
+    let two = c.two()
+    let last = c.insist(|mut c| take(mut c.last))
+    let name = with(mut c, |mut c| c.names.pop())
+    let numbers = c.insist |mut c| {
+        c.names.push("c".to_string())
+        c.buffer.clone()
+    }
+    Out.println("{two} {last} {name:?} {numbers:?} {c.names:?}")
+    c.end()
+}
