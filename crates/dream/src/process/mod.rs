@@ -105,13 +105,23 @@ pub fn passing_place(name: &str) -> PathBuf {
 }
 
 pub fn is_passing(o: &Options, program: &Path) -> bool {
-    o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && program.to_string_lossy().trim_end_matches(".exe").ends_with(&format!("-{}", std::process::id()))
+    let name = program.file_name().unwrap_or_default().to_string_lossy();
+    let is_of_this_process = ["", ".exe", ".wasm"].iter().filter_map(|end| name.strip_suffix(end)).any(|name| name.ends_with(&format!("-{}", std::process::id())));
+    o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && is_of_this_process
+}
+
+fn remove(program: &Path) -> std::io::Result<()> {
+    if program.extension().is_some_and(|end| end == "wasm") {
+        let beside = crate::web::places_beside(program).into_iter().chain([program.with_added_extension("map")]);
+        beside.for_each(|path| _ = std::fs::remove_file(path));
+    }
+    after_its_end(|| std::fs::remove_file(program))
 }
 
 pub fn forget_program(o: &Options, program: &Path) {
     if is_passing(o, program) {
         crate::own_program::let_go();
-        let _ = after_its_end(|| std::fs::remove_file(program));
+        let _ = remove(program);
     }
 }
 
@@ -201,7 +211,7 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
 pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
     let status = run_to_its_end(&mut command(program, args));
     crate::own_program::let_go();
-    after_its_end(|| std::fs::remove_file(program)).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
+    remove(program).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     Ok(ExitCode::from(status_of(status) as u8))
 }

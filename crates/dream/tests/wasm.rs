@@ -255,3 +255,23 @@ fn the_streams_of_a_program_are_opened_by_their_names() {
         assert_eq!(runs(&repository().join("tests/run/design/everyday_syntax.dream"), *way), Ok(None));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_was_started_leaves_nothing_behind() {
+    let own = scratch().join("leaves-nothing");
+    let (source, passing) = (own.join("main.dream"), own.join("passing"));
+    _ = std::fs::remove_dir_all(&own);
+    std::fs::create_dir_all(&passing).unwrap();
+    std::fs::write(&source, "fn main()\n    needs Out\n{\n    Out.println(\"ran\")\n}\n\ntest \"one\" {\n    expect 1 + 1 == 2\n}\n").unwrap();
+    let ways = [["run", "wasi"], ["test", "wasi"], ["test", "web"]];
+    for ([command, system], mode) in ways.iter().flat_map(|way| ["--debug", "--release"].map(|mode| (*way, mode))) {
+        let mut started = std::process::Command::new(env!("CARGO_BIN_EXE_dream"));
+        started.args([command, mode, "--no-cache", &format!("--target=wasm32-{system}")]).arg(&source).env("TMPDIR", &passing);
+        let ran = started.output().unwrap();
+        let (told, wanted) = if command == "run" { (&ran.stdout, "ran\n") } else { (&ran.stderr, "1 passed, 0 failed\n") };
+        assert!(ran.status.success() && String::from_utf8_lossy(told).contains(wanted), "{command} {system} {mode}: {ran:?}");
+        let left: Vec<_> = std::fs::read_dir(&passing).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.is_empty(), "{command} {system} {mode} leaves {left:?}");
+    }
+}
