@@ -289,11 +289,13 @@ fn starts_of_functions(text: &str) -> Vec<usize> {
     let (mut starts, mut at, mut in_head) = (vec![], 0, false);
     for line in text.split_inclusive('\n') {
         let inside = line.strip_prefix("    ").unwrap_or(line);
-        in_head |= inside.strip_prefix("pub ").unwrap_or(inside).starts_with("fn ");
-        if in_head && line.trim_end().ends_with('{') {
+        let is_first = inside.strip_prefix("pub ").unwrap_or(inside).starts_with("fn ");
+        let may_open = is_first || inside.starts_with([')', '{']);
+        in_head |= is_first;
+        if in_head && may_open && line.trim_end().ends_with('{') {
             starts.push(at + line.trim_end().len());
         }
-        in_head &= !line.contains(['{', '}']) && !line.trim().is_empty();
+        in_head &= !(may_open && line.contains(['{', '}'])) && !line.starts_with('}') && !line.trim().is_empty();
         at += line.len();
     }
     starts
