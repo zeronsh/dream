@@ -1,3 +1,4 @@
+use crate::folded::{Grown, may_be};
 use crate::beside::{Beside, Hands};
 use crate::check::Shared;
 use crate::handlers::Handlers;
@@ -1242,10 +1243,7 @@ impl Builder<'_> {
             _ => Ty::param(i as u32, q.name),
         }).collect();
         next.iter_mut().for_each(|t| *t = t.subst(&known));
-        let (found, seen) = givers_behind(self.p, next);
-        if seen.len() >= MOST_PARTS {
-            return !0;
-        }
+        let (found, ..) = givers_behind(self.p, next);
         found.into_iter().fold(0, |a, t| match t.kind() {
             TyKind::Fn(ft) => ft.params.iter().fold(a, |a, q| a | self.shape(&cx, q.1).generics()),
             _ => a | self.shape(&cx, t).generics(),
@@ -1389,15 +1387,16 @@ impl Builder<'_> {
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.to_vec()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
-        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { givers_within(self.p, self.props, sig.params, sig.services, generics) };
+        let (within, is_exact) = if sig.in_callback || generics.params.is_empty() { (vec![], true) } else { givers_within(self.p, self.props, sig.params, sig.services, generics) };
         for (any, of) in within.iter().filter_map(|t| Some((*t, dream_sema::any::of(*t)?))) {
             for b in dream_sema::any::meets(self.p, of).flat_map(|x| resolve::with_supers(self.p, any, x.0)) {
                 self.producers_of_bound(&mut cx, &Bound { ty: any, trait_: b }, &generics.bounds);
             }
         }
-        for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.iter().filter_map(|t| if let TyKind::Fn(ft) = t.kind() { Some((None, ft)) } else { None })) {
+        let mut behind = Behind { p: self.p, params: sig.params, callbacks: &fn_types, known: None };
+        for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Ok(i), (*ft)?))).chain(within.iter().filter_map(|t| if let TyKind::Fn(ft) = t.kind() { Some((Err(*t), ft)) } else { None })) {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
-            let callee = i.map_or_else(|| held_in(self.p, sig.params, &fn_types, ft), |i| source(i, OWNED) | source(i, DEEP));
+            let callee = i.map_or_else(|t| held_in(&mut behind, t, is_exact), |i| source(i, OWNED) | source(i, DEEP));
             let mut from = Need { callee, ..Need::default() };
             let named = Origin::of(ft.from, Origin::RESULT);
             let places = places_shown(ft);
@@ -1983,41 +1982,64 @@ fn add_trait(p: &Program, next: &mut Vec<Ty>, t: Ty, b: TraitRef) {
         }
     }
 }
-fn led_to_by(p: &Program, trait_: DefId, args: usize) -> Vec<Ty> {
+fn led_to_by(p: &Program, trait_: DefId, args: usize) -> (Vec<Ty>, bool) {
     let own: Vec<Ty> = (0..args).map(|i| Ty::param(i as u32, sym::SELF_TYPE)).collect();
     let mut next = vec![];
     add_trait(p, &mut next, own[0], TraitRef { def: trait_, args: intern_tys(&own[1..]) });
-    let (found, seen) = givers_behind(p, next);
-    found.into_iter().chain(own.into_iter().filter(|t| seen.contains(t))).collect()
+    let (found, seen, is_exact) = givers_behind(p, next);
+    (found.into_iter().chain(own.into_iter().filter(|t| seen.contains(t))).collect(), is_exact)
 }
-fn givers_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services: &[Ty], generics: &Generics) -> Vec<Ty> {
+fn givers_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services: &[Ty], generics: &Generics) -> (Vec<Ty>, bool) {
     let mut next = vec![];
     params.iter().for_each(|q| add_parameter(&mut next, q.1, generics));
     next.extend_from_slice(services);
+    let mut is_known = true;
     for b in &generics.bounds {
         let args: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
-        let led_to = props.led_to.entry(b.trait_.def).or_insert_with(|| led_to_by(p, b.trait_.def, args.len()));
+        let (led_to, is_exact) = props.led_to.entry(b.trait_.def).or_insert_with(|| led_to_by(p, b.trait_.def, args.len()));
+        is_known &= *is_exact;
         next.extend(led_to.iter().map(|t| t.subst(&args)));
     }
-    givers_behind(p, next).0
+    let (found, _, is_exact) = givers_behind(p, next);
+    (found, is_exact && is_known)
 }
-fn held_in(p: &Program, params: &[(Mode, Ty)], callbacks: &[Option<&FnTy>], held: &FnTy) -> Sources {
-    let holds = |i: usize| {
-        let from = match callbacks[i] {
+struct Behind<'a> {
+    p: &'a Program,
+    params: &'a [(Mode, Ty)],
+    callbacks: &'a [Option<&'a FnTy>],
+    known: Option<Vec<(Vec<Ty>, bool)>>,
+}
+fn held_in(behind: &mut Behind<'_>, held: Ty, is_exact: bool) -> Sources {
+    let Behind { p, params, callbacks, known } = behind;
+    let of_each = known.get_or_insert_with(|| {
+        let from = |i: usize| match callbacks[i] {
             Some(ft) => std::iter::once(ft.ret).chain(ft.fails.iter().copied()).collect(),
             None => vec![params[i].1],
         };
-        givers_behind(p, from).0.iter().any(|t| matches!(t.kind(), TyKind::Fn(ft) if ft == held))
+        let callbacks_behind = |i: usize| {
+            let (mut found, _, is_exact) = givers_behind(p, from(i));
+            found.retain(|t| matches!(t.kind(), TyKind::Fn(_)));
+            (found, is_exact)
+        };
+        (0..params.len()).map(callbacks_behind).collect()
+    });
+    let holds = |(found, is_known): &(Vec<Ty>, bool)| {
+        if is_exact && *is_known { found.contains(&held) } else { found.iter().any(|t| may_be(*t, held) || may_be(held, *t)) }
     };
-    (0..params.len()).filter(|i| holds(*i)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP))
+    of_each.iter().enumerate().filter(|x| holds(x.1)).fold(0, |a, (i, _)| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP))
 }
-fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>) {
+fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>, bool) {
     let mut seen: FxHashSet<Ty> = FxHashSet::default();
     let mut found: Vec<Ty> = vec![];
+    let mut grown = Grown::new();
     let mut at = 0;
-    while let Some(t) = next.get(at).copied().filter(|_| seen.len() < MOST_PARTS) {
+    while let Some(t) = next.get(at).copied() {
         at += 1;
-        if !t.has(flags::PARAM | flags::OPAQUE | flags::ASSOC) || !seen.insert(t) {
+        if !t.has(flags::PARAM | flags::OPAQUE | flags::ASSOC) {
+            continue;
+        }
+        let t = if matches!(t.kind(), TyKind::Any(_) | TyKind::Service(..)) { grown.fit(t) } else { t };
+        if !seen.insert(t) {
             continue;
         }
         match t.kind() {
@@ -2041,7 +2063,7 @@ fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>) {
             _ => parts(p, t, &mut |x| next.push(x)),
         }
     }
-    (found, seen)
+    (found, seen, grown.is_exact)
 }
 pub fn holds_a_callback(p: &Program, t: Ty) -> bool {
     leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Fn(_)))

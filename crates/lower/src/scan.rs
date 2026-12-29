@@ -214,33 +214,38 @@ pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called
 }
 
 pub fn can_be_asked(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, of: DefId) -> bool {
-    runs(p, bodies, b, e, &mut vec![]) && !acts(b, e) && !leads_to(p, bodies, b, e, of, &mut FxHashSet::default())
+    runs(p, bodies, b, e, &mut vec![]) && !acts(b, e) && !leads_to(p, bodies, b, e, of)
 }
 fn acts(b: &Body, e: ExprId) -> bool {
     let mut found = matches!(b.exprs[e].kind, ExprKind::Call { callee: Callee::Value(_) | Callee::Service { .. }, .. } | ExprKind::Return(_) | ExprKind::Propagate { .. } | ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } | ExprKind::Assign { .. } | ExprKind::AssignOp { .. });
     children(b, e, &mut |x| found = found || acts(b, x));
     found
 }
-fn leads_to(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, of: DefId, seen: &mut FxHashSet<DefId>) -> bool {
-    const MOST_FOLLOWED: usize = 300;
-    let mut to = match b.exprs[e].kind {
-        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => vec![def],
+fn leads_to(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, of: DefId) -> bool {
+    let (mut to, mut seen, mut next) = (vec![], FxHashSet::default(), 0);
+    let mut add = |b: &Body, e: ExprId, to: &mut Vec<DefId>| calls_in(p, b, e, &mut |d| if seen.insert(d) { to.push(d) });
+    add(b, e, &mut to);
+    while let Some(d) = to.get(next).copied() {
+        next += 1;
+        if d == of {
+            return true;
+        }
+        if let Some(b) = bodies.contract(d) {
+            b.requires.iter().chain(&b.ensures).copied().chain(Some(b.value.0).filter(|v| v.is_some())).for_each(|e| add(b, e, &mut to));
+        }
+    }
+    false
+}
+fn calls_in(p: &Program, b: &Body, e: ExprId, add: &mut dyn FnMut(DefId)) {
+    match b.exprs[e].kind {
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => add(def),
         ExprKind::Call { callee: Callee::Trait { method, .. }, .. } => {
             let name = p.defs[method].name;
-            p.impls.values().filter(|i| matches!(i.of, ImplOf::Trait(t) if t.def == p.defs[method].parent)).filter_map(|i| i.methods.get(&name)).copied().collect()
+            p.impls.values().filter(|i| matches!(i.of, ImplOf::Trait(t) if t.def == p.defs[method].parent)).filter_map(|i| i.methods.get(&name)).for_each(|d| add(*d));
         }
-        _ => vec![],
-    };
-    let mut found = to.contains(&of);
-    to.retain(|d| seen.insert(*d));
-    found = found || seen.len() > MOST_FOLLOWED;
-    for d in to {
-        let Some(b) = bodies.contract(d).filter(|_| !found) else { continue };
-        let all = b.requires.iter().chain(&b.ensures).copied().chain(Some(b.value.0).filter(|v| v.is_some()));
-        found = all.into_iter().any(|e| leads_to(p, bodies, b, e, of, seen));
+        _ => {}
     }
-    children(b, e, &mut |x| found = found || leads_to(p, bodies, b, x, of, seen));
-    found
+    children(b, e, &mut |x| calls_in(p, b, x, add));
 }
 pub fn mentions(b: &Body, e: ExprId, l: LocalId) -> bool {
     let mut found = matches!(b.exprs[e].kind, ExprKind::Local(x) if x == l);

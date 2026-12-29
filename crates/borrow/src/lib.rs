@@ -9,6 +9,7 @@ mod check;
 mod copied;
 mod expr;
 mod flow;
+mod folded;
 mod given;
 mod goes_on;
 mod handlers;

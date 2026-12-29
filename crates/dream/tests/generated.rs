@@ -705,3 +705,15 @@ fn an_address_says_what_the_name_says() {
 fn a_callback_says_the_same_on_every_way_it_travels() {
     part_of_a_table("ways_a_callback_travels", 5);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_has_grown_is_told_the_same() {
+    part_of_a_table("same_when_grown", 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cell_that_is_reached_through_many_traits_is_seen() {
+    part_of_a_table("cells_far_off", 1000);
+}
