@@ -1,0 +1,173 @@
+use std.alloc.Heap
+
+struct Pair { a: String, b: String }
+
+enum Found { Many([String; 17]), None }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "{n} is a text that has a block of its own"
+}
+
+fn pair(n: usize) -> Pair
+    needs Alloc
+{
+    Pair { a: text(n), b: text(n + 100) }
+}
+
+fn sixteen() -> [String; 16]
+    needs Alloc
+{
+    [
+        text(0),
+        text(1),
+        text(2),
+        text(3),
+        text(4),
+        text(5),
+        text(6),
+        text(7),
+        text(8),
+        text(9),
+        text(10),
+        text(11),
+        text(12),
+        text(13),
+        text(14),
+        text(15),
+    ]
+}
+
+fn seventeen() -> [String; 17]
+    needs Alloc
+{
+    [
+        text(0),
+        text(1),
+        text(2),
+        text(3),
+        text(4),
+        text(5),
+        text(6),
+        text(7),
+        text(8),
+        text(9),
+        text(10),
+        text(11),
+        text(12),
+        text(13),
+        text(14),
+        text(15),
+        text(16),
+    ]
+}
+
+fn pairs() -> [Pair; 20]
+    needs Alloc
+{
+    [
+        pair(0),
+        pair(1),
+        pair(2),
+        pair(3),
+        pair(4),
+        pair(5),
+        pair(6),
+        pair(7),
+        pair(8),
+        pair(9),
+        pair(10),
+        pair(11),
+        pair(12),
+        pair(13),
+        pair(14),
+        pair(15),
+        pair(16),
+        pair(17),
+        pair(18),
+        pair(19),
+    ]
+}
+
+test "the first and the last" {
+    provide Alloc = Heap {}
+    let [a, .., b] = sixteen()
+    let [c, .., d] = seventeen()
+    expect a == c && b == text(15) && d == text(16)
+}
+
+test "only some at one end" {
+    provide Alloc = Heap {}
+    let [_, a, ..] = seventeen()
+    let [.., b, _] = seventeen()
+    expect a == text(1) && b == text(15)
+}
+
+test "a part of an item" {
+    provide Alloc = Heap {}
+    let [Pair { a, .. }, _, .., Pair { b, .. }] = pairs()
+    expect a == text(0) && b == text(119)
+}
+
+test "all of them have a name" {
+    provide Alloc = Heap {}
+    let [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16] = seventeen()
+    expect a0.len +
+        a1.len +
+        a2.len +
+        a3.len +
+        a4.len +
+        a5.len +
+        a6.len +
+        a7.len +
+        a8.len +
+        a9.len +
+        a10.len +
+        a11.len +
+        a12.len +
+        a13.len +
+        a14.len +
+        a15.len +
+        a16.len == 17 * 39 + 7
+}
+
+test "in an arm and in a loop" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..3usize {
+        let found = if i == 1 { Found.None } else { Found.Many(seventeen()) }
+        n += match move found {
+            Many([a, .., b]) => a.len + b.len,
+            None => 1,
+        }
+    }
+    expect n == 159
+}
+
+fn ends(move all: [String; 17]) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let own = text(5)
+    let [a, .., b] = move all
+    a.len + b.len + own.len
+}
+
+test "below another Heap" {
+    provide Alloc = Heap {}
+    let all = seventeen()
+    expect ends(move all) == 118
+}
+
+fn first(move all: [String; 17]) -> String {
+    let [a, ..] = move all
+    a
+}
+
+test "one of them leaves" {
+    provide Alloc = Heap {}
+    let all = seventeen()
+    expect first(move all) == text(0)
+}
