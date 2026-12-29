@@ -381,6 +381,9 @@ impl<'a> Checker<'a> {
         let is_owned = !v.owned.is_empty() && self.types_in(vec![t]).into_iter().all(|x| !matches!(x.kind(), TyKind::View(_) | TyKind::Slice(_) | TyKind::MutRef(_) | TyKind::Ptr(_)) && !crate::unseen::is_open(x) || self.props(x) & props::CHANNELS == 0 && !self.hands_out_cells(x));
         if is_owned { v.owned } else { v.all(&mut self.s.sets) }
     }
+    pub fn may_own_what_many_lead_to(&mut self, t: Ty) -> bool {
+        props::put_into_one_of_many(self.p, t).into_iter().any(|x| self.props(x) & (props::O | props::V0 | props::V1 | props::GENERIC) != 0)
+    }
     fn check_outlives_channel(&mut self, op: &Operand, (behind, params): (&[u32], &[LocalId]), (is_known, is_provided): (bool, bool), v: Val, span: Span) {
         let held = self.held_behind(op, behind);
         let accepted = self.accepted(v, op.ty);
@@ -402,16 +405,22 @@ impl<'a> Checker<'a> {
         }
         let homes: Vec<u32> = homes.into_iter().filter(|h| !self.s.sets.get(handed).contains(h)).collect();
         let others: Vec<u32> = homes.into_iter().filter(|h| !matches!(self.s.tokens.all[*h as usize], Token::Param { local, .. } if params.contains(&local))).collect();
+        let is_one_of_many = self.may_own_what_many_lead_to(op.ty);
         for t in self.s.sets.get(given).to_vec() {
             let is_loan = matches!(self.s.tokens.all[t as usize], Token::Loan { .. });
             let is_owned = self.s.sets.get(accepted.owned).contains(&t);
             let is_view = self.s.sets.get(accepted.deep).contains(&t);
             let is_expected = (is_known || is_owned && (!is_view || !matches!(self.s.tokens.all[t as usize], Token::Param { slot, .. } if slot as usize != OWNED)) && self.s.sets.get(held).contains(&t)) && (is_provided || !others.iter().any(|h| self.lenders_of_channels.contains(h)));
+            let is_in_doubt = is_expected && is_one_of_many && !others.iter().all(|h| *h == t || self.outlives_cell(t, *h));
+            let is_expected = is_expected && !is_in_doubt;
             let is_judged_by_its_home = is_owned && !is_loan && held.is_empty();
             let may_stay = is_judged_by_its_home || !params.is_empty() && others.is_empty() || !is_loan && (is_expected || (!others.is_empty() || self.p.is_trusted(self.def)) && others.iter().all(|h| self.outlives_cell(t, *h)));
             if !may_stay {
                 let known = self.diags.len();
                 self.report_shared_store(t, op.ty, span);
+                if self.diags.len() > known && is_in_doubt {
+                    self.diags[known].notes.push("one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`".into());
+                }
                 if self.diags.len() > known && others.iter().any(|h| self.is_lent_by_a_service(*h)) {
                     self.diags[known].notes.push("what a service lends lies beside the channel or the lock here: do this in a function that takes it as a parameter".into());
                 }

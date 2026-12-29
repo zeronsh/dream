@@ -405,6 +405,38 @@ pub fn fills_what_it_is_lent(p: &Program, trait_: DefId) -> bool {
 fn is_alloc(p: &Program, service: Ty) -> bool {
     matches!(service.kind(), TyKind::Service(d, _) if p.lang.items.get(&sym::ALLOC) == Some(&d))
 }
+fn handles_in(p: &Program, t: Ty, seen: &mut Vec<Ty>, see: &mut dyn FnMut(DefId, &Adt, Ty)) {
+    if seen.contains(&t) {
+        return;
+    }
+    seen.push(t);
+    match t.kind() {
+        TyKind::Adt(d, args) if let Some(a) = p.adts.get(&d) => {
+            args.iter().for_each(|x| handles_in(p, *x, seen, see));
+            if !p.is_handle(d) {
+                a.variants.iter().flat_map(|v| &v.fields).for_each(|f| handles_in(p, f.held().subst(args), seen, see));
+            } else if !p.defs[d].exclusive {
+                see(d, a, t);
+            }
+        }
+        TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Array(x, _) => handles_in(p, x, seen, see),
+        TyKind::Tuple(ts) => ts.iter().for_each(|x| handles_in(p, *x, seen, see)),
+        _ => {}
+    }
+}
+pub fn put_into_one_of_many(p: &Program, t: Ty) -> Vec<Ty> {
+    let mut out = vec![];
+    handles_in(p, t, &mut vec![], &mut |d, a, t| {
+        if p.lang.items.get(&sym::REF) != Some(&d) {
+            let args = t.as_adt().map_or(Tys::default(), |x| x.1);
+            out.extend(a.variants.iter().flat_map(|v| &v.fields).filter(|f| p.holds_memory(f.ty)).map(|f| match f.held().subst(args).kind() {
+                TyKind::Ptr(x) => x,
+                _ => f.held().subst(args),
+            }));
+        }
+    });
+    out
+}
 pub fn holds_a_ref(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
     if seen.contains(&t) {
         return false;

@@ -1,0 +1,170 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.refs.Ref
+
+struct Shown<T> { at: ptr<T> }
+
+impl<T> Copy for Shown<T> {}
+
+fn shown<T>(move value: T) -> Shown<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Shown { at }
+}
+
+impl<T> Shown<T> {
+    fn same(self) -> Shown<T> { Shown { at: self.at } }
+    fn here(self) -> view T from self { self.at.peek() }
+    fn put(self, move value: T) { self.at.store(move value) }
+}
+
+fn run<R>(f: fn() -> R) -> R { f() }
+
+fn run_twice<R>(f: fn() -> R) -> R { run(|| f()) }
+
+fn mix(mut all: Vec<Shown<Ref<u32>>>, one: Shown<Ref<u32>>) { all[0].put(one.here()) }
+
+fn out_of_a_closure() -> u32
+    needs Alloc
+{
+    let h = shown(Ref.new(1u32))
+    {
+        provide Alloc = Arena {}
+        let same = run(|| h.same())
+        same.put(Ref.new(2))
+    }
+    h.here().get()
+}
+
+fn out_of_two_closures() -> u32
+    needs Alloc
+{
+    let h = shown(Ref.new(1u32))
+    {
+        provide Alloc = Arena {}
+        run_twice(|| h).put(Ref.new(2))
+    }
+    h.here().get()
+}
+
+fn a_function_that_was_made_there(n: usize) -> usize
+    needs Alloc
+{
+    let h: Shown<move fn() -> usize> = shown(move || 1)
+    {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        let same = run(|| h.same())
+        same.put(move || text.len)
+    }
+    h.here()()
+}
+
+fn from_one_to_the_other() -> u32
+    needs Alloc
+{
+    let h = shown(Ref.new(1u32))
+    {
+        provide Alloc = Arena {}
+        var all: Vec<Shown<Ref<u32>>> = [h.same()]
+        let one = shown(Ref.new(2u32))
+        all.push(one)
+        mix(mut all, one)
+    }
+    h.here().get()
+}
+
+struct Room { one: Shown<str> }
+
+fn pick(a: Shown<String>, b: Shown<String>, is_first: bool) -> Shown<String> from (a, b) {
+    if is_first { a } else { b }
+}
+
+fn one_or_the_other(n: usize) -> usize
+    needs Alloc
+{
+    let h: Shown<str> = shown("outer")
+    {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        let own: Shown<str> = shown(text[..])
+        let one = if n == 0 { h } else { own }
+        one.put(text[..])
+    }
+    h.here().len
+}
+
+fn picked_by_a_function(n: usize) -> usize
+    needs Alloc
+{
+    let h = shown<String>("outer {n}")
+    {
+        provide Alloc = Arena {}
+        let own = shown<String>("inner {n}")
+        pick(h, own, n == 0).put("a text of the block {n}")
+    }
+    h.here().len
+}
+
+fn in_a_room(n: usize) -> usize
+    needs Alloc
+{
+    let h: Shown<str> = shown("outer")
+    {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        var room = Room { one: shown(text[..]) }
+        if n == 0 { room = Room { one: h } }
+        room.one.put(text[..])
+    }
+    h.here().len
+}
+
+fn in_turn(n: usize) -> usize
+    needs Alloc
+{
+    let h: Shown<str> = shown("outer")
+    {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        for one in [h, shown(text[..])] { one.put(text[..]) }
+    }
+    h.here().len
+}
+
+fn both_made_there(n: usize) -> usize
+    needs Alloc
+{
+    let h: Shown<str> = shown("outer")
+    let first = {
+        provide Alloc = Arena {}
+        let text = "a text of the block {n}"
+        let a: Shown<str> = shown(text[..])
+        let b: Shown<str> = shown("inner")
+        let one = if n == 0 { a } else { b }
+        one.put(text[..])
+        let other = if n == 0 { h } else { b }
+        other.put("written in the program")
+        a.here().len
+    }
+    first + h.here().len
+}
+
+fn made_in_the_closure() -> u32
+    needs Alloc
+{
+    let h = shown(Ref.new(1u32))
+    {
+        provide Alloc = Arena {}
+        let own = run(|| shown(Ref.new(3u32)))
+        own.put(Ref.new(4))
+        let first = h.here().get()
+        h.put(h.here())
+        first + own.here().get()
+    }
+}
+
+fn main() {}
