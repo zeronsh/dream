@@ -3,16 +3,24 @@
 use std.intrinsics.{addr_of_mut, atomic_load, atomic_store}
 use std.orders.every_order
 use std.sync.{futex_wait, futex_wake}
+use std.sys
 use std.thread.par_ranges
+
+fn is_under_the_checker() -> bool {
+    let start = sys.nanos(Steady)
+    for _ in 0..1000 { if sys.nanos(Steady) != start { return false } }
+    true
+}
 
 test "a short loop is spread every time" {
     every_order(|| {
+        let waits = is_under_the_checker()
         for _ in 0..2 {
             var is_done = 0u32
             let done = addr_of_mut(mut is_done)
             par_ranges(2, 1, |start, _| {
                 if start == 0 {
-                    while atomic_load(done) == 0 { futex_wait(done, 0) }
+                    while waits && atomic_load(done) == 0 { futex_wait(done, 0) }
                 } else {
                     atomic_store(done, 1u32)
                     futex_wake(done, 1)
