@@ -851,7 +851,9 @@ fn turn(e: ptr<Engine>, slot: usize)
 fn park(e: ptr<Engine>, slot: usize)
     requires lasting(e, 1)
 {
+    let block = order_table().load()
     switch_stack(addr_of(thread(e, slot).place().saved), e.peek().saved, 0)
+    order_table().store(block)
 }
 
 fn give_up(e: ptr<Engine>, slot: usize, why: u8) -> never

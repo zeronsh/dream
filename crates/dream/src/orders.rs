@@ -325,6 +325,20 @@ impl<'a, 'b> Watch<'a, 'b> {
                 let v = self.put(Inst::Select(none, own, block));
                 self.given.insert(node.first, v);
             }
+            Inst::SwitchStack { save, to, arg, block } if !block.is_none() => {
+                let at = self.put(Inst::GlobalAddr(self.hooks.table, 0));
+                let active = self.put(Inst::Load(Type::PTR, at, 0, Mem::natural(Type::PTR)));
+                let as_number = self.word(active);
+                let zero = self.number(0);
+                let none = self.put(Inst::Cmp(Cc::Eq, as_number, zero));
+                let own = self.put(Inst::ThreadPtr);
+                let next = self.put(Inst::Select(none, active, block));
+                let kept = self.f.make_inst(Inst::Store(next, at, 0, Mem::natural(Type::PTR)), &[], self.span);
+                self.made.push(kept);
+                let block = self.put(Inst::Select(none, block, own));
+                self.f.insts[i].op = Inst::SwitchStack { save, to, arg, block };
+                return Ok(true);
+            }
             Inst::CycleCount => {
                 let v = self.call(self.hooks.cycles, &[]);
                 self.given.insert(node.first, v);
