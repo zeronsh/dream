@@ -8612,8 +8612,8 @@ test "lists of all sizes lie in memory that was prepared" {
     }
     if on_wasm() { return }
     provide Alloc = SharedHeap {}
-    threads(|mut all| {
-        for _ in 0..4 { all.start(|| { assert fills_what_is_prepared() == ALL }) }
+    threads(|t| {
+        for _ in 0..4 { t.start(|| { assert fills_what_is_prepared() == ALL }) }
     })
 }
 

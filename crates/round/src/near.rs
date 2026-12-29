@@ -54,6 +54,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["expansions"], of: Programs(&["tests/expand/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["emitted_code"], of: Programs(&["tests/emit/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["std_modules", "modules_whose_ended_memory_stays_open_with_debug", "modules_whose_ended_memory_is_closed_with_release"], of: Programs(&MODULES), work: 0.0 },
+    Check { program: "dream.promises", tests: &["std_does_nothing_undefined_in_its_tests"], of: Programs(&["std/", "packages/"]), work: 0.0 },
     Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
@@ -252,6 +253,16 @@ mod tests {
             assert!(names(&after(&[file])).contains(&"programs_with_much_memory_run_in_every_state_of_closing"), "{file}");
             assert!(names(&after(&[file])).contains(&"a_heap_decides_nothing_by_bytes_that_nobody_wrote"), "{file}");
         }
+    }
+
+    #[test]
+    fn a_changed_module_of_std_runs_its_tests_in_a_program_and_in_the_interpreter() {
+        let reach = after(&["std/alloc.dream"]);
+        for test in ["std_modules", "std_does_nothing_undefined_in_its_tests"] {
+            let found = chosen(&reach).into_iter().find(|c| c.0.tests.contains(&test)).unwrap();
+            assert_eq!(found.1.iter().collect::<Vec<_>>(), ["std/alloc.dream"], "{test}");
+        }
+        assert!(to_build(&reach).concat().iter().any(|b| b == "promises"));
     }
 
     #[test]

@@ -64,7 +64,7 @@ const MODULES: &[&str] = &[
     "packages/regex/src/regex", "packages/regex/src/regex/glob", "packages/regex/src/regex/patternexact", "packages/regex/src/regex/patternliterals", "packages/regex/src/regex/patternsteps", "packages/regex/src/regex/patternsyntax", "packages/terminal/src/terminal", "packages/walk/src/walk/ignore",
 ];
 
-const IN_PLACE: &str = "use std.thread.first_block\n\nstruct InPlace {}\n\nimpl InPlace {\n    fn start(self, body: once fn()) { body() }\n}\n\nfn threads(body: once fn(InPlace)) { body(InPlace {}) }\n";
+const IN_PLACE: &str = "use std.thread.first_block\n\nstruct InPlace {}\n\nimpl InPlace {\n    fn start(mut self, body: once fn()) { body() }\n}\n\nfn threads(body: once fn(mut InPlace)) {\n    var all = InPlace {}\n    body(mut all)\n}\n";
 
 const SHORTER: &[(&str, &[(&str, &str)])] = &[
     ("std/aes", &[("for len in 0..1296usize {", "for len in [0usize, 1, 15, 16, 17, 47, 48, 64, 95, 96, 127, 128, 129, 175, 255, 256, 257, 272, 1295] {")]),
@@ -178,6 +178,8 @@ fn std_does_nothing_undefined_in_its_tests() {
     assert_eq!(apart.len(), EACH_TEST_BY_ITSELF.len());
     let mut runs: Vec<(&str, &[String])> = apart.into_iter().flat_map(|m| tests[m].chunks(1).map(move |t| (MODULES[m], t))).collect();
     runs.extend(whole.into_iter().map(|m| (MODULES[m], &tests[m][..])));
+    let wanted = std::env::var("DREAM_TEST").unwrap_or_default();
+    runs.retain(|(module, _)| wanted.split(',').any(|part| format!("{module}.dream").contains(part)));
     let wrong = par_map(runs.len(), 1, |i| {
         let (module, tests) = runs[i];
         let root = if SHORTER.iter().any(|(shorter, _)| *shorter == module) { copied.clone() } else { repository() };
