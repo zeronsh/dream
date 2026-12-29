@@ -1,0 +1,120 @@
+use gpu.vulkan.{Buffer, Gpu, Pass, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed}
+
+const PLACES: usize = 16
+const SETS: usize = 3
+
+struct Seen {
+    at: f32
+    first: [f32; 4]
+    second: [f32; 4]
+}
+
+@shader.vertex
+fn all_points(
+    c: Corner,
+    a: [f32],
+    b: [f32],
+    d: [f32],
+    e: [f32],
+    p: Picture,
+    q: Picture,
+    r: Picture,
+    s: Picture
+) -> Placed<Seen> {
+    let to = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32]
+    Placed {
+        at: [to.x * 4.0 - 1.0, to.y * 4.0 - 1.0, 0.5, 1.0],
+        seen: Seen {
+            at: to.x * 32.0,
+            first: [a[1], b[1], d[1], e[1]],
+            second: [p.texel(0, 0).x, q.texel(0, 0).x, r.texel(0, 0).x, s.texel(0, 0).x]
+        }
+    }
+}
+
+@shader.fragment
+fn all_colors(
+    seen: Seen,
+    a: [f32],
+    b: [f32],
+    d: [f32],
+    e: [f32],
+    p: Picture,
+    q: Picture,
+    r: Picture,
+    s: Picture
+) -> [f32; 4] {
+    let i = seen.at as u32
+    let of = [
+        seen.first,
+        seen.second,
+        [a[1], b[1], d[1], e[1]],
+        [p.texel(0, 0).x, q.texel(0, 0).x, r.texel(0, 0).x, s.texel(0, 0).x]
+    ]
+    [of[(i / 4) as usize % 4][(i % 4) as usize], 0.0, 0.0, 1.0]
+}
+
+linear struct Set {
+    buffers: Vec<Buffer<f32>>
+    pictures: Vec<Texture>
+}
+
+fn set_of(gpu: Gpu, k: usize) -> Set
+    needs Foreign, Alloc
+{
+    var set = Set { buffers: [], pictures: [] }
+    for i in 0..PLACES / 2 {
+        let (first, second) = (k * 40 + i + 1, k * 40 + i + 21)
+        set.buffers.push(gpu.buffer([0.0f32, first as f32 / 255.0]))
+        let picture = gpu.texture(1, 1)
+        picture.write(0, 0, 1, 1, [0, 0, second as u8, 255])
+        set.pictures.push(move picture)
+    }
+    set
+}
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { buffers, pictures } = move set
+    for b in move buffers { b.close() }
+    for p in move pictures { p.close() }
+}
+
+fn paint(mut pass: Pass, set: Set)
+    needs Foreign
+{
+    let (b, p) = (set.buffers[..], set.pictures[..])
+    pass.paint(
+        all_points.with(b[0], b[1], b[2], b[3], p[0], p[1], p[2], p[3]),
+        all_colors.with(b[4], b[5], b[6], b[7], p[4], p[5], p[6], p[7]),
+        4,
+        shape: Strip
+    )
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let into = gpu.texture(PLACES, 1)
+    defer into.close()
+    let sets = [set_of(gpu, 0), set_of(gpu, 1), set_of(gpu, 2)]
+    for order in [[0usize, 1, 0, 1], [0, 1, 2, 0], [2, 1, 1, 2]] {
+        var pass = gpu.begin().draw(into, Some([0.0; 4]))
+        for k in order { paint(mut pass, sets[k]) }
+        pass.end().send()
+        let all = gpu.read_texture(into)
+        var reds = [0u8; PLACES]
+        for i in 0..PLACES { reds[i] = all[i * 4 + 2] }
+        Out.println("{order:?}: {reds:?}")
+    }
+    for s in move sets { close(move s) }
+}
