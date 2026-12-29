@@ -159,6 +159,9 @@ fn param(p: &Param) -> String {
     if p.deref > 0 {
         let _ = write!(s, " deref {}", p.deref);
     }
+    if p.floats > 0 {
+        let _ = write!(s, " floats {}", p.floats);
+    }
     if p.align_log2 > 0 {
         let _ = write!(s, " align {}", 1u32 << p.align_log2);
     }

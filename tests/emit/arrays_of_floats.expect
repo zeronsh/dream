@@ -1,0 +1,53 @@
+== release ir arrays_of_floats.four
+has -> f32, f32, f32, f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.wide
+has -> f64, f64, f64
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.pair
+has -> f64, f32, f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.held
+has f32, f32, f32, f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.mark
+has f64, f32, f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.both
+has ) -> i8, f32, f32, f32, f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.around
+has -> f32
+lacks slot
+lacks load
+lacks store
+lacks bitcast
+lacks lshr
+== release ir arrays_of_floats.stored
+has f32, v3: f32, v4: f32, v5: f32
+lacks load
+lacks slot

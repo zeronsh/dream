@@ -445,6 +445,41 @@ events :: proc() -> u64 {
 	return sum + count
 }
 
+Bounds :: [4]f32
+
+placed :: #force_no_inline proc(m: [6]f32, b: Bounds) -> Bounds {
+	x, y := m[0] * b[0] + m[2] * b[1] + m[4], m[1] * b[0] + m[3] * b[1] + m[5]
+	w, h := b[2] - b[0], b[3] - b[1]
+	ax, bx, ay, by := m[0] * w, m[2] * h, m[1] * w, m[3] * h
+	return {x + min(ax, 0) + min(bx, 0), y + min(ay, 0) + min(by, 0), x + max(ax, 0) + max(bx, 0), y + max(ay, 0) + max(by, 0)}
+}
+
+common :: #force_no_inline proc(a, b: Bounds) -> (r: Bounds, some: bool) {
+	r = {max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])}
+	return r, r[0] < r[2] && r[1] < r[3]
+}
+
+boxes :: proc() -> u64 {
+	all := make([]Bounds, 20000)
+	dice: u64 = 21
+	for &b in all {
+		x, y := f32(roll(&dice, 1000)), f32(roll(&dice, 1000))
+		right := x + f32(roll(&dice, 100) + 1)
+		b = {x, y, right, y + f32(roll(&dice, 100) + 1)}
+	}
+	total: u64
+	for round in 0 ..< u64(200) {
+		turn := [6]f32{0.5, 0.25, -0.125, 0.75, f32(round & 31), 2}
+		window := Bounds{100, 100, 500, 500 + f32(round)}
+		area: f64
+		for b in all {
+			if r, some := common(placed(turn, b), window); some do area += f64(r[2] - r[0]) * f64(r[3] - r[1])
+		}
+		total += u64(area * 64) ~ round
+	}
+	return total
+}
+
 main :: proc() {
 	what := os.args[1]
 	sum: u64
@@ -462,6 +497,7 @@ main :: proc() {
 	case "entities": sum = entities()
 	case "parser": sum = parser(&from)
 	case "stream": sum = stream(&from)
+	case "boxes": sum = boxes()
 	case: sum = events()
 	}
 	fmt.printfln("%s %.3f ms", what, f64(time.tick_since(from)) / 1e6)

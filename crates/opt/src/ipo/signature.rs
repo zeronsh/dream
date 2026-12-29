@@ -12,6 +12,8 @@ use dream_ir::*;
 const MAX_CELLS: usize = 4;
 const MAX_CELLS_OF_CONTEXT: usize = 2;
 const MAX_WHOLE: u32 = 16;
+const MAX_CELLS_WITH_FLOATS: usize = 6;
+const MAX_WHOLE_WITH_FLOATS: u32 = 8 * MAX_CELLS_WITH_FLOATS as u32;
 const MAX_REGISTER_PARAMS: usize = 8;
 const MAX_REGISTER_RETS: usize = 6;
 
@@ -187,16 +189,35 @@ fn written_before_a_trap(cx: &ModCx, f: &Function) -> u64 {
     }
 }
 
-fn words(p: &Param, written: bool) -> Vec<Cell> {
+fn words(p: &Param, written: bool, uses: &[Use]) -> Option<Vec<Cell>> {
+    let alone = |u: &&Use| u.ty.is_some_and(|t| t.is_float() && !t.is_vector()) && uses.iter().all(|x| if x.ty.is_some() { (x.at, x.ty) == (u.at, u.ty) || x.bytes & u.bytes == 0 } else { x.bytes & u.bytes == 0 || x.bytes & u.bytes == u.bytes });
+    let mut floats: Vec<&Use> = uses.iter().filter(alone).collect();
+    floats.sort_by_key(|u| u.at);
+    floats.dedup_by_key(|u| u.at);
+    if floats.is_empty() && p.deref > MAX_WHOLE {
+        return None;
+    }
+    let mut floats = floats.into_iter().peekable();
     let mut cells = vec![];
     let mut off = 0;
     while off < p.deref {
-        let ty = Type::int_of_bytes(1 << (p.deref - off).ilog2().min(3));
+        let ty = match floats.next_if(|u| u.at as u32 == off) {
+            Some(u) => u.ty.unwrap(),
+            None => {
+                let room = floats.peek().map_or(p.deref, |u| u.at as u32) - off;
+                let used = uses.iter().fold(0, |all, u| all | u.bytes) >> off;
+                let most = room.ilog2().min(off.trailing_zeros()).min(3);
+                Type::int_of_bytes(1 << (0..most).find(|k| used & bytes_at(1 << k, (1 << most) - (1 << k)) == 0).unwrap_or(most))
+            }
+        };
         let align_log2 = (p.align_log2 as u32).min(if off == 0 { 6 } else { off.trailing_zeros() }) as u8;
-        cells.push(Cell { off: off as i32, ty, align_log2, written, given: true });
+        let cell = Cell { off: off as i32, ty, align_log2, written, given: true };
+        if uses.iter().any(|u| u.bytes & cell.bytes() != 0) {
+            cells.push(cell);
+        }
         off += ty.bytes();
     }
-    cells
+    (cells.len() <= MAX_CELLS_WITH_FLOATS).then_some(cells)
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +225,8 @@ struct Use {
     param: usize,
     bytes: u64,
     written: bool,
+    at: i32,
+    ty: Option<Type>,
 }
 fn given(f: &Function, cfg: &Cfg, uses: &[Vec<Use>], param: usize) -> u64 {
     let step = |b: Block, mut set: u64, mut read: Option<&mut u64>| {
@@ -246,7 +269,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
     let cfg = Cfg::compute(f);
     let ptrs = Pointers::compute(f, &cfg, cx);
     let mut found: Vec<Option<Vec<Cell>>> = f.sig.params.iter().map(|p| wanted(p).then(Vec::new)).collect();
-    let mut whole: Vec<Option<bool>> = f.sig.params.iter().map(|p| (wanted(p) && p.deref <= MAX_WHOLE).then_some(false)).collect();
+    let mut whole: Vec<Option<bool>> = f.sig.params.iter().map(|p| (wanted(p) && p.deref <= MAX_WHOLE_WITH_FLOATS).then_some(false)).collect();
     let mut uses: Vec<Vec<Use>> = vec![vec![]; f.blocks.len()];
     let entry = &f.blocks[Function::ENTRY].params;
     let handed_on = |args: List<Value>| {
@@ -263,7 +286,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 let inside = access.is_some_and(|(len, written)| (!written || p.has(Param::NOALIAS)) && ptrs.offset(v).zip(f.as_iconst(len)).is_some_and(|(at, len)| at >= 0 && len >= 0 && at.checked_add(len).is_some_and(|end| end <= p.deref as i64)));
                 whole[k] = whole[k].filter(|_| inside).map(|w| w || access.is_some_and(|a| a.1));
                 if inside && let Some((len, written)) = access {
-                    uses.push(Use { param: k, bytes: bytes_at(ptrs.offset(v).unwrap(), f.as_iconst(len).unwrap()), written });
+                    uses.push(Use { param: k, bytes: bytes_at(ptrs.offset(v).unwrap(), f.as_iconst(len).unwrap()), written, at: ptrs.offset(v).unwrap() as i32, ty: None });
                 }
             };
             let (p, off, ty, m, written) = match op {
@@ -297,7 +320,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             let at = ptrs.offset(p).map(|o| o + off as i64);
             whole[k] = whole[k].filter(|_| at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= f.sig.params[k].deref as i64) && !m.has(Mem::VOLATILE | Mem::ONCE) && (!written || f.sig.params[k].has(Param::NOALIAS))).map(|w| w || written);
             if let Some(at) = at.filter(|at| *at >= 0) {
-                uses.push(Use { param: k, bytes: bytes_at(at, ty.bytes() as i64), written });
+                uses.push(Use { param: k, bytes: bytes_at(at, ty.bytes() as i64), written, at: at.min(i32::MAX as i64) as i32, ty: Some(ty) });
             }
             let Some(cells) = &mut found[k] else { continue };
             let sig = &f.sig.params[k];
@@ -310,7 +333,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             let off = at.unwrap() as i32;
             if let Some(c) = cells.iter_mut().find(|c| c.off == off) {
                 c.written |= written;
-            } else if cells.len() < MAX_CELLS {
+            } else if cells.len() < MAX_CELLS || cells.len() < MAX_CELLS_WITH_FLOATS && ty.is_float() && cells.iter().filter(|c| !c.ty.is_float()).count() < MAX_CELLS {
                 let align_log2 = (sig.align_log2 as u32).min(if off == 0 { 6 } else { off.trailing_zeros() }) as u8;
                 cells.push(Cell { off, ty, align_log2, written, given: true });
             } else {
@@ -332,12 +355,19 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             _ => f.term_operands(&bd.term, leaves),
         }
     }
-    for ((cells, whole), p) in found.iter_mut().zip(&whole).zip(&f.sig.params) {
+    for (k, ((cells, whole), p)) in found.iter_mut().zip(&whole).zip(&f.sig.params).enumerate() {
         let crosses = |c: &Cell| c.ty.bytes() <= 8 && c.off as u32 / 8 != (c.off as u32 + c.ty.bytes() - 1) / 8;
         if cells.as_ref().is_none_or(|cells| cells.iter().any(crosses))
             && let Some(written) = *whole
         {
-            *cells = Some(words(p, written));
+            let mut uses: Vec<Use> = uses.iter().flatten().filter(|u| u.param == k).copied().collect();
+            for (at, ty) in p.known_floats() {
+                let bytes = bytes_at(at as i64, ty.bytes() as i64);
+                if uses.iter().any(|u| u.ty.is_none() && u.bytes & bytes == bytes) && uses.iter().all(|u| u.ty.is_none() || u.bytes & bytes == 0) {
+                    uses.push(Use { param: k, bytes, written: false, at: at as i32, ty: Some(ty) });
+                }
+            }
+            *cells = words(p, written, &uses);
         }
     }
     for (k, cells) in found.iter_mut().enumerate() {
@@ -443,14 +473,20 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
             }
         }
         let mut outs = vec![];
-        let mut width = params.iter().filter(|p| **p == Fate::Keep).count();
+        let mut width = params.iter().zip(&old.params).fold([0; 2], |mut n, (fate, p)| {
+            n[p.ty.is_float() as usize] += (*fate == Fate::Keep) as usize;
+            n
+        });
         let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
         for (k, cells) in &s.cells {
             let written = cells.iter().filter(|c| c.written).count();
-            if *k >= 64 && written > 0 || old.params[*k].has(Param::CTX) && cells.len() > MAX_CELLS_OF_CONTEXT || params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && (fixed || (s.lost & shown[i]) >> k & 1 != 0) {
+            let mut wider = width;
+            wider[0] -= (params[*k] == Fate::Keep) as usize;
+            cells.iter().filter(|c| c.given).for_each(|c| wider[c.ty.is_float() as usize] += 1);
+            if *k >= 64 && written > 0 || old.params[*k].has(Param::CTX) && cells.len() > MAX_CELLS_OF_CONTEXT || params[*k] != Fate::Keep || wider.into_iter().any(|n| n > MAX_REGISTER_PARAMS) || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && (fixed || (s.lost & shown[i]) >> k & 1 != 0) {
                 continue;
             }
-            width = width + cells.iter().filter(|c| c.given).count() - 1;
+            width = wider;
             out_width += written;
             outs.extend(cells.iter().filter(|c| c.written).map(|c| (*k, *c)));
             params[*k] = Fate::Cells(cells.clone());

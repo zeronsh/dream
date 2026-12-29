@@ -498,11 +498,53 @@ fn events(gpa: Allocator) !u64 {
     return sum +% count;
 }
 
+const Bounds = [4]f32;
+
+noinline fn placed(m: [6]f32, b: Bounds) Bounds {
+    const x = m[0] * b[0] + m[2] * b[1] + m[4];
+    const y = m[1] * b[0] + m[3] * b[1] + m[5];
+    const w = b[2] - b[0];
+    const h = b[3] - b[1];
+    const ax = m[0] * w;
+    const bx = m[2] * h;
+    const ay = m[1] * w;
+    const by = m[3] * h;
+    return .{ x + @min(ax, 0) + @min(bx, 0), y + @min(ay, 0) + @min(by, 0), x + @max(ax, 0) + @max(bx, 0), y + @max(ay, 0) + @max(by, 0) };
+}
+
+noinline fn common(a: Bounds, b: Bounds) ?Bounds {
+    const r: Bounds = .{ @max(a[0], b[0]), @max(a[1], b[1]), @min(a[2], b[2]), @min(a[3], b[3]) };
+    return if (r[0] < r[2] and r[1] < r[3]) r else null;
+}
+
+fn boxes(gpa: Allocator) !u64 {
+    var dice: Dice = .{ .state = 21 };
+    const all = try gpa.alloc(Bounds, 20000);
+    for (all) |*b| {
+        const x: f32 = @floatFromInt(dice.roll(1000));
+        const y: f32 = @floatFromInt(dice.roll(1000));
+        const w: f32 = @floatFromInt(dice.roll(100) + 1);
+        const h: f32 = @floatFromInt(dice.roll(100) + 1);
+        b.* = .{ x, y, x + w, y + h };
+    }
+    var total: u64 = 0;
+    for (0..200) |round| {
+        const turn: [6]f32 = .{ 0.5, 0.25, -0.125, 0.75, @floatFromInt(round & 31), 2 };
+        const window: Bounds = .{ 100, 100, 500, 500 + @as(f32, @floatFromInt(round)) };
+        var area: f64 = 0;
+        for (all) |b| if (common(placed(turn, b), window)) |r| {
+            area += @as(f64, r[2] - r[0]) * @as(f64, r[3] - r[1]);
+        };
+        total +%= @as(u64, @intFromFloat(area * 64)) ^ round;
+    }
+    return total;
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     io = init.io;
     const gpa = init.gpa;
-    const Part = enum { interpreter, callbacks, shapes, tree, arena, collector, entities, parser, stream, events };
+    const Part = enum { interpreter, callbacks, shapes, tree, arena, collector, entities, parser, stream, events, boxes };
     from = now();
     const sum = switch (std.meta.stringToEnum(Part, args[1]).?) {
         .interpreter => interpreter(),
@@ -515,6 +557,7 @@ pub fn main(init: std.process.Init) !void {
         .parser => try parser(gpa),
         .stream => try stream(gpa),
         .events => try events(gpa),
+        .boxes => try boxes(gpa),
     };
     const nanos: f64 = @floatFromInt(from.durationTo(now()).nanoseconds);
     var room: [256]u8 = undefined;
