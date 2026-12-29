@@ -112,6 +112,21 @@ impl<'a> Checker<'a> {
         self.mask(v, t)
     }
 
+    pub fn has_cells_for_memory(&mut self, t: Ty, depth: u32) -> bool {
+        let k = self.props(t);
+        if k & props::SHARED == 0 {
+            return false;
+        }
+        let (p, own) = (self.p, props::SLOTS | props::GENERIC);
+        match t.kind() {
+            TyKind::Array(x, _) => self.has_cells_for_memory(x, depth),
+            TyKind::Tuple(ts) => ts.iter().any(|x| self.has_cells_for_memory(*x, depth)),
+            TyKind::Adt(d, args) if p.is_trusted(d) && args.iter().any(|x| self.props(*x) & own != 0) && self.is_shared(Ty::adt(d, &vec![Ty::UNIT; args.len()])) => true,
+            TyKind::Adt(d, args) if depth < 8 && !p.defs[d].sealed => p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| self.has_cells_for_memory(f.held().subst(args), depth + 1)),
+            TyKind::Adt(d, args) if !args.is_empty() && !self.is_shared(Ty::adt(d, &vec![Ty::UNIT; args.len()])) => args.iter().any(|x| self.has_cells_for_memory(*x, depth)),
+            _ => k & own != 0 && self.fits_in_cells_of(t) & own != 0,
+        }
+    }
     fn fits_in_cells_of(&mut self, t: Ty) -> u32 {
         if self.props(t) & (props::REFS | props::CHANNELS | props::GENERIC) != props::CHANNELS {
             return props::SLOTS;

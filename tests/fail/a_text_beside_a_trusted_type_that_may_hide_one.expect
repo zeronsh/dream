@@ -1,0 +1,15 @@
+error[E0504]: the result may be memory of the caller's `Alloc`, and the signature does not say so
+  --> tests/fail/a_text_beside_a_trusted_type_that_may_hide_one.dream:14:5
+   |
+14 |     name
+   |     ^^^^
+   = others who hold a channel or a lock may put memory of theirs into it: with `needs Alloc` in the signature callers know that what they get may belong to their `Alloc`
+
+error[E0504]: the result may be memory of the caller's `Alloc`, and the signature does not say so
+  --> tests/fail/a_text_beside_a_trusted_type_that_may_hide_one.dream:19:5
+   |
+19 |     name
+   |     ^^^^
+   = others who hold a channel or a lock may put memory of theirs into it: with `needs Alloc` in the signature callers know that what they get may belong to their `Alloc`
+
+2 errors; `dream explain E0504` tells more
