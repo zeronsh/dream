@@ -688,6 +688,14 @@ impl Arena {
         q
     }
 
+    @lang("Arena.has_made")
+    @internal
+    pub fn has_made(self, at: usize, size: usize) -> bool {
+        if size < SMALLEST_HOLE || size % 8 != 0 { return false }
+        if at > self.chunk.at && at < self.pos { return self.chunk.at != 0 }
+        stands_alone(size, 4096) && self.find_dedicated(int_to_ptr<u8>(at)) is Some(_)
+    }
+
     @lang("Arena.mark")
     @internal
     @inline

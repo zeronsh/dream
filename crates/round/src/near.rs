@@ -60,6 +60,7 @@ const CHECKS: &[Check] = &[
     Check { program: "fast.fuzz", tests: &PROOFS, of: Below(&["crates/interp/src/"]), work: 6.0 },
     Check { program: "dream.generated", tests: &["what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from", "a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/"]), work: 80.0 },
     Check { program: "dream.generated", tests: &["an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 40.0 },
+    Check { program: "dream.generated", tests: &["an_alloc_takes_over_only_memory_that_it_made"], of: Below(&["std/alloc", "std/iter", "std/vec", "std/watch", "crates/lower/"]), work: 95.0 },
     Check { program: "dream.generated", tests: &["what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program"], of: Below(&["std/alloc", "std/vec", "std/box", "crates/interp/", "crates/lower/"]), work: 11.0 },
     Check { program: "dream.programs", tests: &["programs_with_much_memory_run_in_every_state_of_closing", "no_late_use_of_memory_is_right_by_luck", "an_interpreted_heap_asks_nothing_of_what_a_program_left_in_its_blocks"], of: Below(&CLOSED), work: 55.0 },
     Check { program: "dream.programs", tests: &["what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach"], of: Below(&CLOSED), work: 86.0 },

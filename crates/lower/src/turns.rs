@@ -1251,6 +1251,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mark = if stays_open { lang.arena_mark_in_line } else if when == When::Always { lang.arena_mark } else { lang.arena_mark_alone };
         Stand { at: self.ask_arena(mark, Mode::Mut), chunks: self.ask_arena(self.cx.lang.arena_chunks, Mode::Read) }
     }
+    pub fn has_made(&mut self, block: Value, count: Value, item: crate::layout::Lay) -> Value {
+        let (at, size) = (self.b.number_of(block), self.b.size(item.size as i64));
+        let bytes = self.b.bin(dream_ir::BinOp::Mul, count, size);
+        let (word, out) = (self.lay(Ty::USIZE), self.frames[self.fr].out);
+        let mut ops = vec![Operand { mode: Mode::Read, ..self.arena_operand() }];
+        ops.extend([at, bytes].map(|v| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read }));
+        let (apart, is) = (std::mem::take(&mut self.apart), self.lay(Ty::BOOL));
+        let made = self.call_def(self.cx.lang.arena_has_made, &[], ops, is, None, out);
+        self.apart = apart;
+        self.read(made, is)[0]
+    }
     fn ask_arena(&mut self, def: DefId, mode: Mode) -> Value {
         let (arena, word, out) = (Operand { mode, ..self.arena_operand() }, self.lay(Ty::USIZE), self.frames[self.fr].out);
         let apart = std::mem::take(&mut self.apart);

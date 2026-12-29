@@ -311,6 +311,12 @@ fn part_of_a_table(script: &str, parts: usize) {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_alloc_takes_over_only_memory_that_it_made() {
+    part_of_a_table("taken_over", 560);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_closure_gives_is_there_when_it_is_read() {
     part_of_a_table("what_closures_give", 40);
 }

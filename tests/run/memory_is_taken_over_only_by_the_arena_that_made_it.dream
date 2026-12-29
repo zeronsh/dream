@@ -1,0 +1,80 @@
+use std.alloc.{Arena, Heap, SharedArena}
+
+const FEW: usize = 9000
+const MORE: usize = 9180
+
+fn written(what: u8, count: usize) -> Vec<u8>
+    needs Alloc
+{
+    var all: Vec<u8> = Vec.with_capacity(count)
+    for _ in 0..count { all.push(what) }
+    all
+}
+
+fn sum(all: [u8]) -> usize {
+    var n = 0usize
+    for v in all { n += v as usize }
+    n
+}
+
+fn in_one_go() -> usize
+    needs Alloc
+{
+    let a = written(1, FEW)
+    let b = written(5, FEW)
+    {
+        provide Alloc = SharedArena.new()
+        var x: Vec<u8> = a.into_iter().collect()
+        x.push(1)
+        let y = written(9, MORE)
+        if x.len != FEW + 1 || sum(y) != 9 * MORE { return 0 }
+    }
+    sum(b)
+}
+
+fn with_a_name() -> usize
+    needs Alloc
+{
+    let a = written(1, FEW)
+    let b = written(5, FEW)
+    let it = a.into_iter().map(|v| v + 1)
+    {
+        provide Alloc = SharedArena.new()
+        var x: Vec<u8> = it.collect()
+        x.push(2)
+        let y = written(9, MORE)
+        if sum(x) != 2 * FEW + 2 || sum(y) != 9 * MORE { return 0 }
+    }
+    sum(b)
+}
+
+fn in_an_arena() -> usize
+    needs Alloc
+{
+    let a = written(1, FEW)
+    let b = written(5, FEW)
+    {
+        provide Alloc = Arena {}
+        var x: Vec<u8> = a.into_iter().collect()
+        x.push(1)
+        let y = written(9, MORE)
+        if x.len != FEW + 1 || sum(y) != 9 * MORE { return 0 }
+    }
+    sum(b)
+}
+
+fn all() -> usize
+    needs Alloc
+{
+    in_one_go() + with_a_name() + in_an_arena()
+}
+
+fn main()
+    needs Out
+{
+    for _ in 0..3usize {
+        { provide Alloc = Arena {}; Out.print("{all()} ") }
+        { provide Alloc = SharedArena.new(); Out.print("{all()} ") }
+        { provide Alloc = Heap {}; Out.println("{all()}") }
+    }
+}
