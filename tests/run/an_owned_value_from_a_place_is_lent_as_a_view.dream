@@ -1,0 +1,34 @@
+use std.map.Map
+
+struct Room { all: Vec<u8>, name: String, texts: Vec<String> }
+fn size(bytes: [u8]) -> usize { bytes.len }
+fn text(s: str) -> usize { s.len }
+fn sum(xs: [String]) -> usize { xs.len }
+fn last<T>(mut v: Vec<T>) -> T { v.pop() else { panic("none") } }
+fn swap_in<T>(move x: T, mut y: T) -> T { replace(mut y, move x) }
+
+fn main()
+    needs Alloc, Out
+{
+    var v: Vec<u8> = [1, 2, 3]
+    var s = "abc".to_string()
+    Out.println("{size(take(mut v))} {v.len}")
+    Out.println("{text(take(mut s))} {s.len}")
+    v = [7]
+    Out.println("{size(replace(mut v, [4, 5]))} {v.len}")
+    Out.println("{text(replace(mut s, "xyz".to_string()))} {s}")
+    var r = Room {
+        all: [1, 2],
+        name: "name".to_string(),
+        texts: ["a".to_string(), "bc".to_string()]
+    }
+    Out.println("{size(take(mut r.all))} {text(take(mut r.name))} {sum(take(mut r.texts))} {r.all.len + r.name.len + r.texts.len}")
+    var all: Vec<String> = ["one".to_string(), "three".to_string()]
+    Out.println("{text(last(mut all))} {all.len}")
+    Out.println("{text(swap_in("in".to_string(), mut s))} {s}")
+    let w: [u8] = take(mut v)
+    let shown: str = take(mut s)
+    Out.println("{w.len} {shown}")
+    let back = replace(mut s, "end")
+    Out.println("{back}|{s}")
+}
