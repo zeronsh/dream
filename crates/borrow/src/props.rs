@@ -1,4 +1,5 @@
-use dream_base::{FxHashMap, sym};
+use crate::folded::{Grown, may_be};
+use dream_base::{FxHashMap, FxHashSet, sym};
 use dream_thir::*;
 use std::collections::VecDeque;
 
@@ -36,7 +37,7 @@ pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
 const MOST_SIGNATURES: u32 = 64;
-const MOST_BOUNDS: usize = 64;
+const MOST_STATED: usize = 4096;
 const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | VIEWS_BEHIND | GROWS | RAW;
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ pub struct Props {
     is_hollow: bool,
     among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
     pub stored: FxHashMap<Ty, Ty>,
-    pub led_to: FxHashMap<DefId, Vec<Ty>>,
+    pub led_to: FxHashMap<DefId, (Vec<Ty>, bool)>,
     pub gives_memory: FxHashMap<Ty, bool>,
     pub lends_owners: FxHashMap<Ty, bool>,
     pub hands_out: FxHashMap<Ty, bool>,
@@ -333,12 +334,18 @@ impl Props {
         let mut all: Vec<Bound> = own;
         all.extend(self.bounds.iter().copied());
         let mut next = 0;
-        while let Some(b) = all.get(next).copied().filter(|_| next < MOST_BOUNDS) {
+        let mut seen: FxHashSet<Bound> = all.iter().copied().collect();
+        let near = Near::of(p, t, &all);
+        let mut grown = Grown::new();
+        while let Some(b) = all.get(next).copied() {
             next += 1;
+            if near.is_stated && next > MOST_STATED {
+                return REFS | LINKS | FILLED_BY_RUNS;
+            }
             let Some(tr) = p.traits.get(&b.trait_.def) else { continue };
             let given: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
             let known = |x: Ty| dream_sema::resolve::normalize_in(p, &self.bounds, x.subst(&given));
-            if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(q, &|x| known(x) == t)) {
+            if tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).flat_map(lent_and_filled).any(|q| holds(q, &|x| near.may_be(known(x), t))) {
                 return REFS | LINKS | FILLED_BY_RUNS;
             }
             let supers = tr.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } });
@@ -347,11 +354,8 @@ impl Props {
                 Bound { ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &given) } }
             });
             let more: Vec<Bound> = supers.chain(promised).collect();
-            for b in more {
-                if !all.contains(&b) {
-                    all.push(b);
-                }
-            }
+            let more = more.into_iter().map(|b| if near.is_stated { b } else { near.fit(b, &mut grown) });
+            all.extend(more.filter(|b| seen.insert(*b)).collect::<Vec<_>>());
         }
         0
     }
@@ -436,6 +440,46 @@ impl Props {
     }
 }
 
+struct Near {
+    named: FxHashSet<Ty>,
+    is_stated: bool,
+}
+impl Near {
+    fn of(p: &Program, t: Ty, bounds: &[Bound]) -> Near {
+        let mut named = FxHashSet::default();
+        for x in bounds.iter().flat_map(|b| std::iter::once(b.ty).chain(b.trait_.args.iter().copied())).chain([t]) {
+            x.any(&mut |x| {
+                named.insert(x);
+                false
+            });
+        }
+        let mut traits: Vec<DefId> = bounds.iter().map(|b| b.trait_.def).collect();
+        let mut seen: FxHashSet<DefId> = traits.iter().copied().collect();
+        let mut is_stated = false;
+        while let Some(tr) = traits.pop() {
+            let Some(tr) = p.traits.get(&tr) else { continue };
+            is_stated |= !tr.equal.is_empty();
+            traits.extend(tr.supers.iter().map(|s| s.def).chain(tr.promises.iter().map(|x| x.1.def)).filter(|d| seen.insert(*d)));
+        }
+        Near { named, is_stated }
+    }
+    fn may_be(&self, found: Ty, t: Ty) -> bool {
+        if self.is_stated { found == t } else { may_be(found, t) }
+    }
+    fn fit(&self, b: Bound, grown: &mut Grown) -> Bound {
+        let args: Vec<Ty> = b.trait_.args.iter().map(|x| self.without_far(*x)).collect();
+        let whole = grown.fit(Ty::new(TyKind::Service(b.trait_.def, intern_tys(&args))));
+        let args = if let TyKind::Service(_, args) = whole.kind() { args } else { b.trait_.args };
+        Bound { ty: self.without_far(b.ty), trait_: TraitRef { def: b.trait_.def, args } }
+    }
+    fn without_far(&self, t: Ty) -> Ty {
+        match t.kind() {
+            TyKind::Assoc { .. } if !self.named.contains(&t) => Ty::param(u32::MAX, sym::SELF_TYPE),
+            _ if !t.has(flags::ASSOC) => t,
+            _ => t.map(&mut |x| self.without_far(x)),
+        }
+    }
+}
 pub fn lent_and_filled(sig: &FnSig) -> impl Iterator<Item = Ty> + '_ {
     let filled = |i: usize| sig.from.iter().any(|o| o.is_filled() && o.into as usize == i);
     sig.params.iter().enumerate().filter(move |(i, q)| q.mode != Mode::Mut && q.ty.has(flags::PARAM) && filled(*i)).map(|(_, q)| q.ty)
