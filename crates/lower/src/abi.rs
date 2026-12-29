@@ -352,6 +352,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 inline: match sig.inline {
                     InlineHint::Auto => Inline::Auto,
                     InlineHint::Always => Inline::Always,
+                    InlineHint::Never if cx.is_open_on_a_page(sig) => Inline::Auto,
                     InlineHint::Never => Inline::Never,
                 },
                 insists: sig.inline == InlineHint::Always && !cx.comes_with_the_compiler(k.def),

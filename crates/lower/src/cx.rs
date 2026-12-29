@@ -8,7 +8,7 @@ use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
-use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
+use dream_obj::{Arch, EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -98,7 +98,7 @@ lang_ids! {
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     held = "host.Held", host_change = "host.change", host_changed = "host.changed", host_look = "host.look", host_look_long = "host.look_long", host_looked_long = "host.looked_long", host_take = "host.take", host_begin = "host.begin", host_keep = "host.keep", host_end = "host.end", host_ended = "host.ended", host_keep_list = "host.keep_list", host_keep_text = "host.keep_text", host_given = "host.given", host_given_text = "host.given_text", host_guard = "host.Guard", host_entered = "host.Entered", host_shut = "host.shut", host_open = "host.open", host_rescue = "host.rescue", host_attach = "host.attach",
-    rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
+    rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond", shader = "shader.Shader",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
 }
@@ -1525,6 +1525,9 @@ impl<'a> Cx<'a> {
     pub fn places(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         let is_library = self.opts.target.form == Form::Library;
         self.p.of_c().filter_map(move |(d, _)| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
+    }
+    pub fn is_open_on_a_page(&self, sig: &FnSig) -> bool {
+        self.opts.target.arch == Arch::Wasm32 && matches!(sig.ret.kind(), TyKind::Adt(d, _) if d == self.lang.shader)
     }
     pub fn comes_with_the_compiler(&self, d: DefId) -> bool {
         self.p.is_std(d) || self.sources.packages.member_of(&self.p.path(self.p.module_of(d))).is_some_and(|m| self.sources.packages.is_of_compiler(m))
