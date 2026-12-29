@@ -1,5 +1,7 @@
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/patient.rs"]
+mod patient;
 #[cfg(unix)]
 #[path = "common/ended.rs"]
 mod ended;
@@ -149,7 +151,7 @@ fn comes(what: impl Fn() -> bool) -> bool {
 fn the_first_programs_are_made_before_the_image_is_there() {
     let at = Installed::new("first");
     let early: Vec<_> = (0..4).map(|_| at.within("", false).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
-    let early: Vec<Output> = early.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    let early: Vec<Output> = early.into_iter().map(|c| patient::output(c)).collect();
     early.iter().for_each(|e| assert!(e.status.success(), "{}", String::from_utf8_lossy(&e.stderr)));
     assert!(comes(|| at.image().is_file()));
     let later = at.builds("", false);
@@ -228,7 +230,7 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
 fn compilers_that_start_at_once_make_one_image() {
     let at = Installed::new("at-once");
     let all: Vec<_> = (0..4).map(|_| at.within("", true).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
-    let all: Vec<Output> = all.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    let all: Vec<Output> = all.into_iter().map(|c| patient::output(c)).collect();
     let made = std::fs::read(at.image()).unwrap();
     let later = at.builds("", true);
     assert!(all.iter().all(|e| e.status.success() && e.stdout == later.as_bytes()));
@@ -308,13 +310,13 @@ fn many_commands_right_after_a_compiler_was_replaced_make_one_image() {
     let check = || Command::new(at.dir.join("bin/dream")).args(["check", "--no-cache", "--time", "a.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
     let all: Vec<_> = (0..30).map(|_| check()).collect();
     for c in all {
-        let done = c.wait_with_output().unwrap();
+        let done = patient::output(c);
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
     }
     assert!(comes(|| at.image().metadata().is_ok_and(|m| m.len() > 1 << 20) && at.is_at_rest()));
     assert!(!at.new_image().exists());
     let made = std::fs::read(at.image()).unwrap();
-    let later = check().wait_with_output().unwrap();
+    let later = patient::output(check());
     assert!(!String::from_utf8_lossy(&later.stderr).contains("prepared"));
     assert!(at.is_at_rest() && std::fs::read(at.image()).unwrap() == made && !at.new_image().exists());
 }

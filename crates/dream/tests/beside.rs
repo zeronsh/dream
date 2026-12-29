@@ -1,4 +1,7 @@
-use std::io::{BufRead, BufReader, Write};
+#[path = "common/patient.rs"]
+mod patient;
+
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -40,9 +43,8 @@ fn text(o: &Output) -> String {
 }
 
 fn first_line(child: &mut Child) -> (String, BufReader<std::process::ChildStdout>) {
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let mut line = String::new();
-    out.read_line(&mut line).unwrap();
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let (line, out) = patient::line(child, out);
     (line.trim_end().into(), out)
 }
 
@@ -75,7 +77,7 @@ fn what_is_measured_stays_the_program_that_was_built() {
         let second = bench().output().unwrap();
         assert!(text(&second).contains("the program failed with exit status 7"), "{}", text(&second));
     }
-    let first = first.wait_with_output().unwrap();
+    let first = patient::output(first);
     assert!(first.status.success(), "{}", text(&first));
 }
 
@@ -90,7 +92,7 @@ fn a_program_that_runs_keeps_its_place_and_the_place_beside_it_is_cleared() {
     };
     write(&source, &waits("one"));
     let mut first = dream(&place, &["run", "--release", "app"]).stdin(Stdio::piped()).spawn().unwrap();
-    let (said, mut rest) = first_line(&mut first);
+    let (said, rest) = first_line(&mut first);
     assert_eq!(said, "one");
     write(&source, &waits("two"));
     let mut second = dream(&place, &["run", "--release", "app"]).stdin(Stdio::piped()).spawn().unwrap();
@@ -101,9 +103,8 @@ fn a_program_that_runs_keeps_its_place_and_the_place_beside_it_is_cleared() {
     assert_eq!(run(), "three\n");
     assert_eq!(run(), "three\n");
     first.stdin.take().unwrap().write_all(b"go\n").unwrap();
-    let mut last = String::new();
-    rest.read_line(&mut last).unwrap();
-    assert_eq!((last.trim_end(), first.wait().unwrap().success()), ("one again", true));
+    let (last, _rest) = patient::line(&mut first, rest);
+    assert_eq!((last.trim_end(), patient::status(&mut first).success()), ("one again", true));
     write(&source, &says("four"));
     assert_eq!(run(), "four\n");
     if !cfg!(windows) {
@@ -169,7 +170,7 @@ fn runs_that_write_one_named_program_never_wait_for_themselves() {
                         }
                         std::thread::sleep(std::time::Duration::from_millis(1));
                     }
-                    let said = text(&run.wait_with_output().unwrap());
+                    let said = text(&patient::output(run));
                     if said != format!("{word}\n") {
                         return Some(format!("{word}: {said}"));
                     }
@@ -200,7 +201,7 @@ fn a_run_after_a_change_never_answers_for_the_text_before_it() {
                     std::thread::sleep(std::time::Duration::from_millis((round % 14) as u64));
                     write(&source, &says(&new));
                     let second = text(&dream(&place, &["run", "app"]).output().unwrap());
-                    let first = text(&first.wait_with_output().unwrap());
+                    let first = text(&patient::output(first));
                     if second != format!("{new}\n") || first != format!("{old}\n") && first != format!("{new}\n") {
                         wrong.push(format!("round {round}: {first}{second}"));
                     }
@@ -250,7 +251,7 @@ fn a_workspace_built_in_two_ways_at_once_never_keeps_the_other_ones_programs() {
         change(i);
         std::thread::sleep(std::time::Duration::from_millis(30));
         let both = wanted.map(|w| build(w.0).spawn().unwrap());
-        both.into_iter().for_each(|b| assert!(b.wait_with_output().unwrap().status.success()));
+        both.into_iter().for_each(|b| assert!(patient::output(b).status.success()));
         for (mode, size) in &wanted {
             assert_eq!(alone(mode), *size, "round {i}: {mode}");
         }
@@ -271,7 +272,7 @@ fn packages_added_at_the_same_time_are_all_listed() {
         write(&app.join("src/main.dream"), "fn main() {}\n");
         write(&app.join("dream.toml"), "[dependencies]\n");
         let all: Vec<Child> = names.iter().map(|n| dream(&app, &["add", &format!("../{n}")]).spawn().unwrap()).collect();
-        all.into_iter().map(|c| c.wait_with_output().unwrap()).for_each(|o| assert!(o.status.success(), "{}", text(&o)));
+        all.into_iter().map(|c| patient::output(c)).for_each(|o| assert!(o.status.success(), "{}", text(&o)));
         for file in ["dream.toml", "dream.lock"] {
             let listed = std::fs::read_to_string(app.join(file)).unwrap();
             assert!(names.iter().all(|n| listed.contains(n.as_str())), "{file}:\n{listed}");

@@ -4,6 +4,8 @@ mod places;
 mod states;
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/patient.rs"]
+mod patient;
 
 use places::{address_of, whole};
 use states::wait_for_new_states;
@@ -435,7 +437,7 @@ fn a_member_is_named_once_when_another_process_changes_what_was_noted() {
                 p.write(".dream/apart", "apps/desk/main.dream\n");
             }
         }
-        assert!(child.wait().unwrap().success());
+        assert!(patient::status(&mut child).success());
         assert_eq!(said, ["apps/desk", "apps/shop"]);
     }
 }

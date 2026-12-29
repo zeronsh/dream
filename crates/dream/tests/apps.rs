@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::cases::patient;
 use common::modes;
 use dream_base::par::par_for;
 use std::collections::BTreeMap;
@@ -706,8 +707,10 @@ fn dfd_holds_little_of_many_names() {
         let mut text = vec![0; wanted - 2 * PIPE];
         out.read_exact(&mut text).unwrap();
         let status = std::fs::read_to_string(format!("/proc/{}/status", running.id())).unwrap();
-        out.read_to_end(&mut text).unwrap();
-        assert!(running.wait().unwrap().success(), "{words:?}");
+        running.stdout = Some(out);
+        let rest = patient::output(running);
+        assert!(rest.status.success(), "{words:?}");
+        text.extend(rest.stdout);
         let most: usize = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB").parse().unwrap();
         assert!(most < 8000, "{words:?}: {most} KB");
         let text = String::from_utf8(text).unwrap();
@@ -943,7 +946,7 @@ fn djq_reads_one_big_document_in_pieces() {
                 input.write_all(piece).unwrap();
             }
         });
-        let out = ran.wait_with_output().unwrap();
+        let out = patient::output(ran);
         writer.join().unwrap();
         assert!(out.status.success() && out.stdout == text.as_bytes(), "pieces of {size}: {} bytes of {}", out.stdout.len(), text.len());
     }

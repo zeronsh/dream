@@ -515,7 +515,10 @@ fn a_server_of_the_package_http_stays_small() {
     let connected = || {
         for _ in 0..1000 {
             match TcpStream::connect(("127.0.0.1", port)) {
-                Ok(stream) => return stream,
+                Ok(stream) => {
+                    stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).unwrap();
+                    return stream;
+                }
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
             }
         }

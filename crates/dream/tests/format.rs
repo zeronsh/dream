@@ -1,3 +1,6 @@
+#[path = "common/patient.rs"]
+mod patient;
+
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -41,7 +44,7 @@ fn fmt_rewrites_only_what_is_not_formatted() {
 fn piped(args: &[&str], text: &str) -> (bool, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_DIAGNOSTICS", "text").arg("fmt").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-    let o = child.wait_with_output().unwrap();
+    let o = patient::output(child);
     (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
 }
 
@@ -98,7 +101,7 @@ fn fmt_finds_the_macro_whose_body_it_lays_out() {
     for (args, wanted) in [(&["fmt", "-"][..], LAID_OUT), (&["fmt", "-", "--range=5:5"], LAID_OUT), (&["fmt", "-", "--range=1:1"], CALLS)] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).current_dir(root.join("app")).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
+        let out = patient::output(child);
         assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("use pages.page\n\n{wanted}"), "{args:?}");
     }
 }
@@ -106,7 +109,7 @@ fn fmt_finds_the_macro_whose_body_it_lays_out() {
 fn given(directory: &Path, args: &[&str], text: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_DIAGNOSTICS", "text").current_dir(directory).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-    child.wait_with_output().unwrap()
+    patient::output(child)
 }
 
 const LINES: &str = "use std.macros.Tokens\nuse HOME.words.apart\n\n@format(lines)\npub macro page(input: Tokens) -> Code {\n    quote { $input }\n}\n\ncomptime fn lines(input: Tokens, width: usize) -> String { apart(input) }\n";

@@ -1,5 +1,7 @@
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/patient.rs"]
+mod patient;
 
 use dream_base::json::Json;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -168,7 +170,7 @@ impl Client {
         let late = self.request("textDocument/formatting", object(&[]));
         assert_eq!(late.at("error.code").number(), Some(-32600.0));
         self.notify("exit", Json::Null);
-        assert_eq!(self.child.wait().unwrap().code(), Some(0));
+        assert_eq!(patient::status(&mut self.child).code(), Some(0));
     }
 }
 
@@ -543,7 +545,7 @@ fn mistakes_of_the_client_are_answered() {
     let mut c = Client::ready("vanishes", "{}");
     c.open("a.dream", "fn main() {}\n");
     drop(c.to.take());
-    assert_eq!(c.child.wait().unwrap().code(), Some(1));
+    assert_eq!(patient::status(&mut c.child).code(), Some(1));
 }
 
 #[test]

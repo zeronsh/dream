@@ -3,12 +3,14 @@
 mod ended;
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/patient.rs"]
+mod patient;
 
 use dream_base::par::par_map;
 use ended::Started;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -807,13 +809,15 @@ fn a_program_that_was_started_with_ignored_signals_ends_when_it_is_told_to() {
         }
         command.stdout(Stdio::piped()).spawn().unwrap()
     };
-    let twice = started("../../tests/run/told_to_stop.dream").wait_with_output().unwrap();
+    let twice = patient::output(started("../../tests/run/told_to_stop.dream"));
     assert_eq!(String::from_utf8(twice.stdout).unwrap(), std::fs::read_to_string(own.join("../../tests/run/told_to_stop.expect")).unwrap());
     let mut child = started("tests/system/ignored.dream");
-    let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
-    assert_eq!(said.next().unwrap().unwrap(), "ready");
+    let said = BufReader::new(child.stdout.take().unwrap());
+    let (ready, said) = patient::line(&mut child, said);
+    assert_eq!(ready, "ready\n");
     assert!(Started::by_us(&child).tell(INTERRUPT));
-    assert_eq!(said.map(Result::unwrap).collect::<Vec<_>>(), ["tidies up"]);
-    assert_eq!(child.wait().unwrap().signal(), Some(INTERRUPT));
+    let (last, said) = patient::line(&mut child, said);
+    assert_eq!((&last[..], &patient::line(&mut child, said).0[..]), ("tidies up\n", ""));
+    assert_eq!(patient::status(&mut child).signal(), Some(INTERRUPT));
     std::fs::remove_dir_all(&folder).unwrap();
 }

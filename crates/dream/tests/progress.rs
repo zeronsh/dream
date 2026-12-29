@@ -1,8 +1,11 @@
 #![cfg(unix)]
 #[path = "common/ended.rs"]
 mod ended;
+#[path = "common/patient.rs"]
+mod patient;
 
-use ended::Started;
+use ended::{KILL, Started};
+use patient::Rest;
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -31,6 +34,11 @@ unsafe extern "C" {
     fn ioctl(file: i32, request: std::ffi::c_ulong, ...) -> i32;
     safe fn setsid() -> i32;
     safe fn signal(signal: i32, handler: usize) -> usize;
+}
+
+struct Asked {
+    child: Child,
+    terminal: String,
 }
 
 struct Seen {
@@ -110,7 +118,7 @@ impl Seen {
     }
 }
 
-fn terminal() -> (File, File) {
+fn terminal() -> (File, File, String) {
     static NAMES_LIE_IN_ONE_PLACE: Mutex<()> = Mutex::new(());
     let master = posix_openpt(2 | NO_CONTROL | NOT_INHERITED);
     assert!(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a terminal");
@@ -118,14 +126,15 @@ fn terminal() -> (File, File) {
         let _alone = NAMES_LIE_IN_ONE_PLACE.lock().unwrap();
         unsafe { CStr::from_ptr(ptsname(master)) }.to_str().unwrap().to_owned()
     };
-    let slave = File::options().read(true).write(true).custom_flags(NO_CONTROL).open(name).unwrap();
-    (unsafe { File::from_raw_fd(master) }, slave)
+    let slave = File::options().read(true).write(true).custom_flags(NO_CONTROL).open(&name).unwrap();
+    (unsafe { File::from_raw_fd(master) }, slave, name)
 }
 
-fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(&Child, &str) -> Option<&'static [u8]>) -> Seen {
+fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answer: impl FnMut(&Asked, &str) -> Option<&'static [u8]>) -> Seen {
     const LOOKS_EVERY: Duration = Duration::from_millis(100);
     const LONGEST_REST_AFTER_ITS_END: Duration = Duration::from_secs(5);
-    let (mut master, slave) = terminal();
+    const LONGEST_SILENCE: Duration = Duration::from_secs(60);
+    let (mut master, slave, terminal) = terminal();
     let size = [30u16, columns, 0, 0];
     assert_eq!(unsafe { ioctl(slave.as_raw_fd(), SET_SIZE, size.as_ptr()) }, 0);
     if !command.get_envs().any(|e| e.0 == "TERM") {
@@ -143,14 +152,16 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
         });
     }
     let start = Instant::now();
-    let mut child = command.spawn().unwrap();
+    let mut asked = Asked { child: command.spawn().unwrap(), terminal };
+    let mut silence = Rest::of(&asked.child, LONGEST_SILENCE);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let out = child.stdout.take().map(|mut out| {
+    let out = asked.child.stdout.take().map(|mut out| {
+        let (tell, told) = channel();
         std::thread::spawn(move || {
             let mut text = String::new();
-            out.read_to_string(&mut text).unwrap();
-            text
-        })
+            let _ = tell.send(out.read_to_string(&mut text).map(|_| text));
+        });
+        told
     });
     let (tell, told) = channel();
     let mut reader = master.try_clone().unwrap();
@@ -167,22 +178,31 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
             Ok(piece) => piece,
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
-                rested = if child.try_wait().unwrap().is_some() { rested + LOOKS_EVERY } else { Duration::ZERO };
-                if rested > LONGEST_REST_AFTER_ITS_END {
-                    break;
+                if asked.child.try_wait().unwrap().is_some() {
+                    rested += LOOKS_EVERY;
+                    if rested > LONGEST_REST_AFTER_ITS_END {
+                        break;
+                    }
+                } else if let Some(why) = silence.is_too_long() {
+                    Started::group_of(&asked.child).tell(KILL);
+                    asked.child.wait().unwrap();
+                    panic!("{command:?} was ended: {why}; the terminal has {all:?}");
                 }
                 continue;
             }
         };
         rested = Duration::ZERO;
+        silence.moves();
         all += &piece;
         pieces.push((at, piece));
-        if let Some(keys) = answer(&child, &all) {
+        if let Some(keys) = answer(&asked, &all) {
             master.write_all(keys).unwrap();
         }
     }
-    let status = child.wait().unwrap();
-    Seen { pieces, out: out.map_or(String::new(), |t| t.join().unwrap()), status, took: start.elapsed() }
+    let status = patient::status_within(&mut asked.child, &format!("{command:?}, whose terminal has {all:?},"), LONGEST_SILENCE);
+    let took = start.elapsed();
+    let out = out.map_or(String::new(), |out| out.recv_timeout(LONGEST_SILENCE).unwrap_or_else(|_| panic!("what {command:?} prints does not end; the terminal has {all:?}")).unwrap());
+    Seen { pieces, out, status, took }
 }
 
 fn dream(folder: &Path, args: &[&str]) -> Command {
@@ -244,7 +264,7 @@ fn terminals_that_are_made_at_once_are_not_mixed_up() {
 }
 
 fn leads_to_its_own(columns: u16) -> bool {
-    let (master, slave) = terminal();
+    let (master, slave, _) = terminal();
     let (size, mut seen) = ([30u16, columns, 0, 0], [0u16; 4]);
     assert_eq!(unsafe { (ioctl(master.as_raw_fd(), SET_SIZE, size.as_ptr()), ioctl(slave.as_raw_fd(), GET_SIZE, seen.as_mut_ptr())) }, (0, 0));
     seen == size
@@ -253,15 +273,39 @@ fn leads_to_its_own(columns: u16) -> bool {
 #[test]
 fn a_terminal_that_stays_open_after_its_program_is_not_waited_for() {
     let mut held = None;
-    let mut says_its_terminal = Command::new("sh");
-    says_its_terminal.args(["-c", "tty; read line; echo end"]);
-    let seen = on_a_terminal(&mut says_its_terminal, 80, true, |_, all| {
-        let name = all.lines().next().filter(|_| held.is_none() && all.contains('\n'))?;
-        held = Some(File::options().read(true).write(true).custom_flags(NO_CONTROL).open(name).unwrap());
-        Some(b"on\n")
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "echo ready; read line; echo end"]);
+    let seen = on_a_terminal(&mut shell, 80, true, |asked, all| {
+        (held.is_none() && all.contains("ready")).then(|| {
+            held = Some(File::options().read(true).write(true).custom_flags(NO_CONTROL).open(&asked.terminal).unwrap());
+            &b"on\n"[..]
+        })
     });
     assert!(held.is_some() && seen.status.success() && seen.all().ends_with("end\r\n"), "{:?}", seen.all());
     assert!(seen.took < Duration::from_secs(60), "{:?}", seen.took);
+}
+
+#[test]
+fn who_says_nothing_and_does_nothing_on_a_terminal_is_ended() {
+    let start = Instant::now();
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "echo ready; read line; echo end"]);
+    let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_a_terminal(&mut shell, 80, true, |_, _| None))).err().unwrap();
+    let why = why.downcast::<String>().unwrap();
+    assert!(why.contains("nothing came from it for") && why.contains("\"ready\\r\\n\"") && start.elapsed() < Duration::from_secs(500), "{why}");
+}
+
+#[test]
+fn a_child_is_given_up_when_it_waits_for_ever_and_never_while_it_speaks() {
+    const LONGEST: Duration = Duration::from_secs(3);
+    let begun = |does: &str| Command::new("sh").args(["-c", does]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut waits = begun("echo asked; echo why >&2; read line");
+    let silent = waits.stdin.take();
+    let why = std::panic::catch_unwind(|| patient::output_within(waits, "a child", LONGEST)).err().unwrap().downcast::<String>().unwrap();
+    drop(silent);
+    assert!(why.starts_with("a child was ended: nothing came from it for") && why.ends_with("it said\nasked\n\nwhy\n"), "{why}");
+    let speaks = patient::output_within(begun("for i in 1 2 3 4 5; do sleep 1; echo $i; done"), "a child", LONGEST);
+    assert_eq!((speaks.status.code(), &speaks.stdout[..]), (Some(0), &b"1\n2\n3\n4\n5\n"[..]));
 }
 
 #[test]
@@ -328,13 +372,13 @@ fn the_line_is_gone_when_the_program_speaks() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-fn end_at(shown: &'static str, signal: Option<i32>) -> impl FnMut(&Child, &str) -> Option<&'static [u8]> {
+fn end_at(shown: &'static str, signal: Option<i32>) -> impl FnMut(&Asked, &str) -> Option<&'static [u8]> {
     let mut is_sent = false;
-    move |process: &Child, all: &str| {
+    move |asked: &Asked, all: &str| {
         let is_time = all.contains(shown) && !std::mem::replace(&mut is_sent, true);
         match signal {
             Some(signal) if is_time => {
-                assert!(Started::by_us(process).tell(signal));
+                assert!(Started::by_us(&asked.child).tell(signal));
                 None
             }
             None if is_time => Some(INTERRUPT),

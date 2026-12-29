@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 #[path = "skipped.rs"]
 mod told;
+#[path = "patient.rs"]
+pub mod patient;
 pub use told::skipped;
 
 use dream_base::par::par_map_large;
@@ -144,10 +146,11 @@ fn was_short_of_memory_since(start: std::time::SystemTime) -> bool {
 
 fn output_unless_ended(command: &mut Command) -> std::io::Result<Option<std::process::Output>> {
     let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return child.wait_with_output().map(Some) };
+    let what = format!("{command:?}");
+    let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return Ok(Some(patient::output_within(child, &what, patient::LONGEST_REST))) };
     let [taken, ended] = ["taken", "ended"].map(|what| room.join(format!("{what}-{}", child.id())));
     std::fs::write(&taken, "")?;
-    let output = child.wait_with_output()?;
+    let output = patient::output_within(child, &what, patient::LONGEST_REST);
     let _ = std::fs::remove_file(taken);
     Ok(std::fs::remove_file(ended).is_err().then_some(output))
 }

@@ -2,6 +2,8 @@
 mod skipped;
 #[path = "common/wine.rs"]
 mod wine;
+#[path = "common/patient.rs"]
+mod patient;
 
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
@@ -385,7 +387,7 @@ fn a_file_that_another_program_reads_is_written_once_it_is_free() {
     std::fs::write(&source, "fn  a( ){ }").unwrap();
     let held = std::fs::File::options().read(true).share_mode(MAY_BE_READ_AND_WRITTEN_BUT_NOT_REPLACED).open(&source).unwrap();
     let formats = || Command::new(env!("CARGO_BIN_EXE_dream")).arg("fmt").arg(&source).stderr(std::process::Stdio::piped()).spawn().unwrap();
-    let refused = formats().wait_with_output().unwrap();
+    let refused = patient::output(formats());
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("cannot write "), "{refused:?}");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "fn  a( ){ }");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -393,7 +395,7 @@ fn a_file_that_another_program_reads_is_written_once_it_is_free() {
     while std::fs::read_dir(&dir).unwrap().count() == 1 && formats.try_wait().unwrap().is_none() {}
     std::thread::sleep(std::time::Duration::from_millis(20));
     drop(held);
-    let done = formats.wait_with_output().unwrap();
+    let done = patient::output(formats);
     assert!(done.status.success(), "{done:?}");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "fn a() {}\n");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -505,7 +507,7 @@ fn what_a_build_leaves_behind_holds_no_file_of_its_caller() {
     assert!(unsafe { SetHandleInformation(held.as_raw_handle().cast(), IS_INHERITED, IS_INHERITED) } != 0);
     let dream = |args: &[&str]| {
         let mut build = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(&source).env("LOCALAPPDATA", &dir).env("DREAM_WAITS_FOR_STD", "1").env_remove("XDG_CACHE_HOME").spawn().unwrap();
-        assert!(build.wait().unwrap().success());
+        assert!(patient::status(&mut build).success());
         left_behind::by(build.id())
     };
     dream(&["check", "--no-cache"]);

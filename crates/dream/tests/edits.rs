@@ -2,6 +2,8 @@
 mod states;
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/patient.rs"]
+mod patient;
 
 use dream_base::json::Json;
 use dream_base::par::par_for;
@@ -661,7 +663,7 @@ const ROOT: &str = "dream.toml";
 fn ask_the_worker(mut compiler: Command, job: &Json) -> Output {
     let mut child = compiler.args(EDITOR).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(job.to_string().as_bytes()).unwrap();
-    child.wait_with_output().unwrap()
+    patient::output(child)
 }
 
 const QUESTIONS: [&str; 5] = ["hover", "definition", "references", "highlight", "completion"];

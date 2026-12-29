@@ -4,6 +4,7 @@ mod common;
 mod ended;
 
 use common::OPTIMIZES;
+use common::cases::patient;
 #[cfg(unix)]
 use ended::{KILL, Started};
 use std::path::{Path, PathBuf};
@@ -384,9 +385,9 @@ fn a_panic_ends_with_its_status_when_nobody_reads_the_report() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.dream"), "fn main(args: [str]) {\n    let n = args.len\n    panic(\"{n} is wrong\")\n}\n").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&dir).stderr(Stdio::piped()).spawn().unwrap();
-    let mut first = String::new();
-    std::io::BufRead::read_line(&mut std::io::BufReader::with_capacity(1, child.stderr.take().unwrap()), &mut first).unwrap();
-    assert_eq!((child.wait().unwrap().code(), &first[..]), (Some(101), "panic: 1 is wrong at a.dream:3:5\n"));
+    let report = std::io::BufReader::with_capacity(1, child.stderr.take().unwrap());
+    let first = patient::line(&mut child, report).0;
+    assert_eq!((patient::status(&mut child).code(), &first[..]), (Some(101), "panic: 1 is wrong at a.dream:3:5\n"));
 }
 
 #[test]
@@ -480,7 +481,7 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(input);
-    let said = String::from_utf8(run.wait_with_output().unwrap().stderr).unwrap();
+    let said = String::from_utf8(patient::output(run).stderr).unwrap();
     assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }
 
@@ -566,7 +567,7 @@ fn main() needs Out {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let o = run.wait_with_output().unwrap();
+    let o = patient::output(run);
     assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), o.status.code()), ("ends\n", Some(0)));
 }
 

@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 
+#[path = "common/patient.rs"]
+mod patient;
+
 use std::io::Read;
 use std::process::{Command, Stdio};
 
@@ -17,7 +20,7 @@ fn a_reader_that_leaves_early_is_no_error() {
     let mut child = command().stdout(Stdio::piped()).spawn().unwrap();
     let mut first = [0; 1];
     child.stdout.take().unwrap().read_exact(&mut first).unwrap();
-    let done = child.wait_with_output().unwrap();
+    let done = patient::output(child);
     assert_eq!((done.status.code(), String::from_utf8_lossy(&done.stderr).contains("error")), (Some(0), false));
 }
 

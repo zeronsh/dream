@@ -2,6 +2,8 @@
 
 #[path = "common/foreign.rs"]
 mod shared;
+#[path = "common/patient.rs"]
+mod patient;
 
 use dream_base::par::par_map;
 use shared::*;
@@ -39,9 +41,8 @@ fn x_server() -> Option<Server> {
         return None;
     }
     let mut run = Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "800x600x24", "-ac", "-noreset", "-nolisten", "tcp"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-    let mut said = BufReader::new(run.stdout.take().unwrap());
-    let mut line = String::new();
-    said.read_line(&mut line).unwrap();
+    let said = BufReader::new(run.stdout.take().unwrap());
+    let (line, said) = patient::line(&mut run, said);
     let name = format!(":{}", line.trim());
     Some(Server { _run: Running(run), _said: said.into_inner(), name })
 }
@@ -185,9 +186,8 @@ fn session() -> Option<Server> {
     let plan = std::env::temp_dir().join(format!("dream-session-{}.conf", std::process::id()));
     std::fs::write(&plan, BUS).unwrap();
     let mut run = Command::new("dbus-daemon").arg("--config-file").arg(&plan).args(["--nofork", "--print-address"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-    let mut said = BufReader::new(run.stdout.take().unwrap());
-    let mut line = String::new();
-    said.read_line(&mut line).unwrap();
+    let said = BufReader::new(run.stdout.take().unwrap());
+    let (line, said) = patient::line(&mut run, said);
     std::fs::remove_file(plan).unwrap();
     Some(Server { _run: Running(run), _said: said.into_inner(), name: line.trim().into() })
 }

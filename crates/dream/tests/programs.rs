@@ -1211,7 +1211,7 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
                 for words in [&[wait, "cores"][..], &[wait, "loop"], &[wait, "cores", "screen"], &[wait, "loop", "screen"]] {
                     let mut run = std::process::Command::new(program).args(words).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
                     let silent = run.stdin.take();
-                    let done = run.wait_with_output().unwrap();
+                    let done = patient::output(run);
                     drop(silent);
                     let said = String::from_utf8_lossy(&done.stdout);
                     assert_eq!((without_sequences(&said).trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
@@ -1250,7 +1250,7 @@ fn a_task_stops_waiting_for_a_pipe_that_was_opened_to_answer_later() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let done = run.wait_with_output().unwrap();
+        let done = patient::output(run);
         drop(silent);
         assert_eq!((String::from_utf8_lossy(&done.stdout).trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
     }
@@ -1266,7 +1266,7 @@ fn a_task_stops_waiting_for_a_pipe_that_was_opened_to_answer_later() {
                 }
                 drop(ours);
             });
-            run.wait_with_output().unwrap()
+            patient::output(run)
         });
         let seen: Vec<String> = String::from_utf8(seen.stdout).unwrap().lines().map(String::from).collect();
         assert!(seen == lines, "{way} {tasks}: {} of {} lines", seen.len(), lines.len());
@@ -1285,7 +1285,7 @@ fn many_reads_of_silent_ends_are_given_up_at_once() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let done = run.wait_with_output().unwrap();
+        let done = patient::output(run);
         assert_eq!((String::from_utf8_lossy(&done.stdout).trim(), done.status.code()), ("12 cut off, in time", Some(0)), "{tasks}\n{}", String::from_utf8_lossy(&done.stderr));
     }
 }
@@ -1300,8 +1300,7 @@ fn a_task_that_writes_to_a_full_end_stops_when_its_time_is_over_and_no_text_is_l
     let program = waits_for_a_silent_end("writes_to_a_full_end");
     for wait in ["out", "shared", "err"] {
         let mut run = Command::new(&program).args([wait, "cores"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let (mut out, mut err) = (run.stdout.take().unwrap(), run.stderr.take().unwrap());
-        let (mut said, full): (Box<dyn Read + Send>, &mut dyn Read) = if wait == "err" { (Box::new(out), &mut err) } else { (Box::new(err), &mut out) };
+        let mut said: Box<dyn Read + Send> = if wait == "err" { Box::new(run.stdout.take().unwrap()) } else { Box::new(run.stderr.take().unwrap()) };
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut word = [0; 5];
@@ -1311,10 +1310,10 @@ fn a_task_that_writes_to_a_full_end_stops_when_its_time_is_over_and_no_text_is_l
         let word = told.recv_timeout(std::time::Duration::from_secs(600));
         if word.is_err() { let _ = run.kill(); }
         assert_eq!(word.as_ref().map(|w| &w[..]), Ok(&b"over\n"[..]), "{wait}");
-        let mut text = String::new();
-        full.read_to_string(&mut text).unwrap();
-        assert!(text.len() == 300_000 && text.bytes().all(|b| b == b'x'), "{wait}: {}", text.len());
-        assert_eq!(run.wait().unwrap().code(), Some(0), "{wait}");
+        let done = patient::output(run);
+        let text = [done.stdout, done.stderr].concat();
+        assert!(text.len() == 300_000 && text.iter().all(|b| *b == b'x'), "{wait}: {}", text.len());
+        assert_eq!(done.status.code(), Some(0), "{wait}");
     }
 }
 
@@ -1344,7 +1343,7 @@ fn a_read_that_was_ended_or_met_another_loses_no_byte() {
                         std::thread::sleep(std::time::Duration::from_millis(3));
                     }
                 });
-                let done = run.wait_with_output().unwrap();
+                let done = patient::output(run);
                 let mut seen: Vec<String> = String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect();
                 if way == "two" {
                     seen.sort_by_key(|l| l.split(' ').next().unwrap().parse::<usize>().unwrap());
@@ -1360,11 +1359,10 @@ fn a_writer_whose_reader_ends_its_reads_goes_on() {
     let program = waits_for_a_silent_end("writes_for_one_who_ends_its_reads");
     for _ in 0..if cfg!(windows) { 5 } else { 1 } {
         let (from, into) = std::io::pipe().unwrap();
-        let mut writer = Command::new(&program).args(["writes", "loop"]).stdout(into).stderr(Stdio::piped()).spawn().unwrap();
+        let writer = Command::new(&program).args(["writes", "loop"]).stdout(into).stderr(Stdio::piped()).spawn().unwrap();
         let done = Command::new(&program).args(["pieces", "loop"]).stdin(from).output().unwrap();
-        let mut told = String::new();
-        writer.stderr.take().unwrap().read_to_string(&mut told).unwrap();
-        let written = writer.wait().unwrap();
+        let written = patient::output(writer);
+        let (told, written) = (String::from_utf8_lossy(&written.stderr), written.status);
         let seen = String::from_utf8(done.stdout).unwrap();
         assert!(seen.lines().eq(numbered_lines().iter()) && done.status.success() && written.success(), "{} lines, {} {written}\n{told}", seen.lines().count(), done.status);
     }

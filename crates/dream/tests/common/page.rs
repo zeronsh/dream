@@ -1,4 +1,7 @@
-use std::io::{BufRead, BufReader};
+#[path = "patient.rs"]
+mod patient;
+
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -36,9 +39,8 @@ pub struct Site {
 impl Site {
     pub fn start(dir: &Path, source: &Path) -> Site {
         let mut server = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "-O", "--target=wasm32-web"]).arg(source).current_dir(dir).stdout(Stdio::piped()).spawn().unwrap();
-        let mut said = String::new();
-        let mut says = BufReader::new(server.stdout.take().unwrap());
-        says.read_line(&mut said).unwrap();
+        let says = BufReader::new(server.stdout.take().unwrap());
+        let (said, says) = patient::line(&mut server, says);
         let address = said.split_whitespace().next().unwrap_or_default().to_owned();
         assert!(address.starts_with("http://localhost:"), "{said}");
         Site { address, server, _says: says }
