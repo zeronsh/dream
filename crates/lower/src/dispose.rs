@@ -17,6 +17,7 @@ const MOST_ONE_BY_ONE: u64 = 16;
 enum Unbound {
     Whole(Place, Lay),
     Rest { list: Bind, named: (usize, usize) },
+    Middle { array: Bind, before: usize, count: u64 },
     Shown { by: LocalId, list: Bind, named: (usize, usize) },
 }
 
@@ -923,6 +924,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let (before, named) = (self.b.size(before as i64), self.b.size((before + after) as i64));
                         self.dispose_between(list, before, named);
                     }
+                    Unbound::Middle { array, before, count } => self.dispose_middle(array, before, count),
                 }
             }
         }
@@ -991,6 +993,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.hand_to(self.cx.lang.vec_drop, args, list.place, list.lay);
     }
+    fn dispose_middle(&mut self, array: Bind, before: usize, count: u64) {
+        let TyKind::Array(of, _) = array.lay.ty.kind() else { return };
+        if count == 0 {
+            return;
+        }
+        let (ptr, _, el) = self.elements(array.place, array.lay);
+        let (first, n) = (self.b.size(before as i64), self.b.size(count as i64));
+        let at = self.elem_addr(ptr, first, el);
+        let at = self.pointer(at);
+        let slice = self.lay(Ty::slice(of));
+        self.hand_to(self.cx.lang.slice_dispose, intern_tys(&[of]), Place::Val(Vals::of(&[at, n])), slice);
+    }
     pub fn tell_ignored_error(&mut self, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
         let mut found = vec![];
         if self.b.dead() {
@@ -999,7 +1013,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.unbound(pat, place, lay, choices, &mut found) && self.names_nothing(pat) {
             found = vec![Unbound::Whole(place, lay)];
         }
-        for l in found.into_iter().map(|x| match x { Unbound::Whole(_, l) | Unbound::Rest { list: Bind { lay: l, .. }, .. } | Unbound::Shown { list: Bind { lay: l, .. }, .. } => l }) {
+        for l in found.into_iter().map(|x| match x { Unbound::Whole(_, l) | Unbound::Middle { array: Bind { lay: l, .. }, .. } | Unbound::Rest { list: Bind { lay: l, .. }, .. } | Unbound::Shown { list: Bind { lay: l, .. }, .. } => l }) {
             self.tell_kept(self.body().pats[pat].span, "an error that is ignored here", l.ty);
         }
     }
@@ -1037,8 +1051,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     found.push(self.rest_shown(rest).map_or(Unbound::Rest { list, named }, |by| Unbound::Shown { by, list, named }));
                     return true;
                 }
-                let Kind::Array { count: count @ ..=MOST_ONE_BY_ONE, .. } = l.kind else { return false };
+                let Kind::Array { count, .. } = l.kind else { return false };
                 let (before, after) = (&b.pat_lists[before], &b.pat_lists[after]);
+                if count > MOST_ONE_BY_ONE && !matches!(p, Place::Mem(_)) {
+                    return false;
+                }
+                if count > MOST_ONE_BY_ONE {
+                    let last = count - after.len() as u64;
+                    let places = (0..before.len() as u64).chain(last..count);
+                    for (s, i) in before.iter().chain(after).zip(places) {
+                        let (q, ql) = self.apply(p, l, Step::Elem(i as u32));
+                        if !self.unbound(*s, q, ql, choices, found) {
+                            return false;
+                        }
+                    }
+                    found.push(Unbound::Middle { array: Bind { place: p, lay: l }, before: before.len(), count: last - before.len() as u64 });
+                    return true;
+                }
                 for i in 0..count as usize {
                     let named = before.get(i).or_else(|| after.get((i + after.len()).checked_sub(count as usize)?)).copied();
                     inner.push((named, self.apply(p, l, Step::Elem(i as u32))));
