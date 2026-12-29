@@ -1,0 +1,53 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{lasting, ready}
+
+struct Shown<T> {
+    at: ptr<T>
+    invariant lasting(at, 1) && ready(at, 1)
+}
+
+impl<T> Copy for Shown<T> {}
+
+fn shown<T>(move value: T) -> Shown<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Shown { at }
+}
+
+impl<T> Shown<T> {
+    fn here(self) -> view T from self { self.at.peek() }
+    fn put(self, move value: T) { self.at.store(move value) }
+}
+
+struct Room { one: Shown<str> }
+
+fn run<R>(f: fn() -> R) -> R { f() }
+
+fn made(f: move fn() -> Shown<str>) -> Shown<str> { f() }
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len - args.len
+    let h = shown("before")
+    run(|| h).put("a text number {1 + n}")
+    let after = "another {n}"
+    Out.println("{h.here()}, {after.len}")
+    run(|| run(|| h)).put("a text number {2 + n}")
+    let after = "another {n}"
+    Out.println("{h.here()}, {after.len}")
+    made(move || h).put("a text number {3 + n}")
+    let after = "another {n}"
+    Out.println("{h.here()}, {after.len}")
+    run(|| Some(h)).unwrap().put("a text number {4 + n}")
+    let after = "another {n}"
+    Out.println("{h.here()}, {after.len}")
+    let room = Room { one: h }
+    run(|| room.one).put("a text number {5 + n}")
+    let after = "another {n}"
+    Out.println("{h.here()}, {after.len}")
+}
