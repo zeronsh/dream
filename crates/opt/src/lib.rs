@@ -18,6 +18,7 @@ mod entries;
 pub mod facts;
 pub mod fan;
 pub mod fields;
+pub mod filled;
 pub mod fold;
 mod grown;
 pub mod guards;
@@ -87,6 +88,7 @@ pub struct Opts<'a> {
     pub validate: Option<&'a Validator<'a>>,
     pub validate_whole: Option<&'a WholeValidator<'a>>,
     pub check_laws: bool,
+    pub noise: bool,
     pub traps_return: bool,
     pub bodies: Option<&'a dyn stored::Bodies>,
 }
@@ -95,19 +97,20 @@ pub use dream_base::crash::checks_itself;
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, validate_whole: None, check_laws: false, traps_return: false, bodies: None }
+        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, validate_whole: None, check_laws: false, noise: false, traps_return: false, bodies: None }
     }
 }
 
 impl Opts<'_> {
     pub fn are_plain(&self) -> bool {
-        self.level == Opts::default().level && self.print_after.is_none() && self.skip.is_empty() && self.validate.is_none() && self.validate_whole.is_none() && !self.time
+        self.level == Opts::default().level && self.print_after.is_none() && self.skip.is_empty() && self.validate.is_none() && self.validate_whole.is_none() && !self.time && !self.noise
     }
     pub fn from_env() -> Self {
         let var = |n: &str| std::env::var(n).ok().filter(|s| !s.is_empty());
         let mut o = Opts { print_after: var("DREAM_PRINT_AFTER"), print_func: var("DREAM_PRINT_FUNC"), ..Opts::default() };
         o.skip = var("DREAM_SKIP_PASS").map_or(vec![], |s| s.split(',').map(str::to_owned).collect());
         o.time = var("DREAM_TIME_PASSES").is_some();
+        o.noise = var("DREAM_NOISE").is_some();
         o.level = var("DREAM_OPT_LEVEL").and_then(|l| l.parse().ok()).unwrap_or(o.level);
         o.verify = checks_itself();
         o.cpu = var("DREAM_CPU").and_then(|n| Cpu::named(&n)).unwrap_or(o.cpu);
@@ -149,5 +152,8 @@ pub fn optimize_and_keep(m: &mut Module, opts: &Opts, keep: bool) -> (Stats, Opt
     }
     say_for_size(m, opts);
     let kept = if opts.level > 0 { kept::run(m, opts, &mut stats.timing, keep && opts.are_plain()) } else { None };
+    if opts.noise {
+        m.bodies.iter_mut().flatten().for_each(filled::fill_with_noise);
+    }
     (stats, kept)
 }

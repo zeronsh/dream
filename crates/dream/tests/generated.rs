@@ -204,7 +204,9 @@ fn agrees(name: &str, seed: usize, words: &[usize]) {
     let mut python = python();
     python.arg(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz")).join(name).with_extension("py")).args(words.iter().map(usize::to_string));
     python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
-    let done = run(python, &format!("a program differs from its model: {name}.py {words:?}, again with DREAM_FUZZ_FROM={seed}"));
+    let noise = if seed % 2 == 1 { "1" } else { "" };
+    python.env("DREAM_NOISE", noise);
+    let done = run(python, &format!("a program differs from its model: {name}.py {words:?}, again with DREAM_FUZZ_FROM={seed} DREAM_NOISE={noise}"));
     let said = String::from_utf8(done.stdout).unwrap();
     let counts = said.lines().next().unwrap_or_default().replace(['{', '}', '(', ')', '\'', ':', ',', ';'], " ");
     let words: Vec<&str> = counts.split_whitespace().collect();

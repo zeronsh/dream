@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-const ASKED_OF_THE_SYSTEM: [&str; 13] = ["DREAM_STD", "DREAM_SHADERS", "DREAM_BREAK", "DREAM_PACKAGES", "DREAM_SEARCH_PROOFS", "DREAM_SKIP_PASS", "DREAM_OPT_LEVEL", "DREAM_CPU", "DREAM_VERIFY", "DREAM_PRINT_AFTER", "DREAM_PRINT_FUNC", "DREAM_TIME_PASSES", "SDKROOT"];
+const ASKED_OF_THE_SYSTEM: [&str; 14] = ["DREAM_STD", "DREAM_SHADERS", "DREAM_BREAK", "DREAM_PACKAGES", "DREAM_SEARCH_PROOFS", "DREAM_SKIP_PASS", "DREAM_OPT_LEVEL", "DREAM_CPU", "DREAM_VERIFY", "DREAM_NOISE", "DREAM_PRINT_AFTER", "DREAM_PRINT_FUNC", "DREAM_TIME_PASSES", "SDKROOT"];
 
 pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     key_from(o, &dream_base::located::project()?, root, output)

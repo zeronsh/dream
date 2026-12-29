@@ -47,7 +47,7 @@ def ways():
             found += [([m, f"--target={machine}-linux"], (f"qemu-{machine}",)) for m in ("-O", "--small", "--debug")]
     if shutil.which("node"):
         found += [([m, "--target=wasm32-wasi"], ("node", "--no-warnings", str(HERE / "wasi.mjs"))) for m in ("-O", "--small", "--debug")]
-    return found + [([m, "BREAK"], ()) for m in ("-O", "--small")]
+    return found + [([m, what], ()) for what in ("BREAK", "NOISE") for m in ("-O", "--small")]
 
 
 def mix(h, x):
@@ -478,6 +478,8 @@ def judged(p, folder, mode, runner, broken):
     if "BREAK" in mode:
         env.pop("DREAM_VERIFY")
         mode, env["DREAM_BREAK"] = mode[:1], f"middle:p.{broken}"
+    if "NOISE" in mode:
+        mode, env["DREAM_NOISE"] = mode[:1], "1"
     if "--interp" in mode:
         ran = subprocess.run([DREAM, "run", "--no-cache", *mode, source], cwd=folder, env=env, capture_output=True, text=True, errors="replace", timeout=200)
     else:

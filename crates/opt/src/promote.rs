@@ -885,6 +885,13 @@ impl Renamer<'_> {
             _ => vec![],
         }
     }
+    fn cell_of(&self, p: Value, off: i64, len: u32) -> Option<(Cell, u32)> {
+        let cells = self.cells(p, off, len);
+        let c = *cells.first()?;
+        let lo = (self.offset(p) as i64 + off) as u32;
+        assert!(cells.len() == 1 && c.lo <= lo && lo + len <= c.hi, "{len} bytes at {lo} lie in more than one part of a slot");
+        Some((c, lo))
+    }
     fn offset(&self, p: Value) -> u32 {
         match self.origin.get(p.0 as usize) {
             Some(Origin::At(_, o)) => *o as u32,
@@ -906,8 +913,7 @@ impl Renamer<'_> {
             let node = self.e.f.insts[i];
             match node.op {
                 Inst::Load(ty, p, off, _) => {
-                    if let [c] = self.cells(p, off as i64, ty.bytes())[..] {
-                        let at = (self.offset(p) as i64 + off as i64) as u32;
+                    if let Some((c, at)) = self.cell_of(p, off as i64, ty.bytes()) {
                         let v = self.read(c, at, ty);
                         self.replace(node.first, v);
                         continue;
@@ -915,8 +921,7 @@ impl Renamer<'_> {
                 }
                 Inst::Store(v, p, off, _) => {
                     let ty = self.e.f.ty(v);
-                    if let [c] = self.cells(p, off as i64, ty.bytes())[..] {
-                        let at = (self.offset(p) as i64 + off as i64) as u32;
+                    if let Some((c, at)) = self.cell_of(p, off as i64, ty.bytes()) {
                         self.write(c, at, v);
                         continue;
                     }

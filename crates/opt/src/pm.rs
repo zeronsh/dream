@@ -1,6 +1,7 @@
 
 use crate::Opts;
 use crate::blocks::Shared;
+use crate::filled::Filled;
 use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
@@ -139,6 +140,7 @@ pub struct Body<'a> {
     pub lawful: bool,
     pub quick_ways: bool,
     an: Analyses,
+    filled: Option<Filled>,
     epoch: u32,
     ran: Vec<(&'static str, u32)>,
     timing: Timing,
@@ -149,7 +151,7 @@ impl<'a> Body<'a> {
         self.cx.opts.small || self.f.attrs.is_small()
     }
     pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
-        Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
+        Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), filled: None, epoch: 0, ran: vec![], timing: Timing::default() }
     }
 
     pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {
@@ -195,6 +197,9 @@ impl<'a> Body<'a> {
     }
 
     pub fn invalidate(&mut self, c: Change) {
+        if c != Change::None {
+            self.filled = None;
+        }
         if c >= Change::Insts {
             self.epoch += 1;
         }
@@ -248,6 +253,7 @@ impl<'a> Body<'a> {
             return false;
         }
         let before = opts.validate.map(|_| self.f.clone());
+        let filled = opts.verify.then(|| self.filled.take().unwrap_or_else(|| Filled::of(&self.f)));
         let start = opts.time.then(|| (Instant::now(), self.f.live_insts()));
         let ch = (p.run)(self);
         if let Some((t, n)) = start {
@@ -262,12 +268,14 @@ impl<'a> Body<'a> {
             None => self.ran.push((p.name, self.epoch)),
         }
         if ch != Change::None {
-            self.report(p.name, before);
+            self.report(p.name, before, filled);
+        } else {
+            self.filled = filled;
         }
         ch != Change::None
     }
 
-    fn report(&mut self, pass: &str, before: Option<Function>) {
+    fn report(&mut self, pass: &str, before: Option<Function>, filled: Option<Filled>) {
         let opts = self.cx.opts;
         let name = || &self.cx.m.decls[self.id].name;
         let text = |f: &Function| print::function(Some(self.cx.m), name(), f);
@@ -280,6 +288,13 @@ impl<'a> Body<'a> {
             if let Err(e) = verify::function(self.cx.m, &self.f) {
                 panic!("pass `{pass}` broke @{}: {e}\n{}", name(), text(&self.f));
             }
+        }
+        if let Some(b) = filled {
+            let now = Filled::of(&self.f);
+            if let Some((s, at)) = b.is_lost_in(&now) {
+                panic!("pass `{pass}` broke @{}: byte {at} of {s} is still read and no longer written\n{}", name(), text(&self.f));
+            }
+            self.filled = Some(now);
         }
         if let (Some(v), Some(b)) = (opts.validate, before) {
             if let Err(e) = v(self.cx.reference.unwrap_or(self.cx.m), self.id, pass, &b, &self.f) {
