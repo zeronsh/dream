@@ -1,0 +1,43 @@
+use std.alloc.SharedArena
+
+@noinline
+fn gathered(move it: Iter<u64>) -> Vec<u64>
+    needs Alloc
+{
+    it.collect()
+}
+
+@noinline
+fn thrice(move list: Vec<u64>) -> Vec<u64>
+    needs Alloc
+{
+    list.into_iter().map(|x| x *% 3).collect()
+}
+
+@noinline
+fn turn(n: usize, form: str) -> u64
+    needs Alloc
+{
+    var xs: Vec<u64> = []
+    for i in 0..n { xs.push(i as u64) }
+    let ys: Vec<u64> = match form {
+        "collected" => xs.into_iter().collect()
+        "mapped" => xs.into_iter().map(|x| x *% 3).collect()
+        "filtered" => xs.into_iter().filter(|x| x % 3 != 1).collect()
+        "handed_on" => gathered(xs.into_iter())
+        "in_a_function" => thrice(move xs)
+        _ => panic("no such form")
+    }
+    var sum = 0u64
+    for y in ys { sum +%= y }
+    sum
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    var sum = 0u64
+    for i in 0..50000usize { sum +%= turn(100 + i % 100, args[1]) }
+    Out.println("{sum}")
+}

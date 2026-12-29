@@ -939,9 +939,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn spent_buffer(&mut self, mut p: Place, mut il: Lay, item: Lay) -> Option<(Value, Value)> {
-        if item.zero() || !self.current_alloc().is_some_and(|record| self.cx.is_own_arena(record)) {
+        if item.zero() || !self.current_alloc().is_some_and(|record| self.cx.is_arena(record)) {
             return None;
         }
+        let mut made_by = None;
         loop {
             let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
             if def != self.cx.lang.vec_into_iter && !self.cx.face(def).thins {
@@ -949,10 +950,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             (p, il) = match p {
                 Place::Known(k) => {
-                    let Known::Iter { params, ours, lent, .. } = &self.known[k as usize] else { return None };
+                    let Known::Iter { params, ours, lent, arena, .. } = &self.known[k as usize] else { return None };
                     if ours.is_some() || lent.is_some() {
                         return None;
                     }
+                    made_by = *arena;
                     (params[0].0.place, params[0].0.lay)
                 }
                 _ => {
@@ -970,6 +972,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.cx.opts.contracts {
                     let fits = self.b.cmp(Cc::Ule, v[1], v[2]);
                     self.claimed(fits);
+                }
+                let here = self.env_find(self.cx.alloc_service());
+                if made_by.is_some_and(|by| by.ty == here.ty && by.addr == here.addr) {
+                    return (v[0], v[2]);
                 }
                 let (none, zero) = (self.dangling(item), self.b.size(0));
                 let is_ours = self.has_made(v[0], v[2], item);

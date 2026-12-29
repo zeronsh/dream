@@ -13,6 +13,7 @@ pub const MADE_WITH_THIS_ALLOC: Ty = Ty::NEVER;
 pub enum Lends {
     Nothing,
     Near,
+    Made,
     Here,
     Of(u32),
     Behind(Option<u32>),
@@ -265,6 +266,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.cx.takes_single_values_back(node.ty).then_some(node)
     }
     pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> Lends {
+        let lends = self.lends_what_takes_back(call, def, args);
+        if lends == Lends::Nothing && def == self.cx.lang.vec_into_iter && self.is_made_by_this_arena(call) { Lends::Made } else { lends }
+    }
+    fn is_made_by_this_arena(&self, call: ExprId) -> bool {
+        let ExprKind::Call { args: given, .. } = self.kind(call) else { return false };
+        self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
+            && !self.body().args[given].iter().any(|a| self.is_seen_by_a_pointer(a.value))
+            && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call))
+    }
+    fn lends_what_takes_back(&mut self, call: ExprId, def: DefId, args: Tys) -> Lends {
         let ExprKind::Call { args: given, .. } = self.kind(call) else { return Lends::Nothing };
         if self.cx.is_taken_behind(def, args) {
             let node = self.lends_to_a_kept_closure(call);

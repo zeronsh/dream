@@ -23,8 +23,9 @@ AT_ONCE = 16
 PRELUDE = """@trusted
 
 use std.alloc.{Arena, Heap, SharedArena, SharedHeap}
-use std.intrinsics.int_to_ptr
+use std.intrinsics.{int_to_ptr, slice_ptr}
 use std.mem.swap
+use std.thread.threads
 
 struct Exact { from: usize, at: usize, to: usize }
 
@@ -82,6 +83,39 @@ fn through<T>(move a: Vec<T>) -> Vec<T>
 {
     a.into_iter().collect()
 }
+
+@noinline
+fn far_through<T>(move a: Vec<T>) -> Vec<T>
+    needs Alloc
+{
+    let it = a.into_iter()
+    it.collect()
+}
+
+fn one_or_other<T>(move a: Vec<T>, n: usize) -> Vec<T>
+    needs Alloc
+{
+    var o: Vec<T> = []
+    if n < 1000000 { o = move a }
+    o.into_iter().collect()
+}
+
+@noinline
+fn gathered<T>(move it: Iter<T>) -> Vec<T>
+    needs Alloc
+{
+    it.collect()
+}
+
+struct Kept<T> { a: Vec<T>, n: usize }
+
+impl<T> Kept<T> {
+    fn out(move self) -> Vec<T>
+        needs Alloc
+    {
+        self.a.into_iter().collect()
+    }
+}
 """
 
 ALLOCS = {
@@ -110,6 +144,22 @@ WAYS = {
     "copied": ("", "a.to_vec()"),
     "cloned": ("", "a.clone()"),
     "moved": ("", "move a"),
+    "in a far function": ("", "far_through(move a)"),
+    "one or the other": ("", "one_or_other(move a, COUNT)"),
+    "an iterator handed on": ("let it = a.into_iter()", "gathered(it)"),
+    "an iterator made there": ("", "gathered(a.into_iter())"),
+    "from a field": ("let kept = Kept { a: move a, n: 1 }", "kept.a.into_iter().collect()"),
+    "by a method": ("let kept = Kept { a: move a, n: 1 }", "kept.out()"),
+    "from an option": ("var kept = Some(move a)", "{ let Some(o) = kept.take() else { panic(\"none\") }; o.into_iter().collect() }"),
+    "matched": ("let kept = Some(move a)", "match move kept { Some(o) => o.into_iter().collect(), None => [] }"),
+    "from a list": ("var kept: Vec<Vec<TYPE>> = [move a]", "{ let o = kept.pop() else { panic(\"none\") }; o.into_iter().collect() }"),
+    "filled elsewhere": ("var o: Vec<TYPE> = []\n    { o = move a }", "o.into_iter().collect()"),
+    "in a turn": ("var kept: Vec<Vec<TYPE>> = [move a]", "{ var y: Vec<TYPE> = []; while kept.pop() is Some(o) { y = o.into_iter().collect() }; move y }"),
+    "in a closure": ("", "{ let f = move || a.into_iter().collect(); f() }"),
+    "by a closure": ("", "{ let f = |move o: Vec<TYPE>| o.into_iter().collect(); f(move a) }"),
+    "by a closure above": ("let f = |move o: Vec<TYPE>| -> Vec<TYPE> { o.into_iter().collect() }", "f(move a)"),
+    "of two": ("var o: Vec<TYPE> = Vec.with_capacity(COUNT)\n    for k in 0..COUNT { o.push(MADE(k)) }", "{ let s = if o.len > 1000000 { move o } else { move a }; s.into_iter().collect() }"),
+    "a thread between": ("let it = a.into_iter()\n    threads(|mut t| { for i in 0..2usize { t.start(|| { for e in 0..9usize { var z: Vec<TYPE> = Vec.with_capacity(COUNT); for k in 0..COUNT { z.push(MADE(k + e)) } } }) } })", "it.collect()"),
     "in a box": ("let kept = Box.new(move a)", "kept.iter().map(|v| ITEM).collect()"),
     "swapped": ("var o: Vec<TYPE> = []\n    swap(mut o, mut a)", "o.into_iter().collect()"),
     "one by one": ("", "{ var o: Vec<TYPE> = []; for v in a.into_iter() { o.push(move v) }; move o }"),
@@ -126,7 +176,7 @@ SIZES = (1, 3, 5, 17, 100, 701, 5000, 9000)
 
 
 def cases():
-    return (c for c in itertools.product(ALLOCS, ALLOCS, TYPES, WAYS, USES, SIZES) if c[2] != "texts" or c[5] < 1000)
+    return (c for c in itertools.product(ALLOCS, [*ALLOCS, "the same"], TYPES, WAYS, USES, SIZES) if c[2] != "texts" or c[5] < 1000)
 
 
 def body(i, case):
@@ -139,21 +189,25 @@ def body(i, case):
         return text.replace("ITEM", "v.to_string()" if kind == "texts" else "v").replace("VALUE", value.format(v="v")).replace("TYPE", ty).replace("COUNT", f"{size}usize")
 
     more = said(USES[use])
+    provided = f"provide Alloc = {ALLOCS[inner].replace('ROOM_HERE', 'second')}" if inner in ALLOCS else ""
+    same = "wrong += (slice_ptr(x[..]).address() == was) as usize" if inner in ALLOCS and way not in ("moved", "by a closure above") else "_ = was"
     return f"""
 fn c{i}(second: ptr<u8>) -> usize
-    needs Alloc
+    needs {"shared " if "thread" in way else ""}Alloc
 {{
     var a: Vec<{ty}> = Vec.with_capacity({size})
     var b: Vec<{ty}> = Vec.with_capacity({size})
     for k in 0..{size}usize {{ a.push({made.format(k="k")}) }}
     for k in 0..{size}usize {{ b.push({made.format(k="k + 3")}) }}
+    let was = slice_ptr(a[..]).address()
     {said(before)}
     var wrong = 0usize
     {{
-        provide Alloc = {ALLOCS[inner].replace('ROOM_HERE', 'second')}
+        {provided}
         var x: Vec<{ty}> = {said(take)}
         {more}
         wrong += (x.len < {size}) as usize
+        {same}
         for (k, v) in x.iter().enumerate() {{ if k < {size} {{ wrong += ({value.format(v="v")} != k % 200) as usize }} }}
     }}
     for (k, v) in b.iter().enumerate() {{ wrong += ({value.format(v="v")} != (k + 3) % 200) as usize }}
@@ -210,7 +264,10 @@ def look_at(name, chosen):
         chosen = [c for i, c in enumerate(chosen) if i not in wrong]
         return found + (look_at(name, chosen) if chosen else [])
     bad, kept = {}, set()
+    runs_threads = any("thread" in case[3] for case in chosen)
     for mode in MODES:
+        if runs_threads and "--interp" in mode:
+            continue
         command, engine = mode.split()
         code, said = dream(command, engine, "--accept-assume", str(path))
         if command == "run":
@@ -244,7 +301,8 @@ def main():
     every = [c for c in every if all(x in " | ".join(map(str, c)) for x in only.split(";"))]
     chosen = [c for i, c in enumerate(every[:COUNT] if COUNT else every) if i % OF == PART]
     KEEP.mkdir(parents=True, exist_ok=True)
-    groups = [chosen[i:i + AT_ONCE] for i in range(0, len(chosen), AT_ONCE)]
+    apart = [[c for c in chosen if ("thread" in c[3]) == is_apart] for is_apart in (False, True)]
+    groups = [part[i:i + AT_ONCE] for part in apart for i in range(0, len(part), AT_ONCE)]
     count, about, texts = collections.Counter(), collections.Counter(), {}
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         for w in [pool.submit(look_at, f"{PART}_{i}", g) for i, g in enumerate(groups)]:
@@ -252,14 +310,14 @@ def main():
                 count[kind] += 1
                 if kind in ("WRONG", "BROKEN"):
                     print(kind, " | ".join(map(str, case)), said if count[kind] < 20 else "", flush=True)
-                if kind == "REFUSED":
-                    about[case[3], case[4]] += 1
-                    texts.setdefault((case[3], case[4]), said)
+                about[case[3], "the same" if case[1] == "the same" else "another", kind] += 1
+                texts.setdefault((case[3], case[1] == "the same"), said)
     print(len(every), "programs,", len(chosen), "looked at:", dict(count))
     if os.environ.get("SHOW"):
-        print("refused", about.most_common())
+        for (way, of, kind), n in sorted(about.items()):
+            print(f"{way:24} {of:9} {kind:8} {n}")
         for key, said in texts.items():
-            print(key, "\n".join(l for l in said.split("\n") if l.startswith("error"))[:400])
+            print(key, said[:600])
     sys.exit(bool(count["WRONG"] or count["BROKEN"] or not count["RIGHT"]))
 
 

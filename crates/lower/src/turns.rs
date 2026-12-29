@@ -1258,7 +1258,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut ops = vec![Operand { mode: Mode::Read, ..self.arena_operand() }];
         ops.extend([at, bytes].map(|v| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read }));
         let (apart, is) = (std::mem::take(&mut self.apart), self.lay(Ty::BOOL));
-        let made = self.call_def(self.cx.lang.arena_has_made, &[], ops, is, None, out);
+        let is_own = self.current_alloc().is_some_and(|record| self.cx.is_own_arena(record));
+        let asked = if is_own { self.cx.lang.arena_has_made } else { self.cx.lang.shared_arena_has_made };
+        let made = self.call_def(asked, &[], ops, is, None, out);
         self.apart = apart;
         self.read(made, is)[0]
     }

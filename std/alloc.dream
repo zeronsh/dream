@@ -2817,6 +2817,24 @@ fn end_long_turn(turn: ptr<u32>)
 @noinline
 fn steady_now() -> u64 { sys.nanos_by_the_kernel() }
 
+fn lies_in(first: Chunk, at: usize) -> bool {
+    var chunk = first
+    while chunk.at != 0 {
+        if at -% chunk.at < chunk.bytes() { return true }
+        chunk = chunk.next()
+    }
+    false
+}
+
+fn is_one_of(first: Large, at: usize) -> bool {
+    var chunk = first
+    while chunk.at != 0 {
+        if at -% chunk.at < chunk.bytes() { return true }
+        chunk = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
+    }
+    false
+}
+
 impl SharedArena {
     pub fn new() -> SharedArena {
         let made = SharedArena {}
@@ -2843,6 +2861,29 @@ impl SharedArena {
     fn me(self) -> usize {
         let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
         if worker != 0 { worker } else { thread_ptr().address() }
+    }
+
+    @lang("SharedArena.has_made")
+    @internal
+    @noinline
+    pub fn has_made(self, at: usize, size: usize) -> bool {
+        self.stands()
+        if size == 0 { return false }
+        let me = self.me()
+        let slot = self.likely_slot(me)
+        if size < DEDICATED && atomic_load(addr_of(slot.place().owner)) == me {
+            let end = at +% shared_room(size, 8)
+            if end == slot.peek().even.from || end == slot.peek().small.from { return true }
+        }
+        let turn = addr_of(self.table.place().turn)
+        take_long_turn(turn)
+        let is_ours = if size < DEDICATED {
+            lies_in(self.table.peek().first, at)
+        } else {
+            is_one_of(self.table.peek().long, at)
+        }
+        end_long_turn(turn)
+        is_ours
     }
 
     @inline
@@ -8230,6 +8271,41 @@ test "blocks that grew in one place are found again in the next round" {
     }
     assert (bytes_of_chunks(arena) == first)
     arena.release()
+}
+
+test "a shared arena knows its own blocks, whoever made them, and no others" {
+    var (arena, other) = (SharedArena.new(), SharedArena.new())
+    let numbers = (0..4usize).iter().collect()
+    var heap = Heap {}
+    let elsewhere = heap.alloc(1000, 8)
+    let sizes = [8usize, 24, 100, 1000, 1600, 5000, 60000, DEDICATED - 1, DEDICATED, DEDICATED * 3]
+    let made = {
+        provide Alloc = SharedArena.new()
+        let made = numbers.par_map(|n| {
+            var all: Vec<(usize, usize, usize)> = []
+            for i in 0..200usize {
+                let size = sizes[(i + n) % sizes.len]
+                all.push((arena.alloc(size, 8).address(), other.alloc(size, 8).address(), size))
+            }
+            var wrong = 0usize
+            for (ours, theirs, size) in all[..] {
+                if !arena.has_made(ours, size) || arena.has_made(theirs, size) { wrong += 1 }
+                if other.has_made(ours, size) || !other.has_made(theirs, size) { wrong += 1 }
+            }
+            (all[0].0, all[0].2, wrong)
+        })
+        var wrong = 0usize
+        for (at, size, missed) in made {
+            wrong += missed
+            if !arena.has_made(at, size) || other.has_made(at, size) { wrong += 1 }
+        }
+        wrong
+    }
+    expect made == 0
+    expect !arena.has_made(elsewhere.address(), 1000) && !arena.has_made(8, 0)
+    heap.free(elsewhere, 1000, 8)
+    arena.release()
+    other.release()
 }
 
 test "a shared arena uses again what died, whoever freed it" {

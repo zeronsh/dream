@@ -62,6 +62,18 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
 }
 
 #[test]
+fn a_list_collected_below_a_shared_arena_lies_where_the_one_it_came_from_lay() {
+    let forms = [("collected", "575850000"), ("mapped", "1727550000"), ("filtered", "383922000"), ("handed_on", "575850000"), ("in_a_function", "1727550000")];
+    for mode in ["--debug", "--release"] {
+        let program = built("collected_below_a_shared_arena", mode);
+        par_for(forms.len(), 1, |i| {
+            let ran = ran_in(8 << 20, &program, &[forms[i].0]);
+            assert!(ran.status.success() && ran.stdout == format!("{}\n", forms[i].1).as_bytes(), "{mode} {}: {} {}{}", forms[i].0, ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        });
+    }
+}
+
+#[test]
 fn an_error_that_is_caught_and_a_list_that_is_replaced_go_back() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dies_in_a_call.dream")).unwrap();
     let main = "    needs Out, Alloc\n{\n    let turns";

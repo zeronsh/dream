@@ -312,7 +312,7 @@ fn part_of_a_table(script: &str, parts: usize) {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_alloc_takes_over_only_memory_that_it_made() {
-    part_of_a_table("taken_over", 560);
+    part_of_a_table("taken_over", 1500);
 }
 
 #[cfg(target_os = "linux")]
