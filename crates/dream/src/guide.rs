@@ -223,7 +223,7 @@ A test may have parameters: `test \"name\"(xs: [u8], n: u32) requires n > 0 { ..
 reach and by what is compared, for 10 seconds each (`--fuzz=60`). What fails is made small and shown as a line `@case(..)`: put it above the test and it is tried every time. Types of your own need
 `@derive(Sample)`. What was found stays in `.dream/fuzz`, `--replay=FILE` runs one of them. Write down what must hold for all inputs: that a way back gives the same, that a simple version agrees, that nothing panics.
 `every_order` runs a test in every order that threads, tasks and the memory of ARM allow, and says how many there are; `dream test --orders FILE` goes through them all, plain `dream test`
-through a part. Keep such a test small: two or three threads, a few steps.
+runs it once, in the order that comes. Keep such a test small: two or three threads, a few steps.
 In `sim.each_seed` (`dream guide durable`) `--fuzz` looks for rare states of a whole system; `sim.saw(who, doing, [numbers])` says which state a node is in, so that new ones are looked for.
 `dream test --coverage FILE` shows lines and branches that no test reaches, and which conditions are proven, tested or only assumed. All of these have `--diagnostics=json`.", [
         ("@case([7, 7, 7, 9])", "tried every time, before the made up values"),
@@ -278,7 +278,10 @@ check bounds, lifetime, initialization and alignment while the program runs, als
 by `dream test` without `-O` on Linux and by `--interp` on every system, so a late use of it shows; elsewhere `dream test` does not do that. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
 memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it, and `@exclusive` says that it changes only through `mut`, as a `Vec` does, so that it may keep what a `Ref` may not. Use `std.refs` first: it is as fast and needs none of this.
 A value that ends by itself, also one from `load`, gives its memory back to the `Alloc` it came from. `dispose(x)` of std.intrinsics ends one by hand and gives it to the `Alloc` in sight: nobody checks
-that it came from there, that is a promise of your module. So let values end by themselves where you can.", [
+that it came from there, that is a promise of your module. So let values end by themselves where you can.
+An `Alloc` of your own (`impl Alloc for X`) is watched where a build has no `-O`: a block that is too small, handed out twice, not aligned, not carried over by `grow` or not zero after `alloc_zeroed` stops the program where the block is handed out, grown or given back.
+What nobody sees, so that it is only your promise: that a method which frees takes `move self`, since views from `x.view()` may outlive a `fn end(self)` (a build without `-O` notices it when your module uses such a view); that nothing is written through one pointer while a view
+made from another one, or by a method, still shows the place; that what is marked `@shared` is guarded: only a test in `every_order` under `dream test --orders` finds two threads that nothing orders; and that a declaration of C or an `asm` function is right.", [
         ("@trusted", "alone on the first line"),
         ("invariant owned(", "true whenever others see a Stack"),
         (".store(value)", "follows from `len < room` and the invariant"),
