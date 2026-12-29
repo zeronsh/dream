@@ -30,6 +30,7 @@ NOT_ASKED = {
     "needs the whole machine": ["connections", "crowded"],
 }
 LONGEST = 10
+MOST_OF_ONE = 1000
 MOST_WRITTEN = 128 << 20
 MOST_MEMORY = 3 << 30
 MOST_FOR_CORES = 8 << 30
@@ -761,44 +762,58 @@ def asked_with(name, text, compiler, seed, seconds):
     return [seed, seconds, 2]
 
 
-def programs_of_generators(tag, old, folder, seed, seconds=45):
-    into = folder / "tests/run"
+def programs_of_generators(tag, new, into, seed, seconds=45):
     tools = pathlib.Path(__file__).resolve().parent
     known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     why = {name: reason for reason, names in NOT_ASKED.items() for name in names}
     every = [p.stem for p in sorted(tools.glob("*.py"))]
-    names = [n for n in every if n not in why and f"{n}.py" in known]
-    left = {reason: [n for n in every if why.get(n) == reason] for reason in NOT_ASKED} | {f"not there in {tag} yet": [n for n in every if n not in why and f"{n}.py" not in known]}
+    names = [n for n in every if n not in why]
+    left = {reason: [n for n in every if why.get(n) == reason] for reason in NOT_ASKED}
+    print(f"generators that {tag} did not have, their programs come first: {' '.join(n for n in names if f'{n}.py' not in known)}", flush=True)
 
     def one(name):
         with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
             count = pathlib.Path(keep) / "taken"
             wrapper = pathlib.Path(keep) / "takes.sh"
-            wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null && echo >> "{count}";; esac; done\nexec "{old}" "$@"\n')
+            wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_{'' if f'{name}.py' in known else '0_'}{name}_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null && echo >> "{count}";; esac; done\nexec "{new}" "$@"\n')
             wrapper.chmod(0o755)
             kept = pathlib.Path(keep) / "kept"
             kept.mkdir()
             env = {**os.environ, "DREAM": str(wrapper), "DREAM_FOR_WASM": str(wrapper), "DREAM_FUZZ_KEEP": str(kept), "JOBS": "2", "TMPDIR": keep} | ({"KEPT_IN": keep} if name == "kept_callbacks" else {})
             asked = [str(a) for a in asked_with(name, (tools / f"{name}.py").read_text(), str(wrapper), seed, 12)]
             p = subprocess.Popen([sys.executable, str(tools / f"{name}.py"), *asked], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            try:
-                p.wait(seconds)
-            except subprocess.TimeoutExpired:
+            ends = time.time() + seconds
+            taken = lambda: count.stat().st_size if count.exists() else 0
+            while p.poll() is None and time.time() < ends and taken() < MOST_OF_ONE:
+                time.sleep(0.2)
+            if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
-            return name if not count.exists() else None
+            return None if taken() else name
 
     with cf.ThreadPoolExecutor(max(1, JOBS // 2)) as pool:
         left["GAVE NO PROGRAM"] = [n for n in pool.map(one, names) if n]
     for reason, which in left.items():
         if which:
             print(f"generators not used, {reason}: {' '.join(which)}", flush=True)
-    return len(list(into.glob("zg_*.dream")))
+
+
+def one_of_each(made):
+    of = collections.defaultdict(list)
+    for s in made:
+        of[s.rsplit("_", 1)[0]].append(s)
+    longest = max((len(all) for all in of.values()), default=0)
+    return [all[k] for k in range(longest) for all in of.values() if k < len(all)]
+
+
+def made_by(name):
+    return re.sub(r"_\d+\.dream$", "", name.rsplit("/", 1)[1]).removeprefix("zg_").removeprefix("0_") if "/zg_" in name else name.split("/")[0] + "/" + name.split("/")[1].split(" ")[0]
 
 
 def in_turn(seeds, first, of):
-    ours = [s for s in seeds if "/zg_" not in s]
-    made = [s for s in seeds if "/zg_" in s]
+    is_new = lambda s: "/zg_0_" in s
+    ours = one_of_each([s for s in seeds if is_new(s)]) + [s for s in seeds if "/zg_" not in s]
+    made = one_of_each([s for s in seeds if "/zg_" in s and not is_new(s)])
     return ours + [s for k in range(of) for s in made[(first + k) % of :: of]], len(ours) + len(made[first % of :: of])
 
 
@@ -820,7 +835,7 @@ def spoiled_std(ref, folder):
 
 def main():
     if len(sys.argv) < 3 or not all("=" in a for a in sys.argv[1:3]):
-        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day")
+        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day; PROGRAMS=FOLDER keeps the generated programs there, or takes those that lie there")
     (tag, old), (ref, new) = ((t, str(pathlib.Path(c).resolve())) for t, c in (a.split("=", 1) for a in sys.argv[1:3]))
     seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
@@ -835,7 +850,11 @@ def main():
         there = [f for f in FOLDERS if not subprocess.run(["git", "cat-file", "-e", f"{tag}:{f}"], cwd=ROOT, capture_output=True).returncode]
         packed = subprocess.run(["git", "archive", tag, *there], cwd=ROOT, capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", str(first)], input=packed, check=True)
-        made = programs_of_generators(tag, old, first, seed % 1000000) if not os.environ.get("WITHOUT_GENERATORS") else 0
+        written = pathlib.Path(os.environ.get("PROGRAMS") or home / "written")
+        if not written.exists() and not os.environ.get("WITHOUT_GENERATORS"):
+            written.mkdir(parents=True)
+            programs_of_generators(tag, new, written, seed % 1000000)
+        made = len([shutil.copy(p, first / "tests/run") for p in written.glob("zg_*.dream")])
         for k in range(1, JOBS):
             shutil.copytree(first, home / str(k), symlinks=True)
         spoiled = [spoiled_std(tag, home / "spoiled_old"), spoiled_std(ref, home / "spoiled_new")]
@@ -851,6 +870,7 @@ def main():
         print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators, each as it is and written otherwise; {of_today} of these {len(jobs)} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
         ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
         by_change, reached = collections.Counter(), [0]
+        from_where, refused_now = collections.Counter(), collections.Counter()
 
         def work(k):
             folder = home / str(k)
@@ -888,7 +908,10 @@ def main():
                     if found:
                         kind = f"{verdict}: {kind_of(found)}" if not verdict.startswith("STOP") else f"{verdict}: {last_words(found[2])} -> {last_words(found[3])}"
                         kinds[kind] += 1
-                        if kinds[kind] <= 6:
+                        source = made_by(name)
+                        from_where[kind, source] += 1
+                        refused_now[source] += found[3][0] == "refuses"
+                        if kinds[kind] <= 6 or from_where[kind, source] == 1:
                             kept = KEEP / f"{seed}_{n}.dream"
                             kept.write_text(text)
                             said = b"".join(x for x in found[3][1:] if isinstance(x, bytes)).decode(errors="replace")
@@ -903,6 +926,8 @@ def main():
         print("compared, by change:", dict(by_change.most_common()))
         for kind, n in kinds.most_common():
             print(n, kind)
+        if refused_now.total():
+            print("refused now and not before, by who made the program; a generator that also writes wrong programs says itself whether that is right:", ", ".join(f"{n} {source}" for source, n in refused_now.most_common() if n))
         left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
         left["no time left"] = len(jobs) - reached[0]
         print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
