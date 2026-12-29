@@ -10,6 +10,7 @@ SMALL = {
     "lru": 500000, "mandelbrot": 300, "matmul": 200, "nbody": 300000, "nqueens": 11, "regexes": 2000000, "sha256": 5000000, "sieve": 3000000,
     "sort_ints": 100000, "sort_strings": 40000, "spectral_norm": 500, "string_building": 20000, "word_count": 1500000,
 }
+FUSED = ("nbody", "spectral_norm")
 
 
 def source(who, name):
@@ -48,6 +49,7 @@ def run(o):
     jobs = [job(w, source(w, n), f"programs/{n}") for n in chosen for w in o.who]
     if not o.quick:
         jobs += [job(w, source(w, n), f"programs/{n}", "profile", learn=[str(SMALL[n])] if SMALL[n] else []) for n in chosen for w in ("clang", "gcc")]
+        jobs += [job(w, source(w, n), f"programs/{n}", "unfused") for n in chosen if n in FUSED for w in ("clang", "gcc")]
     good = build_all(jobs)
     rows = []
     for n in chosen:

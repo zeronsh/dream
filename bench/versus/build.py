@@ -80,7 +80,7 @@ def c(compiler):
         if mode == "debug":
             return [[*base, "-O0", "-g"]]
         if mode != "profile":
-            return [[*base, "-O3"]]
+            return [[*base, "-O3", *(["-ffp-contract=off"] if mode == "unfused" else [])]]
         kept = pathlib.Path(f"{out}.profile")
         shutil.rmtree(kept, ignore_errors=True)
         kept.mkdir(parents=True)
