@@ -20,7 +20,15 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/since")
 JOBS = int(os.environ.get("JOBS") or os.cpu_count())
 MODES = ["--debug", "-O", "--small"]
 OTHERWISE = ["late", "late in branches", "late in arms"]
-FOLDERS = ["tests/run", "tests/std", "tests/heaps", "examples", "packages"]
+FOLDERS = ["tests/run", "tests/std", "tests/heaps", "tests/foreign", "tests/guide", "tests/programs", "tests/trusted", "tests/debug", "tests/asm", "tests/prove", "tests/names", "tests/packages", "tests/cost", "tests/orders", "examples", "packages"]
+NOT_ASKED = {
+    "compares two compilers itself": ["since", "written_otherwise", "release", "watch", "on_wasm", "upgraded"],
+    "only a part of other generators": ["apart", "generic", "kinds_blocks", "kinds_written", "grown", "kinds_parts", "own_blocks"],
+    "makes no program in Dream": ["buffers", "calls", "facts", "kept", "lowering", "names", "origins", "owned"],
+    "its programs need files beside them": ["foreign", "losses", "nested_types", "sessions"],
+    "its programs are only checked": ["machine"],
+    "needs the whole machine": ["connections", "crowded"],
+}
 LONGEST = 10
 MOST_WRITTEN = 128 << 20
 MOST_MEMORY = 3 << 30
@@ -588,10 +596,10 @@ class Judge:
         memory = MOST_FOR_CORES if re.search(r"\bCores\b", path.read_text(errors="replace")) else MOST_MEMORY
         try:
             if mode == "--interp" and not self.is_test(path):
-                return self.finished([dream, "run", mode, "--no-cache", path.name], path.parent, env, seconds, False, memory)
+                return self.finished([dream, "run", mode, "--no-cache", "--accept-assume", path.name], path.parent, env, seconds, False, memory)
             if self.is_test(path):
-                return self.finished([dream, "test", mode, "-j1", "--no-cache", path.name], path.parent, env, seconds, True, memory)
-            built = self.finished([dream, "build", mode, "-j1", "--no-cache", path.name, "-o", str(program)], path.parent, env, 60, False)
+                return self.finished([dream, "test", mode, "-j1", "--no-cache", "--accept-assume", path.name], path.parent, env, seconds, True, memory)
+            built = self.finished([dream, "build", mode, "-j1", "--no-cache", "--accept-assume", path.name, "-o", str(program)], path.parent, env, 60, False)
             if built[0] != 0:
                 return ("refuses", built[0] if built[0] != "takes too long" else -1, (built[1] if isinstance(built[1], bytes) else b"") + built[2])
             try:
@@ -671,7 +679,7 @@ class Judge:
         return "stops alike", None
 
 
-PLACE = r" at [\w/.]+\.dream:\d+(?::\d+)?"
+PLACE = r" at [\w/.@-]+\.dream:\d+(?::\d+)?"
 PLACE_IN_STD = r" at std/[\w/.]+:\d+(?::\d+)?"
 
 
@@ -725,27 +733,66 @@ def seeds_of(folder):
     return out
 
 
+def asked_with(name, text, compiler, seed, seconds):
+    usage = re.search(r"usage: \w+\.py ([^\"']*)", text)
+    usage = usage[1] if usage else ""
+    if name == "shared_out" or "shared_out.main(" in text:
+        return [compiler, seconds, seed]
+    if usage.startswith("FIRST EVERY"):
+        return [0, 1, 2]
+    if name in ("every_layer", "std_calls"):
+        return []
+    if usage.startswith("COMPILER here"):
+        return [compiler, "here", seconds, seed]
+    if usage.startswith("COMPILER,"):
+        return [compiler]
+    if usage.startswith("COMPILER"):
+        return [compiler, seconds, seed]
+    if usage.startswith("OLDER_COMPILER"):
+        return [compiler, compiler]
+    if usage.startswith("FIRST_SEED COUNT") and "[" not in usage:
+        return [seed, seconds]
+    if re.search(r"^\s*\w+, \w+, \w+ = sys\.argv\[1\], int", text, re.M):
+        return [compiler, seed, seconds]
+    if usage == "[JOBS]" or re.search(r"jobs = int\(sys\.argv\[1\]\) if len\(sys\.argv\) > 1", text):
+        return [2]
+    if re.search(r"= sys\.argv\[1:\]|in sys\.argv\[1:\]|group = int\(sys\.argv\[1\]\)|every = int\(sys\.argv\[1\]\)|sys\.argv\[1\] if len\(sys\.argv\) > 1|re\.search\(sys\.argv\[1\]", text):
+        return []
+    return [seed, seconds, 2]
+
+
 def programs_of_generators(tag, old, folder, seed, seconds=45):
     into = folder / "tests/run"
-    wrapper = folder / "takes.sh"
-    wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null;; esac; done\nexec "{old}" "$@"\n')
-    wrapper.chmod(0o755)
     tools = pathlib.Path(__file__).resolve().parent
     known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    names = [p.stem for p in sorted(tools.glob("*.py")) if p.name in known and p.stem not in ("since", "release", "watch", "out_of_reach", "on_wasm", "foreign", "contracts", "written_otherwise")]
+    why = {name: reason for reason, names in NOT_ASKED.items() for name in names}
+    every = [p.stem for p in sorted(tools.glob("*.py"))]
+    names = [n for n in every if n not in why and f"{n}.py" in known]
+    left = {reason: [n for n in every if why.get(n) == reason] for reason in NOT_ASKED} | {f"not there in {tag} yet": [n for n in every if n not in why and f"{n}.py" not in known]}
 
     def one(name):
         with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
-            env = {**os.environ, "DREAM": str(wrapper), "DREAM_FUZZ_KEEP": keep, "KEPT_IN": keep, "JOBS": "2", "TMPDIR": keep}
-            p = subprocess.Popen([sys.executable, str(tools / f"{name}.py"), str(seed), "12", "2"], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            count = pathlib.Path(keep) / "taken"
+            wrapper = pathlib.Path(keep) / "takes.sh"
+            wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null && echo >> "{count}";; esac; done\nexec "{old}" "$@"\n')
+            wrapper.chmod(0o755)
+            kept = pathlib.Path(keep) / "kept"
+            kept.mkdir()
+            env = {**os.environ, "DREAM": str(wrapper), "DREAM_FOR_WASM": str(wrapper), "DREAM_FUZZ_KEEP": str(kept), "JOBS": "2", "TMPDIR": keep} | ({"KEPT_IN": keep} if name == "kept_callbacks" else {})
+            asked = [str(a) for a in asked_with(name, (tools / f"{name}.py").read_text(), str(wrapper), seed, 12)]
+            p = subprocess.Popen([sys.executable, str(tools / f"{name}.py"), *asked], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             try:
                 p.wait(seconds)
             except subprocess.TimeoutExpired:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
+            return name if not count.exists() else None
 
     with cf.ThreadPoolExecutor(max(1, JOBS // 2)) as pool:
-        list(pool.map(one, names))
+        left["GAVE NO PROGRAM"] = [n for n in pool.map(one, names) if n]
+    for reason, which in left.items():
+        if which:
+            print(f"generators not used, {reason}: {' '.join(which)}", flush=True)
     return len(list(into.glob("zg_*.dream")))
 
 
