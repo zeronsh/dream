@@ -156,7 +156,7 @@ pub fn main(init: std.process.Init) !void {
     var file: std.Io.File.Writer = .init(.stdout(), init.io, &room);
     out = &file.interface;
     io = init.io;
-    const what = std.meta.stringToEnum(enum { map, list, alloc, sleep, change }, args[1]) orelse .change;
+    const what = std.meta.stringToEnum(enum { map, list, alloc, sleep, change }, args[1]) orelse return;
     switch (what) {
         .map => try maps(init.gpa),
         .list => try lists(init.gpa),

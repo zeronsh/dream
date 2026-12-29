@@ -4,6 +4,7 @@ use std.intrinsics.{
     on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish,
     size_of, slice_ptr, switch_stack, syscall, thread_ptr
 }
+use std.alloc.make_ready
 use std.bare
 use std.freebsd
 use std.memory.{aligned, aligned_to, inside, lasting, lent, mine, owned, ready}
@@ -969,6 +970,19 @@ pub fn forget_pages(at: usize, bytes: usize) {
     }
 }
 
+pub fn fill_pages(at: usize, bytes: usize)
+    requires inside(int_to_ptr<u8>(at), bytes)
+{
+    const IS_NOT_KNOWN: isize = -22
+    const FILLS: usize = 23
+    if !on_windows() && !on_bsd() && linux(28, at, bytes, FILLS, 0, 0, 0) != IS_NOT_KNOWN { return }
+    var page = 0usize
+    while page < bytes {
+        int_to_ptr<u8>(at).add(page).store(0)
+        page +%= 4096
+    }
+}
+
 @inline
 pub fn leave_pages(at: usize, bytes: usize) {
     if !on_windows() { return forget_pages(at, bytes) }
@@ -1210,11 +1224,20 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
 {
     if on_wasm() || on_bare() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
-    if !on_bsd() {
-        let moved = linux(25, at, old, new, 1, 0, 0)
-        if !on_cores() || !failed(moved) { return moved }
+    if on_bsd() { return move_by_copying(at, old, new) }
+    var moved = linux(25, at, old, new, 1, 0, 0)
+    if failed(moved) {
+        if on_cores() { return move_by_copying(at, old, new) }
+        move_as_copy(at, old, new, mut moved)
     }
-    move_by_copying(at, old, new)
+    moved
+}
+
+@only_with(make_ready)
+fn move_as_copy(at: usize, old: usize, new: usize, mut moved: isize)
+    requires mine(int_to_ptr<u8>(at), old)
+{
+    moved = move_by_copying(at, old, new)
 }
 
 fn move_by_copying(at: usize, old: usize, new: usize) -> isize

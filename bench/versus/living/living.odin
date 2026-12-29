@@ -153,6 +153,7 @@ main :: proc() {
 		lists()
 	case "alloc":
 		allocs()
+	case "list_prepared", "alloc_prepared":
 	case "sleep":
 		sleeps()
 	case:

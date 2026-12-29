@@ -1,3 +1,4 @@
+use std.alloc.make_ready
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or, atomic_store,
     blank, call_addr, in_library, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw,
@@ -365,8 +366,13 @@ pub fn unmap(at: usize, bytes: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes)
 {
     if in_library() { forget_reservation(at) }
-    done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
+    let freed = done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
+    if freed < 0 { forget_a_piece(at, bytes) }
+    freed
 }
+
+@only_with(make_ready)
+fn forget_a_piece(at: usize, bytes: usize) { forget_pages(at, bytes) }
 
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {

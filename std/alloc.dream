@@ -59,6 +59,8 @@ pub service Alloc {
 
     @raw
     fn forget(from: usize, to: usize) -> usize { from }
+
+    fn prepare(size: usize) {}
 }
 
 const CHUNK_HEADER: usize = 64
@@ -123,6 +125,7 @@ const TURN_SLOT: usize = 160
 const BOOK_SLOT: usize = 168
 const POOL_TURN_SLOT: usize = 176
 const LEFT_ROOMS_SLOT: usize = 184
+const PREPARED_SLOT: usize = 192
 const UNUSED_SLOT: usize = 16
 const LEAST_TOLD: usize = 1048576
 const SIZES_UP: usize = 4
@@ -145,7 +148,11 @@ const FEWER_WAITING: usize = 262144
 const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
 const BLOCKS_OF_A_STEP: usize = 512
+const BLOCKS_OF_A_SHORT_STEP: usize = 128
+const WORDS_OF_A_STEP: usize = 8192
+const LEAST_TO_GROW_ALONE: usize = 262144
 const PIECE_OF_A_JOIN: usize = 1024
+const PIECE_OF_A_SHORT_STEP: usize = 256
 const GIVEN_AT_ONCE: usize = 2097152
 const LEAST_APART: usize = 524288
 const MOST_RUNS: usize = 4
@@ -1052,6 +1059,8 @@ impl Alloc for Arena {
     }
 
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
+
+    fn prepare(mut self, size: usize) { make_ready(size) }
 }
 
 impl Release for Arena {
@@ -1178,6 +1187,13 @@ struct Book {
 
 const NOTHING: Rest = Rest { at: 0, bytes: 0 }
 
+struct Prepared {
+    from: usize
+    left: Rest
+}
+
+impl Copy for Prepared {}
+
 impl Rest {
     @inline
     fn taken(self) -> usize
@@ -1251,6 +1267,9 @@ fn map_in_part(bytes: usize, used: usize) -> usize
     ensures aligned_to(result, CHUNK_HEADER)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
 {
+    var prepared = NOTHING
+    take_prepared(bytes, used, mut prepared)
+    if prepared.at != 0 && prepared.bytes == bytes { return prepared.taken() }
     let there = (used +% (THERE_AT_ONCE - 1)) & ~(THERE_AT_ONCE - 1)
     if there >= bytes || gives_memory() { return map_memory(bytes) }
     let at = windows.reserve(bytes)
@@ -1300,6 +1319,12 @@ fn move_chunk(chunk: usize, had: usize, wanted: usize, used: usize) -> usize
 {
     if !on_windows() || gives_memory() {
         join_pages(chunk, had)
+        var joined = NOTHING
+        join_prepared(chunk, had, wanted, mut joined)
+        if joined.at != 0 {
+            if joined.bytes == wanted { return joined.taken() }
+            return remap_memory(joined.taken(), joined.bytes, wanted)
+        }
         let moved = remap_memory(chunk, had, wanted)
         if parts_pages() { end_on_small_pages(moved, used, wanted) }
         return moved
@@ -1366,6 +1391,13 @@ impl Cache {
         ensures lasting(result, 1)
     {
         self.slot<Rest>(REST_SLOT)
+    }
+
+    fn prepared(self) -> ptr<Prepared>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures lasting(result, 1)
+    {
+        self.slot<Prepared>(PREPARED_SLOT)
     }
 
     fn unused(self, class: usize) -> ptr<Spare>
@@ -1949,6 +1981,97 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     (map_for(bytes, used), bytes)
 }
 
+@cold
+@noinline
+@internal
+pub fn make_ready(bytes: usize) {
+    if !is_only_reserved() || closes_what_ended() || bytes == 0 { return }
+    if bytes > LARGEST { out_of_memory(bytes) }
+    let room = (bytes +% FIRST_CHUNK +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
+    let cache = enter_cache()
+    let is_there = cache.prepared().load().left.bytes >= room
+    if !is_there { give_prepared(cache) }
+    if cache_of_all().at != 0 { end_turn(cache.turn()) }
+    if is_there { return }
+    let skipped = if on_windows() { FIRST_CHUNK } else { 0 }
+    let from = map_memory(room +% skipped)
+    sys.fill_pages(from +% skipped, room)
+    let cache = enter_cache()
+    give_prepared(cache)
+    cache.prepared().store(Prepared { from, left: Rest { at: from +% skipped, bytes: room } })
+    let learned = addr_of(cache.counts().place().learned)
+    learned.store(max(learned.load(), room))
+    if cache_of_all().at != 0 { end_turn(cache.turn()) }
+}
+
+@only_with(make_ready)
+fn give_prepared(cache: Cache)
+    requires cache.at != 0 && within(int_to_ptr<u8>(cache.at), 0)
+{
+    let place = cache.prepared()
+    let left = place.load().left
+    place.store(Prepared { from: 0, left: NOTHING })
+    if left.at != 0 && left.bytes != 0 { unmap_memory(left.taken(), left.bytes) }
+}
+
+@only_with(make_ready)
+@noinline
+fn take_prepared(bytes: usize, used: usize, mut piece: Rest) {
+    let own = cache_here()
+    if own.at != 0 { cut_prepared(own, bytes, used, mut piece) }
+    let shared = cache_of_all()
+    if piece.at != 0 || shared.at == 0 { return }
+    take_turn(shared.turn())
+    cut_prepared(shared, bytes, used, mut piece)
+    end_turn(shared.turn())
+}
+
+fn cut_prepared(cache: Cache, bytes: usize, used: usize, mut piece: Rest)
+    requires cache.at != 0 && within(int_to_ptr<u8>(cache.at), 0)
+{
+    let place = cache.prepared()
+    let Prepared { from, left: Rest { at, bytes: left } } = place.load()
+    if at == 0 || left == 0 { return }
+    let now = if used < bytes { used } else { left / 2 }
+    let some = if bytes <= left {
+        bytes
+    } else {
+        min((now +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1), left)
+    }
+    if some < bytes && (on_windows() || on_bsd()) { return }
+    let from_the_end = some < LARGE_PAGE
+    let start = if from_the_end { at +% left -% some } else { at }
+    let rest = if from_the_end { at } else { at +% some }
+    place.store(Prepared { from, left: Rest { at: rest, bytes: left -% some } })
+    piece = Rest { at: start, bytes: some }
+    if some < bytes && start != 0 {
+        piece = Rest { at: remap_memory(piece.taken(), some, bytes), bytes }
+    }
+}
+
+@only_with(make_ready)
+@noinline
+fn join_prepared(chunk: usize, had: usize, wanted: usize, mut joined: Rest) {
+    let own = cache_here()
+    if own.at != 0 { cut_beside(own, chunk, had, wanted, mut joined) }
+    let shared = cache_of_all()
+    if joined.at != 0 || shared.at == 0 { return }
+    take_turn(shared.turn())
+    cut_beside(shared, chunk, had, wanted, mut joined)
+    end_turn(shared.turn())
+}
+
+fn cut_beside(cache: Cache, chunk: usize, had: usize, wanted: usize, mut joined: Rest)
+    requires cache.at != 0 && within(int_to_ptr<u8>(cache.at), 0)
+{
+    let place = cache.prepared()
+    let Prepared { from, left: Rest { at, bytes } } = place.load()
+    if at == 0 || bytes == 0 || chunk < from || chunk +% had != at { return }
+    let more = min(bytes, wanted -% had)
+    place.store(Prepared { from, left: Rest { at: at +% more, bytes: bytes -% more } })
+    joined = Rest { at: chunk, bytes: had +% more }
+}
+
 @inline
 fn use_of_a_first_chunk(wanted: usize, needed: usize) -> usize {
     if wanted <= LARGE_PAGE { max(needed, FIRST_CHUNK) } else { wanted }
@@ -1972,6 +2095,9 @@ fn map_for(bytes: usize, used: usize) -> usize
     ensures aligned_to(result, CHUNK_HEADER)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
 {
+    var prepared = NOTHING
+    take_prepared(bytes, used, mut prepared)
+    if prepared.at != 0 && prepared.bytes == bytes { return prepared.taken() }
     if has_small_pages(bytes, used) { return map_plain(bytes) }
     let last = used % LARGE_PAGE
     if for_size() || !is_only_reserved() || on_windows() || on_bsd() || last == 0 || last > ALONE {
@@ -2364,6 +2490,7 @@ fn empty_cache_in(word: ptr<usize>)
     let cache = cache_in(word)
     let table = cache.at
     if table == 0 { return }
+    give_prepared(cache)
     cache.clear_out()
     unmap_memory(table, CACHE_BYTES)
     word.store(0)
@@ -3761,6 +3888,8 @@ impl Alloc for SharedArena {
     }
 
     fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
+
+    fn prepare(self, size: usize) { make_ready(size) }
 }
 
 struct Span {
@@ -4118,6 +4247,8 @@ impl Alloc for SharedHeap {
 
     @inline
     fn forget(self, from: usize, to: usize) -> usize { self.blocks.forget(from, to) }
+
+    fn prepare(self, size: usize) { make_ready(size) }
 }
 
 @lang("SharedHeap.free_spoiled")
@@ -4708,9 +4839,30 @@ struct Join {
     slot: usize = 0
     sorted: usize = 0
     pages: usize = 0
+    unwiped: usize = 0
 }
 
 impl Copy for Join {}
+
+@only_with(make_ready)
+fn see_prepared_memory(mut is_there: bool) { is_there = true }
+
+@inline
+fn wants_short_waits() -> bool {
+    var is_there = false
+    see_prepared_memory(mut is_there)
+    is_there
+}
+
+@inline
+fn blocks_of_a_step() -> usize {
+    if wants_short_waits() { BLOCKS_OF_A_SHORT_STEP } else { BLOCKS_OF_A_STEP }
+}
+
+@inline
+fn piece_of_a_join() -> usize {
+    if wants_short_waits() { PIECE_OF_A_SHORT_STEP } else { PIECE_OF_A_JOIN }
+}
 
 impl Join {
     fn goes_on(
@@ -4720,7 +4872,15 @@ impl Join {
         mut lists: [Spare; 41],
         mut runs: [Run; 7]
     ) -> bool {
-        let enough = self.blocks +% BLOCKS_OF_A_STEP
+        if wants_short_waits() && self.unwiped != 0 {
+            let first = marks +% self.count *% size_of<Marks>()
+            for _ in 0..min(self.unwiped, WORDS_OF_A_STEP) {
+                self.unwiped -%= 1
+                place_at<usize>(first +% self.unwiped *% size_of<usize>()).store(0)
+            }
+            if self.unwiped != 0 { return false }
+        }
+        let enough = self.blocks +% blocks_of_a_step()
         while self.blocks < enough {
             let class = self.list
             let Run { from, to } = self.lane
@@ -4757,7 +4917,7 @@ impl Join {
         mut lists: [Spare; 41],
         mut runs: [Run; 7]
     ) -> bool {
-        let enough = self.sorted +% BLOCKS_OF_A_STEP
+        let enough = self.sorted +% blocks_of_a_step()
         while self.chunk < self.count {
             let m = place_at<Marks>(marks +% self.chunk *% size_of<Marks>()).load()
             let end = m.slot(m.to)
@@ -5213,17 +5373,19 @@ impl Heap {
 
     fn divide(mut self, to: usize) {
         place_at<usize>(self.joins).store(to)
-        self.open(self.pages.pos, min(self.pages.pos +% PIECE_OF_A_JOIN, to))
+        self.open(self.pages.pos, min(self.pages.pos +% piece_of_a_join(), to))
     }
 
     @noinline
     fn begin_to_join(mut self) {
         let whole = self.in_use() +% (self.fresh.to -% self.fresh.from)
         let room = size_of<Join>() + whole / FIRST_CHUNK * size_of<Marks>() + whole / (4 * UNIT)
-        let is_apart = room >= LEAST_APART && is_only_reserved()
+        let stays = wants_short_waits()
+        let is_apart = !stays && room >= LEAST_APART && is_only_reserved()
         let bytes = if is_apart { (room +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1) } else { room }
         let at = if is_apart { map_memory(bytes) } else { take_bytes(bytes) }
-        if !is_apart { ptr_set(int_to_ptr<u8>(at), 0, bytes) }
+        let was_used = stays && head_of(at).mark_of_use().load() != 0
+        if !is_apart && !stays { ptr_set(int_to_ptr<u8>(at), 0, bytes) }
         var (count, words) = (0usize, at +% bytes)
         var chunk = self.pages.chunk
         while chunk.at != 0 {
@@ -5239,7 +5401,9 @@ impl Heap {
             count +%= 1
             chunk = chunk.next()
         }
-        place_at<Join>(at).store(Join { bytes, is_apart, count })
+        let used = size_of<Join>() +% count *% size_of<Marks>()
+        let unwiped = if was_used { (bytes -% used) / size_of<usize>() } else { 0 }
+        place_at<Join>(at).store(Join { bytes, is_apart, count, unwiped })
         self.joins = at
     }
 
@@ -5277,6 +5441,7 @@ impl Heap {
     fn end_join(mut self) {
         self.end_piece()
         let Join { bytes, is_apart, .. } = place_at<Join>(self.joins).load()
+        if wants_short_waits() { mark_used(head_of(self.joins).at) }
         if is_apart { unmap_memory(self.joins, bytes) } else { give_bytes(self.joins, bytes) }
         self.joins = 0
     }
@@ -5313,12 +5478,14 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
-        if !is_simple() && size <= most_in_field() && align <= LINE {
+        let is_alone = wants_short_waits() && size >= LEAST_TO_GROW_ALONE
+        if !is_simple() && size <= most_in_field() && align <= LINE && !is_alone {
             return self.fields.take_to_grow(size)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
-        let wanted = chunk_size_to_grow(needed)
+        let least = if is_alone { LARGE_PAGE } else { FIRST_CHUNK }
+        let wanted = max(chunk_size_to_grow(needed), least)
         let bytes = max(wanted, larger_kept(wanted))
         let aside = lay_rest_aside(bytes)
         let p = self.take_long(bytes, needed, align)
@@ -5474,6 +5641,8 @@ impl Alloc for Heap {
     }
 
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
+
+    fn prepare(mut self, size: usize) { make_ready(size) }
 }
 
 @lang("Heap.free_spoiled")
@@ -5654,6 +5823,8 @@ impl Alloc for InHeap {
     }
 
     fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
+
+    fn prepare(self, size: usize) { make_ready(size) }
 }
 
 test "arena grows in place and across chunks" {
@@ -6806,6 +6977,43 @@ test "a heap that gathers its free blocks loses none, whether its table lies apa
         blocks.free()
         h.change(|mut h| h.release())
     }
+}
+
+test "a heap that joins again uses its table of marks again, and knows nothing of what died before" {
+    if closes_what_ended() || for_size() || !is_only_reserved() { return }
+    empty_cache()
+    make_ready(LARGE_PAGE)
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    h.change(|mut h| h.next_look = u64.MAX)
+    provide Alloc = in_heap(h.address())
+    var blocks: Vec<Block> = []
+    for i in 0..80_000usize {
+        let size = 16 + i * 7 % 1000
+        let at = Alloc.alloc(size, 8)
+        ptr_set(at, i as u8, size)
+        blocks.push(Block { at, size, mark: i as u8 })
+    }
+    for round in 0..6usize {
+        for i in 0..blocks.len {
+            if (i +% round) % 3 != 0 || blocks[i].size == 0 { continue }
+            Alloc.free(blocks[i].at, blocks[i].size, 8)
+            blocks[i].size = 0
+        }
+        h.change(|mut h| h.begin_to_join())
+        if round > 0 { expect place_at<Join>(h.peek().joins).load().unwiped != 0 }
+        h.change(|mut h| h.gather())
+        expect h.peek().joins == 0
+        for i in 0..blocks.len {
+            if blocks[i].size != 0 { continue }
+            let (size, mark) = (16 + (i + round) * 13 % 1000, (i +% round * 31) as u8)
+            blocks[i] = Block { at: Alloc.alloc(size, 8), size, mark }
+            ptr_set(blocks[i].at, mark, size)
+        }
+        for b in blocks { expect holds(b.at, b.size, b.mark) }
+    }
+    for b in blocks { Alloc.free(b.at, b.size, 8) }
+    blocks.free()
 }
 
 test "a heap joins its free blocks in parts while the program goes on" {
@@ -8363,4 +8571,80 @@ test "a list that was alone and outgrew its field grows in one place the next ti
     }
     h.release()
     empty_cache()
+}
+
+fn fills_what_is_prepared() -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for round in 1..5usize {
+        Alloc.prepare(6 * LARGE_PAGE)
+        Alloc.prepare(round * 1000)
+        var small: Vec<Vec<usize>> = []
+        for i in 0..200 { small.push([i; i * 7]) }
+        var list: Vec<usize> = []
+        for i in 0..1_200_000 { list.push(i + round) }
+        let known: Vec<u8> = [round as u8; 3 * LARGE_PAGE + 5]
+        let others: Vec<u32> = (0..300_000u32).collect()
+        for i in 0..1_200_000 { assert (list[i] == i + round) }
+        for i in 0..200 { for x in small[i] { assert (x == i) } }
+        for x in known { assert (x as usize == round) }
+        for i in 0..300_000 { assert (others[i] as usize == i) }
+        sum += list.len + known.len + others.len
+    }
+    sum
+}
+
+test "lists of all sizes lie in memory that was prepared" {
+    const ALL: usize = 4 * (1_200_000 + 3 * LARGE_PAGE + 5 + 300_000)
+    expect fills_what_is_prepared() == ALL
+    {
+        provide Alloc = Heap {}
+        expect fills_what_is_prepared() == ALL
+    }
+    {
+        provide Alloc = Arena.new(1000)
+        expect fills_what_is_prepared() == ALL
+    }
+    {
+        provide Alloc = SharedArena.new()
+        expect fills_what_is_prepared() == ALL
+    }
+    if on_wasm() { return }
+    provide Alloc = SharedHeap {}
+    threads(|mut all| {
+        for _ in 0..4 { all.start(|| { assert fills_what_is_prepared() == ALL }) }
+    })
+}
+
+test "a chunk that lies in two mappings grows too" {
+    if !is_only_reserved() || on_windows() || on_bsd() { return }
+    make_ready(1)
+    let at = map_memory(2 * LARGE_PAGE)
+    sys.choose_pages(at, LARGE_PAGE, false)
+    for i in 0..4usize { place_at<usize>(at +% i * LARGE_PAGE / 2).store(i + 7) }
+    let moved = remap_memory(at, 2 * LARGE_PAGE, 8 * LARGE_PAGE)
+    for i in 0..4usize { expect place_at<usize>(moved +% i * LARGE_PAGE / 2).load() == i + 7 }
+    expect place_at<usize>(moved +% 7 * LARGE_PAGE).load() == 0
+    unmap_memory(moved, 8 * LARGE_PAGE)
+}
+
+test "what is prepared is there before it is used" {
+    provide Alloc = Heap {}
+    Alloc.prepare(4 * LARGE_PAGE)
+    var v: Vec<u8> = Vec.with_capacity(3 * LARGE_PAGE)
+    let from = (slice_ptr(v[..]).address() +% PAGE - 1) & ~(PAGE - 1)
+    let is_seen = is_only_reserved() && !closes_what_ended() && !on_windows() && !on_bsd()
+    if is_seen { expect sys.pages_there(from, LARGE_PAGE) == LARGE_PAGE / PAGE }
+    expect v.capacity() == 3 * LARGE_PAGE
+    v.free()
+}
+
+test "to prepare nothing, or for an `Alloc` with room of its own, does nothing" {
+    Alloc.prepare(0)
+    var room = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut room }
+    Alloc.prepare(1 << 20)
+    let v: Vec<u8> = [7; 100]
+    expect v[99] == 7
 }

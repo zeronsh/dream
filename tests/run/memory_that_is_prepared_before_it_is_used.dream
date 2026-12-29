@@ -1,0 +1,49 @@
+use std.alloc.{Fixed, Heap, SharedArena, SharedHeap}
+use std.thread.threads
+
+const PART: usize = 2 * 1024 * 1024
+
+fn fill(seed: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for round in 1..5usize {
+        Alloc.prepare(6 * PART)
+        Alloc.prepare(round * 1000)
+        var small: Vec<Vec<usize>> = []
+        for i in 0..200usize { small.push([i; i * 7]) }
+        var list: Vec<usize> = []
+        for i in 0..1_200_000usize { list.push(i ^ round +% seed) }
+        let known: Vec<u8> = [round as u8; 3 * PART + 5]
+        let others: Vec<u32> = (0..300_000u32).collect()
+        for i in 0..list.len { assert list[i] == i ^ round +% seed }
+        for i in 0..small.len { for x in small[i] { assert x == i } }
+        for x in known { assert x as usize == round }
+        for i in 0..others.len { assert others[i] as usize == i }
+        sum += list.len + known.len + others.len
+    }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("arena {fill(1)}")
+    {
+        provide Alloc = Heap {}
+        Out.println("heap {fill(2)}")
+        Out.println("heap {fill(3)}")
+    }
+    {
+        provide Alloc = SharedArena.new()
+        Out.println("shared arena {fill(4)}")
+    }
+    provide Alloc = SharedHeap {}
+    threads(|mut all| { for i in 0..4usize { all.start(|| { assert fill(i) == 31_165_844 }) } })
+    var room = [0u8; 64]
+    provide Alloc = Fixed { buffer: mut room }
+    Alloc.prepare(PART)
+    Alloc.prepare(0)
+    let v: Vec<u8> = [7; 40]
+    Out.println("fixed {v.len}")
+}

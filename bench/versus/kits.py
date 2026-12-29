@@ -7,7 +7,7 @@ from setup import PLACE, SOURCES
 
 MIMALLOC = [f"-I{SOURCES}/mimalloc/include", f"-I{SOURCES}/verstable", "-DMIMALLOC", SOURCES / "mimalloc/mimalloc.o"]
 KITS = {
-    "tails": ("living", ["map", "list", "alloc", "sleep"]),
+    "tails": ("living", ["map", "list", "alloc", "sleep", "list_prepared", "alloc_prepared"]),
     "change": ("living", ["change"]),
     "tasks": ("tasks", ["thread_start", "spawn_and_wait", "a_thousand_tasks", "channel", "channel_of_threads", "lock_alone", "lock_crowd", "spread_small", "spread_big", "spread_uneven"]),
     "patterns": ("patterns", ["interpreter", "callbacks", "shapes", "tree", "arena", "collector", "entities", "parser", "stream", "events"]),

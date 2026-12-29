@@ -1,4 +1,5 @@
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,17 @@ static void report(const char *name, uint32_t *each, size_t n, uint64_t from) {
     printf("%s/worst %.1f us\n", name, each[n - 1] / 1000.0);
 }
 
+static void prepare(size_t bytes) {
+#ifdef MIMALLOC
+    if (mi_reserve_os_memory(bytes, 1, 1)) exit(1);
+#endif
+    mallopt(M_MMAP_THRESHOLD, 1 << 30);
+    mallopt(M_TRIM_THRESHOLD, 1 << 30);
+    volatile char *all = malloc(bytes);
+    for (size_t i = 0; i < bytes; i += 4096) all[i] = 1;
+    free((void *)all);
+}
+
 static uint32_t *slots(size_t n) {
     uint32_t *each = malloc(n * sizeof *each);
     for (size_t i = 0; i < n; i++) each[i] = 1;
@@ -66,7 +78,7 @@ static void maps(void) {
     if (!vt_size(&m)) puts("empty");
 }
 
-static void lists(void) {
+static void lists(const char *name) {
     size_t n = 4000000, len = 0, cap = 0;
     uint32_t *each = slots(n);
     uint64_t *list = 0, from = now(), before = from;
@@ -80,7 +92,7 @@ static void lists(void) {
         each[i] = (uint32_t)(t - before);
         before = t;
     }
-    report("list_push", each, n, from);
+    report(name, each, n, from);
     if (!list[0]) puts("empty");
 }
 
@@ -90,7 +102,7 @@ static size_t size(uint64_t *dice) {
     return kind + roll(dice, kind);
 }
 
-static void allocs(void) {
+static void allocs(const char *name) {
     size_t n = 2000000;
     uint32_t *each = slots(n);
     char **held = calloc(100000, sizeof *held);
@@ -105,7 +117,7 @@ static void allocs(void) {
         each[i] = (uint32_t)(t - before);
         before = t;
     }
-    report("allocate_and_free", each, n, from);
+    report(name, each, n, from);
 }
 
 static void sleeps(void) {
@@ -164,8 +176,10 @@ static void change(void) {
 int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "";
     if (!strcmp(what, "map")) maps();
-    else if (!strcmp(what, "list")) lists();
-    else if (!strcmp(what, "alloc")) allocs();
+    else if (!strcmp(what, "list")) lists("list_push");
+    else if (!strcmp(what, "alloc")) allocs("allocate_and_free");
+    else if (!strcmp(what, "list_prepared")) prepare(64 << 20), lists("list_push_prepared");
+    else if (!strcmp(what, "alloc_prepared")) prepare(384 << 20), allocs("allocate_and_free_prepared");
     else if (!strcmp(what, "sleep")) sleeps();
     else change();
 }

@@ -47,7 +47,7 @@ fn maps()
     if map.len == 0 { Out.println("empty") }
 }
 
-fn lists()
+fn lists(name: str)
     needs Alloc, Out, Clock
 {
     var each: Vec<u32> = [1; 4_000_000]
@@ -60,7 +60,7 @@ fn lists()
         slot = now.since(before).nanos as u32
         before = now
     }
-    report("list_push", mut each, from)
+    report(name, mut each, from)
     if list.len == 0 { Out.println("empty") }
 }
 
@@ -70,7 +70,7 @@ fn size(mut dice: Dice) -> usize {
     (kind + dice.roll(max(kind, 1))) as usize
 }
 
-fn allocs()
+fn allocs(name: str)
     needs Alloc, Out, Clock
 {
     var each: Vec<u32> = [1; 2_000_000]
@@ -87,7 +87,7 @@ fn allocs()
         slot = now.since(before).nanos as u32
         before = now
     }
-    report("allocate_and_free", mut each, from)
+    report(name, mut each, from)
 }
 
 fn sleeps()
@@ -147,10 +147,19 @@ fn main(args: [str])
 {
     match args.at(1) else { "" } {
         "map" => maps()
-        "list" => lists()
+        "list" => lists("list_push")
+        "list_prepared" => {
+            Alloc.prepare(64 * 1024 * 1024)
+            lists("list_push_prepared")
+        }
         "alloc" => {
             provide Alloc = Heap {}
-            allocs()
+            allocs("allocate_and_free")
+        }
+        "alloc_prepared" => {
+            provide Alloc = Heap {}
+            Alloc.prepare(384 * 1024 * 1024)
+            allocs("allocate_and_free_prepared")
         }
         "sleep" => sleeps()
         "arena" => change()

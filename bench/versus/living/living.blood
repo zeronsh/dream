@@ -131,6 +131,6 @@ fn change() needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
     let args = std.os.args()
     let what = if args.len() == 0 { "" } else { args[0] }
-    if what == "map" { maps() } else if what == "list" { lists() } else if what == "alloc" { allocs() } else if what == "sleep" { sleeps() } else { change() }
+    if what == "map" { maps() } else if what == "list" { lists() } else if what == "alloc" { allocs() } else if what == "sleep" { sleeps() } else if what == "change" { change() }
     0
 }

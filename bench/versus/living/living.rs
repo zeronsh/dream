@@ -117,6 +117,7 @@ fn main() {
             });
         }
         "sleep" => sleeps(),
+        "list_prepared" | "alloc_prepared" => {}
         _ => change(),
     }
 }
