@@ -129,6 +129,10 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Entry => fx.program_entry(Some(key.def)),
         Part::TestEntry => fx.program_entry(None),
         Part::TestTable => fx.test_table(),
+        Part::SomeTests(group) => {
+            let i = fx.b.param(fx.abi.params[0].at as usize);
+            fx.some_tests(i, &cx.some_tests(group));
+        }
         Part::TestsPlace => fx.tests_place(),
         Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
         Part::Called | Part::Rescued | Part::Served { .. } => fx.called_from_c(key),
@@ -556,14 +560,48 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn test_table(&mut self) {
         let i = self.b.param(self.abi.params[0].at as usize);
-        let tests = self.cx.tests();
+        let mut groups: Vec<(u32, Vec<DefId>)> = self.cx.groups_of_tests().zip(0..).map(|(tests, group)| (group, tests)).filter(|(_, tests)| !tests.is_empty()).collect();
+        if groups.len() < 2 {
+            return self.some_tests(i, &groups.pop().unwrap_or_default().1);
+        }
+        let mut before = 0;
+        let begin_of = |(group, tests): &(u32, Vec<DefId>)| {
+            before += tests.len() as i64;
+            (*group, before - tests.len() as i64)
+        };
+        let begins: Vec<(u32, i64)> = groups.iter().map(begin_of).collect();
+        self.one_of_the_groups(i, &begins);
+        self.b.ret(&[]);
+    }
+    fn one_of_the_groups(&mut self, i: dream_ir::Value, begins: &[(u32, i64)]) {
+        let (unit, word) = (self.lay(Ty::UNIT), self.lay(Ty::USIZE));
+        if let [(group, begin)] = *begins {
+            let begin = self.b.size(begin);
+            let at = self.b.bin(dream_ir::BinOp::Sub, i, begin);
+            let at = Operand { place: Place::Val(Vals::of(&[at])), lay: word, mode: Mode::Read };
+            self.call_inst(InstKey { def: DefId::NONE, part: Part::SomeTests(group), args: &[] }, &[at], &[], unit, None, 0);
+            return;
+        }
+        let (low, high) = begins.split_at(begins.len() / 2);
+        let begin = self.b.size(high[0].1);
+        let is_low = self.b.cmp(dream_ir::Cc::Ult, i, begin);
+        let (below, above, end) = (self.b.join(0), self.b.join(0), self.b.join(0));
+        self.b.branch(is_low, below, above, dream_ir::Hint::None);
+        for (join, half) in [(below, low), (above, high)] {
+            self.b.seal(join);
+            self.one_of_the_groups(i, half);
+            self.b.goto(end, &[]);
+        }
+        self.b.seal(end);
+    }
+    fn some_tests(&mut self, i: dream_ir::Value, tests: &[DefId]) {
         if tests.is_empty() {
             return self.b.ret(&[]);
         }
         let end = self.b.join(0);
         let joins: Vec<(i64, JoinId)> = (0..tests.len()).map(|k| (k as i64, self.b.join(0))).collect();
         self.b.switch(i, &joins, Some(end));
-        for ((_, j), t) in joins.into_iter().zip(&tests) {
+        for ((_, j), t) in joins.into_iter().zip(tests) {
             self.b.seal(j);
             if self.b.dead() {
                 continue;

@@ -53,7 +53,7 @@ pub struct Test {
     pub functions: Vec<FuncId>,
 }
 fn tests(p: &Program, t: &Tables, now: impl Fn(FuncId) -> FuncId) -> Vec<Test> {
-    let mut all: Vec<Test> = p.tests.iter().filter(|t| p.body(**t).is_some()).map(|t| Test { def: *t, functions: vec![] }).collect();
+    let mut all: Vec<Test> = p.tests.iter().filter(|t| dream_thir::Bodies::is_there(p, **t)).map(|t| Test { def: *t, functions: vec![] }).collect();
     let at: FxHashMap<DefId, usize> = all.iter().enumerate().map(|(i, t)| (t.def, i)).collect();
     for shard in &t.insts {
         for (k, f) in shard.lock().unwrap().iter().filter(|x| x.0.part == Part::Fn) {
@@ -281,8 +281,17 @@ pub struct Checked {
 
 pub(crate) struct Known {
     pub roots: Vec<FuncId>,
+    pub entries: Vec<FuncId>,
     pub of_constants: usize,
     pub warnings: Warnings,
+}
+
+impl Known {
+    fn reaches_the_same(&self, old: (&[Sym], &[u32]), bodies: &Lowered, roots: &[FuncId]) -> bool {
+        let each = |uses: &[Sym]| -> FxHashSet<Sym> { uses.iter().copied().collect() };
+        let is_known = |f: FuncId| (f.0 as usize) + 1 < old.1.len();
+        roots.iter().all(|f| self.roots.contains(f)) && bodies.iter().all(|(f, c)| is_known(*f) && each(&c.uses) == each(uses_in(old.0, old.1, *f)))
+    }
 }
 
 fn uses_in<'k>(uses: &'k [Sym], starts: &[u32], f: FuncId) -> &'k [Sym] {
@@ -342,7 +351,7 @@ impl Checked {
         Checked { shared, lang, roles, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known, reached: omits.reached, parked }
     }
 
-    fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
+    fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet, keeps_data: bool) -> Option<Vec<Diag>> {
         let made = warnings_of(bodies);
         if made.iter().any(|w| w.1.is_error()) || cx.may_show_one_of(made.iter().map(|w| &w.1)) {
             return None;
@@ -351,6 +360,9 @@ impl Checked {
             return Some(vec![]);
         }
         let again: FxHashMap<FuncId, &Compiled> = bodies.iter().map(|(f, c)| (*f, &**c)).collect();
+        if keeps_data && gone.iter().next().is_none() && known.reaches_the_same(old, bodies, roots) && made.iter().all(|new| known.warnings.iter().any(|w| w.0 == new.0)) {
+            return Some(in_order(known.warnings.into_iter().filter(|w| !again.contains_key(&w.0)).chain(made).map(|w| w.1).collect()));
+        }
         let stays = |f: FuncId| !gone.contains(f.0 as usize);
         let roots = known.roots.into_iter().filter(|f| stays(*f)).chain(roots.iter().copied());
         let reached = all_reached(cx, roots, gone, |f| again.get(&f).map_or_else(|| uses_in(old.0, old.1, f), |c| &c.uses))?;
@@ -419,10 +431,10 @@ impl Checked {
             return None;
         }
         let is_left = |f: &FuncId| {
-            let key = cx.inst_of(*f).key;
-            key.part == Part::Entry && p.main != Some(key.def) && !p.mains.contains(&key.def)
+            let main = cx.inst_of(*f).key.def;
+            p.main != Some(main) && !p.mains.contains(&main)
         };
-        self.known.roots.iter().filter(|f| is_left(f)).for_each(|f| _ = gone.insert(f.0 as usize));
+        self.known.entries.iter().filter(|f| is_left(f)).for_each(|f| _ = gone.insert(f.0 as usize));
         let names_old = |i: &usize| {
             let key = cx.inst_of(FuncId(*i as u32)).key;
             let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. } | Part::Next | Part::State);
@@ -439,6 +451,7 @@ impl Checked {
         if forget_calls(&cx, &gone) || !lost.is_empty() || !headers.is_empty() {
             cx.t.behind.lock().unwrap().forget_pairs();
         }
+        let keeps_data = lost.is_empty() && constants.is_empty();
         constants.retain(|k| k.1.is_empty());
         self.parked.retain(|f| !gone.contains(f.0 as usize));
         *cx.omits.parked.get_mut().unwrap() = self.parked;
@@ -449,7 +462,7 @@ impl Checked {
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         let mut again = crate::run_apart(&mut cx, &mut if only_bodies { old } else { 0 });
         let is_clean = !cx.is_left() && crossing::is_looked_at(&cx, before) && cx.diags.lock().unwrap().is_empty();
-        let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
+        let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone, keeps_data) } else { None };
         std::mem::forget((cx, again));
         told_with(opts.heap, told?)
     }

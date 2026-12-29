@@ -125,6 +125,7 @@ pub enum Part {
     Entry,
     TestEntry,
     TestTable,
+    SomeTests(u32),
     TestsPlace,
     Exports,
     Block(dream_ir::BlockOp),
@@ -157,6 +158,7 @@ pub struct Inst {
 const SHARDS: usize = 32;
 const LARGE: usize = 200;
 pub const TEST_TABLE: u32 = 1;
+const TESTS_OF_A_GROUP: usize = 64;
 
 pub type ConstKey = (DefId, Tys, u32);
 pub type Image = Result<Arc<crate::consts::ConstImage>, Arc<crate::consts::Failure>>;
@@ -947,7 +949,22 @@ impl<'a> Cx<'a> {
     }
     pub fn tests(&self) -> Vec<DefId> {
         note(Read::tests());
-        self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some_and(|b| self.is_wanted(b))).collect()
+        self.wanted(&self.p.tests)
+    }
+    pub fn groups_of_tests(&self) -> impl Iterator<Item = Vec<DefId>> {
+        note(Read::tests());
+        self.p.tests.chunks(TESTS_OF_A_GROUP).map(|group| self.wanted(group))
+    }
+    pub fn some_tests(&self, group: u32) -> Vec<DefId> {
+        note(Read::tests());
+        self.p.tests.chunks(TESTS_OF_A_GROUP).nth(group as usize).map_or(vec![], |group| self.wanted(group))
+    }
+    fn wanted(&self, tests: &[DefId]) -> Vec<DefId> {
+        tests.iter().copied().filter(|t| self.is_wanted(*t)).collect()
+    }
+    pub fn has_tests(&self) -> bool {
+        note(Read::tests());
+        self.p.tests.iter().any(|t| self.is_wanted(*t))
     }
     pub fn name_of_test(&self, test: DefId) -> String {
         let (name, packages) = (self.p.defs[test].name, &self.sources.packages);
@@ -956,13 +973,13 @@ impl<'a> Cx<'a> {
             None => name.as_str().to_owned(),
         }
     }
-    fn is_wanted(&self, b: &Body) -> bool {
+    fn is_wanted(&self, test: DefId) -> bool {
         let wanted: &[&str] = match self.opts {
             Opts { covered: true, .. } => &["std.fuzz.run", "std.sim.each_seed"],
             Opts { ordered: true, .. } => &["std.orders.every_order"],
-            _ => return true,
+            _ => return self.bodies.is_there(test),
         };
-        b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if wanted.contains(&self.p.path(def).as_str())))
+        self.bodies.body(test).is_some_and(|b| b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if wanted.contains(&self.p.path(def).as_str()))))
     }
     pub fn placed(&self, span: Span) -> Span {
         if self.opts.record { span } else { self.sources.in_texts(span).unwrap_or_else(|| self.sources.called(span)) }
@@ -1687,6 +1704,7 @@ impl<'a> Cx<'a> {
             Part::TestEntry => s = "start_tests".into(),
             Part::Exports => s = "exports".into(),
             Part::TestTable => s = "run_test".into(),
+            Part::SomeTests(group) => s = format!("run_test.{group}"),
             Part::TestsPlace => s = format!("{EXPORT_PREFIX}tests"),
             Part::Block(op) => s = format!("bytes.{op}"),
             Part::Early => s += ".early",

@@ -283,7 +283,8 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
     let has_errors = !errors.is_empty();
     let diags = grows::told(in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect()));
     let leaves_some = !p.mains.is_empty() && (cx.leaves_some.load(std::sync::atomic::Ordering::Relaxed) || builds_each && has_errors);
-    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants: by_constants.count(), warnings }));
+    let entries = roots.iter().copied().filter(|f| cx.inst_of(*f).key.part == Part::Entry).collect();
+    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { entries, roots, of_constants: by_constants.count(), warnings }));
     Looked { diags, kept, leaves_some }
 }
 
@@ -327,7 +328,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     for d in of_c {
         roots.push(cx.inst(InstKey { def: d, part: Part::Called, args: &[] }).0);
     }
-    if !cx.tests().is_empty() {
+    if cx.has_tests() {
         roots.push(cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] }).0);
     }
     roots

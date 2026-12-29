@@ -1573,6 +1573,54 @@ fn an_edit_beside_tests_with_parameters_takes_over_the_last_build() {
 }
 
 #[test]
+fn each_of_many_tests_runs_under_its_own_name_after_edits_too() {
+    const FAILING: [usize; 6] = [0, 63, 64, 127, 128, 149];
+    let line = |i: usize| format!("test \"number {i}.\" {{ expect twice({i}) == {} }}\n", if FAILING.contains(&i) { 1 } else { 2 * i });
+    let module = |tests: std::ops::Range<usize>| format!("fn twice(a: usize) -> usize {{ a *% 2 }}\n\n{}", tests.map(line).collect::<String>());
+    let main = format!("use low\nuse high\n\n{}\nfn main() {{\n    low.nothing()\n    high.nothing()\n}}\n", module(0..40));
+    let nothing = "\npub fn nothing() {}\n";
+    let whole: Sources = vec![("main.dream".into(), main), ("low.dream".into(), module(40..70) + nothing), ("high.dream".into(), module(70..150) + nothing)];
+    let with = |from: String, to: String| -> Sources { whole.iter().map(|(file, text)| (file.clone(), text.replace(&from, &to))).collect() };
+    let more: String = (200..270).map(line).collect();
+    let edits: [(&str, Sources, Vec<usize>, bool); 6] = [
+        ("a body", with(line(100), line(100).replace("== 200", "== 201")), [&FAILING[..], &[100]].concat(), true),
+        ("a body on two lines", with(line(3), line(3).replace("{ ", "{\n    ")), FAILING.to_vec(), true),
+        ("a test less", with(line(1), String::new()), FAILING.to_vec(), false),
+        ("a test more", with(line(45), line(45) + &line(45).replace("45.", "300.").replace("== 90", "== 91")), [&FAILING[..], &[300]].concat(), false),
+        ("another group", with(line(45), line(45) + &more), FAILING.to_vec(), false),
+        ("a group less", with((70..150).filter(|i| *i != 149).map(line).collect(), String::new()), vec![0, 63, 64, 149], false),
+    ];
+    let failing = |dir: &Path, sources: &Sources| -> Vec<usize> {
+        save(dir, sources);
+        let out = command(&COMPILER, dir, &["test", "--debug", "--cache=store", "main.dream"]).output().unwrap();
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        wait_for_new_states(dir);
+        let mut all: Vec<usize> = said.lines().filter_map(|l| l.strip_prefix("FAILED number ")?.trim_end_matches('.').parse().ok()).collect();
+        all.sort_unstable();
+        all
+    };
+    for (what, edited, wrong, is_quick) in &edits {
+        assert!(*edited != whole, "{what}");
+        let dir = fresh("edits-beside-many-tests");
+        assert_eq!(failing(&dir, &whole), FAILING, "{what}");
+        let mut wrong = wrong.clone();
+        wrong.sort_unstable();
+        assert_eq!(failing(&dir, edited), wrong, "{what}");
+        for how in [MODES[0], MODES[2], &["test", "--no-run", "--debug"], &["test", "--no-run", "--release"]] {
+            save(&dir, &whole);
+            build(&dir, how, "--cache=store", "program");
+            wait_for_new_states(&dir);
+            save(&dir, edited);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick || !is_quick, "{what}, {how:?} was built as a whole");
+            wait_for_new_states(&dir);
+        }
+        remove(&dir);
+    }
+}
+
+#[test]
 fn an_edited_body_reaches_a_macro_that_reads_it_and_no_macro_that_reads_only_names() {
     let text = "use std.macros.{Code, Item, Module, Tokens}\n\nstruct Seen { shade: u64 }\n\nmacro kept(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Of{item.name}\")\n    let name = Code.ident(item.name)\n    let home = item.params[0].ty.unwrap().module\n    let body: String = \"{item.body.unwrap()}\"\n    let made = Code.ident({made})\n    item.beside(quote {\n        struct $table {}\n        struct $made {}\n        impl $table {\n            fn told() -> str { $(Code.str(home)) }\n            fn answer() -> u64 { $name(Seen { shade: 3 }, 4) }\n        }\n    })\n}\n\nmacro items(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.here().items() { {read} }\n    Code.str(all)\n}\n\n@kept\nfn one(seen: Seen, n: u64) -> u64 {\n    seen.shade * n +% {by}\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Ofone.answer()} {Ofone.told()} {items! {}}\")\n}\n";
     const NAMES: &str = "all.push_str(\"{i.name} \")";
