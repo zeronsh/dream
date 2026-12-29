@@ -3,6 +3,7 @@ use dream_interp::diff::*;
 use dream_interp::fuzz::Case;
 use dream_interp::narrow::narrowed;
 use dream_ir::{FuncId, Function, Module};
+use dream_opt::kept::{MERGE, SIGNATURE};
 use dream_opt::pm::Pass;
 use dream_opt::{Opts, optimize, optimize_with, pass_named, pipeline};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +13,10 @@ use std::time::{Duration, Instant};
 
 type Counts = BTreeMap<String, u64>;
 
-const SOURCES: [Source; 11] = [Source::Turns, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
+const SOURCES: [Source; 13] = [Source::Turns, Source::Doubles, Source::Rare, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
+const OF_THE_WHOLE: [(&str, &[&str]); 3] = [("ipo/merge.rs", &[MERGE]), ("ipo/signature.rs", &[SIGNATURE]), ("ipo/ways.rs", &["inline", "inline-heads"])];
+const FEWEST_CHANGES_OF_A_SELDOM_PASS: u64 = 20;
+const READ_ONCE: &str = "programs with memory that others change";
 const PROGRAMS: u64 = 150;
 const CHANGES_OF_AN_ASKED_PASS: u64 = 4000;
 const LEAST_FOR_ASKED_PASSES: Duration = Duration::from_secs(25);
@@ -28,6 +32,9 @@ fn of_the_optimizer() -> PathBuf {
 
 fn passes_of(file: &str) -> Option<BTreeSet<String>> {
     let inside = file.strip_prefix("crates/opt/src/")?;
+    if let Some((_, names)) = OF_THE_WHOLE.iter().find(|s| s.0 == inside) {
+        return Some(names.iter().map(|n| n.to_string()).collect());
+    }
     let named = |path: PathBuf| -> BTreeSet<String> {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let names = text.split("Pass { name: \"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0.to_owned()));
@@ -71,7 +78,15 @@ impl Check {
             *self.counts.lock().unwrap().entry(pass.to_owned()).or_default() += 1;
             source.compare_for(after_trap, &run(&old, c.entry, &c.mem, FUZZ_LIMITS), &new, c)
         };
-        let opts = Opts { verify: true, validate: Some(&step), small: opts.small, traps_return: opts.traps_return, cpu: opts.cpu, ..Opts::from_env() };
+        let whole = |stage: &str, changes: usize, before: &Module, after: &Module| {
+            if !self.is_asked(stage) {
+                return Ok(());
+            }
+            *self.counts.lock().unwrap().entry(stage.to_owned()).or_default() += changes as u64;
+            dream_ir::verify::module(after)?;
+            source.compare_for(after_trap, &run(before, c.entry, &c.mem, FUZZ_LIMITS), after, c)
+        };
+        let opts = Opts { verify: true, validate: Some(&step), validate_whole: Some(&whole), small: opts.small, traps_return: opts.traps_return, cpu: opts.cpu, ..Opts::from_env() };
         let mut after = c.module.clone();
         guarded("a pass", || change(&mut after, &opts))?;
         let old = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
@@ -79,12 +94,17 @@ impl Check {
     }
 
     fn every_way(&self, source: Source, c: &Case) -> Result<(), String> {
+        dream_ir::verify::module(&c.module).map_err(|e| format!("{source:?} made it wrong: {e}"))?;
         if source.expected(c).is_err() {
             return Ok(());
         }
         *self.counts.lock().unwrap().entry("programs".into()).or_default() += 1;
         for (small, traps_return) in [(false, false), (true, true)] {
             self.followed(source, c, &Opts { small, traps_return, ..Opts::from_env() }, &|m, opts| drop(optimize(m, opts)))?;
+        }
+        if self.is_asked("work-in-place") && c.module.bodies[c.entry].iter().any(|f| f.slots.iter().any(|s| s.lent)) {
+            let is_checked = check_reads_once(c, &|m| drop(optimize(m, &Opts { verify: true, ..Opts::from_env() }))).map_err(|e| format!("memory that others change: {e}"))?;
+            *self.counts.lock().unwrap().entry(READ_ONCE.into()).or_default() += is_checked as u64;
         }
         let narrow = Case { module: narrowed(c.module.clone()), ..c.clone() };
         if source.expected(&narrow).is_ok() {
@@ -149,10 +169,26 @@ fn every_change_of_every_pass_keeps_the_meaning() {
 }
 
 #[test]
+fn what_programs_seldom_have_is_made_on_purpose() {
+    let seldom = [(Source::Rare, &["share-blocks", "free-entries", "work-in-place", "join-nests", "bit-orders", "part-ways", "residues"][..]), (Source::Doubles, &[MERGE, SIGNATURE][..])];
+    for (source, passes) in seldom {
+        let check = Check { asked: Some(passes.iter().map(|p| p.to_string()).collect()), counts: Mutex::default(), tidy: vec![] };
+        let wrong = Campaign { reduce: false, ..Campaign::of(source, 0, 700) }.run(&|c| check.every_way(source, c));
+        assert!(wrong.is_empty(), "{}", wrong[0]);
+        let counts = check.counts.into_inner().unwrap();
+        println!("{source:?}: {counts:?}");
+        let few: Vec<&&str> = passes.iter().filter(|p| counts.get(**p).is_none_or(|n| *n < FEWEST_CHANGES_OF_A_SELDOM_PASS)).collect();
+        assert!(few.is_empty(), "{few:?} of {counts:?}");
+    }
+}
+
+#[test]
 fn a_file_of_the_optimizer_says_which_passes_it_changes() {
     let of = |file: &str| passes_of(file).map(|p| p.into_iter().collect::<Vec<_>>());
     assert_eq!(of("crates/opt/src/skips.rs"), Some(vec!["skip-loops".into()]));
     assert_eq!(of("crates/opt/src/simplify/rules.rs"), Some(vec!["simplify".into(), "simplify-late".into()]));
     assert!(of("crates/opt/src/loops/bounds.rs").unwrap().contains(&"loops".into()));
-    assert!(["crates/opt/src/edit.rs", "crates/opt/src/pipeline.rs", "crates/opt/src/ipo/merge.rs", "crates/ir/src/lib.rs"].iter().all(|f| of(f).is_none()));
+    assert_eq!(of("crates/opt/src/ipo/merge.rs"), Some(vec![MERGE.into()]));
+    assert_eq!(of("crates/opt/src/ipo/signature.rs"), Some(vec![SIGNATURE.into()]));
+    assert!(["crates/opt/src/edit.rs", "crates/opt/src/pipeline.rs", "crates/opt/src/ipo/schedule.rs", "crates/ir/src/lib.rs"].iter().all(|f| of(f).is_none()));
 }

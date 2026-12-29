@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate, machine_hashes, machine_knows};
-use crate::{arms, corners, edges, guarded, kernels, lawful, rings, scanners, turns};
+use crate::{arms, corners, doubles, edges, guarded, kernels, lawful, rare, rings, scanners, turns};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::{HostMem, Kind};
 use crate::mutate::mutate;
@@ -172,11 +172,13 @@ pub fn check_transform(c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> 
 fn is_read_once(f: &mut Function) {
     for b in f.blocks.ids() {
         let mut insts = vec![];
-        for i in std::mem::take(&mut f.blocks[b].insts) {
+        let old = std::mem::take(&mut f.blocks[b].insts);
+        for (k, &i) in old.iter().enumerate() {
             insts.push(i);
+            let is_fenced = old.get(k + 1).is_some_and(|n| matches!(f.insts[*n].op, Inst::Fence(Order::Relaxed)));
             match &mut f.insts[i].op {
                 Inst::Load(.., m) => m.flags |= Mem::ONCE,
-                Inst::MemCopy(..) | Inst::MemMove(..) => insts.push(f.make_inst(Inst::Fence(Order::Relaxed), &[], Span::NONE)),
+                Inst::MemCopy(..) | Inst::MemMove(..) if !is_fenced => insts.push(f.make_inst(Inst::Fence(Order::Relaxed), &[], Span::NONE)),
                 _ => {}
             }
         }
@@ -184,6 +186,10 @@ fn is_read_once(f: &mut Function) {
     }
 }
 pub fn on_a_lent_copy(c: &Case) -> Case {
+    on_a_lent_copy_given_back(c, || true)
+}
+
+pub fn on_a_lent_copy_given_back(c: &Case, mut is_given_back: impl FnMut() -> bool) -> Case {
     let mut c = c.clone();
     let f = c.module.bodies[c.entry].as_mut().unwrap();
     let align_log2 = MEM_ALIGN.trailing_zeros() as u8;
@@ -197,7 +203,7 @@ pub fn on_a_lent_copy(c: &Case) -> Case {
             f.map_operands(i, |v| if v == given { own } else { v });
         }
         f.map_term_operands(b, |v| if v == given { own } else { v });
-        if matches!(f.blocks[b].term, Term::Ret(_)) {
+        if matches!(f.blocks[b].term, Term::Ret(_)) && is_given_back() {
             let back = f.make_inst(Inst::MemCopy(given, own, len_is, align_log2), &[], Span::NONE);
             f.blocks[b].insts.push(back);
         }
@@ -424,6 +430,8 @@ pub enum Source {
     Turns,
     Arms,
     Scanners,
+    Doubles,
+    Rare,
 }
 
 impl Source {
@@ -554,6 +562,8 @@ impl Campaign {
             Source::Rings => rings::generate(seed),
             Source::Corners => corners::generate(seed),
             Source::Turns => turns::generate(seed),
+            Source::Doubles => doubles::generate(seed),
+            Source::Rare => rare::generate(seed),
             Source::Arms => arms::generate(seed),
             Source::Scanners => scanners::generate(seed),
             Source::Guarded => guarded::generate(seed),

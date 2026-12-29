@@ -22,6 +22,8 @@ use dream_base::{BitSet, IndexVec, StableHasher, par};
 use dream_ir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub const MERGE: &str = "merge";
+pub const SIGNATURE: &str = "signature";
 const SIGNATURE_ROUNDS: usize = 3;
 const STAGES: usize = 3;
 const HANDOVER: &str = "handover";
@@ -289,8 +291,28 @@ impl Stages<'_> {
         }
     }
 
+    fn module_of(&self, of: &[Version]) -> Module {
+        with_bodies(self.m, of.iter().map(|v| v.is_some().then(|| self.versions.get(*v).clone())))
+    }
+
     fn snapshot(&mut self, of: &[Version]) {
-        self.reference = self.opts.validate.map(|_| with_bodies(self.m, of.iter().map(|v| v.is_some().then(|| self.versions.get(*v).clone()))));
+        self.reference = self.opts.validate.map(|_| self.module_of(of));
+    }
+
+    fn followed(&self, stage: &str, changes: usize, before: &Module, after: &Module) {
+        if let Some(Err(e)) = self.opts.validate_whole.filter(|_| changes > 0).map(|v| v(stage, changes, before, after)) {
+            panic!("`{stage}` changed what the program does: {e}\n; before\n{before}\n; after\n{after}");
+        }
+    }
+
+    fn merged(&mut self, given: Vec<Version>, comps: &Components, last: Option<(&Merged, bool)>) -> Merged {
+        let before = self.opts.validate_whole.map(|_| self.module_of(&given));
+        let all = merge(self.m, self.versions, given, comps, last, &mut self.undo.relocs);
+        if let Some(before) = before {
+            let moved = all.home.iter().enumerate().filter(|(f, h)| h.0 as usize != *f).count();
+            self.followed(MERGE, moved, &before, &self.module_of(&all.kept));
+        }
+        all
     }
 
     fn put(&mut self, jobs: &[(FuncId, Version)], bodies: Vec<(Function, Outgoing)>, before: Option<&[Version]>, made: &mut [Version]) {
@@ -319,7 +341,7 @@ impl Stages<'_> {
         let before = self.before;
         let is_old = |g: &Arc<Graph>, which: usize| before.and_then(|b| b.graphs[which].as_ref()).is_some_and(|b| Arc::ptr_eq(b, g));
         let first = self.graph(0, &given);
-        let lowered = merge(self.m, self.versions, given, &first.components, before.map(|b| (&b.lowered, is_old(&first, 0))), &mut self.undo.relocs);
+        let lowered = self.merged(given, &first.components, before.map(|b| (&b.lowered, is_old(&first, 0))));
         self.rehomed = before.is_some_and(|b| lowered.moved_since(&b.lowered));
         let second = self.graph(1, &lowered.kept);
         let (middle, summaries) = self.middle(&lowered, &second);
@@ -334,7 +356,7 @@ impl Stages<'_> {
             }
         }
         let third = self.graph(2, &used);
-        let finished = merge(self.m, self.versions, used, &third.components, before.map(|b| (&b.finished, is_old(&third, 2))), &mut self.undo.relocs);
+        let finished = self.merged(used, &third.components, before.map(|b| (&b.finished, is_old(&third, 2))));
         self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
         self.m.homes = lowered.home.iter().map(|h| finished.home[h.0 as usize]).collect();
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
@@ -617,6 +639,7 @@ impl Stages<'_> {
                 }
                 break;
             }
+            let whole = self.opts.validate_whole.map(|_| self.module_of(now));
             for (i, c) in changes.iter().enumerate() {
                 if let Some(c) = c {
                     let old = std::mem::replace(&mut self.m.decls.raw[i].sig, c.sig().clone());
@@ -652,10 +675,14 @@ impl Stages<'_> {
                 let touched = signature::apply(f, id, &changes);
                 debug_assert!(touched);
             };
-            if self.opts.validate.is_some() {
+            if self.opts.validate.is_some() || whole.is_some() {
                 let mut all: Vec<Option<Function>> = now.iter().map(|v| v.is_some().then(|| self.versions.get(*v).clone())).collect();
                 jobs.iter().for_each(|(f, _)| apply(*f, all[f.0 as usize].as_mut().expect("it is among those that stay")));
-                self.reference = Some(with_bodies(self.m, all.into_iter()));
+                let applied = with_bodies(self.m, all.into_iter());
+                if let Some(before) = &whole {
+                    self.followed(SIGNATURE, changes.iter().flatten().count(), before, &applied);
+                }
+                self.reference = Some(applied);
             }
             let taken = self.versions.take(&jobs);
             let mut reads: Vec<Vec<Read>> = vec![vec![]; if records { n } else { 0 }];

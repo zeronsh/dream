@@ -73,6 +73,8 @@ pub const WHOLE: &str = "*";
 
 pub type Validator<'a> = dyn Fn(&Module, FuncId, &str, &Function, &Function) -> Result<(), String> + Sync + 'a;
 
+pub type WholeValidator<'a> = dyn Fn(&str, usize, &Module, &Module) -> Result<(), String> + Sync + 'a;
+
 pub struct Opts<'a> {
     pub level: u8,
     pub small: bool,
@@ -83,6 +85,7 @@ pub struct Opts<'a> {
     pub time: bool,
     pub skip: Vec<String>,
     pub validate: Option<&'a Validator<'a>>,
+    pub validate_whole: Option<&'a WholeValidator<'a>>,
     pub check_laws: bool,
     pub traps_return: bool,
     pub bodies: Option<&'a dyn stored::Bodies>,
@@ -92,13 +95,13 @@ pub use dream_base::crash::checks_itself;
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false, traps_return: false, bodies: None }
+        Opts { level: 2, small: false, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, validate_whole: None, check_laws: false, traps_return: false, bodies: None }
     }
 }
 
 impl Opts<'_> {
     pub fn are_plain(&self) -> bool {
-        self.level == Opts::default().level && self.print_after.is_none() && self.skip.is_empty() && self.validate.is_none() && !self.time
+        self.level == Opts::default().level && self.print_after.is_none() && self.skip.is_empty() && self.validate.is_none() && self.validate_whole.is_none() && !self.time
     }
     pub fn from_env() -> Self {
         let var = |n: &str| std::env::var(n).ok().filter(|s| !s.is_empty());
