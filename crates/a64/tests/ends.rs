@@ -49,6 +49,25 @@ fn ways_out_that_end_alike_share_the_end() {
 }
 
 #[test]
+fn whoever_leads_to_a_way_out_that_is_gone_leads_to_the_one_before() {
+    let mut a = Asm::default();
+    let [first, empty, own, next] = [a.label(), a.label(), a.label(), a.label()];
+    a.b_if(Cond::Eq, empty);
+    way(&mut a, first, false, &[1, 2]);
+    a.b_if(Cond::Ne, next);
+    a.bind(empty);
+    a.bind(own);
+    [1, 2].iter().for_each(|k| a.word(step(*k)));
+    a.ret();
+    assert!(a.share_end(own, false, next));
+    a.bind(next);
+    a.word(step(9));
+    let all = words(&a.finish());
+    assert_eq!(all[1..], [step(1), step(2), RET, 0x5400_0000 | (-3i32 as u32 & 0x7ffff) << 5 | Cond::Eq as u32, step(9)]);
+    assert_eq!(all[0], 0x5400_0000 | 1 << 5 | Cond::Eq as u32);
+}
+
+#[test]
 fn a_way_out_that_is_fallen_into_keeps_a_jump() {
     let mut a = Asm::default();
     let [first, second, _] = [a.label(), a.label(), a.label()];

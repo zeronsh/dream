@@ -42,6 +42,7 @@ pub struct Asm {
     pub prologue: u32,
     pub changes: Vec<u32>,
     bound: u32,
+    bound_together: Vec<u32>,
     ends: Vec<WayOut>,
     whole: Vec<(u32, u32)>,
     pub more: bool,
@@ -75,6 +76,7 @@ impl Asm {
         self.prologue = 0;
         self.changes.clear();
         self.bound = 0;
+        self.bound_together.clear();
         self.ends.clear();
     }
     pub fn set_target(&mut self, target: Target) {
@@ -99,8 +101,13 @@ impl Asm {
     #[inline]
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
-        self.labels[l.0 as usize] = self.buf.len() as u32;
-        self.bound = self.buf.len() as u32;
+        let here = self.buf.len() as u32;
+        if self.bound_together.last().is_some_and(|b| self.labels[*b as usize] != here) {
+            self.bound_together.clear();
+        }
+        self.bound_together.push(l.0);
+        self.labels[l.0 as usize] = here;
+        self.bound = here;
     }
     pub fn wall(&mut self) {
         self.bound = self.buf.len() as u32;
@@ -127,6 +134,11 @@ impl Asm {
             self.buf[j.at as usize] ^= 1 << 12;
         }
         if whole && (alone || turned) {
+            while let Some(l) = self.bound_together.pop() {
+                if self.labels[l as usize] == start {
+                    self.labels[l as usize] = at;
+                }
+            }
             self.labels[own.0 as usize] = at;
             self.cut(start, 0);
         } else if bytes > if end - at < NEAR { 2 } else { 4 } {

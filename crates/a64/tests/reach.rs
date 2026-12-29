@@ -377,6 +377,23 @@ fn a_trap_lies_where_it_says_behind_an_island_too() {
 }
 
 #[test]
+fn numbers_between_instructions_change_no_flags() {
+    const LOOKS_LIKE_A_COMPARISON: u64 = 0x7100_001f_7100_001f;
+    let mut a = Asm::new();
+    let mut islands = 0;
+    for k in 0..30_000u64 {
+        let before = a.pos();
+        a.load_literal(Reg::X0, &(LOOKS_LIKE_A_COMPARISON + k % 32 * 32 + (k << 42 & 0x1f_fc00_0000_0000)).to_le_bytes());
+        islands += (a.pos() > before + 4) as u32;
+        assert!(!a.has_changed_flags(before), "after {k} numbers");
+    }
+    assert!(islands > 2, "{islands} islands");
+    let before = a.pos();
+    a.word(LOOKS_LIKE_A_COMPARISON as u32);
+    assert!(a.has_changed_flags(before));
+}
+
+#[test]
 fn lines_and_traps_do_not_count_skipped_words() {
     let mut a = Asm::new();
     let place = |lo: u32| Span { lo, hi: lo + 1 };

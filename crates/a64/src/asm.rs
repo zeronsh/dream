@@ -53,12 +53,14 @@ pub struct Asm {
     fixes: Vec<Fix>,
     literals: Vec<Literal>,
     pool: usize,
+    islands: Vec<(u32, u32)>,
     pub relocs: Vec<Reloc>,
     pub goes_straight: bool,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
     pub heights: Vec<(u32, Height)>,
     pub bound: u32,
+    bound_together: Vec<u32>,
     pub prologue: u32,
     pub changes: Vec<u32>,
     called: u32,
@@ -116,12 +118,14 @@ impl Asm {
         self.fixes.clear();
         self.literals.clear();
         self.pool = 0;
+        self.islands.clear();
         self.relocs.clear();
         self.goes_straight = false;
         self.traps.clear();
         self.lines.clear();
         self.heights.clear();
         self.bound = 0;
+        self.bound_together.clear();
         self.called = 0;
         self.prologue = 0;
         self.changes.clear();
@@ -161,7 +165,12 @@ impl Asm {
     #[inline]
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
-        self.labels[l.0 as usize] = self.buf.len() as u32;
+        let here = self.buf.len() as u32;
+        if self.bound_together.last().is_some_and(|b| self.labels[*b as usize] != here) {
+            self.bound_together.clear();
+        }
+        self.bound_together.push(l.0);
+        self.labels[l.0 as usize] = here;
         self.bound = self.pos();
     }
     pub fn align(&mut self, log2: u8) {
@@ -421,6 +430,7 @@ impl Asm {
         } else {
             self.buf[over] |= place(Reach::Whole, (self.buf.len() - over) as i64);
             self.bound = self.pos();
+            self.islands.push((over as u32, self.buf.len() as u32));
         }
         fixes.append(&mut self.fixes);
         self.deadline = fixes.iter().map(|f| due(f.at as usize, f.reach)).min().unwrap_or(NEVER);
@@ -459,7 +469,15 @@ impl Asm {
         self.labels.push(self.called);
     }
     pub fn has_changed_flags(&self, since: u32) -> bool {
-        self.buf[since as usize / 4..].iter().any(|w| changes_flags(*w))
+        let changes = |from: usize, to: usize| self.buf[from.min(to)..to].iter().any(|w| changes_flags(*w));
+        let mut from = since as usize / 4;
+        for &(start, end) in &self.islands[self.islands.partition_point(|i| i.1 as usize <= from)..] {
+            if changes(from, start as usize) {
+                return true;
+            }
+            from = end as usize;
+        }
+        changes(from, self.buf.len())
     }
     pub fn ends_here(&mut self) {
         self.stops.push(self.buf.len() as u32);
@@ -511,7 +529,7 @@ impl Asm {
             Reach::Whole | Reach::Table(_) => true,
             Reach::Literal | Reach::Address => false,
         };
-        let whole = plain == start && n == end - start && self.fixes.iter().filter(|f| f.label == own.0).all(reaches);
+        let whole = plain == start && n == end - start && self.fixes.iter().filter(|f| f.label == own.0 || self.bound_together.contains(&f.label)).all(reaches);
         let over = self.fixes.last_mut().filter(|f| whole && !alone && f.at + 1 == start && f.label == next.0 && next != own && matches!(f.reach, Reach::Near | Reach::Far) && reaches(f));
         let turned = over.is_some();
         if let Some(f) = over {
@@ -519,6 +537,11 @@ impl Asm {
             self.buf[f.at as usize] ^= if f.reach == Reach::Near || self.buf[f.at as usize] >> 24 != 0x54 { 1 << 24 } else { 1 };
         }
         if whole && (alone || turned) {
+            while let Some(l) = self.bound_together.pop() {
+                if self.labels[l as usize] == start {
+                    self.labels[l as usize] = at;
+                }
+            }
             self.labels[own.0 as usize] = at;
             self.cut(start, 0);
         } else if n > 1 && end - at < 1 << 24 {

@@ -43,6 +43,25 @@ fn ways_out_that_end_alike_share_the_end() {
 }
 
 #[test]
+fn whoever_leads_to_a_way_out_that_is_gone_leads_to_the_one_before() {
+    let mut a = Asm::default();
+    let [first, empty, own, next] = [a.label(), a.label(), a.label(), a.label()];
+    a.branch(BNE, Reg::A0, Reg::ZERO, empty);
+    way(&mut a, first, false, &[1, 2]);
+    a.branch(BNE, Reg::A1, Reg::ZERO, next);
+    a.bind(empty);
+    a.bind(own);
+    [1, 2, RET].iter().for_each(|k| a.word(if *k == RET { RET } else { step(*k) }));
+    assert!(a.share_end(own, false, next));
+    a.bind(next);
+    a.word(step(9));
+    let code = a.finish();
+    let lines = dream_rv64::decode::disassemble(&code.bytes);
+    let leads: Vec<&str> = lines.iter().filter(|l| l.1.starts_with('b')).map(|l| l.1.rsplit(' ').next().unwrap()).collect();
+    assert_eq!((lines.len(), &*leads), (6, &["0x2", "0x2"][..]), "{lines:?}");
+}
+
+#[test]
 fn heights_end_where_the_code_ends() {
     let mut a = Asm::default();
     let [first, second, _] = [a.label(), a.label(), a.label()];
