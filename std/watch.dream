@@ -51,7 +51,8 @@ const FIRST: u8 = 8
 const TAKEN: u8 = 16
 const HANDED: u8 = 32
 const LOST: u8 = 64
-const MARKS: u8 = FIRST | HANDED | LOST
+const OF_ALLOCS: u8 = HANDED | LOST
+const MARKS: u8 = FIRST | OF_ALLOCS
 const TAGGED: usize = 8
 
 const ONES: u64 = 0x0101_0101_0101_0101
@@ -609,7 +610,7 @@ fn each_below(at: usize, count: usize, size: usize, most: usize) -> bool {
 @noinline
 fn owned(at: usize, size: usize) -> bool {
     let first = state(at)
-    if first == 0 { return true }
+    if first & ~OF_ALLOCS == 0 { return true }
     let is_whole = first & (FIRST | TAKEN) == FIRST &&
         wrong(at, size, TO_WRITE) == 0 &&
         state(at +% size) & 7 == BEYOND
@@ -680,7 +681,9 @@ fn free(p: ptr<u8>, size: usize, align: usize)
     needs Alloc
 {
     let at = p.address()
-    if state(at) == 0 {
+    let first = state(at)
+    if first & ~OF_ALLOCS == 0 {
+        if first != 0 { unmark(at, size, false) }
         Alloc.free(p, size, align)
         return
     }
@@ -738,7 +741,7 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     let (a, b) = (p.address(), to.address())
     let n = min(old, new)
     to.copy_from(p, n)
-    if state(b) != 0 { follow(a, b, n) }
+    if state(b) & ~OF_ALLOCS != 0 { follow(a, b, n) }
     free(p, old, align)
     to
 }

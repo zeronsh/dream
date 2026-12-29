@@ -1,0 +1,57 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.int_to_ptr
+
+const ROOM: usize = 1 << 22
+
+pub struct Mine { at: usize, to: usize }
+
+impl Alloc for Mine {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let from = (self.at + align - 1) & ~(align - 1)
+        if from + size > self.to { panic("full") }
+        self.at = from + size
+        int_to_ptr<u8>(from)
+    }
+
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {}
+
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.alloc(size, align)
+        for i in 0..size { p.add(i).store(0) }
+        p
+    }
+}
+
+fn work(k: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..5usize { all.push(k + i) }
+    all[4]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for k in 0..3usize {
+        var sum = 0usize
+        for i in 0..20usize {
+            let room = Alloc.alloc(ROOM, 16)
+            {
+                provide Alloc = Mine { at: room.address(), to: room.address() + ROOM }
+                sum += work(i)
+            }
+            Alloc.free(room, ROOM, 16)
+        }
+        Out.println("{sum + 1467 + k * 40}")
+    }
+}
