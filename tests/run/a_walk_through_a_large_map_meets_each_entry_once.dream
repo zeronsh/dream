@@ -1,0 +1,33 @@
+fn wide(n: u64) -> [u64; 15] {
+    var value = [0u64; 15]
+    value[0] = n * 3
+    value[14] = n
+    value
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let count = 6_000u64
+    var map: Map<u64, [u64; 15]> = Map.with_capacity(120_000)
+    for n in 0..count { map.insert(n, wide(n)) }
+    var met: Vec<bool> = []
+    for _ in 0..count { met.push(false) }
+    for (k, v) in map.iter() {
+        assert !met[k as usize] && v[0] == k * 3 && v[14] == k
+        met[k as usize] = true
+    }
+    assert met.iter().all(|m| m)
+    for (_, mut v) in map.iter_mut() { v[7] = 1 }
+    for n in 0..count { if n % 3 != 0 { map.remove(n) } }
+    var (left, marks) = (0u64, 0u64)
+    for (k, v) in map.iter() {
+        assert k % 3 == 0
+        left += k
+        marks += v[7]
+    }
+    Out.println("{map.len} {left} {marks}")
+    var given = 0u64
+    for (k, v) in move map { given += k + v[14] }
+    Out.println("{given}")
+}

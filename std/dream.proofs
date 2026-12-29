@@ -29,8 +29,8 @@ std.alloc.a heap joins its free blocks in parts while the program goes on AILdS4
 std.alloc.a heap joins its free blocks in parts while the program goes on 32 AILU67NEQQ8DARJogAEDAQAJSQ8gCQs0AQ8xAwkEDAEACQQDAQgaETmMAwEBAQEBAQEFAQMBAQUDBwEBAQEABQEFAQEHAQEB
 std.alloc.a list that was alone and outgrew its field grows in one place the next time AIIvmBthFQIxAAIAAAAgMQAAAAAABgEBBwENAQ
 std.alloc.a list that was alone and outgrew its field grows in one place the next time 32 AIKTuld0FQIxAPr_AQAgMQAAAAAABgEBBwENAQ
-std.alloc.a shared arena uses again what died, whoever freed it AILmywF7KQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
-std.alloc.a shared arena uses again what died, whoever freed it 32 AIItI1gHKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
+std.alloc.a shared arena uses again what died, whoever freed it AIIqtiYSKQYxAAEAAAAAEpqFARuKh8EAAwExAAEAAAAAMQABAAAAAAEHAgMBAQEA
+std.alloc.a shared arena uses again what died, whoever freed it 32 AILwQU0ZKQYxAAEAAAAAFHoWBhuKh8EAAwExAAEAAAAAMQD9AwAAAAEHAgMBAQEA
 std.alloc.blocks never overlap, whatever is freed between marks AIIfJdjPGwMQCAAvAAQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
 std.alloc.blocks never overlap, whatever is freed between marks 32 AIKBCD5sGwMQCAAxAPQAAAAAAwEDAQEBAQUBBQEDAQEBAQ
 std.alloc.blocks of a natural size take little more memory than themselves AIJ6cCmsDQMDAQYaAwEBAQEBAQM
@@ -180,8 +180,8 @@ std.dex.write AIIEHsAcLwwV6SUCCvUACwQACQQJBB6Ch2cGAQEBCQQDAwEAAQEBBwELAQEBAQEBBQ
 std.dex.write 32 AIJ3Ly8EMgwV6SUCCvUADTQACzQACzQAIBoenhkBAQELNAADAwEAAQEBBwELAQEBAQEBBQEBAQEF
 std.digest.mix_by_instructions AIIvQUiQMAkbcOaYABaTYQYbcOaYAB3fmL0DHXOywgMxNw8bKw7zGXKyPBFnKx1AgDIGCAIMOg
 std.digest.mix_by_instructions 32 AIJAQOCeMQkbcOaYABaTYQYbcOaYAB3fmL0DH3PLCg8xNw8bKw7zG3LL8gARZysfQAPKGAgCDDo
-std.fakedisk.Node.survive AILtKiufJgQxgAIAAIA0JxyAMI8CGWczMBgRABABAQELAQECAQMDAwEDAwEA
-std.fakedisk.Node.survive 32 AIJWzjt_JgQxgP4DAIA0KdwAwjwKGWczMBgRABABAQELAQECAQMDAwEDAwEA
+std.fakedisk.Node.survive AILkNbR1JgQxgAIAAIA0JxyAMI8CGWczMBgRABABAQELAQECAQMDAwEDAwEA
+std.fakedisk.Node.survive 32 AILH4rZeJgQxgP4DAIA0KdwAwjwKGWczMBgRABABAQELAQECAQMDAwEDAwEA
 std.float.a product and a sum rounded once without the instruction for it AIIbG19_KgYJBBkcgCkRZysDAQMBAwEDAQEBAwEBAQMBAQEBAQEBAQEBAQEJAQEBBw
 std.float.a product and a sum rounded once without the instruction for it 32 AIK4c7BJKgYJBBkcgCkRZysDAQMBAwEDAQEBAwEBAQMBAQEBAQEBAQEBAQEJAQEBBw
 std.float.nearest AIIfaRx6EwABAQsGAAIEAQEEAQMFAwMDAgE
@@ -214,8 +214,8 @@ std.fuzz.Worker.shorten 32 AIIpT0dsGgIxAQAAAAAgMQEA_78ABAEBAQEFAQMDAQcD
 std.fuzz.Worker.swap_text AILdezIHDAExAUADAAAgAQUAAQ
 std.fuzz.hunt AIJPBPGSHAUBARAzGgAxAEAAAAAAAQEBAQEAAwUBAQEBAQE
 std.fuzz.hunt 32 AIIaCvV9HAUBARAzGgAxAED_PwAAAQEBAQEAAwUBAQEBAQE
-std.fuzz.keep_corpus AIJhcQzCEAIxAAoAAAAAAwEBAQABAQE
-std.fuzz.keep_corpus 32 AIKOuw2oEAIxAPoPAAAAAwEBAQABAQE
+std.fuzz.keep_corpus AIKzagiUEAIxAAoAAAAAAwEBAQABAQE
+std.fuzz.keep_corpus 32 AIKAwbS9EAIxAPoPAAAAAwEBAQABAQE
 std.fuzz.try_some 32 AIJf0Y9FGQIxAED_PwAAMQBA_z8gPAEBAQEBAAUBAQE
 std.gzip.Inflater.coded AIJ-7rNcKgExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwEDAQEBAQEAAQ
 std.gzip.Inflater.coded 32 AIK016lyKwExDAA_AAAAAQEBAQAAAQUBBQEFAQMBAQEBAQEBAQEBAwEDAQEBAQEAAQA
@@ -231,8 +231,8 @@ std.gzip.swiftly A4UV_JxZCBQALAqhe4nEp9mBu3YEegjhF4Xu0ze7CBQALAqhe4nEp9mCjYveQxk
 std.gzip.swiftly 32 AAIb-7I-AjKz32SCBRgpJB0BMczMA3SeAQMJBwcPAQMACQADAQMBAwEBBwEBAA
 std.hash.Hasher.bytes AIINkTZXDAIBEUAAAQEFAQECAg
 std.hash.Hasher.bytes 32 AIJr89xkDAIBEUAAAQEFAQECAg
-std.hash.long blocks are hashed alike by every processor AILW9zEFFQQQaAADAQscAzEAAQAAAMwAAAMFAA
-std.hash.long blocks are hashed alike by every processor 32 AIJRiArHFQQQaAADAQscAzEA_QMAAMwAAAMFAA
+std.hash.long blocks are hashed alike by every processor AIIWh5kxFQQQaAADAQscAzEAAQAAAMwAAAMFAA
+std.hash.long blocks are hashed alike by every processor 32 AIILQHrFFQQQaAADAQscAzEA_QMAAMwAAAMFAA
 std.index.Index.grow AILX50f3EQIbdtqEADGAAAAAASABAQEH
 std.index.Index.grow 32 AIKuh13ZEQIbdtqEADGAfgAAASABAQEH
 std.index.numbers are found by their keys AILbd48dPAkOmgckIAAAAAAJSTEAAQAAAMgxAAEAAAAQMQABAAAAADEAAQAAAMgLMQEJSQIBAwIBAAEHAAECAQQBAg
@@ -375,12 +375,12 @@ std.limbs.window_moves AYKBhECTAc8LbnY
 std.limbs.window_moves 32 AYKBhECTAc8LrI8
 std.limbs.without_lowest_half AIJuomUGMwMcAICBAS3AAcgwMwAiEAwAQAADAgAHBAMHAAEHAAEHAAEHAAEHAAEHAAEGAAEHAAQIBA
 std.limbs.without_lowest_half 32 AIJgAUAnMwMeYAAGBjHAPYAMMwMk0DAAAAEDAgAHBAMHAAEHAAEHAAEHAAEHAAEHAAEGAAEHAAQIBA
-std.map.Map<K, V>.retain AIJntbrhCwIBMQIAAACAAQMB
-std.map.Map<K, V>.retain 32 AIL90_u0CwIBMQIAAACAAQMB
-std.map.Map<K, V>.settle AIJxcgJAFAIMDAAtA0YIAAAAEQEHAQELBQEB
-std.map.Map<K, V>.settle 32 AIKnZetEFAIMDAAtA0YIAAAAEQEHAQELBQEB
-std.map.map_retain_freeing AIJfMl0SCwIBMQIAAACAAQMB
-std.map.map_retain_freeing 32 AIJaywAnCwIBMQIAAACAAQMB
+std.map.Map<K, V>.retain AIIN4ISYCwIBMQIAAACAAQMB
+std.map.Map<K, V>.retain 32 AIJ6VE7tCwIBMQIAAACAAQMB
+std.map.Map<K, V>.settle AIKfzuG5FAIMDAAtA0YIAAAAEQEHAQELBQEB
+std.map.Map<K, V>.settle 32 AIIIOx_gFAIMDAAtA0YIAAAAEQEHAQELBQEB
+std.map.map_retain_freeing AIKgyUzACwIBMQIAAACAAQMB
+std.map.map_retain_freeing 32 AILTjWHSCwIBMQIAAACAAQMB
 std.map.shape_for 32 AIKmLjU2CQABAQEFAQABAw
 std.math.any_number AIIfThjfBgABAQEBAQ
 std.math.any_number 32 AII0B-2sBgABAQEBAQ

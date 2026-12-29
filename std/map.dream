@@ -24,6 +24,9 @@ const FARTHEST: usize = 32
 const FAR: usize = 1 << 22
 const LONG: usize = 1 << 21
 const LARGE: usize = 1 << 23
+const UNCACHED: usize = 1 << 24
+const AHEAD: usize = 1 << 14
+const WIDEST_FETCHED: usize = 128
 const TURNS: u64 = 3
 const MOST: usize = usize.MAX / 8
 
@@ -411,6 +414,19 @@ impl<K, V> Map<K, V> {
     }
 
     @inline
+    fn outgrows_cache(self) -> bool {
+        self.mask > UNCACHED / max(size_of<Slot<K, V>>(), 1)
+    }
+
+    @inline
+    fn fetch_ahead(self, at: usize) {
+        let size = size_of<Slot<K, V>>()
+        if size > WIDEST_FETCHED { return }
+        let from = self.slots.address() +% at *% size +% AHEAD
+        for i in 0..size { prefetch(int_to_ptr<u8>(from +% i *% 64)) }
+    }
+
+    @inline
     fn seats(self) -> Iter<usize> {
         let last = self.last()
         var at = 0usize
@@ -426,6 +442,7 @@ impl<K, V> Map<K, V> {
                 lanes &= lanes -% 1
             }
             at += if many { 4 * GROUP } else { GROUP }
+            if many && unlikely(self.outgrows_cache()) { self.fetch_ahead(at) }
         }
     }
 
