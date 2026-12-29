@@ -1989,6 +1989,7 @@ pub fn make_ready(bytes: usize) {
     if bytes > LARGEST { out_of_memory(bytes) }
     let room = (bytes +% FIRST_CHUNK +% LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
     let cache = enter_cache()
+    cache.clear_out()
     let is_there = cache.prepared().load().left.bytes >= room
     if !is_there { give_prepared(cache) }
     if cache_of_all().at != 0 { end_turn(cache.turn()) }
@@ -6998,6 +6999,7 @@ test "a heap that gathers its free blocks loses none, whether its table lies apa
         for (i, b) in blocks.iter().enumerate() {
             if i % 3 != 0 { Alloc.free(b.at, b.size, 8) }
         }
+        h.change(|mut h| { while h.joins != 0 { h.joins_some() } })
         let (before, many) = free_in(h.peek())
         h.change(|mut h| {
             h.gather()
@@ -8717,6 +8719,19 @@ test "a chunk that lies in two mappings grows too" {
     for i in 0..4usize { expect place_at<usize>(moved +% i * LARGE_PAGE / 2).load() == i + 7 }
     expect place_at<usize>(moved +% 7 * LARGE_PAGE).load() == 0
     unmap_memory(moved, 8 * LARGE_PAGE)
+}
+
+test "what is prepared is used before memory that others left" {
+    if !is_only_reserved() || closes_what_ended() || on_windows() || on_bsd() { return }
+    empty_cache()
+    let left = map_memory(2 * LARGE_PAGE)
+    give_chunk(left, 2 * LARGE_PAGE)
+    provide Alloc = Heap {}
+    Alloc.prepare(2 * LARGE_PAGE)
+    let v: Vec<u8> = Vec.with_capacity(LARGE_PAGE + LARGE_PAGE / 2)
+    let from = (slice_ptr(v[..]).address() +% PAGE - 1) & ~(PAGE - 1)
+    expect sys.pages_there(from, LARGE_PAGE) == LARGE_PAGE / PAGE
+    v.free()
 }
 
 test "what is prepared is there before it is used" {
