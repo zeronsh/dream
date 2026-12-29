@@ -18,6 +18,7 @@ enum Of {
     Below(&'static [&'static str]),
     Programs(&'static [&'static str]),
     Files(&'static str),
+    All(&'static str, &'static [&'static str]),
 }
 use Of::*;
 
@@ -39,10 +40,15 @@ const COUNTED: &str = "dream.budget";
 const PROOFS: [&str; 4] = ["proofs::proven_random_programs", "proofs::proven_loop_kernels", "proofs::proven_edge_cases", "proofs::proven_native_programs"];
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
 
+const HEAPS: &str = "tests/heaps/";
+const WHO_GIVES_BACK: [&str; 6] = ["std/alloc", "std/task", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"];
+
 const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 10.0 },
+    Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
+    Check { program: "dream.packages", tests: &[], of: Below(&["crates/sema/"]), work: 110.0 },
     Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
     Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
     Check { program: "dream.edits", tests: &["builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 80.0 },
@@ -123,12 +129,18 @@ fn programs_below(reach: &Reach, folders: &[&str]) -> BTreeSet<String> {
     reach.changed.iter().filter(|f| folders.iter().any(|d| f.starts_with(d))).filter(of_a_program).filter_map(|f| program_of(&reach.root, f)).collect()
 }
 
+fn programs_in(reach: &Reach, folder: &str) -> BTreeSet<String> {
+    let there = std::fs::read_dir(reach.root.join(folder)).into_iter().flatten().flatten();
+    there.filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.ends_with(".dream")).map(|f| format!("{folder}{f}")).collect()
+}
+
 fn concerns(check: &Check, reach: &Reach) -> Option<BTreeSet<String>> {
     match check.of {
         Everything => Some(BTreeSet::new()),
         Compiler => reach.changed.iter().any(|f| is_of_the_compiler(f)).then(BTreeSet::new),
         Below(folders) => reach.changed.iter().any(|f| folders.iter().any(|d| f.starts_with(d))).then(BTreeSet::new),
         Files(folder) => Some(reach.changed.iter().filter(|f| f.starts_with(folder)).cloned().collect()).filter(|f: &BTreeSet<String>| !f.is_empty()),
+        All(folder, after) => reach.changed.iter().any(|f| after.iter().any(|d| f.starts_with(d))).then(|| programs_in(reach, folder)),
         Programs(folders) => Some(programs_below(reach, folders)).filter(|p| !p.is_empty()),
     }
 }
@@ -193,6 +205,11 @@ pub fn forgotten(reach: &Reach) -> Vec<String> {
     changed.map(|f| format!("RED records of proofs: {f} was changed, so none of them fits any more and every build looks for its proofs again; {RENEW}")).into_iter().collect()
 }
 
+fn name_of(check: &Check) -> String {
+    let over = if let All(folder, _) = check.of { format!(" over {}", folder.trim_end_matches('/')) } else { String::new() };
+    format!("{}/{}{over}", check.program, check.tests.first().unwrap_or(&""))
+}
+
 pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, left_out: &mut Vec<String>) -> Vec<Part> {
     let mut all: Vec<Part> = vec![];
     left_out.extend(reach.changed.iter().any(|f| f.starts_with("crates/opt/src/")).then(|| RANDOM_PROGRAMS.to_owned()));
@@ -201,7 +218,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
             left_out.push(format!("{} (was not built)", check.program));
             continue;
         };
-        let name = format!("{}/{}", check.program, check.tests.first().unwrap_or(&""));
+        let name = name_of(check);
         if check.program == COUNTED && !counts {
             left_out.push(format!("{} (NOT MEASURED: this process may not count instructions; `sudo -n --preserve-env setpriv --reuid $(id -u) --regid $(id -g) --init-groups --inh-caps=+perfmon --ambient-caps=+perfmon env PATH=\"$PATH\" HOME=\"$HOME\" cargo round near` may)", name));
             continue;
@@ -209,7 +226,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
-        let work = if about.is_empty() || matches!(check.of, Files(_)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
+        let work = if about.is_empty() || matches!(check.of, Files(_) | All(..)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
         all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, work });
     }
     let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
@@ -286,8 +303,7 @@ mod tests {
     fn a_changed_module_of_std_runs_its_tests_in_a_program_and_in_the_interpreter() {
         let reach = after(&["std/alloc.dream"]);
         for test in ["std_modules", "std_does_nothing_undefined_in_its_tests"] {
-            let found = chosen(&reach).into_iter().find(|c| c.0.tests.contains(&test)).unwrap();
-            assert_eq!(found.1.iter().collect::<Vec<_>>(), ["std/alloc.dream"], "{test}");
+            assert!(chosen(&reach).iter().any(|c| c.0.tests.contains(&test) && c.1.iter().eq(["std/alloc.dream"])), "{test}");
         }
         assert!(to_build(&reach).concat().iter().any(|b| b == "promises"));
     }
@@ -331,6 +347,29 @@ mod tests {
         for file in ["crates/lower/src/scan.rs", "crates/borrow/src/regions.rs"] {
             assert!(names(&after(&[file]))[..3].contains(&"a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"), "{file}");
         }
+    }
+
+    #[test]
+    fn no_two_checks_write_into_one_log() {
+        let mut seen = BTreeSet::new();
+        let twice: Vec<String> = CHECKS.iter().map(name_of).filter(|n| !seen.insert(n.clone())).collect();
+        assert!(twice.is_empty(), "{twice:?}");
+    }
+
+    #[test]
+    fn a_change_of_who_gives_back_runs_every_program_about_heaps() {
+        for file in ["std/task.dream", "crates/borrow/src/regions.rs", "crates/lower/src/scan.rs", "crates/sema/src/body/method.rs"] {
+            let reach = after(&[file]);
+            let heaps = chosen(&reach).into_iter().find(|c| c.0.tests == ["std_modules"] && c.1.contains("tests/heaps/a_lock_is_over.dream"));
+            assert!(heaps.is_some_and(|c| c.1.len() > 180 && c.1.iter().all(|p| p.starts_with(HEAPS))), "{file}");
+        }
+        assert!(!chosen(&after(&["crates/opt/src/lib.rs"])).iter().any(|c| c.1.iter().any(|p| p.starts_with(HEAPS))));
+    }
+
+    #[test]
+    fn a_change_of_what_names_mean_runs_the_tests_of_packages() {
+        let of = |file: &str| chosen(&after(&[file])).iter().any(|c| c.0.program == "dream.packages" && c.0.tests.is_empty());
+        assert!(of("crates/sema/src/body/method.rs") && !of("crates/opt/src/lib.rs"));
     }
 
     #[test]
