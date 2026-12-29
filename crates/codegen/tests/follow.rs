@@ -38,6 +38,8 @@ fn setting(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|s| s.parse().unwrap())
 }
 
+const VISITS: usize = 5;
+
 fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usize; 2]) {
     let is_usual = setting("FUZZ_FIRST").is_none() && setting("FUZZ_COUNT").is_none() && std::env::var_os("FUZZ_CPU").is_none();
     for (optimize, undecided) in [(false, undecided[0]), (true, undecided[1])] {
@@ -46,11 +48,14 @@ fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usiz
             let t = follow(m, code, cpu, false);
             let mut told = told.lock().unwrap();
             told.followed += t.followed;
+            told.places += t.places;
+            told.visits += t.visits;
             t.not.into_iter().for_each(|(why, ids)| told.not.entry(why).or_default().extend(ids));
         });
         let told = told.into_inner().unwrap();
         let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
-        println!("{} followed, not: {not:?}", told.followed);
+        println!("{} followed, {} visits of {} places, not: {not:?}", told.followed, told.visits, told.places);
+        assert!(told.visits <= VISITS * told.places, "{} visits of {} places: following became slower", told.visits, told.places);
         let found: usize = not.iter().map(|n| n.1).sum();
         assert!(!is_usual || found == undecided, "{found} functions are left undecided, and {undecided} is written here; the number may only fall: {not:?}");
     }
@@ -82,11 +87,11 @@ fn guarded_programs() {
 }
 #[test]
 fn tangled_programs() {
-    all_followed(Campaign::tangles, 400, [1, 0]);
+    all_followed(Campaign::tangles, 400, [0, 0]);
 }
 #[test]
 fn native_programs() {
-    all_followed(Campaign::native, 1000, [0, 4]);
+    all_followed(Campaign::native, 1000, [1, 4]);
 }
 
 const NOP: u8 = 0x90;

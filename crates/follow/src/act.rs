@@ -53,6 +53,7 @@ pub enum Do {
     Exchange(u8, u8),
     Add { to: u8, from: u8, by: i64 },
     Align { to: u8, from: u8 },
+    Down { to: u8, from: u8, by: i64 },
     Place { to: u8, at: u32 },
     Short { to: Spot, from: Spot, bytes: u8, signed: u8 },
     Look { at: Cell, bytes: u8 },
@@ -87,6 +88,7 @@ pub enum Goes {
     LeaveIf { to: Callee, when: Option<(u8, bool)> },
     Return,
     System,
+    AskForThread { given: u8 },
     End,
     Resume(u32),
 }

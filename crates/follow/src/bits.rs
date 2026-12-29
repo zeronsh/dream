@@ -58,6 +58,20 @@ impl Bits {
     pub fn with(self, o: Bits) -> Bits {
         Bits { said: self.said & o.said, zero: self.zero & o.zero, one: self.one & o.one, same: self.same.max(o.same) }.settled()
     }
+    pub fn meet(self, o: Bits) -> Bits {
+        const TOPS: [u32; 5] = [63, 56, 48, 32, 0];
+        const SAME: [u8; 5] = [7, 15, 31, 62, 63];
+        let met = self.with(o);
+        if met == self {
+            return self;
+        }
+        let top = |old: u64, new: u64| {
+            let (before, now) = (old.leading_ones(), new.leading_ones());
+            if now == before { new } else { new & mask(64 - now) | !mask(64 - TOPS.into_iter().find(|t| *t <= now).unwrap()) }
+        };
+        let same = if met.same == self.same { met.same } else { SAME.into_iter().find(|s| *s >= met.same).unwrap() };
+        Bits { zero: top(self.zero, met.zero), one: top(self.one, met.one), same, said: met.said }.settled()
+    }
     pub fn or_as_well(self, o: Bits) -> Bits {
         Bits { said: self.said | o.said, same: self.same.min(o.same), zero: self.zero & o.zero, one: self.one & o.one }
     }

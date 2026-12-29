@@ -237,6 +237,11 @@ fn does(d: &Decoded, linked: bool) -> Vec<Do> {
             out.0.push(Do::Align { to: SP, from: *n as u8 });
             return out.0;
         }
+        ("and", [Arg::GpOrSp(Width::X, to) | Arg::Gp(Width::X, to), Arg::Gp(_, n), Arg::Bits(by)]) if (*by as i64) < 0 && (*by as i64).trailing_zeros() + by.count_ones() == 64 => {
+            out.read(a[1]);
+            out.0.push(Do::Down { to: *to as u8, from: *n as u8, by: *by as i64 });
+            return out.0;
+        }
         _ => {}
     }
     let reads_all = only_reads(d.name);
@@ -511,6 +516,7 @@ impl Arch for A64 {
             ("brk" | "udf", _) => act(vec![], Goes::End),
             ("ret", _) => act(vec![], Goes::Return),
             ("bl", _) => act(vec![], Goes::Call(callee)),
+            ("blr", [r]) if at >= 4 && relocs.get(&(at - 4)).is_some_and(|r| r.target == RelocTarget::ThreadSlot) => act(vec![Do::Read(through(r)), Do::Read(0)], Goes::AskForThread { given: 0 }),
             ("blr", [r]) => act(vec![Do::Read(through(r))], Goes::Call(Callee::Unknown)),
             ("br", [r]) => act(vec![], Goes::Through(through(r))),
             ("b", [Arg::Cond(c), ..]) => {

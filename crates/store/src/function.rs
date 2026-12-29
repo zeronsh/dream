@@ -58,13 +58,13 @@ fn put_relocs(w: &mut Writer, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>) -
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, knows_slots: _, slots: _, endings } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, knows_slots, slots, endings } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut w = Writer { out: Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 6 + traps.len() * 4 + lines.len() * 3 + 64), ..Writer::default() };
     w.bytes(bytes);
     w.bytes(rodata);
-    for v in [*rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1 | (*makes_no_texts as u32) << 2 | (*looks_outside as u32) << 3, *unwind] {
+    for v in [*rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1 | (*makes_no_texts as u32) << 2 | (*looks_outside as u32) << 3 | (*knows_slots as u32) << 4, *unwind] {
         w.small(v);
     }
     w.large(*clobbers);
@@ -100,6 +100,11 @@ pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
     w.len(callees.len());
     for f in callees {
         w.small(*symbols.get(&Sym::Func(*f))?);
+    }
+    w.len(slots.len());
+    for (at, size) in slots.iter().map(|s| s.unwrap_or((0, u32::MAX))) {
+        w.small(size.wrapping_add(1));
+        w.small(at.wrapping_neg() as u32);
     }
     w.small(endings.is_some() as u32);
     if let Some(Endings { jumps, ends }) = endings.as_deref() {
@@ -152,6 +157,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let (bytes, rodata) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
     let (rodata_align, align_log2, frame_size, prologue, calls, unwind) = (r.small()?, r.small()? as u8, r.small()?, r.small()?, r.small()?, r.small()?);
     let (has_indirect_calls, asks_system, makes_no_texts, looks_outside) = (calls & 1 != 0, calls & 2 != 0, calls & 4 != 0, calls & 8 != 0);
+    let knows_slots = calls & 16 != 0;
     let clobbers = r.large()?;
     let relocs_of_code = relocs(&mut r, symbols)?;
     let rodata_relocs = relocs(&mut r, symbols)?;
@@ -170,8 +176,9 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
+    let slots = r.list(|r| Some((r.small()?.checked_sub(1), (r.small()? as i32).wrapping_neg())).map(|(size, at)| size.map(|size| (at, size))))?;
     let endings = if r.small()? == 0 { None } else { Some(Box::new(endings(&mut r)?)) };
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs: relocs_of_code, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, knows_slots: false, slots: vec![], endings })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs: relocs_of_code, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, knows_slots, slots, endings })
 }
 
 #[cfg(test)]
@@ -259,8 +266,8 @@ entry @main
             looks_outside: true,
             makes_no_texts: true,
             clobbers: 0x1_0000_1234,
-            knows_slots: false,
-            slots: vec![],
+            knows_slots: true,
+            slots: vec![Some((-40, 16)), None, Some((8, 0))],
         };
         let old = build("", 10);
         let encoded = encode_code(&code(&old, 10), &main_key(&old)).unwrap();
