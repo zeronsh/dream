@@ -47,15 +47,12 @@ error[E0504]: the result uses memory that is freed when this `provide` block end
    |     ^^^^^^^^^
    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
 
-error[E0505]: this stores memory of this `provide` block in `other`, which the caller keeps
+error[E0520]: this puts what `other` owns in a `Mailbox<Q>`, where it could be read after it ends
   --> tests/fail/packages/answers_between_allocs.dream:63:20
    |
-60 |     provide Alloc = Arena(65536)
-   |                     ------------ freed when this block ends
-...
 63 |         if which { door.send(Q { answer: move a })? } else { other.send(Q { answer: move a })? }
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = fill `other` outside the `provide` block, or build a local value and copy the result
+   = nothing says that `other` has its memory from the same `Alloc` as the channel or the lock: put in a copy (`.clone()`), or do this in a function with `needs Alloc` that takes both as parameters
 
 error[E0505]: this stores memory of this `provide` block in `other`, which the caller keeps
   --> tests/fail/packages/answers_between_allocs.dream:63:62
@@ -174,16 +171,6 @@ error[E0505]: this stores memory of this `provide` block in `door`, which the ca
     |                                     ^^^^^^^^^^^^^^
     = fill `door` outside the `provide` block, or build a local value and copy the result
 
-error[E0519]: this puts memory into `mine` that is not from the `Alloc` it was made with
-   --> tests/fail/packages/answers_between_allocs.dream:144:13
-    |
-142 |     provide Alloc = Arena(65536)
-    |                     ------------ the current `Alloc`
-143 |     let mine: Mailbox<Q> = Mailbox.new(1)
-144 |     let q = mine.receive()? else { return }
-    |             ^^^^
-    = whoever takes a value out of a `Mailbox<Q>` grows and frees it with the `Alloc` the `Mailbox<Q>` came from: make both under the same one, or put in a copy that was made there
-
 error[E0519]: this puts memory into `q.answer` that is not from the `Alloc` it was made with
    --> tests/fail/packages/answers_between_allocs.dream:145:5
     |
@@ -224,34 +211,19 @@ error[E0519]: `push_str` may grow or free the memory of `s`, but it is from the 
     |             ^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
 
-error[E0505]: this stores memory of `Alloc` in `outer`, which the caller keeps
+error[E0520]: this puts what `outer` owns in a `Mailbox<Q>`, where it could be read after it ends
    --> tests/fail/packages/answers_between_allocs.dream:183:5
     |
 183 |     inner.send(move q)?
     |     ^^^^^^^^^^^^^^^^^^
-    = nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `case_bad17`
+    = nothing says that `outer` has its memory from the same `Alloc` as the channel or the lock: put in a copy (`.clone()`), or do this in a function with `needs Alloc` that takes both as parameters
 
-error[E0519]: this puts memory into `inner` that is not from the `Alloc` it was made with
+error[E0520]: this puts what `outer` owns in a `Mailbox<Q>`, where it could be read after it ends
    --> tests/fail/packages/answers_between_allocs.dream:193:5
     |
-191 |     provide Alloc = Arena(65536)
-    |                     ------------ the current `Alloc`
-192 |     let inner: Mailbox<Q> = Mailbox.new(1)
 193 |     inner.send(move q)?
-    |     ^^^^^
-    = whoever takes a value out of a `Mailbox<Q>` grows and frees it with the `Alloc` the `Mailbox<Q>` came from: make both under the same one, or put in a copy that was made there
-
-error[E0519]: this puts memory into `q` that is not from the `Alloc` it was made with
-   --> tests/fail/packages/answers_between_allocs.dream:193:21
-    |
-191 |     provide Alloc = Arena(65536)
-    |                     ------------ the current `Alloc`
-    |                     |
-    |                     the memory is from here
-192 |     let inner: Mailbox<Q> = Mailbox.new(1)
-193 |     inner.send(move q)?
-    |                     ^
-    = whoever takes a value out of a `Q` grows and frees it with the `Alloc` the `Q` came from: make both under the same one, or put in a copy that was made there
+    |     ^^^^^^^^^^^^^^^^^^
+    = nothing says that `outer` has its memory from the same `Alloc` as the channel or the lock: put in a copy (`.clone()`), or do this in a function with `needs Alloc` that takes both as parameters
 
 error[E0505]: this stores a view from `outer` in `inner`, which the caller keeps
    --> tests/fail/packages/answers_between_allocs.dream:201:5
@@ -293,4 +265,4 @@ error[E0504]: the result uses memory that is freed when this `provide` block end
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
 
-29 errors; `dream explain E0504` tells more
+27 errors; `dream explain E0504` tells more
