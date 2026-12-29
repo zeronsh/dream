@@ -452,7 +452,7 @@ impl Lent {
     }
     fn walk(&mut self, t: &mut Text) {
         let (ty, from) = (format!("i{}", self.size * 8), if t.r.chance(50) { 0 } else { t.r.below(self.words / 2) });
-        let most = if t.r.chance(50) { self.words } else { t.r.range(from + 1, self.words + 1) };
+        let most = if t.r.chance(50) { self.words } else { t.r.range(from + 1, self.words) };
         let (step, ahead) = (t.r.pick(&[1, 1, 1, 2, 3]), t.r.pick(&[0, 0, 0, 1]).min(self.words - most));
         let (first, by, end) = (t.number("i64", from as i64), t.number("i64", step), t.number("i64", most as i64));
         let (head, on, i, sum) = (t.block(), t.block(), t.name(), t.name());
