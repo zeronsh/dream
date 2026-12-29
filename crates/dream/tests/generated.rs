@@ -735,3 +735,9 @@ fn a_cell_that_is_reached_through_many_traits_is_seen() {
 fn what_a_trait_fills_is_seen_inside_of_what_holds_it() {
     part_of_a_table("filled_through_a_bound", 1000);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_trait_whose_objects_are_of_ever_larger_types_is_judged_in_time() {
+    part_of_a_table("objects_that_grow", 1000);
+}
