@@ -75,6 +75,12 @@ pub struct Red {
     pub late: bool,
 }
 
+impl Red {
+    pub fn adds_in_every_turn(&self) -> bool {
+        self.chain.len() == self.terms.len() + 1
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scan {
     pub param: Value,

@@ -1,0 +1,189 @@
+@noinline
+fn u8_to_i32(xs: [u8], ys: [u8]) -> [i32; 6] {
+    var (a, b, c, d, e, f) = (0i32, 0i32, 0i32, 0i32, 0i32, 0i32)
+    for x in xs { if x >= 20 { a +%= (x as i32) *% 3 } }
+    for x in xs {
+        if x >= 20 { continue }
+        b +%= (x as i32) *% (x as i32)
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) { if y < 20 { c +%= (x as i32) *% (y as i32) } }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y < 20 { d -%= (x as i32) *% (y as i32) } else { d +%= (x as i32) *% 5 }
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        e +%= (x as i32) *% 7
+        if x < y { continue }
+        e +%= (x as i32) *% (y as i32)
+    }
+    for x in xs { f +%= (x as i32) *% 9 }
+    [a, b, c, d, e, f]
+}
+
+@noinline
+fn i8_to_i32(xs: [i8], ys: [i8]) -> [i32; 6] {
+    var (a, b, c, d, e, f) = (0i32, 0i32, 0i32, 0i32, 0i32, 0i32)
+    for x in xs { if x >= 20 { a +%= (x as i32) *% 3 } }
+    for x in xs {
+        if x >= 20 { continue }
+        b +%= (x as i32) *% (x as i32)
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) { if y < 20 { c +%= (x as i32) *% (y as i32) } }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y < 20 { d -%= (x as i32) *% (y as i32) } else { d +%= (x as i32) *% 5 }
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        e +%= (x as i32) *% 7
+        if x < y { continue }
+        e +%= (x as i32) *% (y as i32)
+    }
+    for x in xs { f +%= (x as i32) *% 9 }
+    [a, b, c, d, e, f]
+}
+
+@noinline
+fn u8_to_i64(xs: [u8], ys: [u8]) -> [i64; 6] {
+    var (a, b, c, d, e, f) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64)
+    for x in xs { if x >= 20 { a +%= (x as i64) *% 3 } }
+    for x in xs {
+        if x >= 20 { continue }
+        b +%= (x as i64) *% (x as i64)
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) { if y < 20 { c +%= (x as i64) *% (y as i64) } }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y < 20 { d -%= (x as i64) *% (y as i64) } else { d +%= (x as i64) *% 5 }
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        e +%= (x as i64) *% 7
+        if x < y { continue }
+        e +%= (x as i64) *% (y as i64)
+    }
+    for x in xs { f +%= (x as i64) *% 9 }
+    [a, b, c, d, e, f]
+}
+
+@noinline
+fn i16_to_i32(xs: [i16], ys: [i16]) -> [i32; 6] {
+    var (a, b, c, d, e, f) = (0i32, 0i32, 0i32, 0i32, 0i32, 0i32)
+    for x in xs { if x >= 20 { a +%= (x as i32) *% 3 } }
+    for x in xs {
+        if x >= 20 { continue }
+        b +%= (x as i32) *% (x as i32)
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) { if y < 20 { c +%= (x as i32) *% (y as i32) } }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y < 20 { d -%= (x as i32) *% (y as i32) } else { d +%= (x as i32) *% 5 }
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        e +%= (x as i32) *% 7
+        if x < y { continue }
+        e +%= (x as i32) *% (y as i32)
+    }
+    for x in xs { f +%= (x as i32) *% 9 }
+    [a, b, c, d, e, f]
+}
+
+@noinline
+fn i16_to_i64(xs: [i16], ys: [i16]) -> [i64; 6] {
+    var (a, b, c, d, e, f) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64)
+    for x in xs { if x >= 20 { a +%= (x as i64) *% 3 } }
+    for x in xs {
+        if x >= 20 { continue }
+        b +%= (x as i64) *% (x as i64)
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) { if y < 20 { c +%= (x as i64) *% (y as i64) } }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        if y < 20 { d -%= (x as i64) *% (y as i64) } else { d +%= (x as i64) *% 5 }
+    }
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        e +%= (x as i64) *% 7
+        if x < y { continue }
+        e +%= (x as i64) *% (y as i64)
+    }
+    for x in xs { f +%= (x as i64) *% 9 }
+    [a, b, c, d, e, f]
+}
+
+fn main()
+    needs Alloc, Out
+{
+    {
+        let xs: Vec<u8> = (0..150i32).iter().map(|k| (k *% 37 % 50) as u8).collect()
+        let ys: Vec<u8> = (0..150i32).iter().map(|k| (k *% 11 % 41) as u8).collect()
+        for n in 0..151usize {
+            let together = u8_to_i32(xs[..n], ys[..n])
+            var one_by_one = [0i32; 6]
+            for k in 0..n {
+                let one = u8_to_i32(xs[k..k + 1], ys[k..k + 1])
+                for j in 0..6 { one_by_one[j] +%= one[j] }
+            }
+            if together != one_by_one {
+                Out.println("u8 to i32, {n} items: {together:?} instead of {one_by_one:?}")
+            }
+        }
+        Out.println("{u8_to_i32(xs, ys):?}")
+    }
+    {
+        let xs: Vec<i8> = (0..150i32).iter().map(|k| (k *% 37 % 90 - 45) as i8).collect()
+        let ys: Vec<i8> = (0..150i32).iter().map(|k| (k *% 11 % 70 - 30) as i8).collect()
+        for n in 0..151usize {
+            let together = i8_to_i32(xs[..n], ys[..n])
+            var one_by_one = [0i32; 6]
+            for k in 0..n {
+                let one = i8_to_i32(xs[k..k + 1], ys[k..k + 1])
+                for j in 0..6 { one_by_one[j] +%= one[j] }
+            }
+            if together != one_by_one {
+                Out.println("i8 to i32, {n} items: {together:?} instead of {one_by_one:?}")
+            }
+        }
+        Out.println("{i8_to_i32(xs, ys):?}")
+    }
+    {
+        let xs: Vec<u8> = (0..150i32).iter().map(|k| (k *% 37 % 250) as u8).collect()
+        let ys: Vec<u8> = (0..150i32).iter().map(|k| (k *% 11 % 241) as u8).collect()
+        for n in 0..151usize {
+            let together = u8_to_i64(xs[..n], ys[..n])
+            var one_by_one = [0i64; 6]
+            for k in 0..n {
+                let one = u8_to_i64(xs[k..k + 1], ys[k..k + 1])
+                for j in 0..6 { one_by_one[j] +%= one[j] }
+            }
+            if together != one_by_one {
+                Out.println("u8 to i64, {n} items: {together:?} instead of {one_by_one:?}")
+            }
+        }
+        Out.println("{u8_to_i64(xs, ys):?}")
+    }
+    {
+        let xs: Vec<i16> = (0..150i32).iter().map(|k| (k *% 3701 % 60000 - 30000) as i16).collect()
+        let ys: Vec<i16> = (0..150i32).iter().map(|k| (k *% 1103 % 50000 - 20000) as i16).collect()
+        for n in 0..151usize {
+            let together = i16_to_i32(xs[..n], ys[..n])
+            var one_by_one = [0i32; 6]
+            for k in 0..n {
+                let one = i16_to_i32(xs[k..k + 1], ys[k..k + 1])
+                for j in 0..6 { one_by_one[j] +%= one[j] }
+            }
+            if together != one_by_one {
+                Out.println("i16 to i32, {n} items: {together:?} instead of {one_by_one:?}")
+            }
+        }
+        Out.println("{i16_to_i32(xs, ys):?}")
+    }
+    {
+        let xs: Vec<i16> = (0..150i32).iter().map(|k| (k *% 3701 % 60000 - 30000) as i16).collect()
+        let ys: Vec<i16> = (0..150i32).iter().map(|k| (k *% 1103 % 50000 - 20000) as i16).collect()
+        for n in 0..151usize {
+            let together = i16_to_i64(xs[..n], ys[..n])
+            var one_by_one = [0i64; 6]
+            for k in 0..n {
+                let one = i16_to_i64(xs[k..k + 1], ys[k..k + 1])
+                for j in 0..6 { one_by_one[j] +%= one[j] }
+            }
+            if together != one_by_one {
+                Out.println("i16 to i64, {n} items: {together:?} instead of {one_by_one:?}")
+            }
+        }
+        Out.println("{i16_to_i64(xs, ys):?}")
+    }
+}

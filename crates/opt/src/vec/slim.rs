@@ -139,7 +139,7 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
         let Def::Inst(own, _) = f.values[v].def else { continue };
         let only = |pl: &Planner, x: Value, i: InstId| pl.users.get(&x).is_some_and(|u| u.iter().all(|u| *u == User::Inst(i)));
         let is_term = |pl: &Planner, v: Value| {
-            let chained = |r: &Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.terms.iter().any(|t| t.0 == v);
+            let chained = |r: &Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.adds_in_every_turn() && r.terms.iter().any(|t| t.0 == v);
             let links = |r: &Red| r.chain.iter().filter_map(|c| if let Def::Inst(i, _) = f.values[*c].def { Some(User::Inst(i)) } else { None }).collect::<Vec<_>>();
             let users = pl.users.get(&v);
             p.reds.iter().any(|r| chained(r) && users.is_some_and(|u| u.len() == 1 && links(r).contains(&u[0])))

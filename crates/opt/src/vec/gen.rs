@@ -1778,7 +1778,7 @@ impl Gen<'_> {
     fn added_in_halves(&mut self, r: &Red, phis: &[Value]) -> Option<Parts> {
         const MOST: u32 = 1 << 14;
         let exact = matches!(r.overflow, Overflow::Impossible | Overflow::Bounded);
-        let plain = r.op == RedOp::Add && self.f.ty(r.param) == Type::I64 && r.chain.len() == r.terms.len() + 1;
+        let plain = r.op == RedOp::Add && self.f.ty(r.param) == Type::I64 && r.adds_in_every_turn();
         if !plain || !exact || self.left.is_some() || phis.len() < 4 || self.p.vf * r.terms.len() as u32 > MOST {
             return None;
         }

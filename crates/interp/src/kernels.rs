@@ -937,8 +937,8 @@ impl Kernel<'_> {
         });
         let y = match self.r.below(10) {
             0 => x,
-            1 => {
-                let c = self.r.pick(&[7i64, -3, 255, 32767, -32768, 32768, 65535]);
+            1..=3 => {
+                let c = self.r.pick(&[3i64, 7, -3, 100, 255, 32767, -32768, 32768, 65535]);
                 self.b.iconst(Type::I32, c)
             }
             _ => y,
@@ -1232,6 +1232,30 @@ impl Kernel<'_> {
         next
     }
     fn reduce(&mut self, acc: Value) -> Value {
+        let ty = self.b.f.ty(acc);
+        if ty == Type::B1 || !self.r.chance(35) {
+            return self.step(acc);
+        }
+        let before = if self.r.chance(20) { self.step(acc) } else { acc };
+        let c = self.cond();
+        let kept = if self.r.chance(50) {
+            let more = self.step(before);
+            self.b.ins(if self.r.chance(60) { Inst::Select(c, more, before) } else { Inst::Select(c, before, more) })
+        } else {
+            let (a, m) = (self.b.block(), self.b.block());
+            let p = self.b.f.add_param(m, ty);
+            if self.r.chance(60) { self.b.br(c, a, &[], m, &[before]) } else { self.b.br(c, m, &[before], a, &[]) }
+            self.b.switch_to(a);
+            let mark = self.vals.len();
+            let more = if self.r.chance(30) { self.reduce(before) } else { self.step(before) };
+            self.vals.truncate(mark);
+            self.b.jump(m, &[more]);
+            self.b.switch_to(m);
+            p
+        };
+        if self.r.chance(20) { self.step(kept) } else { kept }
+    }
+    fn step(&mut self, acc: Value) -> Value {
         let ty = self.b.f.ty(acc);
         if self.gathers && ty.is_int() && ty != Type::B1 && self.r.chance(70) {
             return self.gather(acc, ty);
