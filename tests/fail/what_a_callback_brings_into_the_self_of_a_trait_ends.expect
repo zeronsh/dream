@@ -1,0 +1,181 @@
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:46:8
+   |
+45 |     { let t: String = "a text of its own {1}"; out.lend_mut(|mut o| { o = Some(t[..]) }) }
+   |                                                -----------------------------------------
+   |                                                |                               |
+   |                                                |                               `out` points into `t` since here
+   |                                                `t` ends with this block
+46 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:51:8
+   |
+50 |     { let t: String = "a text of its own {1}"; lend_by(mut out, |mut o| { o = Some(t[..]) }) }
+   |                                                ---------------------------------------------
+   |                                                |                                   |
+   |                                                |                                   `out` points into `t` since here
+   |                                                `t` ends with this block
+51 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:56:8
+   |
+55 |     { let t: String = "a text of its own {1}"; out.make_it(|| Some(t[..])) }
+   |                                                ---------------------------
+   |                                                |                   |
+   |                                                |                   `out` points into `t` since here
+   |                                                `t` ends with this block
+56 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:61:8
+   |
+60 |     { let t: String = "a text of its own {1}"; _ = out.fill_named("a", || Some(t[..])) }
+   |                                                    -----------------------------------
+   |                                                    |                           |
+   |                                                    |                           `out` points into `t` since here
+   |                                                    `t` ends with this block
+61 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:66:8
+   |
+65 |     { let t: String = "a text of its own {1}"; _ = out.keep_named("a", Some(t[..])) }
+   |                                                    --------------------------------
+   |                                                    |                        |
+   |                                                    |                        `out` points into `t` since here
+   |                                                    `t` ends with this block
+66 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:71:8
+   |
+70 |     { let t: String = "a text of its own {1}"; Hold { x: None }.fill_other(mut out, || Some(t[..])) }
+   |                                                ----------------------------------------------------
+   |                                                |                                            |
+   |                                                |                                            `out` points into `t` since here
+   |                                                `t` ends with this block
+71 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:76:8
+   |
+75 |     { let t: String = "a text of its own {1}"; out.fill_once(|| Some(t[..])) }
+   |                                                -----------------------------
+   |                                                |                     |
+   |                                                |                     `out` points into `t` since here
+   |                                                `t` ends with this block
+76 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:81:8
+   |
+80 |     { let t: String = "a text of its own {1}"; out.take(each_of(t[..])) }
+   |                                                ------------------------
+   |                                                |                |
+   |                                                |                `out` points into `t` since here
+   |                                                `t` ends with this block
+81 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:86:8
+   |
+85 |     { let t: String = "a text of its own {1}"; out.fill_by(Text { t: t[..] }) }
+   |                                                ------------------------------
+   |                                                |                     |
+   |                                                |                     `out` points into `t` since here
+   |                                                `t` ends with this block
+86 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:91:8
+   |
+90 |     { let t: String = "a text of its own {1}"; out.fill_of(Text { t: t[..] }) }
+   |                                                ------------------------------
+   |                                                |                     |
+   |                                                |                     `out` points into `t` since here
+   |                                                `t` ends with this block
+91 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:96:8
+   |
+95 |     { let t: String = "a text of its own {1}"; out.fill_or(|| { fail Late.Kept(Some(t[..])) }) }
+   |                                                -----------------------------------------------
+   |                                                |                                    |
+   |                                                |                                    `out` points into `t` since here
+   |                                                `t` ends with this block
+96 |     if out.x is Some(x) { Out.println(x) }
+   |        ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+   --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:101:8
+    |
+100 |     { let t: String = "a text of its own {1}"; keep_by(mut out, Some(t[..])) }
+    |                                                -----------------------------
+    |                                                |                     |
+    |                                                |                     `out` points into `t` since here
+    |                                                `t` ends with this block
+101 |     if out.x is Some(x) { Out.println(x) }
+    |        ^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+   --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:106:8
+    |
+105 |     { let t: String = "a text of its own {1}"; make_by(mut out, || Some(t[..])) }
+    |                                                --------------------------------
+    |                                                |                        |
+    |                                                |                        `out` points into `t` since here
+    |                                                `t` ends with this block
+106 |     if out.x is Some(x) { Out.println(x) }
+    |        ^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+   --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:111:8
+    |
+110 |     { let t: String = "a text of its own {1}"; more_by(mut out, || Some(t[..])) }
+    |                                                --------------------------------
+    |                                                |                        |
+    |                                                |                        `out` points into `t` since here
+    |                                                `t` ends with this block
+111 |     if out.x is Some(x) { Out.println(x) }
+    |        ^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `out` points into memory that no longer exists
+   --> tests/fail/what_a_callback_brings_into_the_self_of_a_trait_ends.dream:116:5
+    |
+115 |     { let t: String = "a text of its own {1}"; make_in(mut out, || Some(t[..])) }
+    |                                                --------------------------------
+    |                                                |                        |
+    |                                                |                        `out` points into `t` since here
+    |                                                `t` ends with this block
+116 |     out.k.make_it(|| None)
+    |     ^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+15 errors; `dream explain E0502` tells more

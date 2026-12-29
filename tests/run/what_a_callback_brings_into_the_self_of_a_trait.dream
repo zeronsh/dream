@@ -1,0 +1,89 @@
+struct Hold<T> { x: T }
+trait Lends<T> {
+    fn lend(self, act: fn(T))
+    fn lend_mut(mut self, act: fn(mut T))
+}
+trait Fills<T> {
+    fn fill(mut self, make: fn() -> T)
+    fn fill_named(mut self, name: str, make: fn() -> T) -> str from name
+    fn fill_other(self, mut o: Self, make: fn() -> T)
+    fn take(mut self, move it: Iter<T>)
+    fn fill_by<S: Gives<T>>(mut self, s: S)
+    fn fill_of<S: Has<Item = T>>(mut self, s: S)
+    fn fill_or(mut self, make: fn() -> T fails Late<T>)
+}
+trait Makes<T> { fn make_it(mut self, make: fn() -> T) }
+trait Gives<T> { fn give(self) -> T }
+trait Has { type Item; fn own(self) -> Self.Item }
+trait Keeps<T> { fn keep(mut self, move x: T) }
+enum Late<T> { Kept(T) }
+struct Text { t: str }
+impl Gives<str?> for Text { fn give(self) -> str? { Some(self.t) } }
+impl Has for Text { type Item = str?; fn own(self) -> str? { Some(self.t) } }
+impl<T> Lends<T> for Hold<T> {
+    fn lend(self, act: fn(T)) { act(self.x) }
+    fn lend_mut(mut self, act: fn(mut T)) { act(mut self.x) }
+}
+impl<T> Keeps<T> for Hold<T> { fn keep(mut self, move x: T) { self.x = move x } }
+impl<T> Makes<T> for Hold<T> { fn make_it(mut self, make: fn() -> T) { self.x = make() } }
+impl<T> Fills<T> for Hold<T> {
+    fn fill(mut self, make: fn() -> T) { self.x = make() }
+    fn fill_named(mut self, name: str, make: fn() -> T) -> str from name { self.x = make(); name }
+    fn fill_other(self, mut o: Self, make: fn() -> T) { o.x = make() }
+    fn take(mut self, move it: Iter<T>) { for x in it { self.x = move x } }
+    fn fill_by<S: Gives<T>>(mut self, s: S) { self.x = s.give() }
+    fn fill_of<S: Has<Item = T>>(mut self, s: S) { self.x = s.own() }
+    fn fill_or(mut self, make: fn() -> T fails Late<T>) { self.x = make() catch { Late.Kept(x) => x } }
+}
+fn each_of(t: str) -> Iter<str?> { yield None; yield Some(t) }
+fn keep_by<T>(mut k: any Keeps<T>, move x: T) { k.keep(move x) }
+fn fill_by<T>(mut k: any Makes<T>, make: fn() -> T) { k.make_it(make) }
+fn lend_by<T, L: Lends<T>>(mut l: L, act: fn(mut T)) { l.lend_mut(act) }
+fn show(o: str?) needs Out { Out.println(o else { "nothing" }) }
+fn texts_that_are_kept() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t = "kept {1}"; out.lend_mut(|mut o| { o = Some(t[..]) }) }
+    let other = "########## {2} ####"
+    show(out.x)
+    { let t = "kept {3}"; out.fill(|| Some(t[..])) }
+    let another = "########## {4} ####"
+    show(out.x)
+    { let t = "kept {5}"; out.take(each_of(t[..])) }
+    show(out.x)
+    { let t = "kept {6}"; fill_by(mut out, || Some(t[..])) }
+    show(out.x)
+    Out.println("{other.len + another.len}")
+}
+fn main() needs Out, Alloc {
+    texts_that_are_kept()
+    let t = "a text of its own {1}"
+    var out: Hold<str?> = Hold { x: None }
+    out.lend_mut(|mut o| { o = Some(t[..1]) }); show(out.x)
+    lend_by(mut out, |mut o| { o = Some(t[..2]) }); show(out.x)
+    out.fill(|| Some(t[..3])); show(out.x)
+    Out.println(out.fill_named("name", || Some(t[..4]))); show(out.x)
+    Hold { x: None }.fill_other(mut out, || Some(t[..5])); show(out.x)
+    out.take(each_of(t[..6])); show(out.x)
+    out.fill_by(Text { t: t[..7] }); show(out.x)
+    out.fill_of(Text { t: t[..8] }); show(out.x)
+    out.fill_or(|| { fail Late.Kept(Some(t[..9])) }); show(out.x)
+    keep_by(mut out, Some(t[..10])); show(out.x)
+    fill_by(mut out, || Some(t[..11])); show(out.x)
+    var seen = 0
+    {
+        let short = "ends {2}"
+        out.lend(|x| { if x is Some(x) { seen += x.len + short.len } })
+        let n = short.len
+        out.lend_mut(|mut o| { if o is Some(x) { o = Some(x[..n]) } })
+    }
+    show(out.x)
+    Out.println("{seen}")
+    var own: Hold<String> = Hold { x: "first" }
+    {
+        let short = "ends {3}"
+        own.lend_mut(|mut o| { o = "made of {short}" })
+        own.fill(|| "again {short}")
+        fill_by(mut own, || "once more {short}")
+    }
+    Out.println(own.x)
+}

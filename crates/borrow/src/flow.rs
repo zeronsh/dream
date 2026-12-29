@@ -561,11 +561,14 @@ impl Builder<'_> {
     }
     fn producers_of_what_is_put_in(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty], stated: &[Bound]) {
         let names = |t: Ty, i: usize| t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i));
-        let Some(into) = sig.params.iter().position(|q| q.mode == Mode::Mut && names(q.ty, 0)).filter(|_| sig.from.is_empty()) else { return };
+        if !sig.params.iter().enumerate().any(|(i, q)| q.mode == Mode::Mut && names(q.ty, 0) && Origin::of(&sig.from, i as u32).is_none()) {
+            return;
+        }
         let mut given: Vec<Ty> = vec![];
-        for (_, q) in sig.params.iter().enumerate().filter(|(i, _)| *i != into) {
-            given.extend(args.iter().enumerate().skip(1).filter(|(i, _)| names(q.ty, *i)).map(|(_, x)| *x));
-            q.ty.any(&mut |x| {
+        let brought = sig.params.iter().flat_map(|q| self.brought_by(q.ty, &sig.generics, args.len()));
+        for t in brought.collect::<Vec<_>>() {
+            given.extend(args.iter().enumerate().skip(1).filter(|(i, _)| names(t, *i)).map(|(_, x)| *x));
+            t.any(&mut |x| {
                 if matches!(x.kind(), TyKind::Assoc { .. }) {
                     given.extend(resolve::stated(self.p, stated, x.subst(args)));
                 }
@@ -580,6 +583,32 @@ impl Builder<'_> {
         }
     }
 
+    fn brought_by(&self, t: Ty, generics: &Generics, known: usize) -> Vec<Ty> {
+        let (mut all, mut next) = (vec![t], 0);
+        while let Some(&t) = all.get(next) {
+            next += 1;
+            let mut more = match callback_type(t, generics) {
+                Some(ft) => ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).collect(),
+                None => vec![],
+            };
+            t.any(&mut |x| {
+                if let TyKind::Param(k, _) = x.kind()
+                    && let Some(GenericKind::Implicit(b)) = generics.params.get(k as usize).map(|q| q.kind)
+                    && !matches!(b.kind(), TyKind::Fn(_))
+                {
+                    more.push(b);
+                }
+                false
+            });
+            let names = |of: Ty| of.any(&mut |of| matches!(of.kind(), TyKind::Param(i, _) if i as usize >= known) && t.any(&mut |x| x == of));
+            for b in self.with_promises(&generics.bounds).iter().filter(|b| names(b.ty)) {
+                more.extend_from_slice(b.trait_.args);
+            }
+            more.retain(|t| !all.contains(t));
+            all.append(&mut more);
+        }
+        all
+    }
     fn producers_of_shown(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
         for (into, out) in [(Origin::RESULT, std::slice::from_ref(&sig.ret)), (Origin::ERROR, &sig.fails[..])] {
             let Some(set) = Origin::of(&sig.from, into) else { continue };
@@ -1537,6 +1566,10 @@ impl Builder<'_> {
                     }
                     if self.is_handle(*t) {
                         s[OWNED] &= !source(i, TOP);
+                    }
+                    if shapes[i].generics() != 0 && holds_hidden(self.p, *t) {
+                        s[TOP] |= s[DEEP];
+                        s[OWNED] |= s[DEEP];
                     }
                     let k = told.as_mut().unwrap_or(self.props).of(self.p, *t);
                     if k & (props::CHANNELS | props::O | props::REFS) == props::CHANNELS {

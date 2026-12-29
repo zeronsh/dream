@@ -1,0 +1,134 @@
+struct Hold<T> { x: T }
+trait Lends<T> { fn lend_mut(mut self, act: fn(mut T)) }
+trait Makes<T> { fn make_it(mut self, make: fn() -> T) }
+trait Fills<T> {
+    fn fill_named(mut self, name: str, make: fn() -> T) -> str from name
+    fn keep_named(mut self, name: str, move x: T) -> str from name
+    fn fill_other(self, mut o: Self, make: fn() -> T)
+    fn fill_once(mut self, make: once fn() -> T)
+    fn take(mut self, move it: Iter<T>)
+    fn fill_by<S: Gives<T>>(mut self, s: S)
+    fn fill_of<S: Has<Item = T>>(mut self, s: S)
+    fn fill_or(mut self, make: fn() -> T fails Late<T>)
+}
+trait More<T>: Makes<T> { fn more(self) -> usize { 1 } }
+trait Gives<T> { fn give(self) -> T }
+trait Has { type Item; fn own(self) -> Self.Item }
+trait Keeps<T> { fn keep(mut self, move x: T) }
+enum Late<T> { Kept(T) }
+struct Text { t: str }
+struct Boxed<T> { k: any Makes<T> }
+impl Gives<str?> for Text { fn give(self) -> str? { Some(self.t) } }
+impl Has for Text { type Item = str?; fn own(self) -> str? { Some(self.t) } }
+impl<T> Lends<T> for Hold<T> { fn lend_mut(mut self, act: fn(mut T)) { act(mut self.x) } }
+impl<T> Keeps<T> for Hold<T> { fn keep(mut self, move x: T) { self.x = move x } }
+impl<T> Makes<T> for Hold<T> { fn make_it(mut self, make: fn() -> T) { self.x = make() } }
+impl<T> More<T> for Hold<T> {}
+impl<T> Fills<T> for Hold<T> {
+    fn fill_named(mut self, name: str, make: fn() -> T) -> str from name { self.x = make(); name }
+    fn keep_named(mut self, name: str, move x: T) -> str from name { self.x = move x; name }
+    fn fill_other(self, mut o: Self, make: fn() -> T) { o.x = make() }
+    fn fill_once(mut self, make: once fn() -> T) { self.x = make() }
+    fn take(mut self, move it: Iter<T>) { for x in it { self.x = move x } }
+    fn fill_by<S: Gives<T>>(mut self, s: S) { self.x = s.give() }
+    fn fill_of<S: Has<Item = T>>(mut self, s: S) { self.x = s.own() }
+    fn fill_or(mut self, make: fn() -> T fails Late<T>) { self.x = make() catch { Late.Kept(x) => x } }
+}
+fn each_of(t: str) -> Iter<str?> { yield Some(t) }
+fn keep_by<T>(mut k: any Keeps<T>, move x: T) { k.keep(move x) }
+fn make_by<T>(mut k: any Makes<T>, make: fn() -> T) { k.make_it(make) }
+fn make_in<T>(mut b: Boxed<T>, make: fn() -> T) { b.k.make_it(make) }
+fn more_by<T, M: More<T>>(mut m: M, make: fn() -> T) { m.make_it(make) }
+fn lend_by<T, L: Lends<T>>(mut l: L, act: fn(mut T)) { l.lend_mut(act) }
+fn lent() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.lend_mut(|mut o| { o = Some(t[..]) }) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn lent_by_a_bound() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; lend_by(mut out, |mut o| { o = Some(t[..]) }) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.make_it(|| Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_with_a_name() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; _ = out.fill_named("a", || Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn kept_with_a_name() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; _ = out.keep_named("a", Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_for_another() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; Hold { x: None }.fill_other(mut out, || Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_once() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.fill_once(|| Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn taken() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.take(each_of(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn given() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.fill_by(Text { t: t[..] }) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn given_of_its_own() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.fill_of(Text { t: t[..] }) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn failed() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; out.fill_or(|| { fail Late.Kept(Some(t[..])) }) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn kept_by_any() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; keep_by(mut out, Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_by_any() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; make_by(mut out, || Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_by_a_trait_below() needs Out, Alloc {
+    var out: Hold<str?> = Hold { x: None }
+    { let t: String = "a text of its own {1}"; more_by(mut out, || Some(t[..])) }
+    if out.x is Some(x) { Out.println(x) }
+}
+fn made_in_any() needs Alloc {
+    var out: Boxed<str?> = Boxed { k: Hold { x: None } }
+    { let t: String = "a text of its own {1}"; make_in(mut out, || Some(t[..])) }
+    out.k.make_it(|| None)
+}
+fn main() needs Out, Alloc {
+    lent()
+    lent_by_a_bound()
+    made()
+    made_with_a_name()
+    kept_with_a_name()
+    made_for_another()
+    made_once()
+    taken()
+    given()
+    given_of_its_own()
+    failed()
+    kept_by_any()
+    made_by_any()
+    made_by_a_trait_below()
+    made_in_any()
+}
