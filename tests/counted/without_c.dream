@@ -1,0 +1,15 @@
+@trusted
+
+use std.intrinsics.black_box
+
+@noinline
+fn pick(all: [u32], at: usize) -> u32 { all[at] }
+
+fn main()
+    needs Out
+{
+    let all = [1u32, 2, 3]
+    var sum = 0u32
+    for i in 0..3usize { sum = sum +% pick(all, black_box(i)) }
+    Out.println("{sum}")
+}

@@ -1069,7 +1069,7 @@ impl Whole<'_> {
             return Ok((Built::Counted(coverage.run(&made.path, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
         }
         if o.count_checks {
-            let counters = checks::Counters::insert(&mut module);
+            let counters = checks::Counters::insert(&mut module, o.target);
             let made = generate::executable(o, &module, sources, None, output, timings)?.0;
             progress::before_running();
             return Ok((Built::Counted(counters.run(&made.path, &o.program_args, sources)?), Lowered::Nothing));

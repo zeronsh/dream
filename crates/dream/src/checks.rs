@@ -1,7 +1,9 @@
 use dream_base::{SourceMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, BlockData, Callee, CastOp, Function, Global, Inst, InstId, Module, Order, RmwOp, Term, TrapCode, Type, Value};
-use dream_obj::EXTERN_PREFIX;
+use dream_ir::build::Builder;
+use dream_ir::{Block, BlockData, Callee, CastOp, Cc, Function, Global, GlobalId, Inst, InstId, Module, Order, Param, RmwOp, Sig, Sym, Term, TrapCode, Type, Value};
+use dream_lower::conv_of;
+use dream_obj::{Arch, EXTERN_PREFIX, Target};
 use dream_prove::audit::{checks, code_exprs};
 use dream_thir::{ExprKind, FnFlavor, Program, StmtKind, fact};
 use std::collections::BTreeMap;
@@ -14,8 +16,8 @@ use std::process::ExitCode;
 pub const KINDS: [(u8, &str); 5] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift"), (fact::BETWEEN_CHARS, "characters")];
 const COUNTED: [TrapCode; 5] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift, TrapCode::Assert];
 const COUNTS_FILE: i32 = 200;
-const EXIT: &str = "_exit";
-const WRITE: &str = "write";
+const ARE_SHARED: i64 = i64::from_le_bytes(*b"counted!");
+const WORD: usize = 8;
 
 fn place(sources: &SourceMap, span: Span) -> String {
     sources.loc(span.lo).map_or("?".into(), |l| format!("{}:{}:{}", l.file.path.display(), l.line, l.col))
@@ -143,60 +145,34 @@ pub struct Counters {
 }
 
 impl Counters {
-    pub fn insert(m: &mut Module) -> Counters {
+    pub fn insert(m: &mut Module, target: Target) -> Counters {
         let table = m.globals.push(Global { name: "dream.check_counts".into(), align_log2: 6, writable: true, ..Global::default() });
+        let place = m.globals.push(Global { name: "dream.check_counts_at".into(), data: vec![0; WORD], align_log2: 3, writable: true, relocs: vec![(0, Sym::Global(table), 0)], ..Global::default() });
         let mut all = vec![];
         for f in m.bodies.iter_mut().flatten() {
             for s in sites(f) {
-                let before = f.blocks[s.at.0].insts.iter().position(|i| Some(*i) == s.at.1).unwrap_or(f.blocks[s.at.0].insts.len());
-                let mut new = vec![];
-                let address = push(f, &mut new, Inst::GlobalAddr(table, all.len() as i32 * 8));
-                let one = push(f, &mut new, Inst::Iconst(Type::I64, 1));
-                push(f, &mut new, Inst::AtomicRmw(RmwOp::Add, address, one, Order::Relaxed));
-                f.blocks[s.at.0].insts.splice(before..before, new);
+                let count = |e: &mut Builder| {
+                    let place = e.ins(Inst::GlobalAddr(place, 0));
+                    let counts = e.load(Type::PTR, place, 0);
+                    let (zero, one) = (e.i64(0), e.i64(1));
+                    let count = e.addr(counts, zero, 1, bytes_of(all.len()) as i32);
+                    e.ins(Inst::AtomicRmw(RmwOp::Add, count, one, Order::Relaxed));
+                };
+                match s.at {
+                    (b, Some(i)) => Builder::before(f, b, i, count),
+                    (b, None) => at_the_end(f, b, count),
+                }
                 all.push((s.code, s.span));
             }
         }
-        let named = |name: &str| format!("{EXTERN_PREFIX}{name}");
-        let exit = m.find(&named(EXIT));
-        let write = exit.map(|exit| m.find(&named(WRITE)).unwrap_or_else(|| m.declare(named(WRITE), m.decls[exit].sig.clone(), m.decls[exit].attrs)));
-        for f in m.bodies.iter_mut().flatten() {
-            for b in f.blocks.ids() {
-                let mut i = 0;
-                while i < f.blocks[b].insts.len() {
-                    let first = |f: &Function, args| f.vals[args].first().and_then(|v| f.as_iconst(*v));
-                    let number = match f.insts[f.blocks[b].insts[i]].op {
-                        Inst::Syscall(args) => match first(f, args) {
-                            Some(60 | 231) => Some(1),
-                            Some(93 | 94) => Some(64),
-                            _ => None,
-                        },
-                        Inst::Call(Callee::Func(callee), _) if Some(callee) == exit => Some(0),
-                        _ => None,
-                    };
-                    if let Some(number) = number {
-                        let mut new = vec![];
-                        let mut args = [number, COUNTS_FILE as i64, 0, all.len() as i64 * 8, 0, 0, 0].map(|n| push(f, &mut new, Inst::Iconst(Type::I64, n)));
-                        let counts = push(f, &mut new, Inst::GlobalAddr(table, 0));
-                        args[2] = push(f, &mut new, Inst::Cast(CastOp::PtrToInt, Type::I64, counts));
-                        match write {
-                            Some(write) => {
-                                let args = f.vals.extend(args[1..].iter().copied());
-                                new.push(f.make_inst(Inst::Call(Callee::Func(write), args), &[Type::I64], Span::NONE));
-                            }
-                            None => {
-                                let args = f.vals.extend(args[..4].iter().copied());
-                                push(f, &mut new, Inst::Syscall(args));
-                            }
-                        }
-                        i += new.len();
-                        f.blocks[b].insts.splice(i - new.len()..i - new.len(), new);
-                    }
-                    i += 1;
-                }
-            }
-        }
-        m.globals[table].zeroed = all.len().max(1) as u64 * 8;
+        m.globals[table].zeroed = bytes_of(all.len()) as u64;
+        let body = share(m, target, place, all.len());
+        let share = m.declare("dream.share_check_counts", body.sig.clone(), body.attrs.clone());
+        m.define(share, body);
+        let entry = m.entry.expect("a program that runs has an entry");
+        let f = m.bodies[entry].as_mut().expect("the entry of a program has a body");
+        let call = f.make_inst(Inst::Call(Callee::Func(share), Default::default()), &[], Span::NONE);
+        f.blocks[Function::ENTRY].insts.insert(0, call);
         Counters { sites: all }
     }
 
@@ -205,14 +181,15 @@ impl Counters {
         let path = program.with_extension(format!("counts-{}", std::process::id()));
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
+        file.set_len(bytes_of(self.sites.len()) as u64).map_err(failed)?;
         crate::process::give_file(&file, COUNTS_FILE).map_err(failed)?;
         let status = crate::process::run_to_its_end(&mut crate::process::command(program, args)).map_err(failed)?;
         let mut data = vec![];
         file.rewind().and_then(|()| file.read_to_end(&mut data)).map_err(failed)?;
+        let counts = counts(&data, self.sites.len()).map_err(|why| format!("cannot count checks: {why} ({status})"))?;
         let mut merged: BTreeMap<(Span, &str), u64> = BTreeMap::new();
         let mut total = 0;
-        for ((code, span), n) in self.sites.iter().zip(data.chunks_exact(8)) {
-            let n = u64::from_le_bytes(n.try_into().unwrap());
+        for ((code, span), n) in self.sites.iter().zip(counts) {
             *merged.entry((*span, code.name())).or_default() += n;
             total += n;
         }
@@ -221,14 +198,75 @@ impl Counters {
         for ((span, code), n) in list {
             eprintln!("{n:>12} {} {code}: {}", place(sources, span), excerpt(sources, span));
         }
-        eprintln!("{total:>12} checks executed");
+        let until = if status.code().is_none() { format!(" until the program was ended ({status})") } else { String::new() };
+        eprintln!("{total:>12} checks executed{until}");
         Ok(crate::process::code_of(status.code().unwrap_or(1)))
     }
 }
 
-fn push(f: &mut Function, to: &mut Vec<InstId>, op: Inst) -> Value {
-    let types = f.result_types(&op).expect("not a call");
-    let i = f.make_inst(op, types.as_slice(), Span::NONE);
-    to.push(i);
-    f.insts[i].first
+fn bytes_of(sites: usize) -> usize {
+    (1 + sites) * WORD
+}
+
+fn counts(data: &[u8], sites: usize) -> Result<Vec<u64>, String> {
+    if data.len() != bytes_of(sites) {
+        return Err(format!("the program left {} bytes of counts and not {}", data.len(), bytes_of(sites)));
+    }
+    let mut words = data.as_chunks::<WORD>().0.iter().map(|w| u64::from_le_bytes(*w));
+    if words.next() != Some(ARE_SHARED as u64) { Err("the program ended before it began to count".into()) } else { Ok(words.collect()) }
+}
+
+fn number(e: &mut Builder, ty: Type, n: i64) -> Value {
+    if ty != Type::PTR {
+        return e.iconst(ty, n);
+    }
+    let n = e.i64(n);
+    e.cast(CastOp::IntToPtr, ty, n)
+}
+
+fn at_the_end(f: &mut Function, b: Block, make: impl FnOnce(&mut Builder)) {
+    let term = std::mem::replace(&mut f.blocks[b].term, Term::None);
+    make(&mut Builder::at(f, b));
+    f.blocks[b].term = term;
+}
+
+fn share(m: &mut Module, target: Target, place: GlobalId, sites: usize) -> Function {
+    const READ_AND_WRITE: i64 = 3;
+    const SHARED: i64 = 1;
+    let told = [0, bytes_of(sites) as i64, READ_AND_WRITE, SHARED, COUNTS_FILE as i64, 0];
+    let map = target.os.is_bsd().then(|| {
+        let name = format!("{EXTERN_PREFIX}mmap");
+        let sig = Sig { params: vec![Param::new(Type::I64); told.len()], rets: vec![Type::I64], errs: None, conv: conv_of(target) };
+        m.find(&name).unwrap_or_else(|| m.declare(name, sig, Default::default()))
+    });
+    let mut f = Function::default();
+    let mut e = Builder::start(&mut f);
+    let at = match map {
+        Some(map) => {
+            let sig = m.decls[map].sig.clone();
+            let args: Vec<_> = sig.params.iter().zip(told).map(|(p, n)| number(&mut e, p.ty, n)).collect();
+            let at = e.call(Callee::Func(map), &sig.rets, &args)[0];
+            if e.f.ty(at) == Type::PTR { e.cast(CastOp::PtrToInt, Type::I64, at) } else { at }
+        }
+        None => {
+            let number = if target.arch == Arch::X64 { 9 } else { 222 };
+            let args: Vec<_> = [number].into_iter().chain(told).map(|n| e.i64(n)).collect();
+            let args = e.list(&args);
+            e.ins(Inst::Syscall(args))
+        }
+    };
+    let [shared, out] = [(); 2].map(|()| e.block());
+    let zero = e.i64(0);
+    let is_there = e.cmp(Cc::Sgt, at, zero);
+    e.br(is_there, shared, &[], out, &[]);
+    e.switch_to(shared);
+    let to = e.cast(CastOp::IntToPtr, Type::PTR, at);
+    let place = e.ins(Inst::GlobalAddr(place, 0));
+    e.store(to, place, 0);
+    let mark = e.i64(ARE_SHARED);
+    e.store(mark, to, 0);
+    e.jump(out, &[]);
+    e.switch_to(out);
+    e.ret(&[]);
+    f
 }

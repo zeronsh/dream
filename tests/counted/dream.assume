@@ -1,0 +1,4 @@
+ends.__cxa_atexit: agreed()
+ends._exit: agreed()
+ends.exit: agreed()
+ends.raise: agreed()

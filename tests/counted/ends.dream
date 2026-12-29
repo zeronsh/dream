@@ -1,0 +1,45 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.black_box
+use std.sync.Atomic
+use std.thread.threads
+
+foreign "c" {
+    fn __cxa_atexit(f: foreign fn(usize), arg: usize, library: usize) -> i32
+    fn raise(signal: i32) -> i32
+    fn exit(code: i32) -> never
+    fn _exit(code: i32) -> never
+}
+
+@noinline
+fn pick(all: [u32], at: usize) -> u32 { all[at] }
+
+@noinline
+fn some(times: usize) -> u32 {
+    let all = [1u32, 2, 3]
+    var sum = 0u32
+    for i in 0..times { sum = sum +% pick(all, black_box(i)) }
+    sum
+}
+
+foreign fn at_the_end(_: usize) { _ = some(2) }
+
+fn main(args: [str])
+    needs Out, Foreign, Proc, Alloc
+{
+    let way = args.at(1) else { "return" }
+    Out.println("{some(3)}")
+    if way == "after" { _ = __cxa_atexit(at_the_end, 0, 0) }
+    if way == "threads" {
+        threads(|mut t| {
+            for _ in 0..4u32 { t.start(|| { for _ in 0..1000u32 { _ = some(3) } }) }
+        })
+    }
+    if way == "exit" { exit(3) }
+    if way == "_exit" { _exit(4) }
+    if way == "proc" { Proc.exit(5) }
+    if way == "panic" { panic("over") }
+    if way == "check" { Out.println("{some(4)}") }
+    if way == "killed" { _ = raise(9) }
+}

@@ -273,11 +273,15 @@ impl Coverage {
         let path = program.with_extension(format!("points-{}", std::process::id()));
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
-        file.set_len(self.points.bytes() as u64).map_err(failed)?;
+        let bytes = self.points.bytes() + 1;
+        file.set_len(bytes as u64).map_err(failed)?;
         crate::process::give_file(&file, POINTS_FILE).map_err(failed)?;
-        let status = crate::process::run_to_its_end(crate::process::command(program, args).env("DREAM_POINTS", self.points.bytes().to_string())).map_err(failed)?;
+        let status = crate::process::run_to_its_end(crate::process::command(program, args).env("DREAM_POINTS", bytes.to_string())).map_err(failed)?;
         let mut data = vec![];
         file.read_to_end(&mut data).map_err(failed)?;
+        if data.len() != bytes || data.pop() != Some(1) {
+            return Err(format!("cannot measure what the tests cover: the program ended before it began to measure ({status})"));
+        }
         print!("{}", self.report(&data, sources, json));
         Ok(crate::process::code_of(status.code().unwrap_or(1)))
     }

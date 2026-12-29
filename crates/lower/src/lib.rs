@@ -58,6 +58,7 @@ mod until;
 mod values;
 mod watch;
 
+pub use c::conv_of;
 pub use consts::constants_of_std;
 pub use cx::{Opts, Returning, Told};
 use cx::{Cx, InstKey, OwnHeap, Part, StackNeeds};
