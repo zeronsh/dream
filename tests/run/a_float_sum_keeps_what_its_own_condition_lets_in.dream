@@ -1,0 +1,83 @@
+@noinline
+fn by_kind(xs: [f64], kinds: [u8]) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for (x, k) in xs.iter().zip(kinds.iter()) {
+        if k != 1 { s += x }
+        if k != 2 { t += x }
+    }
+    (s, t)
+}
+
+@noinline
+fn by_index(xs: [f64], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        if kinds[i] != 1 { s += xs[i] }
+        if kinds[i] != 2 { t += xs[i] }
+    }
+    (s, t)
+}
+
+@noinline
+fn of_three(xs: [f32], kinds: [i32]) -> (f32, f32, f32) {
+    var (r, s, t) = (0.5f32, 0.0f32, 0.0f32)
+    for i in 0..xs.len {
+        let k = kinds[i]
+        if k == 0 { r += xs[i] }
+        if k == 1 { s -= xs[i] }
+        if k == 3 { t += xs[i] }
+    }
+    (r, s, t)
+}
+
+@noinline
+fn beside_a_count(xs: [f64], kinds: [u8]) -> (f64, u64, f64) {
+    var (s, n, t) = (0.0f64, 0u64, 0.0f64)
+    for i in 0..xs.len {
+        if kinds[i] < 2 { s += xs[i] } else { n +%= 1 }
+        if kinds[i] > 2 { t += xs[i] }
+    }
+    (s, n, t)
+}
+
+@noinline
+fn by_place(xs: [f64], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        if i != 1 { s += xs[i] }
+        if i != 11 { t += xs[i] }
+    }
+    (s, t)
+}
+
+@noinline
+fn chosen(xs: [f64], kinds: [u8]) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for (x, k) in xs.iter().zip(kinds.iter()) {
+        s += if k != 1 { x } else { 0.0 }
+        t += if k != 2 { x } else { 0.0 }
+    }
+    (s, t)
+}
+
+fn main()
+    needs Out
+{
+    let (mut xs, mut ys) = ([0f64; 77], [0f32; 77])
+    let (mut kinds, mut wide) = ([0u8; 77], [0i32; 77])
+    for i in 0..77 {
+        xs[i] = (i * i + 1) as f64
+        ys[i] = (i * 3 + 1) as f32
+        kinds[i] = (i * 7 / 3 % 4) as u8
+        wide[i] = (i * 5 / 3 % 4) as i32
+    }
+    for n in [0, 1, 7, 16, 33, 64, 77] {
+        let (a, b) = by_kind(xs[..n], kinds[..n])
+        let (y, z) = by_index(xs, kinds, n)
+        let (c, d, e) = of_three(ys[..n], wide[..n])
+        let (f, g, h) = beside_a_count(xs[..n], kinds[..n])
+        let (p, q) = by_place(xs, n)
+        let (v, w) = chosen(xs[..n], kinds[..n])
+        Out.println("{n}: {a} {b}, {y} {z}, {c} {d} {e}, {f} {g} {h}, {p} {q}, {v} {w}")
+    }
+}

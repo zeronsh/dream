@@ -33,12 +33,14 @@ enum Style {
     Appends,
     Rows,
     Alike,
+    Kinds,
 }
 
 struct Lane<'a> {
     style: Style,
     is_whole: bool,
     places: Vec<Value>,
+    kind: Option<Value>,
     r: Rng,
     b: Builder<'a>,
     ptrs: [Value; REGIONS],
@@ -64,7 +66,8 @@ pub fn generate(seed: u64) -> Case {
         *t = r.pick(&[Type::I8, Type::I8, Type::I16, Type::I16, Type::I32, Type::I32, Type::I64, Type::F32, Type::F64, Type::B1]);
     }
     let style = match r.below(20) {
-        0..=11 => Style::Plain,
+        0..=9 => Style::Plain,
+        10 | 11 => Style::Kinds,
         12 => Style::Wild,
         13 | 14 => Style::Appends,
         15..=17 => Style::Rows,
@@ -72,6 +75,10 @@ pub fn generate(seed: u64) -> Case {
     };
     if style == Style::Alike {
         tys = [r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I64, Type::F32, Type::F32, Type::F64]); REGIONS];
+    }
+    if style == Style::Kinds {
+        let own = r.pick(&[Type::F32, Type::F64, Type::F64, Type::I32, Type::I64]);
+        tys = [r.pick(&INTS), own, own, if r.chance(70) { own } else { r.pick(&FLOATS) }];
     }
     if style == Style::Appends {
         let own = r.pick(&[Type::I32, Type::I32, Type::I64, Type::F32, Type::F64]);
@@ -88,7 +95,7 @@ pub fn generate(seed: u64) -> Case {
         at[2] = if r.chance(50) { at[3] + far } else { at[3] - far };
     }
     let mut params = vec![];
-    let is_whole = r.chance(if style == Style::Plain { 70 } else { 20 });
+    let is_whole = r.chance(if matches!(style, Style::Plain | Style::Kinds) { 70 } else { 20 });
     for k in 0..REGIONS {
         let mut p = Param::new(Type::PTR);
         p.flags = Param::NONNULL;
@@ -111,8 +118,8 @@ pub fn generate(seed: u64) -> Case {
         let n = b.param(REGIONS);
         let fixed = (0..fixed.len()).map(|k| b.param(REGIONS + 1 + k)).collect();
         let focus = r.below(OF_INTS);
-        let factors = std::array::from_fn(|_| if matches!(style, Style::Appends | Style::Rows | Style::Alike) || r.chance(75) { 1 } else { r.pick(&[2, 2, 3, 4]) });
-        let mut l = Lane { style, is_whole, places: vec![], r: Rng::new(seed), b, ptrs, tys, n, i: Value::NONE, fixed, items: vec![], table, focus, exit: Block::NONE, writes, factors, is_behind: false, chosen: None, answers: None };
+        let factors = std::array::from_fn(|_| if matches!(style, Style::Appends | Style::Rows | Style::Alike | Style::Kinds) || r.chance(75) { 1 } else { r.pick(&[2, 2, 3, 4]) });
+        let mut l = Lane { style, is_whole, places: vec![], kind: None, r: Rng::new(seed), b, ptrs, tys, n, i: Value::NONE, fixed, items: vec![], table, focus, exit: Block::NONE, writes, factors, is_behind: false, chosen: None, answers: None };
         match style {
             Style::Rows => l.rows(),
             Style::Alike => l.alike(),
@@ -196,6 +203,7 @@ impl Lane<'_> {
         let folds: Vec<(Fold, Type)> = match self.style {
             Style::Plain if self.r.chance(8) => vec![(Fold::Flag, Type::B1)],
             Style::Appends => vec![(Fold::Appended, Type::I64)],
+            Style::Kinds => (0..self.r.range(2, 3)).map(|_| self.fold()).collect(),
             _ => (0..self.r.pick(&[0, 1, 1, 1, 2, 2, 3])).map(|_| self.fold()).collect(),
         };
         let mut tys = vec![Type::I64];
@@ -248,12 +256,37 @@ impl Lane<'_> {
             self.b.br(c, body, &[], exit, &out);
             self.b.switch_to(body);
         }
+        if self.style == Style::Kinds || self.r.chance(35) {
+            let v = if self.style == Style::Kinds {
+                let p = self.b.addr(self.ptrs[0], self.i, self.tys[0].bytes(), 0);
+                self.b.load(self.tys[0], p, 0)
+            } else {
+                let ty = self.r.pick(&INTS);
+                self.leaf(ty)
+            };
+            let ty = self.b.f.ty(v);
+            let v = if self.r.chance(60) {
+                let low = self.b.iconst(ty, 3);
+                self.b.bin(BinOp::And, v, low)
+            } else {
+                v
+            };
+            self.kind = Some(v);
+            if self.style == Style::Kinds {
+                for _ in 0..self.r.range(1, 3) {
+                    let k = self.r.range(1, REGIONS - 1);
+                    let p = self.b.addr(self.ptrs[k], self.i, self.tys[k].bytes(), 0);
+                    let x = self.b.load(self.tys[k], p, 0);
+                    self.items.push(x);
+                }
+            }
+        }
         for (p, f) in ps[1..].iter().zip(&folds) {
             if self.style == Style::Wild && (f.0 == Fold::Last || self.r.chance(20)) {
                 self.items.push(*p);
             }
         }
-        let first = if self.style == Style::Appends { 0 } else { self.r.below(3) };
+        let first = if matches!(self.style, Style::Appends | Style::Kinds) { 0 } else { self.r.below(3) };
         for k in 0..first + folds.is_empty() as usize {
             match self.r.below(8) {
                 _ if self.answers.is_some() => self.leave(&ps),
@@ -268,8 +301,27 @@ impl Lane<'_> {
                 _ => self.store(),
             }
         }
-        let mut next = vec![];
+        let (mut next, mut seen) = (vec![], vec![]);
         for (p, (f, ty)) in ps[1..].iter().zip(&folds) {
+            if matches!(f, Fold::By(_)) && !is_tested_first && self.r.chance(8) {
+                let v = self.step(*f, *ty, *p);
+                let of = self.some_ty();
+                let c = self.cond(of, 1);
+                let kept = if self.r.chance(50) {
+                    let (then, join) = (self.b.block(), self.b.block());
+                    let kept = self.b.f.add_param(join, *ty);
+                    self.b.br(c, then, &[], join, &[*p]);
+                    self.b.switch_to(then);
+                    self.b.jump(join, &[v]);
+                    self.b.switch_to(join);
+                    kept
+                } else {
+                    self.b.ins(Inst::Select(c, v, *p))
+                };
+                seen.push(kept);
+                next.push(v);
+                continue;
+            }
             let v = self.folded(*f, *ty, *p);
             if *f != Fold::Appended && self.r.chance(if self.style == Style::Wild { 30 } else { 8 }) {
                 let k = REGIONS - 1;
@@ -281,8 +333,9 @@ impl Lane<'_> {
                 }
             }
             next.push(v);
+            seen.push(v);
         }
-        if self.answers.is_none() && self.style != Style::Appends && self.r.chance(20) {
+        if self.answers.is_none() && !matches!(self.style, Style::Appends | Style::Kinds) && self.r.chance(20) {
             self.store();
         }
         let i = self.b.bin(BinOp::Add, self.i, one);
@@ -291,7 +344,8 @@ impl Lane<'_> {
             self.b.jump(head, &next);
         } else {
             let c = self.b.cmp(Cc::Ult, i, self.n);
-            let out = self.answered(0, &next);
+            seen.insert(0, i);
+            let out = self.answered(0, &seen);
             self.b.br(c, head, &next, exit, &out);
         }
         self.b.switch_to(exit);
@@ -454,6 +508,11 @@ impl Lane<'_> {
         let ty = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I32, Type::I64, Type::I64, Type::F32, Type::F64]);
         let own = self.tys[self.r.below(REGIONS)];
         let ty = if own != Type::B1 && self.r.chance(40) { own } else { ty };
+        if self.style == Style::Kinds && self.r.chance(85) {
+            let ty = self.tys[self.r.range(1, 3)];
+            let ops = if ty.is_float() { [BinOp::FAdd, BinOp::FSub] } else { [BinOp::Add, BinOp::Sub] };
+            return (Fold::By(self.r.pick(&ops)), ty);
+        }
         if ty.is_float() {
             if self.style != Style::Wild {
                 return (Fold::By(self.r.pick(&[BinOp::FAdd, BinOp::FAdd, BinOp::FSub, BinOp::FMul])), ty);
@@ -476,6 +535,7 @@ impl Lane<'_> {
         match f {
             Fold::By(op) => {
                 let x = match self.r.below(100) {
+                    _ if self.style == Style::Kinds && self.r.chance(70) => self.leaf(ty),
                     0..=7 => self.one(ty),
                     8..=22 if ty.is_int() => self.product(ty),
                     _ => self.value(ty, DEPTH),
@@ -505,7 +565,13 @@ impl Lane<'_> {
             let op = self.r.pick(&[BinOp::And, BinOp::Or, BinOp::Or]);
             return self.b.bin(op, acc, c);
         }
-        let way = self.r.below(9);
+        if let Fold::By(BinOp::Add | BinOp::Sub) = f
+            && matches!(ty, Type::I32 | Type::I64)
+            && self.r.chance(25)
+        {
+            return self.signs_asked(f, ty, acc);
+        }
+        let way = if self.style == Style::Kinds && self.r.chance(60) { self.r.pick(&[6, 6, 6, 7, 7, 7, 8]) } else { self.r.below(9) };
         if way < 2 && f != Fold::Where {
             return self.step(f, ty, acc);
         }
@@ -557,6 +623,66 @@ impl Lane<'_> {
                 self.is_behind = false;
                 self.items.truncate(mark);
                 self.b.jump(join, &[x]);
+                self.b.switch_to(join);
+                p
+            }
+        }
+    }
+    fn signs_asked(&mut self, f: Fold, ty: Type, acc: Value) -> Value {
+        let Fold::By(op) = f else { unreachable!() };
+        let small = self.r.pick(&[Type::I16, Type::I16, Type::I8]);
+        let (x, y) = (self.leaf(small), self.leaf(small));
+        let half = 1i64 << (small.scalar_bits() - 1);
+        let (cc, k) = self.r.pick(&[(Cc::Sge, 0), (Cc::Sgt, -1), (Cc::Slt, 0), (Cc::Ult, -half), (Cc::Ule, half - 1), (Cc::Uge, -half), (Cc::Sgt, 7), (Cc::Eq, 5), (Cc::Ne, 0)]);
+        let k = self.b.iconst(small, k);
+        let c = self.b.cmp(cc, x, k);
+        let within = if ty == Type::I64 && self.r.chance(60) { Type::I32 } else { ty };
+        let signed = self.r.chance(30);
+        let term = |l: &mut Self, x: Value| {
+            let wide = |l: &mut Self, v: Value| l.b.cast(if signed { CastOp::Sext } else { CastOp::Zext }, within, v);
+            let a = wide(l, x);
+            let b = match l.r.below(4) {
+                0 => a,
+                1 => wide(l, y),
+                2 => {
+                    let y = l.leaf(small);
+                    wide(l, y)
+                }
+                _ => l.constant(within),
+            };
+            let v = l.b.bin(BinOp::Mul, a, b);
+            l.converted(v, ty)
+        };
+        let choose = |l: &mut Self, c: Value, more: Value, less: Value| if l.r.chance(50) { l.b.ins(Inst::Select(c, more, less)) } else { l.b.ins(Inst::Select(c, less, more)) };
+        let first = term(self, x);
+        let once = self.b.bin(op, acc, first);
+        match self.r.below(5) {
+            0 | 1 => choose(self, c, once, acc),
+            2 => {
+                let z = if self.r.chance(30) { x } else { self.leaf(small) };
+                let second = term(self, z);
+                let twice = self.b.bin(op, once, second);
+                choose(self, c, twice, acc)
+            }
+            3 => {
+                let kept = choose(self, c, once, acc);
+                let d = self.cond(small, 1);
+                choose(self, d, once, kept)
+            }
+            _ => {
+                let (then, join) = (self.b.block(), self.b.block());
+                let p = self.b.f.add_param(join, ty);
+                if self.r.chance(50) { self.b.br(c, then, &[], join, &[acc]) } else { self.b.br(c, join, &[acc], then, &[]) }
+                self.b.switch_to(then);
+                let mark = self.items.len();
+                self.is_behind = true;
+                let z = if self.r.chance(30) { x } else { self.leaf(small) };
+                let second = term(self, z);
+                self.is_behind = false;
+                self.items.truncate(mark);
+                let once = self.b.bin(op, acc, second);
+                let last = if self.r.chance(50) { self.b.bin(op, once, first) } else { once };
+                self.b.jump(join, &[last]);
                 self.b.switch_to(join);
                 p
             }
@@ -1044,6 +1170,12 @@ impl Lane<'_> {
         }
     }
     fn cond(&mut self, ty: Type, depth: u32) -> Value {
+        if let Some(kind) = self.kind.filter(|_| self.r.chance(if self.style == Style::Kinds { 90 } else { 60 })) {
+            let k = self.r.below(4) as i64;
+            let k = self.b.iconst(self.b.f.ty(kind), k);
+            let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Eq, Cc::Eq, Cc::Ult, Cc::Uge, Cc::Sgt, Cc::Sle]);
+            return self.b.cmp(cc, kind, k);
+        }
         match self.r.below(if depth > 0 { 14 } else { 9 }) {
             0 => {
                 let k = self.r.below(MOST as usize) as i64;

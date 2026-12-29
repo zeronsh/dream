@@ -1,0 +1,154 @@
+@noinline
+fn products(xs: [f64], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (1.0f64, 1.0f64)
+    for i in 0..n {
+        if kinds[i] != 1 { s *= xs[i] }
+        if kinds[i] != 2 { t *= xs[i] }
+    }
+    (s, t)
+}
+
+@noinline
+fn least_and_most(xs: [f64], kinds: [u8], n: usize) -> (f64, f64, f64) {
+    var (s, least, most) = (0.0f64, 1e9f64, -1e9f64)
+    for i in 0..n {
+        if kinds[i] != 1 { s += xs[i] }
+        if kinds[i] != 2 && xs[i] < least { least = xs[i] }
+        if kinds[i] != 3 && xs[i] > most { most = xs[i] }
+    }
+    (s, least, most)
+}
+
+@noinline
+fn least_and_most_whole(xs: [i32], kinds: [u8], n: usize) -> (i32, i32) {
+    var (least, most) = (1000i32, -1000i32)
+    for i in 0..n {
+        if kinds[i] != 1 { least = least.min(xs[i]) }
+        if kinds[i] != 2 { most = most.max(xs[i]) }
+    }
+    (least, most)
+}
+
+@noinline
+fn counted(xs: [f64], kinds: [u8], n: usize) -> (f64, u64, u32) {
+    var (s, a, b) = (0.0f64, 0u64, 0u32)
+    for i in 0..n {
+        if kinds[i] != 1 { s += xs[i] }
+        if kinds[i] != 2 { a +%= 1 }
+        if kinds[i] != 3 { b +%= 1 }
+    }
+    (s, a, b)
+}
+
+@noinline
+fn four(xs: [f32], kinds: [u8], n: usize) -> (f32, f32, f32, f32) {
+    var (a, b, c, d) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for i in 0..n {
+        if kinds[i] != 0 { a += xs[i] }
+        if kinds[i] != 1 { b += xs[i] }
+        if kinds[i] != 2 { c -= xs[i] }
+        if kinds[i] != 3 { d += xs[i] }
+    }
+    (a, b, c, d)
+}
+
+@noinline
+fn nested(xs: [f64], ys: [f64], kinds: [u8], n: usize) -> f64 {
+    var s = 0.0f64
+    for i in 0..n {
+        if kinds[i] != 1 {
+            if xs[i] > ys[i] { s += xs[i] } else { s += ys[i] }
+        } else {
+            s -= xs[i]
+        }
+    }
+    s
+}
+
+@noinline
+fn within(xs: [f64], ys: [f64], kinds: [u8], n: usize) -> f64 {
+    var s = 0.0f64
+    for i in 0..n {
+        if kinds[i] != 1 {
+            s += xs[i]
+            if kinds[i] != 2 { s += ys[i] }
+        }
+    }
+    s
+}
+
+@noinline
+fn left_out(xs: [f64], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        if kinds[i] == 1 { continue }
+        s += xs[i]
+        if kinds[i] == 2 { continue }
+        t += xs[i]
+    }
+    (s, t)
+}
+
+@noinline
+fn ended(xs: [f64], kinds: [u8], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        if kinds[i] == 9 { break }
+        if kinds[i] != 1 { s += xs[i] }
+        if kinds[i] != 2 { t += xs[i] }
+    }
+    (s, t)
+}
+
+@noinline
+fn of_lists(xs: [f64], ys: [f64], kinds: [u8]) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for ((x, y), k) in xs.iter().zip(ys.iter()).zip(kinds.iter()) {
+        if k != 1 { s += x }
+        if k != 2 { t += y }
+    }
+    (s, t)
+}
+
+@noinline
+fn of_two(xs: [f64], kinds: [i64], others: [i64], n: usize) -> (f64, f64) {
+    var (s, t) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        if kinds[i] < others[i] { s += xs[i] }
+        if kinds[i] >= others[i] { t += xs[i] }
+    }
+    (s, t)
+}
+
+fn main()
+    needs Out
+{
+    let (mut xs, mut ys, mut near) = ([0f64; 90], [0f64; 90], [0f64; 90])
+    let (mut small, mut whole) = ([0f32; 90], [0i32; 90])
+    let (mut kinds, mut long, mut other) = ([0u8; 90], [0i64; 90], [0i64; 90])
+    for i in 0..90 {
+        xs[i] = (i * i + 1) as f64
+        ys[i] = (i * 40 + 3) as f64
+        near[i] = if i % 3 == 0 { 2.0 } else if i % 3 == 1 { 0.5 } else { -1.0 }
+        small[i] = (i * 3 + 1) as f32
+        whole[i] = (i * 37 % 91) as i32 - 40
+        kinds[i] = (i * 7 / 3 % 4) as u8
+        long[i] = (i * 5 % 7) as i64
+        other[i] = (i * 3 % 5) as i64
+    }
+    kinds[88] = 9
+    for n in [0, 1, 7, 16, 33, 64, 88, 90] {
+        Out.println("{n}")
+        Out.println("products {products(near, kinds, n):?}")
+        Out.println("least_and_most {least_and_most(xs, kinds, n):?}")
+        Out.println("least_and_most_whole {least_and_most_whole(whole, kinds, n):?}")
+        Out.println("counted {counted(xs, kinds, n):?}")
+        Out.println("four {four(small, kinds, n):?}")
+        Out.println("nested {nested(xs, ys, kinds, n):?}")
+        Out.println("within {within(xs, ys, kinds, n):?}")
+        Out.println("left_out {left_out(xs, kinds, n):?}")
+        Out.println("ended {ended(xs, kinds, n):?}")
+        Out.println("of_lists {of_lists(xs[..n], ys[..n], kinds):?}")
+        Out.println("of_two {of_two(xs, long, other, n):?}")
+    }
+}

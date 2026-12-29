@@ -1,0 +1,41 @@
+func @kernel(v0: ptr noalias nonnull deref 256, v1: ptr noalias nonnull deref 32, v2: i64) -> f64, f64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  jump b1(v3, v5, v5)
+b1(v6: i64, v7: f64, v8: f64):
+  v9 = addr v0 + v6 * 8 + 0
+  v10 = load.f64 v9 + 0 align 8
+  v11 = addr v1 + v6 * 1 + 0
+  v12 = load.i8 v11 + 0 align 1
+  v13 = iconst.i8 0
+  v14 = cmp.ne v12, v13
+  br v14, b2, b3(v7)
+b2:
+  v15 = fadd v7, v10
+  jump b3(v15)
+b3(v16: f64):
+  v17 = iconst.i8 -31
+  v18 = cmp.ne v12, v17
+  br v18, b4, b5(v8)
+b4:
+  v19 = fadd v8, v10
+  jump b5(v19)
+b5(v20: f64):
+  v21 = add v6, v4
+  v22 = cmp.ult v21, v2
+  br v22, b1(v21, v16, v20), b6
+b6:
+  ret v16, v20
+}
+
+func @main(v0: ptr) export {
+b0:
+  v1 = addr v0 + 256
+  v2 = iconst.i64 32
+  v3, v4 = call @kernel(v0, v1, v2)
+  store v3, v0 + 64 align 8
+  store v4, v0 + 72 align 8
+  ret
+}

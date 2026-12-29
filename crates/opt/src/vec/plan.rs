@@ -1088,6 +1088,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         }
         let mut after: FxHashMap<Value, usize> = FxHashMap::default();
         after.insert(v, 0);
+        let mut over: FxHashSet<Value> = FxHashSet::default();
         let mut kind: Option<BinOp> = None;
         let mut steps: Vec<Step> = vec![];
         let mut chain = vec![v];
@@ -1103,6 +1104,9 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     if !args.iter().any(|a| after.contains_key(a)) {
                         continue;
                     }
+                    if args.iter().any(|a| over.contains(a)) {
+                        return None;
+                    }
                     let counts: Vec<usize> = args.iter().map(|a| after.get(a).copied()).collect::<Option<_>>()?;
                     let (least, most) = (*counts.iter().min()?, *counts.iter().max()?);
                     if least < most {
@@ -1111,6 +1115,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         if most != steps.len() || !two || !gated(&mut steps, least, Gate::Edge(b, k as u32, before)) {
                             return None;
                         }
+                        over.extend(after.iter().filter(|x| *x.1 > least).map(|x| *x.0));
                     }
                     after.insert(q, most);
                     chain.push(q);
@@ -1119,9 +1124,16 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             for &i in &f.blocks[b].insts {
                 let op = f.insts[i].op;
                 let mut hit = 0;
-                f.operands(&op, |x| hit += after.contains_key(&x) as u32);
+                let mut is_over = false;
+                f.operands(&op, |x| {
+                    hit += after.contains_key(&x) as u32;
+                    is_over |= over.contains(&x);
+                });
                 if hit == 0 {
                     continue;
+                }
+                if is_over {
+                    return None;
                 }
                 let r = f.insts[i].first;
                 match op {
@@ -1139,6 +1151,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         if x == y || x.max(y) != steps.len() || !self.inside(c) || !gated(&mut steps, x.min(y), Gate::Cond(c, x > y)) {
                             return None;
                         }
+                        over.extend(after.iter().filter(|a| *a.1 > x.min(y)).map(|a| *a.0));
                         after.insert(r, steps.len());
                     }
                     _ => return None,
@@ -1146,7 +1159,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 chain.push(r);
             }
         }
-        if after.get(&next) != Some(&steps.len()) || steps.is_empty() {
+        if after.get(&next) != Some(&steps.len()) || steps.is_empty() || over.contains(&next) {
             return None;
         }
         let leaks = |u: &User| matches!(u, User::Arg(b, t, k) if *t == p.shape.header && (*b, *k as usize) != (p.shape.latch, index));

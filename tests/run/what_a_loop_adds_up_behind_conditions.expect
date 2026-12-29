@@ -1,0 +1,96 @@
+0
+products (1.0, 1.0)
+least_and_most (0.0, 1000000000.0, -1000000000.0)
+least_and_most_whole (1000, -1000)
+counted (0.0, 0, 0)
+four (0.0, 0.0, 0.0, 0.0)
+nested 0.0
+within 0.0
+left_out (0.0, 0.0)
+ended (0.0, 0.0)
+of_lists (0.0, 0.0)
+of_two (0.0, 0.0)
+1
+products (2.0, 2.0)
+least_and_most (1.0, 1.0, 1.0)
+least_and_most_whole (-40, -40)
+counted (1.0, 1, 1)
+four (0.0, 1.0, -1.0, 1.0)
+nested 3.0
+within 4.0
+left_out (1.0, 1.0)
+ended (1.0, 1.0)
+of_lists (1.0, 3.0)
+of_two (0.0, 1.0)
+7
+products (4.0, 2.0)
+least_and_most (81.0, 1.0, 37.0)
+least_and_most_whole (-40, 34)
+counted (81.0, 5, 5)
+four (62.0, 57.0, -47.0, 44.0)
+nested 681.0
+within 493.0
+left_out (81.0, 42.0)
+ended (81.0, 59.0)
+of_lists (81.0, 575.0)
+of_two (47.0, 51.0)
+16
+products (2.0, 4.0)
+least_and_most (1035.0, 1.0, 197.0)
+least_and_most_whole (-40, 40)
+counted (1035.0, 12, 12)
+four (266.0, 301.0, -288.0, 273.0)
+nested 3658.0
+within 3782.0
+left_out (1035.0, 761.0)
+ended (1035.0, 982.0)
+of_lists (1035.0, 3716.0)
+of_two (464.0, 792.0)
+33
+products (-2.0, 1.0)
+least_and_most (9238.0, 1.0, 1025.0)
+least_and_most_whole (-40, 49)
+counted (9238.0, 24, 25)
+four (1203.0, 1274.0, -1149.0, 1225.0)
+nested 14483.0
+within 19809.0
+left_out (9238.0, 5686.0)
+ended (9238.0, 7921.0)
+of_lists (9238.0, 15072.0)
+of_two (3760.0, 7713.0)
+64
+products (2.0, 4.0)
+least_and_most (65583.0, 1.0, 3845.0)
+least_and_most_whole (-40, 50)
+counted (65583.0, 48, 48)
+four (4514.0, 4657.0, -4608.0, 4557.0)
+nested 53822.0
+within 107282.0
+left_out (65583.0, 44781.0)
+ended (65583.0, 64606.0)
+of_lists (65583.0, 60944.0)
+of_two (27313.0, 58095.0)
+88
+products (2.0, 4.0)
+least_and_most (170433.0, 1.0, 7397.0)
+least_and_most_whole (-40, 50)
+counted (170433.0, 66, 66)
+four (8582.0, 8779.0, -8712.0, 8643.0)
+nested 125542.0
+within 248888.0
+left_out (170433.0, 115607.0)
+ended (170433.0, 168562.0)
+of_lists (170433.0, 115478.0)
+of_two (62654.0, 160734.0)
+90
+products (-1.0, -2.0)
+least_and_most (186100.0, 1.0, 7745.0)
+least_and_most_whole (-40, 50)
+counted (186100.0, 68, 67)
+four (9115.0, 9312.0, -9245.0, 8908.0)
+nested 141209.0
+within 271641.0
+left_out (186100.0, 131274.0)
+ended (170433.0, 168562.0)
+of_lists (186100.0, 122564.0)
+of_two (62654.0, 176401.0)
