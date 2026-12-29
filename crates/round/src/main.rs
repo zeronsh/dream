@@ -108,6 +108,11 @@ fn told(done: &Done) -> String {
     format!("{how:3} {:7.1} s on {} {:8.1} s of work  {} ({} tests{skipped})", done.took.lasted, done.took.cores, done.took.worked, done.part.name, done.part.tests.len())
 }
 
+fn not_checked<'a>(whys: impl Iterator<Item = &'a str>) -> String {
+    let all: Vec<String> = whys.map(|w| w.split_once(": ").map_or(w.into(), |(what, why)| format!("{what} ({why})"))).collect();
+    if all.is_empty() { String::new() } else { format!("; NOT CHECKED: {}", all.join(", ")) }
+}
+
 fn together(root: &Path, files: &[String]) -> Result<bool, String> {
     let read = |f: &String| std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| Told::read(&t)).map_err(|e| format!("{f}: {e}"));
     let all = files.iter().map(read).collect::<Result<Vec<_>, _>>()?;
@@ -277,7 +282,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     }
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
-    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len());
+    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work{}", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len(), not_checked(skipped.keys().map(|w| w.as_str())));
     Ok(red.is_empty())
 }
 
@@ -293,5 +298,14 @@ fn main() -> ExitCode {
             eprintln!("{why}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_last_line_names_what_was_not_checked() {
+        assert_eq!(super::not_checked([].into_iter()), "");
+        assert_eq!(super::not_checked(["shaders for Direct3D: DREAM_DXV names no dxv", "NOT MEASURED"].into_iter()), "; NOT CHECKED: shaders for Direct3D (DREAM_DXV names no dxv), NOT MEASURED");
     }
 }

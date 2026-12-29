@@ -466,6 +466,11 @@ fn a_draw_with_what_another_list_uses_is_refused_by_vulkan() {
 #[test]
 fn programs_for_a_card_compile_for_windows() {
     let dir = folder("card-of-windows", &repository().join("tests/foreign/linux"));
+    for (name, what, tool) in [("DREAM_DXV", "shaders of whole programs by the checker of Microsoft", "dxv"), ("DREAM_VKD3D", "programs for Direct3D in wine", "vkd3d")] {
+        if std::env::var_os(name).is_none() {
+            shared::skipped(what, &format!("{name} names no {tool}"));
+        }
+    }
     par_map(PROGRAMS.len(), 3, |i| {
         let (file, there) = (format!("{}.dream", PROGRAMS[i]), format!("{}_on_windows.dream", PROGRAMS[i]));
         let text = std::fs::read_to_string(dir.join(&file)).unwrap();

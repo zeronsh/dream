@@ -546,7 +546,10 @@ pub fn written(text: &str, to: &Target, way: Way) -> Code {
 }
 
 pub fn is_valid(code: &[u32]) -> Result<(), String> {
-    let Some(tool) = std::env::var_os("DREAM_SPIRV_VAL") else { return Ok(()) };
+    let Some(tool) = std::env::var_os("DREAM_SPIRV_VAL") else {
+        skipped_once("shaders by the checker of Khronos", "DREAM_SPIRV_VAL names no spirv-val");
+        return Ok(());
+    };
     let mut run = Command::new(tool).args(["--target-env", "vulkan1.3", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
     let _ = run.stdin.take().unwrap().write_all(&bytes);
@@ -704,10 +707,23 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
 }
 
 pub fn has_card(which: Engine) -> bool {
-    if which == Engine::Direct && (std::env::var_os("DREAM_DXV").is_none() || std::env::var_os("DREAM_DXIL_SPIRV").is_none()) {
-        return false;
+    let nameless = [("DREAM_DXV", "dxv"), ("DREAM_DXIL_SPIRV", "dxil-spirv")].into_iter().find(|(name, _)| which == Engine::Direct && std::env::var_os(name).is_none());
+    let has = nameless.is_none() && (which == Engine::Strict || OPENS_CARDS && with_card(which, |c| c.as_ref().unwrap().works));
+    if !has {
+        let what = format!("shaders for {}", if which == Engine::Direct { "Direct3D".into() } else { format!("{which:?}") });
+        skipped_once(&what, &nameless.map_or("it is not on this system".into(), |(name, tool)| format!("{name} names no {tool}")));
     }
-    which == Engine::Strict || OPENS_CARDS && with_card(which, |c| c.as_ref().unwrap().works)
+    has
+}
+
+fn skipped_once(what: &str, why: &str) {
+    static TOLD: Mutex<Vec<(String, Option<String>)>> = Mutex::new(vec![]);
+    let told = (what.to_owned(), std::thread::current().name().map(str::to_owned));
+    let mut all = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if !all.contains(&told) {
+        all.push(told);
+        skipped(what, why);
+    }
 }
 
 pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>]) -> Result<(), String> {

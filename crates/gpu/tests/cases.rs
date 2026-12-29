@@ -1,5 +1,5 @@
 mod common;
-use common::{Engine, Way, elements_fill_words, has_card, run_on, skipped};
+use common::{Engine, Way, elements_fill_words, has_card, run_on};
 use dream_gpu::{Code, Target, Tongue, Vulkan};
 use dream_interp::diff::check_native;
 use dream_interp::fuzz::Case;
@@ -12,7 +12,6 @@ fn agrees(text: &str) {
     let case = Case { module, entry: FuncId(0), mem: (0..256u32).map(|k| (k * 37 + 11) as u8).collect() };
     for which in [Engine::Strict, Engine::Vulkan, Engine::Chrome, Engine::Metal] {
         if !has_card(which) {
-            skipped(&format!("programs for the GPU by {which:?}"), "it is not on this system");
             _ = run_on(which, &case.module, case.entry, &mut case.mem.clone(), Way::Optimized);
             continue;
         }
@@ -1403,7 +1402,6 @@ fn a_part_that_goes_round_past_the_last_number_ends_at_its_end_on_every_card() {
     let programs = common::around::programs();
     for which in [Engine::Strict, Engine::Vulkan, Engine::Direct, Engine::Chrome, Engine::Metal] {
         if !has_card(which) {
-            skipped(&format!("programs for the GPU by {which:?}"), "it is not on this system");
             continue;
         }
         for (name, text) in &programs {
