@@ -52,8 +52,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dies(&mut self, l: LocalId) -> bool {
         !self.stays_until_the_end(l) && self.may_die(l)
     }
+    pub fn frees_each(&self) -> bool {
+        let alloc = self.alloc_of_env();
+        self.cx.opts.leaks || alloc.takes_back && !alloc.is_of_std
+    }
     fn stays_until_the_end(&self, l: LocalId) -> bool {
-        !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize) && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
+        self.frames[self.fr].info.lasting.contains(l.0 as usize) && !self.frees_each() && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
     }
     pub fn env_of(&self, l: LocalId) -> Option<u32> {
         if self.alloc_of_env().is_the_callers {
