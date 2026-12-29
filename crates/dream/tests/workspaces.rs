@@ -64,8 +64,15 @@ impl Place {
         std::fs::read_to_string(self.folder.join(path)).unwrap()
     }
     fn forgets(&self) {
+        self.once_nobody_writes(|own| std::fs::remove_dir_all(own));
+    }
+    fn moves_to(&self, kept: &Path) {
+        let _ = std::fs::remove_dir_all(kept);
+        self.once_nobody_writes(|own| std::fs::rename(own, kept));
+    }
+    fn once_nobody_writes(&self, goes: impl Fn(&Path) -> std::io::Result<()>) {
         let since = std::time::Instant::now();
-        while let Err(e) = std::fs::remove_dir_all(self.folder.join(".dream")) {
+        while let Err(e) = goes(&self.folder.join(".dream")) {
             assert!(cfg!(windows) && since.elapsed().as_secs() < 60, "{e}: what a build left behind still writes in its folder");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -350,8 +357,7 @@ fn what_was_noted_of_a_member_holds_only_as_long_as_it_is_true() {
             assert!(p.read(".dream/apart").contains("apps/desk/main.dream\n"));
             p.write("apps/desk/main.dream", &desk.replace(before, after));
             let incremental = without_counts(p.dream("", &[how, "."]));
-            let _ = std::fs::remove_dir_all(&kept);
-            std::fs::rename(p.folder.join(".dream"), &kept).unwrap();
+            p.moves_to(&kept);
             assert_eq!(incremental, without_counts(p.dream("", &[how, "."])), "{how} after `{before}` became `{after}`");
         }
     }
@@ -361,10 +367,9 @@ fn what_was_noted_of_a_member_holds_only_as_long_as_it_is_true() {
     for how in ["check", "build", "test"] {
         let incremental = said(&p.dream("", &[how, "."]));
         assert!(incremental.contains("cannot read packages/web/src/web.dream") && !incremental.contains("apps/desk"), "{incremental}");
-        let _ = std::fs::remove_dir_all(&kept);
-        std::fs::rename(p.folder.join(".dream"), &kept).unwrap();
+        p.moves_to(&kept);
         assert_eq!(incremental, said(&p.dream("", &[how, "."])), "{how} without the main file of a package");
-        let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
+        p.forgets();
         std::fs::rename(&kept, p.folder.join(".dream")).unwrap();
     }
 }
