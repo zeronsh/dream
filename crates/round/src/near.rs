@@ -41,9 +41,13 @@ const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/th
 
 const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
+    Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.generated", tests: &["what_runs_while_compiling_gives_the_same_in_the_program"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/", "crates/sema/", "crates/interp/"]), work: 10.0 },
     Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
     Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
+    Check { program: "dream.edits", tests: &["builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 80.0 },
+    Check { program: "dream.edits", tests: &["an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 115.0 },
+    Check { program: "dream.edits", tests: &["builds_after_edits_of_some_of_the_corpus_equal_clean_builds"], of: Below(&["crates/lower/src/", "crates/dream/src/"]), work: 60.0 },
     Check { program: "opt.alone", tests: &["every_change_of_every_pass_keeps_the_meaning"], of: Files("crates/opt/src/"), work: 60.0 },
     Check { program: "opt.campaign", tests: &["generated_lanes_survive_the_optimizer_for_every_processor", "generated_lanes_are_defined_and_computed_in_vectors"], of: Below(&["crates/opt/src/loops/", "crates/opt/src/vec/", "crates/interp/src/"]), work: 20.0 },
     Check { program: "codegen.fuzz", tests: &PROOFS, of: Below(&["crates/interp/src/"]), work: 6.0 },
@@ -64,7 +68,6 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.promises", tests: &["std_does_nothing_undefined_in_its_tests"], of: Programs(&["std/", "packages/"]), work: 0.0 },
     Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
     Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
-    Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
     Check { program: "dream.cost", tests: &["programs_do_not_grow", "chains_cost_what_loops_cost"], of: Compiler, work: 84.0 },
     Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
@@ -292,7 +295,7 @@ mod tests {
     #[test]
     fn a_change_of_the_compiler_is_held_against_its_budgets() {
         let found = names(&after(&["crates/opt/src/lib.rs"]));
-        assert!(found.contains(&"programs_do_not_grow") && found.contains(&COUNTED) && !found.contains(&"programs_run_on_wasm"));
+        assert!(found.contains(&"programs_do_not_grow") && found[..3].contains(&COUNTED) && !found.contains(&"programs_run_on_wasm"));
         let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
         assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
         assert!(found.contains(&"loops_of_few_turns_give_the_same_with_and_without_optimizations"));

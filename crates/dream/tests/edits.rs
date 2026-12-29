@@ -1479,6 +1479,12 @@ fn builds_after_edits_of_the_corpus_equal_clean_builds() {
 }
 
 #[test]
+fn builds_after_edits_of_some_of_the_corpus_equal_clean_builds() {
+    let small: Vec<Sources> = corpus_files().iter().map(|p| alone(p)).filter(|s| s[0].1.len() < 4 << 10).collect();
+    campaign("edits-some", 60, 8, &MODES, in_a_file(edit), |i| small[i * 23 % small.len()].clone());
+}
+
+#[test]
 fn several_faults_repaired_one_after_another_are_told_as_in_clean_builds() {
     let corpus = corpus_files();
     campaign_that_goes_on(92, "edits-faults", 40, 14, &FAULT_MODES, break_or_repair, |i| with_faults(i, alone(&corpus[i % corpus.len()])));

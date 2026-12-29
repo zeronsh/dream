@@ -24,7 +24,7 @@ FOLDERS = ["tests/run", "tests/std", "tests/heaps", "tests/foreign", "tests/guid
 NOT_ASKED = {
     "compares two compilers itself": ["since", "written_otherwise", "release", "watch", "on_wasm", "upgraded"],
     "only a part of other generators": ["apart", "generic", "kinds_blocks", "kinds_written", "grown", "kinds_parts", "own_blocks"],
-    "makes no program in Dream": ["buffers", "calls", "facts", "kept", "lowering", "names", "origins", "owned"],
+    "makes no program in Dream": ["buffers", "calls", "facts", "kept", "lowering", "names", "origins", "owned", "refreshed"],
     "its programs need files beside them": ["foreign", "losses", "nested_types", "sessions"],
     "its programs are only checked": ["machine"],
     "needs the whole machine": ["connections", "crowded"],
