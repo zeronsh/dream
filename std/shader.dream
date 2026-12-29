@@ -2,7 +2,7 @@
 
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr,
-    mut_slice_from_raw, on_card, own_place, size_of, slice_from_raw, slice_ptr, str_bytes,
+    fn_addr, mut_slice_from_raw, on_card, own_place, size_of, slice_from_raw, slice_ptr, str_bytes,
     str_from_bytes, trap_elsewhere, unreachable, zeroed
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
@@ -2141,7 +2141,7 @@ impl<G> Run<G> {
 
 @sealed
 pub struct Points<S, G> {
-    shader: Shader
+    made: static fn() -> Shader
     places: [Place; 8]
     given: G
     seen: [S; 0] = []
@@ -2149,10 +2149,28 @@ pub struct Points<S, G> {
 
 @sealed
 pub struct Colors<S, G> {
-    shader: Shader
+    made: static fn() -> Shader
     places: [Place; 8]
     given: G
     seen: [S; 0] = []
+}
+
+impl<S, G> Points<S, G> {
+    @raw
+    pub fn shader(self) -> Shader { (self.made)() }
+
+    @raw
+    @inline
+    pub fn made_by(self) -> usize { fn_addr(self.made) }
+}
+
+impl<S, G> Colors<S, G> {
+    @raw
+    pub fn shader(self) -> Shader { (self.made)() }
+
+    @raw
+    @inline
+    pub fn made_by(self) -> usize { fn_addr(self.made) }
 }
 
 @internal
@@ -2723,13 +2741,15 @@ pub macro vertex(args: Tokens, item: Item) -> Item
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "vertex", 1, "code", "facts")) }
             @noinline
-            fn chosen(given: usize) -> OwnShader {
-                if card_early($glue, "vertex", 1, given) { $thing.code() } else { $(made(glue, "vertex", 1, "code_otherwise", "facts_otherwise")) }
+            fn otherwise() -> OwnShader { $(made(glue, "vertex", 1, "code_otherwise", "facts_otherwise")) }
+            @inline
+            fn chosen(given: usize) -> static fn() -> OwnShader {
+                if card_early($glue, "vertex", 1, given) { $thing.code } else { $thing.otherwise }
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let shader = $thing.chosen(given_at(mut given))
-                OwnPoints { shader: move shader, places: $(places(parts)), given: move given }
+                let made = $thing.chosen(given_at(mut given))
+                OwnPoints { made, places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2777,13 +2797,15 @@ pub macro fragment(args: Tokens, item: Item) -> Item
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "fragment", 1, "code", "facts")) }
             @noinline
-            fn chosen(given: usize) -> OwnShader {
-                if card_early($glue, "fragment", 1, given) { $thing.code() } else { $(made(glue, "fragment", 1, "code_otherwise", "facts_otherwise")) }
+            fn otherwise() -> OwnShader { $(made(glue, "fragment", 1, "code_otherwise", "facts_otherwise")) }
+            @inline
+            fn chosen(given: usize) -> static fn() -> OwnShader {
+                if card_early($glue, "fragment", 1, given) { $thing.code } else { $thing.otherwise }
             }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
                 var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
-                let shader = $thing.chosen(given_at(mut given))
-                OwnColors { shader: move shader, places: $(places(parts)), given: move given }
+                let made = $thing.chosen(given_at(mut given))
+                OwnColors { made, places: $(places(parts)), given: move given }
             }
         }
     }

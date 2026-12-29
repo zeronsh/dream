@@ -1,0 +1,51 @@
+use gpu.vulkan.{Buffer, Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed, Shadow}
+
+@shader.vertex
+fn wide(c: Corner, places: [[f32; 4]], from: u32) -> Placed<[f32; 2]> {
+    let p = places[(c.vertex + from) as usize % places.len]
+    Placed { at: [p.x, p.y, p.z, 1.0], seen: p.xy }
+}
+
+@shader.fragment
+fn seen_as_colors(seen: [f32; 2], from: Picture, by: f32) -> [f32; 4] {
+    from.sample_nearest(seen) * by
+}
+
+@shader.fragment
+fn seen_as_depths(seen: [f32; 2], from: Shadow, by: f32) -> [f32; 4] {
+    [from.compare(seen, 0.5) * by; 4]
+}
+
+const ALL: [[f32; 4]; 3] = [[-1.0, -1.0, 0.5, 1.0], [3.0, -1.0, 0.5, 1.0], [-1.0, 3.0, 0.5, 1.0]]
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let (into, skin) = (gpu.texture(4, 4), gpu.texture(4, 4))
+    defer into.close()
+    defer skin.close()
+    let depths = gpu.texture(4, 4, Deep)
+    defer depths.close()
+    let all = gpu.buffer(ALL)
+    defer all.close()
+    var before = gpu.begin().draw_depth(depths)
+    before.paint_depth(wide.with(all, 0u32), 3)
+    before.end().send()
+    skin.write(0, 0, 4, 4, [64u8; 64])
+    var pass = gpu.begin().draw(into, Some([0.0; 4]))
+    pass.paint(wide.with(all, 0u32), seen_as_depths.with(depths, 0.5), 3)
+    pass.paint(wide.with(all, 0u32), seen_as_colors.with(skin, 0.5), 3)
+    pass.paint(wide.with(all, 0u32), seen_as_colors.with(skin, 1.0), 3)
+    Out.println("three draws")
+    pass.paint(wide.with(all, 0u32), seen_as_colors.with(depths, 0.5), 3)
+    pass.end().send()
+    Out.println("not here")
+}

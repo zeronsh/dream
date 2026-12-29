@@ -215,6 +215,7 @@ const MOST_WAITING: usize = 64 << 20
 const ALIGNED: usize = 256
 const BY_VALUE: usize = 4096
 const KEPT: usize = 256
+const MOST_QUICK: usize = 64
 const FOUND: usize = 256
 const TRIANGLES: usize = 3
 const STRIP: usize = 4
@@ -225,6 +226,7 @@ const TROUBLE: usize = 7
 const WATCHED: usize = 256
 const SIDE: usize = 24
 const PICTURES: usize = 4
+const PLACES: usize = 8
 const CANVAS: usize = 24
 const RAW: usize = 31
 const OF_THE_CARD: usize = 2
@@ -305,6 +307,46 @@ struct Settled {
     culls: bool = false
     places: [usize; 48] = [0; 48]
     values: [Values; 2] = [Values {}; 2]
+}
+
+struct Last {
+    first: usize = 0
+    second: usize = 0
+    how: u32 = 0
+    events: u64 = 0
+    buffers: [u32; 2] = [0; 2]
+    places: [u32; 2] = [0; 2]
+    all: u32 = 0
+    values: [u32; 2] = [0; 2]
+    read: [u32; 2] = [0; 2]
+    kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
+    held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
+}
+
+impl Last {
+    fn learn(mut self, side: usize, shader: Shader, places: [Place; PLACES], size: usize) -> bool {
+        let facts = shader.facts
+        let (buffers, all) = (facts[3] as usize, shader.takes())
+        for i in 0..all {
+            let kind = facts[PLACES_FROM + i]
+            if i < buffers && kind != 0 && !(places[i].holder is Card) { return false }
+            self.kinds[side][i] = kind
+            self.held[side][i] = places[i].first
+        }
+        self.buffers[side] = buffers as u32
+        self.places[side] = all as u32
+        self.all += all as u32
+        if facts[1] != 255 {
+            self.values[side] = facts[1] as u32
+            self.read[side] = shader.bytes_read(size) as u32
+        }
+        true
+    }
+}
+
+@inline
+fn told(blend: Blend, depth: Depth, shape: Shape, culls: bool) -> u32 {
+    1 + blend as u32 + (depth as u32 << 8) + (shape as u32 << 16) + (culls as u32 << 24)
 }
 
 impl Settled {
@@ -395,6 +437,7 @@ struct Core {
     queue: usize
     heap: Heap = Heap {}
     alive: usize = 1
+    events: u64 = 0
     slots: [Slot; 3] = [Slot {}, Slot {}, Slot {}]
     at: usize = 0
     open: usize = 0
@@ -478,6 +521,7 @@ pub linear struct Pass {
     depth: usize
     keeps_depth: bool
     set: Settled
+    last: Last = Last {}
 }
 
 struct Raw { object: usize = 0, from: usize = 0 }
@@ -555,7 +599,12 @@ fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
 
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
 
-fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
+fn is_made(core: usize) {
+    change(core, |mut c| {
+        c.alive += 1
+        c.events +%= 1
+    })
+}
 
 fn is_closed(core: usize) {
     let alive = change(core, |mut c| {
@@ -1998,6 +2047,7 @@ impl Pass {
     {
         belongs(pipeline.core, self.commands.gpu.core)
         self.set.first = 0
+        self.last.how = 0
         self.encoder.setRenderPipelineState(pipeline.state.get())
     }
 
@@ -2008,6 +2058,7 @@ impl Pass {
         if bytes == 0 { return }
         in_reach(at, 31)
         self.set.forgets(at)
+        self.last.how = 0
         if bytes <= BY_VALUE {
             self.encoder.setVertexBytes(slice_ptr(items).cast<u8>(), bytes, at)
             self.encoder.setFragmentBytes(slice_ptr(items).cast<u8>(), bytes, at)
@@ -2023,6 +2074,7 @@ impl Pass {
     {
         in_reach(at, 31)
         self.set.forgets(at)
+        self.last.how = 0
         let own = object<MTLBuffer>(self.shown(buffer.block))
         self.encoder.setVertexBuffer(own, 0, at)
         self.encoder.setFragmentBuffer(own, 0, at)
@@ -2033,6 +2085,7 @@ impl Pass {
     {
         in_reach(at, 16)
         self.set.forgets(at + PICTURES)
+        self.last.how = 0
         self.encoder.setFragmentTexture(object<MTLTexture>(self.shown(texture.block)), at)
     }
 
@@ -2115,16 +2168,91 @@ impl Pass {
         }
     }
 
+    @inline
+    fn is_like(self, first: usize, second: usize, how: u32) -> bool {
+        self.last.how == how &&
+            self.last.first == first &&
+            self.last.second == second &&
+            self.last.events == look(self.commands.gpu.core).events
+    }
+
+    fn takes(mut self, side: usize, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        let buffers = self.last.buffers[side] as usize
+        for i in 0..min(self.last.places[side] as usize, PLACES) {
+            let block = places[i].first
+            if self.last.held[side][i] == block { continue }
+            let kind = self.last.kinds[side][i]
+            if i < buffers && kind == 0 { continue }
+            if !(places[i].holder is Card) { return false }
+            let b = block_at(block)
+            if i < buffers {
+                let at = side * 4 + i
+                let own = object<MTLBuffer>(self.shown(block))
+                self.set.places[side * SIDE + at] = b.object
+                self.set_buffer(side, own, 0, at)
+            } else {
+                if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
+                self.set.places[side * SIDE + PICTURES + 8 + side * 4 + i - buffers] = b.object
+                let texture = object<MTLTexture>(self.shown(block))
+                if side == 0 {
+                    self.encoder.setVertexTexture(texture, 8 + i - buffers)
+                } else {
+                    self.encoder.setFragmentTexture(texture, 12 + i - buffers)
+                }
+            }
+            self.last.held[side][i] = block
+        }
+        true
+    }
+
+    @inline
+    fn tell<G>(mut self, side: usize, given: G)
+        needs Foreign
+    {
+        let (count, size) = (self.last.read[side] as usize, size_of<G>())
+        if count == 0 { return }
+        let (bytes, at) = (bytes_at(addr_of(given)), self.last.values[side] as usize)
+        if size < 16 || size > MOST_QUICK || size % 4 != 0 {
+            return self.tell_new(side, at, bytes[..count])
+        }
+        let known = mut self.set.values[side].bytes
+        var differs = 0u64
+        for i in 0..count / 8 {
+            let word = bytes.read<u64>(i * 8)
+            differs |= word ^ known.read<u64>(i * 8)
+            known.write(i * 8, word)
+        }
+        if count % 8 != 0 {
+            let word = bytes.read<u32>(count - 4)
+            differs |= (word ^ known.read<u32>(count - 4)) as u64
+            known.write(count - 4, word)
+        }
+        if differs != 0 { self.set_bytes(side, slice_ptr(bytes), count, at) }
+    }
+
+    fn tell_new(mut self, side: usize, at: usize, bytes: [u8])
+        needs Foreign
+    {
+        if self.set.takes_values(side, at, bytes) { self.give_bytes(bytes, at, side) }
+    }
+
+    @inline
+    fn set_bytes(self, side: usize, from: ptr<u8>, size: usize, at: usize)
+        needs Foreign
+    {
+        if side == 0 {
+            self.encoder.setVertexBytes(from, size, at)
+        } else {
+            self.encoder.setFragmentBytes(from, size, at)
+        }
+    }
+
     fn give_bytes(self, bytes: [u8], at: usize, side: usize)
         needs Foreign
     {
-        let give = |from: ptr<u8>, size: usize| {
-            if side == 0 {
-                self.encoder.setVertexBytes(from, size, at)
-            } else {
-                self.encoder.setFragmentBytes(from, size, at)
-            }
-        }
+        let give = |from: ptr<u8>, size: usize| self.set_bytes(side, from, size, at)
         if is_ready(bytes) { return give(slice_ptr(bytes), bytes.len) }
         if bytes.len <= 16 { return give(slice_ptr(padded<16>(bytes)), 16) }
         let all = padded<BY_VALUE>(bytes)
@@ -2190,6 +2318,7 @@ impl Pass {
         }
     }
 
+    @inline
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -2204,13 +2333,49 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(blend, depth, shape, culls)
+        if self.is_like(points.made_by(), colors.made_by(), how) &&
+            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+        {
+            self.tell(0, points.given)
+            self.tell(1, colors.given)
+            return self.go(kind_of(shape), vertices, copies)
+        }
+        self.paint_new(points, colors, vertices, copies, shape, blend, depth, culls)
+    }
+
+    @noinline
+    fn paint_new<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize,
+        shape: Shape,
+        blend: Blend,
+        depth: Depth,
+        culls: bool
+    )
+        needs Foreign
+    {
         self.need_colors(true)
-        self.set_look(points.shader, Some(colors.shader), blend, depth, culls)
-        self.give_all(points.shader, points.places, points.given, 0)
-        self.give_all(colors.shader, colors.places, colors.given, 1)
+        let (first, second) = (points.shader(), colors.shader())
+        self.set_look(first, Some(second), blend, depth, culls)
+        self.give_all(first, points.places, points.given, 0)
+        self.give_all(second, colors.places, colors.given, 1)
+        var last = Last {
+            first: points.made_by(),
+            second: colors.made_by(),
+            how: told(blend, depth, shape, culls),
+            events: look(self.commands.gpu.core).events
+        }
+        let is_light = last.learn(0, first, points.places, size_of<G>()) &&
+            last.learn(1, second, colors.places, size_of<F>())
+        self.last = if is_light { last } else { Last {} }
         self.go(kind_of(shape), vertices, copies)
     }
 
+    @inline
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -2222,9 +2387,38 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(Replace, Writes, shape, culls)
+        if self.is_like(points.made_by(), 0, how) &&
+            (self.last.all == 0 || self.takes(0, points.places))
+        {
+            self.tell(0, points.given)
+            return self.go(kind_of(shape), vertices, copies)
+        }
+        self.paint_new_depth(points, vertices, copies, shape, culls)
+    }
+
+    @noinline
+    fn paint_new_depth<S, G>(
+        mut self,
+        points: Points<S, G>,
+        vertices: usize,
+        copies: usize,
+        shape: Shape,
+        culls: bool
+    )
+        needs Foreign
+    {
         self.need_colors(false)
-        self.set_look(points.shader, None, Replace, Writes, culls)
-        self.give_all(points.shader, points.places, points.given, 0)
+        let first = points.shader()
+        self.set_look(first, None, Replace, Writes, culls)
+        self.give_all(first, points.places, points.given, 0)
+        var last = Last {
+            first: points.made_by(),
+            how: told(Replace, Writes, shape, culls),
+            events: look(self.commands.gpu.core).events
+        }
+        let is_light = last.learn(0, first, points.places, size_of<G>())
+        self.last = if is_light { last } else { Last {} }
         self.go(kind_of(shape), vertices, copies)
     }
 
@@ -2241,9 +2435,11 @@ impl Pass {
         needs Foreign
     {
         self.need_colors(true)
-        self.set_look(points.shader, Some(colors.shader), blend, depth, culls)
-        self.give_all(points.shader, points.places, points.given, 0)
-        self.give_all(colors.shader, colors.places, colors.given, 1)
+        self.last.how = 0
+        let (first, second) = (points.shader(), colors.shader())
+        self.set_look(first, Some(second), blend, depth, culls)
+        self.give_all(first, points.places, points.given, 0)
+        self.give_all(second, colors.places, colors.given, 1)
         self.go_told(indices, draws)
     }
 
@@ -2257,8 +2453,10 @@ impl Pass {
         needs Foreign
     {
         self.need_colors(false)
-        self.set_look(points.shader, None, Replace, Writes, culls)
-        self.give_all(points.shader, points.places, points.given, 0)
+        self.last.how = 0
+        let first = points.shader()
+        self.set_look(first, None, Replace, Writes, culls)
+        self.give_all(first, points.places, points.given, 0)
         self.go_told(indices, draws)
     }
 

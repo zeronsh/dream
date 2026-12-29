@@ -1330,6 +1330,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Val(Vals::of(&self.b.call(callee, &given, &[Type::I64])))
     }
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
+        let held = self.type_of(f);
+        if op == Intrinsic::FnAddr
+            && let TyKind::Fn(t) = held.kind()
+            && t.kind == FnKind::Address
+        {
+            let held = self.lay(held);
+            let place = self.place(f);
+            let at = self.read(place, held)[0];
+            return if self.b.dead() { self.dead_place(l) } else { Place::Val(Vals::of(&[self.b.number_of(at)])) };
+        }
         if let ExprKind::FnItem(def, args) = self.kind(f) {
             let args = self.mono_list(args);
             return self.address_of(op, self.cx.whole(def, args));

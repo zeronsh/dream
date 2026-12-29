@@ -1313,18 +1313,18 @@ impl DrawPass {
     }
 
     fn asks<S, G, F>(mut self, points: Points<S, G>, colors: Colors<S, F>, blend: Blend) {
-        colors.shader.check_targets(self.count, self.whole, self.mixed, self.has_depth, blend)
+        colors.shader().check_targets(self.count, self.whole, self.mixed, self.has_depth, blend)
         let (given, own) = (addr_of(points.given).address(), addr_of(colors.given).address())
         self.has_pipeline = false
-        ask(mut self.first, points.shader, points.places, given, size_of<G>())
-        ask(mut self.second, colors.shader, colors.places, own, size_of<F>())
+        ask(mut self.first, points.shader(), points.places, given, size_of<G>())
+        ask(mut self.second, colors.shader(), colors.places, own, size_of<F>())
     }
 
     fn asks_depths<S, G>(mut self, points: Points<S, G>) {
         self.has_pipeline = false
         ask(
             mut self.first,
-            points.shader,
+            points.shader(),
             points.places,
             addr_of(points.given).address(),
             size_of<G>()

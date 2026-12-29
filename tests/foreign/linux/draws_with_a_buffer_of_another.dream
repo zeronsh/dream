@@ -1,0 +1,49 @@
+use gpu.vulkan.{Buffer, Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed, Shadow}
+
+@shader.vertex
+fn wide(c: Corner, places: [[f32; 4]], from: u32) -> Placed<[f32; 2]> {
+    let p = places[(c.vertex + from) as usize % places.len]
+    Placed { at: [p.x, p.y, p.z, 1.0], seen: p.xy }
+}
+
+@shader.fragment
+fn filled(seen: [f32; 2], by: f32) -> [f32; 4] { [by, seen.x * 0.0 + 1.0, 0.0, 1.0] }
+
+const ALL: [[f32; 4]; 3] = [[-1.0, -1.0, 0.5, 1.0], [3.0, -1.0, 0.5, 1.0], [-1.0, 3.0, 0.5, 1.0]]
+const NONE: [[f32; 4]; 3] = [[9.0, 9.0, 0.5, 1.0]; 3]
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let first = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer first.close()
+    let second = Gpu.open() else { return }
+    defer second.close()
+    let (into, other) = (first.texture(4, 4), second.texture(4, 4))
+    defer into.close()
+    defer other.close()
+    let (a, b) = (first.buffer(ALL), first.buffer(NONE))
+    defer a.close()
+    defer b.close()
+    let (c, d) = (second.buffer(ALL), second.buffer(NONE))
+    defer c.close()
+    defer d.close()
+    var one = first.begin().draw(into, Some([0.0; 4]))
+    var two = second.begin().draw(other, Some([0.0; 4]))
+    one.paint(wide.with(a, 0u32), filled.with(0.2), 3)
+    two.paint(wide.with(c, 0u32), filled.with(0.2), 3)
+    one.paint(wide.with(b, 0u32), filled.with(0.4), 3)
+    two.paint(wide.with(d, 0u32), filled.with(0.4), 3)
+    one.paint(wide.with(a, 0u32), filled.with(0.6), 3)
+    Out.println("both drew")
+    one.paint(wide.with(d, 0u32), filled.with(0.8), 3)
+    one.end().send()
+    two.end().send()
+    Out.println("not here")
+}

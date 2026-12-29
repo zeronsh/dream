@@ -163,7 +163,7 @@ impl<'a> Cx<'a> {
         let target = self.opts.target;
         let to = match target.os {
             Os::Web => Target::Text(Tongue::Wgsl),
-            os if os.is_apple() => Target::Text(Tongue::Metal),
+            os if os.is_apple() || std::env::var_os("DREAM_METAL_TEXTS").is_some() => Target::Text(Tongue::Metal),
             Os::Windows if !self.draws_with_vulkan() => Target::Direct { exact: false },
             Os::Windows => Target::Vulkan(Vulkan::default()),
             Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => Target::Vulkan(Vulkan::default()),

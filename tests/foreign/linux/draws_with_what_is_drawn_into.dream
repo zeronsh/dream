@@ -1,0 +1,43 @@
+use gpu.vulkan.{Buffer, Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed, Shadow}
+
+@shader.vertex
+fn wide(c: Corner, places: [[f32; 4]], from: u32) -> Placed<[f32; 2]> {
+    let p = places[(c.vertex + from) as usize % places.len]
+    Placed { at: [p.x, p.y, p.z, 1.0], seen: p.xy }
+}
+
+@shader.fragment
+fn shown(seen: [f32; 2], from: Picture, by: f32) -> [f32; 4] { from.sample_nearest(seen) * by }
+
+const ALL: [[f32; 4]; 3] = [[-1.0, -1.0, 0.5, 1.0], [3.0, -1.0, 0.5, 1.0], [-1.0, 3.0, 0.5, 1.0]]
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let (into, skin, more) = (gpu.texture(4, 4), gpu.texture(4, 4), gpu.texture(4, 4))
+    defer into.close()
+    defer skin.close()
+    defer more.close()
+    skin.write(0, 0, 4, 4, [64u8; 64])
+    more.write(0, 0, 4, 4, [32u8; 64])
+    let all = gpu.buffer(ALL)
+    defer all.close()
+    var pass = gpu.begin().draw(into, Some([0.0; 4]))
+    pass.paint(wide.with(all, 0u32), shown.with(more, 0.5), 3)
+    pass.paint(wide.with(all, 0u32), shown.with(skin, 0.5), 3)
+    var next = pass.end().draw(skin, Some([0.0; 4]))
+    next.paint(wide.with(all, 0u32), shown.with(more, 0.5), 3)
+    next.paint(wide.with(all, 0u32), shown.with(more, 1.0), 3)
+    Out.println("two passes")
+    next.paint(wide.with(all, 0u32), shown.with(skin, 0.5), 3)
+    next.end().send()
+    Out.println("not here")
+}

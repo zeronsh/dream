@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 50] = ["draws_like_the_last", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 53] = ["draws_like_the_last", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn every_program_for_a_card_is_run_by_a_test() {
@@ -392,6 +392,60 @@ fn runs_in_wine(dir: &std::path::Path, direct3d: &std::path::Path, name: &str) {
         }
         Err(_) => assert!(o.status.success(), "{name} for Windows: {wrong}"),
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_draw_like_the_last_one_asks_metal_for_the_same() {
+    if !Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return shared::skipped("what programs ask of Metal", "there is no `cc`");
+    }
+    let root = repository();
+    let dir = folder("card-stand-in-for-metal", &root.join("tests/foreign/linux"));
+    for part in ["std", "packages"] {
+        good(Command::new("cp").arg("-r").arg(root.join(part)).arg(dir.join(part)).output().unwrap(), part);
+    }
+    let instead = |file: &str, from: &str, to: &str| {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "{from} in {file}");
+        std::fs::write(dir.join(file), text.replace(from, to)).unwrap();
+    };
+    instead("std/objc.dream", "foreign \"objc selector\"", "foreign \"objc\"");
+    instead("std/objc.dream", "@symbol($(Code.str(m.selector)))", "@symbol($(Code.str(\"sel${m.selector}\")))");
+    let queue = "    fn dispatch_get_global_queue";
+    instead("packages/gpu/src/gpu/metal.dream", queue, &format!("}}\n\nforeign \"objc\"\n    needs ()\n{{\n{queue}"));
+    good(Command::new("cc").args(["-O1", "-shared", "-fPIC", "-o"]).arg(dir.join("libobjc.so")).arg(root.join("tests/foreign/linux/metal/stand_in.c")).output().unwrap(), "stand_in.c");
+    for part in ["Metal", "Foundation", "AppKit", "QuartzCore"] {
+        std::os::unix::fs::symlink("libobjc.so", dir.join(format!("lib{part}.framework.so"))).unwrap();
+    }
+    for name in ["draws_like_the_last", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into"] {
+        let file = format!("{name}.dream");
+        instead(&file, "gpu.vulkan", "gpu.metal");
+        let mut build = Command::new(env!("CARGO_BIN_EXE_dream"));
+        build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&dir);
+        good(build.env("DREAM_STD", dir.join("std")).env("DREAM_PACKAGES", dir.join("packages")).env("DREAM_METAL_TEXTS", "1").output().unwrap(), &file);
+        let o = Command::new("./program").current_dir(&dir).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+        let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        match std::fs::read_to_string(dir.join(format!("{name}.panic"))) {
+            Ok(panic) => assert!(!o.status.success() && wrong.contains(panic.trim()) && !said.contains("not here"), "{name}: {said}{wrong}"),
+            Err(_) => assert!(o.status.success() && said.starts_with("200 of 200 frames alike"), "{name}: {said}{wrong}"),
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_draw_with_what_another_list_uses_is_refused_by_vulkan() {
+    let dir = folder("card-two-lists", &repository().join("tests/foreign/linux"));
+    good(dream(&dir, &["build", "--accept-assume", "draws_with_what_another_list_uses.dream", "-o", "program"]), "two lists");
+    let o = on_a_card(dir.join("program")).output().unwrap();
+    let said = String::from_utf8_lossy(&o.stdout);
+    if shared::is_skipped("draws_with_what_another_list_uses", &said) {
+        return;
+    }
+    let wrong = String::from_utf8_lossy(&o.stderr);
+    let wanted = |kind: &str| std::fs::read_to_string(dir.join(format!("draws_with_what_another_list_uses.{kind}"))).unwrap();
+    assert!(said == wanted("expect") && !o.status.success() && wrong.contains(wanted("panic").trim()), "{said}{wrong}");
 }
 
 #[test]

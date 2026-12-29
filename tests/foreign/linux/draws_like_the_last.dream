@@ -1,7 +1,8 @@
-use gpu.vulkan.{Buffer, Depth, Gpu, Pass, Texture}
+use gpu.Mesh
+use gpu.vulkan.{Buffer, Depth, Draws, Gpu, Pass, Texture}
 use std.c.Foreign
 use std.shader
-use std.shader.{At, Blend, Corner, Picture, Placed, Shape}
+use std.shader.{At, Blend, Corner, Picture, Placed, Scatter, Shape}
 
 const SIDE: usize = 16
 const KEPT: usize = 6
@@ -36,6 +37,9 @@ fn turned(at: At, mut here: [f32; 4], by: f32) {
     here = here * by + [0.125 * (at.index % 4) as f32; 4]
 }
 
+@shader.kernel(64)
+fn chosen(at: At, draws: shader.Draws, seen: Scatter<u32>) { draws.put(0, seen, at.index) }
+
 struct Dice { state: u32 }
 
 impl Dice {
@@ -65,6 +69,8 @@ struct Draw {
     blend: Blend
     depth: Depth
     culls: bool
+    list: u32
+    is_meshes: bool
 }
 
 enum Step {
@@ -76,7 +82,14 @@ enum Step {
     Turned(usize, f32)
 }
 
-linear struct Set { meshes: Vec<Buffer<[f32; 4]>>, mores: Vec<Buffer<f32>>, skins: Vec<Texture> }
+linear struct Set {
+    meshes: Vec<Buffer<[f32; 4]>>
+    mores: Vec<Buffer<f32>>
+    skins: Vec<Texture>
+    indices: Buffer<u32>
+    draws: Draws
+    seen: Buffer<u32>
+}
 
 fn corners(seed: u32) -> [[f32; 4]; 6] {
     var dice = Dice { state: seed * 7919 + 1 }
@@ -97,7 +110,15 @@ fn tiles(seed: u32) -> [u8; 64] {
 fn set_of(gpu: Gpu) -> Set
     needs Foreign, Alloc
 {
-    var set = Set { meshes: [], mores: [], skins: [] }
+    var set = Set {
+        meshes: [],
+        mores: [],
+        skins: [],
+        indices: gpu.buffer([5u32, 0, 3, 1, 4, 2]),
+        draws: gpu.draws([Mesh { first: 0, count: 6 }]),
+        seen: gpu.zeros<u32>(1)
+    }
+    gpu.run(chosen.times(1, mut set.draws, mut set.seen))
     for i in 0..KEPT {
         set.meshes.push(gpu.buffer(corners(i as u32)))
         set.mores.push(gpu.buffer([0.0f32, i as f32 / 8.0]))
@@ -111,7 +132,10 @@ fn set_of(gpu: Gpu) -> Set
 fn close(move set: Set)
     needs Foreign
 {
-    let Set { meshes, mores, skins } = move set
+    let Set { meshes, mores, skins, indices, draws, seen } = move set
+    indices.close()
+    draws.close()
+    seen.close()
     for m in move meshes { m.close() }
     for m in move mores { m.close() }
     for s in move skins { s.close() }
@@ -127,16 +151,20 @@ fn steps_of(mut dice: Dice) -> Vec<Step>
         let i = dice.below(KEPT)
         match dice.below(16) {
             0 => {
+                let i = if dice.below(4) > 0 { last.mesh } else { i }
                 all.push(NewMesh(i, dice.below(1000) as u32))
                 used[i] = false
             }
-            1 => all.push(NewSkin(i, dice.below(1000) as u32))
+            1 => {
+                let i = if dice.below(4) > 0 { last.skin } else { i }
+                all.push(NewSkin(i, dice.below(1000) as u32))
+            }
             2 if !used[i] => all.push(Written(i, dice.below(1000) as u32))
             14 | 15 if !used[i] && !more_used[i] => all.push(Twice(i, dice.below(1000) as u32))
             3 if !used[i] => all.push(Turned(i, dice.part()))
             _ => {
                 let other = drawn(mut dice)
-                match dice.below(13) {
+                match dice.below(18) {
                     0 | 1 => last = other
                     2 => last.mesh = other.mesh
                     3 => last.more = other.more
@@ -151,6 +179,16 @@ fn steps_of(mut dice: Dice) -> Vec<Step>
                     }
                     10 => last.colors = other.colors
                     11 => last.points = other.points
+                    12 => last.list = other.list
+                    13 | 14 => last.is_meshes = !last.is_meshes
+                    15 | 16 => {
+                        var between = other
+                        between.is_meshes = true
+                        used[between.mesh] = true
+                        more_used[between.more] = true
+                        used[between.tones] = true
+                        all.push(Draw(between))
+                    }
                     _ => last.color = other.color
                 }
                 last.size = other.size
@@ -167,7 +205,7 @@ fn steps_of(mut dice: Dice) -> Vec<Step>
 
 fn drawn(mut dice: Dice) -> Draw {
     Draw {
-        points: dice.below(2),
+        points: dice.below(3),
         colors: dice.below(3),
         mesh: dice.below(KEPT),
         more: dice.below(KEPT),
@@ -181,13 +219,100 @@ fn drawn(mut dice: Dice) -> Draw {
         shape: if dice.below(2) == 0 { Triangles } else { Strip },
         blend: [Replace, Over, Add, Premultiplied][dice.below(4)],
         depth: [Depth.Writes, Compares, Ignores][dice.below(3)],
-        culls: dice.below(3) == 0
+        culls: dice.below(3) == 0,
+        list: dice.below(4) as u32,
+        is_meshes: dice.below(5) == 0
     }
 }
 
 fn paint(mut pass: Pass, d: Draw, set: Set)
     needs Foreign
 {
+    if d.is_meshes {
+        return match (d.points, d.colors) {
+            (0, 0) => pass.paint_meshes(
+                plain.with([-0.5, -0.5], d.size, d.deep),
+                filled.with(d.color),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (0, 1) => pass.paint_meshes(
+                plain.with([-0.5, -0.5], d.size, d.deep),
+                always.with(),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (0, _) => pass.paint_meshes(
+                plain.with([-0.5, -0.5], d.size, d.deep),
+                shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (1, 0) => pass.paint_meshes(
+                meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+                filled.with(d.color),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (1, 1) => pass.paint_meshes(
+                meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+                always.with(),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (1, _) => pass.paint_meshes(
+                meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+                shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (_, 0) => pass.paint_meshes(
+                meshed.with(corners(d.list), set.mores[d.more], d.size),
+                filled.with(d.color),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (_, 1) => pass.paint_meshes(
+                meshed.with(corners(d.list), set.mores[d.more], d.size),
+                always.with(),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+            (_, _) => pass.paint_meshes(
+                meshed.with(corners(d.list), set.mores[d.more], d.size),
+                shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+                set.indices,
+                set.draws,
+                d.blend,
+                d.depth,
+                d.culls
+            )
+        }
+    }
     match (d.points, d.colors) {
         (0, 0) => pass.paint(
             plain.with([-0.5, -0.5], d.size, d.deep),
@@ -219,7 +344,7 @@ fn paint(mut pass: Pass, d: Draw, set: Set)
             d.depth,
             d.culls
         )
-        (_, 0) => pass.paint(
+        (1, 0) => pass.paint(
             meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
             filled.with(d.color),
             d.vertices,
@@ -229,7 +354,7 @@ fn paint(mut pass: Pass, d: Draw, set: Set)
             d.depth,
             d.culls
         )
-        (_, 1) => pass.paint(
+        (1, 1) => pass.paint(
             meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
             always.with(),
             d.vertices,
@@ -239,7 +364,7 @@ fn paint(mut pass: Pass, d: Draw, set: Set)
             d.depth,
             d.culls
         )
-        _ => pass.paint(
+        (1, _) => pass.paint(
             meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
             shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
             d.vertices,
@@ -247,6 +372,82 @@ fn paint(mut pass: Pass, d: Draw, set: Set)
             d.shape,
             d.blend,
             d.depth,
+            d.culls
+        )
+        (_, 0) => pass.paint(
+            meshed.with(corners(d.list), set.mores[d.more], d.size),
+            filled.with(d.color),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (_, 1) => pass.paint(
+            meshed.with(corners(d.list), set.mores[d.more], d.size),
+            always.with(),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+        (_, _) => pass.paint(
+            meshed.with(corners(d.list), set.mores[d.more], d.size),
+            shown.with(set.skins[d.skin], set.meshes[d.tones], d.color.x),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.blend,
+            d.depth,
+            d.culls
+        )
+    }
+}
+
+fn paint_depth(mut pass: Pass, d: Draw, set: Set)
+    needs Foreign
+{
+    match (d.points, d.is_meshes) {
+        (0, true) => pass.paint_depth_meshes(
+            plain.with([-0.5, -0.5], d.size, d.deep),
+            set.indices,
+            set.draws,
+            d.culls
+        )
+        (0, _) => pass.paint_depth(
+            plain.with([-0.5, -0.5], d.size, d.deep),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.culls
+        )
+        (1, true) => pass.paint_depth_meshes(
+            meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+            set.indices,
+            set.draws,
+            d.culls
+        )
+        (1, _) => pass.paint_depth(
+            meshed.with(set.meshes[d.mesh], set.mores[d.more], d.size),
+            d.vertices,
+            d.copies,
+            d.shape,
+            d.culls
+        )
+        (_, true) => pass.paint_depth_meshes(
+            meshed.with(corners(d.list), set.mores[d.more], d.size),
+            set.indices,
+            set.draws,
+            d.culls
+        )
+        (_, _) => pass.paint_depth(
+            meshed.with(corners(d.list), set.mores[d.more], d.size),
+            d.vertices,
+            d.copies,
+            d.shape,
             d.culls
         )
     }
@@ -294,6 +495,35 @@ fn main()
     for seed in 0..TURNS {
         var dice = Dice { state: seed as u32 * 2654435 + 1 }
         let steps = steps_of(mut dice)
+        if seed % 4 == 3 {
+            var pass = gpu.begin().draw_depth(depths)
+            for step in steps {
+                if step is Draw(d) {
+                    paint_depth(mut pass, d, one)
+                } else {
+                    change(gpu, step, mut one)
+                }
+            }
+            pass.end().send()
+            let together = gpu.read_texture(depths)
+            gpu.begin().draw_depth(depths).end().send()
+            for step in steps {
+                if step is Draw(d) {
+                    var alone = gpu.begin().draw_depth(depths, None)
+                    paint_depth(mut alone, d, two)
+                    alone.end().send()
+                    draws += 1
+                } else {
+                    change(gpu, step, mut two)
+                }
+            }
+            if together == gpu.read_texture(depths) {
+                alike += 1
+            } else {
+                Out.println("depths {seed} differ")
+            }
+            continue
+        }
         var pass = gpu.begin().draw_with(into, depths, Some([0.0; 4]))
         for step in steps {
             if step is Draw(d) { paint(mut pass, d, one) } else { change(gpu, step, mut one) }

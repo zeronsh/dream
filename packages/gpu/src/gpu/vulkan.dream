@@ -354,6 +354,8 @@ struct Block {
     roles: u32 = 0
     is_heard: bool = false
     told: u64 = 0
+    asker: u64 = 0
+    asked: [u64; 2] = [0; 2]
 }
 
 struct Wait {
@@ -577,6 +579,7 @@ struct Core {
     most_used: usize = 0
     for_buffers: u32 = 0
     dying: Vec<Dying> = []
+    events: u64 = 0
     made: Vec<Made> = []
     found: [u32; FOUND] = [0; FOUND]
     uploads: Vec<Upload> = []
@@ -731,6 +734,43 @@ struct Settled {
     wanted: i32 = -1
 }
 
+struct Last {
+    first: usize = 0
+    second: usize = 0
+    how: u32 = 0
+    pushes: bool = false
+    events: u64 = 0
+    layout: VkPipelineLayout = VkPipelineLayout {}
+    buffers: [u32; 2] = [0; 2]
+    places: [u32; 2] = [0; 2]
+    all: u32 = 0
+    kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
+    held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
+}
+
+impl Last {
+    fn learn(mut self, side: usize, shader: Shader, places: [Place; PLACES]) -> bool {
+        let facts = shader.facts
+        let (buffers, all) = (facts[3] as usize, shader.takes())
+        if facts[1] != 255 {
+            if facts[0] != 1 { return false }
+            self.pushes = true
+        }
+        for i in 0..all {
+            let kind = facts[PLACES_FROM + i]
+            if i < buffers && kind != 0 && (kind != 1 || !(places[i].holder is Card)) {
+                return false
+            }
+            self.kinds[side][i] = kind
+            self.held[side][i] = places[i].first
+        }
+        self.buffers[side] = buffers as u32
+        self.places[side] = all as u32
+        self.all += all as u32
+        true
+    }
+}
+
 @derive(Eq)
 struct Look {
     blend: Blend = Replace
@@ -755,6 +795,8 @@ pub linear struct Pass {
     format: Format
     target: Target
     set: Settled = Settled {}
+    last: Last = Last {}
+    number: u64
     is_drawing: bool = false
     from: u64 = 0
 }
@@ -1949,6 +1991,7 @@ fn settle(c: usize, list: VkCommandBuffer, wait: Wait, until: u64)
         count += 1
     }
     if count == 0 { return }
+    change(c, |mut c| c.events +%= 1)
     let what = VkDependencyInfo {
         memoryBarrierCount: count as u32,
         pMemoryBarriers: slice_ptr(look(c).orders).address()
@@ -1990,6 +2033,7 @@ impl Watch {
 
 impl Core {
     fn note_write(mut self, roles: u32, from: usize, step: u64) {
+        self.events +%= 1
         self.wrote[from] = step
         for side in IN_PASSES {
             if roles == 0 || roles >> side as u32 & 1 != 0 { self.wrote_for[from][side] = step }
@@ -2070,7 +2114,12 @@ fn drop_later(core: usize, thing: Thing) {
     change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
 }
 
-fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
+fn is_made(core: usize) {
+    change(core, |mut c| {
+        c.alive += 1
+        c.events +%= 1
+    })
+}
 
 fn is_closed(core: usize)
     needs Foreign
@@ -3180,6 +3229,7 @@ fn begin_slot(c: usize) -> usize
     bury(c)
     free_pools(c, RESTS)
     change(c, |mut c| {
+        c.events +%= 1
         c.slots[at].is_apart = c.open > 0
         if c.open > 0 { c.is_tangled = true }
         c.open += 1
@@ -4156,7 +4206,15 @@ impl Commands {
             c.slots[slot].area = VkRect2D { extent: VkExtent2D { width, height } }
             c.slots[slot].is_framed = false
         })
-        Pass { commands: move self, width, height, format, target, from: look(c).step }
+        Pass {
+            commands: move self,
+            width,
+            height,
+            format,
+            target,
+            from: look(c).step,
+            number: begun(c)
+        }
     }
 
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
@@ -4930,11 +4988,31 @@ impl Shown for Texture {
     fn size_on_card(self) -> [u32; 2] { [self.width as u32, self.height as u32] }
 }
 
+@inline
+fn told(blend: Blend, depth: Depth, shape: Shape, culls: bool) -> u32 {
+    1 + blend as u32 + (depth as u32 << 8) + (shape as u32 << 16) + (culls as u32 << 24)
+}
+
+@inline
+fn keep_words(mut known: [u32; PUSHED / 4], from: usize, bytes: [u8]) {
+    for i in 0..bytes.len / 4 { known[from + i] = bytes.read<u32>(i * 4) }
+}
+
+fn begun(c: usize) -> u64 {
+    change(c, |mut c| {
+        c.events +%= 1
+        c.events
+    })
+}
+
+@inline
 fn few_enough(vertices: usize, copies: usize) {
-    let most = u32.MAX as usize
-    if vertices > most || copies > most {
-        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
-    }
+    if vertices > u32.MAX as usize || copies > u32.MAX as usize { too_many(vertices, copies) }
+}
+
+@noinline
+fn too_many(vertices: usize, copies: usize) -> never {
+    panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
 }
 
 fn check_place(at: usize, count: usize) {
@@ -4960,6 +5038,7 @@ impl Pass {
     fn tell(mut self)
         needs Foreign
     {
+        self.last.how = 0
         let (calls, list) = (calls_of(self.commands.gpu.core), self.commands.list())
         if !self.set.is_told {
             self.set.is_told = true
@@ -5189,11 +5268,11 @@ impl Pass {
         let has_depth = self.target.depth != 0
         var how = how
         if !has_depth { how.depth = Ignores }
-        let first = points.shader.key()
+        let first = points.shader().key()
         if self.set.first != first || self.set.second != second || self.set.look != how {
             let at = pipeline_of(
                 c,
-                points.shader,
+                points.shader(),
                 second,
                 colors,
                 self.format,
@@ -5222,7 +5301,7 @@ impl Pass {
             slot,
             mut self.given,
             mut uses,
-            points.shader,
+            points.shader(),
             points.places,
             points.given,
             0,
@@ -5239,7 +5318,7 @@ impl Pass {
             slot,
             mut self.given,
             mut uses,
-            colors.shader,
+            colors.shader(),
             colors.places,
             colors.given,
             1,
@@ -5252,8 +5331,126 @@ impl Pass {
     {
         if is_new || !self.is_drawing { self.ready(uses) }
         self.tell()
+        let (events, number) = (look(self.commands.gpu.core).events, self.number)
+        for i in 0..uses.count {
+            let u = uses.at(i)
+            if u.writes || u.side != BY_VERTEX && u.side != BY_FRAGMENT { continue }
+            let side = if u.side == BY_VERTEX { 0 } else { 1 }
+            change_block(u.block, |mut b| {
+                if b.asker != number { b.asked = [0; 2] }
+                b.asker = number
+                b.asked[side] = events
+            })
+        }
     }
 
+    fn takes(mut self, side: usize, places: [Place; PLACES]) -> bool
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        let buffers = self.last.buffers[side] as usize
+        for i in 0..min(self.last.places[side] as usize, PLACES) {
+            let block = places[i].first
+            if self.last.held[side][i] == block { continue }
+            if i < buffers && self.last.kinds[side][i] == 0 { continue }
+            if !(places[i].holder is Card) { return false }
+            let b = block_at(block)
+            if b.core != c || b.asker != self.number || b.asked[side] != look(c).events {
+                return false
+            }
+            if i < buffers {
+                let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
+                self.given.set_buffer(side * 4 + i, info, block)
+            } else {
+                let kind = self.last.kinds[side][i]
+                if (kind == 1) != b.is_depth || (kind == 2) != b.is_whole { return false }
+                self.given.set_image(side * 4 + i - buffers, block)
+            }
+            self.last.held[side][i] = block
+        }
+        true
+    }
+
+    @noinline
+    fn bind_again(mut self)
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        if !look(c).can.push_bindings { return bind(c, slot, mut self.given, false) }
+        var (left, count) = (self.given.changed, 0)
+        self.given.changed = 0
+        while left != 0 && count < AT_ONCE {
+            let i = left.trailing_zeros() as usize
+            left &= left - 1
+            let is_buffer = i < ROOMS
+            let from = if is_buffer {
+                addr_of(self.given.buffers[i]).address()
+            } else {
+                let imageView = self.given.images[i - ROOMS]
+                change(
+                    c,
+                    |mut c| c.images[count] = VkDescriptorImageInfo {
+                        imageView,
+                        imageLayout: VK_IMAGE_LAYOUT_GENERAL
+                    }
+                )
+                addr_of(look(c).images[count]).address()
+            }
+            change(c, |mut c| {
+                let w = mut c.writes[count]
+                w.dstSet = VkDescriptorSet {}
+                w.dstBinding = (if is_buffer { i } else { i - ROOMS + PLACES }) as u32
+                w.descriptorCount = 1
+                w.descriptorType = if is_buffer {
+                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                } else {
+                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                }
+                w.pImageInfo = if is_buffer { 0 } else { from }
+                w.pBufferInfo = if is_buffer { from } else { 0 }
+            })
+            count += 1
+        }
+        look(c).calls.vkCmdPushDescriptorSetKHR.call((
+            look(c).slots[slot].commands,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            look(c).layouts[self.given.layout].at,
+            0u32,
+            count as u32,
+            slice_ptr(look(c).writes)
+        ))
+    }
+
+    fn draw_again(mut self, pushed: usize, vertices: usize, copies: usize)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if self.given.changed != 0 { self.bind_again() }
+        let own = look(c).slots[self.commands.slot]
+        if self.last.pushes {
+            look(c).calls.vkCmdPushConstants.call((
+                own.commands,
+                self.last.layout,
+                STAGES,
+                0u32,
+                pushed as u32,
+                slice_ptr(own.pushed).cast<u8>()
+            ))
+        }
+        look(c).calls.vkCmdDraw.call((own.commands, vertices as u32, copies as u32, 0u32, 0u32))
+    }
+
+    @inline
+    fn is_like<G>(self, first: usize, second: usize, how: u32, given: G) -> bool {
+        size_of<G>() <= PUSHED / 2 &&
+            size_of<G>() % 4 == 0 &&
+            self.last.how == how &&
+            self.last.first == first &&
+            self.last.second == second &&
+            self.last.events == look(self.commands.gpu.core).events
+    }
+
+    @inline
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -5268,15 +5465,48 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(blend, depth, shape, culls)
+        let (first, second) = (points.made_by(), colors.made_by())
+        if size_of<F>() <= PUSHED / 2 &&
+            size_of<F>() % 4 == 0 &&
+            self.is_like(first, second, how, points.given) &&
+            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+        {
+            if self.last.pushes {
+                let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+                change(c, |mut c| {
+                    let known = mut c.slots[slot].pushed
+                    keep_words(mut known, 0, bytes_at(addr_of(points.given)))
+                    keep_words(mut known, PUSHED / 8, bytes_at(addr_of(colors.given)))
+                })
+            }
+            few_enough(vertices, copies)
+            return self.draw_again(PUSHED / 2 + size_of<F>(), vertices, copies)
+        }
+        self.paint_new(points, colors, vertices, copies, shape, Look { blend, depth, culls })
+    }
+
+    @noinline
+    fn paint_new<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize,
+        shape: Shape,
+        how: Look
+    )
+        needs Foreign
+    {
+        let blend = how.blend
         few_enough(vertices, copies)
         self.need_colors(true)
-        let how = Look { blend, depth, culls }
         let c = self.commands.gpu.core
         let (target, format) = (self.target, self.format)
         self.prepare(
             points,
-            colors.shader.key(),
-            || colors_for(c, colors.shader, target, format, blend),
+            colors.shader().key(),
+            || colors_for(c, colors.shader(), target, format, blend),
             shape,
             how
         )
@@ -5284,6 +5514,18 @@ impl Pass {
         let first = self.give_points(points, mut uses)
         let second = self.give_colors(colors, mut uses)
         self.go(uses, first || second)
+        var last = Last {
+            first: points.made_by(),
+            second: colors.made_by(),
+            how: told(blend, how.depth, shape, how.culls),
+            events: look(c).events,
+            layout: look(c).layouts[0].at
+        }
+        if last.learn(0, points.shader(), points.places) &&
+            last.learn(1, colors.shader(), colors.places)
+        {
+            self.last = last
+        }
         calls_of(self.commands.gpu.core).vkCmdDraw.call((
             self.commands.list(),
             vertices as u32,
@@ -5293,6 +5535,7 @@ impl Pass {
         ))
     }
 
+    @inline
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -5304,12 +5547,48 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(Replace, Writes, shape, culls)
+        let first = points.made_by()
+        if self.is_like(first, 0, how, points.given) &&
+            (self.last.all == 0 || self.takes(0, points.places))
+        {
+            if self.last.pushes {
+                let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+                change(c, |mut c| {
+                    keep_words(mut c.slots[slot].pushed, 0, bytes_at(addr_of(points.given)))
+                })
+            }
+            few_enough(vertices, copies)
+            return self.draw_again(size_of<G>(), vertices, copies)
+        }
+        self.paint_new_depth(points, vertices, copies, shape, culls)
+    }
+
+    @noinline
+    fn paint_new_depth<S, G>(
+        mut self,
+        points: Points<S, G>,
+        vertices: usize,
+        copies: usize,
+        shape: Shape,
+        culls: bool
+    )
+        needs Foreign
+    {
         few_enough(vertices, copies)
         self.need_colors(false)
         self.prepare(points, 0, || Code {}, shape, Look { depth: Writes, culls })
         var uses = Uses {}
         let is_new = self.give_points(points, mut uses)
         self.go(uses, is_new)
+        let c = self.commands.gpu.core
+        var last = Last {
+            first: points.made_by(),
+            how: told(Replace, Writes, shape, culls),
+            events: look(c).events,
+            layout: look(c).layouts[0].at
+        }
+        if last.learn(0, points.shader(), points.places) { self.last = last }
         calls_of(self.commands.gpu.core).vkCmdDraw.call((
             self.commands.list(),
             vertices as u32,
@@ -5337,8 +5616,8 @@ impl Pass {
         let (target, format) = (self.target, self.format)
         self.prepare(
             points,
-            colors.shader.key(),
-            || colors_for(c, colors.shader, target, format, blend),
+            colors.shader().key(),
+            || colors_for(c, colors.shader(), target, format, blend),
             Triangles,
             how
         )

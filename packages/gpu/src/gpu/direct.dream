@@ -475,6 +475,7 @@ foreign struct QueriesWish { kind: i32 = 1, count: u32 = 2 * IN_FLIGHT as u32, n
 
 struct Core {
     heap: Heap = Heap {}
+    events: u64 = 0
     is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
@@ -582,6 +583,44 @@ struct Given {
     is_ours: bool = false
 }
 
+struct Last {
+    first: usize = 0
+    second: usize = 0
+    how: u32 = 0
+    events: u64 = 0
+    buffers: [u32; 2] = [0; 2]
+    places: [u32; 2] = [0; 2]
+    all: u32 = 0
+    read: [u32; 2] = [0; 2]
+    kinds: [[u8; PLACES]; 2] = [[0; PLACES]; 2]
+    held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
+}
+
+impl Last {
+    fn learn(mut self, side: usize, shader: Shader, places: [Place; 8], size: usize) -> bool {
+        let facts = shader.facts
+        let (buffers, all) = (facts[3] as usize, shader.takes())
+        for i in 0..all {
+            let kind = facts[PLACES_FROM + i]
+            if i < buffers && kind != 0 && (kind != 1 || !(places[i].holder is Card)) {
+                return false
+            }
+            self.kinds[side][i] = kind
+            self.held[side][i] = places[i].first
+        }
+        self.buffers[side] = buffers as u32
+        self.places[side] = all as u32
+        self.all += all as u32
+        if facts[1] != 255 { self.read[side] = shader.bytes_read(size) as u32 }
+        true
+    }
+}
+
+@inline
+fn told(blend: shader.Blend, depth: Depth, shape: shader.Shape, culls: bool) -> u32 {
+    1 + blend as u32 + (depth as u32 << 8) + (shape as u32 << 16) + (culls as u32 << 24)
+}
+
 @sealed
 pub linear struct Pass {
     commands: Commands
@@ -591,6 +630,7 @@ pub linear struct Pass {
     look: Look
     width: u32
     height: u32
+    last: Last = Last {}
 }
 
 @sealed
@@ -1402,7 +1442,13 @@ fn end_slot(core: usize, slot: usize)
 
 fn bytes_for<T>(count: usize) -> usize { max(count * size_of<T>() + 3 & ~3, 4) }
 
-fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
+@noinline
+fn is_made(core: usize) {
+    change(core, |mut c| {
+        c.alive += 1
+        c.events +%= 1
+    })
+}
 
 fn is_closed(core: usize)
     needs Foreign
@@ -2891,11 +2937,14 @@ fn belongs(core: usize, to: usize) {
     if core != to { panic("this belongs to another `Gpu`") }
 }
 
+@inline
 fn few_enough(vertices: usize, copies: usize) {
-    let most = u32.MAX as usize
-    if vertices > most || copies > most {
-        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
-    }
+    if vertices > u32.MAX as usize || copies > u32.MAX as usize { too_many(vertices, copies) }
+}
+
+@noinline
+fn too_many(vertices: usize, copies: usize) -> never {
+    panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
 }
 
 fn check_place(at: usize, count: usize) {
@@ -2910,6 +2959,7 @@ impl Pass {
         needs Foreign
     {
         belongs(pipeline.core, self.commands.gpu.core)
+        self.last.how = 0
         dx.graphics_command_list_set_pipeline_state(orders(mut self.commands), pipeline.at)
     }
 
@@ -2918,6 +2968,7 @@ impl Pass {
     {
         check_place(at, PLACES)
         if items.len * size_of<T>() == 0 { return }
+        self.last.how = 0
         let place = self.commands.put(items)
         self.given.read[at] = place
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
@@ -2932,6 +2983,7 @@ impl Pass {
     {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
+        self.last.how = 0
         self.given.read[at] = buffer.chunk.place
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, SEEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
@@ -2946,6 +2998,7 @@ impl Pass {
     {
         check_place(at, PLACES)
         belongs(texture.core, self.commands.gpu.core)
+        self.last.how = 0
         self.keeps_apart(texture.resource)
         self.given.images[at] = texture.resource
         self.given.deep &= ~(1 << at as u32)
@@ -2968,6 +3021,7 @@ impl Pass {
         keeps_more_apart(self.into, resource)
     }
 
+    @inline
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -2982,9 +3036,101 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(blend, depth, shape, culls)
+        if self.is_like(points.made_by(), colors.made_by(), how) &&
+            (self.last.all == 0 || self.takes(0, points.places) && self.takes(1, colors.places))
+        {
+            self.tell(0, bytes_at(addr_of(points.given)))
+            self.tell(1, bytes_at(addr_of(colors.given)))
+            few_enough(vertices, copies)
+            return self.draw_again(vertices, copies)
+        }
+        self.paint_new(points, colors, vertices, copies, shape, blend, depth, culls)
+    }
+
+    @noinline
+    fn paint_new<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize,
+        shape: shader.Shape,
+        blend: shader.Blend,
+        depth: Depth,
+        culls: bool
+    )
+        needs Foreign
+    {
         if self.look.count == 0 { panic("this pass draws depths alone: `paint_depth`") }
+        let (first, second) = (points.shader(), colors.shader())
         let given = self.prepare_both(points, colors, blend, depth, culls)
-        self.go(given, points.shader.facts[4] + colors.shader.facts[4] > 0, vertices, copies, shape)
+        self.go(given, first.facts[4] + second.facts[4] > 0, vertices, copies, shape)
+        var last = Last {
+            first: points.made_by(),
+            second: colors.made_by(),
+            how: told(blend, depth, shape, culls),
+            events: look(self.commands.gpu.core).events
+        }
+        let is_light = last.learn(0, first, points.places, size_of<G>()) &&
+            last.learn(1, second, colors.places, size_of<F>())
+        self.last = if is_light { last } else { Last {} }
+    }
+
+    @inline
+    fn is_like(self, first: usize, second: usize, how: u32) -> bool {
+        self.last.how == how &&
+            self.last.first == first &&
+            self.last.second == second &&
+            self.last.events == look(self.commands.gpu.core).events
+    }
+
+    fn takes(mut self, side: usize, places: [Place; 8]) -> bool
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let buffers = self.last.buffers[side] as usize
+        for i in 0..min(self.last.places[side] as usize, PLACES) {
+            let resource = places[i].first
+            if self.last.held[side][i] == resource { continue }
+            if i >= buffers { return false }
+            if self.last.kinds[side][i] == 0 { continue }
+            if !(places[i].holder is Card) { return false }
+            belongs(places[i].owner, c)
+            turn(c, slot, resource, SEEN, 0)
+            dx.graphics_command_list_set_graphics_root_shader_resource_view(
+                self.commands.list(),
+                (side * DRAWN_PLACES + i) as u32,
+                dx.resource_get_gpu_virtual_address(resource)
+            )
+            self.last.held[side][i] = resource
+        }
+        true
+    }
+
+    fn tell(self, side: usize, given: [u8])
+        needs Foreign
+    {
+        let count = self.last.read[side] as usize
+        if count == 0 { return }
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        dx.graphics_command_list_set_graphics_root_constant_buffer_view(
+            self.commands.list(),
+            VALUES + side as u32,
+            put_bytes(c, slot, given[..count], FOR_VALUES)
+        )
+    }
+
+    fn draw_again(self, vertices: usize, copies: usize)
+        needs Foreign
+    {
+        dx.graphics_command_list_draw_instanced(
+            self.commands.list(),
+            vertices as u32,
+            copies as u32,
+            0,
+            0
+        )
     }
 
     fn prepare_both<S, G, F>(
@@ -3004,12 +3150,12 @@ impl Pass {
             ..self.look
         }
         var given =
-            self.prepare(points, colors.shader.key(), || colors_for(colors.shader, how), how)
+            self.prepare(points, colors.shader().key(), || colors_for(colors.shader(), how), how)
         give_all(
             self.commands.gpu.core,
             self.commands.slot,
             mut given,
-            colors.shader,
+            colors.shader(),
             colors.places,
             colors.given,
             1,
@@ -3032,7 +3178,7 @@ impl Pass {
     {
         if self.look.count == 0 { panic("this pass draws depths alone: `paint_depth_meshes`") }
         let given = self.prepare_both(points, colors, blend, depth, culls)
-        self.go_told(given, points.shader.facts[4] + colors.shader.facts[4] > 0, indices, draws)
+        self.go_told(given, points.shader().facts[4] + colors.shader().facts[4] > 0, indices, draws)
     }
 
     pub fn paint_depth_meshes<S, G>(
@@ -3047,9 +3193,10 @@ impl Pass {
         if self.look.count > 0 { panic("this pass draws colors: `paint_meshes`") }
         let how = Look { depth: Writes, culls, ..self.look }
         let given = self.prepare(points, 0, || Code {}, how)
-        self.go_told(given, points.shader.facts[4] > 0, indices, draws)
+        self.go_told(given, points.shader().facts[4] > 0, indices, draws)
     }
 
+    @inline
     pub fn paint_depth<S, G>(
         mut self,
         points: Points<S, G>,
@@ -3061,10 +3208,40 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        let how = told(Replace, Writes, shape, culls)
+        if self.is_like(points.made_by(), 0, how) &&
+            (self.last.all == 0 || self.takes(0, points.places))
+        {
+            self.tell(0, bytes_at(addr_of(points.given)))
+            few_enough(vertices, copies)
+            return self.draw_again(vertices, copies)
+        }
+        self.paint_new_depth(points, vertices, copies, shape, culls)
+    }
+
+    @noinline
+    fn paint_new_depth<S, G>(
+        mut self,
+        points: Points<S, G>,
+        vertices: usize,
+        copies: usize,
+        shape: shader.Shape,
+        culls: bool
+    )
+        needs Foreign
+    {
         if self.look.count > 0 { panic("this pass draws colors: `paint`") }
+        let first = points.shader()
         let how = Look { depth: Writes, culls, ..self.look }
         let given = self.prepare(points, 0, || Code {}, how)
-        self.go(given, points.shader.facts[4] > 0, vertices, copies, shape)
+        self.go(given, first.facts[4] > 0, vertices, copies, shape)
+        var last = Last {
+            first: points.made_by(),
+            how: told(Replace, Writes, shape, culls),
+            events: look(self.commands.gpu.core).events
+        }
+        let is_light = last.learn(0, first, points.places, size_of<G>())
+        self.last = if is_light { last } else { Last {} }
     }
 
     fn prepare<S, G>(
@@ -3077,14 +3254,14 @@ impl Pass {
         needs Foreign
     {
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
-        let pipeline = pipeline_for(c, points.shader, second, colors, how)
+        let pipeline = pipeline_for(c, points.shader(), second, colors, how)
         if !self.given.is_ours {
             dx.graphics_command_list_set_graphics_root_signature(list, card_root(c))
             self.given.is_ours = true
         }
         dx.graphics_command_list_set_pipeline_state(list, pipeline)
         var given = Given {}
-        give_all(c, slot, mut given, points.shader, points.places, points.given, 0, false)
+        give_all(c, slot, mut given, points.shader(), points.places, points.given, 0, false)
         given
     }
 
@@ -3119,9 +3296,10 @@ impl Pass {
         bind(self.commands.gpu.core, self.commands.slot, mut given, false, PICTURES)
     }
 
-    fn go_told(self, given: Given, has_pictures: bool, indices: Buffer<u32>, draws: Draws)
+    fn go_told(mut self, given: Given, has_pictures: bool, indices: Buffer<u32>, draws: Draws)
         needs Foreign
     {
+        self.last.how = 0
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         belongs(indices.core, c)
         belongs(draws.words.core, c)
@@ -3159,6 +3337,7 @@ impl Pass {
     fn by_hand(mut self)
         needs Foreign
     {
+        self.last.how = 0
         if !self.given.is_ours { return }
         self.given.is_ours = false
         self.given.is_changed = true
