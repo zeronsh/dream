@@ -38,7 +38,7 @@ const BEYOND_WINE: [(&str, &str); 21] = [
 ];
 
 fn without_wine(line: &str) -> &str {
-    line.strip_prefix(SAID_BY_WINE).and_then(|l| l.split_once(": ")).map_or(line, |(_, rest)| rest)
+    line.strip_prefix(SAID_BY_WINE).and_then(|l| l.split_once(": ")).map_or(line, |(_, rest)| without_wine(rest))
 }
 
 fn why_not(name: &str, said: &str) -> Option<String> {
@@ -169,7 +169,7 @@ fn what_is_beyond_wine_is_there() {
 
 #[test]
 fn what_wine_says_before_a_test_that_failed_hides_it_not() {
-    let names = ["FAILED children on Windows", "wine client error:9f0: FAILED children on Windows"].map(|l| without_wine(l).strip_prefix(FAILED));
-    assert_eq!(names, [Some("children on Windows"); 2]);
+    let names = ["FAILED children on Windows", "wine client error:9f0: FAILED children on Windows", "wine client error:dd4: wine client error:70c: FAILED children on Windows"].map(|l| without_wine(l).strip_prefix(FAILED));
+    assert_eq!(names, [Some("children on Windows"); 3]);
     assert_eq!(without_wine("wine client error:9f0: partial wakeup read 0"), "partial wakeup read 0");
 }
