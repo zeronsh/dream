@@ -46,6 +46,28 @@ fn value_of(p: &Program, bounds: &[Bound], of: Ty, trait_: DefId, args: Tys, nam
     Some(Giver { from: TraitRef { def: trait_, args }, is_whole: true, ty })
 }
 
+fn start_of_a_type(text: &str) -> Option<usize> {
+    let mut at = text.len();
+    loop {
+        if text[..at].ends_with('>') {
+            let mut depth = 0;
+            at = text[..at].char_indices().rev().find(|&(i, c)| {
+                depth += (c == '>' && !text[..i].ends_with('-')) as i32 - (c == '<') as i32;
+                depth == 0
+            })?.0;
+        }
+        let named = text[..at].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+        if named.len() == at {
+            return None;
+        }
+        at = named.len();
+        match named.strip_suffix('.') {
+            Some(rest) => at = rest.len(),
+            None => return Some(at),
+        }
+    }
+}
+
 impl Cx<'_> {
     pub fn index_associated(&mut self) {
         let mut found = vec![];
@@ -166,13 +188,44 @@ impl Cx<'_> {
             if let [one] = &paths[..] { Some(one.clone()) } else { paths.into_iter().find(|p| *p == own) }
         };
         let paths: Vec<String> = if is_named || traits.len() < 2 { vec![] } else { traits.iter().filter_map(path).collect() };
-        let first = crate::print::trait_ref(&self.p, all[0].from);
+        let own = self.own_giver(scope, of, name.sym, all);
+        let first = crate::print::trait_ref(&self.p, own.unwrap_or(&all[0]).from);
         let apart = format!("give the one you mean a name of its own: with `type {0}Of<T: {first}> = T.{0}`, `{0}Of<{1}>` is that of `{first}`", name.sym, self.show(of));
         match &paths[..] {
-            [] => d.note(apart),
+            [] => {
+                let d = d.note(apart);
+                if own.is_some() { self.with_a_name_of_its_own(d, scope, &first, name) } else { d }
+            }
             [one] => self.with_use(d.note(format!("name the trait that is meant: `use {one}`")), one),
             _ => d.note(format!("name the trait that is meant: {}", paths.iter().take(MOST_NAMED).map(|p| format!("`use {p}`")).collect::<Vec<_>>().join(" or "))),
         }
+    }
+
+    fn own_giver<'g>(&self, scope: ScopeId, of: Ty, name: Symbol, all: &'g [Giver]) -> Option<&'g Giver> {
+        let gives = |g: &Giver| self.p.impls.values().any(|i| i.ty == of && matches!(i.of, ImplOf::Trait(t) if t == g.from) && i.assoc.iter().any(|a| a.0 == name));
+        let mut own = all.iter().filter(|g| gives(g));
+        let (Some(one), None) = (own.next(), own.next()) else { return None };
+        let names = &self.scopes[*self.module_scope.get(&self.scopes.get(scope)?.module)?].names;
+        (one.from.args.is_empty() && !of.has(flags::PARAM) && names.get(&self.p.defs[one.from.def].name).is_some_and(|n| n.ty == one.from.def)).then_some(one)
+    }
+    fn with_a_name_of_its_own(&self, d: Diag, scope: ScopeId, giver: &str, name: Ident) -> Diag {
+        let Some(file) = self.sm.file_of(name.span.lo).filter(|_| !name.span.is_made()).map(|f| self.sm.file(f)) else { return d };
+        let at = |place: u32| (self.sm.settled(place) - file.base) as usize;
+        let Some(before) = file.text[..at(name.span.lo)].strip_suffix('.') else { return d };
+        let Some(from) = start_of_a_type(before) else { return d };
+        let names = self.scopes.get(scope).and_then(|s| self.module_scope.get(&s.module)).map(|s| &self.scopes[*s].names);
+        let alias = |called: &str| format!("type {called}<T: {giver}> = T.{}", name.sym);
+        for called in [format!("{}Of", name.sym), format!("{}Of{giver}", name.sym)] {
+            let is_there = file.text.lines().any(|l| l == alias(&called));
+            if !is_there && names.is_some_and(|n| n.contains_key(&Symbol::intern(&called))) {
+                continue;
+            }
+            let place = |at: usize| self.sm.unsettled(file.base + at as u32);
+            let d = d.replace(Span::new(place(from), name.span.hi), format!("{called}<{}>", &before[from..]));
+            let end = Span::new(place(file.text.len()), place(file.text.len()));
+            return if is_there { d } else { d.replace(end, format!("{}\n{}\n", if file.text.ends_with('\n') { "" } else { "\n" }, alias(&called))) };
+        }
+        d
     }
 
     pub fn settle_open(&mut self, found: &mut Vec<Owned>) {

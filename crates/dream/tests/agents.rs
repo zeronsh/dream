@@ -532,6 +532,32 @@ fn certain_guesses_are_repaired() {
     }
 }
 
+const FROM_BEFORE: &[(&str, &str, &str)] = &[
+    (
+        "trait First { type One }\ntrait Second { type One }\nstruct Twice<A> { a: A }\nstruct Held { x: Twice<u8>.One, y: Twice<Twice<u8>.One>.One }\nimpl First for Twice<u8> { type One = u64 }\nimpl<A> Second for Twice<A> { type One = A }\nfn main() needs Out {\n    let held = Held { x: 70000, y: 1 }\n    let sum: Twice<u8>.One = held.x + held.y\n    Out.println(\"{sum}\")\n}\n",
+        "trait First { type One }\ntrait Second { type One }\nstruct Twice<A> { a: A }\nstruct Held { x: OneOf<Twice<u8>>, y: Twice<OneOf<Twice<u8>>>.One }\nimpl First for Twice<u8> { type One = u64 }\nimpl<A> Second for Twice<A> { type One = A }\nfn main() needs Out {\n    let held = Held { x: 70000, y: 1 }\n    let sum: OneOf<Twice<u8>> = held.x + held.y\n    Out.println(\"{sum}\")\n}\n\ntype OneOf<T: First> = T.One\n",
+        "70001\n",
+    ),
+    (
+        "trait First { type One }\ntrait Second { type One }\nimpl First for u8 { type One = u64 }\nimpl<A> Second for A { type One = A }\nstruct OneOf { a: u8 }\nfn main() needs Out {\n    let x: u8.One = 70000\n    Out.println(\"{x} {OneOf { a: 1 }.a}\")\n}\ntype OneOfFirst<T: First> = T.One\n",
+        "trait First { type One }\ntrait Second { type One }\nimpl First for u8 { type One = u64 }\nimpl<A> Second for A { type One = A }\nstruct OneOf { a: u8 }\nfn main() needs Out {\n    let x: OneOfFirst<u8> = 70000\n    Out.println(\"{x} {OneOf { a: 1 }.a}\")\n}\ntype OneOfFirst<T: First> = T.One\n",
+        "70000 1\n",
+    ),
+];
+
+#[test]
+fn a_program_from_before_says_what_it_means() {
+    let dir = fresh("before");
+    for (i, (old, new, prints)) in FROM_BEFORE.iter().enumerate() {
+        let file = format!("b{i}.dream");
+        std::fs::write(dir.join(&file), old).unwrap();
+        let o = dream(&dir, &["fix", &file]);
+        assert_eq!((std::fs::read_to_string(dir.join(&file)).unwrap().as_str(), o.status.code()), (*new, Some(0)), "{old}\n{}{}", stdout(&o), stderr(&o));
+        let o = dream(&dir, &["run", &file]);
+        assert_eq!(stdout(&o), *prints, "{new}\n{}", stderr(&o));
+    }
+}
+
 #[test]
 fn a_name_that_looks_is_made_to_change() {
     let cases = [("let h = pick(mut all)", "let h = mut pick(mut all)"), ("let h1 = pick(mut all)\n    let h: mut String =   move  h1", "let h1 = mut pick(mut all)\n    let h = mut h1")];
