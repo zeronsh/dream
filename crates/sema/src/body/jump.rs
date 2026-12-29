@@ -189,9 +189,56 @@ impl Fcx<'_> {
             let stores = sig.from.iter().any(|o| o.is_filled());
             let whole = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, &stated, wanted.like);
             let whole = self.cx.p.ty_str(self.zonk(whole));
-            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("{}, and callers only know what the type says: write it as `{whole}`", if stores { "it stores views in what it is given" } else { "it asks for texts and lists that are written in the program" })).label(def_span(self.cx, d), "defined here"));
+            let d = Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("{}, and callers only know what the type says: write it as `{whole}`", if stores { "it stores views in what it is given" } else { "it asks for texts and lists that are written in the program" })).label(def_span(self.cx, d), "defined here");
+            let d = self.say_from_in_the_written_type(d, e, want, &stated);
+            self.diags.push(d);
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
+    }
+    fn say_from_in_the_written_type(&mut self, d: Diag, e: ast::ExprId, want: Ty, stated: &[Origin]) -> Diag {
+        let Some(t) = self.written_type_for(e, want) else { return d };
+        let ast::TyKind::Fn { params, ret, .. } = self.ast.tys[t].kind else { return d };
+        let params = &self.ast.fn_ty_params[params];
+        let has_place = |o: &Origin| o.from & Origin::ALLOC == 0 && (o.into == Origin::RESULT && ret.is_some() || (o.into as usize) < params.len());
+        if params.len() > Origin::MOST.min(26) || !stated.iter().all(has_place) {
+            return d;
+        }
+        let name = |i: usize| if params[i].name.sym == sym::EMPTY { ((b'a' + i as u8) as char).to_string() } else { params[i].name.sym.to_string() };
+        let mut d = d;
+        for (i, p) in params.iter().enumerate().filter(|(_, p)| p.name.sym == sym::EMPTY) {
+            d = d.insert_before(self.ast.tys[p.ty].span, format!("{}: ", name(i)));
+        }
+        for o in stated {
+            let sources: Vec<String> = (0..params.len()).filter(|i| o.from >> i & 1 != 0).map(name).collect();
+            let at = if o.into == Origin::RESULT { ret } else { params[o.into as usize].ty };
+            let from = if let [one] = &sources[..] { one.clone() } else { format!("({})", sources.join(", ")) };
+            d = d.insert_after(self.ast.tys[at].span, format!(" from {from}"));
+        }
+        d
+    }
+    fn written_type_for(&mut self, e: ast::ExprId, want: Ty) -> Option<ast::TyId> {
+        let is_silent = |t: &ast::TyId| matches!(self.ast.tys[*t].kind, ast::TyKind::Fn { kind: ast::FnTyKind::Address, params, from, .. } if from.is_empty() && self.ast.fn_ty_params[params].iter().all(|p| p.from.is_empty()));
+        let by_let = self.ast.stmts.raw.iter().find_map(|s| if let ast::StmtKind::Let { ty, init, .. } = s.kind { Some(ty).filter(|t| init == e && t.is_some()) } else { None });
+        if let Some(t) = by_let {
+            return Some(t).filter(is_silent);
+        }
+        let holder = self.ast.exprs.iter().find_map(|x| match x.kind {
+            ast::ExprKind::Call { callee, args } if self.ast.args[args].iter().any(|a| a.value == e) => match self.ast.exprs[callee].kind {
+                ast::ExprKind::Path(p) => self.ast.segs[p.segs].last().map(|s| s.name.sym),
+                ast::ExprKind::Field(_, name) => Some(name.sym),
+                _ => None,
+            },
+            ast::ExprKind::Struct { path, fields, .. } if self.ast.field_inits[fields].iter().any(|f| f.value == e) => self.ast.segs[path.segs].last().map(|s| s.name.sym),
+            _ => None,
+        })?;
+        let mut items = self.ast.items.raw.iter().filter(|i| i.name.sym == holder && matches!(i.kind, ast::ItemKind::Fn(_) | ast::ItemKind::Struct { .. })).map(|i| i.span);
+        let item = items.next().filter(|_| items.next().is_none())?;
+        let all: Vec<ast::TyId> = self.ast.tys.ids().filter(is_silent).filter(|t| item.lo <= self.ast.tys[*t].span.lo && self.ast.tys[*t].span.hi <= item.hi).collect();
+        let known = self.diags.len();
+        let want = self.zonk(want);
+        let same: Vec<ast::TyId> = all.into_iter().filter(|t| self.lower_ty(*t) == want).collect();
+        self.diags.truncate(known);
+        if let [one] = same[..] { Some(one) } else { None }
     }
     pub fn lead_to_the_one_that_fits(&mut self, e: ast::ExprId, d: DefId, wanted: &FnTy, known: usize) {
         let ast::ExprKind::Field(b, _) = self.ast.exprs[e].kind else { return };

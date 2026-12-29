@@ -260,11 +260,77 @@ fn a_fix_that_does_not_hold_is_taken_back_and_the_others_stay() {
 }
 
 #[test]
+fn what_an_address_stores_is_written_into_the_types_it_has() {
+    let keep = "fn keep(mut into: Option<str>, text: str) { into = Some(text) }\n";
+    let main = "    var kept: Option<str> = None\n    CALL(mut kept, \"a\")\n    Out.println(\"{kept:?}\")\n}\n";
+    let programs = [
+        ("let", format!("{keep}fn main() needs Out {{\n    let f: static fn(mut Option<str>, str) = keep\n{}", main.replace("CALL", "f")), "let f: static fn(mut a: Option<str> from b, b: str) = keep"),
+        ("param", format!("{keep}fn main() needs Out {{ run(keep) }}\nfn run(f: static fn(mut to: Option<str>, text: str)) needs Out {{\n{}", main.replace("CALL", "f")), "fn run(f: static fn(mut to: Option<str> from text, text: str)) needs Out {"),
+        ("field", format!("{keep}struct Has {{ act: static fn(mut Option<str>, str) }}\nfn main() needs Out {{\n    let h = Has {{ act: keep }}\n{}", main.replace("CALL", "(h.act)")), "struct Has { act: static fn(mut a: Option<str> from b, b: str) }"),
+    ];
+    for (name, text, right) in programs {
+        let dir = with(&format!("address_{name}"), &text);
+        let o = dream(&dir, &["fix", "main.dream"]);
+        let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+        assert!(o.status.success() && fixed.contains(right) && fixed.contains("fn keep(mut into: Option<str> from text, text: str)"), "{}{}{fixed}", stdout(&o), stderr(&o));
+        assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "Some(\"a\")\n");
+    }
+}
+
+#[test]
 fn a_type_of_the_same_name_in_another_module_is_not_offered() {
     let dir = with("same_name", "struct Ring { kept: Vec<u32> = [] }\n\nfn main() {\n    var r = Ring {}\n    r.push(1)\n}\n");
     std::fs::write(dir.join("ring.dream"), "pub struct Ring<T> { all: Vec<T> = [] }\n\nimpl<T> Ring<T> {\n    pub fn push(mut self, move item: T) needs Alloc { self.all.push(item) }\n}\n").unwrap();
     let told = stderr(&dream(&dir, &["check", "main.dream"]));
     assert!(told.contains("the `Ring` of the module `ring` has one, which is another type: `ring.Ring`") && !told.contains("fix:"), "{told}");
+}
+
+fn starts_of_functions(text: &str) -> Vec<usize> {
+    let (mut starts, mut at, mut in_head) = (vec![], 0, false);
+    for line in text.split_inclusive('\n') {
+        let inside = line.strip_prefix("    ").unwrap_or(line);
+        in_head |= inside.strip_prefix("pub ").unwrap_or(inside).starts_with("fn ");
+        if in_head && line.trim_end().ends_with('{') {
+            starts.push(at + line.trim_end().len());
+        }
+        in_head &= !line.contains(['{', '}']) && !line.trim().is_empty();
+        at += line.len();
+    }
+    starts
+}
+
+#[test]
+fn one_mistake_in_a_right_program_is_told_once() {
+    let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(run).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect();
+    programs.sort();
+    let dir = fresh("one_mistake");
+    let (next, wrong, tried) = (AtomicUsize::new(0), Mutex::new(vec![]), AtomicUsize::new(0));
+    let break_one = |i: usize, p: &Path| {
+        let (name, text) = (p.file_name().unwrap().to_str().unwrap(), std::fs::read_to_string(p).unwrap());
+        let starts = starts_of_functions(&text);
+        let Some(at) = starts.get(i % starts.len().max(1)) else { return };
+        std::fs::write(dir.join(name), format!("{} missing_here();{}", &text[..*at], &text[*at..])).unwrap();
+        let errors: Vec<Mistake> = mistakes(&dir, name).into_iter().filter(|m| m.is_error).collect();
+        tried.fetch_add(1, Ordering::Relaxed);
+        if errors.len() != 1 || !errors[0].msg.contains("missing_here") {
+            wrong.lock().unwrap().push(format!("{name} at {at}: {:?}", errors.iter().map(|m| format!("{}: {}", m.code, m.msg)).collect::<Vec<_>>()));
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some((i, p)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, programs.get(i)?))) {
+                    break_one(i, p);
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    let tried = tried.into_inner();
+    assert!(wrong.is_empty(), "{} of {tried}:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(tried > 500, "{tried}");
 }
 
 #[test]

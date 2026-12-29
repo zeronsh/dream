@@ -17,6 +17,7 @@ error[E0308]: the `from` of `card` is missing in the type of the address
 11 | fn in_a_field() -> Loose { Loose { f: card } }
    |                                       ^^^^
    = it asks for texts and lists that are written in the program, and callers only know what the type says: write it as `static fn(a: str from ()) -> Card`
+   = try: struct Loose { f: static fn(a: str from ()) -> Card }
 
 error[E0308]: the `from` of `card` is missing in the type of the address
   --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:13:44

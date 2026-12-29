@@ -7,6 +7,7 @@ error[E0308]: the `from` of `keep` is missing in the type of the address
 47 |     let rules = [Rule { name: "keep", run: keep }, Rule { name: "only", run: only }]
    |                                            ^^^^
    = it stores views in what it is given, and callers only know what the type says: write it as `static fn(a: Ref<str> from b, b: str)`
+   = try: run: static fn(a: Ref<str> from b, b: str),
 
 error[E0200]: expected `static fn(a: Ref<str> from b, b: str, c: str)`, found `static fn(a: Ref<str> from c, b: str, c: str)`
   --> tests/fail/the_address_of_a_function_that_keeps_views.dream:48:44

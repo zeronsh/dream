@@ -960,7 +960,7 @@ impl<'a> Checker<'a> {
                 Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise {}", self.root_text(self.b.params[i].0), self.instead_of_a_view(self.param_index(l).unwrap_or(0) as u32, i))),
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
-                None if let (Some(into), Token::Param { local, .. }) = (self.closure_param(l), self.s.tokens.all[t as usize]) && self.closure_param(local).is_some_and(|of| of.0 == into.0 && of.1 != into.1) => d.note(TYPE_OF_CALLBACK),
+                None if let (Some(into), Token::Param { local, .. }) = (self.closure_param(l), self.s.tokens.all[t as usize]) && self.closure_param(local).is_some_and(|of| of.0 == into.0 && of.1 != into.1) => d.note(self.type_that_says(into, local)),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None if runs && matches!(self.s.tokens.all[t as usize], Token::Loan { .. }) => d.note("a task may still run when this function has returned: `move ||` gives the task what it uses"),
                 None if runs => d.note("a task may still run when the service has ended, and the caller cannot see that from the signature").note("write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them"),
@@ -1120,6 +1120,16 @@ impl<'a> Checker<'a> {
         let d = self.wide_callback(given, into, sources);
         let d = if into >= Origin::ERROR { self.lead_to_the_type_of(d, given, into) } else { d };
         self.report(d.note("return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`"));
+    }
+    fn type_that_says(&self, (run, into): (usize, usize), source: LocalId) -> String {
+        let params = &self.b.closures[self.runs[run].closure].params;
+        let shown = |i: usize, l: LocalId| {
+            let local = &self.b.locals[l];
+            let from = if i == into { format!(" from {}", self.b.locals[source].name) } else { String::new() };
+            let mode = if local.kind == LocalKind::Param(Mode::Mut) { "mut " } else { "" };
+            format!("{mode}{}: {}{from}", local.name, self.p.ty_str(local.ty))
+        };
+        format!("the callback says it with `from`, and so does the type it is used as: `|{}|`", params.iter().enumerate().map(|(i, p)| shown(i, p.local)).collect::<Vec<_>>().join(", "))
     }
     fn wide_callback(&mut self, given: ExprId, into: u32, sources: u32) -> Diag {
         let nth = |i: usize| ["first", "second", "third", "fourth", "fifth", "sixth"].get(i).map_or(format!("argument {}", i + 1), |n| format!("{n} argument"));

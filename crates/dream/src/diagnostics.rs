@@ -2,7 +2,7 @@ use dream_base::located::Located;
 use crate::cli::{Color, Style};
 use dream_base::packages::Member;
 use dream_base::unread::NotChecked;
-use dream_base::{Diag, FxHashSet, SourceMap, StableHasher, render};
+use dream_base::{Diag, FxHashSet, SourceMap, Span, StableHasher, render};
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
@@ -173,6 +173,9 @@ pub fn arrange(diags: &[Diag], sources: &SourceMap) -> Vec<Diag> {
     let file_of_std = |d: &Diag| sources.file_of(d.span.lo).map(|f| sources.file(f)).filter(|f| f.module == "std" || f.module.starts_with("std.")).map(|f| f.path.clone());
     diags.sort_by_cached_key(|d| (file_of_std(d), d.span, d.severity, d.code, d.msg.clone()));
     diags.dedup_by(|a, b| (a.span, a.code, &a.msg) == (b.span, b.code, &b.msg));
+    let unknown: Vec<Span> = diags.iter().filter(|d| matches!(d.code, "E0111" | "E0112")).map(|d| d.span).collect();
+    let is_told = |d: &Diag| d.code == "E0310" && d.msg.ends_with("is not available at compile time") && d.labels.iter().any(|(at, _)| unknown.iter().any(|u| at.lo <= u.lo && u.hi <= at.hi));
+    diags.retain(|d| !is_told(d));
     diags
 }
 

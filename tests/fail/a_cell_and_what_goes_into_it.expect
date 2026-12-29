@@ -78,6 +78,6 @@ error[E0505]: this stores a view from `s` in `v`, which the caller keeps
    |
 87 |     run(mut out, |s, mut v| v.push(s))
    |                             ^^^^^^^^^
-   = the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`
+   = the callback says it with `from`, and so does the type it is used as: `|s: str, mut v: Vec<str> from s|`
 
 10 errors; `dream explain E0520` tells more
