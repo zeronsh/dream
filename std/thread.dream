@@ -1470,19 +1470,13 @@ impl<T> [T] {
     {
         if !is_associative(join) { return joined(self.par_map(each), join) }
         let (count, pieces) = (self.len, min(self.len, MOST_PIECES))
-        var results: Vec<U> = Vec.with_capacity(pieces)
-        let (from, to) = (slice_ptr(self), results.spare())
-        par_ranges(pieces, 1, |start, end| {
-            for k in start..end {
-                let first = piece_start(count, pieces, k)
-                var total = each(from.add(first).peek())
-                for i in first + 1..piece_start(count, pieces, k + 1) {
-                    total = join(total, each(from.add(i).peek()))
-                }
-                to.add(k).store(move total)
-            }
+        let results = by_index(pieces, |k| {
+            folded(
+                self[piece_start(count, pieces, k)..piece_start(count, pieces, k + 1)],
+                each,
+                join
+            )
         })
-        results.set_len(pieces)
         joined(move results, join)
     }
 }
@@ -1491,11 +1485,31 @@ fn piece_start(count: usize, pieces: usize, k: usize) -> usize {
     count / pieces * k + min(k, count % pieces)
 }
 
+@parallel
+fn by_index<U>(count: usize, f: fn(usize) -> U) -> Vec<U>
+    needs Alloc
+{
+    var results: Vec<U> = Vec.with_capacity(count)
+    let to = results.spare()
+    par_ranges(count, 1, |start, end| {
+        for i in start..end { to.add(i).store(f(i)) }
+    })
+    results.set_len(count)
+    results
+}
+
+fn folded<T, U>(part: [T], each: fn(T) -> U, join: fn(U, U) -> U) -> U
+    requires part.len > 0
+{
+    var total = each(part[0])
+    for x in part[1..] { total = join(total, each(x)) }
+    total
+}
+
 fn joined<U>(move parts: Vec<U>, join: fn(U, U) -> U) -> Option<U> {
-    var parts = parts.into_iter()
-    var total = parts.next()?
-    for x in parts { total = join(total, x) }
-    Some(move total)
+    var total: Option<U> = None
+    for x in move parts { total = Some(if total is Some(t) { join(t, x) } else { move x }) }
+    total
 }
 
 test "a thread runs and ends" {

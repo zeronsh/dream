@@ -1,0 +1,50 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.sync.Atomic
+
+struct Counting { inner: SharedHeap = SharedHeap {}, live: view Atomic<i64> }
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc(size, align)
+    }
+
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        if size > 0 { self.live.add(1) };
+        self.inner.alloc_zeroed(size, align)
+    }
+
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old == 0 { self.live.add(1) };
+        self.inner.grow(p, old, new, align)
+    }
+
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if size > 0 { self.live.add(-1) };
+        self.inner.free(p, size, align)
+    }
+}
+
+fn numbers(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    [x; 50]
+}
+
+test "par_reduce gives back what it joined" {
+    let live = Atomic.new(0i64)
+    for n in [0usize, 1, 2, 3, 300, 2000] {
+        {
+            provide Alloc = Counting { live }
+            let all: Vec<u64> = (1..=n as u64).collect()
+            let sum = all.par_reduce(|x| numbers(x), |a, b| numbers(a[0] + b[0]))
+            match sum {
+                Some(v) => { expect v[49] == n as u64 * (n as u64 + 1) / 2 }
+                None => { expect n == 0 }
+            }
+        }
+        expect live.load() == 0
+    }
+}

@@ -481,6 +481,7 @@ parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
 parallel std.thread.[T].par_map by std/thread.dream
 parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
+parallel std.thread.by_index by std/thread.dream
 parallel std.thread.par_ranges by std/thread.dream
 parallel std.thread.par_workers by packages/walk/src/walk.dream
 parallel walk.Walk.run by packages/walk/src/walk.dream
