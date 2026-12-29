@@ -1,0 +1,56 @@
+error[E0502]: `both` points into memory that was given back
+  --> tests/fail/view_of_raw_memory_that_is_gone.dream:29:5
+   |
+27 |     let both = slice_from_raw(at, 2)
+   |                --------------------- `both` shows the memory behind `at` since here
+28 |     Alloc.free(at.cast<u8>(), 16, 8)
+   |     -------------------------------- what `at` points at is given back here
+29 |     both[1]
+   |     ^^^^
+   = give it back after the last use of the view, or read what is needed before
+
+error[E0502]: `node` points into memory that was given back
+  --> tests/fail/view_of_raw_memory_that_is_gone.dream:38:5
+   |
+36 |     let node = at.peek()
+   |                --------- `node` shows the memory behind `at` since here
+37 |     Alloc.free(at.cast<u8>(), 16, 8)
+   |     -------------------------------- what `at` points at is given back here
+38 |     node.next
+   |     ^^^^
+   = give it back after the last use of the view, or read what is needed before
+
+error[E0502]: `shown` points into memory that was given back
+  --> tests/fail/view_of_raw_memory_that_is_gone.dream:48:5
+   |
+46 |     let shown = view(at)
+   |                 -------- `shown` shows the memory behind `at` since here
+47 |     Alloc.free(bytes, 8, 8)
+   |     ----------------------- what `at` points at is given back here
+48 |     shown[0]
+   |     ^^^^^
+   = give it back after the last use of the view, or read what is needed before
+
+error[E0502]: `all` points into memory that was given back
+  --> tests/fail/view_of_raw_memory_that_is_gone.dream:57:5
+   |
+55 |     let all = mut_slice_from_raw(at, 8)
+   |               ------------------------- `all` shows the memory behind `at` since here
+56 |     let more = Alloc.grow(at, 8, 16, 1)
+   |                ------------------------ what `at` points at is given back here
+57 |     all[0] = 1
+   |     ^^^
+   = give it back after the last use of the view, or read what is needed before
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/view_of_raw_memory_that_is_gone.dream:66:5
+   |
+64 |     let shown = slice_from_raw(at, 1)
+   |                 --------------------- `shown` shows the memory behind `at` since here
+65 |     at.store(9)
+   |     ----------- what `at` points at is written here
+66 |     shown[0]
+   |     ^^^^^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+5 errors; `dream explain E0502` tells more

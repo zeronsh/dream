@@ -30,6 +30,7 @@ mod pattern;
 mod pin;
 mod place;
 mod props;
+mod raw_views;
 mod refs;
 mod regions;
 mod report;
@@ -104,6 +105,9 @@ impl<'p> Borrow<'p> {
             let mut out = self.flows.kept_look(def).unwrap_or_else(|| check_body(self.program, &self.flows, shared, def, body));
             let noticed = Noticed::of(&mut out);
             let Outcome { mut diags, moves, .. } = out;
+            if !diags.iter().any(Diag::is_error) {
+                diags.extend(raw_views::used_too_late(self.program, self.flows.bodies, def, body));
+            }
             if !body.copies.is_empty() && !diags.iter().any(Diag::is_error) {
                 copied::warn_of_copies(self.program, &self.flows, &mut shared.props, def, body, &mut diags);
             }

@@ -1,0 +1,117 @@
+@trusted
+
+use std.intrinsics.{mut_slice_from_raw, slice_from_raw}
+use std.memory.{alone, inside, owned, ready}
+
+struct Node {
+    n: u64
+    next: ptr<Node>?
+}
+
+fn view(at: ptr<u64>) -> [u64]
+    requires ready(at, 1)
+{
+    slice_from_raw(at, 1)
+}
+
+fn name(at: ptr<u64>) -> str
+    requires ready(at, 1)
+{
+    if at.load() == 1 { "one" } else { "more" }
+}
+
+fn slice_after_free(at: ptr<u64>) -> u64
+    needs Alloc
+    requires ready(at, 2) && owned(at.cast<u8>(), 16)
+{
+    let both = slice_from_raw(at, 2)
+    Alloc.free(at.cast<u8>(), 16, 8)
+    both[1]
+}
+
+fn node_after_free(at: ptr<Node>) -> ptr<Node>?
+    needs Alloc
+    requires ready(at, 1) && owned(at.cast<u8>(), 16)
+{
+    let node = at.peek()
+    Alloc.free(at.cast<u8>(), 16, 8)
+    node.next
+}
+
+fn view_of_a_function(at: ptr<u64>) -> u64
+    needs Alloc
+    requires ready(at, 1) && owned(at.cast<u8>(), 8)
+{
+    let bytes = at.cast<u8>()
+    let shown = view(at)
+    Alloc.free(bytes, 8, 8)
+    shown[0]
+}
+
+fn changed_after_growing(at: ptr<u8>) -> ptr<u8>
+    needs Alloc
+    requires ready(at, 8) && owned(at, 8) && alone(at, 8)
+{
+    let all = mut_slice_from_raw(at, 8)
+    let more = Alloc.grow(at, 8, 16, 1)
+    all[0] = 1
+    more
+}
+
+fn written_below(at: ptr<u64>) -> u64
+    requires ready(at, 1) && alone(at, 1)
+{
+    let shown = slice_from_raw(at, 1)
+    at.store(9)
+    shown[0]
+}
+
+fn read_before(at: ptr<Node>) -> ptr<Node>?
+    needs Alloc
+    requires ready(at, 1) && owned(at.cast<u8>(), 16)
+{
+    let next = at.peek().next
+    let node = at.peek()
+    let n = node.n
+    Alloc.free(at.cast<u8>(), 16, 8)
+    if n > 0 { next } else { None }
+}
+
+fn a_copy(at: ptr<u64>) -> u64
+    needs Alloc
+    requires ready(at, 1) && owned(at.cast<u8>(), 8)
+{
+    let n = at.peek()
+    Alloc.free(at.cast<u8>(), 8, 8)
+    n
+}
+
+fn no_view_of_it(at: ptr<u64>) -> str
+    needs Alloc
+    requires ready(at, 1) && owned(at.cast<u8>(), 8)
+{
+    let shown = name(at)
+    Alloc.free(at.cast<u8>(), 8, 8)
+    shown
+}
+
+fn on_one_way(at: ptr<u64>, last: bool) -> u64
+    requires ready(at, 1) && alone(at, 1)
+{
+    let shown = slice_from_raw(at, 1)
+    if last {
+        at.store(9)
+        return 0
+    }
+    shown[0]
+}
+
+fn beside(at: ptr<u64>) -> u64
+    requires ready(at, 2) && alone(at, 2)
+{
+    let shown = slice_from_raw(at, 1)
+    at.add(1).store(9)
+    shown[0]
+}
+
+fn main() {}
