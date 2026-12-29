@@ -1029,7 +1029,7 @@ impl Whole<'_> {
             lowered = kept;
             way
         });
-        let optimized = keep.then(|| image::within(apart, || generate::optimize(chosen.as_ref().unwrap_or(o), &mut module, store, timings, chosen.is_none()))).flatten();
+        let optimized = keep.then(|| image::within(apart, || generate::optimize(chosen.as_ref().unwrap_or(o), &mut module, sources, store, timings, chosen.is_none()))).flatten();
         let keep = keep && chosen.is_none();
         let o = chosen.as_ref().unwrap_or(o);
         if o.fuzz {

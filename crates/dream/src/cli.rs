@@ -126,7 +126,7 @@ macro_rules! emits {
         const EMIT_NAMES: &[&str] = &[$($name),*];
     };
 }
-emits! { Tokens "tokens", Ast "ast", Thir "thir", Ir "ir", Asm "asm", Checks "checks" }
+emits! { Tokens "tokens", Ast "ast", Thir "thir", Ir "ir", Asm "asm", Checks "checks", Loops "loops" }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {

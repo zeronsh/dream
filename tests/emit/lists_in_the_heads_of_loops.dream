@@ -1,0 +1,354 @@
+struct Item { x: i32, y: i32, w: i32, h: i32, a: u32, b: u32, c: u32, kind: u32 }
+struct Group { first: u32, count: u32 }
+
+@noinline
+fn part(rows: [Item], a: u32, b: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..b as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn counted(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first + count) as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn counted_wide(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..first as usize + count as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn counted_i64(rows: [Item], first: i64, count: i64) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first + count) as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn counted_usize(rows: [Item], first: usize, count: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first..first + count] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn wrapped(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first +% count) as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn from(rows: [Item], a: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn until(rows: [Item], b: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[..b as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn inclusive(rows: [Item], a: u32, b: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..=b as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn until_inclusive(rows: [Item], b: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[..=b] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn twice(rows: [Item], a: u32, n: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..][..n as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn twice_the_other_way(rows: [Item], a: usize, b: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[..b][a..] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn part_of_a_part(rows: [Item], a: usize, b: usize, c: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a..b][c..] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn last(rows: [Item], n: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[rows.len - n..] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn row(rows: [Item], y: u32, width: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[(y * width) as usize..(y * width + width) as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn backwards(rows: [Item], a: u32, b: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..b as usize].rev() {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn iterated(rows: [Item], a: u32, b: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[a as usize..b as usize].iter() {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn skipped(rows: [Item], a: usize, n: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows.iter().skip(a).take(n) {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn of_a_group(rows: [Item], g: Group) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[g.first as usize..(g.first + g.count) as usize] {
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn of_groups(rows: [Item], groups: [Group]) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for g in groups {
+        for i in rows[g.first as usize..(g.first + g.count) as usize] {
+            if i.kind == 0 { continue }
+            low = min(low, i.x)
+            high = max(high, i.x +| i.w)
+        }
+    }
+    low ^ high
+}
+
+@noinline
+fn chunked(rows: [Item], n: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for part in rows.chunks(n) {
+        for i in part {
+            if i.kind == 0 { continue }
+            low = min(low, i.x)
+            high = max(high, i.x +| i.w)
+        }
+    }
+    low ^ high
+}
+
+@noinline
+fn numbered(rows: [Item], a: usize, b: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for (k, i) in rows[a..b].iter().enumerate() {
+        if i.kind == k as u32 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn beside_another(rows: [Item], kinds: [u32], a: usize, b: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for (i, kind) in rows[a..b].iter().zip(kinds[a..b].iter()) {
+        if kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn by_place(rows: [Item], a: usize, n: usize) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for k in 0..n {
+        let i = rows[a + k]
+        if i.kind == 0 { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn behind_an_if(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first + count) as usize] {
+        if i.kind != 0 {
+            low = min(low, i.x)
+            high = max(high, i.x +| i.w)
+        }
+    }
+    low ^ high
+}
+
+@inline
+fn is_out(i: Item) -> bool { i.kind == 0 }
+
+@noinline
+fn asked_by_a_call(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first + count) as usize] {
+        if is_out(i) { continue }
+        low = min(low, i.x)
+        high = max(high, i.x +| i.w)
+    }
+    low ^ high
+}
+
+@noinline
+fn asked_twice(rows: [Item], first: u32, count: u32) -> i32 {
+    var (low, high) = (i32.MAX, i32.MIN)
+    for i in rows[first as usize..(first + count) as usize] {
+        if i.kind == 0 || i.y == 7 { continue }
+        if i.y > 5 { low = min(low, i.x) }
+        high = max(high, i.w)
+    }
+    low ^ high
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let rows: Vec<Item> = (0..300i32)
+        .iter()
+        .map(
+            |k| Item { x: k ^ 77, y: k & 15, w: k * 7, h: k, a: 0, b: 0, c: 0, kind: k as u32 % 3 }
+        )
+        .collect()
+    let kinds: Vec<u32> = (0..300u32).iter().map(|k| k % 4).collect()
+    for a in 0..40u32 {
+        let (n, b) = (a * 5, a * 6)
+        var all = 0i32
+        all = all *% 31 +% part(rows, a, b)
+        all = all *% 31 +% counted(rows, a, n)
+        all = all *% 31 +% counted_wide(rows, a, n)
+        all = all *% 31 +% counted_i64(rows, a as i64, n as i64)
+        all = all *% 31 +% counted_usize(rows, a as usize, n as usize)
+        all = all *% 31 +% wrapped(rows, a, n)
+        all = all *% 31 +% from(rows, a)
+        all = all *% 31 +% until(rows, b)
+        all = all *% 31 +% inclusive(rows, a, b)
+        all = all *% 31 +% until_inclusive(rows, b as usize)
+        all = all *% 31 +% twice(rows, a, n)
+        all = all *% 31 +% twice_the_other_way(rows, a as usize, b as usize)
+        all = all *% 31 +% part_of_a_part(rows, a as usize, b as usize, a as usize)
+        all = all *% 31 +% last(rows, n as usize)
+        all = all *% 31 +% row(rows, a & 3, a)
+        all = all *% 31 +% backwards(rows, a, b)
+        all = all *% 31 +% iterated(rows, a, b)
+        all = all *% 31 +% skipped(rows, a as usize, n as usize)
+        all = all *% 31 +% of_a_group(rows, Group { first: a, count: n })
+        all = all *% 31 +%
+            of_groups(rows, [Group { first: a, count: n }, Group { first: 2, count: b }])
+        all = all *% 31 +% chunked(rows, n as usize + 1)
+        all = all *% 31 +% numbered(rows, a as usize, b as usize)
+        all = all *% 31 +% beside_another(rows, kinds, a as usize, b as usize)
+        all = all *% 31 +% by_place(rows, a as usize, n as usize)
+        all = all *% 31 +% behind_an_if(rows, a, n)
+        all = all *% 31 +% asked_by_a_call(rows, a, n)
+        all = all *% 31 +% asked_twice(rows, a, n)
+        Out.print("{all} ")
+    }
+    Out.println("")
+}

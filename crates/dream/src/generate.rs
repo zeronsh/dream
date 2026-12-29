@@ -117,18 +117,27 @@ impl dream_thir::Bodies for WithShaders<'_> {
     }
 }
 
-pub fn optimize(o: &Options, module: &mut Module, store: Option<&Store>, timings: &mut Timings, keep: bool) -> Option<Kept> {
+pub fn optimize(o: &Options, module: &mut Module, sources: &SourceMap, store: Option<&Store>, timings: &mut Timings, keep: bool) -> Option<Kept> {
     let mut kept = None;
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
         let bodies = store.map(Bodies);
         let mut options = dream_opt::Opts { bodies: bodies.as_ref().map(|b| b as &dyn dream_opt::stored::Bodies), ..opt_options(o) };
+        let seen = o.emit.contains(&Emit::Loops).then(crate::loops::Seen::default);
+        let look = |_: &Module, _, pass: &str, before: &dream_ir::Function, after: &dream_ir::Function| {
+            seen.iter().for_each(|s| s.look(pass, before, after));
+            Ok(())
+        };
+        if seen.is_some() {
+            options.validate = Some(&look);
+        }
         let stats;
         (stats, kept) = timings.phase("optimize", || fallback::watched(o, || optimized(module, &mut options, keep)));
         timings.work(before, "insts");
         if options.time {
             crate::progress::tell(&stats.timing.to_string());
         }
+        print!("{}", seen.map(|s| s.told(sources)).unwrap_or_default());
     }
     if o.emit.contains(&Emit::Ir) {
         print!("{module}");
@@ -167,7 +176,7 @@ impl Smaller<'_> {
         let o = self.o;
         if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
             if !keep {
-                optimize(o, module, self.store, timings, false);
+                optimize(o, module, self.sources, self.store, timings, false);
             }
             return Ok(None);
         }
@@ -194,7 +203,7 @@ impl Smaller<'_> {
 
     fn tried(&self, o: &Options, mut module: Module, timings: &mut Timings) -> Result<(usize, Module), String> {
         let o = Options { emit: vec![], ..o.clone() };
-        optimize(&o, &mut module, self.store, timings, false);
+        optimize(&o, &mut module, self.sources, self.store, timings, false);
         Ok((size(&o, &module, self.sources, self.output, timings)?, module))
     }
 }

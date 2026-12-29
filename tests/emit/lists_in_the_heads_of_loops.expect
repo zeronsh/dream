@@ -1,0 +1,52 @@
+== release loops lists_in_the_heads_of_loops.part
+has shuffle
+== release loops lists_in_the_heads_of_loops.counted
+has shuffle
+== release loops lists_in_the_heads_of_loops.counted_wide
+has shuffle
+== release loops lists_in_the_heads_of_loops.counted_i64
+has shuffle
+== release loops lists_in_the_heads_of_loops.counted_usize
+has shuffle
+== release loops lists_in_the_heads_of_loops.wrapped
+has shuffle
+== release loops lists_in_the_heads_of_loops.from
+has shuffle
+== release loops lists_in_the_heads_of_loops.until
+has shuffle
+== release loops lists_in_the_heads_of_loops.inclusive
+has shuffle
+== release loops lists_in_the_heads_of_loops.until_inclusive
+has shuffle
+== release loops lists_in_the_heads_of_loops.twice
+has shuffle
+== release loops lists_in_the_heads_of_loops.twice_the_other_way
+has shuffle
+== release loops lists_in_the_heads_of_loops.part_of_a_part
+has shuffle
+== release loops lists_in_the_heads_of_loops.last
+has shuffle
+== release loops lists_in_the_heads_of_loops.row
+has shuffle
+== release loops lists_in_the_heads_of_loops.backwards
+has shuffle
+== release loops lists_in_the_heads_of_loops.iterated
+has shuffle
+== release loops lists_in_the_heads_of_loops.skipped
+has shuffle
+== release loops lists_in_the_heads_of_loops.of_a_group
+has shuffle
+== release loops lists_in_the_heads_of_loops.of_groups
+has shuffle
+== release loops lists_in_the_heads_of_loops.chunked
+has shuffle
+== release loops lists_in_the_heads_of_loops.numbered
+has shuffle
+== release loops lists_in_the_heads_of_loops.beside_another
+has shuffle
+== release loops lists_in_the_heads_of_loops.by_place
+has shuffle
+== release loops lists_in_the_heads_of_loops.behind_an_if
+has shuffle
+== release loops lists_in_the_heads_of_loops.asked_by_a_call
+has shuffle

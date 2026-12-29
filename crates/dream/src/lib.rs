@@ -31,6 +31,7 @@ mod incremental;
 mod interpret;
 pub mod ir_command;
 pub mod library;
+mod loops;
 mod live;
 mod laid_out;
 pub mod lsp;

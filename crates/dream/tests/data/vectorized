@@ -1,0 +1,888 @@
+bench/actors/actors.dream
+bench/actors/killed.dream
+bench/collections/collections.dream
+bench/collections/maps.dream
+bench/cores/server.dream
+bench/expert/allocators.dream
+bench/expert/bitboard.dream
+bench/expert/byte_parser.dream
+bench/expert/collector.dream
+bench/expert/collector_raw/main.dream
+bench/expert/image_filter.dream
+bench/expert/ordered_tree.dream
+bench/expert/records.dream
+bench/foreign/steps.dream
+bench/frames/filters/filters.dream
+bench/frames/scene/page.dream
+bench/hardware/hardware.dream
+bench/kernels/amounts.dream
+bench/kernels/bits.dream
+bench/kernels/bytes.dream
+bench/kernels/checked.dream
+bench/kernels/linear.dream
+bench/kernels/masks.dream
+bench/kernels/mixed.dream
+bench/kernels/moves.dream
+bench/kernels/nested.dream
+bench/kernels/order.dream
+bench/kernels/picks.dream
+bench/kernels/records.dream
+bench/kernels/reduce.dream
+bench/kernels/search.dream
+bench/kernels/stencil.dream
+bench/kernels/sums.dream
+bench/kernels/tables.dream
+bench/large/database.dream
+bench/malloc/sets.dream
+bench/net/server.dream
+bench/outside/awfy/harness.dream
+bench/outside/game/binarytrees.dream
+bench/outside/game/fannkuchredux.dream
+bench/outside/game/fannkuchredux_vectors.dream
+bench/outside/game/fasta.dream
+bench/outside/game/knucleotide.dream
+bench/outside/game/mandelbrot.dream
+bench/outside/game/mandelbrot_vectors.dream
+bench/outside/game/pidigits.dream
+bench/outside/game/revcomp.dream
+bench/outside/game/spectralnorm.dream
+bench/outside/game/spectralnorm_vectors.dream
+bench/outside/json/accepts.dream
+bench/outside/json/tasks.dream
+bench/outside/lz/unpack.dream
+bench/outside/plb2/bedcov.dream
+bench/outside/plb2/matmul.dream
+bench/outside/plb2/sudoku.dream
+bench/outside/rebar/engine.dream
+bench/programs/blocks.dream
+bench/programs/collisions.dream
+bench/programs/crc32.dream
+bench/programs/crowd.dream
+bench/programs/dijkstra.dream
+bench/programs/draw_list.dream
+bench/programs/entities.dream
+bench/programs/fannkuch.dream
+bench/programs/flow.dream
+bench/programs/frame_cores.dream
+bench/programs/json.dream
+bench/programs/log_analyzer.dream
+bench/programs/loot.dream
+bench/programs/matmul.dream
+bench/programs/particles.dream
+bench/programs/regexes.dream
+bench/programs/replicas.dream
+bench/programs/rigid_bodies.dream
+bench/programs/savegame.dream
+bench/programs/sha256.dream
+bench/programs/skeletons.dream
+bench/programs/spectral_norm.dream
+bench/programs/terrain.dream
+bench/programs/voices.dream
+bench/shaders/groups/groups.dream
+bench/shaders/together/check.dream
+bench/shaders/together/table.dream
+bench/system/system.dream
+bench/text/text.dream
+bench/threaded/design/main.dream
+bench/threaded/floor/main.dream
+bench/threaded/raw/raw.dream
+bench/tools/orders.dream
+bench/tools/pack.dream
+bench/tools/words.dream
+bench/versus/disk/disk.dream
+bench/versus/library/library.dream
+bench/versus/patterns/patterns.dream
+bench/versus/server/server.dream
+bench/versus/tasks/tasks.dream
+examples/actors/main.dream
+examples/archive/main.dream
+examples/bytecode_vm.dream
+examples/chess/main.dream
+examples/dreamfront/main.dream
+examples/embers/main.dream
+examples/flexbox.dream
+examples/get.dream
+examples/kv/main.dream
+examples/layout/main.dream
+examples/library/main.dream
+examples/lz4.dream
+examples/merge_law.dream
+examples/numeric.dream
+examples/quorum/main.dream
+examples/sat.dream
+examples/search/main.dream
+examples/spineless/main.dream
+examples/spreadsheet.dream
+examples/text_buffer.dream
+tests/emit/assembly.dream
+tests/emit/associative.dream
+tests/emit/atomics.dream
+tests/emit/bounds.dream
+tests/emit/byte_lanes.dream
+tests/emit/chosen_bits.dream
+tests/emit/collect_in_place.dream
+tests/emit/conversions.dream
+tests/emit/copies_beside_closures.dream
+tests/emit/exits.dream
+tests/emit/facts_of_contracts.dream
+tests/emit/fields_built_in_place.dream
+tests/emit/fusion.dream
+tests/emit/gathered_bits.dream
+tests/emit/groups_in_place.dream
+tests/emit/lists_in_the_heads_of_loops.dream
+tests/emit/members.dream
+tests/emit/names_and_small_structs.dream
+tests/emit/names_of_given_places.dream
+tests/emit/needle.dream
+tests/emit/neighbours.dream
+tests/emit/operators_on_what_a_type_lends.dream
+tests/emit/parts_lent.dream
+tests/emit/parts_of_loads.dream
+tests/emit/products_in_chains.dream
+tests/emit/products_of_halves.dream
+tests/emit/pure_calls.dream
+tests/emit/read_by_one_side.dream
+tests/emit/rows.dream
+tests/emit/rows_summed.dream
+tests/emit/running_values.dream
+tests/emit/sums_behind_checks.dream
+tests/emit/tables.dream
+tests/emit/threaded.dream
+tests/emit/turns.dream
+tests/emit/values_of_blocks.dream
+
+2 of 2 actor@0.1.0/src/actor.dream: origin.written.iter().all(|w| w.version != version)
+2 of 2 actor@0.1.0/src/actor.dream: origin.written.iter().position(|w| w.version == now)
+1 of 1 bench/actors/killed.dream: known.iter().sum()
+1 of 1 bench/collections/collections.dream: (0..n as u64).iter().collect()
+1 of 1 bench/collections/collections.dream: (0..n as u64).rev().collect()
+1 of 1 bench/collections/collections.dream: [i64.MAX; 64]
+1 of 2 bench/collections/collections.dream: for (k, v) in m.iter() { sum +%= k ^ v << 1 }
+1 of 1 bench/collections/collections.dream: for i in 0..n { v.push(i as u64) }
+1 of 1 bench/collections/collections.dream: for i in 0..n { v[i] = m.next() }
+1 of 1 bench/collections/collections.dream: for x in d.iter() { sum +%= x }
+1 of 1 bench/collections/collections.dream: for x in v { sum +%= x }
+2 of 2 bench/collections/collections.dream: numbers(n).iter().map(|x| (x % 1024, x)).collect()
+1 of 1 bench/collections/collections.dream: numbers(n).iter().map(|x| (x, x)).collect()
+1 of 1 bench/collections/collections.dream: numbers(n).iter().map(|x| x % 16).collect()
+1 of 1 bench/collections/collections.dream: numbers(n).iter().map(|x| x as f64).collect()
+1 of 1 bench/collections/collections.dream: numbers(n).iter().map(|x| x as u32).collect()
+1 of 1 bench/expert/allocators.dream: [Class { n: 1 }; HELD]
+1 of 1 bench/expert/bitboard.dream: [line_attacks(0, dirs, mut attacks); 64]
+1 of 1 bench/expert/bitboard.dream: for (df, dr) in steps {
+1 of 1 bench/expert/byte_parser.dream: for c in tmp[..k].rev() { text.push(c) }
+1 of 1 bench/expert/collector.dream: [NIL; 4]
+2 of 2 bench/expert/collector_raw/objects.dream: [Value.nil(); 4]
+1 of 1 bench/expert/image_filter.dream: for i in 0..min(out.len, in_.len) {
+1 of 1 bench/expert/image_filter.dream: for x in 0..n {
+1 of 1 bench/expert/ordered_tree.dream: for k in n.keys { r +%= (k < key) as usize }
+1 of 1 bench/expert/records.dream: for k in 0..extra { data.push((s >> k) as u8) }
+1 of 1 bench/frames/scene/shared.dream: for j in 0..n + 1 - i {
+1 of 1 bench/hardware/hardware.dream: for j in 0..to.len { to[j] += by * from[j] }
+1 of 1 bench/hardware/hardware.dream: for x in halves[turn & 1..] { sum +%= x }
+1 of 1 bench/hardware/hardware.dream: for x in reals[turn & 1..] { most = most.max(x) }
+1 of 1 bench/hardware/hardware.dream: words.iter().map(|x| (x >> 40) as f64 / 1e3).collect()
+2 of 2 bench/kernels/amounts.dream: for i in 0..a.len {
+1 of 1 bench/kernels/amounts.dream: for i in 0..a.len { if b[i] > k { a[i] += 1 } }
+1 of 1 bench/kernels/amounts.dream: for i in 0..a.len { o[i] = ((a[i] as i32 * k as i32 + 16384) >> 15) as i16 }
+1 of 1 bench/kernels/amounts.dream: for i in 0..a.len { o[i] = if a[i] > b[i] { a[i] - b[i] } else { 0 } }
+1 of 1 bench/kernels/amounts.dream: for i in 0..a.len { o[i] = if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] } }
+1 of 1 bench/kernels/amounts.dream: for i in 0..v.len {
+1 of 1 bench/kernels/amounts.dream: for i in 1..a.len - 1 {
+2 of 3 bench/kernels/bits.dream: for i in 0..a.len {
+1 of 1 bench/kernels/bits.dream: for i in 0..a.len { b[i] = a[i].swap_bytes() as i32 }
+1 of 1 bench/kernels/bits.dream: for i in 0..a.len { c = c +% (a[i] ^ b[i]).count_ones() as u64 }
+1 of 1 bench/kernels/bits.dream: for i in 0..c.len { c[i] = spread(a[i]) | spread(b[i]) << 1 }
+1 of 1 bench/kernels/bits.dream: for j in 0..8usize { x = x | (a[i * 8 + j] < 0) as u8 << j as u32 }
+1 of 1 bench/kernels/bits.dream: for x in a { c = c +% x.count_ones() as u64 }
+1 of 1 bench/kernels/bits.dream: for x in a { s = s +% x.leading_zeros() as u64 }
+2 of 2 bench/kernels/bytes.dream: for i in 0..a.len {
+1 of 1 bench/kernels/bytes.dream: for i in 0..a.len { b[i] = a[a.len - 1 - i] }
+1 of 1 bench/kernels/bytes.dream: for i in 0..a.len { b[i] = if a[i] >= b'a' && a[i] <= b'z' { a[i] - 32 } else { a[i] } }
+1 of 1 bench/kernels/bytes.dream: for x in a {
+1 of 1 bench/kernels/bytes.dream: for x in a { if x & 0xc0 != 0x80 { c += 1 } }
+1 of 1 bench/kernels/bytes.dream: for x in a { if x == b' ' || x == b'\n' || x == b'\t' { c += 1 } }
+1 of 1 bench/kernels/bytes.dream: for y in a { x = x | y }
+1 of 1 bench/kernels/bytes.dream: while i + 3 <= a.len {
+1 of 1 bench/kernels/bytes.dream: while i + 4 <= a.len {
+1 of 1 bench/kernels/checked.dream: for i in 0..a.len { s += a[i] as i64 * b[i] as i64 }
+1 of 1 bench/kernels/checked.dream: for i in 0..c.len { c[i] = a[i] * k }
+1 of 1 bench/kernels/checked.dream: for i in 0..c.len { c[i] = a[i] + b[i] }
+1 of 1 bench/kernels/checked.dream: for i in at { s = s +% a[i as usize] as u32 as u64 }
+1 of 1 bench/kernels/checked.dream: for x in a { s += x as i64 }
+1 of 1 bench/kernels/checked.dream: for x in a { s += x }
+1 of 1 bench/kernels/linear.dream: a[i * side + k] *% b[k * side + j]
+1 of 1 bench/kernels/linear.dream: a[r * side + c]
+1 of 1 bench/kernels/linear.dream: a[r * side + c] * x[c]
+1 of 1 bench/kernels/linear.dream: b[c * side + r] = a[r * side + c]
+1 of 1 bench/kernels/linear.dream: c[i * side + j] = s
+1 of 1 bench/kernels/linear.dream: for c in 0..side { b[c * side + r] = a[r * side + c] }
+1 of 1 bench/kernels/linear.dream: for c in 0..side { s += a[r * side + c] * x[c] }
+1 of 1 bench/kernels/linear.dream: for c in 0..side { y[c] += a[r * side + c] * x[r] }
+1 of 1 bench/kernels/linear.dream: for i in 0..a.len { s = s +% a[i] *% b[i] }
+1 of 1 bench/kernels/linear.dream: for i in 0..out.len {
+2 of 2 bench/kernels/linear.dream: for i in 0..out.len { out[i] = k * x[i] + y[i] }
+1 of 1 bench/kernels/linear.dream: for i in 0..out.len { out[i] = x[i] +% k *% y[i] }
+1 of 1 bench/kernels/linear.dream: for j in 0..4usize {
+1 of 1 bench/kernels/linear.dream: for j in 0..side {
+1 of 1 bench/kernels/linear.dream: for j in 0..side { c[i * side + j] += x * b[k * side + j] }
+1 of 1 bench/kernels/linear.dream: for k in 0..side { s = s +% a[i * side + k] *% b[k * side + j] }
+1 of 3 bench/kernels/linear.dream: for r in 0..side {
+1 of 1 bench/kernels/linear.dream: y[r] = s
+1 of 1 bench/kernels/masks.dream: for i in 0..32usize {
+1 of 1 bench/kernels/masks.dream: for i in 0..64usize { m |= ((a[j * 64 + i] == k) as u64) << i as u32 }
+1 of 1 bench/kernels/masks.dream: for i in 0..8usize { m = m << 1 | (a[j * 8 + i] > k) as u8 }
+1 of 1 bench/kernels/masks.dream: for i in 0..a.len {
+1 of 1 bench/kernels/masks.dream: for i in 0..b.len { b[i] = (a[i / 64] >> (i % 64) as u32 & 1) as u8 }
+1 of 1 bench/kernels/masks.dream: for x in a {
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len / 3 {
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len {
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = (a[i] * 10.0) as i32 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = (a[i] * 10.0).clamp(-1000.0, 1000.0) as i32 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = (a[i] / 10) as i32 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = (a[i] as f32 - 127.5) * (1.0 / 128.0) }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = a[i] as f32 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = a[i] as f64 * 0.5 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { b[i] = min(max(a[i] / 4, -1000), 1000) as i16 }
+1 of 1 bench/kernels/mixed.dream: for i in 0..a.len { c[i] = a[i] +| b[i] }
+1 of 1 bench/kernels/mixed.dream: for i in 0..c.len { c[i] = a[i] as i32 * b[i] as i32 }
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len / 2 {
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len / 3 { b[i] = a[3 * i] }
+2 of 3 bench/kernels/moves.dream: for i in 0..a.len {
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len { a[i] = i as f64 * k }
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len { b[i] = a[a.len - 1 - i] }
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len { b[i] = a[i] as f32 }
+1 of 1 bench/kernels/moves.dream: for i in 0..a.len { b[i] = a[i] as f64 }
+1 of 1 bench/kernels/moves.dream: for i in 0..b.len { b[i] = ((a[2 * i] as i32 + a[2 * i + 1] as i32) / 2) as i16 }
+1 of 1 bench/kernels/moves.dream: for i in 0..r.len {
+1 of 1 bench/kernels/nested.dream: for i in 0..x.len {
+1 of 1 bench/kernels/nested.dream: for j in 0..n + 1 { row[j] = j as u32 }
+1 of 1 bench/kernels/nested.dream: for j in 0..side {
+1 of 1 bench/kernels/nested.dream: for j in i + 1..a.len {
+1 of 1 bench/kernels/order.dream: for i in 0..a.len / 4 {
+1 of 1 bench/kernels/order.dream: for i in 0..a.len { if a[i] != b[i] { return false } }
+1 of 1 bench/kernels/order.dream: for i in 0..a.len { if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 } } }
+1 of 1 bench/kernels/order.dream: for i in 0..a.len { if lower(a[i]) != lower(b[i]) { return false } }
+1 of 1 bench/kernels/order.dream: for i in 0..row {
+1 of 1 bench/kernels/picks.dream: for i in (0..a.len).rev() { if a[i] == x { return i } }
+1 of 2 bench/kernels/picks.dream: for i in 0..a.len {
+1 of 1 bench/kernels/picks.dream: for i in 0..a.len { b[i] = if a[i] < lo { lo } else if a[i] > hi { hi } else { a[i] } }
+1 of 1 bench/kernels/picks.dream: for i in 0..a.len { if (a[i] - b[i]).abs() > e { return false } }
+1 of 1 bench/kernels/picks.dream: for i in 0..a.len { if a[i] > k { return i } }
+1 of 1 bench/kernels/picks.dream: for i in 0..a.len { if b[i] < k && a[i] > m { m = a[i] } }
+1 of 1 bench/kernels/picks.dream: for i in 0..a.len { o[i] = if c[i] & 1 != 0 { a[i] } else { b[i] } }
+1 of 1 bench/kernels/picks.dream: for i in 1..a.len { if a[i - 1] > a[i] { return false } }
+1 of 1 bench/kernels/picks.dream: for i in 1..a.len { if a[i] > a[at] { at = i } }
+1 of 1 bench/kernels/picks.dream: for mut x in mut a {
+1 of 3 bench/kernels/picks.dream: for x in a {
+1 of 1 bench/kernels/records.dream: for i in 0..c.len / 2 {
+1 of 1 bench/kernels/records.dream: for i in 0..half {
+1 of 1 bench/kernels/records.dream: for i in 0..out.len { out[i] = (x[i] * x[i] + y[i] * y[i]).sqrt() }
+1 of 1 bench/kernels/records.dream: for i in 0..p.len { out[i] = (p[i].x * p[i].x + p[i].y * p[i].y + p[i].z * p[i].z).sqrt() }
+1 of 1 bench/kernels/records.dream: for i in 0..x.len { x[i] += dt * v[i] }
+1 of 1 bench/kernels/records.dream: for mut p in mut ps {
+1 of 1 bench/kernels/reduce.dream: for i in 0..a.len { s = s +% (if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] }) as u64 }
+1 of 1 bench/kernels/reduce.dream: for i in 1..a.len { if a[i] < a[at] { at = i } }
+1 of 1 bench/kernels/reduce.dream: for j in 0..8usize { s[j] += a[i * 8 + j] }
+1 of 1 bench/kernels/reduce.dream: for x in a {
+1 of 1 bench/kernels/reduce.dream: for x in a { if x & 1 == 0 { s = s +% x as i64 } }
+1 of 1 bench/kernels/reduce.dream: for x in a { if x > limit { c += 1 } }
+1 of 1 bench/kernels/reduce.dream: for x in a { if x > m { m = x } }
+1 of 1 bench/kernels/reduce.dream: for x in a { m = min(m, x) }
+1 of 1 bench/kernels/reduce.dream: for x in a { s = s +% (x as i32 * x as i32) as i64 }
+1 of 1 bench/kernels/reduce.dream: for x in a { s = s +% x as i64 }
+1 of 1 bench/kernels/reduce.dream: for x in a { s = s +% x as u64 }
+1 of 1 bench/kernels/reduce.dream: for x in a { s = s +% x }
+1 of 1 bench/kernels/reduce.dream: for x in a { s = s ^ x }
+1 of 1 bench/kernels/search.dream: for i in 0..a.len - 1 { if a[i] == x && a[i + 1] == y { return i } }
+1 of 1 bench/kernels/search.dream: for i in 0..a.len - w.len + 1 {
+2 of 2 bench/kernels/search.dream: for i in 0..a.len { if a[i] == x { return i } }
+1 of 1 bench/kernels/search.dream: for x in a { if x >= limit { return false } }
+1 of 1 bench/kernels/search.dream: while i < a.len && a[i] != b'\n' { i += 1 }
+1 of 1 bench/kernels/search.dream: while i < a.len && a[i] == b[i] { i += 1 }
+1 of 1 bench/kernels/search.dream: while i > 0
+4 of 4 bench/kernels/stencil.dream: for c in 1..side - 1 {
+1 of 1 bench/kernels/stencil.dream: for i in 0..a.len - 4 {
+1 of 1 bench/kernels/stencil.dream: for i in 1..a.len - 1 {
+1 of 1 bench/kernels/stencil.dream: for i in 1..a.len - 1 { b[i] = (a[i - 1] + a[i] + a[i + 1]) * 0.25 }
+1 of 1 bench/kernels/sums.dream: a[i * side + j]
+1 of 1 bench/kernels/sums.dream: b[i] = s
+1 of 1 bench/kernels/sums.dream: for i in 0..a.len / 2 {
+1 of 1 bench/kernels/sums.dream: for i in 0..a.len / 5 { s += a[i * 5 + 2] as i64 }
+1 of 1 bench/kernels/sums.dream: for i in 0..a.len { if b[i] > k { s += a[i] } }
+1 of 1 bench/kernels/sums.dream: for i in 0..a.len { s += i as u64 * a[i] as u64 }
+1 of 2 bench/kernels/sums.dream: for i in 0..side {
+1 of 1 bench/kernels/sums.dream: for i in 1..a.len { if a[i] != a[i - 1] { c += 1 } }
+1 of 1 bench/kernels/sums.dream: for j in 0..side { b[j] = b[j] +% a[i * side + j] }
+1 of 1 bench/kernels/sums.dream: for j in 0..side { s += a[i * side + j] }
+1 of 1 bench/kernels/sums.dream: for x in a {
+1 of 1 bench/kernels/sums.dream: for x in a { if x > low { s += x } }
+1 of 1 bench/kernels/sums.dream: for x in a { s += (x as i64).abs() }
+1 of 1 bench/kernels/tables.dream: for c in count { most = max(most, c) }
+2 of 2 bench/kernels/tables.dream: for i in 0..256usize {
+3 of 3 bench/kernels/tables.dream: for i in 0..a.len {
+1 of 1 bench/kernels/tables.dream: for i in 0..a.len { b[i] = table[a[i] as usize] }
+1 of 1 bench/kernels/tables.dream: for i in 0..at.len { b[i] = a[at[i] as usize] }
+1 of 1 bench/kernels/tables.dream: while i < end
+1 of 1 bench/large/database.dream: (0..(rows.len / full) as u32).iter().collect()
+1 of 1 bench/large/database.dream: answer.labels.iter().map(|l| l.len as usize).collect()
+2 of 2 bench/large/database.dream: for i in 0..other.count {
+1 of 1 bench/large/database.dream: for j in i + 1..count {
+1 of 1 bench/large/database.dream: plan.items.iter().map(|i| i.label).collect()
+1 of 1 bench/large/database.dream: self.indexes.iter().position(|i| i.column == column)
+1 of 1 bench/large/database.dream: while at < text.len && text[at] != b'\n' { at += 1 }
+2 of 2 bench/large/database.dream: while i < bytes.len && (bytes[i].is_alnum() || bytes[i] == b'_') { i += 1 }
+2 of 2 bench/large/database.dream: while i < bytes.len && (bytes[i].is_digit() || bytes[i] == b'.') { i += 1 }
+1 of 1 bench/large/database.dream: while i < bytes.len && bytes[i] != b',' && bytes[i] != b'\n' { i += 1 }
+2 of 2 bench/large/database.dream: while i < bytes.len && bytes[i] != b'\'' { i += 1 }
+1 of 1 bench/large/database.dream: while i > k {
+2 of 2 bench/large/database.dream: while p < pattern.len && pattern[p] == b'%' { p += 1 }
+1 of 2 bench/malloc/sets.dream: for _ in 0..1000 { row.push("") }
+1 of 2 bench/malloc/sets.dream: for k in 0..few { list.push(k) }
+2 of 2 bench/malloc/sets.dream: for x in list { sum +%= x }
+1 of 1 bench/outside/awfy/bounce.dream: for mut ball in mut balls {
+1 of 1 bench/outside/awfy/havlak.dream: RESULTS.iter().any(|(n, found)| n == inner && found == loops)
+1 of 1 bench/outside/awfy/mandelbrot.dream: RESULTS.iter().any(|(n, sum)| n == inner && sum == result)
+1 of 1 bench/outside/awfy/nbody.dream: RESULTS.iter().any(|(n, x)| n == inner && x == e)
+4 of 10 bench/outside/awfy/som.dream: for i in 0..self.body.last { to.at(i).set(from.at(i).get()) }
+1 of 1 bench/outside/game/binarytrees.dream: pieces.par_map(|n| (0..n).map(|_| once(depth) as u64).sum()).iter().sum()
+1 of 1 bench/outside/game/fannkuchredux.dream: [1usize; 17]
+1 of 1 bench/outside/game/fannkuchredux.dream: for i in 0..n { w.order[i] = i as u8 }
+1 of 1 bench/outside/game/fannkuchredux.dream: parts.iter().map(|p| p.checksum).sum()
+1 of 1 bench/outside/game/fannkuchredux_vectors.dream: [1usize; 17]
+1 of 1 bench/outside/game/fannkuchredux_vectors.dream: for i in 0..16usize {
+1 of 1 bench/outside/game/fannkuchredux_vectors.dream: parts.iter().map(|p| p.checksum).sum()
+2 of 2 bench/outside/game/fasta.dream: b.text[out + i] = pick(from, x)
+2 of 2 bench/outside/game/fasta.dream: for (i, x) in line.iter().enumerate() { b.text[out + i] = pick(from, x) }
+2 of 2 bench/outside/game/fasta.dream: for n in from { at += (n.chance <= r) as usize }
+2 of 2 bench/outside/game/fasta.dream: from[min(at, from.len - 1)].code
+1 of 1 bench/outside/game/knucleotide.dream: for i in (0..len).rev() { out.push(LETTERS[(code >> (2 * i) as u32 & 3) as usize] as char) }
+1 of 1 bench/outside/game/mandelbrot.dream: [ci; 8]
+2 of 2 bench/outside/game/mandelbrot.dream: for i in 0..8usize {
+1 of 1 bench/outside/game/mandelbrot.dream: for i in 0..8usize { byte = byte << 1 | (tr[i] + ti[i] <= 4.0) as u8 }
+1 of 1 bench/outside/game/mandelbrot.dream: for i in 0..8usize { cr[i] = 2.0 * (from * 8 + i) as f64 / n as f64 - 1.5 }
+1 of 1 bench/outside/game/mandelbrot.dream: for i in 0..8usize { inside = inside | (tr[i] + ti[i] <= 4.0) }
+1 of 1 bench/outside/game/mandelbrot_vectors.dream: for i in 0..4usize { lanes[i] = 2.0 * (from * 8 + k * 4 + i) as f64 / n as f64 - 1.5 }
+2 of 2 bench/outside/game/revcomp.dream: for i in 0..part.len { out[line + i] = COMPLEMENT[part[part.len - 1 - i] as usize] }
+1 of 1 bench/outside/game/spectralnorm.dream: for (i, x) in p.values.iter().enumerate() { into[p.from + i] = x }
+2 of 4 bench/outside/game/spectralnorm.dream: for i in 0..p.values.len {
+2 of 2 bench/outside/game/spectralnorm.dream: p.values[i] = sum
+1 of 1 bench/outside/game/spectralnorm_vectors.dream: for (i, x) in p.values.iter().enumerate() { into[p.from + i] = x }
+1 of 1 bench/outside/json/tasks.dream: line.statuses.iter().find(|t| t.id == 505874901689851904)
+1 of 1 bench/outside/plb2/bedcov.dream: for i in 0..n {
+1 of 1 bench/outside/plb2/matmul.dream: for j in 0..n { a.push(by * (i as f64 - j as f64) * (i + j) as f64) }
+1 of 1 bench/outside/plb2/matmul.dream: for j in 0..n { c[i * n + j] += a[i * n + k] * b[k * n + j] }
+1 of 1 bench/outside/plb2/sudoku.dream: for k in 0..9usize {
+1 of 2 bench/programs/blocks.dream: for x in 0..SIDE {
+1 of 1 bench/programs/collisions.dream: for (i, bounds) in b.bounds.iter().enumerate() {
+1 of 1 bench/programs/collisions.dream: for i in 0..at.len {
+2 of 2 bench/programs/collisions.dream: for i in 0..n {
+1 of 1 bench/programs/collisions.dream: for mut start in mut self.starts {
+1 of 1 bench/programs/collisions.dream: for p in pairs {
+1 of 1 bench/programs/crc32.dream: for i in 0..size { data[i] = (i *% 31 +% (i >> 8)) as u8 }
+2 of 2 bench/programs/crowd.dream: for i in 0..n {
+1 of 1 bench/programs/crowd.dream: for mut start in mut self.starts {
+1 of 1 bench/programs/dijkstra.dream: for d in g.distances(start) {
+1 of 2 bench/programs/draw_list.dream: for i in 0..n {
+1 of 1 bench/programs/draw_list.dream: for mut c in mut count {
+1 of 1 bench/programs/entities.dream: for i in 0..min(place.len, speed.len) {
+1 of 1 bench/programs/entities.dream: for i in 0..min(place.len, speed.len) { place[i] += speed[i] * STEP }
+1 of 1 bench/programs/entities.dream: for mut h in mut health { h = if h + HEALING < FULL { h + HEALING } else { FULL } }
+1 of 1 bench/programs/entities.dream: for mut life in mut self.shots.life { life -= STEP }
+1 of 1 bench/programs/fannkuch.dream: for i in 0..n { perm[i] = i as u8 }
+1 of 1 bench/programs/fannkuch.dream: while r > 1 {
+1 of 1 bench/programs/flow.dream: for _ in 0..RING { queue.ring.push([]) }
+1 of 1 bench/programs/frame_cores.dream: for i in first..last {
+1 of 1 bench/programs/json.dream: for a in parsed {
+1 of 1 bench/programs/loot.dream: for owner in owners { gold += owner.gold }
+1 of 1 bench/programs/matmul.dream: for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+1 of 1 bench/programs/matmul.dream: for j in 0..n { m.push(seed * (i as f64 - j as f64) * (i + j) as f64) }
+3 of 4 bench/programs/particles.dream: for i in 0..n {
+1 of 2 bench/programs/replicas.dream: for i in 0..n {
+1 of 1 bench/programs/replicas.dream: while self.count < bits {
+1 of 2 bench/programs/rigid_bodies.dream: for i in 0..COUNT {
+1 of 1 bench/programs/rigid_bodies.dream: for i in 0..n {
+1 of 1 bench/programs/rigid_bodies.dream: for i in 0..self.places.len {
+2 of 2 bench/programs/sha256.dream: for i in 0..16usize {
+1 of 1 bench/programs/sha256.dream: for i in 0..8usize { last[size - 1 - i] = (bits >> (i * 8)) as u8 }
+2 of 2 bench/programs/sha256.dream: for i in 0..8usize { state[i] = state[i] +% rounds[i] }
+1 of 1 bench/programs/sha256.dream: for i in 0..size { data[i] = (i *% 31 +% (i >> 8)) as u8 }
+2 of 2 bench/programs/skeletons.dream: [1.0; JOINTS]
+1 of 1 bench/programs/skeletons.dream: [1.0f32; JOINTS]
+1 of 3 bench/programs/skeletons.dream: for j in 0..JOINTS {
+1 of 1 bench/programs/skeletons.dream: for v in skinned {
+2 of 2 bench/programs/spectral_norm.dream: for i in 0..out.len {
+2 of 2 bench/programs/spectral_norm.dream: out[i] = sum
+1 of 1 bench/programs/terrain.dream: for i in 0..256usize { order[256 + i] = order[i] }
+1 of 1 bench/programs/terrain.dream: for i in 0..256usize { order[i] = i as u8 }
+1 of 1 bench/programs/terrain.dream: for i in 0..row.len {
+1 of 1 bench/programs/terrain.dream: for i in 0..xs.len { sum = sum +% xs[i].to_bits() *% (i as u32 | 1) }
+1 of 1 bench/programs/terrain.dream: for i in 1..SIDE - 1 {
+1 of 1 bench/programs/voices.dream: for i in 0..BLOCK {
+1 of 1 bench/programs/voices.dream: for i in 0..n { out[i] += xs[i] * (from_gain + step * i as i32 as f32) }
+1 of 1 bench/programs/voices.dream: for i in 0..xs.len { sum = sum +% xs[i] as i32 as u32 *% (i as u32 | 1) }
+2 of 2 bench/programs/voices.dream: for mut x in mut out {
+1 of 1 bench/shaders/groups/groups.dream: for c in mut few {
+1 of 1 bench/shaders/together/check.dream: for (i, v) in values.iter().enumerate() {
+1 of 1 bench/shaders/together/check.dream: for i in 0..11 { parts[i] = 1 / 21.0 }
+1 of 1 bench/shaders/together/check.dream: for p in points {
+1 of 1 bench/shaders/together/table.dream: for s in seen { sum +%= s }
+1 of 1 bench/shaders/together/whole.dream: self.kernels.iter().all(|k| k.is_there())
+1 of 1 bench/system/system.dream: (0..64u64).iter().collect()
+1 of 1 bench/system/system.dream: numbers.par_map(|x| x +% i as u64)
+2 of 2 bench/threaded/design/machine.dream: for i in 0..256
+1 of 1 bench/threaded/floor/machine.dream: for i in 0..256
+1 of 1 bench/threaded/floor/main.dream: [run; 24]
+1 of 1 bench/threaded/raw/raw.dream: for i in 0..256
+1 of 1 bench/tools/orders.dream: for item in order.items {
+1 of 1 bench/versus/library/library.dream: for (k, v) in tree.from(dice.next() >> 1).take(50) { sum +%= k ^ v }
+1 of 1 bench/versus/patterns/patterns.dream: for b in piece {
+1 of 1 bench/versus/patterns/patterns.dream: for i in 0..at.len {
+1 of 1 bench/versus/patterns/patterns.dream: for s in all { total +%= area(s) ^ round }
+1 of 1 bench/versus/tasks/tasks.dream: items.par_reduce(|x| mix(x, 4), |a, b| a +% b)
+1 of 1 examples/archive/inflate.dream: data[at..].iter().all(|b| b == 0)
+1 of 2 examples/archive/inflate.dream: while self.count <= 56 && self.at < self.data.len {
+1 of 1 examples/archive/tar.dream: for b in field {
+1 of 1 examples/archive/tar.dream: for i in 0..8usize { header[135 - i] = (size >> i * 8) as u8 }
+2 of 2 examples/archive/tar.dream: for i in 0..BLOCK {
+1 of 1 examples/archive/tar.dream: header.iter().all(|b| b == 0)
+1 of 1 examples/bytecode_vm.dream: for f in c.functions {
+2 of 2 examples/chess/board.dream: for k in 0..4usize {
+3 of 3 examples/chess/moves.dream: [NO_MOVE; MOST_MOVES]
+1 of 1 examples/chess/search.dream: [NO_MOVE; DEEPEST]
+1 of 2 examples/dreamfront/arena.dream: for i in 0..self.rows.len as u32 { yield Id { index: i } }
+1 of 1 examples/dreamfront/format/comments.dream: while i < b.len && b[i] != b'\n' { i += 1 }
+1 of 1 examples/dreamfront/format/format.dream: for i in 0..min(before.len, after.len) {
+1 of 1 examples/dreamfront/format/layout.dream: file.text().bytes().iter().all(|b| b < 128)
+1 of 1 examples/dreamfront/format/layout.dream: found.iter().any(|c| c.blank_before)
+1 of 1 examples/dreamfront/format/layout.dream: indentation.bytes().iter().map(|b| if b == b'\t' { INDENT } else { 1 }).sum()
+1 of 1 examples/dreamfront/format/layout.dream: while count < text.len && (text.bytes()[count] == b' ' || text.bytes()[count] == b'\t') {
+1 of 1 examples/dreamfront/format/plan.dream: all.iter().all(|s| s.kind is Local(_))
+1 of 1 examples/dreamfront/format/plan.dream: bodies.iter().any(|b| b.open == i + 1)
+1 of 1 examples/dreamfront/format/plan.dream: for i in range.start as usize..=range.end as usize {
+1 of 1 examples/dreamfront/format/plan.dream: self.tokens[start..first].iter().map(|t| t.hi - t.lo).sum()
+1 of 1 examples/dreamfront/main.dream: diags.iter().any(|d| d.is_error && d.span.lo >= file.base && d.span.lo <= end)
+1 of 1 examples/dreamfront/names/collect.dream: all.iter().any(|a| a.name.symbol == DERIVE)
+1 of 1 examples/dreamfront/names/collect.dream: tree.statements.of(statements).iter().any(|s| s.kind is Local(_))
+1 of 1 examples/dreamfront/names/collect.dream: tree.variants.of(variants).iter().any(|v| v.name.symbol == name.symbol)
+1 of 1 examples/dreamfront/names/load.dream: for name in tree.names.of(of.path) { prefix.push(name.symbol) }
+1 of 1 examples/dreamfront/names/resolve.dream: all[..i].iter().any(|o| o.name.symbol == f.name.symbol)
+1 of 1 examples/dreamfront/names/resolve.dream: all[..i].iter().any(|o| o.name.symbol == p.name.symbol)
+2 of 2 examples/dreamfront/names/resolve.dream: self.generics.iter().any(|g| g.name == name && g.is_const)
+5 of 5 examples/dreamfront/names/resolve.dream: self.generics.iter().any(|g| g.name == name)
+4 of 4 examples/dreamfront/syntax/assembly.dream: for mut o in mut operands {
+2 of 2 examples/dreamfront/syntax/exprs.dream: for name in names { over.push((name, range)) }
+1 of 1 examples/dreamfront/syntax/token.dream: for i in 0..tokens.len {
+1 of 1 examples/embers/host.dream: motes.iter().any(|m| match m {
+1 of 1 examples/embers/host.dream: self.sent.iter().position(|s| s.tick == tick)
+1 of 1 examples/embers/rooms.dream: seats.iter().filter(|s| s is Some(_)).count()
+1 of 1 examples/embers/view.dream: (0..SEEN).iter().map(|_| Vec.new()).collect()
+1 of 1 examples/embers/view.dream: self.players.iter().find(|p| p.id == id)
+1 of 1 examples/embers/world.dream: self.players.iter().position(|p| p.being == Nobody)
+1 of 1 examples/embers/world.dream: self.shots.iter().position(|s| s is None)
+2 of 2 examples/flexbox.dream: for i in 0..kids.len
+1 of 1 examples/get.dream: for i in 0..xs.len { total += get(xs, i) }
+2 of 2 examples/kv/record.dream: for i in 0..4usize { out[start + i] = (sum >> i as u32 * 8) as u8 }
+2 of 2 examples/kv/store.dream: self.segments.iter().map(|s| s.size - s.live).sum()
+1 of 2 examples/layout/main.dream: layout! {
+2 of 2 examples/library/shelf.dream: self.books.iter().position(|b| b.id == id)
+2 of 2 examples/lz4.dream: for i in start..start + length { out[i] = out[i - offset] }
+1 of 1 examples/merge_law.dream: for ms in [12, 90, 7, 55u32] { total = merge(total, Stats { count: 1, max_ms: ms }) }
+1 of 1 examples/numeric.dream: [1.0; 90000]
+1 of 1 examples/numeric.dream: distances[i] = distances[i].min(distance(points[i], center))
+1 of 1 examples/numeric.dream: distances[i].min(distance(points[i], center))
+1 of 1 examples/numeric.dream: for i in 0..min(direction.len, residual.len) {
+1 of 1 examples/numeric.dream: for i in 0..min(points.len, distances.len) {
+1 of 1 examples/numeric.dream: for i in 0..size { x[i] = x[i] * y[i] }
+1 of 1 examples/numeric.dream: for i in 0..x.len { x[i] = 0.5 + 0.1 * y[i] }
+1 of 1 examples/numeric.dream: for i in 0..y.len { y[i] += by * x[i] }
+1 of 1 examples/numeric.dream: for k in 0..4usize { lanes[k] += a[4 * i + k] * b[4 * i + k] }
+1 of 1 examples/numeric.dream: for k in 0..DIMENSIONS {
+1 of 1 examples/numeric.dream: for k in 0..DIMENSIONS { result.centers[c][k] = sums[c][k] / sizes[c] as f64 }
+1 of 1 examples/numeric.dream: for k in 0..DIMENSIONS { sums[label as usize][k] += points[i][k] }
+2 of 2 examples/numeric.dream: for k in 0..min(min(low.len, high.len), factors.len) {
+2 of 2 examples/numeric.dream: for mut x in mut data { x = x.conjugate().scale(by) }
+1 of 1 examples/numeric.dream: text.bytes().rev().map(|d| (d - b'0') as f64).collect()
+1 of 1 examples/numeric.dream: x[..a.len + b.len - 1].iter().map(|c| c.re).collect()
+1 of 1 examples/quorum/main.dream: agreed.iter().any(|a| a.0 == number)
+1 of 1 examples/quorum/replica.dream: others.iter().filter(|o| o.kept >= len).count()
+1 of 1 examples/quorum/replica.dream: self.log.iter().any(|e| e.number == number)
+1 of 1 examples/quorum/replica.dream: self.log[..self.applied].iter().position(|e| e.number == w.number)
+1 of 1 examples/quorum/replica.dream: votes.iter().filter(|v| v).count()
+2 of 2 examples/sat.dream: clause.iter().all(|lit| lit.variable != v)
+1 of 2 examples/sat.dream: for _ in 0..2 * variables { watches.push([]) }
+2 of 2 examples/sat.dream: for mut a in mut self.activity { a *= 1e-100 }
+2 of 4 examples/sat.dream: while next < list.len
+1 of 1 examples/search/main.dream: data[self.counted_to..at].iter().filter(|b| b == b'\n').count()
+1 of 1 examples/search/main.dream: results.iter().all(|r| r.count == 0)
+2 of 2 examples/search/pattern.dream: for i in 0..4usize { self.words[i] = ~self.words[i] }
+1 of 1 examples/search/pattern.dream: for i in 0..4usize { self.words[i] |= other.words[i] }
+1 of 1 examples/search/pattern.dream: for mut target in mut next { target *= width as u32 }
+1 of 1 examples/search/walk.dream: while g < glob.len && glob[g] == b'*' { g += 1 }
+4 of 4 examples/spineless/batch.dream: for c in 0..8usize
+1 of 1 examples/spineless/heap.dream: for i in 0..CLASSES
+1 of 1 examples/spineless/ink.dream: for i in 0..words.len
+4 of 8 examples/spineless/ink.dream: while k < words.len
+1 of 3 examples/spineless/made.dream: for p in 0..n
+2 of 2 examples/spineless/names.dream: for k in 0..16usize
+1 of 1 examples/spineless/owned.dream: for x in 0..parts.len
+1 of 1 examples/spineless/respace.dream: for j in 0..room
+4 of 4 examples/spineless/tally.dream: for j in 0..room
+1 of 1 examples/spineless/turn.dream: for i in r..c + 1
+1 of 1 examples/spreadsheet.dream: rest.bytes().iter().all(|b| b.is_digit())
+1 of 1 examples/spreadsheet.dream: rest.bytes().iter().take_while(|b| b.is_alnum() || b == b'.' || b == b'$').count()
+1 of 1 examples/spreadsheet.dream: rest.bytes().iter().take_while(|b| b.is_alpha()).count()
+2 of 2 examples/text_buffer.dream: self.text_of(n.piece)
+5 of 5 examples/text_buffer.dream: text.bytes().iter().filter(|b| b == b'\n').count()
+1 of 1 gpu@0.1.0/src/gpu.dream: for k in 1..meshes.len {
+1 of 2 gpu@0.1.0/src/gpu/vulkan.dream: c.uploads[..c.brought].iter().any(|u| u.block == block)
+1 of 2 gpu@0.1.0/src/gpu/vulkan.dream: for from in 0..SIDES {
+1 of 5 gpu@0.1.0/src/gpu/vulkan.dream: for i in 0..known.len {
+1 of 2 gpu@0.1.0/src/gpu/vulkan.dream: for r in 0..SIDES {
+1 of 1 gpu@0.1.0/src/gpu/web.dream: meshes.iter().any(|m| m.first_copy > 0)
+2 of 2 http@0.1.0/src/http/hpack.dream: for b in text { bits += LENGTHS[b] as usize }
+2 of 2 http@0.1.0/src/http/hpack.dream: while size < 31 {
+2 of 2 http@0.1.0/src/http/http2.dream: for i in 0..name.len { short[i] = lowered(name[i]) }
+2 of 2 http@0.1.0/src/http/http2.dream: for s in l.on {
+2 of 2 http@0.1.0/src/http/httpwire.dream: for b in bytes[end..] { if b < 0x20 && b != 9 || b == 127 { return false } }
+5 of 5 http@0.1.0/src/http/httpwire.dream: for i in 0..bytes.len {
+2 of 2 http@0.1.0/src/http/httpwire.dream: while end > start && (bytes[end - 1] == b' ' || bytes[end - 1] == 9) { end -= 1 }
+2 of 2 http@0.1.0/src/http/httpwire.dream: while start < end && (bytes[start] == b' ' || bytes[start] == 9) { start += 1 }
+1 of 1 http@0.1.0/src/http/websocket.dream: for i in 0..16usize { w[i] = block.read_be<u32>(i * 4) }
+1 of 1 http@0.1.0/src/http/websocket.dream: for i in 0..5usize { out.write_be(i * 4, state[i]) }
+1 of 1 http@0.1.0/src/http/websocket.dream: for i in 0..5usize { state[i] +%= added[i] }
+3 of 3 http@0.1.0/src/http/websocket.dream: for i in 0..whole { bytes.write(i * 8, bytes.read<u64>(i * 8) ^ word) }
+3 of 3 http@0.1.0/src/http/websocket.dream: for i in whole * 8..bytes.len { bytes[i] ^= mask[i % 4] }
+2 of 2 packages/actor/src/actor.dream: origin.written.iter().all(|w| w.version != version)
+2 of 2 packages/actor/src/actor.dream: origin.written.iter().position(|w| w.version == now)
+2 of 2 packages/http/src/http/hpack.dream: for b in text { bits += LENGTHS[b] as usize }
+2 of 2 packages/http/src/http/hpack.dream: while size < 31 {
+3 of 3 packages/http/src/http/http2.dream: for i in 0..name.len { short[i] = lowered(name[i]) }
+2 of 2 packages/http/src/http/http2.dream: for s in l.on {
+2 of 2 packages/http/src/http/httpwire.dream: for b in bytes[end..] { if b < 0x20 && b != 9 || b == 127 { return false } }
+6 of 6 packages/http/src/http/httpwire.dream: for i in 0..bytes.len {
+2 of 2 packages/http/src/http/httpwire.dream: while end > start && (bytes[end - 1] == b' ' || bytes[end - 1] == 9) { end -= 1 }
+2 of 2 packages/http/src/http/httpwire.dream: while start < end && (bytes[start] == b' ' || bytes[start] == 9) { start += 1 }
+1 of 1 packages/http/src/http/websocket.dream: for i in 0..16usize { w[i] = block.read_be<u32>(i * 4) }
+1 of 1 packages/http/src/http/websocket.dream: for i in 0..5usize { out.write_be(i * 4, state[i]) }
+1 of 1 packages/http/src/http/websocket.dream: for i in 0..5usize { state[i] +%= added[i] }
+3 of 3 packages/http/src/http/websocket.dream: for i in 0..whole { bytes.write(i * 8, bytes.read<u64>(i * 8) ^ word) }
+3 of 3 packages/http/src/http/websocket.dream: for i in whole * 8..bytes.len { bytes[i] ^= mask[i % 4] }
+1 of 1 packages/http/src/http/websocket.dream: while end > 0 && bytes[end] & 0xc0 == 0x80
+1 of 1 packages/tls/src/tls.dream: REFUSED.iter().position(|x| x == why)
+1 of 1 packages/tls/src/tls.dream: for g in GROUPS { if g as usize == group { return true } }
+2 of 2 packages/tls/src/tls.dream: for i in 0..8usize { nonce[11 - i] ^= (count >> (i * 8) as u32) as u8 }
+1 of 1 packages/tls/src/tls.dream: for i in 0..8usize { owner[i] ^= (mark >> (i * 8) as u32) as u8 }
+1 of 1 packages/tls/src/tls.dream: while end > 0 && bytes[end - 1] == 0
+1 of 1 packages/tls/src/tls/certificates.dream: while at + 1 < bytes.len && bytes[at] == 0 { at += 1 }
+1 of 1 packages/tls/src/tls/kem.dream: for i in 0..128usize {
+1 of 1 packages/tls/src/tls/kem.dream: for i in 0..32usize { key[i] = other[i] ^ keep & (other[i] ^ whole[i]) }
+1 of 1 packages/tls/src/tls/kem.dream: for i in 0..4usize { marks[i] = first as u64 + i as u64 | 0x1f << 8 }
+1 of 1 packages/tls/src/tls/kem.dream: for i in 0..4usize { marks[i] = places[i][0] as u64 | (places[i][1] as u64) << 8 | 0x1f << 16 }
+1 of 1 packages/tls/src/tls/kem.dream: for i in 0..64usize {
+4 of 4 packages/tls/src/tls/kem.dream: for i in 0..N / 2 {
+2 of 2 packages/tls/src/tls/kem.dream: for i in 0..N { a[i] += b[i] }
+1 of 2 packages/tls/src/tls/kem.dream: for j in 0..4usize {
+1 of 2 packages/tls/src/tls/kem.dream: for k in 0..N / 4 {
+1 of 1 packages/tls/src/tls/kem.dream: for k in 0..N { t[k] = product(t[k], 1353) }
+1 of 1 packages/tls/src/tls/kem.dream: for x in poly_from(held[i * POLY..(i + 1) * POLY]) { if x >= Q as i16 { return None } }
+2 of 2 packages/tls/src/tls/nist.dream: for i in 0..N { made[i] ^= sign & (y[i] ^ other[i]) }
+8 of 8 packages/tls/src/tls/nist.dream: for k in 0..N {
+4 of 4 packages/tls/src/tls/nist.dream: for w in z { all |= w }
+1 of 1 packages/tls/src/tls/powers.dream: for i in 0..80usize { x[i] *= 2 }
+1 of 1 packages/tls/src/tls/powers.dream: for i in 0..n.len {
+3 of 3 packages/tls/src/tls/powers.dream: for i in 0..n.len { x[i] = less[i] ^ keep & (less[i] ^ x[i]) }
+2 of 2 packages/tls/src/tls/rsa.dream: for i in 0..into.len {
+1 of 1 packages/tls/src/tls/rsa.dream: for i in 0..n { data[at + i] ^= block.bytes()[i] }
+1 of 1 packages/tls/src/tls/rsa.dream: for i in 0..self.size { less[i] ^= keep & (less[i] ^ x[i]) }
+5 of 5 packages/tls/src/tls/rsa.dream: for i in 0..size { into[i] ^= keep & (into[i] ^ t[size + i]) }
+1 of 1 packages/tls/src/tls/rsa.dream: for k in 0..size { factor[k] |= mask & from[k] }
+1 of 1 packages/tls/src/tls/rsa.dream: while from < bytes.len && bytes[from] == 0 { from += 1 }
+1 of 1 regex@0.1.0/src/regex.dream: while from < text.len && text[from] & 0xc0 == 0x80 { from += 1 }
+5 of 5 regex@0.1.0/src/regex/pattern.dream: [UNKNOWN; 16]
+1 of 1 regex@0.1.0/src/regex/pattern.dream: for b in 128..256usize { classes[768 + b] = classes[b] }
+1 of 1 regex@0.1.0/src/regex/pattern.dream: for way in program.ways(first, count).rev() {
+2 of 2 regex@0.1.0/src/regex/patternexact.dream: for b in edge + 1..256 { table[b] |= bit }
+2 of 2 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 1 }
+1 of 1 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table { b |= 2 }
+1 of 1 regex@0.1.0/src/regex/patternexact.dream: for mut b in mut table[128..256] { b |= bit }
+1 of 1 regex@0.1.0/src/regex/patternexact.dream: while at < text.len && text[at] & 0xc0 == 0x80 { at += 1 }
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: [1; 8]
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: all.iter().any(|s| s.len == 0)
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256u32 {
+2 of 5 regex@0.1.0/src/regex/patternliterals.dream: for b in 0..256usize {
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for four in some { more.push(four | (b as u64) << shift) }
+1 of 2 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize {
+6 of 7 regex@0.1.0/src/regex/patternliterals.dream: for i in 0..4usize { self.words[i] |= other.words[i] }
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for i in from..to { out.push((order[i].1, k - 1)) }
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in all { n += s.len }
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in all { shortest = min(shortest, s.len) }
+1 of 1 regex@0.1.0/src/regex/patternliterals.dream: for s in self.all { most = max(most, s.len) }
+1 of 1 regex@0.1.0/src/regex/patternruns.dream: while count > 0 && bytes.len - at - count * 64 < LONGEST_RUN + 1 { count -= 1 }
+3 of 3 regex@0.1.0/src/regex/patternsteps.dream: for arc in self.arcs_of(first, count) {
+1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..count { rows.push(i) }
+1 of 2 regex@0.1.0/src/regex/patternsteps.dream: for i in 0..n {
+1 of 8 regex@0.1.0/src/regex/patternsteps.dream: for i in 1..n {
+1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for limit in [0x7fu32, 0x7ff, 0xd7ff, 0xdfff, 0xffff] {
+1 of 1 regex@0.1.0/src/regex/patternsteps.dream: for way in ways[1..].rev() {
+6 of 6 regex@0.1.0/src/regex/patternsteps.dream: while from > 0 && at - from < 4 && bytes[from] & 0xc0 == 0x80 { from -= 1 }
+1 of 2 regex@0.1.0/src/regex/patterntracks.dream: for _ in 0..width { put(mut self.table, Entry { next: 0, note: UNKNOWN }) }
+1 of 1 regex@0.1.0/src/regex/patterntracks.dream: for i in 0..count { put(mut self.lists, self.path[i]) }
+1 of 1 regex@0.1.0/src/regex/patterntracks.dream: for i in 0..self.ends.len {
+1 of 1 regex@0.1.0/src/regex/patterntracks.dream: for way in program.ways(first, count).rev() {
+1 of 1 regex@0.1.0/src/regex/patterntracks.dream: self.ends.iter().any(|end| end.next == next)
+3 of 5 std/address.dream: for i in 0..8usize {
+2 of 2 std/address.dream: for i in 0..8usize { groups[i] = (b[i * 2] as u16) << 8 | b[i * 2 + 1] as u16 }
+3 of 3 std/aes.dream: for i in 0..4usize {
+1 of 1 std/aes.dream: for k in 0..min(16, data.len - at) { data[at + k] ^= bytes[k] }
+5 of 5 std/btree.dream: for i in 0..BLOCK { rank +%= Self.is_before(rest.add(i), key, with_equal) }
+1 of 1 std/c.dream: for i in 0..bytes.len - 1 {
+5 of 5 std/checksum.dream: for i in 0..16usize { w[i] = bswap(data.read<u32>(i * 4)) }
+6 of 6 std/checksum.dream: for i in 0..32usize { digest[i] = (last.state[i / 4] >> (24 - i % 4 * 8) as u32) as u8 }
+6 of 6 std/checksum.dream: for i in 0..8usize { last.block[63 - i] = (bits >> (i * 8) as u32) as u8 }
+5 of 5 std/checksum.dream: for i in 0..8usize { state[i] +%= added[i] }
+1 of 2 std/checksum.dream: for i in 0..n {
+3 of 3 std/checksum.dream: for i in 0..whole * 3 / 4 - data.len { out[whole - 1 - i] = b'=' }
+1 of 3 std/collections.dream: for c in first +% 1..n
+1 of 1 std/collections.dream: for w in self.words { n += w.count_ones() as usize }
+5 of 5 std/cores.dream: for i in 0..GUARDED_AT_ONCE {
+3 of 3 std/curve25519.dream: for i in 0..5usize {
+3 of 3 std/curve25519.dream: for j in 0..4usize {
+4 of 4 std/deflate.dream: [DEAR; 514]
+4 of 4 std/deflate.dream: for count in part.far { copies +%= count }
+4 of 8 std/deflate.dream: for i in 0..256usize {
+4 of 4 std/deflate.dream: for i in 0..256usize { all[i] = (codes.codes[i] as u32) << 8 | codes.lens[i] as u32 }
+4 of 4 std/deflate.dream: for i in 0..256usize { counts.first[i] = (counts.first[i] + 3) / 4 }
+8 of 8 std/deflate.dream: for i in 0..288usize { self.first[i] +%= other.first[i] }
+8 of 8 std/deflate.dream: for i in 0..288usize { self.first[i] = (self.first[i] *% 3 >> 2) +% other.first[i] }
+4 of 8 std/deflate.dream: for i in 0..30usize {
+4 of 4 std/deflate.dream: for i in 0..30usize { counts.far[i] = 4 + i as u32 / 2 }
+8 of 8 std/deflate.dream: for i in 0..32usize { self.far[i] +%= other.far[i] }
+8 of 8 std/deflate.dream: for i in 0..32usize { self.far[i] = (self.far[i] *% 3 >> 2) +% other.far[i] }
+4 of 4 std/deflate.dream: for i in 0..N { bits +%= counts[i] as u64 *% self.lens[i] as u64 }
+4 of 4 std/deflate.dream: for i in 0..min(self.orders, 19) {
+4 of 4 std/deflate.dream: for i in 265..285usize { bits +%= counts[i] as u64 *% ((i as u64 - 261) / 4) }
+4 of 4 std/deflate.dream: for i in 4..30usize { bits +%= distances[i] as u64 *% (i as u64 / 2 - 1) }
+4 of 4 std/deflate.dream: for item in steps {
+8 of 8 std/deflate.dream: for j in whole..last + 1 {
+4 of 4 std/deflate.dream: for k in 0..PIECES { self.live[k] = k as u8 }
+4 of 4 std/deflate.dream: for k in best + 1..PIECES - 1 {
+8 of 12 std/deflate.dream: for len in 3..259usize {
+4 of 4 std/deflate.dream: for n in away { copies += n as u64 }
+4 of 4 std/deflate.dream: for n in counts.far { copies +%= n }
+4 of 4 std/deflate.dream: for n in counts.first { all +%= n }
+8 of 8 std/deflate.dream: while 2 * k + 2 <= text.len && k < out.len {
+4 of 4 std/deflate.dream: while class < 4 &&
+4 of 4 std/deflate.dream: while i < n
+8 of 8 std/deflate.dream: while j > first
+4 of 4 std/deflate.dream: while literals > 257 && codes.lens[literals - 1] == 0 { literals -= 1 }
+4 of 4 std/deflate.dream: while places > 1 && far.lens[places - 1] == 0 { places -= 1 }
+3 of 3 std/digest.dream: for i in 0..128usize { block[i] ^= 0x36 ^ 0x5c }
+3 of 3 std/digest.dream: for i in 0..128usize { block[i] ^= 0x36 }
+4 of 4 std/digest.dream: for i in 0..16usize { w[i] = bswap(data.read<u64>(i * 8)) }
+4 of 4 std/digest.dream: for i in 0..8usize { digest[..].write_be<u64>(i * 8, last.state[i]) }
+4 of 4 std/digest.dream: for i in 0..8usize { state[i] +%= added[i] }
+1 of 1 std/dns.dream: for b in label.bytes() {
+39 of 39 std/float.dream: for x in mut out.written(start)[place..] { swap(mut x, mut next) }
+4 of 42 std/float.dream: while i < b.len
+36 of 82 std/float.dream: while i > 0 {
+30 of 30 std/fmt.dream: for i in 0..count {
+4 of 7 std/gzip.dream: while self.count <= 56 && self.at < data.len {
+16 of 16 std/hash.dream: [K1; 8]
+16 of 16 std/hash.dream: [seed; 8]
+20 of 20 std/jsonindex.dream: for k in first + 1..min(last, BLOCKS) { any |= self.slashes.get(k) }
+24 of 24 std/jsonindex.dream: for k in self.blocks..blocks { clear(mut m, k) }
+1 of 2 std/limbs.dream: while i > 0 {
+3 of 3 std/limbs.dream: while n > 0 && a[n - 1] == 0 { n -= 1 }
+10 of 10 std/modular.dream: for i in 0..N { into.write_be<u64>((N - 1 - i) * 8, words[i]) }
+17 of 17 std/modular.dream: for i in 0..N { less[i] ^= keep & (less[i] ^ x[i]) }
+18 of 18 std/modular.dream: for i in 0..N { words[i] = bytes.read_be<u64>((N - 1 - i) * 8) }
+27 of 27 std/modular.dream: for w in x { all |= w }
+4 of 5 std/net.dream: for i in 0..16usize { bytes[i] = (words[1 + i / 8] >> (i % 8 * 8) as u32) as u8 }
+1 of 5 std/os.dream: for b in name.bytes() { if b == b'=' || b == 0 { return None } }
+16 of 16 std/path.dream: while n > least && separates(path[n - 1]) { n -= 1 }
+5 of 11 std/refs.dream: for i in 1..len
+8 of 8 std/ring.dream: for i in 0..p[0] { slots.add(i as usize).store(i) }
+3 of 3 std/seal.dream: for i in 0..4u32 {
+11 of 11 std/seal.dream: for i in 0..a.len { differs |= a[i] ^ b[i] }
+7 of 7 std/seal.dream: for i in 0..n { data[at + i] ^= stream[i] }
+3 of 3 std/seal.dream: limbs[k][i] = powers[i][k]
+3 of 3 std/seal.dream: powers[i][k]
+3 of 3 std/seal.dream: while i < n {
+1 of 1 std/simd.dream: [simd_extract(self, 0); N]
+2 of 12 std/slice.dream: for i in 0..n / 2 { self.swap(i, n - 1 - i) }
+16 of 24 std/slice.dream: for i in 0..n {
+40 of 68 std/slice.dream: for i in 0..self.len {
+4 of 97 std/slice.dream: for i in 0..self.len { p.add(i).store(value) }
+23 of 52 std/slice.dream: for x in self { yield x }
+16 of 16 std/sort.dream: [p.load(); 256]
+16 of 17 std/sort.dream: for _ in 0..back {
+7 of 53 std/sort.dream: for i in 0..n
+35 of 207 std/sort.dream: for i in 0..n {
+72 of 73 std/sort.dream: for i in 1..n { differs |= order_number(p.add(i).peek().it, order) ^ first }
+16 of 16 std/sort.dream: for i in at..end { p.add(i).store(kinds[d]) }
+17 of 17 std/sort.dream: for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
+11 of 11 std/sort.dream: for j in 0..i {
+11 of 11 std/sort.dream: for j in 0..many { p.add(start + j).store(nth<Held<Placed>>(other, j).load()) }
+16 of 16 std/sort.dream: if to > kept { wanted = key_at(aside, to -% kept -% 1) }
+8 of 8 std/sort.dream: while at < end && a[at] == b[at] { at += 1 }
+27 of 27 std/space.dream: for i in 0..n {
+1 of 1 std/states.dream: for v in 0..MOST_WHO {
+93 of 129 std/str.dream: for i in 0..N { all[i] = table[i & 15] }
+2 of 2 std/str.dream: for s in self { total += s.len }
+8 of 89 std/str.dream: while i < b.len
+17 of 17 std/str.dream: while i < self.len && is_space_byte(self[i])
+10 of 10 std/str.dream: while i > low && b[i] & 0xc0 == 0x80
+18 of 18 std/str.dream: while n < b.len && n + 1 < wanted && b[n] & 0xc0 == 0x80 { n += 1 }
+18 of 18 std/str.dream: while n > 0 && is_space_byte(self[n - 1])
+6 of 6 std/string.dream: for mut b in mut text { b = if b -% 65 < 26 { b + 32 } else { b } }
+4 of 4 std/string.dream: for mut b in mut text { b = if b -% 97 < 26 { b - 32 } else { b } }
+1 of 5 std/sync.dream: for i in 0..len
+11 of 11 std/sys.dream: for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
+11 of 12 std/task.dream: for i in 0..count {
+1 of 7 std/thread.dream: for i in first + 1..piece_start(count, pieces, k + 1) {
+4 of 11 std/thread.dream: for i in start..end { to.add(i).store(f(from.add(i).peek())) }
+26 of 44 std/traits.dream: for i in 0..items.len {
+1 of 1 std/unicode.dream: for c in 65..91u32 { pairs.push((c, c + 32)) }
+1 of 1 std/unicode.dream: for i in 0..pairs.len { pairs.push((pairs[i].1, pairs[i].0)) }
+1 of 1 std/unicode.dream: for i in 1..sorted.len {
+1 of 1 std/unicode.dream: while c <= to {
+12 of 71 std/vec.dream: for i in 0..n
+2 of 2 std/zstd.dream: for i in 0..count {
+2 of 2 std/zstd.dream: for i in 0..sizing { size |= (data[next + i] as u64) << (i as u32 * 8 & 63) }
+2 of 2 std/zstd.dream: for i in from..to { self.huffman[i] = entry }
+1 of 1 tests/emit/assembly.dream: for i in 0..3 + n { xs.push(i + 1) }
+1 of 1 tests/emit/assembly.dream: for x in xs { s ^= x *% mixed(k) }
+1 of 1 tests/emit/bounds.dream: for i in 0..xs.len { total +%= get(xs, i) }
+1 of 1 tests/emit/byte_lanes.dream: for i in 0..100 {
+6 of 6 tests/emit/byte_lanes.dream: for i in 0..min(out.len, other.len) {
+1 of 1 tests/emit/chosen_bits.dream: [n; 256]
+1 of 1 tests/emit/collect_in_place.dream: (0..(n as i32 + 2)).iter().collect()
+1 of 1 tests/emit/collect_in_place.dream: (0..(n as i64 + 2)).iter().collect()
+1 of 1 tests/emit/collect_in_place.dream: (0..(n as i64 + 5)).iter().collect()
+1 of 1 tests/emit/collect_in_place.dream: for _ in 0..n { v.push(7) }
+1 of 1 tests/emit/collect_in_place.dream: v.into_iter().map(|x| x *% 2).collect()
+1 of 1 tests/emit/collect_in_place.dream: v.into_iter().map(|x| x as i64).collect()
+1 of 1 tests/emit/conversions.dream: [7u32; 4096]
+1 of 1 tests/emit/conversions.dream: for i in 0..a.len.min(b.len) { b[i] = (a[i] * 10.0) as i32 }
+1 of 1 tests/emit/conversions.dream: for i in 0..a.len.min(b.len) { b[i] = (a[i] * 255.0) as u8 }
+1 of 1 tests/emit/conversions.dream: for i in 0..a.len.min(b.len) { b[i] = (a[i] * 32767.0) as i16 }
+1 of 1 tests/emit/copies_beside_closures.dream: [k; 40]
+1 of 1 tests/emit/exits.dream: for i in 0..300usize { a[i] = (i * args.len) as i32 }
+1 of 1 tests/emit/exits.dream: for v in a { if v >= x { return false } }
+1 of 1 tests/emit/exits.dream: while i > 0 {
+1 of 1 tests/emit/facts_of_contracts.dream: while i != n
+1 of 1 tests/emit/fields_built_in_place.dream: [1; 24]
+1 of 1 tests/emit/fields_built_in_place.dream: [7; 24]
+1 of 1 tests/emit/fields_built_in_place.dream: [9; 24]
+1 of 1 tests/emit/fields_built_in_place.dream: [p.lists.heads[1]; 24]
+1 of 1 tests/emit/fusion.dream: xs.iter().map(|x| x *% 3).filter(|x| x & 1 == 0).fold(0, |a, x| a +% x)
+1 of 1 tests/emit/gathered_bits.dream: for (j, v) in a[..64].iter().enumerate() { x |= (v < limit) as u64 << j as u32 }
+1 of 1 tests/emit/gathered_bits.dream: for j in 0..16usize { m |= (a[j] == h) as u32 << j as u32 }
+1 of 1 tests/emit/gathered_bits.dream: for j in 0..8usize { if a[i * 8 + j] == 0 { x |= 1 << j as u32 } }
+1 of 1 tests/emit/groups_in_place.dream: for i in 0..c.len / 2 {
+1 of 1 tests/emit/groups_in_place.dream: for k in 0..1024usize { a[k] = k as f32 + n }
+1 of 1 tests/emit/groups_in_place.dream: for mut b in mut all {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: (0..300u32).iter().map(|k| k % 4).collect()
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for (i, kind) in rows[a..b].iter().zip(kinds[a..b].iter()) {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for (k, i) in rows[a..b].iter().enumerate() {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in part {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows.iter().skip(a).take(n) {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[(y * width) as usize..(y * width + width) as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[..=b] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[..b as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[..b][a..] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..=b as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..][..n as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..b as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..b as usize].iter() {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a as usize..b as usize].rev() {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[a..b][c..] {
+5 of 5 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[first as usize..(first + count) as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[first as usize..(first +% count) as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[first as usize..first as usize + count as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[first..first + count] {
+2 of 2 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[g.first as usize..(g.first + g.count) as usize] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for i in rows[rows.len - n..] {
+1 of 1 tests/emit/lists_in_the_heads_of_loops.dream: for k in 0..n {
+1 of 1 tests/emit/members.dream: for b in text { if b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' { n += 1 } }
+1 of 1 tests/emit/members.dream: for x in xs { if x == wanted { return true } }
+1 of 1 tests/emit/members.dream: text.iter().map(|b| b as i32).collect()
+1 of 1 tests/emit/names_and_small_structs.dream: for i in 0..n { net.cells.push(Cell { sum: i as f64, count: 0 }) }
+1 of 1 tests/emit/names_and_small_structs.dream: for i in 0..n { out.push(i as f64) }
+2 of 2 tests/emit/names_of_given_places.dream: [i; 4]
+1 of 1 tests/emit/names_of_given_places.dream: for i in 0..n {
+1 of 1 tests/emit/names_of_given_places.dream: for k in 0..x.len { cell.count = cell.count +% x[k] }
+1 of 1 tests/emit/needle.dream: for i in 0..a.len - w.len + 1 {
+1 of 1 tests/emit/neighbours.dream: (0..100 * args.len as u64).rev().collect()
+1 of 1 tests/emit/neighbours.dream: while i < v.len && v[i] < v[i - 1] { i +%= 1 }
+1 of 1 tests/emit/neighbours.dream: while i < v.len && v[i] < v[i - 2] { i +%= 1 }
+1 of 1 tests/emit/operators_on_what_a_type_lends.dream: for i in 0..args.len * 10 { list.push(i as u32) }
+1 of 1 tests/emit/operators_on_what_a_type_lends.dream: for i in 0..xs.len {
+1 of 1 tests/emit/parts_lent.dream: [1; 50]
+3 of 3 tests/emit/parts_lent.dream: [n; 50]
+1 of 1 tests/emit/parts_lent.dream: [s.bigs[0].k; 50]
+1 of 1 tests/emit/parts_of_loads.dream: for i in 0..1000usize {
+1 of 1 tests/emit/products_in_chains.dream: for i in 0..xs.len {
+2 of 2 tests/emit/products_of_halves.dream: [-32768i16; 100]
+1 of 1 tests/emit/products_of_halves.dream: for i in 0..100usize {
+1 of 1 tests/emit/products_of_halves.dream: for i in 0..a.len {
+1 of 1 tests/emit/products_of_halves.dream: for i in 0..a.len { s = s +% a[i] as i32 * b[i] as i32 }
+1 of 1 tests/emit/products_of_halves.dream: for i in 0..c.len { c[i] = a[i] as i32 * b[i] as i32 }
+2 of 2 tests/emit/pure_calls.dream: (0..1000).iter().map(|x| x as f64).collect()
+1 of 1 tests/emit/pure_calls.dream: (0..1000u64).iter().collect()
+1 of 1 tests/emit/pure_calls.dream: for i in 0..xs.len { xs[i] = xs[i] / weight(by) }
+1 of 1 tests/emit/pure_calls.dream: for i in 0..xs.len { xs[i] = xs[i] ^ mixed(seed) }
+1 of 1 tests/emit/pure_calls.dream: for x in xs { t += x.sqrt() }
+1 of 1 tests/emit/read_by_one_side.dream: for i in 0..40 { place.push(i as f32 * 2.5); speed.push(if i % 3 == 0 { -4.0 } else { 3.0 }) }
+1 of 1 tests/emit/read_by_one_side.dream: for i in 0..args.len + 3 { row.push(i as u64) }
+1 of 1 tests/emit/read_by_one_side.dream: for i in 0..min(place.len, speed.len) {
+1 of 1 tests/emit/rows.dream: for j in 0..n { c[i][j] += a[i][k] * b[k][j] }
+1 of 1 tests/emit/rows.dream: for j in k..m[k].len.min(m[i].len) { m[i][j] -= m[k][j] * f }
+1 of 1 tests/emit/rows_summed.dream: [0.5f32; 4096]
+1 of 1 tests/emit/rows_summed.dream: [1.5f32; 4096]
+1 of 1 tests/emit/rows_summed.dream: for c in 0..side { y[c] += a[r * side + c] * x[r] }
+1 of 1 tests/emit/rows_summed.dream: for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+1 of 1 tests/emit/running_values.dream: [1i32; 100]
+2 of 2 tests/emit/running_values.dream: for i in 0..a.len {
+1 of 1 tests/emit/sums_behind_checks.dream: [7i64; 200]
+1 of 1 tests/emit/sums_behind_checks.dream: for i in 0..at.len { b[i] = a[at[i] as usize] }
+1 of 1 tests/emit/sums_behind_checks.dream: for i in at { s = s +% a[i as usize] as i64 }
+1 of 1 tests/emit/tables.dream: for i in 0..1000usize {
+1 of 1 tests/emit/tables.dream: for i in 0..a.len.min(b.len) { b[i] = DIGITS[(a[i] >> 4) as usize] }
+1 of 1 tests/emit/tables.dream: for i in 0..a.len.min(b.len) { b[i] = LETTERS[(a[i] & 63) as usize] }
+1 of 1 tests/emit/tables.dream: for i in 0..a.len.min(b.len) { b[i] = LETTERS[(a[i] >> 14 & 63) as usize] }
+1 of 1 tests/emit/threaded.dream: [1u64; 256]
+1 of 1 tests/emit/turns.dream: a.iter().collect()
+1 of 1 tests/emit/turns.dream: args[0].bytes().iter().map(|b| b as i32 - 60).collect()
+1 of 1 tests/emit/values_of_blocks.dream: [1; 50]
+1 of 1 tls@0.1.0/src/tls.dream: REFUSED.iter().position(|x| x == why)
+1 of 1 tls@0.1.0/src/tls.dream: for g in GROUPS { if g as usize == group { return true } }
+2 of 2 tls@0.1.0/src/tls.dream: for i in 0..8usize { nonce[11 - i] ^= (count >> (i * 8) as u32) as u8 }
+1 of 1 tls@0.1.0/src/tls.dream: for i in 0..8usize { owner[i] ^= (mark >> (i * 8) as u32) as u8 }
+1 of 1 tls@0.1.0/src/tls.dream: while end > 0 && bytes[end - 1] == 0
+1 of 1 tls@0.1.0/src/tls/certificates.dream: while at + 1 < bytes.len && bytes[at] == 0 { at += 1 }
+1 of 1 tls@0.1.0/src/tls/kem.dream: for i in 0..128usize {
+1 of 1 tls@0.1.0/src/tls/kem.dream: for i in 0..32usize { key[i] = other[i] ^ keep & (other[i] ^ whole[i]) }
+1 of 1 tls@0.1.0/src/tls/kem.dream: for i in 0..4usize { marks[i] = first as u64 + i as u64 | 0x1f << 8 }
+1 of 1 tls@0.1.0/src/tls/kem.dream: for i in 0..4usize { marks[i] = places[i][0] as u64 | (places[i][1] as u64) << 8 | 0x1f << 16 }
+1 of 1 tls@0.1.0/src/tls/kem.dream: for i in 0..64usize {
+4 of 4 tls@0.1.0/src/tls/kem.dream: for i in 0..N / 2 {
+2 of 2 tls@0.1.0/src/tls/kem.dream: for i in 0..N { a[i] += b[i] }
+1 of 2 tls@0.1.0/src/tls/kem.dream: for j in 0..4usize {
+1 of 2 tls@0.1.0/src/tls/kem.dream: for k in 0..N / 4 {
+1 of 1 tls@0.1.0/src/tls/kem.dream: for k in 0..N { t[k] = product(t[k], 1353) }
+1 of 1 tls@0.1.0/src/tls/kem.dream: for x in poly_from(held[i * POLY..(i + 1) * POLY]) { if x >= Q as i16 { return None } }
+2 of 2 tls@0.1.0/src/tls/nist.dream: for i in 0..N { made[i] ^= sign & (y[i] ^ other[i]) }
+10 of 10 tls@0.1.0/src/tls/nist.dream: for k in 0..N {
+5 of 5 tls@0.1.0/src/tls/nist.dream: for w in z { all |= w }
+2 of 2 tls@0.1.0/src/tls/powers.dream: for i in 0..80usize { x[i] *= 2 }
+2 of 2 tls@0.1.0/src/tls/powers.dream: for i in 0..n.len {
+6 of 6 tls@0.1.0/src/tls/powers.dream: for i in 0..n.len { x[i] = less[i] ^ keep & (less[i] ^ x[i]) }
+4 of 4 tls@0.1.0/src/tls/rsa.dream: for i in 0..into.len {
+1 of 1 tls@0.1.0/src/tls/rsa.dream: for i in 0..n { data[at + i] ^= block.bytes()[i] }
+2 of 2 tls@0.1.0/src/tls/rsa.dream: for i in 0..self.size { less[i] ^= keep & (less[i] ^ x[i]) }
+10 of 10 tls@0.1.0/src/tls/rsa.dream: for i in 0..size { into[i] ^= keep & (into[i] ^ t[size + i]) }
+2 of 2 tls@0.1.0/src/tls/rsa.dream: for k in 0..size { factor[k] |= mask & from[k] }
+2 of 2 tls@0.1.0/src/tls/rsa.dream: while from < bytes.len && bytes[from] == 0 { from += 1 }

@@ -234,6 +234,20 @@ fn loops_of_few_turns_give_the_same_with_and_without_optimizations() {
     agrees("few_turns", seed, &[seed, number("DREAM_FUZZ", 200)]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn loops_over_parts_of_lists_read_nothing_outside_of_them() {
+    let seed = seed_of_this_commit();
+    agrees("parts_of_lists", seed, &[seed, number("DREAM_FUZZ", 24)]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sums_and_stores_behind_conditions_give_the_same_on_every_processor() {
+    let seed = seed_of_this_commit();
+    agrees("behind_conditions", seed, &[seed, number("DREAM_FUZZ", 24)]);
+}
+
 #[test]
 fn what_runs_while_compiling_gives_the_same_in_the_program() {
     let seed = seed_of_this_commit();

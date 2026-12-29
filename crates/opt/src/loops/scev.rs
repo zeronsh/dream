@@ -1253,7 +1253,7 @@ impl<'a> Scev<'a> {
                 if exact {
                     match p.as_const() {
                         Some(c) if c >= 0 => spans.push((neg, c, pos, s)),
-                        _ => edges.extend(p.add(&neg).map(|sum| (sum, pos, s))),
+                        _ => edges.extend(p.add(&neg).into_iter().flat_map(|sum| [(sum, pos, s), (neg, sum, false)])),
                     }
                 }
             }
@@ -1308,6 +1308,16 @@ impl<'a> Scev<'a> {
             return true;
         }
         if self.a_step_below(l, a, b, signed) {
+            return true;
+        }
+        if !signed && a.as_const() == Some(!strict as i64) && self.never_none(l, b) {
+            return true;
+        }
+        if strict
+            && let Some(d) = b.sub(a)
+            && self.never_none(l, &d)
+            && self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, a, b)
+        {
             return true;
         }
         if let Some(c) = a.as_const().filter(|c| *c >= 0)
@@ -1457,9 +1467,38 @@ impl<'a> Scev<'a> {
                 Some(k) => k as u128 * apart as u128 <= 1 << 62,
                 None => apart <= 1 || apart < 1 << 16 && trip.den == 1 && trip.clamp.is_none() && fits(self, &trip.num),
             };
-            short && (self.prove(l, Cc::Ule, &first.plus(units), &last.plus(units)) || units == 1 && self.prove(l, Cc::Ult, &first, &last.plus(1)) || self.apart(l, &first, &last))
+            short && (self.prove(l, Cc::Ule, &first.plus(units), &last.plus(units)) || units == 1 && (self.prove(l, Cc::Ult, &first, &last.plus(1)) || self.prove(l, Cc::Ule, &first, &last) && self.prove(l, Cc::Ult, &last, &end)) || self.apart(l, &first, &last))
         });
         hit.map(|v| v.1)
+    }
+    fn never_none(&mut self, l: LoopId, p: &Poly) -> bool {
+        let none = p.scale(-1);
+        self.entry_facts(l).iter().filter(|x| x.cc == Cc::Ne && self.f.ty(x.a).is_int()).any(|x| {
+            let exact = [false, true].into_iter().any(|signed| {
+                let (a, b) = (self.ext(x.a, signed), self.ext(x.b, signed));
+                a.sub(&b).is_some_and(|d| d == *p || d == none)
+            });
+            exact || self.differs_below(p, self.f.ty(x.a).scalar_bits(), x.a, x.b)
+        })
+    }
+    fn differs_below(&mut self, p: &Poly, bits: u32, a: Value, b: Value) -> bool {
+        if bits == 64 {
+            return false;
+        }
+        let Some(d) = self.poly(a).sub(&self.poly(b)) else { return false };
+        self.cut(p, bits).is_some_and(|p| [1, -1].into_iter().any(|k| p.add_scaled(&d, k).is_some_and(|x| x.wrapped(bits).as_const() == Some(0))))
+    }
+    fn cut(&mut self, p: &Poly, bits: u32) -> Option<Poly> {
+        let mut low = Poly::konst(p.c);
+        for t in p.terms() {
+            let [a, b] = [t.a, t.b].map(|x| match x.kind() {
+                FacKind::One => Poly::konst(1),
+                FacKind::Zext(v) | FacKind::Sext(v) if self.f.ty(v).scalar_bits() >= bits => self.poly(v),
+                kind => Poly::atom(kind),
+            });
+            low = low.add_scaled(&a.mul(&b)?, t.k)?;
+        }
+        Some(low)
     }
     fn starts_low(&mut self, l: LoopId, first: &Poly, units: i64) -> bool {
         self.met_range(l, first).is_some_and(|r| r.0 >= 0 && r.1 <= i64::MAX as i128 - units as i128)

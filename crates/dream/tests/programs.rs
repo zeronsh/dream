@@ -951,6 +951,95 @@ fn emitted_code() {
     summarize("checks of emitted code", &cases("tests/emit", "dream", true), emits);
 }
 
+const VECTORIZED: &str = "crates/dream/tests/data/vectorized";
+const AS_GOOD_AS_BEFORE: f64 = 0.9;
+
+type LoopsOf = BTreeMap<String, (usize, usize)>;
+
+fn loops_of(program: &str) -> Result<LoopsOf, String> {
+    let ran = compiler(&["build", "-O", "--emit=loops", "--no-cache", "--target=x86_64-linux", "--cpu=x86-64-v3", program]);
+    if ran.exit != 0 {
+        return Err(format!("{program}: does not compile\n{}", ran.stderr));
+    }
+    let mut all = LoopsOf::new();
+    for line in ran.stdout.lines() {
+        let [vectors, _, single, _, gone, _, rest] = line.splitn(7, ' ').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let Some((place, text)) = rest.split_once(": ").filter(|r| r.0 != "?") else { continue };
+        let [vectors, single, gone] = [vectors, single, gone].map(|n| n.parse::<usize>().unwrap());
+        let of = all.entry(format!("{}: {text}", place.rsplitn(3, ':').last().unwrap())).or_default();
+        *of = (of.0 + vectors, of.1 + vectors + single + gone);
+    }
+    Ok(all)
+}
+
+fn whole_programs() -> Vec<String> {
+    let mut all = vec![];
+    for file in ["tests/emit", "bench", "examples"].iter().flat_map(|d| cases(d, "dream", false)) {
+        let relative = file.strip_prefix(repository()).unwrap();
+        let is_part = relative.ancestors().skip(1).any(|d| repository().join(d).join("main.dream").is_file()) && !relative.ends_with("main.dream");
+        if !is_part && std::fs::read_to_string(&file).unwrap().lines().any(|l| l.starts_with("fn main(")) {
+            all.push(relative.to_str().unwrap().replace('\\', "/"));
+        }
+    }
+    all
+}
+
+fn note_vectorized_loops() {
+    let programs = whole_programs();
+    let found = Mutex::new(vec![]);
+    par_map(programs.len(), 1, |k| {
+        let start = std::time::Instant::now();
+        if let Ok(all) = loops_of(&programs[k]) {
+            found.lock().unwrap().push((start.elapsed(), &programs[k], all));
+        }
+    });
+    let mut found = found.into_inner().unwrap();
+    found.sort_by_key(|f| (f.0.as_millis() / 500, f.1));
+    let (mut chosen, mut noted) = (vec![], LoopsOf::new());
+    for (_, program, all) in found {
+        if all.iter().any(|(l, n)| n.0 > 0 && noted.get(l).is_none_or(|n| n.0 == 0)) {
+            chosen.push(program.as_str());
+            for (l, n) in all {
+                let of = noted.entry(l).or_default();
+                *of = (of.0 + n.0, of.1 + n.1);
+            }
+        }
+    }
+    chosen.sort();
+    let loops: String = noted.iter().filter(|l| l.1.0 > 0).map(|(l, (vectors, all))| format!("{vectors} of {all} {l}\n")).collect();
+    std::fs::write(repository().join(VECTORIZED), format!("{}\n\n{loops}", chosen.join("\n"))).unwrap();
+}
+
+#[test]
+fn loops_that_were_vectorized_still_are() {
+    if std::env::var_os("DREAM_RENEW_LOOPS").is_some() {
+        return note_vectorized_loops();
+    }
+    let noted = std::fs::read_to_string(repository().join(VECTORIZED)).unwrap();
+    let (programs, loops) = noted.split_once("\n\n").unwrap();
+    let programs: Vec<&str> = programs.lines().filter(|p| repository().join(p).is_file()).collect();
+    let (now, wrong) = (Mutex::new(LoopsOf::new()), Mutex::new(vec![]));
+    par_map(programs.len(), 1, |k| match loops_of(programs[k]) {
+        Ok(all) => all.into_iter().for_each(|(l, n)| {
+            let mut now = now.lock().unwrap();
+            let of = now.entry(l).or_default();
+            *of = (of.0 + n.0, of.1 + n.1);
+        }),
+        Err(why) => wrong.lock().unwrap().push(why),
+    });
+    let now = now.into_inner().unwrap();
+    let mut wrong = wrong.into_inner().unwrap();
+    for line in loops.lines() {
+        let [vectors, _, all, of] = line.splitn(4, ' ').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let share = |vectors: usize, all: usize| vectors as f64 / all as f64;
+        if let Some(n) = now.get(of).filter(|n| share(n.0, n.1) < AS_GOOD_AS_BEFORE * share(vectors.parse().unwrap(), all.parse().unwrap())) {
+            wrong.push(format!("{} of {} vectorized, it was {vectors} of {all}: {of}", n.0, n.1));
+        }
+    }
+    assert!(loops.lines().count() > 700, "{VECTORIZED} lost its loops");
+    assert!(wrong.is_empty(), "loops that were vectorized are not any more (`dream build -O --cpu=x86-64-v3 --emit=loops` shows them, DREAM_VEC_DEBUG=1 says why). What is meant to change is noted by DREAM_RENEW_LOOPS=1 cargo test --profile fastrel -p dream --test programs loops_that_were\n{}", wrong.join("\n"));
+}
+
 #[test]
 fn programs_for_macos_have_no_system_calls_by_number() {
     std::fs::create_dir_all(scratch().join("walking")).unwrap();
