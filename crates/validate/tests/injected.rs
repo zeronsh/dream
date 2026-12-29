@@ -768,6 +768,21 @@ fn half_of_the_address_where_a_slot_ends_is_known() {
 }
 
 #[test]
+fn half_of_an_address_put_aside_is_known_behind_a_branch() {
+    let text = "func @f(v0: i64) -> i64 {\n  slot s0 32 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = iconst.i64 0\n  v3 = cmp.eq v0, v2\n  br v3, b1, b2\nb1:\n  ret v0\nb2:\n  v4 = addr v1 + 32\n  v5 = ptrtoint.i64 v4\n  v6 = iconst.i64 63\n  v7 = and v5, v6\n  ret v7\n}\n";
+    let puts_aside = [0x48, 0x83, 0xec, 0x38, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0x28];
+    let branches = [0x48, 0x85, 0xff, 0x75, 0x08, 0x48, 0x89, 0xf8, 0x48, 0x83, 0xc4, 0x38, 0xc3];
+    let with = |at: u8, mask: u8| {
+        let half = [0x8b, 0x44, 0x24, at, 0x83, 0xe0, mask, 0x48, 0x83, 0xc4, 0x38, 0xc3];
+        judged(text, &Code { slots: vec![Some(-56)], frame_size: 64, ..leaf(&[&puts_aside[..], &branches, &half].concat()) })
+    };
+    assert_eq!(with(0x28, 63), Verdict::Proven);
+    for wrong in [with(0x28, 31), with(0x2c, 63)] {
+        assert!(matches!(wrong, Verdict::Failed(_)), "{wrong:?}");
+    }
+}
+
+#[test]
 fn a_division_needs_the_sign_of_its_own_number() {
     let text = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = sdiv v0, v1\n  ret v2\n}\n";
     let right = [0x48, 0x89, 0xf8, 0x48, 0x99, 0x48, 0xf7, 0xfe, 0xc3];

@@ -197,6 +197,12 @@ impl State {
         self.clear(at, n);
         self.cells.insert((at.aligned, at.off), (Piece::Undef, n));
     }
+    pub fn address_around(&self, at: Frame, n: i64) -> Option<(Frame, Frame)> {
+        match self.touching(at, n)[..] {
+            [(start, Piece::Frame(f), 8)] if n < 8 => Some((Frame { off: start, ..at }, f)),
+            _ => None,
+        }
+    }
     pub fn cell(&self, at: Frame, n: i64) -> Parts {
         let hole = |lo: i64, len: i64| {
             let p = self.origin.map_or(Piece::Undef, |b| Piece::Live(b, Loc::Frame(at.plus(lo - at.off)), 0));
