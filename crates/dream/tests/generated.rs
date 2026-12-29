@@ -349,6 +349,12 @@ fn what_a_closure_showed_is_there_whatever_becomes_of_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_method_of_ones_own_trait_is_the_one_that_runs() {
+    part_of_a_table("whose_method_is_it", 20);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_closure_without_a_name_gives_back_once() {
     part_of_a_table("used_without_a_name", 40);
 }
