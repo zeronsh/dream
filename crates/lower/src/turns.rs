@@ -344,8 +344,11 @@ impl<'a> Cx<'a> {
         cached(&self.turns.owns, t, || self.owned_by(t, &mut vec![]))
     }
     pub fn owned_captures(&self, d: DefId, id: u32, args: Tys) -> Vec<(u32, Ty)> {
-        let captures = &self.shape(d, id).captures;
-        captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost).map(|(c, k)| (k, self.capture_type(d, id, c, args))).collect()
+        let shape = self.shape(d, id);
+        shape.captures.iter().zip(0..).filter(|(c, _)| !shape.stays && c.mode == Mode::Move && !c.ghost).map(|(c, k)| (k, self.capture_type(d, id, c, args))).collect()
+    }
+    pub fn closure_stays(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Closure(d, id, _) if d.is_some() && self.shape(d, id).stays)
     }
     pub fn owns_in_place(&self, t: Ty) -> bool {
         match t.kind() {

@@ -128,7 +128,7 @@ impl Cx<'_> {
             assert!(**old == *new, "an edit changed what is known of `{}`, and it was not looked at again\nkept: {:?}\nnow: {new:?}", self.p.path(d), **old);
         }
         for (d, old) in self.shared.shapes[0].iter().map(|(d, old)| (DefId(d as u32), old)).filter(|x| is_there(x.0)) {
-            assert!(old.look_like(&Shapes::of(self.bodies, d, || fresh.scanned(d))), "an edit changed the closures of `{}`, and they were not looked at again", self.p.path(d));
+            assert!(old.look_like(&Shapes::of(self.bodies, d, || fresh.scanned(d), &|| fresh.noticed(d), &|t| fresh.turns.may_show(t))), "an edit changed the closures of `{}`, and they were not looked at again", self.p.path(d));
         }
         let old_code = Old::default();
         let stands = |t: Ty| !is_of_old_code(t, self.p, &old_code);

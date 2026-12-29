@@ -1,0 +1,87 @@
+use std.alloc.Heap
+
+struct Job<T> { f: move fn() -> T }
+struct Row { id: usize, cells: [u64; 2] }
+enum Bad { Here(str) }
+
+@noinline
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+@noinline
+fn used(n: u64) -> u64 {
+    var a = [n; 1024]
+    for i in 0..1024usize { a[i] = a[i] *% 7 +% i as u64 }
+    a.iter().fold(0u64, |s, x| s *% 31 +% x)
+}
+
+fn owned<T, E>(move f: move fn() -> T fails E) -> T fails E { f()? }
+fn numbers(move f: move fn() -> [u64]) -> [u64] { f() }
+fn any_kind<T>(move f: fn() -> T) -> T { f() }
+fn lent<T>(f: move fn() -> T) -> T { f() }
+fn by_job<T>(move j: Job<T>) -> T { j.f() }
+fn last<T>(move l: Vec<move fn() -> T>) -> Option<T> { var l = move l; if l.pop() is Some(f) { Some(f()) } else { None } }
+
+fn is_there(r: [u64]) -> bool needs Alloc {
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("{i} ##############") }
+    used(3) != 0 && all.len == 12 && r[1] == 7
+}
+
+fn is_text(r: str) -> bool needs Alloc {
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################## {i}") }
+    all.len == 12 && r == "a text of its own: 7"
+}
+
+fn an_array() -> bool needs Alloc { let l = [6u64, 7, 8]; let r = owned(move || l[..]); is_there(r) }
+fn a_list() -> bool needs Alloc { let l: Vec<u64> = [6, 7, 8]; let r = owned(move || l[..]); is_there(r) }
+fn a_text() -> bool needs Alloc { let t = text(7); let r = owned(move || t[..]); is_text(r) }
+fn without_generics() -> bool needs Alloc { let l = [6u64, 7, 8]; let r = numbers(move || l[..]); is_there(r) }
+fn a_field() -> bool needs Alloc { let w = Row { id: 1, cells: [6, 7] }; let r = owned(move || w.cells[..]); is_there(r) }
+fn as_any_kind() -> bool needs Alloc { let t = text(7); let r = any_kind(move || t[..]); is_text(r) }
+fn by_its_name() -> bool needs Alloc { let l = [6u64, 7]; let f = move || l[..]; let r = owned(move f); is_there(r) }
+fn of_a_block() -> bool needs Alloc { let l = [6u64, 7]; let r = { let f: move fn() -> [u64] = move || l[..]; f() }; is_there(r) }
+fn in_a_struct() -> bool needs Alloc { let t = text(7); let r = by_job(Job { f: move || t[..] }); is_text(r) }
+fn in_a_list() -> bool needs Alloc { let t = text(7); let r = last([move || t[..]]) else { "none" }; is_text(r) }
+fn as_an_error() -> bool needs Alloc {
+    let t = text(7)
+    let r = try owned(move || { if t.len > 3 { fail Bad.Here(t[..]) }; 1usize })
+    r is Err(Here(x)) && is_text(x)
+}
+fn a_closure_over_it() -> bool needs Alloc {
+    let t = text(7)
+    let f: move fn() -> str = move || t[..]
+    let r = owned(move || f())
+    is_text(r)
+}
+
+fn lent_in_a_block() -> bool needs Alloc { let t = text(7); let r = { lent(move || t[..]) }; is_text(r) }
+fn lent_in_a_turn() -> bool needs Alloc { let l = [6u64, 7]; var r = [0u64, 0][..]; for _ in 0..2usize { r = lent(move || l[..]) }; is_there(r) }
+fn lent_on_the_way_out() -> bool needs Alloc { let l = [6u64, 7]; let r = loop { break lent(move || l[..]) }; is_there(r) }
+fn owned_in_a_turn() -> bool needs Alloc { let l = [6u64, 7]; var r = l[..]; var i = 0; while i < 2 { r = owned(move || l[..]); i += 1 }; is_there(r) }
+fn named_in_a_turn() -> bool needs Alloc { let l = [6u64, 7]; var r = l[..]; for _ in 0..2usize { let f: move fn() -> [u64] = move || l[..]; r = f() }; is_there(r) }
+fn with_no_box() -> bool needs Alloc { let t = text(7); let r = { let f = move || t[..]; f() }; is_text(r) }
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    Out.println("an_array {an_array()}")
+    Out.println("a_list {a_list()}")
+    Out.println("a_text {a_text()}")
+    Out.println("without_generics {without_generics()}")
+    Out.println("a_field {a_field()}")
+    Out.println("as_any_kind {as_any_kind()}")
+    Out.println("by_its_name {by_its_name()}")
+    Out.println("of_a_block {of_a_block()}")
+    Out.println("in_a_struct {in_a_struct()}")
+    Out.println("in_a_list {in_a_list()}")
+    Out.println("as_an_error {as_an_error()}")
+    Out.println("a_closure_over_it {a_closure_over_it()}")
+    Out.println("lent_in_a_block {lent_in_a_block()}")
+    Out.println("lent_in_a_turn {lent_in_a_turn()}")
+    Out.println("lent_on_the_way_out {lent_on_the_way_out()}")
+    Out.println("owned_in_a_turn {owned_in_a_turn()}")
+    Out.println("named_in_a_turn {named_in_a_turn()}")
+    Out.println("with_no_box {with_no_box()}")
+}

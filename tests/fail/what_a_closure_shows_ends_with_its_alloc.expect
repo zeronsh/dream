@@ -1,0 +1,29 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_closure_shows_ends_with_its_alloc.dream:13:9
+   |
+12 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+13 |         lent(move || l[..])
+   |         ^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_closure_shows_ends_with_its_alloc.dream:17:9
+   |
+16 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+17 |         owned(move || l[..])
+   |         ^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_closure_shows_ends_with_its_alloc.dream:22:9
+   |
+20 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+21 |         let f: move fn() -> [u64] = move || l[..]
+22 |         f()
+   |         ^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+3 errors; `dream explain E0503` tells more

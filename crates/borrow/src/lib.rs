@@ -10,6 +10,7 @@ mod copied;
 mod expr;
 mod flow;
 mod given;
+mod goes_on;
 mod handlers;
 mod handed;
 mod hides;
@@ -264,6 +265,8 @@ struct Outcome {
     homes: Option<regions::Homes>,
     undisturbed: Undisturbed,
     copied_before: BitSet,
+    closures_that_show: BitSet,
+    closures_that_stay: Vec<(ClosureId, LocalId)>,
     parts: BitSet,
     only_lent: BitSet,
     shown_by_closures: Vec<[flow::Sources; 2]>,
@@ -356,5 +359,9 @@ fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     c.warn_unused();
     c.tell_what_is_kept();
     let not_assumed = c.not_assumed();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, followed: std::mem::take(&mut c.followed), knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), shown_by_closures: std::mem::take(&mut c.shown_by_closures), not_assumed }
+    let took = std::mem::take(&mut c.shows_what_it_took);
+    let mut closures_that_show = BitSet::new(took.len());
+    took.iter().enumerate().filter(|x| !x.1.is_empty()).for_each(|x| _ = closures_that_show.insert(x.0));
+    let closures_that_stay = goes_on::closures_that_go_on(b, &took);
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, followed: std::mem::take(&mut c.followed), knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), closures_that_show, closures_that_stay, parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), shown_by_closures: std::mem::take(&mut c.shown_by_closures), not_assumed }
 }

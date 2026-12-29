@@ -499,7 +499,8 @@ impl<'a> Checker<'a> {
                     return v;
                 }
                 let region = self.allocate(self.span(e));
-                Val { owned: self.union(v.owned, region), home: if self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
+                let deep = if self.shows_its_own_memory(self.ty(a), v) { self.union(v.deep, region) } else { v.deep };
+                Val { owned: self.union(v.owned, region), deep, home: if self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
             }
             Coercion::Boxed => {
                 let v = self.expr(a);
@@ -546,6 +547,12 @@ impl<'a> Checker<'a> {
                 v
             }
             _ => self.expr(a),
+        }
+    }
+    fn shows_its_own_memory(&mut self, t: Ty, v: Val) -> bool {
+        match t.kind() {
+            TyKind::Closure(d, c, _) if d == self.def => !self.shows_what_it_took[c as usize].is_empty(),
+            _ => !v.views(&mut self.s.sets).is_empty(),
         }
     }
     fn shows_a_text_that_ends(&mut self, v: Val) -> bool {

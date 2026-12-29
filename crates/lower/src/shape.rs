@@ -1,7 +1,9 @@
 use crate::cx::Cx;
 use crate::scan::Info;
+use dream_borrow::Noticed;
 use dream_thir::reads::{Read, Told};
 use dream_thir::{Bodies, Body, Closure, DefId, FnKind, LocalKind, Mode, Ty};
+use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Captured {
@@ -24,6 +26,8 @@ pub struct Taken {
 pub struct Shape {
     pub kind: FnKind,
     pub is_emptied: bool,
+    pub shows: bool,
+    pub stays: bool,
     pub captures: Vec<Captured>,
     pub params: Vec<Taken>,
     pub ret: Ty,
@@ -33,10 +37,14 @@ pub struct Shape {
     pub taken_by_outer: Vec<Vec<Ty>>,
 }
 
-fn shapes(b: &Body, info: &Info) -> Vec<Shape> {
+fn shapes(b: &Body, info: &Info, noticed: &dyn Fn() -> Arc<Noticed>, may_show: &dyn Fn(Ty) -> bool) -> Vec<Shape> {
+    let takes = |c: &Closure| c.captures.iter().any(|q| !q.ghost && (c.moves || q.mode == Mode::Move));
+    let noticed = b.closures.raw.iter().any(|c| takes(c) && (may_show(c.ret) || c.fails.iter().any(|t| may_show(*t)))).then(noticed);
     let of = |(id, c): (usize, &Closure)| Shape {
         kind: c.kind,
         is_emptied: info.emptied_closures.contains(id),
+        shows: noticed.as_ref().is_some_and(|n| n.closures_that_show.contains(id)),
+        stays: noticed.as_ref().is_some_and(|n| n.closures_that_stay.iter().any(|x| x.0.0 as usize == id)),
         captures: c.captures.iter().map(|q| Captured { ghost: q.ghost, mode: q.mode, ty: q.ty, declared: b.locals[q.local].ty, is_replaced: info.replaced.contains(q.local.0 as usize), may_be_lent: b.locals[q.local].mutable || matches!(b.locals[q.local].kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut)) }).collect(),
         params: c.params.iter().map(|q| Taken { mode: q.mode, ty: b.locals[q.local].ty, is_steady: info.steady.contains(q.local.0 as usize) }).collect(),
         ret: c.ret,
@@ -51,8 +59,8 @@ fn shapes(b: &Body, info: &Info) -> Vec<Shape> {
 pub(crate) struct Shapes(Told<Vec<Shape>>);
 
 impl Shapes {
-    pub fn of<'i>(bodies: &dyn Bodies, d: DefId, info: impl FnOnce() -> &'i Info) -> Shapes {
-        Shapes(Told::by(|| bodies.body(d).map_or(vec![], |b| shapes(b, info()))).without(Read::body(d)))
+    pub fn of<'i>(bodies: &dyn Bodies, d: DefId, info: impl FnOnce() -> &'i Info, noticed: &dyn Fn() -> Arc<Noticed>, may_show: &dyn Fn(Ty) -> bool) -> Shapes {
+        Shapes(Told::by(|| bodies.body(d).map_or(vec![], |b| shapes(b, info(), noticed, may_show))).without(Read::body(d)))
     }
     pub fn look_like(&self, other: &Shapes) -> bool {
         self.0.answer_alone() == other.0.answer_alone()
@@ -65,7 +73,7 @@ impl Shapes {
 impl Cx<'_> {
     pub fn known_shape(&self, d: DefId, id: u32) -> Option<&Shape> {
         self.p.changeable.note_closures(d);
-        let shapes = self.shared.shapes[self.runs_while_compiling(d) as usize].get_or_init(d.0 as usize, || Shapes::of(self.bodies, d, || self.scanned(d)));
+        let shapes = self.shared.shapes[self.runs_while_compiling(d) as usize].get_or_init(d.0 as usize, || Shapes::of(self.bodies, d, || self.scanned(d), &|| self.noticed(d), &|t| self.turns.may_show(t)));
         shapes.0.tell().get(id as usize)
     }
     pub fn shape(&self, d: DefId, id: u32) -> &Shape {

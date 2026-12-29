@@ -618,7 +618,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::ElseOption { value, block } => self.else_variant(value, 1, block, l, dst),
             ExprKind::ElseResult { value, block } => self.else_variant(value, 0, block, l, dst),
             ExprKind::Closure(id) => {
-                self.note_what_a_closure_takes(e, id);
+                self.note_what_a_closure_takes(e, id, l.is_owned_fn());
                 self.copy_for(id);
                 if l.is_owned_fn() {
                     return self.owned_closure(id, l.ty);
@@ -2194,12 +2194,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if l.is_owned_fn()
                     && let ExprKind::Closure(id) = self.kind(a)
                 {
-                    self.note_what_a_closure_takes(a, id);
+                    self.note_what_a_closure_takes(a, id, true);
                     self.copy_for(id);
                     return self.owned_closure(id, l.ty);
                 }
                 if l.is_owned_fn() {
                     let (p, held) = (self.eval(a, None), self.lay_of(a));
+                    if let TyKind::Closure(d, id, _) = held.ty.kind()
+                        && d == self.frames[self.fr].def
+                        && !self.took_memory(ClosureId(id))
+                    {
+                        self.tell_what_shows_for_good(a, ClosureId(id), true);
+                    }
                     return self.own_held_closure(p, held, l.ty);
                 }
                 self.eval(a, dst)
@@ -2207,11 +2213,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn note_what_a_closure_takes(&mut self, e: ExprId, id: ClosureId) {
+    pub fn note_what_a_closure_takes(&mut self, e: ExprId, id: ClosureId, is_boxed: bool) {
         if self.taken_late.last() == Some(&(self.fr, id)) {
             return;
         }
-        self.tell_given_up(e, None);
+        if !self.tell_what_shows_for_good(e, id, is_boxed) {
+            self.tell_given_up(e, None);
+        }
         let taken: Vec<&Capture> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move).collect();
         if !self.frames[self.fr].alive.is_empty() {
             let homes = self.homes_here();

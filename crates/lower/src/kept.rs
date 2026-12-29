@@ -174,7 +174,7 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
         for d in &again {
             let Some(old) = shapes.get(d.0 as usize) else { continue };
             let info = summaries.get(d.0 as usize)?;
-            let new = Shapes::of(bodies, *d, || info);
+            let new = Shapes::of(bodies, *d, || info, &|| noticed(*d), &|t| dream_borrow::Borrow::with(p, bodies).may_show(t));
             if !old.look_like(&new) {
                 all.push(Read::closures(*d));
             }

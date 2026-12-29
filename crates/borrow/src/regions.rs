@@ -26,6 +26,8 @@ pub enum Outlives {
 pub struct Noticed {
     pub undisturbed: Undisturbed,
     pub copied_before: BitSet,
+    pub closures_that_show: BitSet,
+    pub closures_that_stay: Vec<(ClosureId, LocalId)>,
     pub parts_that_stay: BitSet,
     pub only_lent: BitSet,
 }
@@ -33,9 +35,10 @@ pub struct Noticed {
 impl Noticed {
     pub(crate) fn of(out: &mut Outcome) -> Noticed {
         let copied_before = std::mem::take(&mut out.copied_before);
+        let (closures_that_show, closures_that_stay) = (std::mem::take(&mut out.closures_that_show), std::mem::take(&mut out.closures_that_stay));
         match out.diags.iter().any(|d| d.is_error() && d.code != "E0519") {
-            true => Noticed { copied_before, ..Noticed::default() },
-            false => Noticed { undisturbed: std::mem::take(&mut out.undisturbed), copied_before, parts_that_stay: std::mem::take(&mut out.parts), only_lent: std::mem::take(&mut out.only_lent) },
+            true => Noticed { copied_before, closures_that_show, closures_that_stay, ..Noticed::default() },
+            false => Noticed { undisturbed: std::mem::take(&mut out.undisturbed), copied_before, closures_that_show, closures_that_stay, parts_that_stay: std::mem::take(&mut out.parts), only_lent: std::mem::take(&mut out.only_lent) },
         }
     }
 }
@@ -760,6 +763,30 @@ impl Checker<'_> {
             }
         }
         None
+    }
+    pub fn note_what_it_shows(&mut self, c: ClosureId, given: [(Val, Ty); 2]) {
+        let b = self.b;
+        let closure = &b.closures[c];
+        for q in closure.captures.iter().filter(|q| !q.ghost && (closure.moves || q.mode == Mode::Move)) {
+            let kept = self.kept_with(q.local);
+            for (v, t) in given {
+                let views = v.views(&mut self.s.sets);
+                for i in 0..self.s.sets.get(views).len() {
+                    let Token::Loan { root, path, .. } = self.s.tokens.all[self.s.sets.get(views)[i] as usize] else { continue };
+                    let l = LocalId(root);
+                    if kept.contains(&l) && !self.shows_what_it_took[c.0 as usize].contains(&q.local) && if self.is_copy(b.locals[l].ty) { self.may_hand_out_the_place(t, l, path) } else { !self.gives_away(t, l) } {
+                        self.shows_what_it_took[c.0 as usize].push(q.local);
+                    }
+                }
+            }
+        }
+    }
+    fn gives_away(&mut self, handed_out: Ty, l: LocalId) -> bool {
+        let views = self.viewed(handed_out);
+        let mut open = views.open.iter().flatten().peekable();
+        let takes = |c: &Closure| c.captures.iter().any(|q| !q.ghost && q.local == l && (c.moves || q.mode == Mode::Move));
+        let is_taken = |t: &Ty| matches!(t.kind(), TyKind::Closure(d, c, _) if d == self.def && takes(&self.b.closures[ClosureId(c)]));
+        open.peek().is_some() && open.all(is_taken) && views.top.iter().chain(&views.deep).all(|t| *t == Ty::ERROR)
     }
     fn may_hand_out_the_place(&mut self, handed_out: Ty, l: LocalId, path: Path) -> bool {
         let b = self.b;

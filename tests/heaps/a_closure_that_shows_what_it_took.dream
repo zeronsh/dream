@@ -1,0 +1,45 @@
+use std.alloc.Heap
+
+struct Job<T> { f: move fn() -> T }
+
+@noinline
+fn text(n: usize) -> String needs Alloc { "a text of its own: {n}" }
+
+@noinline
+fn used(n: u64) -> u64 {
+    var a = [n; 1024]
+    for i in 0..1024usize { a[i] = a[i] *% 7 +% i as u64 }
+    a.iter().fold(0u64, |s, x| s *% 31 +% x)
+}
+
+fn owned<T, E>(move f: move fn() -> T fails E) -> T fails E { f()? }
+fn lent<T>(f: fn() -> T) -> T { f() }
+
+fn is_there(r: [u64]) -> bool needs Alloc {
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("{i} ##############") }
+    used(3) != 0 && all.len == 12 && r[1] == 7
+}
+
+fn is_text(r: str) -> bool needs Alloc {
+    var all: Vec<String> = []
+    for i in 0..12usize { all.push("################## {i}") }
+    all.len == 12 && r == "a text of its own: 7"
+}
+
+fn a_copy() -> bool needs Alloc { let l = [6u64, 7, 8]; let r = owned(move || l[..].to_vec()); is_there(r) }
+fn a_view_before() -> bool needs Alloc { let l: Vec<u64> = [6, 7, 8]; let v = l[..]; let r = owned(move || v); is_there(r) }
+fn only_lent() -> bool needs Alloc { let l: Vec<u64> = [6, 7, 8]; let r = lent(|| l[..]); is_there(r) }
+fn a_length() -> bool needs Alloc { let t = text(7); owned(move || t.len) == 20 }
+fn that_stays_here() -> bool needs Alloc { let t = text(7); let f: move fn() -> str = move || t[..]; is_text(f()) }
+fn a_struct_that_stays_here() -> bool needs Alloc { let t = text(7); let j = Job { f: move || t[..] }; let r = j.f(); is_text(r) }
+fn a_view_before_in_a_turn() -> bool needs Alloc { let l = [6u64, 7]; let v = l[..]; var r = v; for _ in 0..2usize { r = owned(move || v) }; is_there(r) }
+fn that_stays_in_a_turn() -> bool needs Alloc { var n = 0; for i in 0..3usize { let t = text(7); let f: move fn() -> str = move || t[..]; n += f().len + i }; n == 63 }
+fn inside_of_another() -> bool needs Alloc { let t = text(7); let g = move || t[..]; owned(move || g().len) == 20 }
+
+test "all goes back" {
+    provide Alloc = Heap {}
+    expect a_copy() && a_view_before() && only_lent() && a_length()
+    expect that_stays_here() && a_struct_that_stays_here() && inside_of_another()
+    expect a_view_before_in_a_turn() && that_stays_in_a_turn()
+}

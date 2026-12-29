@@ -1,0 +1,30 @@
+use std.alloc.{Arena, Heap}
+
+fn owned<T>(move f: move fn() -> T) -> T { f() }
+fn lent<T>(f: move fn() -> T) -> T { f() }
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    let l = [6u64, 7]
+    let a = {
+        provide Alloc = Arena {}
+        lent(move || l[..])
+    }
+    let b = {
+        provide Alloc = Heap {}
+        owned(move || l[..])
+    }
+    let c = {
+        provide Alloc = Arena {}
+        let f: move fn() -> [u64] = move || l[..]
+        f()
+    }
+    let v = l[..]
+    let d = {
+        provide Alloc = Arena {}
+        lent(move || v)
+    }
+    Out.println("{a[1]} {b[1]} {c[1]} {d[1]}")
+}

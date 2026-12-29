@@ -227,7 +227,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.b.dead() {
                 break;
             }
-            self.note_what_a_closure_takes(x, id);
+            self.note_what_a_closure_takes(x, id, false);
             self.watch_whether_it_begins(x, &ops[i]);
         }
         if let Some(list) = self.list_until_over(callee, args, &ops) {

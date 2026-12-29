@@ -362,6 +362,9 @@ impl<'a> Checker<'a> {
                     if *owned && !(v.is_none() && self.takes_no_memory(*c)) {
                         let region = self.allocate(self.span(e));
                         v.owned = self.union(v.owned, region);
+                        if !self.shows_what_it_took[c.0 as usize].is_empty() {
+                            v.deep = self.union(v.deep, region);
+                        }
                         if self.homes.is_some() {
                             v.home = self.union(v.home, region);
                         } else {
@@ -2282,9 +2285,13 @@ impl<'a> Checker<'a> {
         }
         handed
     }
+    fn is_boxed_for(&self, callee: Callee, param: usize) -> bool {
+        let def = named(callee);
+        def.is_some() && self.p.fns.get(&def).and_then(|s| flow::callback_type(s.params.get(param)?.ty, &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned)
+    }
     fn check_places_of_a_named_closure(&mut self, f: ExprId, callee: Callee, param: usize, is_moved_beside: bool) {
         let TyKind::Closure(d, c, _) = self.ty(f).kind() else { return };
-        if d == self.def && self.reach && !matches!(self.b.exprs[f].kind, ExprKind::Closure(_)) && self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()) {
+        if d == self.def && self.reach && !matches!(self.b.exprs[f].kind, ExprKind::Closure(_)) && self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && !self.is_boxed_for(callee, param) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()) {
             self.check_place_shown_by_a_task(ClosureId(c), self.span(f));
         }
     }
@@ -2536,12 +2543,13 @@ impl<'a> Checker<'a> {
         let runs = runs || is_ended_by_its_caller;
         if !closure.captures.is_empty() && self.reach {
             let given = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| (self.mask(v, t), t));
+            self.note_what_it_shows(c, given);
             let shown = self.place_it_shows(c, given);
             if let Some(known) = self.places_shown.get_mut(c.0 as usize) {
                 *known = shown.or(*known);
             }
             let is_moved_beside = closure.kind == FnKind::Once && overlap != Callbacks::IN_TURN;
-            if passed.is_some_and(|(callee, i)| is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, i).may_be()) {
+            if passed.is_some_and(|(callee, i)| !self.is_boxed_for(callee, i) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, i).may_be())) {
                 self.check_place_shown_by_a_task(c, self.span(e));
             }
         }
