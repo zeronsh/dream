@@ -1,0 +1,86 @@
+warning[W0521]: `all` is `mut` but never changed
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:28:12
+   |
+28 | fn mix(mut all: Vec<Shown<Ref<u32>>>, one: Shown<Ref<u32>>) { all[0].put(one.here()) }
+   |            ^^^
+   = a plain parameter `all` lets callers keep using it
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<Ref<u32>>`, where it could be read after it ends
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:37:9
+   |
+37 |         same.put(Ref.new(2))
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<Ref<u32>>`, where it could be read after it ends
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:48:9
+   |
+48 |         run_twice(|| h).put(Ref.new(2))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+   = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<move fn() -> usize>`, where it could be read after it ends
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:61:9
+   |
+61 |         same.put(move || text.len)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+   = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of the caller's `Alloc` in a `Shown<Ref<u32>>`, where it could be read after it ends
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:75:9
+   |
+75 |         mix(mut all, one)
+   |         ^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<str>`, where it could be read after it ends
+  --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:95:9
+   |
+95 |         one.put(text[..])
+   |         ^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+   = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<String>`, where it could be read after it ends
+   --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:107:9
+    |
+107 |         pick(h, own, n == 0).put("a text of the block {n}")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+    = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<str>`, where it could be read after it ends
+   --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:121:9
+    |
+121 |         room.one.put(text[..])
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+    = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<str>`, where it could be read after it ends
+   --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:133:43
+    |
+133 |         for one in [h, shown(text[..])] { one.put(text[..]) }
+    |                                           ^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+    = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of this `provide` block in a `Shown<str>`, where it could be read after it ends
+   --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:179:9
+    |
+179 |         as_it_is(h).put(text[..])
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+    = one that was made before the block may be meant here: if all were made in it, do this in a function of its own, where there is only one `Alloc`
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Shown<str>>`, and both may not live equally long
+   --> tests/fail/a_handle_that_many_hold_is_filled_from_an_inner_block.dream:193:9
+    |
+193 |         r.set(h)
+    |         ^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+10 errors, 1 warning; `dream explain E0520` tells more

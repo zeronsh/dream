@@ -1604,6 +1604,9 @@ impl<'a> Checker<'a> {
         if tells_all || makes_none {
         } else if k & props::SHARED != 0 && k & props::O != 0 && !matches!(t.kind(), TyKind::Opaque(..)) {
             let mut known = self.kept_by_a_new_cell(t);
+            if !ok.owned.is_empty() && self.may_own_what_many_lead_to(t) {
+                known.owned = Set::EMPTY;
+            }
             if k & props::CHANNELS == 0 {
                 known.deep = self.kept_in_cells_of(ok.owned, known.deep);
             }
