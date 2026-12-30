@@ -1,0 +1,11 @@
+fn main(args: [str])
+    needs Out
+{
+    let (n, beside) = (args[1].to_usize() else { 0 }, args[2].to_usize() else { 1 })
+    provide Alloc = Heap {}
+    var lists = (0..beside).iter().map(|_| Vec<u64>.new()).collect()
+    for i in 0..n { for k in 0..beside { lists[k].push((i ^ k) as u64) } }
+    var wrong = 0usize
+    for k in 0..beside { for i in 0..n { if lists[k][i] != (i ^ k) as u64 { wrong += 1 } } }
+    Out.println("{wrong} wrong")
+}

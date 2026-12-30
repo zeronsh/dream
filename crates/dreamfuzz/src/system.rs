@@ -11,6 +11,7 @@ pub const MINCORE: i64 = 27;
 pub const MADVISE: i64 = 28;
 pub const DONTNEED: u64 = 4;
 pub const INSTALLS_A_GUARD: u64 = 102;
+pub const MOVES_AND_LEAVES: u64 = 5;
 pub const PROCESS_MADVISE: i64 = 440;
 pub const EXIT: i64 = 60;
 pub const SCHED_GETAFFINITY: i64 = 204;

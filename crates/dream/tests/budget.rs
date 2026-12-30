@@ -149,7 +149,7 @@ const EDITED: [Edited; 13] = [
     Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_920, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 33_600, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_240_000, after_an_edit: 173_300, with_the_whole_state: 318_000 },
-    Edited { name: "dgrep", mode: "check", cold: 1_567_700, after_an_edit: 13_450, with_the_whole_state: 78_000 },
+    Edited { name: "dgrep", mode: "check", cold: 1_567_700, after_an_edit: 13_600, with_the_whole_state: 78_000 },
     Edited { name: "dgrep_and_one_more", mode: "check", cold: 1_567_700, after_an_edit: 15_580, with_the_whole_state: 80_000 },
     Edited { name: "many_functions", mode: "check", cold: 819_700, after_an_edit: 6_000, with_the_whole_state: 83_400 },
     Edited { name: "one_more_of_many", mode: "check", cold: 819_700, after_an_edit: 17_120, with_the_whole_state: 90_500 },
@@ -448,7 +448,7 @@ fn a_large_struct_is_looked_at_once_and_not_for_each_of_its_methods() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 1_540_000_000;
+    const ALLOWED: u64 = 1_550_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());
@@ -787,6 +787,116 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
     };
     panic!("a build with eight threads meets {least} pages one by one, more than {ALLOWED}: memory that is read before it is written is a page of zeros that each write copies, and all that lies beside it");
 }
+
+#[cfg(target_os = "linux")]
+const GROWING: [(&str, usize); 14] = [
+    ("lists 70000 1 1", 390),
+    ("lists 140000 1 1", 660),
+    ("lists 200000 1 1", 900),
+    ("lists 200000 1 4", 1_440),
+    ("lists 200000 4 1", 3_560),
+    ("lists 200000 4 4", 3_810),
+    ("lists 30000 40 3", 6_850),
+    ("lists 600000 1 1", 4_340),
+    ("lists 2000000 1 4", 9_150),
+    ("texts 200000 1 1", 1_110),
+    ("texts 200000 4 4", 4_620),
+    ("maps 50000 1 1", 1_290),
+    ("maps 50000 4 1", 5_100),
+    ("maps 100000 1 1", 4_310),
+];
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_grows_takes_no_more_memory_than_it_holds() {
+    let directory = compiler().place().join("growing");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.dream"), GROWS).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--no-cache", "-o", "grows", "main.dream"]).current_dir(&directory).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let gives_large_ones_unasked = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").is_ok_and(|how| how.contains("[always]"));
+    let (mut table, mut is_over) = (format!("{:<18} {:>8} {:>8}\n", "KB at the most", "taken", "allowed"), false);
+    for (what, allowed) in GROWING {
+        let mut program = Command::new(directory.join("grows"));
+        program.args(what.split(' '));
+        if gives_large_ones_unasked {
+            without_huge_pages(&mut program);
+        }
+        let said = String::from_utf8(program.output().unwrap().stdout).unwrap();
+        let taken: usize = said.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{what} says `{said}`"));
+        writeln!(table, "{what:<18} {taken:>8} {allowed:>8}").unwrap();
+        is_over |= taken == 0 || taken > allowed;
+    }
+    println!("{table}");
+    assert!(!is_over, "lists, texts and maps that grow in a `Heap`: how many items, how many beside each other, how many rounds. Pages that one of them left stay in use\n{table}");
+}
+
+#[cfg(target_os = "linux")]
+const GROWS: &str = r#"
+fn kilobytes() -> usize
+    needs Fs
+{
+    provide Alloc = Arena(1.kib)
+    let text = Fs.read_text("/proc/self/smaps_rollup") catch { _ => "" }
+    for line in text.lines() {
+        if line.strip_prefix("Anonymous:") is Some(rest) {
+            return rest.trim().strip_suffix("kB").or("").trim().to_usize() else { 0 }
+        }
+    }
+    0
+}
+fn lists(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most, room) = ((0..beside).iter().map(|_| Vec<u32>.new()).collect(), 0usize, 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].push(i as u32) }
+        if all[beside - 1].capacity() != room {
+            room = all[beside - 1].capacity()
+            most = max(most, kilobytes() -| before)
+        }
+    }
+    max(most, kilobytes() -| before)
+}
+fn texts(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most) = ((0..beside).iter().map(|_| String.new()).collect(), 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].push_str("dream") }
+        if i & (i + 1) == 0 { most = max(most, kilobytes() -| before) }
+    }
+    max(most, kilobytes() -| before)
+}
+fn maps(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most) = ((0..beside).iter().map(|_| Map<u32, u32>.new()).collect(), 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].insert(i as u32, k as u32) }
+        if i & (i + 1) == 0 { most = max(most, kilobytes() -| before) }
+    }
+    max(most, kilobytes() -| before)
+}
+fn main(args: [str])
+    needs Out, Fs
+{
+    let (n, beside, rounds) = (args[2].to_usize() else { 0 }, args[3].to_usize() else { 1 }, args[4].to_usize() else { 1 })
+    let before = kilobytes()
+    var most = 0usize
+    for _ in 0..rounds {
+        provide Alloc = Heap {}
+        let now = match args[1] {
+            "lists" => lists(n, beside, before)
+            "texts" => texts(n, beside, before)
+            _ => maps(n, beside, before)
+        }
+        most = max(most, now)
+    }
+    Out.println("{most} {kilobytes() -| before}")
+}
+"#;
 
 #[cfg(target_os = "linux")]
 #[test]

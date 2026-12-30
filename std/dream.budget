@@ -44,7 +44,7 @@ std.process 13
 std.ptr 2
 std.ring 27
 std.room 11
-std.rt 65
+std.rt 60
 std.runloop 8
 std.sample 7
 std.seal 2
@@ -58,7 +58,7 @@ std.states 26
 std.str 15
 std.string 3
 std.sync 7
-std.sys 167
+std.sys 165
 std.tape 22
 std.task 191
 std.thread 87

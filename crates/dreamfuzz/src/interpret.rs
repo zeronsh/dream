@@ -60,7 +60,11 @@ impl Host for System {
                 let at = mem.alloc(new, PAGE)?;
                 mem.write(at, &vec![0; new as usize])?;
                 mem.carry(from, at, old.min(new))?;
-                mem.free(from)?;
+                if arg(4) == system::MOVES_AND_LEAVES {
+                    mem.write(from, &vec![0; old as usize])?;
+                } else {
+                    mem.free(from)?;
+                }
                 at as i64
             }
             system::MINCORE => {
