@@ -4,7 +4,7 @@
 use std.alloc.{Heap, in_heap}
 use std.c.{CStr, Foreign, Function}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, int_to_ptr, mut_slice_from_raw, own_place, size_of,
+    addr_of, addr_of_mut, atomic_add, fn_addr, int_to_ptr, mut_slice_from_raw, own_place, size_of,
     slice_from_raw, slice_ptr
 }
 use std.mem.{Plain, Wordwise}
@@ -14,6 +14,7 @@ use std.rt.panic
 use std.sync.Confined
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
+use gpu.maker.{Maker, number_of}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use gpu.turns.{MOST_NOTED, Turns}
 use std.shader.{
@@ -522,7 +523,7 @@ const TELLS: u32 = 1 << QUICK_PLACES as u32
 
 @derive(Eq)
 struct Noted {
-    first: usize = 0
+    by: Maker = Maker {}
     key: usize = 0
     state: usize = 0
     width: usize = 0
@@ -644,7 +645,7 @@ pub linear struct Work {
     raw: [Raw; RAW] = [Raw {}; RAW]
     raw_pictures: [usize; 16] = [0; 16]
     has_raw: bool = false
-    quick: usize = 0
+    quick: (static fn() -> Shader)? = None
     serial: u64 = 0
     last_place: usize = 0
     blocks: usize
@@ -2845,7 +2846,7 @@ impl Work {
         let given = what.given
         if G.run_shape() != 0 &&
             look(c).turns.is_settled &&
-            what.made_by() == look(c).notes[AT % MOST_NOTED].first &&
+            what.made_by() == number_of(look(c).notes[AT % MOST_NOTED].by.made) &&
             what.count != 0
         {
             return self.follows(AT % MOST_NOTED, given, what.count)
@@ -2884,8 +2885,11 @@ impl Work {
             }
             if mask & TELLS != 0 { self.tells_again(at) }
         }
-        let (read, values, width) =
-            (look(c).notes[at].read, look(c).notes[at].values, look(c).notes[at].width)
+        let (read, values, width) = (
+            look(c).notes[at].read,
+            look(c).notes[at].values,
+            look(c).notes[at].width
+        )
         self.read = read
         self.values = values
         self.set.width = width
@@ -2921,7 +2925,7 @@ impl Work {
         }
         if !look(c).turns.is_open { return self.run(what) }
         let (first, runs) = (what.made_by(), what.count != 0)
-        let (last, places, slow_runs) = (self.quick, self.set.places, look(c).slow_runs)
+        let (last, places, slow_runs) = (number_of(self.quick), self.set.places, look(c).slow_runs)
         let bytes = self.set.values[0].bytes
         self.run(what)
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
@@ -2934,10 +2938,10 @@ impl Work {
         let is_steady = runs &&
             G.run_shape() != 0 &&
             look(c).slow_runs == slow_runs &&
-            self.quick == first &&
+            number_of(self.quick) == first &&
             look(c).ran[ran].first == first
         var note = Noted {
-            first,
+            by: Maker { made: Some(what.made) },
             key: self.set.first,
             state: look(c).ran[ran].state,
             width: self.set.width,
@@ -2965,7 +2969,7 @@ impl Work {
     fn replays(mut self, gone: usize) {
         for k in 0..min(gone, MOST_NOTED) {
             let note = look(self.commands.gpu.core).notes[k]
-            self.quick = note.first
+            self.quick = note.by.made
             self.set.first = note.key
             self.set.width = note.width
             self.set.down = note.down
@@ -2993,7 +2997,7 @@ impl Work {
             what.is_on_card(G.run_shape() as usize & 15) &&
             what.count != 0
         {
-            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.count)
+            return self.goes(what.made, b[0], b[1], b[2], b[3], b[4], b[5], given, what.count)
         }
         self.run_slowly(what.apart(given))
     }
@@ -3021,7 +3025,7 @@ impl Work {
     @cold
     fn goes_slowly<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -3035,24 +3039,25 @@ impl Work {
     {
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
-        self.run_slowly(Run.on_card(first, blocks[..count], across, given))
+        self.run_slowly(Run.on_card(made, blocks[..count], across, given))
     }
 
     @cold
     fn goes_back<G: RunShape>(mut self, given: G, across: usize)
         needs Foreign
     {
+        let made = self.quick else { panic("no kernel has run yet") }
         let kept = self.blocks
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         var blocks = [0usize; QUICK_PLACES]
         for i in 0..count { blocks[i] = kept_one(kept, i) }
-        self.run_slowly(Run.on_card(self.quick, blocks[..count], across, given))
+        self.run_slowly(Run.on_card(made, blocks[..count], across, given))
     }
 
     @noinline
     fn goes<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -3064,8 +3069,8 @@ impl Work {
     )
         needs Foreign
     {
-        if self.quick != first {
-            become self.goes_over(first, b0, b1, b2, b3, b4, b5, given, across)
+        if number_of(self.quick) != fn_addr(made) {
+            become self.goes_over(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         let b6 = self.last_place
@@ -3077,7 +3082,7 @@ impl Work {
             count > 5 && !self.has(b5, 5) ||
             count > 6 && !self.has(b6, 6)
         {
-            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         become self.goes_now(given, across)
     }
@@ -3085,7 +3090,7 @@ impl Work {
     @noinline
     fn goes_apart<G: RunShape>(
         mut self,
-        _first: usize,
+        _made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -3188,7 +3193,7 @@ impl Work {
     @noinline
     fn goes_over<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -3200,27 +3205,28 @@ impl Work {
     )
         needs Foreign
     {
-        if !self.takes_over(first, G.run_shape() as usize & 15) {
-            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+        if !self.takes_over(made, G.run_shape() as usize & 15) {
+            become self.goes_slowly(made, b0, b1, b2, b3, b4, b5, given, across)
         }
-        become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+        become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     fn forgets_quick(mut self) {
-        self.quick = 0
+        self.quick = None
         self.is_told = false
     }
 
     @noinline
-    fn takes_over(mut self, first: usize, count: usize) -> bool
+    fn takes_over(mut self, made: static fn() -> Shader, count: usize) -> bool
         needs Foreign
     {
+        let first = fn_addr(made)
         if self.computer == 0 { return false }
         let ran = look(self.commands.gpu.core).ran[seat_by(first)]
-        if ran.first != first { return self.takes_up(first, count) }
+        if ran.first != first { return self.takes_up(first, Some(made), count) }
         if ran.plain != count { return false }
-        if ran.serial != 0 { return self.takes_up(first, count) }
-        self.quick = first
+        if ran.serial != 0 { return self.takes_up(first, Some(made), count) }
+        self.quick = Some(made)
         self.set.first = ran.key
         self.set.width = ran.width
         self.set.down = ran.down
@@ -3240,7 +3246,7 @@ impl Work {
     }
 
     @noinline
-    fn takes_up(mut self, first: usize, count: usize) -> bool
+    fn takes_up(mut self, first: usize, made: (static fn() -> Shader)?, count: usize) -> bool
         needs Foreign
     {
         if self.computer == 0 { return false }
@@ -3269,7 +3275,7 @@ impl Work {
             self.set.down = look(core).ran[at].down
         }
         if is_plain {
-            self.quick = first
+            self.quick = made
             self.holds(look(core).ran[at].read as usize, look(core).ran[at].values as usize)
         }
         true
@@ -3302,7 +3308,7 @@ impl Work {
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i - buffers)
             }
         }
-        self.takes_up(ran.first, ANY)
+        self.takes_up(ran.first, None, ANY)
     }
 
     @inline

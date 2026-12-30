@@ -6,14 +6,15 @@ use std.c.{CStr, Foreign, Function, Library}
 use std.win32.com_release
 use gpu.dx
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_add, int_to_ptr, mut_slice_from_raw, own_place, size_of,
-    slice_from_raw, slice_ptr, windows_call
+    addr_of, addr_of_mut, align_of, atomic_add, fn_addr, int_to_ptr, mut_slice_from_raw, own_place,
+    size_of, slice_from_raw, slice_ptr, windows_call
 }
 use std.mem.{Plain, Wordwise}
 use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.{Mesh, Surface, told_by}
+use gpu.maker.{Maker, number_of}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use gpu.turns.{MOST_NOTED, Turns}
 use std.shader
@@ -557,7 +558,7 @@ const SEEN_FLIPS: usize = (MOST_NOTED + 1) * QUICK_PLACES
 
 @derive(Eq)
 struct Noted {
-    first: usize = 0
+    by: Maker = Maker {}
     kernel: usize = 0
     blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
     places: [u64; QUICK_PLACES] = [0; QUICK_PLACES]
@@ -828,7 +829,7 @@ pub linear struct Work {
     commands: Commands
     given: Given
     set: Settled = Settled {}
-    quick: usize = 0
+    quick: (static fn() -> Shader)? = None
     read: usize = 0
     list: usize
     slot_at: usize
@@ -3968,7 +3969,7 @@ impl Work {
         let given = what.given
         if G.run_shape() != 0 &&
             look(c).turns.is_settled &&
-            what.made_by() == look(c).notes[AT % MOST_NOTED].first &&
+            what.made_by() == number_of(look(c).notes[AT % MOST_NOTED].by.made) &&
             what.row() != 0
         {
             return self.follows(AT % MOST_NOTED, given, what.row())
@@ -4050,7 +4051,7 @@ impl Work {
         let (first, runs, shape) = (what.made_by(), what.row() != 0, G.run_shape())
         let count = min(shape as usize & 15, QUICK_PLACES)
         let blocks = what.firsts(count)
-        let (last, places, waited) = (self.quick, self.set.places, self.waited)
+        let (last, places, waited) = (number_of(self.quick), self.set.places, self.waited)
         let (moves, flipped, slow_runs) = (look(c).moves, look(c).flipped, look(c).slow_runs)
         let bytes = self.set.bytes
         self.run(what)
@@ -4059,12 +4060,12 @@ impl Work {
         let is_steady = runs &&
             shape != 0 &&
             look(c).slow_runs == slow_runs &&
-            self.quick == first &&
+            number_of(self.quick) == first &&
             look(c).ran[ran].first == first &&
             look(c).moves -% moves == flips &&
             flips <= QUICK_PLACES as u64
         var note = Noted {
-            first,
+            by: Maker { made: Some(what.made) },
             kernel: self.set.kernel,
             shape,
             tells: look(c).ran[ran].tells,
@@ -4128,7 +4129,7 @@ impl Work {
                 self.set.places[seat_in(note.shape, i)] = note.places[i]
             }
             if note.tells != 0 { self.set.places[note.tells as usize % (PLACES * 2)] = note.place }
-            self.quick = note.first
+            self.quick = note.by.made
             self.read = note.read
             self.set.kernel = note.kernel
         }
@@ -4147,7 +4148,7 @@ impl Work {
             what.is_on_card(G.run_shape() as usize & 15) &&
             what.row() != 0
         {
-            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
+            return self.goes(what.made, b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
         }
         self.run_slowly(what.apart(given))
     }
@@ -4207,7 +4208,7 @@ impl Work {
     @cold
     fn goes_slowly<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -4222,7 +4223,7 @@ impl Work {
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
         self.run_slowly(Run.on_card(
-            first,
+            made,
             blocks[..count],
             across as usize * G.run_group() as usize,
             given
@@ -4233,6 +4234,7 @@ impl Work {
     fn goes_back<G: RunShape>(mut self, given: G, across: u32)
         needs Foreign
     {
+        let made = self.quick else { panic("no kernel has run yet") }
         let kept = self.blocks
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         var blocks = [0usize; QUICK_PLACES]
@@ -4241,7 +4243,7 @@ impl Work {
             panic("a kernel cannot read a buffer that it changes")
         }
         become self.goes_on(
-            self.quick,
+            made,
             blocks[0],
             blocks[1],
             blocks[2],
@@ -4256,7 +4258,7 @@ impl Work {
     @noinline
     fn goes<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -4268,12 +4270,12 @@ impl Work {
     )
         needs Foreign
     {
-        if self.quick != first {
-            become self.goes_over(first, b0, b1, b2, b3, b4, b5, given, across)
+        if number_of(self.quick) != fn_addr(made) {
+            become self.goes_over(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let c = self.commands.gpu.core
         if look(c).moves != self.armed {
-            become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_on(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
         let b6 = self.last_place
@@ -4285,7 +4287,7 @@ impl Work {
             count > 5 && !self.has(5, b5, changes) ||
             count > 6 && !self.has(6, b6, changes)
         {
-            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let step = look(c).step +% 1
         change(c, |mut c| c.step = step)
@@ -4303,7 +4305,7 @@ impl Work {
     @noinline
     fn goes_apart<G: RunShape>(
         mut self,
-        _first: usize,
+        _made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -4519,7 +4521,7 @@ impl Work {
     @noinline
     fn goes_on<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -4564,13 +4566,13 @@ impl Work {
         } else {
             self.armed = moves -% 1
         }
-        become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+        become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     @noinline
     fn goes_over<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -4582,27 +4584,28 @@ impl Work {
     )
         needs Foreign
     {
-        if !self.takes_over(first, G.run_shape()) {
-            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+        if !self.takes_over(made, G.run_shape()) {
+            become self.goes_slowly(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         if look(self.commands.gpu.core).moves == self.armed &&
             seats(G.run_shape()) & ~self.proven == 0
         {
-            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
         }
-        become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+        become self.goes_on(made, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     @noinline
-    fn takes_over(mut self, first: usize, shape: u32) -> bool
+    fn takes_over(mut self, made: static fn() -> Shader, shape: u32) -> bool
         needs Foreign
     {
+        let first = fn_addr(made)
         if !self.given.is_ours { return false }
         let ran = look(self.commands.gpu.core).ran[seat_by(first)]
-        if ran.first != first { return self.takes_up(first, shape) }
+        if ran.first != first { return self.takes_up(first, Some(made), shape) }
         if ran.shape != shape { return false }
-        if ran.tells != 0 { return self.takes_up(first, shape) }
-        self.quick = first
+        if ran.tells != 0 { return self.takes_up(first, Some(made), shape) }
+        self.quick = Some(made)
         self.set.kernel = ran.kernel
         self.read = ran.read as usize
         self.set.len = 0
@@ -4612,7 +4615,7 @@ impl Work {
     }
 
     @noinline
-    fn takes_up(mut self, first: usize, shape: u32) -> bool
+    fn takes_up(mut self, first: usize, made: (static fn() -> Shader)?, shape: u32) -> bool
         needs Foreign
     {
         if !self.given.is_ours { return false }
@@ -4639,7 +4642,7 @@ impl Work {
             dx.graphics_command_list_set_pipeline_state(self.commands.list(), kernel)
         }
         if shape != 0 {
-            self.quick = first
+            self.quick = made
             self.read = look(c).ran[at].read as usize
             self.set.len = 0
         }
@@ -4647,7 +4650,7 @@ impl Work {
     }
 
     fn forgets_quick(mut self) {
-        self.quick = 0
+        self.quick = None
         self.is_told = false
     }
 
@@ -4679,7 +4682,7 @@ impl Work {
                 )
             }
         }
-        self.takes_up(ran.first, 0)
+        self.takes_up(ran.first, None, 0)
     }
 
     @inline

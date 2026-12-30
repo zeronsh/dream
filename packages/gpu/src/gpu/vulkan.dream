@@ -4,7 +4,7 @@
 use std.alloc.Heap
 use std.c.{CStr, Foreign, Function, Library}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_add, int_to_ptr, mut_slice_from_raw, on_android,
+    addr_of, addr_of_mut, align_of, atomic_add, fn_addr, int_to_ptr, mut_slice_from_raw, on_android,
     on_windows, own_place, size_of, slice_from_raw, slice_ptr
 }
 use std.mem.{Plain, Wordwise, swap}
@@ -6243,7 +6243,7 @@ impl Work {
     @cold
     fn goes_slowly<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -6258,7 +6258,7 @@ impl Work {
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
         self.run_slowly(Run.on_card(
-            first,
+            made,
             blocks[..count],
             across as usize * G.run_group() as usize,
             given
@@ -6268,7 +6268,7 @@ impl Work {
     @noinline
     fn goes<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -6280,14 +6280,14 @@ impl Work {
     )
         needs Foreign
     {
-        if self.quick != first {
-            become self.goes_over(first, b0, b1, b2, b3, b4, b5, given, across)
+        if self.quick != fn_addr(made) {
+            become self.goes_over(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let (c, number) = (self.commands.gpu.core, self.number)
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
         let b6 = self.last_place
         if look(c).quick != number {
-            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_slowly(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let is_same = (count <= 0 || self.given.blocks[0] == b0) &&
             (count <= 1 || self.given.blocks[1] == b1) &&
@@ -6307,7 +6307,7 @@ impl Work {
                 waits_between(c, self.list)
             }
         } else {
-            become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_on(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         tells_words(c, self.list, self.words_at, words_of(given))
         look(c).calls.vkCmdDispatch.call((self.list, across, 1u32, 1u32))
@@ -6326,7 +6326,7 @@ impl Work {
     @noinline
     fn goes_on<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -6349,7 +6349,7 @@ impl Work {
             count > 5 && !is_ready(b5, number, changes >> 5 & 1 != 0) ||
             count > 6 && !is_ready(b6, number, changes >> 6 & 1 != 0)
         {
-            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_slowly(made, b0, b1, b2, b3, b4, b5, given, across)
         }
         let seen = look(c).seen[BY_COMPUTE][BY_COMPUTE]
         let ordered = look(c).ordered[BY_COMPUTE][BY_COMPUTE]
@@ -6445,7 +6445,7 @@ impl Work {
     @noinline
     fn goes_over<G: RunShape>(
         mut self,
-        first: usize,
+        made: static fn() -> Shader,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -6458,11 +6458,11 @@ impl Work {
         needs Foreign
     {
         if look(self.commands.gpu.core).quick != self.number ||
-            !self.takes_up(first, G.run_shape())
+            !self.takes_up(fn_addr(made), G.run_shape())
         {
-            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+            become self.goes_slowly(made, b0, b1, b2, b3, b4, b5, given, across)
         }
-        become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+        become self.goes_on(made, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     fn may_go_again(mut self, met: Met, places: [Place; PLACES]) {
@@ -6894,7 +6894,7 @@ impl Work {
             what.is_on_card(G.run_shape() as usize & 15) &&
             what.row() != 0
         {
-            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
+            return self.goes(what.made, b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
         }
         self.run_slowly(what.apart(given))
     }

@@ -1,0 +1,20 @@
+@trusted
+
+use std.intrinsics.fn_addr
+use std.shader.Shader
+
+@inline
+@internal
+pub fn number_of(made: (static fn() -> Shader)?) -> usize {
+    match made { Some(made) => fn_addr(made), None => 0 }
+}
+
+@internal
+pub struct Maker {
+    pub made: (static fn() -> Shader)? = None
+}
+
+impl Eq for Maker {
+    @inline
+    fn eq(self, other: Maker) -> bool { number_of(self.made) == number_of(other.made) }
+}

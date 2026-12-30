@@ -2134,15 +2134,24 @@ impl<G> Run<G> {
     pub fn shader(self) -> Shader { (self.made)() }
 
     @raw
-    pub fn on_card(made_by: usize, blocks: [usize], count: usize, given: G) -> Run<G>
+    pub fn on_card(made: static fn() -> Shader, blocks: [usize], count: usize, given: G) -> Run<G>
         where G: RunShape
     {
         let place = |i: usize| if i < blocks.len { Place.on_card(blocks[i], 0) } else { Place {} }
         Run {
-            made: addr_of(made_by).cast<static fn() -> Shader>().load(),
+            made,
             group: G.run_group(),
             count,
-            places: [place(0), place(1), place(2), place(3), place(4), place(5), place(6), place(7)],
+            places: [
+                place(0),
+                place(1),
+                place(2),
+                place(3),
+                place(4),
+                place(5),
+                place(6),
+                place(7)
+            ],
             given
         }
     }

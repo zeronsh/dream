@@ -2801,7 +2801,6 @@ std.seal.read_block: ready(ptr_add(p, at), N)
 std.seal.read_block: within(p, at)
 std.shader.Common: several threads may use it at once
 std.shader.Group<N>.change: alone(ptr_add(shared.common.first, self.own.all.index as usize), 1)
-std.shader.Run<G>.on_card: ready(ptr_cast(addr_of(made_by)), 1)
 std.shader.Scatter<T>.put: inside(ptr_add(first, index as usize), 1)
 std.shader.Tally<N>.add: ready(ptr_add(slice_ptr(self.places.all), index as usize), 1) && inside(ptr_add(slice_ptr(self.places.all), index as usize), 1)
 std.shader.bytes_at: ready(ptr_cast(given), size_of())
