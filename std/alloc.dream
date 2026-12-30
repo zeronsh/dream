@@ -6764,6 +6764,7 @@ fn blocks_in_a_field_of(wanted: usize)
     let pages = min(bytes / PAGE, PAGES_OF_A_FIELD)
     expect count_fields(fields) == 1 && place_at<Field>(chunk).peek().free == pages - 1
     var (blocks, seed): (Vec<(usize, usize, u8)>, u64) = ([], 4711)
+    var grown = 0usize
     for round in 0..6usize {
         while fields.taken < pages - 300 {
             seed = seed *% 6364136223846793005 +% 1442695040888963407
@@ -6774,6 +6775,14 @@ fn blocks_in_a_field_of(wanted: usize)
             let mark = (seed >> 40) as u8
             for i in 0..size { place_at<u8>(at + i).store(mark) }
             blocks.push((at, size, mark))
+            let k = (seed >> 20) as usize % blocks.len
+            let (other, had, its) = blocks[k]
+            let longer = had + 100_000
+            if fields.grow(int_to_ptr<u8>(other), header_of(int_to_ptr<u8>(other)).at, longer) {
+                for i in had..longer { place_at<u8>(other + i).store(its) }
+                blocks[k] = (other, longer, its)
+                if other + longer > chunk + 4.mib { grown += 1 }
+            }
         }
         expect count_fields(fields) == 1 && fields.taken > pages / 3 * 2
         while blocks.len > if round == 5 { 0 } else { 12 } {
@@ -6786,6 +6795,7 @@ fn blocks_in_a_field_of(wanted: usize)
             fields.give(header_of(int_to_ptr<u8>(at)).at)
         }
     }
+    expect grown > 0 || bytes <= 4.mib
     expect fields.bytes == 0 && fields.taken == 0
     blocks.free()
 }
