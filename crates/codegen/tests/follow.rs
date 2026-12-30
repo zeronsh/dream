@@ -130,6 +130,14 @@ fn is_kept_within(text: &str, by: &[Feature]) -> Vec<(&'static str, bool)> {
 }
 
 #[test]
+fn a_remainder_clears_what_nobody_has_said_of_the_number_it_masks() {
+    for (ty, odd) in [("i8", 7), ("i16", 255)] {
+        let text = format!("func @f(v0: {ty}, v1: {ty}, v2: {ty}, v3: i64) -> i64 export {{\nb0:\n  v4 = iconst.{ty} {odd}\n  v5 = and v1, v4\n  v6 = iconst.{ty} 1\n  v7 = or v5, v6\n  v8 = urem v0, v7\n  v9 = and v2, v8\n  v10 = zext.i64 v9\n  v11 = xor v3, v10\n  ret v11\n}}\n");
+        let kept = is_kept_within(&text, &[]);
+        assert!(!kept.is_empty() && kept.iter().all(|c| c.1), "{ty}: {kept:?}");
+    }
+}
+#[test]
 fn the_smaller_of_two_lengths_keeps_a_copy_within_its_place() {
     let copy = |most: u32| format!("func @f(v0: ptr, v1: i64) -> i64 export {{\n  slot s0 32 align 16\nb0:\n  v2 = iconst.i64 {most}\n  v3 = umin v1, v2\n  v4 = slotaddr s0+16\n  memmove v4, v0, v3 align 1\n  v5 = load.i64 v4 + 0 align 1\n  ret v5\n}}\n");
     let (short, long) = (is_kept_within(&copy(15), &[]), is_kept_within(&copy(63), &[]));
