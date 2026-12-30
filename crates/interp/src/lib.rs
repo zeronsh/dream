@@ -9,6 +9,7 @@ pub mod explore;
 pub mod fast;
 pub mod fuzz;
 pub mod guarded;
+pub mod holders;
 pub mod kernels;
 pub mod lanes;
 pub mod lawful;

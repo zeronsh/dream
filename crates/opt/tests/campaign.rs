@@ -128,6 +128,15 @@ fn generated_reductions_by_lawful_functions_survive_the_optimizer() {
 }
 
 #[test]
+fn addresses_that_a_function_gives_back_out_of_what_it_is_given_survive_the_optimizer() {
+    Campaign::holders(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 3000)).expect_clean(&|c| {
+        check_transform(c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
 fn generated_reductions_by_lawful_functions_use_every_law() {
     let c = Campaign::laws(0, 1500);
     let (mut wide, mut fewer_steps, mut trapped) = (0, 0, 0);

@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate, machine_hashes, machine_knows};
-use crate::{arms, corners, doubles, edges, guarded, kernels, lanes, lawful, rare, rings, scanners, turns};
+use crate::{arms, corners, doubles, edges, guarded, holders, kernels, lanes, lawful, rare, rings, scanners, turns};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::{HostMem, Kind};
 use crate::mutate::mutate;
@@ -437,6 +437,7 @@ pub enum Source {
     Doubles,
     Rare,
     Lanes,
+    Holders,
 }
 
 impl Source {
@@ -530,6 +531,9 @@ impl Campaign {
     pub fn rings(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Rings, ..Campaign::new(first, count) }
     }
+    pub fn holders(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Holders, ..Campaign::new(first, count) }
+    }
     pub fn corners(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Corners, ..Campaign::new(first, count) }
     }
@@ -565,6 +569,7 @@ impl Campaign {
             Source::Edges => edges::generate(seed),
             Source::Laws => lawful::generate(seed),
             Source::Rings => rings::generate(seed),
+            Source::Holders => holders::generate(seed),
             Source::Corners => corners::generate(seed),
             Source::Turns => turns::generate(seed),
             Source::Doubles => doubles::generate(seed),

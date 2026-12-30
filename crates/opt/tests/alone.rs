@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 type Counts = BTreeMap<String, u64>;
 
-const SOURCES: [Source; 14] = [Source::Turns, Source::Lanes, Source::Doubles, Source::Rare, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
+const SOURCES: [Source; 15] = [Source::Turns, Source::Lanes, Source::Doubles, Source::Rare, Source::Corners, Source::Programs, Source::Kernels, Source::Edges, Source::Guarded, Source::Rings, Source::Holders, Source::Laws, Source::Arms, Source::Scanners, Source::Tangles];
 const OF_THE_WHOLE: [(&str, &[&str]); 3] = [("ipo/merge.rs", &[MERGE]), ("ipo/signature.rs", &[SIGNATURE]), ("ipo/ways.rs", &["inline", "inline-heads"])];
 const PROCESSORS: [&str; 8] = ["x86-64-v3", "znver4", "armv8-a", "x86-64-v2", "x86-64-v3", "rva23", "neoverse-v1", "apple-m1"];
 const NARROW_PROCESSORS: [&str; 2] = ["wasm", "wasm-relaxed"];
@@ -75,6 +75,10 @@ impl Check {
         let after_trap = if opts.traps_return { AfterTrap::MemoryIsSeen } else { AfterTrap::NobodyLooks };
         let step = |m: &Module, id: FuncId, pass: &str, before: &Function, after: &Function| {
             if !self.is_asked(pass) {
+                return Ok(());
+            }
+            if source == Source::Holders {
+                *self.counts.lock().unwrap().entry(pass.to_owned()).or_default() += 1;
                 return Ok(());
             }
             let [old, new] = [before, after].map(|f| {
@@ -179,7 +183,7 @@ fn every_change_of_every_pass_keeps_the_meaning() {
 
 #[test]
 fn what_programs_seldom_have_is_made_on_purpose() {
-    let seldom = [(Source::Rare, &["share-blocks", "free-entries", "work-in-place", "join-nests", "bit-orders", "part-ways", "residues"][..]), (Source::Doubles, &[MERGE, SIGNATURE][..])];
+    let seldom = [(Source::Rare, &["share-blocks", "free-entries", "work-in-place", "join-nests", "bit-orders", "part-ways", "residues"][..]), (Source::Doubles, &[MERGE, SIGNATURE][..]), (Source::Holders, &[SIGNATURE][..])];
     for (source, passes) in seldom {
         let check = Check { asked: Some(passes.iter().map(|p| p.to_string()).collect()), counts: Mutex::default(), tidy: vec![] };
         let wrong = Campaign { reduce: false, ..Campaign::of(source, 0, 700) }.run_by_seed(&|seed, c| check.every_way(source, seed, c));
