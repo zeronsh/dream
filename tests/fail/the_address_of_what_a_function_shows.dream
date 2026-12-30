@@ -1,0 +1,155 @@
+@trusted
+
+use std.memory.ready
+use std.intrinsics.{addr_of, size_of, align_of, slice_ptr}
+
+struct Inner { a: usize = 1, b: [usize; 6] = [2; 6] }
+struct Big { first: usize = 0, inner: Inner = Inner {}, all: [usize; 60] = [7; 60] }
+struct Small { a: u32 = 1, b: u32 = 2 }
+
+struct Named { n: usize = 1, name: String }
+
+struct Home {
+    at: ptr<Big>
+    invariant ready(at, 1)
+}
+
+impl Home {
+    fn big(self) -> view Big { self.at.peek() }
+}
+
+@inline
+fn near(at: ptr<Big>) -> view Big
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+@noinline
+fn far(at: ptr<Big>) -> view Big
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+fn any_of<T>(at: ptr<T>) -> view T
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+fn maybe(at: ptr<Big>) -> (view Big)?
+    requires ready(at, 1)
+{
+    Some(at.peek())
+}
+
+fn with_count(at: ptr<Big>) -> (view Big, usize)
+    requires ready(at, 1)
+{
+    (at.peek(), 1)
+}
+
+fn whole<T>(at: ptr<T>) -> usize
+    requires ready(at, 1)
+{
+    addr_of(any_of(at)).address()
+}
+
+fn fields(at: ptr<Big>) -> usize
+    requires ready(at, 1)
+{
+    let a = addr_of(near(at).first).address()
+    let b = addr_of(far(at).first).address()
+    let c = addr_of(near(at).inner.a).address()
+    let d = addr_of(far(at).inner).address()
+    a + b + c + d
+}
+
+fn items(at: ptr<Big>, i: usize) -> usize
+    requires ready(at, 1)
+{
+    let a = addr_of(near(at).all[2]).address()
+    let b = addr_of(far(at).all[i % 60]).address()
+    let c = slice_ptr(near(at).all).address()
+    let d = slice_ptr(far(at).all[1..]).address()
+    a + b + c + d
+}
+
+fn others(at: ptr<Big>, small: ptr<Small>, home: Home) -> usize
+    requires ready(at, 1) && ready(small, 1)
+{
+    let a = addr_of(home.big().first).address()
+    let b = addr_of(any_of(at).first).address()
+    let c = addr_of(any_of(small).b).address()
+    a + b + c
+}
+
+fn choices(at: ptr<Big>) -> usize
+    requires ready(at, 1)
+{
+    var sum = 0usize
+    if maybe(at) is Some(b) { sum += addr_of(b.first).address() }
+    let Some(c) = maybe(at) else { return 0 }
+    sum += addr_of(c.inner.a).address()
+    sum += addr_of((maybe(at) else { return 0 }).first).address()
+    let (d, _) = with_count(at)
+    sum += addr_of(d.first).address()
+    sum += addr_of(with_count(at).0.first).address()
+    match near(at) {
+        Big { inner, .. } => sum += addr_of(inner.a).address()
+    }
+    sum
+}
+
+fn meant(at: ptr<Big>) -> usize
+    requires ready(at, 1)
+{
+    let own = near(at)
+    addr_of(own.first).load()
+}
+
+fn named(at: ptr<Named>) -> view Named
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+struct Holder { big: view Big }
+
+fn held(at: ptr<Big>) -> Holder
+    requires ready(at, 1)
+{
+    Holder { big: at.peek() }
+}
+
+fn kept(at: ptr<Big>) -> usize
+    requires ready(at, 1)
+{
+    let h = held(at)
+    addr_of(h.big.first).address() + addr_of(held(at).big.all[2]).address()
+}
+
+fn owners(at: ptr<Named>) -> usize
+    requires ready(at, 1)
+{
+    let a = addr_of(named(at).n).address()
+    let b = addr_of(named(at).name).address()
+    let c = addr_of(named(at)).address()
+    match named(at) {
+        Named { n: 7, name } => addr_of(name).address()
+        Named { n, .. } => a + b + c + addr_of(n).address()
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let big = Alloc.alloc(size_of<Big>(), align_of<Big>()).cast<Big>()
+    big.store(Big {})
+    let small = Alloc.alloc(size_of<Small>(), align_of<Small>()).cast<Small>()
+    small.store(Small {})
+    let one = Alloc.alloc(size_of<Named>(), align_of<Named>()).cast<Named>()
+    one.store(Named { name: "x".to_string() })
+    Out.println("{owners(one) + kept(big) + fields(big) + items(big, 3) + others(big, small, Home { at: big }) + choices(big) + whole(big) + meant(big)}")
+}

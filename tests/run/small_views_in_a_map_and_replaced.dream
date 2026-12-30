@@ -1,0 +1,46 @@
+use std.mem.{replace, swap}
+
+struct Named { name: String, n: u32 }
+
+fn counted(names: [String]) -> usize
+    needs Alloc
+{
+    var seen: Map<view String, usize> = Map.new()
+    for name in names {
+        let had = seen.get(name) else { 0 }
+        seen.insert(name, had + 1)
+    }
+    var most = 0usize
+    for (_, n) in seen { most = most.max(n) }
+    most * 10 + seen.len
+}
+
+fn by_number(all: [Named]) -> usize
+    needs Alloc
+{
+    var found: Map<u32, view Named> = Map.new()
+    for one in all { found.insert(one.n, one) }
+    var sum = 0usize
+    for one in all {
+        if found.get(one.n) is Some(it) { sum += it.name.len }
+    }
+    found.remove(all[0].n)
+    sum * 10 + found.len
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let names: Vec<String> = ["one".to_string(), "three".to_string(), "one".to_string()]
+    let all: Vec<Named> = [
+        Named { name: "four".to_string(), n: 4 },
+        Named { name: "eleven".to_string(), n: 11 }
+    ]
+    var here: view String = names[0]
+    let before = replace(mut here, names[1])
+    var other: view String = names[2]
+    swap(mut here, mut other)
+    var whole: view Named = all[0]
+    let first = replace(mut whole, all[1])
+    Out.println("{counted(names)} {by_number(all)} {before} {here} {other} {first.name} {whole.name}")
+}

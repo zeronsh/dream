@@ -65,7 +65,8 @@ fn main()
     let g = Heavy { c: [2; 9], d: [] }
     Out.println("{check(Own { v: Heavy { c: [1; 9], d: [1, 2] } }, g):?}")
     let small = 7u8
-    Out.println("{addr_of(same(small)).load()}")
+    let own = same(small)
+    Out.println("{addr_of(own).load()}")
     let owned: Kept<Heavy> = Kept { all: [Heavy { c: [3; 9], d: [] }, Heavy { c: [4; 9], d: [1] }] }
     Out.println("{owned.near(1)} {owned.next(0)}")
     Out.println("{sum(h)} {sum(g)} {sum(owned.at(1))}")

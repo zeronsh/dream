@@ -1,0 +1,119 @@
+@trusted
+
+use std.alloc.Heap
+use std.memory.ready
+use std.intrinsics.{addr_of, addr_of_mut, align_of, size_of, slice_ptr}
+
+struct Inner { a: usize = 1, b: [usize; 6] = [2; 6] }
+struct Plain { first: usize = 0, inner: Inner = Inner {}, all: [usize; 60] = [7; 60] }
+struct Owned { first: usize = 0, inner: Inner = Inner {}, all: [usize; 60] = [7; 60], name: String }
+
+struct Named { name: String, n: usize = 1 }
+
+struct Home {
+    at: ptr<Owned>
+    invariant ready(at, 1)
+}
+
+impl Home {
+    fn shown(self) -> view Owned { self.at.peek() }
+}
+
+@inline
+fn near(at: ptr<Owned>) -> view Owned
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+@noinline
+fn far(at: ptr<Owned>) -> view Owned
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+struct Kept { before: usize = 0, plain: Plain = Plain {} }
+
+impl Kept {
+    @inline
+    fn near(mut self) -> mut Plain { self.plain }
+
+    @noinline
+    fn far(mut self) -> mut Plain { self.plain }
+}
+
+fn any_of<T>(at: ptr<T>) -> view T
+    requires ready(at, 1)
+{
+    at.peek()
+}
+
+@noinline
+fn of_owned(at: ptr<Owned>, home: Home, i: usize) -> [usize; 14]
+    requires ready(at, 1)
+{
+    let from = at.address()
+    [
+        addr_of(near(at).first).address() -% from,
+        addr_of(far(at).first).address() -% from,
+        addr_of(near(at).inner.a).address() -% from,
+        addr_of(far(at).inner).address() -% from,
+        addr_of(near(at).all[2]).address() -% from,
+        addr_of(far(at).all[2]).address() -% from,
+        addr_of(near(at).all[i % 60]).address() -% from,
+        addr_of(far(at).all[i % 60]).address() -% from,
+        slice_ptr(near(at).all).address() -% from,
+        slice_ptr(far(at).all[1..]).address() -% from,
+        addr_of(home.shown().inner.a).address() -% from,
+        addr_of(any_of(at).all[i % 60]).address() -% from,
+        addr_of(far(at).name).address() -% addr_of(at.peek().name).address(),
+        addr_of(near(at).name).address() -% addr_of(at.peek().name).address(),
+    ]
+}
+
+@noinline
+fn of_plain(mut kept: Kept, i: usize) -> [usize; 8] {
+    let from = addr_of(kept.plain).address()
+    [
+        addr_of(kept.plain.inner.a).address() -% from,
+        addr_of(kept.plain.all[i % 60]).address() -% from,
+        addr_of_mut(mut kept.near().first).address() -% from,
+        addr_of_mut(mut kept.far().inner.a).address() -% from,
+        addr_of_mut(mut kept.near().all[2]).address() -% from,
+        addr_of_mut(mut kept.far().all[i % 60]).address() -% from,
+        addr_of(kept.far().inner.a).address() -% from,
+        addr_of(kept.near()).address() -% from,
+    ]
+}
+
+fn of_named(at: ptr<Named>) -> [usize; 2]
+    requires ready(at, 1)
+{
+    let from = at.address()
+    [
+        addr_of(at.peek()).address() -% from,
+        addr_of(at.peek().n).address() -% from -% addr_of(at.peek().name).address() +% from
+    ]
+}
+
+fn in_words<const N: usize>(all: [usize; N]) -> [usize; N] {
+    var out = all
+    for mut one in mut out { one = one / size_of<usize>() }
+    out
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let owned = Alloc.alloc(size_of<Owned>(), align_of<Owned>()).cast<Owned>()
+    owned.store(Owned { name: "a name of its own".to_string() })
+    let from = (addr_of(owned.peek().first).address() - owned.address()) / size_of<usize>()
+    Out.println("{in_words(of_owned(owned, Home { at: owned }, 3)):?} {from}")
+    let named = Alloc.alloc(size_of<Named>(), align_of<Named>()).cast<Named>()
+    named.store(Named { name: "x".to_string() })
+    Out.println("{in_words(of_named(named)):?}")
+    var kept = Kept {}
+    Out.println("{in_words(of_plain(mut kept, 3)):?}")
+}

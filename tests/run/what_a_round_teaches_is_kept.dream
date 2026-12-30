@@ -4,7 +4,7 @@ use std.intrinsics.{addr_of, slice_ptr}
 use std.memory.Passes
 
 @sealed
-pub struct Shard { spare: Vec<u8>, home: ptr<u8> }
+pub struct Shard { spare: Vec<u8>, home: ptr<u8>, room: [usize; 1] = [0] }
 
 @sealed
 pub struct Turn<A: Owned> { shard: usize, actor: Passes<A> = Passes {} }
