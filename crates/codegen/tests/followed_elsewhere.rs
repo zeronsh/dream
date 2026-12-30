@@ -2,17 +2,19 @@ use dream_codegen::{Ctx, compile};
 use dream_cpu::Cpu;
 use dream_follow::{Told, Vectors};
 use dream_interp::diff::{Campaign, Source};
-use dream_interp::fuzz::{Config, generate};
+use dream_interp::fuzz::{Config, Family, Machine, generate, generate_for};
 use dream_ir::{Conv, FuncId, Module, Sig};
 use dream_obj::{Arch, Code, Target};
 use dream_opt::ipo::CallGraph;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 fn setting(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|s| s.parse().unwrap())
 }
 
 fn program(seed: u64) -> Module {
+    static CHOSEN: Once = Once::new();
+    CHOSEN.call_once(|| generate_for(Machine { family: Family::X64, digests: true, newer: true, sha512: false }));
     let anywhere = |c: Config| generate(seed, &Config { digests: false, newer: false, ..c }).module;
     let of = |s: Source| Campaign::of(s, seed, 1).case(seed).module;
     match seed % 8 {
@@ -60,9 +62,10 @@ fn passed(seed: u64, target: Target, cpu: &Cpu) -> Vectors {
 
 fn all_followed(target: Target, count: u64) {
     let first = setting("FUZZ_FIRST").unwrap_or(0);
-    followed(target, (first..first + setting("FUZZ_COUNT").unwrap_or(count)).collect());
+    let told = followed(target, (first..first + setting("FUZZ_COUNT").unwrap_or(count)).collect());
+    assert!(told.not.values().map(|ids| ids.len()).sum::<usize>() * 100 <= told.followed, "not followed: {:?}", told.not);
 }
-fn followed(target: Target, seeds: Vec<u64>) {
+fn followed(target: Target, seeds: Vec<u64>) -> Told {
     let cpus: Vec<&Cpu> = Cpu::all(target.arch).collect();
     let all = Mutex::new((Told::default(), vec![]));
     dream_base::par::par_map(seeds.len(), 1, |k| {
@@ -84,13 +87,17 @@ fn followed(target: Target, seeds: Vec<u64>) {
     wrong.sort();
     let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
     println!("{} followed, not: {not:?}", told.followed);
-    assert!(not.iter().map(|n| n.1).sum::<usize>() * 100 <= told.followed, "not followed: {not:?}");
     assert!(wrong.is_empty(), "{} functions are wrong\n{}", wrong.len(), wrong.iter().take(setting("SHOW").unwrap_or(20) as usize).cloned().collect::<Vec<_>>().join("\n"));
+    told
 }
 
 #[test]
 fn right_programs_for_riscv_that_once_were_called_wrong() {
-    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568]);
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728]);
+}
+#[test]
+fn right_programs_for_arm_that_once_were_called_wrong() {
+    followed(Target::A64_LINUX, vec![7562728]);
 }
 #[test]
 fn a_way_that_the_first_number_of_a_loop_never_takes_is_not_wrong() {

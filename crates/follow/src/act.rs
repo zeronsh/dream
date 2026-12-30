@@ -71,9 +71,8 @@ pub enum Callee {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Only {
-    pub a: u8,
-    pub b: u8,
-    pub is: fn(i64, i64) -> bool,
+    pub of: Option<(u8, u8)>,
+    pub is: fn(i64) -> bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

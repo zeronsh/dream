@@ -739,24 +739,24 @@ fn if_carry(c: Cond) -> Option<(u8, bool)> {
 }
 
 fn only(c: Cond) -> Option<Only> {
-    let is: fn(i64, i64) -> bool = match c {
-        Cond::E => |f, _| f & EQUAL != 0,
-        Cond::Ne => |f, _| f & EQUAL == 0,
-        Cond::B => |f, _| f & BELOW != 0,
-        Cond::Ae => |f, _| f & BELOW == 0,
-        Cond::Be => |f, _| f & (BELOW | EQUAL) != 0,
-        Cond::A => |f, _| f & (BELOW | EQUAL) == 0,
-        Cond::S => |f, _| f & NEGATIVE != 0,
-        Cond::Ns => |f, _| f & NEGATIVE == 0,
-        Cond::O => |f, _| f & TOO_FAR != 0,
-        Cond::No => |f, _| f & TOO_FAR == 0,
-        Cond::L => |f, _| is_less(f),
-        Cond::Ge => |f, _| !is_less(f),
-        Cond::Le => |f, _| f & EQUAL != 0 || is_less(f),
-        Cond::G => |f, _| f & EQUAL == 0 && !is_less(f),
+    let is: fn(i64) -> bool = match c {
+        Cond::E => |f| f & EQUAL != 0,
+        Cond::Ne => |f| f & EQUAL == 0,
+        Cond::B => |f| f & BELOW != 0,
+        Cond::Ae => |f| f & BELOW == 0,
+        Cond::Be => |f| f & (BELOW | EQUAL) != 0,
+        Cond::A => |f| f & (BELOW | EQUAL) == 0,
+        Cond::S => |f| f & NEGATIVE != 0,
+        Cond::Ns => |f| f & NEGATIVE == 0,
+        Cond::O => |f| f & TOO_FAR != 0,
+        Cond::No => |f| f & TOO_FAR == 0,
+        Cond::L => |f| is_less(f),
+        Cond::Ge => |f| !is_less(f),
+        Cond::Le => |f| f & EQUAL != 0 || is_less(f),
+        Cond::G => |f| f & EQUAL == 0 && !is_less(f),
         _ => return None,
     };
-    Some(Only { a: FLAGS, b: FLAGS, is })
+    Some(Only { of: None, is })
 }
 
 impl Arch for X64 {
@@ -853,14 +853,14 @@ impl Arch for X64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bits::{Bits, compared};
+    use crate::bits::{Bits, compared, decided};
 
     #[test]
     fn a_jump_after_two_known_numbers_goes_where_the_numbers_say() {
         let numbers = [0, 1, 2, 7, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 1 << 32, i64::MAX as u64, 1 << 63, !1, !0];
         for bits in [32, 64] {
             for (a, b) in numbers.iter().flat_map(|a| numbers.map(|b| (*a, b))) {
-                let flags = compared(Bits::of(a), Bits::of(b), bits, false).unwrap();
+                let flags = compared(Bits::of(a), Bits::of(b), bits, false);
                 let (a, b) = (a & mask(bits), b & mask(bits));
                 let signed = |x: u64| (x << (64 - bits)) as i64 >> (64 - bits);
                 let (x, y) = (signed(a), signed(b));
@@ -882,7 +882,7 @@ mod tests {
                     (Cond::Le, x <= y),
                     (Cond::G, x > y),
                 ] {
-                    assert_eq!((only(c).unwrap().is)(flags, flags), goes, "{a:#x} {b:#x} {bits} {c:?}");
+                    assert_eq!(decided(flags, only(c).unwrap().is), Some(goes), "{a:#x} {b:#x} {bits} {c:?}");
                 }
             }
         }

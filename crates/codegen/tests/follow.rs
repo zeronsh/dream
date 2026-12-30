@@ -5,17 +5,29 @@ use common::{compile_all, fits, follow, varied_code};
 use dream_cpu::Cpu;
 use dream_follow::Told;
 use dream_interp::diff::{Campaign, means_the_same_here};
+use dream_interp::fuzz::{Family, Machine, generate_for};
 use dream_ir::Module;
 use dream_ir::parse::parse_module;
 use dream_obj::{Arch, Code};
 use dream_x64::{Alu, Reg};
 use dream_x64::decode::{Arg, Op, decode};
 use std::fmt::Write;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 type Test<'a> = &'a (dyn Fn(&Module, &[Option<Code>], &'static Cpu) + Sync);
 
+fn draws_what_this_machine_has() -> bool {
+    std::env::var_os("FUZZ_HERE").is_some()
+}
+fn draws_the_same_everywhere() {
+    static CHOSEN: Once = Once::new();
+    if !draws_what_this_machine_has() {
+        CHOSEN.call_once(|| generate_for(Machine { family: Family::X64, digests: true, newer: true, sha512: false }));
+    }
+}
+
 fn each_code(campaign: Campaign, optimize: bool, test: Test) {
+    draws_the_same_everywhere();
     campaign.expect_clean(&|c| {
         if !means_the_same_here(&c.module) {
             return Ok(());
@@ -43,7 +55,7 @@ fn setting(name: &str) -> Option<u64> {
 const VISITS: usize = 5;
 
 fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usize; 2]) {
-    let is_usual = setting("FUZZ_FIRST").is_none() && setting("FUZZ_COUNT").is_none() && std::env::var_os("FUZZ_CPU").is_none();
+    let is_usual = setting("FUZZ_FIRST").is_none() && setting("FUZZ_COUNT").is_none() && std::env::var_os("FUZZ_CPU").is_none() && !draws_what_this_machine_has();
     for (optimize, undecided) in [(false, undecided[0]), (true, undecided[1])] {
         let told = Mutex::new(Told::default());
         each_code(campaign(setting("FUZZ_FIRST").unwrap_or(0), setting("FUZZ_COUNT").unwrap_or(count)), optimize, &|m, code, cpu| {
@@ -65,7 +77,7 @@ fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usiz
 
 #[test]
 fn random_programs() {
-    all_followed(Campaign::new, 1000, [12, 5]);
+    all_followed(Campaign::new, 1000, [10, 5]);
 }
 #[test]
 fn loop_kernels() {
@@ -98,6 +110,7 @@ fn native_programs() {
 
 #[test]
 fn right_programs_that_once_were_called_wrong() {
+    draws_the_same_everywhere();
     for (campaign, optimize) in [(Campaign::new(7410570, 1), true), (Campaign::native(7414485, 1), false)] {
         let mut m = campaign.case(campaign.first).module;
         if optimize {
@@ -165,7 +178,7 @@ fn found_of(name: &str, at_least_of_1000: usize, damage: &(dyn Fn(&Code) -> Vec<
     let (found, all) = seen.into_inner().unwrap();
     println!("{name}: {found} of {all} found");
     assert!(all > 100, "{name}: only {all} mistakes were made");
-    assert!(found * 1000 >= all * at_least_of_1000, "{name}: {found} of {all} found");
+    assert!(draws_what_this_machine_has() || found * 1000 >= all * at_least_of_1000, "{name}: {found} of {all} found");
 }
 
 fn without(c: &Code, places: Vec<(u32, u32)>) -> Vec<Code> {

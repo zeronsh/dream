@@ -260,16 +260,52 @@ pub const BELOW: i64 = 8;
 pub fn is_less(flags: i64) -> bool {
     (flags & NEGATIVE != 0) != (flags & TOO_FAR != 0)
 }
-pub fn compared(a: Bits, b: Bits, bits: u32, by_and: bool) -> Option<i64> {
-    let m = mask(bits);
-    if (a.zero | a.one) & (b.zero | b.one) & m != m {
-        return None;
+pub const UNKNOWN: i64 = 0xf0;
+pub const EQUAL_ONLY: i64 = EQUAL;
+
+pub fn decided(flags: i64, is: fn(i64) -> bool) -> Option<bool> {
+    let unknown = flags >> 4;
+    let mut all = (0..16).filter(|f| f & !unknown == flags & 0xf).map(is);
+    let first = all.next()?;
+    all.all(|x| x == first).then_some(first)
+}
+pub fn compared(a: Bits, b: Bits, bits: u32, by_and: bool) -> i64 {
+    let (m, top) = (mask(bits), 1 << (bits - 1));
+    let mut flags = UNKNOWN;
+    let mut know = |flag: i64, is: bool| flags = flags & !(flag << 4) | if is { flag } else { 0 };
+    if by_and {
+        let (zero, one) = ((a.zero | b.zero) & m, a.one & b.one & m);
+        know(TOO_FAR, false);
+        know(BELOW, false);
+        if zero == m || one != 0 {
+            know(EQUAL, one == 0);
+        }
+        if (zero | one) & top != 0 {
+            know(NEGATIVE, one & top != 0);
+        }
+        return flags;
     }
-    let (x, y) = (a.one & m, b.one & m);
-    let r = if by_and { x & y } else { x.wrapping_sub(y) & m };
-    let is_negative = |x: u64| x >> (bits - 1) & 1 != 0;
-    let is_too_far = !by_and && is_negative((x ^ y) & (x ^ r));
-    Some([(r == 0, EQUAL), (is_negative(r), NEGATIVE), (is_too_far, TOO_FAR), (!by_and && x < y, BELOW)].iter().filter(|f| f.0).map(|f| f.1).sum())
+    let least = |x: Bits| x.one & m;
+    let most = |x: Bits| !x.zero & m;
+    let is_exact = least(a) == most(a) && least(b) == most(b);
+    let below = if most(a) < least(b) { Some(true) } else if least(a) >= most(b) { Some(false) } else { None };
+    if is_exact && least(a) == least(b) {
+        know(EQUAL, true);
+    } else if (a.one & b.zero | a.zero & b.one) & m != 0 || below == Some(true) || least(a) > most(b) {
+        know(EQUAL, false);
+    }
+    if let Some(is) = below {
+        know(BELOW, is);
+    }
+    if is_exact {
+        let r = least(a).wrapping_sub(least(b));
+        know(NEGATIVE, r & top != 0);
+        know(TOO_FAR, (least(a) ^ least(b)) & (least(a) ^ r) & top != 0);
+    } else if let Some(is) = below.filter(|_| (a.zero & b.zero | a.one & b.one) & top != 0) {
+        know(NEGATIVE, is);
+        know(TOO_FAR, false);
+    }
+    flags
 }
 
 fn amount(by: Bits, bits: u32) -> bool {
@@ -330,5 +366,29 @@ pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) ->
         After::Keeps(old) => {
             r.over(all(Of::Reg(old)), mask(bits))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_known_of_a_comparison_holds_for_every_number_it_is_known_of() {
+        let some = |k: u64| Bits { zero: k >> 4 & !(k & 15) & 15 | !15, one: k & 15 & !(k >> 4), ..Bits::ALL };
+        let is_one_of = |n: u64, b: Bits| n & b.zero == 0 && !n & b.one == 0;
+        let mut said = 0;
+        for (a, b) in (0..256).flat_map(|a| (0..256).map(move |b| (some(a), some(b)))) {
+            for by_and in [false, true] {
+                let flags = compared(a, b, 4, by_and);
+                said += (flags != UNKNOWN) as u32;
+                for (x, y) in (0..16).filter(|x| is_one_of(*x, a)).flat_map(|x| (0..16).filter(|y| is_one_of(*y, b)).map(move |y| (x, y))) {
+                    let exact = compared(Bits::of(x), Bits::of(y), 4, by_and);
+                    assert_eq!(exact >> 4, 0);
+                    assert_eq!((exact ^ flags) & 15 & !(flags >> 4), 0, "{a:?} {b:?} {x} {y} {by_and}");
+                }
+            }
+        }
+        assert!(said > 80_000, "{said}");
     }
 }

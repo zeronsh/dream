@@ -15,24 +15,24 @@ const V: u8 = 32;
 const NOBODYS: u128 = 1 << 16 | 1 << 17 | 1 << LR | 1 << (V + 31);
 
 fn only(c: Cond) -> Option<Only> {
-    let is: fn(i64, i64) -> bool = match c {
-        Cond::Eq => |f, _| f & EQUAL != 0,
-        Cond::Ne => |f, _| f & EQUAL == 0,
-        Cond::Lo => |f, _| f & BELOW != 0,
-        Cond::Hs => |f, _| f & BELOW == 0,
-        Cond::Ls => |f, _| f & (BELOW | EQUAL) != 0,
-        Cond::Hi => |f, _| f & (BELOW | EQUAL) == 0,
-        Cond::Mi => |f, _| f & NEGATIVE != 0,
-        Cond::Pl => |f, _| f & NEGATIVE == 0,
-        Cond::Vs => |f, _| f & TOO_FAR != 0,
-        Cond::Vc => |f, _| f & TOO_FAR == 0,
-        Cond::Lt => |f, _| is_less(f),
-        Cond::Ge => |f, _| !is_less(f),
-        Cond::Le => |f, _| f & EQUAL != 0 || is_less(f),
-        Cond::Gt => |f, _| f & EQUAL == 0 && !is_less(f),
+    let is: fn(i64) -> bool = match c {
+        Cond::Eq => |f| f & EQUAL != 0,
+        Cond::Ne => |f| f & EQUAL == 0,
+        Cond::Lo => |f| f & BELOW != 0,
+        Cond::Hs => |f| f & BELOW == 0,
+        Cond::Ls => |f| f & (BELOW | EQUAL) != 0,
+        Cond::Hi => |f| f & (BELOW | EQUAL) == 0,
+        Cond::Mi => |f| f & NEGATIVE != 0,
+        Cond::Pl => |f| f & NEGATIVE == 0,
+        Cond::Vs => |f| f & TOO_FAR != 0,
+        Cond::Vc => |f| f & TOO_FAR == 0,
+        Cond::Lt => |f| is_less(f),
+        Cond::Ge => |f| !is_less(f),
+        Cond::Le => |f| f & EQUAL != 0 || is_less(f),
+        Cond::Gt => |f| f & EQUAL == 0 && !is_less(f),
         _ => return None,
     };
-    Some(Only { a: FLAGS, b: FLAGS, is })
+    Some(Only { of: None, is })
 }
 
 pub struct A64;
@@ -614,14 +614,14 @@ fn place(p: abi::Place) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bits::{Bits, compared};
+    use crate::bits::{Bits, compared, decided};
 
     #[test]
     fn a_jump_after_two_known_numbers_goes_where_the_numbers_say() {
         let numbers = [0, 1, 2, 7, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 1 << 32, i64::MAX as u64, 1 << 63, !1, !0];
         for bits in [32, 64] {
             for (a, b) in numbers.iter().flat_map(|a| numbers.map(|b| (*a, b))) {
-                let flags = compared(Bits::of(a), Bits::of(b), bits, false).unwrap();
+                let flags = compared(Bits::of(a), Bits::of(b), bits, false);
                 let (a, b) = (a & mask(bits), b & mask(bits));
                 let signed = |x: u64| (x << (64 - bits)) as i64 >> (64 - bits);
                 let (x, y) = (signed(a), signed(b));
@@ -643,7 +643,7 @@ mod tests {
                     (Cond::Le, x <= y),
                     (Cond::Gt, x > y),
                 ] {
-                    assert_eq!((only(c).unwrap().is)(flags, flags), goes, "{a:#x} {b:#x} {bits} {c:?}");
+                    assert_eq!(decided(flags, only(c).unwrap().is), Some(goes), "{a:#x} {b:#x} {bits} {c:?}");
                 }
             }
         }

@@ -1,5 +1,5 @@
 use crate::act::{Act, CARRY, Calc, Callee, Cell, Do, FLAGS, Goes, Only, LANES_OF, Spot};
-use crate::bits::{ADDRESS, After, Bits, COMPARES, How, In, Of, Turn, Wide, mask};
+use crate::bits::{ADDRESS, After, BELOW, Bits, COMPARES, EQUAL, How, In, Of, Turn, Wide, is_less, mask};
 use crate::whole::{Arch, Relocs, table};
 use dream_ir::{Conv, FuncDecl, Param, Sym, Type};
 use dream_obj::{Code, Os, RelocKind, RelocTarget};
@@ -477,16 +477,16 @@ impl Arch for Rv64 {
                     "bne" if t == ZERO => Some((s, true)),
                     _ => None,
                 };
-                let is: fn(i64, i64) -> bool = match form.name {
-                    "beq" => |a, b| a == b,
-                    "bne" => |a, b| a != b,
-                    "blt" => |a, b| a < b,
-                    "bge" => |a, b| a >= b,
-                    "bltu" => |a, b| (a as u64) < b as u64,
-                    "bgeu" => |a, b| a as u64 >= b as u64,
+                let is: fn(i64) -> bool = match form.name {
+                    "beq" => |f| f & EQUAL != 0,
+                    "bne" => |f| f & EQUAL == 0,
+                    "blt" => |f| is_less(f),
+                    "bge" => |f| !is_less(f),
+                    "bltu" => |f| f & BELOW != 0,
+                    "bgeu" => |f| f & BELOW == 0,
                     _ => return Err("a comparison nobody here knows".into()),
                 };
-                act(out.0, Goes::Either { to: to.unwrap(), when, only: Some(Only { a: s, b: t, is }) })
+                act(out.0, Goes::Either { to: to.unwrap(), when, only: Some(Only { of: Some((s, t)), is }) })
             }
             _ => act(does(w, form.name, form.args), Goes::On),
         }

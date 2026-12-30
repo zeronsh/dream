@@ -1,14 +1,13 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 use crate::places::{At, Packed, Places};
-use crate::bits::{Bits, FLAGS_AT, In, Of, Wide, compared, made, mask};
-use dream_base::{FxHashMap, FxHashSet, par::par_map};
+use crate::bits::{Bits, EQUAL_ONLY, FLAGS_AT, In, Of, UNKNOWN, Wide, compared, decided, made, mask};
+use dream_base::{BitSet, FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
 use dream_ir::{Callee as Called, FuncId};
 use dream_obj::{Code, Os, Reloc, RelocKind, RelocTarget};
 use dream_x64::abi::Place;
 use std::cell::RefCell;
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
 use std::rc::Rc;
 
@@ -190,12 +189,63 @@ impl Lanes {
     }
 }
 
+struct Registers<T> {
+    held: Vec<T>,
+    touched: u128,
+}
+impl<T: Copy + PartialEq> Registers<T> {
+    fn new(held: Vec<T>) -> Registers<T> {
+        Registers { held, touched: 0 }
+    }
+    fn all(&mut self) -> impl Iterator<Item = &mut T> {
+        self.touched = !0;
+        self.held.iter_mut()
+    }
+    fn touched(&self) -> impl Iterator<Item = usize> + use<T> {
+        let all = self.held.len();
+        regs(self.touched).map(|r| r as usize).take_while(move |r| *r < all)
+    }
+    fn meet(&mut self, o: &Registers<T>, both: impl Fn(T, T) -> T) -> bool {
+        self.touched |= o.touched;
+        let mut changed = false;
+        for r in self.touched() {
+            let (a, b) = (self.held[r], o.held[r]);
+            if a != b {
+                self.held[r] = both(a, b);
+                changed |= self.held[r] != a;
+            }
+        }
+        changed
+    }
+}
+impl<T: Clone> Clone for Registers<T> {
+    fn clone(&self) -> Registers<T> {
+        Registers { held: self.held.clone(), touched: self.touched }
+    }
+    fn clone_from(&mut self, o: &Registers<T>) {
+        self.held.clone_from(&o.held);
+        self.touched = o.touched;
+    }
+}
+impl<T> Index<usize> for Registers<T> {
+    type Output = T;
+    fn index(&self, r: usize) -> &T {
+        &self.held[r]
+    }
+}
+impl<T> IndexMut<usize> for Registers<T> {
+    fn index_mut(&mut self, r: usize) -> &mut T {
+        self.touched |= 1 << r;
+        &mut self.held[r]
+    }
+}
+
 #[derive(Clone)]
-struct Known(Vec<Bits>);
+struct Known(Registers<Bits>);
 
 impl Known {
     fn at(&self, r: u8) -> usize {
-        if r == FLAGS_AT { self.0.len() - 1 } else { r as usize }
+        if r == FLAGS_AT { self.0.held.len() - 1 } else { r as usize }
     }
 }
 impl Index<u8> for Known {
@@ -217,10 +267,9 @@ struct Acts {
 }
 
 impl Acts {
-    fn new(bytes: usize, found: BTreeMap<u32, Act>) -> Acts {
-        let mut at = vec![u32::MAX; bytes];
-        found.keys().enumerate().for_each(|(k, a)| at[*a as usize] = k as u32);
-        Acts { at, all: found.into_values().collect() }
+    fn insert(&mut self, act: Act) {
+        self.at[act.at as usize] = self.all.len() as u32;
+        self.all.push(act);
     }
     fn get(&self, at: u32) -> Option<&Act> {
         self.all.get(*self.at.get(at as usize)? as usize)
@@ -228,13 +277,14 @@ impl Acts {
 }
 
 struct State {
-    regs: Vec<Holds>,
+    regs: Registers<Holds>,
     flags: Holds,
     carry: Holds,
     cells: Places<Holds>,
     bits: Known,
     parts: Places<Bits>,
     lanes: Lanes,
+    is_never: bool,
 }
 
 impl Clone for State {
@@ -246,7 +296,7 @@ impl Clone for State {
         self.cells.clone_from(&o.cells);
         self.bits.0.clone_from(&o.bits.0);
         self.parts.clone_from(&o.parts);
-        (self.flags, self.carry, self.lanes) = (o.flags, o.carry, o.lanes);
+        (self.flags, self.carry, self.lanes, self.is_never) = (o.flags, o.carry, o.lanes, o.is_never);
     }
 }
 
@@ -301,12 +351,11 @@ struct One<'a, A: Arch> {
     never: FxHashSet<(u32, bool)>,
     put_away: std::cell::Cell<Option<(Cell, Holds)>>,
     acts: Rc<Acts>,
-    starts: BTreeSet<u32>,
+    starts: BitSet,
     helps: bool,
     may_stray: bool,
     rooms: RefCell<FxHashMap<u32, i64>>,
-    turns: Rc<FxHashMap<u32, u32>>,
-    joins: Rc<FxHashSet<u32>>,
+    turns: Rc<Turns>,
     visits: usize,
     arch: std::marker::PhantomData<A>,
 }
@@ -349,7 +398,7 @@ pub fn follow<A: Arch>(w: &Whole, id: FuncId, work: &mut (usize, usize)) -> Resu
             }
             r => r,
         };
-        *work = (o.starts.len(), o.visits);
+        *work = (o.turns.places.len(), o.visits);
         done
     });
     done.map_err(|e| match e {
@@ -358,59 +407,109 @@ pub fn follow<A: Arch>(w: &Whole, id: FuncId, work: &mut (usize, usize)) -> Resu
     })
 }
 
-fn turns<A: Arch>(code: &Code, acts: &BTreeMap<u32, Act>, starts: &BTreeSet<u32>) -> (FxHashMap<u32, u32>, FxHashSet<u32>) {
-    let (mut reached, mut joins) = (FxHashSet::default(), FxHashSet::default());
-    let mut goes_on = |start: u32| {
-        let mut all = vec![];
-        let mut at = start;
-        while let Some(a) = acts.get(&at) {
-            for d in &a.does {
-                if let Do::Place { at, .. } = d {
-                    all.extend(A::table_at(code, *at));
+struct Turns {
+    of: Vec<u32>,
+    places: Vec<u32>,
+    joins: BitSet,
+}
+impl Turns {
+    fn new<A: Arch>(code: &Code, acts: &Acts, starts: &BitSet) -> Turns {
+        let bytes = code.bytes.len();
+        let (mut reached, mut joins) = (BitSet::new(bytes), BitSet::new(bytes));
+        let mut left_to_go: Vec<u32> = vec![];
+        let mut goes_on = |start: u32, all: &mut Vec<u32>| {
+            let first = all.len();
+            let mut at = start;
+            while let Some(a) = acts.get(at) {
+                for d in &a.does {
+                    if let Do::Place { at, .. } = d {
+                        all.extend(A::table_at(code, *at));
+                    }
+                }
+                match &a.goes {
+                    Goes::To(to) | Goes::Resume(to) => all.push(*to),
+                    Goes::Either { to, .. } => all.extend([*to, a.end()]),
+                    Goes::Table(to) => all.extend(to),
+                    _ => {}
+                }
+                if matches!(a.goes, Goes::To(_) | Goes::Either { .. } | Goes::Table(_) | Goes::Through(_) | Goes::Leave(_) | Goes::Return | Goes::End) {
+                    break;
+                }
+                at = a.end();
+                if starts.contains(at as usize) {
+                    all.push(at);
+                    break;
                 }
             }
-            match &a.goes {
-                Goes::To(to) | Goes::Resume(to) => all.push(*to),
-                Goes::Either { to, .. } => all.extend([*to, a.end()]),
-                Goes::Table(to) => all.extend(to),
-                _ => {}
-            }
-            if matches!(a.goes, Goes::To(_) | Goes::Either { .. } | Goes::Table(_) | Goes::Through(_) | Goes::Leave(_) | Goes::Return | Goes::End) {
-                break;
-            }
-            at = a.end();
-            if starts.contains(&at) {
-                all.push(at);
-                break;
-            }
-        }
-        joins.extend(all.iter().copied().filter(|to| !reached.insert(*to)));
-        all
-    };
-    let mut done = FxHashMap::default();
-    let mut left = starts.len() as u32;
-    for first in starts {
-        if done.contains_key(first) {
-            continue;
-        }
-        done.insert(*first, 0);
-        let mut way = vec![(*first, goes_on(*first))];
-        while let Some((at, next)) = way.last_mut() {
-            match next.pop() {
-                Some(to) if starts.contains(&to) && !done.contains_key(&to) => {
-                    done.insert(to, 0);
-                    way.push((to, goes_on(to)));
+            for to in &all[first..] {
+                if !reached.insert(*to as usize) {
+                    joins.insert(*to as usize);
                 }
-                Some(_) => {}
-                None => {
-                    done.insert(*at, left);
-                    left -= 1;
+            }
+            first
+        };
+        let mut done = BitSet::new(bytes);
+        let mut last_first = vec![];
+        for first in starts.iter() {
+            if !done.insert(first) {
+                continue;
+            }
+            let mut way = vec![(first as u32, goes_on(first as u32, &mut left_to_go))];
+            while let Some((at, from)) = way.last() {
+                if left_to_go.len() == *from {
+                    last_first.push(*at);
                     way.pop();
+                } else {
+                    let to = left_to_go.pop().unwrap();
+                    if starts.contains(to as usize) && done.insert(to as usize) {
+                        way.push((to, goes_on(to, &mut left_to_go)));
+                    }
                 }
             }
         }
+        last_first.reverse();
+        let mut of = vec![0; bytes];
+        last_first.iter().enumerate().for_each(|(turn, at)| of[*at as usize] = turn as u32);
+        Turns { of, places: last_first, joins }
     }
-    (done, joins)
+}
+
+struct Waiting {
+    words: Vec<u64>,
+    lowest: usize,
+    highest: usize,
+    count: usize,
+}
+impl Waiting {
+    fn new(all: usize) -> Waiting {
+        Waiting { words: vec![0; all.div_ceil(64)], lowest: usize::MAX, highest: 0, count: 0 }
+    }
+    fn insert(&mut self, turn: u32) {
+        let (word, bit) = (turn as usize / 64, 1 << (turn % 64));
+        self.count += (self.words[word] & bit == 0) as usize;
+        self.words[word] |= bit;
+        (self.lowest, self.highest) = (self.lowest.min(word), self.highest.max(word));
+    }
+    fn pop(&mut self, last: bool) -> Option<u32> {
+        if self.count == 0 {
+            (self.lowest, self.highest) = (usize::MAX, 0);
+            return None;
+        }
+        let (word, bit) = if last {
+            while self.words[self.highest] == 0 {
+                self.highest -= 1;
+            }
+            (self.highest, 63 - self.words[self.highest].leading_zeros())
+        } else {
+            while self.words[self.lowest] == 0 {
+                self.lowest += 1;
+            }
+            (self.lowest, self.words[self.lowest].trailing_zeros())
+        };
+        self.words[word] &= !(1 << bit);
+        self.count -= 1;
+        Some(word as u32 * 64 + bit)
+    }
 }
 fn may_leave_a_slot(m: &Module, id: FuncId, code: &Code) -> bool {
     let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return code.slots.iter().any(|s| s.is_some()) };
@@ -464,11 +563,12 @@ impl<'a, A: Arch> One<'a, A> {
         }
         let body = w.m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref());
         let relocs = Relocs::of(code);
-        let mut acts = BTreeMap::new();
-        let mut starts = BTreeSet::from([0]);
+        let mut acts = Acts { at: vec![u32::MAX; code.bytes.len()], all: vec![] };
+        let mut starts = BitSet::new(code.bytes.len());
+        starts.insert(0);
         let mut work = vec![0u32];
         while let Some(mut at) = work.pop() {
-            while !acts.contains_key(&at) {
+            while acts.get(at).is_none() {
                 if at as usize >= code.bytes.len() {
                     return wrong("runs past the end of its code".into());
                 }
@@ -482,29 +582,29 @@ impl<'a, A: Arch> One<'a, A> {
                 for d in &act.does {
                     if let Do::Place { at, .. } = d {
                         let places = A::table_at(code, *at);
-                        starts.extend(&places);
+                        places.iter().for_each(|to| _ = starts.insert(*to as usize));
                         work.extend(places);
                     }
                 }
                 let ends = matches!(act.goes, Goes::To(_) | Goes::Table(_) | Goes::Through(_) | Goes::Leave(_) | Goes::Return | Goes::End);
-                acts.insert(at, act);
+                acts.insert(act);
                 if ends {
                     break;
                 }
                 at = next;
             }
         }
-        for a in acts.values() {
+        for a in &acts.all {
+            let mut starts_at = |to: u32| _ = starts.insert(to as usize);
             match &a.goes {
-                Goes::To(to) | Goes::Resume(to) => _ = starts.insert(*to),
-                Goes::Either { to, .. } => starts.extend([*to, a.end()]),
-                Goes::Table(all) => starts.extend(all),
+                Goes::To(to) | Goes::Resume(to) | Goes::Call(Callee::Here(to)) => starts_at(*to),
+                Goes::Either { to, .. } => [*to, a.end()].into_iter().for_each(starts_at),
+                Goes::Table(all) => all.iter().for_each(|to| starts_at(*to)),
                 _ => {}
             }
         }
-        let (turns, joins) = turns::<A>(code, &acts, &starts);
-        let (turns, joins) = (Rc::new(turns), Rc::new(joins));
-        let acts = Rc::new(Acts::new(code.bytes.len(), acts));
+        let turns = Rc::new(Turns::new::<A>(code, &acts, &starts));
+        let acts = Rc::new(acts);
         let mut unknown_callees = vec![];
         if let Some(f) = body {
             let calls = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| if let Inst::Call(c, _) = &f.insts[*i].op { Some(*c) } else { None });
@@ -519,7 +619,7 @@ impl<'a, A: Arch> One<'a, A> {
         let params = regs_of(&params);
         let room = if A::LINK.is_none() { 8 } else { 0 } + if decl.sig.conv == Conv::Chain { A::CHAIN_STACK } else { given } as i64;
         let places = Slots { above: if A::LINK.is_none() { 8 } else { 0 }, known: code.knows_slots.then(|| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect()) };
-        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, joins, visits: 0, arch: std::marker::PhantomData })
+        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, visits: 0, arch: std::marker::PhantomData })
     }
 
     fn begin(&self) -> State {
@@ -530,7 +630,7 @@ impl<'a, A: Arch> One<'a, A> {
             None => cells.insert((CALLERS, 0), Caller(RETURN)),
             Some(l) => regs[l as usize] = Caller(RETURN),
         }
-        let mut bits = Known(vec![Bits::ALL; A::COUNT + 1]);
+        let mut bits = Known(Registers::new(vec![Bits::ALL; A::COUNT + 1]));
         let mut parts = Places::new();
         let decl = &self.w.m.decls[self.id];
         let (places, _) = A::args(decl.sig.conv, &decl.sig.params, if self.w.gives { &decl.given } else { &[] });
@@ -549,7 +649,7 @@ impl<'a, A: Arch> One<'a, A> {
                 }
             }
         }
-        let mut s = State { regs, flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY) };
+        let mut s = State { regs: Registers::new(regs), flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY), is_never: false };
         packed.into_iter().for_each(|(at, bytes, given)| s.store(CALLERS, at, bytes, given));
         s
     }
@@ -560,39 +660,45 @@ impl<'a, A: Arch> One<'a, A> {
     }
     fn follow(&mut self, first: u32, s: State, called: Option<(u32, Holds)>) -> Res<Option<State>> {
         let mut back: Option<State> = None;
-        let mut leaders: BTreeMap<u32, State> = BTreeMap::from([(first, s)]);
         let turns = self.turns.clone();
-        let joins = self.joins.clone();
-        let is_join = |at: u32, to: u32| to <= at || to == first || joins.contains(&to);
+        let (mut leaders, mut led) = (vec![s], vec![u32::MAX; turns.places.len()]);
+        led[turns.of[first as usize] as usize] = 0;
+        let is_join = |at: u32, to: u32| to <= at || to == first || turns.joins.contains(to as usize);
         let (mut straight, mut spare): (Vec<(u32, State)>, Vec<State>) = (vec![], vec![]);
-        let (mut now, mut later) = (BTreeSet::from([(0, first)]), BTreeSet::new());
-        let (mut sweeps, mut outwards, mut done) = (0, false, BTreeSet::new());
+        let waiting = || Waiting::new(turns.places.len());
+        let (mut now, mut later, mut done) = (waiting(), waiting(), BitSet::new(turns.places.len()));
+        now.insert(turns.of[first as usize]);
+        let (mut sweeps, mut outwards) = (0, false);
         let acts = self.acts.clone();
         let slots = self.places.clone();
-        let mut s = leaders[&first].clone();
+        let mut s = leaders[0].clone();
         let mut taken = s.clone();
         loop {
-            let Some((turn, start)) = (if outwards { now.pop_last() } else { now.pop_first() }) else {
-                if later.is_empty() {
+            let Some(turn) = now.pop(outwards) else {
+                if later.count == 0 {
                     break;
                 }
                 std::mem::swap(&mut now, &mut later);
                 sweeps += 1;
                 outwards = sweeps > INWARDS && !outwards;
-                done.clear();
+                done = BitSet::new(turns.places.len());
                 continue;
             };
             if outwards {
-                done.insert(start);
+                done.insert(turn as usize);
             }
-            s.clone_from(&leaders[&start]);
+            let start = turns.places[turn as usize];
+            s.clone_from(&leaders[led[turn as usize] as usize]);
             self.visits += 1;
             let mut at = start;
             let mut reach = |to: u32, s: &State| -> Res<()> {
-                match leaders.entry(to) {
-                    Entry::Vacant(e) => _ = e.insert(s.clone()),
-                    Entry::Occupied(mut e) => {
-                        let o = e.get_mut();
+                let next = turns.of[to as usize];
+                match leaders.get_mut(led[next as usize] as usize) {
+                    None => {
+                        led[next as usize] = leaders.len() as u32;
+                        leaders.push(s.clone());
+                    }
+                    Some(o) => {
                         let (a, b) = (o.regs[A::STACK as usize], s.regs[A::STACK as usize]);
                         if a != b {
                             return wrong(format!("at {to:#x} the stack is {a:?} on one way and {b:?} on another"));
@@ -602,9 +708,8 @@ impl<'a, A: Arch> One<'a, A> {
                         }
                     }
                 }
-                let next = (turns.get(&to).copied().unwrap_or(0), to);
-                let is_over = if outwards { done.contains(&to) } else { next <= (turn, start) };
-                _ = if is_over { later.insert(next) } else { now.insert(next) };
+                let is_over = if outwards { done.contains(next as usize) } else { next <= turn };
+                if is_over { later.insert(next) } else { now.insert(next) };
                 Ok(())
             };
             loop {
@@ -637,7 +742,13 @@ impl<'a, A: Arch> One<'a, A> {
                         }
                         Goes::Either { to, when, only } => {
                             let (is_taken, goes_on) = when.map_or((true, true), |(r, c)| (self.may_be(&s, r, c), self.may_be(&s, r, !c)));
-                            let known = only.and_then(|o| if let (Number(a), Number(b)) = (self.get(&s, o.a), self.get(&s, o.b)) { Some((o.is)(a, b)) } else { None });
+                            let known = only.and_then(|o| {
+                                let flags = match o.of {
+                                    Some((a, b)) => compared(s.bits[a], s.bits[b], 64, false),
+                                    None => if let Number(n) = s.flags { n } else { UNKNOWN },
+                                };
+                                decided(flags, o.is)
+                            });
                             let mut go = |to: u32, s: &State| -> Res<()> {
                                 if is_join(at, to) {
                                     return reach(to, s);
@@ -650,7 +761,7 @@ impl<'a, A: Arch> One<'a, A> {
                             match *when {
                                 _ if is_taken && known == Some(false) => {
                                     taken.clone_from(&s);
-                                    taken.forget_numbers();
+                                    taken.is_never = true;
                                     if let Some((r, c)) = *when {
                                         taken.is_known(r, c);
                                     }
@@ -670,9 +781,7 @@ impl<'a, A: Arch> One<'a, A> {
                                 None if is_taken => go(*to, &s)?,
                                 _ => {}
                             }
-                            if known == Some(true) {
-                                s.forget_numbers();
-                            }
+                            s.is_never |= known == Some(true);
                             if let Some((r, c)) = *when {
                                 s.is_known(r, !c);
                             }
@@ -707,7 +816,7 @@ impl<'a, A: Arch> One<'a, A> {
                         Goes::Resume(to) => {
                             let mut t = s.clone();
                             let stays = A::GIVEN | A::KEPT_BY_A_SWITCH | 1 << A::STACK;
-                            t.regs.iter_mut().enumerate().filter(|r| stays >> r.0 & 1 == 0).for_each(|r| *r.1 = Nothing(at));
+                            t.regs.all().enumerate().filter(|r| stays >> r.0 & 1 == 0).for_each(|r| *r.1 = Nothing(at));
                             (t.flags, t.carry, t.lanes) = (Nothing(at), Nothing(at), Lanes::Unsaid(at));
                             let Frame(b, off) = t.regs[A::STACK as usize] else { return unknown("a switch from a stack nobody knows") };
                             self.set(&mut t, A::STACK, Frame(b, off + A::RESUMES_ABOVE))?;
@@ -770,7 +879,7 @@ impl<'a, A: Arch> One<'a, A> {
                         }
                         Goes::End => break,
                     }
-                    if self.starts.contains(&next) && !matches!(act.goes, Goes::Either { .. }) {
+                    if self.starts.contains(next as usize) && !matches!(act.goes, Goes::Either { .. }) {
                         if is_join(at, next) {
                             reach(next, &s)?;
                             break;
@@ -803,7 +912,7 @@ impl<'a, A: Arch> One<'a, A> {
         self.helps = false;
         after.map(|s| {
             s.map(|mut s| {
-                s.bits.0.iter_mut().zip(before.0).filter(|(now, before)| *now != before).for_each(|(now, _)| *now = Bits::signed(32));
+                s.bits.0.all().zip(before.0.held).filter(|(now, before)| *now != before).for_each(|(now, _)| *now = Bits::signed(32));
                 s
             })
         })
@@ -840,7 +949,10 @@ impl<'a, A: Arch> One<'a, A> {
         let Some((b, off)) = self.place(s, c) else { return Bits::ALL };
         let found = s.stored(b, off, bytes as u32 * 8);
         let is_its_own = self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1);
-        if self.may_stray && !is_its_own { Bits { said: !0, ..found } } else { found }
+        if self.strays(s) && !is_its_own { Bits { said: !0, ..found } } else { found }
+    }
+    fn strays(&self, s: &State) -> bool {
+        self.may_stray || s.is_never
     }
     fn is_in_a_slot(&self, off: i64) -> bool {
         self.places.holds(off)
@@ -880,13 +992,13 @@ impl<'a, A: Arch> One<'a, A> {
         if A::LINK.is_none() && self.w.os != Os::Windows { 128 } else { 0 }
     }
     fn put(&self, s: &mut State, b: u32, at: i64, bytes: u8, h: Holds, v: Bits) -> Res<()> {
-        if b == CALLERS && A::LINK.is_none() && at < 8 && at + bytes as i64 > 0 && !self.may_stray {
+        if b == CALLERS && A::LINK.is_none() && at < 8 && at + bytes as i64 > 0 && !self.strays(s) {
             return wrong("overwrites the way back".into());
         }
-        if !self.may_stray && self.rooms.borrow().get(&b).is_some_and(|room| at + bytes as i64 > *room) {
+        if !self.strays(s) && self.rooms.borrow().get(&b).is_some_and(|room| at + bytes as i64 > *room) {
             return wrong(format!("writes at {at}, above its own part of the stack"));
         }
-        if !self.may_stray && matches!(s.regs[A::STACK as usize], Frame(c, sp) if c == b && at < sp - self.below()) {
+        if !self.strays(s) && matches!(s.regs[A::STACK as usize], Frame(c, sp) if c == b && at < sp - self.below()) {
             return wrong(format!("writes at {at}, below the end of the stack"));
         }
         let first = at.div_euclid(GRANULE) * GRANULE;
@@ -897,7 +1009,8 @@ impl<'a, A: Arch> One<'a, A> {
                 s.set_part((b, k), Bits::NONE);
             }
             let part = match h {
-                _ if self.may_stray && b == CALLERS && !self.is_in_a_slot(k) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells.get((b, k)).unwrap(),
+                _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
+                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells.get((b, k)).unwrap(),
                 Nothing(_) if whole || matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) => h,
                 Nothing(_) => Something,
                 _ if !whole => Something,
@@ -955,7 +1068,7 @@ impl<'a, A: Arch> One<'a, A> {
     fn act(&self, act: &Act, s: &mut State) -> Res<()> {
         let at = act.at;
         let mut results: Vec<(u8, Bits)> = vec![];
-        let mut flags = None;
+        let mut flags = UNKNOWN;
         for w in &act.wide {
             match *w {
                 Wide::Make { to, how, a, b, bits, after } => results.push((to, made(how, a, b, bits, after, |x| self.bits_of(s, x)))),
@@ -963,14 +1076,16 @@ impl<'a, A: Arch> One<'a, A> {
                     let Some(k) = results.iter().rposition(|r| r.0 == to) else { continue };
                     results[k].1 = results[k].1.more(a.get(|x| self.bits_of(s, x), bits), bits, after);
                 }
-                Wide::Compare { a, b, bits, by_and } => flags = compared(a.get(|x| self.bits_of(s, x), bits), b.get(|x| self.bits_of(s, x), bits), bits, by_and),
+                Wide::Compare { a, b, bits, by_and } => {
+                    flags = if a == b && a.of != Of::Unknown && !by_and { EQUAL_ONLY } else { compared(a.get(|x| self.bits_of(s, x), bits), b.get(|x| self.bits_of(s, x), bits), bits, by_and) };
+                }
                 Wide::Ask { of, bits, mask, signed, what } => self.ask(s, of, bits, mask, signed, what)?,
             }
         }
         for d in &act.does {
             if let Do::Move { to: Spot::Cell(at), bytes, .. } | Do::Short { to: Spot::Cell(at), bytes, .. } | Do::Fill { at, bytes } | Do::Clear { at, bytes } = *d
                 && let AtMost(b, off) = s.regs[at.base as usize]
-                && !self.may_stray
+                && !self.strays(s)
                 && self.rooms.borrow().get(&b).is_some_and(|room| off + at.disp + s.lanes.bytes(bytes).unwrap_or(1) as i64 > *room)
             {
                 return wrong(format!("writes at {off} and {} at most, above its own part of the stack", at.disp));
@@ -1084,7 +1199,7 @@ impl<'a, A: Arch> One<'a, A> {
                 }
                 Do::Look { at: c, bytes } => {
                     let Some(bytes) = s.lanes.bytes(bytes) else { continue };
-                    if let Some((b, off)) = self.place(s, c).filter(|_| c.base == A::STACK && !self.may_stray) {
+                    if let Some((b, off)) = self.place(s, c).filter(|_| c.base == A::STACK && !self.strays(s)) {
                         match self.held(s, b, off, bytes) {
                             Nothing(why) => return wrong(format!("reads a place of the stack ({off}), but {}", self.why(why))),
                             Caller(x) | HalfOfCaller(x) | RestOfCaller(x) if off < 0 && !self.is_given(x) => return wrong(format!("computes with a register of the caller that was put on the stack at {off}")),
@@ -1138,8 +1253,8 @@ impl<'a, A: Arch> One<'a, A> {
                         Spot::Cell(c) => match self.place(s, c) {
                             Some((b, off)) => match (self.held(s, b, off, bytes), to) {
                                 (Caller(x) | HalfOfCaller(x), Spot::Reg(r)) if x == r || x == RETURN && A::LINK == Some(r) => Caller(x),
-                                (_, Spot::Reg(_)) if self.may_stray && !self.is_in_a_slot(off) && bytes != 8 => Something,
-                                (Nothing(_) | Caller(_) | HalfOfCaller(_) | RestOfCaller(_), Spot::Reg(_)) if self.may_stray && !(self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1)) => Something,
+                                (_, Spot::Reg(_)) if self.strays(s) && !self.is_in_a_slot(off) && bytes != 8 => Something,
+                                (Nothing(_) | Caller(_) | HalfOfCaller(_) | RestOfCaller(_), Spot::Reg(_)) if self.strays(s) && !(self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1)) => Something,
                                 (h, _) if c.base == A::STACK || matches!(h, Frame(..)) => h,
                                 _ => Something,
                             },
@@ -1199,8 +1314,8 @@ impl<'a, A: Arch> One<'a, A> {
         for (r, v) in results.into_iter().filter(|r| r.0 == FLAGS_AT || !matches!(s.regs[r.0 as usize], Number(_))) {
             s.bits[r] = v;
         }
-        if let Some(n) = flags {
-            s.flags = Number(n);
+        if flags != UNKNOWN {
+            s.flags = Number(flags);
         }
         Ok(())
     }
@@ -1469,6 +1584,13 @@ impl State {
         }
     }
     fn meet(&mut self, o: &State, slots: &Slots) -> bool {
+        if self.is_never != o.is_never {
+            let is_first = self.is_never;
+            if is_first {
+                self.clone_from(o);
+            }
+            return is_first;
+        }
         fn put<T: PartialEq>(old: &mut T, new: T) -> bool {
             let is_new = *old != new;
             if is_new {
@@ -1478,12 +1600,7 @@ impl State {
         }
         let (flags, carry) = (both(self.flags, o.flags), both(self.carry, o.carry));
         let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry);
-        for (a, b) in self.regs.iter_mut().zip(&o.regs) {
-            changed |= a != b && put(a, both(*a, *b));
-        }
-        for (a, b) in self.bits.0.iter_mut().zip(&o.bits.0) {
-            changed |= a != b && put(a, a.meet(*b));
-        }
+        changed |= self.regs.meet(&o.regs, both) | self.bits.0.meet(&o.bits.0, Bits::meet);
         let lanes = match (self.lanes, o.lanes) {
             (a, b) if a == b => a,
             (Lanes::Unsaid(at), _) | (_, Lanes::Unsaid(at)) => Lanes::Unsaid(at),
@@ -1501,15 +1618,6 @@ impl State {
     fn held_by(&mut self, r: u8) -> &mut Holds {
         if r == CARRY { &mut self.carry } else { &mut self.regs[r as usize] }
     }
-    fn forget_numbers(&mut self) {
-        let forgotten = |h: &mut Holds| {
-            if let Number(_) = h {
-                *h = Something;
-            }
-        };
-        self.regs.iter_mut().for_each(forgotten);
-        self.cells.change(forgotten);
-    }
     fn is_known(&mut self, r: u8, failed: bool) {
         let told = *self.held_by(r);
         if let Tells(call) = told {
@@ -1518,7 +1626,7 @@ impl State {
                 Tells(c) if c == call => *h = Number(failed as i64),
                 _ => {}
             };
-            self.regs.iter_mut().for_each(settled);
+            self.regs.touched().for_each(|r| settled(&mut self.regs.held[r]));
             self.cells.change(settled);
         }
         match r {
