@@ -2709,7 +2709,7 @@ impl<'a> Checker<'a> {
                 held = self.join_captured(held, v, self.b.locals[l].ty);
                 continue;
             }
-            if !exclusive && self.is_fixed_closure(l) {
+            if !exclusive && self.is_fixed_closure(l) && (!self.shows_its_place(l) || self.b.goes_along(self.def, c)) {
                 let pl = self.capture_place(l);
                 self.access(&pl, Access::Read, self.span(e));
                 held = self.join_captured(held, cell.val, self.b.locals[l].ty);
@@ -2746,6 +2746,9 @@ impl<'a> Checker<'a> {
         let TyKind::Closure(d, i, _) = local.ty.kind() else { return false };
         let is_held = |q: &Capture| q.mode == Mode::Read || q.mode == Mode::Move && self.is_copy(q.ty);
         d == self.def && !local.mutable && local.kind == LocalKind::Var && !self.is_stateful(local.ty) && !self.runs_once(local.ty) && self.b.closures.raw.get(i as usize).is_some_and(|c| c.captures.iter().all(is_held))
+    }
+    pub(crate) fn shows_its_place(&self, l: LocalId) -> bool {
+        matches!(self.b.locals[l].ty.kind(), TyKind::Closure(d, i, _) if d == self.def && !self.shows_what_it_took[i as usize].is_empty())
     }
     fn is_captured_by_value(&self, l: LocalId) -> bool {
         let local = &self.b.locals[l];

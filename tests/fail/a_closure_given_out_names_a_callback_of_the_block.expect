@@ -1,0 +1,20 @@
+error[E0503]: `h` points into memory that ends before it is used
+ --> tests/fail/a_closure_given_out_names_a_callback_of_the_block.dream:6:48
+  |
+6 |     let q = { let f = move g; let h = || f(0); h }
+  |                                       -------  ^ `f` ends with this block
+  |                                       |
+  |                                       `h` points into `f` since here
+  = write `move` before the closure that calls `f`: it keeps `f` in itself then
+
+error[E0503]: this value points into memory that ends before it is used
+ --> tests/fail/a_closure_given_out_names_a_callback_of_the_block.dream:8:52
+  |
+8 |     let (r, n) = { let f = move |i: usize| p[i..]; (|| f(1), 1usize) }
+  |                                                    ^^^^^^^^^^^^^^^^^
+  |                                                    ||
+  |                                                    |this value points into `f` since here
+  |                                                    `f` ends with this block
+  = write `move` before the closure that calls `f`: it keeps `f` in itself then
+
+2 errors; `dream explain E0503` tells more

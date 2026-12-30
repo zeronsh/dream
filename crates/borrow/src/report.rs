@@ -273,6 +273,10 @@ impl<'a> Checker<'a> {
             (Death::ScopeEnd, Some(Token::Region { handler })) if !self.is_alloc_handler(*handler) => d.note("what needs the handler, or holds memory of it, has to end inside the block"),
             (Death::ScopeEnd, Some(Token::Region { .. })) => d.note("allocate it outside the block, or copy it with an outer `Alloc` before the block ends"),
             (Death::ScopeEnd, _) if let Some(note) = self.way_out_of_a_closure(ev.token, None) => d.note(note),
+            (Death::ScopeEnd, Some(Token::Loan { root, .. })) if self.is_body_local(*root) && self.shows_its_place(LocalId(*root)) => {
+                let f = &self.b.locals[LocalId(*root)].name;
+                d.note(format!("write `move` before the closure that calls `{f}`: it keeps `{f}` in itself then"))
+            }
             (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
             (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
             (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),

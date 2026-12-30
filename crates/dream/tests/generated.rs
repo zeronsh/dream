@@ -412,6 +412,12 @@ fn what_an_iterator_takes_with_a_callback_is_given_back_once() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_view_into_a_callback_is_there_after_a_closure_called_it() {
+    part_of_a_table("callbacks_that_hold_places", 60);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_that_leaves_its_function_keeps_nothing_that_ends() {
     part_of_a_table("callbacks_that_leave", 3);
 }

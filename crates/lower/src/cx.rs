@@ -4,6 +4,7 @@ use crate::made::Within;
 use crate::layout::*;
 use crate::scan::Scanned;
 use crate::shape::Captured;
+use crate::turns::cached;
 use dream_borrow::Answers;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
@@ -239,6 +240,8 @@ pub struct Tables {
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub(crate) boxed: crate::turns::Cached<Ty, bool>,
     pub(crate) ending: crate::turns::Cached<Ty, bool>,
+    pub(crate) places: crate::turns::Cached<Ty, bool>,
+    pub(crate) shows: crate::turns::Cached<Ty, bool>,
     pub(crate) behind: Mutex<crate::behind::Behind>,
     pub(crate) crossings: Mutex<crate::crossing::Crossings>,
     pub(crate) starts_threads: OnceLock<bool>,
@@ -1142,7 +1145,10 @@ impl<'a> Cx<'a> {
         if c.mode == Mode::Mut && c.ty.as_adt().is_some_and(|x| x.0 == self.lang.ghost) {
             return t;
         }
-        if c.mode == Mode::Mut && c.is_replaced || c.mode == Mode::Read && self.is_changed_beside(d, id, c, args) { slot(t) } else { self.held_type(c.mode, c.ty, t) }
+        if c.mode == Mode::Mut && c.is_replaced || c.mode == Mode::Read && self.is_changed_beside(d, id, c, args) { slot(t) } else if self.goes_along_with_it(d, id, c) { t } else { self.held_type(c.mode, c.ty, t) }
+    }
+    fn goes_along_with_it(&self, d: DefId, id: u32, c: &Captured) -> bool {
+        c.mode == Mode::Read && matches!(c.ty.kind(), TyKind::Closure(of, ..) if of == d) && self.shape(d, id).goes_along
     }
     fn is_changed_beside(&self, d: DefId, id: u32, c: &Captured, args: Tys) -> bool {
         c.may_be_lent && {
@@ -1155,8 +1161,21 @@ impl<'a> Cx<'a> {
             Mode::Move => t,
             Mode::Mut if !matches!(declared.kind(), TyKind::Slice(_)) => slot(t),
             Mode::Mut => Ty::mut_ref(t),
-            Mode::Read if matches!(t.kind(), TyKind::Closure(..)) || self.layout(t).ssa => t,
+            Mode::Read if self.layout(t).ssa || matches!(t.kind(), TyKind::Closure(..)) && !self.shows_a_place_in_it(t) => t,
             Mode::Read => Ty::mut_ref(t),
+        }
+    }
+    fn shows_a_place_in_it(&self, t: Ty) -> bool {
+        self.has_a_place_in_it(t) && self.shows_what_it_holds(t)
+    }
+    pub(crate) fn shows_what_it_holds(&self, t: Ty) -> bool {
+        let shows = |d, id, args| self.shape(d, id).shows || self.closure_fields(d, id, args).into_iter().any(|t| self.shows_what_it_holds(t));
+        t.any(&mut |t| matches!(t.kind(), TyKind::Closure(d, id, args) if d.is_some() && cached(&self.t.shows, t, || shows(d, id, args))))
+    }
+    pub(crate) fn has_a_place_in_it(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Closure(d, id, args) if d.is_some() => cached(&self.t.places, t, || self.closure_fields(d, id, args).into_iter().any(|t| self.has_a_place_in_it(t))),
+            _ => !self.layout(t).ssa,
         }
     }
     pub fn error_tag(&self, t: Ty) -> i64 {

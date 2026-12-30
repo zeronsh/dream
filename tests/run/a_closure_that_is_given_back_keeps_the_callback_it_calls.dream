@@ -1,0 +1,73 @@
+use std.alloc.{Alloc, Heap}
+
+struct Flat { n: usize, all: [usize; 2] }
+
+@noinline
+fn deep(n: usize) -> usize {
+    var a = [n; 600]
+    for i in 0..600usize { a[i] = a[i] *% 7 +% i }
+    a.iter().fold(1usize, |s, x| s *% 31 +% x)
+}
+
+@noinline
+fn call<U>(f: fn() -> U) -> U { f() }
+
+@noinline
+fn a_number(x: usize, y: usize) -> (move fn() -> usize)
+    needs Alloc
+{
+    let p = [x, y]
+    let g = move |i: usize| p[i]
+    let h = || g(1)
+    move || h()
+}
+
+@noinline
+fn a_field(x: usize, y: usize) -> (move fn() -> usize)
+    needs Alloc
+{
+    let p = Flat { n: x, all: [x, y] }
+    let g = move || p.all[1] + p.n
+    let h = || g()
+    let k = || h()
+    move || k()
+}
+
+@noinline
+fn of<B: move fn(usize) -> usize>(body: B) -> (move fn() -> usize)
+    needs Alloc
+{
+    let b = || body(1)
+    move || b()
+}
+
+@noinline
+fn by_a_function(x: usize, y: usize) -> (move fn() -> usize)
+    needs Alloc
+{
+    let p = [x, y]
+    of(move |i| p[i])
+}
+
+fn a_view(x: usize, y: usize) -> usize
+    needs Alloc
+{
+    let p = [x, y]
+    let f = {
+        let g = move |_: usize| p[..]
+        let h = || g(1)
+        move || h()
+    }
+    let a = f()
+    if deep(3) == 0 { return 0 }
+    a[0] * 10 + a[1]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let (a, b, c) = (a_number(1, 2), a_field(3, 4), by_a_function(5, 6))
+    if deep(4) == 0 { return }
+    Out.println("{a()} {b()} {c()} {a_view(8, 9)}")
+}
