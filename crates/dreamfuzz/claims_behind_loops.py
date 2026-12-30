@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+os.environ.setdefault("DREAM_VERIFY", "1")
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-claims-behind-loops-"))
 KEEP.mkdir(parents=True, exist_ok=True)
