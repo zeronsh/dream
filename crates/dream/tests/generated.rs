@@ -717,6 +717,12 @@ fn a_heap_gives_no_block_twice_when_blocks_of_megabytes_come_and_go() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn large_amounts_in_what_was_prepared_are_what_their_model_holds() {
+    large_amounts("ready heap,ready arena,ready shared,ready sharedarena,ready together,ready apart,ready handed,ready heavy,ready sharedheavy", 90);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_made_and_dropped_over_and_over_does_not_grow() {
     large_amounts("over heap,over heaps,over arenas,over shared,over sharedheaps,over sharedarenas,over together,over arenatogether,over sent", 60);
 }
