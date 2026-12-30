@@ -140,7 +140,6 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["items_of_an_open_type_end_with_who_gave_them"], of: Below(&["crates/borrow/", "crates/sema/", "crates/thir/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["fields_of_a_struct_are_told_apart_however_many_it_has"], of: Below(&["crates/borrow/", "crates/thir/"]), work: 12.0 },
     Check { program: "dream.generated", tests: &["ghosts_that_turn_without_end_are_refused_and_no_others"], of: Below(&["crates/prove/src/", "crates/sema/", "crates/thir/"]), work: 10.0 },
-    Check { program: "dream.generated", tests: &["fields_of_a_struct_are_told_apart_however_many_it_has"], of: Below(&["crates/borrow/", "crates/thir/"]), work: 2.0 },
     Check { program: "dream.generated", tests: &["a_callback_says_the_same_on_every_way_it_travels"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 20.0 },
     Check { program: "dream.orders", tests: &["what_a_lock_does_on_macos_is_right_in_every_order"], of: Below(&["std/lock", "std/orders", "std/rt", "std/sync"]), work: 15.0 },
     Check { program: "dream.orders", tests: &["mistakes_in_what_std_does_without_locks_are_found", "every_order_is_looked_at_once"], of: Below(&["std/", "crates/interp/"]), work: 61.0 },
