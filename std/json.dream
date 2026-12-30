@@ -683,6 +683,7 @@ pub struct Reader {
     shelf: Shelf? = None
     stack: Vec<Cell> = []
     names: Shelf? = None
+    before: usize = 0
 }
 
 @only_with(read_as_tree)
@@ -718,6 +719,7 @@ impl Reader {
     fn fill(mut self)
         fails JsonError
     {
+        self.before = self.behind_last_token()
         self.block = 0
         if !self.index.is_shut() {
             self.index.fill(self.text)
@@ -805,15 +807,28 @@ impl Reader {
 
     @cold
     pub fn place(self) -> usize {
-        if self.index.blocks == 0 { return self.index.from }
-        var k = min(self.block, self.index.blocks - 1)
-        var passed = self.index.tokens_of(k) & ~self.left
-        while passed == 0 && k > 0 {
+        let b = self.text
+        var end = self.behind_last_token()
+        if end == 0 || end > b.len { return end }
+        let last = b[end - 1]
+        if last == b'"' || last | 32 == b'\{' || last | 32 == b'\}' { return end }
+        while !ends_leaf(b, end) { end += 1 }
+        end
+    }
+
+    @noinline
+    fn behind_last_token(self) -> usize {
+        var k = min(self.block +% 1, self.index.blocks)
+        var left = self.left
+        while k > 0 {
             k -= 1
-            passed = self.index.tokens_of(k)
+            let passed = self.index.tokens_of(k) & ~left
+            if passed != 0 {
+                return self.index.from +% 64 *% k +% (64 - passed.leading_zeros()) as usize
+            }
+            left = 0
         }
-        if passed == 0 { return self.index.from }
-        self.index.from +% 64 *% k +% (64 - passed.leading_zeros()) as usize
+        self.before
     }
 
     @inline
@@ -2575,6 +2590,158 @@ test "blanks and skipped values" {
     expect c.name == "n"
     for wrong in ["\"\\q\"", "\"a", "01", "[1,]", "tru"] {
         expect try parse<Config>("\{\"x\":{wrong},\"name\":\"n\"\}") is Err(_)
+    }
+}
+
+struct Places {
+    around: Vec<(usize, usize)> = []
+    items: Vec<(usize, usize)> = []
+}
+
+fn see<T: Json>(mut from: Reader, mut seen: Vec<(usize, usize)>, reads: bool)
+    needs Alloc
+    fails JsonError
+{
+    let at = from.place()
+    if reads { read_as<T>(mut from)? } else { from.skip_value()? }
+    seen.push((at, from.place()))
+}
+
+impl Json for Places {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("null")
+    }
+
+    fn read(mut from: Reader) -> Places
+        needs Alloc
+        fails JsonError
+    {
+        var found = Places {}
+        from.begin_list()?
+        for reads in [false, true] {
+            if !from.next_item()? { break }
+            let at = from.place()
+            from.begin_object()?
+            while from.next_key()? is Some(key) {
+                match key {
+                    "int" => see<i64>(mut from, mut found.items, reads)?
+                    "float" => see<f64>(mut from, mut found.items, reads)?
+                    "single" => see<f32>(mut from, mut found.items, reads)?
+                    "bool" => see<bool>(mut from, mut found.items, reads)?
+                    "none" => see<Option<i64>>(mut from, mut found.items, reads)?
+                    "text" => see<String>(mut from, mut found.items, reads)?
+                    "list" => see<Vec<f64>>(mut from, mut found.items, reads)?
+                    _ => see<Value>(mut from, mut found.items, reads)?
+                }
+            }
+            found.around.push((at, from.place()))
+        }
+        if from.next_item()? { fail Unexpected { at: from.place(), wanted: "`]`" } }
+        found
+    }
+}
+
+struct Whole { end: usize, reads: bool }
+
+impl Json for Whole {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("null")
+    }
+
+    fn read(mut from: Reader) -> Whole
+        needs Alloc
+        fails JsonError
+    {
+        if from.place() != 0 { panic("nothing was passed") }
+        let reads = from.peek()? != b' '
+        from.skip_value()?
+        Whole { end: from.place(), reads }
+    }
+}
+
+test "a place is behind the whole value" {
+    let values = [
+        ("int", "0"),
+        ("int", "-125"),
+        ("float", "-12.50e+3"),
+        ("single", "1E2"),
+        ("bool", "true"),
+        ("bool", "false"),
+        ("none", "null"),
+        ("none", "77"),
+        ("text", "\"\""),
+        ("text", "\"a, 1\\\" ]\""),
+        ("list", "[]"),
+        ("list", "[ 1, 2.5 , 3 ]"),
+        ("tree", "12345"),
+        ("tree", "null"),
+        ("tree", "\{\"a\": [true, 1e5] \}"),
+        ("tree", "[1, [2, \"x\"], -3]")
+    ]
+    for blank in ["", " ", "\n\t \r"] {
+        for far in [0usize, 1, 60, 4000, 4060, 4080, 4096, 8190] {
+            var one = String.new()
+            var wanted: Vec<String> = []
+            for (key, value) in values {
+                if one.len > 0 { one.push_str("{blank},") }
+                one.push_str("{blank}\"{key}\"{blank}:{blank}{value}")
+                wanted.push("{blank}:{blank}{value}")
+            }
+            let text = "[\{{" ".repeat(far)}{one}{blank}\}{blank},{blank}\{{one}\}]"
+            let found = parse<Places>(text)?
+            expect found.items.len == 2 * values.len && found.around.len == 2
+            for ((at, end), i) in found.items.iter().zip(0..found.items.len) {
+                expect text[at..end] == wanted[i % values.len]
+            }
+            let (from, to) = found.around[0]
+            expect text[from..to] == "\{{" ".repeat(far)}{one}{blank}\}"
+            let (from, to) = found.around[1]
+            expect text[from..to] == "{blank},{blank}\{{one}\}"
+        }
+    }
+    for (_, value) in values {
+        for blank in ["", " ", "\n  \n"] {
+            expect parse<Whole>("{value}{blank}")?.end == value.len
+            expect parse<Whole>("{blank}{value}{blank}")?.end == blank.len + value.len
+        }
+    }
+}
+
+struct Pieces { all: Vec<(usize, usize)> }
+
+impl Json for Pieces {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("null")
+    }
+
+    fn read(mut from: Reader) -> Pieces
+        needs Alloc
+        fails JsonError
+    {
+        var all: Vec<(usize, usize)> = []
+        from.begin_list()?
+        while from.next_item()? { see<i64>(mut from, mut all, false)? }
+        Pieces { move all }
+    }
+}
+
+test "places in a list of many windows" {
+    for digits in [1usize, 2, 7, 61, 63, 64, 65, 300, 5000] {
+        for few in [0usize, 1, 5] {
+            let first = "1".repeat(digits + few)
+            let one = "7".repeat(digits)
+            let count = 20_000 / (digits + 2) + 3
+            let text = "[{first}{", {one}".repeat(count)}]"
+            let found = parse<Pieces>(text)?.all
+            expect found.len == count + 1 && text[found[0].0..found[0].1] == first
+            for (at, end) in found[1..] { expect text[at..end] == ", {one}" }
+        }
     }
 }
 
