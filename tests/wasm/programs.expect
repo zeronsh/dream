@@ -31,6 +31,7 @@ wasi tests/run/checks_side_by_side.dream: Proc
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
+wasi tests/run/closures_end_on_many_threads.dream: threads
 wasi tests/run/closures_with_values_of_an_outer_alloc.dream: threads
 wasi tests/run/environment_by_name.dream: Proc
 wasi tests/run/errors_of_tasks_of_cores_beside_a_heap.dream: tasks that move between cores
@@ -107,6 +108,7 @@ web tests/run/checks_side_by_side.dream: Proc
 web tests/run/child_after_closed_input.dream: Fs, Proc
 web tests/run/children_and_kept_files.dream: Fs, Proc
 web tests/run/children_that_do_not_start.dream: Proc
+web tests/run/closures_end_on_many_threads.dream: threads
 web tests/run/closures_with_values_of_an_outer_alloc.dream: threads
 web tests/run/design/everyday_syntax.dream: Fs
 web tests/run/environment_by_name.dream: Proc
