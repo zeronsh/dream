@@ -806,7 +806,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.inline || !self.cx.bodies.is_there(def) || sig.inline == InlineHint::Never && !self.cx.is_open_on_a_page(sig) || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || !self.may_splice_more() {
             return false;
         }
-        if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
+        if !sig.only_with.is_empty() || self.cx.is_companion(def) {
             return false;
         }
         if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) || self.cx.dispatches(&InstKey { def, part: Part::Fn, args }) {

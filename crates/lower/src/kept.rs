@@ -1,4 +1,4 @@
-use crate::cx::{ConstKey, Cx, Globals, LangIds, OwnHeap, Part, Roles, Shared, StackNeeds, Tables};
+use crate::cx::{ConstKey, Cx, Globals, LangIds, OwnHeap, Part, Roles, Shared, StackNeeds, Standing, Tables};
 use crate::grows::{is_growth, told};
 use crate::hands::Hands;
 use crate::lean::Lean;
@@ -8,7 +8,7 @@ use crate::behind::Pairs;
 use crate::crossing;
 use crate::scan::Scanned;
 use crate::shape::Shapes;
-use crate::{Lowered, Opts, Warnings, in_order, run_all, run_queue, warnings_of};
+use crate::{Lowered, Opts, Warnings, in_order, run_all, warnings_of};
 use dream_obj::Target;
 use dream_borrow::Answers;
 use dream_base::alloc::with_room;
@@ -275,6 +275,8 @@ pub struct Checked {
     uses: Vec<Sym>,
     starts: Vec<u32>,
     known: Known,
+    reached: FxHashSet<DefId>,
+    parked: Vec<FuncId>,
 }
 
 pub(crate) struct Known {
@@ -334,9 +336,10 @@ impl Checked {
             uses.extend_from_slice(&c.uses);
         }
         starts.resize(cx.inst_count() + 1, uses.len() as u32);
-        let Cx { mut shared, t, lang, roles, opts, .. } = cx;
+        let Cx { mut shared, t, lang, roles, opts, omits, .. } = cx;
         forget_answers(&mut shared);
-        Checked { shared, lang, roles, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known }
+        let parked = omits.parked.into_inner().unwrap();
+        Checked { shared, lang, roles, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known, reached: omits.reached, parked }
     }
 
     fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
@@ -381,14 +384,16 @@ impl Checked {
         if (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (opts.heap == OwnHeap::Never) {
             return None;
         }
-        Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
+        let standing = Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies)?;
         let lean = Lean::new(p, p, &opts);
         let lang = self.lang.again(p);
         let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies, &self.dependents)?;
+        changed.extend(standing.companions.iter().map(|d| Read::summary(*d)));
         changed.extend(headers.iter().map(|d| Read::closures(*d)));
-        let cx = Cx::with(p, &lean, sources, opts, lang, self.roles.again(p), self.shared, self.t);
+        let mut cx = Cx::with(p, &lean, sources, opts, lang, self.roles.again(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
+        cx.omits = crate::cx::Omits::of_a_check(self.reached);
         let bodies_read: Vec<Read> = bodies.iter().map(|d| Read::body(*d)).collect();
         let of_old_code = Old::of(&cx.shared, &[&changed[..], &bodies_read].concat(), headers);
         let before = crossing::begin_again(&cx, &of_old_code);
@@ -426,7 +431,7 @@ impl Checked {
             is_deleted || is_other || key.args.iter().any(|t| is_of_old_code(*t, p, &of_old_code))
         };
         let calls = cx.t.behind.lock().unwrap().calls();
-        again.iter().chain(calls.iter().map(|f| f.0 as usize)).filter(names_old).for_each(|i| _ = gone.insert(i));
+        again.iter().chain(calls.iter().chain(&self.parked).map(|f| f.0 as usize)).filter(names_old).for_each(|i| _ = gone.insert(i));
         for i in gone.iter() {
             let key = cx.inst_of(FuncId(i as u32)).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
@@ -435,12 +440,14 @@ impl Checked {
             cx.t.behind.lock().unwrap().forget_pairs();
         }
         constants.retain(|k| k.1.is_empty());
+        self.parked.retain(|f| !gone.contains(f.0 as usize));
+        *cx.omits.parked.get_mut().unwrap() = self.parked;
         let known = cx.inst_count();
         crate::check_constants(&cx, &crate::constants_of(p, sources, bodies.iter().copied(), &constants), true);
         self.known.of_constants += cx.inst_count() - known;
         let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
-        let mut again = run_queue(&cx);
+        let mut again = crate::run_apart(&mut cx, &mut if only_bodies { old } else { 0 });
         let is_clean = !cx.is_left() && crossing::is_looked_at(&cx, before) && cx.diags.lock().unwrap().is_empty();
         let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
         std::mem::forget((cx, again));
@@ -600,12 +607,12 @@ impl Kept {
             return None;
         }
         let opts = Opts { heap: self.heap, ..opts };
-        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
+        let Standing { lawful, companions } = Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies)?;
         let headers = &[headers, &lawful].concat();
         let lean = Lean::new(p, bodies, &opts);
         let lang = self.lang.again(p);
         let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, opts.target, changed, only_bodies, &self.dependents)?;
-        changed.extend(lawful.iter().map(|d| Read::summary(*d)).chain(headers.iter().map(|d| Read::closures(*d))));
+        changed.extend(lawful.iter().chain(&companions).map(|d| Read::summary(*d)).chain(headers.iter().map(|d| Read::closures(*d))));
         let mut t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.behind.get_mut().unwrap().codes_mut().take_out(&mut module.globals.raw);

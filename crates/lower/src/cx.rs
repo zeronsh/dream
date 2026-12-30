@@ -326,8 +326,17 @@ impl Globals {
 pub(crate) struct Omits {
     pub is_on: bool,
     pub parks: bool,
+    pub spares_own: bool,
     pub reached: FxHashSet<DefId>,
     pub parked: Mutex<Vec<FuncId>>,
+}
+impl Omits {
+    pub(crate) fn of_a_check(reached: FxHashSet<DefId>) -> Omits {
+        Omits { is_on: true, parks: true, spares_own: true, reached, parked: Mutex::default() }
+    }
+    fn anew(&self) -> Omits {
+        Omits { is_on: self.is_on, parks: self.parks, spares_own: self.spares_own, ..Omits::default() }
+    }
 }
 
 pub enum Word {
@@ -372,25 +381,36 @@ impl Shared {
         self.stops = dream_base::Slots::new(0);
         self.written_in = dream_base::Slots::new(0);
     }
-    pub(crate) fn take_in(&mut self, p: &Program, noticed: Answers, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Vec<DefId> {
+    pub(crate) fn take_in(&mut self, p: &Program, noticed: Answers, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Option<Standing> {
         self.noticed = noticed;
+        let mut standing = Standing::default();
         if !only_bodies {
             (self.handlers, self.changing_handlers) = handlers(p);
-            self.companions = companions(p);
+            let old = std::mem::replace(&mut self.companions, companions(p));
+            let differs = |i: &usize| old.contains(*i) != self.companions.contains(*i);
+            standing.companions = old.iter().filter(differs).chain(self.companions.iter().filter(|i| !old.contains(*i))).map(|i| DefId(i as u32)).collect();
+            if standing.companions.iter().any(|d| *d < p.changeable.first) {
+                return None;
+            }
         }
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
         self.shapes.iter_mut().for_each(|s| s.grow(p.defs.len()));
         self.stops = dream_base::Slots::new(p.defs.len());
         self.written_in = dream_base::Slots::new(p.defs.len());
-        if !opts.laws {
-            return vec![];
+        if opts.laws {
+            let laws = crate::laws::Known::new(p, sources);
+            standing.lawful = self.laws.differences(&laws);
+            self.laws = laws;
         }
-        let laws = crate::laws::Known::new(p, sources);
-        let other = self.laws.differences(&laws);
-        self.laws = laws;
-        other
+        Some(standing)
     }
+}
+
+#[derive(Default)]
+pub(crate) struct Standing {
+    pub lawful: Vec<DefId>,
+    pub companions: Vec<DefId>,
 }
 
 pub(crate) struct Roles {
@@ -538,12 +558,24 @@ impl<'a> Cx<'a> {
         let again = Cx::new(self.p, self.bodies, self.sources, self.opts);
         self.put(again);
     }
+    pub(crate) fn takes_back(&mut self, seen: &mut usize) -> bool {
+        let new = std::mem::replace(seen, self.inst_count());
+        let companions = (new..*seen).map(|f| self.inst_of(FuncId(f as u32)).key.def).filter(|d| d.is_some() && self.shared.companions.contains(d.0 as usize));
+        let companions: Vec<DefId> = companions.collect();
+        self.omits.reached.extend(companions);
+        let parked = std::mem::take(self.omits.parked.get_mut().unwrap());
+        let (stay, back): (Vec<_>, Vec<_>) = parked.into_iter().partition(|f| self.leaves_out(&self.inst_of(*f).key));
+        *self.omits.parked.get_mut().unwrap() = stay;
+        back.iter().for_each(|f| self.queue.push(*f));
+        !back.is_empty()
+    }
     fn put(&mut self, again: Cx<'a>) -> Cx<'a> {
         let mut old = std::mem::replace(self, again);
         self.guess = old.guess.take();
         if self.guess.is_some() {
             self.opts.heap = OwnHeap::Always;
         }
+        self.omits = old.omits.anew();
         old
     }
     pub(crate) fn run_beside_the_proof<T>(&mut self, run: impl FnOnce(&mut Cx<'a>) -> T) -> T {
@@ -558,7 +590,7 @@ impl<'a> Cx<'a> {
     }
     fn along(&self, way: &Arc<crate::grows::Way>) -> Cx<'a> {
         let opts = Opts { heap: OwnHeap::WhenItGrows, ..self.opts };
-        let omits = Omits { is_on: self.omits.is_on, parks: self.omits.parks, ..Omits::default() };
+        let omits = self.omits.anew();
         Cx { only_along: Some(way.clone()), omits, turns: self.turns.clone(), ..Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()) }
     }
     fn is_asked_for(&self, key: &InstKey) -> bool {
@@ -581,7 +613,7 @@ impl<'a> Cx<'a> {
         let again = Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default());
         let old = std::mem::replace(self, again);
         self.turns = old.turns;
-        (self.omits.is_on, self.omits.parks) = (old.omits.is_on, old.omits.parks);
+        self.omits = old.omits.anew();
         true
     }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
@@ -774,7 +806,7 @@ impl<'a> Cx<'a> {
         self.is_child
     }
     pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
-        self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))
+        self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d))) && !(self.omits.spares_own && crate::is_users(self.p, self.sources, key.def))
     }
     pub(crate) fn attrs_of(&self, of: FuncId, inst: &Inst) -> dream_ir::FuncAttrs {
         let given = dream_ir::FuncAttrs { is_told_apart: self.t.behind.lock().unwrap().is_told_apart(of), ..inst.abi.attrs };
@@ -786,6 +818,10 @@ impl<'a> Cx<'a> {
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
         self.p.changeable.note(d);
         self.scanned(d)
+    }
+    pub(crate) fn is_companion(&self, d: DefId) -> bool {
+        self.p.changeable.note_summary(d);
+        self.shared.companions.contains(d.0 as usize)
     }
     pub fn face(&self, d: DefId) -> &crate::scan::Face {
         self.p.changeable.note_summary(d);

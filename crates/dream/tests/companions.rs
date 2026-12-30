@@ -96,6 +96,133 @@ fn what_stands_with_a_function_is_there_however_the_program_reaches_it() {
     });
 }
 
+const ENDLESS: &str = "pub fn called(n: u32) -> u32 { n + 1 }
+
+@only_with(called)
+fn deepens(mut sum: u32) { deeper(1u8, mut sum) }
+
+fn deeper<T: Copy>(x: T, mut sum: u32) {
+    if sum < 5 {
+        sum += 1
+        deeper((x, 1u8), mut sum)
+    }
+}
+
+pub fn sum() -> u32 {
+    var sum = 0u32
+    deepens(mut sum)
+    sum
+}
+";
+
+#[test]
+fn a_check_looks_at_what_stands_with_a_function_of_a_package_where_a_build_does_and_always_at_ones_own() {
+    let step = |way: usize, before: &str, after: &str, is_refused: bool| {
+        assert!(ENDLESS.contains(before), "{before}");
+        (way, ENDLESS.replacen(before, after, 1), is_refused)
+    };
+    let gone = ENDLESS.replacen("@only_with(called)\nfn deepens(mut sum: u32) { deeper(1u8, mut sum) }\n\n", "", 1).replacen("    deepens(mut sum)\n", "", 1);
+    assert!(!gone.contains("deepens"));
+    let (nobody, turns) = (WAYS.len() - 1, "deeper((x, 1u8), mut sum)");
+    let checks = |dir: &Path, how: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(how).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
+        let said = String::from_utf8(o.stderr).unwrap();
+        (o.status.code() == Some(0), said.contains("[E0905]"), said.contains("\ncompare "), said)
+    };
+    let quick = std::sync::atomic::AtomicUsize::new(0);
+    par_for(nobody * 2, 1, |i| {
+        let (way, is_own) = (i / 2, i % 2 == 1);
+        let steps = [
+            step(nobody, "", "", false),
+            step(way, "", "", true),
+            step(nobody, turns, "", false),
+            step(way, turns, "", false),
+            step(way, "", "", true),
+            step(nobody, "", "", false),
+            step(nobody, "@only_with(called)\n", "", true),
+            step(nobody, "", "", false),
+            step(nobody, "@only_with(called)", "@only_with(sum)", true),
+            step(nobody, "    deepens(mut sum)\n", "", false),
+            step(way, "    deepens(mut sum)\n", "", false),
+            step(nobody, "", "", false),
+            step(nobody, "{ deeper(1u8, mut sum) }", "{ sum += called(1) }", false),
+            step(nobody, "{ deeper(1u8, mut sum) }", "{\n    sum += called(1)\n    deeper(1u8, mut sum)\n}", false),
+            step(nobody, "", "", false),
+            (nobody, gone.clone(), false),
+            (way, gone.clone(), false),
+            step(nobody, "", "", false),
+            (way, gone.clone(), false),
+            step(way, "", "", true),
+            step(nobody, "", "", false),
+            (way, gone.clone(), false),
+        ];
+        let dir = fresh(&format!("checked-{i}"), &[]);
+        let place = |file: &str| dir.join(if is_own { "" } else if file == "main.dream" { "app" } else { "walk" }).join("src").join(file);
+        ["app/src", "walk/src"].iter().for_each(|d| std::fs::create_dir_all(dir.join(d)).unwrap());
+        if is_own {
+            std::fs::write(dir.join("dream.toml"), OF_AN_OFFICIAL_PACKAGE).unwrap();
+        } else {
+            std::fs::write(dir.join("dream.toml"), "[workspace]\nmembers = [\"walk\", \"app\"]\n").unwrap();
+            std::fs::write(dir.join("walk/dream.toml"), OF_AN_OFFICIAL_PACKAGE).unwrap();
+            std::fs::write(dir.join("app/dream.toml"), "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nwalk = { path = \"../walk\" }\n").unwrap();
+        }
+        let main_file = place("main.dream");
+        for (i, (way, walk, is_refused)) in steps.iter().enumerate() {
+            let main = format!("use walk\n\n{}", program(*way, "walk.called").replace("SAYS", "Out.println(\"{walk.sum()}\")"));
+            std::fs::write(place("walk.dream"), walk).unwrap();
+            std::fs::write(&main_file, main).unwrap();
+            let is_named = walk.contains("    deepens(mut sum)\n") && walk.contains("deeper(1u8, mut sum)") && walk.contains(turns);
+            for how in [&["check", "--time", "--cache=store"][..], &["check", "--time", "--no-cache"], &["build", "--debug", "--no-cache", "-o", "program"], &["build", "--debug", "--cache=store", "-o", "stepwise"], &["build", "-O", "--cache=store", "-o", "optimized"]] {
+                let (is_right, is_endless, is_quick, said) = checks(&dir, &[how, &[main_file.to_str().unwrap()]].concat());
+                let is_refused = *is_refused || is_own && is_named && how[0] == "check";
+                assert_eq!((is_right, is_endless), (!is_refused, is_refused), "{} step {i} own {is_own} {how:?}: {said}", WAYS[*way].0);
+                quick.fetch_add((is_quick && !is_own && how[0] == "check") as usize, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    });
+    let quick = quick.into_inner();
+    assert!(quick >= nobody * 9, "{quick} checks rested on the last one");
+}
+
+const NAMED: &str = "pub fn called(n: u32) -> u32 { n + 1 }
+
+@only_with(called)
+fn with_called(mut sum: u32) { sum += 100 }
+
+pub fn sum() -> u32 {
+    var sum = 1u32
+    with_called(mut sum)
+    sum
+}
+";
+
+#[test]
+fn a_build_after_a_function_was_named_by_another_or_no_longer_equals_a_clean_one() {
+    let nameless = NAMED.replace("@only_with(called)\nfn with_called(mut sum: u32) { sum += 100 }\n\n", "").replace("    with_called(mut sum)\n", "");
+    let not_called = NAMED.replace("    with_called(mut sum)\n", "");
+    let always = NAMED.replace("@only_with(called)\n", "");
+    let nobody = WAYS.len() - 1;
+    let texts = [NAMED, &nameless, &not_called, &always];
+    let orders: [&[(usize, bool)]; 6] = [&[(1, true), (0, true), (1, true)], &[(0, false), (1, true), (0, true)], &[(2, true), (0, true), (2, true)], &[(3, true), (0, true), (3, true), (0, true)], &[(1, false), (0, true), (0, false)], &[(0, true), (3, true), (1, true), (2, true), (0, true)]];
+    let modes: [&[&str]; 3] = [&["--debug"], &["-O"], &["--release"]];
+    par_for(nobody * orders.len() * modes.len(), 1, |i| {
+        let (way, order, mode) = (i % nobody, orders[i / nobody % orders.len()], modes[i / nobody / orders.len()]);
+        let dir = fresh(&format!("named-{i}"), &[("dream.toml", OF_AN_OFFICIAL_PACKAGE)]);
+        for (step, (text, is_reached)) in order.iter().enumerate() {
+            let main = program(if *is_reached { way } else { nobody }, "walk.called").replace("SAYS", "Out.println(\"{walk.sum()}\")");
+            std::fs::write(dir.join("src/walk.dream"), texts[*text]).unwrap();
+            std::fs::write(dir.join("src/main.dream"), format!("use walk\n\n{main}")).unwrap();
+            let built = ["--cache=store", "--no-cache"].map(|how| {
+                let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", how, "-o", "program", "src/main.dream"]).args(mode).current_dir(&dir).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
+                succeeds(built, WAYS[way].0);
+                (succeeds(Command::new(dir.join("program")).output().unwrap(), "program"), std::fs::read(dir.join("program")).unwrap())
+            });
+            assert_eq!(built[0].0, built[1].0, "{} {order:?} step {step} {mode:?}", WAYS[way].0);
+            assert!(built[0].1 == built[1].1, "{} {order:?} step {step} {mode:?}: other bytes", WAYS[way].0);
+        }
+    });
+}
+
 const HIDDEN: &str = "trait Tool { fn use_it(self, n: i32) -> i32 needs Out }
 
 struct Saw {}

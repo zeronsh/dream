@@ -238,6 +238,7 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
     let mut cx = Cx::new(p, &lean, sources, opts).knowing(noticed);
     cx.opts.only_uses = !forbidden::reads_code(&cx);
     cx.opts.splices_small = !is_quick || !cx.opts.only_uses;
+    cx.omits = cx::Omits::of_a_check(Default::default());
     cx.guess_the_heap();
     let (by_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);
@@ -248,12 +249,13 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
         check_lengths(&cx, p, sources);
         let first = cx.inst_count();
         let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
-        let mut bodies = cx.run_beside_the_proof(|cx| run_queue(cx));
+        let mut seen = 0;
+        let mut bodies = cx.run_beside_the_proof(|cx| run_apart(cx, &mut seen));
         let known = cx.inst_count();
         if !left.is_empty() {
             let told = std::mem::take(&mut *cx.diags.lock().unwrap());
             check_constants(&cx, &left, true);
-            bodies.extend(run_queue(&cx));
+            bodies.extend(run_apart(&mut cx, &mut seen));
             let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
             cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
@@ -334,7 +336,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
 fn is_generic(p: &Program, d: DefId) -> bool {
     p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty()) || p.traits.contains_key(&p.defs[d].parent)
 }
-fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
+pub(crate) fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     let span = p.defs[d].span;
     !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| {
         let module = &sources.file(f).module;
@@ -399,6 +401,18 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
     let mut all = run_pairs(cx);
     all.extend(run_tables(cx));
     all
+}
+pub(crate) fn run_apart(cx: &mut Cx, seen: &mut usize) -> Lowered {
+    let mut all = vec![];
+    loop {
+        all.extend(run_pairs(cx));
+        if !cx.takes_back(seen) {
+            all.extend(run_tables(cx));
+            if !cx.takes_back(seen) {
+                return all;
+            }
+        }
+    }
 }
 fn run_pairs(cx: &Cx) -> Lowered {
     let mut all = run_all(cx);
