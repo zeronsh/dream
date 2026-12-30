@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 os.environ.setdefault("DREAM_VERIFY", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -29,8 +30,11 @@ NOT_ASKED = {
     "its programs are only checked": ["machine"],
     "needs the whole machine": ["connections", "crowded"],
 }
+SEARCH_FAILS = "THE SEARCH FAILS"
 LONGEST = 10
-MOST_OF_ONE = 1000
+MOST_OF_ONE = 300
+MOST_WITH_ANSWERS = 20
+LONGEST_FOR_ONE = 300
 MOST_CUTS = 12
 MOST_PIECES = 60
 LARGEST = {True: 400000, False: 60000}
@@ -799,14 +803,17 @@ def is_an_answer(refused):
 
 
 def wrong_lines(said, name):
-    lines, is_error = set(), False
+    lines, is_error, of = set(), False, ""
     for line in said.splitlines():
         if at := re.match(r"(\S+\.dream):(\d+):\d+: (error|warning)", line):
-            is_error = at[3] == "error"
-            if is_error and at[1].endswith(name):
+            is_error, of = at[3] == "error", at[1]
+            if is_error and of.endswith(name):
                 lines.add(int(at[2]))
-        elif is_error and re.match(r"\s+also at \d", line):
-            lines.update(int(n) for n in re.findall(r"(?<![\w:.])(\d+):\d+", line))
+        elif is_error and re.match(r"  also at \S", line):
+            for other, n in re.findall(r"(?:([^\s,:]+):)?\b(\d+):\d+", line):
+                of = other or of
+                if of.endswith(name):
+                    lines.add(int(n))
     return lines
 
 
@@ -814,7 +821,7 @@ def without_what_is_refused(text, wrong):
     lines = text.split("\n")
     starts = [i for i, line in enumerate(lines) if STARTS_AN_ITEM.match(line) and not (i and lines[i - 1].startswith("@") and lines[i - 1].strip() != "@trusted")]
     gone = set()
-    for at in (n - 1 for n in wrong):
+    for at in (min(n, len(lines)) - 1 for n in wrong):
         first = max((i for i in starts if i <= at), default=None)
         if first is None:
             return None
@@ -905,38 +912,49 @@ def added_since(tag, ref, folder):
     return tuple(new)
 
 
-def asked_with(name, text, compiler, seed, seconds):
+def asked_with(name, text, compiler, seed, count):
     usage = re.search(r"usage: \w+\.py ([^\"']*)", text)
     usage = usage[1] if usage else ""
-    if name == "shared_out" or "shared_out.main(" in text:
-        return [compiler, seconds, seed]
+    if name in ("large", "limits"):
+        return [compiler, 1, seed]
+    if name == "shared_out" or "shared_out.main(" in text or re.match(r"COMPILER( here\S*)? \[SECONDS\]", usage):
+        return [compiler, *["here"] * usage.startswith("COMPILER here"), 2 * LONGEST_FOR_ONE, seed]
+    if "import taken_over as base" in text:
+        return [compiler, count, seed]
+    if "seconds, start = float(sys.argv[1])" in text:
+        return [2 * LONGEST_FOR_ONE, seed]
+    if "seed, seconds_, jobs = " in text:
+        return [seed, 2 * LONGEST_FOR_ONE, 1]
     if usage.startswith("FIRST EVERY"):
         return [0, 1, 2]
     if name in ("every_layer", "std_calls"):
         return []
     if usage.startswith("COMPILER here"):
-        return [compiler, "here", seconds, seed]
+        return [compiler, "here", count, seed]
     if usage.startswith("COMPILER,"):
         return [compiler]
     if usage.startswith("COMPILER"):
-        return [compiler, seconds, seed]
+        return [compiler, count, seed]
     if usage.startswith("OLDER_COMPILER"):
         return [compiler, compiler]
     if usage.startswith("FIRST_SEED COUNT") and "[" not in usage:
-        return [seed, seconds]
+        return [seed, count]
     if re.search(r"^\s*\w+, \w+, \w+ = sys\.argv\[1\], int", text, re.M):
-        return [compiler, seed, seconds]
+        return [compiler, seed, count]
     if usage == "[JOBS]" or re.search(r"jobs = int\(sys\.argv\[1\]\) if len\(sys\.argv\) > 1", text):
         return [2]
     if re.search(r"= sys\.argv\[1:\]|in sys\.argv\[1:\]|group = int\(sys\.argv\[1\]\)|every = int\(sys\.argv\[1\]\)|sys\.argv\[1\] if len\(sys\.argv\) > 1|re\.search\(sys\.argv\[1\]", text):
         return []
-    return [seed, seconds, 2]
+    return [seed, count, 2]
 
 
 TAKES = """#!/bin/sh
 for a; do case "$a" in *.dream)
   if [ -f "$a" ]; then
     d=$(dirname "$a"); to="START$(cksum < "$a" | cut -d' ' -f1)"; with=
+    [ -e "$to.dream" ] || [ -e "$to" ] && continue
+    [ "$(wc -l < "COUNT")" -lt MOST ] || { : > "COUNT.full"; continue; }
+    echo >> "COUNT"
     for m in $(sed -n 's/^\\(pub \\)\\{0,1\\}use \\([a-z_0-9]*\\).*/\\2/p' "$a"); do [ -f "$d/$m.dream" ] && with="$with $m"; done
     if [ -z "$with" ]; then cp "$a" "$to.dream" 2>/dev/null
     else
@@ -946,13 +964,34 @@ for a; do case "$a" in *.dream)
         for k in $(sed -n 's/^\\(pub \\)\\{0,1\\}use \\([a-z_0-9]*\\).*/\\2/p' "$d/$m.dream"); do [ -f "$d/$k.dream" ] && cp "$d/$k.dream" "$to/"; done
       done
     fi
-    echo >> "COUNT"
   fi;; esac; done
-exec "DREAM" "$@"
+ANSWER
 """
 
 
-def programs_of_generators(tag, new, into, seed, seconds=45):
+ONE_AFTER_ANOTHER = """
+import concurrent.futures as cf, concurrent.futures.process, concurrent.futures.thread, os, runpy, sys
+class Alone(cf.Executor):
+    def __init__(self, max_workers=None, *given, initializer=None, initargs=(), **named):
+        self._max_workers = 1
+        if initializer:
+            initializer(*initargs)
+    def submit(self, does, /, *given, **named):
+        done = cf.Future()
+        try:
+            done.set_result(does(*given, **named))
+        except BaseException as e:
+            done.set_exception(e)
+        return done
+cf.ThreadPoolExecutor = cf.thread.ThreadPoolExecutor = cf.ProcessPoolExecutor = cf.process.ProcessPoolExecutor = Alone
+os.cpu_count = lambda: 1
+sys.argv = sys.argv[1:]
+sys.path[0] = os.path.dirname(sys.argv[0])
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def programs_of_generators(tag, new, into, seed):
     tools = pathlib.Path(__file__).resolve().parent
     known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     why = {name: reason for reason, names in NOT_ASKED.items() for name in names}
@@ -961,32 +1000,40 @@ def programs_of_generators(tag, new, into, seed, seconds=45):
     left = {reason: [n for n in every if why.get(n) == reason] for reason in NOT_ASKED}
     print(f"generators that {tag} did not have: {' '.join(n for n in names if f'{n}.py' not in known)}", flush=True)
 
-    def one(name):
-        with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
-            count = pathlib.Path(keep) / "taken"
+
+    def one(name, most, answer):
+        with tempfile.TemporaryDirectory(prefix="dream-since-", ignore_cleanup_errors=True) as keep:
+            count, full = pathlib.Path(keep) / "taken", pathlib.Path(keep) / "taken.full"
+            count.touch()
             wrapper = pathlib.Path(keep) / "takes.sh"
             start = f"{into}/zg_{'' if f'{name}.py' in known else '0_'}{name}_"
-            wrapper.write_text(TAKES.replace("START", start).replace("COUNT", str(count)).replace("DREAM", str(new)))
+            wrapper.write_text(TAKES.replace("START", start).replace("COUNT", str(count)).replace("MOST", str(most)).replace("ANSWER", answer))
             wrapper.chmod(0o755)
             kept = pathlib.Path(keep) / "kept"
             kept.mkdir()
-            env = {**os.environ, "DREAM": str(wrapper), "DREAM_FOR_WASM": str(wrapper), "DREAM_FUZZ_KEEP": str(kept), "JOBS": "2", "TMPDIR": keep} | ({"KEPT_IN": keep} if name == "kept_callbacks" else {})
-            asked = [str(a) for a in asked_with(name, (tools / f"{name}.py").read_text(), str(wrapper), seed, 12)]
-            p = subprocess.Popen([sys.executable, str(tools / f"{name}.py"), *asked], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            ends = time.time() + seconds
-            taken = lambda: count.stat().st_size if count.exists() else 0
-            while p.poll() is None and time.time() < ends and taken() < MOST_OF_ONE:
-                time.sleep(0.2)
+            env = {**os.environ, "DREAM": str(wrapper), "DREAM_FOR_WASM": str(wrapper), "DREAM_FUZZ_KEEP": str(kept), "JOBS": "1", "PYTHONHASHSEED": "0", "TMPDIR": keep} | ({"KEPT_IN": keep} if name == "kept_callbacks" else {})
+            asked = [str(a) for a in asked_with(name, (tools / f"{name}.py").read_text(), str(wrapper), seed, most)]
+            p = subprocess.Popen([sys.executable, "-c", ONE_AFTER_ANOTHER, str(tools / f"{name}.py"), *asked], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            ends = time.time() + LONGEST_FOR_ONE
+            while p.poll() is None and time.time() < ends and not full.exists():
+                time.sleep(0.1)
+            by_the_clock = p.poll() is None and not full.exists()
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
-            return None if taken() else name
+            return count.stat().st_size, by_the_clock
 
-    with cf.ThreadPoolExecutor(max(1, JOBS // 2)) as pool:
-        left["GAVE NO PROGRAM"] = [n for n in pool.map(one, names) if n]
+    with cf.ThreadPoolExecutor(JOBS) as pool:
+        ran = dict(zip(names, pool.map(lambda n: one(n, MOST_OF_ONE, "exit 0"), names)))
+        few = [n for n in names if ran[n][0] < MOST_WITH_ANSWERS]
+        ran.update(zip(few, pool.map(lambda n: one(n, MOST_WITH_ANSWERS, f'exec "{new}" "$@"'), few)))
+    left["GAVE NO PROGRAM"] = [n for n in names if not ran[n][0] and not any(into.glob(f"zg_*{n}_[0-9]*"))]
     for reason, which in left.items():
         if which:
             print(f"generators not used, {reason}: {' '.join(which)}", flush=True)
+    late = [n for n in names if ran[n][1]]
+    if late:
+        print(f"STOPPED BY THE CLOCK, so another run with this seed may have other programs of these: {' '.join(late)}", flush=True)
 
 
 def one_of_each(made):
@@ -1095,14 +1142,21 @@ def main():
                         path.write_text(text)
                         verdict, found = judge.differs(path, is_older or r.random() < 0.5, bool(way))
                 except Exception as e:
-                    verdict, found = f"the search fails: {type(e).__name__} {e}"[:200], None
+                    at = traceback.extract_tb(e.__traceback__)[-1]
+                    verdict, found = f"{SEARCH_FAILS}: {type(e).__name__} {e}, {pathlib.Path(at.filename).name}:{at.lineno}"[:200], None
+                    with lock:
+                        kinds[verdict] += 1
+                        if kinds[verdict] <= 6:
+                            kept = KEEP / f"{seed}_{n}.dream"
+                            kept.write_text(text if isinstance(text, str) else (folder / name).read_text(errors="replace"))
+                            print(f"{verdict}\n    {kept} ({name}; {', '.join(changes)})", flush=True)
                 if found and is_older and is_later(name) and not (found[3][0] == "takes too long" or found[3][0] == "refuses" and not is_an_answer(found[3])):
                     verdict, found = ADDED_SINCE, None
                 with lock:
                     counts[verdict] += 1
                     covered[made_by(name)][verdict] += 1
                     reached[0] += is_older
-                    if verdict not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not verdict.startswith("the search fails"):
+                    if verdict not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not verdict.startswith(SEARCH_FAILS):
                         by_change.update(set(changes))
                     if found:
                         kind = f"{verdict}: {kind_of(found)}" if not verdict.startswith("STOP") else f"{verdict}: {last_words(found[2])} -> {last_words(found[3])}"
@@ -1127,13 +1181,13 @@ def main():
             print(n, kind)
         if refused_now.total():
             print("refused now and not before, by who made the program; a generator that also writes wrong programs says itself whether that is right:", ", ".join(f"{n} {source}" for source, n in refused_now.most_common() if n))
-        compared = {source: sum(n for v, n in all.items() if v not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not v.startswith("the search fails")) for source, all in covered.items()}
+        compared = {source: sum(n for v, n in all.items() if v not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not v.startswith(SEARCH_FAILS)) for source, all in covered.items()}
         print("compared, by who made the program:", ", ".join(f"{n} of {covered[source].total()} {source}" for source, n in sorted(compared.items(), key=lambda x: -x[1]) if n))
         print("NOTHING COMPARED OF:", ", ".join(f"{source} ({covered[source].total()}, {covered[source].most_common(1)[0][0]})" for source, n in compared.items() if not n) or "none")
-        left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
+        left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith(SEARCH_FAILS)}
         left["no time left"] = len(jobs) - reached[0]
         print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
-        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE", NEEDS_MORE)) for k in kinds))
+        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE", NEEDS_MORE, SEARCH_FAILS)) for k in kinds))
 
 
 if __name__ == "__main__":
