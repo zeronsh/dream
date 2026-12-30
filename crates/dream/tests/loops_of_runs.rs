@@ -103,6 +103,19 @@ fn loops_of_runs_ask_metal_and_direct3d_for_the_same() {
 }
 
 #[test]
+fn a_kernel_that_reads_more_of_the_same_values_is_told_them_again() {
+    let text = std::fs::read_to_string(repository().join("crates/dream/tests/data/loops_of_runs/parts_of_values.dream")).unwrap();
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "parts-of-values") else { return };
+        std::fs::write(card.dir.join("parts.dream"), text.replace("gpu.vulkan", &format!("gpu.{host}"))).unwrap();
+        card.build("parts", "parts");
+        let o = card.command("parts").output().unwrap();
+        let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success() && said == "alike\n", "{host}: {said}{wrong}");
+    }
+}
+
+#[test]
 fn a_kernel_that_runs_at_six_places_is_asked_for_in_each() {
     let text = std::fs::read_to_string(repository().join("crates/dream/tests/data/loops_of_runs/six_places.dream")).unwrap();
     for (host, target) in [("vulkan", "x86_64-linux"), ("direct", "x86_64-windows")] {

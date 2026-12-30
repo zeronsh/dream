@@ -1,0 +1,81 @@
+use gpu.vulkan.{Buffer, Gpu}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+@shader.kernel(64)
+fn reads_a_part(mut here: u32, by: [u32; 4], more: [u32; 2]) { here = here *% 3 +% by[1] }
+
+@shader.kernel(64)
+fn reads_all(mut here: u32, by: [u32; 4], more: [u32; 2]) { here = here *% 5 +% by[2] ^ more[1] }
+
+fn in_turn(gpu: Gpu, yes: bool) -> [u32; 4]
+    needs Foreign
+{
+    var a = gpu.buffer([1u32; 64])
+    var b = gpu.buffer([2u32; 64])
+    var c = gpu.buffer([3u32; 64])
+    var d = gpu.buffer([4u32; 64])
+    var work = gpu.begin().compute()
+    for _ in 0..12 {
+        work.run(reads_a_part.with(mut a, [7; 4], [9; 2]))
+        work.run(reads_a_part.with(mut b, [7; 4], [9; 2]))
+        work.run(reads_all.with(mut c, [7; 4], [9; 2]))
+        work.run(reads_all.with(mut d, [7; 4], [9; 2]))
+    }
+    work.end().send()
+    var (seen, sums) = ([0u32; 64], [0u32; 4])
+    gpu.read(a, mut seen)
+    for x in seen { sums[0] = sums[0] *% 31 +% x }
+    gpu.read(b, mut seen)
+    for x in seen { sums[1] = sums[1] *% 31 +% x }
+    gpu.read(c, mut seen)
+    for x in seen { sums[2] = sums[2] *% 31 +% x }
+    gpu.read(d, mut seen)
+    for x in seen { sums[3] = sums[3] *% 31 +% x }
+    a.close()
+    b.close()
+    c.close()
+    d.close()
+    sums
+}
+
+fn asked_each_time(gpu: Gpu, yes: bool) -> [u32; 4]
+    needs Foreign
+{
+    var a = gpu.buffer([1u32; 64])
+    var b = gpu.buffer([2u32; 64])
+    var c = gpu.buffer([3u32; 64])
+    var d = gpu.buffer([4u32; 64])
+    var work = gpu.begin().compute()
+    for _ in 0..12 {
+        if yes { work.run(reads_a_part.with(mut a, [7; 4], [9; 2])) }
+        if yes { work.run(reads_a_part.with(mut b, [7; 4], [9; 2])) }
+        if yes { work.run(reads_all.with(mut c, [7; 4], [9; 2])) }
+        if yes { work.run(reads_all.with(mut d, [7; 4], [9; 2])) }
+    }
+    work.end().send()
+    var (seen, sums) = ([0u32; 64], [0u32; 4])
+    gpu.read(a, mut seen)
+    for x in seen { sums[0] = sums[0] *% 31 +% x }
+    gpu.read(b, mut seen)
+    for x in seen { sums[1] = sums[1] *% 31 +% x }
+    gpu.read(c, mut seen)
+    for x in seen { sums[2] = sums[2] *% 31 +% x }
+    gpu.read(d, mut seen)
+    for x in seen { sums[3] = sums[3] *% 31 +% x }
+    a.close()
+    b.close()
+    c.close()
+    d.close()
+    sums
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let (quick, slow) = (in_turn(gpu, args.len < 100), asked_each_time(gpu, args.len < 100))
+    Out.println(if quick == slow { "alike" } else { "{quick:?} {slow:?}" })
+}

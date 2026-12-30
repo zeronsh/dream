@@ -519,7 +519,12 @@ struct Slot {
     watches: usize = 0
 }
 
+const FEW_PLACES: usize = 2
 const TELLS: u32 = 1 << QUICK_PLACES as u32
+const PIPES: u32 = 1 << 8
+const PLACED: u32 = (1 << 8) - 1
+const COMPARES: u32 = 1 << 9
+const READS: u32 = 1 << 10
 
 @derive(Eq)
 struct Noted {
@@ -535,6 +540,12 @@ struct Noted {
     mask: u32 = 0
     turns: bool = false
     compares: bool = false
+}
+
+struct Turn {
+    first: usize = 0
+    asks: u32 = 0
+    note: Noted = Noted {}
 }
 
 struct Core {
@@ -563,7 +574,7 @@ struct Core {
     lost: usize = 0
     ran: [Ran; RAN] = [Ran {}; RAN]
     turns: Turns = Turns {}
-    notes: [Noted; MOST_NOTED] = [Noted {}; MOST_NOTED]
+    notes: [Turn; MOST_NOTED] = [Turn {}; MOST_NOTED]
     slow_runs: u64 = 0
 }
 
@@ -711,6 +722,35 @@ fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R {
 fn block_at(at: usize) -> view Block { seen<Block>(at) }
 
 @inline
+fn turn_at(at: usize) -> view Turn { seen<Turn>(at) }
+
+@inline
+fn place_of_turn(core: usize, at: usize) -> usize {
+    change(core, |mut c| addr_of(c.notes[at % MOST_NOTED]).address())
+}
+
+fn settle(c: usize, count: usize) {
+    for k in 0..min(count, MOST_NOTED) {
+        let next = look(c).notes[(k + 1) % count % MOST_NOTED].note.compares
+        let note = look(c).notes[k].note
+        var asks = note.mask
+        if note.turns { asks |= PIPES }
+        if note.compares || next { asks |= COMPARES }
+        if note.read != 0 { asks |= READS }
+        change(c, |mut c| {
+            c.notes[k].asks = asks
+            c.notes[k].first = number_of(note.by.made)
+        })
+    }
+}
+
+fn unsettle(c: usize) {
+    if !look(c).turns.is_settled { return }
+    for k in 0..MOST_NOTED { change(c, |mut c| c.notes[k].first = 0) }
+    change(c, |mut c| c.turns.end())
+}
+
+@inline
 fn is_ready_for(block: usize, serial: u64) -> bool { block_at(block).used == serial }
 
 fn place_of_blocks(core: usize) -> usize { slice_ptr(look(core).blocks).address() }
@@ -752,12 +792,12 @@ fn new_block(block: Block) -> usize {
 }
 
 @inline
-fn gives_buffer(encoder: usize, object: usize, at: usize)
+fn gives_buffer(encoder: usize, object: usize, from: usize, at: usize)
     needs Foreign
 {
     let send: Function<(usize, ptr<Selector>, usize, usize, usize), ()> = Function.at(sender())
     let selector = objc_MTLComputeCommandEncoder_setBuffer_1_selector().load()
-    send.call((encoder, selector, object, 0usize, at))
+    send.call((encoder, selector, object, from, at))
 }
 
 @inline
@@ -2829,12 +2869,16 @@ impl Work {
 
     @internal
     pub fn before_turns<const N: usize>(mut self) {
-        change(self.commands.gpu.core, |mut c| c.turns.begin(N, true))
+        let c = self.commands.gpu.core
+        unsettle(c)
+        change(c, |mut c| c.turns.begin(N, true))
     }
 
     @internal
     pub fn after_turns<const N: usize>(mut self) {
-        change(self.commands.gpu.core, |mut c| c.turns.end())
+        let c = self.commands.gpu.core
+        unsettle(c)
+        change(c, |mut c| c.turns.end())
     }
 
     @internal
@@ -2845,11 +2889,10 @@ impl Work {
         let c = self.commands.gpu.core
         let given = what.given
         if G.run_shape() != 0 &&
-            look(c).turns.is_settled &&
-            what.made_by() == number_of(look(c).notes[AT % MOST_NOTED].by.made) &&
+            what.made_by() == turn_at(place_of_turn(c, AT)).first &&
             what.count != 0
         {
-            return self.follows(AT % MOST_NOTED, given, what.count)
+            return self.follows(place_of_turn(c, AT), given, what.count)
         }
         self.learns(AT, what.apart(given))
     }
@@ -2858,62 +2901,55 @@ impl Work {
     fn follows<G: RunShape>(mut self, at: usize, given: G, across: usize)
         needs Foreign
     {
-        let (c, count) = (self.commands.gpu.core, min(G.run_shape() as usize & 15, QUICK_PLACES))
-        let (turns, mask) = (look(c).notes[at].turns, look(c).notes[at].mask)
-        if turns { gives_kernel(self.computer, look(c).notes[at].state) }
-        if mask != 0 {
-            if count > 0 && mask >> 0 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[0], 0)
-            }
-            if count > 1 && mask >> 1 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[1], 1)
-            }
-            if count > 2 && mask >> 2 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[2], 2)
-            }
-            if count > 3 && mask >> 3 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[3], 3)
-            }
-            if count > 4 && mask >> 4 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[4], 4)
-            }
-            if count > 5 && mask >> 5 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[5], 5)
-            }
-            if count > 6 && mask >> 6 & 1 != 0 {
-                gives_buffer(self.computer, look(c).notes[at].objects[6], 6)
-            }
-            if mask & TELLS != 0 { self.tells_again(at) }
-        }
-        let (read, values, width) = (
-            look(c).notes[at].read,
-            look(c).notes[at].values,
-            look(c).notes[at].width
-        )
-        self.read = read
-        self.values = values
-        self.set.width = width
-        if look(c).notes[at].compares { become self.goes_as_compared(given, across) }
-        if read != 0 {
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let (computer, asks) = (self.computer, turn_at(at).asks)
+        if asks & PIPES != 0 {
+            self.read = turn_at(at).note.read
             self.is_told = false
-            gives_values(self.computer, given, read, values)
+            self.values = turn_at(at).note.values
+            self.set.width = turn_at(at).note.width
+            gives_kernel(computer, turn_at(at).note.state)
         }
-        goes_across(self.computer, across, width)
+        if asks & PLACED != 0 {
+            if count > 0 && asks >> 0 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[0], 0, 0)
+            }
+            if count > 1 && asks >> 1 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[1], 0, 1)
+            }
+            if count > 2 && asks >> 2 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[2], 0, 2)
+            }
+            if count > 3 && asks >> 3 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[3], 0, 3)
+            }
+            if count > 4 && asks >> 4 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[4], 0, 4)
+            }
+            if count > 5 && asks >> 5 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[5], 0, 5)
+            }
+            if count > 6 && asks >> 6 & 1 != 0 {
+                gives_buffer(computer, turn_at(at).note.objects[6], 0, 6)
+            }
+            if asks & TELLS != 0 {
+                gives_buffer(
+                    computer,
+                    look(self.commands.gpu.core).slots[self.commands.slot].troubles,
+                    turn_at(at).note.tells - 1,
+                    TROUBLE
+                )
+            }
+        }
+        if asks & COMPARES != 0 { become self.goes_now(given, across) }
+        if asks & READS != 0 {
+            self.is_told = false
+            gives_values(computer, given, turn_at(at).note.read, turn_at(at).note.values)
+        }
+        goes_across(computer, across, turn_at(at).note.width)
     }
 
     @noinline
-    fn tells_again(self, at: usize)
-        needs Foreign
-    {
-        let c = self.commands.gpu.core
-        object<MTLComputeCommandEncoder>(self.computer)
-            .setBuffer(
-                object<MTLBuffer>(look(c).slots[self.commands.slot].troubles),
-                look(c).notes[at].tells - 1,
-                TROUBLE
-            )
-    }
-
     @noinline
     fn learns<G: RunShape>(mut self, at: usize, what: Run<G>)
         needs Foreign
@@ -2921,7 +2957,7 @@ impl Work {
         let c = self.commands.gpu.core
         if look(c).turns.is_settled {
             self.replays(at)
-            change(c, |mut c| c.turns.end())
+            unsettle(c)
         }
         if !look(c).turns.is_open { return self.run(what) }
         let (first, runs) = (what.made_by(), what.count != 0)
@@ -2959,16 +2995,17 @@ impl Work {
         if note.tells != 0 && places[TROUBLE] != note.tells { note.mask |= TELLS }
         if !note.compares { self.set.values[0].len = 0 }
         let place = at % MOST_NOTED
-        let is_like_before = is_steady && look(c).notes[place] == note
+        let is_like_before = is_steady && look(c).notes[place].note == note
         change(c, |mut c| {
-            c.notes[place] = note
+            c.notes[place].note = note
             c.turns.take(at, is_like_before)
         })
+        if look(c).turns.is_settled { settle(c, at + 1) }
     }
 
     fn replays(mut self, gone: usize) {
         for k in 0..min(gone, MOST_NOTED) {
-            let note = look(self.commands.gpu.core).notes[k]
+            let note = look(self.commands.gpu.core).notes[k].note
             self.quick = note.by.made
             self.set.first = note.key
             self.set.width = note.width
@@ -3067,6 +3104,15 @@ impl Work {
         self.run_slowly(Run.on_card(made, blocks[..count], across, given))
     }
 
+    @inline
+    fn takes_one(mut self, at: usize, block: usize)
+        needs Foreign
+    {
+        let object = block_at(block).object
+        self.set.places[at] = object
+        gives_buffer(self.computer, object, 0, at)
+    }
+
     @noinline
     fn goes<G: RunShape>(
         mut self,
@@ -3087,9 +3133,19 @@ impl Work {
         }
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
         let b6 = self.last_place
-        if count > 0 && !self.has(b0, 0) ||
-            count > 1 && !self.has(b1, 1) ||
-            count > 2 && !self.has(b2, 2) ||
+        if count > 0 && !self.has(b0, 0) {
+            if count > FEW_PLACES || !is_ready_for(b0, self.serial) {
+                become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
+            }
+            self.takes_one(0, b0)
+        }
+        if count > 1 && !self.has(b1, 1) {
+            if count > FEW_PLACES || !is_ready_for(b1, self.serial) {
+                become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
+            }
+            self.takes_one(1, b1)
+        }
+        if count > 2 && !self.has(b2, 2) ||
             count > 3 && !self.has(b3, 3) ||
             count > 4 && !self.has(b4, 4) ||
             count > 5 && !self.has(b5, 5) ||
@@ -3131,7 +3187,7 @@ impl Work {
             if self.set.places[0] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[0] = object
-                gives_buffer(self.computer, object, 0)
+                gives_buffer(self.computer, object, 0, 0)
             }
         }
         if count > 1 {
@@ -3140,7 +3196,7 @@ impl Work {
             if self.set.places[1] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[1] = object
-                gives_buffer(self.computer, object, 1)
+                gives_buffer(self.computer, object, 0, 1)
             }
         }
         if count > 2 {
@@ -3149,7 +3205,7 @@ impl Work {
             if self.set.places[2] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[2] = object
-                gives_buffer(self.computer, object, 2)
+                gives_buffer(self.computer, object, 0, 2)
             }
         }
         if count > 3 {
@@ -3158,7 +3214,7 @@ impl Work {
             if self.set.places[3] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[3] = object
-                gives_buffer(self.computer, object, 3)
+                gives_buffer(self.computer, object, 0, 3)
             }
         }
         if count > 4 {
@@ -3167,7 +3223,7 @@ impl Work {
             if self.set.places[4] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[4] = object
-                gives_buffer(self.computer, object, 4)
+                gives_buffer(self.computer, object, 0, 4)
             }
         }
         if count > 5 {
@@ -3176,7 +3232,7 @@ impl Work {
             if self.set.places[5] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[5] = object
-                gives_buffer(self.computer, object, 5)
+                gives_buffer(self.computer, object, 0, 5)
             }
         }
         if count > 6 {
@@ -3185,7 +3241,7 @@ impl Work {
             if self.set.places[6] != object {
                 if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[6] = object
-                gives_buffer(self.computer, object, 6)
+                gives_buffer(self.computer, object, 0, 6)
             }
         }
         if count > 4 { become self.goes_as_compared(given, across) }

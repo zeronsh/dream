@@ -553,8 +553,13 @@ struct Filling {
 
 foreign struct QueriesWish { kind: i32 = 1, count: u32 = 2 * IN_FLIGHT as u32, nodes: u32 = 0 }
 
-const TELLS: u32 = 1 << 31
-const SEEN_FLIPS: usize = (MOST_NOTED + 1) * QUICK_PLACES
+const FEW_PLACES: usize = 2
+const TELLS: u32 = 1 << QUICK_PLACES as u32
+const PIPES: u32 = 1 << 8
+const FLIPS: u32 = 1 << 9
+const PLACED: u32 = (1 << 8) - 1
+const COMPARES: u32 = 1 << 10
+const READS: u32 = 1 << 11
 
 @derive(Eq)
 struct Noted {
@@ -573,6 +578,14 @@ struct Noted {
     waits: bool = false
 }
 
+struct Turn {
+    first: usize = 0
+    asks: u32 = 0
+    note: Noted = Noted {}
+    barriers: u32 = 0
+    flips: [Barrier; QUICK_PLACES + 1] = [Barrier { part: 0 }; QUICK_PLACES + 1]
+}
+
 struct Core {
     heap: Heap = Heap {}
     events: u64 = 0
@@ -580,10 +593,11 @@ struct Core {
     flipped: u64 = 0
     slow_runs: u64 = 0
     turns: Turns = Turns {}
-    notes: [Noted; MOST_NOTED] = [Noted {}; MOST_NOTED]
+    notes: [Turn; MOST_NOTED] = [Turn {}; MOST_NOTED]
     step: u64 = 0
     blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
-    flips: [Barrier; SEEN_FLIPS] = [Barrier {}; SEEN_FLIPS]
+    flips: [Barrier; QUICK_PLACES] = [Barrier { part: 0 }; QUICK_PLACES]
+    wait: Barrier = Barrier { kind: 2, part: 0 }
     is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
@@ -859,6 +873,47 @@ fn look(core: usize) -> view Core { seen<Core>(core) }
 fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { changed(core, act) }
 
 fn block_at(at: usize) -> view Block { seen<Block>(at) }
+
+@inline
+fn turn_at(at: usize) -> view Turn { seen<Turn>(at) }
+
+@inline
+fn flips_of(at: usize) -> usize {
+    changed<Turn, usize>(at, |mut turn| addr_of(turn.flips[0]).address())
+}
+
+@inline
+fn place_of_turn(core: usize, at: usize) -> usize {
+    addr_of(look(core).notes[at % MOST_NOTED]).address()
+}
+
+@inline
+fn wait_of(core: usize) -> usize { change(core, |mut c| addr_of(c.wait).address()) }
+
+fn settle(c: usize, count: usize) {
+    for k in 0..min(count, MOST_NOTED) {
+        let next = look(c).notes[(k + 1) % count % MOST_NOTED].note.compares
+        let note = look(c).notes[k].note
+        var asks = note.mask
+        if note.turns { asks |= PIPES }
+        if note.flips != 0 || note.waits { asks |= FLIPS }
+        if note.compares || next { asks |= COMPARES }
+        if note.read != 0 { asks |= READS }
+        let flips = min(note.flips as usize, QUICK_PLACES)
+        change(c, |mut c| {
+            c.notes[k].asks = asks
+            c.notes[k].flips[flips] = Barrier { kind: 2, part: 0 }
+            c.notes[k].barriers = (flips + note.waits as usize) as u32
+            c.notes[k].first = number_of(note.by.made)
+        })
+    }
+}
+
+fn unsettle(c: usize) {
+    if !look(c).turns.is_settled { return }
+    for k in 0..MOST_NOTED { change(c, |mut c| c.notes[k].first = 0) }
+    change(c, |mut c| c.turns.end())
+}
 
 @inline
 fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
@@ -3952,12 +4007,16 @@ impl Work {
 
     @internal
     pub fn before_turns<const N: usize>(mut self) {
-        change(self.commands.gpu.core, |mut c| c.turns.begin(N, true))
+        let c = self.commands.gpu.core
+        unsettle(c)
+        change(c, |mut c| c.turns.begin(N, true))
     }
 
     @internal
     pub fn after_turns<const N: usize>(mut self) {
-        change(self.commands.gpu.core, |mut c| c.turns.end())
+        let c = self.commands.gpu.core
+        unsettle(c)
+        change(c, |mut c| c.turns.end())
     }
 
     @internal
@@ -3968,11 +4027,10 @@ impl Work {
         let c = self.commands.gpu.core
         let given = what.given
         if G.run_shape() != 0 &&
-            look(c).turns.is_settled &&
-            what.made_by() == number_of(look(c).notes[AT % MOST_NOTED].by.made) &&
+            what.made_by() == turn_at(place_of_turn(c, AT)).first &&
             what.row() != 0
         {
-            return self.follows(AT % MOST_NOTED, given, what.row())
+            return self.follows(place_of_turn(c, AT), given, what.row())
         }
         self.learns(AT, what.apart(given))
     }
@@ -3981,61 +4039,55 @@ impl Work {
     fn follows<G: RunShape>(mut self, at: usize, given: G, across: u32)
         needs Foreign
     {
-        let c = self.commands.gpu.core
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
-        let (turns, mask) = (look(c).notes[at].turns, look(c).notes[at].mask)
-        if turns {
-            dx.graphics_command_list_set_pipeline_state(self.list, look(c).notes[at].kernel)
+        let (list, asks) = (self.list, turn_at(at).asks)
+        if asks & PIPES != 0 {
+            self.read = turn_at(at).note.read
+            self.is_told = false
+            dx.graphics_command_list_set_pipeline_state(list, turn_at(at).note.kernel)
         }
-        if look(c).notes[at].flips != 0 {
-            dx.graphics_command_list_resource_barrier(
-                self.list,
-                look(c).notes[at].flips,
-                addr_of(look(c).flips[(at + 1) * QUICK_PLACES]).address()
-            )
+        if asks & FLIPS != 0 {
+            dx.graphics_command_list_resource_barrier(list, turn_at(at).barriers, flips_of(at))
         }
-        if mask != 0 {
-            if count > 0 && mask >> 0 & 1 != 0 {
-                gives_place(self.list, 0, look(c).notes[at].places[0], changes >> 0 & 1 != 0)
+        if asks & PLACED != 0 {
+            if count > 0 && asks >> 0 & 1 != 0 {
+                gives_place(list, 0, turn_at(at).note.places[0], changes >> 0 & 1 != 0)
             }
-            if count > 1 && mask >> 1 & 1 != 0 {
-                gives_place(self.list, 1, look(c).notes[at].places[1], changes >> 1 & 1 != 0)
+            if count > 1 && asks >> 1 & 1 != 0 {
+                gives_place(list, 1, turn_at(at).note.places[1], changes >> 1 & 1 != 0)
             }
-            if count > 2 && mask >> 2 & 1 != 0 {
-                gives_place(self.list, 2, look(c).notes[at].places[2], changes >> 2 & 1 != 0)
+            if count > 2 && asks >> 2 & 1 != 0 {
+                gives_place(list, 2, turn_at(at).note.places[2], changes >> 2 & 1 != 0)
             }
-            if count > 3 && mask >> 3 & 1 != 0 {
-                gives_place(self.list, 3, look(c).notes[at].places[3], changes >> 3 & 1 != 0)
+            if count > 3 && asks >> 3 & 1 != 0 {
+                gives_place(list, 3, turn_at(at).note.places[3], changes >> 3 & 1 != 0)
             }
-            if count > 4 && mask >> 4 & 1 != 0 {
-                gives_place(self.list, 4, look(c).notes[at].places[4], changes >> 4 & 1 != 0)
+            if count > 4 && asks >> 4 & 1 != 0 {
+                gives_place(list, 4, turn_at(at).note.places[4], changes >> 4 & 1 != 0)
             }
-            if count > 5 && mask >> 5 & 1 != 0 {
-                gives_place(self.list, 5, look(c).notes[at].places[5], changes >> 5 & 1 != 0)
+            if count > 5 && asks >> 5 & 1 != 0 {
+                gives_place(list, 5, turn_at(at).note.places[5], changes >> 5 & 1 != 0)
             }
-            if count > 6 && mask >> 6 & 1 != 0 {
-                gives_place(self.list, 6, look(c).notes[at].places[6], changes >> 6 & 1 != 0)
+            if count > 6 && asks >> 6 & 1 != 0 {
+                gives_place(list, 6, turn_at(at).note.places[6], changes >> 6 & 1 != 0)
             }
-            if mask & TELLS != 0 {
+            if asks & TELLS != 0 {
                 dx.graphics_command_list_set_compute_root_unordered_access_view(
-                    self.list,
-                    look(c).notes[at].tells,
-                    look(c).notes[at].place
+                    list,
+                    turn_at(at).note.tells,
+                    turn_at(at).note.place
                 )
             }
         }
-        if look(c).notes[at].waits { wait_for_writes(self.list, 0) }
-        let read = look(c).notes[at].read
-        self.read = read
-        if look(c).notes[at].compares { become self.goes_as_compared(given, across) }
-        if read != 0 {
+        if asks & COMPARES != 0 { become self.goes_now(given, across, 0) }
+        if asks & READS != 0 {
             self.is_told = false
             let Some(place) = put_by_a_loop(self.slot_at, given) else {
                 become self.goes_anew(given, across)
             }
-            dx.graphics_command_list_set_compute_root_constant_buffer_view(self.list, VALUES, place)
+            dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
         }
-        dx.graphics_command_list_dispatch(self.list, across, 1, 1)
+        dx.graphics_command_list_dispatch(list, across, 1, 1)
     }
 
     @noinline
@@ -4045,7 +4097,7 @@ impl Work {
         let c = self.commands.gpu.core
         if look(c).turns.is_settled {
             self.replays(at)
-            change(c, |mut c| c.turns.end())
+            unsettle(c)
         }
         if !look(c).turns.is_open { return self.run(what) }
         let (first, runs, shape) = (what.made_by(), what.row() != 0, G.run_shape())
@@ -4087,20 +4139,21 @@ impl Work {
         }
         if !note.compares { self.set.len = 0 }
         let place = at % MOST_NOTED
-        let is_like_before = is_steady && look(c).notes[place] == note
+        let is_like_before = is_steady && look(c).notes[place].note == note
         change(c, |mut c| {
             for i in 0..min(note.flips as usize, QUICK_PLACES) {
-                c.flips[(place + 1) * QUICK_PLACES + i] = c.flips[i]
+                c.notes[place].flips[i] = c.flips[i]
             }
-            c.notes[place] = note
+            c.notes[place].note = note
             c.turns.take(at, is_like_before)
         })
+        if look(c).turns.is_settled { settle(c, at + 1) }
     }
 
     fn replays(mut self, gone: usize) {
         let c = self.commands.gpu.core
         for k in 0..min(gone, MOST_NOTED) {
-            let note = look(c).notes[k]
+            let note = look(c).notes[k].note
             let step = change(c, |mut c| {
                 c.step = c.step +% 1
                 c.moves = c.moves +% 1
@@ -4268,6 +4321,16 @@ impl Work {
         )
     }
 
+    @inline
+    fn takes_one(mut self, at: usize, block: usize, changes: u32)
+        needs Foreign
+    {
+        let changes = changes >> at as u32 & 1 != 0
+        let place = block_at(block).chunk.place
+        self.set.places[if changes { PLACES + at } else { at }] = place
+        gives_place(self.list, at as u32, place, changes)
+    }
+
     @noinline
     fn goes<G: RunShape>(
         mut self,
@@ -4292,9 +4355,19 @@ impl Work {
         }
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
         let b6 = self.last_place
-        if count > 0 && !self.has(0, b0, changes) ||
-            count > 1 && !self.has(1, b1, changes) ||
-            count > 2 && !self.has(2, b2, changes) ||
+        if count > 0 && !self.has(0, b0, changes) {
+            if count > FEW_PLACES || !self.is_ready(0, b0, changes) {
+                become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
+            }
+            self.takes_one(0, b0, changes)
+        }
+        if count > 1 && !self.has(1, b1, changes) {
+            if count > FEW_PLACES || !self.is_ready(1, b1, changes) {
+                become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
+            }
+            self.takes_one(1, b1, changes)
+        }
+        if count > 2 && !self.has(2, b2, changes) ||
             count > 3 && !self.has(3, b3, changes) ||
             count > 4 && !self.has(4, b4, changes) ||
             count > 5 && !self.has(5, b5, changes) ||
@@ -4501,13 +4574,6 @@ impl Work {
         self.goes_now(given, across, latest)
     }
 
-    @noinline
-    fn goes_as_compared<G>(mut self, given: G, across: u32)
-        needs Foreign
-    {
-        self.goes_now(given, across, 0)
-    }
-
     @inline
     fn goes_now<G>(mut self, given: G, across: u32, latest: u64)
         needs Foreign
@@ -4515,7 +4581,7 @@ impl Work {
         let list = self.list
         if latest > self.waited {
             self.waited = look(self.commands.gpu.core).step - 1
-            wait_for_writes(list, 0)
+            dx.graphics_command_list_resource_barrier(list, 1, wait_of(self.commands.gpu.core))
         }
         let count = self.read
         if count != 0 && !(self.set.keeps_all(given) && self.is_told) {

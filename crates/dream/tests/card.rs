@@ -660,7 +660,7 @@ fn a_run_like_one_before_takes_few_instructions() {
     if !shared::is_skipped("what a run costs on Vulkan", &String::from_utf8_lossy(&said.stdout)) {
         programs.push(("vulkan", dir.join("program")));
     }
-    let limits = [("metal", [120.0, 94.0, 198.0]), ("direct", [146.0, 118.0, 221.0]), ("vulkan", [109.0, 95.0, 182.0])];
+    let limits = [("metal", [108.0, 78.0, 192.0]), ("direct", [126.0, 102.0, 210.0]), ("vulkan", [109.0, 95.0, 182.0])];
     let mut told = vec![];
     for (host, program) in &programs {
         let most = limits.iter().find(|l| l.0 == *host).unwrap().1;
