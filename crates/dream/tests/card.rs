@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 64] = ["groups_that_ask_what_they_scanned", "runs_handed_on", "kernels_ready_again", "groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 65] = ["groups_that_ask_what_they_scanned", "runs_of_a_loop", "runs_handed_on", "kernels_ready_again", "groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn every_program_for_a_card_is_run_by_a_test() {
@@ -529,6 +529,17 @@ fn what_is_like_the_last_one_asks_a_card_for_the_same() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn kernels_that_share_a_seat_are_not_taken_for_each_other() {
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "few-seats") else { return };
+        card.instead("packages/gpu/src/gpu/places.dream", ">> 56) as usize", ">> 60) as usize");
+        let (ended, said, wrong) = card.run("runs_like_those_alone");
+        assert!(ended && said.starts_with("300 of 300 lists alike"), "{host}: {said}{wrong}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn what_is_the_same_on_all_corners_is_passed_on_flat() {
     let Some(card) = StandIn::of("metal", "flat") else { return };
     let (ended, said, passed) = card.run("passed_on_flat");
@@ -657,4 +668,67 @@ fn programs_for_a_card_compile_for_windows() {
             runs_in_wine(&dir, std::path::Path::new(&direct3d), PROGRAMS[i]);
         }
     });
+}
+
+#[cfg(target_os = "linux")]
+fn instructions_of_its_own(program: &std::path::Path, way: &str, lists: u32) -> u64 {
+    let counted = program.with_extension(format!("{}{lists}", way.replace(' ', "-")));
+    let mut valgrind = on_a_card("valgrind");
+    valgrind.args(["--tool=callgrind", &format!("--callgrind-out-file={}", counted.display())]).arg(program).args([way, &lists.to_string()]);
+    valgrind.env("LD_LIBRARY_PATH", program.parent().unwrap()).current_dir(program.parent().unwrap());
+    good(valgrind.output().unwrap(), way);
+    let name = |l: &str, names: &mut std::collections::HashMap<String, String>| {
+        let (number, name) = l.split_once(')').unwrap();
+        if !name.trim().is_empty() {
+            names.insert(number.to_string(), name.trim().to_string());
+        }
+        names[number].clone()
+    };
+    let (mut all, mut names, mut is_own, mut is_a_call) = (0, std::collections::HashMap::new(), false, false);
+    for l in std::fs::read_to_string(&counted).unwrap().lines() {
+        if let Some(l) = l.strip_prefix("ob=(") {
+            is_own = std::path::Path::new(&name(l, &mut names)).file_name() == program.file_name();
+        } else if let Some(l) = l.strip_prefix("cob=(") {
+            name(l, &mut names);
+        } else if l.starts_with("calls=") {
+            is_a_call = true;
+        } else if l.starts_with(|c: char| c.is_ascii_digit() || "+-*".contains(c)) && !std::mem::take(&mut is_a_call) && is_own {
+            all += l.split(' ').nth(1).unwrap().parse::<u64>().unwrap();
+        }
+    }
+    all
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_run_like_one_before_takes_few_instructions() {
+    const RUNS_OF_TWO_LISTS: f64 = 4000.0;
+    if !Command::new("valgrind").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return shared::skipped("what a run costs", "there is no `valgrind`");
+    }
+    let mut programs = vec![];
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "cost") else { return };
+        card.make("runs_of_a_loop");
+        programs.push((host, card.dir.join("program")));
+    }
+    let dir = folder("card-cost-vulkan", &repository().join("tests/foreign/linux"));
+    good(dream(&dir, &["build", "-O", "--accept-assume", "runs_of_a_loop.dream", "-o", "program"]), "runs_of_a_loop");
+    let said = on_a_card(dir.join("program")).output().unwrap();
+    if !shared::is_skipped("what a run costs on Vulkan", &String::from_utf8_lossy(&said.stdout)) {
+        programs.push(("vulkan", dir.join("program")));
+    }
+    let limits = [("metal", [211.0, 100.0, 198.0]), ("direct", [398.0, 149.0, 221.0]), ("vulkan", [200.0, 98.0, 182.0])];
+    let mut told = vec![];
+    for (host, program) in &programs {
+        let most = limits.iter().find(|l| l.0 == *host).unwrap().1;
+        for (way, most) in ["in turn", "into one", "into many"].into_iter().zip(most) {
+            let counts = par_map(2, 1, |k| instructions_of_its_own(program, way, 1 + 2 * k as u32));
+            let each = (counts[1] - counts[0]) as f64 / RUNS_OF_TWO_LISTS;
+            told.push((format!("{host:<8} {way:<10} {each:>6.1} of {most}"), each > most));
+        }
+    }
+    let table = told.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n");
+    println!("instructions a run\n{table}");
+    assert!(told.iter().all(|t| !t.1), "a run on a graphics card takes more instructions than this test allows\n{table}");
 }

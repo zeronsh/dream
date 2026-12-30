@@ -662,6 +662,8 @@ struct Core {
     quicks: [VkWriteDescriptorSet; ROOMS] = [VkWriteDescriptorSet {}; ROOMS]
     one_between: VkMemoryBarrier2 = VkMemoryBarrier2 {}
     between: VkDependencyInfo = VkDependencyInfo {}
+    one_behind: VkMemoryBarrier2 = VkMemoryBarrier2 {}
+    behind: VkDependencyInfo = VkDependencyInfo {}
     is_timed: bool = false
     took: u64? = None
     fronts: Vec<Front> = []
@@ -2007,7 +2009,11 @@ fn known_of(block: usize) -> Known {
         wrote: block_at(block).wrote
         read: block_at(block).read
         writer: block_at(block).writer
-        readers: block_at(block).readers as u32
+        readers: if block_at(block).read < block_at(block).wrote {
+            0
+        } else {
+            block_at(block).readers as u32
+        }
     }
 }
 
@@ -2165,15 +2171,25 @@ fn write_between(c: usize) {
         }
         c.between = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: at }
     })
+    let behind = addr_of(look(c).one_behind).address()
+    change(c, |mut c| {
+        c.one_behind = VkMemoryBarrier2 {
+            srcStageMask: STAGE_OF[BY_COMPUTE],
+            dstStageMask: STAGE_OF[BY_COMPUTE]
+        }
+        c.behind = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: behind }
+    })
 }
 
 @noinline
-fn wait_for_readers(c: usize, slot: usize)
+fn wait_for_readers(c: usize, list: VkCommandBuffer)
     needs Foreign
 {
-    var wait = Wait { sides: 1 << BY_COMPUTE as u32 }
-    wait.read[BY_COMPUTE] = 1 << BY_COMPUTE as u32
-    settle(c, look(c).slots[slot].commands, wait, look(c).step)
+    change(c, |mut c| {
+        c.ordered[BY_COMPUTE][BY_COMPUTE] = c.step
+        c.events +%= 1
+    })
+    look(c).calls.vkCmdPipelineBarrier2.call((list, addr_of(look(c).behind)))
 }
 
 @noinline
@@ -6181,6 +6197,31 @@ impl Work {
         ))
     }
 
+    @cold
+    fn goes_slowly<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: u32
+    )
+        needs Foreign
+    {
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
+        self.run_slowly(Run.on_card(
+            first,
+            blocks[..count],
+            across as usize * G.run_group() as usize,
+            given
+        ))
+    }
+
     @noinline
     fn goes<G: RunShape>(
         mut self,
@@ -6193,7 +6234,7 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         if self.quick != first {
@@ -6202,7 +6243,9 @@ impl Work {
         let (c, number) = (self.commands.gpu.core, self.number)
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
         let b6 = self.last_place
-        if look(c).quick != number || across == 0 { return false }
+        if look(c).quick != number {
+            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
         let is_same = (count <= 0 || self.given.blocks[0] == b0) &&
             (count <= 1 || self.given.blocks[1] == b1) &&
             (count <= 2 || self.given.blocks[2] == b2) &&
@@ -6225,13 +6268,22 @@ impl Work {
         }
         tells_words(c, self.list, self.words_at, words_of(given))
         look(c).calls.vkCmdDispatch.call((self.list, across, 1u32, 1u32))
-        true
+    }
+
+    @noinline
+    fn goes_with<G>(mut self, given: G, across: u32, all: u32)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        self.pushes(all)
+        tells_words(c, self.list, self.words_at, words_of(given))
+        look(c).calls.vkCmdDispatch.call((self.list, across, 1u32, 1u32))
     }
 
     @noinline
     fn goes_on<G: RunShape>(
         mut self,
-        _first: usize,
+        first: usize,
         b0: usize,
         b1: usize,
         b2: usize,
@@ -6240,7 +6292,7 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         let (c, number) = (self.commands.gpu.core, self.number)
@@ -6254,7 +6306,7 @@ impl Work {
             count > 5 && !is_ready(b5, number, changes >> 5 & 1 != 0) ||
             count > 6 && !is_ready(b6, number, changes >> 6 & 1 != 0)
         {
-            return false
+            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
         }
         let seen = look(c).seen[BY_COMPUTE][BY_COMPUTE]
         let ordered = look(c).ordered[BY_COMPUTE][BY_COMPUTE]
@@ -6287,7 +6339,7 @@ impl Work {
             count > 5 && changes >> 5 & 1 != 0 && was_read_after(b5, ordered) ||
             count > 6 && changes >> 6 & 1 != 0 && was_read_after(b6, ordered)
         {
-            wait_for_readers(c, self.commands.slot)
+            wait_for_readers(c, self.list)
         }
         let step = look(c).step +% 1
         change(c, |mut c| c.step = step)
@@ -6338,15 +6390,13 @@ impl Work {
         if all != 0 {
             self.given.changed = 0
             self.is_ahead = true
-            if all == (1 << count as u32) - 1 {
-                push_quick(c, self.list, self.layout, 0, count as u32)
-            } else {
-                self.pushes(all)
+            if all != (1 << count as u32) - 1 {
+                become self.goes_with(given, across, all)
             }
+            push_quick(c, self.list, self.layout, 0, count as u32)
         }
         tells_words(c, self.list, self.words_at, words_of(given))
         look(c).calls.vkCmdDispatch.call((self.list, across, 1u32, 1u32))
-        true
     }
 
     @noinline
@@ -6361,14 +6411,13 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         if look(self.commands.gpu.core).quick != self.number ||
-            across == 0 ||
             !self.takes_up(first, G.run_shape())
         {
-            return false
+            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
         }
         become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
     }
@@ -6426,12 +6475,15 @@ impl Work {
         needs Foreign
     {
         let c = self.commands.gpu.core
-        var at = again_by(first)
-        if look(c).kernels[at].first != first { at = again_beside(c, first) }
-        if look(c).kernels[at].first != first ||
-            look(c).kernels[at].number != self.number ||
-            look(c).kernels[at].shape != shape
-        {
+        let seat = again_by(first)
+        let at = if look(c).kernels[seat].first == first {
+            seat
+        } else {
+            let beside = again_beside(c, first)
+            if look(c).kernels[beside].first != first { return false }
+            beside
+        }
+        if look(c).kernels[at].number != self.number || look(c).kernels[at].shape != shape {
             return false
         }
         let layout = look(c).kernels[at].layout
@@ -6588,8 +6640,9 @@ impl Work {
                 note_reader(use_of, step)
             }
             keep_block(block, |mut b| {
-                b.read_by = if use_of.writes { 0 } else { read_by }
+                b.read_by = read_by
                 b.changed_by = changed_by
+                if read_by == self.number { b.readers |= 1 << BY_COMPUTE as u64 }
             })
         }
         self.set_kernel(met.at)
@@ -6618,9 +6671,9 @@ impl Work {
             G.run_shape() != 0 &&
             G.run_shape() as usize & 15 <= QUICK_PLACES &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
+            what.row() != 0
         {
-            return
+            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
         }
         self.run_slowly(what.apart(given))
     }

@@ -389,6 +389,7 @@ struct Block {
     chunk: Chunk
     word: u64 = 0
     wrote: u64 = 0
+    seat: usize = 0
     core: usize
 }
 
@@ -430,11 +431,11 @@ struct Target {
 
 @ordered
 struct Slot {
+    used: usize = 0
     chunks: Vec<Chunk> = []
     allocator: usize = 0
     list: usize = 0
     uploads: usize = 0
-    used: usize = 0
     turned: Vec<Turned> = []
     seats: Vec<u32> = []
     views: usize = 0
@@ -556,6 +557,7 @@ struct Core {
     moves: u64 = 0
     step: u64 = 0
     blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
+    flips: [Barrier; QUICK_PLACES] = [Barrier {}; QUICK_PLACES]
     is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
@@ -807,6 +809,7 @@ pub linear struct Work {
     slot_at: usize
     number: u64
     armed: u64 = 0
+    proven: u32 = 0
     waited: u64 = 0
     last_place: usize = 0
     blocks: usize
@@ -869,10 +872,11 @@ fn fill_up<R>(c: usize, act: once fn(mut Filling) -> R) -> R {
     changed(look(c).filling, act)
 }
 
-@noinline
-fn ran_beside(c: usize, first: usize) -> usize {
-    let at = seat_by(first)
-    near_seat(at, |at| look(c).ran[at].first == first) else { at }
+@inline
+fn seats(shape: u32) -> u32 {
+    let all = (1 << min(shape & 15, QUICK_PLACES as u32)) - 1
+    let changes = shape >> 8 & all
+    all & ~changes | changes << PLACES as u32
 }
 
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
@@ -1455,7 +1459,10 @@ fn turn_block(core: usize, slot: usize, block: usize, to: i32) -> u64
         let at = turned(core, slot, chunk.resource, to, AT_REST)
         change(core, |mut c| c.slots[slot].turned[at].block = block)
         let word = look(core).slots[slot].word_of(to)
-        change_block(block, |mut b| b.word = word)
+        change_block(block, |mut b| {
+            b.word = word
+            b.seat = at
+        })
     }
     if to == FOR_WORK {
         let step = change(core, |mut c| {
@@ -1472,6 +1479,17 @@ fn change_state(list: usize, resource: usize, before: i32, after: i32)
 {
     let barrier = Barrier { resource, before, after }
     dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
+}
+
+@noinline
+fn flip(core: usize, list: usize, count: usize)
+    needs Foreign
+{
+    dx.graphics_command_list_resource_barrier(
+        list,
+        count as u32,
+        addr_of(look(core).flips[0]).address()
+    )
 }
 
 fn turn_back(core: usize, slot: usize)
@@ -3339,15 +3357,13 @@ fn copy_back<T: Wordwise>(mut into: [T], at: usize, len: usize) {
 fn words_of<G>(given: G) -> [u8] from given { bytes_at(addr_of(given)) }
 
 @inline
-fn place_of_values<G>(slot_at: usize, c: usize, slot: usize, given: G, count: usize) -> u64
-    needs Foreign
-{
+fn place_of_values<G>(slot_at: usize, given: G) -> u64? {
     let room = seen<Slot>(slot_at).room
     let from = seen<Slot>(slot_at).used +% (FOR_VALUES - 1) & ~(FOR_VALUES - 1)
-    if from +% max(size_of<G>(), 16) > room.bytes { return put_values(c, slot, given, count) }
+    if from +% max(size_of<G>(), 16) > room.bytes { return None }
     changed<Slot, ()>(slot_at, |mut s| s.used = from +% max(size_of<G>(), 16))
     int_to_ptr<u8>(room.at +% from).copy_from(addr_of(given).cast<u8>(), size_of<G>())
-    room.place +% from as u64
+    Some(room.place +% from as u64)
 }
 
 fn put_values<G>(c: usize, slot: usize, given: G, bytes: usize) -> u64
@@ -3882,9 +3898,9 @@ impl Work {
         if G.run_shape() != 0 &&
             G.run_shape() as usize & 15 <= QUICK_PLACES &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
+            what.row() != 0
         {
-            return
+            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
         }
         self.run_slowly(what.apart(given))
     }
@@ -3917,12 +3933,76 @@ impl Work {
     }
 
     @noinline
-    fn turns(self, block: usize, changes: bool)
+    fn turns(self, block: usize, changes: bool, flips: usize) -> usize
         needs Foreign
     {
-        let to = if changes { FOR_WORK } else { SEEN }
+        let (before, to) = if changes { (SEEN, FOR_WORK) } else { (FOR_WORK, SEEN) }
+        let word = self.number | changes as u64
+        if block_at(block).word ^ word == 1 {
+            let (seat, resource) = (block_at(block).seat, block_at(block).chunk.resource)
+            change(self.commands.gpu.core, |mut c| {
+                c.slots[self.commands.slot].turned[seat].now = to
+                c.flips[flips] = Barrier { resource, before, after: to }
+                c.moves = c.moves +% 1
+            })
+            change_block(block, |mut b| {
+                b.word = word
+                b.wrote = 0
+            })
+            return flips + 1
+        }
         turn_block(self.commands.gpu.core, self.commands.slot, block, to)
         change_block(block, |mut b| b.wrote = 0)
+        flips
+    }
+
+    @cold
+    fn goes_slowly<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: u32
+    )
+        needs Foreign
+    {
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
+        self.run_slowly(Run.on_card(
+            first,
+            blocks[..count],
+            across as usize * G.run_group() as usize,
+            given
+        ))
+    }
+
+    @cold
+    fn goes_back<G: RunShape>(mut self, given: G, across: u32)
+        needs Foreign
+    {
+        let kept = self.blocks
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        var blocks = [0usize; QUICK_PLACES]
+        for i in 0..count { blocks[i] = kept_one(kept, i) }
+        if look(self.commands.gpu.core).moves != self.armed {
+            panic("a kernel cannot read a buffer that it changes")
+        }
+        become self.goes_on(
+            self.quick,
+            blocks[0],
+            blocks[1],
+            blocks[2],
+            blocks[3],
+            blocks[4],
+            blocks[5],
+            given,
+            across
+        )
     }
 
     @noinline
@@ -3937,7 +4017,7 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         if self.quick != first {
@@ -3984,7 +4064,7 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         let (c, list) = (self.commands.gpu.core, self.list)
@@ -4003,7 +4083,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 0 & 1 != 0 {
                 if self.set.places[PLACES + 0] != place {
-                    if !self.is_ready(0, block, changes) { return false }
+                    if !self.is_ready(0, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 0] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4012,7 +4092,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[0] != place {
-                if !self.is_ready(0, block, changes) { return false }
+                if !self.is_ready(0, block, changes) { become self.goes_back(given, across) }
                 self.set.places[0] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 0, place)
             }
@@ -4022,7 +4102,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 1 & 1 != 0 {
                 if self.set.places[PLACES + 1] != place {
-                    if !self.is_ready(1, block, changes) { return false }
+                    if !self.is_ready(1, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 1] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4031,7 +4111,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[1] != place {
-                if !self.is_ready(1, block, changes) { return false }
+                if !self.is_ready(1, block, changes) { become self.goes_back(given, across) }
                 self.set.places[1] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 1, place)
             }
@@ -4041,7 +4121,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 2 & 1 != 0 {
                 if self.set.places[PLACES + 2] != place {
-                    if !self.is_ready(2, block, changes) { return false }
+                    if !self.is_ready(2, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 2] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4050,7 +4130,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[2] != place {
-                if !self.is_ready(2, block, changes) { return false }
+                if !self.is_ready(2, block, changes) { become self.goes_back(given, across) }
                 self.set.places[2] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 2, place)
             }
@@ -4060,7 +4140,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 3 & 1 != 0 {
                 if self.set.places[PLACES + 3] != place {
-                    if !self.is_ready(3, block, changes) { return false }
+                    if !self.is_ready(3, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 3] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4069,7 +4149,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[3] != place {
-                if !self.is_ready(3, block, changes) { return false }
+                if !self.is_ready(3, block, changes) { become self.goes_back(given, across) }
                 self.set.places[3] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 3, place)
             }
@@ -4079,7 +4159,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 4 & 1 != 0 {
                 if self.set.places[PLACES + 4] != place {
-                    if !self.is_ready(4, block, changes) { return false }
+                    if !self.is_ready(4, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 4] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4088,7 +4168,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[4] != place {
-                if !self.is_ready(4, block, changes) { return false }
+                if !self.is_ready(4, block, changes) { become self.goes_back(given, across) }
                 self.set.places[4] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 4, place)
             }
@@ -4098,7 +4178,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 5 & 1 != 0 {
                 if self.set.places[PLACES + 5] != place {
-                    if !self.is_ready(5, block, changes) { return false }
+                    if !self.is_ready(5, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 5] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4107,7 +4187,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[5] != place {
-                if !self.is_ready(5, block, changes) { return false }
+                if !self.is_ready(5, block, changes) { become self.goes_back(given, across) }
                 self.set.places[5] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 5, place)
             }
@@ -4117,7 +4197,7 @@ impl Work {
             let place = block_at(block).chunk.place
             if changes >> 6 & 1 != 0 {
                 if self.set.places[PLACES + 6] != place {
-                    if !self.is_ready(6, block, changes) { return false }
+                    if !self.is_ready(6, block, changes) { become self.goes_back(given, across) }
                     self.set.places[PLACES + 6] = place
                     dx.graphics_command_list_set_compute_root_unordered_access_view(
                         list,
@@ -4126,7 +4206,7 @@ impl Work {
                     )
                 }
             } else if self.set.places[6] != place {
-                if !self.is_ready(6, block, changes) { return false }
+                if !self.is_ready(6, block, changes) { become self.goes_back(given, across) }
                 self.set.places[6] = place
                 dx.graphics_command_list_set_compute_root_shader_resource_view(list, 6, place)
             }
@@ -4159,10 +4239,9 @@ impl Work {
     }
 
     @noinline
-    fn goes_now<G>(mut self, given: G, across: u32, latest: u64) -> bool
+    fn goes_now<G>(mut self, given: G, across: u32, latest: u64)
         needs Foreign
     {
-        if across == 0 { return false }
         let list = self.list
         if latest > self.waited {
             self.waited = look(self.commands.gpu.core).step - 1
@@ -4170,18 +4249,23 @@ impl Work {
         }
         let count = self.read
         if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
+            let Some(place) = place_of_values(self.slot_at, given) else {
+                become self.goes_anew(given, across)
+            }
             self.is_told = true
-            let place = place_of_values(
-                self.slot_at,
-                self.commands.gpu.core,
-                self.commands.slot,
-                given,
-                count
-            )
             dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
         }
         dx.graphics_command_list_dispatch(list, across, 1, 1)
-        true
+    }
+
+    @cold
+    fn goes_anew<G>(mut self, given: G, across: u32)
+        needs Foreign
+    {
+        let place = put_values(self.commands.gpu.core, self.commands.slot, given, self.read)
+        self.is_told = true
+        dx.graphics_command_list_set_compute_root_constant_buffer_view(self.list, VALUES, place)
+        dx.graphics_command_list_dispatch(self.list, across, 1, 1)
     }
 
     @noinline
@@ -4196,20 +4280,43 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
         let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
         let b6 = self.last_place
-        if count > 0 && !self.is_ready(0, b0, changes) { self.turns(b0, changes >> 0 & 1 != 0) }
-        if count > 1 && !self.is_ready(1, b1, changes) { self.turns(b1, changes >> 1 & 1 != 0) }
-        if count > 2 && !self.is_ready(2, b2, changes) { self.turns(b2, changes >> 2 & 1 != 0) }
-        if count > 3 && !self.is_ready(3, b3, changes) { self.turns(b3, changes >> 3 & 1 != 0) }
-        if count > 4 && !self.is_ready(4, b4, changes) { self.turns(b4, changes >> 4 & 1 != 0) }
-        if count > 5 && !self.is_ready(5, b5, changes) { self.turns(b5, changes >> 5 & 1 != 0) }
-        if count > 6 && !self.is_ready(6, b6, changes) { self.turns(b6, changes >> 6 & 1 != 0) }
-        self.armed = look(self.commands.gpu.core).moves
-        become self.goes(first, b0, b1, b2, b3, b4, b5, given, across)
+        let c = self.commands.gpu.core
+        let moves = look(c).moves
+        var flips = 0usize
+        if count > 0 && !self.is_ready(0, b0, changes) {
+            flips = self.turns(b0, changes >> 0 & 1 != 0, flips)
+        }
+        if count > 1 && !self.is_ready(1, b1, changes) {
+            flips = self.turns(b1, changes >> 1 & 1 != 0, flips)
+        }
+        if count > 2 && !self.is_ready(2, b2, changes) {
+            flips = self.turns(b2, changes >> 2 & 1 != 0, flips)
+        }
+        if count > 3 && !self.is_ready(3, b3, changes) {
+            flips = self.turns(b3, changes >> 3 & 1 != 0, flips)
+        }
+        if count > 4 && !self.is_ready(4, b4, changes) {
+            flips = self.turns(b4, changes >> 4 & 1 != 0, flips)
+        }
+        if count > 5 && !self.is_ready(5, b5, changes) {
+            flips = self.turns(b5, changes >> 5 & 1 != 0, flips)
+        }
+        if count > 6 && !self.is_ready(6, b6, changes) {
+            flips = self.turns(b6, changes >> 6 & 1 != 0, flips)
+        }
+        if flips != 0 { flip(c, self.list, flips) }
+        if look(c).moves == moves {
+            self.proven = seats(G.run_shape()) | if self.armed == moves { self.proven } else { 0 }
+            self.armed = moves
+        } else {
+            self.armed = moves -% 1
+        }
+        become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     @noinline
@@ -4224,10 +4331,17 @@ impl Work {
         b5: usize,
         given: G,
         across: u32
-    ) -> bool
+    )
         needs Foreign
     {
-        if !self.takes_over(first, G.run_shape()) { return false }
+        if !self.takes_over(first, G.run_shape()) {
+            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        if look(self.commands.gpu.core).moves == self.armed &&
+            seats(G.run_shape()) & ~self.proven == 0
+        {
+            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
         become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
     }
 
@@ -4236,11 +4350,9 @@ impl Work {
         needs Foreign
     {
         if !self.given.is_ours { return false }
-        let c = self.commands.gpu.core
-        var at = seat_by(first)
-        if look(c).ran[at].first != first { at = ran_beside(c, first) }
-        let ran = look(c).ran[at]
-        if ran.first != first || ran.shape != shape { return false }
+        let ran = look(self.commands.gpu.core).ran[seat_by(first)]
+        if ran.first != first { return self.takes_up(first, shape) }
+        if ran.shape != shape { return false }
         if ran.tells != 0 { return self.takes_up(first, shape) }
         self.quick = first
         self.set.kernel = ran.kernel

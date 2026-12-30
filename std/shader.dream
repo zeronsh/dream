@@ -2034,6 +2034,7 @@ pub trait Shown {
 
 pub trait RunShape: Copy {
     fn run_shape() -> u32
+    fn run_group() -> u32
 }
 
 pub trait Drawn {
@@ -2131,6 +2132,20 @@ const MOST_RUNS: u64 = 4294967296
 impl<G> Run<G> {
     @raw
     pub fn shader(self) -> Shader { (self.made)() }
+
+    @raw
+    pub fn on_card(made_by: usize, blocks: [usize], count: usize, given: G) -> Run<G>
+        where G: RunShape
+    {
+        let place = |i: usize| if i < blocks.len { Place.on_card(blocks[i], 0) } else { Place {} }
+        Run {
+            made: addr_of(made_by).cast<static fn() -> Shader>().load(),
+            group: G.run_group(),
+            count,
+            places: [place(0), place(1), place(2), place(3), place(4), place(5), place(6), place(7)],
+            given
+        }
+    }
 
     @raw
     @inline
@@ -2821,6 +2836,8 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         impl RunShape for $given {
             @inline
             fn run_shape() -> u32 { $(shape(parts)) }
+            @inline
+            fn run_group() -> u32 { $(Code.int(group as i64)) }
         }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) $first) {
             let g = whole(given)
@@ -2930,6 +2947,8 @@ comptime fn painter(args: Tokens, item: Item) -> Item
         impl RunShape for $given {
             @inline
             fn run_shape() -> u32 { 0 }
+            @inline
+            fn run_group() -> u32 { 0 }
         }
         fn $glue(given: OwnRoom<$given>, canvas: OwnRoom<u8>, $(joined(parts, |p| p.room)) column: u32, row: u32) {
             let g = whole(given)

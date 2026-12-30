@@ -698,12 +698,6 @@ fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
     changed(at, act)
 }
 
-@noinline
-fn ran_beside(core: usize, first: usize) -> usize {
-    let at = seat_by(first)
-    near_seat(at, |at| look(core).ran[at].first == first) else { at }
-}
-
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
 
 fn is_made(core: usize) {
@@ -2822,9 +2816,9 @@ impl Work {
             size_of<G>() >= 16 &&
             size_of<G>() % 4 == 0 &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.count)
+            what.count != 0
         {
-            return
+            return self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.count)
         }
         self.run_slowly(what.apart(given))
     }
@@ -2848,6 +2842,37 @@ impl Work {
     @inline
     fn has(self, block: usize, at: usize) -> bool { self.set.places[at] == block_at(block).object }
 
+    @cold
+    fn goes_slowly<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: usize
+    )
+        needs Foreign
+    {
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let blocks = [b0, b1, b2, b3, b4, b5, self.last_place]
+        self.run_slowly(Run.on_card(first, blocks[..count], across, given))
+    }
+
+    @cold
+    fn goes_back<G: RunShape>(mut self, given: G, across: usize)
+        needs Foreign
+    {
+        let kept = self.blocks
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        var blocks = [0usize; QUICK_PLACES]
+        for i in 0..count { blocks[i] = kept_one(kept, i) }
+        self.run_slowly(Run.on_card(self.quick, blocks[..count], across, given))
+    }
+
     @noinline
     fn goes<G: RunShape>(
         mut self,
@@ -2860,7 +2885,7 @@ impl Work {
         b5: usize,
         given: G,
         across: usize
-    ) -> bool
+    )
         needs Foreign
     {
         if self.quick != first {
@@ -2893,7 +2918,7 @@ impl Work {
         b5: usize,
         given: G,
         across: usize
-    ) -> bool
+    )
         needs Foreign
     {
         let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
@@ -2910,7 +2935,7 @@ impl Work {
             let block = kept_one(blocks, 0)
             let object = block_at(block).object
             if self.set.places[0] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[0] = object
                 gives_buffer(self.computer, object, 0)
             }
@@ -2919,7 +2944,7 @@ impl Work {
             let block = kept_one(blocks, 1)
             let object = block_at(block).object
             if self.set.places[1] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[1] = object
                 gives_buffer(self.computer, object, 1)
             }
@@ -2928,7 +2953,7 @@ impl Work {
             let block = kept_one(blocks, 2)
             let object = block_at(block).object
             if self.set.places[2] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[2] = object
                 gives_buffer(self.computer, object, 2)
             }
@@ -2937,7 +2962,7 @@ impl Work {
             let block = kept_one(blocks, 3)
             let object = block_at(block).object
             if self.set.places[3] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[3] = object
                 gives_buffer(self.computer, object, 3)
             }
@@ -2946,7 +2971,7 @@ impl Work {
             let block = kept_one(blocks, 4)
             let object = block_at(block).object
             if self.set.places[4] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[4] = object
                 gives_buffer(self.computer, object, 4)
             }
@@ -2955,7 +2980,7 @@ impl Work {
             let block = kept_one(blocks, 5)
             let object = block_at(block).object
             if self.set.places[5] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[5] = object
                 gives_buffer(self.computer, object, 5)
             }
@@ -2964,7 +2989,7 @@ impl Work {
             let block = kept_one(blocks, 6)
             let object = block_at(block).object
             if self.set.places[6] != object {
-                if !is_ready_for(block, self.serial) { return false }
+                if !is_ready_for(block, self.serial) { become self.goes_back(given, across) }
                 self.set.places[6] = object
                 gives_buffer(self.computer, object, 6)
             }
@@ -2973,17 +2998,15 @@ impl Work {
     }
 
     @noinline
-    fn goes_now<G>(mut self, given: G, across: usize) -> bool
+    fn goes_now<G>(mut self, given: G, across: usize)
         needs Foreign
     {
-        if across == 0 { return false }
         let count = self.read
         if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
             self.is_told = true
             gives_values(self.computer, given, count, self.values)
         }
         goes_across(self.computer, across, self.set.width)
-        true
     }
 
     @noinline
@@ -2998,11 +3021,13 @@ impl Work {
         b5: usize,
         given: G,
         across: usize
-    ) -> bool
+    )
         needs Foreign
     {
-        if !self.takes_over(first, G.run_shape() as usize & 15) { return false }
-        become self.goes(first, b0, b1, b2, b3, b4, b5, given, across)
+        if !self.takes_over(first, G.run_shape() as usize & 15) {
+            become self.goes_slowly(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
     }
 
     fn forgets_quick(mut self) {
@@ -3015,11 +3040,9 @@ impl Work {
         needs Foreign
     {
         if self.computer == 0 { return false }
-        let core = self.commands.gpu.core
-        var at = seat_by(first)
-        if look(core).ran[at].first != first { at = ran_beside(core, first) }
-        let ran = look(core).ran[at]
-        if ran.first != first || ran.plain != count { return false }
+        let ran = look(self.commands.gpu.core).ran[seat_by(first)]
+        if ran.first != first { return self.takes_up(first, count) }
+        if ran.plain != count { return false }
         if ran.serial != 0 { return self.takes_up(first, count) }
         self.quick = first
         self.set.first = ran.key

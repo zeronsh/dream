@@ -1,0 +1,85 @@
+use gpu.vulkan.{Buffer, Gpu}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+const RUNS: usize = 2000
+const COUNT: usize = 64
+
+@shader.kernel(64)
+fn there(at: At, from: [u32], mut to: u32, by: u32) { to = from[at.index as usize] *% 3 +% by }
+
+@shader.kernel(64)
+fn back(at: At, from: [u32], mut to: u32, by: u32) { to = from[at.index as usize] ^ by }
+
+@shader.kernel(64)
+fn gathered(at: At, a: [u32], b: [u32], c: [u32], mut here: u32, by: u32) {
+    let i = at.index as usize
+    if i < a.len && i < b.len && i < c.len { here = here *% 5 +% a[i] +% b[i] +% c[i] +% by }
+}
+
+fn in_turn(gpu: Gpu, mut x: Buffer<u32>, mut y: Buffer<u32>)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    for i in 0..RUNS / 2 {
+        work.run(there.with(x, mut y, i as u32))
+        work.run(back.with(y, mut x, i as u32))
+    }
+    work.end().send()
+}
+
+fn into_one(gpu: Gpu, a: Buffer<u32>, b: Buffer<u32>, c: Buffer<u32>, mut to: Buffer<u32>)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    for i in 0..RUNS { work.run(gathered.with(a, b, c, mut to, i as u32)) }
+    work.end().send()
+}
+
+fn into_many(gpu: Gpu, from: [Buffer<u32>], mut to: [Buffer<u32>])
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    for i in 0..RUNS {
+        let k = i % to.len
+        work.run(gathered.with(from[k], from[k + 1], from[k + 2], mut to[k], i as u32))
+    }
+    work.end().send()
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let what = if args.len > 1 { args[1] } else { "all" }
+    let lists = if args.len > 2 { args[2].to_u32().or(1) } else { 1 }
+    let gpu = Gpu.open() else { return Out.println("not here") }
+    defer gpu.close()
+    var from: Vec<Buffer<u32>> = []
+    var to: Vec<Buffer<u32>> = []
+    for i in 0..12u32 { from.push(gpu.buffer([i +% 7; COUNT])) }
+    for i in 0..10u32 { to.push(gpu.buffer([i *% 9; COUNT])) }
+    var x = gpu.buffer([1u32; COUNT])
+    var y = gpu.buffer([2u32; COUNT])
+    for _ in 0..lists {
+        if what == "in turn" || what == "all" { in_turn(gpu, mut x, mut y) }
+        if what == "into one" || what == "all" {
+            into_one(gpu, from[0], from[1], from[2], mut to[0])
+        }
+        if what == "into many" || what == "all" { into_many(gpu, from, mut to) }
+        gpu.wait()
+    }
+    var seen = [0u32; COUNT]
+    gpu.read(x, mut seen)
+    Out.print("{seen[5]} ")
+    gpu.read(y, mut seen)
+    Out.print("{seen[63]} ")
+    gpu.read(to[0], mut seen)
+    Out.print("{seen[0]} ")
+    gpu.read(to[9], mut seen)
+    Out.println("{seen[17]}")
+    x.close()
+    y.close()
+    for b in move from { b.close() }
+    for b in move to { b.close() }
+}

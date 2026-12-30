@@ -193,7 +193,11 @@ fn planned(gpu: Gpu, is_alone: bool) -> [[u32; COUNT]; 2]
         (8, 0, 0),
         (9, 0, 0),
         (8, 0, 0),
-        (9, 0, 0)
+        (9, 0, 0),
+        (2, 1, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (2, 1, 0)
     ]
     var work = gpu.begin().compute()
     for (kind, into, from) in steps {
