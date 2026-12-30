@@ -1,0 +1,19 @@
+@trusted
+
+use gpu.direct.{Buffer, Gpu, Kernel, Work}
+use std.c.Foreign
+use std.rt.panic
+use std.shader.Shader
+
+pub fn made(gpu: Gpu, run: Shader) -> Kernel
+    needs Foreign, Alloc
+{
+    gpu.kernel_of(run.words()) catch { e => panic("{e}") }
+}
+
+pub fn runs_again(mut work: Work, kernel: Kernel, on: Buffer<u32>)
+    needs Foreign
+{
+    work.give_buffer(0, on)
+    work.dispatch(kernel, 64)
+}

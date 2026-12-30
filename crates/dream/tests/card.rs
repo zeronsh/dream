@@ -554,6 +554,23 @@ fn all_that_a_program_takes_of_a_card_is_given_back() {
     }
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+fn what_comes_between_kernels_that_run_again_changes_nothing_of_them() {
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "between") else { return };
+        let from = repository().join("tests/foreign/linux/between");
+        for name in ["all", "of_another"] {
+            std::fs::copy(from.join(format!("{name}.dream")), card.dir.join(format!("{name}.dream"))).unwrap();
+        }
+        std::fs::copy(from.join(format!("{}.dream", card.shaders)), card.dir.join("by_hand.dream")).unwrap();
+        let (ended, said, wrong) = card.run("all");
+        assert!(ended && said.lines().count() == 36 && said.lines().all(|l| l.ends_with(": true")), "{host}: {said}{wrong}");
+        let (ended, said, wrong) = card.run("of_another");
+        assert!(!ended && said == "here\n" && wrong.contains("this belongs to another `Gpu`"), "{host}: {said}{wrong}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_kernel_that_ran_before_is_refused_when_what_it_takes_is_wrong() {

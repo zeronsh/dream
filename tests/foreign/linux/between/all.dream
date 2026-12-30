@@ -1,0 +1,141 @@
+use by_hand.{made, runs_again}
+use gpu.vulkan.{Buffer, Gpu, Kernel, Texture, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+const COUNT: usize = 96
+const KEPT: usize = 4
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(32)
+fn late(at: At, from: [u32], mut here: u32, by: u32) {
+    here = here *% 5 +% from[at.index as usize % from.len] *% by
+}
+
+@shader.kernel(16)
+fn later(mut here: u32, by: u32) { here = here *% 7 +% by }
+
+@shader.kernel(64)
+fn left(at: At, mut here: u32, mut there: u32, by: u32) { there = there ^ (here +% by *% at.index) }
+
+@shader.kernel(64)
+fn sized(from: [u32], mut here: u32, by: u32) { here = here *% 3 +% by +% from.len as u32 }
+
+linear struct Set { all: [Buffer<u32>; KEPT], painted: Texture, kernel: Kernel }
+
+fn set_of(gpu: Gpu) -> Set
+    needs Foreign, Alloc
+{
+    Set {
+        all: [
+            gpu.buffer([5u32; COUNT]),
+            gpu.buffer([6u32; COUNT]),
+            gpu.buffer([7u32; COUNT]),
+            gpu.buffer([8u32; COUNT])
+        ],
+        painted: gpu.texture(4, 4, painted: true),
+        kernel: made(gpu, added.code())
+    }
+}
+
+fn between(mut work: Work, what: usize, mut set: Set)
+    needs Foreign
+{
+    match what {
+        0 => {
+            work.give_buffer(0, set.all[2])
+            work.dispatch(set.kernel, 64)
+        }
+        1 => work.give_buffer(7, set.all[2])
+        2 => work.give_texture(0, set.painted)
+        3 => work.zero(mut set.all[2])
+        4 => work.zero(mut set.all[0])
+        5 => work.run(late.with(set.all[2], mut set.all[3], 3))
+        6 => work.run(later.with(mut set.all[3], 9))
+        7 => {
+            let [mut one, .., mut last] = mut set.all
+            work.run(left.with(mut one, mut last, 4))
+        }
+        8 => work.run(sized.with(set.all[2], mut set.all[3], 4))
+        9 => work.run(sized.with([1, 2, 3], mut set.all[3], 4))
+        10 => {
+            work.give_buffer(0, set.all[2])
+            work.run(added.with(mut set.all[2], 5))
+            runs_again(mut work, set.kernel, set.all[2])
+        }
+        _ => work.run(mixed.with([9, 8, 7], mut set.all[0], 4))
+    }
+}
+
+fn usual(mut work: Work, i: u32, mut set: Set)
+    needs Foreign
+{
+    if i % 2 == 0 {
+        work.run(added.with(mut set.all[0], i))
+    } else {
+        work.run(mixed.with(set.all[1], mut set.all[0], i))
+    }
+}
+
+fn is_alike(gpu: Gpu, one: Set, two: Set) -> bool
+    needs Foreign
+{
+    for i in 0..KEPT {
+        var (a, b) = ([0u32; COUNT], [0u32; COUNT])
+        gpu.read(one.all[i], mut a)
+        gpu.read(two.all[i], mut b)
+        if a != b { return false }
+    }
+    true
+}
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { all: [a, b, c, d], painted, kernel } = move set
+    a.close()
+    b.close()
+    c.close()
+    d.close()
+    painted.close()
+    kernel.close()
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var (one, two) = (set_of(gpu), set_of(gpu))
+    for what in 0..12usize {
+        for (step, first) in [(1u32, 0u32), (2, 0), (2, 1)] {
+            var work = gpu.begin().compute()
+            for i in 0..9u32 {
+                usual(mut work, i * step + first, mut one)
+                if i % 3 == 2 { between(mut work, what, mut one) }
+            }
+            work.end().send()
+            for i in 0..9u32 {
+                var alone = gpu.begin().compute()
+                usual(mut alone, i * step + first, mut two)
+                alone.end().send()
+                if i % 3 == 2 {
+                    var beside = gpu.begin().compute()
+                    between(mut beside, what, mut two)
+                    beside.end().send()
+                }
+            }
+            Out.println("{what} by {step} from {first}: {is_alike(gpu, one, two)}")
+        }
+    }
+    close(move one)
+    close(move two)
+}

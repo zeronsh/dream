@@ -1,0 +1,22 @@
+use gpu.metal.{Buffer, Gpu, Kernel, Work}
+use std.c.Foreign
+use std.rt.panic
+use std.shader.Shader
+
+const TEXT: str =
+    r"kernel void work(device uint* here [[buffer(0)]], uint i [[thread_position_in_grid]]) { here[i] += i; }"
+
+pub fn made(gpu: Gpu, _run: Shader) -> Kernel
+    needs Foreign, Alloc
+{
+    let shaders = gpu.shaders(TEXT) catch { e => panic("{e}") }
+    let kernel = gpu.kernel(shaders, "work") catch { e => panic("{e}") }
+    shaders.close()
+    kernel
+}
+
+pub fn runs_again(mut work: Work, kernel: Kernel, _on: Buffer<u32>)
+    needs Foreign
+{
+    work.dispatch(kernel, 64)
+}

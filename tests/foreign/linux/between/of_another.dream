@@ -1,0 +1,33 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.shader
+
+@shader.kernel(64)
+fn added(mut here: u32, by: u32) { here = here *% 3 +% by }
+
+fn runs_on(mut work: Work, mut on: Buffer<u32>)
+    needs Foreign
+{
+    for i in 0..3u32 { work.run(added.with(mut on, i)) }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let one = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer one.close()
+    let two = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer two.close()
+    var (own, other) = (one.buffer([1u32; 64]), two.buffer([2u32; 64]))
+    var beside = two.begin().compute()
+    runs_on(mut beside, mut other)
+    var work = one.begin().compute()
+    runs_on(mut work, mut own)
+    Out.println("here")
+    runs_on(mut work, mut other)
+    Out.println("not here")
+    work.end().send()
+    beside.end().send()
+    own.close()
+    other.close()
+}

@@ -217,6 +217,7 @@ const ALIGNED: usize = 256
 const BY_VALUE: usize = 4096
 const KEPT: usize = 256
 const MOST_QUICK: usize = 64
+const ANY: usize = usize.MAX
 const RAN: usize = 256
 const FOUND: usize = 256
 const TRIANGLES: usize = 3
@@ -325,6 +326,7 @@ struct Ran {
     down: usize = 0
     serial: u64 = 0
     watch: usize = 0
+    plain: usize = 0
 }
 
 struct Last {
@@ -588,6 +590,10 @@ pub linear struct Work {
     raw: [Raw; RAW] = [Raw {}; RAW]
     raw_pictures: [usize; 16] = [0; 16]
     has_raw: bool = false
+    quick: usize = 0
+    serial: u64 = 0
+    read: usize = 0
+    values: usize = 0
 }
 
 @sealed
@@ -645,6 +651,11 @@ fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R {
 }
 
 fn block_at(at: usize) -> view Block { int_to_ptr<Block>(at).peek() }
+
+@inline
+fn is_ready_for(block: usize, core: usize, serial: u64) -> bool {
+    block_at(block).used == serial && block_at(block).core == core
+}
 
 fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
     act(mut int_to_ptr<Block>(at).place())
@@ -2601,6 +2612,7 @@ impl Work {
             object<MTLComputeCommandEncoder>(self.computer).endEncoding()
             drop_object(self.computer)
             self.computer = 0
+            self.quick = 0
         }
         if self.copier != 0 {
             object<MTLBlitCommandEncoder>(self.copier).endEncoding()
@@ -2673,6 +2685,7 @@ impl Work {
         needs Foreign
     {
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
+        self.quick = 0
         self.set.forgets(at)
         self.raw[at] = Raw { object: buffer, from }
         self.has_raw = true
@@ -2696,32 +2709,122 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        let given = what.given
+        if G.run_shape() != 0 &&
+            what.is_on_card(G.run_shape() as usize & 15) &&
+            self.goes(what.made_by(), what.firsts(G.run_shape() as usize & 15), given, what.count)
+        {
+            return
+        }
+        self.run_slowly(what.apart(given))
+    }
+
+    @noinline
+    fn run_slowly<G>(mut self, what: Run<G>)
+        needs Foreign
+    {
         if self.computer != 0 && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
-            if at < RAN && self.takes(look(self.commands.gpu.core).ran[at], what.places) {
-                self.tell(at, what.given)
+            if at < RAN && self.takes(at, what.places) {
+                let ran = look(self.commands.gpu.core).ran[at]
+                self.tell_slowly(ran.read as usize, ran.values as usize, what.given)
                 return self.go(what.count)
             }
         }
         self.run_new(what)
     }
 
+    @inline
+    fn settles(mut self, at: usize, block: usize)
+        needs Foreign
+    {
+        let own = block_at(block).object
+        if self.set.takes(at, own) {
+            object<MTLComputeCommandEncoder>(self.computer).setBuffer(object<MTLBuffer>(own), 0, at)
+        }
+    }
+
     @noinline
-    fn takes(mut self, ran: Ran, places: [Place; PLACES]) -> bool
+    fn goes<G: RunShape>(
+        mut self,
+        first: usize,
+        blocks: [usize; PLACES],
+        given: G,
+        across: usize
+    ) -> bool
+        needs Foreign
+    {
+        let count = min(G.run_shape() as usize & 15, PLACES)
+        if self.quick != first && !self.takes_up(first, count) { return false }
+        let (core, serial) = (self.commands.gpu.core, self.serial)
+        let is_ready = (count <= 0 || is_ready_for(blocks[0], core, serial)) &&
+            (count <= 1 || is_ready_for(blocks[1], core, serial)) &&
+            (count <= 2 || is_ready_for(blocks[2], core, serial)) &&
+            (count <= 3 || is_ready_for(blocks[3], core, serial)) &&
+            (count <= 4 || is_ready_for(blocks[4], core, serial)) &&
+            (count <= 5 || is_ready_for(blocks[5], core, serial)) &&
+            (count <= 6 || is_ready_for(blocks[6], core, serial)) &&
+            (count <= 7 || is_ready_for(blocks[7], core, serial))
+        if !is_ready { return false }
+        if count > 0 { self.settles(0, blocks[0]) }
+        if count > 1 { self.settles(1, blocks[1]) }
+        if count > 2 { self.settles(2, blocks[2]) }
+        if count > 3 { self.settles(3, blocks[3]) }
+        if count > 4 { self.settles(4, blocks[4]) }
+        if count > 5 { self.settles(5, blocks[5]) }
+        if count > 6 { self.settles(6, blocks[6]) }
+        if count > 7 { self.settles(7, blocks[7]) }
+        self.tell(self.read, self.values, given)
+        object<MTLComputeCommandEncoder>(self.computer).dispatchThreads(
+            Counts { width: across, height: 1, depth: 1 },
+            Counts { width: self.set.width, height: 1, depth: 1 }
+        )
+        true
+    }
+
+    @noinline
+    fn takes_up(mut self, first: usize, count: usize) -> bool
+        needs Foreign
+    {
+        if self.computer == 0 { return false }
+        let core = self.commands.gpu.core
+        let at = ran_of(look(core).ran, first)
+        if at >= RAN { return false }
+        let (known, is_plain) = (look(core).ran[at].serial, look(core).ran[at].plain == count)
+        if count != ANY && !is_plain { return false }
+        self.quick = 0
+        self.serial = look(core).slots[self.commands.slot].serial
+        if known != 0 {
+            if known != self.serial { return false }
+            let from = look(core).ran[at].watch
+            if self.set.takes(TROUBLE, from + 1) {
+                object<MTLComputeCommandEncoder>(self.computer)
+                    .setBuffer(
+                        object<MTLBuffer>(look(core).slots[self.commands.slot].troubles),
+                        from,
+                        TROUBLE
+                    )
+            }
+        }
+        if self.set.takes_shaders(look(core).ran[at].key, 0, Replace) {
+            object<MTLComputeCommandEncoder>(self.computer)
+                .setComputePipelineState(object<MTLComputePipelineState>(look(core).ran[at].state))
+            self.set.width = look(core).ran[at].width
+            self.set.down = look(core).ran[at].down
+        }
+        self.read = look(core).ran[at].read as usize
+        self.values = look(core).ran[at].values as usize
+        if is_plain { self.quick = first }
+        true
+    }
+
+    @noinline
+    fn takes(mut self, known: usize, places: [Place; PLACES]) -> bool
         needs Foreign
     {
         let (core, slot) = (self.commands.gpu.core, self.commands.slot)
         let encoder = object<MTLComputeCommandEncoder>(self.computer)
-        if ran.serial != 0 {
-            if ran.serial != look(core).slots[slot].serial { return false }
-            if self.set.takes(TROUBLE, ran.watch + 1) {
-                encoder.setBuffer(
-                    object<MTLBuffer>(look(core).slots[slot].troubles),
-                    ran.watch,
-                    TROUBLE
-                )
-            }
-        }
+        let ran = look(core).ran[known]
         let buffers = ran.buffers as usize
         var left = ran.takes
         while left != 0 {
@@ -2742,28 +2845,30 @@ impl Work {
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i - buffers)
             }
         }
-        if self.set.takes_shaders(ran.key, 0, Replace) {
-            encoder.setComputePipelineState(object<MTLComputePipelineState>(ran.state))
-            self.set.width = ran.width
-            self.set.down = ran.down
-        }
-        true
+        self.takes_up(ran.first, ANY)
     }
 
     @inline
-    fn tell<G>(mut self, ran: usize, given: G)
+    fn tell<G>(mut self, count: usize, at: usize, given: G)
         needs Foreign
     {
-        let core = self.commands.gpu.core
-        let count = look(core).ran[ran].read as usize
         if count == 0 { return }
-        let (bytes, at) = (bytes_at(addr_of(given)), look(core).ran[ran].values as usize)
-        let is_known = self.set.places[at] == ITS_VALUES && self.set.values[0].len == count
-        if self.set.differ<G>(0, at, bytes[..count]) || !is_known {
-            self.set.places[at] = ITS_VALUES
-            self.set.values[0].len = count
-            give_bytes(object<MTLComputeCommandEncoder>(self.computer), bytes[..count], at)
+        let seat = min(at, SIDE - 1)
+        let bytes = bytes_at(addr_of(given))[..count]
+        let differs = self.set.differ<G>(0, seat, bytes)
+        if !differs && self.set.places[seat] == ITS_VALUES && self.set.values[0].len == count {
+            return
         }
+        self.set.places[seat] = ITS_VALUES
+        self.set.values[0].len = count
+        give_bytes(object<MTLComputeCommandEncoder>(self.computer), bytes, seat)
+    }
+
+    @noinline
+    fn tell_slowly<G>(mut self, count: usize, at: usize, given: G)
+        needs Foreign
+    {
+        self.tell(count, at, given)
     }
 
     fn learn(self, first: usize, shader: Shader, size: usize)
@@ -2783,6 +2888,9 @@ impl Work {
         for i in 0..min(ran.all as usize, PLACES) {
             ran.kinds[i] = facts[PLACES_FROM + i]
             if i >= ran.buffers as usize || ran.kinds[i] != 0 { ran.takes |= 1 << i as u32 }
+        }
+        if ran.all == ran.buffers && ran.takes.count_ones() == ran.all {
+            ran.plain = ran.all as usize
         }
         if facts[1] != 255 {
             ran.values = facts[1] as u32
@@ -2828,6 +2936,7 @@ impl Work {
     {
         let facts = shader.facts
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
+        self.quick = 0
         if self.set.takes_shaders(shader.key(), 0, Replace) {
             let state = kernel_of(self.commands.gpu, shader)
             encoder.setComputePipelineState(state)
@@ -2902,6 +3011,7 @@ impl Work {
         if count == 0 { return }
         belongs(kernel.core, self.commands.gpu.core)
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
+        self.quick = 0
         self.set.first = 0
         encoder.setComputePipelineState(kernel.state.get())
         encoder.dispatchThreads(Counts { width: count, height: 1, depth: 1 }, Counts {
