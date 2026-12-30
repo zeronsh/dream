@@ -146,7 +146,13 @@ fn sealed_types_show_what_they_hold() {
     wrong += &differences("methods that lend what only passes through the type", &lent, &BTreeSet::new());
     let (mut addresses, mut open) = (BTreeSet::new(), BTreeSet::new());
     each_expr(&p, |_, b, e| {
-        let Some((Intrinsic::IntToPtr, args)) = operands(&p, b, e) else { return };
+        let args = match b.exprs[e].kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if p.path(def).starts_with("gpu.places.") => b.args[args][..1].iter().map(|a| a.value).collect(),
+            _ => match operands(&p, b, e) {
+                Some((Intrinsic::IntToPtr, args)) => args,
+                _ => return,
+            },
+        };
         let mut below = args.clone();
         while let Some(x) = below.pop() {
             if let ExprKind::Field(of, k) = b.exprs[x].kind

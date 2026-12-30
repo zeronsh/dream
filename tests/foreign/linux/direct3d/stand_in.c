@@ -69,7 +69,7 @@ static void wipe_at_the_end(Obj *o) { for (N i = 0; i < wipes; i++) if (to_wipe[
 static void wipe_later(Order *o) { if ((o->what == 4 || o->what == 5) && o->b->is_buffer && o->b->home == 2 && !is_blank(o->b)) wipe_at_the_end(o->b); for (int i = 0; i < o->uses; i++) if (o->use[i].is_copied) wipe_at_the_end(o->use[i].thing); }
 static void run(Order *o) {
   if (o->what == 1) {
-    Obj *t = o->a; if (o->n[0] == 2) { if (!t) FAIL("a barrier for everything"); if (t->state != FOR_WORK) FAIL("a barrier between runs in state %x", t->state); t->was_written = false; return; }
+    Obj *t = o->a; if (o->n[0] == 2) { if (!t) { for (N i = 0; i < everything; i++) all[i]->was_written = false; return; } if (t->state != FOR_WORK) FAIL("a barrier between runs in state %x", t->state); t->was_written = false; return; }
     if (t->state != (int)o->n[1] && !(t->is_buffer && t->state == 0)) FAIL("a barrier from %x, the state is %x", (int)o->n[1], t->state);
     t->state = (int)o->n[2]; t->is_taken = false; t->was_written = false;
   } else if (o->what == 2) {

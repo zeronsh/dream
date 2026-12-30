@@ -151,7 +151,7 @@ static void F(m_draw, N kind, N start, N count, N copies) { Order *o = put(self,
 static void F(m_draw1, N kind, N start, N count) { m_draw(self, s, kind, start, count, 1); }
 static void F(m_told, N kind, N of, Obj *ix, N from, Obj *told, N at) { Order *o = put(self, 2); o->a = ix; o->b = told; o->n[0] = kind; o->n[4] = from; o->n[5] = at; hold(self->list, ix); hold(self->list, told); }
 static void F(m_end) { }
-static void F(m_threads, Three a, Three b) { Order *o = put(self, 3); memcpy(o->n, a.n, 24); memcpy(o->n + 3, b.n, 24); }
+static void F(m_threads, Three a, Three b) { if (!a.n[0] || !a.n[1] || !a.n[2]) { fprintf(stderr, "metal: a run of nothing\n"); abort(); } Order *o = put(self, 3); memcpy(o->n, a.n, 24); memcpy(o->n + 3, b.n, 24); }
 static void F(m_copy, Obj *a, N from, Obj *b, N to, N n) { Order *o = order(self->list, 4); o->a = a; o->b = b; o->n[0] = from; o->n[1] = to; o->n[2] = n; hold(self->list, a); hold(self->list, b); }
 static void F(m_copy_in, Obj *a, N from, N row, N whole, Three size, Obj *t, N slice, N level, Three at) { Order *o = order(self->list, 5); o->a = a; o->b = t; o->n[0] = from; o->n[1] = row; o->n[2] = size.n[0]; o->n[3] = size.n[1]; o->n[4] = at.n[0]; o->n[5] = at.n[1]; hold(self->list, a); hold(self->list, t); }
 static void F(m_copy_out, Obj *t, N slice, N level, Three at, Three size, Obj *b, N from, N row, N whole) { Order *o = order(self->list, 6); o->a = t; o->b = b; o->n[0] = from; o->n[1] = row; o->n[2] = size.n[0]; o->n[3] = size.n[1]; hold(self->list, b); hold(self->list, t); }

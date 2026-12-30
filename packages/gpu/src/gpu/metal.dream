@@ -2,9 +2,10 @@
 @small
 
 use std.alloc.{Heap, in_heap}
-use std.c.{CStr, Foreign}
+use std.c.{CStr, Foreign, Function}
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, atomic_add, int_to_ptr, mut_slice_from_raw, own_place, size_of,
+    slice_from_raw, slice_ptr
 }
 use std.mem.{Plain, Wordwise}
 use std.memory.agreed
@@ -13,6 +14,7 @@ use std.rt.panic
 use std.sync.Confined
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
+use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use std.shader.{
     Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
     Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
@@ -32,6 +34,13 @@ const WIDTH_NEAR: u32 = 32
 
 foreign "objc" {
     fn sel_registerName(name: CStr) -> ptr<Selector>
+}
+
+foreign "objc"
+    needs ()
+{
+    @symbol("objc_msgSend")
+    let sender: u8
 }
 
 foreign "Metal.framework" {
@@ -230,6 +239,7 @@ const WATCHED: usize = 256
 const SIDE: usize = 24
 const PICTURES: usize = 4
 const PLACES: usize = 8
+const QUICK_PLACES: usize = 7
 const CANVAS: usize = 24
 const RAW: usize = 31
 const OF_THE_CARD: usize = 2
@@ -341,13 +351,11 @@ struct Last {
     held: [[usize; PLACES]; 2] = [[0; PLACES]; 2]
 }
 
-fn ran_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % RAN }
-
 @inline
 fn ran_of(all: [Ran; RAN], first: usize) -> usize {
-    let at = ran_by(first)
+    let at = seat_by(first)
     if all[at].first == first { return at }
-    if all[at ^ 1].first == first { at ^ 1 } else { RAN }
+    near_seat(at, |at| all[at].first == first) else { RAN }
 }
 
 impl Last {
@@ -438,6 +446,28 @@ impl Settled {
         differs != 0
     }
 
+    @inline
+    fn keeps_all<G>(mut self, given: G) -> bool {
+        if size_of<G>() > MOST_QUICK { return false }
+        let bytes = bytes_at(addr_of(given))
+        let known = mut self.values[0].bytes
+        let same = |known: [u8], i: usize| i * 8 + 8 > size_of<G>() ||
+            known.read<u64>(i * 8) == bytes.read<u64>(i * 8)
+        let last = max(size_of<G>(), 4) - 4
+        let is_kept = same(known, 0) &&
+            same(known, 1) &&
+            same(known, 2) &&
+            same(known, 3) &&
+            same(known, 4) &&
+            same(known, 5) &&
+            same(known, 6) &&
+            same(known, 7) &&
+            (size_of<G>() % 8 == 0 || known.read<u32>(last) == bytes.read<u32>(last))
+        if is_kept { return true }
+        known[..size_of<G>()].copy_from(bytes)
+        false
+    }
+
     fn forgets(mut self, at: usize) {
         if at >= SIDE { return }
         self.places[at] = 0
@@ -451,6 +481,7 @@ struct Block {
     at: usize = 0
     bytes: usize = 0
     used: u64 = 0
+    uses: [u64; 3] = [0; 3]
     is_blank: bool = false
     is_spent: bool = false
     is_depth: bool = false
@@ -493,6 +524,7 @@ struct Core {
     alive: usize = 1
     events: u64 = 0
     slots: [Slot; 3] = [Slot {}, Slot {}, Slot {}]
+    blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
     at: usize = 0
     open: usize = 0
     serial: u64 = 0
@@ -592,8 +624,11 @@ pub linear struct Work {
     has_raw: bool = false
     quick: usize = 0
     serial: u64 = 0
+    last_place: usize = 0
+    blocks: usize
     read: usize = 0
     values: usize = 0
+    is_told: bool = false
 }
 
 @sealed
@@ -644,21 +679,29 @@ foreign "c"
     fn dispatch_release(at: ptr<u8>)
 }
 
-fn look(core: usize) -> view Core { int_to_ptr<Core>(core).peek() }
+fn look(core: usize) -> view Core { seen<Core>(core) }
 
 fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R {
     act(mut int_to_ptr<Core>(core).place())
 }
 
-fn block_at(at: usize) -> view Block { int_to_ptr<Block>(at).peek() }
+fn block_at(at: usize) -> view Block { seen<Block>(at) }
 
 @inline
-fn is_ready_for(block: usize, core: usize, serial: u64) -> bool {
-    block_at(block).used == serial && block_at(block).core == core
-}
+fn is_ready_for(block: usize, serial: u64) -> bool { block_at(block).used == serial }
+
+fn place_of_blocks(core: usize) -> usize { slice_ptr(look(core).blocks).address() }
+
+fn new_number() -> u64 { atomic_add(own_place<u64>("|dream_gpu_lists||||", 1u64), 1u64) + 1 }
 
 fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
-    act(mut int_to_ptr<Block>(at).place())
+    changed(at, act)
+}
+
+@noinline
+fn ran_beside(core: usize, first: usize) -> usize {
+    let at = seat_by(first)
+    near_seat(at, |at| look(core).ran[at].first == first) else { at }
 }
 
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
@@ -691,7 +734,48 @@ fn new_block(block: Block) -> usize {
     at.address()
 }
 
-fn object<T>(at: usize) -> view T { int_to_ptr<T>(at).peek() }
+@inline
+fn gives_buffer(encoder: usize, object: usize, at: usize)
+    needs Foreign
+{
+    let send: Function<(usize, ptr<Selector>, usize, usize, usize), ()> = Function.at(sender())
+    let selector = objc_MTLComputeCommandEncoder_setBuffer_1_selector().load()
+    send.call((encoder, selector, object, 0usize, at))
+}
+
+@inline
+fn gives_kernel(encoder: usize, state: usize)
+    needs Foreign
+{
+    let send: Function<(usize, ptr<Selector>, usize), ()> = Function.at(sender())
+    let selector = objc_MTLComputeCommandEncoder_setComputePipelineState_0_selector().load()
+    send.call((encoder, selector, state))
+}
+
+@inline
+fn gives_values<G>(encoder: usize, given: G, bytes: usize, at: usize)
+    needs Foreign
+{
+    let send: Function<(usize, ptr<Selector>, usize, usize, usize), ()> = Function.at(sender())
+    let selector = objc_MTLComputeCommandEncoder_setBytes_2_selector().load()
+    send.call((encoder, selector, addr_of(given).address(), bytes, at))
+}
+
+@inline
+fn goes_across(encoder: usize, across: usize, width: usize)
+    needs Foreign
+{
+    let send: Function<(usize, ptr<Selector>, Counts, Counts), ()> = Function.at(sender())
+    let selector = objc_MTLComputeCommandEncoder_dispatchThreads_4_selector().load()
+    send.call((
+        encoder,
+        selector,
+        Counts { width: across, height: 1, depth: 1 },
+        Counts { width, height: 1, depth: 1 }
+    ))
+}
+
+fn object<T>(at: usize) -> view T { seen<T>(at) }
 
 fn drop_object(at: usize)
     needs Foreign
@@ -832,13 +916,30 @@ fn finish_up_to(core: usize, serial: u64)
     }
 }
 
-fn must_be_free(core: usize, used: u64) {
-    if used == 0 { return }
-    for s in look(core).slots {
-        if s.is_open && s.serial == used {
+fn must_be_free(core: usize, block: usize) {
+    if block_at(block).used == 0 { return }
+    for i in 0..3usize {
+        let s = look(core).slots[i]
+        if s.is_open && s.serial == block_at(block).uses[i] {
             panic("what a list of commands uses cannot be written before it is sent")
         }
     }
+}
+
+fn is_block_done(core: usize, block: usize) -> bool
+    needs Foreign
+{
+    let b = block_at(block)
+    is_done(core, b.used) && b.uses.iter().all(|serial| is_done(core, serial))
+}
+
+fn wait_for_block(core: usize, block: usize)
+    needs Foreign
+{
+    for serial in block_at(block).uses {
+        if !is_done(core, serial) { finish_up_to(core, serial) }
+    }
+    wait_until(core, block_at(block).used)
 }
 
 fn uploading(core: usize) -> view MTLCommandBuffer
@@ -851,9 +952,8 @@ fn uploading(core: usize) -> view MTLCommandBuffer
         }
         let at = own.give_up().address()
         change(core, |mut c| {
-            c.serial += 1
             c.uploads = at
-            c.uploads_serial = c.serial
+            c.uploads_serial = new_number()
         })
     }
     object<MTLCommandBuffer>(look(core).uploads)
@@ -953,10 +1053,10 @@ fn fill(core: usize, block: usize, to: usize, from: ptr<u8>, bytes: usize)
 {
     if bytes == 0 { return }
     let b = block_at(block)
-    must_be_free(core, b.used)
-    let is_free = is_done(core, b.used)
+    must_be_free(core, block)
+    let is_free = is_block_done(core, block)
     if is_free || (to | bytes) & 3 != 0 {
-        if !is_free { wait_until(core, b.used) }
+        if !is_free { wait_for_block(core, block) }
         int_to_ptr<u8>(b.at + to).copy_from(from, bytes)
         return
     }
@@ -1027,7 +1127,10 @@ fn give_back(core: usize, chunk: Chunk)
 
 fn note(core: usize, slot: usize, block: usize) {
     let serial = look(core).slots[slot].serial
-    change_block(block, |mut b| b.used = serial)
+    change_block(block, |mut b| {
+        b.used = serial
+        b.uses[min(slot, 2)] = serial
+    })
 }
 
 fn show_block(core: usize, slot: usize, block: usize) -> usize
@@ -1241,9 +1344,8 @@ impl Gpu {
     pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
-        let b = block_at(buffer.block)
-        wait_until(self.core, b.used)
-        copy_back(mut into, b.at, buffer.len)
+        wait_for_block(self.core, buffer.block)
+        copy_back(mut into, block_at(buffer.block).at, buffer.len)
     }
 
     pub fn write<T: Wordwise>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
@@ -1359,8 +1461,7 @@ impl Gpu {
         finish(self.core, at)
         change(self.core, |mut c| {
             c.open += 1
-            c.serial += 1
-            c.slots[at].serial = c.serial
+            c.slots[at].serial = new_number()
             c.slots[at].is_open = true
             c.slots[at].is_timed = c.is_timed
         })
@@ -1468,7 +1569,7 @@ impl Texture {
         }
         let b = block_at(self.block)
         let core = b.core
-        must_be_free(core, b.used)
+        must_be_free(core, self.block)
         if width == self.width && height == self.height {
             change_block(self.block, |mut b| b.is_blank = false)
         } else {
@@ -1780,7 +1881,9 @@ impl Commands {
     pub fn compute(move self) -> Work from self
         needs Foreign
     {
-        Work { commands: move self }
+        let serial = look(self.gpu.core).slots[self.slot].serial
+        let blocks = place_of_blocks(self.gpu.core)
+        Work { commands: move self, serial, blocks }
     }
 
     pub fn send(move self)
@@ -2077,7 +2180,8 @@ fn depth_state(gpu: Gpu, how: Depth) -> view MTLDepthStencilState from gpu
     object<MTLDepthStencilState>(look(gpu.core).depths[i])
 }
 
-fn is_ready(bytes: [u8]) -> bool { bytes.len >= 16 && bytes.len % 4 == 0 }
+fn is_ready_size(bytes: usize) -> bool { bytes >= 16 && bytes % 4 == 0 }
+fn is_ready(bytes: [u8]) -> bool { is_ready_size(bytes.len) }
 
 fn padded<const N: usize>(bytes: [u8]) -> [u8; N] {
     var all = [0u8; N]
@@ -2112,7 +2216,7 @@ fn give_values<G>(
 }
 
 fn filled<T>(mut _buffer: Buffer<T>) -> usize { _buffer.block }
-fn kept_at(block: usize) -> Place { Place.on_card(block, block_at(block).bytes) }
+fn kept_at(block: usize) -> Place { Place.on_card(block, 0) }
 
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place { kept_at(self.block) }
@@ -2614,7 +2718,7 @@ impl Work {
             object<MTLComputeCommandEncoder>(self.computer).endEncoding()
             drop_object(self.computer)
             self.computer = 0
-            self.quick = 0
+            self.forgets_quick()
         }
         if self.copier != 0 {
             object<MTLBlitCommandEncoder>(self.copier).endEncoding()
@@ -2687,7 +2791,7 @@ impl Work {
         needs Foreign
     {
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
-        self.quick = 0
+        self.forgets_quick()
         self.set.forgets(at)
         self.raw[at] = Raw { object: buffer, from }
         self.has_raw = true
@@ -2710,11 +2814,15 @@ impl Work {
     pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
-        if what.count == 0 { return }
         let given = what.given
+        let b = what.firsts(G.run_shape() as usize & 15)
+        if G.run_shape() as usize & 15 == QUICK_PLACES { self.last_place = b[6] }
         if G.run_shape() != 0 &&
+            G.run_shape() as usize & 15 <= QUICK_PLACES &&
+            size_of<G>() >= 16 &&
+            size_of<G>() % 4 == 0 &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(what.made_by(), what.firsts(G.run_shape() as usize & 15), given, what.count)
+            self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.count)
         {
             return
         }
@@ -2725,6 +2833,7 @@ impl Work {
     fn run_slowly<G>(mut self, what: Run<G>)
         needs Foreign
     {
+        if what.count == 0 { return }
         if self.computer != 0 && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
             if at < RAN && self.takes(at, what.places) {
@@ -2737,51 +2846,198 @@ impl Work {
     }
 
     @inline
-    fn settles(mut self, at: usize, block: usize)
-        needs Foreign
-    {
-        let own = block_at(block).object
-        if self.set.takes(at, own) {
-            object<MTLComputeCommandEncoder>(self.computer).setBuffer(object<MTLBuffer>(own), 0, at)
-        }
-    }
+    fn has(self, block: usize, at: usize) -> bool { self.set.places[at] == block_at(block).object }
 
     @noinline
     fn goes<G: RunShape>(
         mut self,
         first: usize,
-        blocks: [usize; PLACES],
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
         given: G,
         across: usize
     ) -> bool
         needs Foreign
     {
-        let count = min(G.run_shape() as usize & 15, PLACES)
-        if self.quick != first && !self.takes_up(first, count) { return false }
-        let (core, serial) = (self.commands.gpu.core, self.serial)
-        let is_ready = (count <= 0 || is_ready_for(blocks[0], core, serial)) &&
-            (count <= 1 || is_ready_for(blocks[1], core, serial)) &&
-            (count <= 2 || is_ready_for(blocks[2], core, serial)) &&
-            (count <= 3 || is_ready_for(blocks[3], core, serial)) &&
-            (count <= 4 || is_ready_for(blocks[4], core, serial)) &&
-            (count <= 5 || is_ready_for(blocks[5], core, serial)) &&
-            (count <= 6 || is_ready_for(blocks[6], core, serial)) &&
-            (count <= 7 || is_ready_for(blocks[7], core, serial))
-        if !is_ready { return false }
-        if count > 0 { self.settles(0, blocks[0]) }
-        if count > 1 { self.settles(1, blocks[1]) }
-        if count > 2 { self.settles(2, blocks[2]) }
-        if count > 3 { self.settles(3, blocks[3]) }
-        if count > 4 { self.settles(4, blocks[4]) }
-        if count > 5 { self.settles(5, blocks[5]) }
-        if count > 6 { self.settles(6, blocks[6]) }
-        if count > 7 { self.settles(7, blocks[7]) }
-        self.tell(self.read, self.values, given)
-        object<MTLComputeCommandEncoder>(self.computer).dispatchThreads(
-            Counts { width: across, height: 1, depth: 1 },
-            Counts { width: self.set.width, height: 1, depth: 1 }
-        )
+        if self.quick != first {
+            become self.goes_over(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let b6 = self.last_place
+        if count > 0 && !self.has(b0, 0) ||
+            count > 1 && !self.has(b1, 1) ||
+            count > 2 && !self.has(b2, 2) ||
+            count > 3 && !self.has(b3, 3) ||
+            count > 4 && !self.has(b4, 4) ||
+            count > 5 && !self.has(b5, 5) ||
+            count > 6 && !self.has(b6, 6)
+        {
+            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        become self.goes_now(given, across)
+    }
+
+    @noinline
+    fn goes_apart<G: RunShape>(
+        mut self,
+        _first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: usize
+    ) -> bool
+        needs Foreign
+    {
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let b6 = self.last_place
+        let blocks = self.blocks
+        if count > 0 { keep_one(blocks, 0, b0) }
+        if count > 1 { keep_one(blocks, 1, b1) }
+        if count > 2 { keep_one(blocks, 2, b2) }
+        if count > 3 { keep_one(blocks, 3, b3) }
+        if count > 4 { keep_one(blocks, 4, b4) }
+        if count > 5 { keep_one(blocks, 5, b5) }
+        if count > 6 { keep_one(blocks, 6, b6) }
+        if count > 0 {
+            let block = kept_one(blocks, 0)
+            let object = block_at(block).object
+            if self.set.places[0] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[0] = object
+                gives_buffer(self.computer, object, 0)
+            }
+        }
+        if count > 1 {
+            let block = kept_one(blocks, 1)
+            let object = block_at(block).object
+            if self.set.places[1] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[1] = object
+                gives_buffer(self.computer, object, 1)
+            }
+        }
+        if count > 2 {
+            let block = kept_one(blocks, 2)
+            let object = block_at(block).object
+            if self.set.places[2] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[2] = object
+                gives_buffer(self.computer, object, 2)
+            }
+        }
+        if count > 3 {
+            let block = kept_one(blocks, 3)
+            let object = block_at(block).object
+            if self.set.places[3] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[3] = object
+                gives_buffer(self.computer, object, 3)
+            }
+        }
+        if count > 4 {
+            let block = kept_one(blocks, 4)
+            let object = block_at(block).object
+            if self.set.places[4] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[4] = object
+                gives_buffer(self.computer, object, 4)
+            }
+        }
+        if count > 5 {
+            let block = kept_one(blocks, 5)
+            let object = block_at(block).object
+            if self.set.places[5] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[5] = object
+                gives_buffer(self.computer, object, 5)
+            }
+        }
+        if count > 6 {
+            let block = kept_one(blocks, 6)
+            let object = block_at(block).object
+            if self.set.places[6] != object {
+                if !is_ready_for(block, self.serial) { return false }
+                self.set.places[6] = object
+                gives_buffer(self.computer, object, 6)
+            }
+        }
+        become self.goes_now(given, across)
+    }
+
+    @noinline
+    fn goes_now<G>(mut self, given: G, across: usize) -> bool
+        needs Foreign
+    {
+        if across == 0 { return false }
+        let count = self.read
+        if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
+            self.is_told = true
+            gives_values(self.computer, given, count, self.values)
+        }
+        goes_across(self.computer, across, self.set.width)
         true
+    }
+
+    @noinline
+    fn goes_over<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: usize
+    ) -> bool
+        needs Foreign
+    {
+        if !self.takes_over(first, G.run_shape() as usize & 15) { return false }
+        become self.goes(first, b0, b1, b2, b3, b4, b5, given, across)
+    }
+
+    fn forgets_quick(mut self) {
+        self.quick = 0
+        self.is_told = false
+    }
+
+    @noinline
+    fn takes_over(mut self, first: usize, count: usize) -> bool
+        needs Foreign
+    {
+        if self.computer == 0 { return false }
+        let core = self.commands.gpu.core
+        var at = seat_by(first)
+        if look(core).ran[at].first != first { at = ran_beside(core, first) }
+        let ran = look(core).ran[at]
+        if ran.first != first || ran.plain != count { return false }
+        if ran.serial != 0 { return self.takes_up(first, count) }
+        self.quick = first
+        self.set.first = ran.key
+        self.set.width = ran.width
+        self.set.down = ran.down
+        self.holds(ran.read as usize, ran.values as usize)
+        gives_kernel(self.computer, ran.state)
+        true
+    }
+
+    @inline
+    fn holds(mut self, read: usize, values: usize) {
+        self.read = read
+        self.values = values
+        self.is_told = false
+        if read == 0 { return }
+        self.set.places[min(values, SIDE - 1)] = ITS_VALUES
+        self.set.values[0].len = 0
     }
 
     @noinline
@@ -2794,8 +3050,7 @@ impl Work {
         if at >= RAN { return false }
         let (known, is_plain) = (look(core).ran[at].serial, look(core).ran[at].plain == count)
         if count != ANY && !is_plain { return false }
-        self.quick = 0
-        self.serial = look(core).slots[self.commands.slot].serial
+        self.forgets_quick()
         if known != 0 {
             if known != self.serial { return false }
             let from = look(core).ran[at].watch
@@ -2814,9 +3069,10 @@ impl Work {
             self.set.width = look(core).ran[at].width
             self.set.down = look(core).ran[at].down
         }
-        self.read = look(core).ran[at].read as usize
-        self.values = look(core).ran[at].values as usize
-        if is_plain { self.quick = first }
+        if is_plain {
+            self.quick = first
+            self.holds(look(core).ran[at].read as usize, look(core).ran[at].values as usize)
+        }
         true
     }
 
@@ -2897,15 +3153,19 @@ impl Work {
         if facts[1] != 255 {
             ran.values = facts[1] as u32
             ran.read = shader.bytes_read(size) as u32
+            if ran.read != 0 && !is_ready_size(ran.read as usize) {
+                let read = max(ran.read + 3 & ~3, 16)
+                if read as usize <= size { ran.read = read } else { ran.plain = ANY - 1 }
+            }
         }
         if facts[2] != 255 {
             ran.serial = look(core).slots[slot].serial
             ran.watch = self.commands.watch(shader).1
         }
         change(core, |mut c| {
-            let at = ran_by(first)
-            let is_free = c.ran[at].first == 0 || c.ran[at].first == first
-            c.ran[if is_free { at } else { at ^ 1 }] = ran
+            let at = seat_by(first)
+            let free = near_seat(at, |at| c.ran[at].first == 0) else { at ^ 3 }
+            c.ran[near_seat(at, |at| c.ran[at].first == first) else { free }] = ran
         })
     }
 
@@ -2938,7 +3198,7 @@ impl Work {
     {
         let facts = shader.facts
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
-        self.quick = 0
+        self.forgets_quick()
         if self.set.takes_shaders(shader.key(), 0, Replace) {
             let state = kernel_of(self.commands.gpu, shader)
             encoder.setComputePipelineState(state)
@@ -3013,7 +3273,7 @@ impl Work {
         if count == 0 { return }
         belongs(kernel.core, self.commands.gpu.core)
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
-        self.quick = 0
+        self.forgets_quick()
         self.set.first = 0
         encoder.setComputePipelineState(kernel.state.get())
         encoder.dispatchThreads(Counts { width: count, height: 1, depth: 1 }, Counts {

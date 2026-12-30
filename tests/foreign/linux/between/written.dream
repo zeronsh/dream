@@ -1,0 +1,126 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+@shader.kernel(64)
+fn mixed(at: At, from: [f32], mut here: f32) {
+    here = here * 0.5 + from[at.index as usize % from.len]
+}
+
+@shader.kernel(64)
+fn gathered(at: At, a: [f32], b: [f32], c: [f32], d: [f32], e: [f32], f: [f32], mut here: f32) {
+    let i = at.index as usize
+    let one = |from: [f32]| if i < from.len { from[i] } else { 0.0 }
+    here += one(a) + one(b) + one(c) + one(d) + one(e) + one(f)
+}
+
+@shader.vertex
+fn cornered(c: Corner, places: [f32]) -> Placed<f32> {
+    let by = places[c.vertex as usize % places.len] as f32
+    Placed { at: [by, by, 0.5, 1.0], seen: by }
+}
+
+@shader.fragment
+fn gray(seen: f32) -> [f32; 4] { [seen, seen, seen, 1.0] }
+
+fn of_two_lists(gpu: Gpu)
+    needs Foreign, Out
+{
+    var (one, two) = (gpu.buffer([1.0f32; 16]), gpu.buffer([1.0f32; 16]))
+    var from = gpu.buffer([2.0f32; 16])
+    var first = gpu.begin().compute()
+    for _ in 0..3 { first.run(mixed.with(from, mut one)) }
+    var second = gpu.begin().compute()
+    for _ in 0..3 { second.run(mixed.with(from, mut two)) }
+    second.end().send()
+    gpu.wait()
+    Out.println("here")
+    gpu.write(mut from, [100.0; 16])
+    first.end().send()
+    one.close()
+    two.close()
+    from.close()
+}
+
+fn of_an_ended_part(gpu: Gpu)
+    needs Foreign, Out
+{
+    var here = gpu.buffer([1.0f32; 16])
+    let from = gpu.buffer([2.0f32; 16])
+    var work = gpu.begin().compute()
+    for _ in 0..3 { work.run(mixed.with(from, mut here)) }
+    let list = work.end()
+    Out.println("here")
+    gpu.write(mut here, [100.0; 16])
+    list.send()
+    here.close()
+    from.close()
+}
+
+fn of_a_drawing(gpu: Gpu)
+    needs Foreign, Out
+{
+    let on = gpu.texture(4, 4)
+    var here = gpu.buffer([1.0f32; 16])
+    var pass = gpu.begin().draw(on)
+    pass.paint(cornered.with(here), gray.with(), 3)
+    let list = pass.end()
+    Out.println("here")
+    gpu.write(mut here, [100.0; 16])
+    list.send()
+    on.close()
+    here.close()
+}
+
+fn run_all(mut work: Work, all: [Buffer<f32>], instead: usize, mut into: Buffer<f32>)
+    needs Foreign
+{
+    let k = |i: usize| if i == instead { 6 } else { i }
+    work.run(gathered.with(
+        all[k(0)],
+        all[k(1)],
+        all[k(2)],
+        all[k(3)],
+        all[k(4)],
+        all[k(5)],
+        mut into
+    ))
+}
+
+fn in_one_place(gpu: Gpu, place: usize)
+    needs Foreign, Out, Alloc
+{
+    var all: Vec<Buffer<f32>> = []
+    for i in 0..7usize { all.push(gpu.buffer([i as f32; 16])) }
+    var (here, other) = (gpu.buffer([1.0f32; 16]), gpu.buffer([5.0f32; 16]))
+    var work = gpu.begin().compute()
+    for _ in 0..3 { run_all(mut work, all, 9, mut here) }
+    if place == 6 {
+        run_all(mut work, all, 9, mut other)
+        Out.println("here")
+        gpu.write(mut other, [100.0; 16])
+    } else {
+        run_all(mut work, all, place, mut here)
+        Out.println("here")
+        gpu.write(mut all[6], [100.0; 16])
+    }
+    work.end().send()
+    here.close()
+    other.close()
+    for b in move all { b.close() }
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    match args[args.len - 1] {
+        "two lists" => of_two_lists(gpu)
+        "ended" => of_an_ended_part(gpu)
+        "drawn" => of_a_drawing(gpu)
+        what => in_one_place(gpu, what.to_usize() else { return })
+    }
+    Out.println("not here")
+}

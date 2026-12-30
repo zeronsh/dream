@@ -1,0 +1,303 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+const COUNT: usize = 96
+const OWN: usize = 3
+const SHARED: usize = 7
+const TURNS: usize = 120
+const LONG: usize = 3000
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(64)
+fn left(at: At, from: [u32], mut here: u32, mut there: u32, by: u32) {
+    there = there ^ (here +% by *% from[at.index as usize % from.len])
+}
+
+@shader.kernel(64)
+fn gathered(
+    at: At,
+    a: [u32],
+    b: [u32],
+    c: [u32],
+    d: [u32],
+    e: [u32],
+    f: [u32],
+    mut here: u32,
+    by: u32
+) {
+    let i = at.index as usize
+    let one = |from: [u32]| if i < from.len { from[i] } else { 0 }
+    here = here *% 3 +% one(a) +% one(b) +% one(c) +% one(d) +% one(e) +% one(f) +% by
+}
+
+@shader.kernel(64)
+fn lately(at: At, mut here: u32, a: [u32], b: [u32], by: u32) {
+    here = here *% 5 +%
+        a[at.index as usize % a.len] +%
+        b[at.index as usize % b.len] +%
+        b.len as u32 +%
+        by
+}
+
+@shader.kernel(64)
+fn first_of(mut here: u32, all: [u32; 6]) { here = here *% 7 +% all[0] }
+
+@shader.kernel(64)
+fn last_of(mut here: u32, all: [u32; 6]) { here = here *% 11 +% all[5] }
+
+@shader.vertex
+fn cornered(c: Corner, places: [u32]) -> Placed<f32> {
+    let by = places[c.vertex as usize % places.len] as f32
+    Placed { at: [by, by, 0.5, 1.0], seen: by }
+}
+
+@shader.fragment
+fn gray(seen: f32) -> [f32; 4] { [seen, seen, seen, 1.0] }
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+struct Step {
+    list: usize,
+    kind: usize,
+    into: usize,
+    from: usize,
+    by: u32,
+    is_new: bool,
+    ends: bool
+}
+
+linear struct Set { own: [Vec<Buffer<u32>>; 2], shared: Vec<Buffer<u32>> }
+
+fn set_of(gpu: Gpu) -> Set
+    needs Foreign, Alloc
+{
+    var (one, two, shared): (Vec<Buffer<u32>>, Vec<Buffer<u32>>, Vec<Buffer<u32>>) = ([], [], [])
+    for i in 0..OWN as u32 {
+        one.push(gpu.buffer([i + 1; COUNT]))
+        two.push(gpu.buffer([i + 11; COUNT]))
+    }
+    for i in 0..SHARED { shared.push(gpu.buffer([i as u32 + 21; COUNT][..COUNT - i])) }
+    Set { own: [move one, move two], move shared }
+}
+
+fn close(move set: Set)
+    needs Foreign
+{
+    let Set { own, shared } = move set
+    for all in move own { for b in move all { b.close() } }
+    for b in move shared { b.close() }
+}
+
+fn steps_of(mut dice: Dice) -> Vec<Step>
+    needs Alloc
+{
+    var steps: Vec<Step> = []
+    var last = [Step { list: 0, kind: 0, into: 0, from: 1, by: 1, is_new: false, ends: false }; 2]
+    last[1].list = 1
+    var list = 0usize
+    for _ in 0..8 + dice.below(40) {
+        if dice.below(3) == 0 { list = 1 - list }
+        let step = mut last[list]
+        match dice.below(9) {
+            0 | 1 => step.kind = dice.below(10)
+            2 | 3 => step.into = dice.below(OWN)
+            4 | 5 => step.from = dice.below(SHARED)
+            6 => step.by = dice.below(5) as u32
+            _ => {}
+        }
+        step.is_new = dice.below(16) == 0
+        step.ends = dice.below(12) == 0
+        steps.push(last[list])
+    }
+    steps
+}
+
+fn run_one(gpu: Gpu, mut work: Work, s: Step, mut set: Set)
+    needs Foreign, Alloc
+{
+    if s.is_new {
+        set.own[s.list].remove(s.into).close()
+        set.own[s.list].insert(s.into, gpu.buffer([s.by + 31; COUNT]))
+    }
+    var into = set.own[s.list].remove(s.into)
+    let k = |i: usize| (s.from + i) % SHARED
+    let shared = set.shared
+    match s.kind {
+        0 => work.run(added.with(mut into, s.by))
+        1 => work.run(mixed.with(shared[s.from], mut into, s.by))
+        2 | 3 => work.run(mixed.with(set.own[s.list][s.from % (OWN - 1)], mut into, s.by))
+        4 => {
+            let there = mut set.own[s.list][s.from % (OWN - 1)]
+            work.run(left.with(shared[s.from], mut into, mut there, s.by))
+        }
+        8 => work.run(first_of.with(mut into, [s.by; 6]))
+        9 => work.run(last_of.with(mut into, [s.by; 6]))
+        5 => work.run(lately.with(mut into, shared[0], shared[s.from], s.by))
+        6 => {
+            var none = gpu.zeros<u32>(0)
+            work.run(added.with(mut none, s.by))
+            work.run(added.with(mut into, s.by))
+            none.close()
+        }
+        _ => work.run(gathered.with(
+            shared[k(0)],
+            shared[k(1)],
+            shared[k(2)],
+            shared[k(3)],
+            shared[k(4)],
+            shared[k(5)],
+            mut into,
+            s.by
+        ))
+    }
+    set.own[s.list].insert(s.into, move into)
+}
+
+fn planned(gpu: Gpu, is_alone: bool) -> [[u32; COUNT]; 2]
+    needs Foreign, Alloc
+{
+    var set = set_of(gpu)
+    let steps: [(usize, usize, usize)] = [
+        (1, 0, 0),
+        (1, 0, 3),
+        (7, 0, 0),
+        (0, 0, 0),
+        (1, 0, 0),
+        (1, 0, 3),
+        (7, 0, 0),
+        (0, 0, 0),
+        (7, 0, 0),
+        (7, 1, 0),
+        (2, 1, 0),
+        (7, 0, 0),
+        (2, 1, 0),
+        (7, 0, 0),
+        (8, 0, 0),
+        (9, 0, 0),
+        (8, 0, 0),
+        (9, 0, 0)
+    ]
+    var work = gpu.begin().compute()
+    for (kind, into, from) in steps {
+        run_one(
+            gpu,
+            mut work,
+            Step { list: 0, kind, into, from, by: 1, is_new: false, ends: false },
+            mut set
+        )
+        if is_alone { work = work.end().compute() }
+    }
+    work.end().send()
+    var got = [[0u32; COUNT]; 2]
+    for i in 0..2usize { gpu.read(set.own[0][i], mut got[i]) }
+    close(move set)
+    got
+}
+
+fn drawn_between(gpu: Gpu)
+    needs Foreign
+{
+    let on = gpu.texture(4, 4)
+    var (here, there) = (gpu.buffer([1u32; COUNT]), gpu.buffer([2u32; COUNT]))
+    var list = gpu.begin()
+    for by in 0..4u32 {
+        var work = (move list).compute()
+        for _ in 0..3 { work.run(mixed.with(here, mut there, by)) }
+        var pass = work.end().draw(on)
+        pass.paint(cornered.with(here), gray.with(), 3)
+        work = pass.end().compute()
+        for _ in 0..3 { work.run(added.with(mut here, by)) }
+        list = work.end()
+    }
+    list.send()
+    on.close()
+    here.close()
+    there.close()
+}
+
+fn long_list(gpu: Gpu, is_alone: bool) -> [u32; COUNT]
+    needs Foreign
+{
+    var here = gpu.buffer([1u32; COUNT])
+    var work = gpu.begin().compute()
+    for by in 0..LONG as u32 {
+        work.run(added.with(mut here, by))
+        if is_alone { work = work.end().compute() }
+    }
+    work.end().send()
+    var got = [0u32; COUNT]
+    gpu.read(here, mut got)
+    here.close()
+    got
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var (one, two) = (set_of(gpu), set_of(gpu))
+    var (alike, runs) = (0, 0)
+    for seed in 0..TURNS {
+        var dice = Dice { state: seed as u32 * 2654435 + 1 }
+        let steps = steps_of(mut dice)
+        var first = gpu.begin().compute()
+        var second = gpu.begin().compute()
+        for s in steps {
+            if s.ends {
+                if s.list == 0 {
+                    first = first.end().compute()
+                } else {
+                    second = second.end().compute()
+                }
+            }
+            if s.list == 0 {
+                run_one(gpu, mut first, s, mut one)
+            } else {
+                run_one(gpu, mut second, s, mut one)
+            }
+        }
+        first.end().send()
+        second.end().send()
+        for s in steps {
+            var alone = gpu.begin().compute()
+            run_one(gpu, mut alone, s, mut two)
+            alone.end().send()
+            runs += 1
+        }
+        var is_alike = true
+        for list in 0..2usize {
+            for i in 0..OWN {
+                var (a, b) = ([0u32; COUNT], [0u32; COUNT])
+                gpu.read(one.own[list][i], mut a)
+                gpu.read(two.own[list][i], mut b)
+                if a != b { is_alike = false }
+            }
+        }
+        if is_alike { alike += 1 } else { Out.println("lists {seed} differ") }
+    }
+    drawn_between(gpu)
+    if planned(gpu, false) != planned(gpu, true) { Out.println("the plan differs") }
+    if long_list(gpu, false) != long_list(gpu, true) { Out.println("the long list differs") }
+    close(move one)
+    close(move two)
+    Out.println("{alike} of {TURNS} lists alike, {runs} runs")
+}

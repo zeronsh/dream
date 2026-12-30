@@ -494,12 +494,20 @@ impl StandIn {
     }
 
     fn run(&self, name: &str) -> (bool, String, String) {
+        self.make(name);
+        self.start(&[])
+    }
+
+    fn make(&self, name: &str) {
         let file = format!("{name}.dream");
         self.instead(&file, "gpu.vulkan", &format!("gpu.{}", self.host));
         let mut build = Command::new(env!("CARGO_BIN_EXE_dream"));
         build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&self.dir);
         good(build.env("DREAM_STD", self.dir.join("std")).env("DREAM_PACKAGES", self.dir.join("packages")).env("DREAM_SHADERS", self.shaders).output().unwrap(), &file);
-        let o = Command::new("./program").current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).env("SHOWS_WHAT_IS_PASSED", "1").output().unwrap();
+    }
+
+    fn start(&self, args: &[&str]) -> (bool, String, String) {
+        let o = Command::new("./program").args(args).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).env("SHOWS_WHAT_IS_PASSED", "1").output().unwrap();
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
     }
 }
@@ -579,7 +587,7 @@ fn what_comes_between_kernels_that_run_again_changes_nothing_of_them() {
     for host in ["metal", "direct"] {
         let Some(card) = StandIn::of(host, "between") else { return };
         let from = repository().join("tests/foreign/linux/between");
-        for name in ["all", "of_another"] {
+        for name in ["all", "of_another", "in_turn", "written"] {
             std::fs::copy(from.join(format!("{name}.dream")), card.dir.join(format!("{name}.dream"))).unwrap();
         }
         std::fs::copy(from.join(format!("{}.dream", card.shaders)), card.dir.join("by_hand.dream")).unwrap();
@@ -587,6 +595,13 @@ fn what_comes_between_kernels_that_run_again_changes_nothing_of_them() {
         assert!(ended && said.lines().count() == 36 && said.lines().all(|l| l.ends_with(": true")), "{host}: {said}{wrong}");
         let (ended, said, wrong) = card.run("of_another");
         assert!(!ended && said == "here\n" && wrong.contains("this belongs to another `Gpu`"), "{host}: {said}{wrong}");
+        let (ended, said, wrong) = card.run("in_turn");
+        assert!(ended && said.starts_with("120 of 120 lists alike"), "{host}: {said}{wrong}");
+        card.make("written");
+        for way in ["two lists", "ended", "drawn", "0", "1", "2", "3", "4", "5", "6"] {
+            let (ended, said, wrong) = card.start(&[way]);
+            assert!(!ended && said == "here\n" && wrong.contains("what a list of commands uses cannot be written before it is sent"), "{host} {way}: {said}{wrong}");
+        }
     }
 }
 

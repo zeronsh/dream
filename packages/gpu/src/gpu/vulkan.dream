@@ -110,6 +110,7 @@ use gpu.vk.{
     VkSpecializationMapEntry, VkSubmitInfo2, VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
 use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, told_by}
+use gpu.places.{near_seat, seat_by}
 
 const IN_FLIGHT: usize = 3
 const MOST_TARGETS: usize = 8
@@ -5194,26 +5195,34 @@ fn meet(core: usize, first: usize, made: static fn() -> Shader, shader: Shader, 
         look(core).met.len - 1
     }
     change(core, |mut c| {
-        let at = met_by(first)
-        c.met_at[if c.met_at[at] == 0 { at } else { at ^ 1 }] = i as u32 + 1
+        let at = seat_by(first)
+        c.met_at[near_seat(at, |at| c.met_at[at] == 0) else { at ^ 3 }] = i as u32 + 1
     })
 }
 
-fn met_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % MET }
-
 @inline
-fn again_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % AGAIN }
+fn again_by(first: usize) -> usize { seat_by(first) / 2 }
+
+@noinline
+fn again_beside(core: usize, first: usize) -> usize {
+    let at = again_by(first)
+    near_seat(at, |at| look(core).kernels[at].first == first) else { at }
+}
 
 fn met_of(core: usize, first: usize) -> usize {
-    let at = look(core).met_at[met_by(first)] as usize
+    let at = look(core).met_at[seat_by(first)] as usize
     if at == 0 || look(core).is_tangled { return 0 }
     if look(core).met[at - 1].first == first { at } else { met_beside(core, first) }
 }
 
 @noinline
 fn met_beside(core: usize, first: usize) -> usize {
-    let at = look(core).met_at[met_by(first) ^ 1] as usize
-    if at != 0 && look(core).met[at - 1].first == first { at } else { 0 }
+    let is_it = |at: usize| {
+        let at = look(core).met_at[at] as usize
+        at != 0 && look(core).met[at - 1].first == first
+    }
+    let Some(at) = near_seat(seat_by(first), is_it) else { return 0 }
+    look(core).met_at[at] as usize
 }
 
 fn watched_at(at: u8) -> usize {
@@ -6390,7 +6399,7 @@ impl Work {
         let at = again_by(met.first)
         let is_free = |at: usize| look(c).kernels[at].number != number ||
             look(c).kernels[at].first == met.first
-        let to = if !is_free(at) && is_free(at ^ 1) { at ^ 1 } else { at }
+        let to = near_seat(at, is_free) else { at }
         let room = met.room else { ROOMS }
         let watched = if room < ROOMS {
             self.given.buffers[room]
@@ -6418,7 +6427,7 @@ impl Work {
     {
         let c = self.commands.gpu.core
         var at = again_by(first)
-        if look(c).kernels[at].first != first { at ^= 1 }
+        if look(c).kernels[at].first != first { at = again_beside(c, first) }
         if look(c).kernels[at].first != first ||
             look(c).kernels[at].number != self.number ||
             look(c).kernels[at].shape != shape

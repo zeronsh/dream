@@ -6,14 +6,15 @@ use std.c.{CStr, Foreign, Function, Library}
 use std.win32.com_release
 use gpu.dx
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw,
-    slice_ptr, windows_call
+    addr_of, addr_of_mut, align_of, atomic_add, int_to_ptr, mut_slice_from_raw, own_place, size_of,
+    slice_from_raw, slice_ptr, windows_call
 }
 use std.mem.{Plain, Wordwise}
 use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.{Mesh, Surface, told_by}
+use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use std.shader
 use std.time.Duration
 use std.shader.{
@@ -33,6 +34,7 @@ const FOR_ITEMS: usize = 64
 const FOR_PICTURES: usize = 512
 const ROW: usize = 256
 const PLACES: usize = 8
+const QUICK_PLACES: usize = 7
 const DRAWN_PLACES: usize = 4
 const FIRST_VIEWS: u32 = 256
 const TABLE: u32 = 8
@@ -381,7 +383,14 @@ struct Chunk {
     bytes: usize = 0
 }
 
-struct Turned { resource: usize, now: i32, rest: i32, place: u64 = 0 }
+struct Turned { resource: usize, now: i32, rest: i32, block: usize = 0 }
+
+struct Block {
+    chunk: Chunk
+    word: u64 = 0
+    wrote: u64 = 0
+    core: usize
+}
 
 struct Watched { key: usize = 0, troubles: str = "" }
 
@@ -432,6 +441,8 @@ struct Slot {
     view_room: u32 = 0
     view_count: u32 = 0
     serial: u64 = 0
+    number: u64 = 0
+    room: Chunk = Chunk {}
     sent: u64 = 0
     is_open: bool = false
 }
@@ -454,35 +465,30 @@ impl Slot {
             if turned.resource == resource {
                 let before = turned.now
                 turned.now = to
+                if turned.block != 0 {
+                    change_block(turned.block, |mut b| b.word = self.word_of(to))
+                }
                 return (before, n - 1)
             }
             at = at + 1 & last
         }
     }
 
-    @inline
-    fn known_place(self, resource: usize, now: i32) -> u64 {
-        if self.seats.len == 0 { return 0 }
-        let n = self.seats[seat_of(resource) & self.seats.len - 1] as usize
-        if n == 0 { return 0 }
-        if self.turned[n - 1].resource != resource { return self.place_beyond(resource, now) }
-        if self.turned[n - 1].now != now { 0 } else { self.turned[n - 1].place }
-    }
-
-    @noinline
-    fn place_beyond(self, resource: usize, now: i32) -> u64 {
+    fn uses(self, resource: usize) -> bool {
+        if self.turned.len == 0 { return false }
         let last = self.seats.len - 1
         var at = seat_of(resource) & last
-        for _ in 0..last {
+        while self.seats[at] != 0 {
+            if self.turned[self.seats[at] as usize - 1].resource == resource { return true }
             at = at + 1 & last
-            let n = self.seats[at] as usize
-            if n == 0 { return 0 }
-            let turned = self.turned[n - 1]
-            if turned.resource == resource {
-                return if turned.now == now { turned.place } else { 0 }
-            }
         }
-        0
+        false
+    }
+
+    @inline
+    fn word_of(self, to: i32) -> u64 {
+        if self.number == 0 { return 0 }
+        if to == SEEN { self.number } else if to == FOR_WORK { self.number + 1 } else { 0 }
     }
 
     @noinline
@@ -548,6 +554,8 @@ struct Core {
     heap: Heap = Heap {}
     events: u64 = 0
     moves: u64 = 0
+    step: u64 = 0
+    blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
     is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
@@ -599,8 +607,7 @@ pub linear struct Kernel { at: usize, core: usize, group: u32, thread: Confined 
 
 @sealed
 pub linear struct Buffer<T> {
-    chunk: Chunk
-    core: usize
+    block: usize
     len: usize
     of: [T; 0]
     thread: Confined = Confined {}
@@ -675,13 +682,11 @@ struct Settled {
     len: usize = 0
 }
 
-fn ran_by(first: usize) -> usize { ((first >> 4) ^ (first >> 10)) % RAN }
-
 @inline
 fn ran_of(all: [Ran; RAN], first: usize) -> usize {
-    let at = ran_by(first)
+    let at = seat_by(first)
     if all[at].first == first { return at }
-    if all[at ^ 1].first == first { at ^ 1 } else { RAN }
+    near_seat(at, |at| all[at].first == first) else { RAN }
 }
 
 impl Settled {
@@ -690,6 +695,28 @@ impl Settled {
         if self.places[at] == place { return false }
         self.places[at] = place
         true
+    }
+
+    @inline
+    fn keeps_all<G>(mut self, given: G) -> bool {
+        if size_of<G>() > MOST_QUICK { return false }
+        let bytes = bytes_at(addr_of(given))
+        let known = mut self.bytes
+        let same = |known: [u8], i: usize| i * 8 + 8 > size_of<G>() ||
+            known.read<u64>(i * 8) == bytes.read<u64>(i * 8)
+        let last = max(size_of<G>(), 4) - 4
+        let is_kept = same(known, 0) &&
+            same(known, 1) &&
+            same(known, 2) &&
+            same(known, 3) &&
+            same(known, 4) &&
+            same(known, 5) &&
+            same(known, 6) &&
+            same(known, 7) &&
+            (size_of<G>() % 8 == 0 || known.read<u32>(last) == bytes.read<u32>(last))
+        if is_kept { return true }
+        known[..size_of<G>()].copy_from(bytes)
+        false
     }
 
     @inline
@@ -776,8 +803,14 @@ pub linear struct Work {
     set: Settled = Settled {}
     quick: usize = 0
     read: usize = 0
-    lasts: [usize; PLACES] = [0; PLACES]
-    moves: u64 = 0
+    list: usize
+    slot_at: usize
+    number: u64
+    armed: u64 = 0
+    waited: u64 = 0
+    last_place: usize = 0
+    blocks: usize
+    is_told: bool = false
 }
 
 @sealed
@@ -793,8 +826,34 @@ pub struct Plan {
     blends: bool = true
 }
 
-fn look(core: usize) -> view Core { int_to_ptr<Core>(core).peek() }
-fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { int_to_ptr<Core>(core).change(act) }
+fn look(core: usize) -> view Core { seen<Core>(core) }
+fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { changed(core, act) }
+
+fn block_at(at: usize) -> view Block { seen<Block>(at) }
+
+@inline
+fn change_block<R>(at: usize, act: once fn(mut Block) -> R) -> R {
+    changed(at, act)
+}
+
+fn new_block(chunk: Chunk, core: usize) -> usize {
+    provide Alloc = in_heap(heap_of(core))
+    is_made(core)
+    let at = Alloc.alloc(size_of<Block>(), align_of<Block>()).cast<Block>()
+    at.store(Block { chunk, core })
+    at.address()
+}
+
+fn free_block(block: usize, core: usize) {
+    provide Alloc = in_heap(heap_of(core))
+    Alloc.free(int_to_ptr<u8>(block), size_of<Block>(), align_of<Block>())
+}
+
+fn new_number() -> u64 { atomic_add(own_place<u64>("|dream_gpu_lists||||", 1u64), 1u64) + 1 }
+
+fn place_of_blocks(core: usize) -> usize { slice_ptr(look(core).blocks).address() }
+
+fn slot_place(core: usize, slot: usize) -> usize { addr_of(look(core).slots[slot]).address() }
 
 fn filling(c: usize) -> view Filling {
     if look(c).filling == 0 {
@@ -803,11 +862,17 @@ fn filling(c: usize) -> view Filling {
         at.store(Filling {})
         change(c, |mut c| c.filling = at.address())
     }
-    int_to_ptr<Filling>(look(c).filling).peek()
+    seen<Filling>(look(c).filling)
 }
 
 fn fill_up<R>(c: usize, act: once fn(mut Filling) -> R) -> R {
-    int_to_ptr<Filling>(look(c).filling).change(act)
+    changed(look(c).filling, act)
+}
+
+@noinline
+fn ran_beside(c: usize, first: usize) -> usize {
+    let at = seat_by(first)
+    near_seat(at, |at| look(c).ran[at].first == first) else { at }
 }
 
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
@@ -1172,6 +1237,13 @@ fn make_chunk(c: usize, bytes: usize, memory: Memory, state: i32, flags: i32) ->
 
 fn is_a_list_open(core: usize) -> bool { look(core).slots.iter().any(|s| s.is_open) }
 
+@noinline
+fn must_be_free(core: usize, resource: usize) {
+    if look(core).slots.iter().any(|s| s.is_open && s.uses(resource)) {
+        panic("what a list of commands uses cannot be written before it is sent")
+    }
+}
+
 fn drop_later(core: usize, thing: usize) {
     provide Alloc = in_heap(heap_of(core))
     change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
@@ -1323,6 +1395,7 @@ fn room_of(core: usize, slot: usize, bytes: usize, aligned: usize) -> (Chunk, us
             make_chunk(c, max(last * 2, bytes.next_power_of_two()), Memory { kind: 2 }, UPLOADED, 0)
         provide Alloc = in_heap(heap_of(core))
         change(c, |mut c| {
+            c.slots[slot].room = chunk
             c.slots[slot].chunks.push(chunk)
             c.slots[slot].used = bytes
         })
@@ -1353,6 +1426,15 @@ fn turned(core: usize, slot: usize, resource: usize, to: i32, rest: i32) -> usiz
     at
 }
 
+@inline
+fn wrote_at(block: usize, step: u64) -> u64 {
+    change_block(block, |mut b| {
+        let before = b.wrote
+        b.wrote = step
+        before
+    })
+}
+
 fn wait_for_writes(list: usize, resource: usize)
     needs Foreign
 {
@@ -1360,25 +1442,29 @@ fn wait_for_writes(list: usize, resource: usize)
     dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
 }
 
-fn turned_place(core: usize, slot: usize, resource: usize, to: i32) -> u64
+@noinline
+fn turn_block(core: usize, slot: usize, block: usize, to: i32) -> u64
     needs Foreign
 {
-    let place = look(core).slots[slot].known_place(resource, to)
-    if place != 0 {
-        if to == FOR_WORK { wait_for_writes(look(core).slots[slot].list, resource) }
-        return place
+    belongs(block_at(block).core, core)
+    let chunk = block_at(block).chunk
+    let list = look(core).slots[slot].list
+    if block_at(block).word == look(core).slots[slot].word_of(to) && block_at(block).word != 0 {
+        if to == FOR_WORK { wait_for_writes(list, chunk.resource) }
+    } else {
+        let at = turned(core, slot, chunk.resource, to, AT_REST)
+        change(core, |mut c| c.slots[slot].turned[at].block = block)
+        let word = look(core).slots[slot].word_of(to)
+        change_block(block, |mut b| b.word = word)
     }
-    let at = turned(core, slot, resource, to, 0)
-    let known = look(core).slots[slot].turned[at].place
-    if known != 0 { return known }
-    let place = dx.resource_get_gpu_virtual_address(resource)
-    change(core, |mut c| c.slots[slot].turned[at].place = place)
-    place
-}
-
-@inline
-fn known_in(core: usize, slot: usize, resource: usize, changes: bool) -> u64 {
-    look(core).slots[slot].known_place(resource, if changes { FOR_WORK } else { SEEN })
+    if to == FOR_WORK {
+        let step = change(core, |mut c| {
+            c.step += 1
+            c.step
+        })
+        change_block(block, |mut b| b.wrote = step)
+    }
+    chunk.place
 }
 
 fn change_state(list: usize, resource: usize, before: i32, after: i32)
@@ -1391,17 +1477,16 @@ fn change_state(list: usize, resource: usize, before: i32, after: i32)
 fn turn_back(core: usize, slot: usize)
     needs Foreign
 {
-    let c = core
-    let list = look(c).slots[slot].list
-    for i in 0..look(c).slots[slot].turned.len {
-        let t = look(c).slots[slot].turned[i]
-        if t.now != t.rest { change_state(list, t.resource, t.now, t.rest) }
+    let slot = slot % SLOTS
+    let list = look(core).slots[slot].list
+    for i in 0..look(core).slots[slot].turned.len {
+        let t = look(core).slots[slot].turned[i]
+        if t.now != t.rest {
+            change_state(list, t.resource, t.now, t.rest)
+            change(core, |mut c| c.slots[slot].turned[i].now = t.rest)
+        }
     }
-    change(c, |mut c| {
-        c.slots[slot].turned.clear()
-        c.moves = c.moves +% 1
-        c.slots[slot].seats.fill(0)
-    })
+    change(core, |mut c| c.slots[slot].number = 0)
 }
 
 fn pitch_of(width: usize, format: Format) -> usize { width * format.bytes() + ROW - 1 & ~(ROW - 1) }
@@ -1580,7 +1665,7 @@ fn put_upload(c: usize, slot: usize, list: usize, u: Upload, before: usize) -> u
 fn send_slot(core: usize, slot: usize)
     needs Foreign
 {
-    let c = core
+    let (c, slot) = (core, slot % SLOTS)
     end_time(c, slot)
     must(dx.graphics_command_list_close(look(c).slots[slot].list), "a list of commands")
     var opened = 0usize
@@ -1602,7 +1687,7 @@ fn send_slot(core: usize, slot: usize)
 fn end_slot(core: usize, slot: usize)
     needs Foreign
 {
-    let c = core
+    let (c, slot) = (core, slot % SLOTS)
     let number = look(c).sent + 1
     let code = dx.command_queue_signal(look(c).queue, look(c).fence, number)
     if code < 0 { lost(c, code) }
@@ -1843,8 +1928,7 @@ impl Gpu {
     {
         let bytes = bytes_for<T>(counted(count))
         let chunk = make_chunk(self.core, bytes, Memory { kind: ON_CARD }, AT_REST, 4)
-        is_made(self.core)
-        Buffer { chunk, core: self.core, len: count, of: [] }
+        Buffer { block: new_block(chunk, self.core), len: count, of: [] }
     }
 
     pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
@@ -1882,6 +1966,7 @@ impl Gpu {
         if at > buffer.len || items.len > buffer.len - at {
             panic("{items.len} items do not fit into {buffer.len} places from {at}")
         }
+        must_be_free(self.core, buffer.chunk.resource)
         self.fill(filled(mut buffer), at * size_of<T>(), items.as_bytes())
     }
 
@@ -2008,7 +2093,7 @@ impl Gpu {
     fn begin_in(self, at: usize) -> Commands from self
         needs Foreign
     {
-        let c = self.core
+        let (c, at) = (self.core, at % SLOTS)
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         finish(c, at)
@@ -2025,7 +2110,10 @@ impl Gpu {
         change(c, |mut c| {
             c.serial += 1
             c.slots[at].serial = c.serial
+            c.slots[at].number = 0
             c.slots[at].is_open = true
+            c.slots[at].turned.clear()
+            c.slots[at].seats.fill(0)
             c.slots[at].used = 0
             c.slots[at].view_count = 0
         })
@@ -2190,6 +2278,7 @@ fn group_in(bytes: [u8]) -> u32 {
 fn use_views(c: usize, slot: usize)
     needs Foreign
 {
+    let slot = slot % SLOTS
     let views = look(c).slots[slot].views
     dx.graphics_command_list_set_descriptor_heaps(
         look(c).slots[slot].list,
@@ -2303,10 +2392,15 @@ impl Kernel {
 }
 
 impl<T> Buffer<T> {
+    fn chunk(self) -> Chunk { block_at(self.block).chunk }
+    fn core(self) -> usize { block_at(self.block).core }
+
     pub fn close(move self)
         needs Foreign
     {
-        let Buffer { chunk, core, .. } = move self
+        let Buffer { block, .. } = move self
+        let (chunk, core) = (block_at(block).chunk, block_at(block).core)
+        free_block(block, core)
         if !is_a_list_open(core) {
             for f in filling(core).fills {
                 if f.resource == chunk.resource && f.source is Own(waits) { com_release(waits) }
@@ -2342,6 +2436,7 @@ impl Texture {
         if look(self.core).is_shut { panic("this GPU was closed") }
         provide Alloc = in_heap(heap_of(self.core))
         let (resource, format) = (self.resource, self.format)
+        must_be_free(self.core, resource)
         change(self.core, |mut c| {
             c.uploads.push(Upload {
                 resource,
@@ -2631,7 +2726,17 @@ impl Commands {
     {
         let list = self.list()
         dx.graphics_command_list_set_compute_root_signature(list, look(self.gpu.core).work_root)
-        Work { commands: move self, given: Given {} }
+        let (c, slot) = (self.gpu.core, self.slot)
+        let (slot_at, number) = (slot_place(c, slot), new_number() * 2)
+        change(c, |mut c| c.slots[slot].number = number)
+        Work {
+            commands: move self,
+            given: Given {},
+            list,
+            slot_at,
+            number,
+            blocks: place_of_blocks(c)
+        }
     }
 
     pub fn send(move self)
@@ -2763,11 +2868,11 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
     dx.graphics_command_list_rs_set_scissor_rects(list, 1, addr_of(edges).address())
 }
 
-fn kept_at(chunk: Chunk, core: usize) -> Place { Place.on_card(chunk.resource, chunk.bytes, core) }
+fn kept_at(block: usize) -> Place { Place.on_card(block, 0) }
 
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
-        kept_at(self.chunk, self.core)
+        kept_at(self.block)
     }
 
     @inline
@@ -2775,7 +2880,7 @@ impl<T> Held<T> for Buffer<T> {
 }
 
 impl<T> Kept<T> for Buffer<T> {
-    fn changed_on_card(mut self) -> Place { kept_at(self.chunk, self.core) }
+    fn changed_on_card(mut self) -> Place { kept_at(self.block) }
 }
 
 impl Shown for Texture {
@@ -3125,10 +3230,7 @@ fn give_all<G>(
         let is_written = use_of > 1
         let place = match places[i].holder {
             Card(_, _) => {
-                belongs(places[i].owner, c)
-                let resource = places[i].first()
-                turn(c, slot, resource, if is_written { FOR_WORK } else { SEEN }, 0)
-                dx.resource_get_gpu_virtual_address(resource)
+                turn_block(c, slot, places[i].first(), if is_written { FOR_WORK } else { SEEN })
             }
             _ => put_bytes(c, slot, places[i].items(), FOR_ITEMS)
         }
@@ -3163,7 +3265,7 @@ fn give_all<G>(
         }
     }
     if facts[1] == 255 { return }
-    let place = put_bytes(c, slot, shader.read_of(bytes_at(addr_of(values))), FOR_VALUES)
+    let place = put_values(c, slot, values, shader.bytes_read(size_of<G>()))
     if is_work {
         dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
     } else {
@@ -3236,10 +3338,28 @@ fn copy_back<T: Wordwise>(mut into: [T], at: usize, len: usize) {
 @inline
 fn words_of<G>(given: G) -> [u8] from given { bytes_at(addr_of(given)) }
 
+@inline
+fn place_of_values<G>(slot_at: usize, c: usize, slot: usize, given: G, count: usize) -> u64
+    needs Foreign
+{
+    let room = seen<Slot>(slot_at).room
+    let from = seen<Slot>(slot_at).used +% (FOR_VALUES - 1) & ~(FOR_VALUES - 1)
+    if from +% max(size_of<G>(), 16) > room.bytes { return put_values(c, slot, given, count) }
+    changed<Slot, ()>(slot_at, |mut s| s.used = from +% max(size_of<G>(), 16))
+    int_to_ptr<u8>(room.at +% from).copy_from(addr_of(given).cast<u8>(), size_of<G>())
+    room.place +% from as u64
+}
+
 fn put_values<G>(c: usize, slot: usize, given: G, bytes: usize) -> u64
     needs Foreign
 {
-    put_bytes(c, slot, bytes_at(addr_of(given))[..bytes], FOR_VALUES)
+    let size = size_of<G>()
+    put_bytes(
+        c,
+        slot,
+        bytes_at(addr_of(given))[.. if size <= MOST_QUICK { size } else { bytes }],
+        FOR_VALUES
+    )
 }
 
 fn belongs(core: usize, to: usize) {
@@ -3400,10 +3520,8 @@ impl Pass {
         needs Foreign
     {
         for i in 0..count {
-            let resource = places[i].first()
-            if self.last.held[side][i] != resource &&
-                !self.take(side, i, resource, places[i].owner, places[i].is_card())
-            {
+            let block = places[i].first()
+            if self.last.held[side][i] != block && !self.take(side, i, block, places[i].is_card()) {
                 return false
             }
         }
@@ -3411,28 +3529,20 @@ impl Pass {
     }
 
     @noinline
-    fn take(
-        mut self,
-        side: usize,
-        i: usize,
-        resource: usize,
-        owner: usize,
-        is_on_card: bool
-    ) -> bool
+    fn take(mut self, side: usize, i: usize, block: usize, is_on_card: bool) -> bool
         needs Foreign
     {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
         if i >= self.last.buffers[side] as usize { return false }
         if self.last.kinds[side][i] == 0 { return true }
         if !is_on_card { return false }
-        belongs(owner, c)
-        turn(c, slot, resource, SEEN, 0)
+        let place = turn_block(c, slot, block, SEEN)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
             self.commands.list(),
             (side * DRAWN_PLACES + i) as u32,
-            dx.resource_get_gpu_virtual_address(resource)
+            place
         )
-        self.last.held[side][i] = resource
+        self.last.held[side][i] = block
         true
     }
 
@@ -3766,12 +3876,13 @@ impl Work {
     pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
-        if what.count == 0 { return }
-        let (given, across) = (what.given, what.row())
-        if across != 0 &&
-            G.run_shape() != 0 &&
+        let given = what.given
+        let b = what.firsts(G.run_shape() as usize & 15)
+        if G.run_shape() as usize & 15 == QUICK_PLACES { self.last_place = b[6] }
+        if G.run_shape() != 0 &&
+            G.run_shape() as usize & 15 <= QUICK_PLACES &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(what.made_by(), what.firsts(G.run_shape() as usize & 15), given, across)
+            self.goes(what.made_by(), b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
         {
             return
         }
@@ -3782,6 +3893,7 @@ impl Work {
     fn run_slowly<G>(mut self, what: Run<G>)
         needs Foreign
     {
+        if what.count == 0 { return }
         if self.given.is_ours && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
             if at < RAN && self.takes(at, what.places) {
@@ -3794,88 +3906,348 @@ impl Work {
     }
 
     @inline
-    fn settles(mut self, list: usize, at: usize, resource: usize, place: u64, changes: bool)
+    fn has(self, at: usize, block: usize, changes: u32) -> bool {
+        let seat = if changes >> at as u32 & 1 != 0 { PLACES + at } else { at }
+        self.set.places[seat] == block_at(block).chunk.place
+    }
+
+    @inline
+    fn is_ready(self, at: usize, block: usize, changes: u32) -> bool {
+        block_at(block).word == self.number | (changes >> at as u32 & 1) as u64
+    }
+
+    @noinline
+    fn turns(self, block: usize, changes: bool)
         needs Foreign
     {
-        self.lasts[at] = resource
-        if changes {
-            wait_for_writes(list, resource)
-            if self.set.takes(PLACES + at, place) {
-                dx.graphics_command_list_set_compute_root_unordered_access_view(
-                    list,
-                    (PLACES + at) as u32,
-                    place
-                )
-            }
-        } else if self.set.takes(at, place) {
-            dx.graphics_command_list_set_compute_root_shader_resource_view(list, at as u32, place)
-        }
+        let to = if changes { FOR_WORK } else { SEEN }
+        turn_block(self.commands.gpu.core, self.commands.slot, block, to)
+        change_block(block, |mut b| b.wrote = 0)
     }
 
     @noinline
     fn goes<G: RunShape>(
         mut self,
         first: usize,
-        blocks: [usize; PLACES],
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
         given: G,
         across: u32
     ) -> bool
         needs Foreign
     {
-        if self.quick != first && !self.takes_up(first, G.run_shape()) { return false }
-        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
-        let (count, changes) = (min(G.run_shape() as usize & 15, PLACES), G.run_shape() >> 8)
-        let (list, moves) = (self.commands.list(), look(c).moves +% 1)
-        let is_last = self.moves == moves &&
-            (count <= 0 || self.lasts[0] == blocks[0]) &&
-            (count <= 1 || self.lasts[1] == blocks[1]) &&
-            (count <= 2 || self.lasts[2] == blocks[2]) &&
-            (count <= 3 || self.lasts[3] == blocks[3]) &&
-            (count <= 4 || self.lasts[4] == blocks[4]) &&
-            (count <= 5 || self.lasts[5] == blocks[5]) &&
-            (count <= 6 || self.lasts[6] == blocks[6]) &&
-            (count <= 7 || self.lasts[7] == blocks[7])
-        if is_last {
-            if count > 0 && changes >> 0 & 1 != 0 { wait_for_writes(list, blocks[0]) }
-            if count > 1 && changes >> 1 & 1 != 0 { wait_for_writes(list, blocks[1]) }
-            if count > 2 && changes >> 2 & 1 != 0 { wait_for_writes(list, blocks[2]) }
-            if count > 3 && changes >> 3 & 1 != 0 { wait_for_writes(list, blocks[3]) }
-            if count > 4 && changes >> 4 & 1 != 0 { wait_for_writes(list, blocks[4]) }
-            if count > 5 && changes >> 5 & 1 != 0 { wait_for_writes(list, blocks[5]) }
-            if count > 6 && changes >> 6 & 1 != 0 { wait_for_writes(list, blocks[6]) }
-            if count > 7 && changes >> 7 & 1 != 0 { wait_for_writes(list, blocks[7]) }
-        } else {
-            let p0 = if count > 0 { known_in(c, slot, blocks[0], changes >> 0 & 1 != 0) } else { 1 }
-            let p1 = if count > 1 { known_in(c, slot, blocks[1], changes >> 1 & 1 != 0) } else { 1 }
-            let p2 = if count > 2 { known_in(c, slot, blocks[2], changes >> 2 & 1 != 0) } else { 1 }
-            let p3 = if count > 3 { known_in(c, slot, blocks[3], changes >> 3 & 1 != 0) } else { 1 }
-            let p4 = if count > 4 { known_in(c, slot, blocks[4], changes >> 4 & 1 != 0) } else { 1 }
-            let p5 = if count > 5 { known_in(c, slot, blocks[5], changes >> 5 & 1 != 0) } else { 1 }
-            let p6 = if count > 6 { known_in(c, slot, blocks[6], changes >> 6 & 1 != 0) } else { 1 }
-            let p7 = if count > 7 { known_in(c, slot, blocks[7], changes >> 7 & 1 != 0) } else { 1 }
-            if p0 == 0 ||
-                p1 == 0 ||
-                p2 == 0 ||
-                p3 == 0 ||
-                p4 == 0 ||
-                p5 == 0 ||
-                p6 == 0 ||
-                p7 == 0
-            {
-                return false
-            }
-            if count > 0 { self.settles(list, 0, blocks[0], p0, changes >> 0 & 1 != 0) }
-            if count > 1 { self.settles(list, 1, blocks[1], p1, changes >> 1 & 1 != 0) }
-            if count > 2 { self.settles(list, 2, blocks[2], p2, changes >> 2 & 1 != 0) }
-            if count > 3 { self.settles(list, 3, blocks[3], p3, changes >> 3 & 1 != 0) }
-            if count > 4 { self.settles(list, 4, blocks[4], p4, changes >> 4 & 1 != 0) }
-            if count > 5 { self.settles(list, 5, blocks[5], p5, changes >> 5 & 1 != 0) }
-            if count > 6 { self.settles(list, 6, blocks[6], p6, changes >> 6 & 1 != 0) }
-            if count > 7 { self.settles(list, 7, blocks[7], p7, changes >> 7 & 1 != 0) }
-            self.moves = moves
+        if self.quick != first {
+            become self.goes_over(first, b0, b1, b2, b3, b4, b5, given, across)
         }
-        self.tell(self.read, given)
-        dx.graphics_command_list_dispatch(self.commands.list(), across, 1, 1)
+        let c = self.commands.gpu.core
+        if look(c).moves != self.armed {
+            become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
+        let b6 = self.last_place
+        if count > 0 && !self.has(0, b0, changes) ||
+            count > 1 && !self.has(1, b1, changes) ||
+            count > 2 && !self.has(2, b2, changes) ||
+            count > 3 && !self.has(3, b3, changes) ||
+            count > 4 && !self.has(4, b4, changes) ||
+            count > 5 && !self.has(5, b5, changes) ||
+            count > 6 && !self.has(6, b6, changes)
+        {
+            become self.goes_apart(first, b0, b1, b2, b3, b4, b5, given, across)
+        }
+        let step = look(c).step +% 1
+        change(c, |mut c| c.step = step)
+        var latest = 0u64
+        if count > 0 && changes >> 0 & 1 != 0 { latest = max(latest, wrote_at(b0, step)) }
+        if count > 1 && changes >> 1 & 1 != 0 { latest = max(latest, wrote_at(b1, step)) }
+        if count > 2 && changes >> 2 & 1 != 0 { latest = max(latest, wrote_at(b2, step)) }
+        if count > 3 && changes >> 3 & 1 != 0 { latest = max(latest, wrote_at(b3, step)) }
+        if count > 4 && changes >> 4 & 1 != 0 { latest = max(latest, wrote_at(b4, step)) }
+        if count > 5 && changes >> 5 & 1 != 0 { latest = max(latest, wrote_at(b5, step)) }
+        if count > 6 && changes >> 6 & 1 != 0 { latest = max(latest, wrote_at(b6, step)) }
+        become self.goes_now(given, across, latest)
+    }
+
+    @noinline
+    fn goes_apart<G: RunShape>(
+        mut self,
+        _first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: u32
+    ) -> bool
+        needs Foreign
+    {
+        let (c, list) = (self.commands.gpu.core, self.list)
+        let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
+        let b6 = self.last_place
+        let blocks = self.blocks
+        if count > 0 { keep_one(blocks, 0, b0) }
+        if count > 1 { keep_one(blocks, 1, b1) }
+        if count > 2 { keep_one(blocks, 2, b2) }
+        if count > 3 { keep_one(blocks, 3, b3) }
+        if count > 4 { keep_one(blocks, 4, b4) }
+        if count > 5 { keep_one(blocks, 5, b5) }
+        if count > 6 { keep_one(blocks, 6, b6) }
+        if count > 0 {
+            let block = kept_one(blocks, 0)
+            let place = block_at(block).chunk.place
+            if changes >> 0 & 1 != 0 {
+                if self.set.places[PLACES + 0] != place {
+                    if !self.is_ready(0, block, changes) { return false }
+                    self.set.places[PLACES + 0] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 0,
+                        place
+                    )
+                }
+            } else if self.set.places[0] != place {
+                if !self.is_ready(0, block, changes) { return false }
+                self.set.places[0] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 0, place)
+            }
+        }
+        if count > 1 {
+            let block = kept_one(blocks, 1)
+            let place = block_at(block).chunk.place
+            if changes >> 1 & 1 != 0 {
+                if self.set.places[PLACES + 1] != place {
+                    if !self.is_ready(1, block, changes) { return false }
+                    self.set.places[PLACES + 1] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 1,
+                        place
+                    )
+                }
+            } else if self.set.places[1] != place {
+                if !self.is_ready(1, block, changes) { return false }
+                self.set.places[1] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 1, place)
+            }
+        }
+        if count > 2 {
+            let block = kept_one(blocks, 2)
+            let place = block_at(block).chunk.place
+            if changes >> 2 & 1 != 0 {
+                if self.set.places[PLACES + 2] != place {
+                    if !self.is_ready(2, block, changes) { return false }
+                    self.set.places[PLACES + 2] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 2,
+                        place
+                    )
+                }
+            } else if self.set.places[2] != place {
+                if !self.is_ready(2, block, changes) { return false }
+                self.set.places[2] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 2, place)
+            }
+        }
+        if count > 3 {
+            let block = kept_one(blocks, 3)
+            let place = block_at(block).chunk.place
+            if changes >> 3 & 1 != 0 {
+                if self.set.places[PLACES + 3] != place {
+                    if !self.is_ready(3, block, changes) { return false }
+                    self.set.places[PLACES + 3] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 3,
+                        place
+                    )
+                }
+            } else if self.set.places[3] != place {
+                if !self.is_ready(3, block, changes) { return false }
+                self.set.places[3] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 3, place)
+            }
+        }
+        if count > 4 {
+            let block = kept_one(blocks, 4)
+            let place = block_at(block).chunk.place
+            if changes >> 4 & 1 != 0 {
+                if self.set.places[PLACES + 4] != place {
+                    if !self.is_ready(4, block, changes) { return false }
+                    self.set.places[PLACES + 4] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 4,
+                        place
+                    )
+                }
+            } else if self.set.places[4] != place {
+                if !self.is_ready(4, block, changes) { return false }
+                self.set.places[4] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 4, place)
+            }
+        }
+        if count > 5 {
+            let block = kept_one(blocks, 5)
+            let place = block_at(block).chunk.place
+            if changes >> 5 & 1 != 0 {
+                if self.set.places[PLACES + 5] != place {
+                    if !self.is_ready(5, block, changes) { return false }
+                    self.set.places[PLACES + 5] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 5,
+                        place
+                    )
+                }
+            } else if self.set.places[5] != place {
+                if !self.is_ready(5, block, changes) { return false }
+                self.set.places[5] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 5, place)
+            }
+        }
+        if count > 6 {
+            let block = kept_one(blocks, 6)
+            let place = block_at(block).chunk.place
+            if changes >> 6 & 1 != 0 {
+                if self.set.places[PLACES + 6] != place {
+                    if !self.is_ready(6, block, changes) { return false }
+                    self.set.places[PLACES + 6] = place
+                    dx.graphics_command_list_set_compute_root_unordered_access_view(
+                        list,
+                        PLACES as u32 + 6,
+                        place
+                    )
+                }
+            } else if self.set.places[6] != place {
+                if !self.is_ready(6, block, changes) { return false }
+                self.set.places[6] = place
+                dx.graphics_command_list_set_compute_root_shader_resource_view(list, 6, place)
+            }
+        }
+        let step = look(c).step +% 1
+        change(c, |mut c| c.step = step)
+        var latest = 0u64
+        if count > 0 && changes >> 0 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 0), step))
+        }
+        if count > 1 && changes >> 1 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 1), step))
+        }
+        if count > 2 && changes >> 2 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 2), step))
+        }
+        if count > 3 && changes >> 3 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 3), step))
+        }
+        if count > 4 && changes >> 4 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 4), step))
+        }
+        if count > 5 && changes >> 5 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 5), step))
+        }
+        if count > 6 && changes >> 6 & 1 != 0 {
+            latest = max(latest, wrote_at(kept_one(blocks, 6), step))
+        }
+        become self.goes_now(given, across, latest)
+    }
+
+    @noinline
+    fn goes_now<G>(mut self, given: G, across: u32, latest: u64) -> bool
+        needs Foreign
+    {
+        if across == 0 { return false }
+        let list = self.list
+        if latest > self.waited {
+            self.waited = look(self.commands.gpu.core).step - 1
+            wait_for_writes(list, 0)
+        }
+        let count = self.read
+        if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
+            self.is_told = true
+            let place = place_of_values(
+                self.slot_at,
+                self.commands.gpu.core,
+                self.commands.slot,
+                given,
+                count
+            )
+            dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
+        }
+        dx.graphics_command_list_dispatch(list, across, 1, 1)
+        true
+    }
+
+    @noinline
+    fn goes_on<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: u32
+    ) -> bool
+        needs Foreign
+    {
+        let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
+        let b6 = self.last_place
+        if count > 0 && !self.is_ready(0, b0, changes) { self.turns(b0, changes >> 0 & 1 != 0) }
+        if count > 1 && !self.is_ready(1, b1, changes) { self.turns(b1, changes >> 1 & 1 != 0) }
+        if count > 2 && !self.is_ready(2, b2, changes) { self.turns(b2, changes >> 2 & 1 != 0) }
+        if count > 3 && !self.is_ready(3, b3, changes) { self.turns(b3, changes >> 3 & 1 != 0) }
+        if count > 4 && !self.is_ready(4, b4, changes) { self.turns(b4, changes >> 4 & 1 != 0) }
+        if count > 5 && !self.is_ready(5, b5, changes) { self.turns(b5, changes >> 5 & 1 != 0) }
+        if count > 6 && !self.is_ready(6, b6, changes) { self.turns(b6, changes >> 6 & 1 != 0) }
+        self.armed = look(self.commands.gpu.core).moves
+        become self.goes(first, b0, b1, b2, b3, b4, b5, given, across)
+    }
+
+    @noinline
+    fn goes_over<G: RunShape>(
+        mut self,
+        first: usize,
+        b0: usize,
+        b1: usize,
+        b2: usize,
+        b3: usize,
+        b4: usize,
+        b5: usize,
+        given: G,
+        across: u32
+    ) -> bool
+        needs Foreign
+    {
+        if !self.takes_over(first, G.run_shape()) { return false }
+        become self.goes_on(first, b0, b1, b2, b3, b4, b5, given, across)
+    }
+
+    @noinline
+    fn takes_over(mut self, first: usize, shape: u32) -> bool
+        needs Foreign
+    {
+        if !self.given.is_ours { return false }
+        let c = self.commands.gpu.core
+        var at = seat_by(first)
+        if look(c).ran[at].first != first { at = ran_beside(c, first) }
+        let ran = look(c).ran[at]
+        if ran.first != first || ran.shape != shape { return false }
+        if ran.tells != 0 { return self.takes_up(first, shape) }
+        self.quick = first
+        self.set.kernel = ran.kernel
+        self.read = ran.read as usize
+        self.set.len = 0
+        self.is_told = false
+        dx.graphics_command_list_set_pipeline_state(self.list, ran.kernel)
         true
     }
 
@@ -3889,8 +4261,7 @@ impl Work {
         if at >= RAN { return false }
         if shape != 0 && look(c).ran[at].shape != shape { return false }
         let tells = look(c).ran[at].tells
-        self.quick = 0
-        self.moves = 0
+        self.forgets_quick()
         if tells != 0 {
             if look(c).ran[at].serial != look(c).slots[slot].serial { return false }
             let place = look(c).ran[at].place
@@ -3907,9 +4278,17 @@ impl Work {
             self.set.kernel = kernel
             dx.graphics_command_list_set_pipeline_state(self.commands.list(), kernel)
         }
-        self.read = look(c).ran[at].read as usize
-        if shape != 0 { self.quick = first }
+        if shape != 0 {
+            self.quick = first
+            self.read = look(c).ran[at].read as usize
+            self.set.len = 0
+        }
         true
+    }
+
+    fn forgets_quick(mut self) {
+        self.quick = 0
+        self.is_told = false
     }
 
     @noinline
@@ -3922,9 +4301,8 @@ impl Work {
             let kind = ran.kinds[i]
             if kind == 0 { continue }
             if !places[i].is_card() { return false }
-            belongs(places[i].owner, c)
             let to = if kind > 1 { FOR_WORK } else { SEEN }
-            let place = turned_place(c, slot, places[i].first(), to)
+            let place = turn_block(c, slot, places[i].first(), to)
             if kind == 1 {
                 if self.set.takes(i, place) {
                     dx.graphics_command_list_set_compute_root_shader_resource_view(
@@ -3993,9 +4371,9 @@ impl Work {
             ran.place = watch(c, slot, shader)
         }
         change(c, |mut c| {
-            let at = ran_by(first)
-            let is_free = c.ran[at].first == 0 || c.ran[at].first == first
-            c.ran[if is_free { at } else { at ^ 1 }] = ran
+            let at = seat_by(first)
+            let free = near_seat(at, |at| c.ran[at].first == 0) else { at ^ 3 }
+            c.ran[near_seat(at, |at| c.ran[at].first == first) else { free }] = ran
         })
     }
 
@@ -4022,7 +4400,7 @@ impl Work {
         }
         dx.graphics_command_list_set_pipeline_state(list, kernel)
         self.set = Settled { kernel }
-        self.quick = 0
+        self.forgets_quick()
         var given = Given {}
         give_all(c, slot, mut given, shader, what.places, values, 0, true)
         let (reads, paints) = (shader.facts[4] > 0, what.canvas.width > 0)
@@ -4040,7 +4418,7 @@ impl Work {
         needs Foreign
     {
         if !self.given.is_ours { return }
-        self.quick = 0
+        self.forgets_quick()
         self.given.is_ours = false
         self.given.is_changed = true
         let list = self.commands.list()

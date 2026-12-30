@@ -15,6 +15,9 @@ address gpu.SharedBytes.at by packages/gpu/src/gpu.dream
 address gpu.direct.Chunk.at by packages/gpu/src/gpu/direct.dream
 address gpu.direct.Core.filling by packages/gpu/src/gpu/direct.dream
 address gpu.direct.Filling.answers by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Slot.room by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Slot.used by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Work.blocks by packages/gpu/src/gpu/direct.dream
 address gpu.metal.Block.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Chunk.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Commands.used by packages/gpu/src/gpu/metal.dream
@@ -24,6 +27,7 @@ address gpu.metal.Core.staged by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Job.made by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Layer.seen by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Slot.ring by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Work.blocks by packages/gpu/src/gpu/metal.dream
 address gpu.vulkan.Block.at by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Chunk.at by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Core.carried by packages/gpu/src/gpu/vulkan.dream
