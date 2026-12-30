@@ -619,7 +619,7 @@ fn what_a_lock_does_on_macos_is_right_in_every_order() {
     const ONLY_THERE: &str = "if on_macos()";
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let right = std::fs::read_to_string(root.join("std/lock.dream")).unwrap();
-    assert_eq!(right.matches(ONLY_THERE).count(), 2);
+    assert_eq!(right.matches(ONLY_THERE).count(), 3);
     let there = right.replace(ONLY_THERE, "if true");
     let mistaken = there.replace("if true { return false }", "if true { return true }");
     assert_ne!(there, mistaken);

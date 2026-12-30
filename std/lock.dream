@@ -35,6 +35,7 @@ const MOST_TURNS: u32 = 4
 const LOOKER: u32 = 0x40_0000
 const MANY_LOOK: u32 = 0x1000_0000
 const LOOKS: u32 = 20
+const LONGEST_PAUSE: u32 = 9
 const ONE_LOOKS: u32 = 1
 const PASSED_OVER: u32 = 2
 const MOST_PASSED_OVER: u32 = 256
@@ -260,6 +261,16 @@ fn may_look_again(looks: u32) -> bool {
 }
 
 @inline
+fn may_ask_again(looks: u32) -> bool {
+    if on_macos() {
+        if looks >= patience(LOOKS) { return false }
+        for _ in 0..2u32 << min(looks, LONGEST_PAUSE) { pause() }
+        return true
+    }
+    may_look_again(looks)
+}
+
+@inline
 fn take_alone(d: Door) -> u32
     ensures guarded(state_of(d), result)
 {
@@ -300,7 +311,7 @@ fn wait_to_change(d: Door)
             refuse_broken()
         }
         if on_macos() {
-            if now & CHANGERS_WAIT == 0 && may_look_again(looks) {
+            if now & CHANGERS_WAIT == 0 && may_ask_again(looks) {
                 looks += 1
                 continue
             }
@@ -360,7 +371,7 @@ fn wait_to_read(d: Door)
             refuse_broken()
         }
         if now & HOLDERS == MOST_READERS { panic("too many readers of one lock") }
-        if now & (READERS_WAIT | CHANGERS_WAIT) == 0 && may_look_again(looks) {
+        if now & (READERS_WAIT | CHANGERS_WAIT) == 0 && may_ask_again(looks) {
             looks += 1
             continue
         }
