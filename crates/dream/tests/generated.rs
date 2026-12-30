@@ -466,6 +466,18 @@ fn what_a_closure_makes_above_a_heap_never_goes_back_to_the_one_below() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_leaves_a_handler_is_refused_only_where_it_shows_something_of_it() {
+    part_of_a_table("what_a_service_leaves", 10);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_that_becomes_a_task_goes_back_once_when_the_task_is_over() {
+    part_of_a_table("jobs_for_tasks", 6);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
     part_of_a_table("callbacks_by_name", 1);
 }

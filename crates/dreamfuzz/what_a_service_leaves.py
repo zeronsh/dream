@@ -2,6 +2,7 @@ import collections, concurrent.futures, itertools, os, subprocess, sys, tempfile
 
 DREAM = os.path.abspath(os.environ.get("DREAM", "target/release/dream"))
 OLD = os.environ.get("OLD")
+KEEP = os.environ.get("DREAM_FUZZ_KEEP")
 JOBS = int(os.environ.get("JOBS") or os.cpu_count())
 CLEAN = {k: v for k, v in os.environ.items() if not k.startswith("DREAM_")} | {"NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short", "DREAM_VERIFY": "1", "DREAM_CLOSES": "always"}
 
@@ -118,7 +119,7 @@ def one(job):
     source = program(methods, used, result, way)
     if source is None:
         return job, "NONE", ""
-    with tempfile.TemporaryDirectory(prefix="leaves") as d:
+    with tempfile.TemporaryDirectory(prefix="leaves", dir=KEEP) as d:
         path = os.path.join(d, "p.dream")
         open(path, "w").write(source)
         said = run([DREAM, "check", "--no-cache", path], d)
@@ -143,6 +144,8 @@ def one(job):
 
 
 def main():
+    if KEEP:
+        os.makedirs(KEEP, exist_ok=True)
     jobs = []
     asked = [m for m in METHODS if TEXTS[METHODS[m][2]]]
     for used in asked:
@@ -164,7 +167,7 @@ def main():
     for k, n in sorted(wrongly.items()):
         print("  refused, though nothing of the handler is in it:", *k, n)
     print(f"{len(jobs)} programs: {dict(counts)}")
-    sys.exit(1 if counts["WRONG"] or counts["BROKEN"] else 0)
+    sys.exit(1 if counts["WRONG"] or counts["BROKEN"] or any(k[1] != "job" for k in wrongly) else 0)
 
 
 main()
