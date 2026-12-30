@@ -54,21 +54,28 @@ fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stderr).contains("codegen")
     };
+    let program_says = || String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap();
     for mode in &modes(&["--debug", "--release"]) {
+        let takes_what_run_made = *mode != "--debug";
         assert_eq!(succeeds(&dir, &["run", mode]), "16\n");
         std::thread::sleep(Duration::from_millis(40));
         let build = ["build", mode, "--time", "-o", "program"];
-        assert!(was_compiled(&build));
-        assert!(!was_compiled(&build));
+        assert_eq!(was_compiled(&build), !takes_what_run_made, "{mode}");
+        assert_eq!(program_says(), "16\n", "{mode}");
+        assert!(!was_compiled(&build), "{mode}");
         std::fs::remove_file(dir.join("program")).unwrap();
-        assert!(was_compiled(&build));
+        assert_eq!(was_compiled(&build), !takes_what_run_made, "{mode}");
+        assert_eq!(program_says(), "16\n", "{mode}");
         write("src/shapes/square.dream", "pub fn area(side: i32) -> i32 { side + side }\n");
         std::thread::sleep(Duration::from_millis(40));
-        assert!(was_compiled(&build));
+        assert!(was_compiled(&build), "{mode}");
+        assert_eq!(program_says(), "8\n", "{mode}");
         assert_eq!(succeeds(&dir, &["run", mode]), "8\n");
         write("src/shapes.dream", "pub fn unrelated() {}\n");
         write("src/shapes/square.dream", "pub fn area(side: i32) -> i32 { side * side }\n");
         assert_eq!(succeeds(&dir, &["run", mode]), "16\n");
+        succeeds(&dir, &["build", mode, "-o", "program"]);
+        assert_eq!(program_says(), "16\n", "{mode}");
     }
     write("src/shapes/square.dream", "pub fn area(side: i32) -> i32 { side * missing }\n");
     let failed = dream(&dir, &["build"]);
