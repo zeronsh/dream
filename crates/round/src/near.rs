@@ -132,6 +132,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["what_leaves_a_handler_is_refused_only_where_it_shows_something_of_it"], of: Below(&["crates/borrow/"]), work: 12.0 },
     Check { program: "dream.generated", tests: &["a_job_that_becomes_a_task_goes_back_once_when_the_task_is_over"], of: Below(&["std/task", "crates/borrow/", "crates/lower/"]), work: 30.0 },
     Check { program: "dream.generated", tests: &["what_owns_nothing_is_never_named_as_what_stays"], of: Below(&["crates/borrow/", "crates/lower/"]), work: 8.0 },
+    Check { program: "dream.generated", tests: &["what_a_task_shows_is_there_when_it_is_read"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/", "std/task.dream", "std/until.dream", "std/cores.dream"]), work: 20.0 },
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["a_constant_of_a_trait_is_what_its_type_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 15.0 },
     Check { program: "dream.generated", tests: &["an_address_says_what_the_name_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
