@@ -186,6 +186,9 @@ impl Terms {
             return self.bool(true);
         }
         let t = self.as_not(t).unwrap_or(t);
+        if let Op::Valid { .. } = self.op(t) {
+            return self.defined(self.arg(t, 0));
+        }
         self.intern(Op::Defined, Type::B1, &[t])
     }
     pub fn never_written(&self, addr: T) -> bool {

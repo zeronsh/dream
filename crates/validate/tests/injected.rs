@@ -408,6 +408,14 @@ fn injected(optimizing: bool) {
 }
 
 #[test]
+fn programs_whose_proof_once_took_no_end() {
+    for first in [1081, 3109] {
+        for source in [Source::Programs, Source::Kernels, Source::Edges] {
+            Campaign { source, reduce: false, ..Campaign::new(first, 1) }.expect_clean(&|c| inject(c, false, &Report::default()));
+        }
+    }
+}
+#[test]
 fn mistakes_in_debug_code_are_never_proven() {
     injected(false);
 }

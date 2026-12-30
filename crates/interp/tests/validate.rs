@@ -1052,3 +1052,103 @@ fn the_lower_bits_of_what_is_read_are_read_alone() {
     fails(whole, &part(0, "i32").replace("496", "508"));
     fails(whole, &part(0, "i8").replace("load.i8 v2 + 0", "load.i8 v2 + 1"));
 }
+
+#[test]
+fn what_a_branch_says_of_a_number_settles_a_smaller_or_larger_one() {
+    let way = |cc: &str, k: u32, value: &str| format!("  v5 = iconst.i64 {k}\n  v6 = cmp.{cc} v0, v5\n  v7 = iconst.i64 1\n  br v6, b1, b2\nb1:\n{value}\nb2:\n  ret v1");
+    let chosen = |op: &str, k: u32| format!("  v8 = iconst.i64 {k}\n  v9 = {op} v0, v8\n  ret v9");
+    let itself = "  ret v0";
+    let known = |cc: &str, k: u32, op: &str, by: u32| holds(&way(cc, k, &chosen(op, by)), &way(cc, k, itself));
+    let unknown = |cc: &str, k: u32, op: &str, by: u32| fails(&way(cc, k, &chosen(op, by)), &way(cc, k, itself));
+    known("ult", 16, "umin", 15);
+    unknown("ult", 16, "umin", 14);
+    known("uge", 16, "umax", 16);
+    unknown("uge", 16, "umax", 17);
+    known("ne", 0, "umax", 1);
+    unknown("ne", 0, "umax", 2);
+    unknown("ne", 1, "umax", 1);
+    unknown("slt", 16, "umin", 15);
+    let compared = |k: u32| format!("  v8 = iconst.i64 {k}\n  v9 = cmp.ult v0, v8\n  v10 = zext.i64 v9\n  ret v10");
+    holds(&way("ult", 16, &compared(16)), &way("ult", 16, "  ret v7"));
+    holds(&way("ult", 16, &compared(20)), &way("ult", 16, "  ret v7"));
+    fails(&way("ult", 16, &compared(15)), &way("ult", 16, "  ret v7"));
+}
+
+#[test]
+fn a_part_of_a_turned_number_is_a_part_of_the_number() {
+    let turned = |by: u32, mask: u32| format!("  v5 = iconst.i64 {by}\n  v6 = rotl v0, v5\n  v7 = iconst.i64 {mask}\n  v8 = and v6, v7\n  ret v8");
+    let moved = |op: &str, by: u32, mask: u32| format!("  v5 = iconst.i64 {by}\n  v6 = {op} v0, v5\n  v7 = iconst.i64 {mask}\n  v8 = and v6, v7\n  ret v8");
+    holds(&turned(8, 255), &moved("lshr", 56, 255));
+    holds(&turned(72, 255), &moved("lshr", 56, 255));
+    fails(&turned(8, 511), &moved("lshr", 56, 511));
+    fails(&turned(8, 255), &moved("lshr", 55, 255));
+    holds(&turned(8, 65280), &moved("shl", 8, 65280));
+    fails(&turned(8, 65408), &moved("shl", 8, 65408));
+    fails(&turned(9, 65280), &moved("shl", 8, 65280));
+}
+
+#[test]
+fn a_place_that_was_read_may_be_read_by_another_name_where_both_are_the_same() {
+    let before = "  v5 = addr v2 + v0 * 8 + 0\n  v6 = load.i64 v5 + 0 align 8\n  v7 = iconst.i64 0\n  v8 = cmp.eq v0, v7\n  br v8, b1, b2\nb1:\n  ret v6\nb2:\n  ret v1";
+    let after = |k: u32, at: u32| format!("  v5 = addr v2 + v0 * 8 + 0\n  v7 = iconst.i64 {k}\n  v8 = cmp.eq v0, v7\n  br v8, b1, b2\nb1:\n  v6 = load.i64 v2 + {at} align 8\n  ret v6\nb2:\n  ret v1");
+    holds(before, &after(0, 0));
+    fails(before, &after(0, 8));
+    fails(before, &after(1, 0));
+}
+
+#[test]
+fn a_condition_of_two_parts_says_the_one_when_the_other_is_known() {
+    let before = "func @f(v0: ptr, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v1)
+b1(v4: i64):
+  v5 = inttoptr.ptr v4
+  v6 = load.i64 v5 + 0 align 1
+  v7 = cmp.ugt v6, v3
+  v8 = cmp.ne v6, v2
+  v9 = and v7, v8
+  br v9, b1(v6), b2
+b2:
+  store v2, v5 + 8 align 1
+  ret
+}";
+    let after = |least: u32, first: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i64) {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 {least}
+  jump b1(v1)
+b1(v4: i64):
+  v5 = inttoptr.ptr v4
+  v6 = load.i64 v5 + 0 align 1
+  v8 = cmp.{first} v6, v2
+  br v8, b2, b3
+b3:
+  v7 = cmp.ugt v6, v3
+  br v7, b1(v6), b2
+b2:
+  store v2, v5 + 8 align 1
+  ret
+}}"
+        )
+    };
+    proven(before, &after(1, "eq"));
+    refuted(before, &after(2, "eq"));
+    refuted(before, &after(0, "eq"));
+    refuted(before, &after(1, "ne"));
+}
+
+#[test]
+fn bits_are_counted_in_any_width() {
+    let small = |op: &str| format!("  v5 = trunc.i8 v0\n  v6 = {op} v5\n  v7 = zext.i64 v6\n  ret v7");
+    let large = |op: &str, cast: &str, by: u32| format!("  v5 = trunc.i8 v0\n  v6 = {cast}.i32 v5\n  v7 = {op} v6\n  v8 = iconst.i32 {by}\n  v9 = sub v7, v8\n  v10 = zext.i64 v9\n  ret v10");
+    holds(&small("clz"), &large("clz", "zext", 24));
+    holds(&small("popcnt"), &large("popcnt", "zext", 0));
+    fails(&small("clz"), &large("clz", "zext", 23));
+    fails(&small("clz"), &large("clz", "sext", 24));
+    fails(&small("popcnt"), &large("popcnt", "sext", 0));
+    fails(&small("ctz"), &large("ctz", "zext", 0));
+}

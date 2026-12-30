@@ -56,6 +56,17 @@ struct Extent {
     deps: Mask,
 }
 
+#[derive(Clone, Copy)]
+struct Range {
+    least: u64,
+    most: u64,
+    above: Mask,
+    below: Mask,
+}
+impl Range {
+    const ANY: Range = Range { least: 0, most: u64::MAX, above: Mask([0; 4]), below: Mask([0; 4]) };
+}
+
 #[derive(Clone, Default)]
 pub struct Ctx {
     pub facts: Vec<Fact>,
@@ -65,6 +76,9 @@ pub struct Ctx {
     equals: FxHashMap<(T, T), Mask>,
     valid: Vec<Readable>,
     extents: Vec<Extent>,
+    ranges: FxHashMap<T, Range>,
+    open: Vec<(T, bool, Mask)>,
+    fresh: u64,
     pub steps: u32,
     pub splits: u32,
     depth: u32,
@@ -179,6 +193,13 @@ impl Engine {
                 }
             }
         };
+        let r = match self.settled(c, r.0) {
+            Some((u, m)) => {
+                let (u, n) = self.rewrite_at(c, u, depth + 1);
+                (u, r.1.or(m).or(n))
+            }
+            None => r,
+        };
         c.memo.insert(t, r);
         r
     }
@@ -188,7 +209,32 @@ impl Engine {
         let (r, m) = self.rewrite(&mut c, term);
         let deps = m.or(Mask::one(c.facts.len()));
         c.facts.push(Fact { term, val, reduced: r, deps });
-        self.learn(&mut c, r, val, deps).map(|_| c)
+        self.learn(&mut c, r, val, deps)?;
+        self.close(&mut c)?;
+        Ok(c)
+    }
+    fn close(&mut self, c: &mut Ctx) -> Result<(), Mask> {
+        while c.fresh != 0 && !self.exhausted() {
+            let fresh = std::mem::take(&mut c.fresh);
+            let (touched, others) = std::mem::take(&mut c.open).into_iter().partition(|o| self.t.sigs[o.0 as usize] & fresh != 0);
+            c.open = others;
+            for (t, v, m) in touched {
+                let mut deps = m;
+                let mut new = vec![];
+                for a in self.t.args(t).to_vec() {
+                    let (a, n) = self.rewrite(c, a);
+                    deps = deps.or(n);
+                    new.push(a);
+                }
+                if new == self.t.args(t) {
+                    c.open.push((t, v, m));
+                } else {
+                    let u = self.t.rebuild(t, &new);
+                    self.learn(c, u, v, deps)?;
+                }
+            }
+        }
+        Ok(())
     }
     pub fn replace(&mut self, c: &mut Ctx, from: T, to: T, m: Mask) {
         if from == to || self.contains(to, from) {
@@ -196,6 +242,7 @@ impl Engine {
         }
         c.known.insert(from, (to, m));
         c.sig |= bit(from);
+        c.fresh |= bit(from);
         let sigs = &self.t.sigs;
         let b = bit(from);
         c.memo.retain(|t, (r, _)| (sigs[*t as usize] | sigs[*r as usize]) & b == 0);
@@ -212,6 +259,10 @@ impl Engine {
         let args = self.t.args(t).to_vec();
         self.replace(c, t, truth, m);
         match op {
+            Op::Pure(Inst::Cmp(cc @ (Cc::Ult | Cc::Eq), ..)) if self.t.as_int(args[1]).is_some_and(|k| if cc == Cc::Ult { !v || k > 0 } else { !v && k == 0 }) => {
+                let k = self.t.as_int(args[1]).unwrap();
+                self.between(c, args[0], if cc == Cc::Eq { Range { least: 1, ..Range::ANY } } else if v { Range { most: k - 1, ..Range::ANY } } else { Range { least: k, ..Range::ANY } }, m)?;
+            }
             Op::Pure(Inst::Bin(BinOp::And, ..)) if v => return self.relearn(c, args[0], true, m).and_then(|_| self.relearn(c, args[1], true, m)),
             Op::Pure(Inst::Bin(BinOp::Or, ..)) if !v => return self.relearn(c, args[0], false, m).and_then(|_| self.relearn(c, args[1], false, m)),
             Op::Pure(Inst::Cmp(Cc::Eq, ..)) if v && self.t.ty(args[0]) != Type::B1 => return self.solve_for(c, args[0], args[1], m),
@@ -223,11 +274,44 @@ impl Engine {
                 let prior = self.t.pure(Inst::Cmp(cc, Value(0), Value(1)), Type::B1, &[below, args[0]]);
                 return [back, same, next, prior].into_iter().try_for_each(|t| self.relearn(c, t, false, m));
             }
+            Op::Pure(Inst::Bin(BinOp::And | BinOp::Or, ..)) => c.open.push((t, v, m)),
             Op::Valid { size, access } if v => c.valid.push(Readable { addr: args[0], size, access, deps: m }),
             Op::ValidLen { access } if v => c.extents.push(Extent { addr: args[0], len: args[1], access, deps: m }),
             _ => {}
         }
         Ok(())
+    }
+    fn between(&mut self, c: &mut Ctx, x: T, new: Range, m: Mask) -> Result<(), Mask> {
+        let r = c.ranges.entry(x).or_insert(Range::ANY);
+        if new.least > r.least {
+            (r.least, r.above) = (new.least, m);
+        }
+        if new.most < r.most {
+            (r.most, r.below) = (new.most, m);
+        }
+        let r = *r;
+        c.sig |= bit(x);
+        if self.t.limited.contains(&x) {
+            let (sigs, b) = (&self.t.sigs, bit(x));
+            c.memo.retain(|t, (r, _)| (sigs[*t as usize] | sigs[*r as usize]) & b == 0);
+        }
+        if r.least > r.most { Err(r.above.or(r.below)) } else { Ok(()) }
+    }
+    fn settled(&mut self, c: &Ctx, t: T) -> Option<(T, Mask)> {
+        let Op::Pure(i @ (Inst::Bin(BinOp::UMin | BinOp::UMax, ..))) = self.t.op(t) else { return None };
+        let (x, y) = (self.t.arg(t, 0), self.t.arg(t, 1));
+        let (r, k) = (c.ranges.get(&x)?, self.t.as_int(y)?);
+        let (small, large) = match i {
+            Inst::Bin(BinOp::UMin, ..) => (x, y),
+            _ => (y, x),
+        };
+        if r.most <= k {
+            Some((small, r.below))
+        } else if r.least >= k {
+            Some((large, r.above))
+        } else {
+            None
+        }
     }
     fn relearn(&mut self, c: &mut Ctx, t: T, v: bool, m: Mask) -> Result<(), Mask> {
         let (r, n) = self.rewrite(c, t);
@@ -252,6 +336,9 @@ impl Engine {
                 continue;
             }
             self.replace(c, x, rest, m);
+            if let (Some(r), Some(v)) = (c.ranges.get(&x), self.t.as_int(rest)) && !(r.least..=r.most).contains(&v) {
+                return Err(m.or(r.above).or(r.below));
+            }
             if let (Op::Pure(Inst::Cast(CastOp::Zext, ..)), Some(v)) = (self.t.op(x), self.t.as_int(rest)) {
                 let y = self.t.arg(x, 0);
                 let narrow = self.t.ty(y);
@@ -420,6 +507,18 @@ impl Engine {
         }
     }
     fn covered(&mut self, c: &mut Ctx, addr: T, size: u64, access: Access) -> Option<Mask> {
+        self.covered_by(c, c.valid.clone(), addr, size, access).or_else(|| {
+            let mut valid = c.valid.clone();
+            let mut is_new = false;
+            for r in &mut valid {
+                let (at, m) = self.rewrite(c, r.addr);
+                is_new |= at != r.addr;
+                (r.addr, r.deps) = (at, r.deps.or(m));
+            }
+            if is_new { self.covered_by(c, valid, addr, size, access) } else { None }
+        })
+    }
+    fn covered_by(&mut self, c: &mut Ctx, valid: Vec<Readable>, addr: T, size: u64, access: Access) -> Option<Mask> {
         let align_log2 = access.align_log2;
         let mut m = Mask::default();
         if size > i64::MAX as u64 {
@@ -428,7 +527,7 @@ impl Engine {
         let mut aligned = align_log2 == 0;
         let mut parts: Vec<(i64, i64, Mask)> = vec![];
         let mut regions: Vec<Readable> = vec![];
-        for r in c.valid.clone() {
+        for r in valid {
             let d = self.t.lin(Type::I64, 0, [(r.addr, 1), (addr, u64::MAX)]);
             let Some(d) = self.t.as_int(d) else {
                 if self.t.allows(r.access, access) && r.size >= size && self.t.root(r.addr).is_some() && self.t.root(r.addr) == self.t.root(addr) {

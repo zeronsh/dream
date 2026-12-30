@@ -94,6 +94,8 @@ pub struct Terms {
     pub doubts: FxHashMap<T, bool>,
     opens: FxHashMap<T, bool>,
     pub unwritten: FxHashSet<T>,
+    pub limited: FxHashSet<T>,
+    lowered: FxHashMap<(T, u32, u32), T>,
     pub claims: Vec<Vec<Claim>>,
 }
 
@@ -122,6 +124,9 @@ impl Terms {
         self.sigs.push(n.args.iter().fold(bit(t), |s, a| s | self.sigs[*a as usize]));
         self.nodes.push(n.clone());
         self.bounds.push(self.find_bound(t));
+        if let Op::Pure(Inst::Bin(BinOp::UMin | BinOp::UMax, ..)) = n.op {
+            self.limited.insert(n.args[0]);
+        }
         self.index.insert(n, t);
         t
     }
@@ -685,12 +690,27 @@ impl Terms {
                 return self.lin(ty, 0, [(a, 1), (low, ones)]);
             }
             (And, Some(k)) if k & (k + 1) == 0 && self.bound(a) <= k => return a,
+            (UMin, Some(k)) if self.bound(a) <= k => return a,
+            (UMax, Some(k)) if self.bound(a) <= k => return b,
             (And, Some(k)) => {
                 if let Op::Pure(Inst::Bin(And, ..)) = self.op(a) {
                     let (x, c) = (self.arg(a, 0), self.arg(a, 1));
                     if let Some(j) = self.as_int(c) {
                         let c = self.int(ty, j & k);
                         return self.binary(And, ty, x, c);
+                    }
+                }
+                if let (Op::Pure(Inst::Bin(Rotl, ..)), false) = (self.op(a), bits < 8) {
+                    let (x, by) = (self.arg(a, 0), self.as_int(self.arg(a, 1)).map(|by| by % bits as u64));
+                    if let Some(by) = by.filter(|by| k >> by == 0) {
+                        let right = self.int(ty, bits as u64 - by);
+                        let part = self.binary(LShr, ty, x, right);
+                        return self.binary(And, ty, part, b);
+                    }
+                    if let Some(by) = by.filter(|by| k & mask(*by as u32) == 0) {
+                        let left = self.int(ty, by);
+                        let part = self.binary(Shl, ty, x, left);
+                        return self.binary(And, ty, part, b);
                     }
                 }
                 let x = self.low(a, bits - (k << (64 - bits)).leading_zeros(), 4);
@@ -954,6 +974,16 @@ impl Terms {
         if ty == Type::B1 && o == UnOp::Neg {
             return a;
         }
+        if let (UnOp::Clz | UnOp::Popcnt, Op::Pure(Inst::Cast(CastOp::Zext, ..))) = (o, self.op(a)) {
+            let x = self.arg(a, 0);
+            let narrow = self.ty(x);
+            if narrow.is_int() && narrow != Type::B1 && !narrow.is_vector() {
+                let count = self.unary(o, narrow, x);
+                let count = self.convert(CastOp::Zext, ty, count);
+                let above = if o == UnOp::Clz { ty.scalar_bits() - narrow.scalar_bits() } else { 0 };
+                return self.lin(ty, above as u64, [(count, 1)]);
+            }
+        }
         self.keep(Inst::Un(o, V[0]), ty, &[a])
     }
 
@@ -1059,6 +1089,15 @@ impl Terms {
         if need >= bits || ty.is_vector() {
             return t;
         }
+        if let Some(&known) = self.lowered.get(&(t, need, depth)) {
+            return known;
+        }
+        let r = self.lowered_anew(t, need, depth);
+        self.lowered.insert((t, need, depth), r);
+        r
+    }
+    fn lowered_anew(&mut self, t: T, need: u32, depth: u32) -> T {
+        let ty = self.ty(t);
         let n = self.nodes[t as usize].clone();
         match n.op {
             Op::Load => {
