@@ -345,6 +345,13 @@ impl Builder<'_> {
                 (s.explicit, s.owned, s.wraps, s.viewed, s.lends) = (0b111, s.deep, s.deep != 0, true, true);
             }
             TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
+                if let TyKind::Opaque(f, args) = t.kind()
+                    && let Some(o) = self.p.opaque.get(&f)
+                {
+                    let item = resolve::normalize(self.p, o.item.subst(args));
+                    s.deep = self.shape(cx, item).generics();
+                    (s.owned, s.wraps) = (s.deep, s.deep != 0);
+                }
                 s.explicit = 0b111;
                 s.viewed = true;
                 s.lends = true;

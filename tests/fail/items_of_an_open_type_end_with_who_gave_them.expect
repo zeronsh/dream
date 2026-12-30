@@ -1,0 +1,56 @@
+error[E0504]: the result would point into `a`, which ends here
+  --> tests/fail/items_of_an_open_type_end_with_who_gave_them.dream:28:5
+   |
+26 |     let a = "text {n}".to_string()
+   |         - local variable
+27 |     provide Has<str> = Held { a }
+   |                               - borrowed here
+28 |     last<str>()
+   |     ^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/items_of_an_open_type_end_with_who_gave_them.dream:40:5
+   |
+37 |         provide Has<str> = Held { a }
+   |                            ---------- this handler serves only its `provide` block
+38 |         put<str>(mut r)
+   |         --------------- `the handler` ends with this block
+39 |     }
+40 |     r
+   |     ^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0504]: the result would point into `a`, which ends here
+  --> tests/fail/items_of_an_open_type_end_with_who_gave_them.dream:40:5
+   |
+36 |         let a = "text {n}".to_string()
+   |             - local variable
+37 |         provide Has<str> = Held { a }
+   |                                   - borrowed here
+...
+40 |     r
+   |     ^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `k`, which ends here
+  --> tests/fail/items_of_an_open_type_end_with_who_gave_them.dream:77:5
+   |
+76 |     let k = Holder { a: "text {n}".to_string() }
+   |         - local variable
+77 |     first<str, Holder>(k)
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |                        |
+   |                        borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/items_of_an_open_type_end_with_who_gave_them.dream:82:5
+   |
+81 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+82 |     first<String, Holder>(k)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+5 errors; `dream explain E0504` tells more

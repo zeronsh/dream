@@ -484,6 +484,12 @@ fn a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_lea
 
 #[cfg(target_os = "linux")]
 #[test]
+fn items_of_an_open_type_end_with_who_gave_them() {
+    part_of_a_table("items_of_an_open_type", 60);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_nobody_waits_for_any_more_is_given_back_once() {
     part_of_a_table("nobody_waits", 400);
 }

@@ -1,0 +1,92 @@
+use std.alloc.Arena
+
+service Has<T> { fn all() -> Iter<T> from self }
+
+struct Held { a: str }
+
+impl Has<str> for Held { fn all(self) -> Iter<str> { yield self.a } }
+
+fn last<T>() -> Option<T>
+    needs Has<T>
+{
+    var r: Option<T> = None
+    for t in Has<T>.all() { r = Some(move t) }
+    r
+}
+
+fn put<T>(mut o: Option<T>)
+    needs Has<T>
+{
+    for t in Has<T>.all() { o = Some(move t) }
+}
+
+fn leave_a_text(n: usize) -> str?
+    needs Alloc
+{
+    let a = "text {n}".to_string()
+    provide Has<str> = Held { a }
+    last<str>()
+}
+
+fn leave_a_text_by_a_parameter(n: usize) -> str?
+    needs Alloc
+{
+    var r: str? = None
+    {
+        let a = "text {n}".to_string()
+        provide Has<str> = Held { a }
+        put<str>(mut r)
+    }
+    r
+}
+
+trait Gives<T> {
+    fn each(self) -> Iter<(T, i64)> from (self, Alloc)
+        needs Alloc
+}
+
+struct Holder { a: String }
+
+impl Gives<str> for Holder {
+    fn each(self) -> Iter<(str, i64)>
+        needs Alloc
+    {
+        yield (self.a, 1)
+    }
+}
+
+impl Gives<String> for Holder {
+    fn each(self) -> Iter<(String, i64)>
+        needs Alloc
+    {
+        yield (self.a.to_string(), 1)
+    }
+}
+
+fn first<T, K: Gives<T>>(k: K) -> Option<T>
+    needs Alloc
+{
+    for (t, _) in k.each() { return Some(move t) }
+    None
+}
+
+fn leave_a_view(n: usize) -> str?
+    needs Alloc
+{
+    let k = Holder { a: "text {n}".to_string() }
+    first<str, Holder>(k)
+}
+
+fn leave_memory(k: Holder) -> String? {
+    provide Alloc = Arena {}
+    first<String, Holder>(k)
+}
+
+fn right(n: usize) -> String?
+    needs Alloc
+{
+    let k = Holder { a: "text {n}".to_string() }
+    first<String, Holder>(k)
+}
+
+fn main() {}
