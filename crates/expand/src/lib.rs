@@ -290,7 +290,14 @@ fn attach_all(asts: &mut [Sheet], prepared: Vec<Prepared>, depth: u32, o: &Optio
         (left, first) = (rest, at + 1);
         (sheet, p)
     }).collect();
-    par_convert(work, 1, |_, (sheet, p)| apply::attach(sheet, p, depth, o))
+    par_convert(work, 1, |_, (sheet, p)| {
+        let was_folded = sheet.is_folded();
+        let done = apply::attach(sheet, p, depth, o);
+        if was_folded {
+            sheet.fold();
+        }
+        done
+    })
 }
 
 impl Round {

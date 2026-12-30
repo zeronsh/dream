@@ -44,6 +44,9 @@ pub fn own_executable() -> Result<PathBuf> {
 pub fn has_fixed_addresses() -> bool {
     true
 }
+pub fn has_to_start_again() -> bool {
+    !crate::image::zones_are_free()
+}
 pub fn start_again_at_fixed_addresses() {
     let before = std::env::var(STARTED_AGAIN).map_or(0, |v| v.parse().unwrap_or(MOST_STARTS));
     unsafe { std::env::remove_var(STARTED_AGAIN) };

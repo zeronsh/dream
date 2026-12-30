@@ -203,6 +203,14 @@ impl<T> Default for Pool<T> {
 }
 impl<T> Pool<T> {
     #[inline]
+    pub fn len(&self) -> usize {
+        self.raw.len()
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.raw.is_empty()
+    }
+    #[inline]
     pub fn extend(&mut self, it: impl IntoIterator<Item = T>) -> List<T> {
         let s = self.raw.len() as u32;
         self.raw.extend(it);

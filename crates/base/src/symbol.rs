@@ -120,6 +120,15 @@ pub fn settle() {
     INTERNER.settle();
 }
 
+pub fn table() -> usize {
+    INTERNER.get();
+    INTERNER.address()
+}
+
+pub fn forget_all() {
+    INTERNER.restore(0);
+}
+
 #[inline]
 fn locate(id: u32) -> (usize, usize) {
     let v = id as usize / BASE + 1;

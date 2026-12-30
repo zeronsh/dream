@@ -51,6 +51,9 @@ pub fn own_executable() -> Result<PathBuf> {
 pub fn has_fixed_addresses() -> bool {
     unsafe { _dyld_get_image_vmaddr_slide(0) == 0 }
 }
+pub fn has_to_start_again() -> bool {
+    !has_fixed_addresses() && std::env::var_os(STARTED_AGAIN).is_none()
+}
 pub fn start_again_at_fixed_addresses() {
     let started_again = std::env::var_os(STARTED_AGAIN).is_some();
     unsafe { std::env::remove_var(STARTED_AGAIN) };

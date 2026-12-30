@@ -1,13 +1,13 @@
 use dream_base::located::Located;
 use crate::analysis::{Texts, module_name};
 use crate::library::Library;
-use crate::modules::{Loader, embedded, package_of, text_of};
+use crate::modules::{Loaded, Loader, embedded, package_of, text_of};
 use crate::packages::{self, Access, root_around};
 use dream_ast::{Ast, ItemKind, UseTree};
 use dream_base::packages::{Packages, Place, Reach};
 use dream_base::par::par_map;
 use dream_base::{Diag, FileId, FxHashMap, SourceFile, Symbol, Text};
-use dream_expand::Functions;
+use dream_expand::{Functions, Known};
 use dream_fmt::{Formatted, LIMIT, LaidOut, Lays, Left, Marks};
 use dream_parse::parse_as_written;
 use std::ops::Range;
@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const HOPS: usize = 8;
-pub const WITH_STD: &str = "DREAM_FORMATS_WITH_STD";
 
 #[derive(Clone)]
 enum By {
@@ -81,42 +80,50 @@ fn place_of(path: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((folder.join(path.file_name().unwrap_or_default()), folder))
 }
 
-pub fn std_first() -> Option<Library> {
-    std::env::var_os(WITH_STD)?;
-    Some(Library::for_a_program().unwrap_or_default())
+pub fn format_all(jobs: &[Job], texts: &Texts, read_again: impl FnOnce() -> std::io::Result<()>) -> Result<Vec<Done>, String> {
+    let first = plain_ones(jobs, texts);
+    if first.iter().all(Option::is_some) {
+        return Ok(first.into_iter().flatten().collect());
+    }
+    if dream_base::system::has_to_start_again() {
+        read_again().map_err(|e| format!("cannot start again: {e}"))?;
+        dream_base::system::start_again_at_fixed_addresses();
+    }
+    dream_base::symbol::forget_all();
+    let Library { mut loaded, names, .. } = Library::for_formats()?;
+    let macros = Macros::new(texts);
+    let mut roots: Vec<(PathBuf, Vec<(usize, Called)>)> = vec![];
+    for (i, _) in first.iter().enumerate().filter(|f| f.1.is_none()) {
+        let called = macros.called_by(&jobs[i].file.path, jobs[i].id, jobs[i].file);
+        match roots.iter_mut().find(|r| r.0 == called.root) {
+            Some(r) => r.1.push((i, called)),
+            None => roots.push((called.root.clone(), vec![(i, called)])),
+        }
+    }
+    let mut given: FxHashMap<usize, Done> = FxHashMap::default();
+    let last = roots.len() - 1;
+    for (n, (root, of)) in roots.into_iter().enumerate() {
+        let std = if n == last { std::mem::take(&mut loaded) } else { loaded.clone() };
+        let called: Vec<(&Job, &Called)> = of.iter().map(|(i, called)| (&jobs[*i], called)).collect();
+        given.extend(of.iter().map(|o| o.0).zip(given_by(&macros, std, &names, &root, &called)));
+    }
+    Ok(first.into_iter().enumerate().map(|(i, f)| f.unwrap_or_else(|| given.remove(&i).unwrap())).collect())
 }
 
-pub fn format_all(jobs: &[Job], texts: &Texts, std: Option<Library>, start_again: impl FnOnce() -> String) -> Result<Vec<Done>, String> {
+fn plain_ones(jobs: &[Job], texts: &Texts) -> Vec<Option<Done>> {
     let macros = Macros::new(texts);
-    let first = par_map(jobs.len(), 1, |i| {
+    par_map(jobs.len(), 1, |i| {
         let Job { id, file, ref range } = jobs[i];
         let called = macros.called_by(&file.path, id, file);
         if !called.makers.is_empty() && !dream_parse::parse_as_written(id, file).1.iter().any(Diag::is_error) {
-            return Err(called);
+            return None;
         }
         let formatted = match range {
-            Some(range) => dream_fmt::format_range(id, file, range.clone(), &called.marks.plain),
-            None => return Ok(Done { formatted: dream_fmt::format_with(id, file, LIMIT, &called.marks.plain), left: vec![] }),
+            Some(range) => dream_fmt::format_range(id, file, range.clone(), &called.marks.plain).map(|edits| only(&edits, id, file)),
+            None => dream_fmt::format_with(id, file, LIMIT, &called.marks.plain),
         };
-        Ok(Done { formatted: formatted.map(|edits| only(&edits, id, file)), left: vec![] })
-    });
-    let mut roots: Vec<(PathBuf, Vec<usize>)> = vec![];
-    for (i, called) in first.iter().enumerate().filter_map(|(i, f)| Some((i, f.as_ref().err()?))) {
-        match roots.iter_mut().find(|r| r.0 == called.root) {
-            Some(r) => r.1.push(i),
-            None => roots.push((called.root.clone(), vec![i])),
-        }
-    }
-    if roots.is_empty() {
-        return Ok(first.into_iter().filter_map(Result::ok).collect());
-    }
-    let Some(library) = std else { return Err(start_again()) };
-    let mut given: FxHashMap<usize, Done> = FxHashMap::default();
-    for (root, of) in roots {
-        let called: Vec<(&Job, &Called)> = of.iter().map(|i| (&jobs[*i], first[*i].as_ref().err().unwrap())).collect();
-        given.extend(of.iter().copied().zip(given_by(&macros, &library, &root, &called)));
-    }
-    Ok(first.into_iter().enumerate().map(|(i, f)| f.unwrap_or_else(|_| given.remove(&i).unwrap())).collect())
+        Some(Done { formatted, left: vec![] })
+    })
 }
 
 pub fn remark(file: &SourceFile, left: &Left) -> String {
@@ -128,7 +135,7 @@ fn only(edits: &[dream_fmt::Edit], id: FileId, file: &SourceFile) -> Formatted {
     Formatted { text: dream_fmt::apply(&file.text, edits), problems: dream_parse::parse_file(id, file).1 }
 }
 
-fn given_by(macros: &Macros, library: &Library, root: &Path, all: &[(&Job, &Called)]) -> Vec<Done> {
+fn given_by(macros: &Macros, std: Loaded, names: &Known, root: &Path, all: &[(&Job, &Called)]) -> Vec<Done> {
     let plainly = |why: &str| {
         let of = |(job, called): &(&Job, &Called)| Done { formatted: dream_fmt::format_with(job.id, job.file, LIMIT, &called.marks.plain), left: called.marks.given.iter().map(|name| Left { name: *name, at: 0, why: why.to_owned() }).collect() };
         all.iter().map(of).collect()
@@ -137,13 +144,13 @@ fn given_by(macros: &Macros, library: &Library, root: &Path, all: &[(&Job, &Call
     let mut modules: Vec<String> = all.iter().flat_map(|a| &a.1.makers).map(|m| m.1.module.clone()).filter(|m| !own.iter().any(|o| o.1 == *m)).collect();
     modules.sort();
     modules.dedup();
-    let mut loader = Loader::new(root, None, library.loaded.clone()).within(macros.packages(root)).with_texts(macros.texts.clone());
+    let mut loader = Loader::new(root, None, std).within(macros.packages(root)).with_texts(macros.texts.clone());
     if let Err(why) = loader.load_texts(own, &modules) {
         return plainly(&why);
     }
     let mut loaded = loader.loaded;
-    dream_expand::expand_with(&mut loaded.asts, &mut loaded.sources, &library.names, Default::default());
-    dream_expand::with_functions(&loaded.asts, &loaded.sources, &library.names, all.len(), |functions, i| {
+    dream_expand::expand_with(&mut loaded.asts, &mut loaded.sources, names, Default::default());
+    dream_expand::with_functions(&loaded.asts, &loaded.sources, names, all.len(), |functions, i| {
         let (Job { id, file, range }, called) = all[i];
         let mut lays = lays(functions, called);
         let (formatted, left) = match dream_fmt::format_given(*id, file, LIMIT, &called.marks, &mut *lays) {

@@ -47,7 +47,6 @@ fn sources_of(input: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 }
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
-    let std = laid_out::std_first();
     let mut paths = vec![];
     let here = [PathBuf::from(".")];
     let from_stdin = o.inputs.iter().any(|i| i.as_os_str() == "-");
@@ -74,11 +73,8 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         }
     }
     let jobs: Vec<Job> = sources.files.iter().enumerate().map(|(i, file)| Job { id: FileId(i as u32), file, range: o.range.map(|lines| only_lines(file, lines)) }).collect();
-    let start_again = || match sources.files.iter().take(from_stdin as usize).try_for_each(|f| process::read_again(&f.text)) {
-        Ok(()) => process::start_over(laid_out::WITH_STD),
-        Err(e) => format!("cannot start again: {e}"),
-    };
-    let done = laid_out::format_all(&jobs, &Default::default(), std, start_again)?;
+    let read_again = || sources.files.iter().take(from_stdin as usize).try_for_each(|f| process::read_again(&f.text));
+    let done = laid_out::format_all(&jobs, &Default::default(), read_again)?;
     let (mut failed, mut unformatted) = (false, false);
     let mut written = SourceMap::default();
     let mut problems = vec![];

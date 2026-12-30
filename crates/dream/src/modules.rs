@@ -2,7 +2,7 @@ use dream_base::located::Located;
 use dream_base::Text;
 use dream_ast::{Ast, FileIdOpt, Sheet, Item, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
-use crate::library::cache_directory;
+use crate::library::{cache_directory, is_run_by_compilers, written};
 use crate::closure::{self, Closure};
 use crate::packages::{self, Access};
 use crate::reach::{self, Reached, Seen};
@@ -99,6 +99,7 @@ pub struct Loader {
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
     pub partly: Partly,
+    pub folds: bool,
     parsed: usize,
     #[cfg(test)]
     read: std::sync::Mutex<Vec<String>>,
@@ -159,7 +160,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, parsed: 0, #[cfg(test)] read: Default::default(), loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, folds: false, parsed: 0, #[cfg(test)] read: Default::default(), loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -393,16 +394,18 @@ impl Loader {
         let parsed = counted(all, &|i| sources.file(files[i as usize]).module.clone(), |count| par_map_large(files.len(), |i| {
             let _busy = count.at(i as u32);
             let file = sources.file(files[i]);
-            let (mut ast, diags) = dream_parse::parse_file(files[i], file);
+            let folds = self.folds && !is_run_by_compilers(&file.module);
+            let (mut ast, diags) = if folds { dream_parse::parse_folded(files[i], file) } else { dream_parse::parse_file(files[i], file) };
             let paths = imports(&ast, &ast.root);
             ast.speaks_c &= !file.module.starts_with("std.");
-            (ast, diags, reached(&sources.packages, &file.module, paths))
+            let sheet = if place_of(&file.module).is_some() { Sheet::as_written(ast, written(sources, files[i])) } else { ast.into() };
+            (sheet, diags, reached(&sources.packages, &file.module, paths))
         }));
         let mut all = vec![];
         for (file, (ast, diags, paths)) in files.into_iter().zip(parsed) {
             match self.loaded.asts.get_mut(file.0 as usize) {
-                Some(place) => *place = ast.into(),
-                None => self.loaded.asts.push(ast.into()),
+                Some(place) => *place = ast,
+                None => self.loaded.asts.push(ast),
             }
             self.loaded.diags.extend(diags);
             all.extend(paths);

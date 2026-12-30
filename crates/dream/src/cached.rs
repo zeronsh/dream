@@ -224,9 +224,9 @@ pub fn clean(o: &Options) -> Result<ExitCode, String> {
     own.iter().try_for_each(|f| remove(f))?;
     let Some(cache) = of_user.filter(|c| c.is_dir()) else { return Ok(ExitCode::SUCCESS) };
     let of_others: Vec<Entry> = entries(&cache.join(STATES), |_| true).iter().flat_map(|f| [states_in(&f.path), fronts_in(&f.path)].concat()).collect();
-    let is_ours = |n: &str| [STATES, STORE, PACKAGES, TURNS, "std", "std32"].contains(&n) || n.starts_with("std-") || n.starts_with("std.") || n.starts_with("std32.");
+    let is_ours = |n: &str| [STATES, STORE, PACKAGES, TURNS, "std", "std32", "fmt"].contains(&n) || n.starts_with("std-") || n.starts_with("std.") || n.starts_with("std32.") || n.starts_with("fmt.");
     let what = if o.check_all { "deleted" } else { "left for all projects" };
-    println!("{what}: {}: compiled code {}, states {}, packages {}, std {}", shown(&cache).display(), told(size_of(&cache.join(STORE))), told_of_states(&of_others), told(size_of(&cache.join(PACKAGES))), told(entries(&cache, |n| n.starts_with("std")).iter().map(|e| size_of(&e.path)).sum()));
+    println!("{what}: {}: compiled code {}, states {}, packages {}, std {}", shown(&cache).display(), told(size_of(&cache.join(STORE))), told_of_states(&of_others), told(size_of(&cache.join(PACKAGES))), told(entries(&cache, |n| n.starts_with("std") || n.starts_with("fmt")).iter().map(|e| size_of(&e.path)).sum()));
     if !o.check_all {
         println!("`dream clean --all` deletes that too");
         return Ok(ExitCode::SUCCESS);

@@ -1,17 +1,21 @@
+use crate::alloc::apart;
 use crate::compact::{Compact, Reader, Writer};
 use crate::index::{Idx, IndexVec, List, Pool};
 use crate::opened::Opened;
+use std::cell::Cell;
 use std::fmt::{Debug, Formatter, Result};
 use std::ops::{Deref, DerefMut, Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 use std::slice::SliceIndex;
 use std::sync::Once;
 
 const PIECE: usize = 64;
+thread_local!(static BYTES: Cell<Vec<u8>> = const { Cell::new(vec![]) });
 
 pub trait Rows {
     type Row: Compact;
     fn of_rows(rows: Vec<Self::Row>) -> Self;
     fn rows(&self) -> &[Self::Row];
+    fn clear(&mut self);
 }
 impl<T: Compact> Rows for Vec<T> {
     type Row = T;
@@ -20,6 +24,9 @@ impl<T: Compact> Rows for Vec<T> {
     }
     fn rows(&self) -> &[T] {
         self
+    }
+    fn clear(&mut self) {
+        Vec::clear(self);
     }
 }
 impl<T: Compact> Rows for Pool<T> {
@@ -30,6 +37,9 @@ impl<T: Compact> Rows for Pool<T> {
     fn rows(&self) -> &[T] {
         &self.raw
     }
+    fn clear(&mut self) {
+        self.raw.clear();
+    }
 }
 impl<I: Idx, T: Compact> Rows for IndexVec<I, T> {
     type Row = T;
@@ -38,6 +48,9 @@ impl<I: Idx, T: Compact> Rows for IndexVec<I, T> {
     }
     fn rows(&self) -> &[T] {
         &self.raw
+    }
+    fn clear(&mut self) {
+        self.raw.clear();
     }
 }
 
@@ -73,17 +86,22 @@ impl<T: Rows> Folded<T> {
     fn of(open: &T) -> Folded<T> {
         let rows = open.rows();
         let mut starts = Vec::with_capacity(rows.len().div_ceil(PIECE));
-        let mut out = vec![];
-        for (p, piece) in rows.chunks(PIECE).enumerate() {
-            starts.push(u32::try_from(out.len()).expect("a list folds into less than 4 GB"));
-            let mut w = Writer { out, ..Writer::default() };
-            for (i, x) in piece.iter().enumerate() {
-                w.value = (p * PIECE + i) as u32;
-                x.put(&mut w);
+        let mut out = BYTES.take();
+        out.clear();
+        let out = apart(|| {
+            for (p, piece) in rows.chunks(PIECE).enumerate() {
+                starts.push(u32::try_from(out.len()).expect("a list folds into less than 4 GB"));
+                let mut w = Writer { out: std::mem::take(&mut out), ..Writer::default() };
+                for (i, x) in piece.iter().enumerate() {
+                    w.value = (p * PIECE + i) as u32;
+                    x.put(&mut w);
+                }
+                out = w.out;
             }
-            out = w.out;
-        }
-        let bytes = Writer { out, ..Writer::default() }.done().into_boxed_slice();
+            Writer { out, ..Writer::default() }.done()
+        });
+        let bytes = out[..].into();
+        BYTES.set(out);
         Folded { whole: Opened::new(), pieces: Opened::new(), len: rows.len(), starts: starts.into_boxed_slice(), bytes }
     }
     fn unfold(&self, piece: usize, mut row: impl FnMut(usize, T::Row)) {
@@ -124,6 +142,24 @@ impl<T: Rows> Folding<T> {
             Folding::Open(open) => *self = Folding::Folded(Box::new(Folded::of(open))),
             Folding::Folded(f) => (f.whole, f.pieces) = Default::default(),
         }
+    }
+    pub fn is_folded(&self) -> bool {
+        matches!(self, Folding::Folded(_))
+    }
+    pub fn take_folded(&mut self) -> Folding<T> {
+        let folded = Folded::of(&**self);
+        (**self).clear();
+        Folding::Folded(Box::new(folded))
+    }
+    pub fn each_from(&self, first: usize, mut see: impl FnMut(usize, &T::Row)) {
+        let open = match self {
+            Folding::Open(open) => open,
+            Folding::Folded(f) => match f.whole.get() {
+                Some(whole) => whole,
+                None => return (first / PIECE..f.starts.len()).for_each(|p| f.unfold(p, |i, x| if i >= first { see(i, &x) })),
+            },
+        };
+        open.rows().iter().enumerate().skip(first).for_each(|(i, x)| see(i, x));
     }
     #[cold]
     #[inline(never)]

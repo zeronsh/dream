@@ -273,8 +273,7 @@ pub enum Request {
 impl Request {
     pub fn reads_std(&self) -> bool {
         match self {
-            Request::Run(o) if o.command == Command::Fmt => std::env::var_os(crate::laid_out::WITH_STD).is_some(),
-            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Lsp | Command::Ir),
+            Request::Run(o) => !matches!(o.command, Command::Fmt | Command::Clean | Command::Reduce | Command::Lsp | Command::Ir),
             Request::Work | Request::Make { .. } => true,
             _ => false,
         }

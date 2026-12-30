@@ -86,6 +86,9 @@ pub fn has_fixed_addresses() -> bool {
     true
 }
 pub fn start_again_at_fixed_addresses() {}
+pub fn has_to_start_again() -> bool {
+    false
+}
 
 pub(crate) fn boot() -> Vec<u8> {
     std::fs::read("/proc/sys/kernel/random/boot_id").unwrap_or_default()

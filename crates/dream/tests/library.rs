@@ -9,7 +9,7 @@ mod ended;
 #[cfg(unix)]
 use ended::{KILL, Started};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -404,6 +404,43 @@ fn a_command_that_reads_std_a_second_time_reserves_no_place_for_an_image() {
         assert!(ran.status.success(), "{args:?} {}", String::from_utf8_lossy(&ran.stderr));
         assert!(!at.new_image().exists() && std::fs::read(at.image()).unwrap() == made, "{args:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_same_is_laid_out_whichever_image_is_there() {
+    const PAGE: &str = "@format(lines)\npub macro page(input: Tokens) -> Code {\n    quote { $input }\n}\n\ncomptime fn lines(input: Tokens, width: usize) -> String {\n    var out = String.new()\n    for i in 0..input.len() {\n        if i > 0 { out.push_str(\"\\n\") }\n        out.push_str(input[i].raw)\n    }\n    out\n}\n";
+    const TEXT: &str = "use words.page\n\nfn main() {\n    page! { a  b\n c }\n}\n";
+    const WANTED: &str = "use words.page\n\nfn main() {\n    page! {\n        a\n        b\n        c\n    }\n}\n";
+    let at = Installed::new("formats");
+    let (own, new) = (at.dir.join("bin/dream.fmt"), at.dir.join("bin/dream.fmt.new"));
+    std::fs::write(at.dir.join("words.dream"), format!("use std.macros.{{Code, Tokens}}\n\n{PAGE}")).unwrap();
+    std::fs::write(at.dir.join("main.dream"), "fn main() {}\n").unwrap();
+    let lays_out = |when: &str, text: &str, wanted: &str| {
+        let mut child = Command::new(at.dir.join("bin/dream")).args(["fmt", "-"]).env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{when}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), wanted, "{when}");
+        assert!(at.makers().is_empty() && !at.new_image().exists() && !new.exists(), "{when}");
+    };
+    let is_whole = || own.metadata().is_ok_and(|m| m.len() > 1 << 20);
+    lays_out("nothing to ask", "fn  main() { }\n", "fn main() {}\n");
+    assert!(!own.exists());
+    lays_out("the first time", TEXT, WANTED);
+    assert!(is_whole() && !at.image().exists());
+    lays_out("with its image", TEXT, WANTED);
+    std::fs::write(&own, "of another compiler").unwrap();
+    lays_out("with the image of another compiler", TEXT, WANTED);
+    assert!(is_whole());
+    std::fs::remove_file(&own).unwrap();
+    at.builds("", true);
+    lays_out("with the image of programs", TEXT, WANTED);
+    assert!(!own.exists());
+    std::fs::remove_file(at.image()).unwrap();
+    assert!(Command::new("chmod").arg("a-w").arg(at.dir.join("bin")).status().unwrap().success());
+    std::fs::write(at.dir.join("cache"), "no folder").unwrap();
+    lays_out("where no image can be written", TEXT, WANTED);
 }
 
 #[test]

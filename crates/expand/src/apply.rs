@@ -172,12 +172,9 @@ fn find_sites(ast: &Ast, from: &Sizes) -> Vec<Site> {
             out.push(Site::Attributes(id));
         }
     }
-    let exprs = ast.exprs.raw.iter().enumerate().skip(from.exprs);
-    out.extend(exprs.filter(|(_, e)| matches!(e.kind, ExprKind::MacroCall { .. })).map(|(i, _)| Site::Expr(ExprId(i as u32))));
-    let pats = ast.pats.raw.iter().enumerate().skip(from.pats);
-    out.extend(pats.filter(|(_, e)| matches!(e.kind, PatKind::MacroCall { .. })).map(|(i, _)| Site::Pat(PatId(i as u32))));
-    let tys = ast.tys.raw.iter().enumerate().skip(from.tys);
-    out.extend(tys.filter(|(_, e)| matches!(e.kind, TyKind::MacroCall { .. })).map(|(i, _)| Site::Ty(TyId(i as u32))));
+    ast.exprs.each_from(from.exprs, |i, e| if matches!(e.kind, ExprKind::MacroCall { .. }) { out.push(Site::Expr(ExprId(i as u32))) });
+    ast.pats.each_from(from.pats, |i, p| if matches!(p.kind, PatKind::MacroCall { .. }) { out.push(Site::Pat(PatId(i as u32))) });
+    ast.tys.each_from(from.tys, |i, t| if matches!(t.kind, TyKind::MacroCall { .. }) { out.push(Site::Ty(TyId(i as u32))) });
     out
 }
 

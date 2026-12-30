@@ -22,6 +22,7 @@ pub struct Cache {
     short: Box<[Short]>,
     long: Box<[(u64, Symbol)]>,
     fewer: u32,
+    names: usize,
 }
 
 thread_local!(static CACHE: Cell<Option<Box<Cache>>> = const { Cell::new(None) });
@@ -39,14 +40,15 @@ pub fn kind_of(text: &[u8], sym: Symbol) -> TokenKind {
 
 impl Cache {
     pub fn take(text: usize) -> Box<Cache> {
-        let mut cache = CACHE.take().unwrap_or_else(Cache::new);
+        let names = dream_base::symbol::table();
+        let mut cache = CACHE.take().filter(|c| c.names == names).unwrap_or_else(|| Cache::new(names));
         cache.fewer = if text < SMALL_TEXT { SMALL_BITS } else { 0 };
         cache
     }
-    fn new() -> Box<Cache> {
+    fn new(names: usize) -> Box<Cache> {
         apart(|| {
             let empty = Short { lo: 0, hi: 0, sym: dream_base::sym::EMPTY, kind: TokenKind::Ident };
-            let mut cache = unsafe { Cache { short: Box::new_zeroed_slice(1 << SHORT_BITS).assume_init(), long: Box::new_zeroed_slice(1 << LONG_BITS).assume_init(), fewer: 0 } };
+            let mut cache = unsafe { Cache { short: Box::new_zeroed_slice(1 << SHORT_BITS).assume_init(), long: Box::new_zeroed_slice(1 << LONG_BITS).assume_init(), fewer: 0, names } };
             (cache.short[0], cache.long[0]) = (empty, (0, dream_base::sym::EMPTY));
             Box::new(cache)
         })

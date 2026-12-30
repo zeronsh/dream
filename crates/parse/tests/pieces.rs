@@ -57,6 +57,13 @@ fn a_folded_tree_unfolds_as_it_was() {
         let id = sources.add(file, "a", &text[..]);
         let (mut ast, diags) = dream_parse::parse_whole(id, sources.file(id));
         with_errors += !diags.is_empty() as usize;
+        let (folded, found) = dream_parse::parse_folded(id, sources.file(id));
+        for first in [0, 1, 63, 64, 200] {
+            let mut seen = vec![];
+            folded.exprs.each_from(first, |i, e| seen.push((i, *e)));
+            assert!(seen.iter().eq(ast.exprs.raw.iter().enumerate().skip(first).map(|(i, e)| (i, *e)).collect::<Vec<_>>().iter()), "from {first} of {}", file.display());
+        }
+        assert!(folded.tokens == ast.tokens && folded.same_tree(&ast) && found.len() == diags.len(), "{}", file.display());
         let again = ast.tokens[..ast.tokens.len().min(9)].to_vec();
         ast.tokens.extend(again);
         let mut sheet = Sheet::from(ast.clone());

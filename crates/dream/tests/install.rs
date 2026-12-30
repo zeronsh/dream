@@ -54,7 +54,7 @@ fn a_release_is_installed_once_and_a_damaged_one_never() {
     let at = std::env::temp_dir().join(format!("dream-install-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     let home = at.join("a home");
-    let left_by_others = ["dream.std", "dream.std32", "dream.std.4711", "dream.std32.4711"].map(|n| home.join(".dream/bin").join(n));
+    let left_by_others = ["dream.std", "dream.std32", "dream.fmt", "dream.std.4711", "dream.std32.4711", "dream.fmt.4711"].map(|n| home.join(".dream/bin").join(n));
     std::fs::create_dir_all(home.join(".dream/bin")).unwrap();
     let release = released(&at);
     for _ in 0..2 {

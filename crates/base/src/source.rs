@@ -155,7 +155,18 @@ impl Squeezed {
 impl std::ops::Deref for Squeezed {
     type Target = str;
     fn deref(&self) -> &str {
-        self.text.get_or_init(|| apart(|| String::from_utf8(loosen(self.bytes, self.len)).expect("a text was squeezed")))
+        self.text.get_or_init(|| self.loosened())
+    }
+}
+impl Squeezed {
+    fn loosened(&self) -> String {
+        apart(|| String::from_utf8(loosen(self.bytes, self.len)).expect("a text was squeezed"))
+    }
+    pub fn read_once(&self) -> Cow<'_, str> {
+        match self.text.get() {
+            Some(text) => Cow::Borrowed(&text[..]),
+            None => Cow::Owned(self.loosened()),
+        }
     }
 }
 
@@ -171,6 +182,9 @@ impl Default for Text {
     }
 }
 impl Text {
+    pub fn read_once(&self) -> Cow<'_, str> {
+        if let Text::Squeezed(text) = self { text.read_once() } else { Cow::Borrowed(self) }
+    }
     pub fn keep_forever(&mut self) {
         if let Text::Owned(text) = self {
             *self = Text::Lasting(unsafe { &*Arc::into_raw(text.clone()) });

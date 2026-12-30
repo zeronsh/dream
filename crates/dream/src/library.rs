@@ -1,7 +1,8 @@
 use crate::diagnostics;
 use crate::modules::{Loaded, Loader, all_of_std};
 use dream_base::image::{self, Reserved, Saved, Waits};
-use dream_ast::Written;
+use dream_ast::{Sheet, Written};
+use dream_base::par::par_convert;
 use dream_base::system::Facts;
 use dream_base::{FileId, Hash128, SourceMap};
 use dream_store::compiler_identity;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 pub const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
+const FORMATTERS: usize = 4;
 const RUN_BY_COMPILERS: [&str; 10] = ["std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.result", "std.simd", "std.traits"];
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(600);
 const PAUSES: [Duration; 5] = [Duration::from_millis(1), Duration::from_millis(3), Duration::from_millis(9), Duration::from_millis(27), Duration::ZERO];
@@ -24,6 +26,12 @@ pub struct Library {
     pub checked: dream_sema::Known,
     pub made: Option<Hash128>,
     pub missed: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Programs,
+    Formats,
 }
 
 enum Missed {
@@ -48,11 +56,11 @@ impl std::fmt::Display for Missed {
 
 impl Library {
     pub fn std() -> Result<Library, String> {
-        Library::ready().map_or_else(|_| Library::make(Waits::ForOthers), Ok)
+        Library::ready(Use::Programs).map_or_else(|_| Library::make(Waits::ForOthers), Ok)
     }
 
     pub fn for_a_program() -> Result<Library, String> {
-        let why = match Library::ready() {
+        let why = match Library::ready(Use::Programs) {
             Ok(library) => return Ok(library),
             Err(why) => why,
         };
@@ -65,16 +73,23 @@ impl Library {
         Ok(Library { missed: Some(why.to_string()), ..Library::default() })
     }
 
+    pub fn for_formats() -> Result<Library, String> {
+        match Library::ready(Use::Formats).or_else(|_| Library::ready(Use::Programs)) {
+            Ok(library) => Ok(library),
+            Err(_) => Library::make_in(reserved(Use::Formats, Waits::Never), Use::Formats),
+        }
+    }
+
     pub fn has_names_already() -> bool {
         roots().iter().any(|r| r.address() != 0)
     }
 
-    fn ready() -> Result<Library, Missed> {
+    fn ready(of: Use) -> Result<Library, Missed> {
         let identity = identity().ok_or(Missed::NoAddresses)?;
         let mut why = Missed::NotMade;
         for pause in PAUSES {
             why = Missed::NotMade;
-            for path in image_paths() {
+            for path in image_paths(of) {
                 match image::load(&path, identity, &roots()) {
                     Ok(found) => {
                         let library = unsafe { std::ptr::read(found.first as *const Library) };
@@ -95,38 +110,39 @@ impl Library {
     pub fn prepare(given: Option<File>) -> Result<(), String> {
         let place = given.and_then(|file| {
             let own = Facts::of_file(&file).ok()?;
-            let path = image_paths().into_iter().find(|p| Facts::of(&Reserved::place(p)).is_ok_and(|f| (f.device, f.inode) == (own.device, own.inode)))?;
+            let path = image_paths(Use::Programs).into_iter().find(|p| Facts::of(&Reserved::place(p)).is_ok_and(|f| (f.device, f.inode) == (own.device, own.inode)))?;
             Reserved::given(&path, file)
         });
         if identity().is_none() {
             return Err("this process has no fixed addresses".into());
         }
-        let Some(place) = place.or_else(|| reserved(Waits::Never)) else { return Ok(()) };
-        Library::make_in(Some(place)).map(drop)
+        let Some(place) = place.or_else(|| reserved(Use::Programs, Waits::Never)) else { return Ok(()) };
+        Library::make_in(Some(place), Use::Programs).map(drop)
     }
 
     fn make(waits: Waits) -> Result<Library, String> {
         if identity().is_none() || Library::has_names_already() {
             return Library::build(None);
         }
-        Library::make_in(reserved(waits))
+        Library::make_in(reserved(Use::Programs, waits), Use::Programs)
     }
 
-    fn make_in(place: Option<Reserved>) -> Result<Library, String> {
-        let why = match Library::ready() {
+    fn make_in(place: Option<Reserved>, of: Use) -> Result<Library, String> {
+        let build = || if of == Use::Formats { Library::build_for_formats() } else { Library::build(None) };
+        let why = match Library::ready(of) {
             Ok(library) => {
                 place.into_iter().for_each(Reserved::give_up);
                 return Ok(library);
             }
             Err(why) => why,
         };
-        let Some((identity, place)) = identity().zip(place) else { return Library::build(None) };
+        let Some((identity, place)) = identity().zip(place) else { return build() };
         if !why.is_mended_by_a_new_image() {
             place.give_up();
-            return Library::build(None);
+            return build();
         }
         let roots = roots();
-        let (built, recording) = image::record(&roots, || Library::build(None).map(|l| &*Box::leak(Box::new(l))), |l| Box::leak(Box::new(l.settled())));
+        let (built, recording) = image::record(&roots, || build().map(|l| &*Box::leak(Box::new(l))), |l| Box::leak(Box::new(l.settled())));
         let library = match built {
             Ok(library) => std::ptr::from_ref(library),
             Err(e) => {
@@ -151,6 +167,18 @@ impl Library {
         dream_thir::ty::settle();
         let loaded = Loaded { std_is_built_in: self.loaded.std_is_built_in, sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
         Library { loaded, names: self.names.clone(), checked, made: None, missed: None }
+    }
+
+    fn build_for_formats() -> Result<Library, String> {
+        let mut loader = Loader::new(Path::new(""), None, Loaded::default());
+        loader.folds = true;
+        dream_base::par::set_threads(dream_base::par::threads().min(FORMATTERS));
+        loader.load(&[], &all_of_std())?;
+        let mut loaded = loader.loaded;
+        dream_expand::expand(&mut loaded.asts, &mut loaded.sources);
+        let names = dream_expand::Known::new(&loaded.asts, &loaded.sources);
+        close_most(&mut loaded.asts, &loaded.sources);
+        Ok(Library { loaded, names, ..Library::default() })
     }
 
     pub fn build(place: Option<PathBuf>) -> Result<Library, String> {
@@ -182,14 +210,23 @@ impl Library {
         (library.constants, library.shown, library.paths, library.prepared) = (constants, shown, paths, Some(prepared));
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
-            let files = asts.len();
-            asts.iter_mut().filter(|a| !RUN_BY_COMPILERS.contains(&&*sources.file(a.file()).module)).for_each(|a| a.close(written(&sources, a.file()), files));
+            close_most(&mut asts, &sources);
         }
         Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps, std_is_built_in }, names, checked, made: None, missed: None })
     }
 }
 
-fn written(sources: &SourceMap, file: FileId) -> Written {
+pub fn is_run_by_compilers(module: &str) -> bool {
+    RUN_BY_COMPILERS.contains(&module)
+}
+
+fn close_most(asts: &mut [Sheet], sources: &SourceMap) {
+    let files = asts.len();
+    let closed: Vec<&mut Sheet> = asts.iter_mut().filter(|a| !is_run_by_compilers(&sources.file(a.file()).module)).collect();
+    par_convert(closed, 1, |_, a| a.close(written(sources, a.file()), files));
+}
+
+pub fn written(sources: &SourceMap, file: FileId) -> Written {
     let f = sources.file(file);
     Written { file, text: &crate::modules::embedded(&f.module).expect("a module of std").text, base: f.base, parse: dream_parse::parse_again }
 }
@@ -206,18 +243,18 @@ fn roots() -> [&'static dyn Saved; 3] {
 fn make_beside() {
     let made = std::env::current_exe().and_then(|p| std::fs::metadata(p)?.modified()).ok();
     let waits_after = |failed: SystemTime| made.is_none_or(|made| made <= failed) && failed.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER);
-    if image_paths().iter().any(|p| Reserved::has_failed(p).is_some_and(waits_after)) {
+    if image_paths(Use::Programs).iter().any(|p| Reserved::has_failed(p).is_some_and(waits_after)) {
         return;
     }
-    let Some(place) = reserved(Waits::Never) else { return };
-    if identity().is_some_and(|i| image_paths().iter().any(|p| image::fits(p, i))) {
+    let Some(place) = reserved(Use::Programs, Waits::Never) else { return };
+    if identity().is_some_and(|i| image_paths(Use::Programs).iter().any(|p| image::fits(p, i))) {
         return place.give_up();
     }
     crate::process::start_maker(&[crate::cli::MAKER, &dream_base::word::bits().to_string()], place.hand_over());
 }
 
-fn reserved(waits: Waits) -> Option<Reserved> {
-    for path in image_paths() {
+fn reserved(of: Use, waits: Waits) -> Option<Reserved> {
+    for path in image_paths(of) {
         match Reserved::of(&path, waits) {
             Ok(place) => return Some(place),
             Err(e) if e.kind() == ErrorKind::WouldBlock => return None,
@@ -227,8 +264,12 @@ fn reserved(waits: Waits) -> Option<Reserved> {
     None
 }
 
-fn image_paths() -> Vec<PathBuf> {
-    let name = if dream_base::word::bits() == 32 { "std32" } else { "std" };
+fn image_paths(of: Use) -> Vec<PathBuf> {
+    let name = match of {
+        Use::Formats => "fmt",
+        Use::Programs if dream_base::word::bits() == 32 => "std32",
+        Use::Programs => "std",
+    };
     let beside = std::env::current_exe().ok().map(|p| p.with_extension(name));
     beside.into_iter().chain(cache_directory().map(|c| c.join(name))).collect()
 }
@@ -244,6 +285,23 @@ mod tests {
     #[test]
     fn modules_that_compilers_run_are_modules_of_std() {
         super::RUN_BY_COMPILERS.iter().for_each(|m| assert!(crate::modules::embedded(m).is_some(), "{m}"));
+    }
+
+    #[test]
+    fn what_is_closed_opens_as_it_was() {
+        let mut loader = super::Loader::new(super::Path::new(""), None, Default::default());
+        loader.folds = true;
+        loader.load(&[], &super::all_of_std()).unwrap();
+        let super::Loaded { asts, sources, .. } = &mut loader.loaded;
+        dream_expand::expand(asts, sources);
+        let before = asts.clone();
+        super::close_most(asts, sources);
+        let mut changed = 0;
+        for (now, before) in asts.iter().zip(&before) {
+            assert!(now.tokens == before.tokens && now.same_tree(before) && now.small == before.small && now.speaks_c == before.speaks_c, "{}", sources.file(now.file()).module);
+            changed += (now.written != now.tokens.len()) as usize;
+        }
+        assert!(changed > 10 && changed < asts.len() / 2, "{changed} of {}", asts.len());
     }
 
     #[test]

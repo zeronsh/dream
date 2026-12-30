@@ -82,18 +82,31 @@ const LARGE: usize = 1 << 17;
 const USUAL: usize = 1 << 14;
 thread_local!(static DRAFT: Cell<Option<Box<Ast>>> = const { Cell::new(None) });
 
+pub fn parse_folded(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
+    let text = file.text.read_once();
+    let parsed = parse_in_draft(id, &text, file.base, Manner::Whole, Ast::take_folded);
+    if lexer::most_tokens(&text) > USUAL {
+        DRAFT.take();
+    }
+    parsed
+}
+
 fn parse_text(id: FileId, text: &str, base: u32, manner: Manner) -> (Ast, Vec<Diag>) {
-    let most = lexer::most_tokens(text);
-    if most > LARGE {
+    if lexer::most_tokens(text) > LARGE {
         return parse_tokens(id, lexer::lex(text, base), manner, (text, base));
     }
+    parse_in_draft(id, text, base, manner, Ast::take_all)
+}
+
+fn parse_in_draft(id: FileId, text: &str, base: u32, manner: Manner, take: impl Fn(&mut Ast) -> Ast) -> (Ast, Vec<Diag>) {
+    let most = lexer::most_tokens(text);
     let mut draft = DRAFT.take().unwrap_or_else(|| apart(new_draft));
     let mut tokens = std::mem::take(&mut *draft.tokens);
     if tokens.capacity() < most {
         apart(|| tokens.reserve(most));
     }
     let diags = parse_into(&mut draft, id, lexer::lex_into(tokens, text, base), manner, (text, base));
-    let ast = draft.take_all();
+    let ast = take(&mut draft);
     DRAFT.set(Some(draft));
     (ast, diags)
 }

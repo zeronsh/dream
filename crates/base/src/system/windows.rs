@@ -277,6 +277,9 @@ pub fn has_fixed_addresses() -> bool {
     }
 }
 pub fn start_again_at_fixed_addresses() {}
+pub fn has_to_start_again() -> bool {
+    false
+}
 
 pub(crate) fn boot() -> Vec<u8> {
     const NUMBER_OF_THIS_START: usize = 0x7ffe_02c4;

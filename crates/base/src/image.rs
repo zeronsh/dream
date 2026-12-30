@@ -79,7 +79,7 @@ static CURRENT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static ORIGINAL: OnceLock<Original> = OnceLock::new();
 
 pub(crate) const HUGE_PAGE: usize = 2 << 20;
-const COMMITTED_AT_ONCE: usize = 16 << 20;
+const COMMITTED_AT_ONCE: usize = 4 << 20;
 
 pub(crate) fn reserve(zone: Zone, len: usize) -> Result<()> {
     system::map(zone.start(), len, None)?;

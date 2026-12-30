@@ -5,7 +5,6 @@ use super::outline::outline;
 use super::text::{Lines, Units, position_of, range_of};
 use crate::analysis::Texts;
 use crate::laid_out::{self, Job};
-use crate::library::Library;
 use crate::{diagnostics, process};
 use crate::live::{self, Reports, Wanted};
 use dream_base::json::Json;
@@ -156,14 +155,13 @@ fn answer(q: Question, texts: Texts) -> Result<Json, String> {
     })
 }
 
-fn format(path: &Path, texts: &Texts, text: Text, range: &Json, units: Units, std: Option<Library>, asked: &str) -> Result<Json, String> {
+fn format(path: &Path, texts: &Texts, text: Text, range: &Json, units: Units, asked: &str) -> Result<Json, String> {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let file = sources.file(id);
     let lines = Lines::new(&file.text, units);
     let range = range_of(range).map(|(from, to)| lines.offset(from)..lines.offset(to));
-    let start_again = || process::read_again(asked).map_or_else(|e| e.to_string(), |()| process::start_over(laid_out::WITH_STD));
-    let done = laid_out::format_all(&[Job { id, file, range }], texts, std, start_again)?.pop().unwrap();
+    let done = laid_out::format_all(&[Job { id, file, range }], texts, || process::read_again(asked))?.pop().unwrap();
     done.left.iter().for_each(|l| eprintln!("{}", laid_out::remark(file, l)));
     let edits = dream_fmt::edits(&file.text, &done.formatted.map_err(|d| d.msg)?.text);
     Ok(edits.into_iter().map(|e| Json::object([("range", lines.range(e.range)), ("newText", e.text.into())])).collect::<Vec<_>>().into())
@@ -176,7 +174,6 @@ pub fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    let std = laid_out::std_first();
     diagnostics::configure(None, crate::cli::Color::Never);
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
@@ -203,7 +200,7 @@ pub fn run() -> ExitCode {
             send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
             None
         }
-        _ => match format(&path, &texts, text, job.get("range"), units, std, &input) {
+        _ => match format(&path, &texts, text, job.get("range"), units, &input) {
             Ok(edits) => {
                 send(&edits.to_string());
                 None
