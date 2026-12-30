@@ -86,7 +86,11 @@ fn with_loops(b: &mut Body, mut run: impl FnMut(&mut Body, &mut Known) -> bool) 
         return Change::None;
     }
     let mut k = Known::of(b);
-    Change::cfg(run(b, &mut k))
+    let changed = run(b, &mut k);
+    if changed && let Some(graph) = k.graph() {
+        b.leave(graph);
+    }
+    Change::cfg(changed)
 }
 
 pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {

@@ -26,6 +26,7 @@ impl Callees {
 #[derive(Default)]
 pub struct Known {
     cfg: Option<(Rc<Cfg>, Rc<Loops>)>,
+    last: Option<(Rc<Cfg>, Rc<Loops>)>,
     nest: Option<Rc<Nest>>,
     closed: bool,
     callees: Rc<Callees>,
@@ -50,14 +51,18 @@ impl Known {
                 add(callee);
             }
         }
-        Known { cfg, nest: None, closed: false, callees: Rc::new(callees) }
+        Known { cfg, last: None, nest: None, closed: false, callees: Rc::new(callees) }
     }
     pub fn anew(&self) -> Known {
         Known { callees: self.callees.clone(), ..Known::default() }
     }
     pub fn cfg(&mut self, f: &Function) -> (Rc<Cfg>, Rc<Loops>) {
+        let last = self.last.take();
         self.cfg
             .get_or_insert_with(|| {
+                if let Some(last) = last.filter(|(cfg, _)| cfg.is_still_of(f)) {
+                    return last;
+                }
                 let cfg = Rc::new(Cfg::compute(f));
                 let loops = Rc::new(Loops::compute(f, &cfg));
                 (cfg, loops)
@@ -83,7 +88,7 @@ impl Known {
         self.closed = false;
     }
     pub fn blocks(&mut self) {
-        *self = self.anew();
+        *self = Known { last: self.cfg.take().or(self.last.take()), ..self.anew() };
     }
     pub fn absorb(&mut self, into: &[Block]) {
         self.insts();
@@ -91,6 +96,9 @@ impl Known {
             Rc::make_mut(cfg).absorb(into);
             Rc::make_mut(loops).absorb(into);
         }
+    }
+    pub fn graph(self) -> Option<(Rc<Cfg>, Rc<Loops>)> {
+        self.cfg.or(self.last)
     }
     pub fn closed(&self) -> bool {
         self.closed

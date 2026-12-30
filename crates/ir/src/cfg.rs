@@ -40,8 +40,12 @@ pub struct Cfg {
     pub preds: Edges,
     pub idom: IndexVec<Block, Block>,
     pub(crate) below: IndexVec<Block, (u32, u32)>,
+    ways: Ways,
+    is_whole: bool,
+    pub(crate) turns: bool,
 }
 
+#[derive(Clone, Debug, Default)]
 struct Ways {
     list: Vec<Block>,
     of: Vec<(u32, u32)>,
@@ -100,7 +104,7 @@ fn explore(f: &Function, order: &mut [u32], into: &mut [u32]) -> (Vec<Block>, Wa
 impl Cfg {
     pub fn compute(f: &Function) -> Cfg {
         let n = f.blocks.len();
-        let mut c = Cfg { rpo: vec![], order: IndexVec::from_elem(u32::MAX, n), preds: Edges::default(), idom: IndexVec::from_elem(Block::NONE, n), below: IndexVec::from_elem((0, 0), n) };
+        let mut c = Cfg { rpo: vec![], order: IndexVec::from_elem(u32::MAX, n), preds: Edges::default(), idom: IndexVec::from_elem(Block::NONE, n), below: IndexVec::from_elem((0, 0), n), ways: Ways::default(), is_whole: true, turns: false };
         if n == 0 {
             c.preds.start = vec![0];
             return c;
@@ -131,6 +135,8 @@ impl Cfg {
         }
         into.truncate(n + 1);
         c.preds.start = into;
+        c.ways = ways;
+        c.turns = !back.is_empty();
         c.dominators(&back);
         c
     }
@@ -193,6 +199,21 @@ impl Cfg {
             self.below[b] = (start, start + size[i]);
         }
     }
+    pub fn is_still_of(&self, f: &Function) -> bool {
+        self.is_whole && self.has_ways_of(f)
+    }
+    pub fn has_ways_of(&self, f: &Function) -> bool {
+        self.ways.of.len() == f.blocks.len()
+            && self.rpo.iter().all(|&b| {
+                let ways = self.ways.of(b);
+                match &f.blocks[b].term {
+                    Term::Jump(t) => ways == [t.block],
+                    Term::Br { then: a, els: b, .. } | Term::Invoke { ok: a, err: b, .. } => ways == [a.block, b.block],
+                    Term::Switch { cases, default, .. } => ways.split_last().is_some_and(|(last, ways)| *last == default.block && f.cases[*cases].iter().map(|c| &c.1.block).eq(ways)),
+                    _ => ways.is_empty(),
+                }
+            })
+    }
     fn intersect(&self, mut a: Block, mut b: Block) -> Block {
         while a != b {
             while self.order[a] > self.order[b] {
@@ -245,7 +266,9 @@ impl Cfg {
         }
         self.preds.start[into.len()] = edges as u32;
         self.preds.list.truncate(edges);
-        let Cfg { rpo, order, idom, below, .. } = self;
+        self.is_whole = false;
+        let Cfg { rpo, order, idom, below, ways, .. } = self;
+        rpo.iter().filter(|b| gone(**b)).for_each(|b| ways.of[into[b.0 as usize].0 as usize] = ways.of[b.0 as usize]);
         let mut at = 0;
         rpo.retain(|&b| {
             if gone(b) {
@@ -320,6 +343,9 @@ const WORTH_A_SCAN: usize = 8;
 impl Loops {
     pub fn compute(f: &Function, c: &Cfg) -> Loops {
         let mut l = Loops { loops: IndexVec::new(), of: IndexVec::from_elem(LoopId::NONE, f.blocks.len()) };
+        if !c.turns {
+            return l;
+        }
         let mut inside: IndexVec<Block, Block> = IndexVec::from_elem(Block::NONE, f.blocks.len());
         let (mut work, mut met): (Vec<Block>, Vec<Block>) = (vec![], vec![]);
         for (first, &h) in c.rpo.iter().enumerate() {

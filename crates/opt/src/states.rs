@@ -228,9 +228,12 @@ fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(F
     open_choices(&mut trial, loops, l, &steering);
     let header = loops.loops[l].header;
     skip_empty(&mut trial, cfg, loops, l);
-    let (after, inside, same) = found(&trial, header)?;
-    let given = ask_before(&mut trial, &after, &inside, same)?;
-    let (after, inside, same) = found(&trial, header)?;
+    let mut graph = found(&trial, header)?;
+    let given = ask_before(&mut trial, &graph.0, &graph.1, graph.2)?;
+    if !given.is_empty() {
+        graph = found(&trial, header)?;
+    }
+    let (after, inside, same) = graph;
     let goals = tracked_params(&trial, &after, &inside, same)?;
     let asks_itself = |b: &Block| inside.of[*b] == same && tested(&trial, *b).is_some_and(|v| goals.contains(&(v, None)));
     if !inside.loops[same].blocks.iter().any(asks_itself) {

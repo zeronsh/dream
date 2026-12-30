@@ -5,13 +5,11 @@ use crate::filled::Filled;
 use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
-use dream_base::hash::FxHasher;
 use dream_base::{FxHashMap, FxHashSet, par};
 use dream_cpu::Cpu;
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, Conv, FuncId, Function, Global, GlobalId, Module, Term, print, verify};
+use dream_ir::{Block, Conv, FuncId, Function, Global, GlobalId, Module, print, verify};
 use std::cell::RefCell;
-use std::hash::Hasher as _;
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -114,23 +112,7 @@ impl<'a> ModCx<'a> {
 struct Analyses {
     cfg: Option<Rc<Cfg>>,
     loops: Option<Rc<Loops>>,
-    fits: Option<u64>,
-}
-
-fn ways_of(f: &Function) -> u64 {
-    let mut hasher = FxHasher::default();
-    for b in &f.blocks.raw {
-        match b.term {
-            Term::Jump(t) => hasher.write_u64(t.block.0 as u64),
-            Term::Br { then, els, .. } | Term::Invoke { ok: then, err: els, .. } => hasher.write_u64((els.block.0 as u64 + 1) << 32 | then.block.0 as u64),
-            Term::Switch { cases, default, .. } => {
-                f.cases[cases].iter().for_each(|(_, t)| hasher.write_u64(t.block.0 as u64));
-                hasher.write_u64(!(default.block.0 as u64));
-            }
-            _ => hasher.write_u64(u64::MAX),
-        }
-    }
-    hasher.finish()
+    fits: bool,
 }
 
 pub struct Body<'a> {
@@ -140,6 +122,7 @@ pub struct Body<'a> {
     pub lawful: bool,
     pub quick_ways: bool,
     an: Analyses,
+    last: Option<(Rc<Cfg>, Option<Rc<Loops>>)>,
     filled: Option<Filled>,
     epoch: u32,
     ran: Vec<(&'static str, u32)>,
@@ -151,7 +134,7 @@ impl<'a> Body<'a> {
         self.cx.opts.small || self.f.attrs.is_small()
     }
     pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
-        Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), filled: None, epoch: 0, ran: vec![], timing: Timing::default() }
+        Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), last: None, filled: None, epoch: 0, ran: vec![], timing: Timing::default() }
     }
 
     pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {
@@ -164,9 +147,16 @@ impl<'a> Body<'a> {
 
     pub fn cfg(&mut self) -> Rc<Cfg> {
         if self.an.cfg.is_none() {
-            (self.an.cfg, self.an.fits) = (Some(Rc::new(Cfg::compute(&self.f))), Some(ways_of(&self.f)));
+            let (cfg, loops) = match self.last.take() {
+                Some((c, l)) if c.is_still_of(&self.f) => (c, l),
+                _ => (Rc::new(Cfg::compute(&self.f)), None),
+            };
+            self.an = Analyses { cfg: Some(cfg), loops, fits: true };
         }
         self.an.cfg.clone().unwrap()
+    }
+    pub fn leave(&mut self, (cfg, loops): (Rc<Cfg>, Rc<Loops>)) {
+        self.an = Analyses { cfg: Some(cfg), loops: Some(loops), fits: false };
     }
     pub fn loops(&mut self) -> Rc<Loops> {
         if self.an.loops.is_none() {
@@ -177,7 +167,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn absorb(&mut self, into: &[Block]) {
-        self.an.fits = None;
+        self.an.fits = false;
         if let Some(c) = &mut self.an.cfg {
             Rc::make_mut(c).absorb(into);
         }
@@ -187,13 +177,12 @@ impl<'a> Body<'a> {
     }
     fn verify_graph(&mut self, pass: &str) {
         let Some(cfg) = &self.an.cfg else { return };
-        let now = Some(ways_of(&self.f));
-        if self.an.fits == now {
+        if self.an.fits && !self.cx.opts.verify && cfg.has_ways_of(&self.f) {
             return;
         }
         let fits = cfg.fits(&self.f) && self.an.loops.as_ref().is_none_or(|l| l.fits(&self.f, cfg));
         assert!(fits, "after `{pass}` the graph of @{} is not the one of its blocks", self.cx.m.decls[self.id].name);
-        self.an.fits = now;
+        self.an.fits = true;
     }
 
     pub fn invalidate(&mut self, c: Change) {
@@ -204,7 +193,10 @@ impl<'a> Body<'a> {
             self.epoch += 1;
         }
         if matches!(c, Change::Cfg | Change::Tidy) {
-            self.an = Analyses::default();
+            let an = std::mem::take(&mut self.an);
+            if let Some(c) = an.cfg {
+                self.last = Some((c, an.loops));
+            }
         }
     }
 

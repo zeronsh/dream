@@ -332,6 +332,82 @@ fn a_graph_whose_dominators_are_wrong_at_any_place_does_not_fit() {
 }
 
 #[test]
+fn a_graph_is_kept_only_while_every_way_leads_where_it_led() {
+    fn after(f: &Function, b: Block, met: &mut Vec<Block>, out: &mut Vec<Block>) {
+        met.push(b);
+        let mut ways = vec![];
+        f.successors(b, |t| ways.push(t.block));
+        while let Some(t) = ways.pop() {
+            if !met.contains(&t) {
+                after(f, t, met, out);
+            }
+        }
+        out.push(b);
+    }
+    let mut state = 11u32;
+    let mut below = |n: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % n
+    };
+    let (mut kept, mut left, mut looped) = (0, 0, 0);
+    for round in 0..3000 {
+        let blocks = 2 + round % 13;
+        let mut way = |b: usize| {
+            let mut to = || format!("b{}", 1 + below(blocks - 1));
+            let (one, two, three) = (to(), to(), to());
+            match below(7) {
+                0 if b > 0 => " ret\n".to_owned(),
+                1 | 2 => format!(" jump {one}\n"),
+                3 => format!(" switch v0 [3: {one}, 5: {three}, else {two}]\n"),
+                _ => format!(" br v1, {one}, {two}\n"),
+            }
+        };
+        let mut lines: Vec<String> = (0..blocks).map(&mut way).collect();
+        let made = |lines: &[String]| {
+            let text: String = lines.iter().enumerate().map(|(b, l)| if b == 0 { l.clone() } else { format!("b{b}:\n{l}") }).collect();
+            parse::parse_module(&format!("func @f(v0: i64) {{\nb0:\n v1 = cmp.eq v0, v0\n{text}}}")).unwrap().bodies[FuncId(0)].clone().unwrap()
+        };
+        let f = made(&lines);
+        let graph = Cfg::compute(&f);
+        let mut order = vec![];
+        after(&f, Function::ENTRY, &mut vec![], &mut order);
+        order.reverse();
+        assert_eq!(graph.rpo, order, "{}", print::function(None, "f", &f));
+        assert!(graph.fits(&f) && graph.is_still_of(&f));
+        let loops = format!("{:?}", Loops::compute(&f, &graph));
+        let mut looked_at = graph.clone();
+        looked_at.turns = true;
+        assert_eq!(loops, format!("{:?}", Loops::compute(&f, &looked_at)));
+        looped += graph.turns as usize;
+        for b in 0..blocks {
+            let old = std::mem::replace(&mut lines[b], way(b));
+            let other = made(&lines);
+            let now = Cfg::compute(&other);
+            let ways = |f: &Function, c: &Cfg| -> Vec<(Block, Vec<Block>)> {
+                let of = |b: Block| {
+                    let mut ways = vec![];
+                    f.successors(b, |t| ways.push(t.block));
+                    ways
+                };
+                c.rpo.iter().map(|b| (*b, of(*b))).collect()
+            };
+            assert_eq!(graph.is_still_of(&other), ways(&f, &graph) == ways(&other, &now), "{}", print::function(None, "f", &other));
+            if graph.is_still_of(&other) {
+                assert_eq!(format!("{graph:?}"), format!("{now:?}"));
+                kept += 1;
+            } else {
+                left += 1;
+            }
+            lines[b] = old;
+        }
+        let mut longer = f.clone();
+        longer.add_block();
+        assert!(!graph.is_still_of(&longer));
+    }
+    assert!(kept > 2_000 && left > 10_000 && looped > 1_000, "{kept} {left} {looped}");
+}
+
+#[test]
 fn every_function_comes_back_as_it_was_packed() {
     use crate::compact::{pack, unpack};
     let mut x = 9u64;
