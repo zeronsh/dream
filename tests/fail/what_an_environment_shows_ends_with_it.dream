@@ -1,0 +1,102 @@
+use std.os.OsEnv
+
+struct Named { name: str, count: i64 }
+
+fn text() -> str
+    needs Alloc, Env
+{
+    Env.get("HOME") else { "nowhere" }
+}
+
+fn all() -> Vec<str>
+    needs Alloc, Env
+{
+    Env.all().map(|pair| pair.0).collect()
+}
+
+fn pairs() -> Vec<(str, str)>
+    needs Alloc, Env
+{
+    Env.all().collect()
+}
+
+fn named() -> Option<Named>
+    needs Alloc, Env
+{
+    for (key, _) in Env.all() { return Some(Named { name: key, count: 1 }) }
+    None
+}
+
+fn mixed() -> (Vec<String>, Option<str>)
+    needs Alloc, Env
+{
+    (Env.all().map(|pair| pair.0.to_string()).collect(), Env.get("HOME"))
+}
+
+fn leave_a_text() -> str
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    text()
+}
+
+fn leave_texts() -> Vec<str>
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    all()
+}
+
+fn leave_pairs() -> Vec<(str, str)>
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    pairs()
+}
+
+fn leave_a_name() -> Option<Named>
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    named()
+}
+
+fn leave_both() -> (Vec<String>, Option<str>)
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    mixed()
+}
+
+service Store {
+    fn made() -> Iter<String>
+    fn held() -> str from self
+}
+
+fn count() -> Vec<usize>
+    needs Alloc, Store
+{
+    [Store.held().len]
+}
+
+fn kept() -> Vec<String>
+    needs Alloc, Store
+{
+    Store.made().collect()
+}
+
+struct Shelf { name: str }
+
+impl Store for Shelf {
+    fn made(self) -> Iter<String> { for _ in 0..0 { yield String.new() } }
+    fn held(self) -> str { self.name }
+}
+
+fn leave_what_a_store_made() -> Vec<String>
+    needs Alloc
+{
+    provide Store = Shelf { name: "a" }
+    kept()
+}
+
+fn main() {}

@@ -1,0 +1,55 @@
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:40:5
+   |
+39 |     provide Env = OsEnv {}
+   |                   -------- the handler comes from here
+40 |     text()
+   |     ^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:47:5
+   |
+46 |     provide Env = OsEnv {}
+   |                   -------- the handler comes from here
+47 |     all()
+   |     ^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:54:5
+   |
+53 |     provide Env = OsEnv {}
+   |                   -------- the handler comes from here
+54 |     pairs()
+   |     ^^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:61:5
+   |
+60 |     provide Env = OsEnv {}
+   |                   -------- the handler comes from here
+61 |     named()
+   |     ^^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:68:5
+   |
+67 |     provide Env = OsEnv {}
+   |                   -------- the handler comes from here
+68 |     mixed()
+   |     ^^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_an_environment_shows_ends_with_it.dream:99:5
+   |
+98 |     provide Store = Shelf { name: "a" }
+   |                     ------------------- the handler comes from here
+99 |     kept()
+   |     ^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+6 errors; `dream explain E0504` tells more
