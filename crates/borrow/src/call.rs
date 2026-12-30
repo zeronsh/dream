@@ -363,6 +363,9 @@ impl<'a> Checker<'a> {
                     }
                     self.keeps_alloc = owned.then_some(*c);
                     let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (given_on.of_param(sig, *i), entered), Some((callee, *i)));
+                    if sig.is_none_or(|s| s.params.get(*i).is_none_or(|q| flow::callback_type(q.ty, &s.generics).is_none())) {
+                        self.check_reuse_in_a_box(e);
+                    }
                     handed.push(now);
                     let hands_errors_on = sig.and_then(|s| flow::callback_type(s.params.get(*i)?.ty, &s.generics)).is_none_or(|ft| !ft.fails.is_empty());
                     if hands_errors_on {
@@ -856,6 +859,15 @@ impl<'a> Checker<'a> {
 
     pub fn runs_once(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Closure(_, i, _) if self.single_use.contains(i as usize) || self.b.closures.raw.get(i as usize).is_some_and(|c| c.kind == FnKind::Once))
+    }
+    fn check_reuse_in_a_box(&mut self, e: ExprId) {
+        if let (ExprKind::Coerce(Coercion::Closure, x), TyKind::Fn(ft)) = (self.b.exprs[e].kind, self.ty(e).kind())
+            && ft.kind != FnKind::Once
+            && self.runs_once(self.ty(x))
+            && self.reach
+        {
+            self.report_single_use_of_a_kept(x);
+        }
     }
     pub fn check_reuse(&mut self, e: ExprId, kind: FnKind) {
         if kind != FnKind::Once && self.runs_once(self.ty(e)) && self.reach {
