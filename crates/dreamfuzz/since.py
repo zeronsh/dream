@@ -37,6 +37,21 @@ LARGEST = {True: 400000, False: 60000}
 MOST_WRITTEN = 128 << 20
 MOST_MEMORY = 3 << 30
 MOST_FOR_CORES = 8 << 30
+MANY_TIMES = 2
+MUCH_MORE = 8 << 10
+MEASURED = """
+import os, sys
+pid = os.posix_spawn(sys.argv[2], sys.argv[2:], os.environ, setsigdef=[13, 25])
+_, status, used = os.wait4(pid, 0)
+with open(sys.argv[1], "w") as f:
+    f.write(str(used.ru_maxrss))
+if os.WIFSIGNALED(status):
+    import signal
+    if os.WTERMSIG(status) != 9:
+        signal.signal(os.WTERMSIG(status), signal.SIG_DFL)
+    os.kill(os.getpid(), os.WTERMSIG(status))
+os._exit(os.WEXITSTATUS(status))
+"""
 BESIDE = "zz_changed.dream"
 HELPERS = {
     "zz_yes": "@noinline\nfn zz_yes(n: usize) -> bool { n % 2 == 1 }\n",
@@ -591,8 +606,24 @@ def limited(memory):
 class Judge:
     def __init__(self, old, new, folder, spoiled):
         self.old, self.new, self.folder, self.spoiled, self.is_cut = old, new, folder, spoiled, False
+        self.peak = 0
+        self.measured(pathlib.Path("/bin/true"), [], folder, dict(os.environ), LONGEST, MOST_MEMORY)
+        self.least = self.peak + (1 << 10)
+
+    def measured(self, program, given, folder, env, seconds, memory):
+        told = folder / f"{threading.get_ident()}.peak"
+        try:
+            ran = self.finished([sys.executable, "-I", "-S", "-c", MEASURED, str(told), str(program), *given], folder, env, seconds, False, memory)
+            self.peak = max(self.peak, int(told.read_text() or 0) if told.exists() else 0)
+            return ran
+        finally:
+            told.unlink(missing_ok=True)
+
+    def needs_much_more(self, before, now):
+        return now - before > MUCH_MORE and (now > MANY_TIMES * before or before < self.least)
 
     def ran(self, dream, mode, path, seconds, std=None):
+        self.peak = 0
         env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "text", "DREAM_CLOSES": "never"}
         if std:
             env["DREAM_STD"] = std
@@ -608,7 +639,7 @@ class Judge:
                 return ("refuses", built[0] if built[0] != "takes too long" else -1, (built[1] if isinstance(built[1], bytes) else b"") + built[2])
             try:
                 asks_which = "/tests/run/" in str(path) and re.search(r"^let from = args\[1\]", path.read_text(errors="replace"), re.M)
-                run = lambda *given: self.finished([str(program), *given], path.parent, env, seconds, False, memory)
+                run = lambda *given: self.measured(program, given, path.parent, env, seconds, memory)
                 return case_after_case(run) if asks_which else run()
             except OSError as e:
                 return ("cannot run", e.errno, b"")
@@ -644,6 +675,7 @@ class Judge:
 
     def compared(self, path, spoils, interprets):
         right = self.ran(self.old, "--debug", path, LONGEST)
+        peak, more = self.peak, None
         good = right[:2] == ("test", 0) or right[0] == 0
         if right[0] == "refuses" and not self.is_cut:
             return self.after_a_refusal(path, spoils, interprets, right)
@@ -653,6 +685,8 @@ class Judge:
         for mode, std in ways:
             got = self.ran(self.new, mode, path, 4 * LONGEST, std)
             if got == right:
+                if not more and not std and self.needs_much_more(peak, self.peak):
+                    more = self.needs_more_again(path, mode, self.peak)
                 continue
             if any(self.ran(self.old, m, path, LONGEST) != right for m in {"-O", "--debug", mode}):
                 return "unsure", None
@@ -666,7 +700,17 @@ class Judge:
             if got != right:
                 is_only_slow = got[0] == "takes too long" and self.ran(self.new, "--interp", path, 4 * LONGEST) == right
                 return "now and then" if is_only_slow else "DIFFERS", ("--interp", None, right, got)
-        return "same", None
+        return more or ("same", None)
+
+    def needs_more_again(self, path, mode, now):
+        before = 0
+        for _ in range(2):
+            self.ran(self.old, mode, path, LONGEST)
+            before = max(before, self.peak)
+            self.ran(self.new, mode, path, 4 * LONGEST)
+            now = min(now, self.peak)
+        if self.needs_much_more(before, now):
+            return NEEDS_MORE, (mode, None, (f"{before >> 10} MB", 0, b""), (f"{now >> 10} MB", 0, b""))
 
     def beside_a_refusal(self, path, spoils, interprets, verdict, found):
         whole = path.read_text()
@@ -807,6 +851,8 @@ def last_words(ran):
 def kind_of(found):
     mode, std, right, got = found
     said = b"".join(x for x in got[1:] if isinstance(x, bytes)).decode(errors="replace")
+    if str(got[0]).endswith(" MB"):
+        return mode
     where = re.search(r"panicked at ([\w/.]+:\d+)", said)
     code = re.search(r"error[ \[](E\d+)\]?: ([^\n]*)", said)
     memory = " with freed memory spoiled" if std else ""
@@ -827,6 +873,7 @@ def kind_of(found):
 
 
 NOTHING_TO_WRITE = "nothing to write otherwise"
+NEEDS_MORE = "NEEDS MORE MEMORY"
 ADDED_SINCE = "the test is newer than OLD, which does it otherwise"
 TOO_LITTLE_MEMORY = "more memory than this search gives"
 NOT_COMPARED = (ADDED_SINCE, TOO_LITTLE_MEMORY, "refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
@@ -1068,7 +1115,7 @@ def main():
                             kept.write_text(path.read_text())
                             said = b"".join(x for x in found[3][1:] if isinstance(x, bytes)).decode(errors="replace")
                             (KEEP / f"{seed}_{n}.txt").write_text(f"{name}\n{', '.join(changes)}\n{found[0]} {'spoiled' if found[1] else ''}\nold: {found[2]}\nnew: {found[3][0]}\n{said}\n")
-                            print(f"{kind}\n    {kept} ({found[0]}; {name}; {', '.join(changes)})", flush=True)
+                            print(f"{kind}{f' {found[2][0]} -> {found[3][0]}' * (verdict == NEEDS_MORE)}\n    {kept} ({found[0]}; {name}; {', '.join(changes)})", flush=True)
                 n += JOBS
             return n
 
@@ -1086,7 +1133,7 @@ def main():
         left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
         left["no time left"] = len(jobs) - reached[0]
         print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
-        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE")) for k in kinds))
+        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE", NEEDS_MORE)) for k in kinds))
 
 
 if __name__ == "__main__":
