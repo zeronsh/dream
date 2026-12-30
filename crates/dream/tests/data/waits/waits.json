@@ -1,0 +1,1 @@
+{ "file_format_version": "1.2.0", "layer": { "name": "VK_LAYER_DREAM_waits", "type": "GLOBAL", "library_path": "./libwaits.so", "api_version": "1.4.0", "implementation_version": "1", "description": "Finds what a kernel or a copy does not wait for" } }

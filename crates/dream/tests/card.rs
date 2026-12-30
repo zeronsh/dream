@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 61] = ["groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 62] = ["kernels_ready_again", "groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn every_program_for_a_card_is_run_by_a_test() {
@@ -69,6 +69,37 @@ fn programs_for_windows_carry_the_code_their_host_takes() {
         let made = std::fs::read(dir.join("turn.exe")).unwrap();
         assert_eq!((has(&made, &0x0723_0203u32.to_le_bytes()) && !has(&made, b"DXBC"), has(&made, b"DXBC")), (is_spirv, !is_spirv));
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn kernels_wait_for_what_others_wrote() {
+    if !std::path::Path::new("/usr/include/vulkan/vk_layer.h").exists() {
+        return shared::skipped("what kernels wait for", "the headers of Vulkan are not here");
+    }
+    let layer = folder("card-waits", &repository().join("crates/dream/tests/data/waits"));
+    good(Command::new("cc").args(["-O1", "-shared", "-fPIC", "-o"]).arg(layer.join("libwaits.so")).arg(layer.join("waits.c")).output().unwrap(), "waits.c");
+    let validates = std::path::Path::new("/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json").exists();
+    let programs = ["kernels_in_any_order", "runs_like_those_alone", "runs_like_the_last", "kernels_ready_again", "kernels_in_turn", "draws_like_the_last", "gpu_meshes", "painted_by_kernels", "readings_of_a_list", "gpu_lists"];
+    par_map(programs.len(), 4, |i| {
+        let name = programs[i];
+        let dir = folder(&format!("card-waits-{i}"), &repository().join("tests/foreign/linux"));
+        good(dream(&dir, &["build", "-O", "--accept-assume", &format!("{name}.dream"), "-o", "program"]), name);
+        let wanted = std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap();
+        let told = dir.join("told");
+        let o = on_a_card(dir.join("program")).current_dir(&dir).env("VK_ADD_LAYER_PATH", &layer).env("VK_INSTANCE_LAYERS", "VK_LAYER_DREAM_waits").env("WAITS", &told).output().unwrap();
+        let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        if shared::is_skipped(name, &said) {
+            return;
+        }
+        let text = std::fs::read_to_string(&told).unwrap_or_default();
+        assert!(o.status.success() && said == wanted && text.ends_with(", 0 missing\n") && !text.starts_with("0 runs"), "{name}: {text}{said}{wrong}");
+        assert!(name != "kernels_in_turn" || text == "1500 runs, 0 copies, 1500 waits, 0 missing\n", "{name}: {text}");
+        if validates && name == "kernels_in_any_order" {
+            let o = on_a_card(dir.join("program")).current_dir(&dir).env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_VALIDATE_SYNC", "1").output().unwrap();
+            assert!(o.status.success() && String::from_utf8_lossy(&o.stdout) == wanted, "{name}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+    });
 }
 
 #[test]
@@ -528,7 +559,7 @@ fn all_that_a_program_takes_of_a_card_is_given_back() {
 fn a_kernel_that_ran_before_is_refused_when_what_it_takes_is_wrong() {
     let dir = folder("card-refused", &repository().join("tests/foreign/linux"));
     good(dream(&dir, &["build", "--accept-assume", "runs_refused.dream", "-o", "program"]), "runs_refused");
-    for (what, why) in [("gpu", "this belongs to another `Gpu`"), ("list", "uses what another one uses that was not sent yet"), ("depths", "so they are gone"), ("large", "this graphics card reads buffers of up to"), ("kind", "one of whole numbers as `Numbers`"), ("longer", "`from.len == self.len`"), ("longer list", "there is room for 17")] {
+    for (what, why) in [("gpu", "this belongs to another `Gpu`"), ("list", "uses what another one uses that was not sent yet"), ("depths", "so they are gone"), ("large", "this graphics card reads buffers of up to"), ("kind", "one of whole numbers as `Numbers`"), ("longer", "`from.len == self.len`"), ("longer list", "there is room for 17"), ("gpu in turn", "this belongs to another `Gpu`"), ("gpu written in turn", "this belongs to another `Gpu`"), ("written", "cannot be written before it is sent"), ("halved", "nine is not a half"), ("rooted", "a root of what is below"), ("halved later", "nine is not a half"), ("rooted later", "a root of what is below")] {
         let o = on_a_card(dir.join("program")).arg(what).output().unwrap();
         let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         if shared::is_skipped("runs_refused", &said) {

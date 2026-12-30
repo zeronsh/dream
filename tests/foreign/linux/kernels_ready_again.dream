@@ -1,0 +1,98 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+const COUNT: usize = 96
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+fn add(mut all: [u32; COUNT], by: u32) {
+    for i in 0..COUNT { all[i] = all[i] *% 3 +% by +% i as u32 }
+}
+
+fn mix(from: [u32; COUNT], mut all: [u32; COUNT], by: u32) {
+    for i in 0..COUNT { all[i] = (all[i] ^ from[i]) +% by }
+}
+
+fn holds(gpu: Gpu, on: Buffer<u32>, all: [u32; COUNT]) -> bool
+    needs Foreign
+{
+    var got = [0u32; COUNT]
+    gpu.read(on, mut got)
+    got == all
+}
+
+fn two_lists(gpu: Gpu) -> bool
+    needs Foreign
+{
+    var (a, b) = (gpu.buffer([1u32; COUNT]), gpu.buffer([2u32; COUNT]))
+    var (of_a, of_b) = ([1u32; COUNT], [2u32; COUNT])
+    var work = gpu.begin().compute()
+    for i in 0..3u32 {
+        work.run(added.with(mut a, i))
+        add(mut of_a, i)
+    }
+    var other = gpu.begin().compute()
+    for i in 0..3u32 {
+        other.run(added.with(mut b, i))
+        add(mut of_b, i)
+        work.run(added.with(mut a, i))
+        add(mut of_a, i)
+    }
+    work.end().send()
+    other.end().send()
+    let is_right = holds(gpu, a, of_a) && holds(gpu, b, of_b)
+    a.close()
+    b.close()
+    is_right
+}
+
+linear struct Held { before: [u64; 9], work: Work }
+
+fn run_four(mut work: Work, mut into: Buffer<u32>, from: [Buffer<u32>; 2], mut all: [u32; COUNT])
+    needs Foreign
+{
+    for i in 0..4usize {
+        work.run(mixed.with(from[i % 2], mut into, i as u32))
+        mix([(i % 2) as u32 * 3 + 5; COUNT], mut all, i as u32)
+    }
+}
+
+fn moved(gpu: Gpu) -> bool
+    needs Foreign
+{
+    let from = [gpu.buffer([5u32; COUNT]), gpu.buffer([8u32; COUNT])]
+    var (a, all) = (gpu.buffer([1u32; COUNT]), [1u32; COUNT])
+    var (work, is_kept) = (gpu.begin().compute(), true)
+    for i in 0..4u64 {
+        run_four(mut work, mut a, from, mut all)
+        var held = Held { before: [i; 9], move work }
+        run_four(mut held.work, mut a, from, mut all)
+        let Held { before, work: back } = move held
+        is_kept &= before[8] == i
+        work = move back
+    }
+    work.end().send()
+    let is_right = is_kept && holds(gpu, a, all)
+    a.close()
+    let [one, two] = move from
+    one.close()
+    two.close()
+    is_right
+}
+
+fn main()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    Out.println("two lists: {two_lists(gpu)}")
+    Out.println("moved: {moved(gpu)}")
+}

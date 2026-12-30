@@ -1,0 +1,303 @@
+use gpu.Mesh
+use gpu.vulkan.{Buffer, Draws, Gpu, Kernel, Problem, Reading, Texture, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Numbers, Placed, Scatter}
+
+const COUNT: usize = 96
+const KEPT: usize = 10
+const TURNS: usize = 250
+const KINDS: usize = 11
+const ADDED: usize = 8
+
+struct Many { all: [u32; 40] }
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(64)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(32)
+fn both(at: At, from: [u32], more: [u32], mut here: u32) {
+    here = here +% from[at.index as usize % from.len] *% more[at.index as usize * 5 % more.len]
+}
+
+@shader.kernel(64)
+fn crossed(mut here: u32, mut there: u32, by: u32) {
+    let old = here
+    here = there +% by
+    there = old ^ by
+}
+
+@shader.kernel(64)
+fn joined(at: At, a: [u32], b: [u32], c: [u32], d: [u32], e: [u32], mut here: u32) {
+    let i = at.index as usize
+    here = here +% a[i % a.len] ^ b[i % b.len] +% c[i % c.len] ^ d[i % d.len] +% e[i % e.len]
+}
+
+@shader.kernel(64)
+fn tinted(at: At, tiles: Numbers, mut here: u32) {
+    here = here +% tiles.texel(at.index % 4, at.index / 4 % 4).x
+}
+
+@shader.kernel(64)
+fn chosen(at: At, mut here: u32, many: Many) { here ^= many.all[at.index as usize % 40] }
+
+@shader.kernel(8)
+fn listed(draws: shader.Draws, seen: Scatter<u32>, by: u32) { draws.put(0, seen, by) }
+
+@shader.kernel(64)
+fn tallied(mut here: u32) { here = here *% 5 +% 9 }
+
+@shader.vertex
+fn corner(c: Corner, from: [u32]) -> Placed<f32> {
+    let at = [c.vertex as f32 % 2.0 - 1.0, (c.vertex / 2) as f32 * 2.0 - 1.0]
+    Placed {
+        at: [..at, 0.25, 1.0],
+        seen: (from[c.vertex as usize % from.len] % 256) as f32 / 255.0
+    }
+}
+
+@shader.fragment
+fn gray(much: f32) -> [f32; 4] { [much, much, much, 1.0] }
+
+struct Dice { state: u32 }
+
+impl Dice {
+    fn below(mut self, most: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        self.state as usize % most
+    }
+}
+
+linear struct Kept { on: Buffer<u32>, all: [u32; COUNT] }
+
+linear struct Asked { from: Reading<u32>, all: [u32; COUNT] }
+
+linear struct List { on: Buffer<u32>, draws: Draws, all: [u32; COUNT], many: usize }
+
+fn values(seed: u32) -> [u32; COUNT] {
+    var dice = Dice { state: seed * 7919 + 1 }
+    var all = [0u32; COUNT]
+    for i in 0..COUNT { all[i] = dice.below(1000000) as u32 }
+    all
+}
+
+fn new_kept(gpu: Gpu, seed: u32) -> Kept
+    needs Foreign
+{
+    let all = values(seed)
+    Kept { on: gpu.buffer(all), all }
+}
+
+fn end_kept(move kept: Kept)
+    needs Foreign
+{
+    let Kept { on, .. } = move kept
+    on.close()
+}
+
+fn new_kernel(gpu: Gpu) -> Kernel
+    needs Foreign, Alloc
+    fails Problem
+{
+    let shader = tallied.code()
+    var words: Vec<u32> = []
+    for four in shader.code.chunks(4) { words.push(four.read<u32>(0)) }
+    let shaders = gpu.shaders(words)?
+    defer shaders.close()
+    gpu.kernel(shaders)?
+}
+
+fn moved(move work: Work, deep: usize) -> Work from work
+    needs Foreign
+{
+    if deep == 0 { return move work }
+    moved(move work, deep - 1)
+}
+
+fn step(
+    mut work: Work,
+    mut dice: Dice,
+    kind: usize,
+    mut all: Vec<Kept>,
+    at: [usize; 3],
+    mut asked: Vec<Asked>,
+    mut list: List,
+    skin: Texture,
+    own: Kernel
+)
+    needs Foreign, Alloc
+{
+    let by = dice.below(COUNT) as u32
+    var into = all.swap_remove(at[0] % all.len)
+    var other = all.swap_remove(at[1] % all.len)
+    let (old, more) = (into.all, all[at[2] % all.len].all)
+    match kind {
+        0 => {
+            work.run(added.with(mut into.on, by))
+            for i in 0..COUNT { into.all[i] = old[i] *% 3 +% by +% i as u32 }
+        }
+        1 => {
+            work.run(mixed.with(other.on, mut into.on, by))
+            for i in 0..COUNT { into.all[i] = (old[i] ^ other.all[i]) +% by }
+        }
+        2 => {
+            work.run(both.with(other.on, all[at[2] % all.len].on, mut into.on))
+            for i in 0..COUNT { into.all[i] = old[i] +% other.all[i] *% more[i * 5 % COUNT] }
+        }
+        3 => {
+            work.run(crossed.with(mut into.on, mut other.on, by))
+            for i in 0..COUNT { into.all[i] = other.all[i] +% by }
+            for i in 0..COUNT { other.all[i] = old[i] ^ by }
+        }
+        4 => {
+            let (b, c, d) = (at[2] % all.len, at[1] % all.len, at[0] % all.len)
+            work.run(joined.with(other.on, all[b].on, all[c].on, all[d].on, all[b].on, mut into.on))
+            let (b, c, d) = (more, all[c].all, all[d].all)
+            for i in 0..COUNT {
+                into.all[i] = old[i] +% other.all[i] ^ b[i] +% c[i] ^ d[i] +% b[i]
+            }
+        }
+        5 => {
+            work.run(tinted.with(skin, mut into.on))
+            for i in 0..COUNT { into.all[i] = old[i] +% (i % 16) as u32 *% 0x1010101 }
+        }
+        6 => {
+            var many = Many { all: [0; 40] }
+            for i in 0..40usize { many.all[i] = dice.below(100000) as u32 }
+            work.run(chosen.with(mut into.on, many))
+            for i in 0..COUNT { into.all[i] = old[i] ^ many.all[i % 40] }
+        }
+        7 => {
+            work.zero(mut into.on)
+            into.all = [0; COUNT]
+        }
+        8 => asked.push(Asked { from: work.read(into.on), all: old })
+        9 => {
+            let count = by as usize + 1
+            work.give_buffer(0, into.on)
+            work.dispatch(own, count)
+            for i in 0..count { into.all[i] = old[i] *% 5 +% 9 }
+        }
+        _ => {
+            if list.many + ADDED > COUNT || by % 8 == 0 {
+                work.clear(mut list.draws)
+                list.many = 0
+            }
+            work.run(listed.times(ADDED, mut list.draws, mut list.on, by))
+            for i in 0..ADDED { list.all[list.many + i] = by }
+            list.many += ADDED
+        }
+    }
+    all.push(move into)
+    all.push(move other)
+}
+
+fn frame(
+    gpu: Gpu,
+    mut dice: Dice,
+    mut all: Vec<Kept> from gpu,
+    mut list: List,
+    skin: Texture,
+    picture: Texture,
+    own: Kernel
+) -> usize?
+    needs Foreign, Alloc
+{
+    for _ in 0..dice.below(3) {
+        let (i, from) = (dice.below(all.len), dice.below(COUNT))
+        let more = values(dice.below(1000) as u32)
+        gpu.write(mut all[i].on, more[from..], from)
+        for k in from..COUNT { all[i].all[k] = more[k] }
+    }
+    var asked: Vec<Asked> = []
+    var commands = gpu.begin()
+    var runs = 0
+    let some = [dice.below(KINDS), dice.below(KINDS), dice.below(5)]
+    for _ in 0..1 + dice.below(3) {
+        var work = commands.compute()
+        var at = [dice.below(8), dice.below(8), dice.below(8)]
+        for _ in 0..1 + dice.below(30) {
+            match dice.below(16) {
+                0..4 => at[dice.below(3)] = dice.below(8)
+                4 => {
+                    let i = dice.below(all.len)
+                    end_kept(all.swap_remove(i))
+                    all.push(new_kept(gpu, dice.below(1000) as u32))
+                }
+                5 => work = moved(move work, dice.below(3))
+                _ => {}
+            }
+            let kind = if dice.below(6) == 0 { dice.below(KINDS) } else { some[dice.below(3)] }
+            step(mut work, mut dice, kind, mut all, at, mut asked, mut list, skin, own)
+            runs += 1
+        }
+        commands = work.end()
+        if dice.below(3) == 0 {
+            var pass = commands.draw(picture, Some([0.0, 0.0, 0.0, 1.0]))
+            pass.paint(corner.with(all[0].on), gray.with(), 4, shape: Strip)
+            commands = pass.end()
+        }
+    }
+    commands.send()
+    var is_right = true
+    for a in move asked {
+        let Asked { from, all: wanted } = move a
+        var got = [0u32; COUNT]
+        from.take(mut got)
+        is_right &= got == wanted
+    }
+    if dice.below(3) == 0 {
+        for k in all {
+            var got = [0u32; COUNT]
+            gpu.read(k.on, mut got)
+            is_right &= got == k.all
+        }
+        var got = [0u32; COUNT]
+        gpu.read(list.on, mut got)
+        is_right &= got[..list.many] == list.all[..list.many]
+    }
+    if is_right { Some(runs) } else { None }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let own = new_kernel(gpu) else { return Out.println("no kernel of its own") }
+    defer own.close()
+    let picture = gpu.texture(8, 8)
+    defer picture.close()
+    let skin = gpu.texture(4, 4, Number)
+    defer skin.close()
+    var bytes = [0u8; 64]
+    for i in 0..64usize { bytes[i] = (i / 4) as u8 }
+    skin.write(0, 0, 4, 4, bytes)
+    var all: Vec<Kept> = []
+    for i in 0..KEPT { all.push(new_kept(gpu, i as u32)) }
+    let draws = gpu.draws([Mesh { first: 0, count: 3 }])
+    var list = List { on: gpu.zeros<u32>(COUNT), move draws, all: [0; COUNT], many: COUNT }
+    var dice = Dice { state: 4711 }
+    var (right, runs) = (0, 0)
+    for turn in 0..TURNS {
+        if frame(gpu, mut dice, mut all, mut list, skin, picture, own) is Some(n) {
+            right += 1
+            runs += n
+        } else {
+            Out.println("list {turn} is wrong")
+            break
+        }
+    }
+    Out.println("{right} of {TURNS} lists right, {runs} steps")
+    for k in move all { end_kept(move k) }
+    let List { on, draws, .. } = move list
+    on.close()
+    draws.close()
+}

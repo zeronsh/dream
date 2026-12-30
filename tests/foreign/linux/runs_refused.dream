@@ -16,6 +16,18 @@ fn counted(at: At, tiles: Numbers, mut here: f32) {
     here += tiles.texel(at.index % 4, at.index / 4).x as f32
 }
 
+@shader.kernel(64)
+fn halved(mut here: f32, by: f32) {
+    if by == 9.0 { panic("nine is not a half") }
+    here /= by
+}
+
+@shader.kernel(64)
+fn rooted(mut here: f32, least: f32) {
+    if here < least { panic("a root of what is below {least}") }
+    here = here.sqrt()
+}
+
 @shader.vertex
 fn wide(c: Corner) -> Placed<f32> {
     let at = [[-1.0f32, -1.0], [3.0, -1.0], [-1.0, 3.0]][c.vertex as usize % 3]
@@ -37,6 +49,61 @@ fn another_gpu(gpu: Gpu, other: Gpu)
     from.close()
     here.close()
     there.close()
+}
+
+fn another_gpu_in_turn(gpu: Gpu, other: Gpu, is_written: bool)
+    needs Foreign, Out
+{
+    var (here, there) = (gpu.buffer([1.0f32; 16]), other.buffer([1.0f32; 16]))
+    let (from, more) = (gpu.buffer([2.0f32; 16]), other.buffer([2.0f32; 16]))
+    var (work, second) = (gpu.begin().compute(), other.begin().compute())
+    for _ in 0..3 {
+        work.run(mixed.with(from, mut here))
+        second.run(mixed.with(more, mut there))
+    }
+    if is_written {
+        work.run(mixed.with(from, mut there))
+    } else {
+        work.run(mixed.with(more, mut here))
+    }
+    work.end().send()
+    second.end().send()
+    from.close()
+    more.close()
+    here.close()
+    there.close()
+}
+
+fn written_while_used(gpu: Gpu)
+    needs Foreign, Out
+{
+    var here = gpu.buffer([1.0f32; 16])
+    let from = gpu.buffer([2.0f32; 16])
+    var work = gpu.begin().compute()
+    for _ in 0..5 { work.run(mixed.with(from, mut here)) }
+    gpu.write(mut here, [3.0; 16])
+    work.end().send()
+    from.close()
+    here.close()
+}
+
+fn in_trouble(gpu: Gpu, lists: usize, wrong: usize)
+    needs Foreign, Out
+{
+    var here = gpu.buffer([16.0f32; 16])
+    for i in 0..lists {
+        var work = gpu.begin().compute()
+        for k in 0..4 {
+            let is_last = i + 1 == lists && k == 3
+            work.run(rooted.with(mut here, if is_last && wrong == 1 { 1000.0 } else { 0.0 }))
+            work.run(halved.with(mut here, if is_last && wrong == 0 { 9.0 } else { 1.0 }))
+        }
+        work.end().send()
+        var got = [0.0f32; 16]
+        gpu.read(here, mut got)
+    }
+    gpu.wait()
+    here.close()
 }
 
 fn another_list(gpu: Gpu)
@@ -136,6 +203,13 @@ fn main(args: [str])
     defer second.close()
     match args[1] {
         "gpu" => another_gpu(gpu, second)
+        "gpu in turn" => another_gpu_in_turn(gpu, second, false)
+        "gpu written in turn" => another_gpu_in_turn(gpu, second, true)
+        "written" => written_while_used(gpu)
+        "halved" => in_trouble(gpu, 1, 0)
+        "rooted" => in_trouble(gpu, 1, 1)
+        "halved later" => in_trouble(gpu, 40, 0)
+        "rooted later" => in_trouble(gpu, 40, 1)
         "list" => another_list(gpu)
         "large" => too_large(gpu)
         "longer" => longer(gpu)

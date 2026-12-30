@@ -2111,6 +2111,7 @@ pub struct Run<G> {
     given: G
     canvas: Canvas = Canvas {}
     paints_all: bool = false
+    shape: u32 = 0
 }
 
 const MOST_GROUPS: usize = 65535
@@ -2129,6 +2130,10 @@ impl<G> Run<G> {
     @raw
     @inline
     pub fn rows(self) -> (u32, u32) { self.grid }
+
+    @raw
+    @inline
+    pub fn shape(self) -> u32 { self.shape }
 
     @raw
     pub fn kept_apart(self, run: once fn(Shader, G)) {
@@ -2237,6 +2242,7 @@ struct Part {
     again: Code
     place: Code
     is_picture: bool
+    changes: bool = false
     from: Code
     has: Code
 }
@@ -2425,6 +2431,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             again: quote { mut $name },
             place: quote { changed_by<$of, $holds>(mut $name) },
             is_picture: false,
+            changes: true,
             from: name,
             has: nothing
         }
@@ -2450,6 +2457,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             again: quote { mut $name },
             place: quote { started_by<$holds>(mut $name) },
             is_picture: false,
+            changes: true,
             from: name,
             has: nothing
         }
@@ -2478,6 +2486,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             again: quote { mut $name },
             place: quote { changed_by<$of, $holds>(mut $name) },
             is_picture: false,
+            changes: true,
             from: name,
             has: nothing
         }
@@ -2497,6 +2506,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
                 again: quote { mut $name },
                 place: quote { changed_by<$of, $holds>(mut $name) },
                 is_picture: false,
+                changes: true,
                 from: name,
                 has: nothing
             }
@@ -2530,6 +2540,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             again: quote { mut $name },
             place: quote { changed_by<$ty, $holds>(mut $name) },
             is_picture: false,
+            changes: true,
             from: name,
             has: quote { count_in<$ty, $holds>($name) }
         }
@@ -2586,6 +2597,17 @@ comptime fn taken(parts: [Part]) -> Code {
     var count = 0
     for p in parts { if p.is_picture || !p.place.is_empty() { count += 1 } }
     Code.int(count)
+}
+
+comptime fn shape(parts: [Part]) -> Code {
+    var (count, changes) = (0i64, 0i64)
+    for p in parts {
+        if p.is_picture { return Code.int(0) }
+        if p.place.is_empty() { continue }
+        if p.changes { changes |= 256 << count }
+        count += 1
+    }
+    Code.int(count | changes)
 }
 
 comptime fn places(parts: [Part]) -> Code {
@@ -2787,7 +2809,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, grid: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
+                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, grid: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given, shape: $(shape(parts)) }
             }
         }
     }
