@@ -6,6 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::ptr::null;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub(crate) use super::compared::Original;
 pub(crate) use super::without_faults::{Faults, allow, watch};
@@ -44,12 +45,21 @@ pub fn own_executable() -> Result<PathBuf> {
 pub fn has_fixed_addresses() -> bool {
     true
 }
+static STARTS: AtomicU32 = AtomicU32::new(0);
+
+pub fn note_whether_it_was_started_again() {
+    if let Some(starts) = std::env::var_os(STARTED_AGAIN) {
+        unsafe { std::env::remove_var(STARTED_AGAIN) };
+        STARTS.store(starts.to_str().and_then(|v| v.parse().ok()).unwrap_or(MOST_STARTS), Ordering::Relaxed);
+    }
+}
+
 pub fn start_again_at_fixed_addresses() {
-    let before = std::env::var(STARTED_AGAIN).map_or(0, |v| v.parse().unwrap_or(MOST_STARTS));
-    unsafe { std::env::remove_var(STARTED_AGAIN) };
+    let before = STARTS.swap(MOST_STARTS, Ordering::Relaxed);
     if before >= MOST_STARTS || crate::image::zones_are_free() {
         return;
     }
+    crate::progress::wipe();
     let mut args = std::env::args_os();
     if let (Ok(program), Some(name)) = (own_executable(), args.next()) {
         let _ = Command::new(program).arg0(name).args(args).env(STARTED_AGAIN, (before + 1).to_string()).exec();

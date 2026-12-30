@@ -276,6 +276,7 @@ pub fn has_fixed_addresses() -> bool {
         start.add(header + CHARACTERISTICS).cast::<u16>().read() & MAY_MOVE == 0
     }
 }
+pub fn note_whether_it_was_started_again() {}
 pub fn start_again_at_fixed_addresses() {}
 
 pub(crate) fn boot() -> Vec<u8> {

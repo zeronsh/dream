@@ -267,11 +267,18 @@ fn run_command(o: &Options) -> Result<ExitCode, String> {
         Command::Compare => compare::run(o),
         Command::Highlight => highlight::run(o),
         Command::Lsp => lsp::run(),
-        _ => match space::plan(o)? {
-            Some(steps) => space::run(o, steps),
-            None if o.inputs.len() > 1 && o.inputs.iter().all(|f| is_package(f)) => each_package(o),
-            None => compile(o, None),
-        },
+        _ => {
+            let steps = space::plan(o)?;
+            let is_each_package = steps.is_none() && o.inputs.len() > 1 && o.inputs.iter().all(|f| is_package(f));
+            if steps.is_some() || is_each_package || serves_a_page(o) {
+                dream_base::system::start_again_at_fixed_addresses();
+            }
+            match steps {
+                Some(steps) => space::run(o, steps),
+                None if is_each_package => each_package(o),
+                None => compile(o, None),
+            }
+        }
     }
 }
 
@@ -492,6 +499,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         }
     }
 
+    dream_base::system::start_again_at_fixed_addresses();
     let files = if o.of_packages { vec![] } else { project.files(o)? };
     let stamps_of_given = given_stamps(&files);
     let root = Stamp::of(&project.file);

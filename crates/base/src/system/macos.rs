@@ -1,10 +1,11 @@
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Error, Result};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) use super::compared::Original;
 pub(crate) use super::without_faults::{Faults, allow, watch};
@@ -25,7 +26,6 @@ unsafe extern "C" {
     fn posix_spawnattr_setflags(attributes: *mut *mut c_void, flags: i16) -> c_int;
     fn posix_spawn(process: *mut c_int, path: *const c_char, actions: *const c_void, attributes: *const *mut c_void, args: *const *const c_char, environment: *const *const c_char) -> c_int;
     fn _NSGetArgv() -> *const *const *const c_char;
-    fn _NSGetEnviron() -> *const *const *const c_char;
     fn sysctlbyname(name: *const c_char, value: *mut u8, len: *mut usize, new: *const u8, new_len: usize) -> c_int;
     fn close(file: c_int) -> c_int;
     fn fstatvfs(file: c_int, space: *mut Space) -> c_int;
@@ -51,19 +51,29 @@ pub fn own_executable() -> Result<PathBuf> {
 pub fn has_fixed_addresses() -> bool {
     unsafe { _dyld_get_image_vmaddr_slide(0) == 0 }
 }
+static MAY_START_AGAIN: AtomicBool = AtomicBool::new(true);
+
+pub fn note_whether_it_was_started_again() {
+    if std::env::var_os(STARTED_AGAIN).is_some() {
+        unsafe { std::env::remove_var(STARTED_AGAIN) };
+        MAY_START_AGAIN.store(false, Ordering::Relaxed);
+    }
+}
+
 pub fn start_again_at_fixed_addresses() {
-    let started_again = std::env::var_os(STARTED_AGAIN).is_some();
-    unsafe { std::env::remove_var(STARTED_AGAIN) };
-    if has_fixed_addresses() || started_again {
+    if has_fixed_addresses() || !MAY_START_AGAIN.swap(false, Ordering::Relaxed) {
         return;
     }
-    let Some(path) = own_executable().ok().and_then(|p| std::ffi::CString::new(p.as_os_str().as_bytes()).ok()) else { return };
+    let Some(path) = own_executable().ok().and_then(|p| CString::new(p.as_os_str().as_bytes()).ok()) else { return };
+    let variable = |(name, value): (OsString, OsString)| CString::new([name.as_bytes(), b"=", value.as_bytes()].concat()).ok();
+    let variables: Vec<CString> = std::env::vars_os().chain([(STARTED_AGAIN.into(), "1".into())]).filter_map(variable).collect();
+    let environment: Vec<*const c_char> = variables.iter().map(|v| v.as_ptr()).chain([null()]).collect();
+    crate::progress::wipe();
     unsafe {
-        std::env::set_var(STARTED_AGAIN, "1");
         let mut attributes = null_mut();
         posix_spawnattr_init(&mut attributes);
         posix_spawnattr_setflags(&mut attributes, REPLACE_THIS_PROCESS | WITHOUT_ADDRESS_RANDOMIZATION);
-        posix_spawn(null_mut(), path.as_ptr(), null(), &attributes, *_NSGetArgv(), *_NSGetEnviron());
+        posix_spawn(null_mut(), path.as_ptr(), null(), &attributes, *_NSGetArgv(), environment.as_ptr());
     }
 }
 

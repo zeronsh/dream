@@ -41,7 +41,8 @@ fn run() -> ExitCode {
         dream_base::system::leave(EXIT_INTERNAL.into());
     }));
     let request = cli::parse(std::env::args_os().skip(1));
-    if request.as_ref().is_ok_and(cli::Request::reads_std) {
+    dream_base::system::note_whether_it_was_started_again();
+    if request.as_ref().is_ok_and(|r| r.reads_std() && !r.asks_what_is_known_first()) {
         dream_base::system::start_again_at_fixed_addresses();
     }
     let options = match request {

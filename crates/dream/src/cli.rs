@@ -271,6 +271,10 @@ pub enum Request {
     Make { bits: u32 },
 }
 impl Request {
+    pub fn asks_what_is_known_first(&self) -> bool {
+        let is_plain = |o: &Options| o.remark.is_none() && o.crash.is_none() && o.chance.is_empty() && crate::driver::refresh_asked() == (false, None);
+        matches!(self, Request::Run(o) if matches!(o.command, Command::Build | Command::Check | Command::Run | Command::Test | Command::Bench) && is_plain(o))
+    }
     pub fn reads_std(&self) -> bool {
         match self {
             Request::Run(o) if o.command == Command::Fmt => std::env::var_os(crate::laid_out::WITH_STD).is_some(),
