@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 DREAM = os.environ.get("DREAM", "dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-functions-that-run-"))
-HEAD = 'struct Holds<F> { f: F, n: usize }\n@noinline fn over(k: u64) -> u64 { let a = [k; 40]; var s = 0u64; for x in a { s += x }; s }\n'
+HEAD = 'use std.alloc.Arena\nstruct Holds<F> { f: F, n: usize }\n@noinline fn over(k: u64) -> u64 needs Alloc { let a = [k; 40]; let b: Vec<u64> = [k, k]; var s = b[1]; for x in a { s += x }; s }\n'
 BODY = 'move |_: usize| BODY'
 WAYS = {
     'plain': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U { (h.f)(1) }', f'way(Holds {{ f: {BODY}, n: 1 }})'),
@@ -42,13 +42,29 @@ WAYS = {
     'by a callback': ('fn way<U, R, F: move fn(usize) -> U>(move h: Holds<F>, turn: fn(move U) -> R) -> R { turn((h.f)(1)) }', f'way(Holds {{ f: {BODY}, n: 1 }}, |x| x)'),
     'fails': ('struct Bad<U> { u: U }\nfn we<U, F: move fn(usize) -> U>(move h: Holds<F>) fails Bad<U> { fail Bad { u: (h.f)(1) } }', f'{{ let r = try we(Holds {{ f: {BODY}, n: 1 }}); match r {{ Err(e) => e.u, Ok(_) => panic("") }} }}'),
     'a service, fn': ('service Runs { fn go<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U from h }\nstruct R0 {}\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U from h { (h.f)(1) } }', f'{{ provide Runs = R0 {{}}; Runs.go(Holds {{ f: {BODY}, n: 1 }}) }}'),
+    'out of a once fn, a struct': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; way(move || Holds {{ f: move a, n: 1 }}) }}'),
+    'out of a once fn that lends': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; way(|| Holds {{ f: move a, n: 1 }}) }}'),
+    'out of a once fn, a name': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; let g = move || Holds {{ f: move a, n: 1 }}; way(g) }}'),
+    'out of a once fn, an option': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Option<F>) -> U { let h = g(); if h is Some(f) { return f(1) }; panic("") }', f'{{ let a = {BODY}; way(move || Some(move a)) }}'),
+    'out of a once fn, itself': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U { let h = g(); h(1) }', f'{{ let a = {BODY}; way(move || move a) }}'),
+    'out of a once fn, at once': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U { (g())(1) }', f'{{ let a = {BODY}; way(move || move a) }}'),
+    'out of a once fn, handed on in a list': ('fn runs<U, F: move fn(usize) -> U>(l: [F]) -> U { (l[0])(1) }\nfn way<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U { let l = [g()]; runs(l) }', f'{{ let a = {BODY}; way(move || move a) }}'),
+    'out of a once fn, a fn that gives it': ('fn way<U, F: move fn(usize) -> U, G: move fn(usize) -> F>(g: once fn() -> G) -> U { let h = g(); let f = h(1); f(1) }', f'way(move || move |_: usize| {BODY})'),
+    'out of a once fn, a method': ('struct R0 {}\nimpl R0 { fn go<U, F: move fn(usize) -> U>(self, g: once fn() -> Holds<F>) -> U { (g().f)(1) } }', f'{{ let a = {BODY}; R0 {{}}.go(move || Holds {{ f: move a, n: 1 }}) }}'),
+    'out of a once fn, a trait': ('struct R0 {}\ntrait Runs { fn go<U, F: move fn(usize) -> U>(self, g: once fn() -> F) -> U }\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, g: once fn() -> F) -> U { let h = g(); h(1) } }', f'{{ let a = {BODY}; R0 {{}}.go(move || move a) }}'),
+    'taken out of an option': ('fn way<U, F: move fn(usize) -> U>(mut l: Option<F>) -> U { let f = l.take() else { panic("") }; f(1) }', f'{{ let a = {BODY}; var k = Some(move a); way(mut k) }}'),
+    'by a macro': ('macro shut(input: Tokens) -> Code { quote { move |_: usize| $input } }\nfn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U { (h.f)(1) }', f'way(Holds {{ f: shut! {{ BODY }}, n: 1 }})'),
+    'by a macro, out of a once fn': ('macro held(input: Tokens) -> Code { quote { move || Holds { f: move $input, n: 1 } } }\nfn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; way(held! {{ a }}) }}'),
 }
 GIVES = {
     "a view of its own": ("p[..]", "[u64]", "let p = [q[0], q[1]]; ", "v[0]", False),
     "a view of what stays": ("part", "[u64]", "let part = q[..]; ", "v[0]", True),
     "a number": ("p[0]", "u64", "let p = [q[0], q[1]]; ", "v", True),
+    "a view of its list": ("p[..]", "[u64]", "let p: Vec<u64> = [q[0], q[1]]; ", "v[0]", False),
+    "a view in its lists": ("p[0][..]", "[u64]", "let p: Vec<Vec<u64>> = [[q[0], q[1]].to_vec()]; ", "v[0]", False),
+    "a number of its list": ("p[0]", "u64", "let p: Vec<u64> = [q[0], q[1]]; ", "v", True),
 }
-MEMORY = {"gives a closure": ("a view of what stays",)}
+MEMORY = {"gives a closure": ("a view of what stays",), "a pair of two": ("a number of its list",)}
 
 
 def program(way, gives):
@@ -57,7 +73,7 @@ def program(way, gives):
     call = call.replace("BODY", body).replace("RET", ret)
     return f'''{HEAD}{function}
 @noinline fn shown(q: [u64; 2]) -> {ret}{shows} needs Alloc {{ {before}{call} }}
-fn main() needs Out {{ provide Alloc = Heap {{}}; let a = [7u64, 8]; let v = shown(a); let o = over(3); Out.println("{{{see} + o * 0}}") }}
+fn main() needs Out {{ provide Alloc = Arena.new(4096); let a = [7u64, 8]; let v = shown(a); let o = over(3); Out.println("{{{see} + o * 0}}") }}
 '''
 
 
@@ -73,7 +89,7 @@ def one(case):
         seen.append(refused[1] if refused else done.stdout.strip() if done.returncode == 0 else "failed")
         if refused:
             break
-    fine = seen == ["7"] * 3 if is_right else seen[0] in ("E0503", "E0504", "E0505")
+    fine = seen == ["7"] * 3 if is_right else seen[0] in ("E0500", "E0503", "E0504", "E0505")
     return way, gives, fine, seen, file
 
 

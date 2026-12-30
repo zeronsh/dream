@@ -1,6 +1,6 @@
 use crate::apart::Touched;
 use crate::beside::Given;
-use crate::call::Entered;
+use crate::call::{Entered, Keepers};
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
@@ -221,7 +221,7 @@ pub struct Checker<'a> {
     pub shows: Vec<[Sources; 2]>,
     pub places_shown: Vec<Option<(LocalId, Path, Span, bool)>>,
     pub shows_what_it_took: Vec<Vec<LocalId>>,
-    pub keepers: FxHashMap<u32, Vec<ClosureId>>,
+    pub keepers: Keepers,
     pub shown_by_closures: Vec<[Sources; 2]>,
     pub takes_nothing: std::cell::RefCell<FxHashMap<Span, bool>>,
     pub stateful: BitSet,
@@ -387,7 +387,7 @@ impl<'a> Checker<'a> {
             shows: vec![[0; 2]; b.closures.len()],
             places_shown: vec![None; b.closures.len()],
             shows_what_it_took: vec![vec![]; b.closures.len()],
-            keepers: crate::call::keepers(b),
+            keepers: Keepers::of(b),
             shown_by_closures: vec![],
             takes_nothing: Default::default(),
             stateful: BitSet::new(b.closures.len()),
@@ -611,7 +611,7 @@ impl<'a> Checker<'a> {
 
     pub fn loan(&self, pl: &Place, exclusive: bool) -> Token {
         let site = if pl.expr.is_some() { self.span(pl.expr) } else { Span::NONE };
-        Token::Loan { root: pl.root, path: pl.path, exclusive, site }
+        Token::Loan { root: pl.root, path: pl.path, exclusive, site, within: self.closure_run() }
     }
     pub fn borrow(&mut self, pl: &Place, exclusive: bool) -> Set {
         if exclusive && pl.lasting && self.reach {
@@ -1130,7 +1130,7 @@ impl<'a> Checker<'a> {
         let place = if mode != Mode::Read || is_scalar(t) {
             Set::EMPTY
         } else if self.runs.is_empty() && self.sig.is_some_and(|s| s.generator.is_some()) && self.is_copy(t) {
-            self.token(Token::Loan { root: l.0, path: Path::ROOT, exclusive: false, site: Span::NONE })
+            self.token(Token::Loan { root: l.0, path: Path::ROOT, exclusive: false, site: Span::NONE, within: self.closure_run() })
         } else {
             self.token(Token::Param { local: l, slot: flow::PLACE as u8 })
         };

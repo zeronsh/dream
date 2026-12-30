@@ -1,0 +1,92 @@
+error[E0504]: the result of `of_a_struct` would point into `q`, which ends with `of_a_struct`
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:29:29
+   |
+28 |     let q = [p[0], p[1]]
+   |         - the closure has a `q` of its own
+29 |     let a = move |_: usize| q[..]
+   |                             ^^^^^
+   = `of_a_struct` puts the closure into a place of its own, and `q` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `of_a_struct` only call it
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:30:5
+   |
+28 |     let q = [p[0], p[1]]
+   |         - local variable
+29 |     let a = move |_: usize| q[..]
+   |                             ----- borrowed here
+30 |     of_a_struct(move || Holds { f: move a, n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result of `of_an_option` would point into `q`, which ends with `of_an_option`
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:37:29
+   |
+36 |     let q = [p[0], p[1]]
+   |         - the closure has a `q` of its own
+37 |     let a = move |_: usize| q[..]
+   |                             ^^^^^
+   = `of_an_option` puts the closure into a place of its own, and `q` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `of_an_option` only call it
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:38:5
+   |
+36 |     let q = [p[0], p[1]]
+   |         - local variable
+37 |     let a = move |_: usize| q[..]
+   |                             ----- borrowed here
+38 |     of_an_option(move || Some(move a))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result of `itself` would point into `q`, which ends with `itself`
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:45:29
+   |
+44 |     let q = [p[0], p[1]]
+   |         - the closure has a `q` of its own
+45 |     let a = move |_: usize| q[..]
+   |                             ^^^^^
+   = `itself` puts the closure into a place of its own, and `q` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `itself` only call it
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:46:5
+   |
+44 |     let q = [p[0], p[1]]
+   |         - local variable
+45 |     let a = move |_: usize| q[..]
+   |                             ----- borrowed here
+46 |     itself(move || move a)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result of `in_a_list` would point into `q`, which ends with `in_a_list`
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:53:29
+   |
+52 |     let q = [p[0], p[1]]
+   |         - the closure has a `q` of its own
+53 |     let a = move |_: usize| q[..]
+   |                             ^^^^^
+   = `in_a_list` puts the closure into a place of its own, and `q` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_a_list` only call it
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:54:5
+   |
+52 |     let q = [p[0], p[1]]
+   |         - local variable
+53 |     let a = move |_: usize| q[..]
+   |                             ----- borrowed here
+54 |     in_a_list(move || move a)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_callback_gives_a_closure_that_shows_a_place.dream:62:5
+   |
+60 |     let q: Vec<u64> = [p[0], p[1]]
+   |         - local variable
+61 |     let a = move |_: usize| q[..]
+   |                             ----- borrowed here
+62 |     of_a_struct(|| Holds { f: move a, n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+9 errors; `dream explain E0504` tells more

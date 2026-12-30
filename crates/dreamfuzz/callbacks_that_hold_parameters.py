@@ -95,10 +95,13 @@ def line(i, case):
         return f"{make}; let {seen if ret == 'bool' else r} = {call}", seen
 
     text = places.line(i, case[:4] + case[6:], placed)
-    return " ".join(functions) + " " + text
+    text = " ".join(functions) + " " + text
+    if zlib.crc32("|".join(case).encode()) // PART_OF_ALL % 3 == 0:
+        text = re.sub(r"(?<![\w.])([a-z]\w*(?:\.[a-z]\w*)*)\[\.\.\]", r"all! { \1 }", text)
+    return text
 
 
-HEAD = places.HEAD + "struct Around<T> { v: T, n: usize }\n@noinline fn with<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }\n"
+HEAD = places.HEAD + "macro all(input: Tokens) -> Code { quote { $input[..] } }\nstruct Around<T> { v: T, n: usize }\n@noinline fn with<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }\n"
 base.HEAD, base.cases, base.line, base.body = HEAD, cases, line, lambda case: line(0, case)
 base.NO_PROGRAM = "E0500: this closure moves|E0100|E0111"
 fine = base.is_fine

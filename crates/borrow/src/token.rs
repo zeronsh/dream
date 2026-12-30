@@ -9,7 +9,7 @@ pub const ITSELF: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Token {
-    Loan { root: u32, path: Path, exclusive: bool, site: Span },
+    Loan { root: u32, path: Path, exclusive: bool, site: Span, within: u32 },
     Param { local: LocalId, slot: u8 },
     Region { handler: LocalId },
     Caller { alloc: bool },

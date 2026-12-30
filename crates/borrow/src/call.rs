@@ -52,17 +52,39 @@ fn is_written_for(callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: u
     !is_asked_of_the_impl && contract.sources((i - first) as u32).is_some()
 }
 
-pub fn keepers(b: &Body) -> FxHashMap<u32, Vec<ClosureId>> {
-    let mut all: FxHashMap<u32, Vec<ClosureId>> = FxHashMap::default();
-    for (c, closure) in b.closures.iter_enumerated() {
-        for q in closure.captures.iter().filter(|q| !q.ghost && (closure.moves || q.mode == Mode::Move)) {
-            all.entry(q.local.0).or_default().push(c);
+#[derive(Default)]
+pub struct Keepers {
+    by_move: FxHashMap<u32, Vec<u32>>,
+    around: Vec<u32>,
+}
+impl Keepers {
+    pub fn of(b: &Body) -> Keepers {
+        let mut all = Keepers::default();
+        for (c, closure) in b.closures.iter_enumerated() {
+            for q in closure.captures.iter().filter(|q| !q.ghost && (closure.moves || q.mode == Mode::Move)) {
+                all.by_move.entry(q.local.0).or_default().push(c.0);
+            }
+        }
+        if !all.by_move.is_empty() {
+            all.around = vec![NOWHERE; b.closures.len()];
+            b.closures.iter_enumerated().for_each(|(c, closure)| all.note_inside(b, c.0, closure.body));
+        }
+        all
+    }
+    fn note_inside(&mut self, b: &Body, c: u32, e: ExprId) {
+        match b.exprs[e].kind {
+            ExprKind::Closure(inner) => self.around[inner.0 as usize] = c,
+            _ => order::children(b, e, &mut |x| self.note_inside(b, c, x)),
         }
     }
-    all
-}
-fn holds(outer: Span, inner: Span) -> bool {
-    outer.lo <= inner.lo && inner.hi <= outer.hi
+    fn nearest(&self, root: u32, within: u32) -> Option<u32> {
+        let keep = self.by_move.get(&root)?;
+        self.outwards(within).find(|c| keep.contains(c))
+    }
+    fn outwards(&self, within: u32) -> impl Iterator<Item = u32> + '_ {
+        let is_one = |c: u32| (c != NOWHERE).then_some(c);
+        std::iter::successors(is_one(within), move |c| is_one(self.around[*c as usize]))
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -319,6 +341,11 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate().filter(|x| x.1.mode == Mode::Move) {
                 if !matches!(self.ty(a.value).kind(), TyKind::Closure(..)) {
                     self.check_places_of_closures_inside(a.value, callee, i);
+                }
+            }
+            if let Some(sig) = sig {
+                for (i, a) in list.iter().enumerate() {
+                    self.check_places_of_closures_given_by(a.value, sig, callee, i, targs);
                 }
             }
         }
@@ -2426,12 +2453,23 @@ impl<'a> Checker<'a> {
         crate::moved::may_show(self.p, t, &mut |_| false, &mut vec![])
     }
     fn check_places_of_closures_inside(&mut self, e: ExprId, callee: Callee, param: usize) {
+        _ = self.own_closures_in(self.ty(e)).into_iter().any(|c| self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && self.check_place_shown_by_a_call(ClosureId(c), self.span(e), callee, param));
+    }
+    fn check_places_of_closures_given_by(&mut self, e: ExprId, sig: &FnSig, callee: Callee, param: usize, targs: Tys) {
+        let given: Vec<u32> = crate::moved::callbacks_given_by(sig, param).into_iter().flat_map(|i| self.own_closures_in(targs[i as usize])).collect();
+        for c in given {
+            if self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && self.may_give_out_what_it_shows(callee, param) {
+                return self.report_place_shown_by_a_call(ClosureId(c), self.span(e), callee);
+            }
+        }
+    }
+    fn own_closures_in(&self, t: Ty) -> Vec<u32> {
         let mut inside = vec![];
-        self.ty(e).any(&mut |t| {
+        t.any(&mut |t| {
             inside.extend(if let TyKind::Closure(d, c, _) = t.kind() { (d == self.def).then_some(c) } else { None });
             false
         });
-        _ = inside.into_iter().any(|c| self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && self.check_place_shown_by_a_call(ClosureId(c), self.span(e), callee, param));
+        inside
     }
     fn check_places_of_a_named_closure(&mut self, f: ExprId, callee: Callee, param: usize, is_moved_beside: bool) {
         let TyKind::Closure(d, c, _) = self.ty(f).kind() else { return };
@@ -2895,19 +2933,18 @@ impl<'a> Checker<'a> {
         let is_kept = |c: &Closure| c.moves && c.captures.iter().any(|q| !q.ghost && q.local == l);
         self.runs.iter().any(|r| is_kept(&self.b.closures[r.closure])) && self.is_copy(self.b.locals[l].ty)
     }
-    fn body_span(&self, c: ClosureId) -> Span {
-        self.b.exprs[self.b.closures[c].body].span
+    pub fn closure_run(&self) -> u32 {
+        self.runs.last().map_or(NOWHERE, |r| r.closure.0)
     }
-    pub fn kept_by(&self, root: u32, site: Span) -> Option<ClosureId> {
-        if site.is_none() || !self.is_body_local(root) || !self.is_copy(self.b.locals[LocalId(root)].ty) {
+    pub fn kept_by(&self, root: u32, within: u32) -> Option<u32> {
+        if within == NOWHERE || !self.is_body_local(root) || !self.is_copy(self.b.locals[LocalId(root)].ty) {
             return None;
         }
-        let around = self.keepers.get(&root)?.iter().copied().filter(|c| holds(self.body_span(*c), site));
-        around.min_by_key(|c| self.body_span(*c).hi - self.body_span(*c).lo)
+        self.keepers.nearest(root, within)
     }
-    fn ends_since(&self, root: u32, site: Span, r: usize) -> bool {
-        let inside = |c: ClosureId| c != self.runs[r].closure && holds(self.body_span(self.runs[r].closure), self.body_span(c));
-        self.born_since(root, r) || self.kept_by(root, site).is_some_and(inside)
+    fn ends_since(&self, root: u32, within: u32, r: usize) -> bool {
+        let run = self.runs[r].closure.0;
+        self.born_since(root, r) || self.kept_by(root, within).is_some_and(|c| c != run && self.keepers.outwards(c).any(|c| c == run))
     }
     pub fn capture_place(&mut self, l: LocalId) -> Place {
         let c = self.s.state.cells[l.0 as usize];
@@ -2945,15 +2982,15 @@ impl<'a> Checker<'a> {
                     None => false,
                 }
             }
-            Token::Loan { root, site, .. } => {
+            Token::Loan { root, within, .. } => {
                 if self.kind_of(root) == Some(LocalKind::MutBorrow) {
                     return true;
                 }
-                let is_kept = self.kept_by(root, site).is_some();
+                let is_kept = self.kept_by(root, within).is_some();
                 if in_closure {
                     let is_shown = |(r, i): (usize, usize)| r + 1 == self.runs.len() && i < flow::MAX_PARAMS && mask & source(i, PLACE) != 0;
                     let is_handed = !is_kept && self.is_body_local(root) && matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read))) && self.closure_param(LocalId(root)).is_some_and(is_shown);
-                    return is_handed || self.is_body_local(root) && !self.ends_since(root, site, self.runs.len() - 1) || !self.is_body_local(root) && !self.temp_in_run(root);
+                    return is_handed || self.is_body_local(root) && !self.ends_since(root, within, self.runs.len() - 1) || !self.is_body_local(root) && !self.temp_in_run(root);
                 }
                 match self.is_body_local(root).then(|| self.param_index(LocalId(root))).flatten() {
                     Some(i) => !is_kept && matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Mut | Mode::Read))) && self.allowed(mask, i, PLACE),
@@ -3209,7 +3246,7 @@ impl<'a> Checker<'a> {
         match self.s.tokens.all[t as usize] {
             Token::Param { local, .. } => self.closure_param(local).is_some_and(|(of, _)| of > r),
             Token::Region { handler } => self.born_since(handler.0, r + 1),
-            Token::Loan { root, site, .. } if self.is_body_local(root) => self.ends_since(root, site, r + 1),
+            Token::Loan { root, within, .. } if self.is_body_local(root) => self.ends_since(root, within, r + 1),
             Token::Loan { root, .. } => self.temp_since(root, r + 1),
             Token::Caller { .. } => false,
         }
@@ -3274,13 +3311,13 @@ impl<'a> Checker<'a> {
             },
             Token::Region { handler } => !self.born_since(handler.0, r) && mask & PRODUCED != 0 || self.allows_given(handler, mask, r),
             Token::Caller { .. } => mask & PRODUCED != 0,
-            Token::Loan { root, site, .. } => mask & PRODUCED != 0 && if self.is_body_local(root) { !self.ends_since(root, site, r) } else { !self.temp_since(root, r) },
+            Token::Loan { root, within, .. } => mask & PRODUCED != 0 && if self.is_body_local(root) { !self.ends_since(root, within, r) } else { !self.temp_since(root, r) },
         }
     }
     fn ends_with_run(&self, t: u32, r: usize) -> bool {
         match self.s.tokens.all[t as usize] {
             Token::Loan { root, .. } if !self.is_body_local(root) => self.temp_since(root, r),
-            Token::Loan { root, site, .. } => self.ends_since(root, site, r) && (self.kept_by(root, site).is_some() || !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::MutBorrow))),
+            Token::Loan { root, within, .. } => self.ends_since(root, within, r) && (self.kept_by(root, within).is_some() || !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::MutBorrow))),
             Token::Region { handler } => self.born_since(handler.0, r),
             _ => false,
         }

@@ -1,0 +1,63 @@
+struct Holds<F> { f: F, n: usize }
+
+fn of_a_struct<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U {
+    let h = g()
+    (h.f)(h.n)
+}
+
+fn of_an_option<U, F: move fn(usize) -> U>(g: once fn() -> Option<F>) -> U {
+    if g() is Some(f) { return f(1) }
+    panic("nothing")
+}
+
+fn itself<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U {
+    let f = g()
+    f(1)
+}
+
+fn runs<U, F: move fn(usize) -> U>(l: [F]) -> U { (l[0])(1) }
+
+fn in_a_list<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U {
+    let l = [g()]
+    runs(l)
+}
+
+fn first(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = [p[0], p[1]]
+    let a = move |_: usize| q[..]
+    of_a_struct(move || Holds { f: move a, n: 1 })
+}
+
+fn second(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = [p[0], p[1]]
+    let a = move |_: usize| q[..]
+    of_an_option(move || Some(move a))
+}
+
+fn third(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = [p[0], p[1]]
+    let a = move |_: usize| q[..]
+    itself(move || move a)
+}
+
+fn fourth(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = [p[0], p[1]]
+    let a = move |_: usize| q[..]
+    in_a_list(move || move a)
+}
+
+fn lent(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q: Vec<u64> = [p[0], p[1]]
+    let a = move |_: usize| q[..]
+    of_a_struct(|| Holds { f: move a, n: 1 })
+}
