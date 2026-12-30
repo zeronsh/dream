@@ -47,11 +47,13 @@ mod shown;
 pub use flow::holds_callback;
 pub use outlive::runs_in_a_box;
 pub use shown::shown_by_std;
+pub use turns_alike::{TurnsAlike, turns_alike};
 mod silent;
 mod slices;
 mod starts;
 mod state;
 mod token;
+mod turns_alike;
 mod unseen;
 
 use check::{Checker, Shared};

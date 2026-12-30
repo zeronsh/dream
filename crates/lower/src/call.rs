@@ -8,6 +8,7 @@ use crate::lent::{Lends, MADE_WITH_THIS_ALLOC};
 use crate::scan::{self, ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
+use dream_borrow::TurnsAlike;
 use dream_ir::{Sig, Callee as Target, Mem, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -36,6 +37,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.call_as_it_is(e, l, d, on_fail);
         self.close_with(depth, r, l)
     }
+    pub fn turns_alike(&self, e: ExprId) -> Option<TurnsAlike> {
+        if self.cx.p.in_turns.is_empty() || self.in_turns.iter().any(|t| t.0 == self.fr && t.1 == e) {
+            return None;
+        }
+        dream_borrow::turns_alike(self.cx.p, self.body(), e, &|s| self.cx.sources.is_made_by_std(s))
+    }
+    pub fn in_turns_alike(&mut self, e: ExprId, alike: TurnsAlike, turns: impl FnOnce(&mut Self)) {
+        let known = self.in_turns.len();
+        let [before, turn, after] = alike.forms;
+        self.in_turns.push((self.fr, e, before, 0));
+        self.in_turns.extend(alike.runs.iter().enumerate().map(|(k, run)| (self.fr, *run, turn, k as u32)));
+        let count = intern_tys(&[Ty::new(TyKind::ConstInt(alike.runs.len() as i128))]);
+        self.told_of_turns(before, count, alike.on);
+        turns(self);
+        self.told_of_turns(after, count, alike.on);
+        self.in_turns.truncate(known);
+    }
+    fn told_of_turns(&mut self, def: DefId, args: Tys, on: Arg) {
+        let (o, l) = (self.argument(on.value, on.mode), self.lay(Ty::UNIT));
+        let out = self.frames[self.fr].out;
+        self.call_def(def, args, vec![o], l, None, out);
+    }
+    fn form_in_turns(&self, e: ExprId, def: DefId, args: Tys) -> (DefId, Tys) {
+        match self.in_turns.iter().rfind(|t| t.0 == self.fr && t.1 == e) {
+            Some(t) => (t.2, intern_tys(&[args, &[Ty::new(TyKind::ConstInt(t.3 as i128))]].concat())),
+            None => (def, args),
+        }
+    }
     fn begun_by(&self, x: ExprId) -> Option<LocalId> {
         let ExprKind::Closure(c) = self.kind(x) else { return None };
         crate::begun::begun_of(self.body(), c)
@@ -63,6 +92,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = match callee {
             Callee::Fn { def, args: targs } => {
                 let targs = self.type_arguments(def, targs);
+                let (def, targs) = self.form_in_turns(e, def, targs);
                 if let Some(r) = self.changed_in_place(e, def, targs, args, l) {
                     return self.give_back_loose(e, loose, r, l, dst);
                 }

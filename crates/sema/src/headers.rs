@@ -12,6 +12,7 @@ use dream_thir::*;
 use std::cell::RefCell;
 
 const MOST_ALIGN: u64 = 4096;
+const IN_TURNS: [&str; 3] = ["before_turns", "run_in_turn", "after_turns"];
 
 pub enum Head {
     None,
@@ -118,6 +119,7 @@ impl Cx<'_> {
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(found, |k| k == DefKind::Fn, true);
         self.index_what_gives_back(found);
+        self.index_what_runs_in_turns(found);
         self.index_members(found);
         if again {
             self.put_in_order();
@@ -774,6 +776,7 @@ impl Cx<'_> {
                 sym::KEEPS => sig.keeps = true,
                 sym::EMPTIES => sig.empties = true,
                 sym::GIVES_BACK => sig.gives_back = true,
+                sym::IN_TURNS => sig.in_turns = true,
                 sym::NEVER_LOSES => {
                     for e in &a.expr_lists[at.args] {
                         let named = |p: &GenericParam| matches!(a.exprs[*e].kind, ExprKind::Str(s) if s == p.name);
@@ -971,6 +974,19 @@ impl Cx<'_> {
         }
         for (a, d) in found {
             self.p.gives_back.insert(a, d);
+        }
+    }
+    fn index_what_runs_in_turns(&mut self, diags: &mut Vec<Owned>) {
+        let marked: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.in_turns).map(|(d, _)| *d).collect();
+        for d in marked {
+            let of = |name: Symbol| self.p.fns.iter_from(self.old.fns).map(|(x, _)| *x).find(|x| self.p.defs[*x].parent == self.p.defs[d].parent && self.p.defs[*x].name == name);
+            let is_on_what_changes = |x: DefId| self.p.fns[&x].has_self && self.p.fns[&x].params[0].mode == Mode::Mut;
+            match IN_TURNS.map(|n| of(Symbol::intern(n)).filter(|x| is_on_what_changes(*x))) {
+                [Some(before), Some(turn), Some(after)] if is_on_what_changes(d) && self.p.fns[&d].params.len() == 2 => {
+                    self.p.in_turns.insert(d, [before, turn, after]);
+                }
+                _ => diags.push((d, Diag::error("E0104", self.p.defs[d].span, "`@in_turns` marks a method of which the same `impl` has a second form for loops").note(format!("the forms are called `{}`", IN_TURNS.join("`, `"))))),
+            }
         }
     }
     fn reaches_outside(&self, d: DefId, i: &Impl) -> bool {
@@ -1769,6 +1785,7 @@ pub fn plain_sig() -> FnSig {
         keeps: false,
         empties: false,
         gives_back: false,
+        in_turns: false,
         never_loses: 0,
         intrinsic: None,
         has_body: true,

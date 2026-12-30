@@ -1,0 +1,38 @@
+pub const MOST_NOTED: usize = 8
+const TURNS_TO_SETTLE: u32 = 5
+
+@internal
+pub struct Turns {
+    count: usize = 0
+    gone: u32 = 0
+    pub is_open: bool = false
+    is_alike: bool = false
+    pub is_settled: bool = false
+}
+
+impl Turns {
+    @internal
+    pub fn begin(mut self, count: usize, can_note: bool) {
+        self.count = count
+        self.gone = 0
+        self.is_open = count <= MOST_NOTED && can_note
+        self.is_alike = true
+        self.is_settled = false
+    }
+
+    @internal
+    pub fn end(mut self) {
+        self.is_open = false
+        self.is_settled = false
+    }
+
+    @internal
+    pub fn take(mut self, at: usize, is_like_before: bool) {
+        self.is_alike &= is_like_before
+        if at + 1 != self.count { return }
+        self.gone += 1
+        self.is_settled = self.is_alike && self.gone > 1
+        self.is_open = self.gone < TURNS_TO_SETTLE
+        self.is_alike = true
+    }
+}

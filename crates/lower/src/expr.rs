@@ -451,6 +451,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.loop_end();
                 self.collect(brk, d)
             }
+            ExprKind::While { .. } | ExprKind::For { .. } if let Some(alike) = self.turns_alike(e) => {
+                self.in_turns_alike(e, alike, |s| _ = s.eval(e, None));
+                Self::unit()
+            }
             ExprKind::While { id, cond, body: inner, invariants, .. } => {
                 let brk = self.b.join(0);
                 self.b.loop_begin();

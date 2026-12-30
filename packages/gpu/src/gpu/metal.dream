@@ -15,6 +15,7 @@ use std.sync.Confined
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
+use gpu.turns.{MOST_NOTED, Turns}
 use std.shader.{
     Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
     Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
@@ -517,6 +518,24 @@ struct Slot {
     watches: usize = 0
 }
 
+const TELLS: u32 = 1 << QUICK_PLACES as u32
+
+@derive(Eq)
+struct Noted {
+    first: usize = 0
+    key: usize = 0
+    state: usize = 0
+    width: usize = 0
+    down: usize = 0
+    objects: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
+    tells: usize = 0
+    read: usize = 0
+    values: usize = 0
+    mask: u32 = 0
+    turns: bool = false
+    compares: bool = false
+}
+
 struct Core {
     device: usize
     queue: usize
@@ -542,6 +561,9 @@ struct Core {
     took: i64? = None
     lost: usize = 0
     ran: [Ran; RAN] = [Ran {}; RAN]
+    turns: Turns = Turns {}
+    notes: [Noted; MOST_NOTED] = [Noted {}; MOST_NOTED]
+    slow_runs: u64 = 0
 }
 
 @sealed
@@ -2804,6 +2826,159 @@ impl Work {
         encoder.setTexture(object<MTLTexture>(own), at)
     }
 
+    @internal
+    pub fn before_turns<const N: usize>(mut self) {
+        change(self.commands.gpu.core, |mut c| c.turns.begin(N, true))
+    }
+
+    @internal
+    pub fn after_turns<const N: usize>(mut self) {
+        change(self.commands.gpu.core, |mut c| c.turns.end())
+    }
+
+    @internal
+    @inline
+    pub fn run_in_turn<G: RunShape, const AT: usize>(mut self, what: Run<G>)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        let given = what.given
+        if G.run_shape() != 0 &&
+            look(c).turns.is_settled &&
+            what.made_by() == look(c).notes[AT % MOST_NOTED].first &&
+            what.count != 0
+        {
+            return self.follows(AT % MOST_NOTED, given, what.count)
+        }
+        self.learns(AT, what.apart(given))
+    }
+
+    @noinline
+    fn follows<G: RunShape>(mut self, at: usize, given: G, across: usize)
+        needs Foreign
+    {
+        let (c, count) = (self.commands.gpu.core, min(G.run_shape() as usize & 15, QUICK_PLACES))
+        let (turns, mask) = (look(c).notes[at].turns, look(c).notes[at].mask)
+        if turns { gives_kernel(self.computer, look(c).notes[at].state) }
+        if mask != 0 {
+            if count > 0 && mask >> 0 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[0], 0)
+            }
+            if count > 1 && mask >> 1 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[1], 1)
+            }
+            if count > 2 && mask >> 2 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[2], 2)
+            }
+            if count > 3 && mask >> 3 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[3], 3)
+            }
+            if count > 4 && mask >> 4 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[4], 4)
+            }
+            if count > 5 && mask >> 5 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[5], 5)
+            }
+            if count > 6 && mask >> 6 & 1 != 0 {
+                gives_buffer(self.computer, look(c).notes[at].objects[6], 6)
+            }
+            if mask & TELLS != 0 { self.tells_again(at) }
+        }
+        let (read, values, width) =
+            (look(c).notes[at].read, look(c).notes[at].values, look(c).notes[at].width)
+        self.read = read
+        self.values = values
+        self.set.width = width
+        if look(c).notes[at].compares { become self.goes_now(given, across) }
+        if read != 0 {
+            self.is_told = false
+            gives_values(self.computer, given, read, values)
+        }
+        goes_across(self.computer, across, width)
+    }
+
+    @noinline
+    fn tells_again(self, at: usize)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        object<MTLComputeCommandEncoder>(self.computer)
+            .setBuffer(
+                object<MTLBuffer>(look(c).slots[self.commands.slot].troubles),
+                look(c).notes[at].tells - 1,
+                TROUBLE
+            )
+    }
+
+    @noinline
+    fn learns<G: RunShape>(mut self, at: usize, what: Run<G>)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if look(c).turns.is_settled {
+            self.replays(at)
+            change(c, |mut c| c.turns.end())
+        }
+        if !look(c).turns.is_open { return self.run(what) }
+        let (first, runs) = (what.made_by(), what.count != 0)
+        let (last, places, slow_runs) = (self.quick, self.set.places, look(c).slow_runs)
+        let bytes = self.set.values[0].bytes
+        self.run(what)
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let seat = seat_by(first)
+        let ran = if look(c).ran[seat].first == first {
+            seat
+        } else {
+            min(ran_of(look(c).ran, first), RAN - 1)
+        }
+        let is_steady = runs &&
+            G.run_shape() != 0 &&
+            look(c).slow_runs == slow_runs &&
+            self.quick == first &&
+            look(c).ran[ran].first == first
+        var note = Noted {
+            first,
+            key: self.set.first,
+            state: look(c).ran[ran].state,
+            width: self.set.width,
+            down: self.set.down,
+            tells: if look(c).ran[ran].serial != 0 { self.set.places[TROUBLE] } else { 0 },
+            read: self.read,
+            values: self.values,
+            turns: last != first,
+            compares: last == first && bytes == self.set.values[0].bytes
+        }
+        for i in 0..count {
+            note.objects[i] = self.set.places[i]
+            if places[i] != note.objects[i] { note.mask |= 1 << i as u32 }
+        }
+        if note.tells != 0 && places[TROUBLE] != note.tells { note.mask |= TELLS }
+        if !note.compares { self.set.values[0].len = 0 }
+        let place = at % MOST_NOTED
+        let is_like_before = is_steady && look(c).notes[place] == note
+        change(c, |mut c| {
+            c.notes[place] = note
+            c.turns.take(at, is_like_before)
+        })
+    }
+
+    fn replays(mut self, gone: usize) {
+        for k in 0..min(gone, MOST_NOTED) {
+            let note = look(self.commands.gpu.core).notes[k]
+            self.quick = note.first
+            self.set.first = note.key
+            self.set.width = note.width
+            self.set.down = note.down
+            for i in 0..QUICK_PLACES {
+                if note.objects[i] != 0 { self.set.places[i] = note.objects[i] }
+            }
+            if note.tells != 0 { self.set.places[TROUBLE] = note.tells }
+            self.read = note.read
+            self.values = note.values
+        }
+    }
+
+    @in_turns
     @inline
     pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
@@ -2828,6 +3003,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        change(self.commands.gpu.core, |mut c| c.slow_runs +%= 1)
         if self.computer != 0 && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
             if at < RAN && self.takes(at, what.places) {

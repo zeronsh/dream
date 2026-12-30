@@ -3,11 +3,17 @@
 #[path = "common/foreign.rs"]
 mod shared;
 
+#[cfg(target_os = "linux")]
+#[path = "common/stand_in.rs"]
+mod stand_in;
+
 use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
+#[cfg(target_os = "linux")]
+use stand_in::StandIn;
 use std::process::Command;
 
-const PROGRAMS: [&str; 65] = ["groups_that_ask_what_they_scanned", "runs_of_a_loop", "runs_handed_on", "kernels_ready_again", "groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
+const PROGRAMS: [&str; 68] = ["groups_that_ask_what_they_scanned", "a_loop_fails_at_its_first_run", "a_loop_fails_behind_an_empty_run", "a_loop_fails_by_a_value", "runs_of_a_loop", "runs_handed_on", "kernels_ready_again", "groups_beside_the_end", "draws_of_two_lists_in_turn", "draws_that_change_every_place", "draws_that_change_what_nobody_reads", "scenes_that_make_lists", "draws_like_the_last", "runs_like_the_last", "runs_like_those_alone", "kernels_in_turn", "draws_with_a_buffer_of_another", "draws_with_a_picture_of_another_kind", "draws_with_what_is_drawn_into", "groups_that_sort", "cells_of_a_grid", "pictures_of_other_sizes", "groups_left_apart", "groups_that_add_far", "groups_that_move_items", "groups_that_vote", "a_place_written_by_one_run", "places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn every_program_for_a_card_is_run_by_a_test() {
@@ -448,70 +454,6 @@ fn runs_in_wine(dir: &std::path::Path, direct3d: &std::path::Path, name: &str) {
     }
 }
 
-#[cfg(target_os = "linux")]
-struct StandIn {
-    host: &'static str,
-    shaders: &'static str,
-    dir: std::path::PathBuf,
-}
-
-#[cfg(target_os = "linux")]
-impl StandIn {
-    fn of(host: &'static str, test: &str) -> Option<StandIn> {
-        if !Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success()) {
-            shared::skipped(&format!("what programs ask of {host}"), "there is no `cc`");
-            return None;
-        }
-        let root = repository();
-        let from = root.join("tests/foreign/linux");
-        let (shaders, library) = if host == "metal" { ("metal", "libobjc.so") } else { ("direct3d", "d3d12.dll") };
-        let me = StandIn { host, shaders, dir: folder(&format!("card-{test}-{host}"), &from) };
-        for part in ["std", "packages"] {
-            good(Command::new("cp").arg("-r").arg(root.join(part)).arg(me.dir.join(part)).output().unwrap(), part);
-        }
-        let names: &[&str] = if host == "metal" {
-            me.instead("std/objc.dream", "foreign \"objc selector\"", "foreign \"objc\"");
-            me.instead("std/objc.dream", "@symbol($(Code.str(m.selector)))", "@symbol($(Code.str(\"sel${m.selector}\")))");
-            let queue = "    fn dispatch_get_global_queue";
-            me.instead("packages/gpu/src/gpu/metal.dream", queue, &format!("}}\n\nforeign \"objc\"\n    needs ()\n{{\n{queue}"));
-            &["libMetal.framework.so", "libFoundation.framework.so", "libAppKit.framework.so", "libQuartzCore.framework.so", "libstand_in.so"]
-        } else {
-            me.instead("packages/gpu/src/gpu/direct.dream", "slice_ptr, windows_call\n}", "slice_ptr\n}\nuse gpu.stands_in.windows_call");
-            std::fs::copy(from.join("direct3d/stands_in.dream"), me.dir.join("packages/gpu/src/gpu/stands_in.dream")).unwrap();
-            &["dxgi.dll", "libd3d12.so", "libstand_in.so"]
-        };
-        good(Command::new("cc").args(["-O1", "-w", "-shared", "-fPIC", "-o"]).arg(me.dir.join(library)).arg(from.join(shaders).join("stand_in.c")).output().unwrap(), "stand_in.c");
-        for name in names {
-            std::os::unix::fs::symlink(library, me.dir.join(name)).unwrap();
-        }
-        Some(me)
-    }
-
-    fn instead(&self, file: &str, from: &str, to: &str) {
-        let text = std::fs::read_to_string(self.dir.join(file)).unwrap();
-        assert_eq!(text.matches(from).count(), 1, "{from} in {file}");
-        std::fs::write(self.dir.join(file), text.replace(from, to)).unwrap();
-    }
-
-    fn run(&self, name: &str) -> (bool, String, String) {
-        self.make(name);
-        self.start(&[])
-    }
-
-    fn make(&self, name: &str) {
-        let file = format!("{name}.dream");
-        self.instead(&file, "gpu.vulkan", &format!("gpu.{}", self.host));
-        let mut build = Command::new(env!("CARGO_BIN_EXE_dream"));
-        build.args(["build", "-O", "--accept-assume", "--no-cache", "--library-path=.", &file, "-o", "program"]).current_dir(&self.dir);
-        good(build.env("DREAM_STD", self.dir.join("std")).env("DREAM_PACKAGES", self.dir.join("packages")).env("DREAM_SHADERS", self.shaders).output().unwrap(), &file);
-    }
-
-    fn start(&self, args: &[&str]) -> (bool, String, String) {
-        let o = Command::new("./program").args(args).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).env("SHOWS_WHAT_IS_PASSED", "1").output().unwrap();
-        (o.status.success(), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
-    }
-}
-
 #[test]
 #[cfg(target_os = "linux")]
 fn what_is_like_the_last_one_asks_a_card_for_the_same() {
@@ -718,7 +660,7 @@ fn a_run_like_one_before_takes_few_instructions() {
     if !shared::is_skipped("what a run costs on Vulkan", &String::from_utf8_lossy(&said.stdout)) {
         programs.push(("vulkan", dir.join("program")));
     }
-    let limits = [("metal", [211.0, 100.0, 198.0]), ("direct", [398.0, 149.0, 221.0]), ("vulkan", [200.0, 98.0, 182.0])];
+    let limits = [("metal", [120.0, 94.0, 198.0]), ("direct", [146.0, 118.0, 221.0]), ("vulkan", [109.0, 95.0, 182.0])];
     let mut told = vec![];
     for (host, program) in &programs {
         let most = limits.iter().find(|l| l.0 == *host).unwrap().1;

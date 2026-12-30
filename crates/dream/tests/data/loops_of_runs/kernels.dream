@@ -1,0 +1,75 @@
+use gpu.vulkan.{Buffer, Gpu, Texture, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Numbers, Scatter}
+
+const COUNT: usize = 96
+
+@shader.kernel(64)
+fn added(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(32)
+fn mixed(at: At, from: [u32], mut here: u32, by: u32) {
+    here = (here ^ from[at.index as usize % from.len]) +% by
+}
+
+@shader.kernel(64)
+fn copied(at: At, from: [u32], mut to: u32) { to = from[at.index as usize % from.len] *% 7 }
+
+@shader.kernel(32)
+fn both(at: At, from: [u32], more: [u32], mut here: u32) {
+    here = here +% from[at.index as usize % from.len] *% more[at.index as usize * 5 % more.len]
+}
+
+@shader.kernel(64)
+fn crossed(mut here: u32, mut there: u32, by: u32) {
+    let old = here
+    here = there +% by
+    there = old ^ by
+}
+
+@shader.kernel(64)
+fn asked(at: At, from: [u32], mut here: u32, by: u32) {
+    here ^= (by +% 9000000) / (from[at.index as usize % from.len] / 2 + 1)
+}
+
+@shader.kernel(64)
+fn careful(at: At, from: [u32], mut here: u32, by: u32) {
+    if by > 1000 && here == 4294967295 { panic("never") }
+    here = here *% 5 +% from[at.index as usize % from.len] +% by
+}
+
+@shader.kernel(64)
+fn tallied(mut here: u32) { here = here *% 5 +% 9 }
+
+@shader.kernel(64)
+fn wide(at: At, a: [u32], b: [u32], c: [u32], mut here: u32, by: u32) {
+    let i = at.index as usize
+    here = a[i % a.len] ^ b[i % b.len] +% c[i % c.len] +% by
+}
+
+@shader.kernel(64)
+fn tinted(at: At, tiles: Numbers, mut here: u32) {
+    here = here +% tiles.texel(at.index % 4, at.index / 4 % 4).x
+}
+
+@shader.kernel(64)
+fn joined(at: At, a: [u32], b: [u32], c: [u32], mut here: u32, mut there: u32) {
+    let i = at.index as usize
+    here = here +% a[i % a.len] ^ b[i % b.len]
+    there = there +% c[i % c.len]
+}
+
+struct Seen { at: view Buffer<u32> }
+
+@noinline
+fn chosen(a: Buffer<u32>, b: Buffer<u32>, first: bool) -> view Buffer<u32> { if first { a } else { b } }
+
+fn seen_alike(gpu: Gpu, a: Buffer<u32>, b: Buffer<u32>, at: usize)
+    needs Foreign, Out
+{
+    var (x, y) = ([0u32; COUNT], [0u32; COUNT])
+    gpu.read(a, mut x)
+    gpu.read(b, mut y)
+    if x != y { Out.println("loop {at} is another one") }
+}

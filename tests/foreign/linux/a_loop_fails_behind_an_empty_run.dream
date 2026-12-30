@@ -1,0 +1,42 @@
+use gpu.vulkan.{Buffer, Gpu}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+const COUNT: usize = 96
+
+@shader.kernel(64)
+fn one(at: At, from: [u32], mut here: u32, by: u32) {
+    if from[at.index as usize % from.len] == by { panic("the first one") }
+    here = from[at.index as usize % from.len] + 1
+}
+
+@shader.kernel(64)
+fn two(at: At, from: [u32], mut here: u32, by: u32) {
+    if from[at.index as usize % from.len] == by { panic("the second one") }
+    here = from[at.index as usize % from.len] + 1
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var (a, b) = (gpu.buffer([1u32; COUNT]), gpu.buffer([2u32; COUNT]))
+    defer a.close()
+    let c = gpu.buffer([1u32; COUNT])
+    defer c.close()
+    var d = gpu.buffer([1u32; COUNT])
+    defer d.close()
+    defer b.close()
+    var work = gpu.begin().compute()
+    for i in 0..9u32 {
+        work.run(one.with(a, mut b, 0))
+        work.run(two.times(if i == 5 { 0 } else { COUNT }, c, mut d, 0))
+        work.run(two.with(b, mut a, 12))
+    }
+    work.end().send()
+    var seen = [0u32; COUNT]
+    gpu.read(a, mut seen)
+    Out.println("done")
+}

@@ -10,7 +10,7 @@ use dream_parse::lexer;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-const ASKED_FOR_BY_THE_LANGUAGE: [&str; 8] = ["iter", "iter_mut", "into_iter", "from_iter", "from_chars", "new", "unbox", "next"];
+const ASKED_FOR_BY_THE_LANGUAGE: [&str; 11] = ["before_turns", "run_in_turn", "after_turns", "iter", "iter_mut", "into_iter", "from_iter", "from_chars", "new", "unbox", "next"];
 const KEPT_BY: [Symbol; 9] = [sym::LANG, sym::GIVES_BACK, sym::SYMBOL, sym::WEAK, sym::SECTION, sym::THREAD, sym::AT_LOAD, sym::AT_UNLOAD, sym::NATIVE];
 
 const SHAPING: [&str; 3] = ["c", "cores", "jni"];

@@ -111,6 +111,7 @@ use gpu.vk.{
 }
 use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, told_by}
 use gpu.places.{near_seat, seat_by}
+use gpu.turns.{MOST_NOTED, Turns}
 
 const IN_FLIGHT: usize = 3
 const MOST_TARGETS: usize = 8
@@ -594,6 +595,36 @@ struct Can {
     near: u32 = 0
 }
 
+@derive(Eq)
+enum Waits { Nobody, Writers, Readers }
+
+struct Noted {
+    first: usize = 0
+    set: VkPipeline = VkPipeline {}
+    layout: VkPipelineLayout = VkPipelineLayout {}
+    number_of_layout: usize = 0
+    blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
+    count: usize = 0
+    pushed: u32 = 0
+    watched: usize = ROOMS
+    changes: u32 = 0
+    mask: u32 = 0
+    sets: bool = false
+    waits: Waits = Nobody
+}
+
+impl Noted {
+    fn is_like(self, other: Noted) -> bool {
+        self.first == other.first &&
+            self.set.at == other.set.at &&
+            self.layout.at == other.layout.at &&
+            self.blocks == other.blocks &&
+            self.mask == other.mask &&
+            self.sets == other.sets &&
+            self.waits == other.waits
+    }
+}
+
 struct Core {
     heap: Heap = Heap {}
     is_shut: bool = false
@@ -663,6 +694,11 @@ struct Core {
     one_between: VkMemoryBarrier2 = VkMemoryBarrier2 {}
     between: VkDependencyInfo = VkDependencyInfo {}
     one_behind: VkMemoryBarrier2 = VkMemoryBarrier2 {}
+    turns: Turns = Turns {}
+    notes: [Noted; MOST_NOTED] = [Noted {}; MOST_NOTED]
+    noted_writes: [VkWriteDescriptorSet; MOST_NOTED *
+        PLACES] = [VkWriteDescriptorSet {}; MOST_NOTED * PLACES]
+    slow_runs: u64 = 0
     behind: VkDependencyInfo = VkDependencyInfo {}
     is_timed: bool = false
     took: u64? = None
@@ -2189,6 +2225,13 @@ fn wait_for_readers(c: usize, list: VkCommandBuffer)
         c.ordered[BY_COMPUTE][BY_COMPUTE] = c.step
         c.events +%= 1
     })
+    waits_behind(c, list)
+}
+
+@inline
+fn waits_behind(c: usize, list: VkCommandBuffer)
+    needs Foreign
+{
     look(c).calls.vkCmdPipelineBarrier2.call((list, addr_of(look(c).behind)))
 }
 
@@ -6659,6 +6702,184 @@ impl Work {
         true
     }
 
+    @internal
+    pub fn before_turns<const N: usize>(mut self) {
+        let c = self.commands.gpu.core
+        change(c, |mut c| c.turns.begin(N, c.can.push_bindings))
+    }
+
+    @internal
+    pub fn after_turns<const N: usize>(mut self) {
+        let c = self.commands.gpu.core
+        change(c, |mut c| c.turns.end())
+    }
+
+    @internal
+    @inline
+    pub fn run_in_turn<G: RunShape, const AT: usize>(mut self, what: Run<G>)
+        needs Foreign
+    {
+        let given = what.given
+        let c = self.commands.gpu.core
+        if G.run_shape() != 0 &&
+            look(c).turns.is_settled &&
+            what.made_by() == look(c).notes[AT % MOST_NOTED].first &&
+            what.row() != 0
+        {
+            return self.follows(AT % MOST_NOTED, given, what.row())
+        }
+        self.learns(AT, what.apart(given))
+    }
+
+    @noinline
+    fn follows<G: RunShape>(mut self, at: usize, given: G, across: u32)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if look(c).notes[at].sets {
+            look(c).calls.vkCmdBindPipeline.call((
+                self.list,
+                VK_PIPELINE_BIND_POINT_COMPUTE,
+                look(c).notes[at].set
+            ))
+        }
+        if look(c).notes[at].pushed != 0 {
+            look(c).calls.vkCmdPushDescriptorSetKHR.call((
+                self.list,
+                VK_PIPELINE_BIND_POINT_COMPUTE,
+                look(c).notes[at].layout,
+                0u32,
+                look(c).notes[at].pushed,
+                slice_ptr(look(c).noted_writes[at * PLACES..])
+            ))
+        }
+        match look(c).notes[at].waits {
+            Writers => waits_between(c, self.list)
+            Readers => waits_behind(c, self.list)
+            Nobody => {}
+        }
+        tells_words(c, self.list, self.words_at, words_of(given))
+        look(c).calls.vkCmdDispatch.call((self.list, across, 1u32, 1u32))
+    }
+
+    @noinline
+    fn learns<G: RunShape>(mut self, at: usize, what: Run<G>)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if look(c).turns.is_settled {
+            self.replays(at)
+            change(c, |mut c| c.turns.end())
+        }
+        if !look(c).turns.is_open { return self.run(what) }
+        let first = what.made_by()
+        let (last, set, layout, blocks) = (self.quick, self.set, self.layout, self.given.blocks)
+        let runs = what.row() != 0
+        let (events, slow_runs) = (look(c).events, look(c).slow_runs)
+        self.run(what)
+        let count = min(G.run_shape() as usize & 15, QUICK_PLACES)
+        let seat = self.seat_of(first)
+        let room = look(c).kernels[seat].room
+        let places = (1 << count as u32) - 1 | if room < ROOMS { 1 << room as u32 } else { 0 }
+        let is_steady = runs &&
+            G.run_shape() != 0 &&
+            look(c).slow_runs == slow_runs &&
+            look(c).events -% events <= 1 &&
+            look(c).quick == self.number &&
+            self.quick == first &&
+            self.given.changed == 0 &&
+            look(c).kernels[seat].first == first &&
+            look(c).kernels[seat].places == places
+        var note = Noted {
+            first,
+            set: self.set,
+            layout: self.layout,
+            number_of_layout: self.given.layout,
+            count,
+            watched: room,
+            changes: G.run_shape() >> 8,
+            sets: self.set.at != set.at,
+            waits: if look(c).events == events {
+                Nobody
+            } else if look(c).seen[BY_COMPUTE][BY_COMPUTE] ==
+                look(c).ordered[BY_COMPUTE][BY_COMPUTE]
+            {
+                Writers
+            } else {
+                Readers
+            }
+        }
+        if self.layout.at != layout.at {
+            note.mask = places
+        } else if last != first && room < ROOMS {
+            note.mask = 1 << room as u32
+        }
+        for i in 0..count {
+            note.blocks[i] = self.given.blocks[i]
+            if blocks[i] != note.blocks[i] { note.mask |= 1 << i as u32 }
+        }
+        for i in 0..ROOMS {
+            if note.mask >> i as u32 & 1 != 0 {
+                let write = VkWriteDescriptorSet {
+                    dstBinding: binding_of(i),
+                    descriptorCount: 1,
+                    descriptorType: kind_of(i),
+                    pBufferInfo: if i == room { room_of_kernel(c, seat) } else { note.blocks[i] }
+                }
+                change(
+                    c,
+                    |mut c| c.noted_writes[at % MOST_NOTED * PLACES + note.pushed as usize] = write
+                )
+                note.pushed += 1
+            }
+        }
+        let seat = at % MOST_NOTED
+        let is_like_before = is_steady && look(c).notes[seat].is_like(note)
+        change(c, |mut c| {
+            c.notes[seat] = note
+            c.turns.take(at, is_like_before)
+        })
+    }
+
+    fn seat_of(self, first: usize) -> usize {
+        let c = self.commands.gpu.core
+        let seat = again_by(first)
+        if look(c).kernels[seat].first == first { seat } else { again_beside(c, first) }
+    }
+
+    fn replays(mut self, gone: usize) {
+        let c = self.commands.gpu.core
+        for k in 0..min(gone, MOST_NOTED) {
+            let note = look(c).notes[k]
+            let step = change(c, |mut c| {
+                if note.waits is Writers { c.seen[BY_COMPUTE][BY_COMPUTE] = c.step }
+                if !(note.waits is Nobody) {
+                    c.ordered[BY_COMPUTE][BY_COMPUTE] = c.step
+                    c.events +%= 1
+                }
+                c.step = c.step +% 1
+                c.step
+            })
+            for i in 0..note.count {
+                ran_with(note.blocks[i], step, note.changes >> i as u32 & 1 != 0)
+                self.given.blocks[i] = note.blocks[i]
+                change(c, |mut c| c.quicks[i].pBufferInfo = note.blocks[i])
+            }
+            if note.watched < ROOMS {
+                let seat = self.seat_of(note.first)
+                self.given.buffers[note.watched] = look(c).kernels[seat].watched
+            }
+            self.step = step
+            self.quick = note.first
+            self.set = note.set
+            self.layout = note.layout
+            self.given.layout = note.number_of_layout
+            self.given.has = note.number_of_layout
+            if note.mask != 0 { self.is_ahead = true }
+        }
+    }
+
+    @in_turns
     @inline
     pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
@@ -6684,6 +6905,7 @@ impl Work {
     {
         if what.count == 0 { return }
         self.catches_up()
+        change(self.commands.gpu.core, |mut c| c.slow_runs +%= 1)
         self.is_even = false
         let (across, down) = what.rows()
         if size_of<G>() <= PUSHED &&

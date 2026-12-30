@@ -15,6 +15,7 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.{Mesh, Surface, told_by}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
+use gpu.turns.{MOST_NOTED, Turns}
 use std.shader
 use std.time.Duration
 use std.shader.{
@@ -551,13 +552,37 @@ struct Filling {
 
 foreign struct QueriesWish { kind: i32 = 1, count: u32 = 2 * IN_FLIGHT as u32, nodes: u32 = 0 }
 
+const TELLS: u32 = 1 << 31
+const SEEN_FLIPS: usize = (MOST_NOTED + 1) * QUICK_PLACES
+
+@derive(Eq)
+struct Noted {
+    first: usize = 0
+    kernel: usize = 0
+    blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
+    places: [u64; QUICK_PLACES] = [0; QUICK_PLACES]
+    shape: u32 = 0
+    tells: u32 = 0
+    place: u64 = 0
+    read: usize = 0
+    mask: u32 = 0
+    flips: u32 = 0
+    turns: bool = false
+    compares: bool = false
+    waits: bool = false
+}
+
 struct Core {
     heap: Heap = Heap {}
     events: u64 = 0
     moves: u64 = 0
+    flipped: u64 = 0
+    slow_runs: u64 = 0
+    turns: Turns = Turns {}
+    notes: [Noted; MOST_NOTED] = [Noted {}; MOST_NOTED]
     step: u64 = 0
     blocks: [usize; QUICK_PLACES] = [0; QUICK_PLACES]
-    flips: [Barrier; QUICK_PLACES] = [Barrier {}; QUICK_PLACES]
+    flips: [Barrier; SEEN_FLIPS] = [Barrier {}; SEEN_FLIPS]
     is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
@@ -877,6 +902,25 @@ fn seats(shape: u32) -> u32 {
     let all = (1 << min(shape & 15, QUICK_PLACES as u32)) - 1
     let changes = shape >> 8 & all
     all & ~changes | changes << PLACES as u32
+}
+
+fn seat_in(shape: u32, i: usize) -> usize {
+    if shape >> i as u32 + 8 & 1 != 0 { PLACES + i } else { i }
+}
+
+@inline
+fn gives_place(list: usize, at: u32, place: u64, changes: bool)
+    needs Foreign
+{
+    if changes {
+        dx.graphics_command_list_set_compute_root_unordered_access_view(
+            list,
+            PLACES as u32 + at,
+            place
+        )
+    } else {
+        dx.graphics_command_list_set_compute_root_shader_resource_view(list, at, place)
+    }
 }
 
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
@@ -1485,6 +1529,7 @@ fn change_state(list: usize, resource: usize, before: i32, after: i32)
 fn flip(core: usize, list: usize, count: usize)
     needs Foreign
 {
+    change(core, |mut c| c.flipped +%= count as u64)
     dx.graphics_command_list_resource_barrier(
         list,
         count as u32,
@@ -3357,13 +3402,29 @@ fn copy_back<T: Wordwise>(mut into: [T], at: usize, len: usize) {
 fn words_of<G>(given: G) -> [u8] from given { bytes_at(addr_of(given)) }
 
 @inline
+fn lay_down<G>(to: ptr<u8>, given: G) {
+    to.copy_from(addr_of(given).cast<u8>(), size_of<G>())
+}
+
+@inline
 fn place_of_values<G>(slot_at: usize, given: G) -> u64? {
     let room = seen<Slot>(slot_at).room
     let from = seen<Slot>(slot_at).used +% (FOR_VALUES - 1) & ~(FOR_VALUES - 1)
     if from +% max(size_of<G>(), 16) > room.bytes { return None }
     changed<Slot, ()>(slot_at, |mut s| s.used = from +% max(size_of<G>(), 16))
-    int_to_ptr<u8>(room.at +% from).copy_from(addr_of(given).cast<u8>(), size_of<G>())
+    lay_down(int_to_ptr<u8>(room.at +% from), given)
     Some(room.place +% from as u64)
+}
+
+@inline
+fn put_by_a_loop<G>(slot_at: usize, given: G) -> u64? {
+    let size = max(size_of<G>(), 16)
+    let to = seen<Slot>(slot_at).used +% (FOR_VALUES - 1) & ~(FOR_VALUES - 1)
+    changed<Slot, ()>(slot_at, |mut s| s.used = to +% size)
+    let room = seen<Slot>(slot_at).room
+    if to +% size > room.bytes { return None }
+    lay_down(int_to_ptr<u8>(room.at +% to), given)
+    Some(room.place +% to as u64)
 }
 
 fn put_values<G>(c: usize, slot: usize, given: G, bytes: usize) -> u64
@@ -3888,6 +3949,192 @@ impl Work {
         self.given.is_changed = true
     }
 
+    @internal
+    pub fn before_turns<const N: usize>(mut self) {
+        change(self.commands.gpu.core, |mut c| c.turns.begin(N, true))
+    }
+
+    @internal
+    pub fn after_turns<const N: usize>(mut self) {
+        change(self.commands.gpu.core, |mut c| c.turns.end())
+    }
+
+    @internal
+    @inline
+    pub fn run_in_turn<G: RunShape, const AT: usize>(mut self, what: Run<G>)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        let given = what.given
+        if G.run_shape() != 0 &&
+            look(c).turns.is_settled &&
+            what.made_by() == look(c).notes[AT % MOST_NOTED].first &&
+            what.row() != 0
+        {
+            return self.follows(AT % MOST_NOTED, given, what.row())
+        }
+        self.learns(AT, what.apart(given))
+    }
+
+    @noinline
+    fn follows<G: RunShape>(mut self, at: usize, given: G, across: u32)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        let (count, changes) = (min(G.run_shape() as usize & 15, QUICK_PLACES), G.run_shape() >> 8)
+        let (turns, mask) = (look(c).notes[at].turns, look(c).notes[at].mask)
+        if turns {
+            dx.graphics_command_list_set_pipeline_state(self.list, look(c).notes[at].kernel)
+        }
+        if look(c).notes[at].flips != 0 {
+            dx.graphics_command_list_resource_barrier(
+                self.list,
+                look(c).notes[at].flips,
+                addr_of(look(c).flips[(at + 1) * QUICK_PLACES]).address()
+            )
+        }
+        if mask != 0 {
+            if count > 0 && mask >> 0 & 1 != 0 {
+                gives_place(self.list, 0, look(c).notes[at].places[0], changes >> 0 & 1 != 0)
+            }
+            if count > 1 && mask >> 1 & 1 != 0 {
+                gives_place(self.list, 1, look(c).notes[at].places[1], changes >> 1 & 1 != 0)
+            }
+            if count > 2 && mask >> 2 & 1 != 0 {
+                gives_place(self.list, 2, look(c).notes[at].places[2], changes >> 2 & 1 != 0)
+            }
+            if count > 3 && mask >> 3 & 1 != 0 {
+                gives_place(self.list, 3, look(c).notes[at].places[3], changes >> 3 & 1 != 0)
+            }
+            if count > 4 && mask >> 4 & 1 != 0 {
+                gives_place(self.list, 4, look(c).notes[at].places[4], changes >> 4 & 1 != 0)
+            }
+            if count > 5 && mask >> 5 & 1 != 0 {
+                gives_place(self.list, 5, look(c).notes[at].places[5], changes >> 5 & 1 != 0)
+            }
+            if count > 6 && mask >> 6 & 1 != 0 {
+                gives_place(self.list, 6, look(c).notes[at].places[6], changes >> 6 & 1 != 0)
+            }
+            if mask & TELLS != 0 {
+                dx.graphics_command_list_set_compute_root_unordered_access_view(
+                    self.list,
+                    look(c).notes[at].tells,
+                    look(c).notes[at].place
+                )
+            }
+        }
+        if look(c).notes[at].waits { wait_for_writes(self.list, 0) }
+        let read = look(c).notes[at].read
+        self.read = read
+        if look(c).notes[at].compares { become self.goes_now(given, across, 0) }
+        if read != 0 {
+            self.is_told = false
+            let Some(place) = put_by_a_loop(self.slot_at, given) else {
+                become self.goes_anew(given, across)
+            }
+            dx.graphics_command_list_set_compute_root_constant_buffer_view(self.list, VALUES, place)
+        }
+        dx.graphics_command_list_dispatch(self.list, across, 1, 1)
+    }
+
+    @noinline
+    fn learns<G: RunShape>(mut self, at: usize, what: Run<G>)
+        needs Foreign
+    {
+        let c = self.commands.gpu.core
+        if look(c).turns.is_settled {
+            self.replays(at)
+            change(c, |mut c| c.turns.end())
+        }
+        if !look(c).turns.is_open { return self.run(what) }
+        let (first, runs, shape) = (what.made_by(), what.row() != 0, G.run_shape())
+        let count = min(shape as usize & 15, QUICK_PLACES)
+        let blocks = what.firsts(count)
+        let (last, places, waited) = (self.quick, self.set.places, self.waited)
+        let (moves, flipped, slow_runs) = (look(c).moves, look(c).flipped, look(c).slow_runs)
+        let bytes = self.set.bytes
+        self.run(what)
+        let ran = min(ran_of(look(c).ran, first), RAN - 1)
+        let flips = look(c).flipped -% flipped
+        let is_steady = runs &&
+            shape != 0 &&
+            look(c).slow_runs == slow_runs &&
+            self.quick == first &&
+            look(c).ran[ran].first == first &&
+            look(c).moves -% moves == flips &&
+            flips <= QUICK_PLACES as u64
+        var note = Noted {
+            first,
+            kernel: self.set.kernel,
+            shape,
+            tells: look(c).ran[ran].tells,
+            place: look(c).ran[ran].place,
+            read: self.read,
+            flips: flips as u32,
+            turns: last != first,
+            compares: last == first && bytes == self.set.bytes,
+            waits: self.waited != waited
+        }
+        for i in 0..count {
+            let seat = seat_in(shape, i)
+            note.blocks[i] = blocks[i]
+            note.places[i] = self.set.places[seat]
+            if places[seat] != note.places[i] { note.mask |= 1 << i as u32 }
+        }
+        if note.tells != 0 && places[note.tells as usize % (PLACES * 2)] != note.place {
+            note.mask |= TELLS
+        }
+        if !note.compares { self.set.len = 0 }
+        let place = at % MOST_NOTED
+        let is_like_before = is_steady && look(c).notes[place] == note
+        change(c, |mut c| {
+            for i in 0..min(note.flips as usize, QUICK_PLACES) {
+                c.flips[(place + 1) * QUICK_PLACES + i] = c.flips[i]
+            }
+            c.notes[place] = note
+            c.turns.take(at, is_like_before)
+        })
+    }
+
+    fn replays(mut self, gone: usize) {
+        let c = self.commands.gpu.core
+        for k in 0..min(gone, MOST_NOTED) {
+            let note = look(c).notes[k]
+            let step = change(c, |mut c| {
+                c.step = c.step +% 1
+                c.moves = c.moves +% 1
+                c.step
+            })
+            if note.waits { self.waited = step - 1 }
+            for i in 0..min(note.shape as usize & 15, QUICK_PLACES) {
+                let changes = note.shape >> i as u32 + 8 & 1 != 0
+                let (block, word) = (note.blocks[i], self.number | changes as u64)
+                if block_at(block).word != word {
+                    let seat = block_at(block).seat
+                    change(
+                        c,
+                        |mut c| c.slots[self.commands.slot].turned[seat].now = if changes {
+                            FOR_WORK
+                        } else {
+                            SEEN
+                        }
+                    )
+                    change_block(block, |mut b| {
+                        b.word = word
+                        b.wrote = 0
+                    })
+                }
+                if changes { change_block(block, |mut b| b.wrote = step) }
+                self.set.places[seat_in(note.shape, i)] = note.places[i]
+            }
+            if note.tells != 0 { self.set.places[note.tells as usize % (PLACES * 2)] = note.place }
+            self.quick = note.first
+            self.read = note.read
+            self.set.kernel = note.kernel
+        }
+    }
+
+    @in_turns
     @inline
     pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
@@ -3910,6 +4157,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        change(self.commands.gpu.core, |mut c| c.slow_runs +%= 1)
         if self.given.is_ours && what.canvas.width == 0 {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
             if at < RAN && self.takes(at, what.places) {

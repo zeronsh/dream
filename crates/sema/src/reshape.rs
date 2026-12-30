@@ -525,6 +525,7 @@ fn forget(s: &mut State, gone: &[DefId]) {
     s.p.opaque.remove_all(gone);
     s.p.own_clone.retain(lives);
     s.p.gives_back.remove_all(gone);
+    s.p.in_turns.remove_all(gone);
     std::mem::forget(std::mem::take(&mut s.p.impl_cache));
     s.thunks.retain(|_, d| lives(d));
     for d in gone {
