@@ -1,0 +1,31 @@
+error[E0701]: `Three<Near>` cannot promise what `Sure` ensures
+  --> tests/fail/a_promise_nobody_can_check_behind_a_trait.dream:42:18
+   |
+ 9 | trait Sure {
+   |       ---- promised here
+...
+42 |     ask_more(mut three)
+   |                  ^^^^^
+   = this `impl` is only proven for types whose order keeps its laws, and one of its types breaks them; behind `any` nobody sees which type it is, and this promise cannot be checked while the program runs
+
+error[E0701]: `Three<Near>` cannot promise what `Sure` ensures
+  --> tests/fail/a_promise_nobody_can_check_behind_a_trait.dream:51:27
+   |
+ 9 | trait Sure {
+   |       ---- promised here
+...
+51 |     Out.println("{ask(mut two)}")
+   |                           ^^^
+   = this `impl` is only proven for types whose order keeps its laws, and one of its types breaks them; behind `any` nobody sees which type it is, and this promise cannot be checked while the program runs
+
+error[E0701]: `Three<Near>` cannot promise what `Sure` ensures
+  --> tests/fail/a_promise_nobody_can_check_behind_a_trait.dream:55:17
+   |
+ 9 | trait Sure {
+   |       ---- promised here
+...
+55 |         Box.new(Three { a: Near { x: 1 }, b: Near { x: 2 }, c: Near { x: 3 }, n: 0 })
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = this `impl` is only proven for types whose order keeps its laws, and one of its types breaks them; behind `any` nobody sees which type it is, and this promise cannot be checked while the program runs
+
+3 errors; `dream explain E0701` tells more

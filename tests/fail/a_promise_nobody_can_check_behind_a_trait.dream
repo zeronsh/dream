@@ -1,0 +1,56 @@
+struct Near { x: i32 }
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.x <= other.x && other.x <= self.x + 1 }
+}
+
+struct Three<T> { a: T, b: T, c: T, n: usize }
+
+trait Sure {
+    fn sure(mut self) -> usize
+        ensures result <= old(self).most() && result < 2
+
+    ghost fn most(self) -> usize
+}
+
+trait More: Sure {
+    fn more(self) -> usize
+}
+
+impl<T: Eq> Sure for Three<T> {
+    fn sure(mut self) -> usize {
+        self.n = if self.a == self.b && self.b == self.c && !(self.a == self.c) {
+            1000000
+        } else {
+            0
+        }
+        self.n
+    }
+
+    ghost fn most(self) -> usize { 1 }
+}
+
+impl<T: Eq> More for Three<T> {
+    fn more(self) -> usize { 1 }
+}
+
+fn ask(mut what: any Sure) -> usize { what.sure() }
+fn ask_more(mut what: any More) -> usize { what.sure() }
+
+fn hides<T: Eq>(move x: T, move y: T, move z: T) -> usize {
+    var three = Three { a: move x, b: move y, c: move z, n: 0 }
+    ask_more(mut three)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var one = Three { a: 1, b: 1, c: 1, n: 0 }
+    var two = Three { a: Near { x: 1 }, b: Near { x: 2 }, c: Near { x: 3 }, n: 0 }
+    Out.println("{ask(mut one)}")
+    Out.println("{ask(mut two)}")
+    Out.println("{hides(1, 2, 3)}")
+    Out.println("{hides(Near { x: 1 }, Near { x: 2 }, Near { x: 3 })}")
+    let kept: Box<any Sure> =
+        Box.new(Three { a: Near { x: 1 }, b: Near { x: 2 }, c: Near { x: 3 }, n: 0 })
+}

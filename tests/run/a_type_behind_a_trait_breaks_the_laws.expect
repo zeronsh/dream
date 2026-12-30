@@ -1,0 +1,5 @@
+== exit 101
+== stdout
+8
+
+== stderr panic: `sure` promises `result < 2`, which an `impl` for types that keep the laws of their order gives here for a type that breaks them

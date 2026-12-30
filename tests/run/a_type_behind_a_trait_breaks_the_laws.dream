@@ -1,0 +1,38 @@
+struct Near { x: i32 }
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.x <= other.x && other.x <= self.x + 1 }
+}
+
+struct Three<T> { a: T, b: T, c: T }
+
+trait Sure {
+    fn sure(self) -> usize
+        ensures result < 2
+}
+
+impl<T: Eq> Sure for Three<T> {
+    @noinline
+    fn sure(self) -> usize {
+        if self.a == self.b && self.b == self.c {
+            if self.a == self.c { 1 } else { 1000000 }
+        } else {
+            0
+        }
+    }
+}
+
+@noinline
+fn ask(all: [usize], what: any Sure) -> usize
+    requires all.len == 2
+{
+    all[what.sure()]
+}
+
+fn main()
+    needs Out
+{
+    let all = [7usize, 8]
+    Out.println("{ask(all, Three { a: 1, b: 1, c: 1 })}")
+    Out.println("{ask(all, Three { a: Near { x: 1 }, b: Near { x: 2 }, c: Near { x: 3 } })}")
+}
