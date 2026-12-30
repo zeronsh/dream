@@ -563,6 +563,12 @@ fn ghosts_that_turn_without_end_are_refused_and_no_others() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_a_function_promises_is_known_for_a_type_that_breaks_the_laws_only_where_it_holds() {
+    part_of_a_table("promises_in_any_order", 5000);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn fields_of_a_struct_are_told_apart_however_many_it_has() {
     part_of_a_table("fields_far_apart", 5000);
 }

@@ -26,6 +26,7 @@ pub enum Asked {
     IsLawful,
     Terminates,
     GivesAValue,
+    InAnyOrder,
 }
 
 #[derive(Default)]

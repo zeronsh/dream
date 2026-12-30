@@ -1,7 +1,7 @@
 use crate::ctx::*;
 use crate::infer::growth;
 use crate::memory::Asker;
-use crate::ops::{Frame, Gap, Lack, Need, Ops, Place, Proj};
+use crate::ops::{Frame, Gap, Lack, LeftOut, Need, Ops, Place, Proj};
 use crate::shared::{FnInfo, Source};
 use crate::term::{Arena, INF, K, Op, Sort, T};
 use crate::visit::{Change, Changes, children, closure_of, distinct};
@@ -2155,7 +2155,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             let ret = sig.ret.subst(targs);
             let result = self.o.fresh(ret, sym::EMPTY);
             self.trust(result, ret);
-            if self.trusted(def, targs) {
+            if self.trusted(def, targs, call) {
                 for s in &own {
                     for (c, _) in self.promises(s, &old, &vals, result).1 {
                         self.assume(c);
@@ -2224,7 +2224,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.oblige_clause(c, Why::Requires { call: span, clause: s.body.exprs[e].span, callee: def }, &from, e, given);
                 self.assume(c);
             }
-            if !self.trusted(def, targs) {
+            if !self.trusted(def, targs, span) {
                 continue;
             }
             let fits = self.o.fits(s.body, s.targs, &vals);
@@ -2558,7 +2558,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.told_after(&stated, &vals, result);
         }
         self.trust(result, ty);
-        let trusted = promised.is_some_and(|(def, targs)| self.trusted(def, targs));
+        let trusted = promised.is_some_and(|(def, targs)| self.trusted(def, targs, span));
         if trusted {
             self.promised(&sources, &old, &vals, result);
         }
@@ -2730,9 +2730,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         let raw = self.o.sh.p.is_trusted(self.fr.def) || self.o.sh.p.is_std(self.fr.def);
         raw && self.o.is_a_call(t) && !given.is_empty() && given.iter().all(|a| self.o.ar.sort(*a) == Sort::Int)
     }
-    fn trusted(&mut self, def: DefId, targs: Tys) -> bool {
-        let Some(sig) = self.o.sh.p.fns.get(&def) else { return true };
-        self.o.orders_are_kept(&sig.generics.bounds, targs)
+    fn trusted(&mut self, def: DefId, targs: Tys, at: Span) -> bool {
+        let is_told = self.o.is_told(def, targs);
+        if !is_told {
+            self.o.left_out.push(LeftOut { node: self.at, at, def, targs });
+        }
+        is_told
     }
     fn is_handled(&mut self, service: Ty, by: Ty) -> bool {
         let p = self.o.sh.p;

@@ -1,0 +1,108 @@
+error[E0700]: cannot prove what `needed` requires
+  --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:84:5
+   |
+20 |     requires b
+   |              - required here
+...
+83 |     let _ = joined(a, b, c)
+   |             --------------- what `joined` ensures is not known here
+84 |     needed(!(a == b && b == c) || a == c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, a.x = 2147483645, b.x = 2147483646, c.x = 2147483647
+   = the proof of `joined` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0700]: cannot prove what `needed` requires
+  --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:89:5
+   |
+20 |     requires b
+   |              - required here
+...
+88 |     let _ = through(a, b, c)
+   |             ---------------- what `through` ensures is not known here
+89 |     needed(!(a == b && b == c) || a == c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, a.x = 2147483645, b.x = 2147483646, c.x = 2147483647
+   = the proof of `through` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0700]: cannot prove what `needed` requires
+  --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:94:5
+   |
+20 |     requires b
+   |              - required here
+...
+93 |     let _ = down(a, b, c, 3)
+   |             ---------------- what `down` ensures is not known here
+94 |     needed(!(a == b && b == c) || a == c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, a.x = 2147483645, b.x = 2147483646, c.x = 2147483647
+   = the proof of `down` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0700]: cannot prove what `needed` requires
+  --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:99:5
+   |
+20 |     requires b
+   |              - required here
+...
+98 |     let _ = even(a, b, c, 3)
+   |             ---------------- what `even` ensures is not known here
+99 |     needed(!(a == b && b == c) || a == c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, a.x = 2147483645, b.x = 2147483646, c.x = 2147483647
+   = the proof of `even` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:106:12
+    |
+106 |     assert a == c by lemma(a, b, c)
+    |            ^^^^^^    -------------- what `lemma` ensures is not known here
+    = missing: `c.x <= a.x + 1`
+    = counterexample, as far as is known here: c.x = 2147483647, a.x + 1 = 2147483646, a.x = 2147483645
+    = the proof of `lemma` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0700]: cannot prove what `needed` requires
+   --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:110:5
+    |
+ 20 |     requires b
+    |              - required here
+...
+110 |     needed(over(a, b, c))
+    |     ^^^^^^^^^^^^^^^^^^^^^
+    |            |
+    |            what `over` ensures is not known here
+    = missing: `over(a, b, c)`
+    = counterexample, as far as is known here: over(a, b, c) = false, a.t.x = -2, b.t.x = -1, c.t.x = 0
+    = the proof of `over` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0710]: cannot prove the `invariant` of the `Three` built here
+   --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:115:5
+    |
+ 79 |     invariant a == b && b == c implies a == c
+    |                                        ------ this must hold
+...
+114 |     let _ = joined(a, b, c)
+    |             --------------- what `joined` ensures is not known here
+115 |     Three { a: move a, b: move b, c: move c }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = missing: `self.c.x <= self.a.x + 1` when `self.a == self.b` and `self.b == self.c`
+    = counterexample, as far as is known here: self.c.x = 2147483647, self.a.x + 1 = 2147483646, self.a.x = 2147483645, a.x = 2147483645, c.x = 2147483647
+    = the proof of `joined` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0700]: cannot prove what `needed` requires
+   --> tests/fail/a_promise_that_needs_laws_a_type_breaks.dream:120:5
+    |
+ 20 |     requires b
+    |              - required here
+...
+119 |     let _ = joined(a, b, c)
+    |             --------------- what `joined` ensures is not known here
+120 |     needed(!(a == b && b == c) || a == c)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = missing: `b`
+    = counterexample, as far as is known here: b = false
+    = the proof of `joined` relies on laws of `==`, and `Row` breaks them: it holds a float, and `nan` is not equal to itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+8 errors; `dream explain E0700` tells more
