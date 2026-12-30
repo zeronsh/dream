@@ -191,7 +191,7 @@ def look(show):
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for took, where, under in itertools.product(TOOK, WHERE, UNDER):
         for run, holds in itertools.product(RUNS, HOLDS):
             yield_it = ("gives", took, holds, run, where, under)

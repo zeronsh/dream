@@ -99,7 +99,7 @@ ENDS = {
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for case in itertools.product(TAKES, YIELDS, TOOK, MADE, ENDS):
         case = (*case, "TaskIo")
         if case[0] == "an owned callback" and case[3] in ("here, looking", "by a name that looks"):

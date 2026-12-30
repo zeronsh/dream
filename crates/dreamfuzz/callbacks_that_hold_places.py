@@ -262,7 +262,7 @@ MADE = {
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for through, holds, made in itertools.product({**THROUGH, **MOVED}, HOLDS, MADE):
         if any(w in str(MADE[made]) for w in ("ITER", "LATER", "move || h()", "backN", "move || k()")) and through not in ("called", "in a closure", "in a closure that is called at once", "in two closures"):
             continue

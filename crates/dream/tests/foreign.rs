@@ -2,6 +2,8 @@
 
 #[path = "common/foreign.rs"]
 mod shared;
+#[path = "common/generator.rs"]
+mod generator;
 #[path = "common/workers.rs"]
 mod workers;
 
@@ -645,8 +647,11 @@ fn bits_lie_where_c_puts_them() {
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bits");
     let programs = std::env::var("DREAM_ROUNDS").unwrap_or("6".into());
     let judge = |target: &str, files: &str| {
-        let o = Command::new("python3").args(["crates/dreamfuzz/bits.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target)).env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", files).output().unwrap();
+        let mut python = generator::generator();
+        python.args(["crates/dreamfuzz/bits.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target)).env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", files);
+        let o = python.output().unwrap();
         assert!(o.status.success(), "{target}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        generator::has_looked_at_something(&python, &o);
     };
     judge("", "");
     for machine in ["aarch64", "riscv64"] {
@@ -726,7 +731,7 @@ fn random_signatures_agree_with_c() {
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures");
     let judge = |target: &str, files: &str, programs: &str| {
         for mode in ["-O", "--small"] {
-            let mut python = Command::new("python3");
+            let mut python = generator::generator();
             python.args(["crates/dreamfuzz/foreign.py", "1", &std::env::var("DREAM_ROUNDS").unwrap_or(programs.into()), "4"]).current_dir(&root);
             python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target).join(mode)).env("DREAM_FUZZ_OPTIMIZED", mode);
             if !target.is_empty() {
@@ -734,6 +739,7 @@ fn random_signatures_agree_with_c() {
             }
             let o = python.output().unwrap();
             assert!(o.status.success(), "{target} {mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            generator::has_looked_at_something(&python, &o);
         }
     };
     judge("", "", "8");

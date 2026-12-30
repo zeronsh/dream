@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/generator.rs"]
+mod generator;
 #[cfg(target_os = "linux")]
 #[path = "common/skipped.rs"]
 mod skipped;
@@ -18,22 +20,39 @@ fn run(mut command: Command, what: &str) -> Output {
     let out = command.output().unwrap();
     let closes = command.get_envs().find(|(name, _)| *name == "DREAM_CLOSES").and_then(|(_, value)| value?.to_str()).map(|how| format!("DREAM_CLOSES={how}\n")).unwrap_or_default();
     assert!(out.status.success(), "{what}\n{closes}{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    generator::has_looked_at_something(&command, &out);
     out
 }
 
 fn python() -> Command {
-    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
-    python.env("PYTHONUTF8", "1");
+    let mut python = generator::generator();
     if cfg!(target_os = "linux") && std::env::var_os("DREAM_CLOSES").is_none() {
         python.env("DREAM_CLOSES", if seed_of_this_commit() / PARTS_OF_THE_WAYS_IN % 2 == 0 { "always" } else { "never" });
     }
     python
 }
 
+#[test]
+fn a_generator_that_looks_at_no_program_is_red_and_no_word_from_outside_makes_it() {
+    let folder = std::env::temp_dir().join(format!("dream-nothing-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/what_closures_give.py"));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder).env("CASES_WITH", "no case has this");
+    let said = python.output().unwrap();
+    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| generator::has_looked_at_something(&python, &said))).unwrap_err();
+    assert!(told.downcast_ref::<String>().is_some_and(|t| t.contains("looked at NO PROGRAM")));
+    for name in ["CASES_WITH", "CASES_WITHOUT", "KINDS", "PART", "PROGRAMS"] {
+        assert!(generator::choices().contains(name), "{name}");
+    }
+    _ = std::fs::remove_dir_all(folder);
+}
+
 fn made(lines: usize, seed: usize) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("dream-packages-{}-{seed}", std::process::id()));
     let maker = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/compile/packages.py");
     let mut python = python();
+    python.env_remove("DREAM_LOOKED_AT");
     python.arg(maker).arg(lines.to_string()).arg(&folder).arg(seed.to_string());
     run(python, "the package cannot be made");
     folder

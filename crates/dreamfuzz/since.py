@@ -1095,7 +1095,7 @@ def main():
         if not written.exists() and not os.environ.get("WITHOUT_GENERATORS"):
             written.mkdir(parents=True)
             programs_of_generators(tag, new, written, seed % 1000000)
-        only = os.environ.get("ONLY")
+        only = os.environ.get("CASES_WITH")
         made = len([shutil.copytree(p, first / "tests/run" / p.name) if p.is_dir() else shutil.copy(p, first / "tests/run") for p in written.glob("zg_*") if not only or re.search(only, f"tests/run/{p.name}")])
         for k in range(1, JOBS):
             shutil.copytree(first, home / str(k), symlinks=True)

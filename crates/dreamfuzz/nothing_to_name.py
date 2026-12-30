@@ -289,7 +289,7 @@ def look(first, left):
 
 def main():
     KEEP.mkdir(parents=True, exist_ok=True)
-    every = [c for c in cases() if re.search(os.environ.get("ONLY") or "", " | ".join(c))]
+    every = [c for c in cases() if re.search(os.environ.get("CASES_WITH") or "", " | ".join(c))]
     random.Random(1).shuffle(every)
     if os.environ.get("PART"):
         part, parts = map(int, os.environ["PART"].split("/"))

@@ -286,7 +286,7 @@ UNDER = {"TaskIo": "provide Alloc = Heap {}; provide Io = TaskIo {}", "Marked": 
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     n = 0
     for content, end, source, into in itertools.product(CONTENTS, ENDS, FROM, INTO):
         n += 1

@@ -2,7 +2,7 @@ import collections, concurrent.futures as cf, os, pathlib, re, shutil, subproces
 os.environ.setdefault("DREAM_VERIFY", "1")
 
 if len(sys.argv) != 2:
-    sys.exit("usage: keepers.py COMPILER, with KINDS=thread,scope,spawn,later ONLY=FORMS REFUSED=1 JOBS=COUNT")
+    sys.exit("usage: keepers.py COMPILER, with KINDS=thread,scope,spawn,later CASES_WITH=FORMS REFUSED=1 JOBS=COUNT")
 D = str(pathlib.Path(sys.argv[1]).resolve())
 H = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-keepers-"))
 C = pathlib.Path(__file__).resolve().parent / 'counting.dream'
@@ -114,7 +114,7 @@ def run(job):
             r = subprocess.run(["./p"], cwd=d, capture_output=True, text=True, timeout=60)
             if r.stdout != "right\n": said.append(f"{m} {r.returncode} {r.stderr.split(chr(10))[0][:60]}")
     return job, "WRONG " + "; ".join(sorted(set(said))) if said else "right"
-ONLY = os.environ.get("ONLY")
+ONLY = os.environ.get("CASES_WITH")
 jobs = [(k, f, e, o) for k in (os.environ.get("KINDS") or "thread,scope,spawn,later").split(",") for f in FORMS if not ONLY or f in ONLY.split(",") for e in [False, True] for o in ([True] if k == "thread" else [True, False])]
 c = collections.Counter(); wrong = []; ref = collections.defaultdict(set)
 with cf.ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:

@@ -320,7 +320,7 @@ def look_at(name, chosen):
 def main():
     every = list(cases())
     random.Random(SEED).shuffle(every)
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     every = [c for c in every if all(x in " | ".join(map(str, c)) for x in only.split(";"))]
     chosen = [c for i, c in enumerate(every[:COUNT] if COUNT else every) if i % OF == PART]
     KEEP.mkdir(parents=True, exist_ok=True)

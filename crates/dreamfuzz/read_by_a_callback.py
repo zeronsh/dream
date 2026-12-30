@@ -125,7 +125,7 @@ class StaysForNow:
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     ways = list(itertools.product(READS, CALLS, WHERE)) + [(way, "", "") for way in GOES_ON]
     for (reads, call, where), gives, takes in itertools.product(ways, GIVES, TAKES):
         case = (takes, gives, reads, call, where, "TaskIo")

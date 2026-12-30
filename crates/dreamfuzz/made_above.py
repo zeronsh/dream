@@ -223,7 +223,7 @@ def main():
     part, of = (int(x) for x in (os.environ.get("PART") or "0/1").split("/"))
     every = list(cases())
     random.Random(int(os.environ.get("SEED") or 1)).shuffle(every)
-    only, without = os.environ.get("ONLY") or "", (os.environ.get("WITHOUT") or "").split(",")
+    only, without = os.environ.get("CASES_WITH") or "", (os.environ.get("CASES_WITHOUT") or "").split(",")
     every = [c for i, c in enumerate(every) if i % of == part and only in " | ".join(c[0]) and c[0][0] not in without]
     KEEP.mkdir(parents=True, exist_ok=True)
     count, about, texts = collections.Counter(), collections.defaultdict(collections.Counter), {}

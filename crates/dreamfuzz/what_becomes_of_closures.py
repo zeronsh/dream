@@ -126,7 +126,7 @@ STILL_THERE = ("nothing", "is called twice", "is called in turns", "is lent", "i
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for under, seen, where, after, made, gives, took in itertools.product(("TaskIo",), SEEN, WHERE, AFTER, MADE, GIVES, TOOK):
         case = (made, after, took, where, seen, gives, under)
         if made == "in a list" and "ONE" in AFTER[after] and seen != "before":

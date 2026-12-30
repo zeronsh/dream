@@ -17,7 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 QEMU = shutil.which("qemu-aarch64")
 ARM = "--target=aarch64-linux"
 MODES = {"--debug": 3, "-O": 4, "--small": 2}
-LEFT_OUT = (os.environ.get("WITHOUT") or "").split(",")
+LEFT_OUT = (os.environ.get("CASES_WITHOUT") or "").split(",")
 KNOWN = """@trusted
 use counting.{Counting, ledger}
 fn main() needs Out {

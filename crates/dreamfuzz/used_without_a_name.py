@@ -165,7 +165,7 @@ UNDER = {
 
 
 def cases():
-    only, one_in = os.environ.get("ONLY") or "", int(os.environ.get("ONE_IN") or 100)
+    only, one_in = os.environ.get("CASES_WITH") or "", int(os.environ.get("ONE_IN") or 100)
     for owner, body, form, move, use, where, under in itertools.product(OWNERS, BODIES, FORMS, ["move ||", "||"], [*CALLED, *NUMBERS], WHERE, UNDER):
         if use in NUMBERS and BODIES[body][2] != "R":
             continue

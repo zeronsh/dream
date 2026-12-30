@@ -240,7 +240,7 @@ def main():
         print(HEAD + program(int(sys.argv[2]), dict(every)[int(sys.argv[2])]) + "fn main() {}")
         return
     part, of = (int(x) for x in (os.environ.get("PART") or "0/1").split("/"))
-    only = os.environ.get("ONLY")
+    only = os.environ.get("CASES_WITH")
     way = os.environ.get("WAY") or ""
     here = [x for x in every if (not only or x[1][0] in only.split(",")) and way in x[1][1]][part::of]
     KEEP.mkdir(parents=True, exist_ok=True)

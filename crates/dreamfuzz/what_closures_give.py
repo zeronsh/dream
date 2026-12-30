@@ -116,7 +116,7 @@ NEW = {"a number", "a new text", "a copy", "a new list", "new texts", "a new tex
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for under, where, gives, kind in itertools.product(base.UNDER, WHERE, GIVES, KINDS):
         case = (kind, gives, where, under)
         if (under == "TaskIo" or "task" in where) and re.search(only, " | ".join(case)):

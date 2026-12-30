@@ -310,7 +310,7 @@ def main():
     (KEEP / "turns_marked.dream").write_text(MARKED)
     every = list(cases())
     random.Random(7).shuffle(every)
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     every = [c for c in every if only in " | ".join(c)]
     print(len(every), "cases in all", flush=True)
     if os.environ.get("PART"):

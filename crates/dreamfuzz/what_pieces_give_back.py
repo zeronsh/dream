@@ -86,7 +86,7 @@ MADE = {"at once": "", "with a name": "let hN = ARG; "}
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for seen, kind, way, mode, made in itertools.product(SEEN, IN, WAYS, MODES, MADE):
         if mode == "looked at" and way in ("by itself", "handed on whole", "given back whole"):
             continue

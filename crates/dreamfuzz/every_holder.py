@@ -130,7 +130,7 @@ HEAD = flow.HEAD + GENERIC
 
 
 def cases():
-    only = os.environ.get("ONLY") or ""
+    only = os.environ.get("CASES_WITH") or ""
     for (holder, content), end, value in itertools.product(KINDS, ENDS, VALUES):
         if not flow.CONTENTS[content][0] and "after the owner" in end:
             continue

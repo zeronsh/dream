@@ -156,7 +156,7 @@ def cases():
         for above in ABOVE:
             for start in START:
                 for way in WAY if "WAY" in START[start][0] else [""]:
-                    if re.search(os.environ.get("ONLY") or "", " | ".join((made, above, start, way))):
+                    if re.search(os.environ.get("CASES_WITH") or "", " | ".join((made, above, start, way))):
                         yield made, above, start, way
 
 

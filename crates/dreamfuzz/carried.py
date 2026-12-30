@@ -14,7 +14,7 @@ os.environ.setdefault("DREAM_VERIFY", "1")
 HERE = pathlib.Path(__file__).resolve().parent
 MODES = {"--debug": 1, "-O": 2}
 FUNCTIONS = int(os.environ.get("FUNCTIONS") or 5)
-WITHOUT = (os.environ.get("WITHOUT") or "").split(",")
+WITHOUT = (os.environ.get("CASES_WITHOUT") or "").split(",")
 LENT = """@trusted
 
 use std.alloc.{Heap, InHeap, in_heap}

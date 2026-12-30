@@ -106,8 +106,8 @@ def main():
     KEEP.mkdir(parents=True, exist_ok=True)
     every = list(enumerate(cases()))
     random.Random(7).shuffle(every)
-    if os.environ.get("ONLY"):
-        every = [c for c in every if re.search(os.environ["ONLY"], " | ".join(map(str, c[1])))]
+    if os.environ.get("CASES_WITH"):
+        every = [c for c in every if re.search(os.environ["CASES_WITH"], " | ".join(map(str, c[1])))]
     if os.environ.get("PART"):
         part, parts = map(int, os.environ["PART"].split("/"))
         every = every[part::parts]

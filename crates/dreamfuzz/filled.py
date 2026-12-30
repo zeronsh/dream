@@ -202,9 +202,9 @@ CARRIERS = ["in_struct", "in_tuple", "in_enum", "in_option", "in_array", "in_sli
 LOCKS = ["in_lock", "in_lock_list", "in_lock_map", "in_lock_pushed"]
 MAKERS = ["here", "here", "named", "later", "helper", "generic", "method", "service"]
 WAYS_ON = ["on", "on_closure", "on_generic", "on_cell", "on_cell", "on_list", "on_option", "on_record", "on_lock", "on_service", "on_any", "on_error", "on_yielded", "on_loop"]
-KINDS = [k for k in ["node", "node", "node", "list", "part", "part", "shelf", "deep", "deeper"] if k not in os.environ.get("WITHOUT", "").split()]
+KINDS = [k for k in ["node", "node", "node", "list", "part", "part", "shelf", "deep", "deeper"] if k not in os.environ.get("CASES_WITHOUT", "").split()]
 QUIET = ["shown", "equal", "less", "added"]
-SHAPES = [s for s in (SHAPES + QUIET + CARRIERS) if s not in os.environ.get("WITHOUT", "").split()]
+SHAPES = [s for s in (SHAPES + QUIET + CARRIERS) if s not in os.environ.get("CASES_WITHOUT", "").split()]
 
 
 class Case:
@@ -600,7 +600,7 @@ class Case:
 
 
 def chosen(names):
-    return [n for n in names if n not in os.environ.get("WITHOUT", "").split()]
+    return [n for n in names if n not in os.environ.get("CASES_WITHOUT", "").split()]
 
 
 VIEWS = {
