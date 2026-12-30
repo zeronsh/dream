@@ -1,4 +1,5 @@
 mod cache;
+mod shared_proofs;
 mod eval;
 mod fuzz;
 mod huge;

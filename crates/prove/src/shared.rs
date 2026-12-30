@@ -267,15 +267,18 @@ impl<'p> Shared<'p> {
 
     pub fn info(&self, d: DefId) -> FnInfo {
         self.p.changeable.note_summary(d);
-        let (known, _, is_whole) = self.known(d);
+        let (known, reads, is_whole) = self.known(d);
         if !is_whole {
             note(Read::unread());
+        }
+        if !reads.is_empty() && self.p.std_is_built_in && self.is_std(d) {
+            note(Read::summary(d));
         }
         known
     }
     fn known(&self, d: DefId) -> (FnInfo, &[Read], bool) {
         if let Some(i) = self.infos.get(d.0 as usize) {
-            return (i.known, &i.reads, i.is_whole);
+            return (i.known, self.reads_of(d, i), i.is_whole);
         }
         let number = self.within.as_ref().map_or(WIDE, |w| w.number);
         if let Some(i) = self.before.as_ref().and_then(|b| b.info(number, d)) {
@@ -294,7 +297,13 @@ impl<'p> Shared<'p> {
             }
         };
         let i = self.infos.get_or_init(d.0 as usize, || new);
-        (i.known, &i.reads, i.is_whole)
+        (i.known, self.reads_of(d, i), i.is_whole)
+    }
+    fn reads_of<'s>(&'s self, d: DefId, i: &'s Info) -> &'s [Read] {
+        match &self.within {
+            Some(w) if !i.is_split => w.wide.known(d).1,
+            _ => &i.reads,
+        }
     }
     pub fn as_wide_as_possible(&'p self, d: DefId) -> &'p Shared<'p> {
         let Some(w) = &self.within else { return self };

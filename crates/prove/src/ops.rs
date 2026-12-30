@@ -1452,7 +1452,7 @@ impl<'p> Ops<'p> {
         if sig.flavor == FnFlavor::Ghost && self.may_be_told(args) && self.keeps_promise(def, targs, self.depth == 0) {
             self.told(def, targs, args, r, self.family.contains(&def));
         }
-        if sig.flavor == FnFlavor::Normal && !self.at_run_time && self.may_be_told(args) && self.keeps_promise(def, targs, false) && self.asks_for(def) && crate::ends::keeps_its_word(self.sh, def) {
+        if sig.flavor == FnFlavor::Normal && !self.at_run_time && self.may_be_told(args) && crate::ends::has_a_word(self.sh, def) && self.keeps_promise(def, targs, false) && self.asks_for(def) && crate::ends::keeps_its_word(self.sh, def) {
             self.told(def, targs, args, r, false);
         }
         r

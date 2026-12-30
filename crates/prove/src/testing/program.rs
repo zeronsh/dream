@@ -35,13 +35,20 @@ static STD: LazyLock<Std> = LazyLock::new(|| {
     Std { names: dream_expand::Known::new(&asts, &sources), sources, asts, checked }
 });
 
+pub const ANOTHER_FILE: &str = "\n=== ";
+
 pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>) {
     if all {
         return load_with(name, text, all, |_, text| text);
     }
     let mut sources = STD.sources.copied();
     let mut asts = STD.asts.clone();
-    sources.add(name, "main", text);
+    let mut files = text.split(ANOTHER_FILE);
+    sources.add(name, "main", files.next().unwrap());
+    for file in files {
+        let (module, text) = file.split_once('\n').unwrap();
+        sources.add(format!("{module}.dream"), module, text);
+    }
     let (own, mut diags) = parsed(&sources, asts.len());
     asts.extend(own);
     diags.extend(dream_expand::expand_with(&mut asts, &mut sources, &STD.names, dream_expand::Options::default()).diags);

@@ -45,12 +45,12 @@ impl ProofCache for Memory {
     }
 }
 impl Memory {
-    fn counts(&self) -> (usize, usize) {
+    pub fn counts(&self) -> (usize, usize) {
         (self.found.swap(0, Ordering::Relaxed), self.proofs.lock().unwrap().len())
     }
 }
 
-const OPTIMIZE: Options = Options { optimize: true, check_proofs: false, first: 0, asks: false, std_when_asked: false };
+pub const OPTIMIZE: Options = Options { optimize: true, check_proofs: false, first: 0, asks: false, std_when_asked: false };
 
 fn proven(cache: &Memory, text: &str) -> Option<Program> {
     proven_beside(cache, text, true)
@@ -60,13 +60,13 @@ fn proven_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Pr
     told_beside(cache, text, std_is_built_in).map(|x| x.0)
 }
 
-fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Program, Vec<String>)> {
+pub fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Program, Vec<String>)> {
     let (mut p, sm, diags) = if std_is_built_in { load("main", text, false) } else { load_with("main", text, false, |_, text| text) };
     p.std_is_built_in = std_is_built_in;
     p.changeable.first = DefId(p.library.defs as u32);
     let options = Options { std_when_asked: std_is_built_in, ..OPTIMIZE };
     diags.is_empty().then(|| {
-        let own = |d: &Diag| sm.loc(d.span.lo).is_some_and(|l| l.file.module == "main");
+        let own = |d: &Diag| sm.loc(d.span.lo).is_some_and(|l| !l.file.module.starts_with("std."));
         let told = prove_all(&mut p, options, Some(cache)).0.iter().filter(|d| own(d)).map(told).collect();
         (p, told)
     })
@@ -122,7 +122,7 @@ fn as_fresh(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Result<
     told_beside(cache, text, std_is_built_in).map(|(p, before)| is_fresh(&p, before, text))
 }
 
-fn is_fresh(p: &Program, mut before: Vec<String>, text: &str) -> Result<usize, String> {
+pub fn is_fresh(p: &Program, mut before: Vec<String>, text: &str) -> Result<usize, String> {
     let sh = Shared::new(p);
     let mut prover = Prover::new(&sh, OPTIMIZE);
     let (mut compared, mut now) = (0, vec![]);

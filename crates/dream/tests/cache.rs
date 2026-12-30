@@ -853,3 +853,41 @@ fn many_projects_built_in_a_row_leave_few_processes_at_work() {
     assert!(most.0 <= MOST.0 && most.1 <= MOST.1, "{} processes with {} MB at the same time", most.0, most.1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn proofs_are_shared_by_programs_that_say_the_same_and_only_what_changed_is_proven_again() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shared_proofs");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let common = "pub fn sum(all: [u32], k: usize) -> u32 {\n    var s = 0u32\n    for i in 0..all.len { if i + k < all.len { s = s +% all[i + k] } }\n    s\n}\n\npub fn last(all: [u32]) -> u32 { if all.len > 0 { all[all.len - 1] } else { 0 } }\n";
+    let program = |more: &str, before: &str| format!("use common\n\nstruct Point {{ x: u32 }}\n{before}impl Point {{\n    fn twice(self) -> u32 {{ self.x *% 2 }}\n{more}}}\n\nfn main() needs Out {{\n    let all = [1u32, 2, 3, 4]\n    let p = Point {{ x: common.last(all) }}\n    Out.println(\"{{common.sum(all, 1)}} {{p.twice()}}\")\n}}\n");
+    let checks = |at: &str, name: &str, text: &str, store: &str| {
+        let folder = root.join(at);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("common.dream"), common).unwrap();
+        std::fs::write(folder.join(name), text).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--time"]).arg(format!("--cache={}", root.join(store).display())).arg("-o").arg(folder.join("built")).arg(folder.join(name)).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let told = [run.stdout, run.stderr].concat();
+        let told = String::from_utf8_lossy(&told).into_owned();
+        let line = told.lines().find(|l| l.starts_with("prove")).unwrap_or_else(|| panic!("{told}")).to_string();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let count = words.iter().position(|w| w.starts_with("check")).map_or(0, |i| words[i - 1].parse().unwrap());
+        let left = std::fs::read(folder.join("built")).unwrap();
+        (count, left)
+    };
+    let one = program("", "");
+    let nobody = program("    fn nobody(self) -> u32 { 0 }\n", "");
+    let shown = program("", "impl Display for Point {\n    fn fmt(self, mut out: Fmt) { out.write(\"point\") }\n}\nstruct Unseen { n: u32 }\nimpl Unseen {\n    fn n(self) -> u32 { self.n }\n}\nimpl Iter<u32> for Unseen {\n    fn next(mut self) -> u32? { None }\n}\n");
+    let (all, first) = checks("here", "one.dream", &one, "store");
+    assert!(all > 0, "a first build proves something");
+    for (at, name, text, most) in [("here", "copy.dream", &one, 0), ("there", "one.dream", &one, 0), ("here", "other.dream", &nobody, 0), ("there", "shown.dream", &shown, 0)] {
+        let (count, built) = checks(at, name, text, "store");
+        assert!(count <= most, "{at}/{name}: {count} of {all} checks");
+        let alone = format!("only_{at}_{name}");
+        let (again, clean) = checks(at, name, text, &alone);
+        assert!(again >= all, "a build without a store proves all of it");
+        assert!(built == clean, "{at}/{name} differs from a clean build");
+        assert!(text != &one || built == first, "{at}/{name} is the same program");
+    }
+}

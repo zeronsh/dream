@@ -1099,6 +1099,28 @@ fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
     remove(&root);
 }
 
+#[test]
+fn what_rests_on_a_faulty_function_is_looked_at_again_when_that_is_repaired() {
+    let root = fresh("looked-at-again");
+    let source = |field: &str| format!("trait Sized {{ ghost fn weight(self) -> i64 }}\ntrait Steps {{ ghost fn steps(self, n: usize) -> i64 }}\nstruct Leaf {{ n: i32 }}\nstruct Grows {{ n: i32 }}\nghost fn again<A: Sized>(a: A) -> i64 {{ a.weight() + 1 }}\nghost fn counted<A: Steps>(a: A, n: usize) -> i64 {{ if n == 0 {{ 0 }} else {{ a.steps(n - 1) + 1 }} }}\nimpl Sized for Leaf {{ ghost fn weight(self) -> i64 {{ again(self) }} }}\nimpl Sized for Grows {{ ghost fn weight(self) -> i64 {{ again(Leaf {{ {field}: 3 }}) }} }}\nimpl Steps for Leaf {{ ghost fn steps(self, n: usize) -> i64 {{ counted(self, n + 1) }} }}\nfn main() {{}}\n");
+    for how in MODES {
+        let clean = ["n", "gone"].map(|field| {
+            save(&root, &vec![("main.dream".into(), source(field))]);
+            build(&root, how, "--no-cache", "clean")
+        });
+        assert!(clean[0].describe().contains("`counted` terminates") && !clean[1].describe().contains("`counted` terminates"), "{}\n{}", clean[0].describe(), clean[1].describe());
+        for step in [1, 0, 1, 1, 0, 0] {
+            save(&root, &vec![("main.dream".into(), source(["n", "gone"][step]))]);
+            let reused = build(&root, how, "--cache=store", "program");
+            assert!(reused == clean[step], "{how:?}\nincremental: {}\nclean: {}", reused.describe(), clean[step].describe());
+            wait_for_new_states(&root);
+        }
+        remove(&root);
+        std::fs::create_dir_all(&root).unwrap();
+    }
+    remove(&root);
+}
+
 const RESTS: &str = "edits-rests";
 
 fn functions_that_rest_on_others(seed: usize) -> Sources {

@@ -706,6 +706,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let knows_all = cache.is_some() || looks_for_what_is_left_out;
     let (keys, closures) = if knows_all { keys_of(&(0..work.len()).collect::<Vec<_>>(), keys::Of { proofs: true, courses: trails.is_some() }) } else { Default::default() };
     let by_path = keys::ByPath::new(several.wide, &closures);
+    let answers = keys::Answers::new(several);
     let of_courses: OnceLock<Vec<keys::Key>> = OnceLock::new();
     let only_courses = keys::Of { proofs: false, courses: true };
     let find_courses = || of_courses.get_or_init(|| keys_of(&guarded, only_courses).0);
@@ -746,10 +747,23 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
             return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, Some(key.node));
         }
         let (Some(cache), Some(key)) = (cache, keys.get(i)) else { return (search(prover, i), None) };
-        let found = cache.get(key.hash).and_then(|data| {
-            let (reads, data) = by_path.decode(&data)?;
-            Some((reads, Proof::decode(data, &key.mentions, p.body(d)?.exprs.len())?))
-        });
+        let world = several.number_of(d);
+        let mut at = key.hash;
+        let mut found = None;
+        for _ in 0..2 {
+            let Some(data) = cache.get(at) else { break };
+            let known = by_path.entry(&data).map(|(answered, asked, reads, data)| (answered, answers.to(world, &asked, &by_path), asked, reads, data));
+            match known {
+                Some((answered, now, asked, reads, data)) if answered == now => {
+                    if reads.is_some() || asked.is_empty() || !p.changeable.says_what_is_read() {
+                        found = p.body(d).and_then(|b| Some((reads, Proof::decode(data, &key.mentions, b.exprs.len())?)));
+                    }
+                    break;
+                }
+                Some((_, now, ..)) => at = keys::besides(key.hash, now),
+                None => at = keys::besides(key.hash, Hash128::default()),
+            }
+        }
         if let Some((reads, proof)) = found {
             if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk::<16>())
                 && let Some(trail) = Trail::decode(trail)
@@ -765,9 +779,10 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         replay(&reads);
         if let Some(proof) = proof.encode(&key.mentions).filter(|_| p.changeable.says_what_is_read() && !reads.contains(&Read::unread())) {
             let mut data = vec![];
-            by_path.encode(&reads, &mut data);
+            let asked = keys::asked(several.wide, &reads);
+            by_path.encode_entry(answers.to(world, &asked, &by_path), &asked, Some(&reads), &mut data);
             data.extend(proof);
-            cache.put(key.hash, &data);
+            cache.put(at, &data);
         }
         (proof, None)
     };
