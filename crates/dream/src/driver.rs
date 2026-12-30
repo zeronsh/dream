@@ -511,8 +511,8 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     };
     let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && !fallback::is_careful() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, modes(), made)).map(|p| p.or_of_other_trees(&files));
     let mut ledgers = project.ledgers();
-    let next = refresh.as_ref().map(|_| process::input_as_file());
-    let (output, ledger_kept) = match &next {
+    let next = refresh.as_ref().zip(place.as_ref()).and_then(|(_, place)| place.fill(process::input_as_file()));
+    let (output, ledger_kept) = match &refresh {
         Some(_) => (PathBuf::from(process::NOWHERE), None),
         None => (output, Some(Recorded { project: &project, is_kept: !o.of_packages })),
     };
@@ -580,8 +580,10 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                     return Ok(built);
                 }
                 let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
-                if let Some(next) = next {
-                    place.save_next(next, state, try_out);
+                if refresh.is_some() {
+                    if let Some(next) = next {
+                        place.save_next(next, state, try_out);
+                    }
                     dream_base::system::leave(0);
                 }
                 timings.phase("keep", || place.save_in_its_place(state, o.command != Command::Build, try_out));
@@ -668,8 +670,10 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: proofs::as_they_are(&proofs_files), read: None });
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
-        if let Some(next) = next {
-            place.save_next(next, Box::leak(Box::new(state)), try_out);
+        if refresh.is_some() {
+            if let Some(next) = next {
+                place.save_next(next, Box::leak(Box::new(state)), try_out);
+            }
             dream_base::system::leave(0);
         }
         timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));

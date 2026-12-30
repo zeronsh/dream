@@ -353,12 +353,18 @@ fn begins_with(roots: &[(PathBuf, String)], text: &str) -> Hash128 {
     h.str(text).finish()
 }
 
-pub struct First(PathBuf, File);
-impl Drop for First {
+pub struct Reserved(PathBuf, File);
+impl Drop for Reserved {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if lies_at(&self.1, &self.0) {
+            let _ = std::fs::remove_file(&self.0);
+        }
         let _ = self.1.unlock();
     }
+}
+
+fn lies_at(file: &File, path: &Path) -> bool {
+    Facts::of(path).is_ok_and(|now| Facts::of_file(file).is_ok_and(|f| (f.device, f.inode) == (now.device, now.inode)))
 }
 
 pub fn number_of(only: DefId) -> u64 {
@@ -514,7 +520,7 @@ impl Place {
         let _ = std::fs::remove_file(&tighter);
         let Ok(new) = own_files().read(true).write(true).create_new(true).open(&tighter) else { return None };
         let is_wanted = || Facts::of_file(&new).is_ok_and(|n| n.links > 0);
-        let is_current = || Facts::of(&self.path).is_ok_and(|now| Facts::of_file(file).is_ok_and(|f| (f.device, f.inode) == (now.device, now.inode)));
+        let is_current = || lies_at(file, &self.path);
         let near = kept::write_tighter(file, &new, &self.belongs, &is_wanted).ok();
         if !is_wanted() {
             return near;
@@ -529,24 +535,67 @@ impl Place {
         self.path.with_extension(NEXT)
     }
 
-    pub fn reserve_first(&self) -> Option<First> {
+    pub fn reserve_first(&self) -> Option<Reserved> {
         std::fs::create_dir_all(self.path.parent()?).ok()?;
-        Some(First(self.next(), self.reserve_next().filter(|_| !self.is_taken())?))
+        self.fill(self.reserve_next().filter(|_| !self.is_taken())?)
+    }
+
+    pub fn fill(&self, next: File) -> Option<Reserved> {
+        let path = self.next();
+        lies_at(&next, &path).then(|| Reserved(path, next))
     }
 
     pub fn reserve_next(&self) -> Option<File> {
         let file = own_files().read(true).write(true).create(true).truncate(false).open(self.next()).ok()?;
-        file.try_lock().is_ok().then_some(file)
+        (file.try_lock().is_ok() && lies_at(&file, &self.next())).then_some(file)
     }
 
-    pub fn save_next(&self, file: File, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) {
-        let next = self.next();
+    pub fn save_next(&self, next: Reserved, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) {
+        let Reserved(path, file) = &next;
         if image::current() == Zone::Kept
             && file.set_len(0).is_ok()
-            && let Some(front) = self.write(&file, &next, state, try_out)
-            && std::fs::rename(&next, &self.path).is_ok()
+            && let Some(front) = self.write(file, path, state, try_out)
+            && lies_at(file, path)
+            && std::fs::rename(path, &self.path).is_ok()
         {
-            self.tighten(&file, front);
+            let _ = file.unlock();
+            self.tighten(file, front);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn who_reserves_a_state_while_another_gives_up_holds_the_file_with_its_name() {
+        const EACH: usize = 3000;
+        let folder = std::env::temp_dir().join(format!("dream-reserved-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let none = Hash128(0, 0);
+        let place = || Place { path: folder.join("state-1"), belongs: Belongs { identity: none, library: none, key: none, modes: none }, others_begin_with: None };
+        let (reserved, is_wrong) = (AtomicUsize::new(0), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    let place = place();
+                    let mine = (0..EACH).filter_map(|_| place.reserve_next()).filter_map(|next| {
+                        std::thread::yield_now();
+                        let held = place.fill(next);
+                        is_wrong.fetch_or(held.is_none(), Ordering::Relaxed);
+                        held
+                    });
+                    reserved.fetch_add(mine.count(), Ordering::Relaxed);
+                });
+            }
+        });
+        let is_left = place().next().exists();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(!is_wrong.into_inner(), "a file without a name was reserved");
+        assert!(!is_left, "a file was left by who gave up");
+        let reserved = reserved.into_inner();
+        assert!(reserved > EACH / 10, "only {reserved} times a file was reserved");
     }
 }

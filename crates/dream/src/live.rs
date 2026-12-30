@@ -188,7 +188,7 @@ impl Check<'_> {
         let Check { o, origin, texts, .. } = self;
         let next = match (&refresh, &place) {
             (Some(_), Some(place)) => {
-                let Some(next) = place.reserve_next() else { return Ok(()) };
+                let Some(next) = place.reserve_next().and_then(|next| place.fill(next)) else { return Ok(()) };
                 Some(next)
             }
             (Some(_), None) => return Ok(()),

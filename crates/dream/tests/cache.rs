@@ -218,6 +218,19 @@ impl Trees {
         let all = self.folder_of_states(tree).into_iter().flat_map(|f| std::fs::read_dir(f).unwrap()).map(|e| e.unwrap().path());
         all.filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect()
     }
+    fn keep_a_state(&self, tree: &str, how: &[&str], text: impl Fn(u64) -> String) {
+        let began = std::time::Instant::now();
+        for change in 0.. {
+            self.write(tree, &text(change));
+            self.built(tree, how);
+            if !self.states(tree).is_empty() {
+                break;
+            }
+            assert!(began.elapsed().as_secs() < GIVES_UP_AFTER, "no build of {tree} keeps a state");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        states::wait_until_nobody_writes(&self.root.join("cache/dream/states"));
+    }
     fn store(&self) -> PathBuf {
         let all: Vec<PathBuf> = std::fs::read_dir(self.root.join("cache/dream/store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_none()).collect();
         assert_eq!(all.len(), 1, "one compiler has one store: {all:?}");
@@ -584,6 +597,85 @@ fn what_goes_on_at_the_lowest_priority_does_not_stand_in_the_project() {
     });
     assert!(!places.is_empty() || !dream_base::kept::reads_in_parts(), "nobody was seen that packs a state");
     assert!(places.iter().all(|p| p.starts_with("cache")), "{places:?}");
+    let _ = std::fs::remove_dir_all(&t.root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_state_with_its_name_is_free_while_its_helper_still_works_on() {
+    use std::os::unix::fs::MetadataExt;
+    const ROUNDS: usize = 40;
+    let t = Trees::new("free-at-once");
+    let large = |change: usize| (0..12).map(|i| pieces(0, change as u64).replace("piece_", &format!("piece_{i}_")).replace("fn main()", &format!("fn main_{i}()"))).collect::<String>() + &format!("fn main() needs Out {{\n{}}}\n", (0..12).map(|i| format!("    main_{i}()\n")).collect::<String>());
+    let holds = |state: &Path| {
+        let processes = std::fs::read_dir("/proc").unwrap().flatten().filter(|p| p.file_name().to_str().is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n != std::process::id())));
+        processes.filter_map(|p| std::fs::read_dir(p.path().join("fd")).ok()).flatten().flatten().any(|f| f.path().read_link().is_ok_and(|f| f == *state))
+    };
+    let next = || t.states("one").into_iter().find(|p| p.extension().is_some_and(|x| x == "next"));
+    let state = || t.states("one").into_iter().find(|p| p.extension().is_none());
+    t.keep_a_state("one", &["--debug"], |change| large(change as usize + ROUNDS + 2));
+    let (mut lived, mut was_free) = (0, 0);
+    for round in 0..ROUNDS {
+        let old = std::fs::File::open(state().unwrap()).unwrap();
+        let before = old.metadata().unwrap().ino();
+        t.write("one", &large(round + 2));
+        assert!(t.build("one", &["--debug"]).env("DREAM_REFRESH", "always").status().unwrap().success());
+        let began = std::time::Instant::now();
+        while next().is_some() || state().is_none_or(|s| std::fs::metadata(s).is_ok_and(|m| m.ino() == before)) {
+            assert!(began.elapsed().as_secs() < GIVES_UP_AFTER, "no new state came");
+            std::thread::yield_now();
+        }
+        let state = state().unwrap();
+        let file = std::fs::File::open(&state).unwrap();
+        let mut is_seen = false;
+        while holds(&state) {
+            is_seen = true;
+            let is_free = file.try_lock_shared().is_ok();
+            let _ = file.unlock();
+            if is_free && holds(&state) {
+                was_free += 1;
+                break;
+            }
+        }
+        lived += is_seen as usize;
+        drop((old, file));
+        states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        if was_free > 2 {
+            break;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&t.root);
+    assert!(lived > 0, "no helper was seen that works on beside its state");
+    assert!(was_free > 0, "{lived} helpers were seen beside their state, and each kept it locked to its end");
+}
+
+#[test]
+fn a_helper_that_makes_no_state_leaves_no_file_behind_and_none_of_another_is_touched() {
+    let t = Trees::new("nothing-left");
+    t.keep_a_state("one", &["--debug"], |change| pieces(0, change + 9));
+    let state = t.states("one").into_iter().find(|p| p.extension().is_none()).unwrap();
+    let next = state.with_extension("next");
+    let place = || std::fs::File::options().read(true).write(true).create(true).truncate(false).open(&next).unwrap();
+    let help = |text: &str, file: std::fs::File| {
+        t.write("one", text);
+        assert!(t.build("one", &["--debug"]).env("DREAM_REFRESH", "success").stdin(file).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok());
+    };
+    let kept = std::fs::read(&state).unwrap();
+    let wrong = [pieces(0, 1).replace("var sum = 1u64", "var sum = nobody"), "fn main() {".into()];
+    for text in &wrong {
+        help(text, place());
+        assert!(!next.exists() && std::fs::read(&state).unwrap() == kept, "a helper that fails leaves its file");
+    }
+    let lost = place();
+    std::fs::remove_file(&next).unwrap();
+    std::fs::write(&next, "of another").unwrap();
+    let kept_open = lost.try_clone().unwrap();
+    help(&pieces(0, 2), lost);
+    assert!(std::fs::read(&next).unwrap() == b"of another" && std::fs::read(&state).unwrap() == kept, "a helper took the file of another one");
+    drop(kept_open);
+    help(&pieces(0, 3), place());
+    assert!(!next.exists() && std::fs::read(&state).unwrap() != kept, "a helper that is asked for a state makes none");
+    states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
