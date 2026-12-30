@@ -786,7 +786,7 @@ fn find_all(folder: &str) {
     let scratch = std::env::temp_dir().join(format!("dream-mistakes-{folder}-{}", std::process::id()));
     let (next, results) = (AtomicUsize::new(0), Mutex::new(vec![None; mistakes.len()]));
     std::thread::scope(|threads| {
-        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+        for _ in 0..dream_base::par::threads() {
             threads.spawn(|| {
                 while let Some((i, mistake)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, *mistakes.get(i)?))) {
                     let folder = scratch.join(i.to_string());

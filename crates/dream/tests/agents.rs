@@ -326,7 +326,7 @@ fn one_mistake_in_a_right_program_is_told_once() {
         }
     };
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+        for _ in 0..dream_base::par::threads() {
             s.spawn(|| {
                 while let Some((i, p)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, programs.get(i)?))) {
                     break_one(i, p);
@@ -387,7 +387,7 @@ fn what_is_offered_as_a_fix_is_one() {
         }
     };
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+        for _ in 0..dream_base::par::threads() {
             s.spawn(|| {
                 while let Some(p) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     try_all(p);
@@ -412,7 +412,7 @@ fn what_is_repaired_leaves_no_error_of_another_kind() {
     assert!(programs.len() > 50);
     let (next, wrong) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+        for _ in 0..dream_base::par::threads() {
             s.spawn(|| {
                 while let Some(p) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     let name = p.file_stem().unwrap().to_str().unwrap();
