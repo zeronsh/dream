@@ -2964,6 +2964,22 @@ fn an_impl_that_an_attribute_replaces_is_read_as_a_whole_after_an_edit_below_it(
 }
 
 #[test]
+fn a_type_of_std_without_its_arguments_is_told_alike_with_and_without_a_prepared_std() {
+    let dir = fresh("edits-told-alike");
+    ["std.new", "std32.new"].iter().for_each(|new| std::fs::create_dir_all(dir.join("of_all/dream").join(new)).unwrap());
+    save(&dir, &vec![("main.dream".into(), "use std.map.Map\n\nstruct Own<T> { all: Vec<T> }\n\nimpl Own {}\n\nconst ALL: Vec = 1\n\nfn look(m: Map) {}\n\nfn main() {}\n".into())]);
+    for how in MODES {
+        let [with, without] = [&COMPILER, &WITHOUT_STD].map(|compiler| {
+            let mut compiler = command(compiler, &dir, &[]);
+            compiler.env("XDG_CACHE_HOME", dir.join("of_all")).env_remove("DREAM_WAITS_FOR_STD");
+            build_with(compiler, &dir, how, "--no-cache", "program")
+        });
+        assert!(with == without, "{how:?}\nwith: {}\nwithout: {}", with.describe(), without.describe());
+        assert!(with.diagnostics.matches("in an `impl` for all of them").count() == 1 && with.diagnostics.matches("error[E0216]").count() == 3, "{}", with.describe());
+    }
+}
+
+#[test]
 fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     let dir = fresh("edits-import");
     let start = "struct P { x: i64 }\nfn turn(a: i64) -> i64 { a * 2 }\nfn step(p: P) -> i64 { p.x / 1 }\nfn main()\n    needs Out\n{\n    let p = P { x: 1 }\n    Out.println(\"{step(p)} {turn(3)}\")\n}\n";

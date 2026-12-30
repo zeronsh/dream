@@ -574,7 +574,7 @@ impl Cx<'_> {
         if given.len() != count {
             let plural = if count == 1 { "" } else { "s" };
             let e = Diag::error("E0216", span, format!("`{}` takes {} type argument{plural}, found {}", self.name(d), count, given.len())).label(def_span(self, d), "defined here");
-            let named = if given.is_empty() && !self.in_library(d) { self.declared_generics(d) } else { &[] };
+            let named = if given.is_empty() && !self.in_std(d) { self.declared_generics(d) } else { &[] };
             let plain = named.iter().all(|p| p.bounds.is_empty() && p.const_ty.is_none());
             let names = named.iter().map(|p| p.name.sym.as_str()).collect::<Vec<_>>().join(", ");
             s.diags.push(if named.is_empty() || !plain { e } else { e.note(format!("in an `impl` for all of them: `impl<{names}> {}<{names}>`", self.name(d))) });
