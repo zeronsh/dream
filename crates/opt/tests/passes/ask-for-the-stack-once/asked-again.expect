@@ -1,0 +1,308 @@
+
+declare @"extern.close@c"(i32) sysv -> i32
+
+declare @other(i64) -> i64
+
+declare @away(i64, i64) -> i64 noinline ownstack
+
+declare @std.task.on_own_stack(i64, i64)
+
+func @twice(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = threadptr
+  br v5, b4, b5
+b4:
+  v10 = load.i64 v9 + 48 align 8
+  v11 = load.i64 v9 + 136 align 8
+  store v10, v9 + 136 align 8
+  v12 = call @away(v10, v11)
+  store v11, v9 + 136 align 8
+  jump b6
+b5:
+  v13 = iconst.i32 7
+  v14 = call @"extern.close@c"(v13)
+  jump b6
+b6:
+  ret v1
+}
+
+func @through_std(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  call @std.task.on_own_stack(v3, v4)
+  jump b3
+b2:
+  v6 = iconst.i32 7
+  v7 = call @"extern.close@c"(v6)
+  jump b3
+b3:
+  v8 = threadptr
+  br v5, b4, b5
+b4:
+  v9 = load.i64 v8 + 48 align 8
+  v10 = load.i64 v8 + 136 align 8
+  call @std.task.on_own_stack(v9, v10)
+  jump b6
+b5:
+  v11 = iconst.i32 7
+  v12 = call @"extern.close@c"(v11)
+  jump b6
+b6:
+  ret v1
+}
+
+func @a_syscall_between(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = syscall(v1)
+  v10 = threadptr
+  br v5, b4, b5
+b4:
+  v11 = load.i64 v10 + 48 align 8
+  v12 = load.i64 v10 + 136 align 8
+  store v11, v10 + 136 align 8
+  v13 = call @away(v11, v12)
+  store v12, v10 + 136 align 8
+  jump b6
+b5:
+  v14 = iconst.i32 7
+  v15 = call @"extern.close@c"(v14)
+  jump b6
+b6:
+  ret v1
+}
+
+func @three_times(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = threadptr
+  br v5, b4, b5
+b4:
+  v10 = load.i64 v9 + 48 align 8
+  v11 = load.i64 v9 + 136 align 8
+  store v10, v9 + 136 align 8
+  v12 = call @away(v10, v11)
+  store v11, v9 + 136 align 8
+  jump b6
+b5:
+  v13 = iconst.i32 7
+  v14 = call @"extern.close@c"(v13)
+  jump b6
+b6:
+  v15 = threadptr
+  br v5, b7, b8
+b7:
+  v16 = load.i64 v15 + 48 align 8
+  v17 = load.i64 v15 + 136 align 8
+  store v16, v15 + 136 align 8
+  v18 = call @away(v16, v17)
+  store v17, v15 + 136 align 8
+  jump b9
+b8:
+  v19 = iconst.i32 7
+  v20 = call @"extern.close@c"(v19)
+  jump b9
+b9:
+  ret v1
+}
+
+func @other_places_change(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  store v1, v0 + 0 align 8
+  v9 = threadptr
+  store v1, v9 + 56 align 8
+  store v1, v9 + 128 align 8
+  v10 = threadptr
+  br v5, b4, b5
+b4:
+  v11 = load.i64 v10 + 48 align 8
+  v12 = load.i64 v10 + 136 align 8
+  store v11, v10 + 136 align 8
+  v13 = call @away(v11, v12)
+  store v12, v10 + 136 align 8
+  jump b6
+b5:
+  v14 = iconst.i32 7
+  v15 = call @"extern.close@c"(v14)
+  jump b6
+b6:
+  ret v1
+}
+
+func @on_every_way(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = iconst.i64 0
+  v10 = cmp.eq v1, v9
+  br v10, b4, b5
+b4:
+  store v1, v0 + 0 align 8
+  jump b6
+b5:
+  jump b6
+b6:
+  v11 = threadptr
+  br v5, b7, b8
+b7:
+  v12 = load.i64 v11 + 48 align 8
+  v13 = load.i64 v11 + 136 align 8
+  store v12, v11 + 136 align 8
+  v14 = call @away(v12, v13)
+  store v13, v11 + 136 align 8
+  jump b9
+b8:
+  v15 = iconst.i32 7
+  v16 = call @"extern.close@c"(v15)
+  jump b9
+b9:
+  ret v1
+}
+
+func @the_words_are_read_later(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = threadptr
+  v10 = load.i64 v9 + 48 align 8
+  v11 = load.i64 v9 + 136 align 8
+  v12 = cmp.ne v10, v11
+  br v5, b4, b5
+b4:
+  store v10, v9 + 136 align 8
+  v13 = call @away(v10, v11)
+  store v11, v9 + 136 align 8
+  jump b6
+b5:
+  v14 = iconst.i32 7
+  v15 = call @"extern.close@c"(v14)
+  jump b6
+b6:
+  v16 = sub v10, v11
+  ret v16
+}
+
+func @the_answer_is_read_later(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = threadptr
+  v3 = load.i64 v2 + 48 align 8
+  v4 = load.i64 v2 + 136 align 8
+  v5 = cmp.ne v3, v4
+  br v5, b1, b2
+b1:
+  store v3, v2 + 136 align 8
+  v6 = call @away(v3, v4)
+  store v4, v2 + 136 align 8
+  jump b3
+b2:
+  v7 = iconst.i32 7
+  v8 = call @"extern.close@c"(v7)
+  jump b3
+b3:
+  v9 = threadptr
+  v10 = load.i64 v9 + 48 align 8
+  v11 = load.i64 v9 + 136 align 8
+  v12 = cmp.ne v10, v11
+  br v5, b4, b5
+b4:
+  store v10, v9 + 136 align 8
+  v13 = call @away(v10, v11)
+  store v11, v9 + 136 align 8
+  jump b6
+b5:
+  v14 = iconst.i32 7
+  v15 = call @"extern.close@c"(v14)
+  jump b6
+b6:
+  v16 = zext.i64 v12
+  ret v16
+}

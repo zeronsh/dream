@@ -29,6 +29,7 @@ pub const OTHER_WORD: i32 = 3;
 pub const MIDDLE_WORD: i32 = 4;
 pub const CURRENT_WORD: i32 = 6;
 pub const SCRATCH_START_WORD: i32 = 11;
+pub const STACK_WORD: i32 = 17;
 pub const RESUMED: &str = ".resumed";
 pub const FOR_SIZE: &str = "rt.for_size";
 pub const ENTERED_BY_C: &str = "rt.entered_by_c";

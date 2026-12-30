@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, apiece, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, skips, standing, states, steps, stores, twins, views, words};
+use crate::{abreast, apiece, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, skips, stacks, standing, states, steps, stores, twins, views, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -60,6 +60,8 @@ pub const ALL: &[Pass] = &[
     guards::JOIN_GUARDS,
     orders::JOIN_ORDERS,
     entries::FREE_ENTRIES,
+    stacks::ASK_FIRST,
+    stacks::ASK_ONCE,
     carries::JOIN_CARRIES,
     keys::CARRY_KEYS,
     words::WIDEN_WORDS,
@@ -202,6 +204,10 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, prepared: Prepared) -> Func
     b.run_all(LATE);
     if !b.f.sig.conv.is_own() {
         b.run(entries::FREE_ENTRIES);
+    }
+    if stacks::asks(&b.f) {
+        b.run(stacks::ASK_FIRST);
+        b.run(stacks::ASK_ONCE);
     }
     if keys::has_rounds(&b.f) {
         b.run(keys::CARRY_KEYS);

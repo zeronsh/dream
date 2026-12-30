@@ -50,6 +50,7 @@ pub mod simplify;
 pub mod sink;
 pub mod skips;
 pub mod ssa;
+mod stacks;
 pub mod standing;
 pub mod states;
 pub mod steps;

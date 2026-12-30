@@ -1,0 +1,129 @@
+@trusted
+
+use std.c.{CStr, Foreign, Outside}
+use std.cores.Cores
+use std.task.TaskIo
+use std.time.micros
+
+foreign "c" {
+    fn abs(x: i32) -> i32
+
+    fn labs(x: i64) -> i64
+
+    fn atoi(text: CStr) -> i32
+
+    fn usleep(micros: u32) -> i32
+        needs Io
+
+    fn qsort(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: foreign fn(view i32, view i32) -> i32
+    )
+}
+
+struct Refused { at: i32 }
+
+foreign fn by_distance(a: view i32, b: view i32) -> i32 {
+    provide Foreign = Outside {}
+    let first = abs(a)
+    let second = abs(b)
+    first - second + atoi("0") + abs(0)
+}
+
+fn in_a_row(x: i32) -> i64
+    needs Foreign
+{
+    let a = abs(x)
+    let b = labs(a as i64 - 9)
+    let c = atoi("12")
+    a as i64 + b * 10 + c as i64 * 100 + abs(-x) as i64 * 10_000
+}
+
+fn around_a_callback(x: i32) -> i32
+    needs Foreign
+{
+    var list = [5, -3, 9 + x, 1, -7]
+    let before = abs(x)
+    qsort(mut list, list.len, 4, by_distance)
+    let after = abs(list[4])
+    qsort(mut list, 2, 4, by_distance)
+    before * 1000 + after * 10 + abs(list[1])
+}
+
+fn refuses(x: i32) -> i32
+    needs Foreign
+    fails Refused
+{
+    if abs(x) > 6 { fail Refused { at: atoi("77") + abs(x) } }
+    abs(x) + 1
+}
+
+fn around_a_failure(x: i32) -> i32
+    needs Foreign
+{
+    let before = abs(x)
+    let between = match try refuses(x) {
+        Ok(n) => n
+        Err(e) => e.at
+    }
+    before + abs(between) * 100
+}
+
+fn around_a_wait(x: i32) -> i32
+    needs Foreign, Io
+{
+    let a = abs(x)
+    usleep(300)
+    let b = abs(x - 1)
+    _ = try Io.sleep(micros(100))
+    let c = abs(x - 2)
+    a + b * 100 + c * 10_000 + abs(-1) * 1_000_000
+}
+
+fn in_turns(xs: [i32]) -> i64
+    needs Foreign
+{
+    var sum = 0i64
+    for x in xs { sum += labs(x as i64) + abs(x + 1) as i64 * 3 }
+    sum
+}
+
+fn shown(x: i32) -> String
+    needs Foreign, Io, Alloc
+{
+    let first = "{in_a_row(x)} {around_a_callback(x)} {around_a_failure(x)}"
+    let waited = around_a_wait(x)
+    "{first} {waited} {in_turns([x, -x, 3])} {around_a_callback(-x)}"
+}
+
+fn many(alone: str) -> i32
+    needs Foreign, Io, Alloc
+{
+    let tasks = (0..40i32)
+        .map(
+            |k| Io.spawn(|| {
+                provide Alloc = Arena.new(4096)
+                (shown(if k % 2 == 0 { 4 } else { -8 }) == alone) as i32
+            })
+        )
+        .collect()
+    var same = 0
+    for task in move tasks { same += Io.wait(move task) }
+    same
+}
+
+fn main()
+    needs Out, Foreign, Io, Alloc
+{
+    let alone = shown(4)
+    Out.println(alone)
+    Out.println(shown(-8))
+    {
+        provide Io = TaskIo.new()
+        Out.println("{many(alone)} of 40 as the first")
+    }
+    provide Io = Cores.new(3)
+    Out.println("{many(alone)} of 40 as the first")
+}
