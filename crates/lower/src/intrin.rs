@@ -638,8 +638,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.load(ty, v[0], 0, Mem::natural(ty).with(Mem::VOLATILE))
             }
             I::IsWritten if self.cx.opts.interpreted => {
-                let shown = self.b.load(Type::I8, v[0], 0, Mem::align(1).with(Mem::IS_WRITTEN));
-                let none = self.b.iconst(Type::I8, 0);
+                let of = self.lay(targs[0]);
+                let of = of.comps.first().map_or(Type::I8, |c| c.ty);
+                let shown = self.b.load(of, v[0], 0, Mem::natural(of).with(Mem::IS_WRITTEN));
+                let none = self.b.iconst(of, 0);
                 self.b.cmp(Cc::Ne, shown, none)
             }
             I::IsWritten => {

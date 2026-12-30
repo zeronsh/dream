@@ -1,8 +1,8 @@
 use std.alloc.Alloc
 use std.bare
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, black_box, int_to_ptr, on_bare, on_cores,
-    on_windows, ptr_set, watch_table
+    atomic_add, atomic_cas, atomic_load, atomic_store, black_box, int_to_ptr, is_written, on_bare,
+    on_cores, on_windows, ptr_set, watch_table
 }
 use std.memory.{inside, mine, power_of_two, ready}
 use std.rt.{out_of_memory, report}
@@ -805,15 +805,15 @@ fn given_up(at: usize, size: usize) -> bool {
     let now = state(at)
     if now & HANDED == 0 {
         return now & LOST == 0 ||
-            tell("giving back", size, " bytes that the `Alloc` handed out again or already has back")
+            tell(
+                "giving back",
+                size,
+                " bytes that the `Alloc` handed out again or already has back"
+            )
     }
     lose(at, size) < 2 ||
         tell("giving back", size, " bytes of which the `Alloc` handed out a part again")
 }
-
-@intrinsic("is_written")
-@raw
-fn is_written(p: ptr<u8>) -> bool
 
 @lang("watch.sum")
 @noinline
@@ -830,8 +830,7 @@ fn sum(at: usize, size: usize) -> usize {
 @lang("watch.carried")
 @noinline
 fn carried(at: usize, size: usize, was: usize) -> bool {
-    sum(at, size) == was ||
-        tell("growing", size, " bytes that the `Alloc` did not carry over")
+    sum(at, size) == was || tell("growing", size, " bytes that the `Alloc` did not carry over")
 }
 
 @lang("watch.zeros")

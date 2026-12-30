@@ -167,6 +167,30 @@ pub fn close(at: usize, bytes: usize) {
     end_turn(turn)
 }
 
+const MOST_LOOKED_THROUGH: usize = 64
+
+@internal
+@cold
+@noinline
+pub fn bytes_closed(at: usize) -> usize {
+    let known = atomic_load(first_block().add(GONE_WORD))
+    if known == 0 { return 0 }
+    let g = gone_at(known)
+    let turn = addr_of(g.place().turn)
+    take_turn(turn)
+    let (last, count) = (g.peek().first + g.peek().count, g.peek().count)
+    var bytes = 0usize
+    for i in 1..=min(count, MOST_LOOKED_THROUGH) {
+        let chunk = addr_of(g.place().closed[(last - i) % MOST_CLOSED]).load()
+        if chunk.at == at {
+            bytes = chunk.bytes
+            break
+        }
+    }
+    end_turn(turn)
+    bytes
+}
+
 @internal
 pub fn forget_what_is_closed() { first_block().add(GONE_WORD).store(0) }
 

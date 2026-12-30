@@ -5,8 +5,8 @@ use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, atomic_xchg, black_box, closes_every_page, closes_what_ended,
-    for_debug, for_size, int_to_ptr, interpreted, on_bsd, on_cores, on_bare, on_macos, on_wasm,
-    on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
+    for_debug, for_size, int_to_ptr, interpreted, is_written, on_bsd, on_cores, on_bare, on_macos,
+    on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
@@ -89,6 +89,7 @@ const SHARED_CACHE_WORD: usize = 228
 const POOL_TURN_WORD: usize = 202
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
+const FREE_MARK: usize = 3
 const GROWN_MARK: usize = 4
 const THERE_MARK: usize = 4
 const THERE_AT_ONCE: usize = 65536
@@ -271,14 +272,88 @@ fn before_blocks() -> usize {
 fn veiled(at: usize, size: usize) -> usize { size ^ VEIL ^ at *% (usize.MAX / 1000 * 618 | 1) }
 
 @inline
+fn tells_twice() -> bool { for_debug() || interpreted() && closes_what_ended() }
+
+@inline
+fn has_mark(at: usize, mark: usize) -> bool {
+    let word = place_at<usize>(at +% size_of<usize>())
+    (!interpreted() || is_written(word)) && black_box(word.load()) == mark
+}
+
+@inline
+fn mark_block(at: usize, mark: usize) { place_at<usize>(at +% size_of<usize>()).store(mark) }
+
+@inline
+fn unmarked(block: ptr<u8>) -> ptr<u8> {
+    if tells_twice() { mark_block(block.address(), VEIL) }
+    block
+}
+
+fn taken_off(head: Spare) -> Spare
+    requires head.at != 0
+{
+    let next = int_to_ptr<Spare>(head.at).load()
+    mark_block(head.at, VEIL)
+    next
+}
+
+@inline
+fn behind(head: Spare) -> Spare
+    requires head.at != 0
+{
+    if tells_twice() { taken_off(head) } else { int_to_ptr<Spare>(head.at).load() }
+}
+
+@inline
+fn is_told_twice(at: usize, bytes: usize, mark: usize) -> bool {
+    if !has_mark(at, mark) { return false }
+    if watch_table().address() == 0 { given_back_twice(at, bytes) }
+    true
+}
+
+@inline
+fn holes_to_pass(at: usize) -> usize {
+    let word = place_at<usize>(at +% size_of<usize>())
+    if interpreted() && !is_written(word) { return 0 }
+    let found = black_box(word.load())
+    if found == 0 { return MOST_PASSED }
+    if found == VEIL || at -% found <= LARGEST_IN_CACHE { MOST_HOLES_PASSED } else { 0 }
+}
+
+fn lies_marked(p: ptr<u8>, size: usize, kind: usize) -> bool {
+    let at = p.address()
+    tells_twice() && size != 0 && has_mark(at, veiled(at, kind))
+}
+
+@inline
+fn mark_large(chunk: usize, is_free: bool) {
+    let word = place_at<usize>(chunk +% FREE_MARK *% size_of<usize>())
+    word.store(if is_free { veiled(chunk, LARGE) } else { 0 })
+}
+
+@inline
+fn is_large_told_twice(chunk: usize) -> bool {
+    if closes_what_ended() { return tell_if_closed(chunk) }
+    let place = chunk +% (FREE_MARK - 1) *% size_of<usize>()
+    if !has_mark(place, veiled(chunk, LARGE)) { return false }
+    if watch_table().address() == 0 {
+        given_back_twice(chunk, place_at<usize>(chunk +% size_of<usize>()).load())
+    }
+    true
+}
+
+@cold
+@noinline
+fn tell_if_closed(chunk: usize) -> bool {
+    let bytes = gone.bytes_closed(chunk)
+    if bytes != 0 && watch_table().address() == 0 { given_back_twice(chunk, bytes) }
+    bytes != 0
+}
+
+@inline
 fn veil(at: usize, bytes: usize, size: usize) -> bool {
     let mark = veiled(at, size)
-    if !interpreted() &&
-        black_box(place_at<Veiled>(at).load().size) == mark &&
-        waits_already(at, bytes)
-    {
-        return false
-    }
+    if has_mark(at, mark) && waits_already(at, bytes) { return false }
     spoil(at, bytes)
     place_at<Veiled>(at).store(Veiled { next: VEIL, size: mark })
     true
@@ -336,9 +411,19 @@ fn keep_waiting(line: ptr<Waiting>, from: usize)
     }
 }
 
+@inline
+fn given_back_twice(at: usize, bytes: usize) -> never {
+    if closes_what_ended() { block_given_back_twice(at, bytes) }
+    given_back_again()
+}
+
 @cold
 @noinline
-fn given_back_twice(at: usize, bytes: usize) {
+fn given_back_again() -> never { panic("memory was given back twice") }
+
+@cold
+@noinline
+fn block_given_back_twice(at: usize, bytes: usize) -> never {
     panic("memory was given back twice: the block of {bytes} bytes at {at}")
 }
 
@@ -630,10 +715,16 @@ impl Arena {
     {
         let at = p.address()
         if self.chunk.at == 0 || at <= self.chunk.at || at >= self.pos {
-            if stands_alone(taken, 4096) && self.find_dedicated(p) is Some(found) {
-                return drop_dedicated(found)
+            if stands_alone(taken, 4096) {
+                if self.find_dedicated(p) is Some(found) { return drop_dedicated(found) }
+                if tells_twice() && tell_if_closed((at - 1) & ~(PAGE - 1)) { return }
             }
-            return spoil(at, taken)
+            if tells_twice() && at >= self.pos && at < self.end { given_back_twice(at, taken) }
+            let _ = veil(at, taken, taken)
+            return
+        }
+        if tells_twice() && self.is_in_a_hole(at, holes_to_pass(at)) {
+            given_back_twice(at, taken)
         }
         let line = self.chunk.waiting()
         if !veil(at, taken, taken) { return }
@@ -942,9 +1033,22 @@ impl Arena {
         }
         if at > self.chunk.at && at < self.pos {
             self.bury(at, at +% size)
+        } else if tells_twice() && at >= self.pos && at < self.end {
+            given_back_twice(at, size)
         } else if stands_alone(size, 4096) {
             self.free_dedicated(p)
         }
+    }
+
+    @noinline
+    fn is_in_a_hole(self, at: usize, most: usize) -> bool {
+        var hole = self.hole
+        for _ in 0..most {
+            if hole.to <= at { return false }
+            if hole.from <= at { return true }
+            hole = place_at<Hole>(hole.from).load()
+        }
+        false
     }
 
     @noinline
@@ -957,12 +1061,13 @@ impl Arena {
         for _ in 0.. if closes_what_ended() { MOST_HOLES_PASSED } else { MOST_PASSED }
             invariant ready(link, 1) && inside(link, 1) && ready(above, 1) && inside(above, 1)
         {
-            if from > below.from { break }
+            if if tells_twice() { from >= below.from } else { from > below.from } { break }
             above = link
             link = int_to_ptr<Hole>(below.from)
             below = link.load()
         }
         if from < below.from { return }
+        if tells_twice() && from < below.to { given_back_twice(from, to -% from) }
         let joins = to == link.address()
         if from == below.to {
             if joins {
@@ -3806,6 +3911,7 @@ impl SharedArena {
         let turn = addr_of(self.table.place().turn)
         take_long_turn(turn)
         add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
+        if tells_twice() { mark_large(chunk, false) }
         end_long_turn(turn)
     }
 
@@ -3847,12 +3953,14 @@ impl SharedArena {
         requires lasting(self.table, 1)
     {
         let chunk = header_of(p)
+        if tells_twice() && is_large_told_twice(chunk.at) { return }
         let bytes = chunk.bytes()
         let turn = addr_of(self.table.place().turn)
         let spares = addr_of(self.table.place().spares)
         let sum = addr_of(self.table.place().spare_bytes)
         take_long_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
+        if tells_twice() { mark_large(chunk.at, true) }
         let rests = !closes_what_ended() &&
             spares.load() < MOST_SPARES &&
             sum.load() + bytes <= LARGEST_SPARE
@@ -3886,6 +3994,15 @@ impl SharedArena {
         remove_large(addr_of(self.table.place().long), chunk)
         end_long_turn(turn)
         self.move_apart(chunk, bytes, wanted, new + offset) + offset
+    }
+
+    @noinline
+    fn take_marked(self, size: usize, align: usize) -> usize
+        requires power_of_two(align)
+    {
+        let at = self.take(size, align)
+        if !is_apart(size, align) { mark_block(at, VEIL) }
+        at
     }
 
     @noinline
@@ -4000,7 +4117,11 @@ impl SharedArena {
             }
             if has_grown { return at }
         }
-        let q = block_at(self.take(new, align), new, align)
+        let q = block_at(
+            if tells_twice() { self.take_marked(new, align) } else { self.take(new, align) },
+            new,
+            align
+        )
         q.copy_from(p, old)
         self.give(p, old, align)
         q.address()
@@ -4012,6 +4133,12 @@ impl SharedArena {
         if is_apart(size, align) { return self.give_apart(p, align) }
         if size == 0 { return }
         if closes_what_ended() { return self.give_later(p, size, align) }
+        if tells_twice() {
+            let (at, room) = (p.address(), shared_room(size, align))
+            let mark = veiled(at, size * 2 + (align > 8) as usize)
+            if is_told_twice(at, room, mark) { return }
+            mark_block(at, mark)
+        }
         self.give_now(p, size, align)
     }
 
@@ -4049,6 +4176,7 @@ impl SharedArena {
             let (size, align) = (packed / 2, if packed % 2 == 1 { LINE } else { 8 })
             let room = shared_room(size, align)
             look_at_veiled(at, room)
+            if tells_twice() { mark_block(at, veiled(at, packed)) }
             self.give_now(int_to_ptr<u8>(at), size, align)
             at = block.next ^ VEIL
             bytes -%= room
@@ -4114,6 +4242,7 @@ impl SharedArena {
 
 impl Alloc for SharedArena {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        if tells_twice() { return block_at(self.take_marked(size, align), size, align) }
         block_at(self.take(size, align), size, align)
     }
 
@@ -4509,7 +4638,7 @@ pub fn free_spoiled_shared(heap: SharedHeap, p: ptr<u8>, size: usize, align: usi
     requires owned(p, size)
     requires inside(p, size)
 {
-    ptr_set(p, SPOILED, size)
+    if !lies_marked(p, size, size * 2 + (align > 8) as usize) { ptr_set(p, SPOILED, size) }
     heap.free(p, size, align)
 }
 
@@ -4637,10 +4766,12 @@ impl Heap {
         let class = size_class(size, align)
         if class == 0 { return }
         let (all, at) = (addr_of(self.came_back), p.address())
+        let word = if tells_twice() { veiled(at, class) } else { class }
+        if tells_twice() && is_told_twice(at, size, word) { return }
         if closes_what_ended() && class < SIZE_CLASSES { spoil(at, class_size(class)) }
         var next = atomic_load(all)
         loop {
-            place_at<CameBack>(at).store(CameBack { next, class })
+            place_at<CameBack>(at).store(CameBack { next, class: word })
             let (was, is_in) = atomic_cas(all, next, at)
             if is_in { return }
             next = was
@@ -5354,7 +5485,7 @@ impl Heap {
     {
         let head = self.lists[class]
         if head.at == 0 { return self.take_page(class) }
-        self.lists[class] = int_to_ptr<Spare>(head.at).load()
+        self.lists[class] = behind(head)
         int_to_ptr<u8>(head.at)
     }
 
@@ -5362,7 +5493,21 @@ impl Heap {
     fn leave_block(mut self, class: usize, p: ptr<u8>)
         requires class < SIZE_CLASSES
     {
-        if closes_what_ended() { self.give_later(class, p) } else { self.give_block(class, p) }
+        if closes_what_ended() {
+            self.give_later(class, p)
+        } else if tells_twice() {
+            self.give_once(class, p)
+        } else {
+            self.give_block(class, p)
+        }
+    }
+
+    @noinline
+    fn give_once(mut self, class: usize, p: ptr<u8>)
+        requires class < SIZE_CLASSES
+    {
+        let at = p.address()
+        if !is_told_twice(at, class_size(class), veiled(at, class)) { self.give_block(class, p) }
     }
 
     @noinline
@@ -5404,6 +5549,7 @@ impl Heap {
     {
         p.cast<Spare>().store(self.lists[class])
         self.lists[class] = Spare { at: p.address() }
+        if tells_twice() { mark_block(p.address(), veiled(p.address(), class)) }
     }
 
     @cold
@@ -5413,7 +5559,9 @@ impl Heap {
     {
         self.take_all_back()
         let head = self.lists[class]
-        if head.at != 0 { self.lists[class] = int_to_ptr<Spare>(head.at).load() }
+        if head.at != 0 {
+            self.lists[class] = behind(head)
+        }
         head.at
     }
 
@@ -5431,7 +5579,9 @@ impl Heap {
         if atomic_load(addr_of(self.came_back)) == 0 { return }
         var at = atomic_xchg(addr_of(self.came_back), 0usize)
         while at != 0 {
-            let CameBack { next, class } = place_at<CameBack>(at).load()
+            let CameBack { next, class: word } = place_at<CameBack>(at).load()
+            let class = if tells_twice() { veiled(at, word) } else { word }
+            if tells_twice() { mark_block(at, VEIL) }
             if class < SIZE_CLASSES {
                 self.leave_block(class, int_to_ptr<u8>(at))
             } else {
@@ -5455,7 +5605,7 @@ impl Heap {
         if is_simple() {
             let first = self.take_what_came_back(class)
             if first != 0 { return int_to_ptr<u8>(first) }
-            return self.pages.alloc(bytes, align)
+            return unmarked(self.pages.alloc(bytes, align))
         }
         let (from, end) = (self.pages.pos, self.pages.end)
         let p = ((from +% (align - 1)) & ~(align - 1)) +% if bytes >= PAGE { LINE } else { 0 }
@@ -5772,6 +5922,7 @@ impl Heap {
         addr_of(header.place().next).store(self.large)
         addr_of(header.place().bytes).store(bytes)
         addr_of(header.place().previous).store(Large { at: 0 })
+        if tells_twice() { mark_large(chunk, false) }
         let linked = Large { at: chunk }
         if self.large.at != 0 {
             addr_of(int_to_ptr<LargeHeader>(self.large.at).place().previous).store(linked)
@@ -5801,8 +5952,10 @@ impl Heap {
     @noinline
     fn free_large(mut self, p: ptr<u8>) {
         let chunk = header_of(p)
+        if tells_twice() && is_large_told_twice(chunk.at) { return }
         if !is_simple() && chunk.bytes() % 2 == 1 { return self.fields.give(chunk.at) }
         self.unlink(chunk)
+        if tells_twice() { mark_large(chunk.at, true) }
         keep_chunk(chunk.at, chunk.bytes())
     }
 
@@ -5915,7 +6068,7 @@ pub fn free_spoiled(mut heap: Heap, p: ptr<u8>, size: usize, align: usize)
     requires owned(p, size)
     requires inside(p, size)
 {
-    ptr_set(p, SPOILED, size)
+    if !lies_marked(p, size, size_class(size, align)) { ptr_set(p, SPOILED, size) }
     heap.free(p, size, align)
 }
 
@@ -5926,7 +6079,7 @@ pub fn free_spoiled_elsewhere(mut heap: HeapElsewhere, p: ptr<u8>, size: usize, 
     requires owned(p, size)
     requires inside(p, size)
 {
-    ptr_set(p, SPOILED, size)
+    if !lies_marked(p, size, size_class(size, align)) { ptr_set(p, SPOILED, size) }
     heap.free(p, size, align)
 }
 

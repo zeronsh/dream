@@ -226,6 +226,62 @@ fn a_panic_in_a_function_of_std_that_takes_another_names_the_line_of_the_program
     });
 }
 
+const GIVEN_BACK: &str = "
+@noinline
+pub fn given_back(size: usize, times: usize, between: usize) -> usize
+    needs Alloc
+{
+    let p = Alloc.alloc(size, 8)
+    p.store(1)
+    let sum = size + p.load() as usize
+    for i in 0..times {
+        Alloc.free(p, size, 8)
+        if i != 0 { continue }
+        for _ in 0..between {
+            let q = Alloc.alloc(size, 8)
+            q.store(2)
+            Alloc.free(q, size, 8)
+        }
+    }
+    sum
+}
+";
+
+#[test]
+fn a_block_that_a_program_gives_back_twice_is_told_in_every_way_of_running_that_checks() {
+    let dir = copied_std("giving_std");
+    let text = std::fs::read_to_string(dir.join("alloc.dream")).unwrap();
+    std::fs::write(dir.join("alloc.dream"), text + GIVEN_BACK).unwrap();
+    let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join("giving");
+    std::fs::create_dir_all(&work).unwrap();
+    let dream = |args: &[&str], file: &Path| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(file).env("DREAM_STD", &dir).output().unwrap();
+        String::from_utf8(o.stdout).unwrap() + &String::from_utf8(o.stderr).unwrap()
+    };
+    std::thread::scope(|s| {
+        for alloc in ["Heap", "SharedHeap", "Arena"] {
+            for mode in ["--interp", "--debug"] {
+                let (dream, work) = (&dream, &work);
+                s.spawn(move || {
+                    let file = |name: &str, main: &str| {
+                        let file = work.join(format!("{alloc}{mode}{name}.dream"));
+                        std::fs::write(&file, format!("use std.alloc.{{SharedHeap, given_back}}\n\nfn main()\n    needs Out\n{{\n    {main}\n}}\n")).unwrap();
+                        file
+                    };
+                    let once = file("once", &format!("for i in 0..12usize {{ provide Alloc = {alloc} {{}}; Out.println(\"{{given_back([16usize, 600, 100_000, 3_000_000][i / 3], 1, 5)}}\") }}"));
+                    let all: String = [16, 600, 100_000, 3_000_000].iter().map(|n| format!("{}\n", n + 1).repeat(3)).collect();
+                    assert_eq!(dream(&["run", mode], &once), all, "{alloc} {mode}");
+                    for (size, between) in [(16, 2), (600, 0), (3_000_000, 2)] {
+                        let twice = file(&size.to_string(), &format!("provide Alloc = {alloc} {{}}; Out.println(\"{{given_back({size}, 2, {between})}}\")"));
+                        let told = dream(&["run", mode], &twice);
+                        assert!(told.starts_with(if mode == "--interp" { "panic: memory was given back twice: the block of " } else { "panic: memory was given back twice" }), "{alloc} {mode} {size} {between}: {told}");
+                    }
+                });
+            }
+        }
+    });
+}
+
 #[test]
 fn a_test_of_std_that_fails_is_reported_like_any_other() {
     let dir = copied_std("copied_std");

@@ -726,6 +726,10 @@ pub fn closes_every_page() -> bool
 @intrinsic("interpreted")
 pub fn interpreted() -> bool
 
+@intrinsic("is_written")
+@raw
+pub fn is_written<T>(p: ptr<T>) -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)
