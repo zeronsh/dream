@@ -9,7 +9,7 @@ fn every_table_is_complete() {
         assert!(name == X86_64_V2 || base.features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
         for &k in Kind::ALL {
             for w in [Width::B16, Width::B32] {
-                let Some(c) = cpu.costs[k as usize][w as usize] else { continue };
+                let Some(c) = cpu.known_cost(k, w) else { continue };
                 assert!(c.slots > 0 && c.latency < 130, "{name} {k:?}");
             }
         }

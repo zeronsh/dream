@@ -65,7 +65,7 @@ fn disassembled(code: &[u8]) -> String {
 }
 
 fn chosen() -> &'static Cpu {
-    Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.clone())).expect("DREAM_CPU names a known CPU")
+    Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.to_owned())).expect("DREAM_CPU names a known CPU")
 }
 
 fn options() -> dream_opt::Opts<'static> {

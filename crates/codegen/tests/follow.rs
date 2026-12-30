@@ -126,7 +126,7 @@ fn is_kept_within(text: &str, by: &[Feature]) -> Vec<(&'static str, bool)> {
         let told = follow(&m, &compile_all(&m, cpu, 0), cpu, false);
         told.not.is_empty() && told.followed == 1
     };
-    Cpu::all(Arch::X64).filter(|c| fits(c, &m) && by.iter().all(|f| c.features.has(*f))).map(|c| (c.name.as_str(), is_kept(c))).collect()
+    Cpu::all(Arch::X64).filter(|c| fits(c, &m) && by.iter().all(|f| c.features.has(*f))).map(|c| (c.name, is_kept(c))).collect()
 }
 
 #[test]

@@ -144,9 +144,6 @@ impl Features {
         })
     }
 
-    pub fn of_this_machine() -> Features {
-        crate::detect::features()
-    }
     pub fn from_probe(word: u64) -> Features {
         let present = Feature::ALL.iter().copied().filter(|f| f.place().0 == Leaf::Riscv && word >> f.place().1 & 1 != 0);
         present.fold(Features::NONE, |all, f| all.union(Features::of(&[f])))

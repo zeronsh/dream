@@ -145,7 +145,7 @@ fn masked_operations() -> Module {
 
 fn agree_on_every_cpu(m: &Module) {
     let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8).collect();
-    let mut expected: Option<(String, Vec<Vec<u8>>)> = None;
+    let mut expected: Option<(&str, Vec<Vec<u8>>)> = None;
     for cpu in runnable() {
         let code = compile_all(m, cpu, 0);
         let run = |i: u32| {
@@ -157,7 +157,7 @@ fn agree_on_every_cpu(m: &Module) {
         let all: Vec<Vec<u8>> = (0..m.bodies.len() as u32).map(run).collect();
         match &expected {
             Some((name, e)) => assert_eq!(e.iter().zip(&all).position(|(a, b)| a != b), None, "{} and {name} differ on this function", cpu.name),
-            None => expected = Some((cpu.name.clone(), all)),
+            None => expected = Some((cpu.name, all)),
         }
     }
 }
