@@ -291,7 +291,8 @@ fn wide(w: u32, name: &str, args: &str) -> Vec<Wide> {
         "sllw" => make(How::ByLeft, x, y, 32),
         "srl" | "sra" => make(How::ByAnother { shrinks: true }, x, y, 64),
         "srlw" | "sraw" => make(How::ByAnother { shrinks: true }, x, y, 32),
-        "min" | "minu" | "max" | "maxu" => make(How::OneOf, x, y, 64),
+        "minu" => make(How::Least, x, y, 64),
+        "min" | "max" | "maxu" => make(How::OneOf, x, y, 64),
         "czero.eqz" | "czero.nez" => {
             make(How::One, x, number(0), 64);
             ask(&mut out, y, 64, "goes by");

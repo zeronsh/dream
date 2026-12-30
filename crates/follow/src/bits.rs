@@ -58,6 +58,11 @@ impl Bits {
     pub fn with(self, o: Bits) -> Bits {
         Bits { said: self.said & o.said, zero: self.zero & o.zero, one: self.one & o.one, same: self.same.max(o.same) }.settled()
     }
+    pub fn least(self, o: Bits) -> Bits {
+        let top = self.zero.leading_ones().max(o.zero.leading_ones());
+        let r = self.with(o);
+        Bits { zero: r.zero | !mask(64 - top), ..r }.settled()
+    }
     pub fn meet(self, o: Bits) -> Bits {
         const TOPS: [u32; 5] = [63, 56, 48, 32, 0];
         const SAME: [u8; 5] = [7, 15, 31, 62, 63];
@@ -177,6 +182,8 @@ pub enum Of {
     Reg(u8),
     Number(u64),
     Cell(Cell, u8),
+    Bytes(u8),
+    Constant { zero: u64, one: u64 },
     Unknown,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,6 +195,9 @@ pub struct In {
 impl In {
     pub fn reg(r: u8) -> In {
         In { of: Of::Reg(r), turn: None, not: false }
+    }
+    pub fn is_plain(self) -> bool {
+        matches!(self.of, Of::Reg(_) | Of::Number(_)) && self.turn.is_none() && !self.not
     }
     pub fn number(n: u64) -> In {
         In { of: Of::Number(n), turn: None, not: false }
@@ -218,6 +228,12 @@ pub enum How {
     Times,
     One,
     OneOf,
+    IfBelow,
+    IfAbove,
+    Least,
+    Within,
+    Signs { lane: u32, bytes: u32 },
+    LanesOfAnd { lane: u32, bytes: u32 },
     Any,
     OneMoved,
     Truth,
@@ -324,7 +340,18 @@ pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) ->
         How::Sum => x.sum(y, true),
         How::Minus => x.sum(y, false),
         How::Times => x.times(y),
-        How::One => x.with(y),
+        How::One | How::IfBelow | How::IfAbove => x.with(y),
+        How::Within => Bits { zero: y.zero, ..Bits::ALL },
+        How::Signs { lane, bytes } => {
+            let (x, tops) = (x.cut(bytes), |all: u64| (0..64 / lane).fold(0, |r, k| r | (all >> (k * lane + lane - 1) & 1) << k));
+            Bits { zero: tops(x.zero) | !mask(64 / lane), one: tops(x.one), ..Bits::ALL }
+        }
+        How::LanesOfAnd { lane, bytes } => {
+            let x = x.and(y).cut(bytes);
+            let zero = (0..64 / lane).fold(0, |r, k| r | ((x.zero >> (k * lane) & mask(lane) == mask(lane)) as u64) << k);
+            Bits { zero: zero | !mask(64 / lane), ..Bits::ALL }
+        }
+        How::Least => if x.whole(bits) == Bits::ALL && y.whole(bits) == Bits::ALL { x.least(y) } else { Bits::NONE },
         How::OneOf => if x.whole(bits) == Bits::ALL && y.whole(bits) == Bits::ALL { x.with(y) } else { Bits::NONE },
         How::Any => Bits::ALL,
         How::OneMoved => Bits { said: x.said & run(y.said), ..Bits::NONE },

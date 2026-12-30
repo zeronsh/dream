@@ -1,6 +1,6 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 use crate::places::{At, Packed, Places};
-use crate::bits::{Bits, EQUAL_ONLY, FLAGS_AT, In, Of, UNKNOWN, Wide, compared, decided, made, mask};
+use crate::bits::{Bits, EQUAL_ONLY, FLAGS_AT, How, In, Of, UNKNOWN, Wide, compared, decided, made, mask};
 use dream_base::{BitSet, FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
 use dream_ir::{Callee as Called, FuncId};
@@ -27,6 +27,11 @@ impl Relocs {
     }
     pub fn get(&self, at: &u32) -> Option<&Reloc> {
         self.code.get(at)
+    }
+    pub fn constant<'a>(&self, code: &'a Code, at: i64, bytes: usize) -> Option<&'a [u8]> {
+        let at = usize::try_from(at).ok()?;
+        let found = code.rodata.get(at..at + bytes)?;
+        (at.saturating_sub(7)..at + bytes).all(|k| !self.data.contains_key(&(k as u32))).then_some(found)
     }
 }
 
@@ -192,13 +197,14 @@ impl Lanes {
 struct Registers<T> {
     held: Vec<T>,
     touched: u128,
+    written: u128,
 }
 impl<T: Copy + PartialEq> Registers<T> {
     fn new(held: Vec<T>) -> Registers<T> {
-        Registers { held, touched: 0 }
+        Registers { held, touched: 0, written: 0 }
     }
     fn all(&mut self) -> impl Iterator<Item = &mut T> {
-        self.touched = !0;
+        (self.touched, self.written) = (!0, !0);
         self.held.iter_mut()
     }
     fn touched(&self) -> impl Iterator<Item = usize> + use<T> {
@@ -220,11 +226,11 @@ impl<T: Copy + PartialEq> Registers<T> {
 }
 impl<T: Clone> Clone for Registers<T> {
     fn clone(&self) -> Registers<T> {
-        Registers { held: self.held.clone(), touched: self.touched }
+        Registers { held: self.held.clone(), touched: self.touched, written: self.written }
     }
     fn clone_from(&mut self, o: &Registers<T>) {
         self.held.clone_from(&o.held);
-        self.touched = o.touched;
+        (self.touched, self.written) = (o.touched, o.written);
     }
 }
 impl<T> Index<usize> for Registers<T> {
@@ -236,6 +242,7 @@ impl<T> Index<usize> for Registers<T> {
 impl<T> IndexMut<usize> for Registers<T> {
     fn index_mut(&mut self, r: usize) -> &mut T {
         self.touched |= 1 << r;
+        self.written |= 1 << r;
         &mut self.held[r]
     }
 }
@@ -285,6 +292,30 @@ struct State {
     parts: Places<Bits>,
     lanes: Lanes,
     is_never: bool,
+    asked: Option<Asked>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Asked {
+    a: In,
+    b: In,
+    bits: u32,
+}
+impl Asked {
+    fn of(a: In, b: In, bits: u32) -> Option<Asked> {
+        (a.is_plain() && b.is_plain()).then_some(Asked { a, b, bits })
+    }
+    fn regs(&self) -> u128 {
+        [self.a, self.b].iter().fold(0, |all, x| if let Of::Reg(r) = x.of { all | 1 << r } else { all })
+    }
+    fn takes_the_least(&self, how: How, or: In, then: In, bits: u32) -> bool {
+        let (a, b) = match how {
+            How::IfBelow => (then, or),
+            How::IfAbove => (or, then),
+            _ => return false,
+        };
+        *self == Asked { a, b, bits }
+    }
 }
 
 impl Clone for State {
@@ -296,7 +327,7 @@ impl Clone for State {
         self.cells.clone_from(&o.cells);
         self.bits.0.clone_from(&o.bits.0);
         self.parts.clone_from(&o.parts);
-        (self.flags, self.carry, self.lanes, self.is_never) = (o.flags, o.carry, o.lanes, o.is_never);
+        (self.flags, self.carry, self.lanes, self.is_never, self.asked) = (o.flags, o.carry, o.lanes, o.is_never, o.asked);
     }
 }
 
@@ -649,7 +680,7 @@ impl<'a, A: Arch> One<'a, A> {
                 }
             }
         }
-        let mut s = State { regs: Registers::new(regs), flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY), is_never: false };
+        let mut s = State { regs: Registers::new(regs), flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY), is_never: false, asked: None };
         packed.into_iter().for_each(|(at, bytes, given)| s.store(CALLERS, at, bytes, given));
         s
     }
@@ -1028,7 +1059,7 @@ impl<'a, A: Arch> One<'a, A> {
     fn set(&self, s: &mut State, r: u8, h: Holds) -> Res<()> {
         s.bits[if r >= FLAGS { FLAGS_AT } else { r }] = if let Number(n) = h { Bits::of(n as u64) } else { Bits::ALL };
         match r {
-            FLAGS => s.flags = h,
+            FLAGS => (s.flags, s.asked) = (h, None),
             CARRY => s.carry = h,
             r if r == A::STACK => match h {
                 Frame(b, off) => {
@@ -1068,15 +1099,18 @@ impl<'a, A: Arch> One<'a, A> {
     fn act(&self, act: &Act, s: &mut State) -> Res<()> {
         let at = act.at;
         let mut results: Vec<(u8, Bits)> = vec![];
-        let mut flags = UNKNOWN;
+        s.still_asked();
+        let (mut flags, mut asks) = (UNKNOWN, None);
         for w in &act.wide {
             match *w {
+                Wide::Make { to, how, a, b, bits, after } if s.asked.is_some_and(|q| q.takes_the_least(how, a, b, bits)) => results.push((to, made(How::Least, a, b, bits, after, |x| self.bits_of(s, x)))),
                 Wide::Make { to, how, a, b, bits, after } => results.push((to, made(how, a, b, bits, after, |x| self.bits_of(s, x)))),
                 Wide::More { to, a, bits, after } => {
                     let Some(k) = results.iter().rposition(|r| r.0 == to) else { continue };
                     results[k].1 = results[k].1.more(a.get(|x| self.bits_of(s, x), bits), bits, after);
                 }
                 Wide::Compare { a, b, bits, by_and } => {
+                    asks = Asked::of(a, b, bits).filter(|_| !by_and);
                     flags = if a == b && a.of != Of::Unknown && !by_and { EQUAL_ONLY } else { compared(a.get(|x| self.bits_of(s, x), bits), b.get(|x| self.bits_of(s, x), bits), bits, by_and) };
                 }
                 Wide::Ask { of, bits, mask, signed, what } => self.ask(s, of, bits, mask, signed, what)?,
@@ -1265,6 +1299,7 @@ impl<'a, A: Arch> One<'a, A> {
                         },
                     };
                     let v = match from {
+                        Spot::Reg(r) if A::is_vector(r) => Bits::ALL,
                         Spot::Reg(r) => s.bits[r],
                         Spot::Cell(c) => self.loaded(s, c, bytes.min(8)),
                     };
@@ -1317,11 +1352,20 @@ impl<'a, A: Arch> One<'a, A> {
         if flags != UNKNOWN {
             s.flags = Number(flags);
         }
+        let wrote = s.regs.written;
+        s.still_asked();
+        if let Some(q) = asks
+            && q.regs() & wrote == 0
+        {
+            s.asked = asks;
+        }
         Ok(())
     }
     fn bits_of(&self, s: &State, of: Of) -> Bits {
         match of {
-            Of::Reg(r) => s.bits[r],
+            Of::Reg(r) if r != FLAGS_AT && A::is_vector(r) => Bits::ALL,
+            Of::Reg(r) | Of::Bytes(r) => s.bits[r],
+            Of::Constant { zero, one } => Bits { zero, one, ..Bits::ALL },
             Of::Number(n) => Bits::of(n),
             Of::Cell(c, bytes) => self.loaded(s, c, bytes),
             Of::Unknown => Bits::ALL,
@@ -1583,6 +1627,10 @@ impl State {
             k += GRANULE;
         }
     }
+    fn still_asked(&mut self) {
+        let written = std::mem::take(&mut self.regs.written);
+        self.asked = self.asked.filter(|q| q.regs() & written == 0);
+    }
     fn meet(&mut self, o: &State, slots: &Slots) -> bool {
         if self.is_never != o.is_never {
             let is_first = self.is_never;
@@ -1598,8 +1646,10 @@ impl State {
             }
             is_new
         }
+        self.still_asked();
+        let same = self.asked.filter(|q| o.asked == Some(*q) && q.regs() & o.regs.written == 0);
         let (flags, carry) = (both(self.flags, o.flags), both(self.carry, o.carry));
-        let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry);
+        let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry) | put(&mut self.asked, same);
         changed |= self.regs.meet(&o.regs, both) | self.bits.0.meet(&o.bits.0, Bits::meet);
         let lanes = match (self.lanes, o.lanes) {
             (a, b) if a == b => a,

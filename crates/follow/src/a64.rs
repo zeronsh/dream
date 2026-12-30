@@ -449,7 +449,11 @@ fn wide(d: &Decoded) -> Vec<Wide> {
         "csel" | "csinc" | "csinv" | "csneg" => {
             let (x, y) = (of(1).unwrap(), of(2).unwrap());
             match d.name {
-                "csel" => make(How::One, x, y),
+                "csel" => match a[3] {
+                    Arg::Cond(Cond::Lo | Cond::Ls) => make(How::IfBelow, y, x),
+                    Arg::Cond(Cond::Hi | Cond::Hs) => make(How::IfAbove, y, x),
+                    _ => make(How::One, x, y),
+                },
                 "csinv" => make(How::One, x, not(y)),
                 _ if x == y && y == In::number(0) && d.name == "csinc" => make(How::Truth, x, y),
                 _ => make(How::OneMoved, x, y),

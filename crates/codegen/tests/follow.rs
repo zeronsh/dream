@@ -2,7 +2,7 @@
 
 mod common;
 use common::{compile_all, fits, follow, varied_code};
-use dream_cpu::Cpu;
+use dream_cpu::{Cpu, Feature};
 use dream_follow::Told;
 use dream_interp::diff::{Campaign, means_the_same_here};
 use dream_interp::fuzz::{Family, Machine, generate_for};
@@ -77,7 +77,7 @@ fn all_followed(campaign: fn(u64, u64) -> Campaign, count: u64, undecided: [usiz
 
 #[test]
 fn random_programs() {
-    all_followed(Campaign::new, 1000, [10, 5]);
+    all_followed(Campaign::new, 1000, [0, 1]);
 }
 #[test]
 fn loop_kernels() {
@@ -105,7 +105,7 @@ fn tangled_programs() {
 }
 #[test]
 fn native_programs() {
-    all_followed(Campaign::native, 1000, [1, 4]);
+    all_followed(Campaign::native, 1000, [1, 1]);
 }
 
 #[test]
@@ -118,6 +118,34 @@ fn right_programs_that_once_were_called_wrong() {
         }
         Cpu::all(Arch::X64).filter(|c| fits(c, &m)).for_each(|c| _ = compile_all(&m, c, 0));
     }
+}
+
+fn is_kept_within(text: &str, by: &[Feature]) -> Vec<(&'static str, bool)> {
+    let m = parse_module(text).unwrap();
+    let is_kept = |cpu| {
+        let told = follow(&m, &compile_all(&m, cpu, 0), cpu, false);
+        told.not.is_empty() && told.followed == 1
+    };
+    Cpu::all(Arch::X64).filter(|c| fits(c, &m) && by.iter().all(|f| c.features.has(*f))).map(|c| (c.name.as_str(), is_kept(c))).collect()
+}
+
+#[test]
+fn the_smaller_of_two_lengths_keeps_a_copy_within_its_place() {
+    let copy = |most: u32| format!("func @f(v0: ptr, v1: i64) -> i64 export {{\n  slot s0 32 align 16\nb0:\n  v2 = iconst.i64 {most}\n  v3 = umin v1, v2\n  v4 = slotaddr s0+16\n  memmove v4, v0, v3 align 1\n  v5 = load.i64 v4 + 0 align 1\n  ret v5\n}}\n");
+    let (short, long) = (is_kept_within(&copy(15), &[]), is_kept_within(&copy(63), &[]));
+    assert!(short.iter().all(|c| c.1), "{short:?}");
+    assert!(long.iter().all(|c| !c.1), "{long:?}");
+}
+#[test]
+fn a_store_by_a_mask_reaches_as_far_as_the_mask_can() {
+    let store = |lanes: usize| {
+        let mask = format!("{}{}", "ffffffff".repeat(lanes), "00000000".repeat(8 - lanes));
+        format!("func @f(v0: i32x8, v1: i32x8) -> i64 export {{\n  slot s0 32 align 16\nb0:\n  v2 = vconst.i32x8 x{mask}\n  v3 = cmp.ugt v0, v1\n  v5 = and v3, v2\n  v6 = slotaddr s0+24\n  maskstore v0, v5, v6 + 0 align 1\n  v7 = load.i64 v6 + 0 align 1\n  ret v7\n}}\n")
+    };
+    let by = [Feature::Avx512f, Feature::Avx512vl];
+    let (two, six) = (is_kept_within(&store(2), &by), is_kept_within(&store(6), &by));
+    assert!(!two.is_empty() && two.iter().all(|c| c.1), "{two:?}");
+    assert!(six.iter().all(|c| !c.1), "{six:?}");
 }
 
 fn nested_loops(depth: usize) -> Module {

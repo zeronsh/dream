@@ -123,7 +123,7 @@ fn bytes_of_a_lane(o: Vop) -> Option<u8> {
     Some(match o {
         VMOVDQU8_ST => 1,
         VMOVDQU16_ST => 2,
-        VMOVUPS_ST | VMOVAPS_ST | VMOVDQU32_ST => 4,
+        VMOVUPS_ST | VMOVAPS_ST | VMOVDQU32_ST | VMOVDQU_ST => 4,
         VMOVUPD_ST | VMOVAPD_ST | VMOVDQU64_ST => 8,
         _ => return None,
     })
@@ -693,9 +693,14 @@ fn wide(d: &Decoded) -> Vec<Wide> {
             by_flags(&mut out);
             make(&mut out, How::Truth, none, none);
         }
-        Op::Cmov(_) => {
+        Op::Cmov(c) => {
             by_flags(&mut out);
-            make(&mut out, How::One, x, y.unwrap());
+            let how = match c {
+                Cond::B | Cond::Be => How::IfBelow,
+                Cond::A | Cond::Ae => How::IfAbove,
+                _ => How::One,
+            };
+            make(&mut out, how, x, y.unwrap());
         }
         Op::Jcc(_) => by_flags(&mut out),
         Op::Bls(_) => {
@@ -728,6 +733,76 @@ fn wide(d: &Decoded) -> Vec<Wide> {
         _ => {}
     }
     out
+}
+
+fn lane_of(o: Vop) -> u32 {
+    match o {
+        VPMOVMSKB | VPMOVB2M | VPTESTMB => 1,
+        VPMOVW2M | VPTESTMW => 2,
+        VMOVMSKPS | VPMOVD2M | VPTESTMD => 4,
+        _ => 8,
+    }
+}
+fn of_bytes(d: &Decoded, o: Vop, code: &Code, relocs: &Relocs, out: &mut Vec<Wide>) {
+    let args = d.args();
+    let Some(&(Arg::R(to), size)) = args.first() else { return };
+    let unknown = In { of: Of::Unknown, ..In::number(0) };
+    let constant = |m: &Address, bytes: usize| {
+        let r = relocs.get(&m.at).filter(|r| m.rip && r.kind == RelocKind::Pc32)?;
+        let RelocTarget::Rodata(o) = r.target else { return None };
+        relocs.constant(code, o as i64 + r.addend + d.end() as i64 - m.at as i64, bytes)
+    };
+    let bytes_of = |(a, bytes): (Arg, u8)| match a {
+        Arg::R(r) if r.is_vec() => In { of: Of::Bytes(r.0), ..In::number(0) },
+        Arg::M(m) => {
+            let each = if m.each != 0 { m.each } else { bytes } as usize;
+            let Some(all) = constant(&m, each) else { return unknown };
+            let which = |b: u8| (0..bytes as usize).fold(0, |r, k| r | ((all[k % each] == b) as u64) << k);
+            In { of: Of::Constant { zero: which(0) | !mask(bytes as u32), one: which(0xff) }, ..In::number(0) }
+        }
+        _ => unknown,
+    };
+    let of_mask = |(a, bytes): (Arg, u8)| match a {
+        Arg::R(r) if !r.is_vec() => In::reg(r.0),
+        Arg::M(m) => constant(&m, bytes.min(8) as usize).map_or(unknown, |all| In::number(all.iter().rev().fold(0, |n, b| n << 8 | *b as u64))),
+        _ => unknown,
+    };
+    let none = In::number(0);
+    let mut make = |how, a, b, bits| out.push(Wide::Make { to: to.0, how, a, b, bits, after: After::Zeroes });
+    let masked = d.how.k != 0;
+    if to.is_mask() {
+        let bits = lanes_of_a_mask(o).unwrap_or(64);
+        let bytes = args.get(1).map_or(0, |a| a.1 as u32);
+        return match o {
+            KANDB | KANDW | KANDD | KANDQ => make(How::And, of_mask(args[1]), of_mask(args[2]), bits),
+            KANDNB | KANDNW | KANDND | KANDNQ => make(How::And, In { not: true, ..of_mask(args[1]) }, of_mask(args[2]), bits),
+            KORB | KORW | KORD | KORQ => make(How::Or, of_mask(args[1]), of_mask(args[2]), bits),
+            KXORB | KXORW | KXORD | KXORQ => make(How::Xor, of_mask(args[1]), of_mask(args[2]), bits),
+            KXNORB | KXNORW | KXNORD | KXNORQ => make(How::Xor, In { not: true, ..of_mask(args[1]) }, of_mask(args[2]), bits),
+            KNOTB | KNOTW | KNOTD | KNOTQ => make(How::Is, In { not: true, ..of_mask(args[1]) }, none, bits),
+            KMOVB | KMOVW | KMOVD | KMOVQ | KMOVB_GPR | KMOVW_GPR | KMOVD_GPR | KMOVQ_GPR => make(How::Is, of_mask(args[1]), none, bits),
+            _ if masked => make(How::Within, none, In::reg(Reg::k(d.how.k).0), 64),
+            VPTESTMB | VPTESTMW | VPTESTMD | VPTESTMQ => make(How::LanesOfAnd { lane: lane_of(o), bytes }, bytes_of(args[1]), bytes_of(args[2]), 64),
+            VPMOVB2M | VPMOVW2M | VPMOVD2M | VPMOVQ2M => make(How::Signs { lane: lane_of(o), bytes }, bytes_of(args[1]), none, 64),
+            _ => {}
+        };
+    }
+    if matches!(o, VPMOVMSKB | VMOVMSKPS | VMOVMSKPD) {
+        return make(How::Signs { lane: lane_of(o), bytes: args[1].1 as u32 }, bytes_of(args[1]), none, 32);
+    }
+    if masked || d.before_avx || !to.is_vec() || args.len() < 2 {
+        return;
+    }
+    let (x, y) = (bytes_of(args[1]), args.get(2).map_or(none, |a| bytes_of(*a)));
+    let size = size as u32;
+    match o {
+        _ if args.len() == 2 && is_a_copy(o) || matches!(args[1].0, Arg::M(_)) && is_a_scalar_access(o) => make(How::Is, x, none, size.min(args[1].1 as u32)),
+        VPAND | VPANDQ | VANDPS | VANDPD => make(How::And, x, y, size),
+        VPANDN | VPANDNQ | VANDNPS | VANDNPD => make(How::And, In { not: true, ..x }, y, size),
+        VPOR | VPORQ | VORPS | VORPD => make(How::Or, x, y, size),
+        VPXOR | VPXORQ | VXORPS | VXORPD => make(How::Xor, x, y, size),
+        _ => {}
+    }
 }
 
 fn if_carry(c: Cond) -> Option<(u8, bool)> {
@@ -826,7 +901,19 @@ impl Arch for X64 {
             },
             _ => Goes::On,
         };
-        Ok(Act { at, len: d.len, does, wide: wide(&d), goes })
+        let mut wide = wide(&d);
+        if let Op::Vec(o) = d.op {
+            let before = wide.len();
+            of_bytes(&d, o, code, relocs, &mut wide);
+            if let Some(&Wide::Make { to: now, .. }) = wide.get(before) {
+                let mut k = 0;
+                wide.retain(|w| {
+                    k += 1;
+                    k > before || !matches!(w, Wide::Make { to, how: How::Any, .. } if *to == now)
+                });
+            }
+        }
+        Ok(Act { at, len: d.len, does, wide, goes })
     }
     fn args(conv: Conv, params: &[Param], given: &[u8]) -> (Vec<Place>, u32) {
         let a = abi::args(conv, params);
@@ -855,6 +942,14 @@ mod tests {
     use super::*;
     use crate::bits::{Bits, compared, decided};
 
+    #[test]
+    fn a_store_by_a_mask_writes_only_the_lanes_of_the_mask() {
+        for (prefix, lane) in [(0x7f, 1), (0xff, 2), (0x7e, 4), (0xfe, 8)] {
+            let d = decode(&[0x62, 0xf1, prefix, 0x49, 0x7f, 0x4c, 0x24, 0x01], 0).unwrap();
+            let writes: Vec<Do> = does(&d).unwrap().into_iter().filter(|d| matches!(d, Do::Fill { .. } | Do::FillLanes { .. })).collect();
+            assert!(matches!(writes[..], [Do::FillLanes { at: Cell { base: 4, disp: 64 }, bytes: 64, lane: l, chosen_by: 49 }] if l == lane), "{writes:?}");
+        }
+    }
     #[test]
     fn a_jump_after_two_known_numbers_goes_where_the_numbers_say() {
         let numbers = [0, 1, 2, 7, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 1 << 32, i64::MAX as u64, 1 << 63, !1, !0];
