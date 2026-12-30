@@ -119,6 +119,23 @@ fn compares(o: Vop) -> bool {
 fn chooses(o: Vop) -> bool {
     matches!(o, VPBLENDMB | VPBLENDMW | VPBLENDMD | VPBLENDMQ)
 }
+fn bytes_of_a_lane(o: Vop) -> Option<u8> {
+    Some(match o {
+        VMOVDQU8_ST => 1,
+        VMOVDQU16_ST => 2,
+        VMOVUPS_ST | VMOVAPS_ST | VMOVDQU32_ST => 4,
+        VMOVUPD_ST | VMOVAPD_ST | VMOVDQU64_ST => 8,
+        _ => return None,
+    })
+}
+fn lanes_of_a_mask(o: Vop) -> Option<u32> {
+    Some(match o {
+        KANDB | KANDNB | KORB | KXNORB | KXORB | KNOTB | KMOVB | KMOVB_GPR | KSHIFTRB | KSHIFTLB => 8,
+        KANDW | KANDNW | KORW | KXNORW | KXORW | KNOTW | KMOVW | KMOVW_GPR | KSHIFTRW | KSHIFTLW => 16,
+        KANDD | KANDND | KORD | KXNORD | KXORD | KNOTD | KMOVD | KMOVD_GPR | KSHIFTRD | KSHIFTLD => 32,
+        _ => return None,
+    })
+}
 fn builds_on_its_result(o: Vop) -> bool {
     let fused = o.0 & 0xf00 == 0x600 && matches!(o.0 & 0xff, 0x96..=0xbf);
     fused || matches!(o, VPTERNLOGD | VPTERNLOGQ | VPERMT2B | VPERMT2W | VPERMT2D | VPERMT2Q | VPMADD52LUQ | VPMADD52HUQ)
@@ -179,6 +196,9 @@ fn of_vectors(out: &mut Doing, d: &Decoded, o: Vop) {
             Arg::R(r) if k == 1 && args.len() > 2 && (keeps_the_first(o) || loads_a_lane) => out.0.push(Do::Merge(r.0)),
             _ => out.take(*a),
         }
+    }
+    if let (true, (Arg::M(m), bytes), Some(lane)) = (masked, args[0], bytes_of_a_lane(o)) {
+        return out.0.extend(cell_of(&m).map(|at| Do::FillLanes { at, bytes, lane, chosen_by: Reg::k(d.how.k).0 }));
     }
     let of_general_registers = matches!(args[0], (Arg::R(r), 1..4) if !r.is_vec() && !r.is_mask());
     out.give(if of_general_registers { (args[0].0, 4) } else { args[0] });
@@ -489,6 +509,11 @@ fn wide(d: &Decoded) -> Vec<Wide> {
         }
         return out;
     };
+    if let (Arg::R(r), Op::Vec(o)) = (first, d.op)
+        && let Some(lanes) = lanes_of_a_mask(o).filter(|_| r.is_mask())
+    {
+        out.push(Wide::Make { to: r.0, how: How::Any, a: In::number(0), b: In::number(0), bits: lanes, after: After::Zeroes });
+    }
     let bits = bytes as u32 * 8;
     let to = match first {
         Arg::R(r) if !r.is_vec() && !r.is_mask() => Some(r.0),
@@ -755,7 +780,7 @@ impl Arch for X64 {
             (Op::Jmp, Some(a)) => {
                 let base = if let Arg::M(m) = a { m.index.zip(relocs.get(&m.at)).filter(|(x, _)| x.1 == 8 && m.base.is_none()).map(|(_, r)| r) } else { None };
                 match base.map(|r| (r.target, r.kind, r.addend)) {
-                    Some((RelocTarget::Rodata(o), RelocKind::Abs32, add)) => Goes::Table(table(code, (o as i64 + add) as u32)),
+                    Some((RelocTarget::Rodata(o), RelocKind::Abs32, add)) => Goes::Table(table(relocs, (o as i64 + add) as u32)),
                     _ => match callee(a)? {
                         Callee::Here(to) => Goes::To(to),
                         to => Goes::Leave(to),

@@ -330,33 +330,63 @@ fn pair(code: &Code, relocs: &Relocs, at: u32) -> Result<Option<Act>, String> {
     let (base, d) = (first(w), first(next));
     let mut out = Doing::default();
     let is_jump = next & 0x7f == 0x67;
-    let act = |does: Doing, goes| Ok(Some(Act { at, len: 8, does: does.0, wide: vec![], goes }));
+    let mut wide = vec![];
+    let act = |does: Doing, goes, wide| Ok(Some(Act { at, len: 8, does: does.0, wide, goes }));
     let Some(r) = relocs.get(&at) else {
         if !is_jump || second(next) != base {
             return Err("an address without a target".into());
         }
         let to = (at as i64 + ((w & !0xfff) as i32 as i64) + (next as i32 >> 20) as i64) as u32;
         out.set(base);
-        return act(out, if d == ZERO { Goes::To(to) } else { Goes::Call(Callee::Here(to)) });
+        return act(out, if d == ZERO { Goes::To(to) } else { Goes::Call(Callee::Here(to)) }, wide);
     };
     if r.kind == RelocKind::FarCall {
         let callee = match r.target {
-            RelocTarget::TrapOfLibrary => return act(out, Goes::End),
+            RelocTarget::TrapOfLibrary => return act(out, Goes::End, wide),
             RelocTarget::Sym(Sym::Func(f)) => Callee::Func(f),
             _ => Callee::Unknown,
         };
-        return act(out, if d == ZERO { Goes::Leave(callee) } else { Goes::Call(callee) });
+        return act(out, if d == ZERO { Goes::Leave(callee) } else { Goes::Call(callee) }, wide);
     }
     out.set(base);
     let form = find(next).ok_or("an address nobody uses")?;
     match form.args {
-        "d,s,i" | "d,o" => out.set(d),
+        "d,s,i" | "d,o" => {
+            out.set(d);
+            let loaded = match form.name {
+                "lb" => Some((8, After::Signs)),
+                "lh" => Some((16, After::Signs)),
+                "lw" => Some((32, After::Signs)),
+                "lbu" => Some((8, After::Zeroes)),
+                "lhu" => Some((16, After::Zeroes)),
+                "lwu" => Some((32, After::Zeroes)),
+                _ => None,
+            };
+            wide.extend(loaded.map(|(bits, after)| Wide::Make { to: d, how: How::Any, a: In::number(0), b: In::number(0), bits, after }));
+        }
         "D,o" => out.set(F + d),
         "t,q" => out.read(third(next)),
         "T,q" => out.read(F + third(next)),
         _ => return Err("an address nobody uses".into()),
     }
-    act(out, if let RelocTarget::Code(to) = r.target { Goes::Resume(to) } else { Goes::On })
+    act(out, if let RelocTarget::Code(to) = r.target { Goes::Resume(to) } else { Goes::On }, wide)
+}
+
+fn lowest_bit(code: &Code, at: u32) -> Option<Act> {
+    let of = |at: u32| word(code, at).ok().and_then(|(w, len)| Some((w, len, find(w).filter(|f| f.args.starts_with("d,s,t"))?.name)));
+    let (w, a, "sub") = of(at)? else { return None };
+    let (v, b, "and") = of(at + a)? else { return None };
+    let (minus, x, to) = (first(w), third(w), first(v));
+    let of_both = [second(v), third(v)];
+    if second(w) != ZERO || [ZERO, x].contains(&minus) || to == ZERO || !of_both.contains(&minus) || !of_both.contains(&x) {
+        return None;
+    }
+    let whole = |to, how, a, b| Wide::Make { to, how, a, b, bits: 64, after: After::Signs };
+    let mut out = Doing::default();
+    out.read(x);
+    out.set(minus);
+    out.set(to);
+    Some(Act { at, len: a + b, does: out.0, wide: vec![whole(minus, How::Minus, In::number(0), In::reg(x)), whole(to, How::Lowest, In::reg(x), In::number(0))], goes: Goes::On })
 }
 
 fn table_before(code: &Code, at: u32) -> Option<u32> {
@@ -408,6 +438,9 @@ impl Arch for Rv64 {
         if let Some(act) = pair(code, relocs, at)? {
             return Ok(act);
         }
+        if let Some(act) = lowest_bit(code, at) {
+            return Ok(act);
+        }
         let (w, len) = word(code, at)?;
         if w == 0 {
             return Ok(Act { at, len, does: vec![], wide: vec![], goes: Goes::End });
@@ -430,7 +463,7 @@ impl Arch for Rv64 {
                 out.read(s);
                 let goes = match table_before(code, at) {
                     _ if d != ZERO => Goes::Call(Callee::Unknown),
-                    Some(start) => Goes::Table(table(code, start)),
+                    Some(start) => Goes::Table(table(relocs, start)),
                     None => Goes::Leave(Callee::Unknown),
                 };
                 act(out.0, goes)

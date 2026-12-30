@@ -62,12 +62,16 @@ impl Bits {
         const TOPS: [u32; 5] = [63, 56, 48, 32, 0];
         const SAME: [u8; 5] = [7, 15, 31, 62, 63];
         let met = self.with(o);
-        if met == self {
-            return self;
+        if met == self || (self.zero | self.one) >> 63 == 0 && met.same == self.same {
+            return met;
         }
         let top = |old: u64, new: u64| {
-            let (before, now) = (old.leading_ones(), new.leading_ones());
-            if now == before { new } else { new & mask(64 - now) | !mask(64 - TOPS.into_iter().find(|t| *t <= now).unwrap()) }
+            let now = new.leading_ones();
+            if now == old.leading_ones() {
+                return new;
+            }
+            let kept = TOPS.into_iter().find(|t| *t <= now).unwrap();
+            new & mask(64 - now) | !mask(64 - kept)
         };
         let same = if met.same == self.same { met.same } else { SAME.into_iter().find(|s| *s >= met.same).unwrap() };
         Bits { zero: top(self.zero, met.zero), one: top(self.one, met.one), same, said: met.said }.settled()
@@ -148,6 +152,10 @@ impl Bits {
         let known = (self.one & m).checked_ilog2().map_or(0, |k| mask(k));
         if self.said & m & !known == m & !known { Bits::SMALL } else { Bits::NONE }
     }
+    fn lowest(self) -> Bits {
+        let above = if self.one == 0 { 0 } else { !mask(self.one.trailing_zeros() + 1) };
+        Bits { said: run(self.said), zero: self.zero | above, one: 0, same: 63 }.settled()
+    }
     fn from_the_bottom(self, bits: u32) -> Bits {
         let m = mask(bits);
         let one = self.one & m;
@@ -220,6 +228,7 @@ pub enum How {
     Field { at: u32, bits: u32, signed: bool, by: u32 },
     Top,
     Bottom,
+    Lowest,
     Count,
     TurnBits,
     TurnBytes,
@@ -277,6 +286,7 @@ pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) ->
         How::ByLeft => if amount(y, bits) { Bits { said: run(x.said), zero: mask(x.zero.trailing_ones()), one: 0, same: 63 }.settled() } else { Bits::NONE },
         How::Top => x.from_the_top(bits),
         How::Bottom => x.from_the_bottom(bits),
+        How::Lowest => x.lowest(),
         How::Count => if x.whole(bits) == Bits::ALL { Bits::SMALL } else { Bits::NONE },
         How::TurnBits => x.by_groups(|x| x.reverse_bits() >> (64 - bits)),
         How::TurnBytes => x.by_groups(|x| x.swap_bytes() >> (64 - bits)),

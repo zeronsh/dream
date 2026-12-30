@@ -58,6 +58,7 @@ pub enum Do {
     Short { to: Spot, from: Spot, bytes: u8, signed: u8 },
     Look { at: Cell, bytes: u8 },
     Fill { at: Cell, bytes: u8 },
+    FillLanes { at: Cell, bytes: u8, lane: u8, chosen_by: u8 },
     Clear { at: Cell, bytes: u8 },
 }
 

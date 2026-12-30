@@ -1,5 +1,5 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
-use crate::places::{Packed, Places};
+use crate::places::{At, Packed, Places};
 use crate::bits::{Bits, FLAGS_AT, In, Of, Wide, made, mask};
 use dream_base::{FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
@@ -12,7 +12,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Index, IndexMut};
 use std::rc::Rc;
 
-pub type Relocs = FxHashMap<u32, Reloc>;
+pub struct Relocs {
+    code: FxHashMap<u32, Reloc>,
+    data: FxHashMap<u32, Reloc>,
+    starts: FxHashSet<u32>,
+}
+impl Relocs {
+    fn of(code: &Code) -> Relocs {
+        let mut data = FxHashMap::default();
+        for r in &code.rodata_relocs {
+            data.entry(r.offset).or_insert(*r);
+        }
+        let start = |r: &Reloc| if let RelocTarget::Rodata(o) = r.target { Some((o as i64 + r.addend.max(0)) as u32) } else { None };
+        Relocs { code: code.relocs.iter().map(|r| (r.offset, *r)).collect(), data, starts: code.relocs.iter().filter_map(start).collect() }
+    }
+    pub fn get(&self, at: &u32) -> Option<&Reloc> {
+        self.code.get(at)
+    }
+}
 
 pub trait Arch {
     const COUNT: usize;
@@ -51,13 +68,12 @@ pub trait Arch {
     fn lost_in_system(os: Os) -> u128;
 }
 
-pub fn table(code: &Code, start: u32) -> Vec<u32> {
-    let is_start = |at: u32| code.relocs.iter().any(|r| matches!(r.target, RelocTarget::Rodata(o) if (o as i64 + r.addend.max(0)) as u32 == at));
+pub fn table(relocs: &Relocs, start: u32) -> Vec<u32> {
     let mut out = vec![];
     let mut at = start;
-    while let Some(r) = code.rodata_relocs.iter().find(|r| r.offset == at) {
+    while let Some(r) = relocs.data.get(&at) {
         let RelocTarget::Code(to) = r.target else { break };
-        if at != start && is_start(at) {
+        if at != start && relocs.starts.contains(&at) {
             break;
         }
         match r.kind {
@@ -138,16 +154,17 @@ impl Packed for Holds {
     }
 }
 impl Packed for Bits {
-    type As = Bits;
-    fn pack(self) -> Bits {
-        self
+    type As = [u64; 4];
+    fn pack(self) -> [u64; 4] {
+        [self.said, self.zero, self.one, self.same as u64]
     }
-    fn unpack(x: Bits) -> Bits {
-        x
+    fn unpack([said, zero, one, same]: [u64; 4]) -> Bits {
+        Bits { said, zero, one, same: same as u8 }
     }
 }
 
 const PER_TASK: usize = 16;
+const INWARDS: usize = 3;
 const NOBODY: u32 = u32::MAX;
 const CALLERS: u32 = 0;
 const RETURN: u8 = 125;
@@ -280,7 +297,7 @@ struct One<'a, A: Arch> {
     code: &'a Code,
     params: u128,
     unknown_callees: Vec<&'a Sig>,
-    places: Option<Vec<(i64, i64)>>,
+    places: Slots,
     never: FxHashSet<(u32, bool)>,
     put_away: std::cell::Cell<Option<(Cell, Holds)>>,
     acts: Rc<Acts>,
@@ -291,6 +308,20 @@ struct One<'a, A: Arch> {
     turns: Rc<FxHashMap<u32, u32>>,
     visits: usize,
     arch: std::marker::PhantomData<A>,
+}
+
+#[derive(Clone)]
+struct Slots {
+    above: i64,
+    known: Option<Rc<[(i64, i64)]>>,
+}
+impl Slots {
+    fn holds(&self, off: i64) -> bool {
+        self.known.as_ref().is_some_and(|p| p.iter().any(|(at, n)| (*at..at + n).contains(&off)))
+    }
+    fn is_open(&self, b: u32, off: i64) -> bool {
+        b != CALLERS || off >= self.above || self.known.is_none() || self.holds(off)
+    }
 }
 
 fn regs_of(places: &[Place]) -> u128 {
@@ -429,7 +460,7 @@ impl<'a, A: Arch> One<'a, A> {
             return unknown("it answers interrupts");
         }
         let body = w.m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref());
-        let relocs: Relocs = code.relocs.iter().map(|r| (r.offset, *r)).collect();
+        let relocs = Relocs::of(code);
         let mut acts = BTreeMap::new();
         let mut starts = BTreeSet::from([0]);
         let mut work = vec![0u32];
@@ -483,7 +514,7 @@ impl<'a, A: Arch> One<'a, A> {
         let (params, given) = A::args(decl.sig.conv, &decl.sig.params, if w.gives { &decl.given } else { &[] });
         let params = regs_of(&params);
         let room = if A::LINK.is_none() { 8 } else { 0 } + if decl.sig.conv == Conv::Chain { A::CHAIN_STACK } else { given } as i64;
-        let places = code.knows_slots.then(|| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect());
+        let places = Slots { above: if A::LINK.is_none() { 8 } else { 0 }, known: code.knows_slots.then(|| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect()) };
         Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, visits: 0, arch: std::marker::PhantomData })
     }
 
@@ -527,14 +558,26 @@ impl<'a, A: Arch> One<'a, A> {
         let mut back: Option<State> = None;
         let mut leaders: BTreeMap<u32, State> = BTreeMap::from([(first, s)]);
         let turns = self.turns.clone();
-        let mut work = BTreeSet::from([(0, first)]);
+        let (mut now, mut later) = (BTreeSet::from([(0, first)]), BTreeSet::new());
+        let (mut sweeps, mut outwards, mut done) = (0, false, BTreeSet::new());
         let acts = self.acts.clone();
-        let mut last = 0;
+        let slots = self.places.clone();
         let mut s = leaders[&first].clone();
         let mut taken = s.clone();
-        while let Some((turn, start)) = work.range((last, 0)..).next().or(work.first()).copied() {
-            work.remove(&(turn, start));
-            last = turn;
+        loop {
+            let Some((turn, start)) = (if outwards { now.pop_last() } else { now.pop_first() }) else {
+                if later.is_empty() {
+                    break;
+                }
+                std::mem::swap(&mut now, &mut later);
+                sweeps += 1;
+                outwards = sweeps > INWARDS && !outwards;
+                done.clear();
+                continue;
+            };
+            if outwards {
+                done.insert(start);
+            }
             s.clone_from(&leaders[&start]);
             self.visits += 1;
             let mut at = start;
@@ -547,12 +590,14 @@ impl<'a, A: Arch> One<'a, A> {
                         if a != b {
                             return wrong(format!("at {to:#x} the stack is {a:?} on one way and {b:?} on another"));
                         }
-                        if !o.meet(s) {
+                        if !o.meet(s, &slots) {
                             return Ok(());
                         }
                     }
                 }
-                work.insert((turns.get(&to).copied().unwrap_or(0), to));
+                let next = (turns.get(&to).copied().unwrap_or(0), to);
+                let is_over = if outwards { done.contains(&to) } else { next <= (turn, start) };
+                _ = if is_over { later.insert(next) } else { now.insert(next) };
                 Ok(())
             };
             loop {
@@ -580,14 +625,24 @@ impl<'a, A: Arch> One<'a, A> {
                     Goes::Either { to, when, only } => {
                         let (is_taken, goes_on) = when.map_or((true, true), |(r, c)| (self.may_be(&s, r, c), self.may_be(&s, r, !c)));
                         let known = only.and_then(|o| if let (Number(a), Number(b)) = (s.regs[o.a as usize], s.regs[o.b as usize]) { Some((o.is)(a, b)) } else { None });
-                        if let Some((r, c)) = *when {
-                            taken.clone_from(&s);
-                            taken.is_known(r, c);
-                            s.is_known(r, !c);
-                        }
                         let (is_taken, goes_on) = (is_taken && known != Some(false), goes_on && known != Some(true));
-                        if is_taken {
-                            reach(*to, if when.is_some() { &taken } else { &s })?;
+                        match *when {
+                            Some((r, c)) if is_taken && matches!(s.held_by(r), Tells(_)) => {
+                                taken.clone_from(&s);
+                                taken.is_known(r, c);
+                                reach(*to, &taken)?;
+                            }
+                            Some((r, c)) if is_taken => {
+                                let before = *s.held_by(r);
+                                s.is_known(r, c);
+                                reach(*to, &s)?;
+                                *s.held_by(r) = before;
+                            }
+                            None if is_taken => reach(*to, &s)?,
+                            _ => {}
+                        }
+                        if let Some((r, c)) = *when {
+                            s.is_known(r, !c);
                         }
                         if goes_on {
                             reach(next, &s)?;
@@ -668,7 +723,7 @@ impl<'a, A: Arch> One<'a, A> {
                             self.set(&mut s, A::STACK, Frame(b, off + 8))?;
                         }
                         match &mut back {
-                            Some(o) => _ = o.meet(&s),
+                            Some(o) => _ = o.meet(&s, &slots),
                             None => back = Some(s.clone()),
                         }
                         break;
@@ -744,11 +799,10 @@ impl<'a, A: Arch> One<'a, A> {
         if self.may_stray && !is_its_own { Bits { said: !0, ..found } } else { found }
     }
     fn is_in_a_slot(&self, off: i64) -> bool {
-        self.places.as_ref().is_some_and(|p| p.iter().any(|(at, n)| (*at..at + n).contains(&off)))
+        self.places.holds(off)
     }
     fn is_open(&self, b: u32, off: i64) -> bool {
-        let incoming = if A::LINK.is_none() { 8 } else { 0 };
-        b != CALLERS || off >= incoming || self.places.is_none() || self.is_in_a_slot(off)
+        self.places.is_open(b, off)
     }
     fn held(&self, s: &State, b: u32, at: i64, bytes: u8) -> Holds {
         let first = at.div_euclid(GRANULE) * GRANULE;
@@ -766,7 +820,8 @@ impl<'a, A: Arch> One<'a, A> {
             k += GRANULE;
         }
         if let Some(n) = all.iter().find(|h| matches!(h, Nothing(_))) {
-            return *n;
+            let goes_on_after_a_slot = b == CALLERS && bytes == 16 && self.is_in_a_slot(at - 16);
+            return if goes_on_after_a_slot { Something } else { *n };
         }
         match all[0] {
             h if at == first && bytes == 8 => h,
@@ -995,6 +1050,12 @@ impl<'a, A: Arch> One<'a, A> {
                     let bytes = s.lanes.bytes(bytes).unwrap_or(A::KEPT_OF_A_VECTOR);
                     if let Some((b, off)) = self.place(s, c) {
                         self.put(s, b, off, bytes, Something, Bits::ALL)?;
+                    }
+                }
+                Do::FillLanes { at: c, bytes, lane, chosen_by } => {
+                    let lanes = (64 - s.bits[chosen_by].zero.leading_ones() as u8).min(bytes / lane);
+                    if lanes > 0 {
+                        self.act(&Act { at, len: act.len, does: vec![Do::Fill { at: c, bytes: lanes * lane }], wide: vec![], goes: Goes::On }, s)?;
                     }
                 }
                 Do::Clear { at: c, bytes } => {
@@ -1358,7 +1419,7 @@ impl State {
             k += GRANULE;
         }
     }
-    fn meet(&mut self, o: &State) -> bool {
+    fn meet(&mut self, o: &State, slots: &Slots) -> bool {
         fn put<T: PartialEq>(old: &mut T, new: T) -> bool {
             let is_new = *old != new;
             if is_new {
@@ -1369,7 +1430,7 @@ impl State {
         let (flags, carry) = (both(self.flags, o.flags), both(self.carry, o.carry));
         let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry);
         for (a, b) in self.regs.iter_mut().zip(&o.regs) {
-            changed |= put(a, both(*a, *b));
+            changed |= a != b && put(a, both(*a, *b));
         }
         for (a, b) in self.bits.0.iter_mut().zip(&o.bits.0) {
             changed |= a != b && put(a, a.meet(*b));
@@ -1380,12 +1441,19 @@ impl State {
             _ => Lanes::Varies,
         };
         changed |= put(&mut self.lanes, lanes);
-        changed |= self.cells.meet(&o.cells, |a, b| Some(both(a?, b?)));
-        changed |= self.parts.meet(&o.parts, |a, b| Some(a.unwrap_or(Bits::ALL).meet(b.unwrap_or(Bits::ALL))).filter(|x| *x != Bits::ALL));
+        changed |= self.cells.meet(&o.cells, |_, a, b| Some(both(a?, b?)));
+        let is_read = |k: At| slots.is_open(k.0, k.1) || !matches!(self.cells.get(k), Some(Nothing(_)) | None);
+        changed |= self.parts.meet(&o.parts, |k, a, b| match (a, b) {
+            (Some(a), Some(b)) => Some(a.meet(b)).filter(|x| *x != Bits::ALL),
+            _ => a.or(b).map(|x| Bits::ALL.meet(x)).filter(|x| *x != Bits::ALL && is_read(k)),
+        });
         changed
     }
+    fn held_by(&mut self, r: u8) -> &mut Holds {
+        if r == CARRY { &mut self.carry } else { &mut self.regs[r as usize] }
+    }
     fn is_known(&mut self, r: u8, failed: bool) {
-        let told = if r == CARRY { self.carry } else { self.regs[r as usize] };
+        let told = *self.held_by(r);
         if let Tells(call) = told {
             let settled = |h: &mut Holds| match *h {
                 Of(c, err) if c == call => *h = if err == failed { Something } else { Nothing(call) },

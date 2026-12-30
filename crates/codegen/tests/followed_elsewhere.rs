@@ -60,11 +60,13 @@ fn passed(seed: u64, target: Target, cpu: &Cpu) -> Vectors {
 
 fn all_followed(target: Target, count: u64) {
     let first = setting("FUZZ_FIRST").unwrap_or(0);
-    let count = setting("FUZZ_COUNT").unwrap_or(count);
+    followed(target, (first..first + setting("FUZZ_COUNT").unwrap_or(count)).collect());
+}
+fn followed(target: Target, seeds: Vec<u64>) {
     let cpus: Vec<&Cpu> = Cpu::all(target.arch).collect();
     let all = Mutex::new((Told::default(), vec![]));
-    dream_base::par::par_map(count as usize, 1, |k| {
-        let seed = first + k as u64;
+    dream_base::par::par_map(seeds.len(), 1, |k| {
+        let seed = seeds[k];
         let mut m = program(seed);
         if !is_known_to(target, &m) {
             return;
@@ -87,6 +89,10 @@ fn all_followed(target: Target, count: u64) {
 }
 
 #[test]
+fn right_programs_for_riscv_that_once_were_called_wrong() {
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568]);
+}
+#[test]
 fn programs_for_riscv_are_followed() {
     all_followed(Target::RV64_LINUX, 4000);
 }
@@ -95,6 +101,7 @@ fn programs_for_arm_are_followed() {
     all_followed(Target::A64_LINUX, 4000);
 }
 
+const MISTAKES: usize = 6;
 type Damage<'a> = &'a (dyn Fn(&Code) -> Vec<Code> + Sync);
 
 fn found_of(target: Target, what: &str, at_least_of_1000: usize, damage: Damage) {
@@ -115,7 +122,7 @@ fn found_of(target: Target, what: &str, at_least_of_1000: usize, damage: Damage)
             return;
         }
         for (k, c) in code.iter().enumerate().filter_map(|(k, c)| Some((k, c.as_ref()?))) {
-            for wrong in damage(c).into_iter().take(6) {
+            for wrong in damage(c).into_iter().take(MISTAKES) {
                 let mut all = code.clone();
                 all[k] = Some(wrong);
                 let told = dream_follow::program(&m, &all, target, vectors, true);
@@ -155,7 +162,7 @@ fn instead(target: Target, other: &'static [u8], wanted: impl Fn(&str) -> bool +
             c.bytes[at as usize..end as usize].chunks_exact_mut(other.len()).for_each(|b| b.copy_from_slice(other));
             c
         };
-        places.into_iter().map(one).collect()
+        places.into_iter().take(MISTAKES).map(one).collect()
     }
 }
 
@@ -205,7 +212,7 @@ fn as_a_move(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(&C
             b.copy_from_slice(&if is_riscv { 0x13 | to << 7 | from << 15 } else { 0xaa00_03e0 | to | from << 16 }.to_le_bytes());
             c
         };
-        places.into_iter().map(one).collect()
+        places.into_iter().take(MISTAKES).map(one).collect()
     }
 }
 #[test]
@@ -229,7 +236,7 @@ fn cut_by_half(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(
             b.copy_from_slice(&if is_riscv { w ^ 0x1000 } else { w & !(1 << 30) & !(0xfff << 10) | (w >> 10 & 0xfff) << 11 }.to_le_bytes());
             c
         };
-        places.into_iter().map(one).collect()
+        places.into_iter().take(MISTAKES).map(one).collect()
     }
 }
 #[test]

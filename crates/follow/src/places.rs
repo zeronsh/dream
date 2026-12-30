@@ -69,39 +69,70 @@ impl<T: Packed> Places<T> {
             *x = v.pack();
         }
     }
-    pub fn meet(&mut self, o: &Places<T>, both: impl Fn(Option<T>, Option<T>) -> Option<T>) -> bool {
-        let both = |a: Option<T::As>, b: Option<T::As>| both(a.map(T::unpack), b.map(T::unpack)).map(T::pack);
-        if self.keys == o.keys {
-            let mut changed = false;
-            let mut gone = vec![];
-            for (i, (a, b)) in self.held.iter_mut().zip(&o.held).enumerate().filter(|x| x.1.0 != x.1.1) {
-                match both(Some(*a), Some(*b)) {
+    pub fn meet(&mut self, o: &Places<T>, both: impl Fn(At, Option<T>, Option<T>) -> Option<T>) -> bool {
+        let both = |k: u128, a: Option<T::As>, b: Option<T::As>| both(at(k), a.map(T::unpack), b.map(T::unpack)).map(T::pack);
+        const RUN: usize = 8;
+        let (mut changed, mut gone, mut new) = (false, vec![], vec![]);
+        let (mut i, mut j) = (0, 0);
+        while i < self.keys.len() || j < o.keys.len() {
+            let many = if self.keys[i..] == o.keys[j..] {
+                self.keys.len() - i
+            } else if self.keys[i..].first_chunk::<RUN>().is_some_and(|k| Some(k) == o.keys[j..].first_chunk()) {
+                RUN
+            } else {
+                (i < self.keys.len() && self.keys.get(i) == o.keys.get(j)) as usize
+            };
+            if many > 0 {
+                if self.held[i..i + many] != o.held[j..j + many] {
+                    for (n, (a, b)) in self.held[i..i + many].iter_mut().zip(&o.held[j..j + many]).enumerate().filter(|x| x.1.0 != x.1.1) {
+                        match both(self.keys[i + n], Some(*a), Some(*b)) {
+                            Some(met) => {
+                                changed |= met != *a;
+                                *a = met;
+                            }
+                            None => gone.push(i + n),
+                        }
+                    }
+                }
+                (i, j) = (i + many, j + many);
+            } else if let Some(k) = self.keys.get(i).filter(|k| o.keys.get(j).is_none_or(|l| *k < l)) {
+                match both(*k, Some(self.held[i]), None) {
                     Some(met) => {
-                        changed |= met != *a;
-                        *a = met;
+                        changed |= met != self.held[i];
+                        self.held[i] = met;
                     }
                     None => gone.push(i),
                 }
+                i += 1;
+            } else {
+                new.extend(both(o.keys[j], None, Some(o.held[j])).map(|v| (o.keys[j], v)));
+                j += 1;
             }
-            gone.iter().rev().for_each(|i| {
-                self.keys.remove(*i);
-                self.held.remove(*i);
-            });
-            return changed || !gone.is_empty();
         }
-        let mut met = Places::<T> { keys: Vec::with_capacity(self.keys.len()), held: Vec::with_capacity(self.keys.len()) };
-        let (mut i, mut j) = (0, 0);
-        while let Some(k) = [self.keys.get(i), o.keys.get(j)].into_iter().flatten().min().copied() {
-            let (is_here, is_there) = (self.keys.get(i) == Some(&k), o.keys.get(j) == Some(&k));
-            if let Some(v) = both(is_here.then(|| self.held[i]), is_there.then(|| o.held[j])) {
+        if !gone.is_empty() {
+            let mut stay = vec![true; self.keys.len()];
+            gone.iter().for_each(|i| stay[*i] = false);
+            let mut at = stay.iter();
+            self.keys.retain(|_| *at.next().unwrap());
+            let mut at = stay.iter();
+            self.held.retain(|_| *at.next().unwrap());
+        }
+        changed |= !gone.is_empty() || !new.is_empty();
+        if !new.is_empty() {
+            let mut met = Places::<T> { keys: Vec::with_capacity(self.keys.len() + new.len()), held: Vec::with_capacity(self.keys.len() + new.len()) };
+            let mut from = 0;
+            for (k, v) in new {
+                let to = from + self.keys[from..].partition_point(|x| *x < k);
+                met.keys.extend_from_slice(&self.keys[from..to]);
+                met.held.extend_from_slice(&self.held[from..to]);
                 met.keys.push(k);
                 met.held.push(v);
+                from = to;
             }
-            i += is_here as usize;
-            j += is_there as usize;
+            met.keys.extend_from_slice(&self.keys[from..]);
+            met.held.extend_from_slice(&self.held[from..]);
+            *self = met;
         }
-        let changed = met.keys != self.keys || met.held != self.held;
-        *self = met;
         changed
     }
 }

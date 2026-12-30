@@ -1,14 +1,16 @@
 #![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
-use common::{follow, varied_code};
+use common::{compile_all, fits, follow, varied_code};
 use dream_cpu::Cpu;
 use dream_follow::Told;
 use dream_interp::diff::{Campaign, means_the_same_here};
 use dream_ir::Module;
-use dream_obj::Code;
+use dream_ir::parse::parse_module;
+use dream_obj::{Arch, Code};
 use dream_x64::{Alu, Reg};
 use dream_x64::decode::{Arg, Op, decode};
+use std::fmt::Write;
 use std::sync::Mutex;
 
 type Test<'a> = &'a (dyn Fn(&Module, &[Option<Code>], &'static Cpu) + Sync);
@@ -92,6 +94,41 @@ fn tangled_programs() {
 #[test]
 fn native_programs() {
     all_followed(Campaign::native, 1000, [1, 4]);
+}
+
+#[test]
+fn right_programs_that_once_were_called_wrong() {
+    for (campaign, optimize) in [(Campaign::new(7410570, 1), true), (Campaign::native(7414485, 1), false)] {
+        let mut m = campaign.case(campaign.first).module;
+        if optimize {
+            _ = dream_opt::optimize(&mut m, &common::options());
+        }
+        Cpu::all(Arch::X64).filter(|c| fits(c, &m)).for_each(|c| _ = compile_all(&m, c, 0));
+    }
+}
+
+fn nested_loops(depth: usize) -> Module {
+    let mut t = format!("func @f(v0: i32) -> i32 export {{\nb0:\n  v1 = iconst.i32 0\n  v2 = iconst.i32 1\n  jump b1(v1, v0)\n");
+    for k in 0..depth {
+        let (v, x, b) = (10 * (k + 1), 10 * (k + 1), k + 1);
+        writeln!(t, "b{b}(v{v}: i32, v{}: i32):\n  v{} = cmp.ult v{v}, v0\n  br v{}, b{}, b{}", x + 1, x + 2, x + 2, 100 + b, 200 + b).unwrap();
+        let inner = if k + 1 < depth { format!("jump b{}(v1, v{})", b + 1, x + 3) } else { format!("jump b{}(v{})", 300 + b, x + 3) };
+        writeln!(t, "b{}:\n  v{} = xor v{}, v{v}\n  {inner}", 100 + b, x + 3, x + 1).unwrap();
+        writeln!(t, "b{}(v{}: i32):\n  v{} = add v{v}, v2\n  jump b{b}(v{}, v{})", 300 + b, x + 4, x + 5, x + 5, x + 4).unwrap();
+        writeln!(t, "b{}:\n  {}", 200 + b, if k == 0 { format!("ret v{}", x + 1) } else { format!("jump b{}(v{})", 300 + k, x + 1) }).unwrap();
+    }
+    parse_module(&(t + "}\n")).unwrap()
+}
+#[test]
+fn a_loop_within_loops_is_not_walked_again_for_each_loop_around_it() {
+    let visits = [12, 48].map(|depth| {
+        let m = nested_loops(depth);
+        let cpu = Cpu::named("x86-64-v3").unwrap();
+        let told = follow(&m, &compile_all(&m, cpu, 0), cpu, false);
+        println!("{depth} loops: {} visits of {} places", told.visits, told.places);
+        told.visits
+    });
+    assert!(visits[1] <= 5 * visits[0], "{visits:?}");
 }
 
 const NOP: u8 = 0x90;
