@@ -8,7 +8,7 @@ std.bytes 7
 std.c 14
 std.cells 9
 std.code 4
-std.collections 20
+std.collections 15
 std.context 8
 std.cores 169
 std.cpu 2

@@ -41,6 +41,7 @@ use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_m
 use dream_thir::reads::{Read, Reads, What, replay, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
+use infer::Guesses;
 use std::collections::BTreeMap;
 use shared::{Several, Summary};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -250,11 +251,24 @@ impl<'p> Prover<'p> {
     fn reason(&mut self, def: DefId) -> Proof {
         self.engine.begin_a_function();
         self.ops.folded.is_off = false;
-        let out = self.reason_once(def);
-        if !self.gives_up_folding(!out.diags.is_empty()) {
-            return out;
+        (self.engine.guesses, self.engine.can_guess_more) = (Guesses::Few, false);
+        let mut out = self.reason_once(def);
+        if self.gives_up_folding(!out.diags.is_empty()) {
+            self.ops.folded.is_off = true;
+            out = self.reason_anew(def);
         }
-        self.ops.folded.is_off = true;
+        if self.engine.can_guess_more && out.diags.iter().any(Diag::is_error) {
+            self.engine.guesses = Guesses::All;
+            self.engine.begin_a_function();
+            let with_all = self.reason_anew(def);
+            let errors = |p: &Proof| p.diags.iter().filter(|d| d.is_error()).count();
+            if errors(&with_all) < errors(&out) {
+                return with_all;
+            }
+        }
+        out
+    }
+    fn reason_anew(&mut self, def: DefId) -> Proof {
         self.engine.recall.be_careful();
         self.engine.judge.forget();
         let out = self.reason_once(def);

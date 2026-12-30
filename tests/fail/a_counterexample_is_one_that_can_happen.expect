@@ -1,0 +1,41 @@
+error[E0705]: cannot prove that this `decreases` on every iteration
+  --> tests/fail/a_counterexample_is_one_that_can_happen.dream:20:19
+   |
+20 |         decreases (word.len - i) * 2 + if is_parted { 1 } else { 0 }
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `2 * i + (if is_parted { 1 } else { 0 }) < (if is_parted { 1 } else { 0 }) + 2 * i`
+   = counterexample, as far as is known here: n = 1, i = 0, is_parted = true, before = 7, is_parted before = false, i before = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_counterexample_is_one_that_can_happen.dream:39:13
+   |
+39 |     ensures result >= n
+   |             ^^^^^^^^^^^
+40 | {
+   | - of the value returned here
+   = missing: `result >= n`
+   = counterexample, as far as is known here: result = 0, n = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/a_counterexample_is_one_that_can_happen.dream:73:9
+   |
+50 |     requires so
+   |              -- required here
+...
+73 |         need(v3 >= s || v6 >= s)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: n = 1000, m = 999, v6 = 1
+
+error[E0700]: cannot prove what `need` requires
+   --> tests/fail/a_counterexample_is_one_that_can_happen.dream:101:9
+    |
+ 50 |     requires so
+    |              -- required here
+...
+101 |         need(v1 >= s || v3 >= s)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+    = missing: `so`
+    = counterexample, as far as is known here: v1 = 9, v3 = 9, s = 10, j = 9
+
+4 errors; `dream explain E0705` tells more

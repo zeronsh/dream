@@ -780,3 +780,15 @@ fn a_trait_whose_objects_are_of_ever_larger_types_is_judged_in_time() {
 fn a_measure_with_an_if_is_proven_whatever_stands_beside_it() {
     part_of_a_table("measures_with_an_if", 60);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_loop_is_proven_however_many_variables_stand_beside_it() {
+    part_of_a_table("loops_with_more_variables", 40);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_proven_behind_a_loop_is_never_false() {
+    part_of_a_table("claims_behind_loops", 100_000);
+}

@@ -487,8 +487,10 @@ impl<'p> Walk<'_, 'p> {
         }
         let mut values: Vec<String> = vec![];
         let facts = if model.is_some() { [at.given.clone(), self.engine.facts_at(self.o, self.ground, self.node)].concat() } else { vec![] };
-        let no_example = model.as_ref().and_then(|m| self.engine.why_no_example(self.o, self.ground, self.node, m, goal, &facts));
-        if let Some(m) = model.as_ref().filter(|_| no_example.is_none()) {
+        let given = self.o.ar.and(&at.given);
+        let asked = self.o.ar.implies(given, goal);
+        let example = model.as_ref().map(|m| self.engine.example(self.o, self.ground, self.node, m, asked, &facts));
+        if let Some(Ok(m)) = &example {
             known.extend(at.each.iter().map(|e| (e.0, e.1.clone())));
             let shown = Shown::of(self.o, self.own);
             known.extend(shown.related(goal));
@@ -522,7 +524,7 @@ impl<'p> Walk<'_, 'p> {
         if let Some(call) = at.inside.last() {
             conditions += &format!(", which `{call}` asks for");
         }
-        self.found.push(Missing { span, text, conditions, values, never: goal == Arena::FALSE, gave_up: model.is_none(), no_example });
+        self.found.push(Missing { span, text, conditions, values, never: goal == Arena::FALSE, gave_up: model.is_none(), no_example: example.and_then(Result::err) });
     }
 }
 

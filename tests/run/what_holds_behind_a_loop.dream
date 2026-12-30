@@ -1,0 +1,146 @@
+fn need(so: bool)
+    requires so
+{}
+fn one_more_below(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        if a < n {
+            a += 1
+        }
+    }
+    need(a <= n)
+}
+
+fn leaves_at_the_limit(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        if a >= n {
+            break
+        }
+        a += 1
+    }
+    need(a <= n)
+}
+
+fn the_smaller_of_two(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        a = min(a + 1, n)
+    }
+    need(a <= n)
+}
+
+fn in_a_loop_in_a_loop(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        for j in 0..k {
+            if a < n {
+                a += 1
+            }
+        }
+        need(a <= n)
+    }
+}
+
+fn behind_two_loops(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        for j in 0..k {
+            if a < n {
+                a += 1
+            }
+        }
+    }
+    need(a <= n)
+}
+
+fn after_two_loops(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        if a < n {
+            a += 1
+        }
+    }
+    for j in 0..k {
+        if a < n {
+            a += 1
+        }
+    }
+    need(a <= n)
+}
+
+fn one_of_three(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..k {
+        a = if a == 3 {
+            n
+        } else {
+            m
+        }
+    }
+    need(a == 0 || a == n || a == m)
+}
+
+fn two_numbers(xs: [u8], k: usize, n: usize, m: usize) {
+    var (a, b) = (0usize, 0usize)
+    for i in 0..k {
+        if a < n {
+            a += 1
+        }
+        if b < m {
+            b += 1
+        }
+    }
+    need(a <= n && b <= m)
+}
+
+fn only_when_seen(xs: [u8], k: usize, n: usize, m: usize) {
+    var (a, seen) = (0usize, false)
+    for i in 0..xs.len {
+        if xs[i] == 7 {
+            (a, seen) = (i, true)
+        }
+    }
+    need(!seen || a < xs.len)
+}
+
+fn the_last_place(xs: [u8], k: usize, n: usize, m: usize) {
+    var a = 0usize
+    for i in 0..xs.len {
+        if xs[i] > 7 {
+            a = i
+        }
+    }
+    need(xs.len == 0 || a < xs.len)
+}
+
+fn never_smaller(n: usize, m: usize) -> usize
+    requires n < 1000 && 1 <= m && m < 1000
+    ensures result >= n
+{
+    var i = n
+    for k in 0..5 {
+        i = i | m
+    }
+    i
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1u8, 7, 9, 3, 7]
+    for k in 0..6 {
+        one_more_below(xs, k, 3, 5)
+        leaves_at_the_limit(xs, k, 3, 5)
+        the_smaller_of_two(xs, k, 3, 5)
+        in_a_loop_in_a_loop(xs, k, 3, 5)
+        behind_two_loops(xs, k, 3, 5)
+        after_two_loops(xs, k, 3, 5)
+        one_of_three(xs, k, 3, 5)
+        two_numbers(xs, k, 3, 5)
+        only_when_seen(xs, k, 3, 5)
+        the_last_place(xs, k, 3, 5)
+    }
+    Out.println("{never_smaller(9, 6)}")
+    Out.println("all of it holds")
+}

@@ -1,0 +1,89 @@
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:11:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+11 |     need(a <= n)
+   |     ^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 0, a = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:22:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+22 |     need(a <= n)
+   |     ^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 0, a = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:33:9
+   |
+ 2 |     requires so
+   |              -- required here
+...
+33 |         need(a <= n)
+   |         ^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 0, a = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:48:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+48 |     need(a <= n)
+   |     ^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 0, a = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:60:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+60 |     need(a == 0 || a == n || a == m)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 2, m = 2, a = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:74:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+74 |     need(a <= n && b <= m)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, n = 0, m = 0, a = 0, b = 1
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:84:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+84 |     need(!seen || a < xs.len)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, xs.len = 0, a = 0, seen = true
+
+error[E0700]: cannot prove what `need` requires
+  --> tests/fail/what_does_not_hold_behind_a_loop.dream:94:5
+   |
+ 2 |     requires so
+   |              -- required here
+...
+94 |     need(a < xs.len)
+   |     ^^^^^^^^^^^^^^^^
+   = missing: `so`
+   = counterexample, as far as is known here: so = false, xs.len = 0, a = 0
+
+8 errors; `dream explain E0700` tells more

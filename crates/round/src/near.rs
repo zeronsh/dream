@@ -121,7 +121,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["a_value_is_there_wherever_it_came_from_and_went"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 25.0 },
     Check { program: "dream.budget", tests: &["a_question_to_every_implementation_is_asked_once"], of: Below(&["crates/borrow/", "crates/sema/", "crates/thir/"]), work: 12.0 },
     Check { program: "dream.growth", tests: &["constants_that_rest_on_the_same_one_of_every_part"], of: Below(&["crates/borrow/", "crates/sema/", "crates/thir/"]), work: 3.0 },
-    Check { program: "dream.generated", tests: &["a_measure_with_an_if_is_proven_whatever_stands_beside_it"], of: Below(&["crates/prove/"]), work: 15.0 },
+    Check { program: "dream.generated", tests: &["a_measure_with_an_if_is_proven_whatever_stands_beside_it", "a_loop_is_proven_however_many_variables_stand_beside_it", "what_is_proven_behind_a_loop_is_never_false"], of: Below(&["crates/prove/"]), work: 15.0 },
     Check { program: "dream.generated", tests: &["what_is_filled_shows_only_what_lives_as_long"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["what_a_closure_gives_is_there_when_it_is_read"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/"]), work: 20.0 },
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },

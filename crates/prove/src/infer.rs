@@ -4,10 +4,10 @@ use crate::term::{Arena, INF, Lin, NEG_INF, Op, Sort, T, gcd};
 use dream_base::{FxHashMap, FxHashSet};
 
 const MOST_PLACES: usize = 16;
-const CANDIDATES: usize = 48;
+const MOST_GOALS_WANTED: usize = 64;
+const MOST_GOALS_LOOKED_AT: usize = 512;
 const ENTRY_FACTS: usize = 24;
 const PATHS: usize = 12;
-const PAIRED: usize = 5;
 
 type Range = (i128, i128);
 
@@ -283,18 +283,89 @@ fn places(ar: &Arena, t: T, out: &mut dyn FnMut(T)) {
 pub fn wanted_places(ar: &Arena, loops: &mut [Loop], goals: impl Iterator<Item = T>) {
     for goal in goals {
         places(ar, goal, &mut |c| {
-            for l in loops.iter_mut().filter(|l| l.wanted.len() < MOST_PLACES && !l.wanted.contains(&c)) {
-                let mut named = false;
-                syms(ar, c, &mut |s| named |= l.heads.contains(&s));
-                if named {
-                    l.wanted.push(c);
-                }
-            }
+            loops.iter_mut().for_each(|l| _ = want(ar, l, c));
         });
     }
 }
+pub fn wanted_goals(ar: &mut Arena, loops: &mut [Loop], goals: impl Iterator<Item = T>) {
+    let mut open: Vec<(T, std::ops::Range<usize>)> = vec![];
+    for goal in goals {
+        parts_of(ar, goal, &mut |c| open.push((c, 0..loops.len())));
+    }
+    let (mut at, mut left) = (0, MOST_GOALS_WANTED);
+    while let Some((c, among)) = open.get(at).cloned() {
+        at += 1;
+        if let Some(t) = either(ar, c) {
+            for side in [1, 2] {
+                if open.len() >= MOST_GOALS_LOOKED_AT {
+                    break;
+                }
+                let one = ar.replace(c, &[(t, ar.arg(t, side))]);
+                parts_of(ar, one, &mut |c| open.push((c, among.clone())));
+            }
+            continue;
+        }
+        for i in among.rev() {
+            if left == 0 || !want(ar, &mut loops[i], c) {
+                continue;
+            }
+            left -= 1;
+            let l = &loops[i];
+            let entry = pairs(&l.heads, &l.entry);
+            open.push((ar.replace(c, &entry), 0..i));
+            for (_, next) in &l.backs {
+                let next = pairs(&l.heads, next);
+                open.push((ar.replace(c, &next), i + 1..l.inner as usize));
+            }
+        }
+    }
+}
+fn either(ar: &Arena, c: T) -> Option<T> {
+    let (mut stack, mut seen) = (vec![c], FxHashSet::default());
+    while let Some(t) = stack.pop() {
+        if ar.op(t) == Op::Ite {
+            return Some(t);
+        }
+        if seen.insert(t) && ar.node(t).free == 0 {
+            stack.extend_from_slice(ar.args(t));
+        }
+    }
+    None
+}
+fn parts_of(ar: &Arena, t: T, out: &mut dyn FnMut(T)) {
+    match ar.op(t) {
+        Op::And => ar.args(t).iter().for_each(|a| parts_of(ar, *a, out)),
+        _ => out(t),
+    }
+}
+fn want(ar: &Arena, l: &mut Loop, c: T) -> bool {
+    if l.wanted.len() >= MOST_PLACES || l.wanted.contains(&c) {
+        return false;
+    }
+    let mut named = false;
+    syms(ar, c, &mut |s| named |= l.heads.contains(&s));
+    if named {
+        l.wanted.push(c);
+    }
+    named
+}
 
-pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T>, FxHashSet<T>) {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Guesses {
+    #[default]
+    Few,
+    All,
+}
+impl Guesses {
+    fn most(self) -> usize {
+        if self == Guesses::All { 480 } else { 48 }
+    }
+    fn paired(self) -> usize {
+        if self == Guesses::All { 12 } else { 5 }
+    }
+}
+
+pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize, guesses: Guesses) -> (Vec<T>, FxHashSet<T>) {
     let ar = &mut o.ar;
     let l = &loops[at];
     let inner = &loops[at + 1..l.inner as usize];
@@ -314,7 +385,8 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
         }
     }
     for h in &l.wanted {
-        places(ar, *h, &mut |c| {
+        let whole = if guesses == Guesses::All { parts_of } else { places };
+        whole(ar, *h, &mut |c| {
             if wanted.insert(c) {
                 out.push(c);
             }
@@ -343,7 +415,7 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
         }
     }
     let mut guessed: FxHashMap<T, usize> = FxHashMap::default();
-    for i in 0..l.leaves.len().min(PAIRED) {
+    for i in 0..l.leaves.len().min(guesses.paired()) {
         for j in 0..i {
             let (d, e) = (ar.sub(l.leaves[i], l.leaves[j]), ar.sub(first[i], first[j]));
             let pair = [ar.le(d, e), ar.le(e, d), ar.le(l.leaves[i], l.leaves[j]), ar.le(l.leaves[j], l.leaves[i])];
@@ -388,7 +460,7 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     });
     let mut unique = FxHashSet::default();
     out.retain(|c| unique.insert(*c));
-    let most = CANDIDATES.max(l.whole.len());
+    let most = guesses.most().max(l.whole.len());
     let mut over = out.len().saturating_sub(most);
     guessed.retain(|c, _| !seen.contains(c) && !wanted.contains(c));
     out.reverse();

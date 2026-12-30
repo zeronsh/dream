@@ -1,7 +1,7 @@
 use crate::course::Course;
 use crate::ctx::*;
 use crate::exec::{Believed, bit};
-use crate::infer::{candidates, pairs, wanted_places};
+use crate::infer::{Guesses, candidates, pairs, wanted_goals, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
@@ -72,6 +72,8 @@ pub struct Engine {
     pub testable: FxHashSet<ExprId>,
     alive: Vec<ExprId>,
     settles: usize,
+    pub guesses: Guesses,
+    pub can_guess_more: bool,
     helped: Option<Limits>,
     hasty: bool,
     claimed: Vec<(u32, T, Rc<[T]>)>,
@@ -146,8 +148,8 @@ const SOLVER_CHECKS: u32 = 48;
 const MORE_FOR_MASKS: u64 = 10;
 const MOST_CASES: u32 = 5;
 const NO_EXAMPLE: &str = "no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step";
-const NEVER_REACHED: &str = "no counterexample is known: a loop before this place never leaves the values that the proof search ended with, so it may be true: say in an `invariant` of that loop what stays true in it, for example `from <= i` with `let from = i` before it";
 const MOST_GUESSES_ASKED: u32 = 8;
+const MOST_EXAMPLES: usize = 5;
 const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
 const LITTLE: usize = 120;
@@ -181,7 +183,13 @@ impl Engine {
         let first_run = self.recall.first_run();
         self.along = Along { is_noting: first_run.as_ref().is_some_and(|r| !r.0), is_led: first_run.as_ref().is_some_and(|r| r.0), course: first_run.map_or_else(Course::default, |r| r.1), ..Along::default() };
         let open = self.first_pass(o, tree, loops, obligations, facts);
-        wanted_places(&o.ar, loops, open.iter().map(|i| obligations[*i].goal));
+        if self.guesses == Guesses::All {
+            let owed = open.iter().map(|i| &obligations[*i]).filter(|o| self.must_hold(o.why));
+            wanted_goals(&mut o.ar, loops, owed.map(|o| o.goal));
+        } else {
+            wanted_places(&o.ar, loops, open.iter().map(|i| obligations[*i].goal));
+        }
+        self.can_guess_more |= !loops.is_empty();
         let matter = self.until_one_fails.take();
         for i in open {
             let ob = &obligations[i];
@@ -577,7 +585,7 @@ impl Engine {
             Some(p) => p,
             None if led.as_ref().is_some_and(Vec::is_empty) => Default::default(),
             None => {
-                let (mut all, wanted) = candidates(o, tree, loops, l);
+                let (mut all, wanted) = candidates(o, tree, loops, l, self.guesses);
                 match &led {
                     Some(kept) if kept.len() == all.len() => {
                         let mut kept = kept.iter();
@@ -929,33 +937,46 @@ impl Engine {
         }
         first
     }
-    pub fn why_no_example(&mut self, o: &mut Ops, g: &mut Ground, node: u32, model: &Model, goal: T, facts: &[T]) -> Option<&'static str> {
-        if !World::new(&o.ar, model).allows(goal, facts) {
-            return Some(NO_EXAMPLE);
+    pub fn example(&mut self, o: &mut Ops, g: &mut Ground, node: u32, found: &Model, goal: T, facts: &[T]) -> Result<Model, &'static str> {
+        let (mut model, mut always) = (found.clone(), vec![]);
+        loop {
+            if !World::new(&o.ar, &model).allows(goal, facts) {
+                return Err(NO_EXAMPLE);
+            }
+            let Some(claim) = self.what_rules_it_out(o, g, node, &model) else { return Ok(model) };
+            always.push(claim);
+            if always.len() == MOST_EXAMPLES {
+                return Err(NO_EXAMPLE);
+            }
+            let given = o.ar.and(&always);
+            let then = o.ar.implies(given, goal);
+            match self.decide(o, g, node, then) {
+                Verdict::Unknown(m) => model = *m,
+                _ => return Err(NO_EXAMPLE),
+            }
         }
-        self.is_ruled_out(o, g, node, model).then_some(NEVER_REACHED)
     }
-    fn is_ruled_out(&mut self, o: &mut Ops, g: &mut Ground, node: u32, model: &Model) -> bool {
+    fn what_rules_it_out(&mut self, o: &mut Ops, g: &mut Ground, node: u32, model: &Model) -> Option<T> {
         let (mut at, mut left) = (node, MOST_GUESSES_ASKED);
         while at != ROOT {
             let (kind, before) = (g.tree.nodes[at as usize].kind, g.tree.nodes[at as usize].prev);
             if let NodeKind::Head(l) = kind {
                 let l = l as usize;
-                for c in candidates(o, &g.tree, &g.loops, l).0 {
+                for c in candidates(o, &g.tree, &g.loops, l, self.guesses).0 {
                     if left == 0 {
-                        return false;
+                        return None;
                     }
                     if World::new(&o.ar, model).truth(c) == Some(false) {
                         left -= 1;
                         if self.is_always_so(o, g, l, c) {
-                            return true;
+                            return Some(c);
                         }
                     }
                 }
             }
             at = before;
         }
-        false
+        None
     }
     fn is_always_so(&mut self, o: &mut Ops, g: &mut Ground, l: usize, claim: T) -> bool {
         let Loop { before, heads, entry, backs, .. } = &g.loops[l];

@@ -489,11 +489,14 @@ fn in_general<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, mut
                     chosen.push(t);
                 }
             }
-            let values = example(&n, m, &chosen);
-            if let Some(why) = engine.why_no_example(n.o, ground, f.obligation.node, m, f.part, &[]) {
-                d = d.note(why);
-            } else if !values.is_empty() {
-                d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
+            match engine.example(n.o, ground, f.obligation.node, m, f.part, &[]) {
+                Err(why) => d = d.note(why),
+                Ok(m) => {
+                    let values = example(&n, &m, &chosen);
+                    if !values.is_empty() {
+                        d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
+                    }
+                }
             }
         }
         None => d = d.note(GAVE_UP),
