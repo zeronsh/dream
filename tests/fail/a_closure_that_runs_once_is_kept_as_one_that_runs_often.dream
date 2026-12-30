@@ -1,0 +1,97 @@
+use std.collections.Deque
+
+struct Has { all: Vec<u64>, n: u64 }
+
+struct Any<T> { v: T }
+
+trait Takes<T> {
+    fn takes(mut self, move x: T)
+        needs Alloc
+}
+
+impl<T> Takes<T> for Vec<T> {
+    fn takes(mut self, move x: T)
+        needs Alloc
+    {
+        self.push(move x)
+    }
+}
+
+fn put<T>(mut l: Vec<T>, move x: T)
+    needs Alloc
+{
+    l.push(move x)
+}
+
+fn put_through<T>(mut l: Vec<T>, move x: T)
+    needs Alloc
+{
+    put(mut l, move x)
+}
+
+fn same<T>(move x: T) -> T { x }
+
+fn run_once<T>(move f: once fn() -> T) -> T { f() }
+
+fn owned() -> Vec<u64>
+    needs Alloc
+{
+    [6u64, 7].to_vec()
+}
+
+fn jobs(names: [str]) -> usize
+    needs Alloc
+{
+    var jobs: Vec<move fn() -> String> = []
+    for n in names {
+        let name = n.to_string()
+        jobs.push(move || name)
+    }
+    var out: Vec<String> = []
+    for f in move jobs { out.push(f()) }
+    out.len
+}
+
+fn other_ways() -> usize
+    needs Alloc
+{
+    var l: Vec<move fn() -> Vec<u64>> = []
+    let (a, b, c, d, e) = (owned(), owned(), owned(), owned(), owned())
+    l.insert(0, move || a)
+    put(mut l, move || b)
+    put_through(mut l, move || c)
+    l.takes(move || d)
+    let f: move fn() -> Vec<u64> = same(move || e)
+    l.push(move f)
+    let g = owned()
+    let boxed: Box<move fn() -> Vec<u64>> = Box.new(move || g)
+    let h = Has { all: owned(), n: 1 }
+    var q: Deque<move fn() -> Vec<u64>> = Deque.new()
+    q.push_back(move || h.all)
+    let i = owned()
+    var m: Map<u8, move fn() -> usize> = Map.new()
+    m.insert(1, move || {
+        let k = same(move i)
+        k.len
+    })
+    l.len
+}
+
+fn right_ones() -> usize
+    needs Alloc
+{
+    var l: Vec<move fn() -> Vec<u64>> = []
+    let (a, b, c, d) = (owned(), owned(), owned(), owned())
+    l.push(move || a.clone())
+    l.push(move || b.to_vec())
+    let once = same(move || c)
+    let other = run_once(move || d)
+    once().len + other.len + l.len
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let n = jobs(["a", "b"]) + other_ways() + right_ones();
+    Out.println("{n}")
+}

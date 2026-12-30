@@ -1391,6 +1391,13 @@ impl<'a> Checker<'a> {
     pub fn report_single_use(&mut self, e: ExprId) {
         self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note(ONLY_ONCE));
     }
+    pub fn report_single_use_of_a_kept(&mut self, e: ExprId) {
+        let b = self.b;
+        let taken = self.closure_in(e).and_then(|(c, _)| b.closures[c].captures.iter().find(|q| !q.ghost && q.mode == Mode::Move));
+        let name = taken.map_or("it".into(), |q| b.locals[q.local].name.to_string());
+        let note = format!("whoever gets it may run it any number of times: use a copy in it, `{name}.clone()`, or call a function here that takes a `once fn`");
+        self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note(note));
+    }
     pub fn report_kept_change(&mut self, l: LocalId, span: Span) {
         let name = self.b.locals[l].name;
         let d = Diag::error("E0517", span, format!("a `move` closure cannot change `{name}`, which it captured"));
