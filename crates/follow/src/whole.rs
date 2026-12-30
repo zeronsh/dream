@@ -306,6 +306,7 @@ struct One<'a, A: Arch> {
     may_stray: bool,
     rooms: RefCell<FxHashMap<u32, i64>>,
     turns: Rc<FxHashMap<u32, u32>>,
+    joins: Rc<FxHashSet<u32>>,
     visits: usize,
     arch: std::marker::PhantomData<A>,
 }
@@ -357,8 +358,9 @@ pub fn follow<A: Arch>(w: &Whole, id: FuncId, work: &mut (usize, usize)) -> Resu
     })
 }
 
-fn turns<A: Arch>(code: &Code, acts: &BTreeMap<u32, Act>, starts: &BTreeSet<u32>) -> FxHashMap<u32, u32> {
-    let goes_on = |start: u32| {
+fn turns<A: Arch>(code: &Code, acts: &BTreeMap<u32, Act>, starts: &BTreeSet<u32>) -> (FxHashMap<u32, u32>, FxHashSet<u32>) {
+    let (mut reached, mut joins) = (FxHashSet::default(), FxHashSet::default());
+    let mut goes_on = |start: u32| {
         let mut all = vec![];
         let mut at = start;
         while let Some(a) = acts.get(&at) {
@@ -382,6 +384,7 @@ fn turns<A: Arch>(code: &Code, acts: &BTreeMap<u32, Act>, starts: &BTreeSet<u32>
                 break;
             }
         }
+        joins.extend(all.iter().copied().filter(|to| !reached.insert(*to)));
         all
     };
     let mut done = FxHashMap::default();
@@ -407,7 +410,7 @@ fn turns<A: Arch>(code: &Code, acts: &BTreeMap<u32, Act>, starts: &BTreeSet<u32>
             }
         }
     }
-    done
+    (done, joins)
 }
 fn may_leave_a_slot(m: &Module, id: FuncId, code: &Code) -> bool {
     let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return code.slots.iter().any(|s| s.is_some()) };
@@ -499,7 +502,8 @@ impl<'a, A: Arch> One<'a, A> {
                 _ => {}
             }
         }
-        let turns = Rc::new(turns::<A>(code, &acts, &starts));
+        let (turns, joins) = turns::<A>(code, &acts, &starts);
+        let (turns, joins) = (Rc::new(turns), Rc::new(joins));
         let acts = Rc::new(Acts::new(code.bytes.len(), acts));
         let mut unknown_callees = vec![];
         if let Some(f) = body {
@@ -515,7 +519,7 @@ impl<'a, A: Arch> One<'a, A> {
         let params = regs_of(&params);
         let room = if A::LINK.is_none() { 8 } else { 0 } + if decl.sig.conv == Conv::Chain { A::CHAIN_STACK } else { given } as i64;
         let places = Slots { above: if A::LINK.is_none() { 8 } else { 0 }, known: code.knows_slots.then(|| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect()) };
-        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, visits: 0, arch: std::marker::PhantomData })
+        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, joins, visits: 0, arch: std::marker::PhantomData })
     }
 
     fn begin(&self) -> State {
@@ -558,6 +562,9 @@ impl<'a, A: Arch> One<'a, A> {
         let mut back: Option<State> = None;
         let mut leaders: BTreeMap<u32, State> = BTreeMap::from([(first, s)]);
         let turns = self.turns.clone();
+        let joins = self.joins.clone();
+        let is_join = |at: u32, to: u32| to <= at || to == first || joins.contains(&to);
+        let (mut straight, mut spare): (Vec<(u32, State)>, Vec<State>) = (vec![], vec![]);
         let (mut now, mut later) = (BTreeSet::from([(0, first)]), BTreeSet::new());
         let (mut sweeps, mut outwards, mut done) = (0, false, BTreeSet::new());
         let acts = self.acts.clone();
@@ -601,144 +608,171 @@ impl<'a, A: Arch> One<'a, A> {
                 Ok(())
             };
             loop {
-                if self.w.asked == Some((self.id, at)) {
-                    return wrong(REACHED.into());
-                }
-                let act = acts.get(at).unwrap();
-                let within = |e: Stop| if let Stop::Wrong(e) = e { Stop::Wrong(format!("{at:#x} [{}]: {e}", self.code.bytes[at as usize..act.end() as usize].iter().map(|b| format!("{b:02x}")).collect::<String>())) } else { e };
-                self.act(act, &mut s).map_err(within)?;
-                let next = act.end();
-                match &act.goes {
-                    Goes::On => {}
-                    Goes::To(to) => {
-                        reach(*to, &s)?;
-                        break;
+                loop {
+                    if self.w.asked == Some((self.id, at)) {
+                        return wrong(REACHED.into());
                     }
-                    Goes::Grows { until } => {
-                        let end = s.regs[*until as usize];
-                        let (Frame(a, _), Frame(b, _)) = (end, s.regs[A::STACK as usize]) else { return unknown("a loop that moves the stack") };
-                        if a != b {
-                            return wrong(format!("{at:#x}: the stack grows until it is another one"));
-                        }
-                        self.set(&mut s, A::STACK, end)?;
-                    }
-                    Goes::Either { to, when, only } => {
-                        let (is_taken, goes_on) = when.map_or((true, true), |(r, c)| (self.may_be(&s, r, c), self.may_be(&s, r, !c)));
-                        let known = only.and_then(|o| if let (Number(a), Number(b)) = (s.regs[o.a as usize], s.regs[o.b as usize]) { Some((o.is)(a, b)) } else { None });
-                        let (is_taken, goes_on) = (is_taken && known != Some(false), goes_on && known != Some(true));
-                        match *when {
-                            Some((r, c)) if is_taken && matches!(s.held_by(r), Tells(_)) => {
-                                taken.clone_from(&s);
-                                taken.is_known(r, c);
-                                reach(*to, &taken)?;
-                            }
-                            Some((r, c)) if is_taken => {
-                                let before = *s.held_by(r);
-                                s.is_known(r, c);
+                    let act = acts.get(at).unwrap();
+                    let within = |e: Stop| if let Stop::Wrong(e) = e { Stop::Wrong(format!("{at:#x} [{}]: {e}", self.code.bytes[at as usize..act.end() as usize].iter().map(|b| format!("{b:02x}")).collect::<String>())) } else { e };
+                    self.act(act, &mut s).map_err(within)?;
+                    let next = act.end();
+                    match &act.goes {
+                        Goes::On => {}
+                        Goes::To(to) => {
+                            if is_join(at, *to) {
                                 reach(*to, &s)?;
-                                *s.held_by(r) = before;
+                                break;
                             }
-                            None if is_taken => reach(*to, &s)?,
-                            _ => {}
+                            self.visits += 1;
+                            at = *to;
+                            continue;
                         }
-                        if let Some((r, c)) = *when {
-                            s.is_known(r, !c);
+                        Goes::Grows { until } => {
+                            let end = s.regs[*until as usize];
+                            let (Frame(a, _), Frame(b, _)) = (end, s.regs[A::STACK as usize]) else { return unknown("a loop that moves the stack") };
+                            if a != b {
+                                return wrong(format!("{at:#x}: the stack grows until it is another one"));
+                            }
+                            self.set(&mut s, A::STACK, end)?;
                         }
-                        if goes_on {
-                            reach(next, &s)?;
-                        }
-                        break;
-                    }
-                    Goes::Table(all) => {
-                        if all.is_empty() {
-                            return wrong(format!("{at:#x}: a table without places"));
-                        }
-                        all.iter().try_for_each(|to| reach(*to, &s))?;
-                        break;
-                    }
-                    Goes::Through(r) => {
-                        match s.regs[*r as usize] {
-                            InTable(t) => A::table_at(self.code, t).iter().try_for_each(|to| reach(*to, &s))?,
-                            h => {
-                                self.look(*r, h).map_err(within)?;
-                                if matches!(s.regs[A::STACK as usize], Frame(CALLERS, _)) {
-                                    self.leaves(Callee::Unknown, &s).map_err(within)?;
+                        Goes::Either { to, when, only } => {
+                            let (is_taken, goes_on) = when.map_or((true, true), |(r, c)| (self.may_be(&s, r, c), self.may_be(&s, r, !c)));
+                            let known = only.and_then(|o| if let (Number(a), Number(b)) = (s.regs[o.a as usize], s.regs[o.b as usize]) { Some((o.is)(a, b)) } else { None });
+                            let mut go = |to: u32, s: &State| -> Res<()> {
+                                if is_join(at, to) {
+                                    return reach(to, s);
                                 }
+                                let mut kept = spare.pop().unwrap_or_else(|| s.clone());
+                                kept.clone_from(s);
+                                straight.push((to, kept));
+                                Ok(())
+                            };
+                            let (is_taken, goes_on) = (is_taken && known != Some(false), goes_on && known != Some(true));
+                            match *when {
+                                Some((r, c)) if is_taken && matches!(s.held_by(r), Tells(_)) => {
+                                    taken.clone_from(&s);
+                                    taken.is_known(r, c);
+                                    go(*to, &taken)?;
+                                }
+                                Some((r, c)) if is_taken => {
+                                    let before = *s.held_by(r);
+                                    s.is_known(r, c);
+                                    go(*to, &s)?;
+                                    *s.held_by(r) = before;
+                                }
+                                None if is_taken => go(*to, &s)?,
+                                _ => {}
                             }
+                            if let Some((r, c)) = *when {
+                                s.is_known(r, !c);
+                            }
+                            if !goes_on {
+                                break;
+                            }
+                            if is_join(at, next) {
+                                reach(next, &s)?;
+                                break;
+                            }
+                            self.visits += 1;
                         }
-                        break;
-                    }
-                    Goes::Resume(to) => {
-                        let mut t = s.clone();
-                        let stays = A::GIVEN | A::KEPT_BY_A_SWITCH | 1 << A::STACK;
-                        t.regs.iter_mut().enumerate().filter(|r| stays >> r.0 & 1 == 0).for_each(|r| *r.1 = Nothing(at));
-                        (t.flags, t.carry, t.lanes) = (Nothing(at), Nothing(at), Lanes::Unsaid(at));
-                        let Frame(b, off) = t.regs[A::STACK as usize] else { return unknown("a switch from a stack nobody knows") };
-                        self.set(&mut t, A::STACK, Frame(b, off + A::RESUMES_ABOVE))?;
-                        reach(*to, &t)?;
-                    }
-                    Goes::Call(Callee::Here(to)) if *to != 0 => match self.helps(at, next, *to, s.clone())? {
-                        Some(after) => s = after,
-                        None => break,
-                    },
-                    Goes::Call(c) => {
-                        if !self.call(at, *c, &mut s).map_err(within)? {
+                        Goes::Table(all) => {
+                            if all.is_empty() {
+                                return wrong(format!("{at:#x}: a table without places"));
+                            }
+                            all.iter().try_for_each(|to| reach(*to, &s))?;
                             break;
                         }
-                    }
-                    Goes::Leave(c) => {
-                        if matches!(s.regs[A::STACK as usize], Frame(CALLERS, _)) {
-                            self.leaves(*c, &s).map_err(within)?;
-                        } else if *c != Callee::Unknown {
-                            return wrong(format!("{at:#x}: leaves with a stack of its own"));
+                        Goes::Through(r) => {
+                            match s.regs[*r as usize] {
+                                InTable(t) => A::table_at(self.code, t).iter().try_for_each(|to| reach(*to, &s))?,
+                                h => {
+                                    self.look(*r, h).map_err(within)?;
+                                    if matches!(s.regs[A::STACK as usize], Frame(CALLERS, _)) {
+                                        self.leaves(Callee::Unknown, &s).map_err(within)?;
+                                    }
+                                }
+                            }
+                            break;
                         }
-                        break;
-                    }
-                    Goes::LeaveIf { to, when } => {
-                        let mut taken = s.clone();
-                        if let Some((r, c)) = *when {
-                            taken.is_known(r, c);
-                            s.is_known(r, !c);
+                        Goes::Resume(to) => {
+                            let mut t = s.clone();
+                            let stays = A::GIVEN | A::KEPT_BY_A_SWITCH | 1 << A::STACK;
+                            t.regs.iter_mut().enumerate().filter(|r| stays >> r.0 & 1 == 0).for_each(|r| *r.1 = Nothing(at));
+                            (t.flags, t.carry, t.lanes) = (Nothing(at), Nothing(at), Lanes::Unsaid(at));
+                            let Frame(b, off) = t.regs[A::STACK as usize] else { return unknown("a switch from a stack nobody knows") };
+                            self.set(&mut t, A::STACK, Frame(b, off + A::RESUMES_ABOVE))?;
+                            reach(*to, &t)?;
                         }
-                        self.leaves(*to, &taken).map_err(within)?;
-                    }
-                    Goes::AskForThread { given } => {
-                        self.set(&mut s, *given, Something)?;
-                        A::LINK.iter().for_each(|l| s.regs[*l as usize] = Nothing(at));
-                        (s.flags, s.carry) = (Nothing(at), Nothing(at));
-                    }
-                    Goes::System => {
-                        let lost = A::lost_in_system(self.w.os);
-                        regs(lost).for_each(|r| s.regs[r as usize] = Nothing(at));
-                        s.flags = Something;
-                        s.lanes = Lanes::Unsaid(at);
-                    }
-                    Goes::Return if called.is_some() => {
-                        let (Some((to, stack)), Frame(b, off)) = (called, s.regs[A::STACK as usize]) else { return wrong(format!("{at:#x}: goes back on a stack nobody knows")) };
-                        let way = A::LINK.map_or_else(|| s.cells.get((b, off)), |l| Some(s.regs[l as usize]));
-                        if Frame(b, off) != stack || way != Some(Back(to)) {
-                            return wrong(format!("{at:#x}: does not go back to where it was called"));
+                        Goes::Call(Callee::Here(to)) if *to != 0 => match self.helps(at, next, *to, s.clone())? {
+                            Some(after) => s = after,
+                            None => break,
+                        },
+                        Goes::Call(c) => {
+                            if !self.call(at, *c, &mut s).map_err(within)? {
+                                break;
+                            }
                         }
-                        if A::LINK.is_none() {
-                            self.set(&mut s, A::STACK, Frame(b, off + 8))?;
+                        Goes::Leave(c) => {
+                            if matches!(s.regs[A::STACK as usize], Frame(CALLERS, _)) {
+                                self.leaves(*c, &s).map_err(within)?;
+                            } else if *c != Callee::Unknown {
+                                return wrong(format!("{at:#x}: leaves with a stack of its own"));
+                            }
+                            break;
                         }
-                        match &mut back {
-                            Some(o) => _ = o.meet(&s, &slots),
-                            None => back = Some(s.clone()),
+                        Goes::LeaveIf { to, when } => {
+                            let mut taken = s.clone();
+                            if let Some((r, c)) = *when {
+                                taken.is_known(r, c);
+                                s.is_known(r, !c);
+                            }
+                            self.leaves(*to, &taken).map_err(within)?;
                         }
-                        break;
+                        Goes::AskForThread { given } => {
+                            self.set(&mut s, *given, Something)?;
+                            A::LINK.iter().for_each(|l| s.regs[*l as usize] = Nothing(at));
+                            (s.flags, s.carry) = (Nothing(at), Nothing(at));
+                        }
+                        Goes::System => {
+                            let lost = A::lost_in_system(self.w.os);
+                            regs(lost).for_each(|r| s.regs[r as usize] = Nothing(at));
+                            s.flags = Something;
+                            s.lanes = Lanes::Unsaid(at);
+                        }
+                        Goes::Return if called.is_some() => {
+                            let (Some((to, stack)), Frame(b, off)) = (called, s.regs[A::STACK as usize]) else { return wrong(format!("{at:#x}: goes back on a stack nobody knows")) };
+                            let way = A::LINK.map_or_else(|| s.cells.get((b, off)), |l| Some(s.regs[l as usize]));
+                            if Frame(b, off) != stack || way != Some(Back(to)) {
+                                return wrong(format!("{at:#x}: does not go back to where it was called"));
+                            }
+                            if A::LINK.is_none() {
+                                self.set(&mut s, A::STACK, Frame(b, off + 8))?;
+                            }
+                            match &mut back {
+                                Some(o) => _ = o.meet(&s, &slots),
+                                None => back = Some(s.clone()),
+                            }
+                            break;
+                        }
+                        Goes::Return => {
+                            self.returns(&s).map_err(within)?;
+                            break;
+                        }
+                        Goes::End => break,
                     }
-                    Goes::Return => {
-                        self.returns(&s).map_err(within)?;
-                        break;
+                    if self.starts.contains(&next) && !matches!(act.goes, Goes::Either { .. }) {
+                        if is_join(at, next) {
+                            reach(next, &s)?;
+                            break;
+                        }
+                        self.visits += 1;
                     }
-                    Goes::End => break,
+                    at = next;
                 }
-                if self.starts.contains(&next) {
-                    reach(next, &s)?;
-                    break;
-                }
-                at = next;
+                let Some((to, kept)) = straight.pop() else { break };
+                spare.push(std::mem::replace(&mut s, kept));
+                self.visits += 1;
+                at = to;
             }
         }
         Ok(back)
