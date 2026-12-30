@@ -605,7 +605,7 @@ mod tests {
             let op = if r.below(2) == 0 { Inst::Ovf(CkOp::ALL[r.below(6)], Value(0), Value(1)) } else { Inst::Cmp(Cc::ALL[r.below(10)], Value(0), Value(1)) };
             let raw = t.intern(Op::Pure(op), Type::B1, &[x, y]);
             let nice = t.pure(op, Type::B1, &[x, y]);
-            let edges = [0, 1, k, k.wrapping_neg(), k.wrapping_neg().wrapping_sub(1), crate::sem::mask(w) / k.max(1), crate::sem::mask(w) / k.max(1) + 1, crate::sem::mask(w) >> 1];
+            let edges = [0, 1, k, k.wrapping_neg(), k.wrapping_neg().wrapping_sub(1), crate::sem::mask(w) / k.max(1), (crate::sem::mask(w) / k.max(1)).wrapping_add(1), crate::sem::mask(w) >> 1];
             for v in edges.into_iter().chain((0..10).map(|_| r.int(w))) {
                 let mut of = |x: T| t.value(x, &mut |_| Val::new(ty, v & crate::sem::mask(w)), &mut FxHashMap::default()).unwrap();
                 assert!(of(raw) == of(nice), "{v:#x}: {} became {}", t.show(raw, 4), t.show(nice, 5));
