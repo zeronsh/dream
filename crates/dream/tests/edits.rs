@@ -807,6 +807,7 @@ const PROVES_AND_RUNS: [&[&str]; 11] = [&["run"], &["run", "--release"], &["run"
 const FAILURES: usize = 8;
 const CHANCE_OF_ANOTHER_TREE: usize = 20;
 const CHANCE_OF_NO_STD: usize = 10;
+const CHANCE_OF_WAITING_FOR_STD: usize = 5;
 const CHANCE_OF_ANOTHER_COMMAND: usize = 10;
 const CHANCE_OF_ANOTHER_MODE: usize = 40;
 
@@ -863,7 +864,7 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
             }
             let how = another_mode.unwrap_or_else(|| r.pick(modes));
             let is_without_std = how != EDITOR && begins_without_std && (step == 0 || images.chance(CHANCE_OF_NO_STD));
-            let waits_for_std = images.chance(50);
+            let waits_for_std = images.chance(CHANCE_OF_WAITING_FOR_STD);
             let of_user = if seed % 3 == 0 { "--cache=store" } else { OF_USER };
             if how != EDITOR && !in_another_mode && (step == 0 && images.chance(50) || step > 0 && images.chance(CHANCE_OF_ANOTHER_COMMAND)) {
                 let which = images.below(PROVES.len() + if name == RESTS { PROVES_AND_RUNS.len() } else { 0 });
@@ -874,6 +875,9 @@ fn campaign_that_goes_on(chance_of_the_last: usize, name: &str, cases: usize, st
                 before.extend(Some(of_user).filter(|c| *c != OF_USER));
                 before.push("main.dream");
                 let mut other = command(if is_without_std { &WITHOUT_STD } else { &COMPILER }, &dir, &before);
+                if is_without_std && !waits_for_std {
+                    other.env_remove("DREAM_WAITS_FOR_STD");
+                }
                 let ended = other.env("XDG_CACHE_HOME", root.join("of_all")).output().unwrap();
                 assert!(ended.status.code().is_some_and(|c| c < 128), "{name}: case {seed}, step {step}: {before:?} in {} ended with {}\n{}", dir.display(), ended.status, String::from_utf8_lossy(&ended.stderr));
             }
