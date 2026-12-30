@@ -3,6 +3,7 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, Def, Function, Inst, InstId, Type, Value};
 
 const MOST: usize = 16;
+const MOST_PRODUCTS: usize = 4;
 const MINUS: u32 = 1 << 31;
 
 struct Part {
@@ -86,7 +87,7 @@ fn in_one_row(f: &mut Function, b: Block, home: &Homes, uses: &[u32]) {
         let (known, parts): (Vec<&Part>, Vec<&Part>) = s.parts.iter().partition(|p| home.loops.of[b].is_none() && matches!(f.def_inst(p.value), Some(Inst::Fconst(..))));
         let (products, others): (Vec<&Part>, Vec<&Part>) = parts.into_iter().partition(|p| s.is_product(p.value));
         let Some(first) = others.iter().position(|p| !p.is_taken_off) else { continue };
-        if s.parts.len() > MOST || products.len() <= s.fused {
+        if s.parts.len() > MOST || products.len() > MOST_PRODUCTS || products.len() <= s.fused {
             continue;
         }
         let begins = others[first].value;

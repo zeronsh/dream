@@ -63,6 +63,20 @@ fn products_are_added_to_what_is_there_one_after_another() {
 }
 
 #[test]
+fn a_longer_sum_keeps_its_order_since_each_step_of_a_row_rounds_what_is_there() {
+    let sum = |count: usize| {
+        let mut body = String::from("  v20 = fmul v1, v2\n");
+        for k in 1..count {
+            body += &format!("  v{} = fmul v{}, v{}\n  v{} = fadd v{}, v{}\n", 20 + k * 2, k % 6 + 1, k % 7 + 2, 21 + k * 2, if k == 1 { 20 } else { 19 + k * 2 }, 20 + k * 2);
+        }
+        body + &format!("  v60 = fadd v8, v{}\n  store v60, v0 + 0 align 4\n  ret\n", 19 + count * 2)
+    };
+    for (count, takes) in [(2, [3, 2]), (3, [4, 3]), (4, [5, 4]), (5, [6, 6]), (8, [9, 9])] {
+        assert_eq!(costs(&sum(count)), takes, "{count} products");
+    }
+}
+
+#[test]
 fn random_sums_keep_what_they_say_and_never_take_more() {
     let mut fewer = 0;
     for seed in 0..ROUNDS {
