@@ -155,6 +155,7 @@ pub struct Frame<'a> {
     pub out: usize,
     pub proven: bool,
     pub facts: std::cell::OnceCell<&'a [u8]>,
+    pub frees_by_itself: std::cell::OnceCell<bool>,
     pub states: bool,
     pub beyond: Option<JoinId>,
     pub site: dream_base::Span,

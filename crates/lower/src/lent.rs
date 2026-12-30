@@ -286,10 +286,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
         let is_seen = self.body().args[given].iter().any(is_seen);
-        if (is_seen || !self.frees_here()) && self.frees_all() && self.cx.asks_whose_it_ends(def) && self.cx.lets_go(def, args) {
+        let keeps_it = is_seen || !self.frees_here();
+        if keeps_it && self.frees_all() && self.cx.asks_whose_it_ends(def) && self.cx.lets_go(def, args) {
             return if self.homes_here().as_ref().as_ref().is_none_or(|h| h.may_lend_the_alloc(call)) { Lends::Here } else { Lends::Nothing };
         }
-        if is_seen || !self.frees_here() {
+        if keeps_it {
             if (self.tells_leaks() || self.an_outer_alloc_takes_back()) && self.cx.lets_go(def, args) {
                 return self.lends_an_outer_alloc(call, def, args, is_seen);
             }

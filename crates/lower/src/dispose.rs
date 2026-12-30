@@ -31,9 +31,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dies_in_parts(&self, l: LocalId) -> bool {
         self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l) == Some(Whose::Each))
     }
+    #[inline]
     pub fn frees_by_itself(&self) -> bool {
         let f = &self.frames[self.fr];
-        f.info.plain && self.cx.opts.returning != Returning::Never && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
+        *f.frees_by_itself.get_or_init(|| f.info.plain && self.cx.opts.returning != Returning::Never && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def))
     }
     pub fn frees(&self, ty: Ty) -> bool {
         self.frees_here() || self.frames[self.fr].holds_iterators && self.cx.may_have_to_end(ty) && self.frees_by_itself()
