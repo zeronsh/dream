@@ -144,11 +144,15 @@ struct Edited {
     with_the_whole_state: u64,
 }
 
-const EDITED: [Edited; 9] = [
+const EDITED: [Edited; 13] = [
     Edited { name: "hello", mode: "--debug", cold: 6_000, after_an_edit: 1_640, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 19_630, after_an_edit: 3_920, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 33_600, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_240_000, after_an_edit: 173_300, with_the_whole_state: 318_000 },
+    Edited { name: "dgrep", mode: "check", cold: 1_567_700, after_an_edit: 13_450, with_the_whole_state: 78_000 },
+    Edited { name: "dgrep_and_one_more", mode: "check", cold: 1_567_700, after_an_edit: 15_580, with_the_whole_state: 80_000 },
+    Edited { name: "many_functions", mode: "check", cold: 819_700, after_an_edit: 6_000, with_the_whole_state: 83_400 },
+    Edited { name: "one_more_of_many", mode: "check", cold: 819_700, after_an_edit: 17_120, with_the_whole_state: 90_500 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 18_000, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 326_900, with_the_whole_state: 406_000 },
     Edited { name: "one_type_of_many", mode: "--debug", cold: 966_000, after_an_edit: 37_000, with_the_whole_state: 110_000 },
@@ -173,7 +177,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
             std::fs::write(&main, "fn main() needs Out { Out.println(\"hello\") }\n").unwrap();
             main
         }
-        "dgrep" => {
+        "dgrep" | "dgrep_and_one_more" => {
             for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep")).unwrap() {
                 let file = file.unwrap().path();
                 if file.is_file() {
@@ -204,6 +208,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
         "kernels" => |text, n| text.replace("step * 3.25", &format!("step * {}.75", 3 + n)),
         "curve" => |text, n| text.replace("7u8", &format!("{}u8", 7 + n)),
         "dgrep" => |text, n| text.replacen(LINE_OF_DGREP, &format!("{LINE_OF_DGREP}        if b == {} {{ return end }}\n", 200 + n), 1),
+        "dgrep_and_one_more" | "one_more_of_many" => |text, n| format!("{text}\npub fn one_more(n: u32) -> u32 {{ n ^ {n} }}\n"),
         "one_type_of_many" => |text, n| text.replacen("struct Point500 { x: i64,", &format!("struct Point500 {{ more{n}: u32 = 0, x: i64,"), 1),
         _ => |text, n| text.replacen("fn step500(state: u32, input: u32) -> u32 {\n    match state % 5 {", &format!("fn step500(state: u32, input: u32) -> u32 {{\n    match state % {} {{", 6 + n), 1),
     };
@@ -219,10 +224,14 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         let at = compiler().place().join(format!("edited-{i}"));
         let (file, text, edit) = edited_program(row.name, &at);
         let [main, output, store] = [at.join("main.dream"), at.join("program"), at.join("store")].map(|p| p.to_str().unwrap().to_owned());
-        let args = |cache: &'static str| ["build".to_string(), row.mode.into(), "--target=x86_64-linux".into(), "-j1".into(), format!("{cache}{}", if cache.ends_with('=') { &store } else { "" }), "-o".into(), output.clone(), main.clone()];
+        let args = |cache: &'static str| {
+            let how: &[&str] = if row.mode == "check" { &["check"] } else { &["build", row.mode, "-o", &output] };
+            let cache = format!("{cache}{}", if cache.ends_with('=') { &store } else { "" });
+            [how, &["--target=x86_64-linux", "-j1", &cache, &main]].concat().iter().map(|a| a.to_string()).collect::<Vec<_>>()
+        };
         let build = |cache: &'static str, prepare: &mut dyn FnMut()| {
             let args = args(cache);
-            let (done, count) = compiler().run_after(&args.each_ref().map(|a| a.as_str()), prepare);
+            let (done, count) = compiler().run_after(&args.iter().map(|a| a.as_str()).collect::<Vec<_>>(), prepare);
             assert!(done.status.success(), "{} {}\n{}", row.name, row.mode, String::from_utf8_lossy(&done.stderr));
             count
         };

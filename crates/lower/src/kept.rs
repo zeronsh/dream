@@ -460,7 +460,7 @@ impl Checked {
         self.known.of_constants += cx.inst_count() - known;
         let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
-        let mut again = crate::run_apart(&mut cx, &mut if only_bodies { old } else { 0 });
+        let mut again = crate::run_apart(&mut cx, &mut if standing.companions.is_empty() { old } else { 0 });
         let is_clean = !cx.is_left() && crossing::is_looked_at(&cx, before) && cx.diags.lock().unwrap().is_empty();
         let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone, keeps_data) } else { None };
         std::mem::forget((cx, again));
