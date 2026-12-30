@@ -516,7 +516,7 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
         if asks_what_is_known(&own, own.bodies[g].as_ref().unwrap()) {
             continue;
         }
-        crate::simplified(&mut own);
+        if to == Tongue::Metal { crate::simplified_for_metal(&mut own) } else { crate::simplified(&mut own) }
         own.bodies[g].as_mut().unwrap().compact();
         let used = drop_unused(own.bodies[g].as_mut().unwrap());
         own.decls[g].sig = own.bodies[g].as_ref().unwrap().sig.clone();

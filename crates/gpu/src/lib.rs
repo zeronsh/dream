@@ -253,7 +253,7 @@ pub fn joined_for(m: &Module, id: FuncId, inputs: &[Input], outputs: &[Output], 
     let steady = if inputs.contains(&Input::Vertex) { steady::locations_that_are_steady(&out, out.bodies[id].as_ref().unwrap(), inputs, outputs) } else { 0 };
     let keeps_its_words = *to == Target::Text(Tongue::Metal) && near::reads_again_what_it_writes_out(&out, out.bodies[id].as_ref().unwrap());
     let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| !keeps_its_words).map(|k| (id, k as u32));
-    simplify_further(&mut out, is_at_rest, group);
+    simplify_further(&mut out, is_at_rest, group, *to != Target::Text(Tongue::Metal));
     if !kept.is_empty() {
         if own::write_out_what_is_told(&mut out, id, &kept) {
             optimize_with(&mut out, &Opts::default(), BEFORE);
@@ -330,14 +330,18 @@ fn answer_what_is_sure(m: &mut Module) {
 }
 
 pub fn simplified(m: &mut Module) {
-    simplify_further(m, false, None);
+    simplify_further(m, false, None, true);
+}
+
+pub fn simplified_for_metal(m: &mut Module) {
+    simplify_further(m, false, None, false);
 }
 
 pub fn simplified_in_groups(m: &mut Module, id: FuncId, group: u32) {
-    simplify_further(m, false, Some((id, group)));
+    simplify_further(m, false, Some((id, group)), true);
 }
 
-fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId, u32)>) {
+fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId, u32)>, asks_alone: bool) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     for id in m.bodies.ids().collect::<Vec<_>>() {
         if let Some(mut f) = m.bodies[id].take() {
@@ -383,7 +387,7 @@ fn simplify_further(m: &mut Module, mut is_at_rest: bool, group: Option<(FuncId,
         optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }
     let decls = &m.decls;
-    m.bodies.iter_mut().flatten().for_each(|f| ahead::ask_before_loops(f, &|op| meet::is_meeting(decls, op)));
+    m.bodies.iter_mut().flatten().for_each(|f| ahead::ask_before_loops(f, &|op| meet::is_meeting(decls, op), asks_alone));
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     m.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, false));
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);

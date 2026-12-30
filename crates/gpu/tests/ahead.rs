@@ -1,4 +1,4 @@
-use dream_gpu::{choose_among_few, done_early, simplified, simplified_in_groups};
+use dream_gpu::{choose_among_few, done_early, simplified, simplified_for_metal, simplified_in_groups};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::*;
@@ -649,7 +649,7 @@ fn check(seed: u64, kind: Kind) -> Result<u32, String> {
     verify::module(&before).unwrap();
     let mut after = before.clone();
     let shader = after.find("shader").unwrap();
-    if kind == Kind::Groups { simplified_in_groups(&mut after, shader, GROUP) } else { simplified(&mut after) }
+    if kind == Kind::Groups { simplified_in_groups(&mut after, shader, GROUP) } else if seed % 4 == 3 { simplified_for_metal(&mut after) } else { simplified(&mut after) }
     verify::module(&after).unwrap();
     let mut chosen = before.clone();
     choose_among_few(chosen.bodies[shader].as_mut().unwrap());
@@ -860,14 +860,23 @@ b5(v29: i32):
 
 #[test]
 fn a_loop_that_is_asked_before_it_begins_is_there_once() {
+    asked_before_it_begins(simplified, 3);
+}
+
+#[test]
+fn a_loop_that_is_asked_before_it_begins_is_there_twice_for_metal() {
+    asked_before_it_begins(simplified_for_metal, 6);
+}
+
+fn asked_before_it_begins(simplifies: fn(&mut Module), muls: usize) {
     let before = a_loop_of_sides("v6");
     verify::module(&before).unwrap();
     let mut after = before.clone();
-    simplified(&mut after);
+    simplifies(&mut after);
     verify::module(&after).unwrap();
     let f = after.bodies.iter().flatten().next().unwrap();
     let count = |is: &dyn Fn(&Inst) -> bool| f.blocks.iter().flat_map(|b| &b.insts).filter(|i| is(&f.insts[**i].op)).count();
-    assert_eq!(count(&|op| matches!(op, Inst::Bin(BinOp::Mul, ..))), 3, "{after}");
+    assert_eq!(count(&|op| matches!(op, Inst::Bin(BinOp::Mul, ..))), muls, "{after}");
     let (mut good, mut bad) = (0, 0);
     let data: Vec<u32> = (0..32).map(|k: u32| k.wrapping_mul(2654435761) >> 7).collect();
     for from in [0, 1, 5, 31, 32, 33, u32::MAX - 3, u32::MAX] {

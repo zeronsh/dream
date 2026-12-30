@@ -995,7 +995,7 @@ pub fn write_out_what_asks(f: &mut Function) -> bool {
     unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT) | is_turned
 }
 
-pub fn ask_before_loops(f: &mut Function, meets: &impl Fn(&Inst) -> bool) {
+pub fn ask_before_loops(f: &mut Function, meets: &impl Fn(&Inst) -> bool, asks_alone: bool) {
     let mut k = Known::default();
     if k.cfg(f).1.loops.is_empty() {
         return;
@@ -1005,14 +1005,14 @@ pub fn ask_before_loops(f: &mut Function, meets: &impl Fn(&Inst) -> bool) {
     let tops: Vec<LoopId> = n.loops.loops.ids().filter(|l| n.loops.loops[*l].parent.is_none()).collect();
     for l in tops {
         let found = chosen(f, &n, l);
-        ask(f, &n, found, meets);
+        ask(f, &n, found, meets, asks_alone);
     }
     let mut k = Known::default();
     let n = k.take(f);
     let innermost: Vec<LoopId> = n.shape.iter_enumerated().filter(|(_, s)| s.as_ref().is_some_and(|s| s.innermost)).map(|(l, _)| l).collect();
     for l in innermost {
         let found = plan(f, &n, l, true).map(|p| (l, p));
-        ask(f, &n, found, meets);
+        ask(f, &n, found, meets, asks_alone);
     }
 }
 
@@ -1108,7 +1108,7 @@ fn is_refused(f: &Function, n: &Nest, at: Block, cond: Value) -> bool {
     false
 }
 
-fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>, meets: &impl Fn(&Inst) -> bool) {
+fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>, meets: &impl Fn(&Inst) -> bool, asks_alone: bool) {
     for (l, p) in found {
         let shape = n.shape[l].as_ref().unwrap();
         if f.blocks[shape.pre].cold || f.blocks[shape.header].cold {
@@ -1127,7 +1127,7 @@ fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan
             if is_refused(f, n, pre, fits) {
                 continue;
             }
-            let (is_alone, first_new) = (may_ask_alone(f, n, l), f.blocks.len());
+            let (is_alone, first_new) = (asks_alone && may_ask_alone(f, n, l), f.blocks.len());
             let fast = in_two_versions(f, n, l, fits);
             if is_alone {
                 ask_alone(f, first_new, fast);
