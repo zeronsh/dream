@@ -1,5 +1,5 @@
 use crate::pm::ModCx;
-use crate::summary::Touch;
+use crate::summary::{Range, Touch};
 use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -203,15 +203,10 @@ impl Overlaps {
         row.iter_mut().zip(own).for_each(|(r, o)| *r |= *o);
     }
     pub fn touched(&self, f: &Function, t: Touch, args: &[(usize, Place)], row: &mut [u64]) {
-        let mask = match t {
-            Touch::Nothing => return,
-            Touch::Params(mask) => mask,
-            Touch::Anything => {
-                row.iter_mut().zip(&self.shared).for_each(|(r, s)| *r |= s);
-                u64::MAX
-            }
-        };
-        args.iter().filter(|(k, _)| *k >= 64 || mask >> k & 1 != 0).for_each(|(_, whole)| self.add(f, whole, row));
+        if t == Touch::Anything {
+            row.iter_mut().zip(&self.shared).for_each(|(r, s)| *r |= s);
+        }
+        args.iter().filter(|(k, _)| t.reaches(*k)).for_each(|(_, whole)| self.add(f, whole, row));
     }
 }
 
@@ -455,30 +450,42 @@ impl<'a> Pointers<'a> {
             }
             Callee::Indirect(..) => (Touch::Anything, Touch::Anything),
         };
-        let args = if (reads, writes) == (Touch::Nothing, Touch::Nothing) { vec![] } else { f.vals[args].iter().enumerate().filter(|(_, v)| f.ty(**v).is_ptr()).map(|(k, v)| (k, self.anywhere(f, *v))).collect() };
+        let args = if (reads, writes) == (Touch::Nothing, Touch::Nothing) { vec![] } else { f.vals[args].iter().enumerate().filter_map(|(k, v)| Some((k, self.given(f, c, k, *v)?))).collect() };
         Effects { reads, writes, args }
     }
 
-    fn passed(&self, f: &Function, t: Touch, args: List<Value>) -> Reach {
-        let mask = match t {
-            Touch::Nothing => return Reach::default(),
-            Touch::Params(mask) => mask,
-            Touch::Anything => u64::MAX,
-        };
-        let given = f.vals[args].iter().enumerate().filter(|(k, v)| f.ty(**v).is_ptr() && (*k >= 64 || mask >> k & 1 != 0));
-        Reach { anything: t == Touch::Anything, places: given.map(|(_, v)| self.anywhere(f, *v)).collect() }
+    pub fn within(&self, c: Callee, k: usize) -> Option<Range> {
+        match c {
+            Callee::Func(g) => self.cx.summary(g).within.of(k),
+            Callee::Indirect(..) => None,
+        }
+    }
+    fn given(&self, f: &Function, c: Callee, k: usize, v: Value) -> Option<Place> {
+        if !f.ty(v).is_ptr() {
+            return None;
+        }
+        match self.within(c, k) {
+            Some(r) if r.is_empty() => None,
+            Some(r) => Some(self.place(f, v, r.from as i64, r.size(), Mem::align(1))),
+            None => Some(self.anywhere(f, v)),
+        }
+    }
+
+    fn passed(&self, f: &Function, t: Touch, g: FuncId, args: List<Value>) -> Reach {
+        let given = f.vals[args].iter().enumerate().filter(|(k, _)| t.reaches(*k));
+        Reach { anything: t == Touch::Anything, places: given.filter_map(|(k, v)| self.given(f, Callee::Func(g), k, *v)).collect() }
     }
     pub fn read_at(&self, place: Place) -> Reach {
         Reach { anything: false, places: vec![place] }
     }
     pub fn read_by_call(&self, f: &Function, g: FuncId, args: List<Value>) -> Reach {
-        self.passed(f, self.cx.summary(g).reads, args)
+        self.passed(f, self.cx.summary(g).reads, g, args)
     }
     pub fn written_by(&self, f: &Function, op: &Inst) -> Reach {
         match *op {
             Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => Reach { anything: false, places: vec![self.place(f, p, off as i64, f.ty(v).bytes() as u64, m)] },
             Inst::MemSet(p, ..) | Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MaskStore(_, _, p, ..) => Reach { anything: false, places: vec![self.anywhere(f, p)] },
-            Inst::Call(Callee::Func(g), args) if !self.cx.summary(g).io => self.passed(f, self.cx.summary(g).writes, args),
+            Inst::Call(Callee::Func(g), args) if !self.cx.summary(g).io => self.passed(f, self.cx.summary(g).writes, g, args),
             Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => Reach::default(),
             _ if !op.has_effect() => Reach::default(),
             _ => {

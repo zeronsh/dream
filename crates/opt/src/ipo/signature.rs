@@ -2,7 +2,7 @@ use crate::alias::{Pointers, Root};
 use crate::edit::rename;
 use super::graph::{GLOBAL, Links, Order};
 use crate::pm::ModCx;
-use crate::summary::{Summary, Touch};
+use crate::summary::{Summary, Touch, Within};
 use dream_base::{BitSet, FxHashMap, List, Span, par};
 use dream_cpu::Arch;
 use dream_ir::cfg::Cfg;
@@ -539,7 +539,15 @@ pub fn adjust(s: &Summary, c: &Change) -> Summary {
         Touch::Params(m) => Touch::Params(remap(m)),
         t => t,
     };
-    Summary { reads: touch(s.reads), writes: touch(s.writes), captures: remap(s.captures), ..s.clone() }
+    let mut within = vec![];
+    for (k, p) in c.params.iter().enumerate() {
+        match p {
+            Fate::Keep => within.push(s.within.of(k)),
+            Fate::Cells(c) => within.extend(c.iter().filter(|c| c.given).map(|_| None)),
+            Fate::Drop | Fate::Leaf(_) => {}
+        }
+    }
+    Summary { reads: touch(s.reads), writes: touch(s.writes), within: Within::new(within), captures: remap(s.captures), ..s.clone() }
 }
 
 struct Edit<'a> {

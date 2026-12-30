@@ -1,6 +1,5 @@
 use crate::alias::{Pointers, Root};
 use crate::pm::{Body, Change, Pass};
-use crate::summary::Touch;
 use crate::views::slot_of;
 use dream_base::List;
 use dream_ir::*;
@@ -151,14 +150,10 @@ impl Words<'_> {
     }
     fn call(&mut self, c: Callee, args: List<Value>) {
         let writes = self.pointers.effects(self.f, c, args).writes;
-        for (k, v) in self.f.vals[args].iter().enumerate() {
-            let changes = match writes {
-                Touch::Nothing => false,
-                Touch::Params(which) => k >= 64 || which >> k & 1 != 0,
-                Touch::Anything => true,
-            };
-            if changes {
-                self.spoil(*v);
+        for (k, v) in self.f.vals[args].iter().enumerate().filter(|(k, _)| writes.reaches(*k)) {
+            match self.pointers.within(c, k) {
+                Some(r) => self.write(*v, r.from as i64, Some(r.size()), |_, _| From::Elsewhere),
+                None => self.spoil(*v),
             }
         }
     }

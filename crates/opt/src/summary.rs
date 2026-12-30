@@ -10,12 +10,63 @@ pub enum Touch {
     Anything,
 }
 impl Touch {
+    pub fn reaches(self, param: usize) -> bool {
+        match self {
+            Touch::Nothing => false,
+            Touch::Params(mask) => param >= 64 || mask >> param & 1 != 0,
+            Touch::Anything => true,
+        }
+    }
     pub fn union(self, o: Touch) -> Touch {
         match (self, o) {
             (Touch::Anything, _) | (_, Touch::Anything) => Touch::Anything,
             (Touch::Nothing, x) | (x, Touch::Nothing) => x,
             (Touch::Params(a), Touch::Params(b)) => Touch::Params(a | b),
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Range {
+    pub from: i32,
+    pub to: i32,
+}
+impl Range {
+    pub const NOTHING: Range = Range { from: 0, to: 0 };
+    pub fn at(from: i64, size: u64) -> Option<Range> {
+        let to = from.checked_add(i64::try_from(size).ok()?)?;
+        Some(Range { from: from.try_into().ok()?, to: to.try_into().ok()? })
+    }
+    pub fn is_empty(self) -> bool {
+        self.from >= self.to
+    }
+    pub fn size(self) -> u64 {
+        (self.to as i64 - self.from as i64).max(0) as u64
+    }
+    pub fn moved(self, by: i64) -> Option<Range> {
+        if self.is_empty() { Some(Range::NOTHING) } else { Range::at(by.checked_add(self.from as i64)?, self.size()) }
+    }
+    pub fn union(self, o: Range) -> Range {
+        match (self.is_empty(), o.is_empty()) {
+            (true, _) => o,
+            (_, true) => self,
+            _ => Range { from: self.from.min(o.from), to: self.to.max(o.to) },
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Hash, Debug)]
+pub struct Within(Vec<Option<Range>>);
+impl Within {
+    pub const ANYWHERE: Within = Within(vec![]);
+    pub fn new(mut all: Vec<Option<Range>>) -> Within {
+        while all.last() == Some(&None) {
+            all.pop();
+        }
+        Within(all)
+    }
+    pub fn of(&self, param: usize) -> Option<Range> {
+        self.0.get(param).copied().flatten()
     }
 }
 
@@ -44,6 +95,7 @@ impl Codes {
 pub struct Summary {
     pub reads: Touch,
     pub writes: Touch,
+    pub within: Within,
     pub captures: u64,
     pub io: bool,
     pub fails: Codes,
@@ -55,15 +107,21 @@ pub struct Summary {
 }
 impl Summary {
     pub const UNKNOWN: Summary =
-        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, hints: true, returns: true, removable: false, harmless: false };
-    const CALCULATES: Summary = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures: 0, io: false, fails: Codes(0), diverges: false, hints: false, returns: true, removable: true, harmless: true };
-    const CALCULATES_OR_DROPS: Summary = Summary { io: true, removable: false, harmless: false, ..Summary::CALCULATES };
+        Summary { reads: Touch::Anything, writes: Touch::Anything, within: Within::ANYWHERE, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, hints: true, returns: true, removable: false, harmless: false };
+    pub fn touches(&self, param: usize) -> Option<Range> {
+        if [self.reads, self.writes].iter().any(|t| t.reaches(param)) { self.within.of(param) } else { Some(Range::NOTHING) }
+    }
+    const CALCULATES: Summary = Summary { reads: Touch::Nothing, writes: Touch::Nothing, within: Within::ANYWHERE, captures: 0, io: false, fails: Codes(0), diverges: false, hints: false, returns: true, removable: true, harmless: true };
+    pub fn unknown() -> &'static Summary {
+        static UNKNOWN: Summary = Summary::UNKNOWN;
+        &UNKNOWN
+    }
     fn on_a_card(m: &Module, f: FuncId) -> Option<Summary> {
         let name = &m.decls[f].name;
         if !name.starts_with(ON_A_CARD) || m.bodies.get(f).is_some_and(|f| f.is_some()) {
             return None;
         }
-        calculates(name).then_some(Summary::CALCULATES).or_else(|| (is_own(name) && drops(name)).then_some(Summary::CALCULATES_OR_DROPS))
+        calculates(name).then_some(Summary::CALCULATES).or_else(|| (is_own(name) && drops(name)).then_some(Summary { io: true, removable: false, harmless: false, ..Summary::CALCULATES }))
     }
     pub fn of_machine(name: &str) -> Option<Summary> {
         let reads = match Template::touches(name)? {
@@ -72,7 +130,7 @@ impl Summary {
             Touches::Everything => return None,
         };
         let harmless = reads == Touch::Nothing && Template::never_stops(name);
-        Some(Summary { reads, writes: Touch::Nothing, captures: u64::MAX, io: false, fails: Codes::default(), diverges: false, hints: false, returns: true, removable: true, harmless })
+        Some(Summary { reads, writes: Touch::Nothing, within: Within::ANYWHERE, captures: u64::MAX, io: false, fails: Codes::default(), diverges: false, hints: false, returns: true, removable: true, harmless })
     }
 }
 
@@ -116,8 +174,7 @@ impl Summaries {
         all
     }
     pub fn get(&self, g: FuncId) -> &Summary {
-        static UNKNOWN: Summary = Summary::UNKNOWN;
-        self.0[g.0 as usize].get().unwrap_or(&UNKNOWN)
+        self.0[g.0 as usize].get().unwrap_or(Summary::unknown())
     }
     pub fn change(&mut self, g: FuncId, f: impl FnOnce(&Summary) -> Summary) {
         if let Some(s) = self.0[g.0 as usize].get_mut() {
@@ -148,5 +205,36 @@ impl Compact for Touch {
         }
     }
 }
+impl Compact for Range {
+    fn put(&self, w: &mut Writer) {
+        w.signed(self.from);
+        w.signed(self.to);
+    }
+    fn take(r: &mut Reader) -> Range {
+        Range { from: r.signed(), to: r.signed() }
+    }
+}
+impl Compact for Within {
+    fn put(&self, w: &mut Writer) {
+        self.0.put(w);
+    }
+    fn take(r: &mut Reader) -> Within {
+        Within(Compact::take(r))
+    }
+}
 dream_base::compact_numbers! { Codes: |x| x.0 as u64, |n| Codes(n as u16); }
-dream_base::compact_fields! { Summary { reads, writes, captures, io, fails, diverges, hints, returns, removable, harmless } }
+impl Compact for Summary {
+    fn put(&self, w: &mut Writer) {
+        let Summary { reads, writes, within, captures, io, fails, diverges, hints, returns, removable, harmless } = self;
+        within.put(w);
+        [reads, writes].iter().for_each(|t| t.put(w));
+        captures.put(w);
+        fails.put(w);
+        [io, diverges, hints, returns, removable, harmless].iter().for_each(|x| x.put(w));
+    }
+    fn take(r: &mut Reader) -> Summary {
+        let (within, reads, writes, captures, fails) = (Within::take(r), Touch::take(r), Touch::take(r), u64::take(r), Codes::take(r));
+        let mut flag = || bool::take(r);
+        Summary { reads, writes, within, captures, fails, io: flag(), diverges: flag(), hints: flag(), returns: flag(), removable: flag(), harmless: flag() }
+    }
+}

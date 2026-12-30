@@ -25,6 +25,19 @@ pub struct Loc {
     pub kind: u16,
 }
 
+fn fixed_address(f: &Function, mut v: Value) -> Option<Poly> {
+    let mut more = 0i64;
+    while let Some(Inst::Addr { base, index: Value::NONE, disp, .. }) = f.def_inst(v) {
+        (v, more) = (base, more + disp as i64);
+    }
+    let start = match f.def_inst(v) {
+        Some(Inst::SlotAddr(s, d)) => Poly::atom(FacKind::Slot(s)).plus(d as i64),
+        _ if f.blocks[Function::ENTRY].params.contains(&v) => Poly::atom(FacKind::Val(v)),
+        _ => return None,
+    };
+    Some(start.plus(more))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Access {
     pub ptr: Value,
@@ -321,7 +334,7 @@ impl<'a> Alias<'a> {
         let sig = self.m.callee_sig(c);
         if !reads {
             for (k, &v) in f.vals[args].iter().enumerate() {
-                if self.root[v] == l.root {
+                if self.root[v] == l.root && !self.passes_by(f, c, k, v, l) {
                     reads = true;
                     writes |= !sig.params[k].has(Param::READONLY);
                 }
@@ -333,8 +346,8 @@ impl<'a> Alias<'a> {
             writes = false;
         }
         if let Some(s) = self.callee(c) {
-            reads = reads && self.touches(f, s.reads, args, l);
-            writes = writes && self.touches(f, s.writes, args, l);
+            reads = reads && self.touches(f, s.reads, c, args, l);
+            writes = writes && self.touches(f, s.writes, c, args, l);
         }
         reads |= !matches!(l.root, Root::Slot(_)) && self.shows_memory(&Inst::Call(c, args));
         (reads, writes && !l.frozen)
@@ -349,10 +362,15 @@ impl<'a> Alias<'a> {
                 op => op.writes_mem(),
             }
     }
-    fn touches(&self, f: &Function, t: Touch, args: dream_base::List<Value>, l: &Loc) -> bool {
+    fn passes_by(&self, f: &Function, c: Callee, k: usize, given: Value, l: &Loc) -> bool {
+        let Some(r) = self.callee(c).and_then(|s| s.within.of(k)) else { return false };
+        let far = |start: Poly| l.addr.distance_from(&start.plus(r.from as i64), f.pointer().scalar_bits()).is_some_and(|d| if d < 0 { l.size.is_some_and(|n| d.unsigned_abs() >= n) } else { d as u64 >= r.size() });
+        r.is_empty() || fixed_address(f, given).is_some_and(far)
+    }
+    fn touches(&self, f: &Function, t: Touch, c: Callee, args: dream_base::List<Value>, l: &Loc) -> bool {
         match t {
             Touch::Nothing => false,
-            Touch::Params(m) => f.vals[args].iter().enumerate().any(|(k, v)| (k >= 64 || m >> k & 1 != 0) && f.ty(*v).is_ptr() && !self.roots_disjoint(f, self.root[*v], l.root)),
+            Touch::Params(_) => f.vals[args].iter().enumerate().any(|(k, v)| t.reaches(k) && f.ty(*v).is_ptr() && !self.roots_disjoint(f, self.root[*v], l.root) && !self.passes_by(f, c, k, *v, l)),
             Touch::Anything => true,
         }
     }

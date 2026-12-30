@@ -4,7 +4,7 @@ use crate::alias::{Pointers, Root};
 use crate::loops::known::Known;
 use crate::loops::{canon, licm::finite, scev::Scev};
 use crate::pm::{Body, Noted};
-use crate::summary::{Codes, Summary, Touch};
+use crate::summary::{Codes, Range, Summary, Touch, Within};
 use dream_ir::cfg::Cfg;
 use dream_ir::claims::Asked;
 use dream_ir::*;
@@ -48,6 +48,7 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     if summary.diverges && has_loops && !endless && !summary.io && summary.writes == Touch::Nothing && all_loops_end(&body.f) {
         summary = summarize(body, &cfg, &ptrs, false, &own);
     }
+    summary.within = ranges(&body.f, body.id, &cfg, &ptrs);
     summary.harmless = summary.harmless && !endless && (!has_loops || soon_over(&body.f));
     let mut cost = measure(&body.f);
     cost.recursive = calls_unfinished(body);
@@ -64,6 +65,61 @@ fn touch(ptrs: &Pointers, v: Value, write: bool) -> Touch {
         Root::Global(g) if !write && !ptrs.cx.m.globals[g].writable => Touch::Nothing,
         _ => Touch::Anything,
     }
+}
+
+struct Ranges<'a> {
+    ptrs: &'a Pointers<'a>,
+    of: Vec<Option<Range>>,
+}
+impl Ranges<'_> {
+    fn add(&mut self, p: Value, touched: Option<Range>) {
+        let Root::Param(k) = self.ptrs.root(p) else { return };
+        let of = &mut self.of[k as usize];
+        if touched.is_some_and(|r| r.is_empty()) {
+            return;
+        }
+        *of = of.zip(touched.zip(self.ptrs.offset(p)).and_then(|(r, by)| r.moved(by))).map(|(a, b)| a.union(b));
+    }
+    fn access(&mut self, f: &Function, own: FuncId, op: &Inst) {
+        let known = |n: Value| f.as_iconst(n).and_then(|n| Range::at(0, u64::try_from(n).ok()?));
+        match *op {
+            Inst::Load(ty, p, off, _) | Inst::MaskLoad(ty, _, p, off, _) => self.add(p, Range::at(off as i64, ty.bytes() as u64)),
+            Inst::Store(v, p, off, _) | Inst::MaskStore(v, _, p, off, _) => self.add(p, Range::at(off as i64, f.ty(v).bytes() as u64)),
+            Inst::MemSet(p, _, n, _) => self.add(p, known(n)),
+            Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) | Inst::MemEq(p, q, n) | Inst::MemCmp(p, q, n) => {
+                self.add(p, known(n));
+                self.add(q, known(n));
+            }
+            Inst::Call(c, args) => self.call(f, own, c, args),
+            Inst::Addr { .. } | Inst::Select(..) | Inst::Cmp(..) | Inst::Prefetch(_) => {}
+            _ => f.operands(op, |v| self.add(v, None)),
+        }
+    }
+    fn call(&mut self, f: &Function, own: FuncId, c: Callee, args: dream_base::List<Value>) {
+        for (k, v) in f.vals[args].iter().enumerate() {
+            let touched = match c {
+                Callee::Func(g) if g == own => (self.ptrs.root(*v) == Root::Param(k as u32) && self.ptrs.offset(*v) == Some(0)).then_some(Range::NOTHING),
+                Callee::Func(g) => self.ptrs.cx.summary(g).touches(k),
+                Callee::Indirect(..) => None,
+            };
+            self.add(*v, touched);
+        }
+    }
+}
+
+fn ranges(f: &Function, own: FuncId, cfg: &Cfg, ptrs: &Pointers) -> Within {
+    let start = |(k, p): (usize, &Param)| (p.ty.is_ptr() && ptrs.stays_inside(k as u32)).then_some(Range::NOTHING);
+    let mut all = Ranges { ptrs, of: f.sig.params.iter().enumerate().map(start).collect() };
+    if all.of.iter().all(|r| r.is_none()) {
+        return Within::ANYWHERE;
+    }
+    for &b in &cfg.rpo {
+        f.blocks[b].insts.iter().for_each(|i| all.access(f, own, &f.insts[*i].op));
+        if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = f.blocks[b].term {
+            all.call(f, own, callee, args);
+        }
+    }
+    Within::new(all.of)
 }
 
 pub fn calls_itself(body: &Body) -> bool {
@@ -97,7 +153,7 @@ fn soon_over(f: &Function) -> bool {
 
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {
     let (f, cx) = (&body.f, body.cx);
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures: ptrs.captures(f), io: false, fails: Codes::default(), diverges, hints: false, returns: false, removable: false, harmless: true };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, within: Within::ANYWHERE, captures: ptrs.captures(f), io: false, fails: Codes::default(), diverges, hints: false, returns: false, removable: false, harmless: true };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;

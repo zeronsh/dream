@@ -86,7 +86,7 @@ impl<'a> ModCx<'a> {
         self.told(g)
     }
     pub fn told(&self, g: FuncId) -> &'a Summary {
-        if self.inliner.is_some_and(|i| i.finished.comes_later(g)) { &Summary::UNKNOWN } else { self.summaries.get(g) }
+        if self.inliner.is_some_and(|i| i.finished.comes_later(g)) { Summary::unknown() } else { self.summaries.get(g) }
     }
     pub fn may_trap(&self, c: dream_ir::Callee) -> bool {
         !matches!(c, dream_ir::Callee::Func(g) if !self.summary(g).fails.some())

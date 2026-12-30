@@ -25,12 +25,12 @@ b0:
   v5 = load.i64 v2 + 0 align 8 alias a0
   jump b1(v3)
 b1(v6: i64):
-  store v5, v1 + 0 align 8 alias a1
   call @sets(v0, v1, v6)
   v7 = add v6, v4
   v8 = cmp.ult v7, v5
   br v8, b1(v7), b2
 b2:
+  store v5, v1 + 0 align 8 alias a1
   ret
 }
 
