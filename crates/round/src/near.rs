@@ -46,6 +46,8 @@ const WHO_GIVES_BACK: [&str; 6] = ["std/alloc", "std/task", "crates/borrow/", "c
 
 const WHO_HANDS_ON: [&str; 3] = ["crates/borrow/", "crates/sema/", "crates/thir/"];
 
+const WHO_WRITES_CODE: [&str; 3] = ["crates/codegen/", "crates/fast/", "crates/follow/"];
+
 const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
     Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 40.0 },
@@ -60,6 +62,10 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
     Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.small", tests: &["pages_stay_within_their_sizes"], of: Below(&["crates/", "packages/", "std/", "bench/frames/"]), work: 4.0 },
+    Check { program: "dream.programs", tests: &["right_programs_that_the_check_of_their_code_once_called_wrong", "programs_to_debug"], of: Below(&WHO_WRITES_CODE), work: 34.0 },
+    Check { program: "dream.programs", tests: &["programs"], of: Below(&WHO_WRITES_CODE), work: 55.0 },
+    Check { program: "dream.programs", tests: &["small_programs"], of: Below(&WHO_WRITES_CODE), work: 55.0 },
+    Check { program: "dream.foreign", tests: &[], of: Below(&WHO_WRITES_CODE), work: 95.0 },
     Check { program: "dream.browser", tests: &["what_is_written_during_a_pass_does_not_get_ahead_of_it", "a_run_of_many_groups_starts_hardly_more_than_it_needs"], of: Below(&["crates/dream/src/web/", "packages/gpu/", "tests/web/"]), work: 20.0 },
     Check { program: "dream.card", tests: &["what_comes_between_kernels_that_run_again_changes_nothing_of_them"], of: Below(&["packages/gpu/"]), work: 10.0 },
     Check { program: "dream.groups", tests: &[], of: Below(&["crates/gpu/src/", "std/shader"]), work: 40.0 },
@@ -428,6 +434,18 @@ mod tests {
             let reach = after(&[file]);
             let (check, about) = &chosen(&reach)[0];
             assert!(check.tests == ["programs_to_debug"] && about.len() > 80 && about.contains("tests/run/named_closures_look_at_what_a_turn_made.dream"), "{file}: {about:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_who_writes_code_or_looks_at_it_builds_every_program() {
+        for file in ["crates/follow/src/whole.rs", "crates/codegen/src/isel.rs", "crates/fast/src/lib.rs"] {
+            let reach = after(&[file]);
+            let first: Vec<&Check> = chosen(&reach).into_iter().take(12).map(|c| c.0).collect();
+            for test in ["right_programs_that_the_check_of_their_code_once_called_wrong", "programs_to_debug", "programs", "small_programs"] {
+                assert!(first.iter().any(|c| c.program == "dream.programs" && c.tests.contains(&test)), "{file}: {test}");
+            }
+            assert!(first.iter().any(|c| c.program == "dream.foreign" && c.tests.is_empty()), "{file}");
         }
     }
 
