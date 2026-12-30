@@ -520,6 +520,12 @@ fn items_of_an_open_type_end_with_who_gave_them() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn fields_of_a_struct_are_told_apart_however_many_it_has() {
+    part_of_a_table("fields_far_apart", 5000);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_nobody_waits_for_any_more_is_given_back_once() {
     part_of_a_table("nobody_waits", 400);
 }

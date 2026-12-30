@@ -4,6 +4,9 @@ pub struct Path(u64);
 const LIMIT: u32 = 7;
 const ANY: u8 = 0xff;
 const FIRST_INDEX: u8 = 0xc0;
+const FAR: u8 = FIRST_INDEX - 1;
+const DIGITS: u32 = FAR as u32 - 1;
+const FARTHEST: u32 = DIGITS + DIGITS * DIGITS;
 const SEALED: u64 = 1;
 const INDEXED: u64 = 2;
 
@@ -32,8 +35,8 @@ impl Path {
     pub fn push(self, step: Step) -> Path {
         let n = self.len();
         let code = match step {
-            Step::Field(f) if f + 1 < FIRST_INDEX as u32 => f as u8 + 1,
-            Step::Field(_) => return Path(self.0 | SEALED),
+            Step::Field(f) if f < DIGITS => f as u8 + 1,
+            Step::Field(f) => return self.push_far(f, n),
             Step::Index(Some(i)) if i < (ANY - FIRST_INDEX) as u64 => FIRST_INDEX + i as u8,
             Step::Index(_) => ANY,
         };
@@ -41,6 +44,15 @@ impl Path {
             return Path(self.0 | SEALED);
         }
         Path(self.0 | (code as u64) << (56 - 8 * n) | if code >= FIRST_INDEX { INDEXED } else { 0 })
+    }
+    #[cold]
+    fn push_far(self, f: u32, n: u32) -> Path {
+        if f >= FARTHEST || n + 3 > LIMIT || self.0 & SEALED != 0 {
+            return Path(self.0 | SEALED);
+        }
+        let f = f - DIGITS;
+        let code = (FAR as u64) << 16 | (f as u64 / DIGITS as u64 + 1) << 8 | (f % DIGITS + 1) as u64;
+        Path(self.0 | code << (40 - 8 * n))
     }
     fn at(self, i: u32) -> u8 {
         (self.0 >> (56 - 8 * i)) as u8
@@ -67,10 +79,19 @@ impl Path {
         })
     }
     pub fn steps(self) -> impl Iterator<Item = Step> {
-        (0..self.len()).map(move |i| match self.at(i) {
-            ANY => Step::Index(None),
-            c if c >= FIRST_INDEX => Step::Index(Some((c - FIRST_INDEX) as u64)),
-            c => Step::Field(c as u32 - 1),
+        let mut i = 0;
+        std::iter::from_fn(move || {
+            let code = (i < self.len()).then(|| self.at(i))?;
+            i += 1;
+            Some(match code {
+                ANY => Step::Index(None),
+                c if c >= FIRST_INDEX => Step::Index(Some((c - FIRST_INDEX) as u64)),
+                FAR => {
+                    i += 2;
+                    Step::Field(DIGITS + (self.at(i - 2) as u32 - 1) * DIGITS + self.at(i - 1) as u32 - 1)
+                }
+                c => Step::Field(c as u32 - 1),
+            })
         })
     }
 }
@@ -100,7 +121,35 @@ mod tests {
         assert_eq!(deep.len(), 7);
         let more = deep.push(Field(3));
         assert!(more.overlaps(deep.push(Field(4))) && !more.is_exact());
-        let big = path(&[Field(1), Field(4000), Field(2)]);
+        let big = path(&[Field(1), Field(40_000), Field(2)]);
         assert!(big.overlaps(path(&[Field(1), Field(7)])) && !big.covers(path(&[Field(1), Field(7)])));
+    }
+    #[test]
+    fn paths_are_told_apart_as_the_steps_they_stand_for() {
+        let fields = [0, 1, 188, 189, 190, 191, 192, 193, 379, 380, 381, 4000, 36_289, 36_290, 1 << 20];
+        let steps: Vec<Step> = fields.into_iter().map(Field).chain([None, Some(0), Some(1), Some(62), Some(63), Some(400)].map(Index)).collect();
+        let mut seed = 7u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let seen = |s: &Step| if let Index(Some(63..)) = s { Index(None) } else { *s };
+        let alike = |a: &Step, b: &Step| a == b || matches!((a, b), (Index(None), Index(_)) | (Index(_), Index(None)));
+        let mut told_apart = 0;
+        for _ in 0..200_000 {
+            let whole: Vec<Step> = (0..next(5)).map(|_| steps[next(steps.len())]).collect();
+            let mut other = whole[..next(whole.len() + 1)].to_vec();
+            (0..next(3)).for_each(|_| other.push(steps[next(steps.len())]));
+            let (a, b) = (path(&whole), path(&other));
+            for (p, s) in [(a, &whole), (b, &other)] {
+                let shown: Vec<Step> = p.steps().collect();
+                assert!(s.iter().map(seen).collect::<Vec<_>>().starts_with(&shown) && (shown.len() == s.len()) == p.is_known(), "{s:?} {shown:?}");
+            }
+            let (x, y): (Vec<Step>, Vec<Step>) = (a.steps().collect(), b.steps().collect());
+            assert_eq!(a.overlaps(b), x.iter().zip(&y).all(|(a, b)| alike(a, b)), "{whole:?} {other:?}");
+            assert_eq!(a.covers(b), a.is_exact() && x.len() <= y.len() && x.iter().zip(&y).all(|(a, b)| a == b), "{whole:?} {other:?}");
+            told_apart += !a.overlaps(b) as usize;
+        }
+        assert!(told_apart > 10_000);
     }
 }
