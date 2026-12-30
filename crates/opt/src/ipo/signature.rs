@@ -517,7 +517,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
 }
 
 pub fn adjust(s: &Summary, c: &Change) -> Summary {
-    let remap = |mask: u64| {
+    let remap = |mask: u64, in_pieces: u64| {
         let (mut out, mut at) = (0u64, 0u32);
         for (k, p) in c.params.iter().enumerate() {
             match p {
@@ -527,16 +527,21 @@ pub fn adjust(s: &Summary, c: &Change) -> Summary {
                     }
                     at += 1;
                 }
-                Fate::Cells(c) => at += c.iter().filter(|c| c.given).count() as u32,
+                Fate::Cells(c) => {
+                    for _ in c.iter().filter(|c| c.given) {
+                        out |= in_pieces.checked_shl(at).unwrap_or(0);
+                        at += 1;
+                    }
+                }
                 _ => {}
             }
         }
         out
     };
     let touch = |t: Touch| match t {
-        Touch::Params(m) if remap(m) == 0 && !c.params.iter().any(|p| matches!(p, Fate::Leaf(_))) => Touch::Nothing,
+        Touch::Params(m) if remap(m, 0) == 0 && !c.params.iter().any(|p| matches!(p, Fate::Leaf(_))) => Touch::Nothing,
         Touch::Params(_) if c.params.iter().any(|p| matches!(p, Fate::Leaf(_))) => Touch::Anything,
-        Touch::Params(m) => Touch::Params(remap(m)),
+        Touch::Params(m) => Touch::Params(remap(m, 0)),
         t => t,
     };
     let mut within = vec![];
@@ -547,7 +552,7 @@ pub fn adjust(s: &Summary, c: &Change) -> Summary {
             Fate::Drop | Fate::Leaf(_) => {}
         }
     }
-    Summary { reads: touch(s.reads), writes: touch(s.writes), within: Within::new(within), captures: remap(s.captures), ..s.clone() }
+    Summary { reads: touch(s.reads), writes: touch(s.writes), within: Within::new(within), captures: remap(s.captures, 1), ..s.clone() }
 }
 
 struct Edit<'a> {

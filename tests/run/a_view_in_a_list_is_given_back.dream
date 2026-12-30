@@ -1,0 +1,99 @@
+struct Wide { v: [u64], a: usize, b: usize, c: usize, d: usize, e: usize }
+struct Parser { text: str, at: usize, line: usize, column: usize, depth: usize, errors: usize }
+struct Inside { all: [[u64]; 1] }
+
+impl Parser {
+    @noinline
+    fn rest(self) -> str { self.text[self.at..] }
+}
+
+impl Wide {
+    @noinline
+    fn from_on(self, at: usize) -> [u64] { self.v[at..] }
+
+    @noinline
+    fn whole(self) -> [u64] { self.v }
+}
+
+@noinline
+fn first(all: [[u64]; 1]) -> [u64] { all[0] }
+
+@noinline
+fn taken(move all: [[u64]; 1]) -> [u64] { all[0] }
+
+@noinline
+fn second(all: [[u64]; 2]) -> [u64] { all[1] }
+
+@noinline
+fn text(all: [str; 2]) -> str { all[1] }
+
+@noinline
+fn inside(s: Inside) -> [u64] { s.all[0] }
+
+@noinline
+fn wide(s: Wide) -> [u64] { s.v }
+
+@noinline
+fn maybe(s: Option<Wide>) -> [u64] { if s is Some(w) { w.v } else { [][..] } }
+
+@noinline
+fn kept(all: [[u64]; 1], mut out: Option<[u64]> from all) { out = Some(all[0]) }
+
+@noinline
+fn holds(a: [u64], x: u64, y: u64) -> bool { a.len == 2 && a[0] == x && a[1] == y }
+
+@noinline
+fn by_first() -> bool { let q = [1u64, 2]; holds(first([q[..]]), 1, 2) }
+
+fn by_taken() -> bool { let q = [3u64, 4]; holds(taken([q[..]]), 3, 4) }
+fn by_second() -> bool { let q = [5u64, 6]; let r = [7u64, 8]; holds(second([q[..], r[..]]), 7, 8) }
+fn by_inside() -> bool { let q = [9u64, 10]; holds(inside(Inside { all: [q[..]] }), 9, 10) }
+
+fn by_wide() -> bool {
+    let q = [11u64, 12];
+    holds(wide(Wide { v: q[..], a: 1, b: 2, c: 3, d: 4, e: 5 }), 11, 12)
+}
+
+fn by_whole() -> bool {
+    let q = [13u64, 14];
+    holds(Wide { v: q[..], a: 1, b: 2, c: 3, d: 4, e: 5 }.whole(), 13, 14)
+}
+
+fn by_maybe() -> bool {
+    let q = [15u64, 16];
+    holds(maybe(Some(Wide { v: q[..], a: 1, b: 2, c: 3, d: 4, e: 5 })), 15, 16)
+}
+
+fn by_kept() -> bool {
+    let q = [17u64, 18]
+    var out: Option<[u64]> = None
+    kept([q[..]], mut out)
+    out is Some(r) && holds(r, 17, 18)
+}
+
+fn by_text() -> bool {
+    let q = [110u8, 111]
+    let t = str.from_utf8(q[..]) else { return false }
+    text(["yes", t]) == "no"
+}
+
+@noinline
+fn by_from_on(k: usize) -> bool {
+    let q = [19u64, 20, 21]
+    holds(Wide { v: q[k..], a: 1, b: 2, c: 3, d: 4, e: 5 }.from_on(1 - k), 20, 21)
+}
+
+@noinline
+fn by_parser(at: usize) -> bool {
+    let q = [108u8, 101, 116, 32, 120]
+    let text = str.from_utf8(q[..]) else { return false }
+    Parser { text, at, line: 1, column: at, depth: 0, errors: 0 }.rest() ==
+        (if at == 0 { "let x" } else { "x" })
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{by_first()} {by_taken()} {by_second()} {by_inside()} {by_wide()} {by_whole()}")
+    Out.println("{by_maybe()} {by_kept()} {by_text()} {by_from_on(0)} {by_from_on(1)} {by_parser(0)} {by_parser(4)}")
+}
