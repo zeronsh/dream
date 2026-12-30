@@ -1,0 +1,14 @@
+fn main()
+    needs Alloc
+{
+    let p = [7u64, 8, 9]
+    let g = move |i: usize| p[i..]
+    let q = { let f = move g; let h = || f(0); h }
+    _ = q()
+    let (r, n) = { let f = move |i: usize| p[i..]; (|| f(1), 1usize) }
+    _ = r()[n]
+    let kept = { let f = move |i: usize| p[i..]; let h = move || f(2); h }
+    _ = kept()
+    let number = { let f = move |i: usize| p[i]; let h = || f(2); h }
+    _ = number()
+}

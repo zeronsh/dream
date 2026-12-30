@@ -1,0 +1,70 @@
+struct Flat { n: usize, all: [usize; 2] }
+
+@noinline
+fn deep(n: usize) -> usize {
+    var a = [n; 600]
+    for i in 0..600usize { a[i] = a[i] *% 7 +% i }
+    a.iter().fold(1usize, |s, x| s *% 31 +% x)
+}
+
+@noinline
+fn one() -> usize { 1 }
+
+@noinline
+fn call<U>(f: fn() -> U) -> U { f() }
+
+@noinline
+fn through<U>(body: fn(usize) -> U) -> U { call(|| body(one())) }
+
+@noinline
+fn twice<U>(body: fn(usize) -> U) -> U { through(|i| body(i)) }
+
+@noinline
+fn named<U>(body: fn(usize) -> U) -> U {
+    let g = || body(one())
+    call(|| g())
+}
+
+@noinline
+fn over_an_option<U>(body: fn(usize) -> U) -> Option<U> { Some(one()).map(|i| body(i)) }
+
+@noinline
+fn sum(a: [usize], b: [usize]) -> usize { a[0] * 1000 + a[1] * 100 + b[0] * 10 + b[1] }
+
+fn an_array() -> usize {
+    let (p, q) = ([1usize, 2], [3usize, 4])
+    let a = through(move |_| p[..])
+    let b = through(move |_| q[..])
+    if deep(3) == 0 { return 0 }
+    sum(a, b)
+}
+
+fn a_field_through_two() -> usize {
+    let (p, q) = (Flat { n: 1, all: [1, 2] }, Flat { n: 2, all: [3, 4] })
+    let a = twice(move |_| p.all[..])
+    let b = twice(move |_| q.all[..])
+    if deep(4) == 0 { return 0 }
+    sum(a, b)
+}
+
+fn one_of_two() -> usize {
+    let (p, q) = ([1usize, 2], [3usize, 4])
+    let a = named(move |i| if i == 1 { p[..] } else { q[..] })
+    let b = named(move |i| match i { 1 => q[..], _ => p[..] })
+    if deep(5) == 0 { return 0 }
+    sum(a, b)
+}
+
+fn over_options() -> usize {
+    let (p, q) = ([1usize, 2], [3usize, 4])
+    let a = over_an_option(move |_| p[..]) else { return 0 }
+    let b = over_an_option(move |_| q[..]) else { return 0 }
+    if deep(6) == 0 { return 0 }
+    sum(a, b)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{an_array()} {a_field_through_two()} {one_of_two()} {over_options()}")
+}

@@ -315,6 +315,9 @@ def judged(first, left, dream=DREAM):
                 return found + [("WRONG", left[0], f"{mode} {path} {said[-500:]}")]
             half = len(left) // 2
             return found + judged(f"{first}a", left[:half], dream) + judged(f"{first}b", left[half:], dream)
+        for part in re.split(r"(?m)^(?=undefined behaviour)", said)[1:]:
+            at = re.search(r"(?m)^in m(\d+) at", part)
+            ends[int(at[1]) if at else 0] = ("WRONG", f"{mode} {path} {part[:400]}")
         for part in re.split(r"(?m)^(?=FAILED )", said)[1:]:
             i = int(re.match(r"FAILED m(\d+)", part)[1])
             if re.search(r": expected |panic|given back before|no longer|fatal|internal", part):

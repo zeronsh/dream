@@ -456,6 +456,22 @@ impl Body {
             };
         }
     }
+    pub fn goes_along(&self, def: DefId, c: ClosureId) -> bool {
+        let is_it = |l: &Local| matches!(l.ty.kind(), TyKind::Closure(d, id, _) if d == def && id == c.0) && l.kind == LocalKind::Var;
+        let Some((name, _)) = self.locals.iter_enumerated().find(|(_, l)| is_it(l)) else { return false };
+        let is_named = |e: ExprId| matches!(self.exprs[e].kind, ExprKind::Local(l) if l == name);
+        let uses = self.exprs.iter_enumerated().filter(|(e, _)| is_named(*e)).count();
+        let has_every_use = |x: &Closure| {
+            let (mut open, mut found) = (vec![x.body], 0);
+            while let Some(e) = open.pop() {
+                found += is_named(e) as usize;
+                crate::order::children(self, e, &mut |x| open.push(x));
+            }
+            found == uses
+        };
+        let mut taking = self.closures.iter_enumerated().filter(|(k, _)| *k != c);
+        uses > 0 && taking.any(|(k, x)| x.captures.iter().any(|q| q.local == name && !q.ghost && (q.mode == Mode::Move || self.goes_along(def, k))) && has_every_use(x))
+    }
     pub fn is_inside(&self, whole: ExprId, part: ExprId) -> bool {
         let (Some((a, outer)), Some((b, inner))) = (self.steps_of(whole), self.steps_of(part)) else { return false };
         a == b && inner.starts_with(&outer) && !outer.contains(&None)

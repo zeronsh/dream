@@ -136,10 +136,10 @@ impl Cx<'_> {
             let new = fresh.layout(old.ty);
             assert!(old.is_like(new), "an edit changed how `{:?}` is laid out, and it was not looked at again\nkept: {old:?}\nnow: {new:?}", old.ty);
         }
-        for (all, now) in [(&self.t.boxed, Cx::is_boxed as fn(&Self, Ty) -> bool), (&self.t.ending, Cx::may_have_to_end)] {
+        for (all, now) in [(&self.t.boxed, Cx::is_boxed as fn(&Self, Ty) -> bool), (&self.t.ending, Cx::may_have_to_end), (&self.t.places, Cx::has_a_place_in_it), (&self.t.shows, Cx::shows_what_it_holds)] {
             let kept: Vec<(Ty, bool)> = all.lock().unwrap().iter().map(|(t, known)| (*t, *known.answer_alone())).filter(|x| stands(x.0)).collect();
             for (t, old) in kept {
-                assert!(now(&fresh, t) == old, "an edit changed what is known of the iterator `{t:?}`, and it was not asked again");
+                assert!(now(&fresh, t) == old, "an edit changed what is known of `{t:?}`, and it was not asked again");
             }
         }
         for ((_, q), old) in self.shared.notes.answers().into_iter().filter(|((while_compiling, q), _)| !while_compiling && q.about().is_none_or(is_there)) {

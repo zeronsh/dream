@@ -53,6 +53,13 @@ fn chains_of_small_functions_that_call_the_next_one_twice() {
 }
 
 #[test]
+fn two_hundred_closures_that_each_call_the_one_before() {
+    let mut body = String::from("    provide Alloc = Heap {}\n    let p = [seed, 2, 3]\n    let a0 = move |i: usize| p[i..]\n    let b0 = move |i: usize| p[i]\n");
+    (1..200).for_each(|k| writeln!(body, "    let a{k} = |i: usize| a{}(i)\n    let b{k} = |i: usize| b{}(i) +% 1", k - 1, k - 1).unwrap());
+    compiles_in_time("closures", "", &(body + "    Out.println(\"{a199(0).len} {b199(0)}\")\n"));
+}
+
+#[test]
 fn deeply_nested_loops() {
     let mut body = String::from("    var x = seed\n");
     (0..20).for_each(|k| writeln!(body, "for i{k} in 0..(x & 1) + 1 {{\n    x = x *% 31 +% i{k}").unwrap());

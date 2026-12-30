@@ -81,6 +81,8 @@ enum Dependent {
     Machine(Ty),
     Boxed(Ty),
     Ending(Ty),
+    Places(Ty),
+    Shows(Ty),
     Shapes(DefId),
     Constant(ConstKey),
     Note(Asking),
@@ -108,6 +110,8 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
     t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(b.rests_on(), Dependent::Boxed(*ty)));
     t.ending.get_mut().unwrap().iter().for_each(|(ty, e)| add(e.rests_on(), Dependent::Ending(*ty)));
+    t.places.get_mut().unwrap().iter().for_each(|(ty, x)| add(x.rests_on(), Dependent::Places(*ty)));
+    t.shows.get_mut().unwrap().iter().for_each(|(ty, x)| add(x.rests_on(), Dependent::Shows(*ty)));
     shared.images.each(|k, reads| add(reads, Dependent::Constant(k)));
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
@@ -229,6 +233,8 @@ fn forget(cx: &Cx, d: Dependent) {
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
         Dependent::Ending(ty) => _ = cx.t.ending.lock().unwrap().remove(&ty),
+        Dependent::Places(ty) => _ = cx.t.places.lock().unwrap().remove(&ty),
+        Dependent::Shows(ty) => _ = cx.t.shows.lock().unwrap().remove(&ty),
         Dependent::Constant(k) => {
             cx.shared.images.forget(&k);
             cx.t.consts.lock().unwrap().remove(&k);
