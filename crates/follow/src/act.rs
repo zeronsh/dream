@@ -69,10 +69,15 @@ pub enum Callee {
     Unknown,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Eq, Debug)]
 pub struct Only {
     pub of: Option<(u8, u8)>,
     pub is: fn(i64) -> bool,
+}
+impl PartialEq for Only {
+    fn eq(&self, other: &Only) -> bool {
+        self.of == other.of && std::ptr::fn_addr_eq(self.is, other.is)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -100,6 +105,34 @@ pub struct Act {
     pub does: Vec<Do>,
     pub wide: Vec<Wide>,
     pub goes: Goes,
+}
+impl Do {
+    pub fn reads(&self) -> [Option<u8>; 3] {
+        let base = |s: &Spot| match s {
+            Spot::Reg(r) => Some(*r),
+            Spot::Cell(c) => Some(c.base),
+        };
+        match self {
+            Do::Read(r) => [Some(*r), None, None],
+            Do::Sum { a, b, .. } | Do::Round { a, b, .. } => [Some(*a), Some(*b), None],
+            Do::Calc { from, .. } | Do::Add { from, .. } | Do::Align { from, .. } | Do::Down { from, .. } => [Some(*from), None, None],
+            Do::Lanes { from, .. } => [*from, None, None],
+            Do::Move { to, from, .. } | Do::Short { to, from, .. } => [base(from), if let Spot::Cell(c) = to { Some(c.base) } else { None }, None],
+            Do::Exchange(a, b) => [Some(*a), Some(*b), None],
+            Do::Look { at, .. } | Do::Fill { at, .. } | Do::Clear { at, .. } => [Some(at.base), None, None],
+            Do::FillLanes { at, chosen_by, .. } => [Some(at.base), Some(*chosen_by), None],
+            Do::Merge(_) | Do::Set(_) | Do::Part(_) | Do::Know(..) | Do::ByLanes | Do::Group { .. } | Do::Shorten(_) | Do::Place { .. } => [None; 3],
+        }
+    }
+    pub fn writes(&self) -> [Option<u8>; 2] {
+        match self {
+            Do::Set(r) | Do::Part(r) | Do::Know(r, _) => [Some(*r), None],
+            Do::Sum { to, .. } | Do::Round { to, .. } | Do::Calc { to, .. } | Do::Add { to, .. } | Do::Align { to, .. } | Do::Down { to, .. } | Do::Place { to, .. } | Do::Group { to, .. } => [Some(*to), None],
+            Do::Move { to: Spot::Reg(r), .. } | Do::Short { to: Spot::Reg(r), .. } => [Some(*r), None],
+            Do::Exchange(a, b) => [Some(*a), Some(*b)],
+            _ => [None; 2],
+        }
+    }
 }
 impl Act {
     pub fn end(&self) -> u32 {

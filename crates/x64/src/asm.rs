@@ -655,6 +655,7 @@ pub struct Asm {
     starts: Vec<u32>,
     after_prefix: u32,
     fixed: u32,
+    pub moved: u32,
     pub knows_starts: bool,
     ends: Vec<Label>,
     jumps: Vec<Jump>,
@@ -1591,6 +1592,7 @@ impl Asm {
             return false;
         }
         self.buf.splice(before as usize..before as usize, std::iter::repeat_n(DS, more as usize));
+        self.moved += more;
         self.lines.iter_mut().rev().take_while(|l| l.0 > before).for_each(|l| l.0 += more);
         true
     }
@@ -2018,6 +2020,7 @@ impl Asm {
         self.knows_starts = false;
         self.after_prefix = 0;
         self.fixed = 0;
+        self.moved = 0;
         self.ends.clear();
         self.jumps.clear();
         self.gap = None;

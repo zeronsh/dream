@@ -73,6 +73,26 @@ pub trait Arch {
     fn lost_in_system(os: Os) -> u128;
 }
 
+pub fn acts<A: Arch>(code: &Code) -> Result<Vec<Act>, String> {
+    let relocs = Relocs::of(code);
+    let mut out: Vec<Act> = vec![];
+    let mut at = 0;
+    while (at as usize) < code.bytes.len() {
+        out.push(A::act(code, &relocs, at).map_err(|e| format!("{at:#x}: {e}"))?);
+        let last = &out[out.len() - 1];
+        let meant = |a: &Act| match a.goes {
+            Goes::To(to) | Goes::Either { to, .. } => to,
+            _ => 0,
+        };
+        let (end, to) = (last.end(), if matches!(last.goes, Goes::To(_)) { meant(last) } else { 0 });
+        if matches!(last.goes, Goes::Through(_) | Goes::Table(_)) {
+            break;
+        }
+        at = if to > end && !out.iter().any(|a| (end..to).contains(&meant(a))) { to } else { end };
+    }
+    Ok(out)
+}
+
 pub fn table(relocs: &Relocs, start: u32) -> Vec<u32> {
     let mut out = vec![];
     let mut at = start;

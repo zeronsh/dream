@@ -134,6 +134,9 @@ pub enum Op {
 }
 
 impl Operation for Op {
+    fn is_beyond_reading(self) -> bool {
+        matches!(self, Op::ThreadPtr | Op::Privileged)
+    }
     const COPY: Op = Op::Copy;
     const ARGS: Op = Op::Args;
     const CALL: Op = Op::Call;
@@ -179,6 +182,7 @@ impl Machine for X64 {
     type Vop = Vop;
     type Asm = Asm;
     type Notes = constants::Notes;
+    const ARCH: dream_obj::Arch = dream_obj::Arch::X64;
     type Word = u64;
     const GPRS: RegSet = RegSet(0xffff);
     const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits() as u128);

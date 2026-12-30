@@ -143,6 +143,7 @@ impl Machine for Rv64 {
     type Vop = Code;
     type Asm = Asm;
     type Notes = lanes::Lanes;
+    const ARCH: dream_obj::Arch = dream_obj::Arch::Rv64;
     type Word = u128;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
@@ -163,6 +164,8 @@ impl Machine for Rv64 {
     const HIGH_VECS: RegSet = RegSet(0);
     const MASK_REGS: RegSet = VECTORS;
     const MASK_TEMP: RegSet = RegSet(1 << (lanes::V0.0 + 31));
+    const THREAD: RegSet = RegSet(1 << abi::THREAD.0);
+    const TEMPS: RegSet = RegSet(1 << R::ZERO.0 | 1 << FAR.0 | 1 << FREE.0 | 1 << F31.0);
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const HAS_FLAGS: bool = false;
@@ -177,6 +180,9 @@ impl Machine for Rv64 {
     const SIGNED_WORDS: bool = true;
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
         expand::expand(f, cpu, way)
+    }
+    fn held(way: u8) -> u8 {
+        abi::VECTOR as u8 * way.max(1)
     }
     fn withheld(way: u8) -> RegSet {
         lanes::withheld(way)

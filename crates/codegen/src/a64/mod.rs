@@ -75,6 +75,9 @@ pub enum Op {
 }
 
 impl Operation for Op {
+    fn is_beyond_reading(self) -> bool {
+        self == Op::Privileged
+    }
     const COPY: Op = Op::Copy;
     const ARGS: Op = Op::Args;
     const CALL: Op = Op::Call;
@@ -167,6 +170,7 @@ impl Machine for A64 {
     type Vop = Code;
     type Asm = Asm;
     type Notes = emit::Notes;
+    const ARCH: dream_obj::Arch = dream_obj::Arch::A64;
     type Word = u64;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
@@ -187,6 +191,11 @@ impl Machine for A64 {
     const HIGH_VECS: RegSet = RegSet(0);
     const MASK_REGS: RegSet = RegSet(0);
     const MASK_TEMP: RegSet = RegSet(0);
+    const THREAD: RegSet = RegSet(1 << abi::THREAD.0);
+    fn held(_: u8) -> u8 {
+        16
+    }
+    const TEMPS: RegSet = RegSet(1 << 16 | 1 << FAR.0);
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const HAS_FLAGS: bool = true;

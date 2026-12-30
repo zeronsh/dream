@@ -116,6 +116,9 @@ fn of_vectors(out: &mut Doing, w: u32, name: &str, args: &str) {
         out.0.push(Do::ByLanes);
         return out.0.push(Do::Group { to: V + first(w), wider: false });
     }
+    if args.ends_with('M') && w >> 25 & 1 == 0 || name.starts_with("vslideup") || matches!(name, "vmv.s.x" | "vfmv.s.f") {
+        out.0.push(Do::Merge(V + first(w)));
+    }
     out.0.push(Do::ByLanes);
     let accumulates = args.starts_with("v,x,w") || args.starts_with("v,S,w");
     for c in args.bytes() {

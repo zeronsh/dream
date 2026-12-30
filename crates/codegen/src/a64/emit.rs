@@ -78,6 +78,13 @@ impl Assembler for Asm {
     fn align_loop(&mut self, log2: u8, _: Label) {
         self.align(log2);
     }
+    fn piece(&self, from: u32) -> dream_obj::Code {
+        dream_obj::Code {
+            bytes: self.buf[from as usize / 4..].iter().flat_map(|w| w.to_le_bytes()).collect(),
+            relocs: self.relocs.iter().rev().take_while(|r| r.offset >= from).map(|r| dream_obj::Reloc { offset: r.offset - from, ..*r }).collect(),
+            ..Default::default()
+        }
+    }
     fn here(&self) -> u32 {
         self.pos()
     }
@@ -150,6 +157,9 @@ impl Emit<A64> for Emitter<'_> {
         if self.f.also_saved.has(abi::THREAD.into()) {
             self.asm.find_thread(self.f.conv);
         }
+    }
+    fn stack_offset(&self, l: Loc) -> i64 {
+        self.stack_place(l) as i64
     }
     fn steps(&mut self, steps: &[Step], _: bool) {
         let mut rest = steps;

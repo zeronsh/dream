@@ -23,6 +23,10 @@ pub trait Assembler: 'static {
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
     fn here(&self) -> u32;
+    fn piece(&self, from: u32) -> Code;
+    fn moved(&self) -> u32 {
+        0
+    }
     fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
     fn go_straight(&mut self, _: bool) {}
@@ -77,6 +81,7 @@ pub struct Emitter<'a, M: Machine> {
     returned: bool,
     pub elsewhere: Vec<Option<FuncId>>,
     returns: Vec<((u8, i32), Label)>,
+    pub seen: Option<crate::emitted::Seen>,
 }
 
 pub trait Emit<M: Machine> {
@@ -91,6 +96,10 @@ pub trait Emit<M: Machine> {
     }
     fn take_stack(&mut self);
     fn steps(&mut self, steps: &[Step], flags_live: bool);
+    fn stack_offset(&self, l: Loc) -> i64;
+    fn lanes_are(&self) -> Option<(u8, u16)> {
+        None
+    }
     fn inst(&mut self, i: &MInst<M>);
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
     fn table(&mut self, x: Reg, targets: Vec<Label>) -> u32;
@@ -164,6 +173,7 @@ where
         returned: false,
         apart: false,
         returns: vec![],
+        seen: check.then(Default::default),
     };
     e.begin();
     e.run(&lay);
@@ -327,7 +337,7 @@ where
     }
     fn edge(&mut self, e: u32) {
         let start = self.asm.here();
-        self.steps(self.a.edge(e), false);
+        self.moves(self.a.edge(e), false);
         self.flags_after(start, flags::NOBODY);
     }
     fn flags_after(&mut self, start: u32, by: u32) {
@@ -360,6 +370,29 @@ where
         self.trap_labels[self.trap_of[place] as usize]
     }
 
+    fn checked<T>(&mut self, i: u32, write: impl FnOnce(&mut Self) -> T) -> T {
+        if let Some(seen) = &mut self.seen {
+            seen.catch_up(self.asm);
+        }
+        let out = write(self);
+        if self.seen.is_some() {
+            let flags_stay = self.flags_stay();
+            crate::emitted::check(self, i, flags_stay);
+        }
+        out
+    }
+    fn moves(&mut self, steps: &[Step], flags_live: bool) {
+        if self.seen.is_none() || steps.is_empty() {
+            return self.steps(steps, flags_live);
+        }
+        let lanes = self.lanes_are();
+        let seen = self.seen.as_mut().unwrap();
+        seen.catch_up(self.asm);
+        seen.lanes = lanes;
+        self.steps(steps, flags_live);
+        crate::moved::check(self, steps, flags_live);
+    }
+
     fn node(&mut self, n: u32, next: Option<u32>, lay: &Layout) {
         let (f, a, node) = (self.f, self.a, &lay.nodes[n as usize]);
         if let Some(e) = node.enter {
@@ -375,7 +408,7 @@ where
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
                     let start = self.asm.here();
-                    self.steps(&a.steps[from as usize..to as usize], self.flags_are_live(i..d.insts.end));
+                    self.moves(&a.steps[from as usize..to as usize], self.flags_are_live(i..d.insts.end));
                     self.flags_after(start, flags::NOBODY);
                     at += 1;
                 }
@@ -412,7 +445,7 @@ where
                     self.returns.push((kind, first));
                 }
                 let start = self.asm.here();
-                self.inst(ins);
+                self.checked(i, |e| e.inst(ins));
                 self.flags_after(start, i);
                 if ins.op == M::Op::RET && ins.reads_flags() {
                     self.flags.are_not_of(i);
@@ -452,11 +485,12 @@ where
                 }
                 self.loc[..ins.n()].copy_from_slice(&a.loc[ins.range()]);
                 let ways = &f.succs.raw[f.blocks[node.block.unwrap()].succs.range()];
+                let at = f.blocks[node.block.unwrap()].insts.end - 1;
                 if next != Some(t) && next != Some(e) && ways[1].prob > ways[0].prob {
-                    self.branch(ins, t, e, Some(t));
+                    self.checked(at, |x| x.branch(ins, t, e, Some(t)));
                     self.jump(t, next);
                 } else {
-                    self.branch(ins, t, e, next);
+                    self.checked(at, |x| x.branch(ins, t, e, next));
                 }
             }
             Terminal::Table => {
@@ -480,7 +514,7 @@ where
                 let known = self.tables.iter().rfind(|t| t.0 == b).map(|t| t.1);
                 if !known.is_some_and(|table| self.table_again(x, table)) {
                     let targets: Vec<Label> = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
-                    let table = self.table(x, targets);
+                    let table = self.checked(f.blocks[b].insts.end - 1, |e| e.table(x, targets));
                     self.tables.push((b, table));
                 }
                 if node.apart != Apart::No {

@@ -18,6 +18,49 @@ fn steps<M: Machine>(out: &mut String, s: &[Step]) {
     }
 }
 
+pub fn inst<M: Machine>(f: &MFunc<M>, a: Option<&Allocation>, i: u32) -> String {
+    let mut o = String::new();
+    let ins = &f.insts[i as usize];
+    write!(o, "  {i:4} {:?}.{}", ins.op, ins.size).unwrap();
+    if ins.vop != M::Vop::default() {
+        write!(o, " {}", M::shown(ins.vop)).unwrap();
+    }
+    if ins.sub != 0 {
+        write!(o, " sub={}", ins.sub).unwrap();
+    }
+    for (k, j) in ins.range().enumerate() {
+        let p = &f.ops[j];
+        let role = if k < ins.ndefs as usize {
+            "def "
+        } else if k == ins.mbase as usize {
+            "base "
+        } else if k == ins.mindex as usize {
+            "index "
+        } else {
+            ""
+        };
+        write!(o, ", {role}{}", p.v).unwrap();
+        match p.con {
+            Con::Reg => {}
+            Con::Fixed => write!(o, "={}", M::name(p.preg())).unwrap(),
+            Con::Tied => write!(o, "~{:b}", p.arg).unwrap(),
+        }
+        if let Some(r) = f.vregs.raw.get(p.v.0 as usize).filter(|d| d.is_remat()) {
+            write!(o, "(remat{})", r.remat).unwrap();
+        }
+        if let Some(a) = a {
+            write!(o, ":{}", loc::<M>(a.loc[j])).unwrap();
+        }
+    }
+    if ins.has(MInst::<M>::HAS_MEM) {
+        write!(o, " [{:?}{} *{} {:+}]{}", ins.msym, ins.mtarget, ins.mscale, ins.disp, if ins.has(MInst::<M>::EACH) { " to each" } else { "" }).unwrap();
+    }
+    if ins.has(MInst::<M>::HAS_IMM) || ins.imm != 0 {
+        write!(o, " imm={}", ins.imm).unwrap();
+    }
+    o
+}
+
 pub fn dump<M: Machine>(f: &MFunc<M>, a: Option<&Allocation>) -> String {
     let mut o = String::new();
     for (k, r) in f.remats.iter().enumerate() {
@@ -31,44 +74,7 @@ pub fn dump<M: Machine>(f: &MFunc<M>, a: Option<&Allocation>) -> String {
             {
                 steps::<M>(&mut o, &a.steps[x.1 as usize..x.2 as usize]);
             }
-            let ins = &f.insts[i as usize];
-            write!(o, "  {i:4} {:?}.{}", ins.op, ins.size).unwrap();
-            if ins.vop != M::Vop::default() {
-                write!(o, " {}", M::shown(ins.vop)).unwrap();
-            }
-            if ins.sub != 0 {
-                write!(o, " sub={}", ins.sub).unwrap();
-            }
-            for (k, j) in ins.range().enumerate() {
-                let p = &f.ops[j];
-                let role = if k < ins.ndefs as usize {
-                    "def "
-                } else if k == ins.mbase as usize {
-                    "base "
-                } else if k == ins.mindex as usize {
-                    "index "
-                } else {
-                    ""
-                };
-                write!(o, ", {role}{}", p.v).unwrap();
-                match p.con {
-                    Con::Reg => {}
-                    Con::Fixed => write!(o, "={}", M::name(p.preg())).unwrap(),
-                    Con::Tied => write!(o, "~{:b}", p.arg).unwrap(),
-                }
-                if let Some(r) = f.vregs.raw.get(p.v.0 as usize).filter(|d| d.is_remat()) {
-                    write!(o, "(remat{})", r.remat).unwrap();
-                }
-                if let Some(a) = a {
-                    write!(o, ":{}", loc::<M>(a.loc[j])).unwrap();
-                }
-            }
-            if ins.has(MInst::<M>::HAS_MEM) {
-                write!(o, " [{:?}{} *{} {:+}]{}", ins.msym, ins.mtarget, ins.mscale, ins.disp, if ins.has(MInst::<M>::EACH) { " to each" } else { "" }).unwrap();
-            }
-            if ins.has(MInst::<M>::HAS_IMM) || ins.imm != 0 {
-                write!(o, " imm={}", ins.imm).unwrap();
-            }
+            o.push_str(&inst(f, a, i));
             o.push('\n');
         }
         for k in d.succs.range() {

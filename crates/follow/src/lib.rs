@@ -7,6 +7,7 @@ mod shares;
 mod whole;
 mod x64;
 
+pub use act::{Act, CARRY, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 pub use whole::Told;
 
 use dream_cpu::Cpu;
@@ -27,6 +28,15 @@ impl Vectors {
             Arch::Rv64 if is_debug || !cpu.has_vectors() => Vectors::AsWords,
             _ => Vectors::Halved,
         }
+    }
+}
+
+pub fn acts(arch: Arch, code: &Code) -> Result<Vec<Act>, String> {
+    match arch {
+        Arch::X64 => whole::acts::<x64::X64>(code),
+        Arch::Rv64 => whole::acts::<rv64::Rv64>(code),
+        Arch::A64 => whole::acts::<a64::A64>(code),
+        Arch::Wasm32 => Ok(vec![]),
     }
 }
 

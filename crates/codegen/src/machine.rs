@@ -158,6 +158,9 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     fn is_call(self) -> bool {
         self == Self::CALL || self == Self::CALL_IND
     }
+    fn is_beyond_reading(self) -> bool {
+        false
+    }
     fn is_tail_call(self) -> bool {
         self == Self::TAIL_CALL || self == Self::TAIL_CALL_IND
     }
@@ -183,6 +186,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     type Vop: Copy + PartialEq + Debug + Default + Send + Sync;
     type Asm: Assembler;
     type Notes: Default;
+    const ARCH: dream_obj::Arch;
     type Word: Word;
     const GPRS: RegSet;
     const VECS: RegSet;
@@ -200,6 +204,8 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const HIGH_VECS: RegSet;
     const MASK_REGS: RegSet;
     const MASK_TEMP: RegSet;
+    const TEMPS: RegSet = Self::MASK_TEMP;
+    const THREAD: RegSet = RegSet(0);
     const PRESSURE: [u32; CLASSES];
     const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
@@ -249,6 +255,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     }
     fn may_gain_by_masks(_: &Function, _: &Cpu) -> bool {
         false
+    }
+    fn held(_: u8) -> u8 {
+        64
     }
     fn withheld(_: u8) -> RegSet {
         Self::MASK_TEMP

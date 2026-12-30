@@ -3,6 +3,8 @@ mod check;
 mod color;
 mod dump;
 mod emit;
+mod emitted;
+mod moved;
 mod expand;
 mod flags;
 mod flow;

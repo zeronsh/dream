@@ -273,6 +273,9 @@ fn does(d: &Decoded, linked: bool) -> Vec<Do> {
     if builds_on_its_result(d.name) {
         out.read(a[0]);
     }
+    if d.name == "ins" {
+        out.0.extend(Doing::regs(a[0]).map(Do::Merge));
+    }
     if matches!(d.name, "adc" | "adcs" | "sbc" | "sbcs") {
         out.0.push(Do::Read(CARRY));
     }

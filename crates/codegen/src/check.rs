@@ -12,6 +12,9 @@ type Names = u32;
 type State = BTreeMap<Loc, Names>;
 const NONE: Names = 0;
 const REMAT: u32 = 1 << 31;
+const CUT: u32 = 1 << 30;
+const CUT_TO: u32 = 27;
+const UNCUT: u32 = REMAT | (1 << CUT_TO) - 1;
 
 struct Sets {
     all: Vec<Vec<u32>>,
@@ -88,13 +91,14 @@ pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, a: &Allocation, a
                 visit += 1;
                 live.at(succ.block).iter().for_each(|l| lives_on[l.v.0 as usize].0 = visit);
                 params.iter().for_each(|p| lives_on[p.0 as usize].1 = visit);
-                let stays = |n: &u32| n & REMAT != 0 || matches!(lives_on[*n as usize], (read, given) if read == visit && given != visit);
+                let stays = |n: &u32| n & CUT == 0 && (n & REMAT != 0 || matches!(lives_on[*n as usize], (read, given) if read == visit && given != visit));
+                let width_of = |n: &u32| c.width(*n);
                 let sets = &mut *c.sets.borrow_mut();
                 let mut moved: FxHashMap<Names, Names> = FxHashMap::default();
                 t.retain(|_, names| {
                     *names = *moved.entry(*names).or_insert_with_key(|old| {
                         let before = &sets.all[*old as usize];
-                        let after = before.iter().copied().filter(stays).chain(before.iter().flat_map(|n| given_by(*n))).collect();
+                        let after = before.iter().copied().filter(stays).chain(before.iter().flat_map(|n| given_by(n & UNCUT).zip(std::iter::repeat(width_of(n))).filter(|(p, width)| f.vregs[VReg(*p)].bytes <= *width).map(|(p, _)| p))).collect();
                         sets.of(after)
                     });
                     *names != NONE
@@ -138,6 +142,14 @@ impl<M: Machine> Checker<'_, M> {
     fn bytes(&self, name: u32) -> u8 {
         if name & REMAT != 0 { self.remat_bytes[(name & !REMAT) as usize] } else { self.f.vregs[VReg(name)].bytes }
     }
+    fn width(&self, name: u32) -> u8 {
+        if name & CUT != 0 { 1 << (name >> CUT_TO & 7) } else { self.bytes(name) }
+    }
+    fn cut(&self, names: Names, bytes: u8) -> Names {
+        let sets = &mut *self.sets.borrow_mut();
+        let now = sets.all[names as usize].iter().map(|n| if self.width(*n) <= bytes { *n } else { n & UNCUT | CUT | bytes.ilog2() << CUT_TO }).collect();
+        sets.of(now)
+    }
     fn holds(&self, s: &State, l: Loc, v: VReg) -> bool {
         match l {
             Loc::Remat(k) => self.f.vregs[v].remat == k,
@@ -152,9 +164,11 @@ impl<M: Machine> Checker<'_, M> {
     }
     fn steps(&self, s: &mut State, steps: &[Step]) {
         for m in steps {
-            let v = self.read(s, m.src);
+            let is_whole = m.class == Class::Gpr || m.class == Class::Mask && !M::VECTORS_APART;
+            let carried = |names: Names| if is_whole { names } else { self.cut(names, m.bytes) };
+            let v = carried(self.read(s, m.src));
             if m.swap {
-                let d = self.read(s, m.dst);
+                let d = carried(self.read(s, m.dst));
                 s.insert(m.src, d);
             }
             s.insert(m.dst, v);
@@ -170,7 +184,7 @@ impl<M: Machine> Checker<'_, M> {
         there.sort_unstable();
         there.dedup();
         for set in there {
-            self.sets.borrow().all[set as usize].iter().filter(|n| **n & REMAT == 0).for_each(|n| is_known[*n as usize] = true);
+            self.sets.borrow().all[set as usize].iter().filter(|n| **n & REMAT == 0).for_each(|n| is_known[(n & UNCUT) as usize] = true);
         }
         for i in d.insts.clone() {
             while at < a.before.len() && a.before[at].0 == i {
@@ -194,15 +208,15 @@ impl<M: Machine> Checker<'_, M> {
             }
             for r in clobbers.iter() {
                 match s.get_mut(&Loc::Reg(r)) {
-                    Some(names) if halves.has(r) => *names = self.sets.borrow_mut().only(*names, |n| self.bytes(n) <= 8),
+                    Some(names) if halves.has(r) => *names = self.sets.borrow_mut().only(*names, |n| self.width(n) <= 8),
                     _ => drop(s.remove(&Loc::Reg(r))),
                 }
             }
             for (o, l) in ops[..nd].iter().zip(locs) {
                 if std::mem::replace(&mut is_known[o.v.0 as usize], true) {
                     let sets = &mut *self.sets.borrow_mut();
-                    for n in s.values_mut().filter(|n| sets.has(**n, o.v.0)).collect::<Vec<_>>() {
-                        *n = sets.only(*n, |x| x != o.v.0);
+                    for n in s.values_mut().filter(|n| sets.all[**n as usize].iter().any(|x| x & UNCUT == o.v.0)).collect::<Vec<_>>() {
+                        *n = sets.only(*n, |x| x & UNCUT != o.v.0);
                     }
                 }
                 s.insert(*l, self.sets.borrow_mut().of(vec![o.v.0]));

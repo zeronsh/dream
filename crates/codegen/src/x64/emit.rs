@@ -73,6 +73,16 @@ impl Assembler for Asm {
     fn align_ahead(&mut self) {
         self.align_ahead();
     }
+    fn piece(&self, from: u32) -> dream_obj::Code {
+        dream_obj::Code {
+            bytes: self.buf[from as usize..].to_vec(),
+            relocs: self.relocs.iter().rev().take_while(|r| r.offset >= from).map(|r| dream_obj::Reloc { offset: r.offset - from, ..*r }).collect(),
+            ..Default::default()
+        }
+    }
+    fn moved(&self) -> u32 {
+        self.moved
+    }
     fn here(&self) -> u32 {
         self.pos()
     }
@@ -156,6 +166,9 @@ impl Emit<X64> for Emitter<'_> {
     fn leave_frame(&mut self) {
         self.epilogue(false);
         self.asm.height(Height::BODY);
+    }
+    fn stack_offset(&self, l: Loc) -> i64 {
+        self.slot_mem(l).disp as i64
     }
     fn steps(&mut self, steps: &[Step], flags_live: bool) {
         for s in steps {

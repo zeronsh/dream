@@ -8,6 +8,7 @@ dream-a64.workspace = true
 dream-base.workspace = true
 dream-asm.workspace = true
 dream-cpu.workspace = true
+dream-follow.workspace = true
 dream-ir.workspace = true
 dream-obj.workspace = true
 dream-rv64.workspace = true
@@ -16,7 +17,6 @@ dream-x64.workspace = true
 dream-validate.workspace = true
 dream-interp.workspace = true
 dream-fast.workspace = true
-dream-follow.workspace = true
 dream-link.workspace = true
 dream-opt.workspace = true
 [lints]
