@@ -389,16 +389,11 @@ impl<'a> Checker<'a> {
         if is_bound || !flow::bits(named).all(is_type) || sig.needs.iter().any(|t| says(*t)) {
             return None;
         }
-        let through = |t: Ty| {
-            says(t) || t.any(&mut |x| match x.kind() {
-                TyKind::Param(i, _) => match sig.generics.params.get(i as usize).map(|q| q.kind) {
-                    Some(GenericKind::Implicit(b)) => says(b),
-                    _ => false,
-                },
-                TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Opaque(..) => true,
-                _ => false,
-            })
-        };
+        let mut leading = named;
+        while let Some(more) = sig.generics.params.iter().take(64).enumerate().filter(|(_, q)| matches!(q.kind, GenericKind::Implicit(b) if one_of(leading, b))).map(|(i, _)| 1u64 << i).find(|i| i & leading == 0) {
+            leading |= more;
+        }
+        let through = |t: Ty| one_of(leading, t) || t.any(&mut |x| matches!(x.kind(), TyKind::Param(64.., _) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Opaque(..)));
         let mut all = !flow::sources_of(!0);
         for (i, q) in sig.params.iter().enumerate() {
             let Some(ft) = flow::callback_type(q.ty, &sig.generics) else {

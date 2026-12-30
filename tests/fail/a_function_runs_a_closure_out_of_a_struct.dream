@@ -1,0 +1,93 @@
+struct Holds<F> { f: F, n: usize }
+
+enum One<F> { No, Yes(F) }
+
+struct Bad<U> { u: U }
+
+fn of_a_struct<U, F: move fn() -> U>(move h: Holds<F>) -> U { (h.f)() }
+
+fn of_a_pair<U, F: move fn() -> U>(move h: (F, usize)) -> U { (h.0)() }
+
+fn of_an_enum<U, F: move fn() -> U>(move h: One<F>) -> U {
+    match h {
+        Yes(f) => f()
+        No => panic("none")
+    }
+}
+
+fn of_a_list<U, F: move fn() -> U>(h: [F]) -> U { h[0]() }
+
+fn of_one_that_is_lent<U, F: move fn() -> U>(h: Holds<F>) -> U { (h.f)() }
+
+fn of_a_closure<U, G: move fn() -> U, F: move fn() -> G>(move h: Holds<F>) -> U {
+    let g = (h.f)()
+    g()
+}
+
+fn failing<U, F: move fn() -> U>(move h: Holds<F>)
+    fails Bad<U>
+{
+    fail Bad { u: (h.f)() }
+}
+
+fn first() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    of_a_struct(Holds { f: move || p[..], n: 1 })
+}
+
+fn second() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    of_a_pair((move || p[..], 1))
+}
+
+fn third() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    of_an_enum(One.Yes(move || p[..]))
+}
+
+fn fourth() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    let all = [move || p[..]]
+    of_a_list(all)
+}
+
+fn fifth() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    let h = Holds { f: move || p[..], n: 1 }
+    of_one_that_is_lent(h)
+}
+
+fn sixth() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    let g = move || p[..]
+    of_a_closure(Holds { f: move || g, n: 1 })
+}
+
+fn seventh() -> [u64]
+    needs Alloc
+{
+    let p = [7u64, 8]
+    match try failing(Holds { f: move || p[..], n: 1 }) {
+        Err(e) => e.u
+        Ok(_) => []
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{first().len} {second().len} {third().len} {fourth().len} {fifth().len} {sixth().len} {seventh().len}")
+}

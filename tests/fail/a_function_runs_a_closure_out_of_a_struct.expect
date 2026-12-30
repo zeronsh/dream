@@ -1,0 +1,78 @@
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:37:5
+   |
+36 |     let p = [7u64, 8]
+   |         - local variable
+37 |     of_a_struct(Holds { f: move || p[..], n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                    |
+   |                                    borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:44:5
+   |
+43 |     let p = [7u64, 8]
+   |         - local variable
+44 |     of_a_pair((move || p[..], 1))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                        |
+   |                        borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:51:5
+   |
+50 |     let p = [7u64, 8]
+   |         - local variable
+51 |     of_an_enum(One.Yes(move || p[..]))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                |
+   |                                borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:59:5
+   |
+57 |     let p = [7u64, 8]
+   |         - local variable
+58 |     let all = [move || p[..]]
+   |                        ----- borrowed here
+59 |     of_a_list(all)
+   |     ^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:67:5
+   |
+65 |     let p = [7u64, 8]
+   |         - local variable
+66 |     let h = Holds { f: move || p[..], n: 1 }
+   |                                ----- borrowed here
+67 |     of_one_that_is_lent(h)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:75:5
+   |
+73 |     let p = [7u64, 8]
+   |         - local variable
+74 |     let g = move || p[..]
+   |                     ----- borrowed here
+75 |     of_a_closure(Holds { f: move || g, n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `p`, which ends here
+  --> tests/fail/a_function_runs_a_closure_out_of_a_struct.dream:82:5
+   |
+81 |     let p = [7u64, 8]
+   |         - local variable
+82 |     match try failing(Holds { f: move || p[..], n: 1 }) {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                          |
+   |                                          borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+7 errors; `dream explain E0504` tells more

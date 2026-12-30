@@ -1,0 +1,94 @@
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+DREAM = os.environ.get("DREAM", "dream")
+KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-functions-that-run-"))
+HEAD = 'struct Holds<F> { f: F, n: usize }\n@noinline fn over(k: u64) -> u64 { let a = [k; 40]; var s = 0u64; for x in a { s += x }; s }\n'
+BODY = 'move |_: usize| BODY'
+WAYS = {
+    'plain': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U { (h.f)(1) }', f'way(Holds {{ f: {BODY}, n: 1 }})'),
+    'a trait method': ('struct R0 {}\ntrait Runs { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U }\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U { (h.f)(1) } }', f'R0 {{}}.go(Holds {{ f: {BODY}, n: 1 }})'),
+    'a trait method, open': ('struct R0 {}\ntrait Runs { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U }\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U { (h.f)(1) } }\nfn by<T: Runs, U, F: move fn(usize) -> U>(t: T, move h: Holds<F>) -> U { t.go(move h) }', f'by(R0 {{}}, Holds {{ f: {BODY}, n: 1 }})'),
+    'a method': ('struct R0 {}\nimpl R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U { (h.f)(1) } }', f'R0 {{}}.go(Holds {{ f: {BODY}, n: 1 }})'),
+    'a method of an open type': ('struct R1<T> { t: T }\nimpl<T> R1<T> { fn go<U, F: move fn(T) -> U>(move self, move h: Holds<F>) -> U { (h.f)(self.t) } }', f'R1 {{ t: 1usize }}.go(Holds {{ f: {BODY}, n: 1 }})'),
+    'an any that is generic': ('trait Runs { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U }\nstruct R0 {}\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U { (h.f)(1) } }\nfn by<U, T: Runs, F: move fn(usize) -> U>(t: T, move h: (F, usize)) -> U { let (f, n) = move h; t.go(Holds { f: move f, n }) }', f'by(R0 {{}}, ({BODY}, 1))'),
+    'through two': ('fn in2<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U { (h.f)(1) }\nfn way<U, F: move fn(usize) -> U>(move h: (Holds<F>, usize)) -> U { let (a, n) = move h; in2(move a) }', f'way((Holds {{ f: {BODY}, n: 1 }}, 1))'),
+    'by an opened type': ('fn way<T, U, F: move fn(T) -> U>(move h: Holds<F>, move t: T) -> U { (h.f)(t) }', f'way(Holds {{ f: {BODY}, n: 1 }}, 1usize)'),
+    'a fn of a fn, written': ('fn way<U, G: move fn(usize) -> U, F: move fn(usize) -> G>(move h: Holds<F>) -> U { let g = (h.f)(1); g(1) }', f'way(Holds {{ f: move |_: usize| {BODY}, n: 1 }})'),
+    'lent by itself': ('fn way<U, F: move fn(usize) -> U>(f: F) -> U { f(1) }', f'{{ let l = {BODY}; way(l) }}'),
+    'lent struct': ('fn way<U, F: move fn(usize) -> U>(h: Holds<F>) -> U { (h.f)(1) }', f'{{ let l = Holds {{ f: {BODY}, n: 1 }}; way(l) }}'),
+    'lent option': ('fn way<U, F: move fn(usize) -> U>(h: Option<F>) -> U { if h is Some(f) { return f(1) }; panic("") }', f'{{ let l = Some({BODY}); way(l) }}'),
+    'a Vec in place': ('fn way<U, F: move fn(usize) -> U>(h: Vec<F>) -> U { (h[0])(1) }', f'{{ let l: Vec<_> = [{BODY}]; way(l) }}'),
+    'a view of a struct': ('fn way<U, F: move fn(usize) -> U>(h: view Holds<F>) -> U { (h.f)(1) }', f'{{ let l = Holds {{ f: {BODY}, n: 1 }}; way(l) }}'),
+    'three fns deep': ('fn way<U, I: move fn(usize) -> U, G: move fn(usize) -> I, F: move fn(usize) -> G>(move h: Holds<F>) -> U { let g = (h.f)(1); let i = g(1); i(1) }', f'{{ let a = {BODY}; let b = move |_: usize| a; way(Holds {{ f: move |_: usize| b, n: 1 }}) }}'),
+    'a fn of a fn, outside': ('fn way<U, G: move fn(usize) -> U, F: move fn(usize) -> G>(move h: Holds<F>) -> U { let g = (h.f)(1); g(1) }', f'{{ let a = {BODY}; way(Holds {{ f: move |_: usize| a, n: 1 }}) }}'),
+    'a Box': ('fn way<U, F: move fn(usize) -> U>(move h: Box<F>) -> U { (h.contents())(1) }', f'way(Box.new({BODY}))'),
+    'a Vec': ('fn way<U, F: move fn(usize) -> U>(move h: Vec<F>) -> U { (h[0])(1) }', f'way([{BODY}])'),
+    'a Vec, in turns': ('fn way<U, F: move fn(usize) -> U>(move h: Vec<F>) -> U { for f in h { return f(1) }; panic("") }', f'way([{BODY}])'),
+    'a Vec, lent': ('fn way<U, F: move fn(usize) -> U>(h: [F]) -> U { (h[0])(1) }', f'{{ let l = [{BODY}]; way(l) }}'),
+    'a Vec, mapped': ('fn way<U, F: move fn(usize) -> U>(h: [F]) -> Vec<U> needs Alloc { var out: Vec<U> = []; for f in h { out.push(f(1)) }; out }', f'{{ let l = [{BODY}]; let r = way(l); r[0] }}'),
+    'a pair of two': ('fn way<U, F: move fn(usize) -> U, G: move fn(usize) -> U>(move h: (F, G), a: bool) -> U { if a { (h.0)(1) } else { (h.1)(1) } }', f'way(({BODY}, {BODY}), q[0] == 7)'),
+    'an enum': ('enum One<F> { No, Yes(F) }\nfn way<U, F: move fn(usize) -> U>(move h: One<F>) -> U { match h { Yes(f) => f(1), No => panic("") } }', f'way(One.Yes({BODY}))'),
+    'a fn of a fn': ('fn way<U, G: move fn(usize) -> U, F: move fn(usize) -> G>(move h: Holds<F>) -> U { let g = (h.f)(1); g(1) }', f'way(Holds {{ f: {{ let g = {BODY}; move |_: usize| g }}, n: 1 }})'),
+    'gives a closure': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> (move fn(usize) -> U) needs Alloc { move |i| (h.f)(i) }', f'{{ let g = way(Holds {{ f: {BODY}, n: 1 }}); g(1) }}'),
+    'a pair out': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> (U, usize) { ((h.f)(1), 1) }', f'way(Holds {{ f: {BODY}, n: 1 }}).0'),
+    'an option out': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U? { Some((h.f)(1)) }', f'(way(Holds {{ f: {BODY}, n: 1 }}) else {{ panic("") }})'),
+    'gives an option': ('fn way<U, F: move fn(usize) -> U?>(move h: Holds<F>) -> U { (h.f)(1) else { panic("") } }', f'way(Holds {{ f: move |_: usize| Some(BODY), n: 1 }})'),
+    'by a callback': ('fn way<U, R, F: move fn(usize) -> U>(move h: Holds<F>, turn: fn(move U) -> R) -> R { turn((h.f)(1)) }', f'way(Holds {{ f: {BODY}, n: 1 }}, |x| x)'),
+    'fails': ('struct Bad<U> { u: U }\nfn we<U, F: move fn(usize) -> U>(move h: Holds<F>) fails Bad<U> { fail Bad { u: (h.f)(1) } }', f'{{ let r = try we(Holds {{ f: {BODY}, n: 1 }}); match r {{ Err(e) => e.u, Ok(_) => panic("") }} }}'),
+    'a service, fn': ('service Runs { fn go<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U from h }\nstruct R0 {}\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U from h { (h.f)(1) } }', f'{{ provide Runs = R0 {{}}; Runs.go(Holds {{ f: {BODY}, n: 1 }}) }}'),
+}
+GIVES = {
+    "a view of its own": ("p[..]", "[u64]", "let p = [q[0], q[1]]; ", "v[0]", False),
+    "a view of what stays": ("part", "[u64]", "let part = q[..]; ", "v[0]", True),
+    "a number": ("p[0]", "u64", "let p = [q[0], q[1]]; ", "v", True),
+}
+MEMORY = {"gives a closure": ("a view of what stays",)}
+
+
+def program(way, gives):
+    (function, call), (body, ret, before, see, _) = WAYS[way], GIVES[gives]
+    shows = " from q" if ret == "[u64]" else ""
+    call = call.replace("BODY", body).replace("RET", ret)
+    return f'''{HEAD}{function}
+@noinline fn shown(q: [u64; 2]) -> {ret}{shows} needs Alloc {{ {before}{call} }}
+fn main() needs Out {{ provide Alloc = Heap {{}}; let a = [7u64, 8]; let v = shown(a); let o = over(3); Out.println("{{{see} + o * 0}}") }}
+'''
+
+
+def one(case):
+    at, (way, gives) = case
+    file, is_right = KEEP / f"runs_{at}.dream", GIVES[gives][4] and gives not in MEMORY.get(way, ())
+    file.write_text(program(way, gives))
+    told = {**os.environ, "NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short", "DREAM_VERIFY": "1"}
+    seen = []
+    for how in ("-O", "--debug", "--interp"):
+        done = subprocess.run([DREAM, "run", "--no-cache", how, file], capture_output=True, text=True, env=told)
+        refused = re.search(r"error (E\d{4})", done.stdout + done.stderr)
+        seen.append(refused[1] if refused else done.stdout.strip() if done.returncode == 0 else "failed")
+        if refused:
+            break
+    fine = seen == ["7"] * 3 if is_right else seen[0] in ("E0503", "E0504", "E0505")
+    return way, gives, fine, seen, file
+
+
+def main():
+    KEEP.mkdir(parents=True, exist_ok=True)
+    part, parts = map(int, os.environ.get("PART", "0/1").split("/"))
+    every = [(way, gives) for way in WAYS for gives in GIVES][part::parts]
+    with ThreadPoolExecutor(int(os.environ.get("JOBS") or os.cpu_count() or 4)) as pool:
+        found = list(pool.map(one, enumerate(every)))
+    wrong = [x for x in found if not x[2]]
+    for way, gives, _, seen, file in wrong:
+        print("WRONG", way, "|", gives, "|", seen, file)
+    print(f"{len(found)} programs, {sum(GIVES[x[1]][4] for x in found)} right ones, {len(wrong)} not as they should be")
+    sys.exit(bool(wrong) or not found)
+
+
+if __name__ == "__main__":
+    main()
