@@ -292,8 +292,7 @@ impl State {
         loaded.stamps = with_room(loaded.stamps.iter().cloned());
         macros.settle(&loaded.asts, self.first_file);
         self.outlines = (self.first_file..loaded.asts.len()).map(|file| {
-            let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
-            Outline::new(&loaded.asts[file], &loaded.sources, &looked_into, |item| checked.def_of(file, item))
+            Outline::new(&loaded.asts[file], &loaded.sources, |item| checked.def_of(file, item))
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file, &loaded.sources);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);

@@ -471,6 +471,23 @@ impl Package {
     pub fn stamps(&self) -> Vec<Stamp> {
         self.seen.lock().unwrap().values().map(|s| s.stamp.clone()).collect()
     }
+    pub fn reads_the_same(&self, path: &Path) -> bool {
+        self.seen.lock().unwrap().iter_mut().filter(|((at, _), _)| at == path).all(|((at, as_folder), s)| {
+            let (stamp, held) = match s.held {
+                Held::Error => return false,
+                Held::Something(_) => self.is_there(at),
+                Held::Exactly(_) => {
+                    let (stamp, content) = self.read("", at, *as_folder);
+                    (stamp, Held::by(&content))
+                }
+            };
+            let is_the_same = held == s.held && stamp.state != Some(FileState::Unreadable);
+            if is_the_same {
+                s.stamp = stamp;
+            }
+            is_the_same
+        })
+    }
     pub fn forget_contents(&self) {
         self.seen.lock().unwrap().values_mut().for_each(|s| s.content = None);
     }

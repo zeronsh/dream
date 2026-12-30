@@ -110,6 +110,8 @@ pub struct World<'a> {
     new: Layer,
     looked_into: Mutex<Vec<ItemRef>>,
     pub is_settled: bool,
+    all: Vec<Vec<ItemRef>>,
+    first_of_all: usize,
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
     in_vain: Mutex<Vec<InVain>>,
@@ -155,7 +157,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, all: vec![], first_of_all: 0, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -175,7 +177,7 @@ impl<'a> World<'a> {
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, all: vec![], first_of_all: 0, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
@@ -193,6 +195,15 @@ impl<'a> World<'a> {
             w.add_impls(found);
         }
         w
+    }
+    pub fn settle(&mut self, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) {
+        let all: Vec<Vec<ItemRef>> = roots.iter().map(|root| root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect()).collect();
+        self.all = all.iter().chain(pieces.iter().map(|of| &all[*of])).cloned().collect();
+        (self.is_settled, self.first_of_all) = (true, self.old.files());
+    }
+    pub fn items_in(&self, m: ModId) -> Vec<ItemRef> {
+        let known = (m.0 as usize).checked_sub(self.first_of_all).and_then(|i| self.all.get(i));
+        known.cloned().unwrap_or_else(|| self.root_of(m.0))
     }
     pub fn into_layer(self) -> Layer {
         let items = (self.old.files()..self.asts.len()).flat_map(|f| self.asts[f].items.ids().map(move |item| ItemRef { file: f as u32, item }));
