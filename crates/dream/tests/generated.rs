@@ -520,6 +520,12 @@ fn items_of_an_open_type_end_with_who_gave_them() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn ghosts_that_turn_without_end_are_refused_and_no_others() {
+    part_of_a_table("circles_of_ghosts", 5000);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn fields_of_a_struct_are_told_apart_however_many_it_has() {
     part_of_a_table("fields_far_apart", 5000);
 }

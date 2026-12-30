@@ -1,0 +1,9 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_through_the_from_of_an_error.dream:7:13
+  |
+7 |     ensures k(n) == k(n) ^ 1
+  |             ^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `k(n) == k(n) ^% 1`
+  = counterexample, as far as is known here: k(n) = 1, k(n) ^% 1 = 0, n = 0
+
+1 error; `dream explain E0701` tells more

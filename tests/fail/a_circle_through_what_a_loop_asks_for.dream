@@ -1,0 +1,10 @@
+struct C { n: u32 }
+impl Iter<u32> for C { fn next(mut self) -> Option<u32> { Some(h(self.n)) } }
+fn h(n: u32) -> u32 { for x in (C { n }) { return x ^ 1 }; 1 }
+ghost fn bad(n: u32)
+    ensures h(n) == h(n) ^ 1
+{}
+ghost fn worse()
+    ensures 1 == 2
+{ bad(1) }
+fn main() {}

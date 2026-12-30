@@ -1,0 +1,9 @@
+enum E { A(u32) }
+impl From<u32> for E { fn from(move n: u32) -> E { E.A(k(n)) } }
+fn h(n: u32) -> u32 fails u32 { fail n }
+fn w(n: u32) -> u32 fails E { let x = h(n)?; x }
+fn k(n: u32) -> u32 { w(n) catch { E.A(x) => x ^ 1 } }
+ghost fn bad(n: u32)
+    ensures k(n) == k(n) ^ 1
+{}
+fn main() {}

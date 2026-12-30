@@ -1,0 +1,11 @@
+struct P { n: u32 }
+fn same<T: Eq>(a: T, b: T) -> bool { a == b }
+const SAME: static fn(P, P) -> bool = same
+impl Eq for P { fn eq(self, o: P) -> bool { !SAME(self, o) } }
+ghost fn bad()
+    ensures (P { n: 1 } == P { n: 1 }) == !(P { n: 1 } == P { n: 1 })
+{}
+ghost fn worse()
+    ensures 1 == 2
+{ bad() }
+fn main() {}

@@ -10,6 +10,7 @@ use dream_sema::resolve;
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 type Answers = FxHashMap<DefId, Answer>;
 
@@ -175,21 +176,32 @@ enum Measure {
     Ahead(u8, u8),
 }
 
-pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+fn first_of_its_family<'p>(sh: &'p Shared<'p>, def: DefId) -> (&'p Shared<'p>, &'p Arc<[DefId]>, DefId) {
     let sh = sh.as_wide_as_possible(def);
+    let family = sh.family(def);
+    (sh, family, if family.binary_search(&def).is_ok() { family[0] } else { def })
+}
+pub fn is_given_up<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    let (sh, _, def) = first_of_its_family(sh, def);
+    sh.given_up.lock().unwrap().contains(&def)
+}
+pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    let (sh, family, def) = first_of_its_family(sh, def);
     once(&sh.terminates, Asked::Terminates, def, || {
-        let family = sh.family(def);
         let asked = ASKING.with_borrow_mut(|a| {
             let before = a.open.len();
             a.open.extend(family.iter().filter(|d| **d != def).map(|d| (Asked::Terminates, *d)));
             before
         });
-        let ends = ends(sh, &family);
+        let ends = ends(sh, family);
         ASKING.with_borrow_mut(|a| a.open.truncate(asked));
-        ends
+        if ends.is_none() {
+            sh.given_up.lock().unwrap().insert(def);
+        }
+        ends == Some(true)
     })
 }
-fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Member<'p>, Vec<Watched>)> {
+fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &Arc<[DefId]>) -> Option<(Member<'p>, Vec<Watched>)> {
     let (b, sig) = (sh.p.body(def)?, sh.p.fns.get(&def)?);
     let lemma = sig.flavor == FnFlavor::Ghost && sig.ret == Ty::UNIT;
     if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0)) {
@@ -206,7 +218,7 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Membe
         fr.env[l.0 as usize] = v;
         params.push((v, t));
     }
-    o.watch = Some(Watch { family: family.to_vec(), ..Watch::default() });
+    o.watch = Some(Watch { family: family.clone(), ..Watch::default() });
     o.needs = Some(vec![]);
     o.eval(&mut fr, b.value.0);
     let calls = o.watch.replace(Watch::default()).unwrap().calls;
@@ -220,12 +232,12 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Membe
     let facts = std::mem::take(&mut o.side);
     Some((Member { ops: o, engine: Engine::default(), params, facts, defined, required }, calls))
 }
-fn ends<'p>(sh: &'p Shared<'p>, family: &[DefId]) -> bool {
+fn ends<'p>(sh: &'p Shared<'p>, family: &Arc<[DefId]>) -> Option<bool> {
     let (mut members, mut edges) = (vec![], vec![]);
     for (from, d) in family.iter().enumerate() {
-        let Some((m, calls)) = member(sh, *d, family) else { return false };
+        let Some((m, calls)) = member(sh, *d, family) else { return Some(false) };
         members.push(m);
-        edges.extend(calls.into_iter().map(|call| Edge { from, to: family.iter().position(|d| *d == call.to).unwrap(), call }));
+        edges.extend(calls.into_iter().map(|call| Edge { from, to: family.binary_search(&call.to).unwrap(), call }));
     }
     let measures: Vec<Vec<Measure>> = members
         .iter_mut()
@@ -250,33 +262,47 @@ fn ends<'p>(sh: &'p Shared<'p>, family: &[DefId]) -> bool {
     let mut known = FxHashMap::default();
     let mut left: Vec<usize> = (0..edges.len()).collect();
     loop {
-        without_dead_ends(&edges, &mut left);
+        without_dead_ends(&edges, &mut left, family.len());
         if left.is_empty() {
-            return true;
+            return Some(true);
         }
         let mut chosen = vec![None; family.len()];
-        let mut tries = 4000;
+        let most = measures.iter().map(Vec::len).max().unwrap_or(0);
+        let mut tries = 4000 + family.len() * most * most;
+        let mut near = vec![vec![]; family.len()];
+        for e in &left {
+            near[edges[*e].from].push(*e);
+            near[edges[*e].to].push(*e);
+        }
         let mut compare = |e: usize, a: Measure, b: Measure| *known.entry((e, a, b)).or_insert_with(|| compared(&mut members[edges[e].from], &edges[e].call, &asked[edges[e].to], a, b));
-        if !choose(&edges, &left, &measures, &mut chosen, &mut tries, &mut compare) {
-            return false;
+        if !choose(&edges, (&left, 0), &near, &measures, &mut chosen, &mut tries, &mut compare) {
+            return (tries != 0).then_some(false);
         }
         left.retain(|e| !compare(*e, chosen[edges[*e].from].unwrap(), chosen[edges[*e].to].unwrap()).1);
     }
 }
-fn without_dead_ends(edges: &[Edge], left: &mut Vec<usize>) {
-    loop {
-        let before = left.len();
-        let goes_on = |at: usize| left.iter().any(|e| edges[*e].from == at);
-        let keep: Vec<usize> = left.iter().copied().filter(|e| goes_on(edges[*e].to)).collect();
-        *left = keep;
-        if left.len() == before {
-            return;
+fn without_dead_ends(edges: &[Edge], left: &mut Vec<usize>, many: usize) {
+    let mut goes_on = vec![0; many];
+    let mut comes_from: Vec<Vec<usize>> = vec![vec![]; many];
+    for e in left.iter() {
+        goes_on[edges[*e].from] += 1;
+        comes_from[edges[*e].to].push(edges[*e].from);
+    }
+    let mut ends: Vec<usize> = (0..many).filter(|n| goes_on[*n] == 0).collect();
+    while let Some(n) = ends.pop() {
+        for from in std::mem::take(&mut comes_from[n]) {
+            goes_on[from] -= 1;
+            if goes_on[from] == 0 {
+                ends.push(from);
+            }
         }
     }
+    left.retain(|e| goes_on[edges[*e].to] != 0);
 }
-fn choose(edges: &[Edge], left: &[usize], measures: &[Vec<Measure>], chosen: &mut Vec<Option<Measure>>, tries: &mut u32, compare: &mut dyn FnMut(usize, Measure, Measure) -> (bool, bool)) -> bool {
-    let next = left.iter().flat_map(|e| [edges[*e].from, edges[*e].to]).find(|m| chosen[*m].is_none());
-    let Some(next) = next else {
+#[allow(clippy::too_many_arguments)]
+fn choose(edges: &[Edge], (left, from): (&[usize], usize), near: &[Vec<usize>], measures: &[Vec<Measure>], chosen: &mut Vec<Option<Measure>>, tries: &mut usize, compare: &mut dyn FnMut(usize, Measure, Measure) -> (bool, bool)) -> bool {
+    let next = (from..left.len()).find_map(|i| [edges[left[i]].from, edges[left[i]].to].into_iter().find(|m| chosen[*m].is_none()).map(|m| (i, m)));
+    let Some((from, next)) = next else {
         return left.iter().any(|e| compare(*e, chosen[edges[*e].from].unwrap(), chosen[edges[*e].to].unwrap()).1);
     };
     for m in &measures[next] {
@@ -285,11 +311,11 @@ fn choose(edges: &[Edge], left: &[usize], measures: &[Vec<Measure>], chosen: &mu
         }
         *tries -= 1;
         chosen[next] = Some(*m);
-        let fits = left.iter().all(|e| match (chosen[edges[*e].from], chosen[edges[*e].to]) {
-            (Some(a), Some(b)) if [edges[*e].from, edges[*e].to].contains(&next) => compare(*e, a, b).0,
+        let fits = near[next].iter().all(|e| match (chosen[edges[*e].from], chosen[edges[*e].to]) {
+            (Some(a), Some(b)) => compare(*e, a, b).0,
             _ => true,
         });
-        if fits && choose(edges, left, measures, chosen, tries, compare) {
+        if fits && choose(edges, (left, from), near, measures, chosen, tries, compare) {
             return true;
         }
     }

@@ -1,0 +1,6 @@
+ghost fn g(n: u32) -> u32 { let xs: [u32; 2] = [n, n]; if xs.iter().any(|x| g(x) == 1) { 1 } else { 0 } }
+
+ghost fn bad(n: u32)
+    ensures g(n) == g(n) + 1
+{}
+fn main() {}

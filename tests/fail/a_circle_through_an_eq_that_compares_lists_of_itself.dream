@@ -1,0 +1,7 @@
+struct P { n: u32 }
+impl Eq for P { fn eq(self, o: P) -> bool { !same([self], [o]) } }
+fn same(a: [P], b: [P]) -> bool { a == b }
+ghost fn bad()
+    ensures same([P { n: 1 }], [P { n: 1 }]) == !same([P { n: 1 }], [P { n: 1 }])
+{}
+fn main() {}

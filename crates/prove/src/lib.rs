@@ -14,6 +14,7 @@ mod ops;
 mod on_demand;
 mod parts;
 mod quick;
+mod circles;
 mod course;
 mod recall;
 pub mod rat;
@@ -35,6 +36,7 @@ mod world;
 
 use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
+pub use circles::doings_of_std;
 pub use discharge::Stats;
 pub use keys::{ProofCache, paths_of_std, rest_on};
 use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}, progress::{Counter, Work, counted}};
@@ -389,7 +391,12 @@ impl<'p> Prover<'p> {
         let sh = self.ops.sh;
         if sh.info(def).recursive && !law::terminates(sh, def) {
             let span = sh.p.defs[def].span;
-            out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together"));
+            let diag = Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name));
+            out.diags.push(if law::is_given_up(sh, def) {
+                diag.note("there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct")
+            } else {
+                diag.note("some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together")
+            });
             return;
         }
         let proves = !body.ensures.is_empty() || sh.contracts(def, &[]).iter().any(|s| s.def != def) || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
@@ -418,7 +425,7 @@ impl<'p> Prover<'p> {
             out.diags.extend(report::cannot_run(sh, def));
             return out;
         }
-        if sh.family(def).contains(&def) {
+        if sh.family(def).binary_search(&def).is_ok() {
             out.diags.push(Diag::error("E0707", sh.p.defs[def].span, "this law is used in its own proof"));
         } else {
             let (diags, shapes, assumptions) = law::prove_law(&mut self.ops, &mut self.engine, def);
@@ -863,6 +870,7 @@ pub struct Kept {
     orders: Vec<(DefId, bool, Reads)>,
     trusted: Vec<(DefId, Vec<Assumption>, Reads)>,
     summaries: Vec<Summary>,
+    circles: Vec<circles::Known>,
     deeds: Vec<(DefId, Hash128)>,
     dependents: Vec<(Read, Dependent)>,
     settled: keys::Settled,
@@ -895,6 +903,7 @@ enum Dependent {
     Proof(DefId),
     Order(u32),
     Summary(u32),
+    Circle(u32),
     Trusted(DefId),
 }
 
@@ -917,13 +926,83 @@ impl Kept {
         self.orders.iter().enumerate().for_each(|(i, o)| add(&o.2, Dependent::Order(i as u32)));
         self.trusted.iter_mut().for_each(|t| add(&std::mem::take(&mut t.2), Dependent::Trusted(t.0)));
         self.summaries.iter().enumerate().for_each(|(i, s)| add(&s.reads, Dependent::Summary(i as u32)));
+        let once = |k: &&circles::Known| k.circle.members[0].def == k.def;
+        self.circles.iter().enumerate().filter(|(_, k)| once(k)).for_each(|(i, k)| add(&k.circle.reads, Dependent::Circle(i as u32)));
         all.sort_unstable();
         self.dependents = all;
-        let seen = self.summaries.iter().flat_map(|s| &s.reads).filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None });
+        let seen = self.summaries.iter().map(|s| &s.reads).chain(self.circles.iter().filter(once).map(|k| &k.circle.reads)).flatten().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None });
         let mut seen: Vec<DefId> = seen.collect();
         seen.sort_unstable();
         seen.dedup();
         self.deeds = seen.into_iter().filter_map(|d| Some((d, shared::deeds(p, p.body(d)?)))).collect();
+    }
+    fn places_of<T, K: Fn(&T) -> (u32, DefId) + Copy>(&self, d: DefId, all: &[T], key: K) -> impl Iterator<Item = u32> {
+        (0..self.shape.len() as u32).filter_map(move |w| all.binary_search_by_key(&(w, d), key).ok()).map(|i| i as u32)
+    }
+    fn with_its_circle(&self, i: u32) -> impl Iterator<Item = u32> {
+        let k = &self.circles[i as usize];
+        k.circle.members.iter().filter_map(|m| self.circles.binary_search_by_key(&(k.world, m.def), |k| (k.world, k.def)).ok()).map(|i| i as u32)
+    }
+    fn callers(&self, d: DefId) -> impl Iterator<Item = DefId> {
+        let of_its_circle = self.on(Read::body(d)).filter(|on| matches!(on, Dependent::Circle(_)));
+        self.on(Read::summary(d)).chain(of_its_circle).flat_map(|on| match on {
+            Dependent::Circle(i) => self.circles[i as usize].circle.members.iter().map(|m| m.def).collect(),
+            Dependent::Summary(i) => vec![self.summaries[i as usize].def],
+            _ => vec![],
+        })
+    }
+    fn above(&self, from: Vec<DefId>) -> FxHashSet<DefId> {
+        let mut open: Vec<DefId> = from;
+        let mut seen: FxHashSet<DefId> = open.iter().copied().collect();
+        while let Some(d) = open.pop() {
+            open.extend(self.callers(d).filter(|c| seen.insert(*c)));
+        }
+        seen
+    }
+    fn closes_a_circle(&self, now: &Shared, restless: &[DefId]) -> bool {
+        let before = |d: DefId| self.circles.binary_search_by_key(&(shared::WIDE, d), |k| (k.world, k.def)).ok().map(|i| &self.circles[i].circle);
+        let leads_to = |d: DefId| -> Vec<DefId> {
+            before(d).map_or_else(Vec::new, |c| c.members.iter().map(|m| m.def).chain(c.reads.iter().filter_map(|r| if let What::Summary(d) = r.what() { Some(d) } else { None })).collect())
+        };
+        if self.shape.len() > 1 && restless.iter().filter_map(|d| before(*d)).any(|c| c.members.len() > 1 && !c.around.is_empty()) {
+            return true;
+        }
+        let known: Vec<DefId> = restless.iter().copied().filter(|d| before(*d).is_some()).collect();
+        let is_a_leaf = |d: DefId| now.p.library.doings.binary_search_by_key(&d, |x| x.0).is_ok() || now.p.body(d).is_none();
+        let mut new: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        let mut from: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        for d in &known {
+            let old: FxHashSet<DefId> = leads_to(*d).into_iter().collect();
+            let mut more = now.leads_to(*d);
+            more.retain(|to| !old.contains(to) && !is_a_leaf(*to));
+            if more.iter().any(|to| before(*to).is_none()) {
+                return true;
+            }
+            more.iter().for_each(|to| from.entry(*to).or_default().push(*d));
+            new.insert(*d, more);
+        }
+        let below = |d: DefId| leads_to(d).into_iter().chain(new.get(&d).into_iter().flatten().copied()).collect::<Vec<_>>();
+        let above = |d: DefId| self.callers(d).chain(from.get(&d).into_iter().flatten().copied()).collect::<Vec<_>>();
+        known.iter().any(|d| {
+            let mut down: (FxHashSet<DefId>, Vec<DefId>) = (new[d].iter().copied().collect(), new[d].clone());
+            let mut up: (FxHashSet<DefId>, Vec<DefId>) = ([*d].into_iter().collect(), vec![*d]);
+            loop {
+                if down.0.contains(d) {
+                    return true;
+                }
+                let Some(x) = down.1.pop() else { return false };
+                if up.0.contains(&x) {
+                    return true;
+                }
+                down.1.extend(below(x).into_iter().filter(|y| down.0.insert(*y)));
+                let Some(x) = up.1.pop() else { return false };
+                let more: Vec<DefId> = above(x).into_iter().filter(|y| up.0.insert(*y)).collect();
+                if more.iter().any(|y| down.0.contains(y)) {
+                    return true;
+                }
+                up.1.extend(more);
+            }
+        })
     }
     fn on(&self, r: Read) -> impl Iterator<Item = Dependent> {
         let first = self.dependents.partition_point(|d| d.0 < r);
@@ -935,21 +1014,51 @@ impl Kept {
         let around: Vec<Read> = reshaped.into_iter().flatten().map(|d| Read::around(*d)).collect();
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().copied()).collect();
         let summaries_on = |r: Read| self.on(r).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None });
-        let does_the_same = |d: DefId| !is_reshaped && self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(p, b) == self.deeds[i].1));
-        let mut touched: FxHashSet<u32> = FxHashSet::default();
+        let circles_on = |r: Read| self.on(r).filter_map(|d| if let Dependent::Circle(i) = d { Some(i) } else { None }).flat_map(|i| self.with_its_circle(i));
+        let does_the_same = |d: DefId| self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(p, b) == self.deeds[i].1));
+        let (mut touched, mut untied): (FxHashSet<u32>, FxHashSet<u32>) = Default::default();
+        let mut restless: Vec<DefId> = vec![];
         for d in changed {
             let is_same = does_the_same(*d);
-            touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].def == *d));
+            touched.extend(summaries_on(Read::body(*d)).filter(|i| is_reshaped || !is_same || self.summaries[*i as usize].def == *d));
+            if !is_same {
+                untied.extend(circles_on(Read::body(*d)));
+                restless.push(*d);
+            }
         }
-        touched.extend(around.iter().flat_map(|r| summaries_on(*r)));
+        for r in &around {
+            touched.extend(summaries_on(*r));
+            untied.extend(circles_on(*r));
+            restless.extend(self.on(*r).filter_map(|d| if let Dependent::Circle(i) = d { Some(i) } else { None }).flat_map(|i| self.circles[i as usize].circle.members.iter().map(|m| m.def)));
+        }
+        restless.sort_unstable();
+        restless.dedup();
+        let mut rises: Vec<DefId> = vec![];
+        let mut is_first = true;
         let any = self.shape.first().filter(|_| !is_reshaped).map(|s| (s.1, s.2));
         let (wide, summaries) = loop {
-            let known = Arc::new(touched.clone());
-            let wide = Shared::after(p, shared::Before { summaries: &self.summaries, touched: known.clone(), settled: (!is_reshaped).then_some(&self.settled) }, any);
+            if !rises.is_empty() {
+                let above = self.above(std::mem::take(&mut rises));
+                untied.extend(above.iter().flat_map(|d| self.places_of(*d, &self.circles, |k| (k.world, k.def))));
+                touched.extend(above.iter().flat_map(|d| self.places_of(*d, &self.summaries, |s| (s.world, s.def))));
+            }
+            let of_circles: Vec<u32> = untied.iter().flat_map(|i| self.places_of(self.circles[*i as usize].def, &self.summaries, |s| (s.world, s.def))).collect();
+            touched.extend(of_circles);
+            let (known, loose) = (Arc::new(touched.clone()), Arc::new(untied.clone()));
+            let wide = Shared::after(p, shared::Before { summaries: &self.summaries, touched: known.clone(), circles: &self.circles, untied: loose.clone(), settled: (!is_reshaped).then_some(&self.settled) }, any);
+            if std::mem::take(&mut is_first) && self.closes_a_circle(&wide, &restless) {
+                rises.clone_from(&restless);
+                continue;
+            }
             let new = {
                 let several = Several::around(&wide);
                 if is_reshaped && self.shape != several.shape() {
                     return None;
+                }
+                let others: Vec<DefId> = loose.iter().map(|i| &self.circles[*i as usize]).filter(|k| k.is_other_than(several.numbered(k.world).circle(k.def))).map(|k| k.def).collect();
+                if self.above(others.clone()).iter().any(|d| self.places_of(*d, &self.circles, |k| (k.world, k.def)).any(|i| !loose.contains(&i))) {
+                    rises = others;
+                    continue;
                 }
                 let is_noted = |w: u32, d: DefId| self.summaries.binary_search_by_key(&(w, d), |s| (s.world, s.def)).is_ok();
                 let differs = |s: &Summary| several.numbered(s.world).info(s.def) != s.info || s.world == shared::WIDE && (1..).zip(&several.narrow).any(|(w, sh)| !is_noted(w, s.def) && sh.info(s.def) != s.info);
@@ -971,7 +1080,7 @@ impl Kept {
                 Dependent::Proof(d) => again.push(d),
                 Dependent::Trusted(d) => trusted.push(d),
                 Dependent::Order(i) => _ = orders.insert(i),
-                Dependent::Summary(_) => {}
+                Dependent::Summary(_) | Dependent::Circle(_) => {}
             }
         }
         for n in self.settled.closures_with(&reads) {
@@ -1043,7 +1152,7 @@ pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache:
     let asking: Vec<DefId> = if p.trusts() { p.with_bodies().filter(|d| is_own_promise(p, *d) && may_ask(p, *d) && asked(p, *d)).collect() } else { vec![] };
     let trusted: Vec<_> = conditions_each(&several, &asking).into_iter().map(|(d, c, reads)| (d, c.assumed, reads)).collect();
     let assumed = trusted.iter().flat_map(|t| &t.1).copied().chain(if p.trusts() { believed(p, &|d| asked(p, d)) } else { vec![] }).collect();
-    let mut kept = Kept { trusted, orders: found, summaries: several.summaries(), closures, ..Kept::default() };
+    let mut kept = Kept { trusted, orders: found, summaries: several.summaries(), circles: several.circles(), closures, ..Kept::default() };
     let worked_out = wide.values.get().map_or(vec![], |v| v.take_worked_out());
     p.keep_worked_out(worked_out);
     p.unlawful = unlawful;

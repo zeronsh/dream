@@ -1,0 +1,10 @@
+trait H { ghost fn a(self, n: u32) -> u32 { 1 }
+ghost fn b(self, n: u32) -> u32 { self.a(n) } }
+struct S { k: u32 }
+impl H for S { ghost fn a(self, n: u32) -> u32 { self.b(n) + 1 } }
+ghost fn g(n: u32) -> u32 { S { k: 1 }.b(n) }
+
+ghost fn bad(n: u32)
+    ensures g(n) == g(n) + 1
+{}
+fn main() {}

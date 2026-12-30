@@ -1,0 +1,8 @@
+struct D { n: u32 }
+impl Index<u32> for D { type Item = u32
+fn index(self, i: u32) -> view u32 { if h(i) == 1 { self.n } else { self.n } } }
+fn h(n: u32) -> u32 { D { n }[n] ^ 1 }
+ghost fn bad(n: u32)
+    ensures h(n) == h(n) ^ 1
+{}
+fn main() {}

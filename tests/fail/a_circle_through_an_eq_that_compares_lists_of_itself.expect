@@ -1,0 +1,9 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_through_an_eq_that_compares_lists_of_itself.dream:5:13
+  |
+5 |     ensures same([P { n: 1 }], [P { n: 1 }]) == !same([P { n: 1 }], [P { n: 1 }])
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `same([P { n: 1 }], [P { n: 1 }]) == !same([P { n: 1 }], [P { n: 1 }])`
+  = it is false whenever this point is reached
+
+1 error; `dream explain E0701` tells more

@@ -1262,6 +1262,60 @@ fn builds_after_edits_of_who_relies_on_a_word_given_to_std_equal_clean_builds() 
     campaign("edits-words", 48, 10, &MODES, change_who_relies_on_a_word, programs_that_give_std_their_word);
 }
 
+const CIRCLES: &str = "edits-circles";
+
+fn another_call(r: &mut Rng, ghosts: usize) -> String {
+    let n = r.pick(&["n", "n", "n - 1", "n - 1", "n - 1"]);
+    let to = r.below(ghosts);
+    match r.below(8) {
+        0 => format!("One {{ k: n }}.tells({n})"),
+        1 => format!("Two {{ k: n }}.tells({n})"),
+        2 => format!("told(Two {{ k: n }}, {n})"),
+        3 => format!("far0({n})"),
+        4 => "n".to_owned(),
+        _ => format!("g{to}({n})"),
+    }
+}
+
+fn ghosts_that_call_each_other(seed: usize) -> Sources {
+    let mut r = Rng::new(seed as u64 ^ 0xc19c1e);
+    let (ghosts, far) = (r.range(2, 9) as usize, [2, 30, 230][r.below(3)]);
+    let is_right = r.chance(70);
+    let call = |r: &mut Rng, ghosts: usize| if is_right { another_call(r, ghosts).replace("(n)", "(n - 1)") } else { another_call(r, ghosts) };
+    let mut text = String::from("trait Tells { ghost fn tells(self, n: u32) -> u32 }\nstruct One { k: u32 }\nstruct Two { k: u32 }\n");
+    for of in ["One", "Two"] {
+        text += &format!("impl Tells for {of} {{\n    ghost fn tells(self, n: u32) -> u32 {{ if n == 0 {{ 0 }} else {{ {} ^ 1 }} }}\n}}\n", call(&mut r, ghosts));
+    }
+    text += "ghost fn told<T: Tells>(x: T, n: u32) -> u32 { x.tells(n) }\n";
+    for i in 0..ghosts {
+        text += &format!("ghost fn g{i}(n: u32) -> u32 {{ if n == 0 {{ {i} }} else {{ {} ^ {i} }} }}\n", call(&mut r, ghosts));
+    }
+    (0..far).for_each(|i| text += &format!("ghost fn far{i}(n: u32) -> u32 {{ far{}(n) }}\n", i + 1));
+    text += &format!("ghost fn far{far}(n: u32) -> u32 {{ if n == 0 {{ 0 }} else {{ {} ^ 2 }} }}\n", call(&mut r, ghosts));
+    if r.chance(50) {
+        text = text.replace("ghost fn", "fn") + "fn asked(n: u32) -> u32\n    ensures result == g0(n)\n{\n    g0(n)\n}\nfn main() {}\n";
+    } else {
+        text += "ghost fn known()\n    ensures g0(0) == 0\n{}\nfn main() { assert g0(0) == 0 by known() }\n";
+    }
+    text += "\ntest \"t\" { assert 1 == 1 }\n";
+    vec![("main.dream".into(), text)]
+}
+
+fn edit_whom_a_ghost_calls(r: &mut Rng, sources: &mut Sources) {
+    let text = &mut sources[0].1;
+    let calls: Vec<(usize, usize)> = text.match_indices("else { ").map(|(at, m)| at + m.len()).map(|at| (at, at + text[at..].find(" ^ ").unwrap())).collect();
+    let (from, to) = r.pick(&calls);
+    let ghosts = text.matches("fn g").count();
+    text.replace_range(from..to, &another_call(r, ghosts));
+}
+
+#[test]
+fn builds_after_edits_that_close_and_open_circles_equal_clean_builds() {
+    campaign(CIRCLES, 48, 10, &MODES_OF_CIRCLES, edit_whom_a_ghost_calls, ghosts_that_call_each_other);
+}
+
+const MODES_OF_CIRCLES: [&[&str]; 3] = [&["check"], &["check", "--check-proofs"], &["build", "--release", "--target=x86_64-linux"]];
+
 #[test]
 fn the_proofs_of_a_build_that_keeps_no_state_do_not_outlive_what_they_rest_on() {
     let root = fresh("proofs-without-a-state");
@@ -3599,10 +3653,14 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 63] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 64] = [(
     "code that reads some lanes past an array is taken over from the last build",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 3 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 5 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
+), (
+    "a function calls one from now on that nobody had asked about and that leads back to it",
+    "fn c1(x: usize) -> usize { k(x) }\n\nfn k(x: usize) -> usize { x }\n\nfn u(x: usize) -> usize { c1(x) }\n\nfn p(x: usize) -> usize\n    ensures result == c1(x)\n{\n    c1(x)\n}\n\nfn q(x: usize) -> usize\n    ensures result == c1(3)\n{\n    3\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{p(2)} {q(3)} {u(1)}\")\n}\n",
+    "fn c1(x: usize) -> usize { k(x) }\n\nfn k(x: usize) -> usize { if x > 5 { u(x - 1) } else { x } }\n\nfn u(x: usize) -> usize { c1(x) }\n\nfn p(x: usize) -> usize\n    ensures result == c1(x)\n{\n    c1(x)\n}\n\nfn q(x: usize) -> usize\n    ensures result == c1(3)\n{\n    3\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{p(2)} {q(3)} {u(1)}\")\n}\n",
 ), (
     "a generator that runs only while compiling keeps more from now on",
     "// 317\nfn first_of(x: i64) -> usize\n    needs Alloc\n{\n    let v: Vec<i64> = [x]\n    v.len\n}\n\nfn twice(x: i64) -> Iter<i64>\n    needs Alloc\n{\n    let v: Vec<i64> = [x, x]\n    yield v[0]\n    yield v[1]\n}\n\nfn apply(f: fn(i64) -> usize) -> usize { f(2) }\n\nconst LENGTHS: usize = [1i64, 2]\n    .iter()\n    .map(|x| {\n        let v: Vec<i64> = [x, x]\n        v.len\n    })\n    .sum()\n\nconst APPLIED: usize = apply(|x| {\n    let v: Vec<i64> = [x]\n    v.len\n})\n\nconst NAMED: usize = apply(first_of)\nconst DOUBLED: i64 = twice(3).map(|x| x + (twice(x).max() else { 0 })).sum()\nconst SKIPPED: Option<i64> = (0..3i64).iter().skip_while(|x| [x] == [0]).min()\n\nfn inside() -> usize\n    needs Alloc\n{\n    comptime [1i64, 2, 3]\n        .iter()\n        .map(|x| {\n            let v: Vec<i64> = [x]\n            v.len\n        })\n        .sum()\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{LENGTHS} {APPLIED} {NAMED} {DOUBLED} {SKIPPED:?}\")\n    provide Alloc = Arena(1.kib)\n    Out.println(\"{inside()}\")\n    let c = comptime apply(|x| {\n        let v: Vec<i64> = [x]\n        v.len\n    })\n    Out.println(\"{c}\")\n}\n",

@@ -205,9 +205,10 @@ impl Library {
         let shown = dream_borrow::shown_by_std(checked.program());
         let prepared: Arc<dyn Prepared> = Arc::new(dream_lower::prepared(checked.program(), &Default::default()));
         checked.prepare_for_more(&asts, &sources);
+        let doings = dream_prove::doings_of_std(checked.program());
         let paths = dream_prove::paths_of_std(checked.program());
         let library = &mut checked.program_mut().library;
-        (library.constants, library.shown, library.paths, library.prepared) = (constants, shown, paths, Some(prepared));
+        (library.constants, library.shown, library.doings, library.paths, library.prepared) = (constants, shown, doings, paths, Some(prepared));
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
             close_most(&mut asts, &sources);
@@ -327,20 +328,26 @@ mod tests {
     }
 
     #[test]
-    fn what_functions_of_std_show_is_the_same_in_every_program() {
+    fn what_functions_of_std_show_and_do_is_the_same_in_every_program() {
         use dream_base::FxHashMap;
         let library = super::Library::build(None).unwrap();
         let std = library.checked.program();
         let mut kept: FxHashMap<String, Vec<[u32; 3]>> = FxHashMap::default();
         std.library.shown.iter().for_each(|(d, shown)| kept.entry(std.path(*d)).or_default().push(*shown));
         assert!(kept.len() > 1000 && std.library.shown.iter().any(|s| s.1[2] == 0));
+        let mut does: FxHashMap<String, Vec<u32>> = FxHashMap::default();
+        std.library.doings.iter().for_each(|(d, doing)| does.entry(std.path(*d)).or_default().push(*doing));
+        let mut called: FxHashMap<String, usize> = FxHashMap::default();
+        std.fns.keys().for_each(|d| *called.entry(std.path(*d)).or_default() += 1);
+        let kinds: dream_base::FxHashSet<u32> = std.library.doings.iter().map(|d| d.1 & 255).collect();
+        assert!(does.len() > 1000 && kinds.len() > 8, "{} functions of {} kinds", does.len(), kinds.len());
         let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
         let of = |dir: &str| std::fs::read_dir(tests.join(dir)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dream") && p.with_extension("expect").exists());
         let speaks_of_std = |p: &std::path::PathBuf| std::fs::read_to_string(p).is_ok_and(|t| ["\nservice ", "provide ", "\nimpl ", " Ref<", " Lock"].iter().filter(|x| t.contains(**x)).count() > 1);
         let mut programs: Vec<std::path::PathBuf> = ["run", "heaps"].into_iter().flat_map(of).filter(speaks_of_std).collect();
         programs.sort();
         let step = programs.len().div_ceil(24);
-        let mut compared = 0;
+        let (mut compared, mut done) = (0, 0);
         for file in programs.iter().step_by(step) {
             let mut loader = crate::modules::Loader::new(file.parent().unwrap(), None, Default::default());
             loader.load(&[(file.clone(), "main".into())], &[]).unwrap();
@@ -353,7 +360,15 @@ mod tests {
                 assert!(known.contains(&shown), "{}: {path} shows {shown:?}, {known:?} is kept", file.display());
                 compared += 1;
             }
+            let found: FxHashMap<_, _> = dream_prove::doings_of_std(&p).into_iter().collect();
+            for d in p.fns.keys().filter(|d| p.is_std(**d) && p.body(**d).is_some()) {
+                let path = p.path(*d);
+                let Some(known) = does.get(&path) else { continue };
+                assert!(called[&path] > 1 || found.get(d) == Some(&known[0]), "{}: {path} does {:?}, {known:?} is kept", file.display(), found.get(d));
+                assert!(called[&path] > known.len() || found.get(d).is_none_or(|x| known.contains(x)), "{}: {path} does {:?}, {known:?} is kept", file.display(), found.get(d));
+                done += 1;
+            }
         }
-        assert!(compared > 10_000, "{compared}");
+        assert!(compared > 10_000 && done > 10_000, "{compared} {done}");
     }
 }

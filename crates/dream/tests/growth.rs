@@ -249,6 +249,65 @@ fn is_checked_in_time(name: &str, text: &str) {
 }
 
 #[test]
+fn a_ghost_that_reaches_thousands_of_functions_in_many_files() {
+    const FILES: usize = 40;
+    const EACH: usize = 100;
+    let directory = std::env::temp_dir().join(format!("dream-growth-{}-ghosts-in-files", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    for file in 0..FILES {
+        let mut text = if file + 1 < FILES { format!("use part_{}.f{}\n\n", file + 1, (file + 1) * EACH) } else { String::new() };
+        for i in file * EACH..(file + 1) * EACH {
+            let next = if i + 1 < FILES * EACH { format!("f{}(x) ^ {i}", i + 1) } else { "x".to_owned() };
+            writeln!(text, "pub fn f{i}(x: u32) -> u32 {{ {next} }}").unwrap();
+        }
+        std::fs::write(directory.join(format!("part_{file}.dream")), text).unwrap();
+    }
+    let main = |smaller: &str| {
+        format!("use part_0.f0
+
+ghost fn after(ops: [u32], s: u32) -> u32 {{
+    if ops.len == 0 {{ s }} else {{ f0(ops[ops.len - 1] ^ after({smaller}, s)) }}
+}}
+@folded
+ghost fn wrapped(ops: [u32], s: u32) -> u32 {{ after(ops, s) }}
+ghost fn none(ops: [u32], s: u32)
+    requires ops.len == 0
+    ensures wrapped(ops, s) == s
+{{}}
+fn main() {{ assert wrapped([], 7) == 7 by none([], 7) }}
+")
+    };
+    let check = |text: String| {
+        std::fs::write(directory.join("main.dream"), text).unwrap();
+        let started = Instant::now();
+        let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache", "main.dream"]).current_dir(&directory).output().unwrap();
+        assert!(started.elapsed() < LIMIT);
+        (ran.status.success(), String::from_utf8_lossy(&ran.stderr).into_owned())
+    };
+    let (is_right, told) = check(main("ops[..ops.len - 1]"));
+    assert!(is_right, "{told}");
+    let (is_right, told) = check(main("ops"));
+    assert!(!is_right && told.contains("E0705"), "{told}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn circles_of_ghosts_through_thousands_of_functions() {
+    let ring = |n: usize, last: &str| {
+        let one = |i: usize| format!("ghost fn g{i}(x: u32) -> u32 {{ if x == 0 {{ {i} }} else {{ g{}({}) }} }}\n", (i + 1) % n, if i + 1 < n { "x" } else { last });
+        (0..n).map(one).collect::<String>() + "fn main() {}\n"
+    };
+    let of_many_arguments = |n: usize, last: &str| {
+        let one = |i: usize| format!("ghost fn g{i}(a: u32, b: u32, c: u32, d: u32, x: u32) -> u32 {{ if x == 0 {{ {i} }} else {{ g{}(a, b, c, d, {}) }} }}\n", (i + 1) % n, if i + 1 < n { "x" } else { last });
+        (0..n).map(one).collect::<String>() + "fn main() {}\n"
+    };
+    is_checked_in_time("ring", &ring(3000, "x - 1"));
+    is_checked_in_time("ring-of-many-arguments", &of_many_arguments(1000, "x - 1"));
+    let told = checked("ring-without-an-end", &ring(3000, "x"));
+    assert!(told.contains("E0705"), "{told}");
+}
+
+#[test]
 fn constants_that_rest_on_the_same_one_of_every_part() {
     let mut text = String::from(
         "struct Holds<T> { c: static fn(mut Option<T>, T) }

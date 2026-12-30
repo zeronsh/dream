@@ -1,0 +1,9 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_through_an_index.dream:6:13
+  |
+6 |     ensures h(n) == h(n) ^ 1
+  |             ^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `h(n) == h(n) ^% 1`
+  = counterexample, as far as is known here: h(n) = 1, h(n) ^% 1 = 0, n = 0
+
+1 error; `dream explain E0701` tells more

@@ -1,0 +1,8 @@
+struct D { n: u32 }
+impl Add for D { fn add(self, o: D) -> D { assert g(o.n) >= g(o.n); o } }
+ghost fn g(n: u32) -> u32 { (D { n } + D { n }).n }
+
+ghost fn bad(n: u32)
+    ensures g(n) == g(n) + 1
+{}
+fn main() {}

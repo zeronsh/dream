@@ -1,0 +1,64 @@
+error[E0705]: cannot prove that `g0` terminates
+ --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:1:10
+  |
+1 | ghost fn g0(a: u32, b: u32, c: u32) -> u32 {
+  |          ^^
+  = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g1` terminates
+ --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:5:10
+  |
+5 | ghost fn g1(a: u32, b: u32, c: u32) -> u32 {
+  |          ^^
+  = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g2` terminates
+ --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:9:10
+  |
+9 | ghost fn g2(a: u32, b: u32, c: u32) -> u32 {
+  |          ^^
+  = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g3` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:13:10
+   |
+13 | ghost fn g3(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g4` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:17:10
+   |
+17 | ghost fn g4(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g5` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:21:10
+   |
+21 | ghost fn g5(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g6` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:25:10
+   |
+25 | ghost fn g6(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g7` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:29:10
+   |
+29 | ghost fn g7(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+error[E0705]: cannot prove that `g8` terminates
+  --> tests/fail/ghosts_with_too_many_ways_to_get_smaller.dream:33:10
+   |
+33 | ghost fn g8(a: u32, b: u32, c: u32) -> u32 {
+   |          ^^
+   = there are too many ways in which its arguments may get smaller, and the search for the right one was given up: the function, or one of those that call it and are called by it, has many arguments that are passed on more than once; give it fewer of them, or put those that never get smaller into one struct
+
+9 errors; `dream explain E0705` tells more

@@ -4,6 +4,7 @@ use crate::term::{Arena, K, Kind, Op, Sort, T, int_bounds};
 use dream_base::{FxHashMap, FxHashSet, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::*;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -138,7 +139,7 @@ pub struct Ops<'p> {
     pub ghost_calls: bool,
     pub at_run_time: bool,
     pub watch: Option<Watch>,
-    pub family: Vec<DefId>,
+    pub family: Arc<[DefId]>,
     pub memory: crate::memory::Memory,
     pub words: Vec<crate::memory::guard::Word<'p>>,
     pub known: crate::valid::Known<'p>,
@@ -150,7 +151,7 @@ pub struct Ops<'p> {
 
 #[derive(Default)]
 pub struct Watch {
-    pub family: Vec<DefId>,
+    pub family: Arc<[DefId]>,
     pub calls: Vec<Watched>,
     pub in_a_step: bool,
 }
@@ -200,7 +201,7 @@ impl<'p> Ops<'p> {
             ghost_calls: false,
             at_run_time: false,
             watch: None,
-            family: vec![],
+            family: Arc::default(),
             memory: Default::default(),
             words: vec![],
             known: Default::default(),
@@ -237,7 +238,7 @@ impl<'p> Ops<'p> {
         self.partly_lawless = false;
         self.proving = None;
         self.about = None;
-        self.family.clear();
+        self.family = Arc::default();
         self.memory = Default::default();
         self.words.clear();
         self.known.clear();
@@ -1359,7 +1360,7 @@ impl<'p> Ops<'p> {
     }
 
     pub fn watched(&mut self, def: DefId, args: &[T]) {
-        if self.watch.as_ref().is_some_and(|w| w.family.contains(&def)) {
+        if self.watch.as_ref().is_some_and(|w| w.family.binary_search(&def).is_ok()) {
             let path = self.path.clone();
             let path = self.ar.and(&path);
             let w = self.watch.as_mut().unwrap();
@@ -1367,8 +1368,8 @@ impl<'p> Ops<'p> {
         }
     }
     pub fn may_call_anything(&mut self) {
-        let family = self.watch.as_ref().map_or(vec![], |w| w.family.clone());
-        for d in family {
+        let family = self.watch.as_ref().map_or_else(Arc::default, |w| w.family.clone());
+        for d in family.iter().copied() {
             let Some(b) = self.sh.p.body(d) else { continue };
             let args: Vec<T> = b.params.iter().map(|l| self.fresh(b.locals[*l].ty, sym::EMPTY)).collect();
             self.watched(d, &args);
@@ -1450,7 +1451,7 @@ impl<'p> Ops<'p> {
             self.array_len(r, ret);
         }
         if sig.flavor == FnFlavor::Ghost && self.may_be_told(args) && self.keeps_promise(def, targs, self.depth == 0) {
-            self.told(def, targs, args, r, self.family.contains(&def));
+            self.told(def, targs, args, r, self.family.binary_search(&def).is_ok());
         }
         if sig.flavor == FnFlavor::Normal && !self.at_run_time && self.may_be_told(args) && crate::ends::has_a_word(self.sh, def) && self.keeps_promise(def, targs, false) && self.asks_for(def) && crate::ends::keeps_its_word(self.sh, def) {
             self.told(def, targs, args, r, false);
@@ -1491,7 +1492,7 @@ impl<'p> Ops<'p> {
     }
     fn each_keeps_promise(&mut self, def: DefId, targs: Tys, runs: &[DefId], smaller: bool) -> bool {
         let fine = match self.proving {
-            Some(_) if runs.iter().any(|d| self.family.contains(d)) => smaller && self.in_body,
+            Some(_) if runs.iter().any(|d| self.family.binary_search(d).is_ok()) => smaller && self.in_body,
             Some(p) => !runs.iter().any(|d| self.sh.reaches(*d, p)),
             None => true,
         };
@@ -1695,7 +1696,7 @@ impl<'p> Ops<'p> {
         if is_ghost && sig.has_contracts && self.may_be_told(args) {
             let runs = self.sh.may_run(method, args_ty);
             if self.each_keeps_promise(method, args_ty, &runs, self.depth == 0) {
-                self.told(method, args_ty, args, r, runs.iter().any(|d| self.family.contains(d)));
+                self.told(method, args_ty, args, r, runs.iter().any(|d| self.family.binary_search(d).is_ok()));
             }
         }
         r

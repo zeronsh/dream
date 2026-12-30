@@ -493,7 +493,7 @@ impl<'p> Shared<'p> {
             ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => self.may_run(method, args).is_empty(),
             _ => false,
         };
-        b.exprs.raw.iter().any(alone) || self.called(d).into_iter().any(|f| self.looks_elsewhere(f, seen))
+        b.exprs.raw.iter().any(alone) || self.called(d).iter().any(|f| self.looks_elsewhere(*f, seen))
     }
     fn leads_to_a(&self, t: Ty, of: Ty, seen: &mut FxHashSet<Ty>) -> bool {
         if t == of {

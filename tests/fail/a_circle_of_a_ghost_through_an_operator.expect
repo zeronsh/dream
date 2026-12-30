@@ -1,0 +1,16 @@
+error[E0705]: cannot prove that `g` terminates
+ --> tests/fail/a_circle_of_a_ghost_through_an_operator.dream:3:10
+  |
+3 | ghost fn g(n: u32) -> u32 { (D { n } + D { n }).n }
+  |          ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_of_a_ghost_through_an_operator.dream:6:13
+  |
+6 |     ensures g(n) == g(n) + 1
+  |             ^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `g(n) == g(n) + 1`
+  = it is false whenever this point is reached
+
+2 errors; `dream explain E0705` tells more

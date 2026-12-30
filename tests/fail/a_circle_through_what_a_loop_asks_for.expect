@@ -1,0 +1,18 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_through_what_a_loop_asks_for.dream:5:13
+  |
+5 |     ensures h(n) == h(n) ^ 1
+  |             ^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `h(n) == h(n) ^% 1`
+  = counterexample, as far as is known here: h(n) = 1, h(n) ^% 1 = 0, n = 0
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_through_what_a_loop_asks_for.dream:8:13
+  |
+8 |     ensures 1 == 2
+  |             ^^^^^^ of the value returned here
+  = missing: `1 == 2`
+  = it is false whenever this point is reached
+  = no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step
+
+2 errors; `dream explain E0701` tells more

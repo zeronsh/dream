@@ -1,0 +1,31 @@
+error[E0705]: cannot prove that `a` terminates
+ --> tests/fail/a_circle_of_ghosts_that_never_return.dream:1:10
+  |
+1 | ghost fn a(n: u32) -> never { b(n) }
+  |          ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0705]: cannot prove that `b` terminates
+ --> tests/fail/a_circle_of_ghosts_that_never_return.dream:2:10
+  |
+2 | ghost fn b(n: u32) -> never { a(n) }
+  |          ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_of_ghosts_that_never_return.dream:3:24
+  |
+3 | ghost fn bad() ensures false { a(1) }
+  |                        ^^^^^ of the value returned here
+  = missing: `false`
+  = it is false whenever this point is reached
+
+error[E0713]: this speaks about a value that may not exist
+ --> tests/fail/a_circle_of_ghosts_that_never_return.dream:3:32
+  |
+3 | ghost fn bad() ensures false { a(1) }
+  |                                ^^^^
+  = it is false whenever this point is reached
+  = a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause
+
+4 errors; `dream explain E0705` tells more

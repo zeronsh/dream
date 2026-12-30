@@ -1,0 +1,4 @@
+ghost fn a(n: u32) -> never { b(n) }
+ghost fn b(n: u32) -> never { a(n) }
+ghost fn bad() ensures false { a(1) }
+fn main() { assert 1 == 2 by bad() }

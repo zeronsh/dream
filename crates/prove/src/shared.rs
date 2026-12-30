@@ -1,9 +1,10 @@
 use crate::calls_any;
+use crate::circles::{Circle, Known, Member, all_of, goes_up};
 use crate::keys::Settled;
 use crate::visit::children;
 use dream_base::lock::Lock;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
-use dream_thir::reads::{Read, Reads, What, note, replay, separately};
+use dream_thir::reads::{Instead, Read, Reads, note, replay, separately, unrecorded};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -75,6 +76,10 @@ pub struct Shared<'p> {
     within: Option<Within<'p>>,
     pub ids: Ids,
     infos: Slots<Info>,
+    pub(crate) circles: Slots<Arc<Circle>>,
+    called: Slots<(Box<[DefId]>, Reads)>,
+    families: Slots<Family>,
+    pub given_up: Mutex<FxHashSet<DefId>>,
     demands: Arc<Slots<bool>>,
     own: Arc<Slots<(Own, Reads)>>,
     pub conditions: Arc<OnceLock<FxHashMap<(Intrinsic, i128), DefId>>>,
@@ -107,13 +112,17 @@ pub struct Source<'p> {
 
 const INLINE_LIMIT: usize = 160;
 const HEAVY: usize = 40;
-const MOST_LOOKED_INTO: usize = 200;
+const DEEP: u32 = 200;
+const MOST_TYPES: usize = 200;
+
+type Family = (Arc<[DefId]>, Arc<[Read]>);
 
 struct Info {
     known: FnInfo,
     reads: Reads,
+    around: Arc<[Read]>,
+    rests: bool,
     is_split: bool,
-    is_whole: bool,
 }
 
 pub struct Summary {
@@ -121,6 +130,7 @@ pub struct Summary {
     pub def: DefId,
     pub info: FnInfo,
     pub reads: Reads,
+    pub around: Arc<[Read]>,
 }
 
 pub const WIDE: u32 = 0;
@@ -129,12 +139,18 @@ pub const WIDE: u32 = 0;
 pub struct Before<'p> {
     pub summaries: &'p [Summary],
     pub touched: Arc<FxHashSet<u32>>,
+    pub circles: &'p [Known],
+    pub untied: Arc<FxHashSet<u32>>,
     pub settled: Option<&'p Settled>,
 }
 impl<'p> Before<'p> {
     fn info(&self, world: u32, d: DefId) -> Option<&'p Summary> {
         let i = self.summaries.binary_search_by_key(&(world, d), |s| (s.world, s.def)).ok()?;
         (!self.touched.contains(&(i as u32))).then(|| &self.summaries[i])
+    }
+    fn circle(&self, world: u32, d: DefId) -> Option<&'p Arc<Circle>> {
+        let i = self.circles.binary_search_by_key(&(world, d), |k| (k.world, k.def)).ok()?;
+        (!self.untied.contains(&(i as u32))).then(|| &self.circles[i].circle)
     }
 }
 
@@ -161,7 +177,8 @@ impl<'p> Several<'p> {
         let invariants: FxHashSet<_> = p.with_invariant().map(|d| p.home_of(d)).collect();
         let ghosts: FxHashSet<_> = p.with_ghosts().map(|d| p.home_of(d)).collect();
         invariants.iter().chain(&ghosts).flatten().for_each(|m| _ = giving.insert(*m as usize));
-        let homes: Vec<(DefId, u32)> = p.impls.iter().filter(|i| i.1.of != ImplOf::Inherent).filter_map(|(d, _)| Some((*d, p.home_of(*d)?))).collect();
+        let first = if p.std_is_built_in { p.library.impls } else { 0 };
+        let homes: Vec<(DefId, u32)> = p.impls.iter_from(first).filter(|i| i.1.of != ImplOf::Inherent).filter_map(|(d, _)| Some((*d, p.home_of(*d)?))).collect();
         homes.iter().for_each(|i| _ = giving.insert(i.1 as usize));
         let homes: FxHashMap<DefId, u32> = homes.into_iter().collect();
         let of_traits: Vec<(DefId, BitSet)> = p.impls_of_trait.iter().map(|(t, all)| {
@@ -207,7 +224,11 @@ impl<'p> Several<'p> {
         self.all().map(|sh| (sh.within.as_ref().map_or_else(Vec::new, |w| w.met.words.to_vec()), sh.any_invariant, sh.any_ghost)).collect()
     }
     pub fn summaries(&self) -> Vec<Summary> {
-        let of = |(world, sh): (u32, &Shared<'p>)| sh.infos.iter().filter(|(_, i)| !i.reads.is_empty()).map(|(d, i)| Summary { world, def: DefId(d as u32), info: i.known, reads: i.reads.clone() }).collect::<Vec<_>>();
+        let of = |(world, sh): (u32, &Shared<'p>)| sh.infos.iter().filter(|(_, i)| i.rests).map(|(d, i)| Summary { world, def: DefId(d as u32), info: i.known, reads: i.reads.clone(), around: i.around.clone() }).collect::<Vec<_>>();
+        (0..).zip(self.all()).flat_map(of).collect()
+    }
+    pub fn circles(&self) -> Vec<Known> {
+        let of = |(world, sh): (u32, &Shared<'p>)| sh.circles.iter().filter(|(_, c)| !c.rests_on_nothing()).map(|(d, c)| Known { world, def: DefId(d as u32), circle: c.clone() }).collect::<Vec<_>>();
         (0..).zip(self.all()).flat_map(of).collect()
     }
 }
@@ -256,7 +277,7 @@ impl<'p> Shared<'p> {
         Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, carrying: Arc::new(Lock::new(Carrying::default())), lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, carrying: Arc::new(Lock::new(Carrying::default())), lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), circles: Slots::new(p.defs.len()), called: Slots::new(p.defs.len()), families: Slots::new(p.defs.len()), given_up: Mutex::default(), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -267,43 +288,85 @@ impl<'p> Shared<'p> {
 
     pub fn info(&self, d: DefId) -> FnInfo {
         self.p.changeable.note_summary(d);
-        let (known, reads, is_whole) = self.known(d);
-        if !is_whole {
+        let (known, around) = self.known(d);
+        if around.binary_search(&Read::unread()).is_ok() {
             note(Read::unread());
         }
-        if !reads.is_empty() && self.p.std_is_built_in && self.is_std(d) {
+        if self.p.std_is_built_in && self.is_std(d) && self.rests(d) {
             note(Read::summary(d));
         }
         known
     }
-    fn known(&self, d: DefId) -> (FnInfo, &[Read], bool) {
+    fn known(&self, d: DefId) -> (FnInfo, &Arc<[Read]>) {
+        if let Some(i) = self.known_already(d) {
+            return i;
+        }
+        if self.circle(d).height > DEEP {
+            self.ask_from_below(d);
+        }
+        self.work_out(d)
+    }
+    fn known_already(&self, d: DefId) -> Option<(FnInfo, &Arc<[Read]>)> {
         if let Some(i) = self.infos.get(d.0 as usize) {
-            return (i.known, self.reads_of(d, i), i.is_whole);
+            return Some((i.known, &i.around));
         }
-        let number = self.within.as_ref().map_or(WIDE, |w| w.number);
-        if let Some(i) = self.before.as_ref().and_then(|b| b.info(number, d)) {
-            return (i.info, &i.reads, i.reads.binary_search(&Read::unread()).is_err());
-        }
+        let before = self.before.as_ref().and_then(|b| b.info(self.number(), d))?;
+        Some((before.info, &before.around))
+    }
+    fn work_out(&self, d: DefId) -> (FnInfo, &Arc<[Read]>) {
         let as_in_wide = self.within.as_ref().and_then(|w| {
-            let (known, reads, is_whole) = w.wide.known(d);
-            (!reads.iter().any(|r| w.split.contains(r))).then_some((known, is_whole))
+            let (known, around) = w.wide.known(d);
+            (!self.is_split(around)).then_some((known, around))
         });
         let new = match as_in_wide {
-            Some((known, is_whole)) => Info { known, reads: Reads::default(), is_split: false, is_whole },
+            Some((known, around)) => Info { known, reads: Reads::default(), around: around.clone(), rests: false, is_split: false },
             None => {
-                let (known, reads) = separately(|| self.compute(d));
-                let is_whole = reads.binary_search(&Read::unread()).is_err();
-                Info { known, reads, is_split: self.within.is_some(), is_whole }
+                let mut around = vec![];
+                let (known, reads) = separately(|| self.compute(d, &mut around));
+                let own = reads.iter().copied().filter(goes_up).collect();
+                let rests = !reads.is_empty() || !self.circle(d).rests_on_nothing();
+                Info { known, reads, around: all_of(own, around.into_iter()), rests, is_split: self.within.is_some() }
             }
         };
         let i = self.infos.get_or_init(d.0 as usize, || new);
-        (i.known, self.reads_of(d, i), i.is_whole)
+        (i.known, &i.around)
     }
-    fn reads_of<'s>(&'s self, d: DefId, i: &'s Info) -> &'s [Read] {
-        match &self.within {
-            Some(w) if !i.is_split => w.wide.known(d).1,
-            _ => &i.reads,
+    fn rests(&self, d: DefId) -> bool {
+        match (self.infos.get(d.0 as usize), &self.within) {
+            (Some(i), Some(w)) if !i.is_split => w.wide.rests(d),
+            (Some(i), _) => i.rests,
+            (None, _) => true,
         }
+    }
+    fn ask_from_below(&self, d: DefId) {
+        let mut seen = FxHashSet::default();
+        let mut open = vec![(d, false)];
+        while let Some((d, is_ready)) = open.pop() {
+            if is_ready {
+                self.work_out(d);
+                continue;
+            }
+            if self.known_already(d).is_some() || !seen.insert(d) {
+                continue;
+            }
+            open.push((d, true));
+            let m = self.circle(d).member(d);
+            if !m.doing.unsteady && !m.comes_back {
+                open.extend(unrecorded(Instead::AskedAnewEachTime, || self.own_doing(d).1).iter().filter_map(|n| if let Next::Goes(to) | Next::Ends(to) = n { Some((*to, false)) } else { None }));
+            }
+        }
+    }
+    fn number(&self) -> u32 {
+        self.within.as_ref().map_or(WIDE, |w| w.number)
+    }
+    pub(crate) fn is_split(&self, around: &[Read]) -> bool {
+        self.within.as_ref().is_some_and(|w| !w.split.is_empty() && around.iter().any(|r| w.split.contains(r)))
+    }
+    pub(crate) fn circle_before(&self, d: DefId) -> Option<&Arc<Circle>> {
+        self.before.as_ref()?.circle(self.number(), d)
+    }
+    pub(crate) fn circle_in_the_wide(&self, d: DefId) -> Option<&Arc<Circle>> {
+        Some(self.within.as_ref()?.wide.circle(d))
     }
     pub fn as_wide_as_possible(&'p self, d: DefId) -> &'p Shared<'p> {
         let Some(w) = &self.within else { return self };
@@ -314,7 +377,7 @@ impl<'p> Shared<'p> {
     pub fn meets(&self, i: DefId) -> bool {
         self.within.as_ref().is_none_or(|w| self.p.home_of(i).is_none_or(|m| w.met.contains(m as usize)))
     }
-    fn compute(&self, d: DefId) -> FnInfo {
+    fn compute<'a>(&'a self, d: DefId, around: &mut Vec<&'a Arc<[Read]>>) -> FnInfo {
         let Some(sig) = self.p.fns.get(&d) else { return FnInfo::default() };
         if let Some(op) = sig.intrinsic {
             let touch = touch(op);
@@ -322,17 +385,17 @@ impl<'p> Shared<'p> {
         }
         let others_are_steady = self.others_are_steady(d);
         let Some(b) = self.p.body(d) else { return FnInfo { steady_in_all: others_are_steady, ..FnInfo::default() } };
-        let mut reach = Reach::of(self, d);
-        reach.visit(d);
-        let (doing, comes_back) = (reach.doing, reach.comes_back());
+        let circle = self.circle(d);
+        around.push(&circle.around);
+        let Member { doing, comes_back, .. } = *circle.member(d);
         let shape = sig.needs.is_empty()
             && sig.generator.is_none()
             && !sig.ret.has(flags::OPAQUE)
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
-        let inline = deterministic && self.shows_what_is_made_early(d, b) && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
-        let cost = if inline && !comes_back { self.cost(b) } else { 0 };
+        let inline = deterministic && sig.ret != Ty::NEVER && self.shows_what_is_made_early(b, around) && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
+        let cost = if inline && !comes_back { self.cost(b, around) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
@@ -343,28 +406,30 @@ impl<'p> Shared<'p> {
         let trait_ = self.p.defs[method].parent;
         self.p.traits.contains_key(&trait_) && ![self.ids.eq, self.ids.ord].contains(&trait_) && self.in_all_impls(method, true).iter().all(|d| *d == method || self.info(*d).deterministic)
     }
-    fn shows_what_is_made_early(&self, d: DefId, b: &Body) -> bool {
-        let mut reach = Reach::of(self, d);
-        for e in done_while_compiling(b) {
-            match b.exprs[e].kind {
-                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => reach.visit(def),
-                ExprKind::Call { .. } => return false,
-                ExprKind::Intrinsic { op, .. } => reach.doing.touch(op),
-                _ => {}
+    fn shows_what_is_made_early<'a>(&'a self, b: &Body, around: &mut Vec<&'a Arc<[Read]>>) -> bool {
+        done_while_compiling(b).into_iter().all(|e| match b.exprs[e].kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => {
+                let circle = self.circle(def);
+                around.push(&circle.around);
+                if !circle.rests_on_nothing() {
+                    note(Read::summary(def));
+                }
+                !circle.member(def).doing.unsteady
+            }
+            ExprKind::Call { .. } => false,
+            ExprKind::Intrinsic { op, .. } => steady(op),
+            _ => true,
+        })
+    }
+    fn cost<'a>(&'a self, b: &Body, around: &mut Vec<&'a Arc<[Read]>>) -> usize {
+        let mut cost = b.exprs.len();
+        for e in &b.exprs.raw {
+            if let ExprKind::Call { callee: Callee::Fn { def, .. }, .. } = e.kind {
+                around.push(self.known(def).1);
+                cost += self.info(def).cost as usize;
             }
         }
-        !reach.doing.unsteady
-    }
-    fn cost(&self, b: &Body) -> usize {
-        let called = |e: &Expr| match e.kind {
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => {
-                let known = self.known(def);
-                known.1.iter().filter(|r| matches!(r.what(), What::Around(_))).for_each(|r| note(*r));
-                self.info(def).cost as usize
-            }
-            _ => 0,
-        };
-        b.exprs.len() + b.exprs.iter().map(called).sum::<usize>()
+        cost
     }
 
     fn writes_text(&self, d: DefId) -> bool {
@@ -375,12 +440,11 @@ impl<'p> Shared<'p> {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.ids.alloc)
     }
     fn is_shared(&self, t: Ty) -> bool {
-        fn holds(sh: &Shared, t: Ty, seen: &mut Vec<Ty>) -> bool {
+        fn holds(sh: &Shared, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
             t.any(&mut |x| match x.kind() {
                 TyKind::Adt(d, _) if d == sh.ids.confined || d == sh.ids.of_tasks || sh.p.is_handle(d) => true,
-                TyKind::Adt(d, args) if !seen.contains(&x) => {
-                    seen.push(x);
-                    seen.len() > 200 || sh.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds(sh, f.ty.subst(args), seen)))
+                TyKind::Adt(d, args) if seen.insert(x) => {
+                    seen.len() > MOST_TYPES + 4 * sh.p.adts.len() || sh.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds(sh, f.ty.subst(args), seen)))
                 }
                 _ => false,
             })
@@ -388,7 +452,7 @@ impl<'p> Shared<'p> {
         if let Some(known) = self.shared.lock().unwrap().get(&t) {
             return *known;
         }
-        let found = holds(self, t, &mut vec![]);
+        let found = holds(self, t, &mut FxHashSet::default());
         self.shared.lock().unwrap().insert(t, found);
         found
     }
@@ -549,7 +613,7 @@ impl<'p> Shared<'p> {
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
         self.runs.write().unwrap().entry((method, any)).or_insert_with(|| all.into()).clone()
     }
-    fn run_by(&self, callee: Callee) -> Arc<[DefId]> {
+    pub(crate) fn run_by(&self, callee: Callee) -> Arc<[DefId]> {
         match callee {
             Callee::Fn { def, .. } => Arc::new([def]),
             Callee::Trait { method, args, .. } => self.may_run(method, args),
@@ -561,9 +625,17 @@ impl<'p> Shared<'p> {
         implied(self.p, b, e, &mut |callee| out.extend_from_slice(&self.run_by(callee)));
         out
     }
-    pub fn called(&self, d: DefId) -> Vec<DefId> {
-        let Some(b) = self.p.body(d) else { return vec![] };
-        b.exprs.ids().flat_map(|e| self.called_at(b, e)).collect()
+    pub fn called(&self, d: DefId) -> &[DefId] {
+        let (all, reads) = self.called.get_or_init(d.0 as usize, || {
+            separately(|| {
+                let mut met = FxHashSet::default();
+                let mut all: Vec<DefId> = self.p.body(d).map_or(vec![], |b| b.exprs.ids().flat_map(|e| self.called_at(b, e)).collect());
+                all.retain(|x| met.insert(*x));
+                all.into()
+            })
+        });
+        replay(reads);
+        all
     }
     fn compares_without_end(&self, d: DefId) -> bool {
         let mut calls: FxHashMap<DefId, Vec<(ExprId, Vec<DefId>)>> = FxHashMap::default();
@@ -601,30 +673,34 @@ impl<'p> Shared<'p> {
         let parent = self.p.defs[def].parent;
         self.ids.eq == parent || self.ids.ord == parent || self.comparison_impl(def).is_some_and(|(t, _)| [self.ids.eq, self.ids.ord].contains(&t))
     }
-    pub fn family(&self, d: DefId) -> Vec<DefId> {
-        let mut calls: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        let mut stack = vec![d];
-        while let Some(x) = stack.pop() {
-            if !calls.contains_key(&x) {
-                let c = self.called(x);
-                stack.extend(&c);
-                calls.insert(x, c);
-            }
+    pub fn family(&self, d: DefId) -> &Arc<[DefId]> {
+        let slot = d.0 as usize;
+        if self.families.get(slot).is_none() {
+            let (found, reads) = separately(|| self.find_family(d));
+            let (found, reads): (Arc<[DefId]>, Arc<[Read]>) = (found.into(), reads.into());
+            found.iter().for_each(|x| _ = self.families.set(x.0 as usize, (found.clone(), reads.clone())));
+            _ = self.families.set(slot, (found, reads));
         }
+        let (found, reads) = self.families.get(slot).expect("it was set");
+        replay(reads);
+        found
+    }
+    fn find_family(&self, d: DefId) -> Vec<DefId> {
         let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (x, c) in &calls {
-            c.iter().for_each(|y| callers.entry(*y).or_default().push(*x));
-        }
-        let mut found = vec![];
+        let mut met = FxHashSet::default();
         let mut stack = vec![d];
         while let Some(x) = stack.pop() {
-            for y in callers.get(&x).into_iter().flatten() {
-                if !found.contains(y) {
-                    found.push(*y);
-                    stack.push(*y);
-                }
+            if met.insert(x) {
+                self.called(x).iter().for_each(|y| callers.entry(*y).or_default().push(x));
+                stack.extend(self.called(x));
             }
         }
+        let mut found = FxHashSet::default();
+        let mut stack = vec![d];
+        while let Some(x) = stack.pop() {
+            stack.extend(callers.get(&x).into_iter().flatten().filter(|y| found.insert(**y)));
+        }
+        let mut found: Vec<DefId> = found.into_iter().collect();
         found.sort();
         found
     }
@@ -784,17 +860,25 @@ pub fn stirs_alone(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Doing {
-    unsteady: bool,
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Doing {
+    pub unsteady: bool,
     acts: bool,
     varies: bool,
     reads: bool,
     writes: bool,
     shared: bool,
-    stirs: bool,
+    pub stirs: bool,
 }
 impl Doing {
+    pub fn bits(self) -> u32 {
+        let Doing { unsteady, acts, varies, reads, writes, shared, stirs } = self;
+        [unsteady, acts, varies, reads, writes, shared, stirs].iter().rev().fold(0, |all, b| all << 1 | *b as u32)
+    }
+    pub fn from_bits(bits: u32) -> Doing {
+        let [unsteady, acts, varies, reads, writes, shared, stirs] = std::array::from_fn(|i| bits >> i & 1 != 0);
+        Doing { unsteady, acts, varies, reads, writes, shared, stirs }
+    }
     fn touch(&mut self, op: Intrinsic) {
         self.stirs |= changes_contents(op);
         self.unsteady |= !steady(op);
@@ -806,7 +890,11 @@ impl Doing {
             Touch::Acts => self.acts = true,
         }
     }
-    fn also(&mut self, o: Doing) {
+    pub fn seen_as(self, one_of_many: bool) -> Doing {
+        if one_of_many && self.acts { Doing { acts: false, varies: true, ..self } } else { self }
+    }
+    pub fn also(&mut self, o: Doing) -> bool {
+        let before = *self;
         self.unsteady |= o.unsteady;
         self.acts |= o.acts;
         self.varies |= o.varies;
@@ -814,16 +902,17 @@ impl Doing {
         self.writes |= o.writes;
         self.shared |= o.shared;
         self.stirs |= o.stirs;
+        *self != before
     }
 }
 
-enum Next {
+pub enum Next {
     Goes(DefId),
     Ends(DefId),
     OneOf(DefId, Tys),
     Implied(Callee),
 }
-struct Own {
+pub struct Own {
     doing: Doing,
     next: Vec<Next>,
 }
@@ -842,7 +931,7 @@ impl Own {
             match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => doing.unsteady = true,
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => {
-                    let ends = matches!(e.kind, ExprKind::Call { .. }) && sh.p.fns.get(&def).is_some_and(FnSig::ends);
+                    let ends = matches!(e.kind, ExprKind::Call { .. }) && sh.p.fns.get(&def).is_some_and(|s| s.ends() && s.flavor != FnFlavor::Ghost);
                     if seen.insert((def, ends)) {
                         next.push(if ends { Next::Ends(def) } else { Next::Goes(def) });
                     }
@@ -852,8 +941,8 @@ impl Own {
                         next.push(Next::OneOf(method, args));
                     }
                 }
-                ExprKind::Call { callee: Callee::Service { service, .. }, .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !sh.is_alloc(service), ..Doing::default() }),
-                ExprKind::Call { callee: Callee::Value(f), .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !given(b, f), ..Doing::default() }),
+                ExprKind::Call { callee: Callee::Service { service, .. }, .. } => _ = doing.also(Doing { unsteady: true, stirs: true, varies: !sh.is_alloc(service), ..Doing::default() }),
+                ExprKind::Call { callee: Callee::Value(f), .. } => _ = doing.also(Doing { unsteady: true, stirs: true, varies: !given(b, f), ..Doing::default() }),
                 ExprKind::Intrinsic { op, .. } if !formed.contains(&ExprId(i as u32)) => doing.touch(op),
                 _ => {}
             }
@@ -866,136 +955,31 @@ impl Own {
     }
 }
 
-struct Reach<'a, 'p> {
-    sh: &'a Shared<'p>,
-    target: DefId,
-    seen: BitSet,
-    met_by_implied: FxHashSet<DefId>,
-    is_implied: bool,
-    skips_a_way: bool,
-    many: usize,
-    recursive: bool,
-    doing: Doing,
-}
-impl<'a, 'p> Reach<'a, 'p> {
-    fn comes_back(&self) -> bool {
-        self.recursive || self.skips_a_way && self.comes_back_by_calls()
-    }
-    #[cold]
-    fn comes_back_by_calls(&self) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut open = vec![self.target];
-        while let Some(d) = open.pop() {
-            if !seen.insert(d) {
-                continue;
-            }
-            let Some((own, _)) = self.sh.own.get(d.0 as usize) else { continue };
-            for next in &own.next {
-                match *next {
-                    Next::Goes(def) if def == self.target => return true,
-                    Next::Ends(def) if def == self.target => return true,
-                    Next::Goes(def) => open.push(def),
-                    Next::OneOf(method, args) => {
-                        let all = self.sh.may_run(method, args);
-                        if all.contains(&self.target) {
-                            return true;
-                        }
-                        open.extend(all.iter());
-                    }
-                    Next::Ends(_) | Next::Implied(_) => {}
-                }
-            }
+impl<'p> Shared<'p> {
+    pub(crate) fn own_doing(&self, d: DefId) -> (Doing, &[Next]) {
+        let alone = |doing: Doing| (doing, &[][..]);
+        if [self.ids.permutation, self.ids.identical, self.ids.asked_cpu].contains(&d) {
+            return alone(Doing::default());
         }
-        false
-    }
-    fn of(sh: &'a Shared<'p>, target: DefId) -> Reach<'a, 'p> {
-        Reach { sh, target, seen: BitSet::new(sh.p.defs.len()), met_by_implied: FxHashSet::default(), is_implied: false, skips_a_way: false, many: 0, recursive: false, doing: Doing::default() }
-    }
-    fn has_given_up(&self) -> bool {
-        self.many > MOST_LOOKED_INTO && self.recursive && self.doing.unsteady && self.doing.varies && self.doing.stirs
-    }
-    fn visit(&mut self, d: DefId) {
-        if !self.seen.insert(d.0 as usize) {
-            self.skips_a_way |= !self.is_implied && self.met_by_implied.contains(&d);
-            return;
+        if d == self.ids.boxed[0] {
+            return alone(Doing { reads: true, ..Doing::default() });
         }
-        if self.is_implied {
-            self.met_by_implied.insert(d);
+        if self.ids.system_memory.contains(&d) {
+            return alone(Doing { unsteady: true, ..Doing::default() });
         }
-        self.many += 1;
-        if [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
-            return;
+        if self.writes_text(d) {
+            return alone(Doing { unsteady: true, stirs: true, writes: true, ..Doing::default() });
         }
-        if d == self.sh.ids.boxed[0] {
-            self.doing.reads = true;
-            return;
-        }
-        if self.sh.ids.system_memory.contains(&d) {
-            self.doing.unsteady = true;
-            return;
-        }
-        if self.sh.writes_text(d) {
-            self.doing.also(Doing { unsteady: true, stirs: true, writes: true, ..Doing::default() });
-            return;
-        }
-        if self.many > MOST_LOOKED_INTO {
-            self.recursive = true;
-            self.doing.also(Doing { unsteady: true, varies: true, stirs: true, ..Doing::default() });
-            return;
-        }
-        let sh = self.sh;
-        let sig = sh.p.fns.get(&d);
+        let sig = self.p.fns.get(&d);
         if let Some(op) = sig.and_then(|s| s.intrinsic) {
-            return self.doing.touch(op);
+            let mut doing = Doing::default();
+            doing.touch(op);
+            return alone(doing);
         }
-        let Some(b) = sh.p.body(d) else {
-            self.doing.also(Doing { unsteady: true, stirs: true, ..Doing::default() });
-            return;
-        };
-        let (own, reads) = sh.own.get_or_init(d.0 as usize, || separately(|| Own::of(sh, sig, b)));
+        let Some(b) = self.p.body(d) else { return alone(Doing { unsteady: true, stirs: true, ..Doing::default() }) };
+        let (own, reads) = self.own.get_or_init(d.0 as usize, || separately(|| Own::of(self, sig, b)));
         replay(reads);
-        self.doing.also(own.doing);
-        for next in &own.next {
-            match *next {
-                Next::Goes(def) => {
-                    self.recursive |= def == self.target;
-                    self.visit(def);
-                }
-                Next::Implied(callee) => {
-                    let recursive = self.recursive;
-                    let is_implied = std::mem::replace(&mut self.is_implied, true);
-                    let acts = self.doing.acts;
-                    let all = sh.run_by(callee);
-                    for def in all.iter() {
-                        self.visit(*def);
-                        if self.has_given_up() {
-                            break;
-                        }
-                    }
-                    if all.len() > 1 && self.doing.acts && !acts {
-                        (self.doing.acts, self.doing.varies) = (false, true);
-                    }
-                    self.recursive = recursive;
-                    self.is_implied = is_implied;
-                }
-                Next::Ends(def) => self.recursive |= def == self.target,
-                Next::OneOf(method, args) => {
-                    let all = sh.may_run(method, args);
-                    let acts = self.doing.acts;
-                    self.doing.stirs |= all.len() != 1;
-                    for def in all.iter() {
-                        self.recursive |= *def == self.target;
-                        self.visit(*def);
-                        if self.has_given_up() {
-                            break;
-                        }
-                    }
-                    if all.len() > 1 && self.doing.acts && !acts {
-                        (self.doing.acts, self.doing.varies) = (false, true);
-                    }
-                }
-            }
-        }
+        (own.doing, &own.next)
     }
 }
 

@@ -1,0 +1,13 @@
+struct P { n: u32 }
+trait It { type Item: Eq }
+struct S {}
+impl It for S { type Item = P }
+fn same<X: It>(x: X, a: X.Item, b: X.Item) -> bool { a == b }
+impl Eq for P { fn eq(self, o: P) -> bool { !same(S {}, self, o) } }
+ghost fn bad()
+    ensures (P { n: 1 } == P { n: 1 }) == !(P { n: 1 } == P { n: 1 })
+{}
+ghost fn worse()
+    ensures 1 == 2
+{ bad() }
+fn main() {}

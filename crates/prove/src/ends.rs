@@ -47,7 +47,7 @@ pub fn named_in_claims(sh: &Shared, def: DefId) -> Vec<DefId> {
 }
 pub fn leads_to_a_word(sh: &Shared, def: DefId) -> bool {
     let mut seen = FxHashSet::default();
-    let mut open = sh.called(def);
+    let mut open = sh.called(def).to_vec();
     while let Some(d) = open.pop() {
         if has_a_word(sh, d) {
             return true;
@@ -60,8 +60,8 @@ pub fn leads_to_a_word(sh: &Shared, def: DefId) -> bool {
 }
 pub fn asked_by(sh: &Shared, def: DefId) -> FxHashSet<DefId> {
     let is_ghost = sh.p.fns.get(&def).is_none_or(|s| s.flavor == FnFlavor::Ghost);
-    let mut open = if is_ghost { sh.called(def) } else { named_in_claims(sh, def) };
-    open.extend(sh.called(def).into_iter().flat_map(|d| named_in_contracts(sh, d)));
+    let mut open = if is_ghost { sh.called(def).to_vec() } else { named_in_claims(sh, def) };
+    open.extend(sh.called(def).iter().flat_map(|d| named_in_contracts(sh, *d)));
     let mut seen = FxHashSet::default();
     while let Some(d) = open.pop() {
         if seen.insert(d) {
