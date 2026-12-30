@@ -76,12 +76,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         crate::scan::children(b, e, &mut |x| far = far || self.goes_too_far(b, x, args, called));
         far
     }
+    fn may_hide_a_lawless_type(&self, method: DefId, args: Tys) -> bool {
+        let p = self.cx.p;
+        if !dream_sema::any::dispatches(p, method, args) {
+            return false;
+        }
+        dream_thir::reads::note(dream_thir::reads::Read::around(p.defs[method].parent));
+        let relies_on_laws = |i: &DefId| p.impls[i].generics.bounds.iter().any(|b| p.promises_something(b.trait_.def));
+        p.impls_of_trait.get(&p.defs[method].parent).is_some_and(|all| all.iter().any(relies_on_laws))
+    }
     pub fn ask_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
         if self.b.dead() || self.frames.get(self.fr).is_none_or(|f| f.states) || matches!(result, Place::Known(_)) {
             return;
         }
-        let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty() && b.value.0.is_some()) else { return };
-        let holds = self.facts_hold(def, args);
+        let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty()) else { return };
+        let hides_a_type = self.may_hide_a_lawless_type(def, args);
+        if body.value.0.is_none() && !hides_a_type {
+            return;
+        }
+        let holds = !hides_a_type && self.facts_hold(def, args);
         if holds && !self.cx.opts.check_facts || !holds && self.cx.p.is_std(def) {
             return;
         }
@@ -106,7 +119,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.ask(*clause, TrapCode::Unreachable, None);
             } else {
                 let promised = self.cx.sources.written(body.exprs[*clause].span);
-                let why = self.cx.lawless(args).map_or(String::new(), |t| format!(", which relies on laws that `{}` breaks", self.cx.p.ty_str(t)));
+                let unnamed = if hides_a_type { ", which an `impl` for types that keep the laws of their order gives here for a type that breaks them" } else { "" };
+                let why = self.cx.lawless(args).map_or(unnamed.to_string(), |t| format!(", which relies on laws that `{}` breaks", self.cx.p.ty_str(t)));
                 self.ask(*clause, TrapCode::Assert, Some(&format!("`{}` promises `{promised}`{why}", self.cx.p.defs[def].name)));
             }
         }
@@ -216,7 +230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty()) else { return };
-        let Some(own) = body.result_local.0.some() else { return };
+        let Some(own) = body.result_local.0.some().filter(|_| !self.may_hide_a_lawless_type(def, args)) else { return };
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
         self.fr = self.new_frame(def, args, env, ret, fail);

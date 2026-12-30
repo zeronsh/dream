@@ -1247,6 +1247,32 @@ impl<'a> Cx<'a> {
                 self.is_lawful(part, self.promised_trait(*promised, &inside), depth + 1)
             })
     }
+    pub fn breaks_what_nobody_can_ask(&self, of: Ty, to: Ty) -> Option<DefId> {
+        let p = self.p;
+        let mut open: Vec<TraitRef> = dream_sema::any::meets(p, dream_sema::any::of(to)?).map(|(t, _)| t).collect();
+        let mut seen = 0;
+        while let Some(t) = open.get(seen).copied() {
+            seen += 1;
+            let Some(tr) = p.traits.get(&t.def) else { continue };
+            let given = intern_tys(&[&[of], t.args].concat());
+            for s in &tr.supers {
+                let s = self.promised_trait(*s, &|x| self.mono(x, given));
+                if !open.contains(&s) {
+                    open.push(s);
+                }
+            }
+            let is_kept = || resolve::find_impl(p, t.def, of, t.args).is_none_or(|(im, args)| self.is_impl_lawful(im, args, 0));
+            if tr.methods.iter().any(|m| self.promises_what_nobody_can_ask(m.1)) && !is_kept() {
+                return Some(t.def);
+            }
+        }
+        None
+    }
+    fn promises_what_nobody_can_ask(&self, method: DefId) -> bool {
+        let Some(b) = self.p.fns.get(&method).filter(|s| s.has_contracts).and_then(|_| self.bodies.contract(method)) else { return false };
+        let given_away: Vec<LocalId> = b.params.iter().zip(&self.p.fns[&method].params).filter(|(_, p)| p.mode == Mode::Move).map(|(l, _)| *l).collect();
+        b.ensures.iter().any(|e| given_away.iter().any(|l| crate::scan::mentions(b, *e, *l)) || !crate::scan::can_be_asked(self.p, self.bodies, b, *e, method))
+    }
     fn is_impl_lawful(&self, im: DefId, args: Tys, depth: usize) -> bool {
         self.p.impls[&im].generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).all(|b| self.is_lawful(self.mono(b.ty, args), self.promised_trait(b.trait_, &|t| self.mono(t, args)), depth + 1))
     }
