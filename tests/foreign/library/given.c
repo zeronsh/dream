@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "given.h"
+#include "no_report.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -75,6 +76,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1) {
+        LEAVES_NO_REPORT();
         Notes *early = notes_new();
         notes_memory(give, take_back);
         notes_free(early);

@@ -350,7 +350,7 @@ fn a_panic_reaches_whoever_hears_the_output_in_one_piece() {
         return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nuse std.host.on_output\n\npub foreign fn output_to(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }\n\npub foreign fn at(xs: [i32], i: usize) -> i32 { xs[i] }\n\npub foreign fn own(n: i32) -> i32 { if n > 3 { panic(\"own {n}\") } else { n } }\n";
-    const PROGRAM: &str = "#include <stdio.h>\n#include \"a.h\"\nstatic void tell(int32_t to, const uint8_t *text, size_t len) { printf(\"[%d %.*s]\", to, (int)len, text); fflush(stdout); }\nint main(int count, char **args) {\n    int32_t x[2] = {1, 2};\n    (void)args;\n    output_to(tell);\n    return count > 1 ? at(x, 2, 5) : own(6);\n}\n";
+    const PROGRAM: &str = "#include <stdio.h>\n#include \"a.h\"\n#include \"no_report.h\"\nstatic void tell(int32_t to, const uint8_t *text, size_t len) { printf(\"[%d %.*s]\", to, (int)len, text); fflush(stdout); }\nint main(int count, char **args) {\n    int32_t x[2] = {1, 2};\n    (void)args;\n    LEAVES_NO_REPORT();\n    output_to(tell);\n    return count > 1 ? at(x, 2, 5) : own(6);\n}\n";
     par_map(MODES.len(), 1, |i| {
         let dir = folder(&format!("one-piece-{i}"), &repository().join("tests/foreign/library"));
         std::fs::write(dir.join("a.dream"), LIBRARY).unwrap();

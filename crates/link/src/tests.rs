@@ -146,10 +146,12 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
 #[cfg(unix)]
 #[test]
 fn a_program_that_runs_is_replaced_without_a_moment_in_which_it_is_missing() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
     use std::sync::atomic::AtomicBool;
     let path = std::env::temp_dir().join(format!("dream-running-{}", std::process::id()));
-    let sleep = std::fs::read("/bin/sleep").unwrap();
-    write_executable(&path, &sleep).unwrap();
+    let cat = std::fs::read("/bin/cat").unwrap();
+    write_executable(&path, &cat).unwrap();
     let (is_over, missing) = (AtomicBool::new(false), AtomicU32::new(0));
     std::thread::scope(|s| {
         for _ in 0..2 {
@@ -162,12 +164,14 @@ fn a_program_that_runs_is_replaced_without_a_moment_in_which_it_is_missing() {
         let ended = std::panic::catch_unwind(|| {
             for _ in 0..200 {
                 let mut child = loop {
-                    match Command::new(&path).arg("60").spawn() {
+                    match Command::new(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
                         Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
                         child => break child.unwrap(),
                     }
                 };
-                let written = write_executable(&path, &sleep);
+                child.stdin.as_mut().unwrap().write_all(b"runs").unwrap();
+                child.stdout.as_mut().unwrap().read_exact(&mut [0; 4]).unwrap();
+                let written = write_executable(&path, &cat);
                 child.kill().unwrap();
                 child.wait().unwrap();
                 written.unwrap();

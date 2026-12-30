@@ -1,4 +1,5 @@
 #include "tally.h"
+#include "no_report.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -186,7 +187,7 @@ static void misused(int how) {
 }
 
 int main(int count, char **words) {
-    if (count > 1) return misused(atoi(words[1])), 0;
+    if (count > 1) return LEAVES_NO_REPORT(), misused(atoi(words[1])), 0;
     works();
     works_in_threads();
     survives_and_tells();

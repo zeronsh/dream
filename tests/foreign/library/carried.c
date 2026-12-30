@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "carried.h"
+#include "no_report.h"
 
 static pthread_t host;
 static char told[4096];
@@ -180,6 +181,7 @@ int main(int count, char **args) {
 #endif
     if (count > 2) {
         int way = atoi(args[2]);
+        LEAVES_NO_REPORT();
         if (*args[1] == 'r') desk_refused(desk_new(), way); else desk_tasks(desk_new(), way, &n);
         puts("not refused");
         return 0;
