@@ -328,16 +328,6 @@ impl Ahead<'_> {
         }
         Some(r)
     }
-    fn one_of_two(&self, v: Value, more: Value) -> Option<[i64; 2]> {
-        let own = match self.e.f.def_inst(v)? {
-            Inst::Select(_, x, y) => [self.known(x)?, self.known(y)?],
-            Inst::Cast(CastOp::Sext, _, x) if self.e.f.ty(x) == Type::B1 => [-1, 0],
-            Inst::Cast(CastOp::Zext, _, x) if self.e.f.ty(x) == Type::B1 => [0, 1],
-            _ => return None,
-        };
-        let more = self.known(more)?;
-        Some(own.map(|k| k.wrapping_add(more)))
-    }
     fn range_of(&mut self, v: Value, signed: bool) -> Option<Range> {
         use BinOp::*;
         let ty = self.e.f.ty(v);
@@ -380,10 +370,6 @@ impl Ahead<'_> {
                 let own = matches!(o, CkOp::SAdd | CkOp::SSub | CkOp::SMul);
                 let r = self.sums(o.wrapping(), x, y, own);
                 self.seen(r, own, signed)
-            }
-            Inst::Bin(Add, x, y) if ty == Type::I32 && let Some([x, y]) = self.one_of_two(x, y) => {
-                let (x, y) = (one(self.int(x)), one(self.int(y)));
-                Some(self.either(x, y, signed))
             }
             Inst::Bin(Add, x, y) if !signed && self.known(y).is_some_and(|k| (i32::MIN as i64..0).contains(&k)) => {
                 let by = self.int(-self.known(y).unwrap());
