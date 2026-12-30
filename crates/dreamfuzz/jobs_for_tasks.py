@@ -57,6 +57,17 @@ START = {
     "a job popped in a scope": ("var all: Vec<move fn()> = [quiet(k), quiet(k + 1)]; Io.scope(|mut s| { if all.pop() is Some(q) { s.spawn(q) } }); n += f()", "f"),
     "jobs popped in a scope": ("var all: Vec<move fn()> = [quiet(k), quiet(k + 1)]; Io.scope(|mut s| { while all.pop() is Some(q) { s.spawn(q) } }); n += f()", "f"),
     "jobs popped around a scope": ("var all: Vec<move fn()> = [quiet(k), quiet(k + 1)]; while all.pop() is Some(q) { Io.scope(|mut s| { s.spawn(q) }) }; n += f()", "f"),
+    "failing jobs of a scope": ("let q = late(k); let r2 = late(k); let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(r2) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "failing jobs written before a scope": ("let t1 = text(k); let t2 = text(k); let late1 = move || { if t1.len > 0 { fail Late { why: \"{t1}\" } } }; let late2 = move || { if t2.len > 0 { fail Late { why: \"{t2}\" } } }; let r = try Io.scope(|mut s| { s.spawn(late1); s.spawn(late2) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "one failing job of a scope": ("let q = late(k); let r = try Io.scope(|mut s| { s.spawn(q) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "failing jobs of a list": ("let all = [late(k), late(k), late(k)]; let r = try Io.scope(|mut s| { for q in move all { s.spawn(q) } }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "failing jobs popped": ("var all: Vec<move fn() fails Late> = [late(k), late(k), late(k)]; let r = try Io.scope(|mut s| { while all.pop() is Some(q) { s.spawn(q) } }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "a failing job beside one written there": ("let q = late(k); let t = text(k); let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(|| { if t.len > 0 { fail Late { why: \"{t}\" } } }) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "failing jobs made in an inner Heap": ("let r3 = { provide Alloc = Heap {}; let q = late(k); let r2 = late(k); let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(r2) }); if r is Err(e) { told(e.why) } else { 0 } }; n += r3 + f()", "f+T"),
+    "failing jobs of outside in an inner Heap": ("let q = late(k); let r2 = late(k); let r3 = { provide Alloc = Heap {}; let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(r2) }); if r is Err(e) { told(e.why) } else { 0 } }; n += r3 + f()", "f+T"),
+    "failing jobs of two Allocs": ("let q = late(k); let r3 = { provide Alloc = Heap {}; let all = [late(k), move q, late(k)]; let r = try Io.scope(|mut s| { for q in move all { s.spawn(q) } }); if r is Err(e) { told(e.why) } else { 0 } }; n += r3 + f()", "f+T"),
+    "a failing job started twice": ("let q = late(k); let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(q) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
+    "failing jobs whose text was made before": ("let q = given(k); let r2 = given(k); let r = try Io.scope(|mut s| { s.spawn(q); s.spawn(r2) }); if r is Err(e) { let other = same_size(k); n += told(e.why) + other.len * 0 }; n += f()", "f+T"),
     "a job popped in a scope in a scope": ("var all: Vec<move fn()> = [quiet(k), quiet(k + 1)]; Io.scope(|mut s| { Io.scope(|mut r| { if all.pop() is Some(q) { r.spawn(q) } }); s.spawn(|| {}) }); n += f()", "f"),
     "a job of an option in a scope": ("var o: Option<move fn()> = Some(quiet(k)); Io.scope(|mut s| { if o.take() is Some(q) { s.spawn(q) } }); n += f()", "f"),
     "a job of a queue in a struct": ("var w = Waiting { all: [quiet(k), quiet(k + 1)], n: 0 }; Io.scope(|mut s| { while w.all.pop() is Some(q) { s.spawn(q); w.n += 1 } }); n += f()", "f"),
@@ -136,6 +147,13 @@ fn quiet(n: usize) -> move fn()
 fn still(n: usize) -> move fn()
     needs Alloc
 { let t = text(n); move || { let _ = t.len } }
+struct Late { why: String }
+fn late(n: usize) -> move fn() fails Late
+    needs Alloc
+{ let t = text(n); move || { if t.len > 0 { fail Late { why: "{t}" } } } }
+fn given(n: usize) -> move fn() fails Late
+    needs Alloc
+{ let t = text(n); move || { let own = t.to_string(); if own.len > 0 { fail Late { why: move own } } } }
 fn start_it(mut s: Tasks<never> from f, move f: move fn()) needs Alloc { s.spawn(f) }
 fn plain(n: usize) -> move fn() -> usize
     needs Alloc

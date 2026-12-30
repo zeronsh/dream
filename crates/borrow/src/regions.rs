@@ -226,6 +226,7 @@ pub struct Homes {
     tried: FxHashMap<u32, bool>,
     failing: FxHashMap<u32, bool>,
     failing_closures: FxHashMap<u32, bool>,
+    failing_jobs: FxHashMap<u32, bool>,
     given_up: Vec<(ExprId, LocalId)>,
     run_or_not: FxHashMap<u32, bool>,
     absent: Vec<(ClosureId, LocalId)>,
@@ -470,6 +471,9 @@ impl Homes {
     pub fn fails_with_our_errors(&self, c: ClosureId) -> bool {
         self.failing_closures.get(&c.0) == Some(&true)
     }
+    pub fn is_a_job_with_our_errors(&self, job: ExprId) -> bool {
+        self.failing_jobs.get(&job.0) == Some(&true)
+    }
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
     }
@@ -514,6 +518,10 @@ impl Checker<'_> {
     pub fn note_failing(&mut self, call: ExprId, home: Set) {
         let ours = self.is_home(home);
         *self.homes.as_mut().unwrap().failing.entry(call.0).or_insert(ours) &= ours;
+    }
+    pub fn note_failing_job(&mut self, job: ExprId, home: Set) {
+        let ours = self.is_home(home);
+        *self.homes.as_mut().unwrap().failing_jobs.entry(job.0).or_insert(ours) &= ours;
     }
     pub fn note_failing_closure(&mut self, c: ClosureId, home: Set) {
         let ours = self.is_home(home);

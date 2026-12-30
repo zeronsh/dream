@@ -1,0 +1,24 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+struct Late { why: String }
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text number {k}".to_string()
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let t = text(1)
+    let f = move || { if t.len > 0 { fail Late { why: "{t}" } } }
+    {
+        provide Alloc = Heap {}
+        let r = try Io.scope(|mut s| { s.spawn(f) })
+        if r is Err(e) { Out.println("{e.why}") }
+    }
+}

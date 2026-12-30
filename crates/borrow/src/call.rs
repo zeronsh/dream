@@ -456,6 +456,9 @@ impl<'a> Checker<'a> {
         let shared = if of_arguments != homes && self.fills_cells_on_its_own(callee) { of_arguments } else { homes };
         self.check_what_its_callbacks_keep(callee, targs, Some(first), self.span(e));
         let before = std::mem::replace(&mut self.fills_by_a_value, matches!(callee, Callee::Value(_)) && contract.says_nothing_of_what_it_fills());
+        if self.homes.is_some() && self.reach && self.starts_task(callee) {
+            self.note_jobs(list, first);
+        }
         let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
         self.fills_by_a_value = before;
         if let Some(places) = self.known_places_behind(e, callee, sig, out.0) {
@@ -1229,6 +1232,20 @@ impl<'a> Checker<'a> {
         let given: Vec<(Mode, Ty)> = list.iter().map(|a| (a.mode, self.ty(a.value))).collect();
         let more = Builder { p: self.p, props: &mut self.s.props }.with_functions_inside(&contract, sig, &given);
         more.map_or(contract, |more| Contract::Callback(Arc::new(more)))
+    }
+    fn note_jobs(&mut self, list: &[Arg], first: usize) {
+        for (i, a) in list.iter().enumerate() {
+            let op = self.pending[first + i];
+            let is_job = match op.ty.erase_views().kind() {
+                TyKind::Fn(ft) => ft.kind == FnKind::Owned,
+                TyKind::Closure(..) => true,
+                _ => false,
+            };
+            if is_job {
+                let home = self.regions(op.val.owned);
+                self.note_failing_job(a.value, home);
+            }
+        }
     }
     fn memory_of_a_kept_function(&mut self, callee: Callee, first: usize) -> Set {
         let Callee::Value(f) = callee else { return Set::EMPTY };

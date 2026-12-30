@@ -1,0 +1,71 @@
+use std.alloc.Heap
+use std.task.{Io, TaskIo}
+
+struct Bad { why: String }
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text number {k} of a job".to_string()
+}
+
+fn job(k: usize) -> move fn() fails Bad
+    needs Alloc
+{
+    let t = text(k)
+    move || { if t.len > 3 { fail Bad { why: "{t} fails" } } }
+}
+
+fn of(move done: Result<(), Bad>) -> String
+    needs Alloc
+{
+    match move done {
+        Err(e) => e.why
+        Ok(_) => text(9)
+    }
+}
+
+fn first_of_two_named() -> String
+    needs Alloc, Io
+{
+    let (f, g) = (job(1), job(2))
+    let done = try Io.scope(|mut s| {
+        s.spawn(f)
+        s.spawn(g)
+    })
+    of(move done)
+}
+
+fn first_of_closures_in_hand() -> String
+    needs Alloc, Io
+{
+    let (a, b) = (text(3), text(4))
+    let f = move || { if a.len > 3 { fail Bad { why: "{a} fails" } } }
+    let g = move || { if b.len > 3 { fail Bad { why: "{b} fails" } } }
+    let done = try Io.scope(|mut s| {
+        s.spawn(f)
+        s.spawn(g)
+    })
+    of(move done)
+}
+
+fn first_of_literals() -> String
+    needs Alloc, Io
+{
+    let (a, b) = (text(5), text(6))
+    let done = try Io.scope(|mut s| {
+        s.spawn(|| fail Bad { why: "{a} fails" })
+        s.spawn(|| fail Bad { why: "{b} fails" })
+    })
+    of(move done)
+}
+
+test "every error after the first is given back, however a scope gets the job" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    for _ in 0..3 {
+        expect first_of_two_named() == "text number 1 of a job fails"
+        expect first_of_closures_in_hand() == "text number 3 of a job fails"
+        expect first_of_literals() == "text number 5 of a job fails"
+    }
+}

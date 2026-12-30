@@ -1,0 +1,6 @@
+$ run a_job_of_an_outer_heap.dream
+a_job_of_an_outer_heap.dream:21:13: warning W0526: the memory of `r`, a `Result<(), Late>`, is not given back to the `Heap` before that ends
+1 warning
+--- output
+text number 1
+--- exit status 0

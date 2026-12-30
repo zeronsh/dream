@@ -218,7 +218,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let homes = homes.as_ref().as_ref()?;
-        let is_ours = if def == lang.channel_send { homes.is_ours(given) } else { matches!(self.kind(given), ExprKind::Closure(c) if homes.fails_with_our_errors(c)) };
+        let is_ours = match self.kind(given) {
+            _ if def == lang.channel_send => homes.is_ours(given),
+            ExprKind::Closure(c) => homes.fails_with_our_errors(c),
+            _ => homes.is_a_job_with_our_errors(given),
+        };
         is_ours.then_some(to)
     }
     fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
