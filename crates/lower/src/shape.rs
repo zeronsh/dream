@@ -43,7 +43,7 @@ fn shapes(b: &Body, info: &Info, noticed: &dyn Fn() -> Arc<Noticed>, may_show: &
     let of = |(id, c): (usize, &Closure)| Shape {
         kind: c.kind,
         is_emptied: info.emptied_closures.contains(id),
-        shows: noticed.as_ref().is_some_and(|n| n.closures_that_show.contains(id)),
+        shows: noticed.as_ref().is_some_and(|n| n.closures_that_show.iter().any(|x| x.0.0 as usize == id)),
         stays: noticed.as_ref().is_some_and(|n| n.closures_that_stay.iter().any(|x| x.0.0 as usize == id)),
         captures: c.captures.iter().map(|q| Captured { ghost: q.ghost, mode: q.mode, ty: q.ty, declared: b.locals[q.local].ty, is_replaced: info.replaced.contains(q.local.0 as usize), may_be_lent: b.locals[q.local].mutable || matches!(b.locals[q.local].kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut)) }).collect(),
         params: c.params.iter().map(|q| Taken { mode: q.mode, ty: b.locals[q.local].ty, is_steady: info.steady.contains(q.local.0 as usize) }).collect(),

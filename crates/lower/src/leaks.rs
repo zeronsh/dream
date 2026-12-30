@@ -525,19 +525,35 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.shape(f.def, id.0).stays {
             return false;
         }
+        let noticed = self.cx.noticed(f.def);
+        self.tell_what_a_closure_shows(e, id, is_boxed, noticed.closures_that_stay.iter().find(|x| x.0 == id).unwrap().1);
+        true
+    }
+    pub fn tell_what_it_shows_to_a_test(&mut self, name: LocalId, id: ClosureId) {
+        let f = &self.frames[self.fr];
+        let ends_with_the_heap = f.info.lasting.contains(name.0 as usize);
+        if !ends_with_the_heap || self.cx.p.defs[f.def].kind != DefKind::Test || !self.tells_leaks() || self.cx.shape(f.def, id.0).stays {
+            return;
+        }
+        let b = self.body();
+        let Some(l) = self.cx.noticed(f.def).closures_that_show.iter().find(|x| x.0 == id).map(|x| x.1) else { return };
+        if self.cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing
+            && let Some(e) = b.exprs.iter().position(|x| matches!(x.kind, ExprKind::Closure(c) if c == id))
+        {
+            self.tell_what_a_closure_shows(ExprId(e as u32), id, false, l);
+        }
+    }
+    fn tell_what_a_closure_shows(&mut self, e: ExprId, id: ClosureId, is_boxed: bool, l: LocalId) {
         let takes_back = match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
             None => self.cx.provides_heaps(),
         } || !is_boxed && self.an_outer_alloc_takes_back() && self.takes_what_an_outer_alloc_made(id);
         if (is_boxed || self.took_memory(id)) && !self.is_held_in_a_box(id) && takes_back && !self.b.dead() && self.tells_leaks() && !self.may_be_lent_an_alloc() && self.is_of_the_user(self.frames[self.fr].def) {
-            let noticed = self.cx.noticed(self.frames[self.fr].def);
-            let l = noticed.closures_that_stay.iter().find(|x| x.0 == id).unwrap().1;
             let name = self.body().locals[l].name;
             let head = format!("the memory of this closure is not given back to the `Heap` before that ends: what it gives shows its `{name}`");
             let note = format!("make the view before it, as in `let v = {name}[..]`, and use `v` in it, or let it give a copy: `.to_vec()`, `.to_string()`");
             crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
         }
-        true
     }
     fn is_freed_by_hand(&self, l: LocalId) -> bool {
         self.cx.freed_by_hand(self.frames[self.fr].def, self.body()).contains(l.0 as usize)

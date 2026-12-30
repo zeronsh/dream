@@ -1,0 +1,49 @@
+use std.alloc.Heap
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn used_up(move s: String) -> usize { s.len }
+
+test "a text beside one that is used up stays, and is named" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let q = text(8)
+    let f = move || {
+        _ = used_up(move q)
+        t[..]
+    }
+    let z = f()
+    expect z == "a text of its own: 7"
+}
+
+test "nothing is shown, and all goes back" {
+    provide Alloc = Heap {}
+    let t = text(7)
+    let q = text(8)
+    let f = move || {
+        let n = used_up(move q)
+        n + t.len
+    }
+    let z = f()
+    expect z == 40
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let t = text(7)
+    let q = text(8)
+    let f = move || {
+        _ = used_up(move q)
+        t[..]
+    }
+    let z = f()
+    Out.println("{z}")
+}

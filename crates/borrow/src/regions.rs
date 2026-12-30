@@ -26,7 +26,7 @@ pub enum Outlives {
 pub struct Noticed {
     pub undisturbed: Undisturbed,
     pub copied_before: BitSet,
-    pub closures_that_show: BitSet,
+    pub closures_that_show: Vec<(ClosureId, LocalId)>,
     pub closures_that_stay: Vec<(ClosureId, LocalId)>,
     pub parts_that_stay: BitSet,
     pub only_lent: BitSet,

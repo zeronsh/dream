@@ -758,7 +758,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn leave_rest_of_a_name(&mut self, call: ExprId, name: ExprId, place: Place, lay: Lay) {
         let ExprKind::Local(l) = self.kind(name) else { return };
         let Some(id) = self.uses_itself_up(lay) else { return };
-        if self.b.dead() || matches!(place, Place::Known(_)) || !self.cx.owns_in_place(lay.ty) || !self.shows_nobody_what_it_took(id) {
+        if self.b.dead() {
+            return;
+        }
+        if !self.shows_nobody_what_it_took(id) {
+            return self.tell_what_it_shows_to_a_test(l, id);
+        }
+        if matches!(place, Place::Known(_)) || !self.cx.owns_in_place(lay.ty) {
             return;
         }
         let seen = Action::DisposeSeen(Bind { place, lay });

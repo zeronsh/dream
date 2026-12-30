@@ -1,0 +1,13 @@
+$ check --leaks shown_to_a_test.dream
+shown_to_a_test.dream:17:18: warning W0526: the memory of this closure is not given back to the `Heap` before that ends: what it gives shows its `t`
+1 warning
+--- exit status 0
+$ test shown_to_a_test.dream
+FAILED a text beside one that is used up stays, and is named
+  shown_to_a_test.dream:7: 1 block made here and never given back, 20 bytes
+1 passed, 1 failed
+--- exit status 1
+$ run shown_to_a_test.dream
+--- output
+a text of its own: 7
+--- exit status 0

@@ -161,6 +161,6 @@ def body(case):
     return re.sub(r"LOOK\((\w+)\)", lambda m: look.replace("R", m[1]), text)
 
 
-base.HEAD, base.cases, base.body, base.is_fine = HEAD, cases, body, lambda case: False
+base.HEAD, base.cases, base.body, base.is_fine, base.SILENT = HEAD, cases, body, lambda case: False, frozenset()
 if __name__ == "__main__":
     base.main()
