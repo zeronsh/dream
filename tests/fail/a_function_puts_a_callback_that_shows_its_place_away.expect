@@ -1,0 +1,151 @@
+error[E0504]: the result of `hands_on` would point into `p`, which ends with `hands_on`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:92:31
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+92 |     let b = hands_on(move |_| p[..])
+   |                               ^^^^^
+   = `hands_on` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `hands_on` only call it
+
+error[E0504]: the result of `in_a_struct` would point into `p`, which ends with `in_a_struct`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:93:34
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+93 |     let c = in_a_struct(move |_| p[..])
+   |                                  ^^^^^
+   = `in_a_struct` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_a_struct` only call it
+
+error[E0504]: the result of `in_an_option` would point into `p`, which ends with `in_an_option`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:94:35
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+94 |     let d = in_an_option(move |_| p[..])
+   |                                   ^^^^^
+   = `in_an_option` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_an_option` only call it
+
+error[E0504]: the result of `in_a_closure` would point into `p`, which ends with `in_a_closure`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:95:35
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+95 |     let e = in_a_closure(move |_| p[..])
+   |                                   ^^^^^
+   = `in_a_closure` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_a_closure` only call it
+
+error[E0504]: the result of `by_a_function` would point into `p`, which ends with `by_a_function`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:96:36
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+96 |     let f = by_a_function(move |_| p[..])
+   |                                    ^^^^^
+   = `by_a_function` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `by_a_function` only call it
+
+error[E0504]: the result of `in_a_task` would point into `p`, which ends with `in_a_task`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:97:32
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+97 |     let g = in_a_task(move |_| p[..])
+   |                                ^^^^^
+   = `in_a_task` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_a_task` only call it
+
+error[E0504]: the result of `in_a_struct` would point into `p`, which ends with `in_a_struct`
+  --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:98:33
+   |
+89 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+...
+98 |     let named = move |_: usize| p[1..]
+   |                                 ^^^^^^
+   = `in_a_struct` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `in_a_struct` only call it
+
+error[E0504]: the result of `puts_inside` would point into `p`, which ends with `puts_inside`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:101:47
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+101 |     let put = puts_inside(Holds { f: move |_| p[..], n: 1 })
+    |                                               ^^^^^
+    = `puts_inside` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `puts_inside` only call it
+
+error[E0504]: the result of `by_another` would point into `p`, which ends with `by_another`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:106:38
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+106 |     let turned = by_another(move |_| p[..], |x| x)
+    |                                      ^^^^^
+    = `by_another` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `by_another` only call it
+
+error[E0504]: what `to_another` hands on would point into `p`, which ends with `to_another`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:109:25
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+109 |     to_another(move |_| p[..], mut |x| { kept = x })
+    |                         ^^^^^
+    = `to_another` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `to_another` only call it
+
+error[E0504]: what `into_what_it_fills` hands on would point into `p`, which ends with `into_what_it_fills`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:113:33
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+113 |     into_what_it_fills(move |_| p[..], mut last)
+    |                                 ^^^^^
+    = `into_what_it_fills` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `into_what_it_fills` only call it
+
+error[E0504]: the result of `taken` would point into `p`, which ends with `taken`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:114:43
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+114 |     let took = taken(Some(move |_: usize| p[..]))
+    |                                           ^^^^^
+    = `taken` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `taken` only call it
+
+error[E0504]: the result of `replaced` would point into `p`, which ends with `replaced`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:115:47
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+115 |     let other = replaced(Some(move |_: usize| p[..]))
+    |                                               ^^^^^
+    = `replaced` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `replaced` only call it
+
+error[E0504]: the result of `of_a_list` would point into `p`, which ends with `of_a_list`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:116:45
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+116 |     let listed = of_a_list([move |_: usize| p[..]])
+    |                                             ^^^^^
+    = `of_a_list` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `of_a_list` only call it
+
+error[E0504]: the result of `later` would point into `p`, which ends with `later`
+   --> tests/fail/a_function_puts_a_callback_that_shows_its_place_away.dream:117:48
+    |
+ 89 |     let p = [7u64, 8]
+    |         - the closure has a `p` of its own
+...
+117 |     let put_later = later(Some(move |_: usize| p[..]))
+    |                                                ^^^^^
+    = `later` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `later` only call it
+
+15 errors; `dream explain E0504` tells more

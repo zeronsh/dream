@@ -11,7 +11,7 @@ use crate::keeps::Kept;
 use crate::shown::Shown;
 use crate::state::{Cell, Delta, Mark, State, Val};
 use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token, Tokens};
-use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, List, Span};
 use dream_thir::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,6 +198,7 @@ pub struct Checker<'a> {
     pub lent: crate::parts::Lent,
     pub touched: Touched,
     pub passed: ExprId,
+    pub handed: List<Arg>,
     pub loops: Vec<Loop>,
     pub heads: Vec<(LoopId, Vec<(u32, Cell)>)>,
     pub runs: Vec<Run>,
@@ -362,6 +363,7 @@ impl<'a> Checker<'a> {
             lent: Default::default(),
             touched: Touched::Unknown,
             passed: ExprId::NONE,
+            handed: List::default(),
             loops: vec![],
             heads: vec![],
             runs: vec![],

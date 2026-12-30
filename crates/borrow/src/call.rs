@@ -256,6 +256,7 @@ impl<'a> Checker<'a> {
         if sig.is_some_and(|s| s.empties) {
             self.empty(list[0].value);
         }
+        let around = std::mem::replace(&mut self.handed, args);
         order::arguments(list, &mut |i, _, _| {
             let a = &list[i];
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
@@ -301,6 +302,13 @@ impl<'a> Checker<'a> {
                 wanted.into_iter().for_each(|kind| self.check_reuse(a.value, kind));
             }
         });
+        if self.reach && self.places_shown.iter().any(|x| x.is_some()) {
+            for (i, a) in list.iter().enumerate().filter(|x| x.1.mode == Mode::Move) {
+                if !matches!(self.ty(a.value).kind(), TyKind::Closure(..)) {
+                    self.check_places_of_closures_inside(a.value, callee, i);
+                }
+            }
+        }
         if !matches!(callee, Callee::Fn { def, .. } if self.p.fns.get(&def).is_some_and(|f| f.intrinsic.is_some())) {
             self.acts += 1;
             list.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.copy_without_origin(a.value));
@@ -402,6 +410,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.handed = around;
         self.callee = named(callee);
         for i in first..self.pending.len() {
             let op = self.pending[i];
@@ -2356,9 +2365,39 @@ impl<'a> Checker<'a> {
         let def = named(callee);
         def.is_some() && self.p.fns.get(&def).and_then(|s| flow::callback_type(s.params.get(param)?.ty, &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned)
     }
+    pub fn may_give_out_what_it_shows(&self, callee: Callee, param: usize) -> bool {
+        let (Callee::Fn { def, args } | Callee::Trait { method: def, args, .. }) = callee else { return false };
+        let sig = self.p.sig(def);
+        let b = self.b;
+        let shows = |t: Ty| {
+            let mut holds_a_view = |t: Ty| matches!(t.kind(), TyKind::Closure(d, c, _) if d == self.def && b.closures[ClosureId(c)].captures.iter().any(|q| !q.ghost && (!b.closures[ClosureId(c)].moves || self.is_view_like(b.locals[q.local].ty))));
+            crate::moved::may_show(self.p, t, &mut holds_a_view, &mut vec![])
+        };
+        let is_filled = |l: LocalId| match b.locals[l].ty.kind() {
+            TyKind::Slice(x) | TyKind::MutRef(x) if !b.locals[l].mutable => shows(x),
+            _ => shows(b.locals[l].ty),
+        };
+        let keeps = |t: Ty| matches!(t.kind(), TyKind::Closure(d, c, _) if d == self.def && b.closures[ClosureId(c)].captures.iter().any(|q| !q.ghost && q.mode == Mode::Mut && is_filled(q.local)));
+        crate::moved::ways_out(sig, param).any(|t| shows(t.subst(args))) || b.args[self.handed].iter().enumerate().any(|(i, a)| i != param && keeps(self.ty(a.value)))
+    }
+    fn is_view_like(&self, t: Ty) -> bool {
+        crate::moved::may_show(self.p, t, &mut |_| false, &mut vec![])
+    }
+    fn check_places_of_closures_inside(&mut self, e: ExprId, callee: Callee, param: usize) {
+        let mut inside = vec![];
+        self.ty(e).any(&mut |t| {
+            inside.extend(if let TyKind::Closure(d, c, _) = t.kind() { (d == self.def).then_some(c) } else { None });
+            false
+        });
+        _ = inside.into_iter().any(|c| self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && self.check_place_shown_by_a_call(ClosureId(c), self.span(e), callee, param));
+    }
     fn check_places_of_a_named_closure(&mut self, f: ExprId, callee: Callee, param: usize, is_moved_beside: bool) {
         let TyKind::Closure(d, c, _) = self.ty(f).kind() else { return };
-        if d == self.def && self.reach && !matches!(self.b.exprs[f].kind, ExprKind::Closure(_)) && self.places_shown.get(c as usize).is_some_and(|x| x.is_some()) && !self.is_boxed_for(callee, param) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()) {
+        let shows = d == self.def && self.reach && !matches!(self.b.exprs[f].kind, ExprKind::Closure(_)) && self.places_shown.get(c as usize).is_some_and(|x| x.is_some());
+        if shows && self.check_place_shown_by_a_call(ClosureId(c), self.span(f), callee, param) {
+            return;
+        }
+        if shows && !self.is_boxed_for(callee, param) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, param).may_be()) {
             self.check_place_shown_by_a_task(ClosureId(c), self.span(f));
         }
     }
@@ -2621,7 +2660,8 @@ impl<'a> Checker<'a> {
                 *known = shown.or(*known);
             }
             let is_moved_beside = closure.kind == FnKind::Once && overlap != Callbacks::IN_TURN;
-            if passed.is_some_and(|(callee, i)| !self.is_boxed_for(callee, i) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, i).may_be())) {
+            let is_told = passed.is_some_and(|(callee, i)| self.check_place_shown_by_a_call(c, self.span(e), callee, i));
+            if !is_told && passed.is_some_and(|(callee, i)| !self.is_boxed_for(callee, i) && (is_moved_beside || crate::outlive::may_run_later(self.p, self.flows, callee, i).may_be())) {
                 self.check_place_shown_by_a_task(c, self.span(e));
             }
         }

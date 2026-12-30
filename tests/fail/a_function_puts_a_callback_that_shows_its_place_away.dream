@@ -1,0 +1,120 @@
+use std.mem.replace
+use std.task.{Io, TaskIo}
+
+struct Holds<F> { f: F, n: usize }
+
+fn call<U>(f: fn() -> U) -> U { f() }
+fn as_it_is<T>(move x: T) -> T { x }
+fn only_calls<U, B: move fn(usize) -> U>(move body: B) -> U { let f = move body; call(|| f(1)) }
+fn hands_on<U, B: move fn(usize) -> U>(move body: B) -> U { in_a_struct(move body) }
+
+fn in_a_struct<U, B: move fn(usize) -> U>(move body: B) -> U {
+    let h = Holds { f: move body, n: 1 };
+    (h.f)(h.n)
+}
+
+fn in_an_option<U, B: move fn(usize) -> U>(move body: B) -> Option<U> {
+    let h = Some(move body);
+    if h is Some(f) { return Some(f(1)) };
+    None
+}
+
+fn in_a_closure<U, B: move fn(usize) -> U>(move body: B) -> U { call(move || body(1)) }
+fn by_a_function<U, B: move fn(usize) -> U>(move body: B) -> U { as_it_is(move body)(1) }
+
+fn in_a_task<U, B: move fn(usize) -> U>(move body: B) -> U
+    needs Io
+{
+    Io.wait(Io.spawn(move || body(1)))
+}
+
+fn calls_inside<U, B: move fn(usize) -> U>(move h: Holds<B>) -> U {
+    let Holds { f, n } = move h;
+    f(n)
+}
+
+fn puts_inside<U, B: move fn(usize) -> U>(move h: Holds<B>) -> U {
+    let all = [move h];
+    (all[0].f)(1)
+}
+
+trait Puts<T> { fn put(mut self, move x: T) }
+struct Last<T> { v: Option<T> }
+impl<T> Puts<T> for Last<T> { fn put(mut self, move x: T) { self.v = Some(move x) } }
+
+fn by_another<U, R, B: move fn(usize) -> U>(move body: B, turn: fn(U) -> R) -> R {
+    let h = Holds { f: move body, n: 1 }
+    turn((h.f)(1))
+}
+
+fn to_another<U, B: move fn(usize) -> U>(move body: B, mut put: fn(U)) {
+    let h = Holds { f: move body, n: 1 }
+    put((h.f)(1))
+}
+
+fn into_what_it_fills<U, V: Puts<U>, B: move fn(usize) -> U>(move body: B, mut out: V) {
+    let h = Holds { f: move body, n: 1 }
+    out.put((h.f)(1))
+}
+
+fn taken<U, B: move fn(usize) -> U>(move o: Option<B>) -> Option<U> {
+    var x = move o
+    let f = x.take() else { return None }
+    Some(f(1))
+}
+
+fn replaced<U, B: move fn(usize) -> U>(move o: Option<B>) -> Option<U> {
+    var x = move o
+    let f = replace(mut x, None) else { return None }
+    Some(f(1))
+}
+
+fn of_a_list<U, B: move fn(usize) -> U>(move all: Vec<B>) -> U
+    needs Alloc
+{
+    all[0](1)
+}
+
+fn later<U, B: move fn(usize) -> U>(move o: Option<B>) -> Option<U> {
+    var x: Option<B> = None
+    x = move o
+    if x is Some(f) { return Some(f(1)) };
+    None
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo {}
+    let p = [7u64, 8]
+    let t = "seven".to_string()
+    let a = only_calls(move |_| p[..])
+    let b = hands_on(move |_| p[..])
+    let c = in_a_struct(move |_| p[..])
+    let d = in_an_option(move |_| p[..])
+    let e = in_a_closure(move |_| p[..])
+    let f = by_a_function(move |_| p[..])
+    let g = in_a_task(move |_| p[..])
+    let named = move |_: usize| p[1..]
+    let h = in_a_struct(named)
+    let inside = calls_inside(Holds { f: move |_| p[..], n: 1 })
+    let put = puts_inside(Holds { f: move |_| p[..], n: 1 })
+    let number = in_a_struct(move |i| p[i])
+    let copy = in_a_struct(move |_| p[..].to_vec())
+    let text = in_a_struct(move |_| t[..])
+    Out.println("{a.len} {b.len} {c.len} {d is Some(_)} {e.len} {f.len} {g.len} {h.len} {inside.len} {put.len} {number} {copy.len} {text}")
+    let turned = by_another(move |_| p[..], |x| x)
+    let sum = by_another(move |_| p[..], |x| x[0] + x[1])
+    var kept: [u64] = [][..]
+    to_another(move |_| p[..], mut |x| { kept = x })
+    var counted = 0usize
+    to_another(move |_| p[..], mut |x| { counted += x.len })
+    var last: Last<[u64]> = Last { v: None }
+    into_what_it_fills(move |_| p[..], mut last)
+    let took = taken(Some(move |_: usize| p[..]))
+    let other = replaced(Some(move |_: usize| p[..]))
+    let listed = of_a_list([move |_: usize| p[..]])
+    let put_later = later(Some(move |_: usize| p[..]))
+    let first = of_a_list([move |i: usize| p[i]])
+    Out.println("{turned.len} {sum} {kept.len} {counted} {last.v is Some(_)} {took is Some(_)} {other is Some(_)} {listed.len} {put_later is Some(_)} {first}")
+}
