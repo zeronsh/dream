@@ -101,3 +101,17 @@ fn loops_of_runs_ask_metal_and_direct3d_for_the_same() {
         });
     }
 }
+
+#[test]
+fn a_kernel_that_runs_at_six_places_is_asked_for_in_each() {
+    let text = std::fs::read_to_string(repository().join("crates/dream/tests/data/loops_of_runs/six_places.dream")).unwrap();
+    for (host, target) in [("vulkan", "x86_64-linux"), ("direct", "x86_64-windows")] {
+        let dir = folder(&format!("six-places-{host}"), &repository().join("tests/foreign/linux"));
+        std::fs::write(dir.join("six_places.dream"), text.replace("gpu.vulkan", &format!("gpu.{host}"))).unwrap();
+        let made = dream(&dir, &["build", "-O", "--no-cache", "--accept-assume", "--emit=asm", "--target", target, "six_places.dream"]);
+        let asm = String::from_utf8_lossy(&made.stdout).into_owned();
+        good(made, host);
+        let apart: Vec<&str> = asm.lines().filter(|l| ["Work.run<", ".is_on_card<", "Run<G>.first"].iter().any(|f| l.contains(f))).collect();
+        assert!(asm.contains("Work.goes<") && apart.is_empty(), "{host}: {apart:#?}");
+    }
+}

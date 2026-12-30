@@ -1,0 +1,91 @@
+use gpu.vulkan.{Buffer, Gpu, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+@ordered
+struct Way { speed: f32, drag: f32, wind: [f32; 2] }
+
+@shader.kernel(64)
+fn added(at: At, mut a: [f32; 4], b: [[f32; 4]], way: Way) {
+    a = if at.index as usize < b.len { b[at.index] * way.drag + way.speed } else { [way.wind.x; 4] }
+}
+
+@shader.kernel(64)
+fn moved(at: At, mut a: [f32; 4], way: Way) { a = a * way.drag + way.speed }
+
+@shader.kernel(64)
+fn raised(at: At, mut a: [f32; 4], way: Way) { a = a + way.speed }
+
+@shader.kernel(64)
+fn slowed(at: At, mut a: [f32; 4], way: Way) { a = a * way.drag }
+
+@shader.kernel(64)
+fn blown(at: At, mut a: [f32; 4], way: Way) { a = a + way.wind.x }
+
+@shader.kernel(64)
+fn lowered(at: At, mut a: [f32; 4], way: Way) { a = a - way.wind.y }
+
+fn way(i: usize) -> Way { Way { speed: i as f32, drag: 0.5, wind: [1.0, 2.0] } }
+
+@noinline
+fn first(mut work: Work, mut a: Buffer<[f32; 4]>, b: Buffer<[f32; 4]>, i: usize) -> usize
+    needs Foreign
+{
+    work.run(added.with(mut a, b, way(i)))
+    i + 1
+}
+
+@noinline
+fn second(mut work: Work, mut a: Buffer<[f32; 4]>, b: Buffer<[f32; 4]>, i: usize) -> usize
+    needs Foreign
+{
+    work.run(added.with(mut a, b, way(i + 1)))
+    i + 1
+}
+
+@noinline
+fn third(mut work: Work, mut a: Buffer<[f32; 4]>, b: Buffer<[f32; 4]>, i: usize) -> usize
+    needs Foreign
+{
+    work.run(added.with(mut a, b, way(i + 2)))
+    i + 1
+}
+
+@noinline
+fn in_turn(mut work: Work, mut a: Buffer<[f32; 4]>, mut b: Buffer<[f32; 4]>, i: usize) -> usize
+    needs Foreign
+{
+    if i % 2 == 0 {
+        work.run(added.with(mut a, b, way(i)))
+    } else {
+        work.run(added.with(mut b, a, way(i)))
+    }
+    i + 1
+}
+
+fn main()
+    needs Foreign, Alloc, Out
+{
+    let gpu = Gpu.open() else { return Out.println("no card") }
+    defer gpu.close()
+    var a = gpu.buffer([[0.5f32; 4]; 64])
+    var b = gpu.buffer([[0.5f32; 4]; 64])
+    var work = gpu.begin().compute()
+    work.run(added.with(mut a, b, way(0)))
+    var i = first(mut work, mut a, b, 1)
+    i = second(mut work, mut a, b, i)
+    i = third(mut work, mut a, b, i)
+    while i < 8 { i = in_turn(mut work, mut a, mut b, i) }
+    work.run(moved.with(mut a, way(i)))
+    work.run(raised.with(mut a, way(i)))
+    work.run(slowed.with(mut a, way(i)))
+    work.run(blown.with(mut a, way(i)))
+    work.run(lowered.with(mut a, way(i)))
+    work.end().send()
+    var seen = [[0.0f32; 4]; 64]
+    gpu.read(a, mut seen)
+    Out.println("{seen[0][0]} {seen[63][3]}")
+    a.close()
+    b.close()
+}

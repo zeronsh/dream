@@ -4141,14 +4141,27 @@ impl Work {
         needs Foreign
     {
         let given = what.given
-        let b = what.firsts(G.run_shape() as usize & 15)
-        if G.run_shape() as usize & 15 == QUICK_PLACES { self.last_place = b[6] }
+        let count = G.run_shape() as usize & 15
+        let b0 = what.first(0, count)
+        let b1 = what.first(1, count)
+        let b2 = what.first(2, count)
+        let b3 = what.first(3, count)
+        let b4 = what.first(4, count)
+        let b5 = what.first(5, count)
+        let b6 = what.first(6, count)
+        if count == QUICK_PLACES { self.last_place = b6 }
         if G.run_shape() != 0 &&
-            G.run_shape() as usize & 15 <= QUICK_PLACES &&
-            what.is_on_card(G.run_shape() as usize & 15) &&
+            count <= QUICK_PLACES &&
+            what.is_on_card(0, count) &&
+            what.is_on_card(1, count) &&
+            what.is_on_card(2, count) &&
+            what.is_on_card(3, count) &&
+            what.is_on_card(4, count) &&
+            what.is_on_card(5, count) &&
+            what.is_on_card(6, count) &&
             what.row() != 0
         {
-            return self.goes(what.made, b[0], b[1], b[2], b[3], b[4], b[5], given, what.row())
+            return self.goes(what.made, b0, b1, b2, b3, b4, b5, given, what.row())
         }
         self.run_slowly(what.apart(given))
     }

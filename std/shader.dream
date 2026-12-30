@@ -2177,16 +2177,14 @@ impl<G> Run<G> {
 
     @raw
     @inline
-    pub fn is_on_card(self, count: usize) -> bool {
-        let p = self.places
-        (count <= 0 || p[0].is_card()) &&
-            (count <= 1 || p[1].is_card()) &&
-            (count <= 2 || p[2].is_card()) &&
-            (count <= 3 || p[3].is_card()) &&
-            (count <= 4 || p[4].is_card()) &&
-            (count <= 5 || p[5].is_card()) &&
-            (count <= 6 || p[6].is_card()) &&
-            (count <= 7 || p[7].is_card())
+    pub fn is_on_card(self, i: usize, count: usize) -> bool {
+        i >= count || self.places[i].is_card()
+    }
+
+    @raw
+    @inline
+    pub fn first(self, i: usize, count: usize) -> usize {
+        if i < count { self.places[i].first() } else { 0 }
     }
 
     @raw
