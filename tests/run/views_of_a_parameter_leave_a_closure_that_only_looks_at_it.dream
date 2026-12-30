@@ -1,0 +1,32 @@
+use std.alloc.Heap
+
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+fn lent<U>(body: fn(usize) -> U) -> U { body(1) }
+
+struct Two { a: [u64; 2], n: usize }
+
+fn of_a_parameter(p: [u64; 2]) -> [u64] from p { lent(|_| p[..]) }
+fn of_a_field(p: Two) -> [u64] from p { lent(|_| p.a[..]) }
+fn of_a_view(p: [u64]) -> [u64] { called(move |_| p) }
+fn of_a_text(t: str) -> str { called(move |_| t[1..]) }
+fn whole(p: [u64; 2]) -> [u64; 2] { called(move |_| p) }
+
+fn view_first(p: [u64; 2]) -> [u64] from p {
+    let v = p[..]
+    called(move |_| v)
+}
+
+fn number(p: [u64; 2]) -> u64 { called(move |_| p[..][1]) }
+fn below(p: [u64; 2]) -> u64 { lent(|_| lent(|_| p[..]))[0] }
+fn used_inside(p: [u64; 2]) -> u64 { called(move |_| lent(|_| p[..])[0]) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    let own = Two { a: p, n: 1 }
+    let noise = [1u64; 2].to_vec()
+    Out.println("{of_a_parameter(p)[0]} {of_a_field(own)[1]} {of_a_view(p[..])[0]} {of_a_text("seven")} {whole(p)[1]}")
+    Out.println("{view_first(p)[1]} {number(p)} {below(p)} {used_inside(p)} {noise[0]}")
+}

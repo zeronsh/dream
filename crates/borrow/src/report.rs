@@ -12,6 +12,10 @@ use dream_thir::*;
 
 const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave";
 
+fn view_before_the_closure(owner: &str) -> String {
+    format!("give the view a name before the closure, `let part = ..` with a view of `{owner}`, and use `part` in the closure")
+}
+
 impl<'a> Checker<'a> {
     pub fn report(&mut self, d: Diag) {
         if self.reach && self.reported.insert((d.code, d.span)) {
@@ -791,6 +795,11 @@ impl<'a> Checker<'a> {
             Token::Loan { root, site, .. } if self.temps.iter().any(|(e, r)| *r == root && matches!(self.b.exprs[*e].kind, ExprKind::Coerce(Coercion::Behind, x) if self.is_place(x))) => {
                 Diag::error("E0504", span, format!("{what} is a view behind a trait that is made here, and it ends with this function")).label(site, "put behind the trait here").note("a small value is handed over in registers and has no place of its own that a view could lead to: return the value itself behind the trait, or a view of a field that has the type `any ..`")
             }
+            Token::Loan { root, path, site, .. } if self.is_a_copy_of_what_stays(root, site) => {
+                let owner = self.path_text(root, path);
+                let d = Diag::error("E0504", span, format!("{what} would point into the `{owner}` that a `move` closure has of its own, and the closure ends here"));
+                d.label(site, "borrowed here").note(view_before_the_closure(&owner)).note("or hand out the value itself, or a copy of the part that is needed")
+            }
             Token::Loan { root, path, site, .. } => {
                 let owner = self.path_text(root, path);
                 let mut d = Diag::error("E0504", span, format!("{what} would point into `{owner}`, which ends here"));
@@ -953,7 +962,17 @@ impl<'a> Checker<'a> {
             _ => Some("make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it".into()),
         }
     }
+    fn is_a_copy_of_what_stays(&self, root: u32, site: Span) -> bool {
+        self.kept_by(root, site).is_some() && if self.runs.is_empty() { self.kind_of(root) == Some(LocalKind::Param(Mode::Read)) } else { !self.born_in_run(root) }
+    }
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
+        if let Token::Loan { root, path, site, .. } = self.s.tokens.all[t as usize]
+            && self.is_a_copy_of_what_stays(root, site)
+        {
+            let (owner, name) = (self.path_text(root, path), self.root_text(l.0));
+            let d = Diag::error("E0505", span, format!("this stores a view into the `{owner}` that a `move` closure has of its own in `{name}`, which lives longer than the closure"));
+            return self.report(d.label(site, "borrowed here").note(view_before_the_closure(&owner)).note("or store an owned copy (`.to_string()`, `.clone()`) or an index"));
+        }
         let own = self.param_index(l);
         let helps = self.checks_contract || own.is_none() || own == self.source_of(t) || own.is_some_and(|own| self.would_help(t, own as u32, slot));
         let goes_both_ways = self.stored_by_a_call && !self.checks_contract && self.source_of(t).is_some_and(|i| self.is_a_callback(i)) && !own.is_some_and(|i| self.is_a_callback(i) || self.flow.is_some_and(|f| f.sources(i as u32).is_some()));

@@ -302,8 +302,8 @@ def in_another(run, to):
     return run[:at] + to.replace("BODY", given) + run[end - 1:]
 
 
-def line(i, case):
-    through, holds, made, gives, _ = case
+def line(i, case, placed=None):
+    through, holds, made, gives = case[:4]
     way = f"way{i}"
     text = {**THROUGH, **MOVED}[through]
     needs = " needs Io, Alloc"
@@ -341,8 +341,10 @@ def line(i, case):
         name = lambda t: re.sub(r"\b([pqo])\b", lambda m: f"{m[1]}{k}", t)
         value = lambda t: re.sub(r"\bX\b", x, re.sub(r"\bY\b", y, t))
         own = lambda t: value(t).replace("INN", name(inner)).replace("backN", f"back{i}").replace("fN", f"f{k}").replace("gN", f"g{k}").replace("kN", f"k{k}").replace("itN", f"it{k}")
-        text = value(name(make)) + "; " + (own(before) + "; " if before else "") + f"let r{k} = {own(run)}"
-        return text, f"r{k} == {x} * 10 + {y}" if gives == "a number" or through.startswith("added up") else value(seen).replace("R", out.replace("R", f"r{k}"))
+        see = f"r{k} == {x} * 10 + {y}" if gives == "a number" or through.startswith("added up") else value(seen).replace("R", out.replace("R", f"r{k}"))
+        if placed:
+            return placed(f"{i}_{k}", f"p{k}", value(name(make)), own(before), own(run), see, "u64" if through.startswith("added up") else whole)
+        return value(name(make)) + "; " + (own(before) + "; " if before else "") + f"let r{k} = {own(run)}", see
 
     (a, see_a), (b, see_b) = part(1, "7u64", "8u64"), part(2, "5u64", "6u64")
     return head + f'fn p{i}() -> bool needs Io, Alloc {{ {a}; let o1 = over(3); {b}; let o2 = over(9); o1 && o2 && {see_a} && {see_b} }} test "m{i}" {{ {base.UNDER["TaskIo"]}; expect p{i}() }}'
@@ -352,6 +354,6 @@ base.HEAD, base.cases, base.line, base.body = HEAD, cases, line, lambda case: li
 base.NO_PROGRAM = "E0500: this closure moves"
 STAY = {**STAYS, **STAYS_INSIDE, **{k: v for k, v in OUTSIDE.items() if k.endswith(", called") or k.startswith("added up by a callback")}}
 ENDS_BEFORE = ("a deep one", "an option", "an option in a struct")
-base.is_fine = lambda c: c[2] not in ("a name", "that counts") and not (c[0] in OUTSIDE and c[1] in ENDS_BEFORE and c[3] not in ("a number", "a copy")) and (c[0] in STAY or c[0] in MOVED and (c[3] in ("a number", "a copy") or c[1] in ("a view of an array", "a word by value")))
+base.is_fine = lambda c: c[2] not in ("a name", "that counts") and not (c[0] in OUTSIDE and c[1] in ENDS_BEFORE and c[3] not in ("a number", "a copy")) and (c[0] in STAY and c[2] != "in a closure around it" or c[0] in MOVED and (c[3] in ("a number", "a copy") or c[1] in ("a view of an array", "a word by value")))
 if __name__ == "__main__":
     base.main()
