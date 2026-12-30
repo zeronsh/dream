@@ -535,6 +535,17 @@ impl<'a> Cx<'a> {
         };
         Ok(self.with_use(d.note(format!("bring it into scope with `use {path}`")), path))
     }
+    pub fn with_trait_named(&self, d: Diag, scope: ScopeId, of: DefId) -> Diag {
+        let name = self.p.defs[of].name;
+        if self.lookup(scope, name, TY).ty.is_some() {
+            return d;
+        }
+        let own = self.p.path(of);
+        match self.anywhere(scope, name, TY).contains(&own) {
+            true => self.with_use(d.note(format!("bring it into scope with `use {own}`")), &own),
+            false => self.import_missing(d, scope, name, TY).unwrap_or_else(|d| d),
+        }
+    }
     pub fn with_use(&self, d: Diag, path: &str) -> Diag {
         self.sm.with_use(d, path)
     }

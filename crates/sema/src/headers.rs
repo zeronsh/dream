@@ -1383,7 +1383,7 @@ impl Cx<'_> {
                         d.note(why)
                     } else if let TyKind::Param(_, n) = ty.kind() {
                         let d = d.note(format!("add the bound `{n}: {}`", self.name(want.def)));
-                        if want.args.is_empty() { crate::owned::with_bound(&self.p, owner, generics, ty, self.name(want.def).as_str(), d) } else { d }
+                        if want.args.is_empty() { self.with_trait_named(crate::owned::with_bound(&self.p, owner, generics, ty, self.name(want.def).as_str(), d), self.src[owner].scope, want.def) } else { d }
                     } else {
                         crate::owned::explain(&self.p, env, ty, want.def, d)
                     });
