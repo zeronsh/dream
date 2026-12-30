@@ -417,6 +417,8 @@ pub struct Lanes<T, const N: usize> { of: Own<[T; N]> }
 @shared
 struct Common<T> { first: ptr<T> }
 
+impl<T> Copy for Common<T> {}
+
 @sealed
 pub struct Shared<T, const N: usize> {
     common: Common<T>

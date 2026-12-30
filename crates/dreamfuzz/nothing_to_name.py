@@ -21,7 +21,9 @@ HEAD = """@trusted
 use std.alloc.Heap
 use std.intrinsics.{align_of, size_of}
 use back.drop_all
+use std.cells.Cell
 use std.mem.dangling
+use std.shader.Group
 
 foreign "c" { type Thing }
 fn thing(n: usize) -> ptr<Thing> { if n > 0 { dangling() } else { panic("none") } }
@@ -127,6 +129,14 @@ TYPES = {
     "a range": ("", "0..n"),
     "a range that filters": ("", "(0..n).filter(|k| k % 2 == 0)"),
     "a pair of views": ("", '("a", all.as_slice())'),
+    "a group": ("", "Group<16>.of(0, 16)"),
+    "lanes": ("", "Group<16>.of(0, 16).each(|k| k.run)"),
+    "what a group shares": ("", "Group<16>.of(0, 16).share(|k| k.run)"),
+    "what a group deals": ("", "Group<16>.of(0, 16).deal<u32, 32>(|k, spots| spots.put(k.index * 2 + 1, k.index))"),
+    "what a group sorts": ("", "Group<16>.of(0, 16).sorted<u32, 2, 16>(32, |k| 31 - k, |x| x % 16)"),
+    "a tally": ("", "Group<16>.of(0, 16).tally<4>(|k, tally| tally.add(k.index % 4, 1))"),
+    "shared in a struct": ("struct FarI<S> { s: S, n: usize }", "FarI { s: Group<16>.of(0, 16).share(|k| k.run), n }"),
+    "a cell of a crew": ("", "Cell.of(1, 2, n)"),
     "maybe a view": ("", "all.first()"),
 }
 DROPS = {
