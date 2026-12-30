@@ -4462,9 +4462,10 @@ const LONGEST_IN_FIELD: usize = LARGEST_IN_FIELD / PAGE + 1
 const LEAST_FIELD: usize = 524288
 const LARGEST_FIELD: usize = 4194304
 const FIELD_ROWS: usize = 6
-const FIELD_BITS: usize = 128
-const FIELD_MARKS: usize = 256
+const FIELD_MARKS: usize = 128
 const MARKS_IN_FIELD: usize = 32
+const FIELD_BITS: usize = FIELD_MARKS + MARKS_IN_FIELD * 16
+const PAGES_OF_A_FIELD: usize = LARGEST_IN_CACHE / PAGE
 const HAD_FIELD: usize = 1 << (usize.BITS - 1)
 const MOST_FIELDS: usize = 8
 const MOST_TURNS_WIDE: usize = 8
@@ -4648,8 +4649,11 @@ fn marks_in(field: usize, at: usize) -> usize {
     field +% FIELD_MARKS +% at % MARKS_IN_FIELD * size_of<Wiped>()
 }
 
+@inline
+fn pages_in(whole: Rest) -> usize { min(whole.bytes / PAGE, PAGES_OF_A_FIELD) }
+
 fn find_pages(field: usize, count: usize) -> (usize, usize) {
-    let end = place_at<Field>(field).peek().whole.bytes / PAGE
+    let end = pages_in(place_at<Field>(field).peek().whole)
     let bits = field +% FIELD_BITS
     var (at, longest) = (0usize, 0usize)
     loop {
@@ -4795,7 +4799,7 @@ impl Fields {
         if self.asked != 0 {
             let f = place_at<Field>(self.asked).peek()
             let there = sys.pages_there(self.asked, f.whole.bytes)
-            let is_full = there *% 8 >= (f.whole.bytes / PAGE -% f.free) *% 7
+            let is_full = there *% 8 >= (pages_in(f.whole) -% f.free) *% 7
             self.turns_wide = if is_full { MOST_TURNS_WIDE } else { 0 }
         }
         self.turns_wide -|= 1
@@ -4824,8 +4828,16 @@ impl Fields {
             if is_wide { wanted } else if on_windows() { (count + 1) * PAGE } else { FIRST_CHUNK },
             false
         )
+        self.begin(chunk, bytes, is_wide);
+        chunk
+    }
+
+    fn begin(mut self, chunk: usize, bytes: usize, is_wide: bool)
+        requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+        requires aligned_to(chunk, CHUNK_HEADER)
+    {
         let f = place_at<Field>(chunk)
-        let (pages, is_used) = (bytes / PAGE, f.peek().used != 0)
+        let (pages, is_used) = (min(bytes / PAGE, PAGES_OF_A_FIELD), f.peek().used != 0)
         let there = bytes_there(chunk, bytes)
         addr_of(f.place().whole).store(Rest { at: chunk, bytes })
         addr_of(f.place().longest).store(pages -% 1)
@@ -4835,9 +4847,9 @@ impl Fields {
         if on_windows() { addr_of(f.place().there).store(there) }
         self.asked = if is_used || is_wide { 0 } else { chunk }
         ptr_set(
-            int_to_ptr<u8>(chunk +% FIELD_BITS),
+            int_to_ptr<u8>(chunk +% FIELD_MARKS),
             0,
-            FIELD_MARKS - FIELD_BITS + MARKS_IN_FIELD * size_of<Wiped>()
+            FIELD_BITS - FIELD_MARKS + (pages + 63) / 64 * 8
         )
         let marks = place_at<Wiped>(marks_of(chunk)).load()
         if !on_wasm() && !closes_what_ended() && marks.count >= HAD_FIELD {
@@ -4848,7 +4860,6 @@ impl Fields {
         flip_bits(chunk +% FIELD_BITS, 1, pages -% 1)
         self.enter_row(chunk, row_of(pages -% 1))
         self.bytes +%= bytes
-        chunk
     }
 
     @cold
@@ -4857,7 +4868,7 @@ impl Fields {
         let head = place_at<BlockHead>(block).peek()
         let (field, count) = (head.field, head.bytes / PAGE)
         let f = place_at<Field>(field)
-        let (at, pages) = ((block -% field) / PAGE, f.peek().whole.bytes / PAGE)
+        let (at, pages) = ((block -% field) / PAGE, pages_in(f.peek().whole))
         let bits = field +% FIELD_BITS
         flip_bits(bits, at, count)
         let free = f.peek().free +% count
@@ -4914,7 +4925,7 @@ impl Fields {
         let at = (block -% field) / PAGE
         let (from, to) = (at +% had, at +% count)
         let f = place_at<Field>(field).peek()
-        let pages = f.whole.bytes / PAGE
+        let pages = pages_in(f.whole)
         if new > most_in_field() { return false }
         if to > pages {
             if f.free +% had +% 1 == pages && is_only_reserved() {
@@ -6460,7 +6471,7 @@ fn count_fields(fields: Fields) -> usize {
         var (field, before) = (fields.rows[row], 0usize)
         while field != 0 {
             let f = place_at<Field>(field).peek()
-            let (pages, bits) = (f.whole.bytes / PAGE, field + FIELD_BITS)
+            let (pages, bits) = (pages_in(f.whole), field + FIELD_BITS)
             var (free, longest) = (0usize, 0usize)
             var at = next_bit(bits, 0, pages, 0)
             while at < pages {
@@ -6635,6 +6646,53 @@ test "lists that grow by turns get room behind them, in the next heap too" {
         h.change(|mut h| h.release())
     }
     expect moves[0] > 12 && moves[1] <= 10 && moves[2] <= 10 && moves[3] <= 10
+}
+
+fn blocks_in_a_field_of(wanted: usize)
+    needs Alloc
+{
+    empty_cache()
+    let (chunk, bytes) = take_chunk(max(wanted, FIRST_CHUNK), FIRST_CHUNK, false)
+    expect bytes >= wanted
+    for i in 0..PAGE { place_at<u8>(chunk + i).store(0xff) }
+    place_at<Wiped>(marks_of(chunk)).store(Wiped { count: 0, tried: 0 })
+    var fields = Fields {}
+    fields.begin(chunk, bytes, false)
+    let pages = min(bytes / PAGE, PAGES_OF_A_FIELD)
+    expect count_fields(fields) == 1 && place_at<Field>(chunk).peek().free == pages - 1
+    var (blocks, seed): (Vec<(usize, usize, u8)>, u64) = ([], 4711)
+    for round in 0..6usize {
+        while fields.taken < pages - 300 {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            let size = 40_000 + (seed >> 33) as usize % 900_000
+            let (field, _) = fields.find((size + LINE + PAGE - 1) / PAGE)
+            if field == 0 { break }
+            let at = fields.take(size, false, false).address()
+            let mark = (seed >> 40) as u8
+            for i in 0..size { place_at<u8>(at + i).store(mark) }
+            blocks.push((at, size, mark))
+        }
+        expect count_fields(fields) == 1 && fields.taken > pages / 3 * 2
+        while blocks.len > if round == 5 { 0 } else { 12 } {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            let (at, size, mark) = blocks.swap_remove((seed >> 33) as usize % blocks.len)
+            expect at > chunk && at + size <= chunk + pages * PAGE
+            var wrong = 0usize
+            for i in 0..size { if place_at<u8>(at + i).load() != mark { wrong += 1 } }
+            expect wrong == 0
+            fields.give(header_of(int_to_ptr<u8>(at)).at)
+        }
+    }
+    expect fields.bytes == 0 && fields.taken == 0
+    blocks.free()
+}
+
+test "a field tells all pages of the largest chunk it may get" {
+    expect FIELD_BITS + PAGES_OF_A_FIELD / 8 <= PAGE
+    expect PAGES_OF_A_FIELD * PAGE >= FIRST_CHUNK << (CACHED_CLASSES - 1)
+    expect size_of<Field>() <= FIELD_MARKS && size_of<Wiped>() <= 16
+    if for_size() || !is_only_reserved() || on_windows() || interpreted() { return }
+    for bytes in [4.mib, 8.mib, 16.mib, 64.mib, 80.mib] { blocks_in_a_field_of(bytes) }
 }
 
 test "a heap learns nothing from what a program left in a chunk" {

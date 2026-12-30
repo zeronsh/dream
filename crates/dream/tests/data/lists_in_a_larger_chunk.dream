@@ -1,0 +1,51 @@
+use std.cores.Cores
+use std.task.Io
+
+struct List { items: Vec<u8>, mark: u8 }
+
+fn wrong_in(list: List) -> usize {
+    var wrong = 0usize
+    for x in list.items { if x != list.mark { wrong += 1 } }
+    wrong
+}
+
+fn beside_each_other(first: usize) -> usize
+    needs Alloc
+{
+    var (wrong, seed) = (0usize, first)
+    for _ in 0..12usize {
+        {
+            var long: Vec<u8> = []
+            for i in 0..3_000_000usize { long.push(i as u8) }
+            assert long[2_000_000] == 2_000_000usize as u8
+        }
+        var lists: Vec<List> = []
+        for turn in 0..600usize {
+            seed = (seed *% 1_103_515_245 +% 12345) % 2_147_483_648
+            if lists.len > 60 {
+                let old = lists.swap_remove(seed / 1024 % lists.len)
+                wrong += wrong_in(old)
+            }
+            let size = 40_000 + seed / 64 % if turn % 3 == 0 { 900_000 } else { 200_000 }
+            let mark = (turn % 250 + 1) as u8
+            var items: Vec<u8> = Vec.with_capacity(size)
+            items.resize(size, mark)
+            lists.push(List { move items, mark })
+        }
+        for list in lists { wrong += wrong_in(list) }
+    }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Io = Cores.new(2)
+        Io.scope(|mut s| { s.spawn(|| {}) })
+    }
+    provide Alloc = Heap {}
+    var wrong = 0usize
+    for first in 1..=6usize { wrong += beside_each_other(first) }
+    Out.println("{wrong} bytes wrong")
+}

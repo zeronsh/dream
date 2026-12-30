@@ -288,6 +288,15 @@ fn lists_of_every_length_that_come_and_go_keep_no_more_after_many_rounds() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn lists_beside_each_other_in_a_chunk_that_a_longer_one_left_stay_what_they_are() {
+    for mode in ["-O", "--release", "--small"] {
+        let ran = ran_in(u64::MAX, &built("lists_in_a_larger_chunk", mode), &[]);
+        assert!(ran.status.success() && ran.stdout == b"0 bytes wrong\n", "{mode}: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_chunk_in_parts_that_the_system_does_not_move_is_copied() {
     for mode in ["--debug", "--release", "--small"] {
         let ran = ran_in(u64::MAX, &built("chunks_in_parts", mode), &[]);
