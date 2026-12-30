@@ -1,0 +1,96 @@
+use std.alloc.{Arena, Heap, SharedArena, SharedHeap}
+use std.thread.threads
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize
+        requires sides > 0
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+struct Kept {
+    list: Vec<u64>
+    mark: u64
+}
+
+fn check(k: Kept) -> usize {
+    for (i, x) in k.list.iter().enumerate() {
+        if x != k.mark +% i as u64 { panic("{x} at {i} of a list of {k.mark}") }
+    }
+    k.list.len
+}
+
+fn play(seed: u64, turns: usize) -> usize
+    needs Alloc
+{
+    var dice = Dice { state: seed }
+    var kept: Vec<Kept> = []
+    var checked = 0usize
+    for turn in 0..turns {
+        match dice.roll(12) {
+            0 => Alloc.prepare(dice.roll(48) * 1.mib + dice.roll(100_000))
+            1..=2 => {
+                let mark = seed *% 31 +% turn as u64
+                let length = 1 << dice.roll(20)
+                kept.push(Kept { list: (0..length).map(|i| mark +% i as u64).collect(), mark })
+            }
+            3 => kept.push(Kept { list: [], mark: turn as u64 })
+            4 if kept.len != 0 => {
+                let gone = kept.swap_remove(dice.roll(kept.len))
+                checked += check(gone)
+            }
+            5 if kept.len != 0 => {
+                let at = dice.roll(kept.len)
+                kept[at].list.truncate(dice.roll(kept[at].list.len + 1))
+                if dice.roll(2) == 0 { kept[at].list.shrink_to_fit() }
+            }
+            _ if kept.len != 0 => {
+                let (one, other) = (dice.roll(kept.len), dice.roll(kept.len))
+                for _ in 0..1usize << dice.roll(19) {
+                    for at in [one, other] {
+                        let next = kept[at].mark +% kept[at].list.len as u64
+                        kept[at].list.push(next)
+                    }
+                }
+            }
+            _ => {}
+        }
+        if kept.len > 9 { checked += check(kept.swap_remove(dice.roll(kept.len))) }
+    }
+    for k in kept { checked += check(k) }
+    checked
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let first = args.at(1).or("").to_u64().or(1)
+    let last = args.at(2).or("").to_u64().or(3)
+    var sums = [0usize; 5]
+    for seed in first..last {
+        sums[0] += play(seed, 60)
+        {
+            provide Alloc = Heap {}
+            sums[1] += play(seed, 60)
+        }
+        {
+            provide Alloc = Arena.new(1000)
+            sums[2] += play(seed, 60)
+        }
+        {
+            provide Alloc = SharedArena.new()
+            sums[3] += play(seed, 60)
+        }
+        provide Alloc = SharedHeap {}
+        threads(|mut all| {
+            for i in 0..3u64 { all.start(|| { play(seed *% 1000 +% i, 40) }) }
+        })
+        sums[4] += play(seed, 60)
+    }
+    for s in sums { if s != sums[0] { panic("{s} and {sums[0]}") } }
+    Out.println("{sums[0]}")
+}

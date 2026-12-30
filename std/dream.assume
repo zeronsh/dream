@@ -990,12 +990,8 @@ std.alloc.cache_in: Cache keeps `aligned(at)` when built
 std.alloc.cache_in: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
 std.alloc.chunk_size_for: ensures aligned(result) && (size > 2 * LARGEST || result >= size && result >= FIRST_CHUNK)
-std.alloc.cut_beside: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
-std.alloc.cut_beside: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
-std.alloc.cut_beside: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
-std.alloc.cut_prepared: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
-std.alloc.cut_prepared: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
-std.alloc.cut_prepared: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
+std.alloc.cut_prepared: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when passed
+std.alloc.cut_prepared: mine(int_to_ptr(piece.taken()), some)
 std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
 std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
 std.alloc.drop_dedicated: found.chunk.at != 0 && mine(int_to_ptr(found.chunk.at), found.chunk.bytes()) && found.chunk.bytes() >= FIRST_CHUNK
@@ -1009,6 +1005,8 @@ std.alloc.give_block: ptr_to_int(p) != 0 && aligned_to(ptr_to_int(p), CHUNK_HEAD
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.grow_dedicated: mine(int_to_ptr(chunk.at), had) && ready(int_to_ptr(chunk.at), had)
+std.alloc.grow_prepared: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
+std.alloc.grow_prepared: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
 std.alloc.head_of: chunk != 0 && lasting(int_to_ptr(chunk), 1) && aligned(chunk)
 std.alloc.head_of: ensures result.at != 0 && lasting(int_to_ptr(result.at), 8)
 std.alloc.header_of: ensures lasting(int_to_ptr(result.at), 8)
@@ -1022,6 +1020,7 @@ std.alloc.is_zero: within(p, i)
 std.alloc.list_at: Spare keeps `aligned(at)` when built
 std.alloc.list_at: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.make_ready: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
+std.alloc.move_chunk: mine(int_to_ptr(chunk), had)
 std.alloc.move_chunk: ready(int_to_ptr(chunk), count)
 std.alloc.place_at: aligned(at)
 std.alloc.place_at: ensures lent(result, 1)
