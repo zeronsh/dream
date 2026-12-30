@@ -1,0 +1,74 @@
+use gpu.vulkan.Gpu
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(8)
+fn beside(group: Group<8>, values: [u32], out: Scatter<u32>) {
+    var held = group.share(|k| [values[k.index], values[k.index]])
+    let (before, _) = group.scan(group.each(|k| [values[0], group.index]), [0u32; 2], |a, b| a +% b)
+    var seen = group.each(|k| k.run)
+    var i = 0u32
+    while i < 4 && values[i % 256] != 0 {
+        seen = group.each(|k| seen.at(k) *% 31 +% before.at(k)[1])
+        group.change(mut held, |k, mut x| { x = [i, before.at(k)[1]] })
+        seen = group.each(|k| seen.at(k) *% 31 +% before.at(k)[0])
+        i += 1
+    }
+    group.run(|k| out.put(k.run, seen.at(k) +% i +% held.at((k.index + 2) % 8)[0]))
+}
+
+@shader.kernel(4)
+fn behind(group: Group<4>, values: [u32], out: Scatter<u32>) {
+    var held = group.share(|k| [k.run, values[2]])
+    let (before, all) = group.scan(group.each(|k| [k.run, values[3]]), [0u32; 2], |a, b| a +% b)
+    var i = 0u32
+    loop {
+        if i >= 4 || values[i] == all[0] { break }
+        i += 1
+        group.change(mut held, |k, mut x| { x = [before.at(k)[1], x[0] +% values[(k.run + 7) % 256]] })
+    }
+    group.run(|k| out.put(k.run, i +% held.at((k.index + 1) % 4)[0] *% 31 +% held.at(k.index)[1]))
+}
+
+@shader.kernel(5)
+fn odd(group: Group<5>, values: [u32], out: Scatter<u32>) {
+    var held = group.share(|k| [2132595444u32, group.index, values[1]])
+    let (before, _) = group.scan(group.each(|_| [6, 1u32, 26]), [0u32; 3], |a, b| a +% b)
+    var i = 0u32
+    while i < 3 && values[i % 256] != i {
+        i += 1
+        group.change(mut held, |k, mut x| { x = [k.index, 1u32, before.at(k)[1]] })
+    }
+    group.run(|k| out.put(k.run, i +% held.at((k.index + 3) % 5)[0] *% 31 +% held.at(k.index)[2]))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var there = gpu.buffer([0u32; 256])
+    defer there.close()
+    for first in [[7u32, 9, 4, 3], [0u32, 1, 2, 5], [5u32, 1, 6, 6], [4u32, 6, 6, 0]] {
+        var values = [0u32; 256]
+        for (i, mut v) in mut values.iter().enumerate() { v = i as u32 *% 2654435761 >> 7 }
+        for i in 0..4usize { values[i] = first[i] }
+        let from = gpu.buffer(values)
+        defer from.close()
+        var card = [0u32; 256]
+        var own = [0u32; 256]
+        gpu.run(beside.times(40, from, mut there))
+        gpu.read(there, mut card)
+        for i in 0u32..5 { beside(Group.of(i, 40), values, Scatter.into(mut own)) }
+        Out.println("{card == own} {card[..16]:?}")
+        gpu.run(behind.times(40, from, mut there))
+        gpu.read(there, mut card)
+        for i in 0u32..10 { behind(Group.of(i, 40), values, Scatter.into(mut own)) }
+        Out.println("{card == own} {card[..8]:?}")
+        gpu.run(odd.times(40, from, mut there))
+        gpu.read(there, mut card)
+        for i in 0u32..8 { odd(Group.of(i, 40), values, Scatter.into(mut own)) }
+        Out.println("{card == own} {card[..10]:?}")
+    }
+}
