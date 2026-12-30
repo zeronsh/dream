@@ -355,7 +355,7 @@ impl Tables {
     }
 
     pub fn body_start(&self, place: &Place) -> Span {
-        self.body(place).map_or(place.at, |b| b.exprs[b.value.0].span)
+        self.body(place).filter(|b| b.value.0.is_some()).map_or(place.at, |b| b.exprs[b.value.0].span)
     }
 
     pub fn statement(&self, place: &Place) -> Option<Span> {

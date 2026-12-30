@@ -7,7 +7,7 @@ use crate::layout::*;
 use crate::lent::Lends;
 use crate::ssa::Vals;
 use crate::turns::Owns;
-use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, StableHasher};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, StableHasher};
 use dream_ir::{Callee as Target, Cc, FuncId, Function, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
 use dream_sema::any;
 use dream_thir::*;
@@ -584,12 +584,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let table = self.b.ins(Inst::GlobalAddr(g, 0));
         Place::Val(Vals::of(&[ptr, table]))
     }
+    fn shows_as(&mut self, a: ExprId, of: Ty, to: Ty) {
+        self.cx.show_as(of, to);
+        if let Some(trait_) = self.cx.breaks_what_nobody_can_ask(of, to) {
+            let p = self.cx.p;
+            let said = format!("`{}` cannot promise what `{}` ensures", p.ty_str(of), p.defs[trait_].name);
+            let d = Diag::error("E0701", self.body().exprs[a].span, said).label(p.defs[trait_].span, "promised here");
+            self.cx.error_once(d.note("this `impl` is only proven for types whose order keeps its laws, and one of its types breaks them; behind `any` nobody sees which type it is, and this promise cannot be checked while the program runs"));
+        }
+    }
     pub fn boxed_behind(&mut self, a: ExprId, to: Ty, dst: Option<Addr>) -> Place {
         let l = self.lay_of(a);
         if any::widens(l.ty, to) {
             return self.eval(a, dst);
         }
-        self.cx.show_as(l.ty, to);
+        self.shows_as(a, l.ty, to);
         if l.ssa {
             let p = self.eval(a, None);
             let v = self.read(p, l);
@@ -610,7 +619,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if any::widens(l.ty, to) {
             return Place::Val(self.read(p, l));
         }
-        self.cx.show_as(l.ty, to);
+        self.shows_as(a, l.ty, to);
         let ptr = match p {
             _ if l.zero() => self.dangling(l),
             Place::Mem(at) if !at.loose => self.pointer(at),
