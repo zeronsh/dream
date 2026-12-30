@@ -1,0 +1,58 @@
+use std.alloc.Heap
+
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+fn lent<U>(body: fn() -> U) -> U { body() }
+
+@noinline
+fn sum(v: [u64], n: u64) -> u64 { v[0] + n }
+
+fn jump_with_a_view(p: [u64; 2]) -> u64 {
+    let v = p[..]
+    let w = called(move |_| v)
+    become sum(w, 5)
+}
+
+fn jump_with_a_number(p: [u64; 2]) -> u64 {
+    let n = called(move |_| p[..])[1]
+    become sum(p[..], n)
+}
+
+fn beside(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    lent(|| {
+        let w = called(move |_| p[..])
+        if w[0] == 7 { v = p[1..] }
+    })
+    v[0]
+}
+
+fn used_there(p: [u64; 2]) -> u64 {
+    lent(|| {
+        var v: [u64] = []
+        for i in 0..2 { v = called(move |_| p[..]) }
+        v[0]
+    })
+}
+
+fn used_here(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    for i in 0..3 { v = called(move |_| p[..]) }
+    v[1]
+}
+
+fn into_a_list(p: [u64; 2], mut out: Vec<[u64]> from p)
+    needs Alloc
+{
+    let part = p[..]
+    lent(|| { out.push(called(move |_| part)) })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    var all: Vec<[u64]> = []
+    into_a_list(p, mut all)
+    Out.println("{jump_with_a_view(p)} {jump_with_a_number(p)} {beside(p)} {used_there(p)} {used_here(p)} {all[0][1]}")
+}

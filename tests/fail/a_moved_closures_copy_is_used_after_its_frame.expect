@@ -1,0 +1,67 @@
+error[E0504]: what the jump takes along would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:18:16
+   |
+17 |     let v = called(move |_| p[..])
+   |                             ----- borrowed here
+18 |     become sum(v, 5)
+   |                ^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: what the jump takes along would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:23:19
+   |
+22 |     let s = Shows { v: called(move |_| p[..]), n: 1 }
+   |                                        ----- borrowed here
+23 |     become sum_of(s)
+   |                   ^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:29:5
+   |
+28 |     lent(|| { v = called(move |_| p[..]) })
+   |             ------------------------------
+   |             |                     |
+   |             |                     `v` points into `p` since here
+   |             the `p` that a `move` closure has of its own ends here
+29 |     v[0]
+   |     ^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:37:5
+   |
+34 |     twice(|i| {
+   |               - the `p` that a `move` closure has of its own ends here
+35 |         if i == 1 { v = called(move |_| p[..]) }
+   |                                         ----- `v` points into `p` since here
+36 |     })
+37 |     v[0]
+   |     ^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:44:15
+   |
+44 |     lent(|| { all.push(called(move |_| p[..])) })
+   |             --^^^-------------------------------
+   |             |                          |
+   |             |                          `all` points into `p` since here
+   |             the `p` that a `move` closure has of its own ends here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_moved_closures_copy_is_used_after_its_frame.dream:45:5
+   |
+44 |     lent(|| { all.push(called(move |_| p[..])) })
+   |             ------------------------------------
+   |             |                          |
+   |             |                          `all` points into `p` since here
+   |             the `p` that a `move` closure has of its own ends here
+45 |     all[0][0]
+   |     ^^^^^^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+6 errors; `dream explain E0504` tells more

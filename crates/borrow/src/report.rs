@@ -185,11 +185,17 @@ impl<'a> Checker<'a> {
             Death::Ran => d.label(ev.span, format!("a closure that may change `{name}` runs here")),
             Death::Moved => d.label(ev.span, format!("`{name}` is moved away here")),
             Death::Read => d.label(ev.span, format!("`{name}` is used directly here, which ends the exclusive borrow")),
+            Death::ScopeEnd if self.copy_that_ended(ev).is_some() => d.label(ev.span, format!("the `{name}` that a `move` closure has of its own ends here")),
             Death::ScopeEnd => d.label(ev.span, format!("`{name}` ends with this block")),
             Death::Handed => d.label(ev.span, "what this `Alloc` hands out memory of is used directly here"),
             Death::Waited => d.label(ev.span, "whoever goes through this iterator may use the handler here, which changes it"),
             Death::StatementEnd => d.label(ev.span, "the interpolated text is freed at the end of this statement"),
         }
+    }
+    fn copy_that_ended(&self, ev: Event) -> Option<String> {
+        let Some(&Token::Loan { root, path, within, .. }) = self.s.tokens.all.get(ev.token as usize) else { return None };
+        let is_a_copy = ev.death == Death::ScopeEnd && self.locals.contains(&root) && self.kept_by(root, within).is_some();
+        is_a_copy.then(|| self.path_text(root, path))
     }
     fn is_scope_of_tasks(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.p.is_std(d) && self.p.defs[d].name.as_str() == "Tasks")
@@ -321,7 +327,7 @@ impl<'a> Checker<'a> {
                     false => d.note("two slices are only separate if they have a common bound, `[..m]` and `[m..]`"),
                 }
             }
-            _ => match self.remedy_for_what_shows(l, ev) {
+            _ => match self.copy_that_ended(ev).map(|owner| view_before_the_closure(&owner)).or_else(|| self.remedy_for_what_shows(l, ev)) {
                 Some(note) => d.note(note),
                 None => self.lead_to_a_silent_type(self.remedy(ev, d), ev.token, matches!(ev.death, Death::ScopeEnd | Death::StatementEnd)),
             },

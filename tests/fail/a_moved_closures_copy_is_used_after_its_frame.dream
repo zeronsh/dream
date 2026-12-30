@@ -1,0 +1,46 @@
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+fn lent<U>(body: fn() -> U) -> U { body() }
+fn twice(f: fn(u64) -> ()) {
+    f(1)
+    f(2)
+}
+
+struct Shows { v: [u64], n: u64 }
+
+@noinline
+fn sum(v: [u64], n: u64) -> u64 { v[0] + n }
+
+@noinline
+fn sum_of(s: Shows) -> u64 { s.v[0] + s.n }
+
+fn by_a_jump(p: [u64; 2]) -> u64 {
+    let v = called(move |_| p[..])
+    become sum(v, 5)
+}
+
+fn by_a_jump_in_a_struct(p: [u64; 2]) -> u64 {
+    let s = Shows { v: called(move |_| p[..]), n: 1 }
+    become sum_of(s)
+}
+
+fn into_a_variable(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    lent(|| { v = called(move |_| p[..]) })
+    v[0]
+}
+
+fn in_one_turn(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    twice(|i| {
+        if i == 1 { v = called(move |_| p[..]) }
+    })
+    v[0]
+}
+
+fn into_a_list(p: [u64; 2]) -> u64
+    needs Alloc
+{
+    var all: Vec<[u64]> = []
+    lent(|| { all.push(called(move |_| p[..])) })
+    all[0][0]
+}
