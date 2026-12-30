@@ -1717,13 +1717,14 @@ impl Cache {
         if self.at == 0 { return (NOTHING, false) }
         self.count_taken(bytes)
         if bytes.is_power_of_two() {
-            for class in cache_slot(bytes)..CACHED_CLASSES {
+            let first = cache_slot(bytes)
+            for class in first..min(first + SIZES_UP, CACHED_CLASSES) {
                 let chunk = self.take_first(class)
                 if chunk.at != 0 { return (chunk, false) }
                 if !wide { break }
             }
-            if shares_sizes() && bytes > LARGEST_BESIDE && cache_slot(bytes) < CACHED_CLASSES {
-                let other = self.take_other(cache_slot(bytes))
+            if shares_sizes() && bytes > LARGEST_BESIDE && first < CACHED_CLASSES {
+                let other = self.take_other(first)
                 if other.at != 0 { return (other, false) }
             }
         }
@@ -6503,6 +6504,20 @@ test "large blocks go back to the system when they were wanted only once" {
         Alloc.free(p, 100.mib, 8)
     }
     if !on_windows() { expect at_rest().1 >= 100.mib }
+    empty_cache()
+}
+
+test "an arena that wants little leaves a very long chunk to others" {
+    if closes_what_ended() { return }
+    if on_wasm() { return }
+    empty_cache()
+    give_chunk(map_memory(64.mib), 64.mib)
+    let (long, all) = take_chunk(64.mib, 64.mib, false)
+    give_chunk(long, all)
+    expect chunks_kept(64.mib) == 1
+    let (at, bytes) = take_chunk(1.mib, 1.mib, true)
+    expect bytes == 1.mib && chunks_kept(64.mib) == 1
+    unmap_memory(at, bytes)
     empty_cache()
 }
 
