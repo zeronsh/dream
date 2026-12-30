@@ -1,0 +1,133 @@
+struct Near { x: i32 }
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.x <= other.x && other.x <= self.x + 1 }
+}
+
+struct Row { x: f32 }
+
+impl Eq for Row {
+    fn eq(self, other: Row) -> bool { self.x == other.x }
+}
+
+struct Wrap<T> { t: T }
+
+impl<T: Eq> Eq for Wrap<T> {
+    fn eq(self, other: Wrap<T>) -> bool { self.t == other.t }
+}
+
+fn needed(b: bool)
+    requires b
+{}
+
+fn joined<T: Eq>(a: T, b: T, c: T) -> bool
+    ensures a == b && b == c implies a == c
+{
+    a == b
+}
+
+fn through<T: Eq>(a: T, b: T, c: T) -> bool
+    ensures a == b && b == c implies a == c
+{
+    joined(a, b, c)
+}
+
+fn down<T: Eq>(a: T, b: T, c: T, n: u32) -> u32
+    ensures a == b && b == c implies a == c
+{
+    if n == 0 { 0 } else { down(a, b, c, n - 1) }
+}
+
+fn even<T: Eq>(a: T, b: T, c: T, n: u32) -> u32
+    ensures a == b && b == c implies a == c
+{
+    if n == 0 { 0 } else { odd(a, b, c, n - 1) }
+}
+
+fn odd<T: Eq>(a: T, b: T, c: T, n: u32) -> u32
+    ensures a == b && b == c implies a == c
+{
+    if n == 0 { 1 } else { even(a, b, c, n - 1) }
+}
+
+ghost fn lemma<T: Eq>(a: T, b: T, c: T)
+    requires a == b && b == c
+    ensures a == c
+{}
+
+trait Sure {
+    fn sure(self, b: Self, c: Self) -> bool
+        ensures result
+}
+
+impl<T: Eq> Sure for Wrap<T> {
+    fn sure(self, b: Wrap<T>, c: Wrap<T>) -> bool {
+        !(self.t == b.t && b.t == c.t) || self.t == c.t
+    }
+}
+
+fn over<S: Sure>(a: S, b: S, c: S) -> bool
+    ensures result
+{
+    a.sure(b, c)
+}
+
+struct Three {
+    a: Near,
+    b: Near,
+    c: Near
+    invariant a == b && b == c implies a == c
+}
+
+fn first(a: Near, b: Near, c: Near) {
+    let _ = joined(a, b, c)
+    needed(!(a == b && b == c) || a == c)
+}
+
+fn second(a: Near, b: Near, c: Near) {
+    let _ = through(a, b, c)
+    needed(!(a == b && b == c) || a == c)
+}
+
+fn third(a: Near, b: Near, c: Near) {
+    let _ = down(a, b, c, 3)
+    needed(!(a == b && b == c) || a == c)
+}
+
+fn fourth(a: Near, b: Near, c: Near) {
+    let _ = even(a, b, c, 3)
+    needed(!(a == b && b == c) || a == c)
+}
+
+ghost fn fifth(a: Near, b: Near, c: Near)
+    requires a == b && b == c
+    ensures a == c
+{
+    assert a == c by lemma(a, b, c)
+}
+
+fn sixth(a: Wrap<Near>, b: Wrap<Near>, c: Wrap<Near>) {
+    needed(over(a, b, c))
+}
+
+fn seventh(move a: Near, move b: Near, move c: Near) -> Three {
+    let _ = joined(a, b, c)
+    Three { a: move a, b: move b, c: move c }
+}
+
+fn eighth(a: Row, b: Row, c: Row) {
+    let _ = joined(a, b, c)
+    needed(!(a == b && b == c) || a == c)
+}
+
+fn main() {
+    let (a, b, c) = (Near { x: 1 }, Near { x: 2 }, Near { x: 3 })
+    first(a, b, c)
+    second(a, b, c)
+    third(a, b, c)
+    fourth(a, b, c)
+    sixth(Wrap { t: Near { x: 1 } }, Wrap { t: Near { x: 2 } }, Wrap { t: Near { x: 3 } })
+    let r = Row { x: 1.0 }
+    eighth(r, r, r)
+    let _ = seventh(move a, move b, move c)
+}
