@@ -1,0 +1,348 @@
+use common.{Dice, mixed, number, sum_of}
+use std.alloc.{SharedArena, SharedHeap}
+use std.cores.Cores
+use std.map.Map
+use std.task.{Channel, TaskIo}
+
+struct Plan {
+    frames: usize
+    limit: usize
+    largest: usize
+    pictures: usize
+}
+
+@derive(Clone)
+struct Picture {
+    number: u64
+    name: String
+    wide: usize
+    high: usize
+    dots: Vec<u8>
+    smaller: Vec<Vec<u8>>
+    check: u64
+    used: usize
+}
+
+struct Cache {
+    held: Map<String, Picture>
+    check: u64 = 0
+    bytes: usize = 0
+    found: u64 = 0
+    missed: u64 = 0
+    left: u64 = 0
+}
+
+fn check_of(p: Picture) -> u64 {
+    var sum = mixed(p.number, sum_of(p.name.bytes()))
+    sum = mixed(sum, (p.wide * p.high) as u64)
+    sum = mixed(sum, sum_of(p.dots))
+    for s in p.smaller { sum = mixed(sum, sum_of(s)) }
+    sum
+}
+
+fn bytes_of(p: Picture) -> usize {
+    p.name.len + p.dots.len + p.smaller.iter().map(|s| s.len).sum()
+}
+
+fn packed(number: u64, wide: usize, high: usize) -> Vec<u8>
+    needs Alloc
+{
+    var dice = Dice { state: number *% 0x2545_f491_4f6c_dd1d }
+    var out: Vec<u8> = []
+    var left = wide * high
+    while left > 0 {
+        let run = min(left, dice.between(1, 255))
+        out.push(run as u8)
+        out.push(dice.next() as u8)
+        left -= run
+    }
+    out
+}
+
+fn unpacked(runs: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var dots: Vec<u8> = []
+    var i = 0usize
+    while i + 1 < runs.len {
+        let (count, value) = (runs[i] as usize, runs[i + 1])
+        dots.resize(dots.len + count, value)
+        i += 2
+    }
+    dots
+}
+
+fn half(dots: [u8], wide: usize, high: usize) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(wide / 2 * (high / 2))
+    for y in 0..high / 2 {
+        let (above, below) = (dots[2 * y * wide..], dots[(2 * y + 1) * wide..])
+        for x in 0..wide / 2 {
+            let sum = above[2 * x] as u32 +
+                above[2 * x + 1] as u32 +
+                below[2 * x] as u32 +
+                below[2 * x + 1] as u32
+            out.push((sum / 4) as u8)
+        }
+    }
+    out
+}
+
+fn name_of(number: u64) -> String
+    needs Alloc
+{
+    "pictures/{number % 7}/of the thing {number}"
+}
+
+fn decoded(number: u64) -> Picture
+    needs Alloc
+{
+    var dice = Dice { state: number *% 0x9fb2_1c65_1e98_df25 }
+    let (wide, high) = (64 * dice.size(2, 12), 64 * dice.size(2, 15))
+    let runs = packed(number, wide, high)
+    let dots = unpacked(runs)
+    var smaller: Vec<Vec<u8>> = []
+    var (w, h) = (wide, high)
+    while w > 32 && h > 32 {
+        let next =
+            half(if smaller.len == 0 { dots.as_slice() } else { smaller[smaller.len - 1] }, w, h)
+        smaller.push(move next)
+        w /= 2
+        h /= 2
+    }
+    var p = Picture {
+        number,
+        name: name_of(number),
+        wide,
+        high,
+        dots: move dots,
+        smaller: move smaller,
+        check: 0,
+        used: 0
+    }
+    p.check = check_of(p)
+    p
+}
+
+fn sheet(cache: Cache, bytes: usize) -> u64
+    needs Alloc
+{
+    var all: Vec<u8> = []
+    var names: Vec<String> = []
+    for (name, _) in cache.held { names.push(name.to_string()) }
+    names.sort()
+    var at = 0usize
+    while all.len < bytes && names.len != 0 {
+        let p = cache.held.get(names[at % names.len]) else { panic("a name without a picture") }
+        all.extend(p.dots[..min(p.dots.len, bytes - all.len)])
+        at += 1
+    }
+    sum_of(all)
+}
+
+impl Cache {
+    fn put(mut self, move p: Picture)
+        needs Alloc
+    {
+        self.check = self.check +% p.check
+        self.bytes += bytes_of(p)
+        self.held.insert(p.name.clone(), move p)
+    }
+
+    fn make_room(mut self, limit: usize)
+        needs Alloc
+    {
+        while self.bytes > limit && self.held.len > 1 {
+            var (oldest, least) = ("".to_string(), usize.MAX)
+            for (name, p) in self.held {
+                if p.used < least || p.used == least && name < oldest {
+                    (oldest, least) = (name.to_string(), p.used)
+                }
+            }
+            let gone = self.held.remove(oldest) else { panic("{oldest} is not held") }
+            if check_of(gone) != gone.check { panic("{gone.name} changed before it left") }
+            self.check = self.check -% gone.check
+            self.bytes -= bytes_of(gone)
+            self.left += 1
+        }
+    }
+
+    fn look(self, frame: usize) {
+        var (sum, bytes) = (0u64, 0usize)
+        for (name, p) in self.held {
+            let now = check_of(p)
+            if now != p.check || name != p.name.as_str() {
+                panic("frame {frame}: {name} is not what it was")
+            }
+            sum = sum +% now
+            bytes += bytes_of(p)
+        }
+        if sum != self.check || bytes != self.bytes {
+            panic("frame {frame}: the cache is not what it was")
+        }
+    }
+
+    fn draw(mut self, number: u64, frame: usize) -> Option<u64>
+        needs Alloc
+    {
+        let name = name_of(number)
+        let p = mut self.held.get_mut(name) else { return None }
+        p.used = frame
+        self.found += 1
+        let small = if p.smaller.len == 0 {
+            p.dots.as_slice()
+        } else {
+            p.smaller[frame % p.smaller.len]
+        }
+        Some(sum_of(small))
+    }
+}
+
+fn archive(number: u64, bytes: usize) -> u64
+    needs Alloc
+{
+    var all: Vec<u8> = Vec.with_capacity(bytes)
+    var x = number *% 0x9e37_79b9 +% 1
+    while all.len < bytes {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        for k in 0..min(8, bytes - all.len) { all.push((x >> (8 * k) as u64) as u8) }
+    }
+    sum_of(all)
+}
+
+struct Order {
+    numbers: Vec<u64>
+    archive: usize
+}
+
+struct Answer {
+    pictures: Vec<Picture>
+    sum: u64
+}
+
+fn decode(orders: Channel<Order>, answers: Channel<Answer>)
+    needs shared Alloc, Io
+{
+    while (orders.receive() catch { _ => None }) is Some(order) {
+        let sum = if order.archive == 0 {
+            0
+        } else {
+            archive(order.numbers.len as u64, order.archive)
+        }
+        let pictures = Io.map(order.numbers, 3, |n| decoded(n)) catch { _ => return }
+        answers.send(Answer { pictures: move pictures, sum }) catch { _ => return }
+    }
+}
+
+fn asked(numbers: [u64], archive: usize) -> Order
+    needs Alloc
+{
+    Order { numbers: numbers.to_vec(), archive }
+}
+
+fn start(seed: u64, plan: Plan) -> (u64, u64, u64)
+    needs shared Alloc, Io
+{
+    let (orders, answers): (Channel<Order>, Channel<Answer>) = (Channel.new(2), Channel.new(1))
+    let wishes: Channel<(u64, usize)> = Channel.new(200)
+    Io.scope |mut tasks| {
+        for _ in 0..2 { tasks.spawn(|| decode(orders, answers)) }
+        tasks.spawn(|| {
+            var numbers: Vec<u64> = []
+            while (wishes.receive() catch { _ => None }) is Some(wish) {
+                if wish.0 != 0 {
+                    numbers.push(wish.0)
+                    continue
+                }
+                orders.send(asked(numbers, wish.1)) catch { _ => break }
+                numbers.clear()
+            }
+            orders.close()
+        })
+        let said = {
+            provide Alloc = Heap {}
+            var dice = Dice { state: seed }
+            var cache = Cache { held: Map.new() }
+            var (result, far) = (seed, 1usize)
+            var coming: Vec<u64> = []
+            for frame in 0..plan.frames {
+                far += dice.below(4)
+                var missing: Vec<u64> = []
+                for _ in 0..dice.between(2, 14) {
+                    let number = (far + dice.size(1, plan.pictures)) as u64
+                    if cache.draw(number, frame) is Some(sum) {
+                        result = mixed(result, sum)
+                    } else if !missing.contains(number) && !coming.contains(number) {
+                        missing.push(number)
+                        cache.missed += 1
+                    }
+                }
+                if coming.len != 0 {
+                    let answer = (answers.receive() catch { _ => None }) else { panic("no answer") }
+                    if answer.pictures.len != coming.len { panic("an answer to something else") }
+                    for (p, number) in answer.pictures.iter().zip(coming.iter()) {
+                        if p.number != number || check_of(p) != p.check {
+                            panic("picture {number} arrives as another")
+                        }
+                        var own = p.clone()
+                        own.used = frame
+                        cache.put(move own)
+                    }
+                    result = mixed(result, answer.sum)
+                }
+                cache.make_room(plan.limit)
+                if missing.len != 0 {
+                    for n in missing { wishes.send((n, 0)) catch { _ => panic("no way out") } }
+                    let archive = if dice.below(4) == 0 {
+                        dice.size(1 << 22, plan.largest)
+                    } else {
+                        0
+                    }
+                    wishes.send((0, archive)) catch { _ => panic("no way out") }
+                }
+                coming = move missing
+                if dice.below(6) == 0 {
+                    result = mixed(result, sheet(cache, dice.size(1 << 21, plan.largest)))
+                }
+                cache.look(frame)
+                result = mixed(result, cache.check ^ cache.bytes as u64)
+            }
+            if coming.len != 0 { let _ = answers.receive() catch { _ => None } }
+            (result, cache.found, cache.missed)
+        }
+        wishes.close()
+        said
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let seed = number(args, "seed=", 1) as u64
+    let plan = Plan {
+        frames: number(args, "frames=", 100),
+        limit: number(args, "limit=", 30_000_000),
+        largest: max(number(args, "largest=", 33_554_432), 1 << 22),
+        pictures: max(number(args, "pictures=", 60), 2)
+    }
+    let cores = max(number(args, "cores=", 4), 1)
+    let (result, found, missed) = match number(args, "alloc=", 0) {
+        0 => {
+            provide Alloc = SharedHeap {}
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+        1 => {
+            provide Alloc = SharedHeap {}
+            provide Io = TaskIo.new()
+            start(seed, plan)
+        }
+        _ => {
+            provide Alloc = SharedArena.new()
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+    }
+    Out.println("pictures {result:x}: {found} found, {missed} missed")
+}

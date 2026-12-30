@@ -739,6 +739,17 @@ fn what_is_made_and_dropped_over_and_over_does_not_grow() {
     large_amounts("over heap,over heaps,over arenas,over shared,over sharedheaps,over sharedarenas,over together,over arenatogether,over sent", 60);
 }
 
+#[test]
+fn programs_like_games_keep_what_they_hold_whatever_the_order_of_their_tasks() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 24);
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/games.py")).args([env!("CARGO_BIN_EXE_dream"), &seed.to_string(), &programs.to_string()]).env("MODES", "-O,--debug");
+    let done = run(python, &format!("a game holds something else than it made, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("seed {seed}: {} right", 2 * programs)), "not all of {programs} programs ran: {said}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn blocks_of_many_megabytes_that_grow_over_and_over_do_not_pile_up() {

@@ -1,0 +1,45 @@
+pub struct Dice { pub state: u64 }
+
+impl Dice {
+    pub fn next(mut self) -> u64 {
+        self.state = self.state +% 0x9e37_79b9_7f4a_7c15
+        var x = self.state
+        x = (x ^ x >> 30) *% 0xbf58_476d_1ce4_e5b9
+        x = (x ^ x >> 27) *% 0x94d0_49bb_1331_11eb
+        x ^ x >> 31
+    }
+
+    pub fn below(mut self, most: usize) -> usize { (self.next() >> 1) as usize % max(most, 1) }
+
+    pub fn between(mut self, least: usize, most: usize) -> usize {
+        least + self.below(most - least + 1)
+    }
+
+    pub fn size(mut self, least: usize, most: usize) -> usize {
+        var room = least
+        while room * 2 <= most && self.below(3) != 0 { room *= 2 }
+        self.between(room, min(room * 2, most))
+    }
+}
+
+pub fn mixed(a: u64, b: u64) -> u64 {
+    let x = (a ^ b >> 29) *% 0x9e37_79b9_7f4a_7c15 +% b
+    x ^ x >> 32
+}
+
+pub fn sum_of(bytes: [u8]) -> u64 {
+    var sum = bytes.len as u64
+    for part in bytes.chunks(4096) {
+        var here = 0u64
+        for b in part { here = here +% b as u64 }
+        sum = sum *% 31 +% here
+    }
+    mixed(sum, bytes.len as u64)
+}
+
+pub fn number(args: [str], name: str, other: usize) -> usize {
+    for a in args {
+        if a.strip_prefix(name) is Some(text) { return text.to_usize() else { other } }
+    }
+    other
+}

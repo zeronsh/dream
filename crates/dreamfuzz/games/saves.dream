@@ -1,0 +1,324 @@
+use common.{Dice, mixed, number, sum_of}
+use std.alloc.{SharedArena, SharedHeap}
+use std.cores.Cores
+use std.task.{Channel, TaskIo}
+
+struct Plan {
+    frames: usize
+    limit: usize
+    largest: usize
+    kept: usize
+}
+
+@derive(Clone)
+struct Chest {
+    owner: String
+    items: Vec<u32>
+    check: u64
+}
+
+struct Game {
+    chests: Vec<Chest>
+    map: Vec<u8>
+    check: u64 = 0
+    bytes: usize = 0
+}
+
+struct Piece {
+    save: u64
+    at: usize
+    is_last: bool
+    bytes: Vec<u8>
+}
+
+struct Written {
+    save: u64
+    bytes: usize
+    sum: u64
+    most: usize
+}
+
+struct Save {
+    number: u64
+    text: Vec<u8>
+    sum: u64
+}
+
+fn check_of(c: Chest) -> u64 {
+    var sum = sum_of(c.owner.bytes())
+    for part in c.items.chunks(4096) {
+        var here = 0u64
+        for x in part { here = here +% x as u64 }
+        sum = sum *% 31 +% here
+    }
+    mixed(sum, c.items.len as u64)
+}
+
+fn new_chest(number: usize, mut dice: Dice) -> Chest
+    needs Alloc
+{
+    var items: Vec<u32> = []
+    for _ in 0..dice.size(8000, 200_000) { items.push(dice.state as u32 ^ items.len as u32) }
+    let _ = dice.next()
+    var c = Chest { owner: "owner {number} of a chest", move items, check: 0 }
+    c.check = check_of(c)
+    c
+}
+
+impl Game {
+    fn add(mut self, move c: Chest)
+        needs Alloc
+    {
+        self.check = self.check +% c.check
+        self.bytes += c.items.len * 4
+        self.chests.push(move c)
+    }
+
+    fn drop(mut self, at: usize) {
+        let gone = self.chests.swap_remove(at)
+        if check_of(gone) != gone.check {
+            panic("the chest of {gone.owner} changed before it left")
+        }
+        self.check = self.check -% gone.check
+        self.bytes -= gone.items.len * 4
+    }
+
+    fn change(mut self, at: usize, mut dice: Dice)
+        needs Alloc
+    {
+        let c = mut self.chests[at]
+        self.check = self.check -% c.check
+        self.bytes -= c.items.len * 4
+        match dice.below(4) {
+            0 => {
+                let more = dice.size(100, 50_000)
+                for k in 0..more { c.items.push(k as u32 *% 77) }
+            }
+            1 => c.items.truncate(c.items.len / 2 + 1)
+            2 => {
+                let (from, to) = (c.items.len / 3, c.items.len / 2)
+                c.items = c.items[from..to].to_vec()
+                c.items.push(1)
+            }
+            _ => { for x in mut c.items { x = x *% 3 +% 1 } }
+        }
+        c.check = check_of(c)
+        self.check = self.check +% c.check
+        self.bytes += c.items.len * 4
+    }
+
+    fn look(self, frame: usize) {
+        var (sum, bytes) = (0u64, 0usize)
+        for c in self.chests {
+            let now = check_of(c)
+            if now != c.check { panic("frame {frame}: the chest of {c.owner} is not what it was") }
+            sum = sum +% now
+            bytes += c.items.len * 4
+        }
+        if sum != self.check || bytes != self.bytes {
+            panic("frame {frame}: the game is not what it was")
+        }
+    }
+
+    fn written(self, frame: usize) -> Vec<u8>
+        needs Alloc
+    {
+        var out: Vec<u8> = []
+        out.push_str("save of frame {frame}: {self.chests.len} chests\n")
+        for c in self.chests {
+            out.push_str("{c.owner} has {c.items.len} items\n")
+            for x in c.items {
+                out.push(x as u8)
+                out.push((x >> 8) as u8)
+                out.push((x >> 16) as u8)
+                out.push((x >> 24) as u8)
+            }
+        }
+        out.extend(self.map)
+        out
+    }
+}
+
+fn number_at(text: [u8], mut at: usize) -> usize {
+    while at < text.len && !text[at].is_digit() { at += 1 }
+    var value = 0usize
+    while at < text.len && text[at].is_digit() {
+        value = value * 10 + (text[at] - 48) as usize
+        at += 1
+    }
+    value
+}
+
+fn read_back(text: [u8], frame: usize) -> Game
+    needs Alloc
+{
+    var at = 0usize
+    if number_at(text, mut at) != frame { panic("the save is of another frame") }
+    let count = number_at(text, mut at)
+    while text[at] != 10 { at += 1 }
+    at += 1
+    var game = Game { chests: [], map: [] }
+    for _ in 0..count {
+        let from = at
+        let _ = number_at(text, mut at)
+        let end = at + 11
+        let items = number_at(text, mut at)
+        while text[at] != 10 { at += 1 }
+        at += 1
+        var c = Chest { owner: "", items: Vec.with_capacity(items), check: 0 }
+        c.owner = (str.from_utf8(text[from..end]) else { "no text" }).to_string()
+        for part in text[at..at + items * 4].chunks(4) {
+            c.items.push(
+                part[0] as u32 | part[1] as u32 << 8 | part[2] as u32 << 16 | part[3] as u32 << 24
+            )
+        }
+        at += items * 4
+        c.check = check_of(c)
+        game.add(move c)
+    }
+    game.map = text[at..].to_vec()
+    game
+}
+
+fn write_out(pieces: Channel<Piece>, done: Channel<Written>)
+    needs shared Alloc, Io
+{
+    var (file, most): (Vec<u8>, usize) = ([], 0)
+    while (pieces.receive() catch { _ => None }) is Some(piece) {
+        if piece.at != file.len { panic("a piece of save {piece.save} is lost") }
+        file.extend(piece.bytes)
+        most = max(most, piece.bytes.len)
+        if !piece.is_last { continue }
+        let written = Written { save: piece.save, bytes: file.len, sum: sum_of(file), most }
+        file = []
+        done.send(written) catch { _ => return }
+    }
+}
+
+fn part_of(save: Save, at: usize, size: usize) -> [u8] {
+    save.text[at..min(at + size, save.text.len)]
+}
+
+fn start(seed: u64, plan: Plan) -> (u64, usize, usize)
+    needs shared Alloc, Io
+{
+    let (pieces, done): (Channel<Piece>, Channel<Written>) = (Channel.new(3), Channel.new(1))
+    let raw: Channel<([u8; 2048], usize, usize, u64)> = Channel.new(16)
+    Io.scope |mut tasks| {
+        tasks.spawn(|| write_out(pieces, done))
+        tasks.spawn(|| {
+            var (held, at, dice): (Vec<u8>, usize, Dice) = ([], 0, Dice { state: seed })
+            var room = 100_000usize
+            while (raw.receive() catch { _ => None }) is Some(part) {
+                let (bytes, count, left, save) = part
+                held.extend(bytes[..count])
+                if held.len < room && left != 0 { continue }
+                let size = held.len
+                pieces.send(Piece { save, at, is_last: left == 0, bytes: move held }) catch {
+                    _ => break
+                }
+                held = []
+                at = if left == 0 { 0 } else { at + size }
+                room = dice.size(30_000, 1_000_000)
+            }
+            pieces.close()
+        })
+        let said = {
+            provide Alloc = Heap {}
+            var dice = Dice { state: seed }
+            var game = Game { chests: [], map: [] }
+            game.map.resize(dice.size(300_000, plan.largest / 4), 7u8)
+            for k in 0..12 { game.add(new_chest(k, mut dice)) }
+            var saves: Vec<Save> = []
+            var (result, number, sent, out) = (seed, 0u64, 0usize, false)
+            for frame in 0..plan.frames {
+                for _ in 0..dice.below(3) { game.add(new_chest(frame, mut dice)) }
+                while game.bytes > plan.limit && game.chests.len > 1 {
+                    game.drop(dice.below(game.chests.len))
+                }
+                for _ in 0..dice.below(5) { game.change(dice.below(game.chests.len), mut dice) }
+                if !out && dice.below(5) == 0 {
+                    number += 1
+                    let text = game.written(frame)
+                    let sum = sum_of(text)
+                    let same = read_back(text, frame)
+                    if same.check != game.check || same.map.len != game.map.len {
+                        panic("frame {frame}: the save reads as another game")
+                    }
+                    saves.push(Save { number, move text, sum })
+                    if saves.len > plan.kept {
+                        let old = saves.remove(0)
+                        if sum_of(old.text) != old.sum {
+                            panic("save {old.number} changed while it was kept")
+                        }
+                    }
+                    (sent, out) = (0, true)
+                }
+                if out {
+                    let save = saves[saves.len - 1]
+                    for _ in 0..1500 {
+                        if sent == save.text.len { break }
+                        var bytes = [0u8; 2048]
+                        let part = part_of(save, sent, 2048)
+                        bytes[..part.len].copy_from(part)
+                        sent += part.len
+                        raw.send((bytes, part.len, save.text.len - sent, save.number)) catch {
+                            _ => panic("no way out")
+                        }
+                    }
+                    if sent == save.text.len {
+                        let w = (done.receive() catch { _ => None }) else {
+                            panic("a save is lost")
+                        }
+                        if w.save != save.number || w.bytes != save.text.len || w.sum != save.sum {
+                            panic("frame {frame}: save {save.number} is written as another")
+                        }
+                        out = false
+                        result = mixed(result, w.sum +% w.most as u64)
+                    }
+                }
+                game.look(frame)
+                for save in saves {
+                    if sum_of(save.text) != save.sum {
+                        panic("frame {frame}: save {save.number} is not what it was")
+                    }
+                }
+                result = mixed(result, game.check ^ game.bytes as u64)
+            }
+            (result, number as usize, game.chests.len)
+        }
+        raw.close()
+        said
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let seed = number(args, "seed=", 1) as u64
+    let plan = Plan {
+        frames: number(args, "frames=", 100),
+        limit: number(args, "limit=", 30_000_000),
+        largest: max(number(args, "largest=", 33_554_432), 1 << 22),
+        kept: max(number(args, "kept=", 2), 1)
+    }
+    let cores = max(number(args, "cores=", 4), 1)
+    let (result, count, chests) = match number(args, "alloc=", 0) {
+        0 => {
+            provide Alloc = SharedHeap {}
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+        1 => {
+            provide Alloc = SharedHeap {}
+            provide Io = TaskIo.new()
+            start(seed, plan)
+        }
+        _ => {
+            provide Alloc = SharedArena.new()
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+    }
+    Out.println("saves {result:x}: {count} saves, {chests} chests")
+}

@@ -1,0 +1,367 @@
+use common.{Dice, mixed, number, sum_of}
+use std.alloc.{SharedArena, SharedHeap}
+use std.cores.Cores
+use std.task.{Channel, TaskIo}
+
+struct Plan {
+    frames: usize
+    limit: usize
+    largest: usize
+    actors: usize
+    moves: usize
+}
+
+@derive(Clone)
+struct Actor {
+    x: i64
+    y: i64
+    speed: i64
+    score: u64
+    name: String
+}
+
+@derive(Clone)
+struct State {
+    frame: usize
+    actors: Vec<Actor>
+    grid: Vec<u16>
+}
+
+struct Part {
+    first: usize
+    frames: usize
+    bytes: Vec<u8>
+    check: u64
+}
+
+struct Raw {
+    first: usize
+    frames: usize
+    bytes: Vec<u8>
+}
+
+struct Replay {
+    start: State
+    parts: Vec<Part>
+    open: Vec<u8>
+    open_first: usize
+    log: String
+    check: u64 = 0
+    bytes: usize = 0
+}
+
+fn check_of(state: State) -> u64 {
+    var sum = mixed(state.frame as u64, state.actors.len as u64)
+    for a in state.actors {
+        sum = sum *% 31 +% (a.x as u64 ^ a.y as u64 << 20) +% a.score +% a.name.len as u64
+    }
+    for part in state.grid.chunks(4096) {
+        var here = 0u64
+        for g in part { here = here +% g as u64 }
+        sum = sum *% 31 +% here
+    }
+    sum
+}
+
+fn first_state(seed: u64, actors: usize) -> State
+    needs Alloc
+{
+    var dice = Dice { state: seed }
+    var state = State { frame: 0, actors: [], grid: [] }
+    state.grid.resize(256 * 256, 0u16)
+    for k in 0..actors {
+        state.actors.push(Actor {
+            x: dice.below(65536) as i64,
+            y: dice.below(65536) as i64,
+            speed: dice.between(1, 300) as i64,
+            score: 0,
+            name: "actor {k} of {actors}"
+        })
+    }
+    state
+}
+
+fn write_number(mut out: Vec<u8>, value: usize)
+    needs Alloc
+{
+    var left = value
+    while left >= 128 {
+        out.push((left & 127 | 128) as u8)
+        left >>= 7
+    }
+    out.push(left as u8)
+}
+
+fn read_number(from: [u8], mut at: usize) -> usize {
+    var (value, shift) = (0usize, 0usize)
+    loop {
+        if at >= from.len || shift > 56 { panic("the replay ends within a number") }
+        let byte = from[at]
+        at += 1
+        value |= (byte & 127) as usize << shift
+        if byte < 128 { return value }
+        shift += 7
+    }
+}
+
+fn play_frame(mut state: State, from: [u8], mut at: usize) {
+    let count = read_number(from, mut at)
+    for _ in 0..count {
+        let (who, dx, dy) = (
+            read_number(from, mut at),
+            read_number(from, mut at),
+            read_number(from, mut at)
+        )
+        let a = mut state.actors[who % state.actors.len]
+        a.x = (a.x + (dx as i64 - 512) * a.speed) & 65535
+        a.y = (a.y + (dy as i64 - 512) * a.speed) & 65535
+        a.score = a.score +% (a.x ^ a.y) as u64
+        let cell = a.x as usize / 256 * 256 + a.y as usize / 256
+        state.grid[cell % state.grid.len] = state.grid[cell % state.grid.len] +% 1
+    }
+    state.frame += 1
+}
+
+fn squeezed(raw: Raw) -> Part
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    var i = 0usize
+    while i < raw.bytes.len {
+        var run = 1usize
+        while i + run < raw.bytes.len && run < 255 && raw.bytes[i + run] == raw.bytes[i] {
+            run += 1
+        }
+        if run > 3 || raw.bytes[i] == 255 {
+            bytes.push(255)
+            bytes.push(run as u8)
+            bytes.push(raw.bytes[i])
+            i += run
+        } else {
+            bytes.push(raw.bytes[i])
+            i += 1
+        }
+    }
+    let check = sum_of(bytes)
+    Part { first: raw.first, frames: raw.frames, move bytes, check }
+}
+
+fn spread(part: Part) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    var i = 0usize
+    while i < part.bytes.len {
+        if part.bytes[i] == 255 && i + 2 < part.bytes.len {
+            out.resize(out.len + part.bytes[i + 1] as usize, part.bytes[i + 2])
+            i += 3
+        } else {
+            out.push(part.bytes[i])
+            i += 1
+        }
+    }
+    out
+}
+
+impl Replay {
+    fn write(mut self, state: State, mut dice: Dice, moves: usize)
+        needs Alloc
+    {
+        write_number(mut self.open, moves)
+        for _ in 0..moves {
+            write_number(mut self.open, dice.below(state.actors.len))
+            write_number(mut self.open, dice.below(1024))
+            write_number(mut self.open, if dice.below(3) == 0 { 512 } else { dice.below(1024) })
+        }
+        self.log.push_str("frame {state.frame} has {moves} moves; ")
+    }
+
+    fn take(mut self, move part: Part)
+        needs Alloc
+    {
+        self.check = self.check +% part.check
+        self.bytes += part.bytes.len
+        self.parts.push(move part)
+    }
+
+    fn look(self, frame: usize) {
+        var (sum, bytes) = (0u64, 0usize)
+        for part in self.parts {
+            if sum_of(part.bytes) != part.check {
+                panic("frame {frame}: the part from {part.first} is not what it was")
+            }
+            sum = sum +% part.check
+            bytes += part.bytes.len
+        }
+        if sum != self.check || bytes != self.bytes {
+            panic("frame {frame}: the replay is not what it was")
+        }
+    }
+
+    fn whole(self) -> Vec<u8>
+        needs Alloc
+    {
+        var all: Vec<u8> = []
+        for part in self.parts { all.append(mut spread(part)) }
+        all.extend(self.open)
+        all
+    }
+
+    fn play_again(self, frames: usize) -> State
+        needs Alloc
+    {
+        var state = self.start.clone()
+        let all = self.whole()
+        var at = 0usize
+        for _ in state.frame..frames { play_frame(mut state, all, mut at) }
+        state
+    }
+
+    fn forget_first(mut self)
+        needs Alloc
+    {
+        let old = self.parts.remove(0)
+        self.check = self.check -% old.check
+        self.bytes -= old.bytes.len
+        let bytes = spread(old)
+        var at = 0usize
+        for _ in 0..old.frames { play_frame(mut self.start, bytes, mut at) }
+        if at != bytes.len { panic("the part from {old.first} has more than its frames") }
+    }
+}
+
+fn squeeze(raws: Channel<Raw>, parts: Channel<Part>)
+    needs shared Alloc, Io
+{
+    while (raws.receive() catch { _ => None }) is Some(raw) {
+        parts.send(squeezed(raw)) catch { _ => return }
+    }
+}
+
+fn copied(bytes: [u8], first: usize, frames: usize) -> Raw
+    needs Alloc
+{
+    Raw { first, frames, bytes: bytes.to_vec() }
+}
+
+fn start(seed: u64, plan: Plan) -> (u64, usize, usize)
+    needs shared Alloc, Io
+{
+    let (raws, parts): (Channel<Raw>, Channel<Part>) = (Channel.new(2), Channel.new(2))
+    let pieces: Channel<(usize, usize, [u8; 1024], usize)> = Channel.new(8)
+    Io.scope |mut tasks| {
+        for _ in 0..2 { tasks.spawn(|| squeeze(raws, parts)) }
+        tasks.spawn(|| {
+            var bytes: Vec<u8> = []
+            while (pieces.receive() catch { _ => None }) is Some(piece) {
+                let (first, frames, held, count) = piece
+                bytes.extend(held[..count])
+                if frames == 0 { continue }
+                raws.send(copied(bytes, first, frames)) catch { _ => break }
+                bytes = []
+            }
+            raws.close()
+        })
+        let said = {
+            provide Alloc = Heap {}
+            var dice = Dice { state: seed }
+            var state = first_state(seed, plan.actors)
+            var replay = Replay {
+                start: state.clone(),
+                parts: [],
+                open: [],
+                open_first: 0,
+                log: "".to_string()
+            }
+            var (result, again, most) = (seed, 0usize, 0usize)
+            var next_seal = dice.between(2, 9)
+            for frame in 0..plan.frames {
+                let from = replay.open.len
+                replay.write(state, mut dice, dice.size(500, plan.moves))
+                var at = from
+                play_frame(mut state, replay.open, mut at)
+                if at != replay.open.len { panic("frame {frame} is read as another") }
+                if frame >= next_seal {
+                    next_seal = frame + dice.between(2, 9)
+                    let frames = frame + 1 - replay.open_first
+                    var left = replay.open.as_slice()
+                    while left.len != 0 {
+                        var piece = [0u8; 1024]
+                        let count = min(left.len, 1024)
+                        piece[..count].copy_from(left[..count])
+                        left = left[count..]
+                        pieces.send((
+                            replay.open_first,
+                            if left.len == 0 { frames } else { 0 },
+                            piece,
+                            count
+                        )) catch { _ => panic("no way out") }
+                    }
+                    let part = (parts.receive() catch { _ => None }) else {
+                        panic("a part is lost")
+                    }
+                    if part.first != replay.open_first || sum_of(part.bytes) != part.check {
+                        panic("frame {frame}: a part arrives as another")
+                    }
+                    replay.take(Part {
+                        first: part.first,
+                        frames: part.frames,
+                        bytes: part.bytes.clone(),
+                        check: part.check
+                    })
+                    replay.open = []
+                    replay.open_first = frame + 1
+                }
+                while replay.bytes > plan.limit && replay.parts.len > 1 { replay.forget_first() }
+                if dice.below(8) == 0 {
+                    let other = replay.play_again(state.frame)
+                    if check_of(other) != check_of(state) {
+                        panic("frame {frame}: the replay ends elsewhere")
+                    }
+                    again += 1
+                }
+                if replay.log.len > plan.largest / 64 {
+                    replay.log = "from frame {frame}: ".to_string()
+                }
+                replay.look(frame)
+                most = max(most, replay.bytes + replay.open.len)
+                result = mixed(result, check_of(state) ^ replay.check)
+            }
+            (result, again, most)
+        }
+        pieces.close()
+        said
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let seed = number(args, "seed=", 1) as u64
+    let plan = Plan {
+        frames: number(args, "frames=", 100),
+        limit: number(args, "limit=", 30_000_000),
+        largest: max(number(args, "largest=", 33_554_432), 1 << 22),
+        actors: max(number(args, "actors=", 5000), 1),
+        moves: max(number(args, "moves=", 60_000), 1000)
+    }
+    let cores = max(number(args, "cores=", 4), 1)
+    let (result, again, most) = match number(args, "alloc=", 0) {
+        0 => {
+            provide Alloc = SharedHeap {}
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+        1 => {
+            provide Alloc = SharedHeap {}
+            provide Io = TaskIo.new()
+            start(seed, plan)
+        }
+        _ => {
+            provide Alloc = SharedArena.new()
+            provide Io = Cores.new(cores)
+            start(seed, plan)
+        }
+    }
+    Out.println("replay {result:x}: played again {again} times, {most} bytes")
+}
