@@ -1,0 +1,81 @@
+use std.alloc.{Alloc, Heap}
+
+struct Flat { n: u64, all: [u64; 2] }
+
+fn all_given<T>(move l: Vec<move fn() -> T>) -> Vec<T>
+    needs Alloc
+{
+    var out: Vec<T> = []
+    for f in move l { out.push(f()) }
+    out
+}
+
+fn text(n: u64) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+@noinline
+fn one() -> usize { 1 }
+
+test "an array of numbers" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    let all = all_given([move || p[..]])
+    let more = [9u64, 9].to_vec()
+    expect all[0][1] == 7 && more[1] == 9
+}
+
+test "two of them, one on a way" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    let q = [8u64, 9]
+    let all = all_given([move || p[..], move || q[1..]])
+    let some = if one() == 1 { all_given([move || p[1..]]) } else { [] }
+    expect all[0][1] == 7 && all[1][0] == 9 && some[0][0] == 7
+}
+
+test "an array in a struct" {
+    provide Alloc = Heap {}
+    let p = Flat { n: 1, all: [6, 7] }
+    let all = all_given([move || p.all[..]])
+    expect all[0][1] == 7
+}
+
+test "an array of literals" {
+    provide Alloc = Heap {}
+    let p = ["six", "seven"]
+    let all = all_given([move || p[..]])
+    expect all[0][1] == "seven"
+}
+
+test "in turns" {
+    provide Alloc = Heap {}
+    var sum = 0u64
+    for i in 0..3u64 {
+        let p = [i, 7]
+        let all = all_given([move || p[..]])
+        sum += all[0][0] + all[0][1]
+    }
+    expect sum == 24
+}
+
+test "what a text, a list and an array of texts show" {
+    provide Alloc = Heap {}
+    let s = text(7)
+    let l: Vec<u64> = [6, 7]
+    let a = [text(1), text(2)]
+    let texts = all_given([move || s[..], move || a[1][..]])
+    let lists = all_given([move || l[..]])
+    expect texts[0].len == 20 && texts[1].len == 20 && lists[0][1] == 7
+}
+
+test "numbers and lists of its own" {
+    provide Alloc = Heap {}
+    let n = 6u64
+    let p = [6u64, 7]
+    let sums = all_given([move || n + 1])
+    let lists = all_given([move || p.to_vec()])
+    expect sums[0] == 7 && lists[0][1] == 7
+}
