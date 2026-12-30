@@ -1,7 +1,7 @@
 use super::blast::*;
 use super::graph::Graph;
 use super::mem::Write;
-use super::sat::{Answer, neg};
+use super::sat::{Answer, Lit, neg};
 use super::term::*;
 use crate::val::{Val, Words};
 use dream_base::{FxHashMap, FxHashSet};
@@ -120,12 +120,16 @@ pub struct Engine {
     pub g: Graph,
     pub work: u64,
     pub sat_calls: u32,
+    pub patience: u64,
+    pub gave_up: bool,
     pub spare: Spare,
-    asked: FxHashMap<(Vec<T>, T, T), bool>,
+    asked: FxHashSet<(Vec<T>, T, T)>,
+    cores: Vec<(Vec<T>, T, T)>,
     atoms: FxHashMap<T, Rc<[T]>>,
 }
 
 pub const WORK: u64 = 1_500_000;
+pub const PATIENCE: [u64; 2] = [40_000, 150_000];
 const SAT_CALLS: u32 = 400;
 const STEPS_PER_WORK: u64 = 16;
 
@@ -427,25 +431,73 @@ impl Engine {
                 break;
             }
         }
-        let deps = chosen.iter().fold(Mask::default(), |m, f| m.or(f.deps));
-        let mut facts: Vec<T> = chosen.iter().map(|f| f.reduced * 2 + f.val as T).collect();
-        facts.sort_unstable();
-        facts.dedup();
+        self.ask(&chosen, goal)
+    }
+    fn strongest(&mut self, chosen: &[&Fact]) -> Result<Vec<(T, Mask)>, Mask> {
+        let mut facts: Vec<(T, Mask)> = vec![];
+        let mut limits: FxHashMap<T, Range> = FxHashMap::default();
+        for f in chosen {
+            let (mut t, mut val) = (f.reduced, f.val);
+            if let Op::Pure(Inst::Cmp(Cc::Ult, ..)) = self.t.op(t) {
+                if let Some(k) = self.t.as_int(self.t.arg(t, 1)) {
+                    t = self.t.below(self.t.arg(t, 0), k).unwrap_or(t);
+                }
+            }
+            if let Some(n) = self.t.as_not(t) {
+                (t, val) = (n, !val);
+            }
+            match self.t.as_int(t) {
+                Some(k) if (k == 1) == val => continue,
+                Some(_) => return Err(f.deps),
+                None => {}
+            }
+            match (self.t.op(t), self.t.args(t).get(1).and_then(|k| self.t.as_int(*k))) {
+                (Op::Pure(Inst::Cmp(Cc::Ult, ..)), Some(k)) => {
+                    let r = limits.entry(self.t.arg(t, 0)).or_insert(Range::ANY);
+                    if val && k <= r.most {
+                        (r.most, r.below) = (k - 1, f.deps);
+                    } else if !val && k > r.least {
+                        (r.least, r.above) = (k, f.deps);
+                    }
+                }
+                _ => facts.push((t * 2 + val as T, f.deps)),
+            }
+        }
+        for (x, r) in limits {
+            if r.least > r.most {
+                return Err(r.above.or(r.below));
+            }
+            let ends = [(r.least > 0).then_some((r.least, 0, r.above)), (r.most < u64::MAX).then(|| (r.most + 1, 1, r.below))];
+            for (k, val, deps) in ends.into_iter().flatten() {
+                let k = self.t.int(self.t.ty(x), k);
+                let t = self.t.pure(Inst::Cmp(Cc::Ult, Value(0), Value(1)), Type::B1, &[x, k]);
+                facts.push((t * 2 + val, deps));
+            }
+        }
+        facts.sort_unstable_by_key(|f| f.0);
+        facts.dedup_by_key(|f| f.0);
+        Ok(facts)
+    }
+    fn ask(&mut self, chosen: &[&Fact], goal: &Goal) -> Option<Mask> {
+        let facts = match self.strongest(chosen) {
+            Ok(f) => f,
+            Err(m) => return Some(m),
+        };
         let (a, b) = match goal {
             Goal::Never => (T::MAX, T::MAX),
             Goal::Holds(g) => (*g, T::MAX),
             Goal::Same(a, b) => (*a.min(b), *a.max(b)),
         };
-        let question = (facts, a, b);
-        if let Some(holds) = self.asked.get(&question) {
-            return holds.then_some(deps);
+        let deps = |core: &[T]| core.iter().try_fold(Mask::default(), |m, f| facts.binary_search_by_key(f, |x| x.0).ok().map(|k| m.or(facts[k].1)));
+        if let Some(m) = self.cores.iter().rev().filter(|(_, x, y)| (*x, *y) == (a, b) || *x == T::MAX).find_map(|(core, ..)| deps(core)) {
+            return Some(m);
+        }
+        let question = (facts.iter().map(|f| f.0).collect::<Vec<T>>(), a, b);
+        if self.asked.contains(&question) {
+            return None;
         }
         self.sat_calls += 1;
         let mut z = Blaster::with(&self.t, std::mem::take(&mut self.spare));
-        for f in &chosen {
-            let l = z.bits(f.reduced)[0];
-            z.sat.add(&[if f.val { l } else { neg(l) }]);
-        }
         let g = match goal {
             Goal::Never => BOT,
             Goal::Holds(g) => z.bits(*g)[0],
@@ -454,12 +506,24 @@ impl Engine {
                 z.same(&a, &b)
             }
         };
-        z.sat.add(&[neg(g)]);
-        let answer = if z.full { Answer::Unknown } else { z.sat.solve(150_000) };
+        let given: Vec<Lit> = question.0.iter().map(|f| z.bits(f / 2)[0] ^ (f & 1 ^ 1)).collect();
+        for (k, l) in given.iter().enumerate() {
+            z.sat.assume(*l, k);
+        }
+        z.sat.assume(neg(g), given.len());
+        let answer = if z.full { Answer::Unknown } else { z.sat.solve(self.patience) };
         self.work += z.sat.size() as u64 + z.sat.spent;
+        let core = z.sat.core;
         self.spare = z.spare();
-        self.asked.insert(question, answer == Answer::Unsat);
-        (answer == Answer::Unsat).then_some(deps)
+        self.gave_up |= answer == Answer::Unknown;
+        if answer != Answer::Unsat {
+            self.asked.insert(question);
+            return None;
+        }
+        let used: Vec<T> = question.0.iter().enumerate().filter(|(k, _)| core.has(*k)).map(|(_, f)| *f).collect();
+        let m = deps(&used);
+        self.cores.push(if core.has(given.len()) { (used, a, b) } else { (used, T::MAX, T::MAX) });
+        m
     }
 
     pub fn infeasible(&mut self, c: &Ctx) -> Option<Mask> {

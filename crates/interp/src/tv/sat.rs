@@ -1,3 +1,5 @@
+use super::ctx::Mask;
+
 pub type Lit = u32;
 pub fn neg(l: Lit) -> Lit {
     l ^ 1
@@ -32,6 +34,10 @@ pub struct Solver {
     heap: Vec<u32>,
     place: Vec<u32>,
     seen: Vec<bool>,
+    origin: Vec<u32>,
+    sets: Vec<Mask>,
+    learned: (u32, Vec<u32>),
+    pub core: Mask,
     pub spent: u64,
 }
 
@@ -50,6 +56,11 @@ impl Solver {
         self.marks.clear();
         self.heap.clear();
         self.place.clear();
+        self.origin.clear();
+        self.sets.clear();
+        self.sets.push(Mask::default());
+        self.learned = (u32::MAX, vec![]);
+        self.core = Mask::default();
         (self.head, self.bump, self.broken, self.spent) = (0, 1.0, false, 0);
         self
     }
@@ -58,6 +69,7 @@ impl Solver {
         self.value.push(UNSET);
         self.level.push(0);
         self.reason.push(NONE);
+        self.origin.push(0);
         self.activity.push(-1e-9 * v as f64);
         self.phase.push(0);
         if self.watches.len() == v as usize * 2 {
@@ -89,7 +101,7 @@ impl Solver {
                 0 => self.broken = true,
                 1 => {
                     self.assign(c[0], NONE);
-                    self.broken |= self.propagate().is_some();
+                    self.settle();
                 }
                 _ => {
                     self.attach(&c);
@@ -97,6 +109,60 @@ impl Solver {
             }
         }
         self.room = c;
+    }
+    pub fn assume(&mut self, l: Lit, name: usize) {
+        if self.broken {
+            return;
+        }
+        let v = l as usize / 2;
+        match self.val(l) {
+            0 => {
+                self.broken = true;
+                self.core = self.sets[self.origin[v] as usize].or(Mask::one(name));
+            }
+            UNSET => {
+                self.assign(l, NONE);
+                self.origin[v] = self.sets.len() as u32;
+                self.sets.push(Mask::one(name));
+                self.settle();
+            }
+            _ => {}
+        }
+    }
+    fn settle(&mut self) {
+        if let Some(c) = self.propagate() {
+            self.broken = true;
+            let set = self.source(c);
+            self.core = self.sets[set as usize];
+        }
+    }
+    fn merge(&mut self, a: u32, b: u32) -> u32 {
+        if a == b || b == 0 {
+            return a;
+        }
+        if a == 0 {
+            return b;
+        }
+        let both = self.sets[a as usize].or(self.sets[b as usize]);
+        if both == self.sets[a as usize] {
+            return a;
+        }
+        if both == self.sets[b as usize] {
+            return b;
+        }
+        self.sets.push(both);
+        self.sets.len() as u32 - 1
+    }
+    fn tag(&self, clause: u32) -> u32 {
+        let (first, tags) = &self.learned;
+        if clause >= *first { tags[(clause - first) as usize] } else { 0 }
+    }
+    fn source(&mut self, clause: u32) -> u32 {
+        let mut set = self.tag(clause);
+        for k in self.clause(clause) {
+            set = self.merge(set, self.origin[self.lits[k] as usize / 2]);
+        }
+        set
     }
     #[inline]
     pub fn add_of_apart<const N: usize>(&mut self, mut c: [Lit; N]) {
@@ -131,6 +197,10 @@ impl Solver {
         self.level[v] = self.marks.len() as u32;
         self.reason[v] = why;
         self.phase[v] = self.value[v];
+        self.origin[v] = 0;
+        if self.marks.is_empty() && why != NONE {
+            self.origin[v] = self.source(why);
+        }
         self.trail.push(l);
     }
     fn propagate(&mut self) -> Option<u32> {
@@ -232,7 +302,7 @@ impl Solver {
             i = best;
         }
     }
-    fn analyze(&mut self, conflict: u32) -> (Vec<Lit>, u32) {
+    fn analyze(&mut self, conflict: u32) -> (Vec<Lit>, u32, u32) {
         let mut seen = std::mem::take(&mut self.seen);
         self.spent += self.value.len() as u64 / 64;
         let mut out = vec![0];
@@ -241,13 +311,19 @@ impl Solver {
         let mut clause = conflict;
         let here = self.marks.len() as u32;
         let mut pivot = NONE;
+        let mut set = 0;
         loop {
             let r = self.clause(clause);
+            set = self.merge(set, self.tag(clause));
             self.spent += 1 + r.len() as u64;
             for k in r {
                 let l = self.lits[k];
                 let v = l / 2;
-                if l == pivot || seen[v as usize] || self.level[v as usize] == 0 {
+                if self.level[v as usize] == 0 {
+                    set = self.merge(set, self.origin[v as usize]);
+                    continue;
+                }
+                if l == pivot || seen[v as usize] {
                     continue;
                 }
                 seen[v as usize] = true;
@@ -278,7 +354,7 @@ impl Solver {
                 out.swap(1, k);
             }
         }
-        (out, back)
+        (out, back, set)
     }
     fn undo(&mut self, level: u32) {
         let n = self.marks[level as usize];
@@ -303,6 +379,7 @@ impl Solver {
         if self.broken {
             return Answer::Unsat;
         }
+        self.learned.0 = self.learned.0.min(self.clauses.len() as u32);
         let mut conflicts = 0;
         let mut restart = 64;
         let limit = self.spent + budget;
@@ -312,15 +389,25 @@ impl Solver {
             }
             if let Some(c) = self.propagate() {
                 if self.marks.is_empty() {
+                    let set = self.source(c);
+                    self.core = self.sets[set as usize];
                     return Answer::Unsat;
                 }
                 conflicts += 1;
-                let (learned, back) = self.analyze(c);
+                let (learned, back, set) = self.analyze(c);
                 self.undo(back);
                 self.bump *= 1.05;
                 let first = learned[0];
-                let why = if learned.len() > 1 { self.attach(&learned) } else { NONE };
+                let why = if learned.len() > 1 {
+                    self.learned.1.push(set);
+                    self.attach(&learned)
+                } else {
+                    NONE
+                };
                 self.assign(first, why);
+                if why == NONE {
+                    self.origin[first as usize / 2] = set;
+                }
             } else if conflicts >= restart && !self.marks.is_empty() {
                 restart = conflicts + 64 + restart / 8;
                 self.undo(0);
@@ -354,8 +441,15 @@ mod tests {
             (0..n).for_each(|_| {
                 s.var();
             });
-            clauses.iter().for_each(|c| s.add(c));
+            let (given, assumed): (Vec<_>, Vec<_>) = clauses.iter().cloned().partition(|c| c.len() > 1 || c[0] % 3 == 0);
+            given.iter().for_each(|c| s.add(c));
+            assumed.iter().enumerate().for_each(|(k, c)| s.assume(c[0], k));
             let got = s.solve(100_000);
+            if got == Answer::Unsat {
+                let core: Vec<Vec<Lit>> = (0..assumed.len()).filter(|k| s.core.has(*k)).map(|k| assumed[k].clone()).chain(given.iter().cloned()).collect();
+                let holds = |bits: u32| core.iter().all(|c| c.iter().any(|l| (bits >> (l / 2) & 1) ^ (l & 1) == 1));
+                assert!(!(0..1 << n).any(holds));
+            }
             assert_eq!(got, if expect { Answer::Sat } else { Answer::Unsat });
             if expect {
                 assert!(holds((0..n as u32).fold(0, |b, v| b | (s.model(v * 2) as u32) << v)));

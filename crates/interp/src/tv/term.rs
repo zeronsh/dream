@@ -790,6 +790,8 @@ impl Terms {
             Op::Pure(Inst::Cast(CastOp::Zext, ..)) => arg(0),
             Op::Pure(Inst::Bin(BinOp::And, ..)) => arg(0).min(arg(1)),
             Op::Pure(Inst::Bin(BinOp::UMin, ..)) => arg(0).min(arg(1)),
+            Op::Pure(Inst::Bin(BinOp::UMax, ..)) => arg(0).max(arg(1)),
+            Op::Pure(Inst::Bin(BinOp::USubSat, ..)) => arg(0),
             Op::Pure(Inst::Bin(BinOp::UDiv, ..)) => constant(1).filter(|k| *k > 0).map_or(arg(0), |k| arg(0) / k),
             Op::Pure(Inst::Bin(BinOp::LShr, ..)) => constant(1).map_or(arg(0), |k| arg(0) >> (k & 63)),
             Op::Pure(Inst::Un(UnOp::Popcnt | UnOp::Clz | UnOp::Ctz, _)) => ty.scalar_bits() as u64 & top,
@@ -1246,6 +1248,57 @@ impl Terms {
             }
         }
         self.keep(cmp(cc), Type::B1, &[a, b])
+    }
+
+    pub fn below(&mut self, a: T, k: u64) -> Option<T> {
+        use BinOp::*;
+        let ty = self.ty(a);
+        if ty.is_vector() {
+            return None;
+        }
+        if k == 0 {
+            return Some(self.bool(false));
+        }
+        let top = all_ones(ty);
+        let under = |s: &mut Self, x: T, k: u64| {
+            s.below(x, k).unwrap_or_else(|| {
+                let k = s.int(ty, k);
+                s.compare(Cc::Ult, x, k)
+            })
+        };
+        match self.op(a) {
+            Op::Lin(c) if c != 0 => {
+                let less = self.int(ty, c.wrapping_neg() & top);
+                let x = self.lin(ty, 0, [(a, 1), (less, 1)]);
+                if self.bound(x) as u128 + c as u128 > top as u128 {
+                    return None;
+                }
+                Some(if c >= k { self.bool(false) } else { under(self, x, k - c) })
+            }
+            Op::Pure(Inst::Bin(o @ (UMin | UMax | USubSat), ..)) => {
+                let (x, y) = (self.arg(a, 0), self.arg(a, 1));
+                match (o, self.as_int(x), self.as_int(y)) {
+                    (UMin, _, Some(m)) => Some(if m < k { self.bool(true) } else { under(self, x, k) }),
+                    (UMax, _, Some(m)) => Some(if m >= k { self.bool(false) } else { under(self, x, k) }),
+                    (USubSat, _, Some(m)) => Some(if m > top - k { self.bool(true) } else { under(self, x, k + m) }),
+                    (USubSat, Some(m), _) if m >= k => {
+                        let t = under(self, y, m - k + 1);
+                        Some(self.not(t))
+                    }
+                    _ => None,
+                }
+            }
+            Op::Pure(Inst::Un(UnOp::Clz, _)) => {
+                let x = self.arg(a, 0);
+                let bits = self.ty(x).scalar_bits() as u64;
+                if self.ty(x) != ty || k > bits {
+                    return None;
+                }
+                let t = under(self, x, 1 << (bits - k));
+                Some(self.not(t))
+            }
+            _ => None,
+        }
     }
 
     fn choose(&mut self, ty: Type, c: T, a: T, b: T) -> T {

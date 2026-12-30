@@ -377,6 +377,24 @@ impl<'a> Blaster<'a> {
                         }
                         UnOp::Bswap if w >= 8 => (0..w).map(|i| x[(w / 8 - 1 - i / 8) * 8 + i % 8]).collect(),
                         UnOp::Bitrev => x.into_iter().rev().collect(),
+                        UnOp::Clz | UnOp::Ctz if w >= 8 && w.is_power_of_two() => {
+                            let mut rest: Vec<Lit> = if o == UnOp::Clz { x.iter().rev().copied().collect() } else { x };
+                            let mut count = vec![BOT; w];
+                            let mut half = w / 2;
+                            let mut none = TOP;
+                            while half > 0 {
+                                let empty = rest[..half].iter().fold(TOP, |e, b| self.and(e, neg(*b)));
+                                none = self.and(none, empty);
+                                count[half.trailing_zeros() as usize] = empty;
+                                rest = self.pick(empty, &rest[half..], &rest[..half]);
+                                half /= 2;
+                            }
+                            none = self.and(none, neg(rest[0]));
+                            let some = neg(none);
+                            count.iter_mut().for_each(|b| *b = self.and(*b, some));
+                            count[w.trailing_zeros() as usize] = none;
+                            count
+                        }
                         UnOp::Popcnt | UnOp::Clz | UnOp::Ctz => {
                             let mut sum = vec![BOT; w];
                             let mut open = TOP;
@@ -523,6 +541,62 @@ mod tests {
             }
         }
         assert!(checked > 6000, "{checked}");
+    }
+
+    #[test]
+    fn a_bound_of_a_number_is_a_bound_of_what_it_is_made_of() {
+        let mut r = Rng::new(11);
+        let mut found = 0;
+        for _ in 0..6000 {
+            let ty = [Type::I8, Type::I16, Type::I32, Type::I64][r.below(4)];
+            let w = ty.scalar_bits();
+            let small = |r: &mut Rng| if r.below(2) == 0 { r.below(w as usize + 3) as u64 } else { r.int(w) };
+            let mut t = Terms::default();
+            let a = t.intern(Op::Param(0), ty, &[]);
+            let mut x = a;
+            for _ in 0..r.range(1, 4) {
+                let k = small(&mut r);
+                let kt = t.int(ty, k);
+                x = match r.below(6) {
+                    0 => t.bin(BinOp::UMin, ty, x, kt),
+                    1 => t.bin(BinOp::UMax, ty, x, kt),
+                    2 => t.bin(BinOp::USubSat, ty, x, kt),
+                    3 => t.bin(BinOp::USubSat, ty, kt, x),
+                    4 => t.add(x, k),
+                    _ => t.pure(Inst::Un(UnOp::Clz, Value(0)), ty, &[x]),
+                };
+            }
+            let k = small(&mut r);
+            let Some(short) = t.below(x, k) else { continue };
+            found += 1;
+            for _ in 0..30 {
+                let v = small(&mut r) >> r.below(w as usize);
+                let mut of = |x: T| t.value(x, &mut |_| Val::new(ty, v), &mut FxHashMap::default()).unwrap().w[0];
+                assert_eq!(of(x) < k, of(short) == 1, "{v} in {} below {k}: {}", t.show(x, 5), t.show(short, 5));
+            }
+        }
+        assert!(found > 2000, "{found}");
+    }
+
+    #[test]
+    fn zeros_are_counted_from_both_ends() {
+        for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
+            let w = ty.scalar_bits();
+            for v in (0..w).flat_map(|k| [1u64 << k, crate::sem::mask(w) >> k, 5 << k & crate::sem::mask(w)]).chain([0]) {
+                let mut t = Terms::default();
+                let (a, c) = (t.intern(Op::Param(0), ty, &[]), t.int(ty, v));
+                for (o, want) in [(UnOp::Clz, (v << (64 - w)).leading_zeros().min(w)), (UnOp::Ctz, v.trailing_zeros().min(w))] {
+                    let n = t.intern(Op::Pure(Inst::Un(o, Value(0))), ty, &[a]);
+                    let k = t.int(ty, want as u64);
+                    let mut z = Blaster::new(&t);
+                    let (n, k, a, c) = (z.bits(n), z.bits(k), z.bits(a), z.bits(c));
+                    let (given, same) = (z.same(&a, &c), z.same(&n, &k));
+                    z.sat.assume(given, 0);
+                    z.sat.assume(neg(same), 1);
+                    assert_eq!(z.sat.solve(1_000_000), Answer::Unsat, "{o:?} {ty:?} {v:#x}");
+                }
+            }
+        }
     }
 
     #[test]

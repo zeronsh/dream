@@ -166,7 +166,7 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
     if size(before).max(size(after)) > 6000 {
         return Err("the function is too large".into());
     }
-    let run = move || {
+    let attempt = move |patience: u64, gave_up: &mut bool| {
         let mut strays = Strays::default();
         loop {
             let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map.clone());
@@ -174,12 +174,19 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
                 return Err("a value is defined again between two loop heads".into());
             }
             p.e.t.objects.strays = strays.clone();
+            p.e.patience = patience;
             let done = p.run();
+            *gave_up = p.e.gave_up;
             if p.e.t.objects.strays == strays {
                 return done;
             }
             strays = std::mem::take(&mut p.e.t.objects.strays);
         }
+    };
+    let run = move || {
+        let mut gave_up = false;
+        let done = attempt(PATIENCE[0], &mut gave_up);
+        if done.is_err() && gave_up { attempt(PATIENCE[1], &mut gave_up) } else { done }
     };
     let done = dream_base::stack::on_a_thread("prover", 256 << 20, || catch_unwind(AssertUnwindSafe(|| dream_base::alloc::on_a_heap_that_stays(run))));
     done.unwrap_or_else(|e| {
