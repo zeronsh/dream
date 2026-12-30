@@ -667,6 +667,11 @@ pub fn settle(module: &mut Module, f: &mut Function, inputs: &[Input]) -> Result
     let all: Vec<(Block, usize)> = l.cfg.rpo.iter().flat_map(|b| f.blocks[*b].insts.iter().enumerate().filter(|(_, i)| calls(m, &f.insts[**i].op, MEET)).map(|(k, _)| (*b, k))).collect();
     let together = l.cfg.rpo.iter().flat_map(|b| f.blocks[*b].insts.iter().enumerate().filter(|(_, i)| near::works_together(m, &f.insts[**i].op)).map(|(k, _)| (*b, k))).collect::<Vec<_>>();
     if let Some((b, k)) = all.iter().chain(&together).find(|x| l.apart[x.0.0 as usize]) {
+        let mut plain = f.clone();
+        if dream_opt::pause::drop_needless_params(&mut plain) {
+            *f = plain;
+            return settle(module, f, inputs);
+        }
         return wrong("lets some runs of a group do together what others leave out: whether a group goes on has to depend on what is the same for all of its runs, not on a lane, on what a lane made, or on what others change", f.spans[f.blocks[*b].insts[*k]]);
     }
     let touches = l.touches();

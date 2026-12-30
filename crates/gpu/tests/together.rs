@@ -84,6 +84,58 @@ fn what_tells_whether_a_group_goes_on_is_the_same_for_all_of_its_runs() {
 }
 
 #[test]
+fn what_a_loop_hands_on_is_the_same_only_if_no_turn_makes_it_anew() {
+    let is_zero = "  v18 = iconst.i32 0\n  v20 = cmp.eq v19, v18\n";
+    let leaves = |made: &str, first: &str, ways: &str, last: &str, by: &str| {
+        let told = format!(
+            "  v10 = iconst.i32 1
+  v9 = load.i32 v5 + 0 align 4
+  jump b1(v10, v9, {first})
+b1(v11: i32, v12: i32, v21: i32):
+  v13 = add v11, v10
+{made}{by}  v14 = cmp.ult v13, v22
+  br v14, b3, b2({last})
+b3:
+{ways}
+b2(v19: i32):
+"
+        );
+        goes_on_if(&format!("{told}{is_zero}"))
+    };
+    let on = "  jump b1(v13, v12, v21)";
+    let own = "  v22 = add v0, v10\n";
+    let read = "  v30 = addr v5 + v0 * 4 + 0\n  v22 = load.i32 v30 + 0 align 4\n";
+    let two = |last: &str| format!("  v31 = cmp.eq v13, v0\n  br v31, b2({last}), b4\nb4:\n{on}");
+    let made = [
+        ("", "v13"),
+        ("", "v11"),
+        ("  v15 = mul v11, v1\n", "v15"),
+        ("  v15 = addr v5 + v11 * 4 + 0\n  v16 = load.i32 v15 + 0 align 4\n", "v16"),
+        ("  v15 = addr v2 + v13 * 4 + 0\n  v16 = load.i32 v15 + 0 align 4\n", "v16"),
+        ("  v15 = addr v3 + v13 * 4 + 0\n  v16 = load.i32 v15 + 0 align 4\n", "v16"),
+        ("  v16 = aload.i32 v6 relaxed\n", "v16"),
+        ("  store v13, v3 + 0 align 4\n  v16 = load.i32 v3 + 0 align 4\n", "v16"),
+        ("  v16 = load.i32 v4 + 0 align 4\n", "v16"),
+        ("  v15 = slotaddr s0+0\n  store v11, v15 + 0 align 4\n  v16 = load.i32 v15 + 0 align 4\n", "v16"),
+    ];
+    for by in [own, read] {
+        for last in ["v12", "v9", "v1"] {
+            assert!(leaves("", "v9", on, last, by).is_ok(), "refused: {last}");
+            assert!(leaves("", "v9", &two(last), last, by).is_ok(), "refused: {last}");
+        }
+        for (made, last) in made {
+            assert!(leaves(made, "v9", on, last, by).is_err(), "taken:\n{made}{last}");
+            assert!(leaves(made, "v9", &two(last), last, by).is_err(), "taken:\n{made}{last}");
+        }
+        assert!(leaves("", "v9", "  jump b1(v13, v12, v13)", "v21", by).is_err());
+        assert!(leaves("", "v1", "  jump b1(v13, v21, v12)", "v21", by).is_err());
+        assert!(leaves("", "v0", on, "v21", by).is_err());
+        assert!(leaves("", "v9", &two("v1"), "v12", by).is_err());
+        assert!(leaves("", "v9", &two("v13"), "v12", by).is_err());
+    }
+}
+
+#[test]
 fn what_is_known_late_of_a_loop_counts_from_its_first_round_on() {
     let turns = |from: &str| {
         settled(&format!(

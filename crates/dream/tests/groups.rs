@@ -237,6 +237,20 @@ fn pieces_of_sixteen_bytes_are_even_for_metal_where_they_are_written_whole() {
 }
 
 #[test]
+fn a_group_goes_on_by_what_it_scanned_for_every_card() {
+    let dir = folder("ask-what-they-scanned", &repository().join("tests/foreign/linux"));
+    let text = include_str!("../../../tests/foreign/linux/groups_that_ask_what_they_scanned.dream");
+    let page = text[..text.find("fn main()").unwrap()].replace("use gpu.vulkan.Gpu\nuse std.c.Foreign\n", "use gpu.web.{Buffer, Gpu, GpuError, compute}\n")
+        + "fn main()\n    needs Gpu, Io, Alloc\n    fails GpuError\n{\n    Gpu.open()?\n    var there = Buffer.storage([0u32; 256])\n    defer there.destroy()\n    let values = [1u32; 256]\n    compute(|mut pass| pass.run(beside.times(40, values, mut there)))\n    compute(|mut pass| pass.run(behind.times(40, values, mut there)))\n    compute(|mut pass| pass.run(odd.times(40, values, mut there)))\n}\n";
+    for (target, text) in [("x86_64-linux", text.into()), ("aarch64-macos", text.replace("gpu.vulkan", "gpu.metal")), ("x86_64-windows", text.replace("gpu.vulkan", "gpu.direct")), ("wasm32-web", page)] {
+        std::fs::write(dir.join("asked.dream"), text).unwrap();
+        for mode in ["--debug", "-O"] {
+            good(dream(&dir, &["build", "--accept-assume", mode, &format!("--target={target}"), "asked.dream", "-o", "asked"]), target);
+        }
+    }
+}
+
+#[test]
 fn metal_goes_on_leaves_and_returns_where_it_happens() {
     let grid = metal_of("steps", include_str!("data/grid.dream"));
     let all = metal_of("tree", include_str!("data/tree.dream"));

@@ -1035,7 +1035,8 @@ fn no_longer_dominated(f: &Function, cfg: &Cfg) -> Vec<Value> {
     found
 }
 
-fn drop_needless_params(f: &mut Function) {
+pub fn drop_needless_params(f: &mut Function) -> bool {
+    let mut changed = false;
     loop {
         let cfg = Cfg::compute(f);
         let mut only: FxHashMap<Value, Option<Value>> = FxHashMap::default();
@@ -1053,8 +1054,9 @@ fn drop_needless_params(f: &mut Function) {
         }
         let names: FxHashMap<Value, Value> = only.into_iter().filter_map(|(p, v)| Some((p, v?))).collect();
         if names.is_empty() {
-            return;
+            return changed;
         }
+        changed = true;
         let gone: FxHashMap<Block, Vec<bool>> = cfg.rpo.iter().map(|b| (*b, f.blocks[*b].params.iter().map(|p| names.contains_key(p)).collect::<Vec<bool>>())).filter(|g| g.1.contains(&true)).collect();
         for &b in &cfg.rpo {
             let mut targets = vec![];
