@@ -1,0 +1,115 @@
+use std.c.Foreign
+use std.calendar.Zone
+use std.os.{FakeEnv, OsFs}
+use std.time.Time
+
+struct Told { name: String, sizes: Vec<usize> = [] }
+
+fn constant() -> Told
+    needs Alloc, Env
+{
+    Told { name: "none" }
+}
+
+fn home() -> String
+    needs Alloc, Env
+{
+    let found = Env.get("HOME") else { "nowhere" }
+    found.to_string()
+}
+
+fn first_long(n: usize) -> Option<Told>
+    needs Alloc, Env
+{
+    for (key, value) in Env.all() {
+        if value.len > n {
+            return Some(Told { name: "{key}={value}", sizes: [key.len, value.len] })
+        }
+    }
+    None
+}
+
+fn names() -> Vec<String>
+    needs Alloc, Env
+{
+    var all: Vec<String> = []
+    for (key, _) in Env.all() { all.push(key.to_string()) }
+    all
+}
+
+fn sizes() -> Vec<usize>
+    needs Alloc, Env
+{
+    var all: Vec<usize> = []
+    for (_, value) in Env.all() { all.push(value.len) }
+    all
+}
+
+fn told() -> (Told, String, Option<Told>, Vec<String>, Vec<usize>)
+    needs Alloc
+{
+    provide Env = FakeEnv {
+        entries: [("HOME", "/home/me"), ("TZ", "UTC-3"), ("LONG", "a longer value")]
+    }
+    (constant(), home(), first_long(8), names(), sizes())
+}
+
+fn zone() -> Zone
+    needs Alloc, Foreign
+{
+    provide Env = FakeEnv { entries: [("TZ", "XYZ-3")] }
+    provide Fs = OsFs {}
+    Zone.local()
+}
+
+enum Trouble { Missing(String) }
+
+linear struct Reader { seen: Vec<String> = [] }
+
+fn close(move reader: Reader) -> usize {
+    let Reader { seen } = move reader
+    seen.len
+}
+
+fn look(mut reader: Reader, key: str) -> String
+    needs Alloc, Env
+    fails Trouble
+{
+    let value = Env.get(key) else { fail Missing(key.to_string()) }
+    reader.seen.push(value.to_string())
+    value.to_string()
+}
+
+fn look_at_both(mut reader: Reader, one: str, two: str) -> String
+    needs Alloc, Env
+    fails Trouble
+{
+    var last = look(mut reader, one)?
+    for key in [two, one] { last = look(mut reader, key)? }
+    last
+}
+
+fn read(two: str) -> (String, usize)
+    needs Alloc
+{
+    provide Env = FakeEnv { entries: [("HOME", "/home/me"), ("TZ", "UTC-3")] }
+    var reader = Reader {}
+    let found = look_at_both(mut reader, "HOME", two) catch { Missing(key) => "no {key}" }
+    (move found, close(move reader))
+}
+
+fn main()
+    needs Alloc, Out, Foreign
+{
+    for _ in 0..3 {
+        let (a, b, c, names, sizes) = told()
+        let zone = zone()
+        let over = "x".repeat(40)
+        Out.println("{a.name} {b} {names:?} {sizes:?} {over.len}")
+        if c is Some(c) { Out.println("{c.name} {c.sizes:?}") }
+        let (found, count) = read("TZ")
+        let (missing, before) = read("SHELL")
+        Out.println("{found} {count} {missing} {before}")
+        Out.println("{Time { seconds: 0, nanos: 0 }.moment(zone).hour}")
+    }
+}

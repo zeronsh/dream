@@ -82,7 +82,7 @@ impl<'a> Checker<'a> {
             0 => Contract::Declared(self.flows.told_to_callers(self.p, &mut self.s.props, d)),
             copied => {
                 let contract = self.contract_with_copies(d, sig, copied);
-                let told = contract.told_to_callers().map(Arc::new);
+                let told = Builder { p: self.p, props: &mut self.s.props }.told_to_callers(sig, &contract).map(Arc::new);
                 Contract::Callback(told.unwrap_or(contract))
             }
         };

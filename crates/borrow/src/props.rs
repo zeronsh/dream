@@ -73,6 +73,7 @@ pub struct Props {
     pub led_to: FxHashMap<DefId, (Vec<Ty>, bool)>,
     pub gives_memory: FxHashMap<Ty, bool>,
     pub lends_owners: FxHashMap<Ty, bool>,
+    pub lends_owners_beside_iterators: FxHashMap<Ty, bool>,
     pub hands_out: FxHashMap<Ty, bool>,
 }
 

@@ -708,11 +708,23 @@ impl Builder<'_> {
         if let Some(known) = self.props.lends_owners.get(&service) {
             return *known;
         }
-        let found = self.find_whether_it_lends_owners(service);
+        let found = self.find_whether_it_lends_owners(service, false);
         self.props.lends_owners.insert(service, found);
         found
     }
-    fn find_whether_it_lends_owners(&mut self, service: Ty) -> bool {
+    fn lends_owners_beside_iterators(&mut self, service: Ty) -> bool {
+        if let Some(known) = self.props.lends_owners_beside_iterators.get(&service) {
+            return *known;
+        }
+        let found = self.lends_owners(service) && self.find_whether_it_lends_owners(service, true);
+        self.props.lends_owners_beside_iterators.insert(service, found);
+        found
+    }
+    fn holds_only_plain_memory(&mut self, t: Ty) -> bool {
+        const MAY_GIVE_MORE: u32 = props::EXCLUSIVE | props::ITERATOR | props::CONFINED | props::HOLDS_RUNS | props::TASKS | props::TASKS_BEHIND | props::MAY_BE_TASKS | props::SHARED | props::REFS | props::GENERIC | props::RAW | props::LINEAR;
+        self.props.of(self.p, t) & MAY_GIVE_MORE == 0 && !leads_to_one(self.p, t, &|x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..)))
+    }
+    fn find_whether_it_lends_owners(&mut self, service: Ty, beside_iterators: bool) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
         if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || self.hands_back(service) || !self.lends_views(service) {
@@ -721,9 +733,14 @@ impl Builder<'_> {
         sv.methods.iter().any(|(_, m)| {
             self.p.fns.get(m).is_none_or(|sig| {
                 let from_caller = self.needs_alloc(sig);
+                let item = match sig.ret.kind() {
+                    TyKind::Opaque(f, of) if beside_iterators => sig.generator.or_else(|| self.p.opaque.get(&f).map(|o| o.item.subst(of))),
+                    _ => None,
+                };
+                let is_plain = item.map(|t| t.subst(args)).is_some_and(|t| self.props.of(self.p, t) & props::O == 0 && self.holds_only_plain_memory(t));
                 let mut owns = |t: Ty| self.props.of(self.p, t.subst(args)) & props::O != 0;
                 let shown = |t: Ty| callback_type(t, &sig.generics).map_or(&[][..], |f| f.params);
-                !from_caller && (owns(sig.ret) || sig.generator.is_some_and(&mut owns) || sig.fails.iter().any(|t| owns(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && owns(q.ty) || shown(q.ty).iter().any(|a| owns(a.1))))
+                !from_caller && (!is_plain && (owns(sig.ret) || sig.generator.is_some_and(&mut owns)) || sig.fails.iter().any(|t| owns(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && owns(q.ty) || shown(q.ty).iter().any(|a| owns(a.1))))
             })
         })
     }
@@ -1201,6 +1218,31 @@ impl Builder<'_> {
             sinks.for_each(|s| s[OWNED] &= !SERVICES);
         }
         flow
+    }
+    pub fn told_to_callers(&mut self, sig: &FnSig, flow: &Flow) -> Option<Flow> {
+        let told = flow.told_to_callers();
+        let known = told.as_ref().unwrap_or(flow);
+        let is_from_a_service = |s: &Sink| s[OWNED] & SERVICES != 0;
+        let is_any = [&known.result, &known.error].into_iter().chain(&known.params).any(is_from_a_service);
+        if !is_any || sig.params.len() > MAX_PARAMS || sig.needs.iter().any(|s| self.lends_owners_beside_iterators(*s)) {
+            return told;
+        }
+        let of_params = |i: usize| sig.params.get(i).filter(|q| q.mode == Mode::Mut).map(|q| q.ty);
+        let result = is_from_a_service(&known.result) && self.holds_only_plain_memory(sig.ret);
+        let error = is_from_a_service(&known.error) && sig.fails.iter().all(|t| self.holds_only_plain_memory(*t));
+        let params: Vec<usize> = (0..known.params.len()).filter(|i| is_from_a_service(&known.params[*i]) && of_params(*i).is_some_and(|t| self.holds_only_plain_memory(t))).collect();
+        if !result && !error && params.is_empty() {
+            return told;
+        }
+        let mut known = told.unwrap_or_else(|| flow.clone());
+        if result {
+            known.result[OWNED] &= !SERVICES;
+        }
+        if error {
+            known.error[OWNED] &= !SERVICES;
+        }
+        params.into_iter().for_each(|i| known.params[i][OWNED] &= !SERVICES);
+        Some(known)
     }
     fn keeps_no_iterator(&mut self, sig: &FnSig) -> bool {
         let is_open = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::Fn(_)));
@@ -2415,7 +2457,7 @@ impl<'p> Flows<'p> {
                 }
             }
             flow.tells = if is_handler { tells.of_handler() } else { tells };
-            let told = flow.told_to_callers().map(Box::new);
+            let told = if is_handler { flow.told_to_callers() } else { builder.told_to_callers(p.sig(contract), &flow) }.map(Box::new);
             Box::new((flow, told))
         })
     }
