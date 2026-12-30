@@ -1,0 +1,96 @@
+struct Holds<F> { f: F, n: usize }
+
+enum One<F> { No, Yes(F) }
+
+struct Bad<U> { u: U }
+
+fn of_a_struct<U, F: move fn() -> U>(move h: Holds<F>) -> U { (h.f)() }
+
+fn of_a_pair<U, F: move fn() -> U>(move h: (F, usize)) -> U { (h.0)() }
+
+fn of_an_enum<U, F: move fn() -> U>(move h: One<F>) -> U {
+    match h {
+        Yes(f) => f()
+        No => panic("none")
+    }
+}
+
+fn of_a_list<U, F: move fn() -> U>(h: [F]) -> U { h[0]() }
+
+fn of_one_that_is_lent<U, F: move fn() -> U>(h: Holds<F>) -> U { (h.f)() }
+
+fn of_a_closure<U, G: move fn() -> U, F: move fn() -> G>(move h: Holds<F>) -> U {
+    let g = (h.f)()
+    g()
+}
+
+fn failing<U, F: move fn() -> U>(move h: Holds<F>)
+    fails Bad<U>
+{
+    fail Bad { u: (h.f)() }
+}
+
+fn first(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    of_a_struct(Holds { f: move || part, n: 1 })
+}
+
+fn second(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    of_a_pair((move || part, 1))
+}
+
+fn third(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    of_an_enum(One.Yes(move || part))
+}
+
+fn fourth(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    let all = [move || part]
+    of_a_list(all)
+}
+
+fn fifth(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    let h = Holds { f: move || part, n: 1 }
+    of_one_that_is_lent(h)
+}
+
+fn sixth(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    let g = move || part
+    of_a_closure(Holds { f: move || g, n: 1 })
+}
+
+fn seventh(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let part = p[..]
+    match try failing(Holds { f: move || part, n: 1 }) {
+        Err(e) => e.u
+        Ok(_) => []
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    Out.println("{first(p)[0]} {second(p)[1]} {third(p)[0]} {fourth(p)[1]} {fifth(p)[0]} {sixth(p)[1]} {seventh(p)[0]}")
+    let n = 5u64
+    Out.println("{of_a_struct(Holds { f: move || n + 1, n: 1 })} {of_a_pair((move || p[1], 1))}")
+}

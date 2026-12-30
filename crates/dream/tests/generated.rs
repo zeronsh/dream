@@ -449,6 +449,12 @@ fn a_view_into_a_callback_is_there_after_a_closure_called_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_a_function_runs_out_of_a_struct_shows_nothing_that_ends() {
+    part_of_a_table("functions_that_run_what_they_hold", 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_that_leaves_its_function_keeps_nothing_that_ends() {
     part_of_a_table("callbacks_that_leave", 3);
 }
