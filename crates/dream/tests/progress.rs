@@ -314,8 +314,24 @@ fn a_child_is_given_up_when_it_waits_for_ever_and_never_while_it_speaks() {
     let why = std::panic::catch_unwind(|| patient::output_within(waits, "a child", LONGEST)).err().unwrap().downcast::<String>().unwrap();
     drop(silent);
     assert!(why.starts_with("a child was ended: nothing came from it for") && why.ends_with("it said\nasked\n\nwhy\n"), "{why}");
+    assert!(!cfg!(target_os = "linux") || why.contains("system call") && why.contains("read line"), "{why}");
     let speaks = patient::output_within(begun("for i in 1 2 3 4 5; do sleep 1; echo $i; done"), "a child", LONGEST);
     assert_eq!((speaks.status.code(), &speaks.stdout[..]), (Some(0), &b"1\n2\n3\n4\n5\n"[..]));
+}
+
+#[test]
+fn a_child_that_waits_for_a_lock_of_the_emulator_is_told_apart_from_one_that_waits_for_its_program() {
+    const MAPS: &str = "00400000-00440000 r--p 00000000 08:01 11 /tmp/program\n\
+        5842f0000000-5842f0500000 r-xp 00000000 08:01 12 /usr/bin/qemu-aarch64\n\
+        5842f0500000-5842f0600000 rw-p 00500000 08:01 12 /usr/bin/qemu-aarch64\n\
+        5842f0600000-5842f0900000 rw-p 00000000 00:00 0 \n\
+        5842f1000000-5842f1100000 rw-p 00000000 00:00 0 [heap]\n\
+        7f0000000000-7f0000100000 rw-p 00000000 00:00 0 \n";
+    let futex = if cfg!(target_arch = "x86_64") { 202 } else { 98 };
+    let waits = |call: i32, at: u64| patient::waits_for_the_emulator(MAPS, &format!("{call} {at:#x} 0x80 0x2 0x0 0x0 0x0 0x7f00 0x5842"));
+    assert!(waits(futex, 0x5842_f083_8820) && waits(futex, 0x5842_f050_0010));
+    assert!(!waits(futex, 0x40_0010) && !waits(futex, 0x5842_f100_0010) && !waits(futex, 0x7f00_0000_0010) && !waits(futex, 0x5842_f090_0000) && !waits(0, 0x5842_f083_8820));
+    assert!(!patient::waits_for_the_emulator(MAPS, "running"));
 }
 
 #[test]

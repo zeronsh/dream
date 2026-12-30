@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 pub const LONGEST_REST: Duration = Duration::from_secs(300);
+const SHOWN_AFTER: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(3600);
 const SHARE_OF_WHO_ONLY_LOOKS: u32 = 100;
 const TIMES_AS_LONG_WHERE_WORK_IS_NOT_SEEN: u32 = 4;
@@ -19,15 +20,16 @@ pub struct Rest {
     since: Instant,
     worked: Option<Worked>,
     is_moved: bool,
+    stood: Option<String>,
 }
 
 impl Rest {
     pub fn of(child: &Child, longest: Duration) -> Rest {
         let now = Instant::now();
-        Rest { process: child.id(), longest, began: now, since: now, worked: worked(child.id()), is_moved: false }
+        Rest { process: child.id(), longest, began: now, since: now, worked: worked(child.id()), is_moved: false, stood: None }
     }
     pub fn moves(&mut self) {
-        (self.since, self.is_moved) = (Instant::now(), true);
+        (self.since, self.is_moved, self.stood) = (Instant::now(), true, None);
     }
     pub fn is_too_long(&mut self) -> Option<String> {
         if self.began.elapsed() > LONGEST {
@@ -38,6 +40,9 @@ impl Rest {
         }
         let rested = self.since.elapsed();
         if rested < self.longest {
+            if rested >= SHOWN_AFTER && self.stood.is_none() {
+                self.stood = Some(stands_at(self.process));
+            }
             return None;
         }
         let Some((before, now)) = self.worked.as_ref().zip(worked(self.process)) else {
@@ -93,12 +98,62 @@ fn pieces(mut from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     told
 }
 
+fn is_of_the_emulator(maps: &str, address: u64) -> bool {
+    let mut end_of_it = 0;
+    for line in maps.lines() {
+        let mut parts = line.split_whitespace();
+        let Some((from, to)) = parts.next().and_then(|r| r.split_once('-')) else { continue };
+        let (Ok(from), Ok(to)) = (u64::from_str_radix(from, 16), u64::from_str_radix(to, 16)) else { continue };
+        let name = parts.nth(4);
+        if name.is_some_and(|n| n.rsplit('/').next().unwrap().starts_with("qemu-")) || name.is_none() && from == end_of_it {
+            end_of_it = to;
+            if (from..to).contains(&address) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn waits_for_the_emulator(maps: &str, call: &str) -> bool {
+    const FUTEX: &str = if cfg!(target_arch = "x86_64") { "202" } else { "98" };
+    let mut words = call.split_whitespace();
+    words.next() == Some(FUTEX) && words.next().and_then(|a| u64::from_str_radix(a.strip_prefix("0x")?, 16).ok()).is_some_and(|a| is_of_the_emulator(maps, a))
+}
+
+fn stands_at(process: u32) -> String {
+    let mut text = String::new();
+    let read = |place: String| std::fs::read(place).map_or("?".into(), |b| String::from_utf8_lossy(&b).replace('\0', " ").trim().to_string());
+    let mut each: Vec<u32> = worked(process).unwrap_or_default().into_keys().map(|k| k.0).collect();
+    each.sort_unstable();
+    for one in each {
+        text += &format!("process {one}: {:.300}\n", read(format!("/proc/{one}/cmdline")));
+        let threads: Vec<_> = std::fs::read_dir(format!("/proc/{one}/task")).into_iter().flatten().flatten().collect();
+        if one != process && threads.len() <= 2 && waits_for_the_emulator(&read(format!("/proc/{one}/maps")), &read(format!("/proc/{one}/syscall"))) {
+            text += "  it waits for a lock of the emulator itself, which qemu-user copies in a fork while another thread holds it: a fault of qemu, not of the program\n";
+        }
+        for thread in threads {
+            let of = |name: &str| read(thread.path().join(name).display().to_string());
+            let stat = of("stat");
+            let state = stat.rsplit(')').next().unwrap_or("?").trim().chars().next().unwrap_or('?');
+            text += &format!("  thread {}: {state} in {}, system call {}\n", thread.file_name().display(), of("wchan"), of("syscall"));
+        }
+        for file in std::fs::read_dir(format!("/proc/{one}/fd")).into_iter().flatten().flatten() {
+            let to = std::fs::read_link(file.path()).map_or("?".into(), |p| p.display().to_string());
+            text += &format!("  file {} is {to}\n", file.file_name().display());
+        }
+    }
+    text
+}
+
 #[track_caller]
-fn gives_up(child: &mut Child, what: &str, why: &str, said: [&[u8]; 2]) -> ! {
+fn gives_up(child: &mut Child, rest: &Rest, what: &str, why: &str, said: [&[u8]; 2]) -> ! {
+    let place = stands_at(child.id());
+    let earlier = rest.stood.as_ref().filter(|stood| **stood != place).map_or(String::new(), |stood| format!("and after {SHOWN_AFTER:?} at\n{stood}"));
     let _ = child.kill();
     let _ = child.wait();
     let [out, err] = said.map(String::from_utf8_lossy);
-    panic!("{what} was ended: {why}; it said\n{out}\n{err}");
+    panic!("{what} was ended: {why}; it stood at\n{place}{earlier}it said\n{out}\n{err}");
 }
 
 #[track_caller]
@@ -114,7 +169,7 @@ pub fn status_within(child: &mut Child, what: &str, longest: Duration) -> ExitSt
             return status;
         }
         if let Some(why) = rest.is_too_long() {
-            gives_up(child, what, &why, [&[], &[]]);
+            gives_up(child, &rest, what, &why, [&[], &[]]);
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(LOOKS_EVERY);
@@ -143,7 +198,7 @@ pub fn output_within(mut child: Child, what: &str, longest: Duration) -> Output 
             if one.is_some() || !other.is_empty() {
                 rest.moves();
             } else if let Some(why) = rest.is_too_long() {
-                gives_up(&mut child, what, &why, [&said[0], &said[1]]);
+                gives_up(&mut child, &rest, what, &why, [&said[0], &said[1]]);
             }
             said[1].extend(other);
             said[this].extend(one.unwrap_or_default());
@@ -170,7 +225,7 @@ pub fn line<R: BufRead + Send + 'static>(child: &mut Child, mut from: R) -> (Str
             Err(RecvTimeoutError::Timeout) => {}
         }
         if let Some(why) = rest.is_too_long() {
-            gives_up(child, "it", &why, [&[], &[]]);
+            gives_up(child, &rest, "it", &why, [&[], &[]]);
         }
     }
 }
