@@ -1,0 +1,39 @@
+struct Point { x: u32, y: u32 }
+impl Eq for Point {
+    fn eq(self, o: Point) -> bool {
+        self.x == o.x && self.y == o.y
+    }
+}
+trait Told {
+    @folded ghost fn told(self, n: usize) -> bool
+}
+struct Two { k: u32 }
+impl Told for Two {
+    @folded ghost fn told(self, n: usize) -> bool {
+        let same = (Point { x: self.k, y: 1 }, n) == (Point { x: self.k, y: 1 }, n)
+        if n == 0 { true } else { !odd(self, n - 1) }
+    }
+}
+@folded ghost fn odd<T: Told>(t: T, n: usize) -> bool {
+    let same = Some(Point { x: 1, y: 2 }) == Some(Point { x: 1, y: 3 })
+    if n == 0 { false } else { t.told(n - 1) }
+}
+ghost fn after(ops: [u32], s: u32) -> u32 {
+    let same = (Point { x: s, y: 1 }, 1) == (Point { x: s, y: 1 }, 1)
+    if ops.len == 0 { s } else { ops[ops.len - 1] ^ after(ops[..ops.len - 1], s) }
+}
+ghost fn none(ops: [u32], s: u32)
+    requires ops.len == 0
+    ensures after(ops, s) == s
+{}
+ghost fn first(t: Two)
+    ensures t.told(0)
+{}
+fn main()
+    needs Out
+{
+    assert after([], 7) == 7 by none([], 7)
+    assert (Two { k: 3 }).told(0) by first(Two { k: 3 })
+    let (a, b) = (Point { x: 1, y: 2 }, Point { x: 1, y: 2 })
+    Out.println("{(a, 1) == (b, 1)} {[a, b] == [b, a]} {Some(a) == None}")
+}

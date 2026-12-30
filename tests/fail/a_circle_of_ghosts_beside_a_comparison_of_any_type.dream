@@ -1,0 +1,17 @@
+struct P { x: u32 }
+struct Q { k: u32 }
+trait Told { @folded ghost fn h(self, a: u32, b: u32) -> bool }
+impl Told for Q { @folded ghost fn h(self, a: u32, b: u32) -> bool { let same = alike(P { x: a }, P { x: b }); t(self, a, b) } }
+impl Eq for P { fn eq(self, o: P) -> bool { assert t(Q { k: 1 }, self.x, o.x) || (Q { k: 1 }).h(self.x, o.x) || self.x >= 0; self.x == o.x } }
+fn alike<T: Eq>(a: T, b: T) -> bool { a == b }
+@folded ghost fn t<X: Told>(x: X, a: u32, b: u32) -> bool { let same = alike(P { x: a }, P { x: b }); !x.h(a, b) }
+ghost fn one(q: Q, a: u32, b: u32)
+    ensures t(q, a, b) == !q.h(a, b)
+{}
+ghost fn two(q: Q, a: u32, b: u32)
+    ensures q.h(a, b) == t(q, a, b)
+{}
+ghost fn never(q: Q, a: u32, b: u32)
+    ensures false
+{ one(q, a, b); two(q, a, b) }
+fn main() { assert 1 == 2 by never(Q { k: 1 }, 1, 2) }

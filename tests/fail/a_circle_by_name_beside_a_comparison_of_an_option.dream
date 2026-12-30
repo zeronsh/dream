@@ -1,0 +1,14 @@
+struct P { x: u32 }
+impl Eq for P { fn eq(self, o: P) -> bool { assert t(self.x, o.x) || h(self.x, o.x) || self.x >= 0; self.x == o.x } }
+ghost fn t(a: u32, b: u32) -> bool { let same = Some(P { x: a }) == Some(P { x: b }); !h(a, b) }
+ghost fn h(a: u32, b: u32) -> bool { let same = Some(P { x: a }) == Some(P { x: b }); t(a, b) }
+ghost fn one(a: u32, b: u32)
+    ensures t(a, b) == !h(a, b)
+{}
+ghost fn two(a: u32, b: u32)
+    ensures h(a, b) == t(a, b)
+{}
+ghost fn never(a: u32, b: u32)
+    ensures false
+{ one(a, b); two(a, b) }
+fn main() { assert 1 == 2 by never(1, 2) }

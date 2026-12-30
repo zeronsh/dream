@@ -1,0 +1,31 @@
+error[E0705]: cannot prove that `h` terminates
+ --> tests/fail/a_circle_of_ghosts_beside_a_comparison_of_an_option.dream:4:36
+  |
+4 | impl Told for Q { @folded ghost fn h(self, a: u32, b: u32) -> bool { let same = Some(P { x: a }) == Some(P { x: b }); t(self, a, b) } }
+  |                                    ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0705]: cannot prove that `t` terminates
+ --> tests/fail/a_circle_of_ghosts_beside_a_comparison_of_an_option.dream:6:18
+  |
+6 | @folded ghost fn t<X: Told>(x: X, a: u32, b: u32) -> bool { let same = Some(P { x: a }) == Some(P { x: b }); !x.h(a, b) }
+  |                  ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_of_ghosts_beside_a_comparison_of_an_option.dream:8:13
+  |
+8 |     ensures t(q, a, b) == !q.h(a, b)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `t(q, a, b) == !q.h(a, b)`
+  = counterexample, as far as is known here: t(q, a, b) = false, !q.h(a, b) = true, a = 0, b = 0, q.h(a, b) = false
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_circle_of_ghosts_beside_a_comparison_of_an_option.dream:11:13
+   |
+11 |     ensures q.h(a, b) == t(q, a, b)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `q.h(a, b) == t(q, a, b)`
+   = counterexample, as far as is known here: q.h(a, b) = false, t(q, a, b) = true, a = 0, b = 0
+
+4 errors; `dream explain E0705` tells more

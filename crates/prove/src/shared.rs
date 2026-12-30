@@ -309,7 +309,7 @@ impl<'p> Shared<'p> {
         let Some(b) = self.p.body(d) else { return FnInfo { steady_in_all: others_are_steady, ..FnInfo::default() } };
         let mut reach = Reach::of(self, d);
         reach.visit(d);
-        let doing = reach.doing;
+        let (doing, comes_back) = (reach.doing, reach.comes_back());
         let shape = sig.needs.is_empty()
             && sig.generator.is_none()
             && !sig.ret.has(flags::OPAQUE)
@@ -317,12 +317,12 @@ impl<'p> Shared<'p> {
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
         let inline = deterministic && self.shows_what_is_made_early(d, b) && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
-        let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
+        let cost = if inline && !comes_back { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
         let steps = inline && sig.flavor != FnFlavor::Ghost && b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
-        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if steps { 0 } else if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs, steady_in_all: others_are_steady && deterministic }
+        FnInfo { deterministic, inline, steps, recursive: comes_back, heavy, folded, cost: if steps { 0 } else if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs, steady_in_all: others_are_steady && deterministic }
     }
     fn others_are_steady(&self, method: DefId) -> bool {
         let trait_ = self.p.defs[method].parent;
@@ -855,20 +855,57 @@ struct Reach<'a, 'p> {
     sh: &'a Shared<'p>,
     target: DefId,
     seen: BitSet,
+    met_by_implied: FxHashSet<DefId>,
+    is_implied: bool,
+    skips_a_way: bool,
     many: usize,
     recursive: bool,
     doing: Doing,
 }
 impl<'a, 'p> Reach<'a, 'p> {
+    fn comes_back(&self) -> bool {
+        self.recursive || self.skips_a_way && self.comes_back_by_calls()
+    }
+    #[cold]
+    fn comes_back_by_calls(&self) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut open = vec![self.target];
+        while let Some(d) = open.pop() {
+            if !seen.insert(d) {
+                continue;
+            }
+            let Some((own, _)) = self.sh.own.get(d.0 as usize) else { continue };
+            for next in &own.next {
+                match *next {
+                    Next::Goes(def) if def == self.target => return true,
+                    Next::Ends(def) if def == self.target => return true,
+                    Next::Goes(def) => open.push(def),
+                    Next::OneOf(method, args) => {
+                        let all = self.sh.may_run(method, args);
+                        if all.contains(&self.target) {
+                            return true;
+                        }
+                        open.extend(all.iter());
+                    }
+                    Next::Ends(_) | Next::Implied(_) => {}
+                }
+            }
+        }
+        false
+    }
     fn of(sh: &'a Shared<'p>, target: DefId) -> Reach<'a, 'p> {
-        Reach { sh, target, seen: BitSet::new(sh.p.defs.len()), many: 0, recursive: false, doing: Doing::default() }
+        Reach { sh, target, seen: BitSet::new(sh.p.defs.len()), met_by_implied: FxHashSet::default(), is_implied: false, skips_a_way: false, many: 0, recursive: false, doing: Doing::default() }
     }
     fn has_given_up(&self) -> bool {
         self.many > MOST_LOOKED_INTO && self.recursive && self.doing.unsteady && self.doing.varies && self.doing.stirs
     }
     fn visit(&mut self, d: DefId) {
         if !self.seen.insert(d.0 as usize) {
+            self.skips_a_way |= !self.is_implied && self.met_by_implied.contains(&d);
             return;
+        }
+        if self.is_implied {
+            self.met_by_implied.insert(d);
         }
         self.many += 1;
         if [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
@@ -911,6 +948,7 @@ impl<'a, 'p> Reach<'a, 'p> {
                 }
                 Next::Implied(callee) => {
                     let recursive = self.recursive;
+                    let is_implied = std::mem::replace(&mut self.is_implied, true);
                     let acts = self.doing.acts;
                     let all = sh.run_by(callee);
                     for def in all.iter() {
@@ -923,6 +961,7 @@ impl<'a, 'p> Reach<'a, 'p> {
                         (self.doing.acts, self.doing.varies) = (false, true);
                     }
                     self.recursive = recursive;
+                    self.is_implied = is_implied;
                 }
                 Next::Ends(def) => self.recursive |= def == self.target,
                 Next::OneOf(method, args) => {

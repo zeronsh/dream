@@ -1,0 +1,31 @@
+error[E0705]: cannot prove that `t` terminates
+ --> tests/fail/a_circle_by_name_beside_a_comparison_of_any_type.dream:4:10
+  |
+4 | ghost fn t(a: u32, b: u32) -> bool { let same = alike(P { x: a }, P { x: b }); !h(a, b) }
+  |          ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0705]: cannot prove that `h` terminates
+ --> tests/fail/a_circle_by_name_beside_a_comparison_of_any_type.dream:5:10
+  |
+5 | ghost fn h(a: u32, b: u32) -> bool { let same = alike(P { x: a }, P { x: b }); t(a, b) }
+  |          ^
+  = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_circle_by_name_beside_a_comparison_of_any_type.dream:7:13
+  |
+7 |     ensures t(a, b) == !h(a, b)
+  |             ^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `t(a, b) == !h(a, b)`
+  = counterexample, as far as is known here: t(a, b) = false, !h(a, b) = true, a = 0, b = 0, h(a, b) = false
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_circle_by_name_beside_a_comparison_of_any_type.dream:10:13
+   |
+10 |     ensures h(a, b) == t(a, b)
+   |             ^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `h(a, b) == t(a, b)`
+   = counterexample, as far as is known here: h(a, b) = false, t(a, b) = true, a = 0, b = 0
+
+4 errors; `dream explain E0705` tells more
