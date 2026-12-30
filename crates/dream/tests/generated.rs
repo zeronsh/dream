@@ -400,6 +400,12 @@ fn what_a_task_shows_is_there_when_it_is_read() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_an_iterator_takes_with_a_callback_is_given_back_once() {
+    part_of_a_table("iterators_that_take_callbacks", 601);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_that_leaves_its_function_keeps_nothing_that_ends() {
     part_of_a_table("callbacks_that_leave", 3);
 }

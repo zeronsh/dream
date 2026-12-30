@@ -251,6 +251,7 @@ impl Outlive<'_, '_> {
             ExprKind::Call { callee, args, .. } if matches!(self.b.exprs[e].ty.kind(), TyKind::Opaque(..)) => {
                 for (i, a) in self.b.args[args].iter().enumerate() {
                     if let ExprKind::Closure(c) = self.b.exprs[a.value].kind
+                        && a.mode == Mode::Read
                         && may_run_later(self.p, self.flows, callee, i) == Later::InTheResult
                     {
                         over.insert(c.0 as usize);

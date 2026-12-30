@@ -1,0 +1,90 @@
+use std.alloc.Heap
+
+struct Named { name: String, all: Vec<u64> }
+
+@noinline
+fn made(n: u64) -> Vec<u64>
+    needs Alloc
+{
+    [n, n + 1, n + 2]
+}
+
+@noinline
+fn way(move body: fn(usize) -> u64) -> Iter<u64> { for i in 0..3usize { yield body(i) } }
+
+@noinline
+fn open<F: move fn(usize) -> u64>(move body: F, move more: Vec<u64>) -> Iter<u64> {
+    for i in 0..3usize { yield body(i) + more[i] }
+}
+
+@noinline
+fn beside(move body: fn(usize) -> u64, other: fn(u64) -> u64) -> Iter<u64> {
+    for i in 0..3usize { yield other(body(i)) }
+}
+
+@noinline
+fn lists<U>(move body: fn(usize) -> U) -> Iter<U> { for i in 0..3usize { yield body(i) } }
+
+fn is_whole(n: u64) -> bool
+    needs Alloc
+{
+    let (a, b, c) = (made(n), made(n + 10), made(n + 20))
+    a[0] == n && a[2] == n + 2 && b[0] == n + 10 && c[2] == n + 22
+}
+
+fn to_its_end_begun_never_begun() -> bool
+    needs Alloc
+{
+    let (p, q, r) = (made(1), made(4), made(7))
+    var sum = 0u64
+    for x in way(move |i| p[i]) { sum += x }
+    var k = way(move |i| q[i])
+    sum += k.next() else { 0 }
+    let never = way(move |i| r[i])
+    is_whole(3) && sum == 10
+}
+
+fn of_an_open_type_beside_a_list_and_a_lent_callback() -> bool
+    needs Alloc
+{
+    let (p, q) = (made(1), Named { name: "a text".to_string(), all: made(4) })
+    var k = open(move |i| p[i], made(10))
+    var l = beside(move |i| q.all[i] + q.name.len as u64, |x| x * 2)
+    let sum = (k.next() else { 0 }) + (l.next() else { 0 })
+    is_whole(3) && sum == 31
+}
+
+fn by_a_name_mapped_summed_in_turns() -> bool
+    needs Alloc
+{
+    let (p, q, r) = (made(1), made(4), made(7))
+    let f = move |i: usize| p[i]
+    var sum = way(move f).sum()
+    let k = way(move |i| q[i])
+    for x in k.map(|x| x + 1) { sum += x }
+    for n in 0..3u64 {
+        let own = made(n)
+        for x in way(move |i| own[i]) { if x == 2 { break } else { sum += x } }
+    }
+    is_whole(3) && sum == 6 + 18 + 1 + 1 && r.len == 3
+}
+
+fn each_gives_a_list_of_its_own() -> bool
+    needs Alloc
+{
+    let p = made(5)
+    var k = lists(move |_| p.clone())
+    let a = k.next() else { panic("none") }
+    let b = k.next() else { panic("none") }
+    is_whole(3) && a[0] == 5 && b[2] == 7
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{to_its_end_begun_never_begun()}")
+    Out.println("{of_an_open_type_beside_a_list_and_a_lent_callback()}")
+    Out.println("{by_a_name_mapped_summed_in_turns()}")
+    Out.println("{each_gives_a_list_of_its_own()}")
+}
