@@ -256,7 +256,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn may_gain_by_masks(_: &Function, _: &Cpu) -> bool {
         false
     }
-    fn held(_: u8) -> u8 {
+    fn held(_: Class, _: u8) -> u8 {
         64
     }
     fn withheld(_: u8) -> RegSet {

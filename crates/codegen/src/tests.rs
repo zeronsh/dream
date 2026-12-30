@@ -23,6 +23,7 @@ thread_local! {
     static MOVES: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static REGISTERS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static WAYS_OUT: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    static LOST_HALVES: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static LEFT_OUT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
@@ -91,6 +92,15 @@ pub fn wrong_moves_are_found(steps: &[Step], mut is_found: impl FnMut(&[Step]) -
         }
         for wrong in [fewer, other].iter().filter(|s| effect(s) != effect(steps)) {
             count(&MOVES, is_found(wrong));
+        }
+    }
+}
+pub fn a_half_that_a_swap_loses_is_found(steps: &[Step], held: impl Fn(&Step) -> u8, mut is_found: impl FnMut(Act) -> bool) {
+    for s in steps.iter().filter(|s| s.swap && s.class != Class::Gpr && steps.iter().all(|x| x.dst == s.dst || !x.swap || x.src != s.dst)) {
+        let Loc::Reg(r) = s.dst else { continue };
+        if steps.iter().filter(|x| x.dst == s.dst).count() == 1 {
+            let half = Do::Move { to: Spot::Reg(r.0), from: Spot::Reg(r.0), bytes: held(s) / 2 };
+            count(&LOST_HALVES, is_found(Act { at: 0, len: 0, does: vec![half], wide: vec![], goes: Goes::On }));
         }
     }
 }
@@ -173,6 +183,31 @@ fn wrong_ones_are_found(target: Target, name: &str) {
         assert!(found > 1000 && missed == 0, "{name}: {found} wrong {what} found, {missed} missed");
     }
     assert!(refused > 1000 && taken > 100, "{name}: {refused} refused, {taken} taken");
+}
+
+fn turned_in_a_loop(ty: &str, count: usize) -> Module {
+    let all = |of: &dyn Fn(usize) -> String| (0..count).map(of).collect::<String>();
+    let loads = all(&|k| format!(" v{} = load.{ty} v0 + {}\n", k + 4, 16 * k));
+    let first = all(&|k| format!(", v{}", k + 4));
+    let params = all(&|k| format!(", v{}: {ty}", k + 50));
+    let turned = all(&|k| format!(", v{}", (k ^ 1) + 50));
+    let stores = all(&|k| format!(" store v{}, v0 + {}\n", k + 50, 16 * k));
+    let text = format!("func @f(v0: ptr, v1: i64) export {{\nb0:\n v2 = iconst.i64 0\n v3 = iconst.i64 1\n{loads} jump b1(v2{first})\nb1(v90: i64{params}):\n v91 = add v90, v3\n v92 = cmp.ne v91, v1\n br v92, b1(v91{turned}), b2\nb2:\n{stores} ret\n}}\n");
+    dream_ir::parse::parse_module(&text).unwrap()
+}
+
+#[test]
+fn a_swap_that_loses_half_of_a_register_is_found() {
+    for (target, name) in PLACES {
+        LOST_HALVES.set([0; 2]);
+        for (ty, count) in ["f64", "f32x4"].into_iter().flat_map(|ty| (7..=16).map(move |n| (ty, 2 * n))) {
+            let m = turned_in_a_loop(ty, count);
+            let id = m.find("f").unwrap();
+            compile(&m, id, m.bodies[id].as_ref().unwrap(), &Ctx { cpu: Cpu::named(name).unwrap(), target, check: true, ..Ctx::default() });
+        }
+        let [missed, found] = LOST_HALVES.get();
+        assert!(found > 0 && missed == 0, "{name}: {found} lost halves found, {missed} missed");
+    }
 }
 
 #[test]

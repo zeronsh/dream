@@ -111,7 +111,7 @@ fn native_programs() {
 #[test]
 fn right_programs_that_once_were_called_wrong() {
     draws_the_same_everywhere();
-    for (campaign, optimize) in [(Campaign::new(3617, 1), false), (Campaign::new(7410570, 1), true), (Campaign::native(7414485, 1), false), (Campaign::native(7610203, 1), false), (Campaign::new(7620155, 1), true)] {
+    for (campaign, optimize) in [(Campaign::new(3617, 1), false), (Campaign::new(7410570, 1), true), (Campaign::native(7414485, 1), false), (Campaign::native(7610203, 1), false), (Campaign::new(7620155, 1), true), (Campaign::corners(412303002, 1), false), (Campaign::corners(412303218, 1), false), (Campaign::corners(412304802, 1), false), (Campaign::corners(412305374, 1), false), (Campaign::corners(412305688, 1), false)] {
         let mut m = campaign.case(campaign.first).module;
         if optimize {
             _ = dream_opt::optimize(&mut m, &common::options());

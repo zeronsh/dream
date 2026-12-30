@@ -243,7 +243,7 @@ where
     for k in (ins.ndefs as usize..ins.n()).filter(|k| !is_target(*k)) {
         let Loc::Reg(r) = locs[k] else { return Err(format!("operand {k} is in no register")) };
         let class = f.class(ops[k].v);
-        let bytes = if class == Class::Gpr { WHOLE } else { f.vregs[ops[k].v].bytes.min(M::held(f.way)) };
+        let bytes = if class == Class::Gpr { WHOLE } else { f.vregs[ops[k].v].bytes.min(M::held(class, f.way)) };
         let is_own = ins.op.is_tail_call() && (r == M::CTX && f.ctx == Some(ops[k].v) || f.arrivals.contains(&(ops[k].v, r))) && matches!(is.first(r.0), First(from) if matches!(from[..], [Place::Cell(_)]));
         if !is_own && !as_before(r, bytes) {
             return Err(format!("{} no longer holds operand {k}", M::name(r)));
@@ -309,10 +309,11 @@ where
     Emitter<'a, M>: Emit<M>,
 {
     let mut seen = e.seen.take().unwrap();
-    let agreed = agrees(e, &mut seen, steps, flags_stay);
+    let agreed = agrees(e, &mut seen, steps, flags_stay, None);
     #[cfg(test)]
     if agreed.is_ok() {
-        crate::tests::wrong_moves_are_found(steps, |steps| agrees(e, &mut seen, steps, flags_stay).is_err());
+        crate::tests::wrong_moves_are_found(steps, |steps| agrees(e, &mut seen, steps, flags_stay, None).is_err());
+        crate::tests::a_half_that_a_swap_loses_is_found(steps, |s| s.bytes.min(M::held(s.class, e.f.way)), |act| agrees(e, &mut seen, steps, flags_stay, Some(act)).is_err());
     }
     e.seen = Some(seen);
     if let Err((why, bytes)) = agreed {
@@ -321,7 +322,7 @@ where
     }
 }
 
-fn agrees<'a, M: Machine>(e: &Emitter<'a, M>, seen: &mut Seen, steps: &[Step], flags_stay: bool) -> Result<(), (String, Vec<u8>)>
+fn agrees<'a, M: Machine>(e: &Emitter<'a, M>, seen: &mut Seen, steps: &[Step], flags_stay: bool, more: Option<Act>) -> Result<(), (String, Vec<u8>)>
 where
     Emitter<'a, M>: Emit<M>,
 {
@@ -335,6 +336,7 @@ where
             world.act(&act).map_err(|why| of(format!("{:#x} {why}", act.at)))?;
         }
     }
+    more.map_or(Ok(()), |act| is.act(&act)).map_err(of)?;
     let mut needed: BTreeMap<Place, (u8, Option<u32>)> = BTreeMap::new();
     for s in steps {
         let place = |l: Loc, k: u8| match l {
@@ -342,7 +344,7 @@ where
             Loc::Spill(_) | Loc::In(_) => Some(Place::Cell(e.stack_offset(l) + WORD * k as i64)),
             _ => None,
         };
-        let bytes = if s.class == Class::Gpr { WHOLE } else { s.bytes.min(M::held(e.f.way)) };
+        let bytes = if s.class == Class::Gpr { WHOLE } else { s.bytes.min(M::held(s.class, e.f.way)) };
         let moved = |from: Loc, to: Loc| -> Vec<(Place, Word, (u8, Option<u32>))> {
             let known = if let Loc::Remat(k) = from { Some(k) } else { None };
             words(bytes).map(|(k, n)| (place(to, k).unwrap(), place(from, k).map_or((New, WHOLE), |p| wanted.get(p)), (n, known.map(|r| r << 3 | k as u32)))).collect()

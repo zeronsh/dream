@@ -128,6 +128,11 @@ impl Filled {
         let slots = &mut self.slots;
         let mut touches: Vec<Vec<Touch>> = f.blocks.iter().map(|_| vec![]).collect();
         let mut at: Vec<Option<At>> = vec![None; f.values.len()];
+        let mut is_used = vec![false; f.values.len()];
+        for &b in &cfg.rpo {
+            f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| is_used[v.0 as usize] = true));
+            f.term_operands(&f.blocks[b].term, |v| is_used[v.0 as usize] = true);
+        }
         for &b in &cfg.rpo {
             for i in &f.blocks[b].insts {
                 let node = &f.insts[*i];
@@ -153,7 +158,7 @@ impl Filled {
                             None => None,
                         }
                     }
-                    Inst::Load(_, _, _, m) if m.has(Mem::AHEAD) => {}
+                    Inst::Load(_, _, _, m) if m.has(Mem::AHEAD) || !m.has(Mem::VOLATILE) && !is_used[node.first.0 as usize] => {}
                     Inst::Load(ty, p, off, _) => touch(p, off as i64, Some(ty.bytes() as i64), How::Read),
                     Inst::Store(v, p, off, _) => {
                         touch(p, off as i64, Some(f.ty(v).bytes() as i64), How::Write);

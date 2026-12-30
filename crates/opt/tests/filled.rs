@@ -22,6 +22,7 @@ fn what_nobody_reads_or_others_may_write_may_go() {
     for after in [
         " store v0, v2 + 0 align 4\n ret v3",
         " store v0, v2 + 0 align 4\n v4 = load.i64 v2 + 0 align 4 ahead\n ret v4",
+        " store v0, v2 + 0 align 4\n v4 = load.i64 v2 + 0 align 4\n ret v3",
         " memcopy v2, v1, v3 align 4\n v4 = load.i64 v2 + 0 align 4\n ret v4",
         " store v2, v1 + 0 align 4\n v4 = load.i64 v2 + 0 align 4\n ret v4",
         " v4 = addr v2 + v3 * 1 + 0\n store v0, v4 + 0 align 4\n v5 = load.i64 v2 + 0 align 4\n ret v5",

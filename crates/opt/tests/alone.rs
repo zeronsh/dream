@@ -192,6 +192,15 @@ fn what_programs_seldom_have_is_made_on_purpose() {
 }
 
 #[test]
+fn a_load_that_nobody_uses_may_lose_its_store() {
+    let check = Check { asked: Some(BTreeSet::from(["loops-early".to_owned()])), counts: Mutex::default(), tidy: ["promote", "simplify", "clean-cfg"].map(|n| pass_named(n).unwrap()).to_vec() };
+    for seed in [412300007, 412300095] {
+        let wrong = Campaign { reduce: false, ..Campaign::of(Source::Tangles, seed, 1) }.run_by_seed(&|seed, c| check.every_way(Source::Tangles, seed, c));
+        assert!(wrong.is_empty(), "{}", wrong[0]);
+    }
+}
+
+#[test]
 fn a_file_of_the_optimizer_says_which_passes_it_changes() {
     let of = |file: &str| passes_of(file).map(|p| p.into_iter().collect::<Vec<_>>());
     assert_eq!(of("crates/opt/src/skips.rs"), Some(vec!["skip-loops".into()]));

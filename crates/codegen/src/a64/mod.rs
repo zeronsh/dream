@@ -192,7 +192,7 @@ impl Machine for A64 {
     const MASK_REGS: RegSet = RegSet(0);
     const MASK_TEMP: RegSet = RegSet(0);
     const THREAD: RegSet = RegSet(1 << abi::THREAD.0);
-    fn held(_: u8) -> u8 {
+    fn held(_: Class, _: u8) -> u8 {
         16
     }
     const TEMPS: RegSet = RegSet(1 << 16 | 1 << FAR.0);

@@ -571,10 +571,12 @@ impl Waiting {
 }
 fn may_leave_a_slot(m: &Module, id: FuncId, code: &Code) -> bool {
     let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return code.slots.iter().any(|s| s.is_some()) };
-    let is_known = |v: Value| f.as_iconst(v).is_some();
-    let leaves = |p: Value, off: i32, bytes: u32| in_a_slot(f, p, off as i64).is_some_and(|(s, at)| at < 0 || at + bytes as i64 > f.slots.raw[s as usize].size as i64);
+    let past = |p: Value, off: i64, bytes: i64| in_a_slot(f, p, off).is_some_and(|(s, at)| at < 0 || at.saturating_add(bytes) > f.slots.raw[s as usize].size as i64);
+    let leaves = |p: Value, off: i32, bytes: u32| past(p, off as i64, bytes as i64);
+    let may_be_past = |n: Value, places: &[Value]| f.as_iconst(n).is_none_or(|n| n < 0 || places.iter().any(|p| past(*p, 0, n)));
     let does = |i: &Inst| match *i {
-        Inst::MemCopy(_, _, n, _) | Inst::MemMove(_, _, n, _) | Inst::MemSet(_, _, n, _) | Inst::MemEq(_, _, n) | Inst::MemCmp(_, _, n) => !is_known(n),
+        Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) | Inst::MemEq(p, q, n) | Inst::MemCmp(p, q, n) => may_be_past(n, &[p, q]),
+        Inst::MemSet(p, _, n, _) => may_be_past(n, &[p]),
         Inst::MaskLoad(ty, _, p, off, _) => leaves(p, off, ty.bytes()),
         Inst::MaskStore(_, v, p, off, _) => leaves(p, off, f.ty(v).bytes()),
         Inst::Load(ty, p, off, _) => leaves(p, off, ty.bytes()),
@@ -1063,6 +1065,9 @@ impl<'a, A: Arch> One<'a, A> {
         let first = at.div_euclid(GRANULE) * GRANULE;
         let mut k = first;
         let mut either = vec![];
+        let is_a_frame = b == CALLERS || matches!(s.regs[A::STACK as usize], Frame(c, _) if c == b);
+        let is_put_away = |r: u8| !(A::lost(self.w.m.decls[self.id].sig.conv) >> r & 1 != 0 || self.is_given(r));
+        let is_whole_and_kept = bytes == 8 && (matches!(h, Caller(r) if is_put_away(r)) || b != CALLERS && matches!(h, Frame(CALLERS, _)));
         while k < at + bytes as i64 {
             let whole = k >= at && k + GRANULE <= at + bytes as i64;
             if !whole && !self.is_open(b, k.max(at)) && matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) {
@@ -1070,7 +1075,7 @@ impl<'a, A: Arch> One<'a, A> {
             }
             let part = match h {
                 _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
-                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => {
+                _ if self.strays(s) && is_a_frame && !self.is_in_a_slot(k) && !is_whole_and_kept && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => {
                     either.push((k, s.part((b, k))));
                     match s.cells.get((b, k)).unwrap() {
                         Caller(r) if r != RETURN && !A::is_vector(r) => PerhapsCaller(r),

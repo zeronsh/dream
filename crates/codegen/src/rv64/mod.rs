@@ -14,7 +14,7 @@ use crate::Ctx;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
-use crate::mir::{CLASSES, MFunc, Opnd, Remat, VReg};
+use crate::mir::{CLASSES, Class, MFunc, Opnd, Remat, VReg};
 pub use crate::words::Code;
 use crate::words::layout;
 use dream_cpu::{Cost, Cpu, Feature};
@@ -181,8 +181,8 @@ impl Machine for Rv64 {
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
         expand::expand(f, cpu, way)
     }
-    fn held(way: u8) -> u8 {
-        abi::VECTOR as u8 * way.max(1)
+    fn held(class: Class, way: u8) -> u8 {
+        if class == Class::Vec { 8 } else { abi::VECTOR as u8 * way.max(1) }
     }
     fn withheld(way: u8) -> RegSet {
         lanes::withheld(way)

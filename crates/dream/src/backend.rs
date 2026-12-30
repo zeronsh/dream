@@ -280,6 +280,37 @@ mod tests {
     }
 
     #[test]
+    fn a_length_that_fits_nowhere_is_no_mistake_of_the_code() {
+        for (length, is_followed) in [("16", true), ("9223372036854775807", false), ("-1", false)] {
+            let text = format!("func @top() -> i64 export {{\n  slot s0 16 align 16\nb0:\n  v0 = slotaddr s0+0\n  v1 = iconst.i64 {length}\n  v2 = iconst.i8 -1\n  memset v0, v2, v1 align 8\n  v3 = load.i64 v0 + 8 align 8\n  ret v3\n}}\n");
+            let module = dream_ir::parse::parse_module(&text).unwrap();
+            for target in [Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX] {
+                let cpu = target.baseline_name();
+                for engine in [Engine::Fast, Engine::Optimizing] {
+                    let code = compile(&module, target, engine, cpu, false, None).unwrap();
+                    assert_eq!(follow(&module, target, engine, cpu.get(), &code), Ok(()), "{length} on {target:?}");
+                    let vectors = dream_follow::Vectors::passed_by(target, cpu.get(), engine != Engine::Optimizing);
+                    let told = dream_follow::program(&module, &code, target, vectors, true);
+                    assert!(!is_followed || told.not.is_empty(), "{length} on {target:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_store_of_lanes_past_a_place_that_is_aligned_is_no_mistake_of_the_code() {
+        for (align, lanes) in [(8, 4), (32, 4), (8, 8), (32, 8)] {
+            let text = format!("func @top(v0: ptr, v1: b1) win64 -> i32 export {{\n  slot s0 16 align {align}\nb0:\n  v2 = slotaddr s0+0\n  v3 = sext.i32 v1\n  v4 = splat.i32x{lanes} v3\n  v5 = load.i32x{lanes} v0 + 0 align 1\n  maskstore v5, v4, v2 + 0 align 4\n  v6 = iconst.i32 0\n  ret v6\n}}\n");
+            let module = dream_ir::parse::parse_module(&text).unwrap();
+            for engine in [Engine::Fast, Engine::Optimizing] {
+                let cpu = Target::X64_LINUX.baseline_name();
+                let code = compile(&module, Target::X64_LINUX, engine, cpu, false, None).unwrap();
+                assert_eq!(follow(&module, Target::X64_LINUX, engine, cpu.get(), &code), Ok(()), "{lanes} lanes, a place aligned to {align}");
+            }
+        }
+    }
+
+    #[test]
     fn code_that_destroys_what_its_caller_still_needs_is_told() {
         let module = dream_ir::parse::parse_module("func @top(v0: i64) -> i64 export {\nb0:\n  v1 = call @twice(v0)\n  v2 = add v1, v0\n  ret v2\n}\nfunc @twice(v0: i64) -> i64 noinline {\nb0:\n  v1 = mul v0, v0\n  v2 = xor v1, v0\n  v3 = mul v2, v1\n  ret v3\n}\n").unwrap();
         let (target, cpu) = (Target::X64_LINUX, Target::X64_LINUX.baseline_name());
