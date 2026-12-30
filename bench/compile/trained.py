@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ os.environ.setdefault("DREAM_VERIFY", "0")
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "target" / "trained"
 TRIED = ["bytecode_vm", "crc_table", "flexbox", "lexer", "lz4", "numeric", "path_tracer", "sat", "sorted_search", "spreadsheet"]
+KNOWN = 0.6
 
 
 def rustc(*args):
@@ -103,7 +105,7 @@ def of_small_builds(compiler, profiles):
 
 
 def executed(profile):
-    text = subprocess.run([profdata(), "show", "--all-functions", profile], check=True, capture_output=True, text=True).stdout
+    text = subprocess.run([profdata(), "show", "--all-functions", "--counts", profile], check=True, capture_output=True, text=True).stdout
     return {name.split(";")[-1] for name in re.findall(r"^  (\S+):\n(?:    .*\n)*?    Block counts: \[.*[1-9].*\]$", text, re.M)}
 
 
@@ -111,12 +113,42 @@ def places(small, everything):
     seen = {}
     for k, where in enumerate(small):
         subprocess.run([profdata(), "merge", "-o", TARGET / f"small{k}.profdata", where], check=True)
-        for name in executed(TARGET / f"small{k}.profdata"):
+        found = executed(TARGET / f"small{k}.profdata")
+        if len(found) < (1000 if k == 0 else 1):
+            sys.exit(f"the profile of small build {k} names {len(found)} functions that ran: the order of the compiler's functions would be lost")
+        for name in found:
             seen[name] = seen.get(name, 0) + 1
     often = sorted(seen, key=lambda name: (-seen[name], name))
+    names = [*often, *sorted(executed(everything) - seen.keys())]
     order = TARGET / "order.txt"
-    order.write_text("".join(f"{name}\n" for name in [*often, *sorted(executed(everything) - seen.keys())]))
-    return [f"-Clink-arg=-Wl,--symbol-ordering-file={order}", "-Clink-arg=-Wl,--no-warn-symbol-ordering"]
+    order.write_text("".join(f"{name}\n" for name in names))
+    return names, [f"-Clink-arg=-Wl,--symbol-ordering-file={order}", "-Clink-arg=-Wl,--no-warn-symbol-ordering"]
+
+
+def functions(compiler):
+    file = Path(compiler).read_bytes()
+    table, size, count = struct.unpack_from("<Q", file, 40)[0], *struct.unpack_from("<HH", file, 58)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", file, table + size * k) for k in range(count)]
+    found = {}
+    for kind, at, length, link in ((s[1], s[4], s[5], s[6]) for s in sections):
+        if kind == 2:
+            texts = sections[link][4]
+            for name, info, _, _, address, _ in struct.iter_unpack("<IBBHQQ", file[at:at + length]):
+                if info & 15 == 2 and address:
+                    start = texts + name
+                    found[file[start:file.index(b"\0", start)].decode()] = address
+    return found
+
+
+def held(compiler, names):
+    found = functions(compiler)
+    known = [found[name] for name in names if name in found]
+    if len(known) < len(names) * KNOWN:
+        sys.exit(f"the finished compiler has {len(known)} of the {len(names)} functions in the order: they are named otherwise there")
+    first = list(dict.fromkeys(known))[:1000]
+    if first != sorted(set(found.values()))[:len(first)]:
+        sys.exit(f"the first {len(first)} functions of the order are not the first ones of the finished compiler")
+    print(f"order: {len(known)} of {len(names)} functions, the first {len(first)} lie at the start of the code", file=sys.stderr)
 
 
 def tried(compiler):
@@ -202,10 +234,13 @@ def main():
     shutil.rmtree(TARGET / "small", ignore_errors=True)
     small = of_small_builds(measuring, TARGET / "small")
     everything = merged(profiles, *small)
-    order = places(small, everything) if host == "x86_64-unknown-linux-gnu" else []
+    names, order = places(small, everything) if host == "x86_64-unknown-linux-gnu" else ([], [])
     compiler = build(host, TARGET, f"-Cprofile-use={everything}", *order)
+    if names:
+        held(compiler, names)
     tried(compiler)
     print(compiler)
 
 
-main()
+if __name__ == "__main__":
+    main()
