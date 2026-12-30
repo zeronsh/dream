@@ -602,10 +602,13 @@ impl Quick {
         self.failed[slot] = (key, self.context, depth);
         self.fuel -= 1;
         if let Some(i) = (0..l.len()).find(|&i| ar.op(l.t[i]) == Op::Ite) {
-            return self.structural(ar, l, l.t[i], l.c[i], depth);
+            return self.by_what_is_known(ar, l, i..i + 1, shape, depth) || self.structural(ar, l, l.t[i], l.c[i], depth);
         }
+        self.by_what_is_known(ar, l, 0..l.len(), shape, depth) || (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
+    }
+    fn by_what_is_known(&mut self, ar: &mut Arena, l: &Form, of: std::ops::Range<usize>, shape: u64, depth: u32) -> bool {
         let mut r = Form::konst(0);
-        for i in 0..l.len() {
+        for i in of {
             let (t, c) = (l.t[i], l.c[i]);
             let mut p = self.info.get(t.0 as usize).map_or(NONE, |x| x.head);
             let mut tried = 0;
@@ -646,7 +649,7 @@ impl Quick {
                 }
             }
         }
-        (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
+        false
     }
     fn rest_of(&self, ar: &Arena, l: &Form, i: usize, shape: u64) -> Rest {
         let small = (l.k.unsigned_abs() < SMALL.unsigned_abs()).then_some(l.k);

@@ -1,0 +1,29 @@
+error[E0705]: cannot prove that this `decreases` on every iteration
+  --> tests/fail/an_example_that_no_loop_reaches.dream:20:19
+   |
+20 |         decreases (word.len - i) * 2 + if is_parted { 1 } else { 0 }
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `2 * i + (if is_parted { 1 } else { 0 }) < (if is_parted { 1 } else { 0 }) + 2 * i`
+   = counterexample, as far as is known here: n = 1, i = 0, is_parted = true, before = 7, is_parted before = false, i before = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/an_example_that_no_loop_reaches.dream:39:13
+   |
+39 |     ensures result >= n
+   |             ^^^^^^^^^^^
+40 | {
+   | - of the value returned here
+   = missing: `result >= n`
+   = no counterexample is known: a loop before this place never leaves the values that the proof search ended with, so it may be true: say in an `invariant` of that loop what stays true in it, for example `from <= i` with `let from = i` before it
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/an_example_that_no_loop_reaches.dream:51:13
+   |
+51 |     ensures result >= n
+   |             ^^^^^^^^^^^
+52 | {
+   | - of the value returned here
+   = missing: `result >= n`
+   = counterexample, as far as is known here: result = 0, n = 1
+
+3 errors; `dream explain E0705` tells more

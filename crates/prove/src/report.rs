@@ -5,7 +5,6 @@ use crate::exec::{Belief, Believed};
 use crate::locate::locate;
 use crate::ops::{Frame, Key, Lack, Need, Ops};
 use crate::smt::Model;
-use crate::world::World;
 use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
 use dream_thir::reads::Read;
@@ -390,7 +389,7 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
             };
             let d = Diag::error("E0713", body.exprs[at].span, what);
             let d = if let Lack::Requires(_, clause) = lack { d.label(clause, "required here") } else { d };
-            return in_general(o, d, f, scene).note("a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause");
+            return in_general(o, engine, ground, d, f, scene).note("a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause");
         }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
         Why::Handled { at, service, by } => {
@@ -422,7 +421,7 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
         {
             d = d.note(format!("of `{}`", if path.as_str().starts_with(['.', '[']) { format!("{whole}{path}") } else { path.to_string() }));
         }
-        return in_general(o, d, f, scene);
+        return in_general(o, engine, ground, d, f, scene);
     }
     if let Why::Requires { callee, call, .. } = f.obligation.why
         && let [only] = &missing[..]
@@ -462,8 +461,8 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
         if m.gave_up {
             d = d.note(GAVE_UP);
         }
-        if m.is_no_example {
-            d = d.note(NO_EXAMPLE);
+        if let Some(why) = m.no_example {
+            d = d.note(why);
         }
     }
     d
@@ -471,10 +470,9 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
 const LESS_AT_ONCE: &str = "split it into functions that change less at once, or let the `invariant` call a `@folded` `ghost fn` of another file, which is not opened here";
 const REST_NOT_SEEN: &str = "what comes after this place was not looked at";
 const LOOKED_AT_IN_ITS_PLACE: &str = "other programs can change or cut a file while this one looks at it in its place, so the safe way is to read out of it and to check the copy: `read_from`, `load` and `read_text` of `Mapped`, `read` and `change` of `Shared`; where it is certain that nobody changes or cuts the file as long as the view is used, say so before the call with `assume`, which is recorded in `dream.assume`";
-const NO_EXAMPLE: &str = "no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step";
 const GAVE_UP: &str = "the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step";
 
-fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) -> Diag {
+fn in_general<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, mut d: Diag, f: &Failure, scene: &Scene<'p>) -> Diag {
     let mut n = Shown::of(o, &scene.own);
     let goal = n.formula(f.part, true);
     if f.part == Arena::FALSE {
@@ -492,8 +490,8 @@ fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) 
                 }
             }
             let values = example(&n, m, &chosen);
-            if !World::new(&n.o.ar, m).allows(f.part, &[]) {
-                d = d.note(NO_EXAMPLE);
+            if let Some(why) = engine.why_no_example(n.o, ground, f.obligation.node, m, f.part, &[]) {
+                d = d.note(why);
             } else if !values.is_empty() {
                 d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
             }

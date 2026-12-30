@@ -774,3 +774,9 @@ fn what_a_trait_fills_is_seen_inside_of_what_holds_it() {
 fn a_trait_whose_objects_are_of_ever_larger_types_is_judged_in_time() {
     part_of_a_table("objects_that_grow", 1000);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_measure_with_an_if_is_proven_whatever_stands_beside_it() {
+    part_of_a_table("measures_with_an_if", 60);
+}

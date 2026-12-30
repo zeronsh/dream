@@ -9,6 +9,7 @@ use crate::recall::{Among, Recall, SPLIT, Use, WAYS, way};
 use crate::smt::{Limits, Model, Opened, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
 use crate::valid::Definition;
+use crate::world::World;
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::{ExprId, fact};
 use std::rc::Rc;
@@ -144,6 +145,9 @@ const MOST_SAID_AT_ONCE: usize = 4;
 const SOLVER_CHECKS: u32 = 48;
 const MORE_FOR_MASKS: u64 = 10;
 const MOST_CASES: u32 = 5;
+const NO_EXAMPLE: &str = "no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step";
+const NEVER_REACHED: &str = "no counterexample is known: a loop before this place never leaves the values that the proof search ended with, so it may be true: say in an `invariant` of that loop what stays true in it, for example `from <= i` with `let from = i` before it";
+const MOST_GUESSES_ASKED: u32 = 8;
 const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
 const LITTLE: usize = 120;
@@ -924,6 +928,43 @@ impl Engine {
             }
         }
         first
+    }
+    pub fn why_no_example(&mut self, o: &mut Ops, g: &mut Ground, node: u32, model: &Model, goal: T, facts: &[T]) -> Option<&'static str> {
+        if !World::new(&o.ar, model).allows(goal, facts) {
+            return Some(NO_EXAMPLE);
+        }
+        self.is_ruled_out(o, g, node, model).then_some(NEVER_REACHED)
+    }
+    fn is_ruled_out(&mut self, o: &mut Ops, g: &mut Ground, node: u32, model: &Model) -> bool {
+        let (mut at, mut left) = (node, MOST_GUESSES_ASKED);
+        while at != ROOT {
+            let (kind, before) = (g.tree.nodes[at as usize].kind, g.tree.nodes[at as usize].prev);
+            if let NodeKind::Head(l) = kind {
+                let l = l as usize;
+                for c in candidates(o, &g.tree, &g.loops, l).0 {
+                    if left == 0 {
+                        return false;
+                    }
+                    if World::new(&o.ar, model).truth(c) == Some(false) {
+                        left -= 1;
+                        if self.is_always_so(o, g, l, c) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            at = before;
+        }
+        false
+    }
+    fn is_always_so(&mut self, o: &mut Ops, g: &mut Ground, l: usize, claim: T) -> bool {
+        let Loop { before, heads, entry, backs, .. } = &g.loops[l];
+        let first = (*before, o.ar.replace(claim, &pairs(heads, entry)));
+        let turns: Vec<(u32, T)> = backs.iter().map(|(at, next)| (*at, o.ar.replace(claim, &pairs(heads, next)))).collect();
+        let turns = turns.into_iter().map(|(at, next)| (at, o.ar.implies(claim, next))).collect::<Vec<_>>();
+        [first].into_iter().chain(turns).all(|(at, goal)| {
+            self.goto(o, &g.tree, &mut g.loops, at) || self.quick.proves(&mut o.ar, goal) || matches!(self.prove(o, &g.tree, &g.loops, at, goal, Limits::SHORT), Verdict::Unsat)
+        })
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let Some((goal, others)) = facts.split_last() else { return self.search(o, facts, limits) };

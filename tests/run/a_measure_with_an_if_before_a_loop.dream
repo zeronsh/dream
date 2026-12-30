@@ -1,0 +1,64 @@
+struct Scalar { code: u32, len: usize }
+@inline
+fn read(text: [u8], at: usize) -> Scalar
+    requires at < text.len
+    ensures 1 <= result.len && result.len <= text.len - at
+{
+    let a = text[at] as u32
+    if a < 0x80 { return Scalar { code: a, len: 1 } }
+    let rest = text.len - at
+    if a < 0xe0 && a >= 0xc2 && rest >= 2 {
+        return Scalar { code: a, len: 2 }
+    }
+    Scalar { code: 0xfffd, len: 1 }
+}
+struct Row { len: usize = 0 }
+fn words(mut row: Row, word: [u8], n: usize) {
+    var i = 0usize
+    var (before, last, is_parted) = (0u32, 0u32, false)
+    while i < word.len
+        decreases (word.len - i) * 2 + if is_parted { 0 } else { 1 }
+    {
+        var first = read(word, i)
+        is_parted = !is_parted && n != 0 && before == 7
+        if is_parted { first.code = 0x25cc } else { i += first.len }
+        (before, last) = (last, first.code)
+        while i < word.len
+            decreases word.len - i
+        {
+            let next = read(word, i)
+            if last == 9 { break }
+            (before, last) = (last, next.code)
+            i += next.len
+        }
+        row.len = 0
+    }
+}
+fn without_a_row(word: [u8], n: usize) {
+    var i = 0usize
+    var (before, last, is_parted) = (0u32, 0u32, false)
+    while i < word.len
+        decreases (word.len - i) * 2 + if is_parted { 0 } else { 1 }
+    {
+        var first = read(word, i)
+        is_parted = !is_parted && n != 0 && before == 7
+        if is_parted { first.code = 0x25cc } else { i += first.len }
+        (before, last) = (last, first.code)
+        while i < word.len
+            decreases word.len - i
+        {
+            let next = read(word, i)
+            if last == 9 { break }
+            (before, last) = (last, next.code)
+            i += next.len
+        }
+    }
+}
+fn main()
+    needs Out
+{
+    var row = Row { len: 3 }
+    for n in 0..4 { words(mut row, [1, 7, 3, 0xc3, 0xa4, 9, 7, 7, 200, 5, 1, 1], n) }
+    without_a_row([7, 7, 7], 1)
+    Out.println("{row.len}")
+}
