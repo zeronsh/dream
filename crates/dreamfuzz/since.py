@@ -1,6 +1,7 @@
 import collections
 import concurrent.futures as cf
 import hashlib
+import itertools
 import os
 import pathlib
 import random
@@ -1075,7 +1076,7 @@ def spoiled_std(ref, folder):
 
 def main():
     if len(sys.argv) < 3 or not all("=" in a for a in sys.argv[1:3]):
-        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day; WITHOUT_CHANGES=1 ends when every program had its turn; PROGRAMS=FOLDER keeps the generated programs there, or takes those that lie there")
+        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day; WITHOUT_CHANGES=1 ends when every program had its turn; PROGRAMS=FOLDER keeps the generated programs there, or takes those that lie there; CASES_FROM=N or N-M begins with that case, and M is the first it leaves out")
     (tag, old), (ref, new) = ((t, str(pathlib.Path(c).resolve())) for t, c in (a.split("=", 1) for a in sys.argv[1:3]))
     seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
@@ -1112,14 +1113,20 @@ def main():
         print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators, {sum(map(is_later, seeds))} that {tag} did not have, each as it is and written otherwise; {of_today} of these {len(jobs)} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
         ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
         by_change, reached = collections.Counter(), [0]
+        begin, _, end = (os.environ.get("CASES_FROM") or "0").partition("-")
+        begin, end = int(begin), min(int(end or len(jobs)), len(jobs))
+        turns = itertools.count(begin)
         from_where, refused_now = collections.Counter(), collections.Counter()
         covered = collections.defaultdict(collections.Counter)
 
         def work(k):
             folder = home / str(k)
             judge = Judge(old, new, folder, spoiled)
-            n = k
-            while time.time() < ends and (small or n < len(jobs)):
+            while time.time() < ends:
+                with lock:
+                    n = next(turns)
+                if n >= end and (not small or end < len(jobs)):
+                    return
                 r = random.Random(f"{seed}/{n}")
                 is_older = n < len(jobs) and not os.environ.get("CHANGED_ONLY")
                 name, way = jobs[n] if is_older else (r.choice(small), None)
@@ -1170,8 +1177,6 @@ def main():
                             said = b"".join(x for x in found[3][1:] if isinstance(x, bytes)).decode(errors="replace")
                             (KEEP / f"{seed}_{n}.txt").write_text(f"{name}\n{', '.join(changes)}\n{found[0]} {'spoiled' if found[1] else ''}\nold: {found[2]}\nnew: {found[3][0]}\n{said}\n")
                             print(f"{kind}{f' {found[2][0]} -> {found[3][0]}' * (verdict == NEEDS_MORE)}\n    {kept} ({found[0]}; {name}; {', '.join(changes)})", flush=True)
-                n += JOBS
-            return n
 
         with cf.ThreadPoolExecutor(JOBS) as pool:
             list(pool.map(work, range(JOBS)))
@@ -1185,8 +1190,9 @@ def main():
         print("compared, by who made the program:", ", ".join(f"{n} of {covered[source].total()} {source}" for source, n in sorted(compared.items(), key=lambda x: -x[1]) if n))
         print("NOTHING COMPARED OF:", ", ".join(f"{source} ({covered[source].total()}, {covered[source].most_common(1)[0][0]})" for source, n in compared.items() if not n) or "none")
         left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith(SEARCH_FAILS)}
-        left["no time left"] = len(jobs) - reached[0]
-        print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
+        left["no time left"] = end - begin - reached[0]
+        left["left out by CASES_FROM"] = len(jobs) - end + begin
+        print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left'] + left['left out by CASES_FROM']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, min(of_today, end) - begin - reached[0])} of the {of_today} whose turn it was were not reached, and the next is {begin + reached[0]}")
         sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE", NEEDS_MORE, SEARCH_FAILS)) for k in kinds))
 
 
