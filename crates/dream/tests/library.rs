@@ -447,7 +447,7 @@ fn the_same_is_laid_out_whichever_image_is_there() {
 fn a_compiler_that_takes_the_place_of_another_makes_its_image_at_once() {
     let at = Installed::new("replaced");
     std::fs::write(at.image(), "of another compiler").unwrap();
-    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.new_image(), given_up()).unwrap();
     let wanted = at.builds("", false);
     assert!(std::fs::read(at.image()).unwrap() == b"of another compiler");
     assert!(Command::new("touch").arg(at.dir.join("bin/dream")).status().unwrap().success());
