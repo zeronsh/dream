@@ -72,7 +72,6 @@ pub struct Expanded {
     pub looked_up: FxHashSet<Symbol>,
     pub in_vain: FxHashSet<InVain>,
     pub named: FxHashSet<Symbol>,
-    pub has_waited: bool,
 }
 
 pub fn expand(asts: &mut [Sheet], sm: &mut SourceMap) -> Vec<Diag> {
@@ -219,65 +218,16 @@ fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&
     work.sort_by_key(|s| s.file);
 }
 
-type Roots = [Vec<(u32, ItemId)>];
-
-pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, roots: &Roots, settled: &[Option<Vec<(u32, ItemId)>>], pieces: &[usize]) -> Option<Expanded> {
+pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
     let first = known.0.files() + roots.len();
     let mut work: Vec<FileState> = first_states(asts, first);
     let mut out = Expanded { count: work.iter().map(|w| w.sites.len()).sum(), ..Expanded::default() };
-    for depth in 1..=2 {
-        if work.is_empty() {
-            return Some(out);
-        }
-        let all;
-        let roots = if depth == 1 {
-            roots
-        } else {
-            out.has_waited = true;
-            all = with_what_was_made(asts, first, settled, pieces);
-            &all
-        };
-        let results = one_round(asts, sm, known, roots, pieces, std::mem::take(&mut work), depth == 2)?;
-        for Outcome { made, mut state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, depth, &Options::default()) {
-            let is_open = !state.sites.is_empty() || state.unknown.iter().any(|u| u.diag.is_some());
-            if is_special || is_open || takes_from_afar {
-                return None;
-            }
-            if !made.is_empty() {
-                Arc::make_mut(&mut sm.made).extend(made);
-            }
-            out.diags.extend(diags);
-            if !state.waiting.is_empty() {
-                state.sites = std::mem::take(&mut state.waiting);
-                work.push(state);
-            }
-        }
+    if work.is_empty() {
+        return Some(out);
     }
-    work.is_empty().then_some(out)
-}
-
-fn with_what_was_made(asts: &[Sheet], first: usize, settled: &[Option<Vec<(u32, ItemId)>>], pieces: &[usize]) -> Vec<Vec<(u32, ItemId)>> {
-    let is_there = |(ast, item): &&(u32, ItemId)| (*ast as usize) < first || asts[*ast as usize].root.contains(item);
-    let in_file = |(i, units): (usize, &Option<Vec<(u32, ItemId)>>)| match units {
-        Some(units) => units.iter().filter(is_there).copied().collect(),
-        None => asts[first - settled.len() + i].root.iter().map(|item| ((first - settled.len() + i) as u32, *item)).collect(),
-    };
-    let mut all: Vec<Vec<(u32, ItemId)>> = settled.iter().enumerate().map(in_file).collect();
-    for (i, of) in pieces.iter().enumerate() {
-        let a = &asts[first + i];
-        let is_made = |item: &&ItemId| a.items[**item].tokens.end as usize > a.written;
-        all[*of].extend(a.root.iter().filter(is_made).map(|item| ((first + i) as u32, *item)));
-    }
-    all
-}
-
-fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, roots: &Roots, pieces: &[usize], mut work: Vec<FileState>, is_settled: bool) -> Option<Vec<apply::Prepared>> {
     let mut round = Round::default();
-    loop {
-        let mut world = World::of_pieces(asts, sm, &known.0, roots, pieces);
-        if is_settled {
-            world.settle(roots, pieces);
-        }
+    let results = loop {
+        let world = World::of_pieces(asts, sm, &known.0, roots, pieces);
         if round.files.is_empty() {
             work.iter_mut().for_each(|s| s.prepare(&world));
             work.retain(|s| !s.sites.is_empty());
@@ -286,7 +236,10 @@ fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, roots: &Roots, p
         let is_too_much = !round.run(&world, &Options::default());
         let wanted = world.wanted();
         if wanted.is_empty() {
-            return if is_too_much { None } else { Some(round.finish(&world)) };
+            if is_too_much {
+                return None;
+            }
+            break round.finish(&world);
         }
         for ((path, module), text) in wanted {
             if !sm.has_room_for(&text) {
@@ -294,7 +247,18 @@ fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, roots: &Roots, p
             }
             sm.add_text(path, module, text);
         }
+    };
+    for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, 1, &Options::default()) {
+        let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.diag.is_some());
+        if is_special || is_open || takes_from_afar {
+            return None;
+        }
+        if !made.is_empty() {
+            Arc::make_mut(&mut sm.made).extend(made);
+        }
+        out.diags.extend(diags);
     }
+    Some(out)
 }
 
 const BATCH: usize = 32;

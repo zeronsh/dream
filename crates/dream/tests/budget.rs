@@ -341,64 +341,6 @@ fn an_edit_costs_little_for_each_module_of_a_large_project() {
     assert!(!is_over, "an edit of one module costs more the more modules a project has\n{table}");
 }
 
-const COUNTED: &str = "use std.macros.{Item, Module, Tokens}\n\npub macro counted(args: Tokens, item: Item) -> Item {\n    var n = 0\n    for i in {asked} { if i.kind == Fn { n += i.params.len } }\n    item.add_item(quote { pub fn many(self) -> usize { $n } })\n}\n";
-const DOOR: &str = "pub struct Door { width: u32, height: u32 }\n\n{before}impl Door {\n    pub fn sign(self) -> str { \"good morning\" }{behind}\n}\n\npub fn beside(x: u32) -> str { if x > 9 { \"good night\" } else { \"\" } }\n";
-
-#[test]
-fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
-    let written_out = "\n\n    pub fn many(self) -> usize { 1 }";
-    let ways = [None, Some("[item]"), Some("Module.here().items()")];
-    let edits: [(&str, fn(&str, usize) -> String); 3] = [
-        ("a string in the impl", |text, n| text.replace("good morning", &format!("good morning {n}"))),
-        ("a string beside it", |text, n| text.replace("good night", &format!("good night {n}"))),
-        ("a new function beside it", |text, n| format!("{text}\nfn more{n}() -> u32 {{ {n} }}\n")),
-    ];
-    let cases: Vec<(usize, usize)> = (0..ways.len()).flat_map(|way| (0..edits.len()).map(move |edit| (way, edit))).collect();
-    let spent = par_map(cases.len(), 1, |i| {
-        let (asked, (what, edit)) = (ways[cases[i].0], edits[cases[i].1]);
-        let at = compiler().place().join(format!("asked-{i}"));
-        let _ = std::fs::remove_dir_all(&at);
-        std::fs::create_dir_all(at.join("store")).unwrap();
-        let door = match asked {
-            None => DOOR.replace("{before}", "").replace("{behind}", written_out),
-            Some(asked) => {
-                std::fs::write(at.join("counted.dream"), COUNTED.replace("{asked}", asked)).unwrap();
-                format!("use counted.counted\n\n{}", DOOR.replace("{before}", "@counted\n").replace("{behind}", ""))
-            }
-        };
-        let work = many_functions(300).replace("fn main(args: [str])", "pub fn all()").replace("args.len as u32", "1u32");
-        std::fs::write(at.join("work.dream"), work).unwrap();
-        let main = "use door.{Door, beside}\nuse work.all\n\nfn main()\n    needs Alloc, Out\n{\n    let door = Door { width: 1, height: 2 }\n    Out.println(\"{door.sign()} {door.many()} {beside(12)}\")\n    all()\n}\n";
-        std::fs::write(at.join("main.dream"), main).unwrap();
-        let (file, store) = (at.join("door.dream"), at.join("store"));
-        std::fs::write(&file, &door).unwrap();
-        let [main, output] = [at.join("main.dream"), at.join("program")].map(|p| p.to_str().unwrap().to_owned());
-        let cache = format!("--cache={}", store.display());
-        let mut number = 0;
-        let mut count = None;
-        for _ in 0..2 {
-            let (done, taken) = compiler().run_after(&["build", "-O", "--target=x86_64-linux", "-j1", &cache, "-o", &output, &main], &mut || {
-                states::wait_until_nobody_writes(&store);
-                std::fs::write(&file, if number == 0 { door.clone() } else { edit(&door, number) }).unwrap();
-                number += 1;
-            });
-            assert!(done.status.success(), "{asked:?}, {what}\n{}", String::from_utf8_lossy(&done.stderr));
-            count = taken;
-        }
-        count
-    });
-    let mut table = String::new();
-    let mut is_over = false;
-    for (e, (what, _)) in edits.iter().enumerate() {
-        let [alone, own, all] = [0, 1, 2].map(|way| spent[way * edits.len() + e]);
-        let (Some(alone), Some(own), Some(all)) = (alone, own, all) else { return };
-        writeln!(table, "{what:<26} thousands: {:>8} without a macro, {:>8} with one that asks its item, {:>8} with one that asks for all", alone / 1000, own / 1000, all / 1000).unwrap();
-        is_over |= own.max(all) * 2 > alone * 5;
-    }
-    println!("{table}");
-    assert!(!is_over, "an edit that a macro could see costs more than two and a half times what it costs without the macro\n{table}");
-}
-
 const ASKED_OF_EVERY_IMPLEMENTATION: [(&str, &str, &str, &str, &str); 9] = [
     ("runs a callback", "(self, f: fn(usize) -> usize) -> usize", "f(self.text.len)", "self.a.n(f) + self.b.n(|x| f(x))", "it.n(|x| x + 1)"),
     ("lends to a callback", "(self, f: fn(str))", "f(self.text)", "self.a.n(f); self.b.n(|x| f(x))", "it.n(|x| { _ = x.len })"),

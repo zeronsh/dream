@@ -731,14 +731,15 @@ impl Evaluator<'_> {
         self.world.miss(self.here);
         self.world.miss(m);
         self.world.sm.unread.listed(&self.world.module(m).name);
+        let ast = &self.world.asts[m.0 as usize];
         let mut out = vec![];
-        for r in self.world.items_in(m) {
-            let it = &self.world.asts[r.file as usize].items[r.item];
+        for &item in &ast.root {
+            let it = &ast.items[item];
             if it.tokens.is_empty() || matches!(it.kind, dream_ast::ItemKind::Use(_) | dream_ast::ItemKind::MacroCall { .. } | dream_ast::ItemKind::Error) {
                 continue;
             }
             self.burn((it.tokens.end - it.tokens.start) as usize / 8 + 8)?;
-            out.push(Value::Item(self.item_value(r, None)));
+            out.push(Value::Item(self.item_value(ItemRef { file: m.0, item }, None)));
         }
         Ok(Value::list(out))
     }

@@ -1,7 +1,6 @@
 use dream_base::located::Located;
 use dream_base::Text;
 use crate::analysis::Texts;
-use crate::asked::Asked;
 use crate::backend;
 use crate::cli::{Command, Engine, Options};
 use crate::damage::Damage;
@@ -89,7 +88,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
         state.given.contains(&s.path) || job.texts.contains_key(&s.path) || s.state.is_none() && is_below()
     };
     let has_changed = |s: &Stamp| if state.is_from_elsewhere { !s.is_current() } else { state.may_have_changed(s) };
-    if read.iter().any(|s| is_given(s) || has_changed(s) && !packages.reads_the_same(&s.path)) || of_descriptions.iter().any(is_given) {
+    if read.iter().any(|s| has_changed(s) || is_given(s)) || of_descriptions.iter().any(is_given) {
         return None;
     }
     if of_descriptions.iter().any(|s| state.may_have_changed(s)) {
@@ -328,20 +327,12 @@ fn missed_by_macros<'a>(macros: &Macros, asts: &'a [Sheet], sources: &'a SourceM
     move |a| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)))
 }
 
-fn rewrites_what_macros_read(state: &State, u: &Unit) -> bool {
-    let is_read = |d: DefId| state.checked.written_as(d).is_some_and(|(file, item)| state.macros.looked_into.contains(&(file as u32, item)));
-    matches!(u.was, Was::Rewritten(d) if is_read(d)) || u.members.iter().any(|m| rewrites_what_macros_read(state, m))
-}
-
 fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) -> bool {
     let asts = &state.loaded.asts;
     let mut stays: FxHashSet<(usize, ItemId)> = FxHashSet::default();
     let (mut all, mut gone) = (vec![], vec![]);
     for (i, units) in shape.iter().enumerate().filter_map(|(i, u)| Some((state.first_file + i, u.as_ref()?))) {
         if state.macros.missed.contains(&(i as u32)) && !stand_as_before(state, i, units, reproduced) {
-            return false;
-        }
-        if units.iter().any(|u| rewrites_what_macros_read(state, u)) {
             return false;
         }
         for u in units {
@@ -375,7 +366,7 @@ fn leaves_macros_alone(state: &State, shape: &Shape, reproduced: &[Reproduced]) 
     is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &state.names, asts, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
 
-fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape, reproduced: &[Reproduced], must_ask: &mut bool) -> Option<()> {
+fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape, reproduced: &[Reproduced]) -> Option<()> {
     let State { loaded, checked, first_file, names, macros, .. } = state;
     let asts = &mut loaded.asts;
     if asts[old..].iter().all(|a| a.sites.is_empty()) {
@@ -391,7 +382,6 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
         }
     };
     let roots: Vec<Vec<(u32, ItemId)>> = shape.iter().enumerate().map(root_of).collect();
-    let settled: Vec<Option<Vec<(u32, ItemId)>>> = shape.iter().map(|units| Some(units.as_ref()?.iter().map(|u| (u.ast as u32, u.item)).collect())).collect();
     let pieces: Vec<usize> = asts[old..].iter().map(|a| asts[first_file..old].iter().position(|b| b.file == a.file).unwrap_or(0)).collect();
     let extent = |a: &Ast, item: ItemId| {
         let tokens = &a.tokens[a.items[item].tokens.range()];
@@ -399,11 +389,10 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
     };
     let mut fresh: Vec<(Span, usize, ItemId)> = shape.iter().flatten().flatten().filter(|u| u.ast >= old && u.was == Was::New).map(|u| (extent(&asts[u.ast], u.item), u.ast, u.item)).collect();
     fresh.sort_by_key(|f| f.0.lo);
-    let expanded = dream_expand::expand_pieces(asts, sources, names, &roots, &settled, &pieces)?;
-    if expanded.diags.iter().any(Diag::is_error) {
+    let expanded = dream_expand::expand_pieces(asts, sources, names, &roots, &pieces)?;
+    if expanded.diags.iter().any(Diag::is_error) || !expanded.missed.is_empty() {
         return None;
     }
-    *must_ask |= expanded.has_waited || !expanded.missed.is_empty();
     let mut made: FxHashMap<(usize, ItemId), Vec<ItemId>> = FxHashMap::default();
     for (i, a) in asts.iter().enumerate().skip(old) {
         for item in a.root.iter().filter(|item| !is_written(a, **item) && !a.items[**item].tokens.is_empty()) {
@@ -434,17 +423,18 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
                 let found = made_again(r, asts, sources, &items, |item| checked.def_of(r.old, item));
                 let units = found.unwrap_or_else(|| items.iter().map(|item| Unit { ast: at, item: *item, was: Was::New, members: vec![] }).collect());
                 let stays = |old: ItemId| units.iter().any(|u| match u.was {
-                    Was::Same(_, item) | Was::Extended(_, item) => item == old,
+                    Was::Same(_, item) => item == old,
                     Was::Rewritten(d) => checked.def_of(r.old, old) == Some(d),
                     _ => false,
                 });
                 let gone = made_before(asts, r).iter().filter(|old| !stays(**old)).map(|old| (r.old, *old));
-                let fresh = units.iter().filter(|u| matches!(u.was, Was::New | Was::Extended(..))).map(|u| (u.ast, u.item));
-                let reads = |file: usize, item: ItemId| macros.looked_into.contains(&(file as u32, item));
-                let is_read = |u: &Unit| matches!(u.was, Was::Rewritten(d) if checked.written_as(d).is_some_and(|(file, item)| reads(file, item)));
-                *must_ask |= units.iter().any(|u| is_read(u) || u.members.iter().any(is_read) || matches!(u.was, Was::Extended(file, item) if reads(file, item)));
-                let is_seen = |(a, item): (usize, ItemId)| is_missed(a) || matters_to_macros(macros, names, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item));
-                *must_ask |= binds_anew(macros, asts, gone.clone(), fresh.clone()) || gone.chain(fresh).any(is_seen);
+                let fresh = units.iter().filter(|u| u.was == Was::New).map(|u| (u.ast, u.item));
+                if binds_anew(macros, asts, gone.clone(), fresh.clone()) {
+                    return None;
+                }
+                if gone.chain(fresh).any(|(a, item)| is_missed(a) || matters_to_macros(macros, names, asts, &asts[a], item) || macros.looked_into.contains(&(a as u32, item))) {
+                    return None;
+                }
                 all.extend(units);
                 continue;
             }
@@ -464,51 +454,6 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
 
 fn drop_owned(all: &mut Vec<(DefId, Diag)>, gone: &[DefId]) {
     all.retain(|f| f.0.is_some() && gone.binary_search(&f.0).is_err());
-}
-
-fn only_rewritten(state: &State, shape: &Shape) -> Option<Vec<Rewritten>> {
-    let asts = &state.loaded.asts;
-    let is_made_import = |a: &Ast, item: ItemId| a.items[item].tokens.is_empty() && matches!(a.items[item].kind, ItemKind::Use(_));
-    let mut bodies = vec![];
-    for (file, units) in shape.iter().enumerate().filter_map(|(i, units)| Some((state.first_file + i, units.as_ref()?))) {
-        let old = &asts[file];
-        let brought = |a: &Ast, item: ItemId| if let ItemKind::Use(u) = a.items[item].kind { Some((u.alias.sym, a.idents[u.path].iter().map(|i| i.sym).collect::<Vec<Symbol>>())) } else { None };
-        let mut stood = |u: &Unit| match u.was {
-            Was::Same(f, item) | Was::Extended(f, item) => Some(item).filter(|_| f == file),
-            Was::Rewritten(d) => {
-                let (f, item) = state.checked.written_as(d)?;
-                bodies.push(Rewritten { def: d, ast: u.ast, item: u.item, header: false });
-                Some(item).filter(|_| f == file)
-            }
-            Was::New => None,
-        };
-        let (mut written, mut made) = (vec![], vec![]);
-        for u in units.iter() {
-            if u.was == Was::New && is_made_import(&asts[u.ast], u.item) {
-                let new = brought(&asts[u.ast], u.item);
-                if !old.root.iter().any(|item| is_made_import(old, *item) && brought(old, *item) == new) {
-                    return None;
-                }
-                continue;
-            }
-            let item = stood(u)?;
-            if let Was::Extended(..) = u.was {
-                let (ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) = old.items[item].kind else { return None };
-                let members: Vec<ItemId> = u.members.iter().map(&mut stood).collect::<Option<_>>()?;
-                if members != old.item_lists[items] {
-                    return None;
-                }
-            }
-            if !is_made_import(old, item) {
-                if old.items[item].tokens.end as usize <= old.written { &mut written } else { &mut made }.push(item);
-            }
-        }
-        let (had_written, had_made): (Vec<ItemId>, Vec<ItemId>) = old.root.iter().filter(|item| !is_made_import(old, **item)).partition(|item| old.items[**item].tokens.end as usize <= old.written);
-        if written != had_written || made != had_made {
-            return None;
-        }
-    }
-    Some(bodies)
 }
 
 struct Remade {
@@ -739,36 +684,19 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
                 }
             }
         }
-        let mut is_reshaped = taken.is_by_units();
-        let mut must_ask = if is_reshaped { !leaves_macros_alone(state, &taken.shape, &taken.reproduced) } else { taken.bodies.iter().any(|r| rewrites_what_macros_read(state, &Unit { ast: old, item: r.item, was: Was::Rewritten(r.def), members: vec![] })) };
-        let known = made.len();
+        let is_reshaped = taken.is_by_units();
+        if is_reshaped && !leaves_macros_alone(state, &taken.shape, &taken.reproduced) {
+            return None;
+        }
         taken.sources.made = std::mem::take(&mut made);
         taken.sources.moves.push(Move { from: taken.next, to: GONE });
-        timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape, &taken.reproduced, &mut must_ask))?;
-        if must_ask {
-            let is_changed = |file: usize| file >= first_piece || texts.changed.iter().any(|c| c.0 == file);
-            let asked = Asked { asts: &state.loaded.asts, first_file: state.first_file, first_piece: old, before: &before, sources: &taken.sources, names: &state.names, shape: &taken.shape, is_changed: &is_changed, next: taken.next, known };
-            if !timings.phase("ask", || asked.is_answered_alike()) {
-                return None;
-            }
-        }
-        let rewritten = if is_reshaped && taken.numbers.is_none() { only_rewritten(state, &taken.shape) } else { None };
+        timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape, &taken.reproduced))?;
         state.loaded.sources = std::mem::take(&mut taken.sources);
         let noting = state.read.is_some().then(|| asking.uses(&state.loaded.sources));
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;
         let (asts, sources) = (&loaded.asts, &loaded.sources);
         let (mut lost, mut around) = (vec![], vec![]);
-        let rechecked = rewritten.and_then(|bodies| {
-            let found = timings.phase("check", || checked.recheck(asts, sources, &bodies, left_out, noting.as_ref()))?;
-            taken.shape.iter_mut().for_each(|units| *units = None);
-            taken.bodies = bodies;
-            is_reshaped = false;
-            Some(found)
-        });
-        let changed = if let Some((changed, diags)) = rechecked {
-            replace(&mut found.checked, &changed, diags);
-            changed
-        } else if is_reshaped {
+        let changed = if is_reshaped {
             let noted = Noted { headers: std::mem::take(&mut found.headers), bodies: std::mem::take(&mut found.checked) };
             let by_names: Vec<DefId> = found.borrowed.iter().filter(|f| f.1.code == "W0528").map(|f| f.0).collect();
             let Reshaped { changed, gone, around: near, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, &by_names, left_out, noting.as_ref()))?;

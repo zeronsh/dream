@@ -48,7 +48,6 @@ mod proofs;
 mod query;
 mod closure;
 mod reach;
-mod asked;
 mod rebuild;
 mod rights;
 mod reduce;

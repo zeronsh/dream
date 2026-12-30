@@ -2019,126 +2019,7 @@ fn a_program_that_lists_its_items(seed: usize) -> Sources {
     vec![("main.dream".into(), format!("{imports}use side\n\n{}\n", all.join("\n\n"))), ("side.dream".into(), format!("use main.{{gone, kept, nothing}}\n{imports}{}\n", side.join("\n\n")))]
 }
 
-const NOTES: &str = "notes.txt";
-const READS_BODIES: &str = "body bodies";
-const ASKS: &str = "use std.macros.{Code, Item, Module, Tokens, Type}\nuse std.package.Package\n\ncomptime fn shown(t: Type, deep: usize) -> String {\n    var s: String = \"{t.module}.{t.text}\"\n    if deep > 0 {\n        for f in t.fields { s.push_str(\"({f.name}: {shown(f.ty, deep - 1)})\") }\n        for v in t.variants { s.push_str(\"|{v.name}\") }\n        for a in t.attrs { s.push_str(\"@{a.name}\") }\n    }\n    s\n}\n\ncomptime fn about(i: Item, asked: Tokens) -> String {\n    var s: String = \"{i.name}\"\n    for w in asked {\n        if w.is(\"params\") { s.push_str(\" {i.params.len}\") }\n        if w.is(\"names\") { for p in i.params { s.push_str(\" {p.name}\") } }\n        if w.is(\"types\") {\n            for p in i.params { if p.ty is Some(t) { s.push_str(\" {shown(t, 2)}\") } }\n            if i.result is Some(t) { s.push_str(\" -> {shown(t, 1)}\") }\n        }\n        if w.is(\"body\") { if i.body is Some(b) { s.push_str(\" {b}\") } }\n        if w.is(\"long\") { if i.body is Some(b) { if \"{b}\".len > 24 { s.push_str(\" long\") } } }\n        if w.is(\"fields\") { for f in i.fields { s.push_str(\" {f.index} {f.name}: {shown(f.ty, 1)}\") } }\n        if w.is(\"variants\") { for v in i.variants { s.push_str(\" {v.name}/{v.fields.len}\") } }\n        if w.is(\"attrs\") { for a in i.attrs { s.push_str(\" @{a.name}({a.args.raw()})\") } }\n        if w.is(\"generics\") { for g in i.generics { s.push_str(\" <{g}>\") } }\n        if w.is(\"services\") { for t in i.services { s.push_str(\" needs {t.text}\") } }\n        if w.is(\"contracts\") { for c in i.preconditions { s.push_str(\" requires {c}\") } }\n        if w.is(\"open\") { if i.is_pub { s.push_str(\" pub\") } }\n        if w.is(\"of\") { if i.of is Some(t) { s.push_str(\" of {t.text}\") } }\n        if w.is(\"inside\") { for m in i.items { s.push_str(\" [{m.name} {m.params.len}]\") } }\n        if w.is(\"bodies\") { for m in i.items { if m.body is Some(b) { s.push_str(\" [{m.name} {b}]\") } } }\n    }\n    s\n}\n\ncomptime fn all(items: [Item], asked: Tokens) -> String {\n    var s: String = \"\"\n    for i in items { s.push_str(\"{about(i, asked)}; \") }\n    s\n}\n\npub macro told(input: Tokens) -> Code { Code.str(all(Module.here().items(), input)) }\n\npub macro told_beside(input: Tokens) -> Code { Code.str(all(Module.named(\"side\").unwrap().items(), input)) }\n\npub macro marked(input: Tokens) -> Code { Code.str(all(Module.here().marked(\"inline\"), input)) }\n\npub macro sized(input: Tokens) -> Code { Code.int((all(Module.here().items(), input).len % 2) as i64) }\n\npub macro read(input: Tokens) -> Code { Code.str(Package.text(\"notes.txt\")) }\n\npub macro words(input: Tokens) -> Code {\n    var s: String = all(Module.here().items(), input)\n    for t in Package.tokens(\"notes.txt\") { s.push_str(\"<{t.text}>\") }\n    Code.str(s)\n}\n\npub macro filed(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"FILED_{item.name}\")\n    let text = Code.str(\"{about(item, args)} {Package.text(\"notes.txt\").len}\")\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro wraps(input: Tokens) -> Code { quote { told! { $input } } }\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"NOTED_{item.name}\")\n    let text = Code.str(about(item, args))\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro hidden(args: Tokens, item: Item) -> Item {\n    let n = all(Module.here().items(), args).len\n    if n > 100000 { item.beside(quote { fn never() {} }) } else { item }\n}\n\npub macro counted(args: Tokens, item: Item) -> Item {\n    var n = 0\n    for i in Module.here().items() { n += i.params.len }\n    let text = Code.str(about(item, args))\n    item.add_item(quote {\n        pub fn many(self) -> usize { $(Code.int(n as i64)) }\n    }).add_item(quote {\n        pub fn about(self) -> str { $text }\n    })\n}\n\npub trait Small {\n    fn own(self) -> u32\n    fn size(self) -> u32 { self.own() +% 8 }\n}\n\npub trait Large {\n    fn own(self) -> u32\n    fn size(self) -> u32 { self.own() +% 64 }\n}\n\npub macro stands(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(item.name)\n    item.beside(quote { impl $args for $name { fn own(self) -> u32 { self.a } } })\n}\n";
-
-const ASKED_ABOUT: [&str; 20] = [
-    "pub struct Kind# { a: u32, b#: u32 }",
-    "enum Turn# { Left, Right(u32) }",
-    "pub fn plain#(n: u32) -> u32 { n +% # }",
-    "@inline\nfn light#(n: u32, by: u32) -> u32 { n +% by *% # }",
-    "@noted(names body)\nfn known#(n: u32) -> u32 {\n    n ^ #\n}",
-    "@noted(types long)\nfn typed#(n: u32, s: Pair) -> u32 {\n    n ^ s.a\n}",
-    "struct Own# { a: u32 }\n@counted(inside)\nimpl Own# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"own #\" }\n}",
-    "struct Read# { a: u32 }\n@counted(bodies of)\nimpl Read# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"read #\" }\n}",
-    "struct Asks# { a: u32 }\nimpl Asks# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { told! { params } }\n}",
-    "@hidden(params)\nfn seen#(n: u32) -> u32 {\n    n +% #\n}",
-    "@hidden(body bodies)\nfn looked#(n: u32) -> u32 {\n    n *% #\n}",
-    "@noted(fields attrs)\nstruct Noted# { a: u32, b: Pair }",
-    "@derive(Eq)\nstruct Same# { a: u32 }",
-    "fn told#() -> str { wraps! { variants open } }",
-    "fn limit#(n: u32) -> u32\n    requires n < 1#\n{\n    n +% 1\n}",
-    "const LIMIT#: u32 = #",
-    "@hidden(contracts services)\n@noted(contracts)\nfn both#(n: u32) -> u32\n    requires n < 1#\n{\n    n ^ 1\n}",
-    "@filed(names)\nfn from#(n: u32) -> u32 {\n    n ^ #\n}",
-    "struct Bare# { a: u32 }\nimpl Bare# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"bare #\" }\n}",
-    "@stands(Small)\npub struct Stood# { a: u32 }",
-];
-
-const SHOWS: [&str; 20] = [
-    "",
-    "",
-    "plain#(4)",
-    "light#(4, 5)",
-    "known#(4)|NOTED_known#",
-    "typed#(4, Pair { a: 1, b: 2 })|NOTED_typed#",
-    "Own# { a: 1 }.get()|Own# { a: 1 }.text()|Own# { a: 1 }.many()|Own# { a: 1 }.about()",
-    "Read# { a: 1 }.get()|Read# { a: 1 }.text()|Read# { a: 1 }.about()",
-    "Asks# { a: 1 }.get()|Asks# { a: 1 }.text()",
-    "seen#(3)",
-    "looked#(3)",
-    "NOTED_Noted#",
-    "Same# { a: 1 } == Same# { a: 1 }",
-    "told#()",
-    "limit#(1)",
-    "LIMIT#",
-    "both#(2)|NOTED_both#",
-    "from#(2)|FILED_from#",
-    "Bare# { a: 1 }.get()|Bare# { a: 1 }.text()",
-    "Stood# { a: 1 }.size()",
-];
-
-fn a_program_whose_macros_ask(seed: usize) -> Sources {
-    let mut r = Rng::new(seed as u64 ^ 0xa5ced);
-    let some = |r: &mut Rng, most: usize| (0..r.range(2, most)).map(|_| r.below(ASKED_ABOUT.len())).zip(1..).collect::<Vec<(usize, usize)>>();
-    let (own, others) = (some(&mut r, 12), some(&mut r, 6));
-    let shown: String = own.iter().filter(|_| r.chance(80)).map(|(kind, k)| SHOWS[*kind].split('|').filter(|s| !s.is_empty()).map(|s| format!("    Out.println(\"{{{}}}\")\n", s.replace('#', &k.to_string()))).collect::<String>()).collect();
-    let words = ["params", "names", "types", "body", "long", "fields", "variants", "attrs", "generics", "services", "contracts", "open", "of", "inside", "bodies"];
-    let reads_bodies = seed % 4 == 1;
-    let asked = |r: &mut Rng| if reads_bodies { READS_BODIES.to_owned() } else { format!("{} {}", r.pick(&words), r.pick(&words)) };
-    let often = if reads_bodies || seed % 3 == 0 { 50 } else { 12 };
-    let asks = |r: &mut Rng, macro_: &str| if r.chance(often) { format!("    Out.println(\"{{{macro_}! {{ {} }}}}\")\n", asked(r)) } else { String::new() };
-    let asking: String = ["told", "told_beside", "marked", "sized", "wraps", "read", "words"].iter().map(|m| asks(&mut r, m)).collect();
-    let main = format!("fn main()\n    needs Out\n{{\n    Out.println(\"on\")\n{asking}{shown}}}");
-    let written = |all: &[(usize, usize)]| all.iter().map(|(kind, k)| ASKED_ABOUT[*kind].replace('#', &k.to_string())).collect::<Vec<String>>();
-    let mut all = written(&own);
-    all.insert(r.below(all.len() + 1), main);
-    let imports = "use asks.{Large, Small, counted, filed, hidden, marked, noted, read, sized, stands, told, told_beside, words, wraps}\n";
-    vec![
-        ("main.dream".into(), format!("{imports}use side\nuse side.Pair\n\n{}\n", all.join("\n\n"))),
-        ("side.dream".into(), format!("{imports}\npub struct Pair {{ a: u32, b: u32 }}\n\n{}\n", written(&others).join("\n\n"))),
-        ("asks.dream".into(), ASKS.to_owned()),
-        (NOTES.into(), "read (by some) of them 1\n".to_owned()),
-    ]
-}
-
 fn edit_listed(r: &mut Rng, sources: &mut Sources) {
-    edit_some_of(&LISTED, r, sources);
-}
-
-fn edit_a_number_in_a_body(r: &mut Rng, text: &str) -> String {
-    let places: Vec<usize> = ["+% ", "*% ", "^ "].iter().flat_map(|sign| text.match_indices(sign).map(|(i, sign)| i + sign.len())).filter(|i| text[*i..].starts_with(|c: char| c.is_ascii_digit())).collect();
-    if places.is_empty() {
-        return edit_body(r, text);
-    }
-    let at = places[r.below(places.len())];
-    let rest = text[at..].trim_start_matches(|c: char| c.is_ascii_digit());
-    format!("{}{}{rest}", &text[..at], r.below(100))
-}
-
-fn edit_what_is_asked_about(r: &mut Rng, sources: &mut Sources) {
-    if r.chance(if sources[0].1.contains(READS_BODIES) { 60 } else { 25 }) {
-        let file = r.below(2);
-        sources[file].1 = edit_a_number_in_a_body(r, &sources[file].1);
-        return;
-    }
-    match r.below(12) {
-        0 => {
-            let mut code = sources[..3].to_vec();
-            in_a_file(edit_body)(r, &mut code);
-            sources.splice(..3, code);
-        }
-        11 => {
-            let (file, traits) = (r.below(2), ["(Small)", "(Large)"]);
-            let was = r.below(2);
-            sources[file].1 = sources[file].1.replacen(traits[was], traits[1 - was], 1);
-        }
-        10 => sources[3].1 = format!("read (by {}) of them {}\n", r.pick(&["some", "all", "\"none\""]), r.below(12)),
-        1..5 => {
-            let mut asked = sources[..2].to_vec();
-            in_a_file(edit_body)(r, &mut asked);
-            sources.splice(..2, asked);
-        }
-        _ => {
-            let mut asked = sources[..2].to_vec();
-            edit_some_of(&ASKED_ABOUT, r, &mut asked);
-            sources.splice(..2, asked);
-        }
-    }
-}
-
-fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
     let file = r.below(sources.len());
     let text = sources[file].1.clone();
     let lines: Vec<&str> = text.split('\n').collect();
@@ -2158,8 +2039,8 @@ fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
         6 => _ = items.remove(at),
         7 | 8 => {
             let number = r.range(1, 14);
-            let kind = r.below(kinds.len());
-            items.insert(to, kinds[kind].replace('#', &number.to_string()));
+            let kind = r.below(LISTED.len());
+            items.insert(to, listed(kind, number));
         }
         9 => {
             let names = declared_names(&text);
@@ -2183,12 +2064,6 @@ const MODES_OF_LISTED: [&[&str]; 5] = [MODES[0], &["build", "-O"], MODES[2], &["
 #[test]
 fn builds_after_edits_of_items_that_macros_list_equal_clean_builds() {
     campaign("edits-listed", 24, 12, &MODES_OF_LISTED, edit_listed, a_program_that_lists_its_items);
-}
-
-#[test]
-fn builds_after_edits_of_what_macros_ask_about_equal_clean_builds() {
-    let quick = campaign("edits-asked", 40, 14, &MODES_OF_LISTED, edit_what_is_asked_about, a_program_whose_macros_ask);
-    assert!(quick > 0.3, "{quick}");
 }
 
 const NO_LINUX: &str = "this system runs no programs for x86_64-linux";
