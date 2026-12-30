@@ -789,6 +789,116 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
 }
 
 #[cfg(target_os = "linux")]
+const GROWING: [(&str, usize); 14] = [
+    ("lists 70000 1 1", 390),
+    ("lists 140000 1 1", 660),
+    ("lists 200000 1 1", 900),
+    ("lists 200000 1 4", 1_440),
+    ("lists 200000 4 1", 3_560),
+    ("lists 200000 4 4", 3_810),
+    ("lists 30000 40 3", 6_850),
+    ("lists 600000 1 1", 4_340),
+    ("lists 2000000 1 4", 9_150),
+    ("texts 200000 1 1", 1_110),
+    ("texts 200000 4 4", 4_620),
+    ("maps 50000 1 1", 1_290),
+    ("maps 50000 4 1", 5_100),
+    ("maps 100000 1 1", 4_310),
+];
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_grows_takes_no_more_memory_than_it_holds() {
+    let directory = compiler().place().join("growing");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.dream"), GROWS).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--no-cache", "-o", "grows", "main.dream"]).current_dir(&directory).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let gives_large_ones_unasked = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").is_ok_and(|how| how.contains("[always]"));
+    let (mut table, mut is_over) = (format!("{:<18} {:>8} {:>8}\n", "KB at the most", "taken", "allowed"), false);
+    for (what, allowed) in GROWING {
+        let mut program = Command::new(directory.join("grows"));
+        program.args(what.split(' '));
+        if gives_large_ones_unasked {
+            without_huge_pages(&mut program);
+        }
+        let said = String::from_utf8(program.output().unwrap().stdout).unwrap();
+        let taken: usize = said.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{what} says `{said}`"));
+        writeln!(table, "{what:<18} {taken:>8} {allowed:>8}").unwrap();
+        is_over |= taken == 0 || taken > allowed;
+    }
+    println!("{table}");
+    assert!(!is_over, "lists, texts and maps that grow in a `Heap`: how many items, how many beside each other, how many rounds. Pages that one of them left stay in use\n{table}");
+}
+
+#[cfg(target_os = "linux")]
+const GROWS: &str = r#"
+fn kilobytes() -> usize
+    needs Fs
+{
+    provide Alloc = Arena(1.kib)
+    let text = Fs.read_text("/proc/self/smaps_rollup") catch { _ => "" }
+    for line in text.lines() {
+        if line.strip_prefix("Anonymous:") is Some(rest) {
+            return rest.trim().strip_suffix("kB").or("").trim().to_usize() else { 0 }
+        }
+    }
+    0
+}
+fn lists(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most, room) = ((0..beside).iter().map(|_| Vec<u32>.new()).collect(), 0usize, 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].push(i as u32) }
+        if all[beside - 1].capacity() != room {
+            room = all[beside - 1].capacity()
+            most = max(most, kilobytes() -| before)
+        }
+    }
+    max(most, kilobytes() -| before)
+}
+fn texts(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most) = ((0..beside).iter().map(|_| String.new()).collect(), 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].push_str("dream") }
+        if i & (i + 1) == 0 { most = max(most, kilobytes() -| before) }
+    }
+    max(most, kilobytes() -| before)
+}
+fn maps(n: usize, beside: usize, before: usize) -> usize
+    needs Fs, Alloc
+{
+    var (all, most) = ((0..beside).iter().map(|_| Map<u32, u32>.new()).collect(), 0usize)
+    for i in 0..n {
+        for k in 0..beside { all[k].insert(i as u32, k as u32) }
+        if i & (i + 1) == 0 { most = max(most, kilobytes() -| before) }
+    }
+    max(most, kilobytes() -| before)
+}
+fn main(args: [str])
+    needs Out, Fs
+{
+    let (n, beside, rounds) = (args[2].to_usize() else { 0 }, args[3].to_usize() else { 1 }, args[4].to_usize() else { 1 })
+    let before = kilobytes()
+    var most = 0usize
+    for _ in 0..rounds {
+        provide Alloc = Heap {}
+        let now = match args[1] {
+            "lists" => lists(n, beside, before)
+            "texts" => texts(n, beside, before)
+            _ => maps(n, beside, before)
+        }
+        most = max(most, now)
+    }
+    Out.println("{most} {kilobytes() -| before}")
+}
+"#;
+
+#[cfg(target_os = "linux")]
 #[test]
 fn tasks_that_keep_values_share_their_mappings() {
     const ALLOWED: usize = 2_000;

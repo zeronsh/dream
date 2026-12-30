@@ -731,3 +731,23 @@ fn what_a_closure_took_with_it_counts_as_dropped_before_main_gets_a_heap() {
         assert!(ran.status.success() && ran.stdout == turns, "{mode} {name}: {}", String::from_utf8_lossy(&ran.stderr));
     });
 }
+
+#[test]
+fn lists_that_grow_until_the_system_gives_no_more_are_right_or_end() {
+    const STEP: usize = 52 << 10;
+    let program = built("growing_by_turns", "-O");
+    for (case, most) in [(["9000", "24"], 12 << 20), (["20000", "5"], 7 << 20), (["70000", "1"], 5 << 20)] {
+        let (right, ended) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        par_for((most - (2 << 20)) / STEP, 1, |i| {
+            let room = (2 << 20) + i * STEP;
+            let ran = ran_in(room as u64, &program, &case);
+            let is_right = ran.status.success() && ran.stdout == b"0 wrong\n";
+            let has_ended = !ran.status.success() && ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).contains("out of memory");
+            assert!(is_right || has_ended, "{case:?} in {room} bytes: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+            if is_right { &right } else { &ended }.fetch_add(1, Ordering::Relaxed);
+        });
+        let (right, ended) = (right.into_inner(), ended.into_inner());
+        println!("{case:?}: {right} right, {ended} out of memory");
+        assert!(right > 5 && ended > 5, "{case:?}: {right} right, {ended} out of memory");
+    }
+}

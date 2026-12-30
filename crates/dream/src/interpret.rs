@@ -37,6 +37,7 @@ const MINCORE: i64 = 27;
 const MADVISE: i64 = 28;
 const DONTNEED: i64 = 4;
 const INSTALLS_A_GUARD: i64 = 102;
+const MOVES_AND_LEAVES: i64 = 5;
 const MADVISE_OF_MANY: i64 = 440;
 const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
@@ -408,7 +409,11 @@ impl Host for Terminal {
             MREMAP => {
                 let at = mem.alloc(c as u64, PAGE)?;
                 mem.carry(a as u64, at, b.min(c) as u64)?;
-                mem.free(a as u64)?;
+                if d == MOVES_AND_LEAVES {
+                    mem.write(a as u64, &vec![0; b as usize])?;
+                } else {
+                    mem.free(a as u64)?;
+                }
                 at as i64
             }
             MUNMAP => {

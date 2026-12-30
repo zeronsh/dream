@@ -201,8 +201,8 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 54] = [
     (
         "std/alloc",
         "a block grows while another thread gives one back",
-        "    take_turn(shared.turn())\n    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }\n    end_turn(shared.turn())\n",
-        "    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }\n",
+        "    take_turn(shared.turn())\n    var kept = 0usize\n    if shared.counts().peek().kept > KEPT_TO_GROW {\n        kept = shared.larger(bytes)\n    } else if lifts_pages() && bytes > LARGEST_KEPT {\n        shared.learn(bytes)\n    }\n    end_turn(shared.turn())\n",
+        "    var kept = 0usize\n    if shared.counts().peek().kept > KEPT_TO_GROW {\n        kept = shared.larger(bytes)\n    } else if lifts_pages() && bytes > LARGEST_KEPT {\n        shared.learn(bytes)\n    }\n",
         "nothing orders the two",
     ),
     (

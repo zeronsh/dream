@@ -1229,12 +1229,27 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
     if on_wasm() || on_bare() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
     if on_bsd() { return move_by_copying(at, old, new) }
-    var moved = linux(25, at, old, new, 1, 0, 0)
+    var moved = remapped(at, old, new, 1, 0)
     if failed(moved) {
         if on_cores() { return move_by_copying(at, old, new) }
         move_as_copy(at, old, new, mut moved)
     }
     moved
+}
+
+@inline
+fn remapped(at: usize, old: usize, new: usize, how: usize, to: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures if failed(result) {
+        mine(int_to_ptr<u8>(at), old)
+    } else {
+        aligned_to(result as usize, 4096) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), new) &&
+            ready(int_to_ptr<u8>(result as usize), new)
+    }
+{
+    linux(25, at, old, new, how, to, 0)
 }
 
 @only_with(make_ready)
@@ -1264,11 +1279,71 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
         if behind == (at + old_end) as isize { return at as isize }
         if !failed(behind) { unmap(behind as usize, more) }
     }
-    let fresh = map_private(new)
-    if failed(fresh) { return fresh }
-    int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), old)
-    unmap(at, old)
+    let fresh = copied(at, old, new)
+    if !failed(fresh) { unmap(at, old) }
     fresh
+}
+
+@noinline
+pub fn lift_pages(at: usize, bytes: usize, room: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), bytes) && ready(int_to_ptr<u8>(at), bytes) && bytes <= room
+    ensures failed(result) ||
+        aligned_to(result as usize, 4096) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), room) &&
+            ready(int_to_ptr<u8>(result as usize), room)
+{
+    const MOVES_AND_LEAVES: usize = 5
+    const MOVES_TO: usize = 3
+    if !on_bsd() {
+        if (at | bytes) % page_bytes() != 0 { return NOT_SUPPORTED }
+        let moved = remapped(at, bytes, bytes, MOVES_AND_LEAVES, 0)
+        if failed(moved) { return moved }
+        let wider = remapped(moved as usize, bytes, room, 1, 0)
+        if failed(wider) && failed(remapped(moved as usize, bytes, bytes, MOVES_TO, at)) {
+            panic("the system moved memory and does not take it back")
+        }
+        return wider
+    }
+    copied(at, bytes, room)
+}
+
+fn copied(from: usize, bytes: usize, room: usize) -> isize
+    requires mine(int_to_ptr<u8>(from), bytes) &&
+        ready(int_to_ptr<u8>(from), bytes) &&
+        bytes <= room
+    ensures mine(int_to_ptr<u8>(from), bytes)
+    ensures failed(result) ||
+        aligned_to(result as usize, 4096) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), room) &&
+            ready(int_to_ptr<u8>(result as usize), room)
+{
+    const LEAST_AT_ONCE: usize = 131072
+    let fresh = map_private(room)
+    if failed(fresh) { return fresh }
+    let (source, target) = (int_to_ptr<u8>(from), int_to_ptr<u8>(fresh as usize))
+    let page = page_bytes()
+    let step = if on_bsd() { max(bytes / 16 & ~(LEAST_AT_ONCE - 1), LEAST_AT_ONCE) } else { bytes }
+    var (done, empty) = (0usize, (from +% page - 1) & ~(page - 1))
+    while done < bytes
+        invariant done <= bytes
+    {
+        let some = min(bytes - done, step)
+        target.add(done).copy_from(source.add(done), some)
+        done += some
+        let end = (from +% done) & ~(page - 1)
+        if on_bsd() && end > empty {
+            empty_pages(empty, end -% empty)
+            empty = end
+        }
+    }
+    fresh
+}
+
+fn empty_pages(at: usize, bytes: usize) {
+    const IN_ITS_PLACE: usize = 0x1012
+    c_call("mmap", at, bytes, READ_WRITE, IN_ITS_PLACE, NO_FILE, 0)
 }
 
 @noinline
