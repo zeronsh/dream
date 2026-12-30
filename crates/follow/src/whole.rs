@@ -102,6 +102,7 @@ enum Holds {
     Caller(u8),
     HalfOfCaller(u8),
     RestOfCaller(u8),
+    PerhapsCaller(u8),
     Frame(u32, i64),
     AtMost(u32, i64),
     Number(i64),
@@ -135,6 +136,7 @@ impl Packed for Holds {
             InTable(at) => (10, at, 0),
             Back(at) => (11, at, 0),
             AtMost(b, off) => (12, b, off),
+            PerhapsCaller(r) => (13, r as u32, 0),
         };
         (kind as u128) << 96 | (a as u128) << 64 | b as u64 as u128
     }
@@ -153,6 +155,7 @@ impl Packed for Holds {
             9 => Table(a),
             10 => InTable(a),
             11 => Back(a),
+            13 => PerhapsCaller(a as u8),
             _ => AtMost(a, b),
         }
     }
@@ -336,6 +339,7 @@ fn both(a: Holds, b: Holds) -> Holds {
         _ if a == b => a,
         (Nothing(at), _) | (_, Nothing(at)) => Nothing(at),
         (Caller(r) | HalfOfCaller(r), Caller(s) | HalfOfCaller(s)) if r == s => HalfOfCaller(r),
+        (PerhapsCaller(r), Caller(s)) | (Caller(s), PerhapsCaller(r)) if r == s => PerhapsCaller(r),
         _ => match [a, b].into_iter().filter_map(Holds::of_caller).min() {
             Some(r) => RestOfCaller(r),
             None => Something,
@@ -1042,7 +1046,10 @@ impl<'a, A: Arch> One<'a, A> {
             }
             let part = match h {
                 _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
-                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells.get((b, k)).unwrap(),
+                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => match s.cells.get((b, k)).unwrap() {
+                    Caller(r) if r != RETURN && !A::is_vector(r) => PerhapsCaller(r),
+                    old => old,
+                },
                 Nothing(_) if whole || matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) => h,
                 Nothing(_) => Something,
                 _ if !whole => Something,
@@ -1288,6 +1295,7 @@ impl<'a, A: Arch> One<'a, A> {
                         Spot::Cell(c) => match self.place(s, c) {
                             Some((b, off)) => match (self.held(s, b, off, bytes), to) {
                                 (Caller(x) | HalfOfCaller(x), Spot::Reg(r)) if x == r || x == RETURN && A::LINK == Some(r) => Caller(x),
+                                (PerhapsCaller(x), Spot::Reg(r)) if x != r => Something,
                                 (_, Spot::Reg(_)) if self.strays(s) && !self.is_in_a_slot(off) && bytes != 8 => Something,
                                 (Nothing(_) | Caller(_) | HalfOfCaller(_) | RestOfCaller(_), Spot::Reg(_)) if self.strays(s) && !(self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1)) => Something,
                                 (h, _) if c.base == A::STACK || matches!(h, Frame(..)) => h,
@@ -1533,7 +1541,7 @@ impl<'a, A: Arch> One<'a, A> {
         for r in (0..A::COUNT as u8).filter(|r| *r != A::STACK && Some(*r) != A::LINK) {
             let h = s.regs[r as usize];
             let told = A::told(self.code.clobbers) >> r & 1 != 0;
-            if !told && h != Caller(r) {
+            if !told && h != Caller(r) && h != PerhapsCaller(r) {
                 return wrong(format!("leaves something else in {} than its caller had there, and tells nobody", A::name(r)));
             }
             if halves >> r & 1 != 0 && h != Caller(r) && h != HalfOfCaller(r) {
