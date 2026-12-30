@@ -492,6 +492,9 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         work.extend(cx.new_defs().filter(|d| (cx.p.export(*d).is_some() || cx.p.is_called_by_the_system(*d)) && seen.insert(d.0 as usize)));
         let stated = cx.p.fns.iter_from(cx.old.fns).filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
         work.extend(stated.filter(|d| seen.insert(d.0 as usize)));
+        let own = cx.p.impls.iter_from(cx.old.impls).filter(|(d, _)| cx.package_of(**d) != std);
+        let kept: Vec<DefId> = own.flat_map(|(_, i)| i.methods.values()).filter_map(|m| Some(cx.p.promised(*m, &[])?.0)).filter(|d| cx.p.fns[d].has_contracts && seen.insert(d.0 as usize)).collect();
+        work.extend(kept);
     }
     let mut bodies = std::mem::take(&mut cx.p.bodies);
     bodies.raw.resize_with(n, || None);

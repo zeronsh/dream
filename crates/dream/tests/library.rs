@@ -192,6 +192,38 @@ fn a_mistake_is_told_alike_before_the_image_is_there() {
 }
 
 #[test]
+fn what_std_promises_for_a_method_is_proven_before_the_image_is_there() {
+    let at = Installed::new("first-promises");
+    let held = at.new_image();
+    let lock = std::fs::File::create(&held).unwrap();
+    lock.lock().unwrap();
+    let reads = |body: &str| format!("struct S {{ n: usize }}\nimpl In for S {{\n    fn read(mut self, mut into: [u8]) -> usize {{ {body} }}\n    fn read_line(mut self, mut line: String) -> bool needs Alloc {{ false }}\n}}\nfn main() {{}}\n");
+    let finds = |body: &str| format!("use std.str.Pattern\nstruct Any {{}}\nimpl Pattern for Any {{\n    fn matches_in(self, text: str) -> Iter<(usize, usize)> {{ [(0usize, 0usize)].into_iter() }}\n    fn find_in(self, text: str) -> Option<(usize, usize)> {{ {body} }}\n    fn rfind_in(self, text: str) -> Option<(usize, usize)> {{ None }}\n    fn prefix_len(self, text: str) -> Option<usize> {{ None }}\n    fn suffix_len(self, text: str) -> Option<usize> {{ None }}\n}}\nfn main() {{}}\n");
+    let programs = [("reads", reads("self.n"), false), ("reads_right", reads("min(self.n, into.len)"), true), ("finds", finds("Some((3, 2))"), false), ("finds_right", finds("None"), true)];
+    let said = |name: &str, how: &[&str]| {
+        let mut c = Command::new(at.dir.join("bin/dream"));
+        c.args(how).args(["--no-cache", &format!("{name}.dream")]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir);
+        let out = c.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let ways = [&["check"][..], &["build", "--debug", "-o", "p"], &["build", "--release", "-o", "p"], &["test", "--no-run"]];
+    programs.iter().for_each(|(name, text, _)| std::fs::write(at.dir.join(name).with_extension("dream"), text).unwrap());
+    let all = || programs.iter().flat_map(|p| ways.iter().map(move |w| (p, *w)));
+    let first: Vec<(bool, String)> = all().map(|(p, w)| said(p.0, w)).collect();
+    assert!(!at.image().exists());
+    for ((p, w), (accepted, told)) in all().zip(&first) {
+        assert!(*accepted == p.2 && told.contains("E0701") != p.2, "{} {w:?}: {told}", p.0);
+    }
+    std::fs::remove_file(held).unwrap();
+    drop(lock);
+    said("reads", &["check"]);
+    assert!(comes(|| at.image().is_file()));
+    for ((p, w), first) in all().zip(&first) {
+        assert_eq!(&said(p.0, w), first, "{} {w:?}", p.0);
+    }
+}
+
+#[test]
 fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     let at = Installed::new("same-bytes");
     let images = ["std", "std32"].map(|name| at.dir.join("bin/dream").with_extension(name));

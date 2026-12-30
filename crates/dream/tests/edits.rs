@@ -1144,6 +1144,58 @@ fn builds_after_edits_of_what_a_proof_rests_on_equal_clean_builds() {
     campaign(RESTS, 48, 10, &MODES, edit_what_others_rest_on, functions_that_rest_on_others);
 }
 
+const KEEPS_ITS_WORD: &[(&str, &[&str])] = &[
+    ("struct Reads { n: usize }\nimpl In for Reads {\n    @noinline\n    fn read(mut self, mut into: [u8]) -> usize { @@ }\n    fn read_line(mut self, mut line: String) -> bool needs Alloc { false }\n}\n", &["min(self.n, into.len)", "self.n", "if self.n < into.len { self.n } else { 0 }", "into.len + 1", "into.len"]),
+    ("struct Draws { n: u64 }\nimpl Rand for Draws {\n    fn next(mut self) -> u64 { self.n }\n    @noinline\n    fn below(mut self, limit: u64) -> u64 { @@ }\n}\n", &["limit - 1", "self.n", "self.n % limit", "limit", "0"]),
+    ("struct Finds { n: usize }\nimpl Pattern for Finds {\n    fn matches_in(self, text: str) -> Iter<(usize, usize)> { [(0usize, 0usize)].into_iter() }\n    @noinline\n    fn find_in(self, text: str) -> Option<(usize, usize)> { @@ }\n    fn rfind_in(self, text: str) -> Option<(usize, usize)> { None }\n    fn prefix_len(self, text: str) -> Option<usize> { None }\n    fn suffix_len(self, text: str) -> Option<usize> { None }\n}\n", &["None", "Some((0, self.n))", "Some((0, text.len))", "Some((text.len, 0))"]),
+];
+const RELIES_ON_A_WORD: &[&str] = &[
+    "    { provide In = Reads { n: far(40) }\n      var into = [7u8; 4]\n      let n = In.read(mut into)?\n      if n > 0 { Out.println(\"{into[n - 1]}\") } }\n",
+    "    { provide In = Reads { n: far(0) }\n      Out.println(\"{In.read_all()?.as_str().len}\") }\n",
+    "    { var s = Reads { n: far(2) }\n      var into = [7u8; 4]\n      Out.println(\"{s.read(mut into)}\") }\n",
+    "    { provide Rand = Draws { n: far(3) as u64 }\n      let xs = [1u32, 2, 3, 4]\n      Out.println(\"{xs[Rand.below(4) as usize]}\") }\n",
+    "    { provide Rand = Draws { n: far(3) as u64 }\n      Out.println(\"{Rand.between(0, 5)}\") }\n",
+    "    { let n = if \"abc\".find(Finds { n: far(2) }) is Some(i) { i } else { 0 }\n      Out.println(\"{n}\") }\n",
+    "    Out.println(\"{first(Finds { n: far(1) }, \"abc\").len}\")\n",
+];
+
+fn programs_that_give_std_their_word(seed: usize) -> Sources {
+    let mut r = Rng::new(seed as u64 ^ 0x0a7b);
+    let mut text = String::from("use std.os.IoError\nuse std.str.Pattern\n\n");
+    for (item, bodies) in KEEPS_ITS_WORD {
+        text += &item.replace("@@", if r.chance(40) { bodies[0] } else { r.pick(bodies) });
+    }
+    text += "@noinline\nfn far(n: usize) -> usize { n }\n@noinline\nfn first<Q: Pattern>(q: Q, text: str) -> str { if q.find_in(text) is Some(r) { text[r.0..r.1] } else { \"\" } }\n\nfn main() needs Out, Alloc fails IoError {\n    Out.println(\"-\")\n}\n\ntest \"t\" { assert far(1) == 1 }\n";
+    let mut sources = vec![("main.dream".into(), text)];
+    if r.chance(30) {
+        change_who_relies_on_a_word(&mut r, &mut sources);
+    }
+    sources
+}
+
+fn change_who_relies_on_a_word(r: &mut Rng, sources: &mut Sources) {
+    let text = &mut sources[0].1;
+    if r.chance(35) {
+        let (item, bodies) = r.pick(KEEPS_ITS_WORD);
+        let head = &item[..item.find("@@").unwrap()];
+        let from = text.find(head).unwrap() + head.len();
+        let to = from + text[from..].find(" }\n").unwrap();
+        text.replace_range(from..to, r.pick(bodies));
+        return;
+    }
+    let used: Vec<&str> = RELIES_ON_A_WORD.iter().copied().filter(|u| text.contains(u)).collect();
+    if !used.is_empty() && r.chance(45) {
+        *text = text.replacen(r.pick(&used), "", 1);
+    } else {
+        *text = text.replacen("    Out.println(\"-\")\n", &format!("    Out.println(\"-\")\n{}", r.pick(RELIES_ON_A_WORD)), 1);
+    }
+}
+
+#[test]
+fn builds_after_edits_of_who_relies_on_a_word_given_to_std_equal_clean_builds() {
+    campaign("edits-words", 48, 10, &MODES, change_who_relies_on_a_word, programs_that_give_std_their_word);
+}
+
 #[test]
 fn the_proofs_of_a_build_that_keeps_no_state_do_not_outlive_what_they_rest_on() {
     let root = fresh("proofs-without-a-state");

@@ -1008,8 +1008,15 @@ impl Program {
     pub fn contract(&self, d: DefId) -> Option<&Body> {
         match self.bodies.get(d) {
             Some(Some(b)) => Some(b),
-            _ => self.packed.get(d),
+            _ => self.packed.get(d).or_else(|| self.not_looked_at(d)),
         }
+    }
+    #[cold]
+    fn not_looked_at(&self, d: DefId) -> Option<&Body> {
+        if self.is_std(d) && self.fns.get(&d).is_some_and(|s| s.has_body || s.has_contracts) {
+            reads::note(Read::unread());
+        }
+        None
     }
     pub fn has_body(&self, d: DefId) -> bool {
         self.changeable.note(d);

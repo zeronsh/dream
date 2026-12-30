@@ -1,7 +1,7 @@
 use super::program::{load, load_with, root};
 use crate::shared::Shared;
 use crate::{Options, ProofCache, Prover, prove_all};
-use dream_base::{Diag, FxHashMap, Hash128, par::par_map};
+use dream_base::{Diag, FxHashMap, Hash128, StableHasher, par::par_map};
 use dream_thir::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,6 +70,48 @@ fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Pro
         let told = prove_all(&mut p, options, Some(cache)).0.iter().filter(|d| own(d)).map(told).collect();
         (p, told)
     })
+}
+
+#[test]
+fn a_proof_that_rests_on_what_was_not_looked_at_in_std_is_not_kept() {
+    let programs = [
+        "fn low(xs: [u32], n: usize) -> u32 { if xs.len > 0 { xs[n.min(xs.len - 1)] } else { 0 } }\nfn odd(n: usize) -> usize {\n    var s = 0usize\n    for i in 0..n { s = s ^ i.min(9) }\n    s\n}\nfn twice(xs: [u32], n: usize) -> u32 { if odd(n) < xs.len { xs[odd(n)] } else { 0 } }\nfn near(n: usize) -> usize { n.min(7) }\nfn picked(xs: [u32; 8], n: usize) -> u32 { xs[near(n)] }\nfn main() {}\n",
+        "fn count(xs: [u32]) -> usize\n    ensures result <= xs.len\n{\n    xs.iter().filter(move |x| x > 3).count().min(xs.len)\n}\nfn at(xs: [u32], text: str) -> u32 {\n    let i = text.len % 7\n    if i < xs.len && !text.starts_with(\"a\") { xs[i] } else { 0 }\n}\nfn main() {}\n",
+        "struct Pile {\n    all: [u32; 8]\n    many: usize\n    invariant many <= 8\n}\nimpl Pile {\n    fn last(self) -> Option<u32> { if self.many > 0 { Some(self.all[self.many - 1]) } else { None } }\n    fn put(mut self, x: u32) { if self.many < 8 { self.all[self.many] = x.max(3); self.many += 1 } }\n}\nfn sum(p: Pile) -> u32 { p.last().or(0) }\nfn main() {}\n",
+        "fn grow(n: usize) needs Alloc {\n    var xs = Vec.new()\n    for i in 0..n { xs.push(i as u32) }\n    xs.sort()\n    if xs.len > 2 { let _ = (xs[1], xs[2]) }\n}\nfn main() {}\n",
+    ];
+    let (mut kept, mut left) = (0, 0);
+    for text in programs {
+        let load = || {
+            let (mut p, _, diags) = load("main", text, false);
+            assert!(diags.iter().all(|d| !d.is_error()), "{:?} in\n{text}", diags.iter().map(told).collect::<Vec<_>>());
+            p.std_is_built_in = true;
+            p.changeable.first = DefId(p.library.defs as u32);
+            p
+        };
+        let options = Options { std_when_asked: true, ..OPTIMIZE };
+        let whole = Memory::default();
+        prove_all(&mut load(), options, Some(&whole));
+        let all = whole.counts().1;
+        let cases = std::env::var("DREAM_FUZZ").map_or(24, |n| n.parse().expect("a number"));
+        let found = par_map(cases, 1, |case| {
+            let cache = Memory::default();
+            let mut p = load();
+            let one_of = [2, 6, 30, 200][case % 4];
+            let is_taken: Vec<bool> = (0..p.library.defs).map(|d| StableHasher::default().u32(case as u32).u32(d as u32).finish().0.is_multiple_of(one_of)).collect();
+            for d in p.defs.ids().take(p.library.defs) {
+                p.bodies[d] = p.packed.get(d).filter(|_| !is_taken[d.0 as usize]).map(|b| OwnBody::Open(b.clone().into()));
+            }
+            p.packed = Default::default();
+            prove_all(&mut p, options, Some(&cache));
+            let stored = cache.counts().1;
+            as_fresh(&cache, text, true).expect("it has no errors").unwrap_or_else(|e| panic!("case {case}: {e}"));
+            stored
+        });
+        kept += found.iter().sum::<usize>();
+        left += found.iter().map(|n| all - n).sum::<usize>();
+    }
+    assert!(kept > 0 && left > 0, "{kept} {left}");
 }
 
 fn told(d: &Diag) -> String {

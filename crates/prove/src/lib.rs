@@ -763,7 +763,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         }
         let (proof, reads) = separately(|| search(prover, i));
         replay(&reads);
-        if let Some(proof) = proof.encode(&key.mentions).filter(|_| p.changeable.says_what_is_read()) {
+        if let Some(proof) = proof.encode(&key.mentions).filter(|_| p.changeable.says_what_is_read() && !reads.contains(&Read::unread())) {
             let mut data = vec![];
             by_path.encode(&reads, &mut data);
             data.extend(proof);

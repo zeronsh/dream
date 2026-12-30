@@ -113,6 +113,7 @@ struct Info {
     known: FnInfo,
     reads: Reads,
     is_split: bool,
+    is_whole: bool,
 }
 
 pub struct Summary {
@@ -266,29 +267,34 @@ impl<'p> Shared<'p> {
 
     pub fn info(&self, d: DefId) -> FnInfo {
         self.p.changeable.note_summary(d);
-        self.known(d).0
+        let (known, _, is_whole) = self.known(d);
+        if !is_whole {
+            note(Read::unread());
+        }
+        known
     }
-    fn known(&self, d: DefId) -> (FnInfo, &[Read]) {
+    fn known(&self, d: DefId) -> (FnInfo, &[Read], bool) {
         if let Some(i) = self.infos.get(d.0 as usize) {
-            return (i.known, &i.reads);
+            return (i.known, &i.reads, i.is_whole);
         }
         let number = self.within.as_ref().map_or(WIDE, |w| w.number);
         if let Some(i) = self.before.as_ref().and_then(|b| b.info(number, d)) {
-            return (i.info, &i.reads);
+            return (i.info, &i.reads, i.reads.binary_search(&Read::unread()).is_err());
         }
         let as_in_wide = self.within.as_ref().and_then(|w| {
-            let (known, reads) = w.wide.known(d);
-            (!reads.iter().any(|r| w.split.contains(r))).then_some(known)
+            let (known, reads, is_whole) = w.wide.known(d);
+            (!reads.iter().any(|r| w.split.contains(r))).then_some((known, is_whole))
         });
         let new = match as_in_wide {
-            Some(known) => Info { known, reads: Reads::default(), is_split: false },
+            Some((known, is_whole)) => Info { known, reads: Reads::default(), is_split: false, is_whole },
             None => {
                 let (known, reads) = separately(|| self.compute(d));
-                Info { known, reads, is_split: self.within.is_some() }
+                let is_whole = reads.binary_search(&Read::unread()).is_err();
+                Info { known, reads, is_split: self.within.is_some(), is_whole }
             }
         };
         let i = self.infos.get_or_init(d.0 as usize, || new);
-        (i.known, &i.reads)
+        (i.known, &i.reads, i.is_whole)
     }
     pub fn as_wide_as_possible(&'p self, d: DefId) -> &'p Shared<'p> {
         let Some(w) = &self.within else { return self };

@@ -44,6 +44,9 @@ impl Read {
     pub fn is_of_closures(self) -> bool {
         self.0 & (PLACE | CLOSURES | NOTE) == CLOSURES
     }
+    pub fn unread() -> Read {
+        Read(NOTE | (NOTE - 1))
+    }
     pub fn tests() -> Read {
         Read(SUMMARY | (SUMMARY - 1))
     }
