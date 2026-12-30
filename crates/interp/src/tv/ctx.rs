@@ -127,7 +127,7 @@ pub struct Region {
     pub to: T,
     pub from: T,
     pub len: T,
-    copies: bool,
+    pub copies: bool,
 }
 pub struct Excluded<'a> {
     pub at_exit: bool,
@@ -633,7 +633,7 @@ impl Engine {
         }
         let args = self.t.args(g).to_vec();
         match self.t.op(g) {
-            Op::Valid { size, access } => self.covered(c, args[0], size, access).or_else(|| self.covered_by_another_name(c, args[0], size, access)),
+            Op::Valid { size, access } => self.covered(c, args[0], size, access).or_else(|| self.covered_by_another_name(c, args[0], size, access)).or_else(|| if access.in_page { self.within_a_page(c, args[0], size) } else { None }),
             Op::ValidLen { access } if access.align_log2 == 0 => {
                 let same: Vec<Extent> = c.extents.iter().copied().filter(|e| e.addr == args[0] && self.t.allows(e.access, access)).collect();
                 same.into_iter().find_map(|e| {
@@ -698,6 +698,17 @@ impl Engine {
                     Op::Lin(_) | Op::Pure(_) => x.coefs == y.coefs && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(a, b)| self.alike(*a, *b, depth - 1)),
                     _ => false,
                 }
+    }
+    fn within_a_page(&mut self, c: &mut Ctx, addr: T, size: u64) -> Option<Mask> {
+        const PAGE: u64 = 4096;
+        let last = self.t.int(Type::I64, PAGE.checked_sub(size)?);
+        let mask = self.t.int(Type::I64, PAGE - 1);
+        let at = self.t.pure(Inst::Bin(BinOp::And, Value(0), Value(1)), Type::I64, &[addr, mask]);
+        let over = self.t.ult(last, at);
+        let stays = self.t.not(over);
+        let m = self.prove(c, stays)?;
+        let first = self.t.valid(addr, 1, Access::new(0, false, false));
+        self.prove(c, first).map(|n| m.or(n))
     }
     fn covered_by_another_name(&mut self, c: &mut Ctx, addr: T, size: u64, access: Access) -> Option<Mask> {
         let (addr, m) = self.rewrite(c, addr);
@@ -934,6 +945,194 @@ impl Engine {
         total.map(|m| (self.t.load(below, at, ty), m))
     }
 
+    fn equal_bytes(&mut self, args: &[T], at: T, size: u64) -> T {
+        let mut all = self.t.bool(true);
+        for k in 0..size {
+            let [x, y] = [args[1], args[2]].map(|p| {
+                let p = self.t.lin(Type::I64, k, [(p, 1), (at, 1)]);
+                self.t.load(args[0], p, Type::I8)
+            });
+            let q = self.t.eq(x, y);
+            all = self.t.and(all, q);
+        }
+        all
+    }
+    fn all_equal(&mut self, t: T) -> T {
+        let zero = |s: &Self, t: T| s.t.as_int(t) == Some(0);
+        if self.t.op(t) != Op::Pure(Inst::Cmp(Cc::Eq, Value(0), Value(1))) || !zero(self, self.t.arg(t, 1)) {
+            return t;
+        }
+        let mut all = self.t.bool(true);
+        let mut left = vec![self.t.arg(t, 0)];
+        while let Some(x) = left.pop() {
+            let args = self.t.args(x).to_vec();
+            let q = match self.t.op(x) {
+                Op::Pure(Inst::Bin(BinOp::Or, ..)) => {
+                    left.extend(args);
+                    continue;
+                }
+                Op::Pure(Inst::Bin(BinOp::Xor, ..)) => self.t.eq(args[0], args[1]),
+                _ => {
+                    let none = self.t.int(self.t.ty(x), 0);
+                    self.t.eq(x, none)
+                }
+            };
+            all = self.t.and(all, q);
+        }
+        all
+    }
+    fn equal_pieces(&mut self, args: &[T], pieces: &[(u64, Type)]) -> T {
+        let mut all = self.t.bool(true);
+        for (at, ty) in pieces {
+            let [x, y] = [args[1], args[2]].map(|p| {
+                let p = self.t.add(p, *at);
+                self.t.load(args[0], p, *ty)
+            });
+            let q = self.t.eq(x, y);
+            all = self.t.and(all, q);
+        }
+        all
+    }
+    fn pieces_read(&self, b: T, mem: T, p: T) -> Vec<(u64, Type)> {
+        let mut found = vec![];
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![b];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) || seen.len() > 1000 {
+                continue;
+            }
+            match self.t.op(t) {
+                Op::Load if self.t.arg(t, 0) == mem => {
+                    let (off, parts) = self.t.split(self.t.arg(t, 1));
+                    if parts == [(p, 1)] {
+                        found.push((off, self.t.ty(t)));
+                    }
+                }
+                Op::Pure(_) | Op::Lin(_) | Op::Concat => stack.extend(self.t.args(t)),
+                _ => {}
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+    fn runs_read(&self, c: &Ctx, b: T, mem: T, p: T) -> Vec<(u64, Vec<(T, u64)>, u64)> {
+        let mut found: Vec<(Vec<(T, u64)>, u64, u64)> = vec![];
+        let mut seen = FxHashSet::default();
+        let mut stack: Vec<T> = c.facts.iter().map(|f| f.reduced).chain([b]).collect();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) || seen.len() > 4000 {
+                continue;
+            }
+            match self.t.op(t) {
+                Op::Load if self.t.arg(t, 0) == mem => {
+                    let (off, mut parts) = self.t.split(self.t.arg(t, 1));
+                    if let Some(k) = parts.iter().position(|x| *x == (p, 1)) {
+                        parts.remove(k);
+                        found.push((parts, off, self.t.ty(t).bytes() as u64));
+                    }
+                }
+                Op::Pure(_) | Op::Lin(_) | Op::Concat => stack.extend(self.t.args(t)),
+                _ => {}
+            }
+        }
+        found.sort_by(|a, b| (&a.0, a.1 as i64).cmp(&(&b.0, b.1 as i64)));
+        let mut runs: Vec<(u64, Vec<(T, u64)>, u64)> = vec![];
+        for (parts, off, n) in found {
+            match runs.last_mut().filter(|r| r.1 == parts && off.wrapping_sub(r.0) <= r.2) {
+                Some(r) => r.2 = r.2.max(off.wrapping_sub(r.0) + n),
+                None => runs.push((off, parts, n)),
+            }
+        }
+        runs
+    }
+    fn compare_bytes(&mut self, c: &mut Ctx, a: T, b: T) -> Option<Mask> {
+        const MOST: u64 = 64;
+        if self.t.op(a) != Op::MemFn(true) {
+            return if self.t.op(b) == Op::MemFn(true) { self.compare_bytes(c, b, a) } else { None };
+        }
+        let args = self.t.args(a).to_vec();
+        let (mem, p, n) = (args[0], args[1], args[3]);
+        let zero = self.t.int(Type::I64, 0);
+        if let Some(n) = self.t.as_int(n) {
+            if n > MOST {
+                return None;
+            }
+            let mut pieces = self.pieces_read(b, mem, p);
+            pieces.retain(|(at, ty)| at.checked_add(ty.bytes() as u64).is_some_and(|end| end <= n));
+            let covered = pieces.iter().fold(0, |upto: u64, (at, ty)| if *at <= upto { upto.max(at + ty.bytes() as u64) } else { upto });
+            let all = if covered == n { self.equal_pieces(&args, &pieces) } else { self.equal_bytes(&args, zero, n) };
+            let b = self.all_equal(b);
+            return self.equal(c, all, b).ok();
+        }
+        let differs = self.t.as_int(b) == Some(0);
+        let mut equal: Vec<(T, Mask)> = vec![(zero, Mask::default())];
+        for f in c.facts.clone() {
+            if f.val && self.t.op(f.term) == Op::MemFn(true) {
+                let of = self.t.args(f.term).to_vec();
+                if of[..3] == args[..3] {
+                    let (upto, m) = self.rewrite(c, of[3]);
+                    equal.push((upto, m.or(f.deps)));
+                }
+            }
+        }
+        let mut runs: Vec<(T, u64, T, Mask)> = vec![];
+        for (off, parts, size) in self.runs_read(c, b, mem, p) {
+            let at = self.t.lin(Type::I64, off, parts);
+            if size > MOST {
+                continue;
+            }
+            let Some(m) = self.lies_within(c, at, size, n) else { continue };
+            let here = self.equal_bytes(&args, at, size);
+            if differs {
+                let no = self.t.not(here);
+                if let Some(k) = self.prove(c, no) {
+                    return Some(m.or(k));
+                }
+            } else {
+                runs.push((at, size, here, m));
+            }
+        }
+        let mut k = 0;
+        while k < equal.len() && k < 8 {
+            let (upto, m) = equal[k];
+            k += 1;
+            for (at, size, here, l) in runs.clone() {
+                let gap = self.t.ult(upto, at);
+                let joined = self.t.not(gap);
+                let Some(j) = self.has_room(c, at, upto, 0).or_else(|| self.prove(c, joined)) else { continue };
+                let known = m.or(l).or(j);
+                if self.apart_by(n, at) == Some(size) {
+                    return self.equal(c, here, b).ok().map(|o| known.or(o));
+                }
+                let end = self.t.add(at, size);
+                if equal.iter().all(|e| e.0 != end) {
+                    if let Some(o) = self.prove(c, here) {
+                        equal.push((end, known.or(o)));
+                    }
+                }
+            }
+        }
+        let r = self.span(c, n);
+        if r.most <= MOST {
+            let mut total = r.above.or(r.below);
+            for k in r.least..=r.most {
+                let k = self.t.int(Type::I64, k);
+                let is = self.t.eq(n, k);
+                let i = c.facts.len();
+                match self.assume(c, is, true) {
+                    Err(m) => total = total.or(m.without(i)),
+                    Ok(mut d) => {
+                        let m = self.equal(&mut d, a, b).ok()?;
+                        total = total.or(if m.has(i) { m.without(i).or(d.facts[i].deps.without(i)) } else { m });
+                    }
+                }
+            }
+            return Some(total);
+        }
+        None
+    }
+
     pub fn same(&mut self, c: &Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
         self.equal(&mut Ctx { strict: true, equals: FxHashMap::default(), ..c.clone() }, a, b)
     }
@@ -965,6 +1164,9 @@ impl Engine {
         let ((x, k), (y, l)) = [a, b].map(|t| self.past_other_classes(c, t).unwrap_or((t, Mask::default()))).into();
         if (x, y) != (a, b) {
             return self.equal(c, x, y).map(|n| m.or(n).or(k).or(l));
+        }
+        if let Some(n) = self.compare_bytes(c, a, b) {
+            return Ok(m.or(n));
         }
         let gamma = match self.some_gamma(a) {
             None => self.some_gamma(b),
@@ -1191,7 +1393,7 @@ impl Engine {
         let a = self.t.args(mem);
         self.t.as_int(a[3]).is_none().then_some(Region { below: a[0], to: a[1], from: a[2], len: a[3], copies })
     }
-    fn lies_within(&mut self, c: &mut Ctx, off: T, size: u64, len: T) -> Option<Mask> {
+    pub fn lies_within(&mut self, c: &mut Ctx, off: T, size: u64, len: T) -> Option<Mask> {
         if let Some(m) = self.has_room(c, off, len, size) {
             return Some(m);
         }

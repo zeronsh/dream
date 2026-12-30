@@ -32,11 +32,12 @@ pub struct Access {
     pub align_log2: u8,
     pub write: bool,
     pub made: bool,
+    pub in_page: bool,
     pub claims: u32,
 }
 impl Access {
     pub fn new(align_log2: u8, write: bool, made: bool) -> Access {
-        Access { align_log2, write, made, claims: 0 }
+        Access { align_log2, write, made, in_page: false, claims: 0 }
     }
 }
 

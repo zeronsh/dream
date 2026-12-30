@@ -368,9 +368,10 @@ impl Run<'_, '_> {
         self.effect(Eff::Masked(shape), &a)
     }
     fn access(&mut self, p: T, bytes: u64, m: Mem, write: bool) {
-        if m.reads_beyond_in_page() && self.s.first {
-            self.t.objects.speculable.insert(p, (bytes, 0));
-            return self.access(p, 1, Mem::align(1).with(Mem::AHEAD), write);
+        if m.reads_beyond_in_page() {
+            self.need_defined(p);
+            let c = self.t.valid(p, bytes, Access { in_page: true, ..Access::new(0, false, false) });
+            return self.need(c);
         }
         let mut claims: Vec<Claim> = [Mem::INVARIANT, Mem::APART, Mem::HEADER, Mem::PLAIN].into_iter().filter(|f| m.has(*f)).map(Claim::Flag).collect();
         let mut classes = vec![];

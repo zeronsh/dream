@@ -624,7 +624,7 @@ impl Terms {
             (Claim::Class { domain, class, depth }, Claim::Class { domain: d, class: c, depth: k }) => domain == d && class == c && depth <= k,
             (g, w) => g == w,
         };
-        (given.write || !wanted.write) && (given.made || !wanted.made) && self.claimed(wanted.claims).iter().all(|w| self.claimed(given.claims).iter().any(|g| covers(g, w)))
+        (given.write || !wanted.write) && (given.made || !wanted.made) && (wanted.in_page || !given.in_page) && self.claimed(wanted.claims).iter().all(|w| self.claimed(given.claims).iter().any(|g| covers(g, w)))
     }
     fn whole_classes(&self, a: Access) -> impl Iterator<Item = (u32, u32)> {
         self.claimed(a.claims).iter().filter_map(|c| match *c {
@@ -670,7 +670,7 @@ impl Terms {
             };
             if let Some((total, align, writable)) = known {
                 let inside = off.checked_add(size).is_some_and(|e| e <= total);
-                if !inside && self.strays(r) {
+                if !inside && (self.strays(r) || access.in_page) {
                     return self.intern(Op::Valid { size, access }, Type::B1, &[addr]);
                 }
                 if !inside || write && !writable {

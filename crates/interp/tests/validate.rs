@@ -1305,3 +1305,31 @@ b0:
     refuted(&before, &text(back, &branch("ule", "b1", "b2")));
     refuted(&before, &text(other, &branch("ult", "b1", "b2")));
 }
+
+#[test]
+fn a_read_past_the_end_stays_on_its_way() {
+    let text = |ask: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i64) -> i64 {{
+b0:
+  v2 = iconst.i64 4095
+  v3 = ptrtoint.i64 v0
+  v4 = and v3, v2
+  v5 = iconst.i64 4064
+{ask}b1:
+  v7 = load.i8x32 v0 + 0 align 1 ahead plain
+  v8 = extract v7, 0
+  v9 = zext.i64 v8
+  ret v9
+b2:
+  v10 = load.i8 v0 + 0 align 1
+  v11 = zext.i64 v10
+  ret v11
+}}"
+        )
+    };
+    let before = text("  v6 = cmp.ule v4, v5\n  br v6, b1, b2\n");
+    proven(&before, &before.replace("v6 = cmp.ule v4, v5", "v6 = cmp.uge v5, v4"));
+    let always = before.replace("  br v6, b1, b2\n", "  jump b1\n").replace("b2:\n  v10 = load.i8 v0 + 0 align 1\n  v11 = zext.i64 v10\n  ret v11\n", "");
+    refuted(&before, &always);
+}

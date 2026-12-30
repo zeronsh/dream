@@ -36,6 +36,7 @@ struct Still {
     whole: Region,
     parts: Vec<(usize, u64)>,
     plus: u64,
+    compares: Option<T>,
 }
 struct Pair {
     still: Option<Still>,
@@ -349,11 +350,14 @@ impl<'a> Prover<'a> {
             let (x, y) = self.bases(p);
             (self.cell_memory(x, p, true), self.cell_memory(y, p, false))
         };
+        let mut equal_upto = None;
         let (a, b) = match still {
             Some(s) => {
                 let (from, vb) = (vb[nb - 1], &vb[..nb - 1]);
                 let (r, upto) = (s.whole, self.reached(&s, vb, s.whole.to));
                 let mem = self.e.t.intern(Op::Partway(p as u32), MEM, &[r.below, r.to, r.from, r.len, from, upto]);
+                let mem = if s.compares.is_some() { memory.1 } else { mem };
+                equal_upto = s.compares.map(|_| (r, upto));
                 (s.a, eval(&mut self.b, &mut self.e.t, &mut self.e.g, cut.1, vb, mem))
             }
             None => (eval(&mut self.a, &mut self.e.t, &mut self.e.g, cut.0, &va, ma), eval(&mut self.b, &mut self.e.t, &mut self.e.g, cut.1, &vb, mb)),
@@ -363,6 +367,14 @@ impl<'a> Prover<'a> {
             match self.e.assume(&c, t, v) {
                 Ok(n) => c = n,
                 Err(_) => return Ok(()),
+            }
+        }
+        if let Some((r, upto)) = equal_upto {
+            for t in self.compared(&r, upto) {
+                match self.e.assume(&c, t, true) {
+                    Ok(n) => c = n,
+                    Err(_) => return Ok(()),
+                }
             }
         }
         self.memo.clear();
@@ -527,6 +539,9 @@ impl<'a> Prover<'a> {
                 if let Some(done) = self.lag(p, a, b, c) {
                     return done;
                 }
+                if let Some(done) = self.lag_comparing(p, a, b, c) {
+                    return done;
+                }
                 if let Some(b) = self.step(false, b, c) {
                     return self.walk(p, a, b, c);
                 }
@@ -616,8 +631,8 @@ impl<'a> Prover<'a> {
     fn reached(&mut self, s: &Still, vb: &[T], to: T) -> T {
         self.e.t.lin(Type::I64, s.plus, s.parts.iter().map(|(k, n)| (vb[*k], *n)).chain([(to, u64::MAX)]))
     }
-    fn writes_on(&mut self, y: Block, vb: &[T]) -> Option<(Vec<(usize, u64)>, u64)> {
-        let vars: Vec<T> = (0..vb.len())
+    fn any_values(&mut self, vb: &[T]) -> Vec<T> {
+        (0..vb.len())
             .map(|k| {
                 if self.e.t.as_int(vb[k]).is_some() {
                     return vb[k];
@@ -628,7 +643,10 @@ impl<'a> Prover<'a> {
                 }
                 s
             })
-            .collect();
+            .collect()
+    }
+    fn writes_on(&mut self, y: Block, vb: &[T]) -> Option<(Vec<(usize, u64)>, u64)> {
+        let vars = self.any_values(vb);
         let base = self.e.t.intern(Op::MuMem(u32::MAX, 0), MEM, &[]);
         let mut stack = vec![eval(&mut self.b, &mut self.e.t, &mut self.e.g, y, &vars, base)];
         let mut seen = FxHashSet::default();
@@ -680,12 +698,12 @@ impl<'a> Prover<'a> {
         let Out::Goto(y, vb, mb) = self.e.g.nodes[b as usize].clone() else { return None };
         let (Out::Ret(_, ma) | Out::Fail(_, ma) | Out::Do(_, ma, _)) = self.e.g.nodes[a as usize] else { return None };
         let raw = self.e.region(ma)?;
-        let known = self.pairs.iter().position(|q| q.alive && q.cut.1 == y && q.still.as_ref().is_some_and(|s| s.a == a));
+        let known = self.pairs.iter().position(|q| q.alive && q.cut.1 == y && q.still.as_ref().is_some_and(|s| s.a == a && s.compares.is_none()));
         let still = match known {
             Some(q) => self.pairs[q].still.clone()?,
             None => {
                 let (parts, plus) = self.writes_on(y, &vb)?;
-                Still { a, whole: raw, parts, plus }
+                Still { a, whole: raw, parts, plus, compares: None }
             }
         };
         let ((ma, m), (mb, n)) = (self.e.rewrite(c, ma), self.e.rewrite(c, mb));
@@ -734,9 +752,116 @@ impl<'a> Prover<'a> {
         }
         Some(self.dead(c, format!("on entering {y} while {} waits, {}", self.describe(&self.e.g.nodes[a as usize]), why.unwrap_or_default())))
     }
+    fn compared(&mut self, r: &Region, upto: T) -> [T; 2] {
+        let beyond = self.e.t.ult(r.len, upto);
+        [self.e.t.not(beyond), self.e.t.compare_memory(true, r.below, r.to, r.from, upto)]
+    }
+    fn lag_comparing(&mut self, p: usize, a: N, b: N, c: &mut Ctx) -> Option<Result<Mask, Stop>> {
+        let Out::Goto(y, vb, mb) = self.e.g.nodes[b as usize].clone() else { return None };
+        let Out::Ret(results, ma) = self.e.g.nodes[a as usize].clone() else { return None };
+        let known = self.pairs.iter().position(|q| q.alive && q.cut.1 == y && q.still.as_ref().is_some_and(|s| s.a == a && s.compares.is_some()));
+        let still = match known {
+            Some(q) => self.pairs[q].still.clone()?,
+            None => {
+                let of = *results.iter().find(|t| self.e.t.op(**t) == Op::MemFn(true))?;
+                let args = self.e.t.args(of).to_vec();
+                if self.e.t.as_int(args[3]).is_some() {
+                    return None;
+                }
+                let (parts, plus) = self.reads_on(y, &vb, args[1], c)?;
+                Still { a, whole: Region { below: args[0], to: args[1], from: args[2], len: args[3], copies: false }, parts, plus, compares: Some(ma) }
+            }
+        };
+        let ((ma, m), (mb, n)) = (self.e.rewrite(c, ma), self.e.rewrite(c, mb));
+        let mut used = m.or(n);
+        match self.e.same_memory(c, ma, mb, &Excluded { at_exit: false, ignored: Slots::None, differing: &[] }) {
+            Ok(m) => used = used.or(m),
+            Err(e) => return Some(self.dead(c, format!("on entering {y} while bytes are compared, {}", e.why))),
+        }
+        let upto = self.reached(&still, &vb, still.whole.to);
+        if known == Some(p) {
+            let vals: Vec<T> = self.pairs[p].of.iter().map(|k| self.pairs[p].classes[*k].val).collect();
+            let before = self.reached(&still, &vals[..vals.len() - 1], still.whole.to);
+            let grows = self.e.t.ult(before, upto);
+            let Some(m) = self.e.prove(c, grows) else { return Some(self.dead(c, format!("nobody says that more is compared each time {y} is entered"))) };
+            used = used.or(m);
+        } else if self.pairs[p].still.is_some() && self.leads_to(y, self.pairs[p].cut.1) {
+            return None;
+        }
+        let Some(m) = self.e.lies_within(c, upto, 0, still.whole.len) else { return Some(self.dead(c, format!("nobody says that no more is compared than there is when {y} is entered"))) };
+        used = used.or(m);
+        let (same, yes) = (self.compared(&still.whole, upto)[1], self.e.t.bool(true));
+        match self.e.equal(c, same, yes) {
+            Ok(m) => used = used.or(m),
+            Err(e) => return Some(self.dead(c, format!("on entering {y} while bytes are compared, {}", e.why))),
+        }
+        let vb: Vec<T> = vb.iter().copied().chain([self.e.t.int(Type::I64, 0)]).collect();
+        Some(match known {
+            Some(q) => self.arrive(p, q, (&[], ma), (&vb, mb), c).map(|m| m.or(used)),
+            None => self.follow_on(p, still, (y, vb), c),
+        })
+    }
+    fn turns(&mut self, y: Block, vars: &[T]) -> (Vec<T>, Vec<Box<[T]>>) {
+        let base = self.e.t.intern(Op::MuMem(u32::MAX, 0), MEM, &[]);
+        let mut stack = vec![eval(&mut self.b, &mut self.e.t, &mut self.e.g, y, vars, base)];
+        let mut seen = FxHashSet::default();
+        let (mut conditions, mut nexts) = (vec![], vec![]);
+        while let Some(n) = stack.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            match self.e.g.nodes[n as usize].clone() {
+                Out::If(q, a, b) => {
+                    conditions.push(q);
+                    stack.extend([a, b]);
+                }
+                Out::Goto(b, next, _) if b == y => nexts.push(next),
+                _ => {}
+            }
+        }
+        (conditions, nexts)
+    }
+    fn reads_on(&mut self, y: Block, vb: &[T], to: T, c: &mut Ctx) -> Option<(Vec<(usize, u64)>, u64)> {
+        let mut vars = self.any_values(vb);
+        for next in self.turns(y, &vars).1 {
+            for k in (0..vb.len()).filter(|k| next[*k] != vars[*k] && self.e.t.as_int(vars[*k]).is_some()).collect::<Vec<_>>() {
+                vars[k] = self.e.t.intern(Op::Mu(u32::MAX, k as u32), self.e.t.ty(vb[k]), &[]);
+            }
+        }
+        let (mut conditions, nexts) = self.turns(y, &vars);
+        let mut found: Vec<(Vec<(usize, u64)>, u64)> = vec![];
+        let mut seen = FxHashSet::default();
+        while let Some(t) = conditions.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            conditions.extend(self.e.t.args(t).to_vec());
+            if self.e.t.op(t) != Op::Load {
+                continue;
+            }
+            let (plus, parts) = self.e.t.split(self.e.t.arg(t, 1));
+            let Some(parts) = parts.iter().map(|(t, n)| Some((vars.iter().position(|v| v == t)?, *n))).collect::<Option<Vec<_>>>() else { continue };
+            let grows = nexts.iter().all(|next| {
+                let by = self.e.t.lin(Type::I64, 0, parts.iter().flat_map(|(k, n)| [(next[*k], *n), (vars[*k], n.wrapping_neg())]));
+                self.e.t.as_int(by).is_some_and(|by| by as i64 > 0)
+            });
+            if !grows {
+                continue;
+            }
+            match found.iter_mut().find(|f| f.0 == parts) {
+                Some(f) => f.1 = (f.1 as i64).min(plus as i64) as u64,
+                None => found.push((parts, plus)),
+            }
+        }
+        found.into_iter().find(|(parts, plus)| {
+            let first = self.e.t.lin(Type::I64, *plus, parts.iter().map(|(k, n)| (vb[*k], *n)).chain([(to, u64::MAX)]));
+            let first = self.e.rewrite(c, first).0;
+            self.e.t.as_int(first) == Some(0)
+        })
+    }
     fn follow_on(&mut self, p: usize, still: Still, (y, vb): (Block, Vec<T>), c: &mut Ctx) -> Result<Mask, Stop> {
         let at = self.pairs[p].cut.0;
-        let below = still.whole.below;
+        let below = still.compares.unwrap_or(still.whole.below);
         self.begin(p, (at, y), (&[], below), (&vb, below), c);
         self.pairs.last_mut().unwrap().still = Some(still);
         Ok(self.everything(c))

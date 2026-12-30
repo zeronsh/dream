@@ -40,6 +40,12 @@ fn main() {
                 let v = report.check_expansion(m, id, b, e);
                 if show {
                     println!("expanded @{}: {v:?}", m.decls[id].name);
+                    if has("ir") {
+                        let mut n = m.clone();
+                        n.bodies.iter_mut().for_each(|b| *b = None);
+                        n.bodies[id] = Some(e.clone());
+                        println!("{n}");
+                    }
                 }
                 if let Verdict::Failed(why) = v {
                     return Err(format!("@{}: {why}", m.decls[id].name));
