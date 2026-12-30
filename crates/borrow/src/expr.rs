@@ -510,12 +510,11 @@ impl<'a> Checker<'a> {
                     return v;
                 }
                 let v = if is_all_its_own { Val { home: Set::EMPTY, ..v } } else { v };
-                let mut region = self.allocate(self.span(e));
-                if let Some(end) = self.end_of_a_box(e) {
-                    region = self.union(region, end);
-                }
+                let from = self.allocate(self.span(e));
+                let end = self.end_of_a_box(e).unwrap_or(Set::EMPTY);
+                let region = self.union(from, end);
                 let deep = if self.shows_its_own_memory(self.ty(a), v) { self.union(v.deep, region) } else { v.deep };
-                Val { owned: self.union(v.owned, region), deep, home: if is_all_its_own || self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
+                Val { owned: self.union(v.owned, region), deep, home: if is_all_its_own || self.homes.is_some() { self.union(v.home, from) } else { v.home }, ..v }
             }
             Coercion::Boxed => {
                 let v = self.expr(a);
