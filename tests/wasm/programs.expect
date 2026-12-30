@@ -61,7 +61,6 @@ wasi tests/run/threads_look_at_what_a_turn_made.dream: threads
 wasi tests/run/told_to_stop.dream: Proc, Signals
 wasi tests/run/waiting_for_children_without_room_for_files.dream: Proc
 wasi tests/run/ways_a_text_of_a_task_reaches_a_thread.dream: threads
-wasi tests/run/what_an_environment_told_outlives_it.dream: functions of C
 web examples/actors/main.dream: tasks that move between cores
 web examples/archive/main.dream: Fs
 web examples/bytecode_vm.dream: Fs
@@ -144,4 +143,3 @@ web tests/run/threads_look_at_what_a_turn_made.dream: threads
 web tests/run/told_to_stop.dream: Fs, Proc, Signals
 web tests/run/waiting_for_children_without_room_for_files.dream: Fs, Proc
 web tests/run/ways_a_text_of_a_task_reaches_a_thread.dream: threads
-web tests/run/what_an_environment_told_outlives_it.dream: functions of C
