@@ -127,7 +127,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.budget", tests: &["a_question_to_every_implementation_is_asked_once"], of: Below(&["crates/borrow/", "crates/sema/", "crates/thir/"]), work: 12.0 },
     Check { program: "dream.growth", tests: &["constants_that_rest_on_the_same_one_of_every_part"], of: Below(&["crates/borrow/", "crates/sema/", "crates/thir/"]), work: 3.0 },
     Check { program: "dream.generated", tests: &["a_measure_with_an_if_is_proven_whatever_stands_beside_it", "a_loop_is_proven_however_many_variables_stand_beside_it", "what_is_proven_behind_a_loop_is_never_false"], of: Below(&["crates/prove/"]), work: 15.0 },
-    Check { program: "dream.generated", tests: &["what_a_function_promises_is_known_for_a_type_that_breaks_the_laws_only_where_it_holds"], of: Below(&["crates/prove/"]), work: 30.0 },
+    Check { program: "dream.generated", tests: &["what_a_function_promises_is_known_for_a_type_that_breaks_the_laws_only_where_it_holds", "a_type_that_breaks_the_laws_of_its_order_proves_nothing_false"], of: Below(&["crates/prove/"]), work: 75.0 },
     Check { program: "dream.growth", tests: &["a_ghost_that_reaches_thousands_of_functions_in_many_files", "circles_of_ghosts_through_thousands_of_functions"], of: Below(&["crates/prove/src/"]), work: 4.0 },
     Check { program: "dream.generated", tests: &["what_is_filled_shows_only_what_lives_as_long"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["what_a_closure_gives_is_there_when_it_is_read"], of: Below(&["crates/borrow/", "crates/lower/", "crates/sema/"]), work: 20.0 },

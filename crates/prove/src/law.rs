@@ -25,7 +25,9 @@ pub struct Answer {
 pub enum Asked {
     IsLawful,
     Terminates,
+    TerminatesInAnyOrder,
     GivesAValue,
+    GivesAValueInAnyOrder,
     InAnyOrder,
 }
 
@@ -186,23 +188,36 @@ pub fn is_given_up<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
     let (sh, _, def) = first_of_its_family(sh, def);
     sh.given_up.lock().unwrap().contains(&def)
 }
+pub fn terminates_somehow<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    terminates(sh, def) || terminates_in_any_order(sh, def)
+}
 pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    terminates_by(sh, def, false)
+}
+pub fn terminates_in_any_order<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    terminates_by(sh, def, sh.as_wide_as_possible(def).family(def).iter().any(|d| relies_on_laws(sh, *d)))
+}
+pub fn relies_on_laws(sh: &Shared, def: DefId) -> bool {
+    sh.p.fns.get(&def).is_some_and(|s| !crate::promising_params(sh.p, &s.generics.bounds).is_empty())
+}
+fn terminates_by<'p>(sh: &'p Shared<'p>, def: DefId, in_any_order: bool) -> bool {
     let (sh, family, def) = first_of_its_family(sh, def);
-    once(&sh.terminates, Asked::Terminates, def, || {
-        let asked = ASKING.with_borrow_mut(|a| {
+    let (known, asked) = if in_any_order { (&sh.terminates_in_any_order, Asked::TerminatesInAnyOrder) } else { (&sh.terminates, Asked::Terminates) };
+    once(known, asked, def, || {
+        let before = ASKING.with_borrow_mut(|a| {
             let before = a.open.len();
-            a.open.extend(family.iter().filter(|d| **d != def).map(|d| (Asked::Terminates, *d)));
+            a.open.extend(family.iter().filter(|d| **d != def).map(|d| (asked, *d)));
             before
         });
-        let ends = ends(sh, family);
-        ASKING.with_borrow_mut(|a| a.open.truncate(asked));
+        let ends = ends(sh, family, in_any_order);
+        ASKING.with_borrow_mut(|a| a.open.truncate(before));
         if ends.is_none() {
             sh.given_up.lock().unwrap().insert(def);
         }
         ends == Some(true)
     })
 }
-fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &Arc<[DefId]>) -> Option<(Member<'p>, Vec<Watched>)> {
+fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &Arc<[DefId]>, in_any_order: bool) -> Option<(Member<'p>, Vec<Watched>)> {
     let (b, sig) = (sh.p.body(def)?, sh.p.fns.get(&def)?);
     let lemma = sig.flavor == FnFlavor::Ghost && sig.ret == Ty::UNIT;
     if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0)) {
@@ -210,6 +225,9 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &Arc<[DefId]>) -> Option<(
     }
     let mut o = Ops::new(sh);
     o.bounds = sig.generics.bounds.to_vec();
+    if in_any_order {
+        o.lawless = crate::promising_params(sh.p, &o.bounds);
+    }
     let mut fr = Frame::new(def, b, &[]);
     fr.math = sig.flavor == FnFlavor::Ghost;
     let mut params = vec![];
@@ -230,13 +248,16 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &Arc<[DefId]>) -> Option<(
         let r: Vec<T> = b.requires.iter().map(|e| o.eval(&mut fr, *e)).collect();
         o.ar.and(&r)
     });
+    if o.partly_lawless || !in_any_order && calls.iter().any(|c| !c.keeps_orders) {
+        return None;
+    }
     let facts = std::mem::take(&mut o.side);
     Some((Member { ops: o, engine: Engine::default(), params, facts, defined, required }, calls))
 }
-fn ends<'p>(sh: &'p Shared<'p>, family: &Arc<[DefId]>) -> Option<bool> {
+fn ends<'p>(sh: &'p Shared<'p>, family: &Arc<[DefId]>, in_any_order: bool) -> Option<bool> {
     let (mut members, mut edges) = (vec![], vec![]);
     for (from, d) in family.iter().enumerate() {
-        let Some((m, calls)) = member(sh, *d, family) else { return Some(false) };
+        let Some((m, calls)) = member(sh, *d, family, in_any_order) else { return Some(false) };
         members.push(m);
         edges.extend(calls.into_iter().map(|call| Edge { from, to: family.binary_search(&call.to).unwrap(), call }));
     }

@@ -176,7 +176,7 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
 
 pub fn prove_only_the_program(p: &mut Program, options: Options, trails: Option<&Trails>) -> (Vec<Diag>, Vec<Assumption>) {
     let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && !p.is_std(b.0)).map(|b| b.0).collect();
-    let wide = Shared::new(p);
+    let wide = Shared::that_certifies(p, options.check_proofs);
     let results = crate::prove_each(&crate::shared::Several::around(&wide), &work, options, None, trails).0;
     trails.into_iter().for_each(|t| t.note_what_is_there(p));
     let (mut diags, mut assumptions) = (vec![], vec![]);

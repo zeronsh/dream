@@ -200,7 +200,7 @@ impl<'p> Ops<'p> {
                     Callee::Fn { def, args } => self.call(def, sub(fr, args), &v, ty),
                     Callee::Trait { method, args, .. } => {
                         if self.watch.is_some() {
-                            self.sh.may_run(method, args).iter().for_each(|d| self.watched(*d, &v));
+                            self.sh.may_run(method, args).iter().for_each(|d| self.watched(*d, |o| !crate::law::relies_on_laws(o.sh, *d), &v));
                         }
                         self.trait_call(method, sub(fr, args), &v, ty)
                     }
@@ -366,7 +366,7 @@ impl<'p> Ops<'p> {
         self.watch.as_mut().unwrap().calls.truncate(calls);
         let vals: Vec<T> = fr.body.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
         if let Callee::Trait { .. } = callee {
-            self.sh.may_run(def, targs).iter().for_each(|d| self.watched(*d, &vals));
+            self.sh.may_run(def, targs).iter().for_each(|d| self.watched(*d, |o| !crate::law::relies_on_laws(o.sh, *d), &vals));
         } else {
             self.call(def, targs, &vals, Ty::UNIT);
         }
