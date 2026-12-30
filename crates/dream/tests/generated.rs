@@ -400,6 +400,12 @@ fn what_a_task_shows_is_there_when_it_is_read() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_view_in_a_piece_of_an_argument_is_given_back() {
+    part_of_a_table("what_pieces_give_back", 120);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_an_iterator_takes_with_a_callback_is_given_back_once() {
     part_of_a_table("iterators_that_take_callbacks", 601);
 }
