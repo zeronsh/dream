@@ -145,6 +145,9 @@ impl Emit<X64> for Emitter<'_> {
         self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, -8), Reg::RSP);
         self.asm.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSI, -8));
     }
+    fn clear_first(&mut self) {
+        self.clear_upper_halves();
+    }
     fn prologue(&mut self) {
         for k in 0..self.frame.saved.len() {
             self.asm.push(Reg(self.frame.saved[k].0));
@@ -746,7 +749,7 @@ impl Emitter<'_> {
         n > 0 && !keep_flags
     }
     fn leave_dream(&mut self, i: &MInst) {
-        if self.f.calls[i.imm as usize].enters_c && self.f.upper_halves != UpperHalves::NeverUsed {
+        if self.f.calls[i.imm as usize].clears_upper_halves {
             self.clear_upper_halves();
         }
     }

@@ -11,6 +11,7 @@ mod places;
 mod scalar;
 mod shuffle;
 pub mod timing;
+mod uppers;
 pub mod vector;
 pub mod wide;
 
@@ -304,6 +305,9 @@ impl Machine for X64 {
     }
     fn also_saved(conv: Conv) -> RegSet {
         RegSet(abi::also_saved(conv).bits() as u128)
+    }
+    fn settle(f: &mut crate::mir::MFunc<X64>, fl: &crate::flow::Flow) {
+        uppers::clear_once(f, fl);
     }
     fn tells_early(f: &crate::mir::MFunc<X64>) -> bool {
         f.upper_halves == crate::mir::UpperHalves::NeverUsed

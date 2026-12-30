@@ -220,7 +220,7 @@ pub struct CallInfo {
     pub target: Option<FuncId>,
     pub clobbers: RegSet,
     pub also_lost: RegSet,
-    pub enters_c: bool,
+    pub clears_upper_halves: bool,
     pub asks_system: bool,
     pub through_slot: bool,
 }
@@ -263,6 +263,7 @@ pub struct MFunc<M: Machine> {
     pub arrivals: Vec<(VReg, Reg)>,
     pub fallible: bool,
     pub upper_halves: UpperHalves,
+    pub clears_first: bool,
     pub conv: Conv,
     pub own_stack: bool,
     pub also_saved: RegSet,

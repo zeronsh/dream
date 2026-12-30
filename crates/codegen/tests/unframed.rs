@@ -151,7 +151,7 @@ b0:
         for (d, c) in m.decls.iter().zip(compile_all(&m, Target::host().baseline(), 0)) {
             let c = c.unwrap();
             let clears = clears && d.name != "leaf";
-            assert_eq!(c.bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), clears, "@{}{how}", d.name);
+            assert_eq!(c.bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), clears && d.name == "enters", "@{}{how}", d.name);
             assert_eq!(c.clobbers & low, if clears { low } else { 0 }, "@{}{how}", d.name);
         }
     }

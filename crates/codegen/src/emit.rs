@@ -95,6 +95,7 @@ pub trait Emit<M: Machine> {
         unreachable!("a frame stays until the function returns");
     }
     fn take_stack(&mut self);
+    fn clear_first(&mut self) {}
     fn steps(&mut self, steps: &[Step], flags_live: bool);
     fn stack_offset(&self, l: Loc) -> i64;
     fn lanes_are(&self) -> Option<(u8, u16)> {
@@ -278,6 +279,9 @@ where
             self.asm.bind(self.label(n));
             if k == 0 && self.f.own_stack {
                 self.take_stack();
+            }
+            if k == 0 && self.f.clears_first {
+                self.clear_first();
             }
             if (node.frame == FrameState::None) != unframed {
                 unframed = !unframed;
