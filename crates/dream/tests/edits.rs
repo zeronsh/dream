@@ -1107,7 +1107,8 @@ struct Change {
     after: &'static str,
 }
 
-const CHANGES: [Change; 14] = [
+const CHANGES: [Change; 15] = [
+    Change { what: "whether a function that is called needs a law to give a value", source: "struct Near { x: i32, y: i32 }\nimpl Eq for Near {\n    fn eq(self, o: Near) -> bool { self.x == o.x || self.y == o.y }\n}\nfn stops<T: Eq>(a: T, b: T, c: T) -> usize {\n    let all = [1usize, 2]\n    all[@@]\n}\n@noinline\nfn word(a: Near, b: Near, c: Near, v: usize) -> usize\n    requires v == 0\n    ensures result == 7\n{\n    var n = 0usize\n    for i in 0..3 { n = n +% i }\n    let _ = stops(a, b, c)\n    7\n}\nghost fn known(a: Near, b: Near, c: Near) {\n    assert word(a, b, c, 0) == 7\n}\n", before: "1", after: "if a == b && b == c && !(a == c) { 100 } else { 1 }" },
     Change { what: "whether a law is proven or only sampled", source: "@@law small {\n    any n: u32\n    n < 5\n}\n", before: "@sampled\n", after: "" },
     Change { what: "the body of a function that is looked into", source: "fn most() -> u32 { @@ }\nfn small() -> u32\n    ensures result <= 5\n{\n    most()\n}\n", before: "5", after: "6" },
     Change { what: "a promise of a function that is called", source: "fn next(n: u32) -> u32\n    requires n < 100\n    ensures @@\n{\n    var i = n\n    while i < n { i += 1 }\n    i\n}\nfn small() -> u32\n    ensures result <= 5\n{\n    next(5)\n}\n", before: "result == n", after: "true" },
@@ -1124,26 +1125,46 @@ const CHANGES: [Change; 14] = [
     Change { what: "the type of a field", source: "struct Table { len: @@ }\nfn read(t: Table, xs: [u32]) -> u32\n    requires xs.len > 255\n{\n    get(xs, t.len as usize)\n}\nfn get(xs: [u32], i: usize) -> u32\n    requires i < xs.len\n{\n    xs[i]\n}\n", before: "u8", after: "u16" },
 ];
 
+fn is_only_reused_while_the_same(dir: &Path, what: &str, texts: &[Sources; 2]) -> [[Built; 2]; 2] {
+    std::fs::create_dir_all(dir).unwrap();
+    [&["check"][..], &["build", "--release", "--target=x86_64-linux", "--all"]].map(|how| {
+        let clean = [0, 1].map(|i| {
+            save(dir, &texts[i]);
+            build(dir, how, "--no-cache", "clean")
+        });
+        assert!(clean[0] != clean[1], "{what}: nothing differs\n{}", clean[0].describe());
+        for step in [0, 1, 0, 0, 1, 1, 0] {
+            save(dir, &texts[step]);
+            let reused = build(dir, how, "--cache=store", "program");
+            assert!(reused == clean[step], "{what}: {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean[step].describe());
+        }
+        clean
+    })
+}
+
 #[test]
 fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
     let root = fresh("proofs-reused");
     par_for(CHANGES.len(), 1, |i| {
         let Change { what, source, before, after } = &CHANGES[i];
-        let dir = root.join(i.to_string());
-        std::fs::create_dir_all(&dir).unwrap();
-        for how in [&["check"][..], &["build", "--release", "--target=x86_64-linux", "--all"]] {
-            let clean = [before, after].map(|part| {
-                save(&dir, &vec![("main.dream".into(), source.replace("@@", part) + "\nfn main() {}\n")]);
-                build(&dir, how, "--no-cache", "clean")
-            });
-            assert!(clean[0] != clean[1], "{what}: nothing differs\n{}", clean[0].describe());
-            for step in [0, 1, 0, 0, 1, 1, 0] {
-                save(&dir, &vec![("main.dream".into(), source.replace("@@", [before, after][step]) + "\nfn main() {}\n")]);
-                let reused = build(&dir, how, "--cache=store", "program");
-                assert!(reused == clean[step], "{what}: {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean[step].describe());
-            }
-        }
+        let texts = [before, after].map(|part| vec![("main.dream".into(), source.replace("@@", part) + "\nfn main() {}\n")]);
+        is_only_reused_while_the_same(&root.join(i.to_string()), what, &texts);
     });
+    remove(&root);
+}
+
+#[test]
+fn a_value_goes_behind_a_trait_only_while_its_impl_in_another_file_allows_it() {
+    let root = fresh("behind-another-file");
+    let main = "use rows.{Sure, Three}\nstruct Near { x: i32 }\nimpl Eq for Near {\n    fn eq(self, o: Near) -> bool { self.x <= o.x && o.x <= self.x + 1 }\n}\nfn ask(mut what: any Sure) -> usize { what.sure() }\nfn asked() -> usize {\n    var three = Three { a: Near { x: 1 }, b: Near { x: 2 }, c: Near { x: 3 }, n: 0 }\n    ask(mut three)\n}\nfn main() { let _ = asked() }\n";
+    let rows = |bound: &str, ensures: &str| format!("pub struct Three<T> {{ pub a: T, pub b: T, pub c: T, pub n: usize }}\npub trait Sure {{\n    fn sure(mut self) -> usize\n        ensures {ensures}\n    ghost fn most(self) -> usize\n}}\nimpl<T{bound}> Sure for Three<T> {{\n    fn sure(mut self) -> usize {{\n        self.n = 1\n        self.n\n    }}\n    ghost fn most(self) -> usize {{ 1 }}\n}}\n");
+    let (asked, nobody_can) = ("result < 2", "result < 2 && result <= old(self).most()");
+    for (i, (what, before, after)) in [("the bound of an impl", ("", nobody_can), (": Eq", nobody_can)), ("what a method ensures", (": Eq", asked), (": Eq", nobody_can))].into_iter().enumerate() {
+        let texts = [before, after].map(|(bound, ensures)| vec![("main.dream".into(), main.into()), ("rows.dream".into(), rows(bound, ensures))]);
+        for clean in is_only_reused_while_the_same(&root.join(i.to_string()), what, &texts) {
+            assert!(!clean[0].describe().contains("E0701") && clean[1].describe().contains("E0701"), "{what}\n{}\n{}", clean[0].describe(), clean[1].describe());
+        }
+    }
     remove(&root);
 }
 

@@ -6,6 +6,7 @@ use dream_base::lock::Lock;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
 use dream_thir::reads::{Instead, Read, Reads, note, replay, separately, unrecorded};
 use dream_thir::*;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone)]
@@ -86,7 +87,10 @@ pub struct Shared<'p> {
     shared: Arc<Mutex<FxHashMap<Ty, bool>>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub terminates_in_any_order: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub certifies: AtomicBool,
     pub total: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub total_in_any_order: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub in_any_order: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
     pub carrying: Arc<Lock<Carrying>>,
@@ -278,7 +282,7 @@ impl<'p> Shared<'p> {
         Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, carrying: Arc::new(Lock::new(Carrying::default())), lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), circles: Slots::new(p.defs.len()), called: Slots::new(p.defs.len()), families: Slots::new(p.defs.len()), given_up: Mutex::default(), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), in_any_order: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, carrying: Arc::new(Lock::new(Carrying::default())), lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), circles: Slots::new(p.defs.len()), called: Slots::new(p.defs.len()), families: Slots::new(p.defs.len()), given_up: Mutex::default(), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), terminates_in_any_order: Mutex::default(), certifies: AtomicBool::default(), total: Mutex::default(), total_in_any_order: Mutex::default(), in_any_order: Mutex::default(), conditions: Arc::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -625,6 +629,9 @@ impl<'p> Shared<'p> {
         let mut out = if let ExprKind::Call { callee, .. } = b.exprs[e].kind { self.run_by(callee).to_vec() } else { vec![] };
         implied(self.p, b, e, &mut |callee| out.extend_from_slice(&self.run_by(callee)));
         out
+    }
+    pub fn is_ghost(&self, d: DefId) -> bool {
+        self.p.fns.get(&d).is_some_and(|s| s.flavor == FnFlavor::Ghost)
     }
     pub fn called(&self, d: DefId) -> &[DefId] {
         let (all, reads) = self.called.get_or_init(d.0 as usize, || {

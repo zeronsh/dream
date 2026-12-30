@@ -1,0 +1,63 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:25:13
+   |
+25 |     ensures false
+   |             ^^^^^ of the value returned here
+   = missing: `false`
+   = it is false whenever this point is reached
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:27:12
+   |
+13 | fn word(a: Near, b: Near, c: Near, v: usize) -> usize
+   |    ---- nothing shows that `word` gives a value for all that it takes, so what it ensures is known only after it has run
+...
+27 |     assert word(a, b, c, 0) == 7
+   |            ^^^^^^^^^^^^^^^^^^^^^
+   = missing: `word(a, b, c, 0) == 7`
+   = counterexample, as far as is known here: word(a, b, c, 0) = 0
+   = a claim may use what `word` ensures when all checks in it, and in what it calls, are proven
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:42:13
+   |
+42 |     ensures result == 7 && (a == b && b == c implies a == c)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                      |
+   |                                                      this part is not known to hold
+43 | {
+   | - of the value returned here
+44 |     let _ = sure(a, b, c)
+   |             ------------- what `sure` ensures is not known here
+   = missing: `a.x == c.x || a.y == c.y` when `a == b` and `b == c`
+   = counterexample, as far as is known here: a.x = 1, c.x = 0, a.y = 0, c.y = -1
+   = the proof of `sure` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:50:13
+   |
+50 |     ensures false
+   |             ^^^^^ of the value returned here
+   = missing: `false`
+   = it is false whenever this point is reached
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:63:13
+   |
+63 |     ensures round(a, b, c, n) == 1 + round(a, b, c, m)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `round(a, b, c, n) == 1 + round(a, b, c, m)`
+   = counterexample, as far as is known here: round(a, b, c, n) = 0, 1 + round(a, b, c, m) = 1, n = 1, round(a, b, c, m) = 0, m = 0, a == b = false
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/what_a_type_that_breaks_laws_never_ends.dream:84:12
+   |
+83 |     any_step(a, b, c, 1, 1)
+   |     ----------------------- what `any_step` ensures is not known here
+84 |     assert round(a, b, c, 1) == 1 + round(a, b, c, 1)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `round(a, b, c, 1) == 1 + round(a, b, c, 1)`
+   = it is false whenever this point is reached
+   = the proof of `any_step` relies on laws of `==`, and `Near` breaks them: it compares in a way of its own, which nothing shows to agree with itself; what does not compare can go into a function without `Eq`, whose `ensures` is known for every type
+
+6 errors; `dream explain E0701` tells more

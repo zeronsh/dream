@@ -47,6 +47,7 @@ use exec::{Exec, model_of};
 use infer::Guesses;
 use std::collections::BTreeMap;
 use shared::{Several, Summary};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock};
 use memory::Asked;
 use ops::{Frame, Ops};
@@ -186,10 +187,23 @@ pub(crate) fn calls_any(b: &Body, mut is: impl FnMut(DefId) -> bool) -> bool {
     any
 }
 
+#[derive(Default)]
+struct InAnyOrder {
+    holds: bool,
+    assumes: bool,
+    facts: Vec<u8>,
+}
+
 impl<'p> Prover<'p> {
+    pub fn aside(sh: &'p Shared<'p>) -> Prover<'p> {
+        Prover::new(sh, Options { optimize: true, check_proofs: sh.certifies.load(Relaxed), ..Options::default() })
+    }
     pub fn new(sh: &'p Shared<'p>, options: Options) -> Prover<'p> {
         let mut engine = Engine::default();
         engine.certify = options.check_proofs;
+        if options.check_proofs {
+            sh.certifies.store(true, Relaxed);
+        }
         engine.thorough = options.optimize;
         engine.asks = options.asks;
         let mut ops = Ops::new(sh);
@@ -347,7 +361,7 @@ impl<'p> Prover<'p> {
             Why::Assert(e) => !report::checkable(sh, body, e),
             _ => false,
         };
-        !promising_params(sh.p, &bounds_of(sh.p, def)).is_empty() && !self.holds_in_any_order(def, body, false, matters).0
+        !promising_params(sh.p, &bounds_of(sh.p, def)).is_empty() && !self.along_in_any_order(def, body, false, matters).holds
     }
     fn keeps_its_promise_in_any_order(&mut self, def: DefId) -> bool {
         let sh = self.ops.sh;
@@ -356,18 +370,30 @@ impl<'p> Prover<'p> {
             return false;
         }
         let matters = |o: &Obligation| match o.why {
-            Why::Assert(e) => !report::checkable(sh, body, e),
+            Why::Assert(e) => sh.is_ghost(def) || !report::checkable(sh, body, e),
+            Why::Check(..) | Why::Checked(_) => sh.is_ghost(def),
             _ => o.why.is_contract(),
         };
-        self.engine.guesses = Guesses::All;
-        let (mut holds, mut assumes) = self.holds_in_any_order(def, body, true, matters);
-        if self.gives_up_folding(!holds) {
-            self.ops.folded.is_off = true;
-            (holds, assumes) = self.holds_in_any_order(def, body, true, matters);
-        }
-        holds && !assumes
+        self.found_in_any_order(def, body, matters).is_some()
     }
-    fn holds_in_any_order(&mut self, def: DefId, body: &'p Body, with_its_promise: bool, matters: impl Fn(&Obligation) -> bool) -> (bool, bool) {
+    fn facts_in_any_order(&mut self, def: DefId, body: &'p Body) -> Option<Vec<u8>> {
+        let sh = self.ops.sh;
+        if !acting(sh, def, body).is_empty() || !relying(sh, def, body).is_empty() {
+            return None;
+        }
+        self.ops.raw = (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body);
+        self.found_in_any_order(def, body, |o| o.why.is_contract() || matches!(o.why, Why::Check(..) | Why::Checked(_)))
+    }
+    fn found_in_any_order(&mut self, def: DefId, body: &'p Body, matters: impl Fn(&Obligation) -> bool) -> Option<Vec<u8>> {
+        self.engine.guesses = Guesses::All;
+        let mut found = self.along_in_any_order(def, body, true, &matters);
+        if self.gives_up_folding(!found.holds) {
+            self.ops.folded.is_off = true;
+            found = self.along_in_any_order(def, body, true, &matters);
+        }
+        (found.holds && !found.assumes).then_some(found.facts)
+    }
+    fn along_in_any_order(&mut self, def: DefId, body: &'p Body, with_its_promise: bool, matters: impl Fn(&Obligation) -> bool) -> InAnyOrder {
         let sh = self.ops.sh;
         let bounds = bounds_of(sh.p, def);
         let (raw, open) = (self.ops.raw, promising_params(sh.p, &bounds));
@@ -382,17 +408,18 @@ impl<'p> Prover<'p> {
             frame.by_index_alone = visit::known_by_index_alone(body);
         }
         let mut x = Exec::new(&mut self.ops, frame);
-        if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) { x.ghost() } else { x.run() }
+        if sh.is_ghost(def) { x.ghost() } else { x.run() }
         let Exec { tree, mut loops, obligations, expected, assumptions, .. } = x;
         if self.ops.partly_lawless {
-            return (false, false);
+            return InAnyOrder::default();
         }
         self.engine.until_one_fails = Some(obligations.iter().map(matters).collect());
-        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
         if self.engine.certify {
-            self.decide(def, &mut Proof::default());
+            self.decide(def, &mut out);
         }
-        (!self.ops.partly_lawless && failures.is_empty(), !assumptions.is_empty())
+        InAnyOrder { holds: !self.ops.partly_lawless && failures.is_empty() && out.diags.is_empty(), assumes: !assumptions.is_empty(), facts: out.facts }
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {
@@ -409,7 +436,7 @@ impl<'p> Prover<'p> {
     }
     fn ghost(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         let sh = self.ops.sh;
-        if sh.info(def).recursive && !law::terminates(sh, def) {
+        if sh.info(def).recursive && !law::terminates_somehow(sh, def) {
             let span = sh.p.defs[def].span;
             let diag = Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name));
             out.diags.push(if law::is_given_up(sh, def) {

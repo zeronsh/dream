@@ -1,6 +1,6 @@
 use crate::law::Asked;
 use crate::shared::Shared;
-use crate::{Options, Prover, promising_params};
+use crate::{Prover, promising_params};
 use dream_thir::*;
 
 pub fn is_told_of(sh: &Shared, def: DefId) -> bool {
@@ -18,5 +18,5 @@ pub fn holds<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
         return false;
     }
     let sh = sh.as_wide_as_possible(def);
-    crate::law::once(&sh.in_any_order, Asked::InAnyOrder, def, || Prover::new(sh, Options { optimize: true, ..Options::default() }).keeps_its_promise_in_any_order(def))
+    crate::law::once(&sh.in_any_order, Asked::InAnyOrder, def, || Prover::aside(sh).keeps_its_promise_in_any_order(def))
 }
