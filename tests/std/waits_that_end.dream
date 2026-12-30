@@ -3,21 +3,22 @@
 use std.address.Address
 use std.alloc.SharedArena
 use std.cores.Cores
-use std.intrinsics.{on_windows, pause}
+use std.intrinsics.{addr_of, addr_of_mut, on_windows, pause}
 use std.net.{Net, OsNet}
 use std.os.{Fs, IoError, OsEnv, OsFs, temporary_folder}
 use std.process.{OsProc, Proc}
 use std.signal.{OsSignals, Signals}
 use std.sync.Atomic
-use std.task.{Channel, TaskIo}
+use std.sys
+use std.task.{Channel, TaskIo, close_file, wait_ready_within}
 use std.thread.threads
-use std.time.{millis, seconds}
+use std.time.{Duration, millis, seconds}
 
-fn ends<E>(what: str, wait: once fn() fails E)
+fn ends<E>(what: str, wait: once fn() fails E, after: Duration = millis(20))
     needs Io
 {
     let start = Io.now()
-    let _ = try Io.race(|| { let _ = try wait() }, || Io.sleep(millis(20))?)
+    let _ = try Io.race(|| { let _ = try wait() }, || Io.sleep(after)?)
     if Io.now().since(start) > seconds(10) { panic("{what} went on after it was cancelled") }
 }
 
@@ -81,6 +82,37 @@ fn waits_for_children()
     Proc.stop(move shown, millis(0))
 }
 
+fn waits_beside_busy_screens()
+    needs Io, Proc, Env, Alloc
+    fails IoError
+{
+    if on_windows() { return }
+    let shared = Proc.start_on_screen(["sh", "-c", "sleep 0.2; echo a; exec sleep 30"])?
+    let read_all = || {
+        var room = [0u8; 9]
+        loop { let _ = try Proc.read_screen(shared, mut room) else { break } }
+    }
+    ends(
+        "a screen that two tasks read",
+        || { let _ = Io.both(read_all, read_all) },
+        after: millis(500)
+    )
+    Proc.stop(move shared, millis(0))
+    let talks = Proc.start_on_screen(["yes"])?
+    let start = Io.now()
+    ends("a screen that is never empty", || {
+        var room = [0u8; 900]
+        while Io.now().since(start) < seconds(11) { Proc.read_screen(talks, mut room)? }
+    })
+    Proc.stop(move talks, millis(0))
+    let hears = Proc.start_on_screen(["sh", "-c", "stty raw -echo; exec cat > /dev/null"])?
+    let start = Io.now()
+    ends("a screen that is never full", || {
+        while Io.now().since(start) < seconds(11) { Proc.write_screen(hears, b"a")? }
+    })
+    Proc.stop(move hears, millis(0))
+}
+
 fn waits_for_locks()
     needs Io, Proc, Fs, Env, Alloc
     fails IoError
@@ -103,7 +135,131 @@ fn every_wait()
     waits_of_tasks()?
     waits_of_the_net()?
     waits_for_children()?
+    waits_beside_busy_screens()?
     waits_for_locks()?
+}
+
+fn pipe() -> [i32; 2] {
+    var ends = [0i32; 2]
+    let result = sys.open_pipe(addr_of_mut(mut ends).cast<i32>())
+    expect result == 0
+    ends
+}
+
+fn tell(end: i32) {
+    let word = 7u8
+    let written = sys.write(end as usize, addr_of(word).address(), 1)
+    expect written == 1
+}
+
+const UNUSED: usize = 200
+
+fn a_round_for_each_time_it_is_told()
+    needs Io, Alloc
+{
+    let (before, after) = (pipe(), pipe())
+    let first = sys.duplicate_above(before[0] as usize, UNUSED) as i32
+    let (is_there, _) = Io.both(|| try wait_ready_within(first, false, 1_000_000), || ())
+    expect is_there is Ok(false)
+    close_file(first)
+    let second = sys.duplicate_above(after[0] as usize, UNUSED) as i32
+    expect second == first
+    let (rounds, _) = Io.both(
+        || {
+            var rounds = 0
+            loop {
+                let _ = try wait_ready_within(second, false, 20_000_000_000)
+                rounds += 1
+                if sys.is_ready(second as usize, false) { return rounds }
+            }
+        },
+        || {
+            for _ in 0..20 {
+                Io.sleep(millis(1)) else {}
+                tell(before[1])
+            }
+            Io.sleep(millis(1)) else {}
+            tell(after[1])
+        }
+    )
+    expect rounds >= 1 && rounds <= 21
+    close_file(second)
+    for end in [before[0], before[1], after[0], after[1]] { close_file(end) }
+}
+
+struct Told {
+    numbers: [i32; 24]
+    kept: [i32; 24]
+    tells: [i32; 24]
+}
+
+fn told_of_the_next_files() -> Told
+    needs Io, Alloc
+{
+    var all = Told { numbers: [0; 24], kept: [0; 24], tells: [0; 24] }
+    for i in 0..24 {
+        let ends = pipe()
+        all.numbers[i] = ends[0]
+        all.kept[i] = sys.duplicate_above(ends[0] as usize, UNUSED) as i32
+        all.tells[i] = sys.duplicate_above(ends[1] as usize, UNUSED) as i32
+        close_file(ends[1])
+    }
+    for number in all.numbers {
+        Io.both(|| { let _ = try wait_ready_within(number, false, 1) }, || ())
+    }
+    for number in all.numbers { close_file(number) }
+    all
+}
+
+fn ends_though_told<E>(what: str, told: Told, wait: once fn() fails E)
+    needs Io
+{
+    let start = Io.now()
+    let _ = try Io.race(|| { let _ = try wait() }, || {
+        for end in told.tells {
+            Io.sleep(millis(1))?
+            tell(end)
+        }
+        Io.sleep(millis(20))?
+    })
+    if Io.now().since(start) > seconds(10) { panic("{what} went on after it was cancelled") }
+    for end in told.tells { close_file(end) }
+    for end in told.kept { close_file(end) }
+}
+
+fn waits_told_of_files_before()
+    needs Io, Proc, Env, Alloc
+    fails IoError
+{
+    a_round_for_each_time_it_is_told()
+    let told = told_of_the_next_files()
+    let shown = Proc.start_on_screen(silent())?
+    ends_though_told("the screen of a child", told, || {
+        var room = [0u8; 9];
+        Proc.read_screen(shown, mut room)?
+    })
+    Proc.stop(move shown, millis(0))
+    let told = told_of_the_next_files()
+    var other = Proc.start(silent(), out: Nothing)?
+    ends_though_told("the end of a child", told, || { Proc.wait_within(mut other, seconds(60))? })
+    Proc.stop(move other, millis(0))
+}
+
+test "what is told of a closed file that is open elsewhere ends no wait for the next one" {
+    if on_windows() { return }
+    provide Alloc = SharedArena {}
+    provide Env = OsEnv {}
+    provide Proc = OsProc {}
+    {
+        provide Io = TaskIo.new()
+        waits_told_of_files_before()?
+    }
+    {
+        provide Io = TaskIo.on_epoll()
+        waits_told_of_files_before()?
+    }
+    provide Io = Cores.new(2)
+    waits_told_of_files_before()?
 }
 
 test "every wait of one thread ends when it is cancelled" {

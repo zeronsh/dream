@@ -4,7 +4,8 @@ use std.net.{Net, OsNet, Post, Socket}
 use std.os.{Fs, IoError, OsFs, check}
 use std.process.OsProc
 use std.rand.system_random
-use std.task.{forget_fd, wait_ready_within}
+use std.sys
+use std.task.{forget_fd, now_nanos, wait_ready_within}
 use std.time.{Duration, millis, seconds}
 
 pub const ADDRESS: u16 = 1
@@ -501,7 +502,11 @@ impl Resolver {
         let id = (random[0] as u16) << 8 | random[1] as u16
         let question = encode_question(id, name, kind)
         let asked = check(android.ask_resolver(question))? as i32
-        let waited = try wait_ready_within(asked, false, LONGEST_WAIT.nanos as u64)
+        let end = now_nanos() + LONGEST_WAIT.nanos as u64
+        var waited = try wait_ready_within(asked, false, LONGEST_WAIT.nanos as u64)
+        while waited is Ok(true) && !sys.is_ready(asked as usize, false) {
+            waited = try wait_ready_within(asked, false, end -| now_nanos())
+        }
         forget_fd(asked)
         if !(waited is Ok(true)) { android.forget_resolver(asked) }
         if !waited? { fail Unanswered }

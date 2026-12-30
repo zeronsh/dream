@@ -4356,7 +4356,7 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize
     let ours = if on_bsd() {
         open_own_side()
     } else {
-        linux(257, HERE, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0)
+        linux(257, HERE, slice_ptr(b"/dev/ptmx\0").address(), 0o2004402, 0, 0, 0)
     }
     if ours < 0 { return ours }
     let theirs = open_other_side(ours as usize, name)
@@ -4364,6 +4364,7 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize
         close(ours as usize)
         return theirs
     }
+    if on_bsd() { never_block(ours as usize, 0) }
     into.place().ours = ours as usize
     into.place().theirs = theirs as usize
     0

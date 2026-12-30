@@ -13,8 +13,8 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
 use std.sys
 use std.task.{
-    TaskIo, close_file, has_tasks, hold_cancelling, pause, resume_cancelling, wait_for_any,
-    wait_ready_within
+    TaskIo, close_file, has_tasks, hold_cancelling, pause, rest_after_long_work, resume_cancelling,
+    wait_for_any, wait_ready, wait_ready_within
 }
 use std.thread.start_beside
 use std.time.{Duration, seconds}
@@ -656,6 +656,12 @@ fn collect(number: usize, waits: bool) -> Option<(Ending, Usage)>
 const NO_LIMIT: u64 = sys.FOREVER
 const ENDED: isize = -5
 
+fn rest_beside_tasks()
+    fails IoError
+{
+    if has_tasks() { rest_after_long_work()? }
+}
+
 fn nanos_of(limit: Duration) -> u64 {
     if limit == Duration.MAX { NO_LIMIT } else { max(limit.nanos, 0) as u64 }
 }
@@ -721,9 +727,15 @@ fn await_child(number: usize, mut watch: i32, limit: u64) -> Option<(Ending, Usa
         if limit == 0 { return None }
         watch = watch_child(number) as i32
     }
-    var done: Option<(Ending, Usage)> = None
-    if !wait_for_end(number, watch, limit, mut done)? { return None }
-    if done is None { collect(number, true)? } else { done }
+    let end = if limit == NO_LIMIT { NO_LIMIT } else { now() +| limit }
+    var left = limit
+    loop {
+        var done: Option<(Ending, Usage)> = None
+        if !wait_for_end(number, watch, left, mut done)? { return None }
+        if done is None { done = collect(number, false)? }
+        if done is Some(_) { return done }
+        if limit != NO_LIMIT { left = end -| now() }
+    }
 }
 
 impl Held {
@@ -908,7 +920,7 @@ fn transfer_all(fd: usize, writing: bool, at: usize, len: usize) -> isize
     defer transfer.end()
     var n = transfer.start(writing, at, len)
     while n == windows.NOT_YET {
-        wait_ready_within(transfer.event() as i32, false, NO_LIMIT)?
+        wait_ready(transfer.event() as i32, false)?
         n = transfer.finish()
     }
     n
@@ -1192,13 +1204,13 @@ impl Proc for OsProc {
             assert n as usize <= into.len
             return n as usize
         }
+        rest_beside_tasks()?
         loop {
-            if has_tasks() { wait_ready_within(fd, false, NO_LIMIT)? }
             let n = sys.read(fd as usize, slice_ptr(into).address(), into.len)
             if n >= 0 && n as usize <= into.len { return n as usize }
             if n == ENDED { return 0 }
             if n == sys.again() {
-                wait_ready_within(fd, false, NO_LIMIT)?
+                wait_ready(fd, false)?
             } else if n != sys.INTERRUPTED {
                 check(n)?
             }
@@ -1210,14 +1222,14 @@ impl Proc for OsProc {
     {
         let fd = child.end(3).fd
         if on_windows() { return type_on_windows(windows.typed_on(child.held.screen), from)? }
-        if has_tasks() { sys.never_block(fd as usize, 0) }
+        rest_beside_tasks()?
         var left = from
         while left.len > 0 {
             let n = sys.write(fd as usize, slice_ptr(left).address(), left.len)
             if n >= 0 && n as usize <= left.len {
                 left = left[n as usize..]
             } else if n == sys.again() {
-                wait_ready_within(fd, true, NO_LIMIT)?
+                wait_ready(fd, true)?
             } else if n != sys.INTERRUPTED {
                 check(n)?
             }

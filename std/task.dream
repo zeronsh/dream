@@ -2648,13 +2648,19 @@ pub fn ready_marks(writing: bool) -> u32 {
 fn finish_connecting(l: ptr<Loop>, fd: i32) -> isize
     requires lasting(l, 1)
 {
-    let waited = wait_for_edge(l, fd, true)
-    if waited < 0 { return waited }
-    var problem = [0u32; 2]
-    problem[1] = 4
-    let at = addr_of_mut(mut problem).address()
-    let result = sys.problem_of_socket(fd as usize, at)
-    if result < 0 { result } else { -(problem[0] as isize) }
+    let state = addr_of(l.peek().watch_of(fd as usize).place().state)
+    loop {
+        let waited = wait_for_edge(l, fd, true)
+        if waited < 0 { return waited }
+        var problem = [0u32; 2]
+        problem[1] = 4
+        let at = addr_of_mut(mut problem).address()
+        let result = sys.problem_of_socket(fd as usize, at)
+        if result < 0 { return result }
+        if problem[0] != 0 { return -(problem[0] as isize) }
+        if sys.is_ready(fd as usize, true) { return 0 }
+        state.store(state.load() & ~ready_marks(true))
+    }
 }
 
 fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize
