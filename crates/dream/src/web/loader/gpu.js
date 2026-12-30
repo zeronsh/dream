@@ -5,7 +5,7 @@ const gpu = d => {
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64, ON_CANVAS = 10, NOTHING_DRAWN = 9, DEEPNESS = [undefined, "depth24plus", FORMATS[3]]
   const PATCHES = "@group(0) @binding(0) var<storage, read_write> all: array<u32>;\n@group(0) @binding(1) var<storage> given: array<u32>;\n@compute @workgroup_size(1) fn main() { all[given[0]] = (all[given[0]] & ~given[1]) | given[2]; }"
-  const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
+  const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], used = new Set(), multis = new Map(), depths = new Map()
   const color = { view: null, resolveTarget: undefined, storeOp: "store", clearValue: [0, 0, 0, 1], loadOp: "clear" }
   const deep = { view: null, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
   const picture = { colorAttachments: [color], depthStencilAttachment: undefined }
@@ -522,10 +522,32 @@ const gpu = d => {
     }
     return { steps, mades, base, end, looked: looks, age }
   }
+  const note_used = (u32, i, end) => {
+    const add = at => used.add(u32[at])
+    const add_kept = (at, end) => {
+      for (; at < end; at += 3) if (u32[at] === 2) add(at + 1)
+    }
+    for (let next = 0; i < end; i = next) {
+      const kind = u32[i] & 255
+      next = i + (u32[i] >>> 16)
+      if (kind === 5) add_kept(i + 13, next)
+      else if (kind === 6) {
+        const by = u32[i + 6] === 0 ? next : i + 7 + u32[i + 6]
+        add_kept(i + 14, by)
+        add_kept(by + 7, next)
+        if (u32[i + 5] !== 0) [4, 5].forEach(k => add(i + k))
+      } else if (kind === 7 || kind === 8) [1, kind - 6].forEach(k => add(i + k))
+      else if (ASKED.gpu_drawing) if (kind === 10) d.objects[u32[i + 2]].holds.forEach(handle => used.add(handle))
+      else if (kind === 11 || kind === 12) add(i + 13 - kind)
+    }
+  }
+  const is_written = handle => {
+    if ((pass || is_computing) && used.has(handle)) throw new Panic("what a list of commands uses cannot be written before it is sent")
+  }
   const play = () => {
     const { u32 } = d.see(), { start, films } = here, base = start >>> 2, end = u32[head] >>> 2, is_whole = from === base && !pass && !is_computing
     if (from === end) return
-    let i = from, next = 0, is_new = false
+    let i = from, next = 0, is_new = false, seen = from
     from = end
     for (; i < end; i = next) {
       const what = u32[i], k = i - base, kind = what & 255
@@ -536,6 +558,13 @@ const gpu = d => {
         here.reel = null
         is_new = true
         films.fill(undefined, k + 1, k + (what >>> 16))
+      }
+      if (kind < 4) {
+        used.clear()
+        seen = i
+        let to = next
+        while (to < end && (u32[to] & 255) !== 4 && (u32[to] & 255) !== 16) to += u32[to] >>> 16
+        if (to >= end || (u32[to] & 255) === 16) submit()
       }
       switch (kind) {
         case 1:
@@ -578,6 +607,11 @@ const gpu = d => {
           between().copyBufferToBuffer(d.objects[u32[i + 1]], 0, d.objects[u32[i + 2]], 0, u32[i + 3])
           break
         case 16:
+          if (pass || is_computing) {
+            note_used(u32, seen, i)
+            seen = i
+            is_written(u32[i + 1])
+          }
           submit()
           device.queue.writeBuffer(d.objects[u32[i + 1]], u32[i + 2], u32.buffer, 4 * i + 12, 4 * (next - i - 3))
           break
@@ -585,6 +619,7 @@ const gpu = d => {
           if (ASKED.gpu_drawing) step_of_pipeline(kind, u32.subarray(i + 1, next))
       }
     }
+    if (pass || is_computing) note_used(u32, seen, end)
     if (is_whole && !is_new && !pass && !is_computing && !(here.reel?.end === end && here.reel.age === age)) here.reel = reel_of(u32, films, base, end)
   }
   const brought = async (copy, ticket, make) => {
@@ -665,6 +700,7 @@ const gpu = d => {
     },
     gpu_write(buffer, offset, at, size) {
       finish()
+      is_written(buffer)
       const target = d.objects[buffer]
       if ((offset | size) & 3) {
         const bytes = d.bytes(at, size), head = Math.min(size, -offset & 3), rest = size - head & ~3
@@ -722,13 +758,13 @@ const gpu = d => {
     },
     gpu_bind(pipeline, group, at, count, ticket) {
       const handles = Array.from(d.see().u32.subarray(at >>> 2, (at >>> 2) + count))
-      checked(ticket, async () => device.createBindGroup({
+      checked(ticket, async () => Object.assign(device.createBindGroup({
         layout: d.objects[pipeline].getBindGroupLayout(group),
         entries: handles.map((h, binding) => {
           const object = d.objects[h]
           return { binding, resource: object instanceof GPUBuffer ? { buffer: object } : object instanceof GPUTexture ? object.createView() : object }
         }),
-      }))
+      }), { holds: handles }))
     },
     gpu_play() {
       play()

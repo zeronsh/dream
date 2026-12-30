@@ -96,12 +96,31 @@ fn the_gpu_draws_numbers_colors_and_depths_at_once() {
     says("surfaces", "drawn");
 }
 
+fn tells(name: &str, source: &Path, trouble: &str) {
+    let dir = scratch(&format!("{name}_ends"));
+    let site = Site::start(&dir, source);
+    node("shader_trouble.mjs", &[Path::new(&site.address), Path::new(trouble)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn ends(name: &str, line: usize) {
     let Some(_held) = chrome() else { return };
-    let dir = scratch(name);
-    let site = Site::start(&dir, &repository().join(format!("tests/web/{name}.dream")));
-    node("shader_trouble.mjs", &[Path::new(&site.address), Path::new(&format!("{name}.dream:{line}"))]);
-    drop(site);
+    tells(name, &repository().join(format!("tests/web/{name}.dream")), &format!("{name}.dream:{line}: nine is not a divisor, on the graphics card"));
+}
+
+#[test]
+fn what_is_written_during_a_pass_does_not_get_ahead_of_it() {
+    says("written", "written");
+    let Some(_held) = chrome() else { return };
+    let (dir, own) = (scratch("written_ways"), repository().join("tests/web"));
+    let source = std::fs::read_to_string(own.join("written.dream")).unwrap();
+    ["dream.toml", "dream.lock"].iter().for_each(|name| drop(std::fs::copy(own.join(name), dir.join(name)).unwrap()));
+    for way in 0..6 {
+        let program = dir.join(format!("way_{way}.dream"));
+        std::fs::write(&program, source.replace("WAY: u32 = 9", &format!("WAY: u32 = {way}"))).unwrap();
+        tells(&format!("way_{way}"), &program, "what a list of commands uses cannot be written before it is sent");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

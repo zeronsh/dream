@@ -1,0 +1,90 @@
+use std.shader
+use std.shader.{At, Corner, Placed}
+use gpu.web.{Buffer, ComputePipeline, Gpu, GpuError, Target, compute, render}
+
+const WAY: u32 = 9
+
+const DOUBLES: str = "
+@group(0) @binding(0) var<storage, read_write> all: array<u32>;
+@compute @workgroup_size(1) fn main() \{ all[0] = all[0] * 2u; \}
+"
+
+@shader.kernel(1)
+fn added(at: At, mut here: u32, from: [u32]) {
+    here = here * 100 + from[at.index % from.len as u32]
+}
+
+@shader.vertex
+fn corner(c: Corner, places: [u32]) -> Placed<f32> {
+    Placed { at: [places[c.vertex % places.len as u32] as f32, 0.0, 0.0, 1.0], seen: 1.0 }
+}
+
+@shader.fragment
+fn plain(light: f32) -> [f32; 4] { [light; 4] }
+
+fn all_of(count: usize, value: u32) -> Vec<u32>
+    needs Alloc
+{
+    (0..count).iter().map(|_| value).collect()
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    let doubles = ComputePipeline.new(DOUBLES)?
+    defer doubles.release()
+    for count in [1usize, 5000] {
+        let (from, other) = (Buffer.storage(all_of(count, 1)), Buffer.storage(all_of(count, 5)))
+        defer from.destroy()
+        defer other.destroy()
+        var sums = Buffer.storage([0u32])
+        defer sums.destroy()
+        let bound = doubles.bind([from.binding()])?
+        defer bound.release()
+        for turn in 0..5u32 {
+            from.write(all_of(count, 1 + turn))
+            compute(|mut pass| {
+                pass.run(added.with(mut sums, from))
+                other.write(all_of(count, 7 + turn))
+                pass.run(added.with(mut sums, other))
+            })
+            render(Target {}, |mut pass| {
+                pass.paint(corner.with(from), plain.with(), 3)
+                other.write(all_of(count, 8))
+                pass.paint(corner.with(other), plain.with(), 3)
+            })
+            from.write(all_of(count, 3))
+            var got = [0u32]
+            sums.read(mut got)?
+            Out.println("{count}: {got[0]}")
+            sums.set(0)
+        }
+        compute(|mut pass| {
+            if WAY == 0 && count == 1 || WAY == 1 && count == 5000 {
+                pass.run(added.with(mut sums, from))
+                from.write(all_of(count, 2))
+            }
+            if WAY == 2 {
+                pass.run(added.with(mut sums, from))
+                sums.set(9)
+            }
+            if WAY == 3 {
+                pass.use(doubles)
+                pass.bind(bound)
+                pass.dispatch(1)
+                from.write(all_of(count, 2))
+            }
+            if WAY == 4 {
+                pass.zero(mut sums)
+                sums.set(9)
+            }
+        })
+        render(Target {}, |mut pass| {
+            pass.paint(corner.with(from), plain.with(), 3)
+            if WAY == 5 { from.write(all_of(count, 2)) }
+        })
+    }
+    Out.println("written")
+}
