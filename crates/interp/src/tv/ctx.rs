@@ -1,7 +1,7 @@
 use super::blast::*;
 use super::graph::Graph;
 use super::mem::Write;
-use super::sat::{Answer, Lit, neg};
+use super::sat::{Answer, neg};
 use super::term::*;
 use crate::val::{Val, Words};
 use dream_base::{FxHashMap, FxHashSet};
@@ -130,6 +130,7 @@ pub struct Engine {
 
 pub const WORK: u64 = 1_500_000;
 pub const PATIENCE: [u64; 2] = [40_000, 150_000];
+const PATIENCE_IN_PART: u64 = 5_000;
 const SAT_CALLS: u32 = 400;
 const STEPS_PER_WORK: u64 = 16;
 
@@ -498,6 +499,7 @@ impl Engine {
         }
         self.sat_calls += 1;
         let mut z = Blaster::with(&self.t, std::mem::take(&mut self.spare));
+        let given = question.0.len();
         let g = match goal {
             Goal::Never => BOT,
             Goal::Holds(g) => z.bits(*g)[0],
@@ -506,12 +508,23 @@ impl Engine {
                 z.same(&a, &b)
             }
         };
-        let given: Vec<Lit> = question.0.iter().map(|f| z.bits(f / 2)[0] ^ (f & 1 ^ 1)).collect();
-        for (k, l) in given.iter().enumerate() {
-            z.sat.assume(*l, k);
+        if !z.full {
+            z.sat.assume(neg(g), given);
         }
-        z.sat.assume(neg(g), given.len());
-        let answer = if z.full { Answer::Unknown } else { z.sat.solve(self.patience) };
+        for (k, f) in question.0.iter().enumerate().rev() {
+            if z.full || z.sat.broken {
+                break;
+            }
+            let l = z.bits(f / 2)[0] ^ (f & 1 ^ 1);
+            if !z.full {
+                z.sat.assume(l, k);
+            }
+        }
+        let patience = if z.full { self.patience.min(PATIENCE_IN_PART) } else { self.patience };
+        let answer = match z.sat.solve(patience) {
+            Answer::Sat if z.full => Answer::Unknown,
+            a => a,
+        };
         self.work += z.sat.size() as u64 + z.sat.spent;
         let core = z.sat.core;
         self.spare = z.spare();
@@ -522,7 +535,7 @@ impl Engine {
         }
         let used: Vec<T> = question.0.iter().enumerate().filter(|(k, _)| core.has(*k)).map(|(_, f)| *f).collect();
         let m = deps(&used);
-        self.cores.push(if core.has(given.len()) { (used, a, b) } else { (used, T::MAX, T::MAX) });
+        self.cores.push(if core.has(given) { (used, a, b) } else { (used, T::MAX, T::MAX) });
         m
     }
 
@@ -570,6 +583,15 @@ impl Engine {
             _ => self.solver(c, &Goal::Holds(g)),
         }
     }
+    pub fn evident(&mut self, c: &mut Ctx, need: T) -> Option<Mask> {
+        let (g, m) = self.rewrite(c, need);
+        if let Some(v) = self.t.as_int(g) {
+            return (v == 1).then_some(m);
+        }
+        let Op::Valid { size, access } = self.t.op(g) else { return None };
+        let addr = self.t.arg(g, 0);
+        self.beside(&c.valid, addr, size, access).ok().map(|n| m.or(n))
+    }
     fn covered(&mut self, c: &mut Ctx, addr: T, size: u64, access: Access) -> Option<Mask> {
         self.covered_by(c, c.valid.clone(), addr, size, access).or_else(|| {
             let mut valid = c.valid.clone();
@@ -582,16 +604,16 @@ impl Engine {
             if is_new { self.covered_by(c, valid, addr, size, access) } else { None }
         })
     }
-    fn covered_by(&mut self, c: &mut Ctx, valid: Vec<Readable>, addr: T, size: u64, access: Access) -> Option<Mask> {
+    fn beside(&mut self, valid: &[Readable], addr: T, size: u64, access: Access) -> Result<Mask, (bool, Mask, Vec<Readable>)> {
         let align_log2 = access.align_log2;
         let mut m = Mask::default();
         if size > i64::MAX as u64 {
-            return None;
+            return Err((false, m, vec![]));
         }
         let mut aligned = align_log2 == 0;
         let mut parts: Vec<(i64, i64, Mask)> = vec![];
         let mut regions: Vec<Readable> = vec![];
-        for r in valid {
+        for r in valid.iter().copied() {
             let d = self.t.lin(Type::I64, 0, [(r.addr, 1), (addr, u64::MAX)]);
             let Some(d) = self.t.as_int(d) else {
                 if self.t.allows(r.access, access) && r.size >= size && self.t.root(r.addr).is_some() && self.t.root(r.addr) == self.t.root(addr) {
@@ -616,7 +638,18 @@ impl Engine {
             }
         }
         if aligned && upto >= size as i64 {
-            return Some(m);
+            return Ok(m);
+        }
+        Err((aligned, m, regions))
+    }
+    fn covered_by(&mut self, c: &mut Ctx, valid: Vec<Readable>, addr: T, size: u64, access: Access) -> Option<Mask> {
+        let align_log2 = access.align_log2;
+        let (aligned, m, mut regions) = match self.beside(&valid, addr, size, access) {
+            Ok(m) => return Some(m),
+            Err(rest) => rest,
+        };
+        if size > i64::MAX as u64 {
+            return None;
         }
         regions.sort_by_key(|r| std::cmp::Reverse(r.size));
         for r in regions.into_iter().take(3) {

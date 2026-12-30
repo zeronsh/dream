@@ -30,13 +30,13 @@ pub struct Solver {
     marks: Vec<usize>,
     head: usize,
     bump: f64,
-    broken: bool,
+    pub broken: bool,
     heap: Vec<u32>,
     place: Vec<u32>,
     seen: Vec<bool>,
     origin: Vec<u32>,
     sets: Vec<Mask>,
-    learned: (u32, Vec<u32>),
+    tags: Vec<u32>,
     pub core: Mask,
     pub spent: u64,
 }
@@ -59,7 +59,7 @@ impl Solver {
         self.origin.clear();
         self.sets.clear();
         self.sets.push(Mask::default());
-        self.learned = (u32::MAX, vec![]);
+        self.tags.clear();
         self.core = Mask::default();
         (self.head, self.bump, self.broken, self.spent) = (0, 1.0, false, 0);
         self
@@ -96,15 +96,23 @@ impl Solver {
         c.sort_unstable();
         c.dedup();
         if !c.windows(2).any(|w| w[0] == neg(w[1])) && c.iter().all(|l| self.val(*l) != 1) {
-            c.retain(|l| self.val(*l) != 0);
+            let mut set = 0;
+            c.retain(|l| {
+                let open = self.val(*l) != 0;
+                if !open {
+                    set = self.merge(set, self.origin[*l as usize / 2]);
+                }
+                open
+            });
             match c.len() {
-                0 => self.broken = true,
+                0 => self.fail(set),
                 1 => {
                     self.assign(c[0], NONE);
+                    self.origin[c[0] as usize / 2] = set;
                     self.settle();
                 }
                 _ => {
-                    self.attach(&c);
+                    self.attach(&c, set);
                 }
             }
         }
@@ -117,8 +125,9 @@ impl Solver {
         let v = l as usize / 2;
         match self.val(l) {
             0 => {
-                self.broken = true;
-                self.core = self.sets[self.origin[v] as usize].or(Mask::one(name));
+                self.sets.push(Mask::one(name));
+                let set = self.merge(self.origin[v], self.sets.len() as u32 - 1);
+                self.fail(set);
             }
             UNSET => {
                 self.assign(l, NONE);
@@ -131,8 +140,13 @@ impl Solver {
     }
     fn settle(&mut self) {
         if let Some(c) = self.propagate() {
-            self.broken = true;
             let set = self.source(c);
+            self.fail(set);
+        }
+    }
+    fn fail(&mut self, set: u32) {
+        if !self.broken {
+            self.broken = true;
             self.core = self.sets[set as usize];
         }
     }
@@ -153,12 +167,8 @@ impl Solver {
         self.sets.push(both);
         self.sets.len() as u32 - 1
     }
-    fn tag(&self, clause: u32) -> u32 {
-        let (first, tags) = &self.learned;
-        if clause >= *first { tags[(clause - first) as usize] } else { 0 }
-    }
     fn source(&mut self, clause: u32) -> u32 {
-        let mut set = self.tag(clause);
+        let mut set = self.tags[clause as usize];
         for k in self.clause(clause) {
             set = self.merge(set, self.origin[self.lits[k] as usize / 2]);
         }
@@ -176,14 +186,15 @@ impl Solver {
                 }
             }
         }
-        self.attach(&c);
+        self.attach(&c, 0);
     }
     #[inline]
-    fn attach(&mut self, c: &[Lit]) -> u32 {
+    fn attach(&mut self, c: &[Lit], set: u32) -> u32 {
         let k = self.clauses.len() as u32;
         self.watches[neg(c[0]) as usize].push(k);
         self.watches[neg(c[1]) as usize].push(k);
         self.clauses.push((self.lits.len() as u32, c.len() as u32));
+        self.tags.push(set);
         self.lits.extend_from_slice(c);
         k
     }
@@ -314,7 +325,7 @@ impl Solver {
         let mut set = 0;
         loop {
             let r = self.clause(clause);
-            set = self.merge(set, self.tag(clause));
+            set = self.merge(set, self.tags[clause as usize]);
             self.spent += 1 + r.len() as u64;
             for k in r {
                 let l = self.lits[k];
@@ -379,7 +390,6 @@ impl Solver {
         if self.broken {
             return Answer::Unsat;
         }
-        self.learned.0 = self.learned.0.min(self.clauses.len() as u32);
         let mut conflicts = 0;
         let mut restart = 64;
         let limit = self.spent + budget;
@@ -399,8 +409,7 @@ impl Solver {
                 self.bump *= 1.05;
                 let first = learned[0];
                 let why = if learned.len() > 1 {
-                    self.learned.1.push(set);
-                    self.attach(&learned)
+                    self.attach(&learned, set)
                 } else {
                     NONE
                 };
@@ -442,8 +451,10 @@ mod tests {
                 s.var();
             });
             let (given, assumed): (Vec<_>, Vec<_>) = clauses.iter().cloned().partition(|c| c.len() > 1 || c[0] % 3 == 0);
+            let early = r.below(assumed.len() + 1);
+            assumed[..early].iter().enumerate().for_each(|(k, c)| s.assume(c[0], k));
             given.iter().for_each(|c| s.add(c));
-            assumed.iter().enumerate().for_each(|(k, c)| s.assume(c[0], k));
+            assumed.iter().enumerate().skip(early).for_each(|(k, c)| s.assume(c[0], k));
             let got = s.solve(100_000);
             if got == Answer::Unsat {
                 let core: Vec<Vec<Lit>> = (0..assumed.len()).filter(|k| s.core.has(*k)).map(|k| assumed[k].clone()).chain(given.iter().cloned()).collect();

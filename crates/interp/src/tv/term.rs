@@ -422,6 +422,16 @@ impl Terms {
                     let last = self.int(of, !k & all_ones(of));
                     return self.compare(Cc::Ult, last, x);
                 }
+                if let (CkOp::UMul, Some(k), false) = (o, known, self.ty(x).is_vector()) {
+                    let of = self.ty(x);
+                    if k.is_power_of_two() {
+                        let (up, none) = (self.int(of, (of.scalar_bits() - k.trailing_zeros()) as u64), self.int(of, 0));
+                        let high = self.bin(BinOp::LShr, of, x, up);
+                        return if k == 1 { self.bool(false) } else { self.compare(Cc::Ne, high, none) };
+                    }
+                    let last = self.int(of, all_ones(of) / k);
+                    return self.compare(Cc::Ult, last, x);
+                }
                 self.keep(op, ty, &[a.min(b), a.max(b)])
             }
             Ovf(CkOp::USub, ..) if !self.ty(a).is_vector() => self.compare(Cc::Ult, a, b),
@@ -1241,6 +1251,13 @@ impl Terms {
             let k = self.int(ty, k.wrapping_add(1));
             let below = self.compare(cc, b, k);
             return self.not(below);
+        }
+        if let (Cc::Ult, None) = (cc, self.as_int(b)) {
+            let more = self.lin(ty, 0, [(b, 1), (a, mask(bits))]);
+            if let Some(k) = self.as_int(more) {
+                let last = self.int(ty, k.wrapping_neg() & mask(bits));
+                return self.compare(Cc::Ult, a, last);
+            }
         }
         if let (Cc::Ult, Some(k)) = (cc, self.as_int(b)) {
             if self.bound(a) < k {

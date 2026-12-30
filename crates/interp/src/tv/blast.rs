@@ -241,8 +241,10 @@ impl<'a> Blaster<'a> {
             let (sum, _) = self.add(&p, &Self::extend(&r, 2 * n, false), BOT);
             let exact = self.same(&sum, &Self::extend(&x, 2 * n, false));
             let small = self.less(&r, &y, false);
-            self.sat.add(&[zero, exact]);
-            self.sat.add(&[zero, small]);
+            if !self.full {
+                self.sat.add(&[zero, exact]);
+                self.sat.add(&[zero, small]);
+            }
         }
         let (v, flip) = match op {
             BinOp::UDiv => return q,
@@ -576,6 +578,33 @@ mod tests {
             }
         }
         assert!(found > 2000, "{found}");
+    }
+
+    #[test]
+    fn what_is_said_of_a_number_and_a_constant_holds() {
+        let mut r = Rng::new(12);
+        for _ in 0..8000 {
+            let ty = [Type::I8, Type::I16, Type::I32, Type::I64][r.below(4)];
+            let w = ty.scalar_bits();
+            let k = match r.below(3) {
+                0 => 1u64 << r.below(w as usize),
+                1 => r.below(200) as u64 & crate::sem::mask(w),
+                _ => r.int(w),
+            };
+            let mut t = Terms::default();
+            let a = t.intern(Op::Param(0), ty, &[]);
+            let kt = t.int(ty, k);
+            let more = t.add(a, k);
+            let (x, y) = [(a, kt), (kt, a), (a, more), (more, a)][r.below(4)];
+            let op = if r.below(2) == 0 { Inst::Ovf(CkOp::ALL[r.below(6)], Value(0), Value(1)) } else { Inst::Cmp(Cc::ALL[r.below(10)], Value(0), Value(1)) };
+            let raw = t.intern(Op::Pure(op), Type::B1, &[x, y]);
+            let nice = t.pure(op, Type::B1, &[x, y]);
+            let edges = [0, 1, k, k.wrapping_neg(), k.wrapping_neg().wrapping_sub(1), crate::sem::mask(w) / k.max(1), crate::sem::mask(w) / k.max(1) + 1, crate::sem::mask(w) >> 1];
+            for v in edges.into_iter().chain((0..10).map(|_| r.int(w))) {
+                let mut of = |x: T| t.value(x, &mut |_| Val::new(ty, v & crate::sem::mask(w)), &mut FxHashMap::default()).unwrap();
+                assert!(of(raw) == of(nice), "{v:#x}: {} became {}", t.show(raw, 4), t.show(nice, 5));
+            }
+        }
     }
 
     #[test]

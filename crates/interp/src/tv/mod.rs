@@ -72,6 +72,7 @@ struct Prover<'a> {
     walks: u32,
     fresh: u32,
     errors: u32,
+    same_blocks: bool,
 }
 
 fn slot_map(a: &Function, b: &Function) -> Vec<u32> {
@@ -143,14 +144,14 @@ fn objects(m: &Module, a: &Function, b: &Function, map: &[u32]) -> Objects {
 }
 
 pub fn prove(m: &Module, before: &Function, after: &Function) -> Result<(), String> {
-    prove_with(m, before, after, slot_map(before, after))
+    prove_with(m, before, after, slot_map(before, after), true)
 }
 
 pub fn prove_same_slots(m: &Module, before: &Function, after: &Function) -> Result<(), String> {
     if before.slots.raw != after.slots.raw {
         return Err("the slots differ".into());
     }
-    prove_with(m, before, after, (0..before.slots.len() as u32).collect())
+    prove_with(m, before, after, (0..before.slots.len() as u32).collect(), false)
 }
 
 fn demands_no_more(a: &Sig, b: &Sig) -> bool {
@@ -158,7 +159,7 @@ fn demands_no_more(a: &Sig, b: &Sig) -> bool {
     a.rets == b.rets && a.errs == b.errs && a.params.len() == b.params.len() && a.params.iter().zip(&b.params).all(less)
 }
 
-fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) -> Result<(), String> {
+fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>, same_blocks: bool) -> Result<(), String> {
     if before.attrs != after.attrs || !demands_no_more(&before.sig, &after.sig) {
         return Err("the function promises something else".into());
     }
@@ -170,6 +171,7 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
         let mut strays = Strays::default();
         loop {
             let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map.clone());
+            p.same_blocks = same_blocks;
             if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
                 return Err("a value is defined again between two loop heads".into());
             }
@@ -211,7 +213,7 @@ impl<'a> Prover<'a> {
         e.t.objects = objects(m, before, after, &map);
         let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), leaves_slots: escaping(f).slots.iter().next().is_some() };
         let own = (0..before.slots.len() as u32).collect();
-        Prover { e, a: side(before, true, own, cuts.0), b: side(after, false, map, cuts.1), pairs: vec![], memo: FxHashMap::default(), walks: 0, fresh: 0, errors: 0 }
+        Prover { e, a: side(before, true, own, cuts.0), b: side(after, false, map, cuts.1), pairs: vec![], memo: FxHashMap::default(), walks: 0, fresh: 0, errors: 0, same_blocks: true }
     }
 
     fn run(&mut self) -> Result<(), String> {
@@ -259,7 +261,8 @@ impl<'a> Prover<'a> {
         while let Some(p) = (0..self.pairs.len()).rev().find(|p| self.pairs[*p].alive && self.pairs[*p].queued) {
             rounds += 1;
             if rounds > 120 || self.e.exhausted() || self.pairs.len() > 60 {
-                return Err(failure.unwrap_or("the search budget ran out".into()));
+                let why = if self.e.exhausted() { "the search budget ran out" } else { "too many places to compare" };
+                return Err(failure.unwrap_or(why.into()));
             }
             self.pairs[p].queued = false;
             match self.visit(p) {
@@ -428,7 +431,10 @@ impl<'a> Prover<'a> {
 
     fn compare(&mut self, p: usize, a: N, b: N, c: &mut Ctx) -> Result<Mask, Stop> {
         self.walks += 1;
-        if self.walks > 20_000 || self.e.exhausted() {
+        if self.walks > 20_000 {
+            return Err(Stop::Fail("too many ways".into()));
+        }
+        if self.e.exhausted() {
             return Err(Stop::Fail("the search budget ran out".into()));
         }
         let ((a, ma), (b, mb)) = (self.settle(a, c), self.settle(b, c));
@@ -444,6 +450,12 @@ impl<'a> Prover<'a> {
             (Out::If(q, t, e), Out::If(r, u, f)) => {
                 let ((x, m), (y, n)) = (self.e.rewrite(c, *q), self.e.rewrite(c, *r));
                 let deps = if q == r { Mask::default() } else { m.or(n) };
+                if x != y && (ub(self, *u) || ub(self, *f)) {
+                    let (need, next) = if ub(self, *f) { (*r, *u) } else { (self.e.t.not(*r), *f) };
+                    if let Some(m) = self.e.evident(c, need) {
+                        return self.walk(p, a, next, c).map(|n| m.or(n));
+                    }
+                }
                 return if x == y { self.split(p, *q, c, (*t, *u), (*e, *f)).map(|m| m.or(deps)) } else { self.split(p, *q, c, (*t, b), (*e, b)) };
             }
             (Out::If(q, t, e), _) => return self.split(p, *q, c, (*t, b), (*e, b)),
@@ -539,7 +551,7 @@ impl<'a> Prover<'a> {
     fn meet(&mut self, p: usize, a: N, b: N, c: &mut Ctx) -> Result<Mask, Stop> {
         let (Out::Goto(x, va, ma), Out::Goto(y, vb, mb)) = (self.e.g.nodes[a as usize].clone(), self.e.g.nodes[b as usize].clone()) else { unreachable!() };
         let known = self.pairs.iter().position(|q| q.alive && q.cut == (x, y) && q.parent != usize::MAX);
-        if known.is_none() && x != y {
+        if known.is_none() && x != y && self.same_blocks {
             let gone = |s: &Side, b: Block| (b.0 as usize) >= s.f.blocks.len() || !s.cuts.contains(b.0 as usize);
             let (ga, gb) = (gone(&self.b, x), gone(&self.a, y));
             if ga && !gb {
