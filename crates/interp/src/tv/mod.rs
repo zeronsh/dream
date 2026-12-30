@@ -869,7 +869,7 @@ impl<'a> Prover<'a> {
         out
     }
 
-    fn join_widths(&mut self, p: usize, fresh: &[(usize, T)]) {
+    fn join_widths(&mut self, p: usize, fresh: &[(usize, T)], c: &mut Ctx) {
         let whole = |ty: Type| ty.is_int() && !ty.is_vector();
         for ops in [&[CastOp::Zext, CastOp::Sext][..], &[CastOp::Trunc]] {
             for &(k, v) in fresh {
@@ -885,6 +885,32 @@ impl<'a> Prover<'a> {
                     }
                     if let Some(o) = ops.iter().find(|o| self.e.t.cast(**o, ty, w) == v) {
                         let val = self.e.t.cast(*o, ty, base.val);
+                        let class = &mut self.pairs[p].classes[k];
+                        (class.val, class.symbol, class.widened) = (val, None, true);
+                        break;
+                    }
+                }
+            }
+        }
+        for &(k, v) in fresh {
+            if self.e.t.ty(v) != Type::B1 {
+                continue;
+            }
+            for &(j, w) in fresh {
+                let ty = self.e.t.ty(w);
+                let base = self.pairs[p].classes[j].clone();
+                if !whole(ty) || ty == Type::B1 || base.symbol != Some(base.val) || self.pairs[p].classes[k].widened {
+                    continue;
+                }
+                let zero = self.e.t.int(ty, 0);
+                let began = self.pairs[p].classes[k].first;
+                for turned in [true, false] {
+                    let [now, first, val] = [w, base.first, base.val].map(|x| {
+                        let is = self.e.t.eq(x, zero);
+                        if turned { self.e.t.not(is) } else { is }
+                    });
+                    let ((now, _), (then, _)) = (self.e.rewrite(c, now), self.e.rewrite(c, first));
+                    if now == v && (then == began || self.e.t.as_int(then).is_none()) {
                         let class = &mut self.pairs[p].classes[k];
                         (class.val, class.symbol, class.widened) = (val, None, true);
                         break;
@@ -1064,7 +1090,7 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        self.join_widths(p, &fresh);
+        self.join_widths(p, &fresh, c);
         while let Some(old) = stale.pop() {
             for k in 0..self.pairs[p].classes.len() {
                 let class = self.pairs[p].classes[k].clone();

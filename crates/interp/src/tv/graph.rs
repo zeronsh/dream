@@ -569,7 +569,14 @@ impl Run<'_, '_> {
                             self.steps.push(Step::Need(truth));
                         }
                     }
-                    self.t.load(mem, p, ty)
+                    if ty == Type::B1 {
+                        let byte = self.t.byte_of(mem, p, 0);
+                        let zero = self.t.int(Type::I8, 0);
+                        let is_none = self.t.eq(byte, zero);
+                        self.t.not(is_none)
+                    } else {
+                        self.t.load(mem, p, ty)
+                    }
                 }
             }
             Store(_, _, o, m) => {

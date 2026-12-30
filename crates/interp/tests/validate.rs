@@ -1152,3 +1152,88 @@ fn bits_are_counted_in_any_width() {
     fails(&small("popcnt"), &large("popcnt", "sext", 0));
     fails(&small("ctz"), &large("ctz", "zext", 0));
 }
+
+#[test]
+fn a_part_of_a_word_put_together_is_the_part_that_went_in() {
+    let text = |ty: &str, constant: &str| {
+        format!(
+            "func @f(v0: ptr, v1: ptr) {{
+b0:
+  v2 = load.i8x16 v1 + 0 align 1
+  v3 = add v2, v2
+  v4 = bitcast.{ty} v3
+  v5 = vconst.{ty} x{constant}
+  v6 = or v4, v5
+  store v6, v0 + 0 align 1
+  ret
+}}"
+        )
+    };
+    let digits = "30313233343536373839303132333435";
+    let before = text("i64x2", digits);
+    proven(&before, &text("i32x4", digits));
+    proven(&before, &text("i16x8", digits));
+    refuted(&before, &text("i32x4", "30313233343536373839303132333436"));
+    refuted(&before, &text("i16x8", "30313233343536373839313032333435"));
+}
+
+#[test]
+fn a_truth_in_memory_is_a_byte_that_is_not_zero() {
+    let text = |read: &str, on: &str, (yes, no): (&str, &str)| {
+        format!(
+            "func @f(v0: ptr) -> i64 {{
+b0:
+  v1 = load.{read} v0 + 0 align 1
+{on}  br v2, {yes}, {no}
+b1:
+  v3 = iconst.i64 3
+  ret v3
+b2:
+  v4 = iconst.i64 4
+  ret v4
+}}"
+        )
+    };
+    let truth = text("b1", "  v2 = select v1, v1, v1\n", ("b1", "b2"));
+    let compared = |cc: &str, with: u8| format!("  v5 = iconst.i8 {with}\n  v2 = cmp.{cc} v1, v5\n");
+    proven(&truth, &text("i8", &compared("eq", 0), ("b2", "b1")));
+    proven(&truth, &text("i8", &compared("eq", 1), ("b1", "b2")));
+    refuted(&truth, &text("i8", &compared("eq", 0), ("b1", "b2")));
+    refuted(&truth, &text("i8", &compared("eq", 2), ("b1", "b2")));
+    refuted(&text("i8", &compared("eq", 0), ("b2", "b1")), &truth);
+}
+
+#[test]
+fn a_loop_may_carry_a_number_where_it_carried_whether_it_is_zero() {
+    let text = |ty: &str, first: &str, step: &str, end: &str| {
+        format!(
+            "func @f(v0: ptr nonnull deref 800, v1: i64) -> i64 {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.{ty} {first}
+  v5 = iconst.i64 100
+  jump b1(v2, v4)
+b1(v6: i64, v7: {ty}):
+  v8 = call @h(v0)
+  v9 = add v6, v3
+  v10 = cmp.ult v9, v5
+{step}  br v10, b1(v9, v11), b2
+b2:
+{end}  br v12, b3, b4
+b3:
+  ret v8
+b4:
+  ret v2
+}}"
+        )
+    };
+    let end = "  v12 = select v7, v7, v7\n";
+    let before = text("b1", "0", "  v11 = cmp.ne v8, v2\n", end);
+    let after = |first: &str, step: &str, cc: &str| text("i64", first, step, &format!("  v12 = cmp.{cc} v7, v2\n"));
+    let kept = "  v11 = add v8, v2\n";
+    proven(&before, &after("0", kept, "ne"));
+    refuted(&before, &after("1", kept, "ne"));
+    refuted(&before, &after("0", kept, "eq"));
+    refuted(&before, &after("0", "  v11 = add v8, v3\n", "ne"));
+}

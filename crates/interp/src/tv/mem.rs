@@ -304,11 +304,48 @@ impl Terms {
         }
         let whole = Type::int_of_bytes(from.bytes());
         let part = Type::int_of_bytes(ty.bytes());
+        if let Some(p) = self.piece(v, off, part) {
+            return self.cast(CastOp::Bitcast, ty, p);
+        }
         let i = self.cast(CastOp::Bitcast, whole, v);
         let k = self.int(whole, off as u64 * 8);
         let s = self.bin(BinOp::LShr, whole, i, k);
         let s = self.cast(CastOp::Trunc, part, s);
         self.cast(CastOp::Bitcast, ty, s)
+    }
+    fn piece(&mut self, v: T, off: u32, ty: Type) -> Option<T> {
+        match self.op(v) {
+            Op::Const(_) => Some(self.slice(v, off, ty)),
+            Op::Pure(Inst::Bin(o @ (BinOp::And | BinOp::Or | BinOp::Xor), ..)) => {
+                let (a, b) = (self.arg(v, 0), self.arg(v, 1));
+                let (a, b) = (self.piece(a, off, ty)?, self.piece(b, off, ty)?);
+                Some(self.bin(o, ty, a, b))
+            }
+            Op::Lin(0) => {
+                let (_, parts) = self.split(v);
+                let mut spans: Vec<(u32, u32, T)> = vec![];
+                for (t, k) in parts {
+                    let inner = matches!(self.op(t), Op::Pure(Inst::Cast(CastOp::Zext, ..))).then(|| self.arg(t, 0))?;
+                    let n = self.ty(inner);
+                    if !k.is_power_of_two() || k.trailing_zeros() % 8 != 0 || n == Type::B1 {
+                        return None;
+                    }
+                    let at = k.trailing_zeros() / 8;
+                    spans.push((at, at + n.bytes(), inner));
+                }
+                spans.sort();
+                if spans.windows(2).any(|w| w[0].1 > w[1].0) || spans.last()?.1 > self.ty(v).bytes() {
+                    return None;
+                }
+                let end = off + ty.bytes();
+                match spans.into_iter().find(|s| s.0 < end && off < s.1) {
+                    None => Some(self.int(ty, 0)),
+                    Some((from, to, inner)) if from <= off && end <= to => Some(self.slice(inner, off - from, ty)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
     fn join(&mut self, whole: Type, pieces: Vec<(T, u64)>) -> T {
         let inner: Vec<Option<T>> = pieces.iter().map(|(p, _)| matches!(self.op(*p), Op::Pure(Inst::Cast(CastOp::Zext, ..))).then(|| self.arg(*p, 0))).collect();
