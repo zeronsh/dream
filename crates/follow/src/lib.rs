@@ -7,7 +7,7 @@ mod shares;
 mod whole;
 mod x64;
 
-pub use act::{Act, CARRY, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
+pub use act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 pub use whole::Told;
 
 use dream_cpu::Cpu;

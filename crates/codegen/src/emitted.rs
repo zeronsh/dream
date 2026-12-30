@@ -50,7 +50,7 @@ impl Seen {
         let from = self.bytes.len();
         let last = from.saturating_sub(4);
         let with_last = asm.piece(last as u32);
-        if from > 0 && from % 4 == 0 && with_last.bytes[..4] != self.bytes[last..] {
+        if from > 0 && from % 4 == 0 && asm.moved() == self.moved && with_last.bytes[..4] != self.bytes[last..] {
             return (Code { bytes: self.bytes[last..].to_vec(), ..Default::default() }, with_last);
         }
         (Code::default(), asm.piece(from as u32 + asm.moved() - self.moved))
@@ -77,7 +77,10 @@ where
     Emitter<'a, M>: Emit<M>,
 {
     let (f, ins) = (e.f, &e.f.insts[i as usize]);
-    if ins.op == M::Op::ARGS || ins.op.leaves() || ins.op.is_machine() || ins.op.is_beyond_reading() || ins.op == M::Op::SWITCH_STACK {
+    if ins.op.leaves() || ins.op.is_call() {
+        return crate::moved::check_leaving(e, i);
+    }
+    if ins.op == M::Op::ARGS || ins.op.is_machine() || ins.op.is_beyond_reading() || ins.op == M::Op::SWITCH_STACK {
         return;
     }
     let mut seen = e.seen.take().unwrap();
@@ -108,7 +111,7 @@ where
         let acts = read(&code)?;
         agrees::<M>(&told, &acts)?;
         #[cfg(test)]
-        if !ins.op.is_call() && ins.op != M::Op::SYSCALL {
+        if ins.op != M::Op::SYSCALL {
             crate::tests::wrong_registers_are_found::<M>(&mut told, |told| agrees::<M>(told, &acts).is_err());
         }
         Ok(())
@@ -167,8 +170,8 @@ where
         uses,
         reads: uses | temps | M::THREAD.0 | 1 << M::STACK.0 | flags(ins.reads_flags()),
         writes: defs | writes(f, a, ins).0 | e.also_changed.0 | temps | flags(M::writes_flags(ins) || !flags_stay),
-        must_read: if ins.op.is_call() { 0 } else { uses & !twice },
-        must_write: if ins.op.is_call() { 0 } else { defs },
+        must_read: uses & !twice,
+        must_write: defs,
     }
 }
 

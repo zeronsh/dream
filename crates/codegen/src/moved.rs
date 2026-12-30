@@ -2,7 +2,8 @@ use crate::emit::{Emit, Emitter};
 use crate::emitted::Seen;
 use crate::mir::*;
 use crate::resolve::{Loc, Step};
-use dream_follow::{Act, CARRY, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
+use dream_follow::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
+use dream_obj::Code;
 use std::collections::BTreeMap;
 
 const WORD: i64 = 8;
@@ -108,7 +109,8 @@ impl World {
         let read: Vec<u8> = act.does.iter().filter_map(|d| if let Do::Read(r) = d { Some(*r) } else { None }).collect();
         for d in &act.does {
             match *d {
-                Do::Read(_) | Do::Merge(_) | Do::Look { .. } | Do::ByLanes | Do::Shorten(_) => {}
+                Do::Read(_) | Do::Merge(_) | Do::Look { .. } | Do::ByLanes => {}
+                Do::Shorten(r) => (2..MOST).for_each(|k| drop(self.at.insert(place_in(r, k), (New, WHOLE)))),
                 Do::Set(r) => {
                     let mixed: Option<Vec<Word>> = match read[..] {
                         [a, b] if a != b && (r == a || r == b) && r >= self.vectors && r < FLAGS => Some((0..MOST).map(|k| either(&self.get(place_in(a, k)), &self.get(place_in(b, k)))).collect()),
@@ -182,6 +184,124 @@ impl World {
         }
         Ok(())
     }
+}
+
+pub fn check_leaving<'a, M: Machine>(e: &mut Emitter<'a, M>, i: u32)
+where
+    Emitter<'a, M>: Emit<M>,
+{
+    let ins = &e.f.insts[i as usize];
+    let (before, code) = e.seen.as_ref().unwrap().around(e.asm);
+    let read = |code: &Code| dream_follow::acts(M::ARCH, code);
+    let agreed = read(&before).and_then(|before| {
+        let acts = read(&code)?;
+        leaves(e, ins, &before, &acts)?;
+        #[cfg(test)]
+        crate::tests::wrong_ways_out_are_found(&acts, ins.op.is_tail_call(), |acts| leaves(e, ins, &before, acts).is_err());
+        #[cfg(test)]
+        for k in ins.ndefs as usize..ins.n() {
+            if let Loc::Reg(r) = e.a.loc[ins.range()][k] {
+                crate::tests::an_overwritten_operand_is_found(&acts, r, |acts| leaves(e, ins, &before, acts).is_err());
+            }
+        }
+        Ok(())
+    });
+    if let Err(why) = agreed {
+        let bytes = code.bytes;
+        let bytes: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        panic!("what is written for a way out is not what it says of itself: {why}\n{bytes}\n{}", crate::dump::inst(e.f, Some(e.a), i));
+    }
+}
+
+fn leaves<'a, M: Machine>(e: &Emitter<'a, M>, ins: &MInst<M>, before: &[Act], acts: &[Act]) -> Result<(), String>
+where
+    Emitter<'a, M>: Emit<M>,
+{
+    let (f, a) = (e.f, e.a);
+    let fresh = World { as_planned: false, vectors: M::VECS.0.trailing_zeros() as u8, at: BTreeMap::from([(Place::Reg(M::STACK.0, 0), (Stack(0), WHOLE))]), lanes: None };
+    let (mut was, mut is) = (fresh.clone(), fresh);
+    before.iter().try_for_each(|act| was.act(act))?;
+
+    let mut last = None;
+    for act in acts {
+        if last.is_some() {
+            return Err(format!("{:#x} comes after the way out", act.at));
+        }
+        match act.goes {
+            Goes::Call(_) | Goes::Leave(_) | Goes::Return | Goes::Through(_) => last = Some(act),
+            _ => is.act(act).map_err(|why| format!("{:#x} {why}", act.at))?,
+        }
+    }
+    let last = last.ok_or("never leaves")?;
+    let (ops, locs) = (f.opnds(ins), &a.loc[ins.range()]);
+    let call = (ins.op != M::Op::RET).then(|| &f.calls[ins.imm as usize]);
+    let is_target = |k: usize| match call {
+        Some(c) if c.target.is_none() => if ins.has(MInst::<M>::HAS_MEM) { k == ins.mbase as usize || k == ins.mindex as usize } else { k + 1 == ins.n() },
+        _ => false,
+    };
+    let as_before = |r: Reg, bytes: u8| words(bytes).all(|(k, n)| matches!(is.get(place_in(r.0, k)), (h, valid) if h == was.get(place_in(r.0, k)).0 && valid >= n));
+    for k in (ins.ndefs as usize..ins.n()).filter(|k| !is_target(*k)) {
+        let Loc::Reg(r) = locs[k] else { return Err(format!("operand {k} is in no register")) };
+        let class = f.class(ops[k].v);
+        let bytes = if class == Class::Gpr { WHOLE } else { f.vregs[ops[k].v].bytes.min(M::held(f.way)) };
+        let is_own = ins.op.is_tail_call() && (r == M::CTX && f.ctx == Some(ops[k].v) || f.arrivals.contains(&(ops[k].v, r))) && matches!(is.first(r.0), First(from) if matches!(from[..], [Place::Cell(_)]));
+        if !is_own && !as_before(r, bytes) {
+            return Err(format!("{} no longer holds operand {k}", M::name(r)));
+        }
+    }
+    match (call.map(|c| (c.target, c.through_slot)), last.goes.clone()) {
+        (None, Goes::Return) => {}
+        (Some((Some(id), _)), Goes::Call(Callee::Func(to)) | Goes::Leave(Callee::Func(to))) if id == to => {}
+        (Some((Some(_), true)) | Some((None, _)), Goes::Call(Callee::Unknown) | Goes::Leave(Callee::Unknown) | Goes::Through(_)) => {}
+        (_, goes) => return Err(format!("goes to {goes:?}")),
+    }
+    if ins.op.is_call() != matches!(last.goes, Goes::Call(_)) {
+        return Err("mixes up calls and jumps".into());
+    }
+    let mut asks: Vec<Word> = last.does.iter().filter_map(|d| if let Do::Read(r) = d { Some(*r) } else { None }).filter(|r| *r != M::STACK.0).map(|r| is.get(place_in(r, 0))).collect();
+    asks.extend(last.does.iter().filter_map(|d| if let Do::Look { at, .. } = d { is.cell(*at) } else { None }).map(|o| is.get(Place::Cell(o))));
+    if let Goes::Through(r) = last.goes {
+        asks.push(is.get(place_in(r, 0)));
+    }
+    let (mut wanted, mut is_known) = (vec![], false);
+    for k in (0..ins.n()).filter(|k| is_target(*k)) {
+        match locs[k] {
+            Loc::Reg(r) => wanted.push(was.get(place_in(r.0, 0))),
+            l @ (Loc::Spill(_) | Loc::In(_)) => wanted.push(was.get(Place::Cell(e.stack_offset(l)))),
+            _ => is_known = true,
+        }
+    }
+    if let (true, MSym::Slot, NO_OPND) = (ins.has(MInst::<M>::HAS_MEM), ins.msym, ins.mindex) {
+        wanted.push(was.get(Place::Cell(e.frame.slots[ins.mtarget as usize].unwrap() as i64 + ins.disp as i64)));
+    }
+    if ins.has(MInst::<M>::HAS_MEM) && matches!(ins.msym, MSym::Slot | MSym::Out) && !last.does.contains(&Do::Read(M::STACK.0)) {
+        return Err("does not ask the stack where it goes".into());
+    }
+    let is_wanted = |w: &Word| wanted.contains(w) || is_known && matches!(w.0, New | Number(_));
+    if !asks.iter().all(is_wanted) || !wanted.iter().all(|w| asks.contains(w)) {
+        return Err(format!("goes where {asks:?} says, not {wanted:?}"));
+    }
+    if ins.op.is_tail_call() && !ins.has(MInst::<M>::HAS_MEM) {
+        for o in (0..ins.disp as i64).step_by(8) {
+            let to = Place::Cell(e.stack_offset(Loc::In(0)) + o);
+            if is.get(to) != was.get(Place::Cell(o)) {
+                return Err(format!("argument {o} on the stack is not handed on: {:?}", is.get(to)));
+            }
+        }
+    }
+    let changed = |p: &Place| is.get(*p) != was.get(*p);
+    if ins.reads_flags() && [FLAGS, CARRY].iter().any(|r| changed(&Place::Reg(*r, 0))) {
+        return Err("changes the flags it gives back".into());
+    }
+    if ins.op.is_call() {
+        let may = f.clobbers(ins).union(M::TEMPS).union(M::withheld(f.way)).union(e.also_changed).0 | 1 << FLAGS | 1 << CARRY;
+        for p in is.at.keys().filter(|p| changed(p)) {
+            if !match *p { Place::Reg(r, _) => may >> r & 1 != 0, Place::Cell(o) => o < 0 } {
+                return Err(format!("changes {p:?} before it calls"));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn check<'a, M: Machine>(e: &mut Emitter<'a, M>, steps: &[Step], flags_stay: bool)

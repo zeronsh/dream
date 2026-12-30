@@ -371,14 +371,13 @@ where
     }
 
     fn checked<T>(&mut self, i: u32, write: impl FnOnce(&mut Self) -> T) -> T {
-        if let Some(seen) = &mut self.seen {
-            seen.catch_up(self.asm);
-        }
+        let Some(seen) = &mut self.seen else { return write(self) };
+        seen.catch_up(self.asm);
+        let changed_before = std::mem::take(&mut self.also_changed);
         let out = write(self);
-        if self.seen.is_some() {
-            let flags_stay = self.flags_stay();
-            crate::emitted::check(self, i, flags_stay);
-        }
+        let flags_stay = self.flags_stay();
+        crate::emitted::check(self, i, flags_stay);
+        self.also_changed = self.also_changed.union(changed_before);
         out
     }
     fn moves(&mut self, steps: &[Step], flags_live: bool) {
@@ -389,8 +388,10 @@ where
         let seen = self.seen.as_mut().unwrap();
         seen.catch_up(self.asm);
         seen.lanes = lanes;
+        let changed_before = std::mem::take(&mut self.also_changed);
         self.steps(steps, flags_live);
         crate::moved::check(self, steps, flags_live);
+        self.also_changed = self.also_changed.union(changed_before);
     }
 
     fn node(&mut self, n: u32, next: Option<u32>, lay: &Layout) {

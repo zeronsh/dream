@@ -7,8 +7,9 @@ use crate::{Ctx, check, compile, dump, needs};
 use dream_base::BitSet;
 use dream_cpu::Cpu;
 use dream_interp::fuzz::{Config, generate};
+use dream_follow::{Act, Callee, Do, Goes, Spot};
 use dream_interp::rng::Rng;
-use dream_ir::Module;
+use dream_ir::{FuncId, Module};
 use dream_obj::Target;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ thread_local! {
     static SAID: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static MOVES: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static REGISTERS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    static WAYS_OUT: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static LEFT_OUT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
@@ -105,6 +107,37 @@ pub fn wrong_registers_are_found<M: Machine>(told: &mut Told, mut is_found: impl
     }
 }
 
+pub fn wrong_ways_out_are_found(acts: &[Act], is_tail_call: bool, mut is_found: impl FnMut(&[Act]) -> bool) {
+    let last = acts.len() - 1;
+    let mut plant = |change: &dyn Fn(&mut Vec<Act>)| {
+        let mut wrong = acts.to_vec();
+        change(&mut wrong);
+        count(&WAYS_OUT, is_found(&wrong));
+    };
+    if let Goes::Call(Callee::Func(f)) | Goes::Leave(Callee::Func(f)) = acts[last].goes {
+        let other = Callee::Func(FuncId(f.0 ^ 1));
+        plant(&|a| a[last].goes = if is_tail_call { Goes::Leave(other) } else { Goes::Call(other) });
+    }
+    if let Goes::Through(r) = acts[last].goes {
+        plant(&|a| a[last].goes = Goes::Through(r ^ 1));
+    }
+    for (k, d) in acts[last].does.iter().enumerate() {
+        if let Do::Read(r) = *d {
+            plant(&|a| a[last].does[k] = Do::Read(r ^ 1));
+        }
+    }
+    for k in (0..last).filter(|_| is_tail_call) {
+        if acts[k].does.iter().any(|d| matches!(d, Do::Move { to: Spot::Cell(_), .. })) {
+            plant(&|a| drop(a.remove(k)));
+        }
+    }
+}
+pub fn an_overwritten_operand_is_found(acts: &[Act], r: Reg, mut is_found: impl FnMut(&[Act]) -> bool) {
+    let mut wrong = acts.to_vec();
+    wrong.insert(0, Act { at: 0, len: 0, does: vec![Do::Set(r.0)], wide: vec![], goes: Goes::On });
+    count(&WAYS_OUT, is_found(&wrong));
+}
+
 pub fn leave_one_out<M: Machine>(f: &MFunc<M>, again: &mut BitSet) {
     let Some(seed) = LEFT_OUT.get() else { return };
     let compares: Vec<usize> = (0..f.insts.len()).filter(|i| M::only_compares(&f.insts[*i]) && !again.contains(*i)).collect();
@@ -134,7 +167,7 @@ fn wrong_ones_are_found(target: Target, name: &str) {
     }
     let [refused, taken] = SAID.get();
     println!("{name}: {refused} refused, {taken} taken");
-    for (what, all) in [("moves", &MOVES), ("registers", &REGISTERS)] {
+    for (what, all) in [("moves", &MOVES), ("registers", &REGISTERS), ("ways out", &WAYS_OUT)] {
         let [missed, found] = all.get();
         println!("{name}: {found} wrong {what} found, {missed} missed");
         assert!(found > 1000 && missed == 0, "{name}: {found} wrong {what} found, {missed} missed");
