@@ -3293,7 +3293,7 @@ impl Work {
         self.is_told = false
     }
 
-    @noinline
+    @inline
     fn takes_over(mut self, made: static fn() -> Shader, count: usize) -> bool
         needs Foreign
     {
@@ -3318,7 +3318,6 @@ impl Work {
         self.values = values
         self.is_told = false
         if read == 0 { return }
-        self.set.places[min(values, SIDE - 1)] = ITS_VALUES
         self.set.values[0].len = 0
     }
 

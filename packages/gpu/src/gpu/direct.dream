@@ -4681,7 +4681,7 @@ impl Work {
         become self.goes_on(made, b0, b1, b2, b3, b4, b5, given, across)
     }
 
-    @noinline
+    @inline
     fn takes_over(mut self, made: static fn() -> Shader, shape: u32) -> bool
         needs Foreign
     {
