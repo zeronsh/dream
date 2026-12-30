@@ -108,6 +108,14 @@ pub enum Slots<'a> {
     Private,
     Except(&'a FxHashSet<u32>),
 }
+#[derive(Clone, Copy)]
+pub struct Region {
+    pub below: T,
+    pub to: T,
+    pub from: T,
+    pub len: T,
+    copies: bool,
+}
 pub struct Excluded<'a> {
     pub at_exit: bool,
     pub ignored: Slots<'a>,
@@ -953,6 +961,133 @@ impl Engine {
         Ok(total)
     }
 
+    pub fn region(&self, mem: T) -> Option<Region> {
+        let mut mem = mem;
+        while self.t.op(mem) == Op::Store && self.t.is_private(self.t.arg(mem, 1)) {
+            mem = self.t.arg(mem, 0);
+        }
+        let copies = match self.t.op(mem) {
+            Op::Copy(_) => true,
+            Op::Fill => false,
+            _ => return None,
+        };
+        let a = self.t.args(mem);
+        self.t.as_int(a[3]).is_none().then_some(Region { below: a[0], to: a[1], from: a[2], len: a[3], copies })
+    }
+    fn lies_within(&mut self, c: &mut Ctx, off: T, size: u64, len: T) -> Option<Mask> {
+        let n = self.t.int(Type::I64, size);
+        let last = self.t.lin(Type::I64, 0, [(len, 1), (n, u64::MAX)]);
+        let (short, beyond) = (self.t.ult(len, n), self.t.ult(last, off));
+        let (fits, inside) = (self.t.not(short), self.t.not(beyond));
+        let both = self.t.and(fits, inside);
+        self.prove(c, both)
+    }
+    pub fn filled(&mut self, c: &mut Ctx, r: &Region, mem: T, (low, high): (T, T), passes: Option<bool>) -> Result<Mask, Mismatch> {
+        let mut total = Mask::default();
+        let mut stores: Vec<(T, T, u64)> = vec![];
+        let mut done = None;
+        let mut m = mem;
+        while m != r.below {
+            let a = self.t.args(m).to_vec();
+            match self.t.op(m) {
+                Op::Store if passes.is_some_and(|at_exit| self.t.slot_of(a[1]).is_some_and(|s| at_exit || self.t.objects.private.contains(&s))) => {}
+                Op::Store => stores.push((a[1], a[2], self.t.ty(a[2]).bytes() as u64)),
+                Op::Partway(_) if a[..4] == [r.below, r.to, r.from, r.len] => {
+                    done = Some((a[4], a[5]));
+                    break;
+                }
+                _ => return Err("bulk memory writes differ".to_string().into()),
+            }
+            m = a[0];
+        }
+        let mut spans: Vec<(T, T)> = done.into_iter().collect();
+        let mut sound: Vec<(T, u64)> = vec![];
+        for (p, _, size) in stores.iter().rev() {
+            let off = self.t.lin(Type::I64, 0, [(*p, 1), (r.to, u64::MAX)]);
+            let Some(k) = self.lies_within(c, off, *size, r.len) else {
+                return Err(format!("nobody says that a write to {} stays within what is written", self.t.show(*p, 5)).into());
+            };
+            total = total.or(k);
+            sound.push((*p, *size));
+        }
+        for (p, v, size) in stores.iter().rev() {
+            let off = self.t.lin(Type::I64, 0, [(*p, 1), (r.to, u64::MAX)]);
+            let ty = self.t.ty(*v);
+            let want = if r.copies {
+                let q = self.t.lin(Type::I64, 0, [(r.from, 1), (off, 1)]);
+                self.t.load(r.below, q, ty)
+            } else {
+                self.t.repeated(r.from, ty)
+            };
+            let have = if r.copies { self.read_before(c, r, &sound, *v, &mut total, &mut FxHashMap::default()) } else { *v };
+            let k = self.equal(c, have, want).map_err(|e| Mismatch { why: format!("what is written to {}: {}", self.t.show(*p, 4), e.why), at: None, slot: None })?;
+            total = total.or(k);
+            spans.push((off, self.t.add(off, *size)));
+        }
+        let mut reached = vec![low];
+        loop {
+            let last = *reached.last().unwrap();
+            let (short, inside) = (self.t.ult(last, high), self.t.ult(last, r.len));
+            let more = self.t.and(short, inside);
+            let done = self.t.not(more);
+            if let Some(k) = self.prove(c, done) {
+                return Ok(total.or(k));
+            }
+            let next = (0..spans.len()).find_map(|k| {
+                reached.iter().rev().find_map(|p| {
+                    let gap = self.t.ult(*p, spans[k].0);
+                    let joined = self.t.not(gap);
+                    self.prove(c, joined).map(|m| (k, m))
+                })
+            });
+            let Some((k, m)) = next else { return Err("nobody says that every byte is written".to_string().into()) };
+            total = total.or(m);
+            reached.push(spans.swap_remove(k).1);
+        }
+    }
+    fn read_before(&mut self, c: &mut Ctx, r: &Region, sound: &[(T, u64)], t: T, used: &mut Mask, memo: &mut FxHashMap<T, T>) -> T {
+        if let Some(u) = memo.get(&t) {
+            return *u;
+        }
+        let args = self.t.args(t).to_vec();
+        let mut u = t;
+        if self.t.op(t) == Op::Load {
+            let size = self.t.ty(t).bytes() as u64;
+            let mut m = args[0];
+            while m != r.below {
+                let a = self.t.args(m);
+                m = match self.t.op(m) {
+                    Op::Store if sound.contains(&(a[1], self.t.ty(a[2]).bytes() as u64)) => a[0],
+                    Op::Partway(_) if a[..4] == [r.below, r.to, r.from, r.len] => a[0],
+                    _ => break,
+                };
+            }
+            if m == r.below && m != args[0] && self.apart(c, r, used) {
+                let off = self.t.lin(Type::I64, 0, [(args[1], 1), (r.from, u64::MAX)]);
+                if let Some(k) = self.lies_within(c, off, size, r.len) {
+                    *used = used.or(k);
+                    u = self.t.load(m, args[1], self.t.ty(t));
+                }
+            }
+        } else if matches!(self.t.op(t), Op::Pure(_) | Op::Concat | Op::Lin(_)) {
+            let new: Vec<T> = args.iter().map(|a| self.read_before(c, r, sound, *a, used, memo)).collect();
+            if new != args {
+                u = self.t.rebuild(t, &new);
+            }
+        }
+        memo.insert(t, u);
+        u
+    }
+    fn apart(&mut self, c: &mut Ctx, r: &Region, used: &mut Mask) -> bool {
+        if self.t.separate(r.to, r.from) {
+            return true;
+        }
+        let known = c.facts.iter().find(|f| f.val && self.t.op(f.term) == Op::Pure(Inst::Nop) && self.t.args(f.term) == [r.to, r.from, r.len]);
+        if let Some(f) = known {
+            *used = used.or(f.deps);
+        }
+        known.is_some()
+    }
     pub fn same_memory(&mut self, c: &mut Ctx, a: T, b: T, ex: &Excluded) -> Result<Mask, Mismatch> {
         if a == b {
             return Ok(Mask::default());
@@ -988,6 +1123,10 @@ impl Engine {
         };
         if self.pruned(a, &skip) == self.pruned(b, &skip) {
             return Ok(m);
+        }
+        if let Some(whole) = self.region(a) {
+            let zero = self.t.int(Type::I64, 0);
+            return self.filled(c, &whole, b, (zero, whole.len), Some(ex.at_exit)).map(|n| m.or(n));
         }
         let mut places: Vec<(T, Type)> = vec![];
         for w in wa.iter().chain(&wb) {

@@ -58,6 +58,7 @@ pub enum Op {
     MemInit,
     Store,
     Fill,
+    Partway(u32),
     Copy(bool),
     MuMem(u32, u32),
     Effect(Eff),
