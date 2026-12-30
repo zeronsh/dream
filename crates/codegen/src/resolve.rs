@@ -612,7 +612,7 @@ impl<M: Machine> Resolver<'_, M> {
                 _ => 0,
             };
             if all_regs && free == 0 {
-                let bytes = m.iter().map(|s| s.bytes).max().unwrap().max(32);
+                let bytes = if M::MASKS && s.class == Class::Mask { s.bytes } else { m.iter().map(|s| s.bytes).max().unwrap().max(32) };
                 self.out.steps.push(Step { swap: true, bytes, ..s });
                 m.remove(0);
                 for x in &mut m {

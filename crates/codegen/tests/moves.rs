@@ -112,3 +112,33 @@ b2:
     let moves = bytes.windows(3).filter(|w| w[0] & 0xf8 == 0x48 && matches!(w[1], 0x89 | 0x8b) && w[2] >> 6 == 3).count();
     assert_eq!(moves, 0, "{bytes:02x?}");
 }
+
+#[test]
+fn masks_change_places() {
+    let bytes = code("
+func @main(v0: ptr, v1: ptr, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i32 0
+  v5 = splat.i32x16 v4
+  v6 = load.i32x16 v0 + 0 align 4
+  v7 = load.i32x16 v0 + 64 align 4
+  v8 = cmp.sgt v6, v5
+  v9 = cmp.sgt v7, v5
+  jump b1(v3, v8, v9)
+b1(v10: i64, v11: i32x16, v12: i32x16):
+  v13 = iconst.i64 64
+  v14 = addr v1 + v10 * 1 + 0
+  v15 = load.i32x16 v14 + 0 align 4
+  v16 = select v11, v15, v5
+  store v16, v14 + 0 align 4
+  v17 = add v10, v13
+  v18 = cmp.ult v17, v2
+  br v18, b1(v17, v12, v11), b2
+b2:
+  ret
+}
+");
+    let exchanged = bytes.windows(15).filter(|w| w.chunks(5).all(|c| c[..4] == [0xc4, 0xe1, 0xf8, 0x90])).count();
+    assert_eq!(exchanged, 1, "{bytes:02x?}");
+}
