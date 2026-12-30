@@ -5,14 +5,14 @@ const gpu = d => {
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64, ON_CANVAS = 10, NOTHING_DRAWN = 9, DEEPNESS = [undefined, "depth24plus", FORMATS[3]]
   const PATCHES = "@group(0) @binding(0) var<storage, read_write> all: array<u32>;\n@group(0) @binding(1) var<storage> given: array<u32>;\n@compute @workgroup_size(1) fn main() { all[given[0]] = (all[given[0]] & ~given[1]) | given[2]; }"
-  const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], used = new Set(), multis = new Map(), depths = new Map()
+  const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
   const color = { view: null, resolveTarget: undefined, storeOp: "store", clearValue: [0, 0, 0, 1], loadOp: "clear" }
   const deep = { view: null, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
   const picture = { colorAttachments: [color], depthStencilAttachment: undefined }
   const offsets = new Uint32Array(2), wanted = new Uint32Array(33)
   let stopped = null, looking = 0, idle = null, reads = 0, is_computing = false, tells_first = false, behind_us = [], quiet = 0, most_quiet = 1, timer = 0, is_busy = false, watched = [], slots = 0, names = 0, asked = Promise.resolve()
   const LIMIT = 1, USED = 2, ROOM = 3, SURE = 4, FRESH = 5, STALE = 6, DATA = 7, CHANGES = 8, HEAD = 64, IS_NEW = 256, REPEATS = 2
-  let ring, current = null, head = 0, areas = [], here = null, looks = 0, pages_of_areas = 0, from = 0, age = 0, calls = [], told = 0, drawing = null
+  let ring, current = null, head = 0, areas = [], here = null, looks = 0, pages_of_areas = 0, from = 0, age = 0, calls = [], told = 0, drawing = null, held = [], uses = []
   const fail = problem => {
     said = encoder.encode(String(problem?.message ?? problem))
     return 0
@@ -334,6 +334,7 @@ const gpu = d => {
     offsets[0] = offsets[1] = 0
     for (let i = 0; i < plan.length; i++) {
       const place = (plan[i].side === 0 ? first : second) + plan[i].word, is_kept = u32[place] === 2
+      if (is_kept) held.push(u32[place + 1])
       wanted[words++] = is_kept ? d.objects[u32[place + 1]].name_here ??= ++names : u32[place + 1]
       wanted[words++] = is_kept ? 0 : up_to_place(u32[place + 2])
     }
@@ -473,18 +474,26 @@ const gpu = d => {
   const painted = i => {
     const { u32 } = d.see(), at = i + 7, by = u32[i + 6] === 0 ? 0 : at + u32[i + 6], made = painter_of(at, by, u32[i + 1]), group = give(made, at, by)
     const is_told = u32[i + 5] !== 0
-    return { age, on: drawing.on, made, group, first: offsets[0], second: offsets[1], vertices: u32[i + 2], copies: u32[i + 3], indices: is_told ? d.objects[u32[i + 4]] : null, draws: is_told ? d.objects[u32[i + 5]] : null }
+    if (is_told) held.push(u32[i + 4], u32[i + 5])
+    return { age, holds: held.splice(0), on: drawing.on, made, group, first: offsets[0], second: offsets[1], vertices: u32[i + 2], copies: u32[i + 3], indices: is_told ? d.objects[u32[i + 4]] : null, draws: is_told ? d.objects[u32[i + 5]] : null }
   }
   const ran = i => {
     const made = kernel_of(i + 6), group = give(made, i + 6, 0)
-    return { age, on: 0, made, group, first: offsets[0], second: 0 }
+    return { age, holds: held.splice(0), on: 0, made, group, first: offsets[0], second: 0 }
   }
   const step_of_pipeline = (kind, [a, b, c, e]) => {
     const to = passing()
     if (kind === 9) to.setPipeline(d.objects[a])
-    else if (kind === 10) to.setBindGroup(a, d.objects[b])
-    else if (kind === 11) to.setVertexBuffer(a, d.objects[b])
-    else if (kind === 12) to.setIndexBuffer(d.objects[a], "uint32")
+    else if (kind === 10) {
+      to.setBindGroup(a, d.objects[b])
+      uses.push(d.objects[b].holds)
+    } else if (kind === 11) {
+      to.setVertexBuffer(a, d.objects[b])
+      uses.push([b])
+    } else if (kind === 12) {
+      to.setIndexBuffer(d.objects[a], "uint32")
+      uses.push([a])
+    }
     else if (kind === 13) to.draw(a, b, c, e)
     else if (kind === 14) to.drawIndexed(a, b, c, 0, e)
     else to.dispatchWorkgroups(a, b, c)
@@ -522,32 +531,13 @@ const gpu = d => {
     }
     return { steps, mades, base, end, looked: looks, age }
   }
-  const note_used = (u32, i, end) => {
-    const add = at => used.add(u32[at])
-    const add_kept = (at, end) => {
-      for (; at < end; at += 3) if (u32[at] === 2) add(at + 1)
-    }
-    for (let next = 0; i < end; i = next) {
-      const kind = u32[i] & 255
-      next = i + (u32[i] >>> 16)
-      if (kind === 5) add_kept(i + 13, next)
-      else if (kind === 6) {
-        const by = u32[i + 6] === 0 ? next : i + 7 + u32[i + 6]
-        add_kept(i + 14, by)
-        add_kept(by + 7, next)
-        if (u32[i + 5] !== 0) [4, 5].forEach(k => add(i + k))
-      } else if (kind === 7 || kind === 8) [1, kind - 6].forEach(k => add(i + k))
-      else if (ASKED.gpu_drawing) if (kind === 10) d.objects[u32[i + 2]].holds.forEach(handle => used.add(handle))
-      else if (kind === 11 || kind === 12) add(i + 13 - kind)
-    }
-  }
   const is_written = handle => {
-    if ((pass || is_computing) && used.has(handle)) throw new Panic("what a list of commands uses cannot be written before it is sent")
+    if ((pass || is_computing) && uses.flat().includes(handle)) throw new Panic("what a list of commands uses cannot be written before it is sent")
   }
   const play = () => {
     const { u32 } = d.see(), { start, films } = here, base = start >>> 2, end = u32[head] >>> 2, is_whole = from === base && !pass && !is_computing
     if (from === end) return
-    let i = from, next = 0, is_new = false, seen = from
+    let i = from, next = 0, is_new = false
     from = end
     for (; i < end; i = next) {
       const what = u32[i], k = i - base, kind = what & 255
@@ -560,11 +550,10 @@ const gpu = d => {
         films.fill(undefined, k + 1, k + (what >>> 16))
       }
       if (kind < 4) {
-        used.clear()
-        seen = i
+        uses = []
         let to = next
-        while (to < end && (u32[to] & 255) !== 4 && (u32[to] & 255) !== 16) to += u32[to] >>> 16
-        if (to >= end || (u32[to] & 255) === 16) submit()
+        while (to < end && (u32[to] & 255) !== 4 && !(u32[to] & 16)) to += u32[to] >>> 16
+        if (to >= end || u32[to] & 16) submit()
       }
       switch (kind) {
         case 1:
@@ -584,6 +573,7 @@ const gpu = d => {
         case 5: {
           if (!is_known) film = films[k] = ran(i)
           const { made } = film
+          uses.push(film.holds)
           computing()
           if (current !== made) {
             current = made
@@ -598,20 +588,19 @@ const gpu = d => {
         case 6:
           if (!is_known || film.on !== drawing.on) film = films[k] = painted(i)
           calls[told++] = film
+          uses.push(film.holds)
           looks_at(film.made)
           break
         case 7:
           between().clearBuffer(d.objects[u32[i + 1]])
+          uses.push([u32[i + 1]])
           break
         case 8:
           between().copyBufferToBuffer(d.objects[u32[i + 1]], 0, d.objects[u32[i + 2]], 0, u32[i + 3])
+          uses.push([u32[i + 1], u32[i + 2]])
           break
         case 16:
-          if (pass || is_computing) {
-            note_used(u32, seen, i)
-            seen = i
-            is_written(u32[i + 1])
-          }
+          is_written(u32[i + 1])
           submit()
           device.queue.writeBuffer(d.objects[u32[i + 1]], u32[i + 2], u32.buffer, 4 * i + 12, 4 * (next - i - 3))
           break
@@ -619,7 +608,6 @@ const gpu = d => {
           if (ASKED.gpu_drawing) step_of_pipeline(kind, u32.subarray(i + 1, next))
       }
     }
-    if (pass || is_computing) note_used(u32, seen, end)
     if (is_whole && !is_new && !pass && !is_computing && !(here.reel?.end === end && here.reel.age === age)) here.reel = reel_of(u32, films, base, end)
   }
   const brought = async (copy, ticket, make) => {
