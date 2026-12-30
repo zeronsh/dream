@@ -279,3 +279,30 @@ fn packages_added_at_the_same_time_are_all_listed() {
         }
     }
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn who_waits_for_one_that_works_is_not_ended() {
+    use std::time::Duration;
+    let rests = |script: &str| {
+        let mut child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+        let mut rest = patient::Rest::of(&child, Duration::from_secs(2));
+        let looks = (0..30).map(|_| (std::thread::sleep(Duration::from_millis(250)), rest.is_too_long()).1);
+        let why = looks.flatten().next();
+        assert!(child.try_wait().unwrap().is_none(), "{script} ended by itself");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        why
+    };
+    let works = "while [ -e /proc/$$ ]; do :; done";
+    let [child, grandchild] = [format!("sh -c \"{works}\"; true"), format!("sh -c \"sh -c '{works}'; true\"; true")];
+    let resting = ["sleep 20; true", "sh -c 'sleep 20; true'; true"];
+    std::thread::scope(|s| {
+        for script in [works, &child, &grandchild] {
+            s.spawn(move || assert_eq!(rests(script), None, "{script}"));
+        }
+        for script in resting {
+            s.spawn(move || assert!(rests(script).is_some_and(|why| why.ends_with("it did not work")), "{script}"));
+        }
+    });
+}

@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use std::collections::HashMap;
 use std::io::{BufRead, Read};
 use std::process::{Child, ExitStatus, Output};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -16,7 +17,7 @@ pub struct Rest {
     longest: Duration,
     began: Instant,
     since: Instant,
-    worked: Option<Duration>,
+    worked: Option<Worked>,
     is_moved: bool,
 }
 
@@ -39,10 +40,10 @@ impl Rest {
         if rested < self.longest {
             return None;
         }
-        let Some((before, now)) = self.worked.zip(worked(self.process)) else {
+        let Some((before, now)) = self.worked.as_ref().zip(worked(self.process)) else {
             return (rested > self.longest * TIMES_AS_LONG_WHERE_WORK_IS_NOT_SEEN).then(|| format!("nothing came from it for {rested:?}"));
         };
-        if now.saturating_sub(before) >= rested / SHARE_OF_WHO_ONLY_LOOKS {
+        if since_then(before, &now) >= rested / SHARE_OF_WHO_ONLY_LOOKS {
             self.moves();
             return None;
         }
@@ -50,16 +51,34 @@ impl Rest {
     }
 }
 
+type Worked = HashMap<(u32, u64), u64>;
+
 #[cfg(target_os = "linux")]
-fn worked(process: u32) -> Option<Duration> {
-    let status = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
-    let ticks: u64 = status.rsplit(')').next()?.split_whitespace().skip(11).take(4).filter_map(|n| n.parse::<u64>().ok()).sum();
-    Some(Duration::from_millis(ticks * 10))
+fn worked(process: u32) -> Option<Worked> {
+    let mut found = Worked::new();
+    let mut open = vec![process];
+    while let Some(one) = open.pop() {
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{one}/stat")) else { continue };
+        let numbers: Vec<u64> = status.rsplit(')').next()?.split_whitespace().skip(1).map(|n| n.parse().unwrap_or(0)).collect();
+        if found.insert((one, *numbers.get(18)?), numbers[10..14].iter().sum()).is_some() {
+            continue;
+        }
+        for thread in std::fs::read_dir(format!("/proc/{one}/task")).into_iter().flatten().flatten() {
+            let children = std::fs::read_to_string(thread.path().join("children")).unwrap_or_default();
+            open.extend(children.split_whitespace().filter_map(|n| n.parse::<u32>().ok()));
+        }
+    }
+    (!found.is_empty()).then_some(found)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn worked(_: u32) -> Option<Duration> {
+fn worked(_: u32) -> Option<Worked> {
     None
+}
+
+fn since_then(before: &Worked, now: &Worked) -> Duration {
+    let ticks: u64 = now.iter().map(|(who, ticks)| ticks.saturating_sub(before.get(who).copied().unwrap_or(0))).sum();
+    Duration::from_millis(ticks * 10)
 }
 
 fn pieces(mut from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
