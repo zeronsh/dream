@@ -94,7 +94,7 @@ fn followed(target: Target, seeds: Vec<u64>) -> Told {
 
 #[test]
 fn right_programs_for_riscv_that_once_were_called_wrong() {
-    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7611589, 7613016, 7620888]);
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7611589, 7613016, 7620888, 7680753]);
 }
 #[test]
 fn right_programs_for_arm_that_once_were_called_wrong() {
@@ -241,6 +241,29 @@ fn a_changed_register_that_nobody_is_told_of_is_found_elsewhere() {
 fn a_move_that_is_missing_is_found_elsewhere() {
     found_of(Target::RV64_LINUX, "a move", 300, &left_out(Target::RV64_LINUX, |t| t.starts_with("addi x") && t.ends_with(", 0") && !t.contains("x0,")));
     found_of(Target::A64_LINUX, "a move", 300, &left_out(Target::A64_LINUX, |t| t.starts_with("mov x") && t.contains(", x")));
+}
+#[test]
+fn a_move_whose_target_keeps_a_known_number_is_found_when_it_is_missing() {
+    let (target, seed) = (Target::RV64_LINUX, 1225);
+    let cpu = Cpu::all(target.arch).nth((seed / 3 % Cpu::all(target.arch).count() as u64) as usize).unwrap();
+    let mut m = program(seed);
+    let code = code_of(&mut m, seed, target, cpu);
+    let id = m.decls.iter_enumerated().find(|d| d.1.name == "f4").unwrap().0.0 as usize;
+    let is_a_move_behind_a_constant = |c: &Code, wrong: &Code| {
+        let lines = dream_rv64::decode::disassemble(&c.bytes);
+        let k = lines.iter().position(|l| l.0 as usize == wrong_at(c, wrong).unwrap() & !1).unwrap();
+        let to = lines[k].1.split([' ', ',']).nth(1).unwrap();
+        k > 3 && lines[k - 4..k].iter().any(|l| l.1.starts_with(&format!("ld {to}, 0({to})")))
+    };
+    let c = code[id].as_ref().unwrap();
+    let mistakes: Vec<Code> = left_out(target, |t| t.starts_with("addi x") && t.ends_with(", 0") && !t.contains("x0,"))(c).into_iter().filter(|w| is_a_move_behind_a_constant(c, w)).collect();
+    assert!(!mistakes.is_empty());
+    for wrong in mistakes {
+        let mut all = code.clone();
+        all[id] = Some(wrong);
+        let told = dream_follow::program(&m, &all, target, passed(seed, target, cpu), true);
+        assert!(told.wrong.iter().any(|w| w.1.contains("but its upper half is not its sign")), "{:?}", told.wrong);
+    }
 }
 #[test]
 fn a_number_of_lanes_that_nobody_set_is_found() {

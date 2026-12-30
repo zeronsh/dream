@@ -1039,6 +1039,7 @@ impl<'a, A: Arch> One<'a, A> {
         }
         let first = at.div_euclid(GRANULE) * GRANULE;
         let mut k = first;
+        let mut either = vec![];
         while k < at + bytes as i64 {
             let whole = k >= at && k + GRANULE <= at + bytes as i64;
             if !whole && !self.is_open(b, k.max(at)) && matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) {
@@ -1046,10 +1047,13 @@ impl<'a, A: Arch> One<'a, A> {
             }
             let part = match h {
                 _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
-                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => match s.cells.get((b, k)).unwrap() {
-                    Caller(r) if r != RETURN && !A::is_vector(r) => PerhapsCaller(r),
-                    old => old,
-                },
+                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => {
+                    either.push((k, s.part((b, k))));
+                    match s.cells.get((b, k)).unwrap() {
+                        Caller(r) if r != RETURN && !A::is_vector(r) => PerhapsCaller(r),
+                        old => old,
+                    }
+                }
                 Nothing(_) if whole || matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) => h,
                 Nothing(_) => Something,
                 _ if !whole => Something,
@@ -1061,6 +1065,9 @@ impl<'a, A: Arch> One<'a, A> {
             k += GRANULE;
         }
         s.store(b, at, bytes as u32, v);
+        for (k, old) in either {
+            s.set_part((b, k), s.part((b, k)).or_as_well(old));
+        }
         Ok(())
     }
 
@@ -1391,7 +1398,7 @@ impl<'a, A: Arch> One<'a, A> {
         if want & !v.said != 0 {
             return wrong(format!("{what} {name}, but nobody has said its bits {:#x}", want & !v.said));
         }
-        if signed && v.same == 63 {
+        if signed && (v.same == 63 || v.zero >> 31 != 0 && v.one >> 31 != 0) {
             return wrong(format!("{what} {name}, but its upper half is not its sign"));
         }
         Ok(())
