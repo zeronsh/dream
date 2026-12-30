@@ -257,7 +257,9 @@ fn replace(path: &Path, new_file: fn(&Path) -> Result<File>, identity: Hash128, 
             let unit = at / file::ALIGN;
             used.get(unit as usize / 64).is_some_and(|w| w.load(Ordering::Relaxed) >> (unit % 64) & 1 != 0)
         };
-        let mut offsets: Vec<(bool, u64)> = old.segments.iter().flat_map(|s| s.entries(&old.data)).map(|(_, at)| (was_used(at), at)).collect();
+        let mut seen: FxHashSet<u64> = FxHashSet::default();
+        let newest = old.segments.iter().flat_map(|s| s.entries(&old.data)).filter(|(tag, _)| seen.insert(*tag));
+        let mut offsets: Vec<(bool, u64)> = newest.map(|(_, at)| (was_used(at), at)).collect();
         offsets.sort_unstable_by(|a, b| b.cmp(a));
         for (kept_always, at) in offsets {
             let Some(key) = file::record_key(&old.data, at) else { continue };
@@ -330,6 +332,27 @@ mod tests {
         let s = dir.open();
         assert!((0..next).all(|i| s.get(key(i)) == Some(&payload(i)[..])));
         assert!(s.snapshot.as_ref().unwrap().segments.len() < 6);
+    }
+
+    #[test]
+    fn the_last_record_of_a_key_is_the_one_that_is_found() {
+        for (name, limit) in [("again", DEFAULT_LIMIT), ("again-in-little-room", 24 << 10)] {
+            let dir = Dir::new(name);
+            let open = || Store::with_limit(dir.0.join("store"), Hash128(1, 2), limit);
+            let mut last = [None; 40];
+            for round in 0..600u64 {
+                let s = open();
+                for k in 0..40 {
+                    let found = s.get(key(k)).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                    assert!(found == last[k as usize] || found.is_none() && limit < DEFAULT_LIMIT, "round {round}: key {k} is {found:?} and not {:?}", last[k as usize]);
+                }
+                for k in [round * 7 % 40, round * 11 % 40, round % 3] {
+                    s.put(key(k), &round.to_le_bytes());
+                    last[k as usize] = Some(round);
+                }
+                s.commit().unwrap();
+            }
+        }
     }
 
     #[test]

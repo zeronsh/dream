@@ -133,22 +133,26 @@ impl Segment {
     pub fn entries<'d>(&'d self, data: &'d [u8]) -> impl Iterator<Item = (u64, u64)> + 'd {
         (0..=self.mask).map(|s| self.entry(data, s)).filter(|e| e.1 != 0)
     }
-    pub fn append(out: &mut Vec<u8>, previous: u64, entries: &[(u64, u64)]) {
-        let slots = (entries.len() as u64 * 3 / 2 + 1).next_power_of_two();
-        let count = entries.len() as u64;
-        for v in [previous, count, slots, Self::check(previous, count, slots)] {
-            out.extend(v.to_le_bytes());
-        }
-        let table = out.len();
-        out.resize(table + slots as usize * ENTRY, 0);
-        let table = &mut out[table..];
-        for &(tag, offset) in entries {
-            let mut slot = (tag & (slots - 1)) as usize;
-            while table[slot * ENTRY + 8..][..8] != [0; 8] {
+    pub fn append(out: &mut Vec<u8>, previous: u64, newest_first: &[(u64, u64)]) {
+        let slots = (newest_first.len() as u64 * 3 / 2 + 1).next_power_of_two();
+        let begin = out.len();
+        out.resize(begin + SEGMENT_HEADER + slots as usize * ENTRY, 0);
+        let (header, table) = out[begin..].split_at_mut(SEGMENT_HEADER);
+        let table = table.as_chunks_mut::<ENTRY>().0;
+        let mut count = 0;
+        for &(tag, offset) in newest_first {
+            let (tag_bytes, mut slot) = (tag.to_le_bytes(), (tag & (slots - 1)) as usize);
+            while table[slot][8..] != [0; 8] && table[slot][..8] != tag_bytes {
                 slot = (slot + 1) & (slots as usize - 1);
             }
-            table[slot * ENTRY..][..8].copy_from_slice(&tag.to_le_bytes());
-            table[slot * ENTRY + 8..][..8].copy_from_slice(&offset.to_le_bytes());
+            if table[slot][8..] == [0; 8] {
+                table[slot][..8].copy_from_slice(&tag_bytes);
+                table[slot][8..].copy_from_slice(&offset.to_le_bytes());
+                count += 1;
+            }
+        }
+        for (at, v) in header.as_chunks_mut::<8>().0.iter_mut().zip([previous, count, slots, Self::check(previous, count, slots)]) {
+            *at = v.to_le_bytes();
         }
     }
 }
