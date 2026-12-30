@@ -352,6 +352,12 @@ fn what_a_closure_gives_is_there_when_it_is_read() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_closure_that_gives_away_what_it_took_is_kept_nowhere_as_one_that_runs_often() {
+    part_of_a_table("runs_only_once", 90);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_closure_showed_is_there_whatever_becomes_of_it() {
     part_of_a_table("what_becomes_of_closures", 1889);
 }
