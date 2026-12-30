@@ -77,20 +77,18 @@ fn look_above(folder: &Path) -> Result<Above, String> {
         }
     };
     static NOTHING_ABOVE: Known<()> = Known::new();
+    static WORKSPACES: Known<Option<Manifest>> = Known::new();
     for (steps, up) in here.ancestors().enumerate() {
         if NOTHING_ABOVE.get(up).is_some() {
             break;
         }
-        let file = up.join(DESCRIPTION);
-        let Ok(text) = std::fs::read_to_string(file.located()) else { continue };
-        if !text.lines().any(|l| l.trim_start().starts_with("[workspace]")) {
-            continue;
-        }
-        let short = Some(above(existing, steps)).filter(|s| whole(s).as_deref() == Some(up)).unwrap_or_else(|| up.to_owned());
-        let manifest = Manifest::parse(&text).map_err(|m| m.within(&short.join(DESCRIPTION)))?;
-        if manifest.workspace.is_none() {
-            continue;
-        }
+        let shortened = || Some(above(existing, steps)).filter(|s| whole(s).as_deref() == Some(up)).unwrap_or_else(|| up.to_owned());
+        let said_there = || match std::fs::read_to_string(up.join(DESCRIPTION).located()) {
+            Ok(text) if text.lines().any(|l| l.trim_start().starts_with("[workspace]")) => Manifest::parse(&text).map(|m| Some(m).filter(|m| m.workspace.is_some())).map_err(|m| m.within(&shortened().join(DESCRIPTION))),
+            _ => Ok(None),
+        };
+        let Some(manifest) = WORKSPACES.of(up, said_there)? else { continue };
+        let short = shortened();
         return Ok(here.strip_prefix(up).ok().and_then(in_words).map(|within| (short, manifest, within)));
     }
     here.ancestors().take(2).for_each(|folder| NOTHING_ABOVE.note(folder, ()));
