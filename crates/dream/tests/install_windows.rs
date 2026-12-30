@@ -36,7 +36,7 @@ fn a_release_takes_the_place_of_a_compiler_that_runs_and_a_damaged_one_changes_n
         names
     };
     let first = install();
-    assert!(first.status.success() && files() == ["dream.exe"], "{}", said(&first));
+    assert!(first.status.success() && files() == ["dream.exe", "dream.std"], "{}", said(&first));
     let mut runs = Command::new(home.join("bin/dream.exe")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     let second = install();
@@ -45,15 +45,15 @@ fn a_release_takes_the_place_of_a_compiler_that_runs_and_a_damaged_one_changes_n
     runs.kill().unwrap();
     runs.wait().unwrap();
     assert!(is_running && second.status.success(), "{}", said(&second));
-    assert!(beside.contains(&"dream.exe".to_owned()) && beside.iter().any(|f| f.starts_with("dream.exe.old-")), "{beside:?}");
+    assert!(["dream.exe", "dream.std"].iter().all(|f| beside.iter().any(|b| b == f)) && beside.iter().any(|f| f.starts_with("dream.exe.old-")), "{beside:?}");
     let third = install();
-    assert!(third.status.success() && files() == ["dream.exe"], "{:?} {}", files(), said(&third));
+    assert!(third.status.success() && files() == ["dream.exe", "dream.std"], "{:?} {}", files(), said(&third));
     let archive = release.join("dream-x86_64-windows.zip");
     let mut bytes = std::fs::read(&archive).unwrap();
     let middle = bytes.len() / 2;
     bytes[middle] ^= 1;
     std::fs::write(&archive, bytes).unwrap();
     let damaged = install();
-    assert!(!damaged.status.success() && said(&damaged).contains("its checksum is wrong") && files() == ["dream.exe"], "{}", said(&damaged));
+    assert!(!damaged.status.success() && said(&damaged).contains("its checksum is wrong") && files() == ["dream.exe", "dream.std"], "{}", said(&damaged));
     std::fs::remove_dir_all(&folder).unwrap();
 }
