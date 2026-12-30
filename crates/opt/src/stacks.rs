@@ -6,6 +6,7 @@ use dream_ir::*;
 
 pub const ASK_ONCE: Pass = Pass { name: "ask-for-the-stack-once", run };
 pub const ASK_FIRST: Pass = Pass { name: "ask-for-the-stack-first", run: ask_first };
+pub const NAME_THREAD_AGAIN: Pass = Pass { name: "name-the-thread-again", run: name_thread_again };
 
 const WORDS: [i32; 2] = [8 * CURRENT_WORD, 8 * STACK_WORD];
 const ON_OWN_STACK: &str = "std.task.on_own_stack";
@@ -358,4 +359,50 @@ fn ask_first(body: &mut Body) -> Change {
         f.blocks[b].term = Term::Jump(here);
     }
     Change::Cfg
+}
+
+fn name_thread_again(body: &mut Body) -> Change {
+    let f = &body.f;
+    let named: Vec<(Block, Value)> = f.blocks.iter_enumerated().filter(|(_, b)| !b.cold).flat_map(|(at, b)| b.insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::ThreadPtr)).map(move |i| (at, f.insts[*i].first))).collect();
+    if named.is_empty() || !f.blocks.iter().any(|b| b.cold) {
+        return Change::None;
+    }
+    let cfg = body.cfg();
+    let mut anew: Vec<(Value, Vec<(Block, Vec<Block>)>)> = vec![];
+    for (at, thread) in named {
+        let mut tops: Vec<(Block, Vec<Block>)> = vec![];
+        let mut is_kept = false;
+        for &b in cfg.rpo.iter().filter(|b| **b != at) {
+            let mut is_used = false;
+            body.f.blocks[b].insts.iter().for_each(|i| body.f.operands(&body.f.insts[*i].op, |v| is_used |= v == thread));
+            body.f.term_operands(&body.f.blocks[b].term, |v| is_used |= v == thread);
+            if is_used {
+                is_kept |= !body.f.blocks[b].cold;
+                let mut top = b;
+                while body.f.blocks[cfg.idom[top]].cold {
+                    top = cfg.idom[top];
+                }
+                match tops.iter_mut().find(|t| t.0 == top) {
+                    Some((_, blocks)) => blocks.push(b),
+                    None => tops.push((top, vec![b])),
+                }
+            }
+        }
+        if !is_kept && !tops.is_empty() {
+            anew.push((thread, tops));
+        }
+    }
+    if anew.is_empty() {
+        return Change::None;
+    }
+    let pointer = body.f.pointer();
+    for (thread, tops) in anew {
+        for (top, blocks) in tops {
+            let i = body.f.make_inst(Inst::ThreadPtr, &[pointer], body.f.blocks[top].term_span);
+            body.f.blocks[top].insts.insert(0, i);
+            let again = body.f.insts[i].first;
+            crate::edit::rename(&mut body.f, &blocks, &[(thread, again)].into_iter().collect());
+        }
+    }
+    Change::Insts
 }

@@ -62,6 +62,7 @@ pub const ALL: &[Pass] = &[
     entries::FREE_ENTRIES,
     stacks::ASK_FIRST,
     stacks::ASK_ONCE,
+    stacks::NAME_THREAD_AGAIN,
     carries::JOIN_CARRIES,
     keys::CARRY_KEYS,
     words::WIDEN_WORDS,
@@ -220,6 +221,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, prepared: Prepared) -> Func
         b.run_all(&[control::PART_WAYS, control::CLEAN_CFG]);
     }
     b.run_all(END);
+    if b.f.sig.conv == Conv::Chain && !b.cx.opts.small && stacks::asks(&b.f) {
+        b.run(stacks::NAME_THREAD_AGAIN);
+    }
     if b.cx.opts.cpu.arch == dream_cpu::Arch::Wasm32 {
         b.run_all(&[homes::SHARE_HOMES]);
     }

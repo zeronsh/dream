@@ -244,12 +244,12 @@ fn case(seed: u64) -> Case {
 fn the_stack_is_asked_for_again_wherever_the_answer_may_have_changed() {
     const PROGRAMS: u64 = 600;
     let opts = Opts { verify: true, ..Opts::default() };
-    let [once, first] = ["ask-for-the-stack-once", "ask-for-the-stack-first"].map(|n| pass_named(n).unwrap());
-    let (mut fewer, mut earlier) = (0, 0);
+    let [once, first, named] = ["ask-for-the-stack-once", "ask-for-the-stack-first", "name-the-thread-again"].map(|n| pass_named(n).unwrap());
+    let (mut fewer, mut earlier, mut again) = (0, 0, 0);
     for seed in 0..PROGRAMS {
         let c = case(seed);
         well_defined(&c).unwrap_or_else(|e| panic!("{seed}: {e}\n{}", c.module));
-        for passes in [&[once][..], &[first], &[first, first, once]] {
+        for passes in [&[once][..], &[first], &[first, first, once], &[named], &[first, once, named]] {
             check_transform(&c, &|m| drop(optimize_with(m, &opts, passes))).unwrap_or_else(|e| panic!("{seed}, {}: {e}\n{}", passes[0].name, c.module));
         }
         check_transform(&c, &|m| drop(optimize(m, &opts))).unwrap_or_else(|e| panic!("{seed}, the whole pipeline: {e}\n{}", c.module));
@@ -261,7 +261,13 @@ fn the_stack_is_asked_for_again_wherever_the_answer_may_have_changed() {
         optimize_with(&mut before, &opts, &[]);
         optimize_with(&mut after, &opts, &[first]);
         earlier += (after.to_string() != before.to_string()) as u64;
+        let named_in = |m: &dream_ir::Module| m.to_string().matches("threadptr").count();
+        optimize_with(&mut before, &opts, &[first, once]);
+        let mut after = before.clone();
+        optimize_with(&mut after, &opts, &[named]);
+        again += (named_in(&after) > named_in(&before)) as u64;
     }
+    assert!(again * 4 > PROGRAMS, "{again} of {PROGRAMS} programs name the thread again where a question is seldom answered with yes");
     assert!(earlier * 4 > PROGRAMS, "{earlier} of {PROGRAMS} programs ask at the start");
     assert!(fewer * 2 > PROGRAMS, "{fewer} of {PROGRAMS} programs ask less often");
 }

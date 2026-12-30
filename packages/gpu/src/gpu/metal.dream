@@ -2893,7 +2893,7 @@ impl Work {
         self.read = read
         self.values = values
         self.set.width = width
-        if look(c).notes[at].compares { become self.goes_now(given, across) }
+        if look(c).notes[at].compares { become self.goes_as_compared(given, across) }
         if read != 0 {
             self.is_told = false
             gives_values(self.computer, given, read, values)
@@ -3097,7 +3097,7 @@ impl Work {
         {
             become self.goes_apart(made, b0, b1, b2, b3, b4, b5, given, across)
         }
-        become self.goes_now(given, across)
+        self.goes_now(given, across)
     }
 
     @noinline
@@ -3188,10 +3188,18 @@ impl Work {
                 gives_buffer(self.computer, object, 6)
             }
         }
-        become self.goes_now(given, across)
+        if count > 4 { become self.goes_as_compared(given, across) }
+        self.goes_now(given, across)
     }
 
     @noinline
+    fn goes_as_compared<G>(mut self, given: G, across: usize)
+        needs Foreign
+    {
+        self.goes_now(given, across)
+    }
+
+    @inline
     fn goes_now<G>(mut self, given: G, across: usize)
         needs Foreign
     {

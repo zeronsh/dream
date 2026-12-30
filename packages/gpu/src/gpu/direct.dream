@@ -4027,7 +4027,7 @@ impl Work {
         if look(c).notes[at].waits { wait_for_writes(self.list, 0) }
         let read = look(c).notes[at].read
         self.read = read
-        if look(c).notes[at].compares { become self.goes_now(given, across, 0) }
+        if look(c).notes[at].compares { become self.goes_as_compared(given, across) }
         if read != 0 {
             self.is_told = false
             let Some(place) = put_by_a_loop(self.slot_at, given) else {
@@ -4312,7 +4312,7 @@ impl Work {
         if count > 4 && changes >> 4 & 1 != 0 { latest = max(latest, wrote_at(b4, step)) }
         if count > 5 && changes >> 5 & 1 != 0 { latest = max(latest, wrote_at(b5, step)) }
         if count > 6 && changes >> 6 & 1 != 0 { latest = max(latest, wrote_at(b6, step)) }
-        become self.goes_now(given, across, latest)
+        self.goes_now(given, across, latest)
     }
 
     @noinline
@@ -4498,10 +4498,17 @@ impl Work {
         if count > 6 && changes >> 6 & 1 != 0 {
             latest = max(latest, wrote_at(kept_one(blocks, 6), step))
         }
-        become self.goes_now(given, across, latest)
+        self.goes_now(given, across, latest)
     }
 
     @noinline
+    fn goes_as_compared<G>(mut self, given: G, across: u32)
+        needs Foreign
+    {
+        self.goes_now(given, across, 0)
+    }
+
+    @inline
     fn goes_now<G>(mut self, given: G, across: u32, latest: u64)
         needs Foreign
     {

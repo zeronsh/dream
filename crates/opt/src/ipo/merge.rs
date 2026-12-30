@@ -124,9 +124,13 @@ impl Merged {
     }
 }
 
-fn is_merged_alone(m: &Module, f: FuncId) -> bool {
+fn is_merged_alone(m: &Module, f: FuncId, versions: &Versions, given: &[Version]) -> bool {
     let d = &m.decls[f].attrs;
-    d.is_told_apart || d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain
+    let picks_the_next = || {
+        let version = given[f.0 as usize];
+        version.is_some() && versions.get(version).blocks.iter().any(|b| matches!(b.term, Term::TailCall(Callee::Indirect(..), _)))
+    };
+    d.is_told_apart || d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain && picks_the_next()
 }
 
 fn mixed(h: u64, x: u64) -> u64 {
@@ -170,7 +174,7 @@ fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version
         }
         let hash = hash_ops(versions.get(given[i]));
         let key = key(hash, *f, versions.links(given[i]).functions(), home);
-        if !is_merged_alone(m, *f) && last.keys.binary_search(&key).is_ok() {
+        if !is_merged_alone(m, *f, versions, given) && last.keys.binary_search(&key).is_ok() {
             return None;
         }
         hashes.push((hash, key));
@@ -209,7 +213,7 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
     for c in 0..comps.len() {
         let members = comps.members(c);
         if members.len() > 1 {
-            if members.len() > LARGEST_CYCLE || members.iter().any(|f| is_merged_alone(m, *f)) {
+            if members.len() > LARGEST_CYCLE || members.iter().any(|f| is_merged_alone(m, *f, versions, &given)) {
                 continue;
             }
             let Some((key, order)) = by_color(members, versions, &given, &hashes, &home) else { continue };
@@ -230,7 +234,7 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
         }
         let [g] = *members else { continue };
         let i = g.0 as usize;
-        if is_merged_alone(m, g) {
+        if is_merged_alone(m, g, versions, &given) {
             continue;
         }
         let version = given[i];
