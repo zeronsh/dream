@@ -1,5 +1,6 @@
 use super::sat::*;
 use super::term::*;
+use crate::Val;
 use dream_base::FxHashMap;
 use dream_ir::*;
 use std::rc::Rc;
@@ -288,6 +289,11 @@ impl<'a> Blaster<'a> {
         debug_assert_eq!(b.len(), self.width(t), "{}", self.t.show(t, 3));
         self.memo.insert(t, b.clone());
         b
+    }
+    pub fn found(&self, t: T) -> Option<Val> {
+        let (b, ty) = (self.memo.get(&t)?, self.t.ty(t));
+        let w = ty.scalar_bits() as usize;
+        Some(Val::build(ty, |l| ((0..w).fold(0, |v, i| v | (self.sat.model(b[l as usize * w + i]) as u64) << i), 0)))
     }
     fn width(&self, t: T) -> usize {
         let ty = self.t.ty(t);

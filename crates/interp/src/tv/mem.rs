@@ -440,6 +440,7 @@ impl Terms {
                     mem = self.intern(Op::EffMem, MEM, &[a[0], base]);
                     break;
                 }
+                Op::Partway(_) => (a[1], None),
                 Op::MuMem(..) if self.objects.loose.contains_key(&mem) && !self.differs_at(mem, addr) => {
                     mem = self.common(mem);
                     break;
@@ -465,12 +466,7 @@ impl Terms {
                             Some(self.load(a[0], from, ty))
                         }
                         _ if ty.scalar() == Type::B1 => None,
-                        _ if self.as_int(a[2]).is_none() => {
-                            let whole = Type::I8.vec(ty.bytes());
-                            let v = if ty.bytes() == 1 { a[2] } else { self.pure(Inst::Splat(whole, Value(0)), whole, &[a[2]]) };
-                            Some(if ty == Type::I8 { v } else { self.cast(CastOp::Bitcast, ty, v) })
-                        }
-                        _ => self.as_int(a[2]).map(|b| self.constant(ty, Val::from_bytes(ty, &[b as u8; MAX_VALUE_BYTES as usize]).w)),
+                        _ => Some(self.repeated(a[2], ty)),
                     };
                     if let Some(v) = found {
                         return v;
@@ -489,6 +485,14 @@ impl Terms {
             break;
         }
         self.intern(Op::Load, ty, &[mem, addr])
+    }
+    pub fn repeated(&mut self, byte: T, ty: Type) -> T {
+        if let Some(b) = self.as_int(byte) {
+            return self.constant(ty, Val::from_bytes(ty, &[b as u8; MAX_VALUE_BYTES as usize]).w);
+        }
+        let whole = Type::I8.vec(ty.bytes());
+        let v = if ty.bytes() == 1 { byte } else { self.pure(Inst::Splat(whole, Value(0)), whole, &[byte]) };
+        if ty == Type::I8 { v } else { self.cast(CastOp::Bitcast, ty, v) }
     }
     pub fn strip(&mut self, mem: T, read: &[(T, Option<u64>)]) -> T {
         let mut kept = vec![];
@@ -554,7 +558,7 @@ impl Terms {
                 break self.gamma(c, x, y);
             }
             match self.op(m) {
-                Op::Store | Op::Fill | Op::Copy(_) => m = self.arg(m, 0),
+                Op::Store | Op::Fill | Op::Copy(_) | Op::Partway(_) => m = self.arg(m, 0),
                 Op::EffMem => break self.arg(m, 0),
                 _ => break self.common(m),
             }
@@ -646,7 +650,7 @@ impl Terms {
             let n = &self.nodes[m as usize];
             let size = match n.op {
                 Op::Store => Some(self.ty(n.args[2]).bytes() as u64),
-                Op::Fill | Op::Copy(_) => self.as_int(n.args[3]),
+                Op::Fill | Op::Copy(_) | Op::Partway(_) => self.as_int(n.args[3]),
                 Op::EffMem if !matches!(self.op(n.args[0]), Op::Effect(e) if e.touches_memory()) => {
                     m = n.args[1];
                     continue;
@@ -669,7 +673,7 @@ impl Terms {
             let n = &self.nodes[m as usize];
             let size = match n.op {
                 Op::Store => Some(self.ty(n.args[2]).bytes() as u64),
-                Op::Fill | Op::Copy(_) => self.as_int(n.args[3]),
+                Op::Fill | Op::Copy(_) | Op::Partway(_) => self.as_int(n.args[3]),
                 Op::EffMem => {
                     stack.push(n.args[1]);
                     continue;

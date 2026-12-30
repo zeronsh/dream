@@ -427,7 +427,6 @@ impl Solver {
             }
         }
     }
-    #[cfg(test)]
     pub fn model(&self, l: Lit) -> bool {
         self.val(l) == 1
     }

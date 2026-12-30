@@ -65,6 +65,19 @@ struct Range {
 }
 impl Range {
     const ANY: Range = Range { least: 0, most: u64::MAX, above: Mask([0; 4]), below: Mask([0; 4]) };
+    fn within(&mut self, other: Range, plus: u64) {
+        let ((least, wraps), (most, wraps_too)) = (other.least.overflowing_add(plus), other.most.overflowing_add(plus));
+        if wraps != wraps_too {
+            return;
+        }
+        let deps = other.above.or(other.below);
+        if least > self.least {
+            (self.least, self.above) = (least, deps);
+        }
+        if most < self.most {
+            (self.most, self.below) = (most, deps);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -108,6 +121,14 @@ pub enum Slots<'a> {
     Private,
     Except(&'a FxHashSet<u32>),
 }
+#[derive(Clone, Copy)]
+pub struct Region {
+    pub below: T,
+    pub to: T,
+    pub from: T,
+    pub len: T,
+    copies: bool,
+}
 pub struct Excluded<'a> {
     pub at_exit: bool,
     pub ignored: Slots<'a>,
@@ -126,12 +147,14 @@ pub struct Engine {
     asked: FxHashSet<(Vec<T>, T, T)>,
     cores: Vec<(Vec<T>, T, T)>,
     atoms: FxHashMap<T, Rc<[T]>>,
+    examples: Vec<FxHashMap<T, Val>>,
 }
 
 pub const WORK: u64 = 1_500_000;
 pub const PATIENCE: [u64; 2] = [40_000, 150_000];
 const PATIENCE_IN_PART: u64 = 5_000;
 const SAT_CALLS: u32 = 400;
+const EXAMPLES: usize = 24;
 const STEPS_PER_WORK: u64 = 16;
 
 impl Engine {
@@ -281,7 +304,12 @@ impl Engine {
             }
             Op::Pure(Inst::Bin(BinOp::And | BinOp::Or, ..)) => c.open.push((t, v, m)),
             Op::Valid { size, access } if v => c.valid.push(Readable { addr: args[0], size, access, deps: m }),
-            Op::ValidLen { access } if v => c.extents.push(Extent { addr: args[0], len: args[1], access, deps: m }),
+            Op::ValidLen { access } if v => {
+                c.extents.push(Extent { addr: args[0], len: args[1], access, deps: m });
+                if self.t.as_int(args[1]).is_none() {
+                    self.between(c, args[1], Range { most: i64::MAX as u64, ..Range::ANY }, m)?;
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -303,7 +331,7 @@ impl Engine {
         if r.least > r.most { Err(r.above.or(r.below)) } else { Ok(()) }
     }
     fn settled(&mut self, c: &Ctx, t: T) -> Option<(T, Mask)> {
-        let Op::Pure(i @ (Inst::Bin(BinOp::UMin | BinOp::UMax, ..))) = self.t.op(t) else { return None };
+        let Op::Pure(i @ Inst::Bin(BinOp::UMin | BinOp::UMax, ..)) = self.t.op(t) else { return None };
         let (x, y) = (self.t.arg(t, 0), self.t.arg(t, 1));
         let (r, k) = (c.ranges.get(&x)?, self.t.as_int(y)?);
         let (small, large) = match i {
@@ -411,9 +439,17 @@ impl Engine {
                 atoms.extend(self.atoms(*b).iter());
             }
         }
+        let mut sizes: Vec<Fact> = vec![];
+        for e in &c.extents {
+            if self.t.as_int(e.len).is_none() {
+                let k = self.t.int(Type::I64, 1 << 63);
+                let term = self.t.ult(e.len, k);
+                sizes.push(Fact { term, val: true, reduced: term, deps: e.deps });
+            }
+        }
         let mut chosen: Vec<&Fact> = vec![];
         let mut rest: Vec<(&Fact, Rc<[T]>)> = vec![];
-        for f in &c.facts {
+        for f in c.facts.iter().chain(&sizes) {
             if !matches!(self.t.op(f.reduced), Op::Valid { .. } | Op::ValidLen { .. } | Op::Defined | Op::Const(_)) {
                 rest.push((f, self.atoms(f.reduced)));
             }
@@ -497,6 +533,18 @@ impl Engine {
         if self.asked.contains(&question) {
             return None;
         }
+        if let Some(k) = (0..self.examples.len()).rev().find(|k| self.refutes(&self.examples[*k], &question)) {
+            let e = self.examples.remove(k);
+            self.examples.push(e);
+            self.work += 20;
+            return None;
+        }
+        let mut leaves: FxHashSet<T> = question.0.iter().flat_map(|f| self.atoms(f / 2).to_vec()).collect();
+        for g in [a, b] {
+            if g != T::MAX {
+                leaves.extend(self.atoms(g).iter());
+            }
+        }
         self.sat_calls += 1;
         let mut z = Blaster::with(&self.t, std::mem::take(&mut self.spare));
         let given = question.0.len();
@@ -526,9 +574,16 @@ impl Engine {
             a => a,
         };
         self.work += z.sat.size() as u64 + z.sat.spent;
+        let example: Option<FxHashMap<T, Val>> = (answer == Answer::Sat).then(|| leaves.iter().filter_map(|t| Some((*t, z.found(*t)?))).collect());
         let core = z.sat.core;
         self.spare = z.spare();
         self.gave_up |= answer == Answer::Unknown;
+        if let Some(e) = example.filter(|e| self.refutes(e, &question)) {
+            self.examples.push(e);
+            if self.examples.len() > EXAMPLES {
+                self.examples.remove(0);
+            }
+        }
         if answer != Answer::Unsat {
             self.asked.insert(question);
             return None;
@@ -539,6 +594,31 @@ impl Engine {
         m
     }
 
+    fn refutes(&self, example: &FxHashMap<T, Val>, (facts, a, b): &(Vec<T>, T, T)) -> bool {
+        let mut memo = FxHashMap::default();
+        let mut lacks = false;
+        let mut value = |t: T| {
+            let v = self.t.value(
+                t,
+                &mut |l| {
+                    let known = example.get(&l).copied();
+                    lacks |= known.is_none() && !matches!(self.t.op(l), Op::Param(_) | Op::Mu(..));
+                    known.unwrap_or(Val::new(self.t.ty(l), 0))
+                },
+                &mut memo,
+            );
+            v.filter(|v| !lacks && v.undef.iter().all(|u| *u == 0))
+        };
+        let is = |v: Option<Val>, k: u64| v.is_some_and(|v| v.w[0] & 1 == k);
+        if !facts.iter().all(|f| self.t.op(f / 2) == Op::Pure(Inst::Nop) || is(value(f / 2), *f as u64 & 1)) {
+            return false;
+        }
+        match (*a, *b) {
+            (T::MAX, _) => true,
+            (a, T::MAX) => is(value(a), 0),
+            (a, b) => value(a).zip(value(b)).is_some_and(|(a, b)| a.w != b.w),
+        }
+    }
     pub fn infeasible(&mut self, c: &Ctx) -> Option<Mask> {
         self.solver(c, &Goal::Never)
     }
@@ -673,6 +753,9 @@ impl Engine {
                 continue;
             }
             let off = self.t.lin(Type::I64, 0, [(addr, 1), (e.addr, u64::MAX)]);
+            if let Some(n) = self.has_room(c, off, e.len, size) {
+                return Some(m.or(n).or(e.deps));
+            }
             let left = self.t.lin(Type::I64, 0, [(e.len, 1), (off, u64::MAX)]);
             let n = self.t.int(Type::I64, size);
             let (p, q) = (self.t.ult(e.len, off), self.t.ult(left, n));
@@ -685,6 +768,68 @@ impl Engine {
         None
     }
 
+    fn span(&self, c: &Ctx, t: T) -> Range {
+        let mut r = Range::ANY;
+        if let Some(k) = self.t.as_int(t) {
+            return Range { least: k, most: k, ..r };
+        }
+        let mut near: Vec<(u64, Range)> = c.ranges.iter().filter_map(|(u, known)| Some((self.apart_by(t, *u)?, *known))).collect();
+        near.sort_by_key(|n| n.0);
+        for k in (0..near.len()).chain(0..near.len()) {
+            for (d, known) in near.clone() {
+                let at = near[k].0;
+                near[k].1.within(known, d.wrapping_sub(at));
+            }
+        }
+        near.into_iter().for_each(|(d, known)| r.within(known, d));
+        r
+    }
+    fn apart_by(&self, t: T, from: T) -> Option<u64> {
+        if t == from {
+            return Some(0);
+        }
+        let ((x, p), (y, q)) = (self.t.split(t), self.t.split(from));
+        (p == q && self.t.ty(t) == Type::I64 && self.t.ty(from) == Type::I64).then(|| x.wrapping_sub(y))
+    }
+    fn has_room(&mut self, c: &Ctx, off: T, len: T, size: u64) -> Option<Mask> {
+        if let Op::Pure(Inst::Bin(BinOp::UMin, ..)) = self.t.op(off) {
+            return self.t.args(off).to_vec().iter().find_map(|a| self.has_room(c, *a, len, size));
+        }
+        if let Some(d) = self.apart_by(len, off).filter(|d| *d >= size) {
+            let r = self.span(c, off);
+            if r.most.checked_add(d).is_some() {
+                return Some(r.below);
+            }
+        }
+        let (plus, parts) = self.t.split(len);
+        if let ([(least, 1)], true) = (&parts[..], plus <= i64::MAX as u64) {
+            if let Op::Pure(Inst::Bin(BinOp::UMin, ..)) = self.t.op(*least) {
+                let (x, y) = (self.t.arg(*least, 0), self.t.arg(*least, 1));
+                let r = self.span(c, x);
+                r.most.checked_add(plus)?;
+                let (x, y) = (self.t.add(x, plus), self.t.add(y, plus));
+                let s = self.span(c, y);
+                let m = self.has_room(c, off, x, size)?;
+                return self.has_room(c, off, y, size).map(|n| m.or(n).or(r.below).or(s.below));
+            }
+        }
+        for f in &c.facts {
+            let Op::Pure(Inst::Cmp(Cc::Ult, ..)) = self.t.op(f.reduced) else { continue };
+            let (x, y) = (self.t.arg(f.reduced, 0), self.t.arg(f.reduced, 1));
+            let (low, high) = if f.val { (x, y) } else { (y, x) };
+            let (Some(p), Some(q)) = (self.apart_by(off, low), self.apart_by(len, high)) else { continue };
+            let (l, h) = (self.span(c, low), self.span(c, high));
+            let shift = |r: &Range, d: u64| {
+                let d = d as i64 as i128;
+                (d >= 0 || r.least as i128 + d >= 0) && (d <= 0 || r.most as i128 + d <= u64::MAX as i128)
+            };
+            let top = Range { most: l.most.min(h.most), ..l };
+            if shift(&top, p) && shift(&h, q) && q as i64 as i128 - p as i64 as i128 + f.val as i128 >= size as i128 {
+                return Some([f.deps, l.above, l.below, h.above, h.below].into_iter().fold(Mask::default(), Mask::or));
+            }
+        }
+        None
+    }
     fn some_gamma(&mut self, t: T) -> Option<T> {
         let mut seen = FxHashSet::default();
         let mut stack = vec![t];
@@ -953,6 +1098,157 @@ impl Engine {
         Ok(total)
     }
 
+    pub fn region(&self, mem: T) -> Option<Region> {
+        let mut mem = mem;
+        while self.t.op(mem) == Op::Store && self.t.is_private(self.t.arg(mem, 1)) {
+            mem = self.t.arg(mem, 0);
+        }
+        let copies = match self.t.op(mem) {
+            Op::Copy(_) => true,
+            Op::Fill => false,
+            _ => return None,
+        };
+        let a = self.t.args(mem);
+        self.t.as_int(a[3]).is_none().then_some(Region { below: a[0], to: a[1], from: a[2], len: a[3], copies })
+    }
+    fn lies_within(&mut self, c: &mut Ctx, off: T, size: u64, len: T) -> Option<Mask> {
+        if let Some(m) = self.has_room(c, off, len, size) {
+            return Some(m);
+        }
+        let n = self.t.int(Type::I64, size);
+        let last = self.t.lin(Type::I64, 0, [(len, 1), (n, u64::MAX)]);
+        let (short, beyond) = (self.t.ult(len, n), self.t.ult(last, off));
+        let (fits, inside) = (self.t.not(short), self.t.not(beyond));
+        let both = self.t.and(fits, inside);
+        self.prove(c, both)
+    }
+    pub fn filled(&mut self, c: &mut Ctx, r: &Region, mem: T, (low, high): (T, T), passes: Option<bool>) -> Result<Mask, Mismatch> {
+        let mut total = Mask::default();
+        let mut stores: Vec<(T, T, u64)> = vec![];
+        let mut done = None;
+        let mut m = mem;
+        while m != r.below {
+            let a = self.t.args(m).to_vec();
+            match self.t.op(m) {
+                Op::Store if passes.is_some_and(|at_exit| self.t.slot_of(a[1]).is_some_and(|s| at_exit || self.t.objects.private.contains(&s))) => {}
+                Op::Store => stores.push((a[1], a[2], self.t.ty(a[2]).bytes() as u64)),
+                Op::Partway(_) if a[..4] == [r.below, r.to, r.from, r.len] => {
+                    done = Some((a[4], a[5]));
+                    break;
+                }
+                _ => return Err("bulk memory writes differ".to_string().into()),
+            }
+            m = a[0];
+        }
+        let mut spans: Vec<(T, T)> = done.into_iter().collect();
+        let mut sound: Vec<(T, u64)> = vec![];
+        for (p, _, size) in stores.iter().rev() {
+            let off = self.t.lin(Type::I64, 0, [(*p, 1), (r.to, u64::MAX)]);
+            let Some(k) = self.lies_within(c, off, *size, r.len) else {
+                return Err(format!("nobody says that a write to {} stays within what is written", self.t.show(*p, 5)).into());
+            };
+            total = total.or(k);
+            sound.push((*p, *size));
+        }
+        for (p, v, size) in stores.iter().rev() {
+            let off = self.t.lin(Type::I64, 0, [(*p, 1), (r.to, u64::MAX)]);
+            let ty = self.t.ty(*v);
+            let source = self.t.lin(Type::I64, 0, [(r.from, 1), (off, 1)]);
+            let want = if r.copies {
+                self.t.load(r.below, source, ty)
+            } else {
+                self.t.repeated(r.from, ty)
+            };
+            let have = if r.copies { self.read_before(c, r, &sound, (source, *size), *v, &mut total, &mut FxHashMap::default()) } else { *v };
+            let k = self.equal(c, have, want).map_err(|e| Mismatch { why: format!("what is written to {}: {}", self.t.show(*p, 4), e.why), at: None, slot: None })?;
+            total = total.or(k);
+            spans.push((off, self.t.add(off, *size)));
+        }
+        let mut reached = vec![low];
+        loop {
+            let last = *reached.last().unwrap();
+            let (short, inside) = (self.t.ult(last, high), self.t.ult(last, r.len));
+            let more = self.t.and(short, inside);
+            let done = self.t.not(more);
+            let known = self.has_room(c, high, last, 0).or_else(|| self.has_room(c, r.len, last, 0));
+            if let Some(k) = known.or_else(|| self.prove(c, done)) {
+                return Ok(total.or(k));
+            }
+            let next = (0..spans.len()).find_map(|k| {
+                reached.iter().rev().find_map(|p| {
+                    let gap = self.t.ult(*p, spans[k].0);
+                    let joined = self.t.not(gap);
+                    self.has_room(c, spans[k].0, *p, 0).or_else(|| self.prove(c, joined)).map(|m| (k, m))
+                })
+            });
+            let Some((k, m)) = next else { return Err("nobody says that every byte is written".to_string().into()) };
+            total = total.or(m);
+            reached.push(spans.swap_remove(k).1);
+        }
+    }
+    fn read_before(&mut self, c: &mut Ctx, r: &Region, sound: &[(T, u64)], given: (T, u64), t: T, used: &mut Mask, memo: &mut FxHashMap<T, T>) -> T {
+        if let Some(u) = memo.get(&t) {
+            return *u;
+        }
+        let args = self.t.args(t).to_vec();
+        let mut u = t;
+        if self.t.op(t) == Op::Load {
+            let size = self.t.ty(t).bytes() as u64;
+            let mut m = args[0];
+            while m != r.below {
+                let a = self.t.args(m);
+                m = match self.t.op(m) {
+                    Op::Store if sound.contains(&(a[1], self.t.ty(a[2]).bytes() as u64)) => a[0],
+                    Op::Partway(_) if a[..4] == [r.below, r.to, r.from, r.len] => a[0],
+                    _ => break,
+                };
+            }
+            if m == r.below && m != args[0] && self.apart(c, r, used) {
+                let off = self.t.lin(Type::I64, 0, [(args[1], 1), (r.from, u64::MAX)]);
+                let into = self.t.lin(Type::I64, 0, [(args[1], 1), (given.0, u64::MAX)]);
+                let is_given = self.t.as_int(into).is_some_and(|at| at.checked_add(size).is_some_and(|end| end <= given.1));
+                if let Some(k) = if is_given { Some(Mask::default()) } else { self.lies_within(c, off, size, r.len) } {
+                    *used = used.or(k);
+                    u = self.t.load(m, args[1], self.t.ty(t));
+                }
+            }
+        } else if matches!(self.t.op(t), Op::Pure(_) | Op::Concat | Op::Lin(_)) {
+            let new: Vec<T> = args.iter().map(|a| self.read_before(c, r, sound, given, *a, used, memo)).collect();
+            if new != args {
+                u = self.t.rebuild(t, &new);
+            }
+        }
+        memo.insert(t, u);
+        u
+    }
+    fn apart(&mut self, c: &mut Ctx, r: &Region, used: &mut Mask) -> bool {
+        if self.t.separate(r.to, r.from) {
+            return true;
+        }
+        let known = c.facts.iter().find(|f| f.val && self.t.op(f.term) == Op::Pure(Inst::Nop) && self.t.args(f.term) == [r.to, r.from, r.len]);
+        if let Some(f) = known {
+            *used = used.or(f.deps);
+        }
+        known.is_some()
+    }
+    fn same_stores(&mut self, c: &mut Ctx, a: T, b: T, skip: &dyn Fn(&Terms, &Write) -> bool) -> Option<Mask> {
+        let ((mut x, _), (mut y, _)) = (self.t.writes(a), self.t.writes(b));
+        x.retain(|w| !skip(&self.t, w));
+        y.retain(|w| !skip(&self.t, w));
+        if x.len() != y.len() || x.len() < 2 || x.iter().zip(&y).any(|(v, w)| v.addr != w.addr || v.size != w.size || self.t.op(v.node) != Op::Store || self.t.op(w.node) != Op::Store) {
+            return None;
+        }
+        let mut total = Mask::default();
+        for (v, w) in x.iter().zip(&y) {
+            let (v, mut w) = (self.t.arg(v.node, 2), self.t.arg(w.node, 2));
+            let (to, from) = (self.t.ty(v), self.t.ty(w));
+            if to != from && [to, from].iter().all(|t| t.scalar() != Type::B1) {
+                w = self.t.cast(CastOp::Bitcast, to, w);
+            }
+            total = total.or(self.equal(c, v, w).ok()?);
+        }
+        Some(total)
+    }
     pub fn same_memory(&mut self, c: &mut Ctx, a: T, b: T, ex: &Excluded) -> Result<Mask, Mismatch> {
         if a == b {
             return Ok(Mask::default());
@@ -989,6 +1285,10 @@ impl Engine {
         if self.pruned(a, &skip) == self.pruned(b, &skip) {
             return Ok(m);
         }
+        if let Some(whole) = self.region(a) {
+            let zero = self.t.int(Type::I64, 0);
+            return self.filled(c, &whole, b, (zero, whole.len), Some(ex.at_exit)).map(|n| m.or(n));
+        }
         let mut places: Vec<(T, Type)> = vec![];
         for w in wa.iter().chain(&wb) {
             if skip(&self.t, w) {
@@ -1019,6 +1319,9 @@ impl Engine {
                     break;
                 }
             }
+        }
+        if let Some(n) = self.same_stores(c, a, b, &skip) {
+            return Ok(m.or(n));
         }
         for (p, ty) in places {
             if self.exhausted() {
