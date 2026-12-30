@@ -160,6 +160,18 @@ const EDITED: [Edited; 13] = [
     Edited { name: "curve", mode: "--debug", cold: 418_000, after_an_edit: 3_600, with_the_whole_state: 10_300 },
 ];
 
+const LAYOUTS: [usize; 8] = [0, 1, 2, 3, 5, 8, 12, 17];
+
+impl Edited {
+    fn layouts(&self) -> &'static [usize] {
+        if self.mode == "check" && self.name.starts_with("dgrep") { &LAYOUTS } else { &LAYOUTS[..1] }
+    }
+}
+
+fn functions_beside(count: usize) -> String {
+    (0..count).map(|i| format!("\npub fn beside{i}(n: u32) -> u32 {{ n +% {i} }}\n")).collect()
+}
+
 fn kernels(count: usize) -> String {
     let kernel = |k: usize| format!("@shader.kernel(64)\nfn moved{k}(mut star: Star, step: f32) {{\n    star.place += star.speed * step\n    star.age += step * {k}.25\n    star.speed = star.speed * 0.5\n}}\n\n");
     let shown = |k: usize| format!("    Out.println(\"{{moved{k}.code().code.len}}\")\n");
@@ -219,10 +231,14 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
 
 #[test]
 fn builds_and_builds_after_an_edit_stay_within_their_budget() {
-    let measured = par_map(EDITED.len(), 1, |i| {
+    let all: Vec<(usize, usize)> = EDITED.iter().enumerate().flat_map(|(i, row)| row.layouts().iter().map(move |beside| (i, *beside))).collect();
+    let each = par_map(all.len(), 1, |n| {
+        let (i, beside) = all[n];
         let row = &EDITED[i];
-        let at = compiler().place().join(format!("edited-{i}"));
+        let at = compiler().place().join(format!("edited-{i}-{beside}"));
         let (file, text, edit) = edited_program(row.name, &at);
+        let text = text + &functions_beside(beside);
+        std::fs::write(&file, &text).unwrap();
         let [main, output, store] = [at.join("main.dream"), at.join("program"), at.join("store")].map(|p| p.to_str().unwrap().to_owned());
         let args = |cache: &'static str| {
             let how: &[&str] = if row.mode == "check" { &["check"] } else { &["build", row.mode, "-o", &output] };
@@ -244,6 +260,11 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
             std::fs::write(&file, edit(&text, number)).unwrap();
         });
         (cold, edited)
+    });
+    let measured = (0..EDITED.len()).map(|i| {
+        let of_row = || all.iter().zip(&each).filter(move |((of, _), _)| *of == i).map(|(_, counts)| *counts);
+        let middle = |counts: Vec<Option<u64>>| Some(counts.iter().copied().sum::<Option<u64>>()? / counts.len() as u64);
+        (middle(of_row().map(|c| c.0).collect()), middle(of_row().map(|c| c.1).collect()))
     });
     let in_parts = compiler().loads_a_state_in_parts();
     if !in_parts {

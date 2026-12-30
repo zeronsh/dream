@@ -9,7 +9,7 @@ os.environ.setdefault("DREAM_VERIFY", "1")
 ROOT = Path(__file__).resolve().parents[2]
 TEST = "builds_and_builds_after_an_edit_stay_within_their_budget"
 MATTERS = ["crates/*/src", "crates/*/build.rs", "crates/*/Cargo.toml", "crates/runtime", "std", "packages", "apps/dgrep", "Cargo.toml", "Cargo.lock", ".cargo"]
-ROW = re.compile(r"^(\w+) +(--\w+) +(\d+) +(\d+) +(\d+) +(\d+)$", re.M)
+ROW = re.compile(r"^(\w+) +(--\w+|check) +(\d+) +(\d+) +(\d+) +(\d+)$", re.M)
 WHEN = ("cold", "after an edit")
 
 
