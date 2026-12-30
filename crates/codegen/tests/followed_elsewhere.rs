@@ -87,14 +87,13 @@ fn followed(target: Target, seeds: Vec<u64>) -> Told {
     wrong.sort();
     let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
     println!("{} followed, not: {not:?}", told.followed);
-    let limit = wrong.iter().map(|w| dream_follow::known_limit(w)).max().unwrap_or("");
-    assert!(wrong.is_empty(), "{} functions are wrong\n{}{limit}", wrong.len(), wrong.iter().take(setting("SHOW").unwrap_or(20) as usize).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(wrong.is_empty(), "{} functions are wrong\n{}", wrong.len(), wrong.iter().take(setting("SHOW").unwrap_or(20) as usize).cloned().collect::<Vec<_>>().join("\n"));
     told
 }
 
 #[test]
 fn right_programs_for_riscv_that_once_were_called_wrong() {
-    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7611589, 7613016, 7620888, 7680753]);
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7561750, 7562728, 7611589, 7613016, 7620888, 7621057, 7680753, 7681033]);
 }
 #[test]
 fn right_programs_for_arm_that_once_were_called_wrong() {
@@ -319,4 +318,34 @@ fn cut_by_half(target: Target, wanted: impl Fn(&str) -> bool + Sync) -> impl Fn(
 fn half_of_a_value_put_away_is_found_elsewhere() {
     found_of(Target::RV64_LINUX, "half of a value", 650, &cut_by_half(Target::RV64_LINUX, |t| t.starts_with("sd x") && t.ends_with("(x2)")));
     found_of(Target::A64_LINUX, "half of a value", 400, &cut_by_half(Target::A64_LINUX, |t| t.starts_with("str x") && t.contains("[sp")));
+}
+
+#[test]
+fn a_remainder_by_a_fixed_number_is_known_to_be_small() {
+    let some = (3..=200u64).chain([641, 1000, 1023, 22155, 22156, 65535, 65537, 1_000_000, 1_000_003, 1_000_000_007, 0x7fff_ffff, 0xffff_fffb]);
+    let mut wrong = vec![];
+    let mut asked = 0;
+    for arch in [Arch::X64, Arch::A64, Arch::Rv64] {
+        let target = Target { arch, ..Target::host() };
+        let cpu = Cpu::all(arch).next().unwrap();
+        for ty in ["i8", "i16", "i32", "i64"] {
+            let bits: u32 = ty[1..].parse().unwrap();
+            for d in some.clone().filter(|d| bits == 64 || d >> bits == 0) {
+                let widened = match bits {
+                    64 => "  v4 = trunc.i32 v2\n",
+                    32 => "  v4 = add v2, v5\n",
+                    _ => "  v4 = zext.i32 v2\n",
+                };
+                let number = d as i64;
+                let text = format!("declare @g(i32) -> i32\nfunc @f(v0: {ty}, v5: i32) -> i32 export {{\nb0:\n  v1 = iconst.{ty} {number}\n  v2 = urem v0, v1\n{widened}  v6 = iconst.i32 7\n  v7 = cmp.ult v4, v6\n  br v7, b1, b2\nb1:\n  ret v6\nb2:\n  v8 = call @g(v4)\n  ret v8\n}}\n");
+                let mut m = dream_ir::parse::parse_module(&text).unwrap();
+                let code = code_of(&mut m, 0, target, cpu);
+                let told = dream_follow::program(&m, &code, target, passed(0, target, cpu), true);
+                asked += 1;
+                wrong.extend(told.wrong.iter().map(|w| format!("{arch:?} {ty} % {d}: {}", w.1)));
+            }
+        }
+    }
+    assert!(asked > 2000, "{asked}");
+    assert!(wrong.is_empty(), "{} of {asked}: {:#?}", wrong.len(), wrong.iter().step_by(1 + wrong.len() / 30).collect::<Vec<_>>());
 }

@@ -1,6 +1,7 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 use crate::places::{At, Packed, Places};
-use crate::bits::{Bits, EQUAL_ONLY, FLAGS_AT, How, In, Of, UNKNOWN, Wide, compared, decided, made, mask};
+use crate::bits::{After, Bits, EQUAL_ONLY, FLAGS_AT, How, In, Of, UNKNOWN, Wide, compared, decided, made, mask};
+use crate::shares::{Share, Shares};
 use dream_base::{BitSet, FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
 use dream_ir::{Callee as Called, FuncId};
@@ -296,6 +297,7 @@ struct State {
     lanes: Lanes,
     is_never: bool,
     asked: Option<Asked>,
+    shares: Shares,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -323,13 +325,14 @@ impl Asked {
 
 impl Clone for State {
     fn clone(&self) -> State {
-        State { regs: self.regs.clone(), cells: self.cells.clone(), bits: self.bits.clone(), parts: self.parts.clone(), ..*self }
+        State { regs: self.regs.clone(), cells: self.cells.clone(), bits: self.bits.clone(), parts: self.parts.clone(), shares: self.shares.clone(), ..*self }
     }
     fn clone_from(&mut self, o: &State) {
         self.regs.clone_from(&o.regs);
         self.cells.clone_from(&o.cells);
         self.bits.0.clone_from(&o.bits.0);
         self.parts.clone_from(&o.parts);
+        self.shares.clone_from(&o.shares);
         (self.flags, self.carry, self.lanes, self.is_never, self.asked) = (o.flags, o.carry, o.lanes, o.is_never, o.asked);
     }
 }
@@ -684,7 +687,7 @@ impl<'a, A: Arch> One<'a, A> {
                 }
             }
         }
-        let mut s = State { regs: Registers::new(regs), flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY), is_never: false, asked: None };
+        let mut s = State { regs: Registers::new(regs), flags: Nothing(NOBODY), carry: Nothing(NOBODY), cells, bits, parts, lanes: Lanes::Unsaid(NOBODY), is_never: false, asked: None, shares: Shares::default() };
         packed.into_iter().for_each(|(at, bytes, given)| s.store(CALLERS, at, bytes, given));
         s
     }
@@ -1116,12 +1119,26 @@ impl<'a, A: Arch> One<'a, A> {
         let mut results: Vec<(u8, Bits)> = vec![];
         s.still_asked();
         let (mut flags, mut asks) = (UNKNOWN, None);
+        let mut given: Vec<(u8, Share)> = vec![];
         for w in &act.wide {
             match *w {
                 Wide::Make { to, how, a, b, bits, after } if s.asked.is_some_and(|q| q.takes_the_least(how, a, b, bits)) => results.push((to, made(How::Least, a, b, bits, after, |x| self.bits_of(s, x)))),
-                Wide::Make { to, how, a, b, bits, after } => results.push((to, made(how, a, b, bits, after, |x| self.bits_of(s, x)))),
+                Wide::Make { to, how, a, b, bits, after } => {
+                    let mut is = made(how, a, b, bits, after, |x| self.bits_of(s, x));
+                    if to != FLAGS_AT && !A::is_vector(to) && !matches!(after, After::Keeps(_)) && [a, b].iter().all(|x| !matches!(x.of, Of::Reg(r) if r == FLAGS_AT || A::is_vector(r))) {
+                        let mut shares = std::mem::take(&mut s.shares);
+                        let (share, below) = shares.made(at, how, a, b, bits, |x| self.bits_of(s, x));
+                        s.shares = shares;
+                        if let Some(d) = below {
+                            is = is.up_to(d - 1);
+                        }
+                        given.extend(share.map(|h| (to, h)));
+                    }
+                    results.push((to, is));
+                }
                 Wide::More { to, a, bits, after } => {
                     let Some(k) = results.iter().rposition(|r| r.0 == to) else { continue };
+                    given.retain(|g| g.0 != to);
                     results[k].1 = results[k].1.more(a.get(|x| self.bits_of(s, x), bits), bits, after);
                 }
                 Wide::Compare { a, b, bits, by_and } => {
@@ -1362,14 +1379,17 @@ impl<'a, A: Arch> One<'a, A> {
                 }
             }
         }
+        let made = results.iter().filter(|r| r.0 != FLAGS_AT).fold(0, |all, r| all | 1 << r.0);
         for (r, v) in results.into_iter().filter(|r| r.0 == FLAGS_AT || !matches!(s.regs[r.0 as usize], Number(_))) {
             s.bits[r] = v;
         }
         if flags != UNKNOWN {
             s.flags = Number(flags);
         }
+        s.regs.written |= made;
         let wrote = s.regs.written;
         s.still_asked();
+        given.into_iter().for_each(|(r, h)| s.shares.give(r, h));
         if let Some(q) = asks
             && q.regs() & wrote == 0
         {
@@ -1646,6 +1666,7 @@ impl State {
     fn still_asked(&mut self) {
         let written = std::mem::take(&mut self.regs.written);
         self.asked = self.asked.filter(|q| q.regs() & written == 0);
+        self.shares.forget(written);
     }
     fn meet(&mut self, o: &State, slots: &Slots) -> bool {
         if self.is_never != o.is_never {
@@ -1665,7 +1686,7 @@ impl State {
         self.still_asked();
         let same = self.asked.filter(|q| o.asked == Some(*q) && q.regs() & o.regs.written == 0);
         let (flags, carry) = (both(self.flags, o.flags), both(self.carry, o.carry));
-        let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry) | put(&mut self.asked, same);
+        let mut changed = put(&mut self.flags, flags) | put(&mut self.carry, carry) | put(&mut self.asked, same) | self.shares.meet(&o.shares, o.regs.written);
         changed |= self.regs.meet(&o.regs, both) | self.bits.0.meet(&o.bits.0, Bits::meet);
         let lanes = match (self.lanes, o.lanes) {
             (a, b) if a == b => a,

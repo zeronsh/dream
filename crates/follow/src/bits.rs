@@ -34,11 +34,14 @@ impl Bits {
         Bits { same: bits.clamp(1, 64) as u8 - 1, ..Bits::ALL }
     }
     pub fn of(n: u64) -> Bits {
-        Bits { said: !0, zero: !n, one: n, same: 0 }.settled()
+        Bits { said: !0, zero: !n, one: n, same: 63 }.settled()
     }
     fn settled(self) -> Bits {
         let known = self.zero.leading_ones().max(self.one.leading_ones()).max(1);
         Bits { said: self.said | self.zero | self.one, same: self.same.min(64 - known as u8), ..self }
+    }
+    pub fn up_to(self, most: u64) -> Bits {
+        Bits { zero: self.zero | !mask(64 - most.leading_zeros()), one: 0, ..self }.settled()
     }
     pub fn cut(self, bits: u32) -> Bits {
         if bits >= 64 {
@@ -457,6 +460,15 @@ mod tests {
                 }
             }
             assert!(said > 10_000, "{how:?} {said}");
+        }
+    }
+    #[test]
+    fn what_is_said_of_a_known_number_holds_where_ways_meet() {
+        let holds = |n: u64, b: Bits| n & b.zero == 0 && !n & b.one == 0 && (n as i64) << (63 - b.same) >> (63 - b.same) == n as i64;
+        let all: Vec<u64> = (0..64).flat_map(|k| [1 << k, (1 << k) - 1, !(1 << k), 5 << k]).collect();
+        for (x, y) in all.iter().flat_map(|x| all.iter().map(move |y| (*x, *y))) {
+            let both = Bits::of(x).meet(Bits::of(y));
+            assert!(holds(x, Bits::of(x)) && holds(x, both) && holds(y, both), "{both:?} is said of {x:#x} and {y:#x}");
         }
     }
     #[test]

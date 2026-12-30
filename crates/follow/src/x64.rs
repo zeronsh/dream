@@ -717,6 +717,13 @@ fn wide(d: &Decoded) -> Vec<Wide> {
                 ask(&mut out, operand((a, bytes)), bytes as u32 * 8, "makes a float of");
             }
         }
+        Op::Vec(MULX) => {
+            let (x, by) = (In::reg(RDX), z.unwrap());
+            if let (Arg::R(low), _) = args[1] {
+                out.push(Wide::Make { to: low.0, how: How::Times, a: x, b: by, bits, after: After::Zeroes });
+            }
+            make(&mut out, How::High, x, by);
+        }
         Op::Vec(o) if to.is_some() && args.len() == 3 => {
             let (y, z) = (y.unwrap(), z.unwrap());
             match o {

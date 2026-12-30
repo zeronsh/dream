@@ -74,7 +74,7 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
         done[id.0 as usize] = Some(code);
     }
     let told = follow(m, &done, cpu, m.bodies.ids().any(debug));
-    assert!(told.wrong.is_empty(), "@{}: {}{}", m.decls[told.wrong[0].0].name, told.wrong[0].1, dream_follow::known_limit(&told.wrong[0].1));
+    assert!(told.wrong.is_empty(), "@{}: {}", m.decls[told.wrong[0].0].name, told.wrong[0].1);
     done
 }
 pub fn follow(m: &Module, code: &[Option<Code>], cpu: &Cpu, some_debug: bool) -> dream_follow::Told {
