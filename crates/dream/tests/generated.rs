@@ -478,6 +478,12 @@ fn a_job_that_becomes_a_task_goes_back_once_when_the_task_is_over() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_owns_nothing_is_never_named_as_what_stays() {
+    part_of_a_table("nothing_to_name", 12);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
     part_of_a_table("callbacks_by_name", 1);
 }

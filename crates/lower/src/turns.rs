@@ -16,6 +16,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const MOST_TYPES: usize = 60;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Looks {
+    IntoIterators,
+    OutsideOfIterators,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Owns {
     Nothing,
@@ -341,7 +347,10 @@ impl<'a> Cx<'a> {
     }
 
     pub fn owns(&self, t: Ty) -> Owns {
-        cached(&self.turns.owns, t, || self.owned_by(t, &mut vec![]))
+        cached(&self.turns.owns, t, || self.owned_by(t, Looks::OutsideOfIterators, &mut vec![]))
+    }
+    pub fn holds_only_iterators_without_memory(&self, t: Ty) -> bool {
+        t.has(flags::OPAQUE) && self.owned_by(t, Looks::IntoIterators, &mut vec![]) == Owns::Nothing
     }
     pub fn owned_captures(&self, d: DefId, id: u32, args: Tys) -> Vec<(u32, Ty)> {
         let shape = self.shape(d, id);
@@ -394,23 +403,24 @@ impl<'a> Cx<'a> {
             _ => false,
         }
     }
-    fn owned_by(&self, t: Ty, open: &mut Vec<(Ty, Owns)>) -> Owns {
+    fn owned_by(&self, t: Ty, looks: Looks, open: &mut Vec<(Ty, Owns)>) -> Owns {
         let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
         match t.kind() {
             TyKind::Array(_, n) if n.as_const() == Some(0) => Owns::Nothing,
-            TyKind::Array(x, _) => nested(self.owned_by(x, open)),
-            TyKind::Tuple(ts) => nested(self.most(ts, open)),
-            TyKind::ErrorSet(ts) => nested(self.most(ts, open)),
+            TyKind::Array(x, _) => nested(self.owned_by(x, looks, open)),
+            TyKind::Tuple(ts) => nested(self.most(ts, looks, open)),
+            TyKind::ErrorSet(ts) => nested(self.most(ts, looks, open)),
             TyKind::Fn(f) if f.kind == FnKind::Owned => Owns::Nested,
+            TyKind::Opaque(..) if looks == Looks::IntoIterators && !self.may_have_to_end(t) => Owns::Nothing,
             TyKind::Opaque(..) | TyKind::Any(_) => Owns::Nested,
-            TyKind::Closure(d, id, args) if d.is_some() => nested(self.owned_captures(d, id, args).into_iter().map(|(_, t)| self.owned_by(t, open)).max().unwrap_or(Owns::Nothing)),
+            TyKind::Closure(d, id, args) if d.is_some() => nested(self.owned_captures(d, id, args).into_iter().map(|(_, t)| self.owned_by(t, looks, open)).max().unwrap_or(Owns::Nothing)),
             TyKind::Adt(d, args) => {
                 let l = &self.lang;
                 if d == l.string {
                     return Owns::Buffers;
                 }
                 if d == l.vec || d == l.map || d == l.deque || d == l.boxed {
-                    return if self.most(args, open) == Owns::Nothing { Owns::Buffers } else { Owns::Nested };
+                    return if self.most(args, looks, open) == Owns::Nothing { Owns::Buffers } else { Owns::Nested };
                 }
                 if let Some(known) = open.iter().find(|x| x.0 == t) {
                     return known.1;
@@ -430,7 +440,7 @@ impl<'a> Cx<'a> {
                     most = most.max(match f.ty.kind() {
                         TyKind::Ptr(x) if self.p.is_only_known_to_c(x) => Owns::Nothing,
                         TyKind::Ptr(_) => Owns::Nested,
-                        _ => self.owned_by(self.mono(f.ty, args), open),
+                        _ => self.owned_by(self.mono(f.ty, args), looks, open),
                     });
                 }
                 open[at].1 = if a.is_enum || a.linear { nested(most) } else { most };
@@ -439,8 +449,8 @@ impl<'a> Cx<'a> {
             _ => Owns::Nothing,
         }
     }
-    fn most(&self, ts: Tys, open: &mut Vec<(Ty, Owns)>) -> Owns {
-        ts.iter().map(|t| self.owned_by(*t, open)).max().unwrap_or(Owns::Nothing)
+    fn most(&self, ts: Tys, looks: Looks, open: &mut Vec<(Ty, Owns)>) -> Owns {
+        ts.iter().map(|t| self.owned_by(*t, looks, open)).max().unwrap_or(Owns::Nothing)
     }
 
     fn held_by(&self, t: Ty, open: &mut Vec<Ty>, h: &mut Holds) {

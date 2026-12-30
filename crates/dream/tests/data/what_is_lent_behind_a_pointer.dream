@@ -1,0 +1,47 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.{align_of, size_of}
+
+struct Message { id: u32, text: String }
+
+struct Chat { at: ptr<Vec<Message>> }
+
+impl Chat {
+    fn made(move all: Vec<Message>) -> Chat
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<Vec<Message>>(), align_of<Vec<Message>>()).cast<Vec<Message>>()
+        at.store(move all)
+        Chat { at }
+    }
+
+    fn late(self) -> usize { self.at.peek().iter().filter(|m| m.id >= 3).count() }
+
+    fn first(self) -> u32 {
+        var all = self.at.peek().iter().peekable()
+        if all.peek() is Some(m) { m.id } else { 0 }
+    }
+}
+
+trait Shown {
+    fn show(self) -> usize
+}
+
+impl Shown for Chat {
+    fn show(self) -> usize { self.late() + self.first() as usize }
+}
+
+fn shown<S: Shown>(s: S) -> usize { s.show() }
+
+fn past<T>(move x: T) -> usize { 1 }
+
+fn passed(text: str) -> usize { past(Some(text.chars())) + past((text.split(' '), 1)) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let chat = Chat.made([Message { id: 3, text: "a" }])
+    Out.println("{shown(chat)} {passed("a b")}")
+}
