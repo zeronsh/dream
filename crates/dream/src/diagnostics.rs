@@ -371,9 +371,12 @@ pub fn print_text(text: &str) -> ExitCode {
     }
 }
 
+pub fn whose_mistake() -> String {
+    other_std(&state()).unwrap_or("this is a bug in the compiler, not in your program".into())
+}
+
 pub fn internal_error(what: &str) {
-    let told = other_std(&state()).unwrap_or("this is a bug in the compiler, not in your program".into());
-    failure(&format!("internal compiler error: {what}\n\n{told}"));
+    failure(&format!("internal compiler error: {what}\n\n{}", whose_mistake()));
 }
 
 pub fn crashed(what: &str) {

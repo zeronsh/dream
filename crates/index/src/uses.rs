@@ -28,13 +28,13 @@ impl How {
 #[derive(Clone, Copy, Debug)]
 pub struct Use {
     pub def: DefId,
-    pub by: DefId,
+    pub by: Option<DefId>,
     pub span: Span,
     pub how: How,
     pub on: Option<Ty>,
 }
 
-fn in_body(ix: &Index, by: DefId, ast: &Ast, b: &Body, out: &mut Vec<Use>) {
+fn in_body(ix: &Index, by: Option<DefId>, ast: &Ast, b: &Body, out: &mut Vec<Use>) {
     let name = |d: DefId| ix.program.defs[d].name;
     let place = |span: Span, name: Symbol, except: &[Span]| ix.token_in(ast, span, name, except).unwrap_or(span);
     for e in b.exprs.iter() {
@@ -114,7 +114,7 @@ pub fn collect(ix: &Index) -> Vec<Use> {
         if *file >= ix.first_user_file
             && let Some(b) = ix.program.body(*d)
         {
-            in_body(ix, *d, &ix.asts[*file], b, &mut out);
+            in_body(ix, Some(*d), &ix.asts[*file], b, &mut out);
         }
     }
     let mut named: FxHashMap<Symbol, Vec<DefId>> = FxHashMap::default();
@@ -131,13 +131,13 @@ pub fn collect(ix: &Index) -> Vec<Use> {
             let Some(seg) = ast.segs[path.segs].last() else { continue };
             let Some(def) = types.find(file, seg.name.sym) else { continue };
             let at = seg.name.span;
-            let by = owners.iter().find(|(s, _)| s.lo <= at.lo && at.hi <= s.hi).map_or(DefId::NONE, |o| o.1);
+            let by = owners.iter().find(|(s, _)| s.lo <= at.lo && at.hi <= s.hi).map(|o| o.1);
             if by.is_none() && !ix.gone.is_empty() {
                 continue;
             }
             out.push(Use { def, by, span: at, how: How::Named, on: None });
         }
     }
-    out.sort_by_key(|u| (u.span, u.def));
+    out.sort_by_key(|u| (u.span, u.def, u.by.is_none()));
     out
 }

@@ -1053,6 +1053,31 @@ fn a_file_that_is_gone_is_named_by_nothing() {
 }
 
 #[test]
+fn an_impl_that_a_macro_wrote_anew_leaves_the_answers_of_its_type() {
+    let mut c = Client::ready("anew", EVERYTHING);
+    c.save("m.dream", "use std.macros.{Code, Item, MacroError, Tokens}\npub macro again(args: Tokens, item: Item) -> Item\n    fails MacroError\n{\n    let Some(ty) = item.ty else { return item }\n    let name = Code.ident(ty.name)\n    Item.of(quote { impl $name { fn two(self) -> u32 { 2 } } })?\n}\n");
+    let main = "use m.again\nstruct Door { n: u32 = 0 }\n@again\nimpl Door { fn one(self) -> u32 { self.n } }\nfn opened(d: Door) -> u32 { d.two() }\nfn main() {}\n";
+    c.save("main.dream", main);
+    c.open("main.dream", main);
+    assert_eq!(c.codes("main.dream", 1), Vec::<String>::new());
+    wait_for_a_state(&mut c, "main.dream");
+    let later = main.replace("{}\n", "{ let n = 1u32; _ = n }\n");
+    for (version, text) in [(1, main), (2, &later)] {
+        if version == 2 {
+            c.change("main.dream", 2, &[(None, text)]);
+            assert_eq!(c.codes("main.dream", 2), Vec::<String>::new());
+        }
+        for (place, is_known) in [("Door { n", true), ("Door { fn", false), ("Door) ->", true)] {
+            let at = text.find(place).unwrap();
+            let found = c.places("textDocument/references", "main.dream", text, at);
+            assert!(!is_known || ["main.dream 1:7", "main.dream 4:13"].iter().all(|p| found.iter().any(|f| f == p)), "{version} {place} {found:?}");
+            assert!(c.hover("main.dream", text, at).contains("struct Door") || !is_known, "{version} {place}");
+        }
+    }
+    c.finish();
+}
+
+#[test]
 fn completion_knows_names_while_another_file_has_changed_too() {
     let mut c = Client::ready("two-changed", EVERYTHING);
     let main = "use early.half\n\nfn main() {\n    let total = half(4)\n    assert total == 2\n}\n";

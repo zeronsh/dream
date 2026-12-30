@@ -118,7 +118,7 @@ impl<'a> Index<'a> {
     }
 
     pub fn calls(&self, d: DefId) -> Vec<Use> {
-        let mut out: Vec<Use> = self.uses().iter().filter(|u| u.by == d && u.how == How::Called).copied().collect();
+        let mut out: Vec<Use> = self.uses().iter().filter(|u| u.by == Some(d) && u.how == How::Called).copied().collect();
         out.sort_by_key(|u| u.span);
         out
     }

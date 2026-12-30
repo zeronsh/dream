@@ -91,7 +91,7 @@ pub fn watched<T>(o: &Options, run: impl FnOnce() -> T) -> T {
     made
 }
 
-fn in_a_line(what: &str) -> String {
+pub fn in_a_line(what: &str) -> String {
     let words: Vec<&str> = what.lines().take(2).flat_map(str::split_whitespace).collect();
     words.join(" ").chars().take(MOST_OF_A_REASON).collect()
 }

@@ -686,6 +686,44 @@ fn queries_answer_where_who_and_why() {
     assert_eq!(of(&["query", "main.dream:19:9"]), "local s: Shape\n  defined at main.dream:19:9\n  uses:\n    main.dream:20:17 Out.println(s.label())\n    main.dream:21:26 Out.println(\"{middle(s.name)?}\")\n");
 }
 
+const AGAIN: &str = "use std.macros.{Code, Item, MacroError, Tokens}\npub macro again(args: Tokens, item: Item) -> Item\n    fails MacroError\n{\n    let Some(ty) = item.ty else { return item }\n    let name = Code.ident(ty.name)\n    Item.of(quote { impl $name { fn two(self) -> u32 { 2 } } })?\n}\n";
+const WRITTEN_ANEW: &str = "use m.again\nstruct Door { n: u32 = 0 }\n@again\nimpl Door { fn one(self) -> u32 { self.n } }\nfn opened(d: Door) -> u32 { d.two() }\nfn main() {}\n";
+
+#[test]
+fn queries_name_a_place_that_a_macro_wrote_anew() {
+    let dir = with("query_anew", WRITTEN_ANEW);
+    std::fs::write(dir.join("m.dream"), AGAIN).unwrap();
+    let door = "struct Door { n: u32 }\n  defined at main.dream:2:8\n  members:\n    main.dream:3:1 fn two(self) -> u32\n  uses:\n    main.dream:4:6 impl Door { fn one(self) -> u32 { self.n } }\n    main.dream:5:14 in opened: fn opened(d: Door) -> u32 { d.two() }\n    main.dream:3:1 @again\n";
+    let main = "fn main()\n  defined at main.dream:6:4\n";
+    for (asked, wanted) in [(&["main.dream:2:8"][..], door.to_owned()), (&["main.dream:4:6"], door.to_owned()), (&["main.dream:2:8", "main.dream:6:4"], door.to_owned() + main)] {
+        let o = dream(&dir, &[&["query"], asked].concat());
+        assert_eq!((stdout(&o), stderr(&o), o.status.code()), (wanted, String::new(), Some(0)), "{asked:?}");
+    }
+    let all = stdout(&dream(&dir, &["query", "--json", "--all", "main.dream:2:8", "main.dream:6:4"]));
+    assert!(all.starts_with("[{\"what\":\"struct Door") && all.contains("},{\"what\":\"fn main()\"") && all.ends_with("}]\n"), "{all}");
+}
+
+#[test]
+fn a_place_without_an_answer_leaves_those_of_the_others() {
+    let dir = with("query_others", SHAPES);
+    let ask = |args: &[&str], breaks: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+        command.arg("query").args(args).current_dir(&dir).env_remove("DREAM_DIAGNOSTICS");
+        breaks.into_iter().for_each(|b| _ = command.env("DREAM_BREAK", format!("query:{b}")));
+        let o = command.output().unwrap();
+        (stdout(&o), stderr(&o), o.status.code())
+    };
+    let one = |place: &str| ask(&[place], None).0;
+    let both = one("first") + &one("main.dream:19:9");
+    assert_eq!(ask(&["first", "main.dream:900:1", "main.dream:19:9"], None), (both.clone(), "error: main.dream:900:1: main.dream has 22 lines\n".into(), Some(1)));
+    let (out, err, code) = ask(&["first", "main", "main.dream:19:9"], Some("main"));
+    assert!(out == both && code == Some(70) && err.starts_with("error: main: internal compiler error: panicked at ") && err.contains("this is a bug in the compiler"), "{code:?} {out} {err}");
+    let (out, err, code) = ask(&["--json", "main", "first"], Some("main"));
+    assert!(code == Some(70) && out.starts_with("[{\"asked\":\"main\",\"error\":\"internal compiler error: ") && out.contains("},{\"what\":\"fn first("), "{code:?} {out} {err}");
+    let (out, err, code) = ask(&["main"], Some("main"));
+    assert!(out.is_empty() && code == Some(70) && err.starts_with("error: internal compiler error: "), "{code:?} {out} {err}");
+}
+
 const LABELLED: &str = "macro labelled(input: Tokens) -> Code {\n    quote {\n        let sum = $input + 1\n        sum + \"label\"\n    }\n}\n\nfn main() {\n    let a = labelled! { 2 }\n}\n";
 
 #[test]

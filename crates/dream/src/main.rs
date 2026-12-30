@@ -34,7 +34,7 @@ fn run() -> ExitCode {
             return;
         }
         if let Some(finish) = dream_base::crash::last_resort() {
-            finish();
+            finish(&info.to_string());
             dream_base::system::leave(0);
         }
         diagnostics::crashed(&info.to_string());

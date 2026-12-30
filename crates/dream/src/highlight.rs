@@ -41,7 +41,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     };
     if !o.tokens_only {
         let print = print.clone();
-        crash::on_crash(move || _ = print(None));
+        crash::on_crash(move |_| _ = print(None));
     }
     print(if o.tokens_only { None } else { from_compiler(path, text) })
 }

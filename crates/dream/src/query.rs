@@ -1,14 +1,17 @@
 use dream_base::located::Located;
 use crate::cli::{Options, Style};
 use crate::frontend::Checked;
-use crate::{packages, space};
+use crate::fallback::in_a_line;
+use crate::{diagnostics, packages, process, space};
+use dream_base::crash;
 use dream_base::{Span, render::json_string};
 use dream_index::{Cause, Index, Step, Thing};
 use dream_thir::{DefId, DefKind};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 const MOST_SHOWN: usize = 20;
+const BROKEN: &str = "DREAM_QUERY_BROKEN";
 
 struct Answer {
     title: String,
@@ -65,9 +68,9 @@ fn describe(ix: &Index, d: DefId) -> Answer {
         lists.push(("implements", ix.traits_of(d).into_iter().map(|t| Entry { span: None, text: t }).collect()));
     }
     let used = |uses: Vec<dream_index::Use>| {
-        let mut out: Vec<Entry> = uses.into_iter().filter(|u| !ix.is_user(d) || ix.is_user(u.by)).map(|u| Entry { span: Some(u.span), text: match line_of(ix, u.span) {
-            line if ix.program.defs[u.by].kind == DefKind::Impl => line,
-            line => format!("in {}: {line}", name(ix, u.by)),
+        let mut out: Vec<Entry> = uses.into_iter().filter(|u| !ix.is_user(d) || u.by.is_none_or(|by| ix.is_user(by))).map(|u| Entry { span: Some(u.span), text: match (u.by, line_of(ix, u.span)) {
+            (Some(by), line) if ix.program.defs[by].kind != DefKind::Impl => format!("in {}: {line}", name(ix, by)),
+            (_, line) => line,
         } }).collect();
         out.dedup_by(|a, b| a.span == b.span);
         out
@@ -160,7 +163,7 @@ impl Answer {
             let entries: Vec<String> = self.lists.iter().filter(|l| l.0 == n).flat_map(|l| &l.1).map(|e| format!("{{{}\"text\":{}}}", e.span.map_or(String::new(), |s| at(s) + ","), json_string(&e.text))).collect();
             out += &format!(",{}:[{}]", json_string(&n.replace(' ', "_")), entries.join(","));
         }
-        out + "}\n"
+        out + "}"
     }
 }
 
@@ -235,46 +238,84 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     if o.words.is_empty() {
         return Err("`dream query` needs a name or FILE:LINE[:COLUMN], as in `dream query main.dream:3:9` or `dream query parse_line`".to_owned());
     }
-    let mut answers = vec![];
-    for wanted in &o.words {
-        if let Some(found) = position(&ix, wanted) {
-            let found = found?;
-            if found.len() == 1 {
-                answers.push(describe_thing(&ix, found[0].0, found[0].1));
-                continue;
-            }
-            for (thing, span) in found {
-                let mut a = describe_thing(&ix, thing, span);
-                a.lists.clear();
-                answers.push(a);
-            }
-            continue;
-        }
-        let mut found = ix.named(wanted);
-        found.retain(|d| ix.program.defs[*d].kind != DefKind::Import);
-        if found.iter().any(|d| ix.is_user(*d)) {
-            found.retain(|d| ix.is_user(*d));
-        } else {
-            found.retain(|d| ix.is_public(*d) || ix.program.defs[*d].kind == DefKind::Module);
-        }
-        if found.is_empty() {
-            let variable = locals(&ix, wanted);
-            if variable.is_empty() {
-                return Err(format!("the program has no `{wanted}`; `dream api --search {wanted}` searches std too"));
-            }
-            answers.extend(variable);
-            continue;
-        }
-        answers.extend(found.into_iter().take(MOST_SHOWN).map(|d| describe(&ix, d)));
+    let is_json = o.diagnostics == Some(Style::Json);
+    let most = if o.check_all { usize::MAX } else { MOST_SHOWN };
+    let shown = |answers: Vec<Answer>| -> String {
+        if is_json { answers.iter().map(|a| a.json(&ix)).collect::<Vec<_>>().join(",") } else { answers.iter().map(|a| a.text(&ix, most)).collect() }
+    };
+    let is_alone = o.words.len() == 1;
+    let broken = std::env::var(BROKEN).unwrap_or_default();
+    let is_broken = |k: usize| broken.lines().filter_map(|l| l.split_once(' ')).find(|(of, _)| of.parse() == Ok(k)).map(|(_, why)| format!("internal compiler error: {why}\n\n{}", diagnostics::whose_mistake()));
+    let (mut told, mut failed, mut code) = (vec![], vec![], crate::EXIT_FAILURE);
+    if !is_alone {
+        ix.uses();
     }
-    let json = o.diagnostics == Some(Style::Json);
-    if json {
-        let all: Vec<String> = answers.iter().map(|a| a.json(&ix).trim_end().to_owned()).collect();
-        println!("[{}]", all.join(","));
+    for (k, wanted) in o.words.iter().enumerate() {
+        let answer = match is_broken(k) {
+            Some(why) => {
+                code = crate::EXIT_INTERNAL;
+                Err(why)
+            }
+            None => {
+                if !is_alone {
+                    let before = broken.clone();
+                    crash::on_crash(move |why| go_on_without(k, before, why));
+                }
+                let _within = crash::within(wanted, "query");
+                answers(&ix, wanted).map(&shown)
+            }
+        };
+        match answer {
+            Ok(text) => told.push(text),
+            Err(why) if is_alone => return Err(why),
+            Err(why) if is_json => {
+                told.push(format!("{{\"asked\":{},\"error\":{}}}", json_string(wanted), json_string(&why)));
+                failed.push(why);
+            }
+            Err(why) => failed.push(format!("{wanted}: {why}")),
+        }
+    }
+    drop(crash::last_resort());
+    if is_json {
+        println!("[{}]", told.join(","));
     } else {
-        answers.iter().for_each(|a| print!("{}", a.text(&ix, if o.check_all { usize::MAX } else { MOST_SHOWN })));
+        print!("{}", told.concat());
+        failed.iter().for_each(|why| diagnostics::failure(why));
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(if failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(code) })
+}
+
+fn go_on_without(k: usize, before: String, why: &str) {
+    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
+    command.args(std::env::args_os().skip(1)).env(BROKEN, format!("{before}{k} {}\n", in_a_line(why)));
+    process::go_on_as(&mut command);
+    diagnostics::crashed(why);
+    dream_base::system::leave(crate::EXIT_INTERNAL.into());
+}
+
+fn answers(ix: &Index, wanted: &str) -> Result<Vec<Answer>, String> {
+    if let Some(found) = position(ix, wanted) {
+        let found = found?;
+        if let [(thing, span)] = found[..] {
+            return Ok(vec![describe_thing(ix, thing, span)]);
+        }
+        return Ok(found.into_iter().map(|(thing, span)| Answer { lists: vec![], ..describe_thing(ix, thing, span) }).collect());
+    }
+    let mut found = ix.named(wanted);
+    found.retain(|d| ix.program.defs[*d].kind != DefKind::Import);
+    if found.iter().any(|d| ix.is_user(*d)) {
+        found.retain(|d| ix.is_user(*d));
+    } else {
+        found.retain(|d| ix.is_public(*d) || ix.program.defs[*d].kind == DefKind::Module);
+    }
+    if found.is_empty() {
+        let variable = locals(ix, wanted);
+        if variable.is_empty() {
+            return Err(format!("the program has no `{wanted}`; `dream api --search {wanted}` searches std too"));
+        }
+        return Ok(variable);
+    }
+    Ok(found.into_iter().take(MOST_SHOWN).map(|d| describe(ix, d)).collect())
 }
 
 fn locals(ix: &Index, wanted: &str) -> Vec<Answer> {

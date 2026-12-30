@@ -7,10 +7,10 @@ thread_local! {
     static CAUGHT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-type LastResort = Box<dyn FnOnce() + Send>;
+type LastResort = Box<dyn FnOnce(&str) + Send>;
 static LAST_RESORT: Mutex<Option<LastResort>> = Mutex::new(None);
 
-pub fn on_crash(f: impl FnOnce() + Send + 'static) {
+pub fn on_crash(f: impl FnOnce(&str) + Send + 'static) {
     *LAST_RESORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
 }
 pub fn last_resort() -> Option<LastResort> {
