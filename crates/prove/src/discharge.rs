@@ -62,6 +62,7 @@ pub struct Engine {
     solver: Solver,
     path: Vec<Step>,
     leaves: FxHashMap<T, Vec<T>>,
+    seen: Seen,
     pub stats: Stats,
     pub certify: bool,
     pub judge: Judge,
@@ -1000,7 +1001,7 @@ impl Engine {
             };
         }
         let deeper = limits.depth > Limits::LIKE.depth;
-        let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
+        let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || self.seen.has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
         let some = deeper && little.len() < facts.len();
         let last = self.helped.filter(|l| deeper && [Limits::SOON, Limits::LIKE, Limits::OPEN].contains(l) && facts.last().is_none_or(|goal| undecided(&o.ar, *goal).is_none()));
         if deeper && o.is_folded_here() && matches!(self.attempt(o, facts, Limits::BARE), Verdict::Unsat) {
@@ -1204,15 +1205,13 @@ impl Engine {
     }
     fn leaves(&mut self, ar: &Arena, t: T) -> &[T] {
         self.leaves.entry(t).or_insert_with(|| {
-            let (mut out, mut stack, mut seen) = (vec![], vec![t], FxHashSet::default());
-            while let Some(t) = stack.pop() {
-                if !seen.insert(t) {
-                    continue;
-                }
+            let mut out = vec![];
+            self.seen.begin(ar, t);
+            while let Some(t) = self.seen.next() {
                 if ar.op(t) == Op::Sym || ar.op(t) == Op::App && is_of_constants(ar, t) {
                     out.push(t);
                 }
-                stack.extend_from_slice(ar.args(t));
+                self.seen.open.extend_from_slice(ar.args(t));
             }
             out
         })
@@ -1336,17 +1335,44 @@ fn given(ar: &mut Arena, facts: &[T], c: T) -> Vec<(T, Option<usize>)> {
     out
 }
 
-fn has_at_most(ar: &Arena, t: T, parts: usize) -> bool {
-    let (mut stack, mut seen) = (vec![t], FxHashSet::default());
-    while let Some(t) = stack.pop() {
-        if seen.insert(t) {
-            if seen.len() > parts {
+#[derive(Default)]
+struct Seen {
+    turn: u32,
+    last: Vec<u32>,
+    open: Vec<T>,
+}
+impl Seen {
+    fn has_at_most(&mut self, ar: &Arena, t: T, parts: usize) -> bool {
+        self.begin(ar, t);
+        let mut left = parts;
+        while let Some(t) = self.next() {
+            if left == 0 {
                 return false;
             }
-            stack.extend_from_slice(ar.args(t));
+            left -= 1;
+            self.open.extend_from_slice(ar.args(t));
         }
+        true
     }
-    true
+    fn begin(&mut self, ar: &Arena, t: T) {
+        self.turn = self.turn.checked_add(1).unwrap_or_else(|| {
+            self.last.clear();
+            1
+        });
+        if self.last.len() < ar.len() {
+            self.last.resize(ar.len(), 0);
+        }
+        self.open.clear();
+        self.open.push(t);
+    }
+    fn next(&mut self) -> Option<T> {
+        while let Some(t) = self.open.pop() {
+            if std::mem::replace(&mut self.last[t.0 as usize], self.turn) != self.turn {
+                return Some(t);
+            }
+        }
+        None
+    }
 }
 
 fn mentions(ar: &Arena, t: T, op: Op) -> bool {

@@ -1579,11 +1579,10 @@ impl Arena {
         let (base, n) = self.forall_shape(f);
         debug_assert_eq!(n as usize, ts.len());
         let body = self.arg(f, 0);
-        if !self.bound.contains_key(&f) {
-            let kinds = self.bvar_kinds(f);
-            self.bound.insert(f, kinds);
-        }
-        let map: Vec<(T, T)> = (0..n).map(|i| (self.bvar(base + i, self.bound[&f][i as usize]), ts[i as usize])).collect();
+        let map: Vec<(T, T)> = ts.iter().zip(0..).map(|(t, i)| {
+            let k = self.kind_of_bvar(f, i);
+            (self.bvar(base + i, k), *t)
+        }).collect();
         debug_assert!(ts.iter().all(|t| self.node(*t).free == 0));
         self.substitute(body, &map, Some(base as u8))
     }
@@ -1604,8 +1603,15 @@ impl Arena {
         }
         out
     }
+    fn kind_of_bvar(&mut self, f: T, i: u32) -> K {
+        if !self.bound.contains_key(&f) {
+            let kinds = self.bvar_kinds(f);
+            self.bound.insert(f, kinds);
+        }
+        self.bound[&f][i as usize]
+    }
     pub fn choice(&mut self, f: T, i: u32) -> T {
-        let k = self.bvar_kinds(f)[i as usize];
+        let k = self.kind_of_bvar(f, i);
         self.intern(Op::Choice, k, i as u64, &[f], NEG_INF, INF)
     }
 
