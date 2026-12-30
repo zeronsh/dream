@@ -7,8 +7,8 @@ use std.intrinsics.{
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.{Plain, Wordwise}
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader,
-    Shown, Started, WORDS_OF_DRAW, has_near
+    Canvas, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, RunShape,
+    Shader, Shown, Started, WORDS_OF_DRAW, has_near
 }
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
@@ -769,17 +769,17 @@ fn ask(mut all: [u32; ASKED], shader: Shader, places: [Place; 8], given: usize, 
         let p = places[i]
         match p.holder {
             Nothing => all[7 + i * 3] = 0
-            Program => {
+            Program(_) => {
                 all[7 + i * 3] = 1
-                all[8 + i * 3] = slice_ptr(p.items).address() as u32
-                all[9 + i * 3] = p.items.len as u32
+                all[8 + i * 3] = slice_ptr(p.items()).address() as u32
+                all[9 + i * 3] = p.items().len as u32
             }
-            Card => {
+            Card(_, _) => {
                 all[7 + i * 3] = 2
-                all[8 + i * 3] = p.first as u32
-                all[9 + i * 3] = p.bytes as u32
+                all[8 + i * 3] = p.first() as u32
+                all[9 + i * 3] = p.bytes() as u32
                 let buffers = shader.facts[3] as usize
-                if i >= buffers && shader.facts[PLACES_FROM + i] as usize != p.bytes {
+                if i >= buffers && shader.facts[PLACES_FROM + i] as usize != p.bytes() {
                     panic("a function takes a picture of depths as `Shadow`, one of whole numbers as `Numbers` and one of colors as `Picture`")
                 }
             }
@@ -1442,18 +1442,17 @@ impl ComputePass {
         Gpu.set_bindings(bindings.group, bindings.handle)
     }
 
-    pub fn run<G>(mut self, what: Run<G>)
+    pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Gpu
     {
         if what.count == 0 { return }
         self.has_pipeline = false
         let (across, down) = what.grid
         ask(mut self.what, what.shader(), what.places, addr_of(what.given).address(), size_of<G>())
-        self.what[WHOLE] = (what.canvas.width == 0 &&
-            what.count % what.group as usize == 0 &&
-            down == 1) as u32
+        self.what[WHOLE] =
+            (what.canvas.width == 0 && what.count % what.group as usize == 0 && down == 1) as u32
         self.what[CANVAS] = (what.canvas.width > 0) as u32 * 2
-        self.what[CANVAS + 1] = what.canvas.place.first as u32
+        self.what[CANVAS + 1] = what.canvas.place.first() as u32
         Gpu.run(self.what, across, down)
     }
 
@@ -1607,7 +1606,7 @@ pub fn compute<E>(body: once fn(mut ComputePass) fails E)
     body(mut pass)?
 }
 
-pub fn run<G>(what: Run<G>)
+pub fn run<G: RunShape>(what: Run<G>)
     needs Gpu
 {
     compute(|mut pass| pass.run(what))

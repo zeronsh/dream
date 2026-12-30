@@ -1883,24 +1883,36 @@ pub fn has_near(widths: u32) { widths_near().store(widths) }
 
 pub enum Holder {
     Nothing
-    Program
-    Card
+    Card(usize, usize)
+    Program([u8])
 }
 
 @sealed
 pub struct Place {
     holder: Holder = Nothing
-    items: [u8] = []
-    first: usize = 0
-    bytes: usize = 0
     owner: usize = 0
 }
 
 impl Place {
     @raw
     pub fn on_card(first: usize, bytes: usize, owner: usize = 0) -> Place {
-        Place { holder: Card, first, bytes, owner }
+        Place { holder: Card(first, bytes), owner }
     }
+
+    @inline
+    pub fn is_card(self) -> bool { self.holder is Card(_, _) }
+
+    @inline
+    pub fn first(self) -> usize { if self.holder is Card(first, _) { first } else { 0 } }
+
+    pub fn bytes(self) -> usize { if self.holder is Card(_, bytes) { bytes } else { 0 } }
+
+    pub fn items(self) -> [u8] from self {
+        if self.holder is Program(items) { items } else { [] }
+    }
+
+    @inline
+    fn again(self) -> Place from self { Place { holder: self.holder, owner: self.owner } }
 }
 
 @raw
@@ -2020,6 +2032,10 @@ pub trait Shown {
     fn size_on_card(self) -> [u32; 2]
 }
 
+pub trait RunShape: Copy {
+    fn run_shape() -> u32
+}
+
 pub trait Drawn {
     @raw
     fn canvas_on_card(mut self) -> Canvas
@@ -2051,13 +2067,7 @@ pub fn held_places<const N: usize>(first: [Place; N]) -> [Place; 8] from first {
     var all: [Place; 8] = blank()
     for i in 0..min(N, 8) {
         let p = first[i]
-        all[i] = Place {
-            holder: p.holder,
-            items: p.items,
-            first: p.first,
-            bytes: p.bytes,
-            owner: p.owner
-        }
+        all[i] = p.again()
     }
     all
 }
@@ -2087,7 +2097,7 @@ pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_car
 pub fn size_in<H: Shown>(shown: H) -> [u32; 2] { shown.size_on_card() }
 
 impl<T: Wordwise> Held<T> for [T] {
-    fn read_on_card(self) -> Place { Place { holder: Program, items: self.as_bytes() } }
+    fn read_on_card(self) -> Place { Place { holder: Program(self.as_bytes()) } }
     fn count_on_card(self) -> usize { self.len }
 }
 
@@ -2111,7 +2121,6 @@ pub struct Run<G> {
     given: G
     canvas: Canvas = Canvas {}
     paints_all: bool = false
-    shape: u32 = 0
 }
 
 const MOST_GROUPS: usize = 65535
@@ -2133,7 +2142,56 @@ impl<G> Run<G> {
 
     @raw
     @inline
-    pub fn shape(self) -> u32 { self.shape }
+    pub fn is_on_card(self, count: usize) -> bool {
+        let p = self.places
+        (count <= 0 || p[0].is_card()) &&
+            (count <= 1 || p[1].is_card()) &&
+            (count <= 2 || p[2].is_card()) &&
+            (count <= 3 || p[3].is_card()) &&
+            (count <= 4 || p[4].is_card()) &&
+            (count <= 5 || p[5].is_card()) &&
+            (count <= 6 || p[6].is_card()) &&
+            (count <= 7 || p[7].is_card())
+    }
+
+    @raw
+    @inline
+    pub fn firsts(self, count: usize) -> [usize; 8] {
+        let p = self.places
+        let first = |i: usize| if i < count { p[i].first() } else { 0 }
+        [first(0), first(1), first(2), first(3), first(4), first(5), first(6), first(7)]
+    }
+
+    @raw
+    @inline
+    pub fn apart(self, given: G) -> Run<G> from (self, given)
+        where G: Copy
+    {
+        let p = self.places
+        Run {
+            made: self.made,
+            group: self.group,
+            count: self.count,
+            grid: self.grid,
+            places: [
+                p[0].again(),
+                p[1].again(),
+                p[2].again(),
+                p[3].again(),
+                p[4].again(),
+                p[5].again(),
+                p[6].again(),
+                p[7].again()
+            ],
+            given,
+            canvas: Canvas {
+                place: self.canvas.place.again(),
+                width: self.canvas.width,
+                height: self.canvas.height
+            },
+            paints_all: self.paints_all
+        }
+    }
 
     @raw
     pub fn kept_apart(self, run: once fn(Shader, G)) {
@@ -2755,6 +2813,10 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let beside = quote {
         @ordered
         pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
+        impl RunShape for $given {
+            @inline
+            fn run_shape() -> u32 { $(shape(parts)) }
+        }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) $first) {
             let g = whole(given)
             $unused
@@ -2805,11 +2867,12 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 if card_early($glue, "kernel", $(Code.int(group as i64)), given) { Self.code } else { Self.otherwise }
             }
             $whole
+            @inline
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let picked = Self.chosen(given_at(mut given))
-                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, grid: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given, shape: $(shape(parts)) }
+                OwnRun { made: picked, group: $(Code.int(group as i64)), count: $whole_groups, grid: rows_of(count, $(Code.int(group as i64))), places: $(places(parts)), given: move given }
             }
         }
     }
@@ -2859,6 +2922,10 @@ comptime fn painter(args: Tokens, item: Item) -> Item
     let beside = quote {
         @ordered
         pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
+        impl RunShape for $given {
+            @inline
+            fn run_shape() -> u32 { 0 }
+        }
         fn $glue(given: OwnRoom<$given>, canvas: OwnRoom<u8>, $(joined(parts, |p| p.room)) column: u32, row: u32) {
             let g = whole(given)
             if column >= g.width || row >= g.height { return }

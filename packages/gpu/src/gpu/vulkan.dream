@@ -14,8 +14,8 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.shader.{Blend, Shape}
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
-    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
+    Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape, Shader,
+    Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
 }
 use std.sync.Confined
 use gpu.vk.{
@@ -341,12 +341,18 @@ struct Chunk {
 
 struct Block {
     core: usize
+    wrote: u64 = 0
+    read: u64 = 0
+    readers: u64 = 0
+    read_by: u64 = 0
+    changed_by: u64 = 0
+    writer: usize = 0
+    bytes: usize = 0
     buffer: VkBuffer = VkBuffer {}
     image: VkImage = VkImage {}
     view_of: VkImageView = VkImageView {}
     home: Home = Home {}
     at: usize = 0
-    bytes: usize = 0
     width: u32 = 0
     height: u32 = 0
     is_cached: bool = false
@@ -356,17 +362,11 @@ struct Block {
     is_whole: bool = false
     is_waiting: bool = false
     used: u64 = 0
-    wrote: u64 = 0
-    writer: usize = 0
-    read: u64 = 0
-    readers: u32 = 0
     roles: u32 = 0
     is_heard: bool = false
     told: u64 = 0
     asker: u64 = 0
     asked: [u64; 2] = [0; 2]
-    read_by: u64 = 0
-    changed_by: u64 = 0
 }
 
 struct Wait {
@@ -657,6 +657,8 @@ struct Core {
     kernels: [Again; AGAIN] = [Again {}; AGAIN]
     whole: [VkWriteDescriptorSet; ROOMS] = [VkWriteDescriptorSet {}; ROOMS]
     whole_for: usize = 0
+    one_between: VkMemoryBarrier2 = VkMemoryBarrier2 {}
+    between: VkDependencyInfo = VkDependencyInfo {}
     is_timed: bool = false
     took: u64? = None
     fronts: Vec<Front> = []
@@ -715,6 +717,27 @@ pub linear struct Commands {
     picture: usize?
 }
 
+@inline
+fn is_ready(block: usize, core: usize, number: u64, writes: bool) -> bool {
+    (if writes { block_at(block).changed_by } else { block_at(block).read_by }) == number &&
+        block_at(block).core == core
+}
+
+@inline
+fn waits_for(block: usize, seen: u64, writes: bool) -> bool {
+    block_at(block).wrote > seen && (writes || block_at(block).writer == BY_COMPUTE)
+}
+
+@inline
+fn was_read_after(block: usize, ordered: u64) -> bool {
+    block_at(block).readers != 0 && block_at(block).read > ordered
+}
+
+@inline
+fn ran_with(block: usize, step: u64, writes: bool) {
+    keep_block(block, |mut b| if writes { b.wrote = step } else { b.read = step })
+}
+
 struct Given {
     buffers: [VkDescriptorBufferInfo; ROOMS] = [VkDescriptorBufferInfo {}; ROOMS]
     blocks: [usize; ROOMS] = [0; ROOMS]
@@ -743,6 +766,15 @@ impl Given {
         self.buffers[at] = info
         self.blocks[at] = block
         self.changed |= 1 << at as u32
+    }
+
+    @inline
+    fn takes(mut self, at: usize, block: usize) {
+        self.buffers[at] = VkDescriptorBufferInfo {
+            buffer: block_at(block).buffer,
+            range: block_at(block).bytes as u64
+        }
+        self.blocks[at] = block
     }
 
     @inline
@@ -808,11 +840,11 @@ impl Last {
         }
         for i in 0..all {
             let kind = facts[PLACES_FROM + i]
-            if i < buffers && kind != 0 && (kind != 1 || !(places[i].holder is Card)) {
+            if i < buffers && kind != 0 && (kind != 1 || !places[i].is_card()) {
                 return false
             }
             self.kinds[side][i] = kind
-            self.held[side][i] = places[i].first
+            self.held[side][i] = places[i].first()
         }
         self.buffers[side] = buffers as u32
         true
@@ -1956,7 +1988,7 @@ fn stage(core: usize, bytes: usize) -> (VkBuffer, usize, ptr<u8>)
 
 fn reader_that_saw(c: Core, b: Known, side: usize) -> usize? {
     var found: usize? = None
-    var left = b.readers & (1 << BY_COPY as u32) - 1
+    var left = b.readers as u32 & (1 << BY_COPY as u32) - 1
     while left != 0 {
         let r = left.trailing_zeros() as usize
         left &= left - 1
@@ -1974,7 +2006,7 @@ fn known_of(block: usize) -> Known {
         wrote: block_at(block).wrote
         read: block_at(block).read
         writer: block_at(block).writer
-        readers: block_at(block).readers
+        readers: block_at(block).readers as u32
     }
 }
 
@@ -1994,7 +2026,7 @@ fn ask(c: Core, asked: Use, mut wait: Wait) {
         }
     }
     if !asked.writes { return }
-    var left = b.readers
+    var left = b.readers as u32
     while left != 0 {
         let r = left.trailing_zeros() as usize
         left &= left - 1
@@ -2012,9 +2044,9 @@ fn ask_all(asked: Use, mut wait: Wait) {
         wait.sides |= 1 << b.writer as u32
     }
     for r in 0..SIDES {
-        if b.readers >> r as u32 & 1 != 0 { wait.read[r] |= 1 << asked.side as u32 }
+        if b.readers >> r as u64 & 1 != 0 { wait.read[r] |= 1 << asked.side as u32 }
     }
-    wait.sides |= b.readers
+    wait.sides |= b.readers as u32
 }
 
 fn settle(c: usize, list: VkCommandBuffer, wait: Wait, until: u64)
@@ -2088,14 +2120,25 @@ fn wait_for_kernels(c: usize, slot: usize)
         c.ordered[BY_COMPUTE][BY_COMPUTE] = c.step
         c.events +%= 1
     })
-    let one = VkMemoryBarrier2 {
-        srcStageMask: STAGE_OF[BY_COMPUTE],
-        srcAccessMask: WRITES_OF[BY_COMPUTE],
-        dstStageMask: STAGE_OF[BY_COMPUTE],
-        dstAccessMask: WRITES_OF[BY_COMPUTE] | READS_OF[BY_COMPUTE]
-    }
-    let what = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: addr_of(one).address() }
-    look(c).calls.vkCmdPipelineBarrier2.call((look(c).slots[slot].commands, addr_of(what)))
+    if look(c).between.pMemoryBarriers == 0 { write_between(c) }
+    look(c).calls.vkCmdPipelineBarrier2.call((
+        look(c).slots[slot].commands,
+        addr_of(look(c).between)
+    ))
+}
+
+@noinline
+fn write_between(c: usize) {
+    let at = addr_of(look(c).one_between).address()
+    change(c, |mut c| {
+        c.one_between = VkMemoryBarrier2 {
+            srcStageMask: STAGE_OF[BY_COMPUTE],
+            srcAccessMask: WRITES_OF[BY_COMPUTE],
+            dstStageMask: STAGE_OF[BY_COMPUTE],
+            dstAccessMask: WRITES_OF[BY_COMPUTE] | READS_OF[BY_COMPUTE]
+        }
+        c.between = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: at }
+    })
 }
 
 @noinline
@@ -2115,7 +2158,11 @@ fn wait_for_places(c: usize, slot: usize, met: Met, places: [Place; PLACES])
     for i in 0..min(met.all, PLACES) {
         let (kind, is_buffer) = (met.kinds[i], i < met.buffers)
         if is_buffer && kind == 0 { continue }
-        let asked = Use { block: places[i].first, side: BY_COMPUTE, writes: is_buffer && kind > 1 }
+        let asked = Use {
+            block: places[i].first(),
+            side: BY_COMPUTE,
+            writes: is_buffer && kind > 1
+        }
         ask(look(c), asked, mut wait)
     }
     if wait.sides != 0 { settle(c, look(c).slots[slot].commands, wait, look(c).step) }
@@ -2180,7 +2227,7 @@ fn note_writer(c: usize, slot: usize, u: Use, step: u64, serial: u64) {
 fn note_reader(u: Use, step: u64) {
     change_block(u.block, |mut b| {
         b.read = step
-        b.readers |= 1 << u.side as u32
+        b.readers |= 1 << u.side as u64
         b.roles |= 1 << u.side as u32
     })
 }
@@ -3289,7 +3336,7 @@ impl Gpu {
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
 
-    pub fn run<G>(self, what: Run<G>)
+    pub fn run<G: RunShape>(self, what: Run<G>)
         needs Foreign
     {
         var work = self.begin().compute()
@@ -4939,8 +4986,8 @@ fn give_all<G>(
         let kind = facts[PLACES_FROM + i]
         if kind == 0 { continue }
         let at = side * 4 + i
-        if places[i].holder is Card {
-            let block = places[i].first
+        if places[i].is_card() {
+            let block = places[i].first()
             let b = block_at(block)
             let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
             if given.set_buffer(at, info, block) {
@@ -4950,12 +4997,12 @@ fn give_all<G>(
             if kind > 1 { is_new = true }
             uses.add(block, by, kind > 1)
         } else {
-            must_fit(core, places[i].items.len)
-            given.set_buffer(at, put_bytes(core, slot, places[i].items).0, 0)
+            must_fit(core, places[i].items().len)
+            given.set_buffer(at, put_bytes(core, slot, places[i].items()).0, 0)
         }
     }
     for i in 0..pictures {
-        let block = places[buffers + i].first
+        let block = places[buffers + i].first()
         if given.set_image(side * 4 + i, block) {
             is_new = true
             let kind = facts[PLACES_FROM + buffers + i]
@@ -5304,18 +5351,18 @@ fn pipeline_of(
 fn refused() -> never { panic("this graphics card refuses a function made for it") }
 
 fn filled<T>(mut _buffer: Buffer<T>) -> usize { _buffer.block }
-fn kept_at(block: usize, core: usize) -> Place { Place.on_card(block, block_at(block).bytes, core) }
+fn kept_at(block: usize) -> Place { Place.on_card(block, 0) }
 
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
-        kept_at(self.block, self.core)
+        kept_at(self.block)
     }
 
     fn count_on_card(self) -> usize { self.len }
 }
 
 impl<T> Kept<T> for Buffer<T> {
-    fn changed_on_card(mut self) -> Place { kept_at(self.block, self.core) }
+    fn changed_on_card(mut self) -> Place { kept_at(self.block) }
 }
 
 impl Started for Draws {
@@ -5748,10 +5795,8 @@ impl Pass {
         needs Foreign
     {
         for i in 0..count {
-            let block = places[i].first
-            if self.last.held[side][i] != block &&
-                !self.take(side, i, block, places[i].holder is Card)
-            {
+            let block = places[i].first()
+            if self.last.held[side][i] != block && !self.take(side, i, block, places[i].is_card()) {
                 return false
             }
         }
@@ -6123,11 +6168,10 @@ impl Work {
     }
 
     @noinline
-    fn goes<G>(
+    fn goes<G: RunShape>(
         mut self,
         first: usize,
-        shape: u32,
-        places: [Place; PLACES],
+        blocks: [usize; PLACES],
         given: G,
         across: u32,
         down: u32
@@ -6136,53 +6180,93 @@ impl Work {
     {
         let (c, number) = (self.commands.gpu.core, self.number)
         if look(c).quick != number { return false }
-        if self.quick != first && !self.takes_up(first, shape) { return false }
+        if self.quick != first && !self.takes_up(first, G.run_shape()) { return false }
         if across == 0 { return true }
-        let (count, changes) = (min(shape as usize & 15, PLACES), shape >> 8)
+        let (count, changes) = (min(G.run_shape() as usize & 15, PLACES), G.run_shape() >> 8)
+        if count > 0 && !is_ready(blocks[0], c, number, changes >> 0 & 1 != 0) ||
+            count > 1 && !is_ready(blocks[1], c, number, changes >> 1 & 1 != 0) ||
+            count > 2 && !is_ready(blocks[2], c, number, changes >> 2 & 1 != 0) ||
+            count > 3 && !is_ready(blocks[3], c, number, changes >> 3 & 1 != 0) ||
+            count > 4 && !is_ready(blocks[4], c, number, changes >> 4 & 1 != 0) ||
+            count > 5 && !is_ready(blocks[5], c, number, changes >> 5 & 1 != 0) ||
+            count > 6 && !is_ready(blocks[6], c, number, changes >> 6 & 1 != 0) ||
+            count > 7 && !is_ready(blocks[7], c, number, changes >> 7 & 1 != 0)
+        {
+            return false
+        }
         let seen = look(c).seen[BY_COMPUTE][BY_COMPUTE]
         let ordered = look(c).ordered[BY_COMPUTE][BY_COMPUTE]
-        var (wrote, read) = (false, false)
-        for i in 0..count {
-            if !(places[i].holder is Card) { return false }
-            let block = places[i].first
-            let b = block_at(block)
-            if changes >> i as u32 & 1 != 0 {
-                if b.changed_by != number || b.core != c { return false }
-                wrote |= b.wrote > seen
-                read |= b.readers != 0 && b.read > ordered
-            } else {
-                if b.read_by != number || b.core != c { return false }
-                wrote |= b.wrote > seen && b.writer == BY_COMPUTE
-            }
-            if self.given.blocks[i] != block {
-                let info = VkDescriptorBufferInfo { buffer: b.buffer, range: b.bytes as u64 }
-                self.given.place(i, info, block)
-            }
-        }
+        var (wrote, was_read) = (false, false)
+        wrote |= count > 0 && waits_for(blocks[0], seen, changes >> 0 & 1 != 0)
+        was_read |= count > 0 && changes >> 0 & 1 != 0 && was_read_after(blocks[0], ordered)
+        wrote |= count > 1 && waits_for(blocks[1], seen, changes >> 1 & 1 != 0)
+        was_read |= count > 1 && changes >> 1 & 1 != 0 && was_read_after(blocks[1], ordered)
+        wrote |= count > 2 && waits_for(blocks[2], seen, changes >> 2 & 1 != 0)
+        was_read |= count > 2 && changes >> 2 & 1 != 0 && was_read_after(blocks[2], ordered)
+        wrote |= count > 3 && waits_for(blocks[3], seen, changes >> 3 & 1 != 0)
+        was_read |= count > 3 && changes >> 3 & 1 != 0 && was_read_after(blocks[3], ordered)
+        wrote |= count > 4 && waits_for(blocks[4], seen, changes >> 4 & 1 != 0)
+        was_read |= count > 4 && changes >> 4 & 1 != 0 && was_read_after(blocks[4], ordered)
+        wrote |= count > 5 && waits_for(blocks[5], seen, changes >> 5 & 1 != 0)
+        was_read |= count > 5 && changes >> 5 & 1 != 0 && was_read_after(blocks[5], ordered)
+        wrote |= count > 6 && waits_for(blocks[6], seen, changes >> 6 & 1 != 0)
+        was_read |= count > 6 && changes >> 6 & 1 != 0 && was_read_after(blocks[6], ordered)
+        wrote |= count > 7 && waits_for(blocks[7], seen, changes >> 7 & 1 != 0)
+        was_read |= count > 7 && changes >> 7 & 1 != 0 && was_read_after(blocks[7], ordered)
         if wrote {
             wait_for_kernels(c, self.commands.slot)
-        } else if read {
+        } else if was_read {
             wait_for_readers(c, self.commands.slot)
+        }
+        var all = self.given.changed
+        if count > 0 && self.given.blocks[0] != blocks[0] {
+            self.given.takes(0, blocks[0])
+            all |= 1
+        }
+        if count > 1 && self.given.blocks[1] != blocks[1] {
+            self.given.takes(1, blocks[1])
+            all |= 2
+        }
+        if count > 2 && self.given.blocks[2] != blocks[2] {
+            self.given.takes(2, blocks[2])
+            all |= 4
+        }
+        if count > 3 && self.given.blocks[3] != blocks[3] {
+            self.given.takes(3, blocks[3])
+            all |= 8
+        }
+        if count > 4 && self.given.blocks[4] != blocks[4] {
+            self.given.takes(4, blocks[4])
+            all |= 16
+        }
+        if count > 5 && self.given.blocks[5] != blocks[5] {
+            self.given.takes(5, blocks[5])
+            all |= 32
+        }
+        if count > 6 && self.given.blocks[6] != blocks[6] {
+            self.given.takes(6, blocks[6])
+            all |= 64
+        }
+        if count > 7 && self.given.blocks[7] != blocks[7] {
+            self.given.takes(7, blocks[7])
+            all |= 128
         }
         let step = look(c).step +% 1
         change(c, |mut c| c.step = step)
-        for i in 0..count {
-            keep_block(places[i].first, |mut b| {
-                if changes >> i as u32 & 1 != 0 {
-                    b.wrote = step
-                    b.readers = 0
-                } else {
-                    b.read = step
-                    b.readers |= 1 << BY_COMPUTE as u32
-                }
-            })
-        }
-        let all = self.given.changed
+        if count > 0 { ran_with(blocks[0], step, changes >> 0 & 1 != 0) }
+        if count > 1 { ran_with(blocks[1], step, changes >> 1 & 1 != 0) }
+        if count > 2 { ran_with(blocks[2], step, changes >> 2 & 1 != 0) }
+        if count > 3 { ran_with(blocks[3], step, changes >> 3 & 1 != 0) }
+        if count > 4 { ran_with(blocks[4], step, changes >> 4 & 1 != 0) }
+        if count > 5 { ran_with(blocks[5], step, changes >> 5 & 1 != 0) }
+        if count > 6 { ran_with(blocks[6], step, changes >> 6 & 1 != 0) }
+        if count > 7 { ran_with(blocks[7], step, changes >> 7 & 1 != 0) }
         if all != 0 {
+            self.given.changed = 0
             if all & all + 1 == 0 && look(c).whole_for == seat_of(self.given) {
-                self.given.changed = 0
                 push_places(c, self.list, self.layout, 0, all.count_ones())
             } else {
+                self.given.changed = all
                 self.gives_places()
             }
         }
@@ -6203,7 +6287,7 @@ impl Work {
         }
         let number = self.number
         for i in 0..min(met.buffers, PLACES) {
-            keep_block(places[i].first, |mut b| {
+            keep_block(places[i].first(), |mut b| {
                 if met.changes >> i as u32 & 1 != 0 {
                     b.changed_by = number
                 } else {
@@ -6327,8 +6411,8 @@ impl Work {
         while left != 0 {
             let i = left.trailing_zeros() as usize % PLACES
             left &= left - 1
-            if !(places[i].holder is Card) { return false }
-            let block = places[i].first
+            if !places[i].is_card() { return false }
+            let block = places[i].first()
             let b = block_at(block)
             if b.core != c || b.is_spent || b.is_blank { return false }
             let is_written = met.changes >> i as u32 & 1 != 0
@@ -6360,7 +6444,7 @@ impl Work {
         while left != 0 {
             let i = left.trailing_zeros() as usize % PLACES
             left &= left - 1
-            let block = places[i].first
+            let block = places[i].first()
             let (read_by, changed_by) = (block_at(block).read_by, block_at(block).changed_by)
             change_block(block, |mut b| b.used = serial)
             let use_of = Use { block, side: BY_COMPUTE, writes: met.changes >> i as u32 & 1 != 0 }
@@ -6370,7 +6454,7 @@ impl Work {
                 note_reader(use_of, step)
             }
             keep_block(block, |mut b| {
-                b.read_by = read_by
+                b.read_by = if use_of.writes { 0 } else { read_by }
                 b.changed_by = changed_by
             })
         }
@@ -6389,22 +6473,30 @@ impl Work {
     }
 
     @inline
-    pub fn run<G>(mut self, what: Run<G>)
+    pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
         let (across, down) = what.grid
+        let given = what.given
         if size_of<G>() <= PUSHED &&
             size_of<G>() % 4 == 0 &&
-            what.shape() != 0 &&
-            self.goes(what.made_by(), what.shape(), what.places, what.given, across, down)
+            G.run_shape() != 0 &&
+            what.is_on_card(G.run_shape() as usize & 15) &&
+            self.goes(
+                what.made_by(),
+                what.firsts(G.run_shape() as usize & 15),
+                given,
+                across,
+                down
+            )
         {
             return
         }
-        self.run_slowly(what)
+        self.run_slowly(what.apart(given))
     }
 
     @noinline
-    fn run_slowly<G>(mut self, what: Run<G>)
+    fn run_slowly<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
@@ -6414,7 +6506,7 @@ impl Work {
             what.canvas.width == 0 &&
             self.runs(
                 what.made_by(),
-                what.shape(),
+                G.run_shape(),
                 what.places,
                 words_of(what.given),
                 across,
@@ -6442,10 +6534,10 @@ impl Work {
             if !look(c).can.write_any_format {
                 panic("this graphics card paints no pictures in kernels")
             }
-            self.given.set_canvas(0, what.canvas.place.first)
-            uses.add(what.canvas.place.first, BY_COMPUTE, true)
+            self.given.set_canvas(0, what.canvas.place.first())
+            uses.add(what.canvas.place.first(), BY_COMPUTE, true)
         }
-        make_ready(c, slot, uses, if what.paints_all { what.canvas.place.first } else { 0 })
+        make_ready(c, slot, uses, if what.paints_all { what.canvas.place.first() } else { 0 })
         self.set_kernel(kernel)
         bind(c, slot, mut self.given, true)
         calls_of(c).vkCmdDispatch.call((list, across, down, 1u32))

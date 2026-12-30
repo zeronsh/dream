@@ -17,8 +17,9 @@ use gpu.{Mesh, Surface, told_by}
 use std.shader
 use std.time.Duration
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place, Points, Run, Scatter,
-    Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, can_run_near, trouble_of
+    Canvas, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
+    Scatter, Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, can_run_near,
+    trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -722,11 +723,11 @@ impl Last {
         if all != count { return false }
         for i in 0..all {
             let kind = facts[PLACES_FROM + i]
-            if i < buffers && kind != 0 && (kind != 1 || !(places[i].holder is Card)) {
+            if i < buffers && kind != 0 && (kind != 1 || !places[i].is_card()) {
                 return false
             }
             self.kinds[side][i] = kind
-            self.held[side][i] = places[i].first
+            self.held[side][i] = places[i].first()
         }
         self.buffers[side] = buffers as u32
         if facts[1] != 255 { self.read[side] = shader.bytes_read(size) as u32 }
@@ -1930,7 +1931,7 @@ impl Gpu {
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
 
-    pub fn run<G>(self, what: Run<G>)
+    pub fn run<G: RunShape>(self, what: Run<G>)
         needs Foreign
     {
         var work = self.begin().compute()
@@ -3093,13 +3094,13 @@ fn give_all<G>(
         let at = (side * DRAWN_PLACES + i) as u32
         let is_written = use_of > 1
         let place = match places[i].holder {
-            Card => {
+            Card(_, _) => {
                 belongs(places[i].owner, c)
-                let resource = places[i].first
+                let resource = places[i].first()
                 turn(c, slot, resource, if is_written { FOR_WORK } else { SEEN }, 0)
                 dx.resource_get_gpu_virtual_address(resource)
             }
-            _ => put_bytes(c, slot, places[i].items, FOR_ITEMS)
+            _ => put_bytes(c, slot, places[i].items(), FOR_ITEMS)
         }
         if !is_work {
             dx.graphics_command_list_set_graphics_root_shader_resource_view(list, at, place)
@@ -3115,9 +3116,9 @@ fn give_all<G>(
     }
     for i in 0..pictures {
         belongs(places[buffers + i].owner, c)
-        let resource = places[buffers + i].first
+        let resource = places[buffers + i].first()
         if is_work { turn(c, slot, resource, GIVEN, GIVEN) }
-        let kind = places[buffers + i].bytes
+        let kind = places[buffers + i].bytes()
         if facts[PLACES_FROM + buffers + i] as usize != kind { panic(OTHER_KIND) }
         given.images[side * DRAWN_PLACES + i] = resource
         if kind == DEEP { given.deep |= 1 << (side * DRAWN_PLACES + i) as u32 }
@@ -3369,9 +3370,9 @@ impl Pass {
         needs Foreign
     {
         for i in 0..count {
-            let resource = places[i].first
+            let resource = places[i].first()
             if self.last.held[side][i] != resource &&
-                !self.take(side, i, resource, places[i].owner, places[i].holder is Card)
+                !self.take(side, i, resource, places[i].owner, places[i].is_card())
             {
                 return false
             }
@@ -3732,7 +3733,7 @@ impl Work {
     }
 
     @inline
-    pub fn run<G>(mut self, what: Run<G>)
+    pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
@@ -3765,10 +3766,10 @@ impl Work {
         for i in 0..min(ran.count as usize, PLACES) {
             let kind = ran.kinds[i]
             if kind == 0 { continue }
-            if !(places[i].holder is Card) { return false }
+            if !places[i].is_card() { return false }
             belongs(places[i].owner, c)
             let to = if kind > 1 { FOR_WORK } else { SEEN }
-            let place = turned_place(c, slot, places[i].first, to)
+            let place = turned_place(c, slot, places[i].first(), to)
             if kind == 1 {
                 if self.set.takes(i, place) {
                     dx.graphics_command_list_set_compute_root_shader_resource_view(
@@ -3865,7 +3866,7 @@ impl Work {
         if reads || paints { make_views(c, slot, PLACES + 1) }
         if reads { bind(c, slot, mut given, true, PICTURES) }
         if paints {
-            let canvas = what.canvas.place.first
+            let canvas = what.canvas.place.first()
             turn(c, slot, canvas, FOR_WORK, GIVEN)
             bind_canvas(c, slot, canvas)
         }

@@ -22,7 +22,7 @@ error[E0103]: `count_on_card` works on raw memory
 error[E0103]: only std can build `Place` from its fields
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:14:32
    |
-14 | fn place(at: usize) -> Place { Place { holder: Card, first: at, bytes: 400 } }
+14 | fn place(at: usize) -> Place { Place { holder: Card(at, 400) } }
    |                                ^^^^^
    = use one of its functions, such as `new`
 
@@ -38,8 +38,8 @@ error[E0205]: `Place` is not copyable, and it is only borrowed here
 error[E0103]: only std can change the fields of a `Place`
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:18:5
    |
-18 |     other.first = 4096
-   |     ^^^^^^^^^^^
+18 |     other.holder = Card(4096, 400)
+   |     ^^^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only std can build `Picture` from its fields

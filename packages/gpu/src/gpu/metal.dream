@@ -14,8 +14,9 @@ use std.sync.Confined
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
 use std.shader.{
-    Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader,
-    Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
+    Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
+    Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of,
+    word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -361,9 +362,9 @@ impl Last {
         if all != count { return false }
         for i in 0..all {
             let kind = facts[PLACES_FROM + i]
-            if i < buffers && kind != 0 && !(places[i].holder is Card) { return false }
+            if i < buffers && kind != 0 && !places[i].is_card() { return false }
             self.kinds[side][i] = kind
-            self.held[side][i] = places[i].first
+            self.held[side][i] = places[i].first()
         }
         self.buffers[side] = buffers as u32
         if facts[1] != 255 {
@@ -1307,7 +1308,7 @@ impl Gpu {
         Layer { own: move own, view: keep(v), core: self.core, surface, seen: seen.address() }
     }
 
-    pub fn run<G>(self, what: Run<G>)
+    pub fn run<G: RunShape>(self, what: Run<G>)
         needs Foreign
     {
         var work = self.begin().compute()
@@ -2230,16 +2231,16 @@ impl Pass {
         for i in 0..buffers {
             if facts[PLACES_FROM + i] == 0 { continue }
             let at = side * 4 + i
-            if places[i].holder is Card {
-                let own = block_at(places[i].first).object
+            if places[i].is_card() {
+                let own = block_at(places[i].first()).object
                 if self.set.takes(side * SIDE + at, own) {
-                    self.shown(places[i].first)
+                    self.shown(places[i].first())
                     self.set_buffer(side, object<MTLBuffer>(own), 0, at)
                 }
                 continue
             }
             self.set.places[side * SIDE + at] = 0
-            let items = places[i].items
+            let items = places[i].items()
             if items.len <= BY_VALUE {
                 self.give_bytes(items, at, side)
                 continue
@@ -2248,7 +2249,7 @@ impl Pass {
             self.set_buffer(side, room, from, at)
         }
         for i in 0..pictures {
-            let block = places[buffers + i].first
+            let block = places[buffers + i].first()
             let own = block_at(block).object
             if !self.set.takes(side * SIDE + PICTURES + 8 + side * 4 + i, own) { continue }
             must_fit_kind(shader, buffers, i, block)
@@ -2283,10 +2284,8 @@ impl Pass {
         needs Foreign
     {
         for i in 0..count {
-            let block = places[i].first
-            if self.last.held[side][i] != block &&
-                !self.take(side, i, block, places[i].holder is Card)
-            {
+            let block = places[i].first()
+            if self.last.held[side][i] != block && !self.take(side, i, block, places[i].is_card()) {
                 return false
             }
         }
@@ -2693,7 +2692,7 @@ impl Work {
     }
 
     @inline
-    pub fn run<G>(mut self, what: Run<G>)
+    pub fn run<G: RunShape>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
@@ -2728,8 +2727,8 @@ impl Work {
         while left != 0 {
             let i = left.trailing_zeros() as usize % PLACES
             left &= left - 1
-            if !(places[i].holder is Card) { return false }
-            let block = places[i].first
+            if !places[i].is_card() { return false }
+            let block = places[i].first()
             let b = block_at(block)
             if i < buffers {
                 if self.set.takes(i, b.object) {
@@ -2843,16 +2842,16 @@ impl Work {
         let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
         for i in 0..buffers {
             if facts[PLACES_FROM + i] == 0 { continue }
-            if what.places[i].holder is Card {
-                let own = block_at(what.places[i].first).object
+            if what.places[i].is_card() {
+                let own = block_at(what.places[i].first()).object
                 if self.set.takes(i, own) {
-                    self.shown(what.places[i].first)
+                    self.shown(what.places[i].first())
                     encoder.setBuffer(object<MTLBuffer>(own), 0, i)
                 }
                 continue
             }
             self.set.places[i] = 0
-            let items = what.places[i].items
+            let items = what.places[i].items()
             if items.len <= BY_VALUE {
                 give_bytes(encoder, items, i)
                 continue
@@ -2861,14 +2860,14 @@ impl Work {
             encoder.setBuffer(room, from, i)
         }
         for i in 0..pictures {
-            let block = what.places[buffers + i].first
+            let block = what.places[buffers + i].first()
             if self.set.takes(PICTURES + 8 + i, block_at(block).object) {
                 must_fit_kind(shader, buffers, i, block)
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i)
             }
         }
         if what.canvas.width > 0 {
-            let block = what.canvas.place.first
+            let block = what.canvas.place.first()
             if self.set.takes(SIDE, block_at(block).object) {
                 if what.paints_all { change_block(block, |mut b| b.is_blank = false) }
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), CANVAS)

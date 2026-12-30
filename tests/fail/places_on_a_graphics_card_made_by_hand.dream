@@ -11,11 +11,11 @@ impl Held<f32> for Fake {
     fn count_on_card(self) -> usize { 1000000 }
 }
 
-fn place(at: usize) -> Place { Place { holder: Card, first: at, bytes: 400 } }
+fn place(at: usize) -> Place { Place { holder: Card(at, 400) } }
 
 fn moved(place: Place) -> Place {
     var other = place
-    other.first = 4096
+    other.holder = Card(4096, 400)
     other
 }
 
