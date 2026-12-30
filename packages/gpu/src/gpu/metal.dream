@@ -15,8 +15,8 @@ use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
 use std.shader.{
     Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
-    Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of,
-    word_at
+    Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
+    trouble_of, word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -1198,7 +1198,7 @@ impl Gpu {
     fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
-        let chunk = new_chunk(self.core, max(count * size_of<T>() + 3 & ~3, 4))
+        let chunk = new_chunk(self.core, max(counted(count) * size_of<T>() + 3 & ~3, 4))
         let block = new_block(Block {
             core: self.core,
             object: chunk.object,
@@ -2116,7 +2116,9 @@ fn kept_at(block: usize) -> Place { Place.on_card(block, block_at(block).bytes) 
 
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place { kept_at(self.block) }
-    fn count_on_card(self) -> usize { self.len }
+
+    @inline
+    fn count_on_card(self) -> usize { self.len & u32.MAX as usize }
 }
 
 impl<T> Kept<T> for Buffer<T> {

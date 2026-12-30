@@ -18,8 +18,8 @@ use std.shader
 use std.time.Duration
 use std.shader.{
     Canvas, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
-    Scatter, Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, can_run_near,
-    trouble_of
+    Scatter, Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
+    can_run_near, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -1841,7 +1841,7 @@ impl Gpu {
     fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
-        let bytes = bytes_for<T>(count)
+        let bytes = bytes_for<T>(counted(count))
         let chunk = make_chunk(self.core, bytes, Memory { kind: ON_CARD }, AT_REST, 4)
         is_made(self.core)
         Buffer { chunk, core: self.core, len: count, of: [] }
@@ -2770,7 +2770,8 @@ impl<T> Held<T> for Buffer<T> {
         kept_at(self.chunk, self.core)
     }
 
-    fn count_on_card(self) -> usize { self.len }
+    @inline
+    fn count_on_card(self) -> usize { self.len & u32.MAX as usize }
 }
 
 impl<T> Kept<T> for Buffer<T> {
@@ -3766,16 +3767,11 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
-        let given = what.given
-        if G.run_shape() != 0 &&
+        let (given, across) = (what.given, what.row())
+        if across != 0 &&
+            G.run_shape() != 0 &&
             what.is_on_card(G.run_shape() as usize & 15) &&
-            self.goes(
-                what.made_by(),
-                what.firsts(G.run_shape() as usize & 15),
-                given,
-                what.grid.0,
-                what.grid.1
-            )
+            self.goes(what.made_by(), what.firsts(G.run_shape() as usize & 15), given, across)
         {
             return
         }
@@ -3790,7 +3786,8 @@ impl Work {
             let at = ran_of(look(self.commands.gpu.core).ran, what.made_by())
             if at < RAN && self.takes(at, what.places) {
                 self.tell_slowly(look(self.commands.gpu.core).ran[at].read as usize, what.given)
-                return self.go(what.grid.0, what.grid.1)
+                let (across, down) = what.rows()
+                return self.go(across, down)
             }
         }
         self.run_new(what)
@@ -3821,8 +3818,7 @@ impl Work {
         first: usize,
         blocks: [usize; PLACES],
         given: G,
-        across: u32,
-        down: u32
+        across: u32
     ) -> bool
         needs Foreign
     {
@@ -3879,7 +3875,7 @@ impl Work {
             self.moves = moves
         }
         self.tell(self.read, given)
-        dx.graphics_command_list_dispatch(self.commands.list(), across, down, 1)
+        dx.graphics_command_list_dispatch(self.commands.list(), across, 1, 1)
         true
     }
 
@@ -4017,7 +4013,7 @@ impl Work {
     fn run_as<G>(mut self, shader: Shader, values: G, what: Run<G>)
         needs Foreign
     {
-        let (across, down) = what.grid
+        let (across, down) = what.rows()
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let kernel = kernel_for(c, shader)
         if !self.given.is_ours {

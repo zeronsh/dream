@@ -19,6 +19,33 @@ fn counted(at: At, from: [u32], mut here: u32, by: u32) {
     here = here *% 3 +% by +% (if i < from.len { from[i] } else { 0 })
 }
 
+@shader.kernel(1)
+fn raised(mut here: u32, by: u32) { here = here *% 3 +% by }
+
+@shader.kernel(64)
+fn gathered(
+    at: At,
+    a: [u32],
+    b: [u32],
+    c: [u32],
+    d: [u32],
+    e: [u32],
+    f: [u32],
+    mut here: u32,
+    by: u32
+) {
+    let i = at.index as usize
+    let one = |from: [u32]| if i < from.len { from[i] } else { 0 }
+    here = here *% 3 +%
+        one(a) +%
+        one(b) * 2 +%
+        one(c) * 4 +%
+        one(d) * 8 +%
+        one(e) * 16 +%
+        one(f) * 32 +%
+        by
+}
+
 fn add(mut all: [u32; COUNT], by: u32) {
     for i in 0..COUNT { all[i] = all[i] *% 3 +% by +% i as u32 }
 }
@@ -57,6 +84,91 @@ fn two_lists(gpu: Gpu) -> bool
     let is_right = holds(gpu, a, of_a) && holds(gpu, b, of_b)
     a.close()
     b.close()
+    is_right
+}
+
+fn first_wait(gpu: Gpu) -> bool
+    needs Foreign
+{
+    var (a, b) = (gpu.buffer([1u32; COUNT]), gpu.buffer([2u32; COUNT]))
+    var (of_a, of_b) = ([1u32; COUNT], [2u32; COUNT])
+    var work = gpu.begin().compute()
+    work.run(added.with(mut a, 7))
+    add(mut of_a, 7)
+    for i in 0..3u32 {
+        work.run(added.with(mut b, i))
+        add(mut of_b, i)
+    }
+    work.end().send()
+    let is_right = holds(gpu, a, of_a) && holds(gpu, b, of_b)
+    a.close()
+    b.close()
+    is_right
+}
+
+fn many_rows(gpu: Gpu) -> bool
+    needs Foreign, Alloc
+{
+    let (large, wide) = (70_001usize, 2usize)
+    let ones: Vec<u32> = [1; large]
+    var (a, b) = (gpu.buffer([1u32; COUNT]), gpu.buffer(ones))
+    var (of_a, of_b) = (1u32, 1u32)
+    var work = gpu.begin().compute()
+    for i in 0..4u32 {
+        for k in 0..3u32 {
+            work.run(raised.with(mut a, k))
+            of_a = of_a *% 3 +% k
+        }
+        for k in 0..wide as u32 {
+            work.run(raised.with(mut b, k + i))
+            of_b = of_b *% 3 +% (k + i)
+        }
+        work.run(added.with(mut a, 0))
+        work.run(raised.with(mut b, 9))
+        of_b = of_b *% 3 +% 9
+        of_a = of_a *% 3
+    }
+    work.end().send()
+    var got: Vec<u32> = [0; large]
+    gpu.read(b, mut got)
+    let is_right = got.iter().all(|n| n == of_b)
+    var first = [0u32; COUNT]
+    gpu.read(a, mut first)
+    a.close()
+    b.close()
+    is_right && first[0] == of_a
+}
+
+fn seven_places(gpu: Gpu) -> bool
+    needs Foreign, Alloc
+{
+    var from: Vec<Buffer<u32>> = []
+    for i in 0..9u32 { from.push(gpu.buffer([i * i + 1; COUNT])) }
+    var into = [gpu.buffer([1u32; COUNT]), gpu.buffer([1u32; COUNT])]
+    var all = [1u32; 2]
+    let one = |i: u32| (i % 9) * (i % 9) + 1
+    var work = gpu.begin().compute()
+    for i in 0..24u32 {
+        let k = |by: u32| ((i + by) % 9) as usize
+        let at = if i % 3 == 0 { 0usize } else { 1 }
+        work.run(gathered.with(
+            from[k(0)],
+            from[k(1)],
+            from[k(2)],
+            from[k(3)],
+            from[k(4)],
+            from[k(5)],
+            mut into[at],
+            i
+        ))
+        var sum = i
+        for n in 0..6u32 { sum = sum +% one(i + n) * (1 << n) }
+        all[at] = all[at] *% 3 +% sum
+    }
+    work.end().send()
+    let is_right = holds(gpu, into[0], [all[0]; COUNT]) && holds(gpu, into[1], [all[1]; COUNT])
+    for buffer in move from { buffer.close() }
+    for buffer in move into { buffer.close() }
     is_right
 }
 
@@ -128,11 +240,14 @@ fn lists_of_the_program(gpu: Gpu) -> bool
 }
 
 fn main()
-    needs Foreign, Out
+    needs Foreign, Out, Alloc
 {
     let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
     defer gpu.close()
+    Out.println("the first wait: {first_wait(gpu)}")
     Out.println("two lists: {two_lists(gpu)}")
     Out.println("moved: {moved(gpu)}")
     Out.println("lists of the program: {lists_of_the_program(gpu)}")
+    Out.println("many rows: {many_rows(gpu)}")
+    Out.println("seven places: {seven_places(gpu)}")
 }

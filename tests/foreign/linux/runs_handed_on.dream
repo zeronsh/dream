@@ -1,0 +1,43 @@
+use std.shader.RunShape
+use gpu.vulkan.{Gpu, Work}
+use std.c.Foreign
+use std.shader
+use std.shader.{Place, Run}
+
+@shader.kernel(64)
+fn added(mut here: u32, by: u32) { here = here *% 3 +% by }
+
+struct Queue<G> { run: Run<G> }
+
+impl<G: RunShape> Queue<G> {
+    fn go(self, mut work: Work)
+        needs Foreign
+    {
+        work.run(self.run)
+    }
+}
+
+fn twice<G: Copy + RunShape>(mut work: Work, what: Run<G>)
+    needs Foreign
+{
+    for _ in 0..2 { work.run(what) }
+}
+
+fn held(place: Place) -> usize { place.items.len + place.bytes + place.first }
+
+fn main()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var a = gpu.buffer([1u32; 64])
+    var work = gpu.begin().compute()
+    twice(mut work, added.with(mut a, 1))
+    let queue = Queue { run: added.with(mut a, 2) }
+    queue.go(mut work)
+    work.end().send()
+    var got = [0u32; 64]
+    gpu.read(a, mut got)
+    a.close()
+    Out.println("{got[0]} {got[63]} {held(Place {})}")
+}

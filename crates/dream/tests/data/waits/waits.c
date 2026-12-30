@@ -182,6 +182,7 @@ static VKAPI_ATTR void VKAPI_CALL m_vkCmdBindPipeline(VkCommandBuffer own, VkPip
     next_vkCmdBindPipeline(own, point, to);
 }
 static VKAPI_ATTR void VKAPI_CALL m_vkCmdPushDescriptorSetKHR(VkCommandBuffer own, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t set, uint32_t count, const VkWriteDescriptorSet *all) {
+    if (getenv("WAITS_BY_SETS")) abort();
     if (point == VK_PIPELINE_BIND_POINT_COMPUTE)
         for (uint32_t i = 0; i < count; i++) if (all[i].dstBinding < BUFFERS && all[i].pBufferInfo) list_of(own)->held[all[i].dstBinding] = (uint64_t)all[i].pBufferInfo->buffer;
     next_vkCmdPushDescriptorSetKHR(own, point, layout, set, count, all);
@@ -271,6 +272,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL m_vkCreateDevice(VkPhysicalDevice physical
     return r;
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL m_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical, const char *layer, uint32_t *count, VkExtensionProperties *out) {
+    PFN_vkEnumerateDeviceExtensionProperties next = (void *)of_instance(instance, "vkEnumerateDeviceExtensionProperties");
+    if (layer || !getenv("WAITS_BY_SETS")) return next(physical, layer, count, out);
+    uint32_t all = 0, kept = 0, room = *count;
+    VkResult r = next(physical, NULL, &all, NULL);
+    VkExtensionProperties *has = calloc(all + 1, sizeof *has);
+    if (!r) r = next(physical, NULL, &all, has);
+    for (uint32_t i = 0; i < all; i++) {
+        if (!strcmp(has[i].extensionName, "VK_KHR_push_descriptor")) continue;
+        if (out && kept < room) out[kept] = has[i];
+        kept++;
+    }
+    free(has);
+    *count = out && room < kept ? room : kept;
+    return r ? r : out && room < kept ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
 static PFN_vkVoidFunction ours(const char *name) {
 #define X(n) if (!strcmp(name, #n)) return (PFN_vkVoidFunction)m_##n;
     LEAST(X)
@@ -287,6 +305,7 @@ OUT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL waits_of_instance(VkInstance i, con
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)waits_of_device;
     if (!strcmp(name, "vkCreateInstance")) return (PFN_vkVoidFunction)m_vkCreateInstance;
     if (!strcmp(name, "vkCreateDevice")) return (PFN_vkVoidFunction)m_vkCreateDevice;
+    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties")) return (PFN_vkVoidFunction)m_vkEnumerateDeviceExtensionProperties;
     if (!of_instance) return NULL;
     PFN_vkVoidFunction next = of_instance(i, name), own = next ? ours(name) : NULL;
     return own ? own : next;
