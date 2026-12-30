@@ -154,7 +154,7 @@ impl<'a> Checker<'a> {
     fn describe(&self, d: Diag, ev: Event, holder: &str) -> Diag {
         let mut d = d;
         let name = match self.s.tokens.all.get(ev.token as usize) {
-            Some(Token::Loan { root, path, exclusive, site }) => {
+            Some(Token::Loan { root, path, exclusive, site, .. }) => {
                 let owner = self.path_text(*root, *path);
                 if !site.is_none() && *site != ev.span {
                     d = d.label(*site, if *exclusive { format!("{holder} borrows `{owner}` exclusively here") } else { format!("{holder} points into `{owner}` since here") });
@@ -547,11 +547,15 @@ impl<'a> Checker<'a> {
         self.report(d.note("give the field a new value with `=` instead"));
     }
     pub fn check_place_shown_by_a_call(&mut self, c: ClosureId, span: Span, callee: Callee, param: usize) -> bool {
-        let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else { return false };
-        if !self.may_give_out_what_it_shows(callee, param) || !crate::moved::ends_in_a_place(self.p, self.flows, callee, param) {
-            return false;
+        let ends = self.places_shown[c.0 as usize].is_some() && self.may_give_out_what_it_shows(callee, param) && crate::moved::ends_in_a_place(self.p, self.flows, callee, param);
+        if ends {
+            self.report_place_shown_by_a_call(c, span, callee);
         }
-        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        ends
+    }
+    pub fn report_place_shown_by_a_call(&mut self, c: ClosureId, span: Span, callee: Callee) {
+        let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else { return };
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return };
         let site = if site.is_none() { span } else { site };
         let (owner, name, by) = (self.path_text(l.0, path), self.b.locals[l].name, self.p.defs[def].name);
         let what = match self.p.sig(def).ret {
@@ -562,7 +566,6 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0504", site, format!("{what} would point into `{owner}`, which ends with `{by}`"));
         let d = d.label(self.b.locals[l].span, format!("the closure has a `{name}` of its own"));
         self.report(d.note(format!("`{by}` puts the closure into a place of its own, and `{name}` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `{by}` only call it")));
-        true
     }
     pub fn check_place_shown_by_a_task(&mut self, c: ClosureId, span: Span) {
         let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else { return };
@@ -795,7 +798,7 @@ impl<'a> Checker<'a> {
             Token::Loan { root, site, .. } if self.temps.iter().any(|(e, r)| *r == root && matches!(self.b.exprs[*e].kind, ExprKind::Coerce(Coercion::Behind, x) if self.is_place(x))) => {
                 Diag::error("E0504", span, format!("{what} is a view behind a trait that is made here, and it ends with this function")).label(site, "put behind the trait here").note("a small value is handed over in registers and has no place of its own that a view could lead to: return the value itself behind the trait, or a view of a field that has the type `any ..`")
             }
-            Token::Loan { root, path, site, .. } if self.is_a_copy_of_what_stays(root, site) => {
+            Token::Loan { root, path, site, within, .. } if self.is_a_copy_of_what_stays(root, within) => {
                 let owner = self.path_text(root, path);
                 let d = Diag::error("E0504", span, format!("{what} would point into the `{owner}` that a `move` closure has of its own, and the closure ends here"));
                 d.label(site, "borrowed here").note(view_before_the_closure(&owner)).note("or hand out the value itself, or a copy of the part that is needed")
@@ -962,12 +965,12 @@ impl<'a> Checker<'a> {
             _ => Some("make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it".into()),
         }
     }
-    fn is_a_copy_of_what_stays(&self, root: u32, site: Span) -> bool {
-        self.kept_by(root, site).is_some() && if self.runs.is_empty() { self.kind_of(root) == Some(LocalKind::Param(Mode::Read)) } else { !self.born_in_run(root) }
+    fn is_a_copy_of_what_stays(&self, root: u32, within: u32) -> bool {
+        self.kept_by(root, within).is_some() && if self.runs.is_empty() { self.kind_of(root) == Some(LocalKind::Param(Mode::Read)) } else { !self.born_in_run(root) }
     }
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
-        if let Token::Loan { root, path, site, .. } = self.s.tokens.all[t as usize]
-            && self.is_a_copy_of_what_stays(root, site)
+        if let Token::Loan { root, path, site, within, .. } = self.s.tokens.all[t as usize]
+            && self.is_a_copy_of_what_stays(root, within)
         {
             let (owner, name) = (self.path_text(root, path), self.root_text(l.0));
             let d = Diag::error("E0505", span, format!("this stores a view into the `{owner}` that a `move` closure has of its own in `{name}`, which lives longer than the closure"));

@@ -75,6 +75,22 @@ impl Search<'_, '_> {
     }
 }
 
+pub fn callbacks_given_by(sig: &FnSig, param: usize) -> Vec<u32> {
+    let mut found: Vec<u32> = vec![];
+    let given_by = |ft: &FnTy| params_in(ft.ret).into_iter().chain(ft.fails.iter().flat_map(|t| params_in(*t)));
+    let mut open: Vec<&FnTy> = sig.params.get(param).and_then(|q| flow::callback_type(q.ty, &sig.generics)).into_iter().collect();
+    while let Some(ft) = open.pop() {
+        for t in given_by(ft) {
+            if let (TyKind::Param(i, _), Some(next)) = (t.kind(), flow::callback_type(t, &sig.generics))
+                && !found.contains(&i)
+            {
+                found.push(i);
+                open.push(next);
+            }
+        }
+    }
+    found
+}
 pub fn ways_out(sig: &FnSig, param: usize) -> impl Iterator<Item = Ty> + '_ {
     let filled = sig.params.iter().enumerate().filter(move |(i, q)| *i != param && q.mode == Mode::Mut && flow::callback_type(q.ty, &sig.generics).is_none()).map(|x| x.1.ty);
     let services = sig.needs.iter().filter_map(|s| if let TyKind::Service(_, args) = s.kind() { Some(args) } else { None }).flatten();

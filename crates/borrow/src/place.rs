@@ -132,7 +132,7 @@ impl<'a> Checker<'a> {
         }
         let root = self.temp_root(e, false);
         let site = self.span(b);
-        self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site })
+        self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site, within: self.closure_run() })
     }
     fn constant(&self, e: ExprId) -> Option<u64> {
         if let ExprKind::Int(n) = self.b.exprs[e].kind { u64::try_from(n).ok() } else { None }

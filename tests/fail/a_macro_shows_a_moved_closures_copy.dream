@@ -1,0 +1,11 @@
+macro all(input: Tokens) -> Code { quote { $input[..] } }
+macro shut(input: Tokens) -> Code { quote { called(move |_: usize| lent(|_| $input)) } }
+
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+fn lent<U>(body: fn(usize) -> U) -> U { body(1) }
+fn once<U>(body: once fn() -> U) -> U { body() }
+
+fn by_a_macro(p: [u64; 2]) -> [u64] from p { called(move |_| lent(|_| all! { p })) }
+fn by_a_name(p: [u64; 2]) -> [u64] from p { called(move |_| lent(|_| { let r = all! { p }; r })) }
+fn deeper(p: [u64; 2]) -> [u64] from p { called(move |_| once(|| lent(|_| all! { p }))) }
+fn both_closures(p: [u64; 2]) -> [u64] from p { shut! { p[..] } }

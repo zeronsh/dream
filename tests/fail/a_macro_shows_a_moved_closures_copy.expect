@@ -1,0 +1,44 @@
+error[E0504]: the result would point into the `p` that a `move` closure has of its own, and the closure ends here
+ --> tests/fail/a_macro_shows_a_moved_closures_copy.dream:8:46
+  |
+8 | fn by_a_macro(p: [u64; 2]) -> [u64] from p { called(move |_| lent(|_| all! { p })) }
+  |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                       |
+  |                                                                       borrowed here
+  = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+  = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result would point into the `p` that a `move` closure has of its own, and the closure ends here
+ --> tests/fail/a_macro_shows_a_moved_closures_copy.dream:9:45
+  |
+9 | fn by_a_name(p: [u64; 2]) -> [u64] from p { called(move |_| lent(|_| { let r = all! { p }; r })) }
+  |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                                |
+  |                                                                                borrowed here
+  = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+  = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_macro_shows_a_moved_closures_copy.dream:10:42
+   |
+10 | fn deeper(p: [u64; 2]) -> [u64] from p { called(move |_| once(|| lent(|_| all! { p }))) }
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                                           |
+   |                                                                           borrowed here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_macro_shows_a_moved_closures_copy.dream:11:49
+   |
+11 | fn both_closures(p: [u64; 2]) -> [u64] from p { shut! { p[..] } }
+   |                                                 ^^^^^^^^^^^^^^^
+   |                                                         |
+   |                                                         borrowed here
+   = in the code made by `shut!` (tests/fail/a_macro_shows_a_moved_closures_copy.dream:2:45):
+   |     called(move |_: usize| lent(|_| p[..]))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+4 errors; `dream explain E0504` tells more

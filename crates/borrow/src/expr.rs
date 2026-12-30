@@ -588,7 +588,7 @@ impl<'a> Checker<'a> {
         self.collect(from);
         if scratch && !self.runs_while_compiling() {
             let root = self.temp_root(e, true);
-            let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
+            let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e), within: self.closure_run() });
             return Val { top, ..Val::NONE };
         }
         let region = self.allocate(self.span(e));
@@ -602,7 +602,7 @@ impl<'a> Checker<'a> {
                     self.report(Diag::error("E0502", self.span(e), "this text is not made in a block that ends"));
                     return Val { owned: region, top: region, deep: Set::EMPTY, home: region, beside: Set::EMPTY };
                 };
-                let shown = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
+                let shown = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e), within: self.closure_run() });
                 self.union(region, shown)
             }
             None => region,

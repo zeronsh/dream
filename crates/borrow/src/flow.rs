@@ -2025,7 +2025,7 @@ fn types_of_callback(ft: &FnTy) -> impl Iterator<Item = Ty> {
 }
 fn add_parameter(next: &mut Vec<Ty>, t: Ty, generics: &Generics) {
     match callback_type(t, generics) {
-        Some(ft) => next.extend(types_of_callback(ft)),
+        Some(ft) => next.extend(types_of_callback(ft).map(|t| with_callbacks_in_place(t, generics))),
         None => next.push(with_callbacks_in_place(t, generics)),
     }
 }
@@ -2097,7 +2097,7 @@ fn held_in(behind: &mut Behind<'_>, held: Ty, is_exact: bool) -> Sources {
     let Behind { p, generics, params, callbacks, known } = behind;
     let of_each = known.get_or_insert_with(|| {
         let from = |i: usize| match callbacks[i] {
-            Some(ft) => std::iter::once(ft.ret).chain(ft.fails.iter().copied()).collect(),
+            Some(ft) => std::iter::once(ft.ret).chain(ft.fails.iter().copied()).map(|t| with_callbacks_in_place(t, generics)).collect(),
             None => vec![with_callbacks_in_place(params[i].1, generics)],
         };
         let callbacks_behind = |i: usize| {
@@ -2111,7 +2111,7 @@ fn held_in(behind: &mut Behind<'_>, held: Ty, is_exact: bool) -> Sources {
         if is_exact && *is_known { found.contains(&held) } else { found.iter().any(|t| may_be(*t, held) || may_be(held, *t)) }
     };
     let is_view_of_known_callbacks = |i: usize| matches!(params[i].1.kind(), TyKind::Slice(_) | TyKind::View(_)) && with_callbacks_in_place(params[i].1, generics) != params[i].1;
-    let shown = |i: usize| source(i, OWNED) | source(i, DEEP) | if is_view_of_known_callbacks(i) { 0 } else { source(i, TOP) };
+    let shown = |i: usize| source(i, OWNED) | source(i, DEEP) | if callbacks[i].is_some() || is_view_of_known_callbacks(i) { 0 } else { source(i, TOP) };
     of_each.iter().enumerate().filter(|x| holds(x.1)).fold(0, |a, (i, _)| a | shown(i))
 }
 fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>, bool) {

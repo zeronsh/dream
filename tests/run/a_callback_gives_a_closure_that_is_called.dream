@@ -1,0 +1,94 @@
+use std.alloc.{Arena, Heap}
+
+macro all(input: Tokens) -> Code { quote { $input[..] } }
+macro shut(input: Tokens) -> Code { quote { itself(move || move |_: usize| $input) } }
+
+struct Holds<F> { f: F, n: usize }
+
+fn of_a_struct<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U {
+    let h = g()
+    (h.f)(h.n)
+}
+
+fn itself<U, F: move fn(usize) -> U>(g: once fn() -> F) -> U {
+    let f = g()
+    f(1)
+}
+
+fn lent<U>(body: fn(usize) -> U) -> U { body(1) }
+
+fn view_first(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = all! { p }
+    let a = move |_: usize| q
+    of_a_struct(move || Holds { f: move a, n: 1 })
+}
+
+fn number(p: [u64; 2]) -> u64
+    needs Alloc
+{
+    let q = [p[0], p[1]]
+    let a = move |i: usize| q[i]
+    of_a_struct(move || Holds { f: move a, n: 1 })
+}
+
+fn whole(p: [u64; 2]) -> [u64; 2]
+    needs Alloc
+{
+    let q = [p[1], p[0]]
+    let a = move |_: usize| q
+    itself(move || move a)
+}
+
+fn by_a_macro(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let v = all! { p }
+    shut! { v }
+}
+
+fn by_a_lent_callback(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    let q = p[..]
+    let a = move |_: usize| q
+    itself(|| move a)
+}
+
+fn made_there(p: [u64; 2]) -> [u64] from p
+    needs Alloc
+{
+    itself(|| {
+        let q = p[..]
+        move |_: usize| q
+    })
+}
+
+fn shows_its_list(p: [u64; 2]) -> u64
+    needs Alloc
+{
+    let q: Vec<u64> = [p[1], p[0]]
+    let a = move |_: usize| q[..]
+    let v = itself(move || move a)
+    let noise: Vec<u64> = [1, 1]
+    v[0] * noise[0]
+}
+
+fn only_looks(p: [u64; 2]) -> [u64] from p { lent(|_| lent(|_| all! { p })) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    let v = view_first(p)
+    let w = by_a_macro(p)
+    let l = only_looks(p)
+    let noise = [1u64; 2].to_vec()
+    Out.println("{v[0]} {w[1]} {l[0]} {number(p)} {whole(p)[0]} {noise[0]}")
+    let b = by_a_lent_callback(p)
+    let m = made_there(p)
+    provide Alloc = Arena.new(4096)
+    Out.println("{b[0]} {m[1]} {shows_its_list(p)}")
+}
