@@ -255,8 +255,14 @@ fn metal_goes_on_leaves_and_returns_where_it_happens() {
     assert_eq!(lines[at + 1..][..5], wanted, "{within}");
     let turns: Vec<&str> = tree.split("\n  while (true) {").skip(1).map(|t| t.split_once("\n  }\n").map_or(t, |t| t.0)).collect();
     assert_eq!(turns.iter().map(|t| count(t, "continue;")).collect::<Vec<_>>(), [1, 1], "a turn that is in doubt is done again by a loop of its own:\n{tree}");
-    assert_eq!((count(turns[0], "trouble"), count(turns[1], "trouble")), (1, 3), "only the turn done again tells of a node or a list that is full:\n{tree}");
-    assert!(turns[0].find("trouble") < turns[0].find("= b2["), "what a leaf holds is asked for before the first triangle is read:\n{tree}");
+    assert_eq!((count(turns[0], "trouble"), count(turns[1], "trouble")), (0, 3), "only the turn done again tells of a triangle, a node or a list that is full:\n{tree}");
+    let (before, behind) = turns[0].split_once("= b2[").unwrap_or_else(|| panic!("the first turn reads no triangle:\n{tree}"));
+    let asks = before.lines().map(str::trim).rfind(|l| l.starts_with("if ((")).unwrap_or("");
+    assert!(asks.contains(" < ") && asks.contains(" <= "), "the first and the last triangle of a leaf are asked for before one is read:\n{tree}");
+    let otherwise = behind.split_once("\n      } else {\n").map_or("", |x| x.1).lines().next().unwrap_or("").trim();
+    assert!(otherwise.contains(" | (uint(true) << 5u)") && count(turns[0], "= b2[") == 3, "a leaf that is in doubt is read by the turn done again only:\n{tree}");
+    let one_by_one = turns[1].rsplit_once("while (true) {").unwrap().1;
+    assert!(one_by_one.find("trouble").unwrap() < one_by_one.find("= b2[").unwrap(), "a leaf that is in doubt is asked for each triangle before it is read:\n{tree}");
     assert_eq!((count(gathered, "way0 = 1u;"), count(gathered, "if (way0 == 1u) {")), (1, 1), "a way out below many conditions is told behind them:\n{gathered}");
 }
 
