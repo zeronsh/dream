@@ -1,4 +1,4 @@
-use crate::ctx::{Scene, When, Why};
+use crate::ctx::{ROOT, Scene, When, Why};
 use crate::discharge::{Engine, Failure, Ground};
 use crate::ends::{Doubt, doubt};
 use crate::exec::{Belief, Believed};
@@ -338,6 +338,7 @@ pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, b
             Doubt::MayStop(at) => d.label(at, format!("nothing shows that `{name}` gives a value for all that it takes, so what it ensures is known only after it has run")).note(format!("a claim may use what `{name}` ensures when all checks in it, and in what it calls, are proven")),
         };
     }
+    d = tells_what_is_left_out(o, ground, f.obligation.node, d);
     match folded_in(o, f.part) {
         Some(def) => {
             let name = o.sh.p.defs[def].name;
@@ -345,6 +346,37 @@ pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, b
         }
         None => d,
     }
+}
+fn tells_what_is_left_out(o: &mut Ops, ground: &Ground, node: u32, mut d: Diag) -> Diag {
+    let p = o.sh.p;
+    let nodes = &ground.tree.nodes;
+    let mut before = std::iter::successors(Some(node), |n| (*n != ROOT).then(|| nodes[*n as usize].prev)).collect::<Vec<_>>();
+    before.sort_unstable();
+    let mut told: Vec<DefId> = vec![];
+    for x in std::mem::take(&mut o.left_out) {
+        if before.binary_search(&x.node).is_ok() && !told.contains(&x.def) && o.sh.contracts(x.def, x.targs).iter().any(|s| !s.body.ensures.is_empty()) {
+            told.push(x.def);
+            let name = p.defs[x.def].name;
+            d = d.label(x.at, format!("what `{name}` ensures is not known here"));
+            if let Some((t, total)) = o.who_breaks_the_laws(x.def, x.targs) {
+                let (of, sign) = if total { ("Ord", "<") } else { ("Eq", "==") };
+                let why = if holds_a_float(p, t, &mut FxHashSet::default()) { "holds a float, and `nan` is not equal to itself" } else { "compares in a way of its own, which nothing shows to agree with itself" };
+                let by = if crate::any_order::is_told_of(o.sh, x.def) { format!("the proof of `{name}` relies on laws of `{sign}`") } else { format!("`{name}` is only proven for types that keep the laws of `{sign}`") };
+                d = d.note(format!("{by}, and `{}` breaks them: it {why}; what does not compare can go into a function without `{of}`, whose `ensures` is known for every type", p.ty_str(t)));
+            }
+        }
+    }
+    d
+}
+fn holds_a_float(p: &Program, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+    seen.insert(t)
+        && match t.kind() {
+            TyKind::Float(_) => true,
+            TyKind::Slice(x) | TyKind::Array(x, _) | TyKind::View(x) | TyKind::MutRef(x) => holds_a_float(p, x, seen),
+            TyKind::Tuple(ts) => ts.iter().any(|x| holds_a_float(p, *x, seen)),
+            TyKind::Adt(d, args) => args.iter().any(|x| holds_a_float(p, *x, seen)) || p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds_a_float(p, f.ty.subst(args), seen))),
+            _ => false,
+        }
 }
 fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
     let p = o.sh.p;

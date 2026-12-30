@@ -448,7 +448,7 @@ fn view(sh: &Shared, def: DefId, from: View, is_claimed: impl Fn() -> bool) -> V
         _ if from == View::Deep || sh.p.defs[def].kind == DefKind::Law => View::Deep,
         Some(s) if s.flavor == FnFlavor::Ghost => View::Deep,
         Some(_) => match sh.info(def) {
-            _ if crate::ends::has_a_word(sh, def) && is_claimed() => View::Deep,
+            _ if crate::any_order::is_told_of(sh, def) || crate::ends::has_a_word(sh, def) && is_claimed() => View::Deep,
             FnInfo { inline: false, .. } => View::Contract,
             FnInfo { recursive: true, .. } => View::Deep,
             _ if crate::ends::leads_to_a_word(sh, def) && is_claimed() => View::Spoken,

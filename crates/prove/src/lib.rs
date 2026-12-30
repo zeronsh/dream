@@ -1,3 +1,4 @@
+mod any_order;
 pub mod audit;
 mod ctx;
 mod discharge;
@@ -341,15 +342,39 @@ impl<'p> Prover<'p> {
     }
     fn needs_laws(&mut self, def: DefId, body: &'p Body) -> bool {
         let sh = self.ops.sh;
-        let bounds = bounds_of(sh.p, def);
-        let open = promising_params(sh.p, &bounds);
-        if open.is_empty() {
+        let matters = |o: &Obligation| match o.why {
+            Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
+            Why::Assert(e) => !report::checkable(sh, body, e),
+            _ => false,
+        };
+        !promising_params(sh.p, &bounds_of(sh.p, def)).is_empty() && !self.holds_in_any_order(def, body, false, matters).0
+    }
+    fn keeps_its_promise_in_any_order(&mut self, def: DefId) -> bool {
+        let sh = self.ops.sh;
+        let Some(body) = sh.p.body(def) else { return false };
+        if !acting(sh, def, body).is_empty() || !relying(sh, def, body).is_empty() || sh.p.is_trusted(def) && uses_pointers(body) {
             return false;
         }
-        let raw = self.ops.raw;
+        let matters = |o: &Obligation| match o.why {
+            Why::Assert(e) => !report::checkable(sh, body, e),
+            _ => o.why.is_contract(),
+        };
+        self.engine.guesses = Guesses::All;
+        let (mut holds, mut assumes) = self.holds_in_any_order(def, body, true, matters);
+        if self.gives_up_folding(!holds) {
+            self.ops.folded.is_off = true;
+            (holds, assumes) = self.holds_in_any_order(def, body, true, matters);
+        }
+        holds && !assumes
+    }
+    fn holds_in_any_order(&mut self, def: DefId, body: &'p Body, with_its_promise: bool, matters: impl Fn(&Obligation) -> bool) -> (bool, bool) {
+        let sh = self.ops.sh;
+        let bounds = bounds_of(sh.p, def);
+        let (raw, open) = (self.ops.raw, promising_params(sh.p, &bounds));
         self.ops.reset(bounds, raw);
         self.ops.home = Some(sh.p.module_of(def));
         self.ops.lawless = open;
+        self.ops.lawless_of = with_its_promise.then_some(def);
         self.engine.reset();
         let mut frame = Frame::new(def, body, &[]);
         if raw {
@@ -357,22 +382,17 @@ impl<'p> Prover<'p> {
             frame.by_index_alone = visit::known_by_index_alone(body);
         }
         let mut x = Exec::new(&mut self.ops, frame);
-        x.run();
-        let Exec { tree, mut loops, obligations, expected, .. } = x;
+        if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) { x.ghost() } else { x.run() }
+        let Exec { tree, mut loops, obligations, expected, assumptions, .. } = x;
         if self.ops.partly_lawless {
-            return true;
+            return (false, false);
         }
-        let matters = |o: &Obligation| match o.why {
-            Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
-            Why::Assert(e) => !report::checkable(sh, body, e),
-            _ => false,
-        };
         self.engine.until_one_fails = Some(obligations.iter().map(matters).collect());
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
         if self.engine.certify {
             self.decide(def, &mut Proof::default());
         }
-        self.ops.partly_lawless || !failures.is_empty()
+        (!self.ops.partly_lawless && failures.is_empty(), !assumptions.is_empty())
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {

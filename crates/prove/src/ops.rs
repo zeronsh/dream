@@ -6,6 +6,13 @@ use dream_sema::resolve;
 use dream_thir::*;
 use std::sync::Arc;
 
+#[derive(Clone, Copy)]
+pub struct LeftOut {
+    pub node: u32,
+    pub at: Span,
+    pub def: DefId,
+    pub targs: Tys,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
     Fn(DefId, Tys),
@@ -134,6 +141,8 @@ pub struct Ops<'p> {
     pub raw: bool,
     pub lawless: Vec<u32>,
     pub partly_lawless: bool,
+    pub lawless_of: Option<DefId>,
+    pub left_out: Vec<LeftOut>,
     pub proving: Option<DefId>,
     pub in_body: bool,
     pub ghost_calls: bool,
@@ -195,7 +204,7 @@ impl<'p> Ops<'p> {
             depth: 0,
             in_math: false,
             layered: false,
-            raw: false, lawless: vec![], partly_lawless: false,
+            raw: false, lawless: vec![], partly_lawless: false, lawless_of: None, left_out: vec![],
             proving: None,
             in_body: false,
             ghost_calls: false,
@@ -236,6 +245,8 @@ impl<'p> Ops<'p> {
         self.raw = raw;
         self.lawless.clear();
         self.partly_lawless = false;
+        self.lawless_of = None;
+        self.left_out.clear();
         self.proving = None;
         self.about = None;
         self.family = Arc::default();
@@ -974,6 +985,22 @@ impl<'p> Ops<'p> {
     pub fn orders_are_kept(&mut self, bounds: &[Bound], targs: Tys) -> bool {
         self.orders_given(bounds, targs).is_some_and(|all| all.into_iter().all(|(t, total)| self.order(t, total).is_some()))
     }
+    pub fn is_told(&mut self, def: DefId, targs: Tys) -> bool {
+        let Some(sig) = self.sh.p.fns.get(&def) else { return true };
+        if self.orders_are_kept(&sig.generics.bounds, targs) {
+            return true;
+        }
+        let is_itself = self.lawless_of == Some(def) && sig.flavor == FnFlavor::Normal;
+        self.others_keep_theirs(&sig.generics.bounds, targs) && self.compares_steadily_with(def, targs) && (is_itself || crate::any_order::holds(self.sh, def))
+    }
+    fn others_keep_theirs(&mut self, bounds: &[Bound], targs: Tys) -> bool {
+        let ids = &self.sh.ids;
+        bounds.iter().filter(|b| ![ids.ord, ids.eq].contains(&b.trait_.def) && self.sh.p.promises_something(b.trait_.def)).all(|b| self.orders_are_kept(std::slice::from_ref(b), targs))
+    }
+    pub fn who_breaks_the_laws(&mut self, def: DefId, targs: Tys) -> Option<(Ty, bool)> {
+        let all = self.orders_given(&self.sh.p.fns.get(&def)?.generics.bounds, targs)?;
+        all.into_iter().find(|(t, total)| self.order(*t, *total).is_none())
+    }
     pub fn order_key(&mut self, t: Ty) -> Option<u64> {
         let t = self.bare(t);
         let exact = self.order(t, true).or_else(|| self.order(t, false))?;
@@ -1498,7 +1525,7 @@ impl<'p> Ops<'p> {
         };
         let p = self.sh.p;
         let ends = |d: &DefId| !self.sh.info(*d).recursive || crate::law::terminates(self.sh, *d);
-        fine && self.watch.is_none() && runs.iter().all(ends) && p.fns.get(&def).is_none_or(|s| self.orders_are_kept(&s.generics.bounds, targs))
+        fine && self.watch.is_none() && runs.iter().all(ends) && self.is_told(def, targs)
     }
     fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
         let mut all = vec![];

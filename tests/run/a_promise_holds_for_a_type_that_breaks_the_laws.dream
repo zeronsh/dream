@@ -1,0 +1,140 @@
+struct Row { x: f32 = 0.0 }
+
+impl Eq for Row {
+    fn eq(self, other: Row) -> bool { self.x == other.x }
+}
+
+struct Near { x: i32 }
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.x <= other.x && other.x <= self.x + 1 }
+}
+
+impl Ord for Near {
+    fn cmp(self, other: Near) -> Ordering { if self.x <= other.x { Less } else { Greater } }
+}
+
+struct Named<T> { x: T, n: u32 }
+
+impl<T: Eq> Eq for Named<T> {
+    fn eq(self, other: Named<T>) -> bool { self.x == other.x && self.n == other.n }
+}
+
+struct Both {
+    rows: Vec<Row> = []
+    at: Vec<u32> = []
+
+    invariant forall i in 0..at.len: (at[i] as usize) < rows.len
+}
+
+struct Any<T> {
+    rows: Vec<T>
+    last: usize
+
+    invariant last <= rows.len
+}
+
+fn add<T: Eq>(mut rows: Vec<T>, move value: T) -> usize
+    needs Alloc
+    ensures rows.len >= old(rows).len && result < rows.len
+{
+    rows.push(move value)
+    rows.len - 1
+}
+
+fn needed(b: bool)
+    requires b
+{}
+
+@noinline
+fn place<T: Eq>(rows: [T], x: T) -> usize
+    ensures result <= rows.len
+{
+    for i in 0..rows.len {
+        if rows[i] == x { return i }
+    }
+    rows.len
+}
+
+@noinline
+fn place_of_both<T: Eq>(rows: [T], x: T) -> usize
+    ensures result <= rows.len
+{
+    place(rows, x)
+}
+
+@noinline
+fn from_behind<T: Eq>(rows: [T], x: T, n: usize) -> usize
+    requires n <= rows.len
+    ensures result <= n
+{
+    if n == 0 { return 0 }
+    if rows[n - 1] == x { n } else { from_behind(rows, x, n - 1) }
+}
+
+@noinline
+fn least<T: Ord>(rows: [T]) -> usize
+    requires rows.len > 0
+    ensures result < rows.len
+{
+    var at = 0usize
+    for i in 0..rows.len
+        invariant at < rows.len
+    {
+        if rows[i] < rows[at] { at = i }
+    }
+    at
+}
+
+ghost fn is_one_of<T: Eq>(rows: [T], x: T) -> bool { exists i in 0..rows.len: rows[i] == x }
+
+ghost fn one_more<T: Eq>(rows: [T], x: T)
+    requires rows.len > 0 && rows[0] == x
+    ensures is_one_of(rows, x)
+{
+    assert rows[0] == x
+}
+
+impl Both {
+    fn more(mut self, move value: Row) -> usize
+        needs Alloc
+    {
+        let n = add(mut self.rows, move value)
+        self.at.push(n as u32 & 0)
+        n
+    }
+}
+
+@noinline
+fn grown<T: Eq>(mut all: Any<T>, move x: T)
+    needs Alloc
+{
+    all.last = add(mut all.rows, move x)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var b = Both {}
+    let first = b.more(Row { x: 1.0 })
+    let second = b.more(Row { x: f32.NAN })
+    let (p, q) = (place(b.rows, Row { x: 1.0 }), place_of_both(b.rows, Row { x: f32.NAN }))
+    needed(p <= b.rows.len && q <= b.rows.len)
+    let r = from_behind(b.rows, Row { x: 1.0 }, b.rows.len)
+    needed(r <= b.rows.len)
+    let named = [Named { x: Row { x: 2.0 }, n: 1 }, Named { x: Row { x: f32.NAN }, n: 2 }]
+    let s = place_of_both(named, named[1])
+    needed(s <= 2)
+    let near = [Near { x: 3 }, Near { x: 1 }, Near { x: 2 }]
+    let t = least(near)
+    needed(t < 3)
+    var all = Any { rows: [Row { x: 0.0 }], last: 0 }
+    grown(mut all, Row { x: f32.NAN })
+    if named[0] == named[1] || near[0] == near[2] {
+        Out.println("equal")
+    } else if near[1] == near[2] {
+        assert is_one_of(near[1..], near[2]) by one_more(near[1..], near[2])
+        Out.println("near")
+    }
+    Out.println("{first} {second} {p} {q} {r} {s} {t} {all.last}")
+}
