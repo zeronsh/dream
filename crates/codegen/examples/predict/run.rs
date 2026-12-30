@@ -1,5 +1,6 @@
-#[path = "../tests/common/mod.rs"]
+#[path = "../../tests/common/mod.rs"]
 mod common;
+#[path = "../measure/mod.rs"]
 mod measure;
 
 use dream_codegen::{Ctx, estimate_loops};
@@ -23,7 +24,7 @@ fn iterations(name: &str) -> i64 {
     if name.starts_with("vec_") { VECTOR_ITERATIONS } else { SCALAR_ITERATIONS }
 }
 
-fn main() {
+pub fn main() {
     let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("native".into())).expect("DREAM_CPU names a known CPU");
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/kernels/loops.ir");
     let m = parse_module(&std::fs::read_to_string(source).unwrap()).unwrap();

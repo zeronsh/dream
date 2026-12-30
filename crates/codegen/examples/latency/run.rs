@@ -1,6 +1,7 @@
-#[cfg_attr(target_arch = "aarch64", path = "measure/a64.rs")]
-#[cfg_attr(target_arch = "x86_64", path = "measure/x64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "../measure/a64.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "../measure/x64.rs")]
 mod instructions;
+#[path = "../measure/mod.rs"]
 mod measure;
 
 use dream_cpu::{Cpu, Kind, Pressure, Width};
@@ -17,7 +18,7 @@ struct Timing {
     chains: usize,
 }
 
-fn main() {
+pub fn main() {
     let cpu = Cpu::native().expect("this machine cannot run the generated code");
     println!("{:25} {:>5} {:>9} {:>9} {:>9} {:>9}", cpu.name, "width", "latency", "measured", "1/rate", "measured");
     let timings = instructions::timings(&mut Cycles::open());

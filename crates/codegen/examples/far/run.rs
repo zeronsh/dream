@@ -1,4 +1,4 @@
-#[path = "../tests/common/mod.rs"]
+#[path = "../../tests/common/mod.rs"]
 mod common;
 
 use common::run_code;
@@ -353,7 +353,7 @@ fn check_texts(files: &[String], count: usize, optimized: bool) {
     println!("{} programs, {} runs, {} undefined, {} failures", all(|s| s.programs), all(|s| s.runs), all(|s| s.undefined), all(|s| s.failures));
 }
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap());
     let action = args.first().map(|s| s.as_str());

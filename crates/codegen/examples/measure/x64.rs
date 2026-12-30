@@ -1,5 +1,5 @@
-use crate::measure::{Cycles, executable};
-use crate::{COPIES, ROUNDS, Timing};
+use super::measure::{Cycles, executable};
+use super::{COPIES, ROUNDS, Timing};
 use dream_cpu::{Kind, Width};
 use dream_x64::Reg;
 use dream_x64::asm::{Alu, Asm, Bls, Cond, L, Mem, Shift, Sz, VShift, vop};

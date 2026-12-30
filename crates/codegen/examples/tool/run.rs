@@ -1,4 +1,4 @@
-#[path = "../tests/common/mod.rs"]
+#[path = "../../tests/common/mod.rs"]
 mod common;
 
 use dream_cpu::Cpu;
@@ -72,7 +72,7 @@ fn options() -> dream_opt::Opts<'static> {
     dream_opt::Opts { cpu: chosen(), ..dream_opt::Opts::from_env() }
 }
 
-fn main() {
+pub fn main() {
     let cpu = chosen();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap());

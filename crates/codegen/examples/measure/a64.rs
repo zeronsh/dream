@@ -1,5 +1,5 @@
-use crate::measure::Cycles;
-use crate::{COPIES, ROUNDS, Timing};
+use super::measure::Cycles;
+use super::{COPIES, ROUNDS, Timing};
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, Reg};
 use dream_cpu::{Kind, Width as Bytes};

@@ -1,4 +1,4 @@
-#[path = "../tests/common/mod.rs"]
+#[path = "../../tests/common/mod.rs"]
 mod common;
 
 use dream_cpu::Cpu;
@@ -151,7 +151,7 @@ fn fastest(run: &Run, functions: &[usize], budget: Duration) -> Vec<f64> {
     best
 }
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("native".into())).expect("DREAM_CPU names a known CPU");
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/kernels");
