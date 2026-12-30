@@ -65,8 +65,6 @@ fn all_followed(target: Target, count: u64) {
     let told = followed(target, (first..first + setting("FUZZ_COUNT").unwrap_or(count)).collect());
     assert!(told.not.values().map(|ids| ids.len()).sum::<usize>() * 100 <= told.followed, "not followed: {:?}", told.not);
 }
-const HALF: &str = "but its upper half is not its sign";
-const LIMIT: &str = "\na known limit of this check: that a remainder by a fixed number is small is not seen where it is computed as x - (x * m >> s) * d, so `x % 57` in 64 bits that is used as 32 bits is called wrong and is right (seed 7561750 for RISC-V); look for that first";
 fn followed(target: Target, seeds: Vec<u64>) -> Told {
     let cpus: Vec<&Cpu> = Cpu::all(target.arch).collect();
     let all = Mutex::new((Told::default(), vec![]));
@@ -89,14 +87,14 @@ fn followed(target: Target, seeds: Vec<u64>) -> Told {
     wrong.sort();
     let not: Vec<(&String, usize)> = told.not.iter().map(|(why, ids)| (why, ids.len())).collect();
     println!("{} followed, not: {not:?}", told.followed);
-    let limit = if wrong.iter().any(|w| w.ends_with(HALF)) { LIMIT } else { "" };
+    let limit = wrong.iter().map(|w| dream_follow::known_limit(w)).max().unwrap_or("");
     assert!(wrong.is_empty(), "{} functions are wrong\n{}{limit}", wrong.len(), wrong.iter().take(setting("SHOW").unwrap_or(20) as usize).cloned().collect::<Vec<_>>().join("\n"));
     told
 }
 
 #[test]
 fn right_programs_for_riscv_that_once_were_called_wrong() {
-    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7613016, 7620888]);
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7611589, 7613016, 7620888]);
 }
 #[test]
 fn right_programs_for_arm_that_once_were_called_wrong() {

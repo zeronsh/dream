@@ -616,7 +616,7 @@ fn wide(d: &Decoded) -> Vec<Wide> {
                 out.push(Wide::Make { to: RAX, how: How::Whole, a: rax, b: x, bits: 8, after: After::Zeroes });
             } else {
                 out.push(Wide::Make { to: RAX, how: How::Times, a: rax, b: x, bits, after: after(RAX, bits) });
-                out.push(Wide::Make { to: RDX, how: How::Whole, a: rax, b: x, bits, after: after(RDX, bits) });
+                out.push(Wide::Make { to: RDX, how: if d.op == Op::Unary(Un1::Mul) { How::High } else { How::Whole }, a: rax, b: x, bits, after: after(RDX, bits) });
             }
             flags(&mut out, How::Whole, rax, x, bits);
         }
@@ -625,6 +625,11 @@ fn wide(d: &Decoded) -> Vec<Wide> {
             ask(&mut out, In::reg(RAX), if bits == 8 { 16 } else { bits }, "divides");
             if bits != 8 {
                 ask(&mut out, In::reg(RDX), bits, "divides");
+                let signed = d.op == Op::Unary(Un1::Idiv);
+                out.push(Wide::Make { to: RDX, how: How::Rest { signed, by_zero_ends: true }, a: In { of: Of::Unknown, ..none }, b: x, bits, after: after(RDX, bits) });
+                if !signed {
+                    out.push(Wide::Make { to: RAX, how: How::Share { of_a_pair: true }, a: In::reg(RAX), b: In::reg(RDX), bits, after: after(RAX, bits) });
+                }
             }
         }
         Op::Inc | Op::Dec => {
@@ -903,15 +908,7 @@ impl Arch for X64 {
         };
         let mut wide = wide(&d);
         if let Op::Vec(o) = d.op {
-            let before = wide.len();
             of_bytes(&d, o, code, relocs, &mut wide);
-            if let Some(&Wide::Make { to: now, .. }) = wide.get(before) {
-                let mut k = 0;
-                wide.retain(|w| {
-                    k += 1;
-                    k > before || !matches!(w, Wide::Make { to, how: How::Any, .. } if *to == now)
-                });
-            }
         }
         Ok(Act { at, len: d.len, does, wide, goes })
     }

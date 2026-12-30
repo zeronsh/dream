@@ -432,7 +432,12 @@ fn wide(d: &Decoded) -> Vec<Wide> {
         "adc" | "adcs" | "sbc" | "sbcs" => make(How::Minus, of(1).unwrap(), of(2).unwrap()),
         "sdiv" | "udiv" | "smulh" | "umulh" | "lsrv" | "asrv" | "rorv" => {
             let (x, y) = (of(1).unwrap(), of(2).unwrap());
-            make(if d.name.ends_with("rv") { How::ByAnother { shrinks: d.name != "rorv" } } else { How::Whole }, x, y);
+            let how = match d.name {
+                "umulh" => How::High,
+                "sdiv" | "udiv" | "smulh" => How::Whole,
+                n => How::ByAnother { shrinks: n != "rorv" },
+            };
+            make(how, x, y);
         }
         "lslv" => make(How::ByLeft, of(1).unwrap(), of(2).unwrap()),
         "madd" | "msub" | "smaddl" | "umaddl" | "smsubl" | "umsubl" => {

@@ -1006,14 +1006,15 @@ impl<'a, A: Arch> One<'a, A> {
             });
             k += GRANULE;
         }
+        let goes_on_after_a_slot = b == CALLERS && bytes == 16 && self.is_in_a_slot(at - 16);
         if let Some(n) = all.iter().find(|h| matches!(h, Nothing(_))) {
-            let goes_on_after_a_slot = b == CALLERS && bytes == 16 && self.is_in_a_slot(at - 16);
             return if goes_on_after_a_slot { Something } else { *n };
         }
         match all[0] {
             h if at == first && bytes == 8 => h,
             Caller(r) if at == first && A::is_vector(r) && bytes >= A::KEPT_OF_A_VECTOR && all[1..].iter().take(1).all(|h| *h == RestOfCaller(r)) => if bytes >= A::WHOLE_VECTOR { Caller(r) } else { HalfOfCaller(r) },
             h @ (Caller(_) | HalfOfCaller(_)) if at == first && bytes >= 8 => h,
+            _ if goes_on_after_a_slot => Something,
             _ => {
                 all.iter().filter_map(|h| h.of_caller()).max_by_key(|r| !self.is_given(*r)).map_or(Something, RestOfCaller)
             }

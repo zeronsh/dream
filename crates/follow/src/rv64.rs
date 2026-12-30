@@ -287,6 +287,11 @@ fn wide(w: u32, name: &str, args: &str) -> Vec<Wide> {
         "xnor" => make(How::Xor, x, not(y), 64),
         "mul" => make(How::Times, x, y, 64),
         "mulw" => make(How::Times, x, y, 32),
+        "mulhu" => make(How::High, x, y, 64),
+        "rem" | "remu" => make(How::Rest { signed: name == "rem", by_zero_ends: false }, x, y, 64),
+        "remw" | "remuw" => make(How::Rest { signed: name == "remw", by_zero_ends: false }, x, y, 32),
+        "divu" => make(How::Share { of_a_pair: false }, x, y, 64),
+        "divuw" => make(How::Share { of_a_pair: false }, x, y, 32),
         "sll" => make(How::ByLeft, x, y, 64),
         "sllw" => make(How::ByLeft, x, y, 32),
         "srl" | "sra" => make(How::ByAnother { shrinks: true }, x, y, 64),
@@ -361,9 +366,14 @@ fn pair(code: &Code, relocs: &Relocs, at: u32) -> Result<Option<Act>, String> {
                 "lbu" => Some((8, After::Zeroes)),
                 "lhu" => Some((16, After::Zeroes)),
                 "lwu" => Some((32, After::Zeroes)),
+                "ld" => Some((64, After::Zeroes)),
                 _ => None,
             };
-            wide.extend(loaded.map(|(bits, after)| Wide::Make { to: d, how: How::Any, a: In::number(0), b: In::number(0), bits, after }));
+            wide.extend(loaded.map(|(bits, after)| {
+                let known = if let RelocTarget::Rodata(o) = r.target { relocs.constant(code, o as i64 + r.addend, bits as usize / 8) } else { None };
+                let (how, a) = known.map_or((How::Any, In::number(0)), |all| (How::Is, In::number(all.iter().rev().fold(0, |n, b| n << 8 | *b as u64))));
+                Wide::Make { to: d, how, a, b: In::number(0), bits, after }
+            }));
         }
         "D,o" => out.set(F + d),
         "t,q" => out.read(third(next)),

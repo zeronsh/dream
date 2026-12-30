@@ -149,6 +149,9 @@ impl Bits {
     fn by_groups(self, go: impl Fn(u64) -> u64) -> Bits {
         Bits { said: go(self.said), zero: go(self.zero), one: go(self.one), same: 63 }.settled()
     }
+    fn zero_above(self) -> u64 {
+        !mask(64 - self.zero.leading_ones())
+    }
     fn whole(self, bits: u32) -> Bits {
         if self.said & mask(bits) == mask(bits) { Bits::ALL } else { Bits::NONE }
     }
@@ -239,6 +242,9 @@ pub enum How {
     Truth,
     AndForFlags,
     Whole,
+    High,
+    Rest { signed: bool, by_zero_ends: bool },
+    Share { of_a_pair: bool },
     ByLeft,
     ByAnother { shrinks: bool },
     Field { at: u32, bits: u32, signed: bool, by: u32 },
@@ -367,6 +373,22 @@ pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) ->
             if signed { x.sign(bits) } else { x.cut(bits) }.left(by)
         }
         How::Whole => if x.whole(bits) == Bits::ALL { y.whole(bits) } else { Bits::NONE },
+        How::High => {
+            let known = x.cut(bits).zero.leading_ones() + y.cut(bits).zero.leading_ones();
+            Bits { zero: !mask(64 - (known + bits).saturating_sub(64).min(64)), ..x.whole(bits).with(y.whole(bits)) }.settled()
+        }
+        How::Rest { signed: true, by_zero_ends } => {
+            let (whole, y) = (x.whole(bits).with(y.whole(bits)), y.sign(bits));
+            Bits { same: x.sign(bits).same.min(if by_zero_ends || y.one != 0 { y.same } else { 63 }), ..whole }
+        }
+        How::Rest { by_zero_ends, .. } => {
+            let (whole, x, y) = (x.whole(bits).with(y.whole(bits)), x.cut(bits), y.cut(bits));
+            Bits { zero: x.zero_above() | if by_zero_ends || y.one != 0 { y.zero_above() } else { 0 }, ..whole }.settled()
+        }
+        How::Share { of_a_pair } => {
+            let is_no_more = if of_a_pair { y.cut(bits).zero == !0 } else { y.cut(bits).one != 0 };
+            Bits { zero: if is_no_more { x.cut(bits).zero_above() } else { 0 }, ..x.whole(bits).with(y.whole(bits)) }.settled()
+        }
         How::ByLeft => if amount(y, bits) { Bits { said: run(x.said), zero: mask(x.zero.trailing_ones()), one: 0, same: 63 }.settled() } else { Bits::NONE },
         How::Top => x.from_the_top(bits),
         How::Bottom => x.from_the_bottom(bits),
@@ -400,6 +422,43 @@ pub fn made(how: How, a: In, b: In, bits: u32, after: After, all: impl Fn(Of) ->
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_known_of_a_high_product_a_quotient_and_a_remainder_holds_for_every_number() {
+        let some = |k: u64| Bits { zero: k >> 4 & !(k & 15) & 15 | !15, one: k & 15 & !(k >> 4), ..Bits::ALL };
+        let is_one_of = |n: u64, b: Bits| n & b.zero == 0 && !n & b.one == 0;
+        let wide = |n: u64| (n as i64) << 60 >> 60;
+        let rest = |x: u64, y: u64| if y == 0 { x } else { x % y };
+        let signed_rest = |x: u64, y: u64| if y == 0 { x } else { wide(x).wrapping_rem(wide(y)) as u64 & 15 };
+        type Computes<'a> = &'a dyn Fn(u64, u64) -> u64;
+        let all: [(How, bool, Computes); 6] = [
+            (How::High, false, &|x, y| x * y >> 4),
+            (How::Share { of_a_pair: false }, false, &|x, y| x.checked_div(y).unwrap_or(15)),
+            (How::Rest { signed: false, by_zero_ends: false }, false, &rest),
+            (How::Rest { signed: false, by_zero_ends: true }, true, &rest),
+            (How::Rest { signed: true, by_zero_ends: false }, false, &signed_rest),
+            (How::Rest { signed: true, by_zero_ends: true }, true, &signed_rest),
+        ];
+        for (how, by_zero_ends, computes) in all {
+            let mut said = 0;
+            for (a, b) in (0..256).flat_map(|a| (0..256).map(move |b| (a, b))) {
+                let of = |of: Of| if of == Of::Reg(0) { some(a) } else { some(b) };
+                for after in [After::Zeroes, After::Signs] {
+                    let r = made(how, In::reg(0), In::reg(1), 4, after, of);
+                    said += (r.zero & 15 != 0 || r.same < 3) as u32;
+                    for (x, y) in (0..16).filter(|x| is_one_of(*x, some(a))).flat_map(|x| (0..16).filter(|y| is_one_of(*y, some(b))).map(move |y| (x, y))) {
+                        if y == 0 && by_zero_ends {
+                            continue;
+                        }
+                        let n = computes(x, y);
+                        let n = if after == After::Signs { wide(n) as u64 } else { n };
+                        assert!(is_one_of(n, r), "{how:?} of {x} and {y} is {n:#x}, and {r:?} is said");
+                        assert!((n as i64) << (63 - r.same) >> (63 - r.same) == n as i64, "{how:?} of {x} and {y} is {n:#x}, and {r:?} is said");
+                    }
+                }
+            }
+            assert!(said > 10_000, "{how:?} {said}");
+        }
+    }
     #[test]
     fn what_is_known_of_a_comparison_holds_for_every_number_it_is_known_of() {
         let some = |k: u64| Bits { zero: k >> 4 & !(k & 15) & 15 | !15, one: k & 15 & !(k >> 4), ..Bits::ALL };
