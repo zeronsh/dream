@@ -1434,11 +1434,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) if self.frames[self.fr].info.rests.contains(l.0 as usize) => self.marked(Mark::LetsGo, |s| s.drop_rest(l)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
-                s.beside_its_alloc(l, |s| {
-                    s.if_alive(l, |s| {
-                        let b = s.bind_of(l);
-                        if (s.frees_all() && !s.may_hold_what_is_of_others(l) || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
-                    })
+                s.while_it_ends(l, |s| {
+                    s.beside_its_alloc(l, |s| {
+                        s.if_alive(l, |s| {
+                            let b = s.bind_of(l);
+                            if (s.frees_all() && !s.may_hold_what_is_of_others(l) || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                        })
+                    });
                 });
             }),
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
@@ -1517,9 +1519,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !dying.is_empty() {
             return dying;
         }
-        let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return vec![] };
+        let b = self.body();
+        let PatKind::Bind { local, .. } = b.pats[pat].kind else { return vec![] };
+        if !b.closures.is_empty() && self.ends_what_a_closure_took(local) {
+            return vec![local];
+        }
         let info = &self.frames[self.fr].info;
-        let is_released = info.released.contains(local.0 as usize);
+        let is_released = info.released.contains(local.0 as usize) && !self.cx.roles.manages.contains(&self.frames[self.fr].def);
         if is_released && !self.ends_early(local) {
             self.note_owned_text(init);
         } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && (self.gives_back() || !self.may_hold_what_is_of_others(local) || self.is_written_here(init)) {

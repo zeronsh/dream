@@ -74,6 +74,18 @@ fn a_list_collected_below_a_shared_arena_lies_where_the_one_it_came_from_lay() {
 }
 
 #[test]
+fn what_a_closure_took_below_a_shared_arena_goes_back_at_the_end_of_a_turn() {
+    let forms = [("counted", "1259614000"), ("shown", "629807000"), ("called", "629807000"), ("numbers", "22010000"), ("a_struct", "651797000"), ("two", "651797000"), ("on_a_way", "315096000"), ("stays", "3339140")];
+    for mode in ["--debug", "--release"] {
+        let program = built("taken_below_a_shared_arena", mode);
+        par_for(forms.len(), 1, |i| {
+            let ran = ran_in(32 << 20, &program, &[forms[i].0]);
+            assert!(ran.status.success() && ran.stdout == format!("{}\n", forms[i].1).as_bytes(), "{mode} {}: {} {}{}", forms[i].0, ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        });
+    }
+}
+
+#[test]
 fn an_error_that_is_caught_and_a_list_that_is_replaced_go_back() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dies_in_a_call.dream")).unwrap();
     let main = "    needs Out, Alloc\n{\n    let turns";

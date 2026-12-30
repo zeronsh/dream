@@ -1,0 +1,105 @@
+use std.alloc.SharedArena
+
+struct Page { title: String, sizes: Vec<usize> }
+
+@noinline
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "x".repeat(3000 + i * 7919 % 57000)
+}
+
+@noinline
+fn sizes(i: usize) -> Vec<usize>
+    needs Alloc
+{
+    (0..600 + i % 1000).collect()
+}
+
+fn handed(move f: fn() -> usize) -> usize { f() }
+
+@noinline
+fn turn(i: usize, form: str) -> usize
+    needs Alloc
+{
+    match form {
+        "counted" => {
+            let t = text(i)
+            let f = move || t.len
+            f() + f()
+        }
+        "shown" => {
+            let t = text(i)
+            let f = move || t[..]
+            f().len
+        }
+        "called" => {
+            let t = text(i)
+            (move || t.len)()
+        }
+        "numbers" => {
+            let l = sizes(i)
+            let f = move || l[1] + l.len
+            f()
+        }
+        "a_struct" => {
+            let page = Page { title: text(i), sizes: sizes(i) }
+            let f = move || page.title.len + page.sizes.len
+            f()
+        }
+        "two" => {
+            let t = text(i)
+            let l = sizes(i)
+            let f = move || t.len + l.len
+            f()
+        }
+        "on_a_way" => {
+            let t = text(i)
+            let f = move || t.len
+            if i % 2 == 0 { return 7 }
+            f()
+        }
+        _ => panic("no such form")
+    }
+}
+
+@noinline
+fn kept(i: usize) -> (move fn() -> usize)
+    needs Alloc
+{
+    let t = text(i)
+    let f = move || t.len
+    move f
+}
+
+@noinline
+fn beside(outer: str, i: usize) -> usize
+    needs Alloc
+{
+    let words: Vec<String> = [text(i), text(i + 1)]
+    let f = move || words[1].len + outer.len
+    let g = move || outer.len
+    f() + handed(move g)
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    if args[1] == "stays" {
+        let outer = text(3)
+        var jobs: Vec<move fn() -> usize> = []
+        var sum = 0usize
+        for i in 0..40usize {
+            jobs.push(kept(i))
+            sum += beside(outer, i)
+        }
+        for (i, job) in jobs.iter().enumerate() { assert job() == text(i).len }
+        assert outer == text(3)
+        Out.println("{sum}")
+        return
+    }
+    var sum = 0u64
+    for i in 0..20000usize { sum +%= turn(i, args[1]) as u64 }
+    Out.println("{sum}")
+}
