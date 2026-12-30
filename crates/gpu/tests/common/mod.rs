@@ -546,6 +546,10 @@ pub fn written(text: &str, to: &Target, way: Way) -> Code {
 }
 
 pub fn is_valid(code: &[u32]) -> Result<(), String> {
+    thread_local!(static LAST: RefCell<Vec<u32>> = const { RefCell::new(vec![]) });
+    if LAST.with_borrow(|last| last == code) {
+        return Ok(());
+    }
     let Some(tool) = std::env::var_os("DREAM_SPIRV_VAL") else {
         skipped_once("shaders by the checker of Khronos", "DREAM_SPIRV_VAL names no spirv-val");
         return Ok(());
@@ -554,7 +558,12 @@ pub fn is_valid(code: &[u32]) -> Result<(), String> {
     let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
     let _ = run.stdin.take().unwrap().write_all(&bytes);
     let out = run.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(format!("not valid: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))) }
+    if out.status.success() {
+        LAST.with_borrow_mut(|last| *last = code.to_vec());
+        Ok(())
+    } else {
+        Err(format!("not valid: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
 }
 
 pub fn by_direct(code: &[u8], given: usize) -> Result<Vec<u32>, String> {
