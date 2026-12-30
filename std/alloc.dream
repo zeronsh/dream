@@ -983,6 +983,13 @@ impl Arena {
     }
 
     pub fn reset(mut self) {
+        if self.chunk.at != 0 && self.chunk.next().at == 0 {
+            self.step = addr_of(self.chunk.kept().place().step).load()
+        }
+        self.empty()
+    }
+
+    fn empty(mut self) {
         var chunk = self.chunk
         var used = self.pos
         while chunk.at != 0 {
@@ -1073,7 +1080,7 @@ impl Alloc for Arena {
 
 impl Release for Arena {
     fn release(mut self) {
-        self.reset()
+        self.empty()
     }
 }
 
@@ -5839,7 +5846,7 @@ impl Release for Heap {
             self.fields.end_all()
             if self.joins != 0 { self.end_join() }
         }
-        self.pages.reset()
+        self.pages.empty()
         self.lists = [Spare { at: 0 }; 73]
         self.came_back = 0
         if !for_size() {
@@ -6685,6 +6692,18 @@ fn blocks_in_a_field_of(wanted: usize)
     }
     expect fields.bytes == 0 && fields.taken == 0
     blocks.free()
+}
+
+test "an arena that is emptied again and again asks for no more each time" {
+    for (size, most) in [(100usize, FIRST_CHUNK), (300_000, 4.mib), (3_000_000, 32.mib)] {
+        var arena = Arena {}
+        for round in 0..40usize {
+            for _ in 0..3usize { ptr_set(arena.alloc(size, 8), 7, 64) }
+            expect round < 20 || arena.chunk.next().at == 0
+            arena.reset()
+            expect arena.step <= most
+        }
+    }
 }
 
 test "a field tells all pages of the largest chunk it may get" {
