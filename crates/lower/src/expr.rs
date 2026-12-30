@@ -123,6 +123,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if (dst.is_none() || matches!(l.ty.kind(), TyKind::Str)) && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
             self.note_owned_text(e);
+            self.tell_kept_from_outside(e, l.ty);
             if self.tells_all() && self.cx.owns(l.ty) == crate::turns::Owns::Nested {
                 self.tell_kept(self.body().exprs[e].span, "what lies in this value", l.ty);
             }

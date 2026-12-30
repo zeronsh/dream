@@ -1,0 +1,98 @@
+use std.alloc.{Alloc, Arena, Heap}
+
+struct Named { name: String, n: usize }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}".to_string()
+}
+
+fn same<T>(move x: T) -> T { x }
+
+fn length() -> usize
+    needs Alloc
+{
+    let t = text(1)
+    { provide Alloc = Arena {}; same(move t).len }
+}
+
+fn field() -> usize
+    needs Alloc
+{
+    let t = Named { name: text(2), n: 1 }
+    { provide Alloc = Arena {}; same(move t).name.len }
+}
+
+fn element() -> usize
+    needs Alloc
+{
+    let t = [text(3)]
+    { provide Alloc = Arena {}; same(move t)[0].len }
+}
+
+fn compared() -> bool
+    needs Alloc
+{
+    let t = text(4)
+    { provide Alloc = Arena {}; same(move t) == "a text of its own: 4" }
+}
+
+fn walked() -> usize
+    needs Alloc
+{
+    let t = text(5)
+    { provide Alloc = Arena {}; var n = 0usize; for c in same(move t).chars() { n += 1 }; n }
+}
+
+fn called() -> usize
+    needs Alloc
+{
+    let t = text(6)
+    { provide Alloc = Arena {}; let f = move || t.len; same(move f)() }
+}
+
+fn chosen(first: bool) -> usize
+    needs Alloc
+{
+    let (t, u) = (text(7), text(8))
+    {
+        provide Alloc = Arena {};
+        let f = same(move || t.len + u.len);
+        if first { same(move f)() } else { 0 }
+    }
+}
+
+fn with_a_name() -> usize
+    needs Alloc
+{
+    let t = text(9)
+    { provide Alloc = Arena {}; let u = same(move t); u.len }
+}
+
+fn of_the_arena() -> usize {
+    provide Alloc = Arena {}
+    same(text(1)).len + same(Named { name: text(2), n: 1 }).name.len
+}
+
+fn of_the_heap() -> usize
+    needs Alloc
+{
+    same(text(1)).len + same([text(3)])[0].len
+}
+
+test "a length of what is handed over stays" { provide Alloc = Heap {}; expect length() == 20 }
+test "a field stays" { provide Alloc = Heap {}; expect field() == 20 }
+test "an element stays" { provide Alloc = Heap {}; expect element() == 20 }
+test "what is compared stays" { provide Alloc = Heap {}; expect compared() }
+test "what is walked through stays" { provide Alloc = Heap {}; expect walked() == 20 }
+test "what a closure took stays" { provide Alloc = Heap {}; expect called() == 20 }
+
+test "what a closure took stays on one of two ways" {
+    provide Alloc = Heap {};
+    expect chosen(true) == 40
+}
+
+test "what has a name goes back" { provide Alloc = Heap {}; expect with_a_name() == 20 }
+test "what the arena made goes with it" { provide Alloc = Heap {}; expect of_the_arena() == 40 }
+test "what the heap made goes back" { provide Alloc = Heap {}; expect of_the_heap() == 40 }

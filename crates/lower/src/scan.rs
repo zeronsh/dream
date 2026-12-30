@@ -1711,10 +1711,11 @@ impl Scan<'_> {
                 }
                 if let Callee::Value(f) = callee
                     && !self.gives_back_by_itself(b.exprs[f].ty)
-                    && self.lends_nothing(b.exprs[e].ty, false)
-                    && self.lends_nothing(fails, false)
                 {
-                    self.loosen(f, Until::After(e));
+                    if self.lends_nothing(b.exprs[e].ty, false) && self.lends_nothing(fails, false) {
+                        self.loosen(f, Until::After(e));
+                    }
+                    if matches!(b.exprs[f].kind, ExprKind::If { .. } | ExprKind::Match { .. }) { _ = self.info.lent.insert(f.0 as usize) } else { self.note_lent(f) }
                 }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
                 for a in args.iter().filter(|a| a.mode != Mode::Move) {

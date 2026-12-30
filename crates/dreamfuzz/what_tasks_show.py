@@ -15,6 +15,7 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix
 MODES = (os.environ.get("DREAM_FUZZ_MODES") or "--debug -O --interp").split()
 WAS = [w for w in (os.environ.get("WAS") or "").split(":") if w]
 AT_ONCE = 40
+IN = os.environ.get("IN") or "a test"
 SAYS = "a text of its own: 7"
 
 HEAD = """use std.alloc.{Arena, Heap, SharedHeap}
@@ -251,7 +252,9 @@ def body(case):
 
 
 def line(i, case):
-    return f'test "m{i}" {{ {UNDER[case[-1]]}; {body(case)}; expect ok }}'
+    if IN == "a test":
+        return f'test "m{i}" {{ {UNDER[case[-1]]}; {body(case)}; expect ok }}'
+    return f'fn p{i}() -> bool needs Io, Alloc {{ {body(case)}; ok }} test "m{i}" {{ {UNDER[case[-1]]}; expect p{i}() }}'
 
 
 def ask(dream, *args):

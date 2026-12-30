@@ -209,7 +209,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn tell_what_is_kept(&mut self, e: ExprId, l: Lay) {
         if self.takes_apart != Some((self.fr, e)) && self.tells_leaks() && !matches!(l.ty.kind(), TyKind::Opaque(..)) && !self.only_shows(e, 0) && !self.is_held(e, l) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
-            if self.env_of_the_unnamed(e, l).is_none() {
+            if self.frames[self.fr].info.lent.contains(e.0 as usize) || self.loose_whole(e).is_some() || self.env_of_the_unnamed(e, l).is_none() {
                 self.tell_kept_from_outside(e, l.ty);
             }
         }
@@ -532,7 +532,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return false };
         let here = self.frames[self.fr].env;
-        taken.into_iter().any(|(l, t)| self.cx.owns(self.mono(t)) != Owns::Nothing && self.env_of_captured(homes, id, l, false).is_some_and(|of| of != here))
+        taken.into_iter().any(|(l, t)| self.cx.owns(self.mono(t)) != Owns::Nothing && self.env_of_captured(homes, id, l, false).map_or_else(|| homes.is_captured_from_elsewhere(id, l), |of| of != here))
     }
     pub fn tell_what_shows_for_good(&mut self, e: ExprId, id: ClosureId, is_boxed: bool) -> bool {
         let f = &self.frames[self.fr];

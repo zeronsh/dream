@@ -1,0 +1,28 @@
+$ test what_an_arena_is_handed_from_outside.dream
+FAILED a length of what is handed over stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED a field stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED an element stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED what is compared stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED what is walked through stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED what a closure took stays
+  what_an_arena_is_handed_from_outside.dream:8: 1 block made here and never given back, 20 bytes
+FAILED what a closure took stays on one of two ways
+  what_an_arena_is_handed_from_outside.dream:8: 2 blocks made here and never given back, 40 bytes
+3 passed, 7 failed
+--- exit status 1
+$ check --leaks what_an_arena_is_handed_from_outside.dream
+what_an_arena_is_handed_from_outside.dream:17:33: warning W0526: the memory of this value, a `String`, is not given back to the `Heap` before that ends
+  also at 38:33, 45:58
+what_an_arena_is_handed_from_outside.dream:24:33: warning W0526: the memory of this value, a `Named`, is not given back to the `Heap` before that ends
+what_an_arena_is_handed_from_outside.dream:31:33: warning W0526: the memory of this value, a `[String; 1]`, is not given back to the `Heap` before that ends
+what_an_arena_is_handed_from_outside.dream:52:56: warning W0526: the memory of this value, a `closure in called`, is not given back to the `Heap` before that ends
+what_an_arena_is_handed_from_outside.dream:62:20: warning W0526: the memory of this value, a `closure in chosen`, is not given back to the `Heap` before that ends
+7 warnings
+--- exit status 0
+$ check what_an_arena_is_handed_from_outside.dream
+--- exit status 0
