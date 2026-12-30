@@ -93,11 +93,11 @@ fn followed(target: Target, seeds: Vec<u64>) -> Told {
 
 #[test]
 fn right_programs_for_riscv_that_once_were_called_wrong() {
-    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728]);
+    followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568, 7562728, 7613016, 7620888]);
 }
 #[test]
 fn right_programs_for_arm_that_once_were_called_wrong() {
-    followed(Target::A64_LINUX, vec![7562728]);
+    followed(Target::A64_LINUX, vec![7562728, 7620888]);
 }
 #[test]
 fn a_way_that_the_first_number_of_a_loop_never_takes_is_not_wrong() {

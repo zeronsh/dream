@@ -1010,7 +1010,7 @@ impl<'a, A: Arch> One<'a, A> {
             }
             let part = match h {
                 _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
-                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells.get((b, k)).unwrap(),
+                _ if self.strays(s) && b == CALLERS && !self.is_in_a_slot(k) && !(bytes == 8 && matches!(h, Caller(_))) && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_))) => s.cells.get((b, k)).unwrap(),
                 Nothing(_) if whole || matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) => h,
                 Nothing(_) => Something,
                 _ if !whole => Something,
