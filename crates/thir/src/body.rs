@@ -1,7 +1,7 @@
 use crate::intrinsic::Intrinsic;
 use crate::program::{Bound, Capture, DefId};
 use crate::ty::{Origin, FnKind, Mode, Ty, TyKind, Tys};
-use dream_base::{IndexVec, List, Pool, Span, Symbol, newtype_index};
+use dream_base::{FxHashMap, IndexVec, List, Pool, Span, Symbol, newtype_index};
 
 newtype_index!(pub struct ExprId, "e");
 newtype_index!(pub struct PatId, "p");
@@ -457,6 +457,13 @@ impl Body {
         }
     }
     pub fn goes_along(&self, def: DefId, c: ClosureId) -> bool {
+        self.goes_along_with(def, c, &mut FxHashMap::default())
+    }
+    fn goes_along_with(&self, def: DefId, c: ClosureId, known: &mut FxHashMap<ClosureId, bool>) -> bool {
+        if let Some(answer) = known.get(&c) {
+            return *answer;
+        }
+        known.insert(c, false);
         let is_it = |l: &Local| matches!(l.ty.kind(), TyKind::Closure(d, id, _) if d == def && id == c.0) && l.kind == LocalKind::Var;
         let Some((name, _)) = self.locals.iter_enumerated().find(|(_, l)| is_it(l)) else { return false };
         let is_named = |e: ExprId| matches!(self.exprs[e].kind, ExprKind::Local(l) if l == name);
@@ -469,8 +476,11 @@ impl Body {
             }
             found == uses
         };
-        let mut taking = self.closures.iter_enumerated().filter(|(k, _)| *k != c);
-        uses > 0 && taking.any(|(k, x)| x.captures.iter().any(|q| q.local == name && !q.ghost && (q.mode == Mode::Move || self.goes_along(def, k))) && has_every_use(x))
+        let takes = |x: &Closure| x.captures.iter().find(|q| q.local == name && !q.ghost).map(|q| q.mode);
+        let mut taking = self.closures.iter_enumerated().filter(|(k, _)| *k != c).filter_map(|(k, x)| Some((k, x, takes(x)?)));
+        let answer = uses > 0 && taking.any(|(k, x, mode)| has_every_use(x) && (mode == Mode::Move || self.goes_along_with(def, k, known)));
+        known.insert(c, answer);
+        answer
     }
     pub fn is_inside(&self, whole: ExprId, part: ExprId) -> bool {
         let (Some((a, outer)), Some((b, inner))) = (self.steps_of(whole), self.steps_of(part)) else { return false };

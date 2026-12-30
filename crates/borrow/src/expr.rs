@@ -1788,6 +1788,7 @@ impl<'a> Checker<'a> {
                 let quits = std::mem::replace(&mut self.quits_test, !failing && self.b.stops_a_test.contains(&e));
                 self.leave_scopes(scope, pending, (v, e), true, span);
                 self.quits_test = quits;
+                self.end_copies_of_closures(span);
                 self.free_text_left(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params(span);

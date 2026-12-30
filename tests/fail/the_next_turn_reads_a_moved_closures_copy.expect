@@ -1,0 +1,23 @@
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/the_next_turn_reads_a_moved_closures_copy.dream:13:61
+   |
+12 |     turns(|i| {
+   |               - the `p` that a `move` closure has of its own ends here
+13 |         if i == 1 { v = called(move |_| p[..]) } else { n = v[0] }
+   |                                         -----               ^
+   |                                         |
+   |                                         `v` points into `p` since here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/the_next_turn_reads_a_moved_closures_copy.dream:22:13
+   |
+21 |     turns(|_| {
+   |               - the `p` that a `move` closure has of its own ends here
+22 |         n = v[0]
+   |             ^
+23 |         v = called(move |_| p[..])
+   |                             ----- `v` points into `p` since here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+
+2 errors; `dream explain E0502` tells more

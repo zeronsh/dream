@@ -7,7 +7,7 @@ use crate::props::{self, is_scalar};
 use crate::sets::Set;
 use crate::shown::{Lent, aside};
 use crate::state::{Cell, Val};
-use crate::token::{NOWHERE, Token};
+use crate::token::{Death, Event, NOWHERE, Token};
 use dream_base::{FxHashMap, List, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, note};
@@ -76,6 +76,9 @@ impl Keepers {
             ExprKind::Closure(inner) => self.around[inner.0 as usize] = c,
             _ => order::children(b, e, &mut |x| self.note_inside(b, c, x)),
         }
+    }
+    fn has_any(&self) -> bool {
+        !self.by_move.is_empty()
     }
     fn nearest(&self, root: u32, within: u32) -> Option<u32> {
         let keep = self.by_move.get(&root)?;
@@ -2945,6 +2948,30 @@ impl<'a> Checker<'a> {
     fn ends_since(&self, root: u32, within: u32, r: usize) -> bool {
         let run = self.runs[r].closure.0;
         self.born_since(root, r) || self.kept_by(root, within).is_some_and(|c| c != run && self.keepers.outwards(c).any(|c| c == run))
+    }
+    pub fn end_copies_of_closures(&mut self, span: Span) {
+        if !self.keepers.has_any() || !self.reach {
+            return;
+        }
+        let run = self.closure_run();
+        let ends = |token: &Token| matches!(*token, Token::Loan { root, within, .. } if self.kept_by(root, within).is_some_and(|c| c != run && self.keepers.outwards(c).any(|c| c == run)));
+        let ending: Vec<u32> = self.s.tokens.all.iter().enumerate().filter(|x| ends(x.1)).map(|x| x.0 as u32).collect();
+        if ending.is_empty() {
+            return;
+        }
+        for i in 0..self.holders.len() {
+            let h = self.holders[i];
+            let c = self.s.state.cells[h as usize];
+            if c.poison != 0 && !self.events[c.poison as usize].in_content {
+                continue;
+            }
+            let hit = |set: Set| self.s.sets.get(set).iter().copied().find(|t| ending.contains(t));
+            let memory = hit(c.place).or_else(|| hit(c.val.owned));
+            let Some(token) = memory.or_else(|| hit(c.val.top)).or_else(|| hit(c.val.deep)).filter(|_| c.poison == 0 || memory.is_some()) else { continue };
+            let poison = self.events.len() as u32;
+            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: memory.is_none(), of_a_part: false });
+            self.s.state.set(h as usize, Cell { poison, ..c });
+        }
     }
     pub fn capture_place(&mut self, l: LocalId) -> Place {
         let c = self.s.state.cells[l.0 as usize];

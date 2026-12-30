@@ -43,7 +43,7 @@ FROM = {
     "a parameter in two closures": ("P: T", "call(|| call(move || {", "}))", "P"),
 }
 PART_OF_ALL = int(os.environ.get("ONE_OF") or 16)
-THEN = ("looked at", "given back", "kept in a list", "kept in an option")
+THEN = ("looked at", "given back", "kept in a list", "kept in an option", "kept outside a lent closure", "taken along by a jump")
 
 
 def cases():
@@ -68,6 +68,12 @@ def line(i, case):
         out = ""
         if whole is None or then == "looked at":
             ret, do, seen = "bool", f"let r = RUN; let o = over(3); o && {see}", f"s{at}"
+        elif then == "kept outside a lent closure":
+            ret, do, seen = "bool", f"var kept: Option<{whole}> = None; call(|| {{ kept = Some(RUN) }}); let r = kept else {{ panic(\"none\") }}; let o = over(3); o && {see}", f"s{at}"
+        elif then == "taken along by a jump":
+            r = re.search(r"r(\d)", see)[0]
+            functions.append(f"@noinline fn jump{at}({r}: {whole}, k: u64) -> bool needs Io, Alloc {{ let o = over(k); o && {see} }}")
+            ret, do, seen = "bool", f"become jump{at}(RUN, 3)", f"s{at}"
         elif then == "given back":
             ret, do, seen = whole + (" from SELF" if re.search(r"\[u|\[f|view|Shows", whole) else ""), "RUN", see
         elif then == "kept in a list":
@@ -77,7 +83,7 @@ def line(i, case):
         r = re.search(r"r(\d)", see)[0]
         do = (before + "; " if before else "") + do.replace("let r =", f"let {r} =").replace("RUN", run)
         if "for " in opened:
-            do = "return " + do if then == "given back" else re.sub("o && (.*)$", r"return o && \1", do) if ret == "bool" else do + "; return ()"
+            do = "return " + do if then == "given back" else do if then == "taken along by a jump" else re.sub("o && (.*)$", r"return o && \1", do) if ret == "bool" else do + "; return ()"
         body = f"{inside(opened)} {do} {inside(shut)}"
         if param is None:
             functions.append(f"trait In{at} {{ fn in{at}(self{out}) -> {ret.replace('SELF', 'self')} needs Io, Alloc }} impl In{at} for {ty} {{ @noinline fn in{at}(self{out}) -> {ret.replace('SELF', 'self')} needs Io, Alloc {{ {re.sub(rf'(?<![.]){p}(?![0-9])', 'self', body)} }} }}")

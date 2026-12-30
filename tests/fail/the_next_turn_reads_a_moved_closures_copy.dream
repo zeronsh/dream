@@ -1,0 +1,42 @@
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+
+@noinline
+fn turns(f: fn(u64) -> ()) {
+    f(1)
+    f(2)
+}
+
+fn the_other_way(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    var n = 0u64
+    turns(|i| {
+        if i == 1 { v = called(move |_| p[..]) } else { n = v[0] }
+    })
+    n
+}
+
+fn read_first(p: [u64; 2]) -> u64 {
+    var v: [u64] = [7u64]
+    var n = 0u64
+    turns(|_| {
+        n = v[0]
+        v = called(move |_| p[..])
+    })
+    n
+}
+
+fn beside(p: [u64; 2]) -> u64 {
+    var v: [u64] = []
+    var n = 0u64
+    turns(|i| {
+        if i == 1 { v = p[..] } else { n = v[0] }
+    })
+    n
+}
+
+fn main()
+    needs Out
+{
+    let p = [7u64, 8]
+    Out.println("{the_other_way(p)} {read_first(p)} {beside(p)}")
+}
