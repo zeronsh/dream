@@ -23,7 +23,28 @@ enum Unbound {
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
-        self.cx.opts.returning != Returning::Never && self.alloc_takes_back()
+        self.cx.opts.returning != Returning::Never && (self.alloc_takes_back() || self.ending_what_a_closure_took == Some(self.fr) && self.is_in_a_shared_arena())
+    }
+    fn is_in_a_shared_arena(&self) -> bool {
+        self.current_alloc().is_some_and(|record| self.cx.is_arena(record) && !self.cx.is_own_arena(record))
+    }
+    fn is_what_a_closure_took(&mut self, l: LocalId) -> bool {
+        let (b, def) = (self.body(), self.frames[self.fr].def);
+        if let TyKind::Closure(d, id, _) = self.type_of_local(l).kind() {
+            return d == def && b.closures[ClosureId(id)].moves;
+        }
+        let takes = |id: &ClosureId| b.closures[*id].captures.iter().any(|q| q.local == l && q.mode == Mode::Move && !q.ghost);
+        let taking: Vec<ClosureId> = b.closures.ids().filter(takes).collect();
+        !taking.is_empty() && self.homes_here().as_ref().as_ref().is_some_and(|h| taking.iter().all(|id| h.only_looks_at(*id, l)))
+    }
+    pub fn while_it_ends<R>(&mut self, l: LocalId, f: impl FnOnce(&mut Self) -> R) -> R {
+        let was = self.ending_what_a_closure_took;
+        if self.is_in_a_shared_arena() && self.is_what_a_closure_took(l) {
+            self.ending_what_a_closure_took = Some(self.fr);
+        }
+        let r = f(self);
+        self.ending_what_a_closure_took = was;
+        r
     }
     pub fn frees_here(&self) -> bool {
         self.frees_all() && self.frees_by_itself()
@@ -211,9 +232,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
             Some(k) => _ = self.frames[self.fr].awaited.swap_remove(k),
             None if self.shows_a_rest(l) => {}
-            None => self.follow(l, is_set),
+            None => self.while_it_ends(l, |s| s.follow(l, is_set)),
         }
         self.defer(Action::Drop(l));
+    }
+    pub fn ends_what_a_closure_took(&mut self, l: LocalId) -> bool {
+        self.is_in_a_shared_arena() && self.is_what_a_closure_took(l) && self.while_it_ends(l, |s| s.dies(l))
     }
     pub fn await_held(&mut self, cond: ExprId) {
         if cond.is_none() {
