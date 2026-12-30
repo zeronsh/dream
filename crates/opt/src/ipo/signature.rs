@@ -396,7 +396,7 @@ pub fn open<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Opt
     let mut closed: Vec<u32> = vec![];
     for (f, d) in m.decls.iter_enumerated() {
         let Some(Links { refs, calls, .. }) = links(f) else { continue };
-        open[f.0 as usize] = !d.attrs.export && m.entry != Some(f) && !d.attrs.task_entry && !d.attrs.own_stack && d.attrs.block.is_none() && d.sig.conv == Conv::Dream;
+        open[f.0 as usize] = !d.attrs.export && m.entry != Some(f) && !d.attrs.task_entry && !d.attrs.own_stack && d.attrs.block.is_none() && d.sig.conv.is_own();
         closed.extend(refs.iter().filter(|r| **r < GLOBAL));
         if d.sig.conv == Conv::Interrupt {
             closed.extend(calls);
@@ -478,7 +478,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
             n
         });
         let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
-        for (k, cells) in &s.cells {
+        for (k, cells) in s.cells.iter().filter(|_| old.conv == Conv::Dream) {
             let written = cells.iter().filter(|c| c.written).count();
             let mut wider = width;
             wider[0] -= (params[*k] == Fate::Keep) as usize;
@@ -498,7 +498,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
         if arch == Arch::X64 && !own && outs.len() > 1 && outs.iter().all(|o| o.1.ty.is_gpr()) {
             outs.rotate_right(1);
         }
-        let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone(), conv: Conv::Dream };
+        let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone(), conv: old.conv };
         for (p, fate) in old.params.iter().zip(&params) {
             match fate {
                 Fate::Keep => sig.params.push(*p),

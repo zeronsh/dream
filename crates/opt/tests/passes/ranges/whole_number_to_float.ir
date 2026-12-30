@@ -1,0 +1,51 @@
+func @below(v0: i64, v1: i64) -> f32 export {
+b0:
+  v2 = iconst.i64 10000
+  v3 = cmp.ult v0, v2
+  br v3, b1, b3
+b1:
+  v4 = cmp.ult v1, v0
+  br v4, b2, b3
+b2:
+  v5 = uitofp.f32 v0
+  v6 = uitofp.f32 v1
+  v7 = fadd v5, v6
+  ret v7
+b3:
+  v8 = fconst.f32 0
+  ret v8
+}
+
+func @any(v0: i64, v1: i64) -> f64 export {
+b0:
+  v2 = iconst.i64 10000
+  v3 = cmp.ult v0, v2
+  br v3, b2, b1
+b1:
+  v4 = cmp.ult v1, v0
+  br v4, b2, b3
+b2:
+  v5 = uitofp.f64 v0
+  ret v5
+b3:
+  v6 = uitofp.f64 v1
+  ret v6
+}
+
+func @in_turns(v0: ptr) export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 100
+  jump b1(v1)
+b1(v4: i64):
+  v5 = cmp.ult v4, v3
+  br v5, b2, b3
+b2:
+  v6 = uitofp.f64 v4
+  store v6, v0 + 0 align 8
+  v7 = add v4, v2
+  jump b1(v7)
+b3:
+  ret
+}

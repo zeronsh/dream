@@ -686,6 +686,11 @@ impl Ranges<'_> {
                 }
                 true
             }
+            Inst::Cast(CastOp::UiToFp, to, a) if self.apply && self.f.ty(a) == Type::I64 && self.fact(a).nonnegative() => {
+                self.f.insts[i].op = Inst::Cast(CastOp::SiToFp, to, a);
+                self.changed = true;
+                true
+            }
             _ if self.apply && node.count == 1 && op.is_pure() && !is_leaf(&op) => {
                 self.rewrite(i, op, node.first);
                 true
