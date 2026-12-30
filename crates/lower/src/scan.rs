@@ -1459,7 +1459,7 @@ impl Scan<'_> {
         let holds = match self.b.exprs[x].kind {
             ExprKind::VecLit(items) => !self.b.expr_lists[items].is_empty(),
             ExprKind::Adt { fields, .. } => !self.b.field_inits[fields].is_empty(),
-            ExprKind::VecRepeat(..) => true,
+            ExprKind::VecRepeat(..) | ExprKind::Intrinsic { op: Intrinsic::PtrLoad, .. } => true,
             _ => false,
         };
         if holds || self.makes_an_owned_closure(x) || self.is_what_a_call_gave(x) {
@@ -1636,6 +1636,7 @@ impl Scan<'_> {
                 }
             }
             ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.note_lent(a.value)),
+            ExprKind::For { iter: x, mode: Mode::Read, pat, .. } if !self.takes(pat) => self.note_lent(x),
             _ => {}
         }
         match b.exprs[e].kind {

@@ -1,0 +1,23 @@
+$ test --accept-assume read_out_of_a_pointer.dream
+FAILED what is only read stays
+  read_out_of_a_pointer.dream:10: 1 block made here and never given back, 64 bytes
+FAILED what is only looked into stays
+  read_out_of_a_pointer.dream:10: 1 block made here and never given back, 64 bytes
+FAILED what is put nowhere stays
+  read_out_of_a_pointer.dream:10: 2 blocks made here and never given back, 128 bytes
+2 passed, 3 failed
+--- exit status 1
+$ check --accept-assume --leaks read_out_of_a_pointer.dream
+read_out_of_a_pointer.dream:37:9: warning W0526: the memory of `l`, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:42:13: warning W0526: the memory of what is ignored here, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:47:13: warning W0526: the memory of what is ignored here, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:50:42: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:52:44: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:54:47: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:58:14: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:62:43: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+read_out_of_a_pointer.dream:65:11: warning W0526: the memory of this value, a `Vec<usize>`, is not given back to the `Heap` before that ends
+9 warnings
+--- exit status 0
+$ check --accept-assume read_out_of_a_pointer.dream
+--- exit status 0
