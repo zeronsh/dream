@@ -286,6 +286,13 @@ pub fn shown(failed: bool) -> Shown {
     Shown { failed, text: format!("{}{}", s.shown, summary(&s, "")) }
 }
 
+pub fn shown_with(left: NotChecked, failed: bool) -> Shown {
+    let told = std::mem::replace(&mut state().left, left);
+    let shown = shown(failed);
+    state().left = told;
+    shown
+}
+
 pub fn show_again(shown: &Shown) {
     write(&shown.text);
 }

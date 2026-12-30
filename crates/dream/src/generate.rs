@@ -312,11 +312,12 @@ fn is_module(output: &Path) -> bool {
 
 fn write_image(o: &Options, output: &Path, image: &[u8], timings: &mut Timings) -> Result<Stamp, String> {
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
-    let written = timings.phase("write", || {
-        if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(directory)?;
-        }
-        own_program::write(o, output, image, is_library(output) || is_module(output) || apk::is_package(output))
-    }).map_err(cannot_write)?;
-    Ok(written)
+    timings.phase("write", || write_where_it_belongs(o, output, image)).map_err(cannot_write)
+}
+
+pub fn write_where_it_belongs(o: &Options, output: &Path, image: &[u8]) -> std::io::Result<Stamp> {
+    if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(directory)?;
+    }
+    own_program::write(o, output, image, is_library(output) || is_module(output) || apk::is_package(output))
 }

@@ -1915,6 +1915,67 @@ fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_build
     assert!(quick > 0.55, "{quick}");
 }
 
+#[test]
+fn a_step_is_made_once_for_each_edit_also_when_the_build_begins_at_once() {
+    let ways: [&[&str]; 8] = [&["build", "--debug"], &["build", "-O"], &["build", "--release"], &["build", "--small"], &["check"], &["run"], &["run", "-O"], &["test"]];
+    let root = fresh("steps-made-once");
+    par_for(ways.len(), 1, |i| {
+        let (how, dir) = (ways[i], root.join(i.to_string()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (step, n) in [1, 2, 3, 2, 3].into_iter().enumerate() {
+            let file = dir.join("main.dream");
+            std::fs::write(&file, format!("fn f(n: u32) -> u32 {{ n *% 9 +% {n} }}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{f(3)}}\")\n}}\n\ntest \"f\" {{\n    assert f(0) == {n}\n}}\n")).unwrap();
+            std::fs::File::options().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(30)).unwrap();
+            for again in 0..3 {
+                let out = command(&COMPILER, &dir, how).args(["--time", "main.dream"]).output().unwrap();
+                let (said, told) = (String::from_utf8(out.stderr).unwrap(), String::from_utf8(out.stdout).unwrap());
+                assert!(out.status.success(), "{how:?} {step} {again}: {said}");
+                assert_eq!(how[0] == "run", told.contains(&format!("{}\n", 27 + n)), "{how:?} {step} {again}: {told}");
+                let does_something = ["\nload ", "\nparse ", "\ncompare ", "\ncheck "].iter().any(|phase| said.contains(phase));
+                assert_eq!(does_something, again == 0, "{how:?}, step {step}, build {again}: {said}");
+            }
+        }
+    });
+    remove(&root);
+}
+
+#[test]
+fn a_run_takes_the_program_that_a_build_has_just_made_and_a_build_that_of_a_run() {
+    let root = fresh("build-then-run");
+    let build: &[&str] = &["build", "main.dream", "-o", "program"];
+    par_for(3, 1, |i| {
+        let (mode, dir) = (["-O", "--release", "--small"][i], root.join(i.to_string()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("other.dream"), "pub fn good() -> u32 { 0 }\n\npub fn bad() -> u32 { absent() }\n").unwrap();
+        let does = |how: &[&str]| {
+            let out = command(&COMPILER, &dir, &how[..1]).args([mode, "--time"]).args(&how[1..]).env("DREAM_EVERYTHING", "0").output().unwrap();
+            let (said, told) = (String::from_utf8(out.stderr).unwrap(), String::from_utf8(out.stdout).unwrap());
+            (out.status.code(), said.contains("\nlower ") || said.contains("\ncompare "), told, said)
+        };
+        let run: &[&str] = &["run", "main.dream"];
+        for (step, n) in [1, 2, 3, 2].into_iter().enumerate() {
+            write_when_free(&dir.join("main.dream"), format!("use other.good\n\nfn f(n: u32) -> u32 {{ n *% 9 +% {n} +% good() }}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{f(3)}}\")\n}}\n").as_bytes());
+            let ways = if step % 2 == 0 { [build, run, build, run] } else { [run, build, run, build] };
+            for (at, how) in ways.into_iter().enumerate() {
+                let (code, does_something, told, said) = does(how);
+                assert_eq!((code, does_something), (Some(0), at == 0), "{mode} step {step}, {at} {how:?}: {said}");
+                assert_eq!(how[0] == "build", said.contains("not checked"), "{mode} step {step}, {at} {how:?}: {said}");
+                let told = if how[0] == "run" { told } else { String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap() };
+                assert_eq!(told, format!("{}\n", 27 + n), "{mode} step {step}, {at} {how:?}");
+            }
+            let own = std::fs::read(dir.join("program")).unwrap();
+            assert!(command(&COMPILER, &dir, build).args([mode, "--no-cache"]).env("DREAM_EVERYTHING", "0").output().unwrap().status.success());
+            assert!(own == std::fs::read(dir.join("program")).unwrap(), "{mode} step {step}: a clean build makes another program");
+        }
+        write_when_free(&dir.join("main.dream"), b"fn main() { nothing() }\n");
+        for (at, how) in [build, run, build].into_iter().enumerate() {
+            let (code, does_something, _, said) = does(how);
+            assert!(code == Some(1) && said.contains("nothing") && !(does_something && at > 0), "{mode} {at} {how:?}: {said}");
+        }
+    });
+    remove(&root);
+}
+
 const FELT_FAR_AWAY: [(&str, &str, &str); 10] = [
     ("services.dream", "    fn put(mut self, line: str)\n        needs Alloc\n    {\n", "    fn put(mut self, line: str)\n        needs Alloc, Io\n    {\n        Io.yield() catch { _ => {} }\n"),
     ("services.dream", "    fn touch(self) {}", "    fn touch(mut self) { self.uses +%= 1 }"),

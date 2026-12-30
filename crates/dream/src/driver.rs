@@ -17,7 +17,7 @@ use crate::space::Merged;
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
-use dream_base::unread::Unread;
+use dream_base::unread::{NotChecked, Unread};
 use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher};
 use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::{Ledger, Seen};
@@ -453,13 +453,17 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let keys: Vec<Hash128> = build_key.into_iter().chain(programs_key).collect();
     let programs = project.merged().filter(|_| builds_programs).map(|merged| Programs { o: asked, merged });
     let (always, refresh) = refresh_asked();
-    if let (Some(store), Some(key), None) = (&store, if builds_programs { programs_key } else { build_key }, &refresh)
-        && let Some((shown, made)) = fingerprint::current(store, key)
+    if let (Some(from), Some(key), None) = (&store, if builds_programs { programs_key } else { build_key }, &refresh)
+        && let Some((shown, made, settled)) = fingerprint::current(from, key, began)
         && (o.command != Command::Fix || shown.text.is_empty())
         && (shown.failed || !own_program::is_started(o) || made.as_ref().is_some_and(|m| own_program::hold(o, m)))
     {
         progress::all_was_known();
         diagnostics::show_again(&shown);
+        if let Some(data) = settled {
+            from.put(key, &data);
+            keep(store.take().expect("it was asked"), false);
+        }
         programs.iter().for_each(|p| p.tell(0));
         return Ok(match (o.command, shown.failed) {
             (_, true) => Built::Nothing,
@@ -470,6 +474,22 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                 Built::Program(made)
             }
         });
+    }
+    let program_keys = match o.command {
+        Command::Build | Command::Run if !builds_programs && build_key.is_some() && !foreign::is_library(&output) && !apk::is_app(o) => [tells_of_the_rest(o), !tells_of_the_rest(o)].map(|tells| fingerprint::key_of_the_program(o, &project.file, tells).map(asks_for)),
+        _ => [None, None],
+    };
+    if let (Some(from), Some(key), Some(shared), None) = (&store, build_key, program_keys[0], &refresh)
+        && let Some((shown, program, data)) = fingerprint::made_by_another(from, shared)
+    {
+        let made = program.and_then(|image| generate::write_where_it_belongs(o, &output, &image).ok());
+        if let Some(data) = if shown.failed { Some(data) } else { made.as_ref().and_then(|made| fingerprint::with_program(&data, made)) } {
+            progress::all_was_known();
+            diagnostics::show_again(&shown);
+            from.put(key, &data);
+            keep(store.take().expect("it was asked"), false);
+            return Ok(made.map_or(Built::Nothing, Built::Program));
+        }
     }
 
     let files = if o.of_packages { vec![] } else { project.files(o)? };
@@ -530,7 +550,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                     (Built::Printed, Some(programs)) => programs.build(state.checked.program_mut(), &state.loaded, state.first_file, timings)?,
                     (built, _) => built,
                 };
-                let built = finish(o, built, store.take().unwrap(), &keys, stamps, &ledgers, read, began)?;
+                let built = finish(o, built, store.take().unwrap(), &keys, program_keys, stamps, &ledgers, read, began, &state.loaded.sources)?;
                 if (is_far || always) && let Some(next) = place.reserve_next() {
                     process::start_beside(REFRESH, if succeeded { SUCCESS } else { "" }, next);
                 } else {
@@ -555,7 +575,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                 stamps.extend(state.loaded.sources.packages.stamps());
                 stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
                 let has_failed = matches!(built, Built::Nothing);
-                let built = if refresh.is_some() { built } else { finish(o, built, store.take().unwrap(), &keys, stamps, &ledgers, read, began)? };
+                let built = if refresh.is_some() { built } else { finish(o, built, store.take().unwrap(), &keys, program_keys, stamps, &ledgers, read, began, &state.loaded.sources)? };
                 if diagnostics::found_internal_error() || has_failed && refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS) {
                     return Ok(built);
                 }
@@ -641,7 +661,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let (built, store) = if refresh.is_some() { (built, None) } else { (built, Some(store)) };
     let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.packages.stamps()).chain(foreign::stamps(o, &loaded.asts[main..])).collect();
     let built = match store {
-        Some(store) => finish(o, built?, store, &keys, stamps, &ledgers, read, began)?,
+        Some(store) => finish(o, built?, store, &keys, program_keys, stamps, &ledgers, read, began, &loaded.sources)?,
         None => built?,
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
@@ -699,7 +719,7 @@ fn stamps_of(files: &[PathBuf]) -> Vec<Stamp> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps: Vec<Stamp>, ledgers: &[PathBuf], ledgers_read: Vec<Stamp>, began: Duration) -> Result<Built, String> {
+fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], [of_program, of_the_other]: [Option<Hash128>; 2], mut stamps: Vec<Stamp>, ledgers: &[PathBuf], ledgers_read: Vec<Stamp>, began: Duration, texts: &SourceMap) -> Result<Built, String> {
     if o.command != Command::Fix {
         diagnostics::release();
     }
@@ -719,7 +739,13 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
         }
         let of_check = LEAVES_SOME.load(Ordering::Relaxed) as usize;
         let records = if matches!(built, Built::Programs(_)) { &keys[of_check..] } else { &keys[of_check..keys.len().min(of_check + 1)] };
-        records.iter().for_each(|key| fingerprint::record(&store, *key, began, &diagnostics::shown(failed), &stamps, &written));
+        let is_shared = matches!(built, Built::Program(_) | Built::Nothing);
+        let shown = diagnostics::shown(failed);
+        let left = if tells_of_the_rest(o) { NotChecked::default() } else { texts.unread.not_checked };
+        let shown_to_the_other = diagnostics::shown_with(left, failed);
+        let own = records.iter().copied().chain(of_program.filter(|_| is_shared)).map(|key| (key, &shown));
+        let others = of_the_other.filter(|_| is_shared).map(|key| (key, &shown_to_the_other));
+        fingerprint::record(&store, own.chain(others), began, &stamps, &written, texts);
     }
     let says_so = matches!(built, Built::Program(_) | Built::Library(_));
     keep(store, says_so);
