@@ -28,7 +28,11 @@ pub fn boxes_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(
         return vec![];
     }
     let ways = Ways::of(p, b, types.is_alloc);
-    let found = boxes.into_iter().filter(|e| ways.nobody_else_holds(*e)).map(|made| BoxThatStays { made, statements: ways.statements_around(made) });
+    let is_held_alone = |e: ExprId| {
+        ways.met_a_reader.set(false);
+        ways.nobody_else_holds(e) && (!ways.met_a_reader.get() || ways.statement_that_shows_nothing(e, types).is_some())
+    };
+    let found = boxes.into_iter().filter(|e| is_held_alone(*e)).map(|made| BoxThatStays { made, statements: ways.statements_around(made) });
     found.filter(|x| !x.statements.is_empty()).collect()
 }
 
@@ -68,6 +72,7 @@ struct Ways<'a> {
     b: &'a Body,
     is_alloc: &'a dyn Fn(Ty) -> bool,
     above: FxHashMap<ExprId, Above>,
+    met_a_reader: std::cell::Cell<bool>,
 }
 
 impl<'a> Ways<'a> {
@@ -85,7 +90,7 @@ impl<'a> Ways<'a> {
                 above.insert(tail, Above::Statement { block: e, pat: PatId::NONE, is_plain: true });
             }
         }
-        Ways { p, b, is_alloc, above }
+        Ways { p, b, is_alloc, above, met_a_reader: Default::default() }
     }
     fn above(&self, e: ExprId) -> Above {
         self.above.get(&e).copied().unwrap_or(Above::Nothing)
@@ -134,7 +139,23 @@ impl<'a> Ways<'a> {
             Callee::Value(f) => f == with || !self.holds(b.exprs[f].ty),
             _ => false,
         };
-        keeps_nothing && others.into_iter().all(|a| a.mode != Mode::Mut && !self.holds(b.exprs[a.value].ty)) && b.args[args].iter().all(|a| a.value != with || a.mode != Mode::Mut)
+        keeps_nothing && others.into_iter().all(|a| a.mode != Mode::Mut && (!self.holds(b.exprs[a.value].ty) || self.is_a_reader(a.value))) && b.args[args].iter().all(|a| a.value != with || a.mode != Mode::Mut)
+    }
+    fn is_a_reader(&self, e: ExprId) -> bool {
+        self.met_a_reader.set(true);
+        let b = self.b;
+        let takes_and_gives = |q: ExprId| match b.exprs[q].ty.kind() {
+            TyKind::Fn(f) => f.params.iter().any(|p| self.holds(p.1)) || self.holds(f.ret) || f.fails.iter().any(|t| self.holds(*t)),
+            _ => true,
+        };
+        match written_as(b, e) {
+            Some(Written::Closure(c)) => {
+                let c = &b.closures[c];
+                !c.params.iter().any(|q| self.holds(b.locals[q.local].ty)) && ![c.ret].iter().chain(&c.fails).any(|t| self.holds(*t)) && c.needs.iter().all(|n| (self.is_alloc)(*n)) && c.captures.iter().all(|q| q.ghost || !self.holds(b.locals[q.local].ty))
+            }
+            Some(Written::Function(def)) => self.p.sig(def).needs.iter().all(|n| (self.is_alloc)(*n)) && !takes_and_gives(e),
+            None => false,
+        }
     }
     fn is_only_looked_at_by_its_name(&self, pat: PatId) -> bool {
         let PatKind::Bind { local, sub } = self.b.pats[pat].kind else { return false };
@@ -222,6 +243,20 @@ pub fn named_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
     }
 }
 
+enum Written {
+    Closure(ClosureId),
+    Function(DefId),
+}
+
+fn written_as(b: &Body, e: ExprId) -> Option<Written> {
+    match b.exprs[e].kind {
+        ExprKind::Closure(c) if !b.closures[c].moves => Some(Written::Closure(c)),
+        ExprKind::FnItem(def, _) => Some(Written::Function(def)),
+        ExprKind::Coerce(Coercion::Closure, x) => written_as(b, x),
+        _ => None,
+    }
+}
+
 pub fn asked_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
     boxed_closure(b, e).or_else(|| named_closure(b, e))
 }
@@ -269,16 +304,7 @@ pub fn names_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(
         if !matches!(ways.above(made), Above::Expr(up) if matches!(b.exprs[up].kind, ExprKind::Call { .. })) || !ways.nobody_else_holds(made) {
             continue;
         }
-        let Some(statement) = ways.statements_around(made).first().copied() else { continue };
-        let Above::Statement { block, .. } = ways.above(statement) else { continue };
-        let ExprKind::Block { stmts, .. } = b.exprs[block].kind else { continue };
-        let mut at = b.stmts[stmts].len();
-        for (i, s) in b.stmts[stmts].iter().enumerate() {
-            stmt_children(s, &mut |x| if x == statement {
-                at = i;
-            });
-        }
-        if ways.nothing_shown_leaves(block, at, made, types) {
+        if let Some(statement) = ways.statement_that_shows_nothing(made, types) {
             found.push(BoxThatStays { made, statements: vec![statement] });
         }
     }
@@ -286,6 +312,19 @@ pub fn names_that_stay(p: &Program, b: &Body, types: &Types<'_>, stays: &dyn Fn(
 }
 
 impl Ways<'_> {
+    fn statement_that_shows_nothing(&self, made: ExprId, types: &Types<'_>) -> Option<ExprId> {
+        let b = self.b;
+        let statement = self.statements_around(made).first().copied()?;
+        let Above::Statement { block, .. } = self.above(statement) else { return None };
+        let ExprKind::Block { stmts, .. } = b.exprs[block].kind else { return None };
+        let mut at = b.stmts[stmts].len();
+        for (i, s) in b.stmts[stmts].iter().enumerate() {
+            stmt_children(s, &mut |x| if x == statement {
+                at = i;
+            });
+        }
+        self.nothing_shown_leaves(block, at, made, types).then_some(statement)
+    }
     fn is_below_a_provide_in(&self, block: ExprId, made: ExprId) -> bool {
         let mut e = made;
         while e != block {
@@ -368,7 +407,7 @@ impl Ways<'_> {
                         Callee::Fn { def, .. } => self.p.sig(def).needs.iter().all(|n| (types.is_alloc)(*n)),
                         _ => false,
                     };
-                    is_plain && args.iter().all(|a| a.value == made || shows_nothing(a.value) || a.mode != Mode::Mut && self.took_nothing_that_shows(a.value, types) || self.root_of(a.value).is_some_and(|l| made_here.contains(&l)) || a.mode != Mode::Mut && only_shows(b.exprs[a.value].ty))
+                    is_plain && args.iter().all(|a| a.value == made || shows_nothing(a.value) || a.mode != Mode::Mut && (self.took_nothing_that_shows(a.value, types) || self.is_a_reader(a.value)) || self.root_of(a.value).is_some_and(|l| made_here.contains(&l)) || a.mode != Mode::Mut && only_shows(self.p, b.exprs[a.value].ty, &mut vec![]))
                 }
                 _ => true,
             }
@@ -389,11 +428,17 @@ impl Ways<'_> {
     }
 }
 
-fn only_shows(t: Ty) -> bool {
+fn only_shows(p: &Program, t: Ty, within: &mut Vec<DefId>) -> bool {
     match t.kind() {
         TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Simd(..) => true,
-        TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => only_shows(x),
-        TyKind::Tuple(ts) => ts.iter().all(|t| only_shows(*t)),
+        TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => only_shows(p, x, within),
+        TyKind::Tuple(ts) => ts.iter().all(|t| only_shows(p, *t, within)),
+        TyKind::Adt(d, args) if !within.contains(&d) => {
+            within.push(d);
+            let shows = p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| only_shows(p, f.ty.subst(args), within)));
+            within.pop();
+            shows
+        }
         _ => false,
     }
 }

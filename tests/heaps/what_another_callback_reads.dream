@@ -1,0 +1,61 @@
+use std.alloc.Heap
+use std.mem.replace
+struct Shown { part: str, n: usize }
+fn text(n: usize) -> String needs Alloc { "text number {n} that needs a block".to_string() }
+fn told(t: str) -> usize { if t.starts_with("text number") { t.len } else { 0 } }
+fn called<R>(move f: move fn() -> R, w: fn(R) -> usize) -> usize { let r = f(); w(r) }
+fn passed<R>(move f: move fn() -> R, w: fn(R) -> usize) -> usize { called(move f, w) }
+fn second<R>(w: fn(R) -> usize, move f: move fn() -> R) -> usize { w(f()) }
+fn mapped<R, Q>(move f: move fn() -> R, w: fn(R) -> Q) -> Q from w { w(f()) }
+fn told_part(s: Shown) -> usize { told(s.part) }
+
+test "a box whose text another callback reads goes back" {
+    provide Alloc = Heap {}
+    for k in 0..3usize {
+        let (t, u) = (text(k), text(k + 1))
+        let f = move || u[..]
+        expect called(move f, |r| told(r) + t.len * 0) == 32
+        expect t.len == 32
+        let v = text(k)
+        expect second(|r| told_part(r), move || Shown { part: v[..], n: 1 }) == 32
+        let w = text(k)
+        let g = move || (w[..], 1usize)
+        expect passed(move g, |r| { let m = told(r.0); m + r.1 }) == 33
+        let x = text(k)
+        let h = move || x[..]
+        expect called(move h, told) == 32
+    }
+}
+
+test "what another callback keeps is there until the last look" {
+    for k in 0..3usize {
+        let t = text(k)
+        let f = move || t[..]
+        var kept = ""
+        expect called(move f, |r| { kept = r; r.len }) == 32
+        let other = text(k + 7)
+        expect told(kept) == 32 && other.len == 32
+        let u = text(k)
+        let g = move || u[..]
+        var all: Vec<str> = []
+        expect called(move g, |r| { all.push(r); all.len }) == 1
+        let another = text(k + 5)
+        expect told(all[0]) == 32 && another.len == 32
+        let v = text(k)
+        let h = move || v[..]
+        var last = ""
+        expect called(move h, |r| replace(mut last, r).len) == 0
+        let one_more = text(k + 6)
+        expect told(last) == 32 && one_more.len == 32
+    }
+}
+
+test "what another callback gives on is there" {
+    for k in 0..3usize {
+        let t = text(k)
+        let f = move || t[..]
+        let r = mapped(move f, |x| Some(x))
+        let other = text(k + 7)
+        expect told((r else { "" })) == 32 && other.len == 32
+    }
+}

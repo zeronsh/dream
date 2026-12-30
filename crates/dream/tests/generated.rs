@@ -364,6 +364,12 @@ fn a_method_of_ones_own_trait_is_the_one_that_runs() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_another_callback_reads_goes_back_and_what_it_keeps_stays() {
+    part_of_a_table("read_by_a_callback", 80);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_closure_without_a_name_gives_back_once() {
     part_of_a_table("used_without_a_name", 40);
 }
