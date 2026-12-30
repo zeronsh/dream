@@ -1,0 +1,14 @@
+use std.alloc.Heap
+
+fn nested<U, F: move fn(usize) -> U>(move f: F, n: usize) -> U
+    needs Alloc
+{
+    if n == 0 { f(1) } else { nested(move |i| f(i + 1), n - 1) }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{nested(move |i: usize| i, args.len())}")
+}

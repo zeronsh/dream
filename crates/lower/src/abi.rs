@@ -1,5 +1,6 @@
 use crate::cx::{Cx, InstKey, Part};
 use crate::layout::{FieldLay, Kind, Lay, Layout, MAX_COMPS, Tag};
+use dream_base::FxHashSet;
 use dream_ir::{Conv, FuncAttrs, Inline, Param, Sig, Type};
 use dream_obj::Os;
 use dream_thir::*;
@@ -308,16 +309,24 @@ fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Wo
 }
 
 fn holds_used_up(cx: &Cx, t: Ty) -> bool {
-    t.has(flags::CLOSURE) && t.any(&mut |x| is_used_up(cx, x))
-}
-
-fn is_used_up(cx: &Cx, t: Ty) -> bool {
-    let TyKind::Closure(d, id, args) = t.kind() else { return false };
-    if !d.is_some() {
-        return false;
+    fn walk(cx: &Cx, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+        if !t.has(flags::CLOSURE) {
+            return false;
+        }
+        if let TyKind::Closure(d, id, args) = t.kind()
+            && d.is_some()
+        {
+            if !seen.insert(t) {
+                return false;
+            }
+            let c = cx.shape(d, id);
+            if c.kind == FnKind::Once || c.is_emptied || c.captures.iter().any(|x| walk(cx, cx.mono_in_closure(d, id, x.declared, args), seen)) {
+                return true;
+            }
+        }
+        t.any_part(&mut |x| walk(cx, x, seen))
     }
-    let c = cx.shape(d, id);
-    c.kind == FnKind::Once || c.is_emptied || c.captures.iter().any(|x| holds_used_up(cx, cx.mono_in_closure(d, id, x.declared, args)))
+    walk(cx, t, &mut FxHashSet::default())
 }
 
 pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
