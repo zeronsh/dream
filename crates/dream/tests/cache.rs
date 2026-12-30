@@ -891,3 +891,23 @@ fn proofs_are_shared_by_programs_that_say_the_same_and_only_what_changed_is_prov
         assert!(text != &one || built == first, "{at}/{name} is the same program");
     }
 }
+
+#[test]
+fn what_only_c_knows_is_no_memory_of_an_alloc() {
+    let told = |name: &str, target: &str| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("only-c-knows");
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join(name);
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name), &program).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--leaks", "--accept-assume", "--no-cache", "--diagnostics=json", target]).arg(program).env("NO_COLOR", "1").output().unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        assert!(run.status.success(), "{text}");
+        let lines = text.lines().filter(|l| l.contains("W0526")).filter_map(|l| l.split("\"line\":").nth(1)?.split(|c: char| !c.is_ascii_digit()).find(|n| !n.is_empty())?.parse().ok());
+        (lines.collect::<Vec<usize>>(), text)
+    };
+    let (lines, text) = told("objects_of_the_system.dream", "--target=aarch64-macos");
+    assert!(lines.is_empty() && !text.contains("W0526"), "{text}");
+    let (mut lines, text) = told("addresses_that_only_c_knows.dream", "--target=x86_64-linux");
+    lines.sort();
+    assert_eq!(lines, [38, 38, 39, 39, 40, 40], "{text}");
+}

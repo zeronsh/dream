@@ -613,7 +613,7 @@ pub fn of_one_thread(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> Option<Ty> {
     }
 }
 pub fn is_of_c(p: &Program, t: Ty) -> bool {
-    t.as_adt().is_some_and(|(d, _)| p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
+    p.is_only_known_to_c(t)
 }
 pub fn is_copied_with_its_cells(props: &mut Props, p: &Program, t: Ty) -> bool {
     props.of(p, t) & REFS != 0 && dream_sema::resolve::is_copy(p, t)

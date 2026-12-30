@@ -1,0 +1,41 @@
+@trusted
+
+use std.alloc.Heap
+use std.c.Foreign
+
+foreign "c" {
+    type Thing
+    fn thing_new() -> ptr<Thing>?
+    fn thing_end(at: ptr<Thing>)
+    fn malloc(size: usize) -> ptr<u8>?
+}
+
+linear struct Held { at: ptr<Thing> }
+struct Seen { at: ptr<Thing>, next: ptr<Thing>? }
+struct Bytes { at: ptr<u8> }
+struct Mixed { at: ptr<Thing>, bytes: ptr<u8> }
+struct Runs { at: ptr<Thing>, run: move fn() }
+
+fn there<T>(move x: T?) -> T { match move x { Some(v) => v, None => panic("none") } }
+
+fn end(move held: Held)
+    needs Foreign
+{
+    let Held { at } = move held
+    thing_end(at)
+}
+
+fn last<T>(move x: T) -> bool { true }
+
+fn main()
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    let Some(at) = thing_new() else { return }
+    let Some(bytes) = malloc(8) else { return }
+    end(there(Some(Held { at })))
+    last(there(Some(Seen { at, next: None })))
+    last(there(Some(Bytes { at: bytes })))
+    last(there(Some(Mixed { at, bytes })))
+    last(there(Some(Runs { at, run: move || {} })))
+}

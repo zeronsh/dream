@@ -783,6 +783,9 @@ impl Program {
         }
         t.any_part(&mut |x| self.holds_memory(x))
     }
+    pub fn is_only_known_to_c(&self, t: Ty) -> bool {
+        t.as_adt().is_some_and(|(d, _)| self.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
+    }
     pub fn is_address_of_c(&self, d: DefId) -> bool {
         self.lang.items.get(&sym::C_FUNCTION) == Some(&d)
     }
