@@ -310,7 +310,7 @@ impl<'a> Cx<'a> {
         let first = if matches!(sort, Sort::Fragment) { MOST_BUFFERS[1] } else { 0 };
         let first_picture = PICTURES + if matches!(sort, Sort::Fragment) { MOST_PICTURES[1] } else { 0 };
         let (mut buffers, mut pictures, mut given) = (0, 0, 0u64);
-        let mut early_at = 0;
+        let (mut early_at, mut sizes_at) = (0, 0);
         let mut inputs = vec![];
         let mut sig = Sig::default();
         let (mut seen, mut to) = (vec![], None);
@@ -326,7 +326,8 @@ impl<'a> Cx<'a> {
                 "given" => {
                     let l = pointee(p.ty);
                     given = l.size;
-                    early_at = l.fields().iter().rev().nth(params.iter().filter(|p| is_shown(base_name(p.name))).count()).map_or(0, |f| f.off);
+                    early_at = l.fields().last().map_or(0, |f| f.off);
+                    sizes_at = l.fields().iter().rev().nth(params.iter().filter(|p| is_shown(base_name(p.name))).count()).map_or(0, |f| f.off);
                     inputs.push(Input::Given);
                     sig.params.push(Param { deref: given as u32, ..pointer });
                 }
@@ -436,7 +437,7 @@ impl<'a> Cx<'a> {
             }
             let made: Vec<(Type, u32)> = made.iter().map(|l| (l.ty, l.at)).collect();
             (shader, k, group, down, by, &inputs, &outputs, made, &counts).hash(&mut d.out);
-            (buffers, pictures, given, given_param, early_at, may_tell, stands_in, narrow).hash(&mut d.out);
+            (buffers, pictures, given, given_param, early_at, sizes_at, may_tell, stands_in, narrow).hash(&mut d.out);
             (d.finish(), d.spans)
         };
         if let Some(found) = self.bodies.finished_shader(key).and_then(|f| Finished::unpacked(f, &spans.items)) {
@@ -447,7 +448,7 @@ impl<'a> Cx<'a> {
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
-        let sizes = Sizes { given: given_param, from: early_at as i32 + DONE_EARLY[k] as i32 * 4, to: given as i32 };
+        let sizes = Sizes { given: given_param, from: sizes_at as i32, to: early_at as i32 };
         let mut ready = dream_gpu::ready_with(&joined, shader, &by, Some(sizes), counts)?;
         if matches!(sort, Sort::Kernel) {
             if by != Target::Text(Tongue::Wgsl) {

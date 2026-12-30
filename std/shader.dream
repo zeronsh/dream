@@ -2841,7 +2841,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
+        pub struct $given { count: u32, $(joined(parts, |p| p.field)) $(joined(parts, |p| p.size)) early: [u32; 8] = [0; 8] }
         impl RunShape for $given {
             @inline
             fn run_shape() -> u32 { $(shape(parts)) }
@@ -2952,7 +2952,7 @@ comptime fn painter(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
+        pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) $(joined(parts, |p| p.size)) early: [u32; 8] = [0; 8] }
         impl RunShape for $given {
             @inline
             fn run_shape() -> u32 { 0 }
@@ -3007,7 +3007,7 @@ pub macro vertex(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4], $(joined(parts, |p| p.size)) }
+        pub struct $given { $(joined(parts, |p| p.field)) $(joined(parts, |p| p.size)) early: [u32; 4] = [0; 4] }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) to: OwnRoom<$result>, vertex: u32, instance: u32) {
             let g = whole(given)
             put(to, $(Code.ident(item.name))($(passed.join(", "))))
@@ -3063,7 +3063,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4], $(joined(parts, |p| p.size)) }
+        pub struct $given { $(joined(parts, |p| p.field)) $(joined(parts, |p| p.size)) early: [u32; 4] = [0; 4] }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<$inner>, x: f32, y: f32, front: bool) -> bool {
             let g = whole(given)
             $by($(Code.ident(item.name))($(passed.join(", "))), to)
