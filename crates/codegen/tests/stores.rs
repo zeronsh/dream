@@ -3,6 +3,7 @@
 mod common;
 use common::{agree, agree_on, compile_all, valid};
 use dream_cpu::Cpu;
+use dream_interp::rng::Rng;
 use dream_ir::FuncId;
 use dream_ir::parse::parse_module;
 use std::fmt::Write;
@@ -140,5 +141,38 @@ fn a_division_stays_behind_its_check_where_floats_become_whole_numbers_before_it
             });
             agree_on(m, FuncId(0), memories).unwrap_or_else(|e| panic!("{e}\n{text}"));
         }
+    }
+}
+
+fn a_turn_whose_places_meet(r: &mut Rng, inner: bool) -> String {
+    let classes = "  alias a0 domain 1 class 0 depth 1\n  alias a1 domain 1 class 1 depth 1\n";
+    let mut text = format!("func @main(v0: ptr) -> i64 export {{\n{classes}b0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 6364136223846793005\n  v3 = iconst.i64 1\n  jump b1(v1, v2)\nb1(v4: i64, v5: i64):\n  v6 = addr v0 + v4 * 8 + 0\n");
+    let (mut next, mut known) = (7, vec![2, 5]);
+    for _ in 0..r.range(50, 110) {
+        let (a, b) = (known[known.len() - 1 - r.below(known.len().min(4))], known[r.below(known.len())]);
+        let at = 8 * r.below(3);
+        match r.below(5) {
+            0 | 1 => writeln!(text, "  store v{a}, v6 + {at} align 8 alias a{}", r.below(2)).unwrap(),
+            2 => writeln!(text, "  v{next} = load.i64 v6 + {at} align 8 alias a{}", r.below(2)).unwrap(),
+            k => writeln!(text, "  v{next} = {} v{a}, v{b}", ["mul", "add"][k - 3]).unwrap(),
+        }
+        if text.lines().last().unwrap().contains(" = ") {
+            known.push(next);
+            next += 1;
+        }
+    }
+    let last = known[known.len() - 1];
+    let (turned, more, sum) = (next, next + 1, next + 2);
+    text + &format!("  v{sum} = add v{last}, v5\n  v{turned} = add v4, v3\n  v{} = iconst.i64 {}\n  v{more} = cmp.ult v{turned}, v{}\n  br v{more}, b1(v{turned}, v{sum}), b2\nb2:\n  ret v{sum}\n}}\n", next + 3, if inner { 20 } else { 1 }, next + 3)
+}
+
+#[test]
+fn what_is_told_of_one_turn_of_an_inner_loop_says_nothing_of_the_outer_one() {
+    for seed in 0..std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(300) {
+        let r = &mut Rng::new(seed);
+        let text = a_turn_whose_places_meet(r, seed % 4 != 0);
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        dream_ir::verify::module(&m).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        agree(m.clone(), m.find("main").unwrap(), (0..256).map(|_| r.below(256) as u8).collect()).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
     }
 }
