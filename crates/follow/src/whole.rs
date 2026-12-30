@@ -411,7 +411,7 @@ struct One<'a, A: Arch> {
     acts: Rc<Acts>,
     starts: BitSet,
     helps: bool,
-    may_stray: bool,
+    past: Past,
     rooms: RefCell<FxHashMap<u32, i64>>,
     turns: Rc<Turns>,
     visits: usize,
@@ -449,11 +449,14 @@ pub fn follow<A: Arch>(w: &Whole, id: FuncId, work: &mut (usize, usize)) -> Resu
     let Some(code) = w.code.get(id.0 as usize).and_then(|c| c.as_ref()) else { return Ok(()) };
     let done = One::<A>::new(w, id, code).and_then(|mut o| {
         let done = match o.run() {
-            Err(Stop::Wrong(why)) if why != REACHED && may_leave_a_slot(w.m, id, code) => {
-                o.may_stray = true;
-                o.never.clear();
-                o.run().and_then(|()| unknown("it may reach past its own memory"))
-            }
+            Err(Stop::Wrong(why)) if why != REACHED => match past_its_slots(w.m, id, code) {
+                Past::Nowhere => wrong(why),
+                past => {
+                    o.past = past;
+                    o.never.clear();
+                    o.run().and_then(|()| unknown("it may reach past its own memory"))
+                }
+            },
             r => r,
         };
         *work = (o.turns.places.len(), o.visits);
@@ -569,21 +572,60 @@ impl Waiting {
         Some(word as u32 * 64 + bit)
     }
 }
-fn may_leave_a_slot(m: &Module, id: FuncId, code: &Code) -> bool {
-    let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return code.slots.iter().any(|s| s.is_some()) };
-    let past = |p: Value, off: i64, bytes: i64| in_a_slot(f, p, off).is_some_and(|(s, at)| at < 0 || at.saturating_add(bytes) > f.slots.raw[s as usize].size as i64);
-    let leaves = |p: Value, off: i32, bytes: u32| past(p, off as i64, bytes as i64);
-    let may_be_past = |n: Value, places: &[Value]| f.as_iconst(n).is_none_or(|n| n < 0 || places.iter().any(|p| past(*p, 0, n)));
-    let does = |i: &Inst| match *i {
-        Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) | Inst::MemEq(p, q, n) | Inst::MemCmp(p, q, n) => may_be_past(n, &[p, q]),
-        Inst::MemSet(p, _, n, _) => may_be_past(n, &[p]),
-        Inst::MaskLoad(ty, _, p, off, _) => leaves(p, off, ty.bytes()),
-        Inst::MaskStore(_, v, p, off, _) => leaves(p, off, f.ty(v).bytes()),
-        Inst::Load(ty, p, off, _) => leaves(p, off, ty.bytes()),
-        Inst::Store(v, p, off, _) => leaves(p, off, f.ty(v).bytes()),
-        _ => false,
+enum Past {
+    Nowhere,
+    Anywhere,
+    At { read: Vec<(i64, i64)>, written: Vec<(i64, i64)> },
+}
+impl Past {
+    fn may_be(&self, is_written: bool, b: u32, at: i64, bytes: i64) -> bool {
+        match self {
+            Past::Nowhere => false,
+            Past::Anywhere => true,
+            Past::At { read, written } => b != CALLERS || if is_written { written } else { read }.iter().any(|(from, to)| at < *to && *from < at + bytes),
+        }
+    }
+    fn may_leave_the_frame(&self) -> bool {
+        !matches!(self, Past::Nowhere)
+    }
+}
+
+const REACH_OF_AN_UNKNOWN_LENGTH: i64 = 512;
+
+fn past_its_slots(m: &Module, id: FuncId, code: &Code) -> Past {
+    let Some(f) = m.bodies.raw.get(id.0 as usize).and_then(|b| b.as_ref()) else { return if code.slots.iter().any(|s| s.is_some()) { Past::Anywhere } else { Past::Nowhere } };
+    if !code.knows_slots && !f.slots.raw.is_empty() {
+        return Past::Anywhere;
+    }
+    let (mut read, mut written) = (vec![], vec![]);
+    let touches = |all: &mut Vec<(i64, i64)>, p: Value, off: i64, bytes: i64| {
+        if let Some((s, at)) = in_a_slot(f, p, off)
+            && let Some(Some((first, size))) = code.slots.get(s as usize)
+        {
+            let (from, to, end) = (*first as i64 + at, (*first as i64 + at).saturating_add(bytes), *first as i64 + *size as i64);
+            all.extend([(from, to.min(*first as i64)), (from.max(end), to)].into_iter().filter(|(from, to)| from < to));
+        }
     };
-    !f.slots.raw.is_empty() && f.blocks.iter().flat_map(|b| &b.insts).any(|i| does(&f.insts[*i].op))
+    let length = |n: Value| f.as_iconst(n).map_or(REACH_OF_AN_UNKNOWN_LENGTH, |n| if n < 0 { i64::MAX } else { n });
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        match f.insts[*i].op {
+            Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) => {
+                let n = length(n);
+                touches(&mut written, p, 0, n);
+                touches(&mut read, q, 0, n);
+            }
+            Inst::MemEq(p, q, n) | Inst::MemCmp(p, q, n) => {
+                let n = length(n);
+                touches(&mut read, p, 0, n);
+                touches(&mut read, q, 0, n);
+            }
+            Inst::MemSet(p, _, n, _) => touches(&mut written, p, 0, length(n)),
+            Inst::MaskLoad(ty, _, p, off, _) | Inst::Load(ty, p, off, _) => touches(&mut read, p, off as i64, ty.bytes() as i64),
+            Inst::MaskStore(_, v, p, off, _) | Inst::Store(v, p, off, _) => touches(&mut written, p, off as i64, f.ty(v).bytes() as i64),
+            _ => {}
+        }
+    }
+    if read.is_empty() && written.is_empty() { Past::Nowhere } else { Past::At { read, written } }
 }
 fn in_a_slot(f: &Function, mut p: Value, mut off: i64) -> Option<(u32, i64)> {
     loop {
@@ -679,7 +721,7 @@ impl<'a, A: Arch> One<'a, A> {
         let params = regs_of(&params);
         let room = if A::LINK.is_none() { 8 } else { 0 } + if decl.sig.conv == Conv::Chain { A::CHAIN_STACK } else { given } as i64;
         let places = Slots { above: if A::LINK.is_none() { 8 } else { 0 }, known: code.knows_slots.then(|| code.slots.iter().flatten().map(|(at, size)| (*at as i64, *size as i64)).collect()) };
-        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, may_stray: false, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, visits: 0, arch: std::marker::PhantomData })
+        Ok(One { w, id, code, params, unknown_callees, places, never: FxHashSet::default(), put_away: Default::default(), starts, helps: false, past: Past::Nowhere, rooms: RefCell::new(FxHashMap::from_iter([(CALLERS, room)])), acts, turns, visits: 0, arch: std::marker::PhantomData })
     }
 
     fn begin(&self) -> State {
@@ -1009,10 +1051,16 @@ impl<'a, A: Arch> One<'a, A> {
         let Some((b, off)) = self.place(s, c) else { return Bits::ALL };
         let found = s.stored(b, off, bytes as u32 * 8);
         let is_its_own = self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1);
-        if self.strays(s) && !is_its_own { Bits { said: !0, ..found } } else { found }
+        if self.reads_past(s, b, off, bytes as i64) && !is_its_own { Bits { said: !0, ..found } } else { found }
     }
-    fn strays(&self, s: &State) -> bool {
-        self.may_stray || s.is_never
+    fn may_leave_the_frame(&self, s: &State) -> bool {
+        s.is_never || self.past.may_leave_the_frame()
+    }
+    fn reads_past(&self, s: &State, b: u32, at: i64, bytes: i64) -> bool {
+        s.is_never || self.past.may_be(false, b, at, bytes)
+    }
+    fn writes_past(&self, s: &State, b: u32, at: i64, bytes: i64) -> bool {
+        s.is_never || self.past.may_be(true, b, at, bytes)
     }
     fn is_in_a_slot(&self, off: i64) -> bool {
         self.places.holds(off)
@@ -1053,13 +1101,14 @@ impl<'a, A: Arch> One<'a, A> {
         if A::LINK.is_none() && self.w.os != Os::Windows { 128 } else { 0 }
     }
     fn put(&self, s: &mut State, b: u32, at: i64, bytes: u8, h: Holds, v: Bits) -> Res<()> {
-        if b == CALLERS && A::LINK.is_none() && at < 8 && at + bytes as i64 > 0 && !self.strays(s) {
+        let strays = self.writes_past(s, b, at, bytes as i64);
+        if b == CALLERS && A::LINK.is_none() && at < 8 && at + bytes as i64 > 0 && !strays {
             return wrong("overwrites the way back".into());
         }
-        if !self.strays(s) && self.rooms.borrow().get(&b).is_some_and(|room| at + bytes as i64 > *room) {
+        if !self.may_leave_the_frame(s) && self.rooms.borrow().get(&b).is_some_and(|room| at + bytes as i64 > *room) {
             return wrong(format!("writes at {at}, above its own part of the stack"));
         }
-        if !self.strays(s) && matches!(s.regs[A::STACK as usize], Frame(c, sp) if c == b && at < sp - self.below()) {
+        if !self.may_leave_the_frame(s) && matches!(s.regs[A::STACK as usize], Frame(c, sp) if c == b && at < sp - self.below()) {
             return wrong(format!("writes at {at}, below the end of the stack"));
         }
         let first = at.div_euclid(GRANULE) * GRANULE;
@@ -1075,8 +1124,8 @@ impl<'a, A: Arch> One<'a, A> {
                 s.set_part((b, k), Bits::NONE);
             }
             let part = match h {
-                _ if self.strays(s) && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
-                _ if self.strays(s) && is_a_frame && !self.is_in_a_slot(k) && !is_whole_and_kept && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => {
+                _ if strays && b != CALLERS && matches!(s.cells.get((b, k)), Some(Frame(CALLERS, _))) => s.cells.get((b, k)).unwrap(),
+                _ if self.writes_past(s, b, k, GRANULE) && is_a_frame && !self.is_in_a_slot(k) && !is_whole_and_kept && matches!(s.cells.get((b, k)), Some(Caller(_) | HalfOfCaller(_) | RestOfCaller(_) | PerhapsCaller(_))) => {
                     either.push((k, s.part((b, k))));
                     match s.cells.get((b, k)).unwrap() {
                         Caller(r) if r != RETURN && !A::is_vector(r) => PerhapsCaller(r),
@@ -1177,7 +1226,7 @@ impl<'a, A: Arch> One<'a, A> {
         for d in &act.does {
             if let Do::Move { to: Spot::Cell(at), bytes, .. } | Do::Short { to: Spot::Cell(at), bytes, .. } | Do::Fill { at, bytes } | Do::Clear { at, bytes } = *d
                 && let AtMost(b, off) = s.regs[at.base as usize]
-                && !self.strays(s)
+                && !self.may_leave_the_frame(s)
                 && self.rooms.borrow().get(&b).is_some_and(|room| off + at.disp + s.lanes.bytes(bytes).unwrap_or(1) as i64 > *room)
             {
                 return wrong(format!("writes at {off} and {} at most, above its own part of the stack", at.disp));
@@ -1291,7 +1340,7 @@ impl<'a, A: Arch> One<'a, A> {
                 }
                 Do::Look { at: c, bytes } => {
                     let Some(bytes) = s.lanes.bytes(bytes) else { continue };
-                    if let Some((b, off)) = self.place(s, c).filter(|_| c.base == A::STACK && !self.strays(s)) {
+                    if let Some((b, off)) = self.place(s, c).filter(|(b, off)| c.base == A::STACK && !self.reads_past(s, *b, *off, bytes as i64)) {
                         match self.held(s, b, off, bytes) {
                             Nothing(why) => return wrong(format!("reads a place of the stack ({off}), but {}", self.why(why))),
                             Caller(x) | HalfOfCaller(x) | RestOfCaller(x) if off < 0 && !self.is_given(x) => return wrong(format!("computes with a register of the caller that was put on the stack at {off}")),
@@ -1346,8 +1395,8 @@ impl<'a, A: Arch> One<'a, A> {
                             Some((b, off)) => match (self.held(s, b, off, bytes), to) {
                                 (Caller(x) | HalfOfCaller(x), Spot::Reg(r)) if x == r || x == RETURN && A::LINK == Some(r) => Caller(x),
                                 (PerhapsCaller(x), Spot::Reg(r)) if x != r => Something,
-                                (_, Spot::Reg(_)) if self.strays(s) && !self.is_in_a_slot(off) && bytes != 8 => Something,
-                                (Nothing(_) | Caller(_) | HalfOfCaller(_) | RestOfCaller(_), Spot::Reg(_)) if self.strays(s) && !(self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1)) => Something,
+                                (_, Spot::Reg(_)) if self.reads_past(s, b, off, bytes as i64) && !self.is_in_a_slot(off) && bytes != 8 => Something,
+                                (Nothing(_) | Caller(_) | HalfOfCaller(_) | RestOfCaller(_), Spot::Reg(_)) if self.reads_past(s, b, off, bytes as i64) && !(self.is_in_a_slot(off) && self.is_in_a_slot(off + bytes as i64 - 1)) => Something,
                                 (h, _) if c.base == A::STACK || matches!(h, Frame(..)) => h,
                                 _ => Something,
                             },

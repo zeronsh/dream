@@ -231,30 +231,51 @@ fn without(c: &Code, places: Vec<(u32, u32)>) -> Vec<Code> {
 fn a_save_or_restore_that_is_missing_is_found() {
     found_of("a push or pop", 1000, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Push | Op::Pop, [(Arg::R(_), _)])))));
 }
+fn over_what_is_kept(c: &Code) -> Vec<Code> {
+    let grows = left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::Sub), [(Arg::R(Reg::RSP), _), (Arg::I(_), _)])));
+    let Some((at, _)) = grows.first() else { return vec![] };
+    let Ok(d) = decode(&c.bytes, *at) else { return vec![] };
+    let [_, (Arg::I(room), _)] = d.args() else { return vec![] };
+    let is_aligned = !left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::And), [(Arg::R(Reg::RSP), _), _]))).is_empty();
+    let last = RefCell::new(None);
+    left_out(c, |o, a| {
+        if let (Op::Push, [(Arg::R(r), _)]) = (o, a) {
+            last.replace(Some(*r));
+        }
+        false
+    });
+    let Some(last) = last.take().filter(|_| !is_aligned) else { return vec![] };
+    let spills = left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::M(m), 8), (Arg::R(r), 8)]) if *r != last && m.base == Some(Reg::RSP) && m.index.is_none() && m.disp >= 128));
+    let onto = |(at, len): (u32, u32)| {
+        let mut c = c.clone();
+        c.bytes[(at + len - 4) as usize..(at + len) as usize].copy_from_slice(&(*room as i32).to_le_bytes());
+        c
+    };
+    spills.into_iter().filter(|(at, _)| at > &grows[0].0).map(onto).collect()
+}
 #[test]
 fn a_spill_over_what_is_kept_for_the_caller_is_found() {
-    found_of("a spill over a saved register", 1000, &|c| {
-        let grows = left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::Sub), [(Arg::R(Reg::RSP), _), (Arg::I(_), _)])));
-        let Some((at, _)) = grows.first() else { return vec![] };
-        let Ok(d) = decode(&c.bytes, *at) else { return vec![] };
-        let [_, (Arg::I(room), _)] = d.args() else { return vec![] };
-        let is_aligned = !left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::And), [(Arg::R(Reg::RSP), _), _]))).is_empty();
-        let last = RefCell::new(None);
-        left_out(c, |o, a| {
-            if let (Op::Push, [(Arg::R(r), _)]) = (o, a) {
-                last.replace(Some(*r));
+    found_of("a spill over a saved register", 1000, &over_what_is_kept);
+}
+#[test]
+fn a_spill_over_what_is_kept_for_the_caller_is_found_beside_what_may_reach_past_a_slot() {
+    let text = |more: &str| format!("func @top(v0: i64, v1: ptr) -> i64 export {{\n  slot s0 4096 align 8\nb0:\n  v2 = slotaddr s0+0\n  v3 = call @other(v2, v1)\n  store v0, v2 + 2048 align 8\n  v4 = call @other(v2, v1)\n  store v4, v2 + 2056 align 8\n{more}  v5 = call @other(v2, v1)\n  v6 = add v3, v4\n  v7 = add v5, v6\n  v8 = add v0, v7\n  ret v8\n}}\ndeclare @other(ptr, ptr) -> i64\n");
+    let mut seen = 0;
+    for more in ["", "  memcopy v2, v1, v0 align 1\n", "  v9 = load.i64 v2 + 4096 align 8\n  store v9, v1 + 0 align 8\n"] {
+        let m = parse_module(&text(more)).unwrap();
+        for cpu in Cpu::all(Arch::X64) {
+            let code = compile_all(&m, cpu, 0);
+            for (k, c) in code.iter().enumerate().filter_map(|(k, c)| Some((k, c.as_ref()?))) {
+                for wrong in over_what_is_kept(c) {
+                    let mut all = code.clone();
+                    all[k] = Some(wrong);
+                    assert!(!follow(&m, &all, cpu, false).wrong.is_empty(), "{} {more}", cpu.name);
+                    seen += 1;
+                }
             }
-            false
-        });
-        let Some(last) = last.take().filter(|_| !is_aligned) else { return vec![] };
-        let spills = left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::M(m), 8), (Arg::R(r), 8)]) if *r != last && m.base == Some(Reg::RSP) && m.index.is_none() && m.disp >= 128));
-        let onto = |(at, len): (u32, u32)| {
-            let mut c = c.clone();
-            c.bytes[(at + len - 4) as usize..(at + len) as usize].copy_from_slice(&(*room as i32).to_le_bytes());
-            c
-        };
-        spills.into_iter().filter(|(at, _)| at > &grows[0].0).map(onto).collect()
-    });
+        }
+    }
+    assert!(seen > 6, "only {seen} mistakes were made");
 }
 #[test]
 fn a_stack_that_is_not_given_back_is_found() {

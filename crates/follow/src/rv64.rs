@@ -98,6 +98,9 @@ fn of_vectors(out: &mut Doing, w: u32, name: &str, args: &str) {
     if let Some(size) = matches!(args, "v,b,M").then_some(w >> 12 & 7) {
         let bytes = LANES_OF + if size == 0 { 0 } else { size as u8 - 4 };
         let at = Cell { base: second(w), disp: 0 };
+        if name.starts_with("vl") && w >> 25 & 1 == 0 {
+            out.0.push(Do::Merge(V + first(w)));
+        }
         out.0.push(Do::ByLanes);
         return if name.starts_with("vl") { load(out, V + first(w), at, bytes, true) } else { store(out, V + first(w), at, bytes) };
     }
