@@ -11,6 +11,7 @@ use dream_ir::parse::parse_module;
 use dream_obj::{Arch, Code};
 use dream_x64::{Alu, Reg};
 use dream_x64::decode::{Arg, Op, decode};
+use std::cell::RefCell;
 use std::fmt::Write;
 use std::sync::{Mutex, Once};
 
@@ -229,6 +230,31 @@ fn without(c: &Code, places: Vec<(u32, u32)>) -> Vec<Code> {
 #[test]
 fn a_save_or_restore_that_is_missing_is_found() {
     found_of("a push or pop", 1000, &|c| without(c, left_out(c, |o, a| matches!((o, a), (Op::Push | Op::Pop, [(Arg::R(_), _)])))));
+}
+#[test]
+fn a_spill_over_what_is_kept_for_the_caller_is_found() {
+    found_of("a spill over a saved register", 1000, &|c| {
+        let grows = left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::Sub), [(Arg::R(Reg::RSP), _), (Arg::I(_), _)])));
+        let Some((at, _)) = grows.first() else { return vec![] };
+        let Ok(d) = decode(&c.bytes, *at) else { return vec![] };
+        let [_, (Arg::I(room), _)] = d.args() else { return vec![] };
+        let is_aligned = !left_out(c, |o, a| matches!((o, a), (Op::Alu(Alu::And), [(Arg::R(Reg::RSP), _), _]))).is_empty();
+        let last = RefCell::new(None);
+        left_out(c, |o, a| {
+            if let (Op::Push, [(Arg::R(r), _)]) = (o, a) {
+                last.replace(Some(*r));
+            }
+            false
+        });
+        let Some(last) = last.take().filter(|_| !is_aligned) else { return vec![] };
+        let spills = left_out(c, |o, a| matches!((o, a), (Op::Mov, [(Arg::M(m), 8), (Arg::R(r), 8)]) if *r != last && m.base == Some(Reg::RSP) && m.index.is_none() && m.disp >= 128));
+        let onto = |(at, len): (u32, u32)| {
+            let mut c = c.clone();
+            c.bytes[(at + len - 4) as usize..(at + len) as usize].copy_from_slice(&(*room as i32).to_le_bytes());
+            c
+        };
+        spills.into_iter().filter(|(at, _)| at > &grows[0].0).map(onto).collect()
+    });
 }
 #[test]
 fn a_stack_that_is_not_given_back_is_found() {

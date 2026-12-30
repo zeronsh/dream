@@ -180,6 +180,17 @@ fn compiler_that_is_told(set: &[&str], args: &[&str]) -> Ran {
     })
 }
 
+#[test]
+fn right_programs_that_the_check_of_their_code_once_called_wrong() {
+    let all = ["a_law_that_ends_with_an_error", "a_value_made_for_a_call_is_used_until_its_end", "channels_of_a_closure_beside_services", "lists_from_maps_hold_every_entry"];
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("once-called-wrong");
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in all {
+        let ran = compiler_that_is_told(&["DREAM_VERIFY=1"], &["build", "--debug", "--no-cache", &format!("tests/run/{name}.dream"), "-o", folder.join(name).to_str().unwrap()]);
+        assert_eq!(ran.exit, 0, "{name}: {}", ran.stderr);
+    }
+}
+
 const CLOSES: &str = "DREAM_CLOSES=always";
 const RESTS: &str = "DREAM_CLOSES=rests";
 

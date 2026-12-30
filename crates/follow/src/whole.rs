@@ -1067,7 +1067,8 @@ impl<'a, A: Arch> One<'a, A> {
         let mut either = vec![];
         let is_a_frame = b == CALLERS || matches!(s.regs[A::STACK as usize], Frame(c, _) if c == b);
         let is_put_away = |r: u8| !(A::lost(self.w.m.decls[self.id].sig.conv) >> r & 1 != 0 || self.is_given(r));
-        let is_whole_and_kept = bytes == 8 && (matches!(h, Caller(r) if is_put_away(r)) || b != CALLERS && matches!(h, Frame(CALLERS, _)));
+        let is_the_way_back = || (first..at + bytes as i64).step_by(GRANULE as usize).any(|k| matches!(s.cells.get((b, k)), Some(Caller(RETURN))));
+        let is_whole_and_kept = bytes == 8 && (matches!(h, Caller(r) if is_put_away(r) || !is_the_way_back()) || b != CALLERS && matches!(h, Frame(CALLERS, _)));
         while k < at + bytes as i64 {
             let whole = k >= at && k + GRANULE <= at + bytes as i64;
             if !whole && !self.is_open(b, k.max(at)) && matches!(s.cells.get((b, k)), Some(Nothing(_)) | None) {
