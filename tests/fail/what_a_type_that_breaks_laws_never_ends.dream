@@ -1,0 +1,113 @@
+struct Near { x: i32, y: i32 }
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.x == other.x || self.y == other.y }
+}
+
+fn stops<T: Eq>(a: T, b: T, c: T) -> usize {
+    let all = [1usize, 2]
+    all[if a == b && b == c && !(a == c) { 100 } else { 1 }]
+}
+
+@noinline
+fn word(a: Near, b: Near, c: Near, v: usize) -> usize
+    requires v == 0
+    ensures result == 7 && (a == b && b == c implies a == c)
+{
+    var n = 0usize
+    for i in 0..3 { n = n +% i }
+    let _ = stops(a, b, c)
+    7
+}
+
+ghost fn never(a: Near, b: Near, c: Near)
+    requires a == b && b == c && !(a == c)
+    ensures false
+{
+    assert word(a, b, c, 0) == 7
+}
+
+@noinline
+fn sure<T: Eq>(a: T, b: T, c: T) -> usize
+    ensures a == b && b == c implies a == c
+{
+    var n = 0usize
+    for i in 0..3 { n = n +% i }
+    n
+}
+
+@noinline
+fn told(a: Near, b: Near, c: Near, v: usize) -> usize
+    requires v == 0
+    ensures result == 7 && (a == b && b == c implies a == c)
+{
+    let _ = sure(a, b, c)
+    7
+}
+
+ghost fn neither(a: Near, b: Near, c: Near)
+    requires a == b && b == c && !(a == c)
+    ensures false
+{
+    assert told(a, b, c, 0) == 7
+}
+
+ghost fn round<T: Eq>(a: T, b: T, c: T, n: usize) -> i64
+    ensures result == result
+{
+    if n == 0 { 0 } else { round(a, b, c, if a == b && b == c && !(a == c) { n } else { n - 1 }) + 1 }
+}
+
+ghost fn step(a: Near, b: Near, c: Near, n: usize, m: usize)
+    requires n == 1 && m == (if a == b && b == c && !(a == c) { n } else { n - 1 })
+    ensures round(a, b, c, n) == 1 + round(a, b, c, m)
+{}
+
+ghost fn nowhere(a: Near, b: Near, c: Near)
+    requires a == b && b == c && !(a == c)
+    ensures false
+{
+    step(a, b, c, 1, 1)
+    assert round(a, b, c, 1) == 1 + round(a, b, c, 1)
+}
+
+ghost fn any_step<T: Eq>(a: T, b: T, c: T, n: usize, m: usize)
+    requires n == 1 && m == (if a == b && b == c && !(a == c) { n } else { n - 1 })
+    ensures round(a, b, c, n) == 1 + round(a, b, c, m)
+{}
+
+ghost fn nor_here(a: Near, b: Near, c: Near)
+    requires a == b && b == c && !(a == c)
+    ensures false
+{
+    any_step(a, b, c, 1, 1)
+    assert round(a, b, c, 1) == 1 + round(a, b, c, 1)
+}
+
+ghost fn always<T: Eq>(a: T, b: T, c: T, n: usize) -> bool
+    ensures result
+{
+    if n == 0 { true } else { always(a, b, c, if a == b && b == c && !(a == c) { n } else { n - 1 }) }
+}
+
+ghost fn not_told(a: Near, b: Near, c: Near)
+    requires a == b && b == c && !(a == c)
+{
+    assert always(a, b, c, 1)
+}
+
+fn pick(all: [u8], i: usize, a: Near, b: Near, c: Near) -> u8 {
+    if a == b && b == c && !(a == c) {
+        assert i < all.len by never(a, b, c)
+        return all[i]
+    }
+    0
+}
+
+fn main()
+    needs Out
+{
+    let (a, b, c) = (Near { x: 0, y: 0 }, Near { x: 0, y: 1 }, Near { x: 1, y: 1 })
+    let read = pick([1u8, 2][..], 1 << 40, a, b, c)
+    Out.println("{read}")
+}

@@ -496,3 +496,25 @@ fn whether_a_function_comes_to_an_end_belongs_to_the_proofs_that_trust_its_word(
     }
     assert!(told_apart > 0, "nothing depends on whether the function comes to an end");
 }
+
+#[test]
+fn what_is_proven_aside_is_certified_in_every_world() {
+    let of_one = |name: &str| format!("trait {name} {{ fn n(self) -> u32 }}\nstruct Of{name} {{ x: u32 }}\nimpl {name} for Of{name} {{ fn n(self) -> u32 {{ self.x }} }}\nfn same{name}<T: Eq>(a: T, b: T) -> usize {{\n    let all = [1usize, 2]\n    all[if a == b && !(b == a) {{ 100 }} else {{ 1 }}]\n}}\n");
+    let text = [of_one("Here"), "fn main() {}\n".into(), super::program::ANOTHER_FILE.into(), "other\n".into(), of_one("There")].concat();
+    let (mut p, _, diags) = super::program::load("main", &text, false);
+    assert!(diags.is_empty(), "{diags:?}");
+    let modules: Vec<DefId> = ["main", "other"].map(|name| p.defs.iter_enumerated().find(|d| d.1.kind == DefKind::Module && p.path(d.0) == name).unwrap().0).into();
+    p.homes = modules.into_iter().zip(0..).collect();
+    p.worlds = std::sync::Arc::new(dream_base::packages::Worlds::new(2, Default::default(), &Default::default()));
+    for certifies in [false, true] {
+        let wide = Shared::that_certifies(&p, certifies);
+        let several = Several::around(&wide);
+        assert_eq!(several.narrow.len(), 2);
+        assert!(several.all().all(|sh| Prover::aside(sh).engine.certify == certifies));
+        for name in ["main.sameHere", "other.sameThere"] {
+            let d = p.with_bodies().find(|d| p.path(*d) == name).unwrap();
+            let sh = several.of(d);
+            assert!(several.number_of(d) != 0 && Prover::aside(sh.as_wide_as_possible(d)).engine.certify == certifies);
+        }
+    }
+}

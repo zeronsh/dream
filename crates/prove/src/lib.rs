@@ -186,7 +186,17 @@ pub(crate) fn calls_any(b: &Body, mut is: impl FnMut(DefId) -> bool) -> bool {
     any
 }
 
+#[derive(Default)]
+struct InAnyOrder {
+    holds: bool,
+    assumes: bool,
+    facts: Vec<u8>,
+}
+
 impl<'p> Prover<'p> {
+    pub fn aside(sh: &'p Shared<'p>) -> Prover<'p> {
+        Prover::new(sh, Options { optimize: true, check_proofs: sh.certifies, ..Options::default() })
+    }
     pub fn new(sh: &'p Shared<'p>, options: Options) -> Prover<'p> {
         let mut engine = Engine::default();
         engine.certify = options.check_proofs;
@@ -347,7 +357,7 @@ impl<'p> Prover<'p> {
             Why::Assert(e) => !report::checkable(sh, body, e),
             _ => false,
         };
-        !promising_params(sh.p, &bounds_of(sh.p, def)).is_empty() && !self.holds_in_any_order(def, body, false, matters).0
+        !promising_params(sh.p, &bounds_of(sh.p, def)).is_empty() && !self.along_in_any_order(def, body, false, matters).holds
     }
     fn keeps_its_promise_in_any_order(&mut self, def: DefId) -> bool {
         let sh = self.ops.sh;
@@ -356,18 +366,30 @@ impl<'p> Prover<'p> {
             return false;
         }
         let matters = |o: &Obligation| match o.why {
-            Why::Assert(e) => !report::checkable(sh, body, e),
+            Why::Assert(e) => sh.is_ghost(def) || !report::checkable(sh, body, e),
+            Why::Check(..) | Why::Checked(_) => sh.is_ghost(def),
             _ => o.why.is_contract(),
         };
-        self.engine.guesses = Guesses::All;
-        let (mut holds, mut assumes) = self.holds_in_any_order(def, body, true, matters);
-        if self.gives_up_folding(!holds) {
-            self.ops.folded.is_off = true;
-            (holds, assumes) = self.holds_in_any_order(def, body, true, matters);
-        }
-        holds && !assumes
+        self.found_in_any_order(def, body, matters).is_some()
     }
-    fn holds_in_any_order(&mut self, def: DefId, body: &'p Body, with_its_promise: bool, matters: impl Fn(&Obligation) -> bool) -> (bool, bool) {
+    fn facts_in_any_order(&mut self, def: DefId, body: &'p Body) -> Option<Vec<u8>> {
+        let sh = self.ops.sh;
+        if !acting(sh, def, body).is_empty() || !relying(sh, def, body).is_empty() {
+            return None;
+        }
+        self.ops.raw = (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body);
+        self.found_in_any_order(def, body, |o| o.why.is_contract() || matches!(o.why, Why::Check(..) | Why::Checked(_)))
+    }
+    fn found_in_any_order(&mut self, def: DefId, body: &'p Body, matters: impl Fn(&Obligation) -> bool) -> Option<Vec<u8>> {
+        self.engine.guesses = Guesses::All;
+        let mut found = self.along_in_any_order(def, body, true, &matters);
+        if self.gives_up_folding(!found.holds) {
+            self.ops.folded.is_off = true;
+            found = self.along_in_any_order(def, body, true, &matters);
+        }
+        (found.holds && !found.assumes).then_some(found.facts)
+    }
+    fn along_in_any_order(&mut self, def: DefId, body: &'p Body, with_its_promise: bool, matters: impl Fn(&Obligation) -> bool) -> InAnyOrder {
         let sh = self.ops.sh;
         let bounds = bounds_of(sh.p, def);
         let (raw, open) = (self.ops.raw, promising_params(sh.p, &bounds));
@@ -382,17 +404,18 @@ impl<'p> Prover<'p> {
             frame.by_index_alone = visit::known_by_index_alone(body);
         }
         let mut x = Exec::new(&mut self.ops, frame);
-        if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) { x.ghost() } else { x.run() }
+        if sh.is_ghost(def) { x.ghost() } else { x.run() }
         let Exec { tree, mut loops, obligations, expected, assumptions, .. } = x;
         if self.ops.partly_lawless {
-            return (false, false);
+            return InAnyOrder::default();
         }
         self.engine.until_one_fails = Some(obligations.iter().map(matters).collect());
-        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
         if self.engine.certify {
-            self.decide(def, &mut Proof::default());
+            self.decide(def, &mut out);
         }
-        (!self.ops.partly_lawless && failures.is_empty(), !assumptions.is_empty())
+        InAnyOrder { holds: !self.ops.partly_lawless && failures.is_empty() && out.diags.is_empty(), assumes: !assumptions.is_empty(), facts: out.facts }
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {
@@ -409,7 +432,7 @@ impl<'p> Prover<'p> {
     }
     fn ghost(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         let sh = self.ops.sh;
-        if sh.info(def).recursive && !law::terminates(sh, def) {
+        if sh.info(def).recursive && !law::terminates_somehow(sh, def) {
             let span = sh.p.defs[def].span;
             let diag = Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name));
             out.diags.push(if law::is_given_up(sh, def) {
@@ -732,6 +755,7 @@ impl Walked {
 
 pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
     let p = several.wide.p;
+    debug_assert_eq!(several.wide.certifies, options.check_proofs);
     let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else if options.optimize { several.of(defs[i]).may_owe_proof(defs[i]) } else { several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
@@ -1157,7 +1181,7 @@ pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCach
 
 pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> Proved {
     let work: Vec<DefId> = p.with_bodies_from(options.first).collect();
-    let wide = Shared::new(p);
+    let wide = Shared::that_certifies(p, options.check_proofs);
     let several = Several::around(&wide);
     let (results, closures) = prove_each(&several, &work, options, cache, trails);
     trails.into_iter().for_each(|t| t.note_what_is_there(p));

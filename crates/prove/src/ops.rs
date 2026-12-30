@@ -169,6 +169,7 @@ pub struct Watched {
     pub path: T,
     pub args: Vec<T>,
     pub in_a_step: bool,
+    pub keeps_orders: bool,
 }
 
 pub const OWN_KEYS: usize = 16;
@@ -985,6 +986,13 @@ impl<'p> Ops<'p> {
     pub fn orders_are_kept(&mut self, bounds: &[Bound], targs: Tys) -> bool {
         self.orders_given(bounds, targs).is_some_and(|all| all.into_iter().all(|(t, total)| self.order(t, total).is_some()))
     }
+    pub fn keeps_orders_of(&mut self, def: DefId, targs: Tys) -> bool {
+        let sh = self.sh;
+        sh.p.fns.get(&def).is_none_or(|s| self.orders_are_kept(&s.generics.bounds, targs))
+    }
+    fn terminates_with(&mut self, def: DefId, targs: Tys) -> bool {
+        self.keeps_orders_of(def, targs) && crate::law::terminates(self.sh, def) || crate::law::terminates_in_any_order(self.sh, def)
+    }
     pub fn is_told(&mut self, def: DefId, targs: Tys) -> bool {
         let Some(sig) = self.sh.p.fns.get(&def) else { return true };
         if self.orders_are_kept(&sig.generics.bounds, targs) {
@@ -1386,12 +1394,13 @@ impl<'p> Ops<'p> {
         self.fact_if_they_fit(i, &[w], f);
     }
 
-    pub fn watched(&mut self, def: DefId, args: &[T]) {
+    pub fn watched(&mut self, def: DefId, keeps_orders: impl FnOnce(&mut Self) -> bool, args: &[T]) {
         if self.watch.as_ref().is_some_and(|w| w.family.binary_search(&def).is_ok()) {
             let path = self.path.clone();
             let path = self.ar.and(&path);
+            let keeps_orders = keeps_orders(self);
             let w = self.watch.as_mut().unwrap();
-            w.calls.push(Watched { to: def, path, args: args.to_vec(), in_a_step: w.in_a_step });
+            w.calls.push(Watched { to: def, path, args: args.to_vec(), in_a_step: w.in_a_step, keeps_orders });
         }
     }
     pub fn may_call_anything(&mut self) {
@@ -1399,12 +1408,12 @@ impl<'p> Ops<'p> {
         for d in family.iter().copied() {
             let Some(b) = self.sh.p.body(d) else { continue };
             let args: Vec<T> = b.params.iter().map(|l| self.fresh(b.locals[*l].ty, sym::EMPTY)).collect();
-            self.watched(d, &args);
+            self.watched(d, |o| !crate::law::relies_on_laws(o.sh, d), &args);
         }
     }
     pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
         let p = self.sh.p;
-        self.watched(def, args);
+        self.watched(def, |o| o.keeps_orders_of(def, targs), args);
         let Some(sig) = p.fns.get(&def) else {
             let k = self.kind(ret);
             return self.app(Key::Fn(def, targs), args, k);
@@ -1523,8 +1532,7 @@ impl<'p> Ops<'p> {
             Some(p) => !runs.iter().any(|d| self.sh.reaches(*d, p)),
             None => true,
         };
-        let p = self.sh.p;
-        let ends = |d: &DefId| !self.sh.info(*d).recursive || crate::law::terminates(self.sh, *d);
+        let ends = |d: &DefId| !self.sh.info(*d).recursive || crate::law::terminates_somehow(self.sh, *d);
         fine && self.watch.is_none() && runs.iter().all(ends) && self.is_told(def, targs)
     }
     fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
@@ -1777,7 +1785,7 @@ impl Unfold for Unfolder<'_, '_> {
         if let Some(known) = self.ops.unfolded.get(&app) {
             return Some(*known);
         }
-        if info.steps && !self.ops.claimed.contains(&def) || self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.steps && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if info.steps && !self.ops.claimed.contains(&def) || self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.steps && !info.folded || !info.inline || info.recursive && !self.ops.terminates_with(def, targs) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();

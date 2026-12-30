@@ -11,7 +11,7 @@ fn judged(name: &str, text: &str, of_std: bool) -> (Vec<String>, Tally) {
     if !diags.is_empty() {
         return (vec![format!("{name}: {}", diags[0].render(&sm, false))], Tally::default());
     }
-    let sh = Shared::new(&p);
+    let sh = Shared::that_certifies(&p, true);
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
     let work: Vec<DefId> = p.with_bodies().filter(|d| sh.is_std(*d) == of_std && p.path(*d).contains(&only)).collect();
     let parts = dream_base::par::par_map(work.len().div_ceil(8), 1, |i| {
