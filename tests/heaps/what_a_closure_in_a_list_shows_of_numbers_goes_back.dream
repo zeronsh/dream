@@ -19,6 +19,9 @@ fn text(n: u64) -> String
 @noinline
 fn one() -> usize { 1 }
 
+@noinline
+fn past<T>(move l: Vec<move fn() -> T>) -> usize { l.len }
+
 test "an array of numbers" {
     provide Alloc = Heap {}
     let p = [6u64, 7]
@@ -78,4 +81,48 @@ test "numbers and lists of its own" {
     let sums = all_given([move || n + 1])
     let lists = all_given([move || p.to_vec()])
     expect sums[0] == 7 && lists[0][1] == 7
+}
+
+test "a list that is filled and moved" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    let q = [8u64, 9]
+    var l: Vec<move fn() -> [u64]> = []
+    l.push(move || p[..])
+    { l.push(move || q[1..]) }
+    let all = all_given(move l)
+    let more = [9u64, 9].to_vec()
+    expect all[0][1] == 7 && all[1][0] == 9 && more[1] == 9
+}
+
+test "a list that is filled on a way" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    var l: Vec<move fn() -> [u64]> = []
+    if one() == 1 { l.push(move || p[..]) }
+    let r = l[0]()
+    let more = [9u64, 9].to_vec()
+    expect r[1] == 7 && more[1] == 9
+}
+
+test "a list that a loop uses up" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    var l: Vec<move fn() -> [u64]> = []
+    l.push(move || p[..])
+    var out: Vec<[u64]> = []
+    for f in move l { out.push(f()) }
+    let more = [9u64, 9].to_vec()
+    expect out[0][1] == 7 && more[1] == 9
+}
+
+test "a list that a function drops while something of it is shown" {
+    provide Alloc = Heap {}
+    let p = [6u64, 7]
+    var l: Vec<move fn() -> [u64]> = []
+    l.push(move || p[..])
+    let r = l[0]()
+    let n = past(move l)
+    let more = [9u64, 9].to_vec()
+    expect n == 1 && r[1] == 7 && more[1] == 9
 }

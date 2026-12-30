@@ -111,6 +111,9 @@ impl<'a> Ways<'a> {
                 Above::Statement { pat, is_plain, .. } => return is_plain && pat.is_some() && e != made && self.is_only_looked_at_by_its_name(pat),
                 Above::Expr(up) => up,
             };
+            if let Some(l) = self.list_that_gets(up).filter(|x| x.1 == e).map(|x| x.0) {
+                return matches!(b.locals[l].kind, LocalKind::Var) && self.is_only_looked_at(l);
+            }
             let goes_on = match b.exprs[up].kind {
                 ExprKind::Call { .. } => self.is_a_plain_call(up, e),
                 ExprKind::Adt { base, .. } => base.is_none(),
@@ -159,7 +162,7 @@ impl<'a> Ways<'a> {
     }
     fn is_only_looked_at_by_its_name(&self, pat: PatId) -> bool {
         let PatKind::Bind { local, sub } = self.b.pats[pat].kind else { return false };
-        if sub.is_some() || self.b.locals[local].mutable || matches!(self.b.locals[local].ty.kind(), TyKind::Fn(_) | TyKind::Closure(..)) {
+        if sub.is_some() || matches!(self.b.locals[local].ty.kind(), TyKind::Fn(_) | TyKind::Closure(..)) {
             return false;
         }
         self.is_only_looked_at(local)
@@ -171,8 +174,17 @@ impl<'a> Ways<'a> {
         }
         b.exprs.iter_enumerated().filter(|x| matches!(x.1.kind, ExprKind::Local(x) if x == l)).all(|x| self.is_a_look(x.0))
     }
+    fn list_that_gets(&self, call: ExprId) -> Option<(LocalId, ExprId)> {
+        let b = self.b;
+        let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = b.exprs[call].kind else { return None };
+        let [list, value] = &b.args[args] else { return None };
+        let ExprKind::Local(l) = b.exprs[list.value].kind else { return None };
+        let is_a_list = matches!(b.locals[l].ty.kind(), TyKind::Adt(d, _) if self.p.path(d) == "std.vec.Vec");
+        (list.mode == Mode::Mut && is_a_list && self.p.is_std(def) && self.p.defs[def].name.as_str() == "push").then_some((l, value.value))
+    }
     fn is_a_look(&self, mut e: ExprId) -> bool {
         let b = self.b;
+        let whole = e;
         loop {
             let Above::Expr(up) = self.above(e) else { return false };
             match b.exprs[up].kind {
@@ -180,11 +192,12 @@ impl<'a> Ways<'a> {
                 ExprKind::Index(of, _) if of == e => {}
                 ExprKind::Len(_) => return true,
                 ExprKind::Call { callee: Callee::Value(f), .. } if f == e => return !self.holds(b.exprs[up].ty),
+                ExprKind::Call { .. } if e == whole && self.list_that_gets(up).is_some_and(|x| matches!(b.exprs[e].kind, ExprKind::Local(l) if l == x.0)) => return true,
                 ExprKind::Call { args, .. } => {
-                    let is_read = b.args[args].iter().all(|a| a.value != e || a.mode == Mode::Read);
+                    let is_read = b.args[args].iter().all(|a| a.value != e || a.mode == Mode::Read || a.mode == Mode::Move && e == whole);
                     return is_read && self.is_a_plain_call(up, e) && !self.holds(b.exprs[up].ty);
                 }
-                ExprKind::For { iter, pat, mode: Mode::Read, .. } if iter == e => {
+                ExprKind::For { iter, pat, mode, .. } if iter == e && (mode == Mode::Read || mode == Mode::Move && e == whole) => {
                     let PatKind::Bind { local, sub } = b.pats[pat].kind else { return false };
                     return sub.is_none() && !b.locals[local].mutable && self.is_only_called(local);
                 }

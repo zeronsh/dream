@@ -7,6 +7,7 @@ import what_tasks_show as base
 HEAD = """use std.alloc.{Alloc, Heap}
 
 struct Flat { n: u64, all: [u64; 2] }
+struct Kept<T> { l: Vec<move fn() -> T> }
 struct Sure<T> { f: move fn() -> T, n: usize }
 @noinline fn deep(n: u64) -> u64 {
     var a = [n; 300]
@@ -24,6 +25,9 @@ struct Sure<T> { f: move fn() -> T, n: usize }
 @noinline fn same(a: [u64], x: u64, y: u64) -> bool { a.len == 2 && a[0] == x && a[1] == y }
 fn all_given<T>(move l: Vec<move fn() -> T>) -> Vec<T> needs Alloc { var out: Vec<T> = []; for f in move l { out.push(f()) }; out }
 fn all_lent<T>(l: Vec<move fn() -> T>) -> Vec<T> needs Alloc { var out: Vec<T> = []; for f in l { out.push(f()) }; out }
+fn all_there<T>(move l: Vec<Option<move fn() -> T>>) -> Vec<T> needs Alloc { var out: Vec<T> = []; for f in move l { if f is Some(g) { out.push(g()) } }; out }
+@noinline fn past<T>(move l: Vec<move fn() -> T>) -> usize { l.len }
+@noinline fn dropped<T>(move x: T) -> usize { 1 }
 fn given<T>(move f: move fn() -> T) -> T { f() }
 fn opened<T, F: move fn() -> T>(move f: F) -> T { f() }
 fn lent<T>(f: fn() -> T) -> T { f() }
@@ -58,6 +62,22 @@ WAYS = {
     "a loop here": ("var l: Vec<move fn() -> T> = []; l.push(F); var out: Vec<T> = []; for f in move l { out.push(f()) }", "out[0]"),
     "a loop here, lent": ("var l: Vec<move fn() -> T> = []; l.push(F); var out: Vec<T> = []; for f in l { out.push(f()) }", "out[0]"),
     "a loop here over a list that is written": ("let l: Vec<move fn() -> T> = [F]; var out: Vec<T> = []; for f in l { out.push(f()) }", "out[0]"),
+    "a list that is filled on a way": ("var l: Vec<move fn() -> T> = []; if one() == 1 { l.push(F) }; let all = all_given(move l)", "all[0]"),
+    "a list that is filled in a block": ("var l: Vec<move fn() -> T> = []; { l.push(F); assert over(6) }; let all = all_given(move l)", "all[0]"),
+    "a list that is filled in turns": ("var l: Vec<move fn() -> T> = []; for i in 0..2u64 { l.push(F); assert over(i) }; let all = all_given(move l)", "all[0]"),
+    "a list that is filled twice": ("var l: Vec<move fn() -> T> = []; l.push(F); let first = l[0](); l.push(move || first); let all = all_given(move l)", "all[1]"),
+    "a list that is handed on, on a way": ("var l: Vec<move fn() -> T> = []; l.push(F); let all = if one() == 1 { all_given(move l) } else { all_lent(l) }", "all[0]"),
+    "a list that is looked at and dropped by a function": ("var l: Vec<move fn() -> T> = []; l.push(F); let r = l[0](); let n = past(move l); assert n == 1; assert over(6)", "r"),
+    "a list that is looked at and dropped by an open function": ("let l: Vec<move fn() -> T> = [F]; let r = l[0](); let n = dropped(move l); assert n == 1; assert over(6)", "r"),
+    "a list that is looked at and refilled": ("var l: Vec<move fn() -> T> = []; l.push(F); let r = l[0](); l = []; assert over(6)", "r"),
+    "a list that is looked at and emptied": ("var l: Vec<move fn() -> T> = []; l.push(F); let r = l[0](); l.clear(); assert over(6)", "r"),
+    "a list whose last is taken": ("var l: Vec<move fn() -> T> = []; l.push(F); let f = l.pop() else { panic(\"none\") }; let r = given(move f)", "r"),
+    "a loop here that leaves": ("var l: Vec<move fn() -> T> = []; l.push(F); var out: Vec<T> = []; for f in move l { out.push(f()); if one() == 1 { break } }; assert over(6)", "out[0]"),
+    "a loop here that hands on": ("var l: Vec<move fn() -> T> = []; l.push(F); var out: Vec<T> = []; for f in move l { out.push(given(move f)) }; assert over(6)", "out[0]"),
+    "two loops here": ("var l: Vec<move fn() -> T> = []; l.push(F); var n = 0usize; for f in l { let r = f(); n += 1 }; var out: Vec<T> = []; for f in move l { out.push(f()) }; assert n == 1", "out[0]"),
+    "a list of options": ("var l: Vec<Option<move fn() -> T>> = []; l.push(Some(F)); let all = all_there(move l)", "all[0]"),
+    "a list that is moved to another name": ("var l: Vec<move fn() -> T> = []; l.push(F); let m = move l; let all = all_given(move m)", "all[0]"),
+    "a list in a struct": ("var s: Kept<T> = Kept { l: [] }; s.l.push(F); let all = all_given(move s.l)", "all[0]"),
     "a name": ("let f = F; let r = f()", "r"),
     "a name with a type": ("let f: move fn() -> T = F; let r = f()", "r"),
     "straight": ("let r = given(F)", "r"),
