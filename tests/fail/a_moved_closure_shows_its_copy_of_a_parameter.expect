@@ -1,0 +1,81 @@
+error[E0504]: the result would point into the `p` that a `move` closure has of its own, and the closure ends here
+ --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:6:50
+  |
+6 | fn of_a_parameter(p: [u64; 2]) -> [u64] from p { called(move |_| p[..]) }
+  |                                                  ^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                  |
+  |                                                                  borrowed here
+  = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+  = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result would point into the `p.a` that a `move` closure has of its own, and the closure ends here
+ --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:7:41
+  |
+7 | fn of_a_field(p: Two) -> [u64] from p { called(move |_| p.a[..]) }
+  |                                         ^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                         |
+  |                                                         borrowed here
+  = give the view a name before the closure, `let part = ..` with a view of `p.a`, and use `part` in the closure
+  = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:10:30
+   |
+10 |     if p is Some(q) { return called(move |_| q[..]) }
+   |                  -           ^^^^^^^^^^^^^^^^^^^^^^
+   |                  |                           |
+   |                  |                           borrowed here
+   |                  local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `q`, which ends here
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:15:25
+   |
+15 |     for q in p { return called(move |_| q[..]) }
+   |         -               ^^^^^^^^^^^^^^^^^^^^^^
+   |         |                               |
+   |         |                               borrowed here
+   |         local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into the `p` that a `move` closure has of its own in `out`, which lives longer than the closure
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:27:5
+   |
+27 |     out.push(called(move |_| p[..]))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                              |
+   |                              borrowed here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0504]: the closure's result would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:30:41
+   |
+30 | fn below(p: [u64; 2]) -> u64 { lent(|_| lent(move |_| p[..]))[0] }
+   |                                         ^^^^^^^^^^^^^^^^^^^^
+   |                                                       |
+   |                                                       borrowed here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the closure's result would point into the `p` that a `move` closure has of its own, and the closure ends here
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:34:14
+   |
+34 |     lent(|_| lent(move |_| p[..]))[0]
+   |              ^^^^^^^^^^^^^^^^^^^^
+   |                            |
+   |                            borrowed here
+   = give the view a name before the closure, `let part = ..` with a view of `p`, and use `part` in the closure
+   = or hand out the value itself, or a copy of the part that is needed
+
+error[E0504]: the closure's result would point into `q`, which ends here
+  --> tests/fail/a_moved_closure_shows_its_copy_of_a_parameter.dream:38:27
+   |
+38 |     let f = |q: [u64; 2]| called(move |_| q[..])
+   |              -            ^^^^^^^^^^^^^^^^^^^^^^
+   |              |                            |
+   |              |                            borrowed here
+   |              local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+8 errors; `dream explain E0504` tells more

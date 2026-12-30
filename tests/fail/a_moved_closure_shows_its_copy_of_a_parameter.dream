@@ -1,0 +1,52 @@
+fn called<U, B: move fn(usize) -> U>(move body: B) -> U { body(1) }
+fn lent<U>(body: fn(usize) -> U) -> U { body(1) }
+
+struct Two { a: [u64; 2], n: usize }
+
+fn of_a_parameter(p: [u64; 2]) -> [u64] from p { called(move |_| p[..]) }
+fn of_a_field(p: Two) -> [u64] from p { called(move |_| p.a[..]) }
+
+fn of_a_pattern(p: Option<[u64; 2]>) -> [u64] from p {
+    if p is Some(q) { return called(move |_| q[..]) }
+    []
+}
+
+fn of_an_item(p: [[u64; 2]; 2]) -> [u64] from p {
+    for q in p { return called(move |_| q[..]) }
+    []
+}
+
+fn kept(p: [u64; 2]) -> u64 {
+    let v = called(move |_| p[..])
+    v[0]
+}
+
+fn stored(p: [u64; 2], mut out: Vec<[u64]> from p)
+    needs Alloc
+{
+    out.push(called(move |_| p[..]))
+}
+
+fn below(p: [u64; 2]) -> u64 { lent(|_| lent(move |_| p[..]))[0] }
+
+fn beside() -> u64 {
+    let p = [7u64, 8]
+    lent(|_| lent(move |_| p[..]))[0]
+}
+
+fn of_its_own(p: [u64; 2]) -> u64 {
+    let f = |q: [u64; 2]| called(move |_| q[..])
+    f(p)[0]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    var all: Vec<[u64]> = []
+    stored(p, mut all)
+    let own = Two { a: p, n: 1 }
+    Out.println("{of_a_parameter(p)[0]} {of_a_field(own)[0]} {of_a_pattern(Some(p)).len} {of_an_item([p, p])[0]}")
+    Out.println("{kept(p)} {all[0][0]} {below(p)} {beside()} {of_its_own(p)}")
+}

@@ -157,6 +157,7 @@ impl<'a> Checker<'a> {
     fn local_place(&mut self, l: LocalId, e: ExprId) -> Place {
         let c = self.s.state.cells[l.0 as usize];
         let reach = match self.b.locals[l].kind {
+            LocalKind::Param(Mode::Read) if self.is_a_copy_in_a_closure(l) => Reach::Owned,
             LocalKind::Param(Mode::Read) | LocalKind::Borrow | LocalKind::Result | LocalKind::Quant => Reach::Shared,
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             LocalKind::Param(Mode::Move) | LocalKind::Var => Reach::Owned,
