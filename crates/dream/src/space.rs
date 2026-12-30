@@ -280,7 +280,7 @@ fn is_same(a: &Path, b: &Path) -> bool {
     whole(a).is_some_and(|a| Some(a) == whole(b))
 }
 
-fn chosen(o: &Options) -> Result<Option<Chosen>, String> {
+fn chosen(o: &Options, is_in_a_workspace: fn()) -> Result<Option<Chosen>, String> {
     let here = [PathBuf::new()];
     let inputs = if o.inputs.is_empty() { &here[..] } else { &o.inputs[..] };
     let is_file = |i: &Path| !i.as_os_str().is_empty() && !i.located().is_dir();
@@ -290,6 +290,7 @@ fn chosen(o: &Options) -> Result<Option<Chosen>, String> {
     {
         return Ok(None);
     }
+    is_in_a_workspace();
     let space = Workspace::at(root, manifest, true)?;
     let mut parts: Vec<Part> = vec![];
     for i in inputs {
@@ -314,7 +315,7 @@ fn chosen(o: &Options) -> Result<Option<Chosen>, String> {
 }
 
 pub fn all_of(o: &Options) -> Result<Option<Merged>, String> {
-    let Some(Chosen { space, parts }) = chosen(o)? else { return Ok(None) };
+    let Some(Chosen { space, parts }) = chosen(o, || {})? else { return Ok(None) };
     let apart = Apart::read(&folder_of(o, &space.root));
     Ok(Some(hosted(space, parts, o.target, &apart)).filter(|m| !m.parts.is_empty()))
 }
@@ -416,7 +417,7 @@ pub fn settle(o: Options) -> Result<Options, String> {
                 }
             }
         },
-        Err(_) if is_command_for_all(o.command) && chosen(&o).is_ok_and(|c| c.is_some()) => return Ok(o),
+        Err(_) if is_command_for_all(o.command) && chosen(&o, || {}).is_ok_and(|c| c.is_some()) => return Ok(o),
         Err(_) => {}
     }
     o = with_target_of_place(o)?;
@@ -435,7 +436,7 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
     if !is_command_for_all(o.command) || o.of_packages || step.as_ref().is_some_and(|s| !s.starts_with(TOGETHER)) {
         return Ok(None);
     }
-    let Some(Chosen { mut space, parts }) = chosen(o)? else { return Ok(None) };
+    let Some(Chosen { mut space, parts }) = chosen(o, dream_base::system::start_again_at_fixed_addresses)? else { return Ok(None) };
     let left_out = std::mem::take(&mut space.left_out);
     let apart = Apart::read(&folder_of(o, &space.root));
     let noted = apart.summary();

@@ -270,7 +270,7 @@ fn run_command(o: &Options) -> Result<ExitCode, String> {
         _ => {
             let steps = space::plan(o)?;
             let is_each_package = steps.is_none() && o.inputs.len() > 1 && o.inputs.iter().all(|f| is_package(f));
-            if steps.is_some() || is_each_package || serves_a_page(o) {
+            if is_each_package || serves_a_page(o) {
                 dream_base::system::start_again_at_fixed_addresses();
             }
             match steps {
