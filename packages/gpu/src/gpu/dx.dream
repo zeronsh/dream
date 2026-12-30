@@ -525,6 +525,20 @@ pub fn graphics_command_list_set_compute_root_shader_resource_view(
 }
 
 @internal
+pub fn graphics_command_list_set_compute_root_32_bit_constants(
+    this: usize,
+    root_parameter_index: u32,
+    count: u32,
+    data: usize,
+    offset: u32
+)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, usize, u32), ()> = com_method(this, 35)
+    f.call((this, root_parameter_index, count, data, offset))
+}
+
+@internal
 pub fn graphics_command_list_set_compute_root_constant_buffer_view(
     this: usize,
     root_parameter_index: u32,

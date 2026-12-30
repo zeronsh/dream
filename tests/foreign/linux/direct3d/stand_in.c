@@ -13,13 +13,13 @@ typedef struct { Obj *thing; u64 plan; int kind; int gap; } Seat;
 typedef struct { int kind; u32 a, b, count; u32 first, many, space, at; int is_write; } Param;
 typedef struct { int kind; u32 space, first, last; } Need;
 typedef struct { Obj *thing; Seat *seat; u64 from, len, hash; int reg; bool writes, tells, is_copied, is_seat; } Use;
-typedef struct Order { int what; Obj *a, *b; u64 n[8]; u64 key; Use use[40]; int uses; Obj *into[9]; struct Order *next; } Order;
+typedef struct Order { int what; Obj *a, *b; u64 n[8]; u64 key, words; Use use[40]; int uses; Obj *into[9]; struct Order *next; } Order;
 struct Obj {
   void **run; long refs; int kind; bool is_closed, is_buffer, is_deep; int home;
   uint8_t *at; N len; u32 w, h; int state, rest; bool is_taken, was_written; u64 now;
   u64 key; Param params[64]; int count; Need needs[2][64]; int need[2]; Obj *root;
   Order *first, **last; Obj **held; N holds, room; Obj *from; int waits;
-  Obj *work_root, *draw_root, *pipe; u64 place[2][64]; u32 words[2][64][4]; bool has[2][64]; Obj *into[9]; u64 look[4]; u64 mesh[4], more[4];
+  Obj *work_root, *draw_root, *pipe; u64 place[2][64]; u32 words[2][64][20]; bool has[2][64]; Obj *into[9]; u64 look[4]; u64 mesh[4], more[4];
   u64 done;
 };
 typedef struct Sent { Obj *shown; Order *first; Obj **held; N holds; Obj *from; u64 fence; bool is_list, starts; Obj *list; struct Sent *next; } Sent;
@@ -48,7 +48,7 @@ static void needs(Obj *o, int state, bool writes) {
   if (writes ? o->state != state : !(o->state & state)) FAIL("a resource is in state %x and is used as %x", o->state, state);
 }
 static u64 taken(Order *o) {
-  u64 h = o->key;
+  u64 h = o->words ? mix(o->key, o->words) : o->key;
   for (int i = 0; i < o->uses; i++) {
     Use *u = &o->use[i]; Obj *t = u->thing;
     if (u->is_seat && (u->seat->thing != t || u->seat->plan != u->hash)) FAIL("a view was written anew while the card reads it");
@@ -175,7 +175,7 @@ static void uses(Obj *l, Order *o, int side, int stage, Obj *root) {
     if (k == root->count) FAIL("no place for %d of kind %d", reg, n.kind);
     if (!l->has[side][k]) FAIL("nothing is given at %d, where a shader takes kind %d", k, n.kind);
     Param *r = &root->params[k]; Use *u = &o->use[o->uses++]; u->reg = (int)(k * 100 + reg + (writes ? 50 : 0)); u->writes = writes; if (o->uses > 40) FAIL("too many places");
-    if (r->kind == 1) { o->key = mix(o->key, words(l->words[side][k], 16)); o->uses--; continue; }
+    if (r->kind == 1) { o->words = mix(o->words, words(l->words[side][k], 80)); o->uses--; continue; }
     if (r->kind == 0) { u->seat = (Seat *)l->place[side][k] + r->at + (reg - r->first); u->thing = u->seat->thing; u->hash = u->seat->plan; u->is_seat = true; if (u->seat->kind != (writes ? 2 : 1)) FAIL("a view of kind %d at %d", u->seat->kind, k); }
     else { u->thing = lies_at(l->place[side][k]); u->from = l->place[side][k] - (u64)u->thing->at; u->tells = writes && u->thing->home != 1; if (r->kind == 2 && u->from % 256) FAIL("values lie at %lx", (long)u->from); if (u->thing->home != 1 && !writes) { u->is_copied = true; u->len = length_of(u->thing, u->from); u->hash = words(u->thing->at + u->from, u->len); } }
     hold(l, u->thing);
@@ -204,8 +204,9 @@ static void l_draw_root(Obj *l, Obj *r) { if (l->draw_root != r) memset(l->has[0
 static void at_place(Obj *l, int side, u32 at, u64 place, int kind) { Obj *r = side ? l->work_root : l->draw_root; if (!r || at >= (u32)r->count || r->params[at].kind != kind) FAIL("place %d is not of kind %d", at, kind); l->place[side][at] = place; l->has[side][at] = true; }
 static void l_wt(Obj *l, u32 at, u64 p) { at_place(l, 1, at, p, 0); }
 static void l_dt(Obj *l, u32 at, u64 p) { at_place(l, 0, at, p, 0); }
-static void l_wc(Obj *l, u32 at, u32 count, void *p, u32 to) { at_place(l, 1, at, 0, 1); memcpy(l->words[1][at] + to, p, count * 4); }
-static void l_dc(Obj *l, u32 at, u32 count, void *p, u32 to) { at_place(l, 0, at, 0, 1); memcpy(l->words[0][at] + to, p, count * 4); }
+static void few(u32 to, u32 count) { if (to + count > 20) FAIL("%d words at %d", count, to); }
+static void l_wc(Obj *l, u32 at, u32 count, void *p, u32 to) { few(to, count); at_place(l, 1, at, 0, 1); if (!to) memset(l->words[1][at], 0, 80); memcpy(l->words[1][at] + to, p, count * 4); }
+static void l_dc(Obj *l, u32 at, u32 count, void *p, u32 to) { few(to, count); at_place(l, 0, at, 0, 1); memcpy(l->words[0][at] + to, p, count * 4); }
 static void l_wv(Obj *l, u32 at, u64 p) { at_place(l, 1, at, p, 2); }
 static void l_dv(Obj *l, u32 at, u64 p) { at_place(l, 0, at, p, 2); }
 static void l_wr(Obj *l, u32 at, u64 p) { at_place(l, 1, at, p, 3); }

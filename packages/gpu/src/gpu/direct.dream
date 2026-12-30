@@ -46,6 +46,7 @@ const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const RAN: usize = 256
 const MOST_QUICK: usize = 64
+const MOST_WORDS: usize = 80
 const FOR_VALUES: usize = 256
 const NOT_BLENDED: str = "pictures of `Exact` and of whole numbers are not blended"
 
@@ -56,6 +57,8 @@ const DRAWN_INTO: str = "a texture is read while it is drawn into"
 const VALUES: u32 = 16
 const PICTURES: u32 = 18
 const CANVAS: u32 = 19
+const WORDS: u32 = 17
+const FAR: u32 = 2
 const CANVAS_PLACE: u32 = 24
 const MOST_CORNERS: usize = (1 << 30) - 1
 const WATCHED: usize = 128
@@ -627,6 +630,7 @@ struct Core {
     told: Vec<Told> = []
     tell: Option<static fn(usize, usize)> = None
     card_root: usize = 0
+    run_root: usize = 0
     orders: usize = 0
     lanes: Lanes = Unknown
     ran: [Ran; RAN] = [Ran {}; RAN]
@@ -3078,7 +3082,20 @@ fn watch(c: usize, slot: usize, shader: Shader) -> u64
 fn card_root(c: usize) -> usize
     needs Foreign
 {
-    if look(c).card_root != 0 { return look(c).card_root }
+    if look(c).card_root == 0 { signs(c, false) }
+    look(c).card_root
+}
+
+fn run_root(c: usize) -> usize
+    needs Foreign
+{
+    if look(c).run_root == 0 { signs(c, true) }
+    look(c).run_root
+}
+
+fn signs(c: usize, is_work: bool)
+    needs Foreign
+{
     provide Alloc = in_heap(heap_of(c))
     let refused = "Direct3D 12 does not make the places of shaders"
     let Ok(library) = try Library.open("d3d12.dll") else { panic(refused) }
@@ -3096,10 +3113,13 @@ fn card_root(c: usize) -> usize
     for i in 0..2 { all[VALUES as usize + i] = Parameter { kind: 2, a: i as u32 } }
     all[PICTURES as usize] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
     all[CANVAS as usize] = Parameter { kind: 0, a: 1, c: addr_of(canvas).address() as u64 }
-    let root = signed(look(c).device, write, all[..], TAKES_CORNERS)
-    change(c, |mut c| c.card_root = root)
+    if is_work {
+        all[VALUES as usize] = Parameter { kind: 2, a: FAR }
+        all[WORDS as usize] = Parameter { kind: 1, c: MOST_WORDS as u64 / 4 }
+    }
+    let root = signed(look(c).device, write, all[..], if is_work { 0 } else { TAKES_CORNERS })
+    change(c, |mut c| if is_work { c.run_root = root } else { c.card_root = root })
     owns(c, root)
-    root
 }
 
 fn orders_of(c: usize) -> usize
@@ -3162,7 +3182,7 @@ fn kernel_for(c: usize, shader: Shader) -> usize
 {
     let first = shader.key()
     if known(c, first, 0, Look {}) is Some(at) { return at }
-    let wish = Working { root: card_root(c), code: code_in(shader.words()) }
+    let wish = Working { root: run_root(c), code: code_in(shader.words()) }
     var at = 0usize
     let id = dx.PIPELINE_STATE
     let code = dx.device_create_compute_pipeline_state(
@@ -3384,6 +3404,9 @@ fn give_all<G>(
         }
     }
     if facts[1] == 255 { return }
+    if is_work && facts[1] as u32 != FAR && are_words<G>() {
+        return gives_words(list, values, shader.bytes_read(size_of<G>()))
+    }
     let place = put_values(c, slot, values, shader.bytes_read(size_of<G>()))
     if is_work {
         dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
@@ -3460,6 +3483,22 @@ fn words_of<G>(given: G) -> [u8] from given { bytes_at(addr_of(given)) }
 @inline
 fn lay_down<G>(to: ptr<u8>, given: G) {
     to.copy_from(addr_of(given).cast<u8>(), size_of<G>())
+}
+
+@inline
+fn are_words<G>() -> bool { size_of<G>() <= MOST_WORDS && size_of<G>() % 4 == 0 }
+
+@inline
+fn gives_words<G>(list: usize, given: G, read: usize)
+    needs Foreign
+{
+    dx.graphics_command_list_set_compute_root_32_bit_constants(
+        list,
+        WORDS,
+        (read / 4) as u32,
+        addr_of(given).address(),
+        0
+    )
 }
 
 @inline
@@ -4079,9 +4118,13 @@ impl Work {
                 )
             }
         }
-        if asks & COMPARES != 0 { become self.goes_now(given, across, 0) }
+        if asks & COMPARES != 0 { become self.goes_now(given, across, 0, true) }
         if asks & READS != 0 {
             self.is_told = false
+            if are_words<G>() {
+                gives_words(list, given, turn_at(at).note.read)
+                return dx.graphics_command_list_dispatch(list, across, 1, 1)
+            }
             let Some(place) = put_by_a_loop(self.slot_at, given) else {
                 become self.goes_anew(given, across)
             }
@@ -4105,8 +4148,13 @@ impl Work {
         let blocks = what.firsts(count)
         let (last, places, waited) = (number_of(self.quick), self.set.places, self.waited)
         let (moves, flipped, slow_runs) = (look(c).moves, look(c).flipped, look(c).slow_runs)
-        let bytes = self.set.bytes
+        let (bytes, given) = (self.set.bytes, what.given)
         self.run(what)
+        let repeats = if are_words<G>() {
+            self.set.keeps_all(given)
+        } else {
+            bytes == self.set.bytes
+        }
         let ran = min(ran_of(look(c).ran, first), RAN - 1)
         let flips = look(c).flipped -% flipped
         let is_steady = runs &&
@@ -4125,7 +4173,7 @@ impl Work {
             read: self.read,
             flips: flips as u32,
             turns: last != first,
-            compares: last == first && bytes == self.set.bytes,
+            compares: last == first && repeats,
             waits: self.waited != waited
         }
         for i in 0..count {
@@ -4385,7 +4433,7 @@ impl Work {
         if count > 4 && changes >> 4 & 1 != 0 { latest = max(latest, wrote_at(b4, step)) }
         if count > 5 && changes >> 5 & 1 != 0 { latest = max(latest, wrote_at(b5, step)) }
         if count > 6 && changes >> 6 & 1 != 0 { latest = max(latest, wrote_at(b6, step)) }
-        self.goes_now(given, across, latest)
+        self.goes_now(given, across, latest, false)
     }
 
     @noinline
@@ -4571,11 +4619,11 @@ impl Work {
         if count > 6 && changes >> 6 & 1 != 0 {
             latest = max(latest, wrote_at(kept_one(blocks, 6), step))
         }
-        self.goes_now(given, across, latest)
+        self.goes_now(given, across, latest, false)
     }
 
     @inline
-    fn goes_now<G>(mut self, given: G, across: u32, latest: u64)
+    fn goes_now<G>(mut self, given: G, across: u32, latest: u64, repeats: bool)
         needs Foreign
     {
         let list = self.list
@@ -4584,11 +4632,18 @@ impl Work {
             dx.graphics_command_list_resource_barrier(list, 1, wait_of(self.commands.gpu.core))
         }
         let count = self.read
-        if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
+        if count != 0 && are_words<G>() && !repeats {
+            self.is_told = false
+            gives_words(list, given, count)
+        } else if count != 0 && !(self.set.keeps_all(given) && self.is_told) {
+            self.is_told = true
+            if are_words<G>() {
+                gives_words(list, given, count)
+                return dx.graphics_command_list_dispatch(list, across, 1, 1)
+            }
             let Some(place) = place_of_values(self.slot_at, given) else {
                 become self.goes_anew(given, across)
             }
-            self.is_told = true
             dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
         }
         dx.graphics_command_list_dispatch(list, across, 1, 1)
@@ -4776,7 +4831,9 @@ impl Work {
         needs Foreign
     {
         if count == 0 { return }
-        if self.set.differ<G>(words_of(given)[..count]) {
+        if are_words<G>() {
+            gives_words(self.commands.list(), given, count)
+        } else if self.set.differ<G>(words_of(given)[..count]) {
             let place = put_values(self.commands.gpu.core, self.commands.slot, given, count)
             dx.graphics_command_list_set_compute_root_constant_buffer_view(
                 self.commands.list(),
@@ -4806,6 +4863,8 @@ impl Work {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
         let facts = shader.facts
         if facts[4] > 0 { return }
+        let as_words = size <= MOST_WORDS && size % 4 == 0
+        if facts[1] != 255 && as_words == (facts[1] as u32 == FAR) { return }
         var ran = Ran { first, count: facts[3] as u32, kernel: kernel_for(c, shader) }
         ran.shape = ran.count
         for i in 0..min(ran.count as usize, PLACES) {
@@ -4844,7 +4903,7 @@ impl Work {
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let kernel = kernel_for(c, shader)
         if !self.given.is_ours {
-            dx.graphics_command_list_set_compute_root_signature(list, card_root(c))
+            dx.graphics_command_list_set_compute_root_signature(list, run_root(c))
             self.given.is_ours = true
         }
         dx.graphics_command_list_set_pipeline_state(list, kernel)

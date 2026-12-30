@@ -2,7 +2,7 @@ use crate::legal::Refusal;
 use crate::near::{Join, Near};
 use crate::module::{Does, Kind, Module, Note, O, Shape as Of, V};
 use crate::sealed::{Part, container};
-use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
+use crate::shader::{Access, GIVEN_FAR, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::At;
 use crate::needs::Unfit;
 use crate::sure::{self, Fit, Whole};
@@ -305,7 +305,7 @@ impl Writer<'_> {
                 let reads = self.s.face.inputs.iter().any(|i| matches!(i, Input::Buffer { place: p, access: Access::Reads, .. } if *p == place));
                 Bound { class: if reads { CLASS_SRV } else { CLASS_UAV }, space: 0, register: place, shape: RAW }
             }
-            _ => Bound { class: CLASS_CBV, space: 0, register: matches!(self.s.face.stage, Stage::Fragment) as u32, shape: 13 },
+            _ => Bound { class: CLASS_CBV, space: 0, register: if self.s.face.given_at == GIVEN_FAR { GIVEN_FAR } else { matches!(self.s.face.stage, Stage::Fragment) as u32 }, shape: 13 },
         }
     }
 

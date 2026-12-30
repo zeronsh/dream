@@ -80,7 +80,7 @@ pub use fused::{add_products_to_what_is_there, leave_out_nothing};
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use rare::work_out_where_it_is_told;
 pub use sealed::seal;
-pub use shader::{Access, Input, Interface, Output, Stage};
+pub use shader::{GIVEN_FAR, MOST_GIVEN_AS_WORDS, Access, Input, Interface, Output, Stage};
 pub use sooner::Count;
 pub use spirv::Vulkan;
 pub use sums::ask_once_for_a_sum;

@@ -471,6 +471,7 @@ impl<'a> Cx<'a> {
         let (early, other) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
         let name = if by_metal { "shader" } else { "main" };
         let touched = [Some(&ready), other.as_ref().map(|o| &o.1)].map(|r| r.map(Ready::uses));
+        let is_far = matches!((sort, by), (Sort::Kernel, Target::Direct { .. })) && (given as u32 > dream_gpu::MOST_GIVEN_AS_WORDS || given % 4 != 0);
         let made = |ready: &Ready| -> Result<Made, Refusal> {
             let given = ready.reads_of(given_param, given as u32).next_multiple_of(16).min(given as u32);
             let pushed = given <= MOST_PUSHED[k];
@@ -509,7 +510,7 @@ impl<'a> Cx<'a> {
             }
             let settled = ready.settled(&mut inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
-            let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
+            let given_at = if is_far { dream_gpu::GIVEN_FAR } else { GIVEN + matches!(sort, Sort::Fragment) as u32 };
             let tells = may_tell && (!matches!(sort, Sort::Fragment) || ready.colors_all(0) && !outputs.contains(&Output::Depth));
             let trouble = (tells && ready.stops() > 0).then_some(match (sort, by) {
                 (Sort::Kernel, _) => TROUBLE,

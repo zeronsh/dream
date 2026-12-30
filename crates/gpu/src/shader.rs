@@ -54,6 +54,9 @@ pub enum Output {
     Depth,
 }
 
+pub const GIVEN_FAR: u32 = 2;
+pub const MOST_GIVEN_AS_WORDS: u32 = 80;
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Interface {
     pub stage: Stage,
