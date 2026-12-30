@@ -43,10 +43,16 @@ fn a_function_whose_address_is_compared_is_one_with_no_other() {
 fn equal_functions_of_a_chain_are_one_unless_they_pick_the_next_by_its_address() {
     let step = |name: &str, next: &str| format!("func @{name}(v0: i64, v1: ptr) chain -> i64 noinline {{\nb0:\n v2 = iconst.i64 31\n v3 = mul v0, v2\n store v3, v1+0\n {next}\n}}\n");
     let last = |name: &str| format!("func @{name}(v0: i64, v1: ptr) chain -> i64 noinline {{\nb0:\n v2 = load.i64 v1+0\n v3 = xor v2, v0\n store v3, v1+8\n ret v3\n}}\n");
-    for (is_direct, wanted) in [(true, 1), (false, 2)] {
-        let next = |to: &str| if is_direct { format!("tailcall @{to}(v3, v1)") } else { String::from("v4 = load.ptr v1+16\n tailcall v4:sig0(v3, v1)") };
+    let by_address = "v4 = load.ptr v1+16\n tailcall v4:sig0(v3, v1)";
+    let hands_on = format!("func @r(v0: i64, v1: ptr) chain -> i64 noinline {{\nb0:\n v2 = iconst.i64 7\n v3 = add v0, v2\n {by_address}\n}}\n");
+    for (way, wanted) in [("a known one", 1), ("by its address", 2), ("by one that takes its address", 2)] {
+        let next = |to: &str| match way {
+            "a known one" => format!("tailcall @{to}(v3, v1)"),
+            "by its address" => String::from(by_address),
+            _ => String::from("tailcall @r(v3, v1)"),
+        };
         let calls = "func @main(v0: i64, v1: ptr) -> i64 export {\nb0:\n v2 = call @f(v0, v1)\n v3 = call @g(v2, v1)\n ret v3\n}\n";
-        let text = format!("sig 0 (i64, ptr) chain -> i64\n{}{}{}{}{calls}", step("f", &next("p")), step("g", &next("q")), last("p"), last("q"));
+        let text = format!("sig 0 (i64, ptr) chain -> i64\n{}{}{}{}{hands_on}{calls}", step("f", &next("p")), step("g", &next("q")), last("p"), last("q"));
         for small in [false, true] {
             let mut m = parse_module(&text).unwrap();
             verify::module(&m).unwrap();
@@ -54,7 +60,7 @@ fn equal_functions_of_a_chain_are_one_unless_they_pick_the_next_by_its_address()
             let text = m.to_string();
             let main = &text[text.find("func @main").unwrap()..];
             let called: std::collections::BTreeSet<&str> = main.lines().filter_map(|l| l.split_once("call @")).map(|l| &l.1[..1]).collect();
-            assert_eq!(called.len(), wanted, "{text}");
+            assert_eq!(called.len(), wanted, "{way}: {text}");
         }
     }
 }

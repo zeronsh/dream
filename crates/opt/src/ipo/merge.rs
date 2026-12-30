@@ -124,13 +124,34 @@ impl Merged {
     }
 }
 
-fn is_merged_alone(m: &Module, f: FuncId, versions: &Versions, given: &[Version]) -> bool {
+fn that_pick_the_next(m: &Module, versions: &Versions, given: &[Version]) -> BitSet {
+    let mut picks = BitSet::new(given.len());
+    let mut found = vec![];
+    let mut handed_on: FxHashMap<FuncId, Vec<FuncId>> = FxHashMap::default();
+    for (i, version) in given.iter().enumerate() {
+        let f = FuncId(i as u32);
+        if !version.is_some() || m.decls[f].sig.conv != Conv::Chain {
+            continue;
+        }
+        for b in versions.get(*version).blocks.iter() {
+            match b.term {
+                Term::TailCall(Callee::Indirect(..), _) => found.push(f),
+                Term::TailCall(Callee::Func(to), _) => handed_on.entry(to).or_default().push(f),
+                _ => {}
+            }
+        }
+    }
+    while let Some(f) = found.pop() {
+        if picks.insert(f.0 as usize) {
+            found.extend(handed_on.remove(&f).unwrap_or_default());
+        }
+    }
+    picks
+}
+
+fn is_merged_alone(m: &Module, f: FuncId, picks: &BitSet) -> bool {
     let d = &m.decls[f].attrs;
-    let picks_the_next = || {
-        let version = given[f.0 as usize];
-        version.is_some() && versions.get(version).blocks.iter().any(|b| matches!(b.term, Term::TailCall(Callee::Indirect(..), _)))
-    };
-    d.is_told_apart || d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain && picks_the_next()
+    d.is_told_apart || d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || picks.contains(f.0 as usize)
 }
 
 fn mixed(h: u64, x: u64) -> u64 {
@@ -163,6 +184,7 @@ fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version
         return None;
     }
     let home = &last.home;
+    let picks = that_pick_the_next(m, versions, given);
     let mut hashes = vec![];
     for f in &changed {
         let i = f.0 as usize;
@@ -174,7 +196,7 @@ fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version
         }
         let hash = hash_ops(versions.get(given[i]));
         let key = key(hash, *f, versions.links(given[i]).functions(), home);
-        if !is_merged_alone(m, *f, versions, given) && last.keys.binary_search(&key).is_ok() {
+        if !is_merged_alone(m, *f, &picks) && last.keys.binary_search(&key).is_ok() {
             return None;
         }
         hashes.push((hash, key));
@@ -206,6 +228,7 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
     let mut first: FxHashMap<u64, FuncId> = FxHashMap::with_capacity_and_hasher(comps.members.len(), Default::default());
     let mut next: Vec<FuncId> = vec![FuncId::NONE; n];
     let mut settled = BitSet::new(n);
+    let picks = that_pick_the_next(m, versions, &given);
     let mut taken: Vec<FuncId> = vec![FuncId::NONE; last.map_or(0, |l| l.home.len())];
     let mut keys = vec![];
     let mut merged = 0;
@@ -213,7 +236,7 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
     for c in 0..comps.len() {
         let members = comps.members(c);
         if members.len() > 1 {
-            if members.len() > LARGEST_CYCLE || members.iter().any(|f| is_merged_alone(m, *f, versions, &given)) {
+            if members.len() > LARGEST_CYCLE || members.iter().any(|f| is_merged_alone(m, *f, &picks)) {
                 continue;
             }
             let Some((key, order)) = by_color(members, versions, &given, &hashes, &home) else { continue };
@@ -234,7 +257,7 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
         }
         let [g] = *members else { continue };
         let i = g.0 as usize;
-        if is_merged_alone(m, g, versions, &given) {
+        if is_merged_alone(m, g, &picks) {
             continue;
         }
         let version = given[i];
