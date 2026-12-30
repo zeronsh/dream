@@ -520,6 +520,7 @@ impl<'a> Checker<'a> {
                         let params = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| self.b.locals[q.local].ty);
                         given.borrow_mut().extend(params.chain([c.ret]).chain(c.fails.iter().copied()));
                     }
+                    TyKind::Fn(ft) if ft.kind == FnKind::Address => {}
                     _ => {
                         if let Some(ft) = crate::flow::callback_type(t, generics) {
                             given.borrow_mut().extend(ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()));

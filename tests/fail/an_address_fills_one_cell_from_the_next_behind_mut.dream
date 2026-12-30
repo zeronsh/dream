@@ -1,0 +1,52 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+struct Pair {
+    one: Ref<str>
+    other: Ref<str>
+    turns: u32 = 0
+}
+
+struct Machine {
+    table: [static fn(mut Machine) -> Ref<str>; 2]
+    said: Ref<str>
+    next: Ref<str>
+    at: usize = 0
+}
+
+const FILL: static fn(mut Pair) = fill
+
+fn fill(mut p: Pair) {
+    p.turns += 1
+    p.one.set(p.other.get())
+}
+
+fn by_another(mut p: Pair) {
+    FILL(mut p)
+}
+
+fn step(mut m: Machine) -> Ref<str> {
+    m.at += 1
+    m.said.set(m.next.get())
+    m.said
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let said: Ref<str> = Ref.new("none")
+    if true {
+        let text = "{1} and more"
+        provide Alloc = Arena.new(4096)
+        var p = Pair { one: said, other: Ref.new(text) }
+        FILL(mut p)
+        let g: static fn(mut Pair) = by_another
+        var q = Pair { one: said, other: Ref.new(text) }
+        g(mut q)
+        var m = Machine { table: [step, step], said, next: Ref.new(text) }
+        let run = m.table[0]
+        let _ = run(mut m)
+    }
+    Out.println(said.get())
+}

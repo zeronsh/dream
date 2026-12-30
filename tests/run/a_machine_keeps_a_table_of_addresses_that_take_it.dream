@@ -1,0 +1,78 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+type Step = static fn(mut Machine) -> Ref<str>
+
+struct Machine {
+    table: [Step; 3]
+    at: usize = 0
+    said: Ref<str>
+    next: Ref<str>
+}
+
+fn on(mut m: Machine) -> Ref<str> {
+    let step = m.table[m.at % 3]
+    step(mut m)
+}
+
+fn first(mut m: Machine) -> Ref<str> {
+    m.at = 1
+    m.said.set("first")
+    on(mut m)
+}
+
+fn second(mut m: Machine) -> Ref<str> {
+    m.at = 2
+    m.next.set(m.said.get())
+    on(mut m)
+}
+
+fn third(mut m: Machine) -> Ref<str> {
+    m.at = 0
+    m.next
+}
+
+struct Pair {
+    one: Ref<str>
+    other: Ref<str>
+    turns: u32 = 0
+}
+
+const TURN: static fn(mut Pair) = turn
+
+fn turn(mut p: Pair) {
+    p.turns += 1
+    let one = p.one.get()
+    p.one.set(p.other.get())
+    p.other.set(one)
+}
+
+fn twice(mut p: Pair) {
+    TURN(mut p)
+    TURN(mut p)
+    TURN(mut p)
+}
+
+const TWICE: static fn(mut Pair) = twice
+
+fn work()
+    needs Alloc, Out
+{
+    var m = Machine { table: [first, second, third], said: Ref.new("none"), next: Ref.new("none") }
+    let last = on(mut m)
+    Out.println("{last.get()} {m.said.get()} {m.at}")
+    var p = Pair { one: Ref.new("a"), other: Ref.new("b") }
+    TWICE(mut p)
+    Out.println("{p.one.get()} {p.other.get()} {p.turns}")
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Alloc = Heap {}
+        work()
+    }
+    provide Alloc = Arena.new(4096)
+    work()
+}

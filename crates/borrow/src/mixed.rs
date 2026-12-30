@@ -246,6 +246,10 @@ impl Checker<'_> {
         let those: Vec<Ty> = given.iter().copied().filter(|t| self.props(*t) & holds != 0).collect();
         self.called_type(f).is_address() && those.iter().all(|t| !self.is_open(*t) && !Builder { p: self.p, props: &mut self.s.props }.may_mix_cells(*t)) && those.len() < 2
     }
+    fn is_linked_where_it_is_called(&mut self, t: Ty) -> bool {
+        let is_known = !self.is_open(t) && !self.leads_to_any(t) && self.cells_handed_out_by(t).is_empty() && !self.holds_a_view_beside_a_cell(t);
+        is_known && self.holds_cells(t) && Builder { p: self.p, props: &mut self.s.props }.may_mix_cells(t)
+    }
     fn of_who_may_own_cells(&mut self, v: Val) -> Val {
         let mut owned = self.s.sets.get(v.owned).to_vec();
         owned.retain(|t| match self.s.tokens.all[*t as usize] {
@@ -270,7 +274,7 @@ impl Checker<'_> {
         if !self.reach || !sig.params.iter().any(|q| { let t = q.ty.subst(targs); self.holds_cells(t) || self.is_open(t) || q.mode == Mode::Mut && self.hands_out_cells(t) }) {
             return;
         }
-        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() || (0..sig.params.len()).any(|i| self.links_what_it_gives(callee, i) || self.links_in_itself(callee, i, sig.params[i].ty.subst(targs))) {
+        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() || (0..sig.params.len()).any(|i| self.links_what_it_gives(callee, i) && !self.is_linked_where_it_is_called(sig.params[i].ty.subst(targs)) || self.links_in_itself(callee, i, sig.params[i].ty.subst(targs))) {
             let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return };
             let name = self.p.defs[def].name;
             let d = Diag::error("E0505", span, format!("`{name}` may store one of its arguments in another, which its type does not say"));
