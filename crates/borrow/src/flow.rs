@@ -346,6 +346,7 @@ impl Builder<'_> {
             }
             TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
                 if let TyKind::Opaque(f, args) = t.kind()
+                    && t.has(flags::PARAM | flags::ASSOC)
                     && let Some(o) = self.p.opaque.get(&f)
                 {
                     let item = resolve::normalize(self.p, o.item.subst(args));

@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,12 +39,21 @@ def refresh(folder):
     return f"{folder.name}: {len(before.splitlines())} records, now {len(now.splitlines())} with {len(now)} bytes{'' if now != before else ', the same'}", True
 
 
+def used_by(folder):
+    return {name for file in folder.rglob("*.dream") for name in re.findall(r"^use (\w+)", file.read_text(), re.M)}
+
+
 def main():
     packages = sorted(p.parent for p in (ROOT / "packages").glob("*/dream.toml"))
     folders = [p for p in packages if not sys.argv[1:] or p.name in sys.argv[1:]]
     prepare_std()
+    done, left = [], folders
     with ThreadPoolExecutor(4) as pool:
-        done = list(pool.map(refresh, folders))
+        while left:
+            names = {p.name for p in left}
+            ready = [p for p in left if not used_by(p) & names - {p.name}] or left
+            done += pool.map(refresh, ready)
+            left = [p for p in left if p not in ready]
     print("\n".join(d[0] for d in done))
     sys.exit(not all(d[1] for d in done))
 

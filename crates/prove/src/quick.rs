@@ -8,6 +8,8 @@ const NEAR: u32 = 2;
 const FUEL: u32 = 160;
 const CANDIDATE_FUEL: u32 = 96;
 const MEMO: usize = 256;
+const MOST_WITH_MORE: usize = 2;
+const NEAR_THE_TOP: u32 = 3;
 const MAX_ATOMS: usize = 5;
 
 const WIDTH: usize = 8;
@@ -602,13 +604,13 @@ impl Quick {
         self.failed[slot] = (key, self.context, depth);
         self.fuel -= 1;
         if let Some(i) = (0..l.len()).find(|&i| ar.op(l.t[i]) == Op::Ite) {
-            return self.by_what_is_known(ar, l, i..i + 1, shape, depth) || self.structural(ar, l, l.t[i], l.c[i], depth);
+            return self.by_what_is_known(ar, l, Some(i), shape, depth) || self.structural(ar, l, l.t[i], l.c[i], depth);
         }
-        self.by_what_is_known(ar, l, 0..l.len(), shape, depth) || (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
+        self.by_what_is_known(ar, l, None, shape, depth) || (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
     }
-    fn by_what_is_known(&mut self, ar: &mut Arena, l: &Form, of: std::ops::Range<usize>, shape: u64, depth: u32) -> bool {
+    fn by_what_is_known(&mut self, ar: &mut Arena, l: &Form, only: Option<usize>, shape: u64, depth: u32) -> bool {
         let mut r = Form::konst(0);
-        for i in of {
+        for i in only.map_or(0..l.len(), |i| i..i + 1) {
             let (t, c) = (l.t[i], l.c[i]);
             let mut p = self.info.get(t.0 as usize).map_or(NONE, |x| x.head);
             let mut tried = 0;
@@ -624,7 +626,7 @@ impl Quick {
                     continue;
                 }
                 tried += 1;
-                if (post.c > 0) != (c > 0) {
+                if (post.c > 0) != (c > 0) || only.is_some() && post.bits & !rest.bits != 0 && (tried > MOST_WITH_MORE || depth < NEAR_THE_TOP) {
                     continue;
                 }
                 let is_apart = rest.bits & post.bits == 0;
