@@ -37,7 +37,11 @@ fn main() {
             }
             let expanded = if fast { None } else { dream_codegen::expand(b, &dream_codegen::Ctx { cpu: cpu(), ..Default::default() }) };
             if let Some(e) = &expanded {
-                if let Verdict::Failed(why) = report.check_expansion(m, id, b, e) {
+                let v = report.check_expansion(m, id, b, e);
+                if show {
+                    println!("expanded @{}: {v:?}", m.decls[id].name);
+                }
+                if let Verdict::Failed(why) = v {
                     return Err(format!("@{}: {why}", m.decls[id].name));
                 }
             }

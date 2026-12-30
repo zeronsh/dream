@@ -1197,6 +1197,13 @@ impl Terms {
         if a == b {
             return self.bool(cc == Cc::Eq);
         }
+        if cc == Cc::Ult && !ty.is_vector() {
+            let least = matches!(self.op(b), Op::Pure(Inst::Bin(BinOp::UMin, ..))) && self.args(b).contains(&a);
+            let most = matches!(self.op(a), Op::Pure(Inst::Bin(BinOp::UMax, ..))) && self.args(a).contains(&b);
+            if least || most {
+                return self.bool(false);
+            }
+        }
         let bits = ty.scalar_bits();
         if cc == Cc::Eq {
             if ty == Type::B1 {

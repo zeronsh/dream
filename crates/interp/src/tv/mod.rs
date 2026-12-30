@@ -267,7 +267,8 @@ impl<'a> Prover<'a> {
         });
         let mut rounds = 0;
         let mut failure: Option<String> = None;
-        while let Some(p) = (0..self.pairs.len()).rev().find(|p| self.pairs[*p].alive && self.pairs[*p].queued) {
+        let mut first: Vec<usize> = vec![];
+        while let Some(p) = std::iter::from_fn(|| first.pop()).chain((0..self.pairs.len()).rev()).find(|p| self.pairs[*p].alive && self.pairs[*p].queued) {
             rounds += 1;
             if rounds > 120 || self.e.exhausted() || self.pairs.len() > 60 {
                 let why = if self.e.exhausted() { "the search budget ran out" } else { "too many places to compare" };
@@ -278,9 +279,12 @@ impl<'a> Prover<'a> {
                 Ok(()) => {}
                 Err(Stop::Changed) => self.requeue(p),
                 Err(Stop::Fail(why)) => {
+                    let known: Vec<usize> = self.pairs.iter().map(|q| q.facts.len()).collect();
                     if !self.enrich() {
                         return Err(why);
                     }
+                    let guessed = |k: &usize| self.pairs[*k].alive && self.pairs[*k].facts.len() > known[*k];
+                    first = (0..self.pairs.len()).filter(guessed).flat_map(|k| self.pairs[k].sources.iter().copied()).filter(|s| !guessed(s)).collect();
                     failure = Some(why);
                     self.requeue(p);
                 }
@@ -1268,6 +1272,9 @@ impl<'a> Prover<'a> {
             let (strict, loose) = if left { (less(&mut self.e.t, cc, x, y), less(&mut self.e.t, cc, y, x)) } else { (less(&mut self.e.t, cc, y, x), less(&mut self.e.t, cc, x, y)) };
             found.push((strict, true));
             found.push((loose, false));
+            if !left {
+                found.push((strict, false));
+            }
         }
         for (x, f, s) in symbols {
             let ty = self.e.t.ty(x);
