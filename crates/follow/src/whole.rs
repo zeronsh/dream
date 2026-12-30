@@ -1,6 +1,6 @@
 use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, LANES_OF, Spot};
 use crate::places::{At, Packed, Places};
-use crate::bits::{Bits, FLAGS_AT, In, Of, Wide, made, mask};
+use crate::bits::{Bits, FLAGS_AT, In, Of, Wide, compared, made, mask};
 use dream_base::{FxHashMap, FxHashSet, par::par_map};
 use dream_ir::{BinOp, Conv, Function, Inst, Module, Param, Sig, Term, Type, Value};
 use dream_ir::{Callee as Called, FuncId};
@@ -637,7 +637,7 @@ impl<'a, A: Arch> One<'a, A> {
                         }
                         Goes::Either { to, when, only } => {
                             let (is_taken, goes_on) = when.map_or((true, true), |(r, c)| (self.may_be(&s, r, c), self.may_be(&s, r, !c)));
-                            let known = only.and_then(|o| if let (Number(a), Number(b)) = (s.regs[o.a as usize], s.regs[o.b as usize]) { Some((o.is)(a, b)) } else { None });
+                            let known = only.and_then(|o| if let (Number(a), Number(b)) = (self.get(&s, o.a), self.get(&s, o.b)) { Some((o.is)(a, b)) } else { None });
                             let mut go = |to: u32, s: &State| -> Res<()> {
                                 if is_join(at, to) {
                                     return reach(to, s);
@@ -647,8 +647,15 @@ impl<'a, A: Arch> One<'a, A> {
                                 straight.push((to, kept));
                                 Ok(())
                             };
-                            let (is_taken, goes_on) = (is_taken && known != Some(false), goes_on && known != Some(true));
                             match *when {
+                                _ if is_taken && known == Some(false) => {
+                                    taken.clone_from(&s);
+                                    taken.forget_numbers();
+                                    if let Some((r, c)) = *when {
+                                        taken.is_known(r, c);
+                                    }
+                                    go(*to, &taken)?;
+                                }
                                 Some((r, c)) if is_taken && matches!(s.held_by(r), Tells(_)) => {
                                     taken.clone_from(&s);
                                     taken.is_known(r, c);
@@ -662,6 +669,9 @@ impl<'a, A: Arch> One<'a, A> {
                                 }
                                 None if is_taken => go(*to, &s)?,
                                 _ => {}
+                            }
+                            if known == Some(true) {
+                                s.forget_numbers();
                             }
                             if let Some((r, c)) = *when {
                                 s.is_known(r, !c);
@@ -945,6 +955,7 @@ impl<'a, A: Arch> One<'a, A> {
     fn act(&self, act: &Act, s: &mut State) -> Res<()> {
         let at = act.at;
         let mut results: Vec<(u8, Bits)> = vec![];
+        let mut flags = None;
         for w in &act.wide {
             match *w {
                 Wide::Make { to, how, a, b, bits, after } => results.push((to, made(how, a, b, bits, after, |x| self.bits_of(s, x)))),
@@ -952,6 +963,7 @@ impl<'a, A: Arch> One<'a, A> {
                     let Some(k) = results.iter().rposition(|r| r.0 == to) else { continue };
                     results[k].1 = results[k].1.more(a.get(|x| self.bits_of(s, x), bits), bits, after);
                 }
+                Wide::Compare { a, b, bits, by_and } => flags = compared(a.get(|x| self.bits_of(s, x), bits), b.get(|x| self.bits_of(s, x), bits), bits, by_and),
                 Wide::Ask { of, bits, mask, signed, what } => self.ask(s, of, bits, mask, signed, what)?,
             }
         }
@@ -1186,6 +1198,9 @@ impl<'a, A: Arch> One<'a, A> {
         }
         for (r, v) in results.into_iter().filter(|r| r.0 == FLAGS_AT || !matches!(s.regs[r.0 as usize], Number(_))) {
             s.bits[r] = v;
+        }
+        if let Some(n) = flags {
+            s.flags = Number(n);
         }
         Ok(())
     }
@@ -1485,6 +1500,15 @@ impl State {
     }
     fn held_by(&mut self, r: u8) -> &mut Holds {
         if r == CARRY { &mut self.carry } else { &mut self.regs[r as usize] }
+    }
+    fn forget_numbers(&mut self) {
+        let forgotten = |h: &mut Holds| {
+            if let Number(_) = h {
+                *h = Something;
+            }
+        };
+        self.regs.iter_mut().for_each(forgotten);
+        self.cells.change(forgotten);
     }
     fn is_known(&mut self, r: u8, failed: bool) {
         let told = *self.held_by(r);

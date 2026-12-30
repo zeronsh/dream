@@ -93,6 +93,51 @@ fn right_programs_for_riscv_that_once_were_called_wrong() {
     followed(Target::RV64_LINUX, vec![7313937, 7362055, 7363665, 7412568]);
 }
 #[test]
+fn a_way_that_the_first_number_of_a_loop_never_takes_is_not_wrong() {
+    let m = dream_ir::parse::parse_module(
+        "func @f(v0: i64) -> i8 export {
+  slot s0 16 align 8
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 8
+  v3 = iconst.i64 7
+  v4 = iconst.i8 0
+  v5 = slotaddr s0+0
+  store v4, v5 + 0 align 1
+  jump b1(v1)
+b1(v11: i64):
+  v12 = sub v11, v2
+  v13 = cmp.ule v12, v3
+  br v13, b2, b3
+b2:
+  v18 = ptrtoint.i64 v5
+  v19 = add v18, v12
+  v14 = inttoptr.ptr v19
+  store v4, v14 + 0 align 1
+  jump b3
+b3:
+  v15 = add v11, v1
+  v16 = cmp.ult v15, v0
+  br v16, b1(v15), b4
+b4:
+  v17 = load.i8 v5 + 0 align 1
+  ret v17
+}
+",
+    )
+    .unwrap();
+    for target in [Target::A64_LINUX, Target::RV64_LINUX, Target::X64_LINUX] {
+        for cpu in Cpu::all(target.arch) {
+            for is_debug in [true, false] {
+                let f = m.bodies[FuncId(0)].as_ref().unwrap();
+                let code = if is_debug { dream_fast::compile_on(target, false, &m, FuncId(0), f) } else { compile(&m, FuncId(0), f, &Ctx { cpu, check: true, target, ..Ctx::default() }) };
+                let told = dream_follow::program(&m, &[Some(code)], target, Vectors::passed_by(target, cpu, false), true);
+                assert!(told.wrong.is_empty() && told.not.is_empty(), "{} {is_debug}: {:?} {:?}", cpu.name, told.wrong, told.not);
+            }
+        }
+    }
+}
+#[test]
 fn programs_for_riscv_are_followed() {
     all_followed(Target::RV64_LINUX, 4000);
 }

@@ -1,5 +1,5 @@
-use crate::act::{Act, CARRY, Calc, Callee, Cell, Do, FLAGS, Goes, Spot};
-use crate::bits::{ADDRESS, After, COMPARES, FLAGS_AT, How, In, Of, Turn, Wide, mask};
+use crate::act::{Act, CARRY, Calc, Callee, Cell, Do, FLAGS, Goes, Only, Spot};
+use crate::bits::{ADDRESS, After, BELOW, COMPARES, EQUAL, FLAGS_AT, How, In, NEGATIVE, Of, TOO_FAR, Turn, Wide, is_less, mask};
 use crate::whole::{Arch, Relocs};
 use dream_a64::abi::{self, Assigner, Reg};
 use dream_a64::decode::{Arg, Decoded, Offset, decode};
@@ -13,6 +13,27 @@ const LR: u8 = Reg::LR.0;
 const ZERO: u32 = 31;
 const V: u8 = 32;
 const NOBODYS: u128 = 1 << 16 | 1 << 17 | 1 << LR | 1 << (V + 31);
+
+fn only(c: Cond) -> Option<Only> {
+    let is: fn(i64, i64) -> bool = match c {
+        Cond::Eq => |f, _| f & EQUAL != 0,
+        Cond::Ne => |f, _| f & EQUAL == 0,
+        Cond::Lo => |f, _| f & BELOW != 0,
+        Cond::Hs => |f, _| f & BELOW == 0,
+        Cond::Ls => |f, _| f & (BELOW | EQUAL) != 0,
+        Cond::Hi => |f, _| f & (BELOW | EQUAL) == 0,
+        Cond::Mi => |f, _| f & NEGATIVE != 0,
+        Cond::Pl => |f, _| f & NEGATIVE == 0,
+        Cond::Vs => |f, _| f & TOO_FAR != 0,
+        Cond::Vc => |f, _| f & TOO_FAR == 0,
+        Cond::Lt => |f, _| is_less(f),
+        Cond::Ge => |f, _| !is_less(f),
+        Cond::Le => |f, _| f & EQUAL != 0 || is_less(f),
+        Cond::Gt => |f, _| f & EQUAL == 0 && !is_less(f),
+        _ => return None,
+    };
+    Some(Only { a: FLAGS, b: FLAGS, is })
+}
 
 pub struct A64;
 
@@ -385,6 +406,9 @@ fn wide(d: &Decoded) -> Vec<Wide> {
         if sets_the_flags {
             let how = if let How::And = how { How::AndForFlags } else { How::Whole };
             out.push(Wide::Make { to: FLAGS_AT, how, a: x, b: y, bits, after: After::Signs });
+            if d.name == "subs" {
+                out.push(Wide::Compare { a: x, b: y, bits, by_and: false });
+            }
         }
     };
     let of = |k: usize| a.get(k).and_then(|x| general(*x)).map(|x| x.1);
@@ -528,7 +552,7 @@ impl Arch for A64 {
                     _ => None,
                 };
                 act(out.0, match callee {
-                    Callee::Here(to) => Goes::Either { to, when, only: None },
+                    Callee::Here(to) => Goes::Either { to, when, only: only(*c) },
                     to => Goes::LeaveIf { to, when },
                 })
             }
@@ -584,5 +608,44 @@ fn place(p: abi::Place) -> Place {
     match p {
         abi::Place::Reg(r) => Place::Reg(dream_x64::Reg(r.0)),
         abi::Place::Stack(o) => Place::Stack(o),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bits::{Bits, compared};
+
+    #[test]
+    fn a_jump_after_two_known_numbers_goes_where_the_numbers_say() {
+        let numbers = [0, 1, 2, 7, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 1 << 32, i64::MAX as u64, 1 << 63, !1, !0];
+        for bits in [32, 64] {
+            for (a, b) in numbers.iter().flat_map(|a| numbers.map(|b| (*a, b))) {
+                let flags = compared(Bits::of(a), Bits::of(b), bits, false).unwrap();
+                let (a, b) = (a & mask(bits), b & mask(bits));
+                let signed = |x: u64| (x << (64 - bits)) as i64 >> (64 - bits);
+                let (x, y) = (signed(a), signed(b));
+                let less = signed(a.wrapping_sub(b));
+                let too_far = less as i128 != x as i128 - y as i128;
+                for (c, goes) in [
+                    (Cond::Eq, a == b),
+                    (Cond::Ne, a != b),
+                    (Cond::Lo, a < b),
+                    (Cond::Hs, a >= b),
+                    (Cond::Ls, a <= b),
+                    (Cond::Hi, a > b),
+                    (Cond::Mi, less < 0),
+                    (Cond::Pl, less >= 0),
+                    (Cond::Vs, too_far),
+                    (Cond::Vc, !too_far),
+                    (Cond::Lt, x < y),
+                    (Cond::Ge, x >= y),
+                    (Cond::Le, x <= y),
+                    (Cond::Gt, x > y),
+                ] {
+                    assert_eq!((only(c).unwrap().is)(flags, flags), goes, "{a:#x} {b:#x} {bits} {c:?}");
+                }
+            }
+        }
     }
 }

@@ -248,7 +248,28 @@ pub enum After {
 pub enum Wide {
     Make { to: u8, how: How, a: In, b: In, bits: u32, after: After },
     More { to: u8, a: In, bits: u32, after: After },
+    Compare { a: In, b: In, bits: u32, by_and: bool },
     Ask { of: In, bits: u32, mask: u64, signed: bool, what: &'static str },
+}
+
+pub const EQUAL: i64 = 1;
+pub const NEGATIVE: i64 = 2;
+pub const TOO_FAR: i64 = 4;
+pub const BELOW: i64 = 8;
+
+pub fn is_less(flags: i64) -> bool {
+    (flags & NEGATIVE != 0) != (flags & TOO_FAR != 0)
+}
+pub fn compared(a: Bits, b: Bits, bits: u32, by_and: bool) -> Option<i64> {
+    let m = mask(bits);
+    if (a.zero | a.one) & (b.zero | b.one) & m != m {
+        return None;
+    }
+    let (x, y) = (a.one & m, b.one & m);
+    let r = if by_and { x & y } else { x.wrapping_sub(y) & m };
+    let is_negative = |x: u64| x >> (bits - 1) & 1 != 0;
+    let is_too_far = !by_and && is_negative((x ^ y) & (x ^ r));
+    Some([(r == 0, EQUAL), (is_negative(r), NEGATIVE), (is_too_far, TOO_FAR), (!by_and && x < y, BELOW)].iter().filter(|f| f.0).map(|f| f.1).sum())
 }
 
 fn amount(by: Bits, bits: u32) -> bool {

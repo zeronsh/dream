@@ -1,5 +1,5 @@
-use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, Spot};
-use crate::bits::{ADDRESS, After, COMPARES, FLAGS_AT, How, In, Of, Turn, Wide, mask};
+use crate::act::{Act, CARRY, Callee, Cell, Do, FLAGS, Goes, Only, Spot};
+use crate::bits::{ADDRESS, After, BELOW, COMPARES, EQUAL, FLAGS_AT, How, In, NEGATIVE, Of, TOO_FAR, Turn, Wide, is_less, mask};
 use crate::whole::{Arch, Relocs, table};
 use dream_ir::{Conv, FuncDecl, Param, Sym, Type};
 use dream_obj::{Code, Os, RelocKind, RelocTarget};
@@ -558,8 +558,14 @@ fn wide(d: &Decoded) -> Vec<Wide> {
                 Alu::Sbb if x == y => flags(&mut out, How::Any, none, none, bits),
                 _ => flags(&mut out, How::Whole, x, y, bits),
             }
+            if matches!(o, Alu::Cmp | Alu::Sub | Alu::And) {
+                out.push(Wide::Compare { a: x, b: y, bits, by_and: o == Alu::And });
+            }
         }
-        Op::Test => flags(&mut out, How::AndForFlags, x, y.unwrap(), bits),
+        Op::Test => {
+            flags(&mut out, How::AndForFlags, x, y.unwrap(), bits);
+            out.push(Wide::Compare { a: x, b: y.unwrap(), bits, by_and: true });
+        }
         Op::Mov | Op::MovAbs => {
             let is_followed = matches!(first, Arg::M(m) if cell_of(&m).is_some()) || matches!(args[1].0, Arg::M(_)) && bits >= 32;
             if !is_followed {
@@ -732,6 +738,27 @@ fn if_carry(c: Cond) -> Option<(u8, bool)> {
     }
 }
 
+fn only(c: Cond) -> Option<Only> {
+    let is: fn(i64, i64) -> bool = match c {
+        Cond::E => |f, _| f & EQUAL != 0,
+        Cond::Ne => |f, _| f & EQUAL == 0,
+        Cond::B => |f, _| f & BELOW != 0,
+        Cond::Ae => |f, _| f & BELOW == 0,
+        Cond::Be => |f, _| f & (BELOW | EQUAL) != 0,
+        Cond::A => |f, _| f & (BELOW | EQUAL) == 0,
+        Cond::S => |f, _| f & NEGATIVE != 0,
+        Cond::Ns => |f, _| f & NEGATIVE == 0,
+        Cond::O => |f, _| f & TOO_FAR != 0,
+        Cond::No => |f, _| f & TOO_FAR == 0,
+        Cond::L => |f, _| is_less(f),
+        Cond::Ge => |f, _| !is_less(f),
+        Cond::Le => |f, _| f & EQUAL != 0 || is_less(f),
+        Cond::G => |f, _| f & EQUAL == 0 && !is_less(f),
+        _ => return None,
+    };
+    Some(Only { a: FLAGS, b: FLAGS, is })
+}
+
 impl Arch for X64 {
     const COUNT: usize = Reg::COUNT;
     const STACK: u8 = RSP;
@@ -774,7 +801,7 @@ impl Arch for X64 {
             (Op::Call, _) if matches!(linked(d.imm_at), Some(RelocTarget::TrapOfLibrary)) => Goes::End,
             (Op::Call, Some(a)) => Goes::Call(callee(a)?),
             (Op::Jcc(c), Some(a)) => match callee(a)? {
-                Callee::Here(to) => Goes::Either { to, when: if_carry(c), only: None },
+                Callee::Here(to) => Goes::Either { to, when: if_carry(c), only: only(c) },
                 to => Goes::LeaveIf { to, when: if_carry(c) },
             },
             (Op::Jmp, Some(a)) => {
@@ -820,5 +847,44 @@ impl Arch for X64 {
     }
     fn lost_in_system(os: Os) -> u128 {
         abi::lost_in_system(os).bits() as u128
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bits::{Bits, compared};
+
+    #[test]
+    fn a_jump_after_two_known_numbers_goes_where_the_numbers_say() {
+        let numbers = [0, 1, 2, 7, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 1 << 32, i64::MAX as u64, 1 << 63, !1, !0];
+        for bits in [32, 64] {
+            for (a, b) in numbers.iter().flat_map(|a| numbers.map(|b| (*a, b))) {
+                let flags = compared(Bits::of(a), Bits::of(b), bits, false).unwrap();
+                let (a, b) = (a & mask(bits), b & mask(bits));
+                let signed = |x: u64| (x << (64 - bits)) as i64 >> (64 - bits);
+                let (x, y) = (signed(a), signed(b));
+                let less = signed(a.wrapping_sub(b));
+                let too_far = less as i128 != x as i128 - y as i128;
+                for (c, goes) in [
+                    (Cond::E, a == b),
+                    (Cond::Ne, a != b),
+                    (Cond::B, a < b),
+                    (Cond::Ae, a >= b),
+                    (Cond::Be, a <= b),
+                    (Cond::A, a > b),
+                    (Cond::S, less < 0),
+                    (Cond::Ns, less >= 0),
+                    (Cond::O, too_far),
+                    (Cond::No, !too_far),
+                    (Cond::L, x < y),
+                    (Cond::Ge, x >= y),
+                    (Cond::Le, x <= y),
+                    (Cond::G, x > y),
+                ] {
+                    assert_eq!((only(c).unwrap().is)(flags, flags), goes, "{a:#x} {b:#x} {bits} {c:?}");
+                }
+            }
+        }
     }
 }
