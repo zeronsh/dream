@@ -109,9 +109,16 @@ STAYS = {
     "moved, a name that is lent": "let f = move body; call(|| f(1))",
     "moved, handed on": "calls(move body)",
     "moved, handed on by a name": "let f = move body; calls(move f)",
+    "moved, with a number that comes later": "let n: usize; if one() == 1 { n = 1 } else { n = 2 }; body(n)",
+    "moved, with a var that comes later": "var n: usize; n = one(); let f = move body; f(n)",
+    "moved, with a result that comes later": "let r: U; if one() == 1 { r = body(1) } else { r = body(2) }; r",
 }
 PUT = {
     "put on a way": "let f = if one() == 1 { move body } else { panic(\"none\") }; f(1)",
+    "put into a name that comes later": "let f: B; if one() == 1 { f = move body } else { panic(\"none\") }; f(1)",
+    "put into a var that comes later": "var f: B; f = move body; f(1)",
+    "put into an option that comes later": "var h: Option<B>; if one() == 1 { h = Some(move body) } else { h = None }; match h { Some(f) => f(1), None => panic(\"none\") }",
+    "called, then put into a name that comes later": "let r = body(1); let f: B; f = move body; let k = f(2); r",
     "put by a function": "let f = as_it_is(move body); f(1)",
     "put by a function, at once": "as_it_is(move body)(1)",
     "put into a struct": "let h = Holds { f: move body, n: 1 }; (h.f)(1)",

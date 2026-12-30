@@ -1,0 +1,20 @@
+error[E0504]: the result of `put_away` would point into `p`, which ends with `put_away`
+  --> tests/fail/a_callback_goes_into_a_variable_that_gets_its_value_later.dream:20:33
+   |
+19 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+20 |     let one = put_away(move |_| p[..], true)
+   |                                 ^^^^^
+   = `put_away` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `put_away` only call it
+
+error[E0504]: the result of `named_later` would point into `p`, which ends with `named_later`
+  --> tests/fail/a_callback_goes_into_a_variable_that_gets_its_value_later.dream:21:36
+   |
+19 |     let p = [7u64, 8]
+   |         - the closure has a `p` of its own
+20 |     let one = put_away(move |_| p[..], true)
+21 |     let two = named_later(move |_| p[..])
+   |                                    ^^^^^
+   = `named_later` puts the closure into a place of its own, and `p` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `named_later` only call it
+
+2 errors; `dream explain E0504` tells more
