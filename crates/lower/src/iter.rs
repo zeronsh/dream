@@ -50,6 +50,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is_ours = of.is_some() || adopts && self.is_left_to_us(iter, l, loose);
                 if adopts && !is_ours && self.is_left(iter, loose) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_dropped_from_outside(iter, l.ty));
+                    if !self.takes_a_part(pat) {
+                        self.tell_left_to_nobody(iter, l);
+                    }
                 }
                 let (c, p) = if is_ours { self.beside(of, |s| s.keep_the_rest(Consumer { of, ..c }, p, l)) } else { (c, p) };
                 self.for_elements(c, p, l, adopts);

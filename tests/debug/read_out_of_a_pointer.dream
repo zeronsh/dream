@@ -1,0 +1,125 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.intrinsics.{align_of, size_of}
+
+fn numbers(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    var l: Vec<usize> = []
+    for i in 0..n { l.push(i) }
+    l
+}
+
+fn put(n: usize) -> ptr<Vec<usize>>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<Vec<usize>>(), align_of<Vec<usize>>()).cast<Vec<usize>>()
+    at.store(numbers(n))
+    at
+}
+
+fn end(at: ptr<Vec<usize>>)
+    needs Alloc
+{
+    Alloc.free(at.cast<u8>(), size_of<Vec<usize>>(), align_of<Vec<usize>>())
+}
+
+fn count(l: Vec<usize>) -> usize { l.len }
+
+fn same(move l: Vec<usize>) -> Vec<usize> { l }
+
+fn over(move l: Vec<usize>)
+    needs Alloc
+{}
+
+fn named(at: ptr<Vec<usize>>) -> usize {
+    let l = at.load()
+    l.len
+}
+
+fn put_nowhere(at: ptr<Vec<usize>>) {
+    let _ = at.load()
+}
+
+fn put_nowhere_by_a_call(at: ptr<Vec<usize>>) {
+    let l = at.load()
+    let _ = same(move l)
+}
+
+fn asked(at: ptr<Vec<usize>>) -> usize { at.load().len }
+
+fn an_item(at: ptr<Vec<usize>>) -> usize { at.load()[1] }
+
+fn lent(at: ptr<Vec<usize>>) -> usize { count(at.load()) }
+
+fn gone_through(at: ptr<Vec<usize>>) -> usize {
+    var sum = 0usize
+    for x in same(at.load()) { sum += x }
+    sum
+}
+
+fn has_one(at: ptr<Vec<usize>>) -> bool { same(at.load()) is [_, ..] }
+
+fn matched(at: ptr<Vec<usize>>) -> usize {
+    match same(at.load()) {
+        [] => 0
+        [_, ..] => 1
+    }
+}
+
+fn itself(l: Vec<usize>) -> view Vec<usize> from l { l }
+
+fn compared(a: Vec<usize>, b: Vec<usize>) -> usize {
+    let n = match (a, b) {
+        ([], _) => 0usize
+        (_, _) => 1
+    }
+    for x in itself(a) { if x > 100 { return 0 } }
+    if itself(a) is [_, ..] { n } else { 0 }
+}
+
+fn shown(at: ptr<Vec<usize>>) -> usize { at.peek().len }
+
+fn ended(at: ptr<Vec<usize>>)
+    needs Alloc
+{
+    let l = at.load()
+    over(move l)
+}
+
+test "what is only read stays" {
+    provide Alloc = Heap {}
+    let at = put(3)
+    expect named(at) + asked(at) + an_item(at) + lent(at) + shown(at) == 13
+    end(at)
+}
+
+test "what is only looked into stays" {
+    provide Alloc = Heap {}
+    let at = put(3)
+    expect gone_through(at) + matched(at) == 4 && has_one(at)
+    end(at)
+}
+
+test "what is only shown goes back" {
+    provide Alloc = Heap {}
+    expect compared(numbers(3), numbers(4)) == 1
+}
+
+test "what is put nowhere stays" {
+    provide Alloc = Heap {}
+    let (a, b) = (put(3), put(4))
+    put_nowhere(a)
+    put_nowhere_by_a_call(b)
+    end(a)
+    end(b)
+}
+
+test "what somebody takes goes back" {
+    provide Alloc = Heap {}
+    let at = put(3)
+    expect shown(at) == 3
+    ended(at)
+    end(at)
+}

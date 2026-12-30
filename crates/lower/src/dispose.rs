@@ -960,11 +960,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn here_if(&self, ours: bool) -> Option<u32> {
         ours.then_some(self.frames[self.fr].env)
     }
-    pub fn goes_to(&mut self, goes: bool, e: ExprId, lay: Lay, loose: usize) -> Option<u32> {
+    pub fn goes_to(&mut self, goes: bool, e: ExprId, lay: Lay, loose: usize, takes_a_part: impl Fn(&Self) -> bool) -> Option<u32> {
         if !goes || !self.is_left(e, loose) {
             return None;
         }
-        if self.is_ours(e, lay) { self.here_if(true) } else { self.env_of_the_unnamed(e, lay) }
+        let ours = if self.is_ours(e, lay) { self.here_if(true) } else { self.env_of_the_unnamed(e, lay) };
+        if ours.is_none() && self.tells_all() && !takes_a_part(self) {
+            self.tell_left_to_nobody(e, lay);
+        }
+        ours
     }
     pub fn drop_unbound(&mut self, ours: Option<u32>, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
         if ours.is_some() && !self.b.dead() && self.splits(pat) {

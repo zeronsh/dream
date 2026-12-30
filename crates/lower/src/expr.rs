@@ -433,7 +433,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.apart_from_what_comes(mode, p, sl);
                 let adopts = self.adopts(scrut, mode, p);
                 let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
-                let ours = self.goes_to(adopts || is_new, scrut, sl, loose);
+                let ours = self.goes_to(adopts || is_new, scrut, sl, loose, |s| s.body().arms[arms].iter().any(|a| s.takes_a_part(a.pat)));
                 self.keeps_next_ways = self.keeps_ways_of(scrut);
                 self.match_arms(p, sl, arms, l, d, mode, adopts || stays, ours)
             }
@@ -1264,7 +1264,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (p, l) = if mode == Mode::Mut { self.operand_to_change(x) } else { self.operand(x) };
                 let p = if mode == Mode::Mut || self.is_place(x) { p } else { self.apart_from_what_comes(Mode::Move, p, l) };
                 let goes = !p.is_refilled() && !self.is_place(x) && self.splits(pat);
-                let ours = self.goes_to(goes, x, l, loose);
+                let ours = self.goes_to(goes, x, l, loose, |s| s.takes_a_part(pat));
                 self.b.keeps_ways = self.keeps_ways_of(x);
                 self.test_pattern(p, l, pat, t, f, false, ours);
             }
@@ -1617,6 +1617,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.let_stmt(s)
     }
+    fn tell_ignored(&mut self, e: ExprId, ty: Ty) {
+        let span = self.body().exprs[e].span;
+        let is_sure = !self.is_below_another_alloc() || self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e));
+        if is_sure { self.tell_kept(span, "what is ignored here", ty) } else { self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, "what is ignored here", ty)) }
+    }
+    fn tell_put_nowhere(&mut self, e: ExprId, ty: Ty) {
+        if self.is_place(e) || self.is_never_owned(ty) || !self.tells_all() && self.is_read_raw(e) {
+            return;
+        }
+        if !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e)) {
+            self.tell_ignored(e, ty);
+        }
+    }
     fn let_stmt(&mut self, s: &Stmt) {
         match s.kind {
             StmtKind::Expr(e) => {
@@ -1627,10 +1640,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let of = s.env_of_the_unnamed(e, l);
                         if of.is_some() || s.is_ours(e, l) {
                             s.beside(of, |s| s.dispose_of(p, l));
-                        } else if !s.is_below_another_alloc() || s.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e)) {
-                            s.tell_kept(s.body().exprs[e].span, "what is ignored here", l.ty);
                         } else {
-                            s.beside_an_alloc_that_takes_back(|s| s.tell_kept(s.body().exprs[e].span, "what is ignored here", l.ty));
+                            s.tell_ignored(e, l.ty);
                         }
                     }
                     Self::unit()
@@ -1660,6 +1671,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let p = if ours && !is_named_closure { s.settle(p, l) } else { p };
                             if !ours && matches!(s.body().pats[pat].kind, PatKind::Wild) {
                                 s.tell_dropped_from_outside(init, l.ty);
+                                if s.is_left(init, loose) {
+                                    s.tell_put_nowhere(init, l.ty);
+                                }
                             }
                             s.bind(pat, p, l, adopts, &[]);
                             s.note_emptied(pat);
@@ -1678,7 +1692,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let p = named(s);
                     let p = s.apart_from_what_comes(mode, p, l);
                     let adopts = s.adopts(init, mode, p);
-                    let ours = s.goes_to(adopts, init, l, loose);
+                    let ours = s.goes_to(adopts, init, l, loose, |s| s.takes_a_part(pat));
                     s.open_rests(pat, ours);
                     let (yes, no) = (s.b.join(0), s.b.join(0));
                     s.test_pattern(p, l, pat, yes, no, adopts, ours);

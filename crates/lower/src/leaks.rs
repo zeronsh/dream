@@ -185,9 +185,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let own = self.cx.generic_count(d).min(args.len());
         !is_lent && self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && !(is_lent && self.cx.roles.empties_by_and_by.contains(&d)) && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
+    pub fn is_read_raw(&self, e: ExprId) -> bool {
+        matches!(self.kind(e), ExprKind::Intrinsic { op: dream_thir::Intrinsic::PtrLoad, .. })
+    }
     #[inline]
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.frames[self.fr].info.lent.contains(e.0 as usize) {
+        if self.frames[self.fr].info.lent.contains(e.0 as usize) && (self.tells_all() || !self.is_read_raw(e)) {
+            self.tell_what_is_kept(e, l);
+        }
+    }
+    pub fn takes_a_part(&self, pat: PatId) -> bool {
+        crate::pat::binds(self.body(), pat, &mut |l| {
+            let local = &self.body().locals[l];
+            local.kind == LocalKind::Var && !dream_sema::resolve::is_copy(self.cx.p, local.ty)
+        })
+    }
+    pub fn tell_left_to_nobody(&mut self, e: ExprId, l: Lay) {
+        let is_shown = matches!(self.kind(e), ExprKind::Tuple(_)) || matches!(self.type_of(e).kind(), TyKind::View(_) | TyKind::MutRef(_));
+        if self.tells_all() && !is_shown && !self.is_place(e) && !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e)) {
             self.tell_what_is_kept(e, l);
         }
     }
@@ -598,7 +613,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let goes_back = [lang.string, lang.vec, lang.map, lang.deque, lang.boxed].contains(&d) || self.cx.p.gives_back.contains_key(&d);
         !goes_back && self.cx.p.is_std(d) && self.has_an_address(d) && self.cx.p.adts.get(&d).is_some_and(|a| !a.linear && !a.is_enum) && !dream_sema::resolve::is_copy(self.cx.p, t)
     }
-    fn is_never_owned(&self, ty: Ty) -> bool {
+    pub fn is_never_owned(&self, ty: Ty) -> bool {
         self.cx.owns(ty) == Owns::Nothing || dream_sema::resolve::is_copy(self.cx.p, ty)
     }
     fn makes_a_handle(&self, def: DefId) -> bool {
