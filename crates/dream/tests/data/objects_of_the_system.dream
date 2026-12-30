@@ -1,0 +1,22 @@
+@trusted
+
+use std.alloc.Heap
+use std.c.Foreign
+use std.objc.{Own, objc}
+
+objc! {
+    from "Foundation.framework"
+
+    class NSObject {
+        fn new() -> Own<NSObject>
+    }
+}
+
+fn main()
+    needs Out, Foreign
+{
+    provide Alloc = Heap {}
+    let o = NSObject.new()
+    o.release()
+    Out.println("made")
+}
