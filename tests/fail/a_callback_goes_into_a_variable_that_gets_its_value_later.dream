@@ -1,0 +1,23 @@
+fn put_away<U, B: move fn(usize) -> U>(move body: B, now: bool) -> U {
+    var kept: Option<B>
+    if now { kept = Some(move body) } else { kept = None }
+    match kept {
+        Some(f) => f(1)
+        None => panic("nothing was put away")
+    }
+}
+
+fn named_later<U, B: move fn(usize) -> U>(move body: B) -> U {
+    let f: B
+    f = move body
+    f(1)
+}
+
+fn main()
+    needs Out
+{
+    let p = [7u64, 8]
+    let one = put_away(move |_| p[..], true)
+    let two = named_later(move |_| p[..])
+    Out.println("{one:?} {two:?}")
+}

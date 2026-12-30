@@ -136,7 +136,9 @@ fn named_anew(b: &Body, e: &ExprKind, each: &mut dyn FnMut(ExprId, &[PatId])) {
     match *e {
         ExprKind::Block { stmts, .. } => {
             for s in b.stmts[stmts].iter() {
-                if let StmtKind::Let { pat, init, .. } = s.kind {
+                if let StmtKind::Let { pat, init, .. } = s.kind
+                    && init.is_some()
+                {
                     each(init, &[pat]);
                 }
             }

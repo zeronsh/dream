@@ -1,0 +1,42 @@
+use std.alloc.Heap
+
+fn at_one_of<U, B: move fn(usize) -> U>(move body: B, now: bool) -> U {
+    let n: usize
+    if now { n = 1 } else { n = 2 }
+    body(n)
+}
+
+fn one_of<U, B: move fn(usize) -> U>(move body: B, now: bool) -> U {
+    let shown: U
+    if now { shown = body(1) } else { shown = body(2) }
+    shown
+}
+
+fn put_away<U, B: move fn(usize) -> U>(move body: B, now: bool) -> Option<U> {
+    var kept: Option<B>
+    if now { kept = Some(move body) } else { kept = None }
+    match kept {
+        Some(f) => Some(f(1))
+        None => None
+    }
+}
+
+@noinline
+fn noise(n: u64) -> u64 {
+    var all = [0u64; 64]
+    for i in 0..64usize { all[i] = n +% i as u64 }
+    all[13] +% all[63]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = [7u64, 8]
+    Out.println("{at_one_of(move |_| p[..], true).len}")
+    let (one, two) = (at_one_of(move |i| p[..i], true), one_of(move |i| p[..i], false))
+    let word = "a text of {p[0]}"
+    let (yes, no) = (put_away(move |_| word[2..], true), put_away(move |_| p[0], false))
+    let n = noise(3)
+    Out.println("{one:?} {two:?} {yes:?} {no:?} {n}")
+}
