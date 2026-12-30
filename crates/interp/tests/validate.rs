@@ -1237,3 +1237,71 @@ b4:
     refuted(&before, &after("0", kept, "eq"));
     refuted(&before, &after("0", "  v11 = add v8, v3\n", "ne"));
 }
+
+#[test]
+fn what_is_read_is_not_what_was_stored_as_another_class() {
+    let text = |names: &str, to: &str, lines: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i64, v2: i64) -> i64 {{
+{names}b0:
+  v3 = cmp.eq v1, v2
+  br v3, b1, b2
+b1:
+  v8 = addr v0 + {to} * 8 + 0
+  v4 = call @h(v8)
+  v5 = inttoptr.ptr v4
+{lines}  ret v6
+b2:
+  ret v2
+}}"
+        )
+    };
+    let named = |class: u32, depth: u32| format!("  alias a0 domain 0 class 0 depth {depth}\n  alias a1 domain 0 class {class} depth {depth}\n");
+    let written = "  store v2, v5 + 0 align 1 alias a0\n";
+    let read = "  v6 = load.i64 v0 + 64 align 1 alias a1\n";
+    let before = |class: u32, depth: u32| text(&named(class, depth), "v1", &format!("{written}{read}"));
+    let after = text("", "v2", "  store v2, v5 + 0 align 1\n  v6 = load.i64 v0 + 64 align 1\n");
+    let early = text("", "v2", "  v6 = load.i64 v0 + 64 align 1\n  store v2, v5 + 0 align 1\n");
+    proven(&before(1, 0), &after);
+    proven(&before(1, 0), &early);
+    refuted(&before(0, 0), &early);
+    refuted(&before(1, 1), &early);
+    let in_part = |claimed: &str| text(&named(1, 0), "v1", &format!("{written}  v7 = load.{claimed} v0 + 64 align 1 alias a1\n  v6 = load.i64 v0 + 64 align 1\n"));
+    proven(&in_part("i64"), &early);
+    refuted(&in_part("i32"), &early);
+    let only_read = text(&named(1, 0), "v1", &format!("  v7 = load.i64 v5 + 0 align 1 alias a0\n  store v2, v5 + 0 align 1\n{read}"));
+    refuted(&only_read, &early);
+}
+
+#[test]
+fn a_number_read_from_an_equal_memory_is_the_same_number() {
+    let text = |stores: [(&str, u32); 2], lines: &str| {
+        let [a, b] = stores.map(|(v, at)| format!("  store {v}, v0 + {at} align 1\n"));
+        format!(
+            "func @f(v0: ptr, v1: ptr, v2: i64, v3: i64) -> i64 {{
+b0:
+{a}{b}{lines}}}"
+        )
+    };
+    let (there, back) = ([("v2", 0), ("v3", 8)], [("v3", 8), ("v2", 0)]);
+    let through = |at: u32| format!("  v4 = load.ptr v1 + {at} align 1\n  v5 = load.i64 v4 + 0 align 8\n  ret v5\n");
+    proven(&text(there, &through(0)), &text(back, &through(0)));
+    refuted(&text(there, &through(0)), &text(back, &through(8)));
+    let other = [("v2", 8), ("v3", 0)];
+    refuted(&text(there, &through(0)), &text(other, &through(0)));
+    let again = "  store v2, v0 + 0 align 1\n  store v3, v0 + 8 align 1\n";
+    let unread = format!("  v4 = load.ptr v1 + 0 align 1\n  v5 = load.i64 v4 + 0 align 8\n{again}  v6 = add v5, v2\n  v7 = sub v6, v5\n  ret v7\n");
+    proven(&text(there, &unread), &text(back, &unread));
+    refuted(&text(there, &unread), &text(other, &unread));
+    let known = |yes: &str, no: &str| format!("  v4 = load.i64 v1 + 0 align 1\n{again}  v5 = iconst.i64 5\n  v6 = cmp.ult v4, v5\n  br v6, {yes}, {no}\nb1:\n  ret v3\nb2:\n  ret v2\n");
+    proven(&text(there, &known("b1", "b2")), &text(back, &known("b1", "b2")));
+    refuted(&text(there, &known("b1", "b2")), &text(back, &known("b2", "b1")));
+    refuted(&text(there, &known("b1", "b2")), &text(other, &known("b1", "b2")));
+    let branch = |cc: &str, yes: &str, no: &str| format!("  v4 = load.i64 v1 + 0 align 1\n  v5 = iconst.i64 5\n  v6 = cmp.{cc} v4, v5\n  br v6, {yes}, {no}\nb1:\n  v7 = call @h(v0)\n  ret v7\nb2:\n  ret v2\n");
+    let before = text(there, &branch("ult", "b1", "b2"));
+    proven(&before, &text(back, &branch("ult", "b1", "b2")));
+    proven(&before, &text(back, &branch("uge", "b2", "b1")));
+    refuted(&before, &text(back, &branch("ult", "b2", "b1")));
+    refuted(&before, &text(back, &branch("ule", "b1", "b2")));
+    refuted(&before, &text(other, &branch("ult", "b1", "b2")));
+}

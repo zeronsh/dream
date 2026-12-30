@@ -416,14 +416,28 @@ impl<'a> Prover<'a> {
     }
 
     fn split(&mut self, p: usize, on: T, c: &Ctx, then: (N, N), els: (N, N)) -> Result<Mask, Stop> {
+        self.split_both(p, (on, None), c, then, els)
+    }
+    fn split_both(&mut self, p: usize, (on, same): (T, Option<T>), c: &Ctx, then: (N, N), els: (N, N)) -> Result<Mask, Stop> {
         let mut total = Mask::default();
         let mut failed = None;
         for (v, (a, b)) in [(true, then), (false, els)] {
             let i = c.facts.len();
-            match self.e.assume(c, on, v) {
+            let known = self.e.assume(c, on, v);
+            let known = match (known, same) {
+                (Ok(n), Some(t)) => {
+                    let of = n.facts[i].deps;
+                    self.e.assume(&n, t, v).map_err(|m| if m.has(i) { m.or(of) } else { m }.without(i + 1))
+                }
+                (known, _) => known,
+            };
+            match known {
                 Err(m) => total = total.or(m.without(i)),
                 Ok(mut n) => match self.walk(p, a, b, &mut n) {
-                    Ok(m) => total = total.or(if m.has(i) { m.without(i).or(n.facts[i].deps.without(i)) } else { m }),
+                    Ok(m) => {
+                        let m = (i..n.facts.len().min(i + 2)).rev().fold(m, |m, k| if m.has(k) { m.without(k).or(n.facts[k].deps.without(k)) } else { m });
+                        total = total.or(m.without(i));
+                    }
                     Err(Stop::Changed) => return Err(Stop::Changed),
                     Err(e) => {
                         self.errors += 1;
@@ -474,6 +488,11 @@ impl<'a> Prover<'a> {
                     let (need, next) = if ub(self, *f) { (*r, *u) } else { (self.e.t.not(*r), *f) };
                     if let Some(m) = self.e.evident(c, need) {
                         return self.walk(p, a, next, c).map(|n| m.or(n));
+                    }
+                }
+                if x != y && self.e.reads_alike(x, y) {
+                    if let Ok(m) = self.e.same(c, x, y) {
+                        return self.split_both(p, (*q, Some(y)), c, (*t, *u), (*e, *f)).map(|n| n.or(m).or(deps));
                     }
                 }
                 return if x == y { self.split(p, *q, c, (*t, *u), (*e, *f)).map(|m| m.or(deps)) } else { self.split(p, *q, c, (*t, b), (*e, b)) };

@@ -633,7 +633,7 @@ impl Engine {
         }
         let args = self.t.args(g).to_vec();
         match self.t.op(g) {
-            Op::Valid { size, access } => self.covered(c, args[0], size, access),
+            Op::Valid { size, access } => self.covered(c, args[0], size, access).or_else(|| self.covered_by_another_name(c, args[0], size, access)),
             Op::ValidLen { access } if access.align_log2 == 0 => {
                 let same: Vec<Extent> = c.extents.iter().copied().filter(|e| e.addr == args[0] && self.t.allows(e.access, access)).collect();
                 same.into_iter().find_map(|e| {
@@ -683,6 +683,39 @@ impl Engine {
             }
             if is_new { self.covered_by(c, valid, addr, size, access) } else { None }
         })
+    }
+    pub fn reads_alike(&self, a: T, b: T) -> bool {
+        self.alike(a, b, 6)
+    }
+    fn alike(&self, a: T, b: T, depth: u32) -> bool {
+        let (x, y) = (&self.t.nodes[a as usize], &self.t.nodes[b as usize]);
+        a == b
+            || depth > 0
+                && x.op == y.op
+                && x.ty == y.ty
+                && match x.op {
+                    Op::Load => x.args[1] == y.args[1],
+                    Op::Lin(_) | Op::Pure(_) => x.coefs == y.coefs && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(a, b)| self.alike(*a, *b, depth - 1)),
+                    _ => false,
+                }
+    }
+    fn covered_by_another_name(&mut self, c: &mut Ctx, addr: T, size: u64, access: Access) -> Option<Mask> {
+        let (addr, m) = self.rewrite(c, addr);
+        let mut tries = 0;
+        for r in c.valid.clone().into_iter().rev() {
+            if r.size < size || r.access.align_log2 < access.align_log2 || !self.t.allows(r.access, access) {
+                continue;
+            }
+            let (at, n) = self.rewrite(c, r.addr);
+            if tries >= 2 || !self.reads_alike(addr, at) {
+                continue;
+            }
+            tries += 1;
+            if let Ok(k) = self.same(c, addr, at) {
+                return Some(m.or(n).or(k).or(r.deps));
+            }
+        }
+        None
     }
     fn beside(&mut self, valid: &[Readable], addr: T, size: u64, access: Access) -> Result<Mask, (bool, Mask, Vec<Readable>)> {
         let align_log2 = access.align_log2;
@@ -863,6 +896,44 @@ impl Engine {
         Ok(total)
     }
 
+    fn past_other_classes(&mut self, c: &mut Ctx, t: T) -> Option<(T, Mask)> {
+        if let Op::Lin(_) = self.t.op(t) {
+            let mut args = self.t.args(t).to_vec();
+            let mut total = None;
+            for a in &mut args {
+                if let Some((u, m)) = self.past_other_classes(c, *a) {
+                    *a = u;
+                    total = Some(total.map_or(m, |n: Mask| n.or(m)));
+                }
+            }
+            return total.map(|m| (self.t.rebuild(t, &args), m));
+        }
+        if self.t.op(t) != Op::Load || self.t.op(self.t.arg(t, 0)) != Op::Store {
+            return None;
+        }
+        let (mem, at, ty) = (self.t.arg(t, 0), self.t.arg(t, 1), self.t.ty(t));
+        let place = (at, ty.bytes() as u64);
+        let mut made: Vec<(T, u64, Access, Mask)> = vec![];
+        for f in c.facts.clone() {
+            if let (true, Op::Valid { size, access }) = (f.val, self.t.op(f.term)) {
+                if access.made && self.t.has_class(access) {
+                    let (p, m) = self.rewrite(c, self.t.arg(f.term, 0));
+                    made.push((p, size, access, m.or(f.deps)));
+                }
+            }
+        }
+        let reads: Vec<(Access, Mask)> = made.iter().filter(|r| self.t.inside(place, (r.0, r.1))).map(|r| (r.2, r.3)).collect();
+        let (mut below, mut total) = (mem, None);
+        while self.t.op(below) == Op::Store && !reads.is_empty() {
+            let (to, size) = (self.t.arg(below, 1), self.t.ty(self.t.arg(below, 2)).bytes() as u64);
+            let known = made.iter().filter(|w| w.2.write && self.t.inside((to, size), (w.0, w.1))).find_map(|w| reads.iter().find(|r| self.t.other_class(r.0, w.2)).map(|r| r.1.or(w.3)));
+            let Some(m) = known else { break };
+            total = Some(total.map_or(m, |n: Mask| n.or(m)));
+            below = self.t.arg(below, 0);
+        }
+        total.map(|m| (self.t.load(below, at, ty), m))
+    }
+
     pub fn same(&mut self, c: &Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
         self.equal(&mut Ctx { strict: true, equals: FxHashMap::default(), ..c.clone() }, a, b)
     }
@@ -891,6 +962,10 @@ impl Engine {
         if self.t.as_const(a).is_some() && self.t.as_const(b).is_some() {
             return self.infeasible(c).ok_or_else(|| fail(self));
         }
+        let ((x, k), (y, l)) = [a, b].map(|t| self.past_other_classes(c, t).unwrap_or((t, Mask::default()))).into();
+        if (x, y) != (a, b) {
+            return self.equal(c, x, y).map(|n| m.or(n).or(k).or(l));
+        }
         let gamma = match self.some_gamma(a) {
             None => self.some_gamma(b),
             found => found,
@@ -911,6 +986,11 @@ impl Engine {
         }
         if c.depth == 0 {
             if let Some(n) = self.sweep(c, a, b) {
+                return Ok(m.or(n));
+            }
+        }
+        if inner.is_none() && c.splits > 0 {
+            if let Some(n) = self.infeasible(c) {
                 return Ok(m.or(n));
             }
         }

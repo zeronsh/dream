@@ -626,6 +626,22 @@ impl Terms {
         };
         (given.write || !wanted.write) && (given.made || !wanted.made) && self.claimed(wanted.claims).iter().all(|w| self.claimed(given.claims).iter().any(|g| covers(g, w)))
     }
+    fn whole_classes(&self, a: Access) -> impl Iterator<Item = (u32, u32)> {
+        self.claimed(a.claims).iter().filter_map(|c| match *c {
+            Claim::Class { domain, class, depth: 0 } => Some((domain, class)),
+            _ => None,
+        })
+    }
+    pub fn has_class(&self, a: Access) -> bool {
+        self.whole_classes(a).next().is_some()
+    }
+    pub fn other_class(&self, a: Access, b: Access) -> bool {
+        self.whole_classes(a).any(|(d, c)| self.whole_classes(b).any(|(e, k)| d == e && c != k))
+    }
+    pub fn inside(&self, (a, n): (T, u64), (b, m): (T, u64)) -> bool {
+        let ((x, p), (y, q)) = (self.split(a), self.split(b));
+        p == q && x.wrapping_sub(y).checked_add(n).is_some_and(|end| end <= m)
+    }
     fn needs_no_claim(&self, addr: T) -> bool {
         match self.root(addr).map(|r| self.op(r)) {
             Some(Op::Slot(_)) => true,
