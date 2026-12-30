@@ -6,6 +6,28 @@ struct Bank<'a> {
     first: u32,
 }
 
+fn cut(text: &str, at: u8) -> Option<(&str, &str)> {
+    let i = text.bytes().position(|b| b == at)?;
+    Some((&text[..i], &text[i + 1..]))
+}
+
+fn pieces(text: &str, at: u8) -> impl Iterator<Item = &str> {
+    let mut left = Some(text);
+    std::iter::from_fn(move || {
+        let (piece, rest) = cut(left?, at).map_or((left?, None), |(piece, rest)| (piece, Some(rest)));
+        left = rest;
+        Some(piece)
+    })
+}
+
+fn digits<T: TryFrom<u32>>(text: &str) -> Option<T> {
+    let mut all = 0u32;
+    for b in text.bytes() {
+        all = all.checked_mul(10)?.checked_add(char::from(b).to_digit(10)?)?;
+    }
+    (!text.is_empty()).then_some(all)?.try_into().ok()
+}
+
 fn key(line: &str) -> &str {
     let words = if line.starts_with("bank ") { 2 } else { 1 };
     line.match_indices(' ').nth(words - 1).map_or(line, |(at, _)| &line[..at])
@@ -30,11 +52,11 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
     let mut cpu = Cpu { costs: vec![[None; 3]; Kind::ALL.len()], ..Cpu::default() };
     let mut banks: Vec<Bank> = vec![];
     let mut seen = vec![false; Kind::ALL.len()];
-    let mut next = 0;
-    for line in text.lines() {
-        let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let (mut next, mut after) = (0, 0);
+    for line in pieces(text, b'\n').filter(|l| !l.is_empty()) {
+        let (key, rest) = cut(line, b' ').unwrap_or((line, ""));
         let wrong = || format!("cannot read `{line}`");
-        let list = || rest.split(' ').map(|w| w.parse::<u32>().ok()).collect::<Option<Vec<u32>>>().ok_or_else(wrong);
+        let list = || pieces(rest, b' ').map(digits).collect::<Option<Vec<u32>>>().ok_or_else(wrong);
         let number = || list().map(|l| l[0]);
         match key {
             "name" => cpu.name = rest.into(),
@@ -84,16 +106,25 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
                 }
             }
             "bank" => {
-                let (name, ports) = rest.split_once(' ').ok_or_else(wrong)?;
+                let (name, ports) = cut(rest, b' ').ok_or_else(wrong)?;
                 banks.push(Bank { name, ports, first: next });
                 next += ports.len() as u32;
             }
             _ => {
-                let k = Kind::NAMES.iter().position(|n| *n == key).ok_or_else(wrong)?;
-                let mut widths = rest.split(" / ").map(|t| cost(t, &banks).ok_or_else(wrong)).collect::<Result<Vec<_>, _>>()?;
-                widths.resize(3, *widths.last().unwrap());
-                cpu.costs[k].copy_from_slice(&widths);
-                seen[k] = true;
+                let is_next = Kind::NAMES.get(after).is_some_and(|n| *n == key);
+                let k = if is_next { after } else { Kind::NAMES.iter().position(|n| *n == key).ok_or_else(wrong)? };
+                let mut widths = pieces(rest, b'/').map(|t| cost(t.trim_ascii(), &banks));
+                let first = widths.next().flatten().ok_or_else(wrong)?;
+                let mut last = first;
+                for each in &mut cpu.costs[k][1..] {
+                    last = widths.next().map_or(Ok(last), |w| w.ok_or_else(wrong))?;
+                    *each = last;
+                }
+                if widths.next().is_some() {
+                    return Err(wrong());
+                }
+                cpu.costs[k][0] = first;
+                (seen[k], after) = (true, k + 1);
             }
         }
     }
@@ -107,20 +138,20 @@ fn cost(text: &str, banks: &[Bank]) -> Option<Option<Cost>> {
     if text == "none" {
         return Some(None);
     }
-    let mut words = text.split(' ');
-    let (latency, slots, uses) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?);
-    let mut c = Cost { latency, slots, ..Cost::default() };
-    for u in uses.split('+').filter(|u| *u != "-") {
-        let (times, u) = u.split_once('*').unwrap_or(("1", u));
-        let (u, busy) = u.split_once('~').unwrap_or((u, "1"));
+    let (latency, rest) = cut(text, b' ')?;
+    let (slots, uses) = cut(rest, b' ')?;
+    let mut c = Cost { latency: digits(latency)?, slots: digits(slots)?, ..Cost::default() };
+    for u in pieces(uses, b'+').filter(|u| *u != "-") {
+        let (times, u) = cut(u, b'*').unwrap_or(("1", u));
+        let (u, busy) = cut(u, b'~').unwrap_or((u, "1"));
         let bank = banks.iter().filter(|b| u.starts_with(b.name)).max_by_key(|b| b.name.len())?;
         let named = &u[bank.name.len()..];
         let ports = if named.is_empty() { bank.ports } else { named };
-        let ports = ports.chars().try_fold(0u32, |all, p| Some(all | 1 << (bank.first + bank.ports.find(p)? as u32)))?;
+        let ports = ports.bytes().try_fold(0u32, |all, p| Some(all | 1 << (bank.first as usize + bank.ports.bytes().position(|b| b == p)?)))?;
         if c.count as usize == MAX_USES {
             return None;
         }
-        c.uses[c.count as usize] = Use { ports, times: times.parse().ok()?, busy: busy.parse().ok()? };
+        c.uses[c.count as usize] = Use { ports, times: digits(times)?, busy: digits(busy)? };
         c.count += 1;
     }
     Some(Some(c))
