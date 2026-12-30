@@ -43,8 +43,8 @@ impl Numbers {
         if let Some(n) = self.found.lock().unwrap().get(&key) {
             return n.clone();
         }
-        let names = self.names.get_or_init(|| World::new(asts, sm, &Layer::default()).into_layer());
-        let mut world = World::new(asts, sm, names).noting_all();
+        let names = self.names.get_or_init(|| World::new(asts, sm, &Layer::default(), None).into_layer());
+        let mut world = World::new(asts, sm, names, None).noting_all();
         world.is_settled = true;
         let world = &world;
         let run = || {

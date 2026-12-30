@@ -622,7 +622,9 @@ impl<'a> Collector<'a> {
         self.cx.p.rank_types(first);
         self.cx.known.lang = LangIds::load(&self.cx.p);
         self.resolve_uses();
-        self.report_unknown_attributes();
+        if !self.unknown_attributes.is_empty() {
+            return None;
+        }
         Some((self.cx, self.diags))
     }
 

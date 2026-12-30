@@ -1,3 +1,4 @@
+use crate::FxHashSet;
 use crate::diag::Diag;
 use crate::source::{Fragment, MADE, SourceMap, Span, is_made};
 use crate::token::{Token, TokenKind};
@@ -75,33 +76,49 @@ impl Fragment {
     }
 }
 
+#[derive(Default)]
+struct AlikeLines {
+    last: Option<(u32, u32)>,
+    all: FxHashSet<(u32, u32)>,
+}
+
 impl SourceMap {
     pub fn are_alike(&self, a: &[Token], b: &[Token]) -> bool {
-        let mut line = (u32::MAX, u32::MAX);
-        a.len() == b.len() && a.iter().zip(b).all(|(s, t)| match (self.line_around(s.lo), self.line_around(t.lo)) {
-            (None, None) => !is_made(s.lo) && !is_made(t.lo) && self.settled(s.lo) == self.settled(t.lo) && s.hi.wrapping_sub(s.lo) == t.hi.wrapping_sub(t.lo),
+        let mut known = AlikeLines::default();
+        a.len() == b.len() && a.iter().zip(b).all(|(s, t)| s.hi.wrapping_sub(s.lo) == t.hi.wrapping_sub(t.lo) && self.is_place_alike(s.lo, t.lo, &mut known))
+    }
+    fn is_place_alike(&self, a: u32, b: u32, known: &mut AlikeLines) -> bool {
+        if a & QUOTED != b & QUOTED {
+            return false;
+        }
+        let (a, b) = (a & !QUOTED, b & !QUOTED);
+        match (self.line_around(a), self.line_around(b)) {
+            (None, None) => !is_made(a) && !is_made(b) && self.settled(a) == self.settled(b),
             (Some((f, before)), Some((g, after))) => {
                 let starts = (f.start + before.start as u32, g.start + after.start as u32);
-                let is_there = s.lo - starts.0 == t.lo - starts.1 && (line == starts || self.is_line_alike((f, before), (g, after)));
-                line = starts;
-                is_there
+                let is_known = known.last == Some(starts) || known.all.contains(&starts);
+                known.last = Some(starts);
+                a - starts.0 == b - starts.1 && (is_known || known.all.insert(starts) && self.is_line_alike((f, before), (g, after), known))
             }
             _ => false,
-        })
+        }
     }
     fn line_around(&self, at: u32) -> Option<(&Fragment, std::ops::Range<usize>)> {
         let f = self.fragment_of(at).filter(|f| ((at - f.start) as usize) < f.tokens.len())?;
         Some((f, f.line((at - f.start) as usize)))
     }
-    fn is_line_alike(&self, (f, a): (&Fragment, std::ops::Range<usize>), (g, b): (&Fragment, std::ops::Range<usize>)) -> bool {
-        let place = |at: u32| (at & QUOTED, self.settled(at & !QUOTED));
+    fn is_line_alike(&self, (f, a): (&Fragment, std::ops::Range<usize>), (g, b): (&Fragment, std::ops::Range<usize>), known: &mut AlikeLines) -> bool {
         let is_name = |t: &Token| matches!(t.kind, TokenKind::Ident | TokenKind::Label);
-        let is_same = |(s, t): (&Token, &Token)| {
-            let says_the_same = s.kind.is_open() || s.val == t.val || is_name(s) && is_name(t) && base_name(s.sym()) == base_name(t.sym());
-            (s.kind, s.nl, s.ws) == (t.kind, t.nl, t.ws) && says_the_same && s.hi.wrapping_sub(s.lo) == t.hi.wrapping_sub(t.lo) && (s.lo | t.lo) & MADE == 0 && place(s.lo) == place(t.lo)
-        };
-        let is_called_there = f.by == g.by && self.settled(f.maker) == self.settled(g.maker) && self.settled_span(f.site) == self.settled_span(g.site);
-        !is_made(f.site.lo) && !is_made(g.site.lo) && is_called_there && a.len() == b.len() && f.tokens[a].iter().zip(&g.tokens[b]).all(is_same)
+        let says_the_same = |s: &Token, t: &Token| s.kind.is_open() || s.val == t.val || is_name(s) && is_name(t) && base_name(s.sym()) == base_name(t.sym());
+        let has_its_size = |a: Span, b: Span| a.hi.wrapping_sub(a.lo) == b.hi.wrapping_sub(b.lo);
+        f.by == g.by
+            && self.settled(f.maker) == self.settled(g.maker)
+            && has_its_size(f.site, g.site)
+            && self.is_place_alike(f.site.lo, g.site.lo, known)
+            && a.len() == b.len()
+            && f.tokens[a].iter().zip(&g.tokens[b]).all(|(s, t)| {
+                (s.kind, s.nl, s.ws) == (t.kind, t.nl, t.ws) && says_the_same(s, t) && has_its_size(Span::new(s.lo, s.hi), Span::new(t.lo, t.hi)) && self.is_place_alike(s.lo, t.lo, known)
+            })
     }
     fn made_range(&self, s: Span) -> Option<Range<'_>> {
         let mut lo = s.lo;

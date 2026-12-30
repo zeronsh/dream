@@ -1569,8 +1569,8 @@ impl<'w> Evaluator<'w> {
     pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
         let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
         for h in self.heads_of(v) {
-            if let Some(m) = self.world.find_methods(h, name).iter().find(|r| runs(r)) {
-                return Some(*m);
+            if let Some(m) = self.world.find_methods(h, name).iter().copied().find(runs) {
+                return Some(m);
             }
         }
         let found = self.heads_of(v).find_map(|h| self.world.trait_default(h, name));
@@ -1736,12 +1736,12 @@ impl<'w> Evaluator<'w> {
     }
     fn static_method(&mut self, f: &Rc<Func>, n: N, ty: StaticTy, name: Symbol, nat: Nat, args: &[ArgN]) -> R<Value> {
         let head = ty.head(self.world);
-        let runs = |r: &&ItemRef| matches!(self.world.item(**r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
+        let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
         if let StaticTy::Adt(a) = ty
             && !(a.0 <= 2)
-            && let Some(m) = self.world.find_methods(Head::Adt(a), name).iter().find(runs)
+            && let Some(m) = self.world.find_methods(Head::Adt(a), name).iter().copied().find(runs)
         {
-            let func = self.function(*m);
+            let func = self.function(m);
             return self.call_nodes(f, &Value::Func(func), None, args);
         }
         head.into_iter().for_each(|h| self.note_in_vain(h, name));
@@ -1752,13 +1752,13 @@ impl<'w> Evaluator<'w> {
             self.write_back(f, args, vals)?;
             return Ok(r);
         }
-        let found = head.and_then(|h| self.world.find_methods(h, name).iter().find(runs).copied().or_else(|| self.world.trait_default(h, name)));
+        let found = head.and_then(|h| self.world.find_methods(h, name).iter().copied().find(runs).or_else(|| self.world.trait_default(h, name)));
         if let Some(m) = found {
             let func = self.function(m);
             return self.call(&func, vals);
         }
         if let Some(h) = head
-            && let Some(c) = self.world.find_methods(h, name).iter().find(|r| self.is_constant(**r)).copied()
+            && let Some(c) = self.world.find_methods(h, name).iter().copied().find(|r| self.is_constant(*r))
         {
             return self.constant(c);
         }

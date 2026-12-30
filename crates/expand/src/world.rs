@@ -6,6 +6,7 @@ use dream_base::par::par_map;
 use dream_ast::*;
 use dream_base::source::Text;
 use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -86,6 +87,20 @@ impl Layer {
     pub fn files(&self) -> usize {
         self.modules.len()
     }
+    fn adts_in(&self, file: ModId) -> std::ops::Range<usize> {
+        self.adts.partition_point(|a| a.module.0 < file.0)..self.adts.partition_point(|a| a.module.0 <= file.0)
+    }
+    fn stands_for(&self, i: usize, file: ModId, new: &Module, adts: &[(ItemRef, Adt)]) -> bool {
+        let old = &self.modules[i];
+        let had = &self.adts[self.adts_in(file)];
+        let is_adt = |m: &Module, name: Symbol, of: &dyn Fn(ItemRef) -> bool| m.items.get(&name).map(|r| of(*r));
+        let is_as_before = |name: &Symbol| {
+            let was = is_adt(old, *name, &|r| self.adt_of.contains_key(&r));
+            let is = is_adt(new, *name, &|r| adts.iter().any(|a| a.0 == r));
+            was.unwrap_or(false) == is.unwrap_or(false) && (was.is_some() == is.is_some() || !new.uses.contains_key(name) && !self.by_name.contains_key(&format!("{}.{name}", old.name)))
+        };
+        old.name == new.name && old.uses == new.uses && had.iter().map(|a| (a.name, a.is_enum)).eq(adts.iter().map(|a| (a.1.name, a.1.is_enum))) && old.items.keys().chain(new.items.keys()).all(is_as_before)
+    }
     pub fn may_have(&self, file: usize, name: Symbol) -> bool {
         self.modules.get(file).is_none_or(|m| m.items.contains_key(&name))
     }
@@ -103,13 +118,23 @@ pub struct InVain {
     pub of: Symbol,
 }
 
+struct Written<'a> {
+    layer: &'a Layer,
+    is_anew: Vec<bool>,
+    again: FxHashMap<usize, usize>,
+}
+
 pub struct World<'a> {
     pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
     old: &'a Layer,
+    written: Option<Written<'a>>,
     new: Layer,
+    homes: Vec<u32>,
     looked_into: Mutex<Vec<ItemRef>>,
     pub is_settled: bool,
+    all: Vec<Option<Vec<ItemRef>>>,
+    first_of_all: usize,
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
     in_vain: Mutex<Vec<InVain>>,
@@ -145,6 +170,8 @@ macro_rules! heads {
         }
     };
 }
+pub type Roots = [Option<Vec<(u32, ItemId)>>];
+
 heads! { string = "String", vec = "Vec", map = "Map", set = "Set", code = "Code", token = "Token", parser = "Parser", ty = "Type", field = "Field", variant = "Variant", attr = "Attr", span = "Span", item = "Item", param = "Param", module = "Module" }
 
 impl<'a> World<'a> {
@@ -154,45 +181,92 @@ impl<'a> World<'a> {
     fn std_adt(&self, name: Symbol) -> Option<AdtId> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
-    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
+    fn empty(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
+        World { asts, sm, old, written: None, new: Layer::default(), homes: vec![], looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, all: vec![], first_of_all: 0, noted_from: old.files() }
+    }
+    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, written: Option<(&'a Layer, &[bool])>) -> World<'a> {
+        let files: Vec<u32> = (old.files() as u32..asts.len() as u32).collect();
+        let all = |w: &World, i: usize| w.root_of(files[i]);
+        World::of_roots(World::empty(asts, sm, old), files.len(), written, &all)
+    }
+    pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, written: Option<&'a Layer>, roots: &Roots, pieces: &[usize]) -> World<'a> {
+        let first = old.files();
+        let homes = pieces.iter().map(|of| (first + *of) as u32).collect();
+        let is_anew: Vec<bool> = roots.iter().map(Option::is_some).collect();
+        let of = |w: &World, i: usize| match &roots[i] {
+            Some(root) => root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect(),
+            None => w.written_in((first + i) as u32),
+        };
+        World::of_roots(World { homes, ..World::empty(asts, sm, old) }, roots.len(), written.map(|l| (l, &is_anew[..])), &of)
+    }
+    fn of_roots(mut w: World<'a>, files: usize, written: Option<(&'a Layer, &[bool])>, root: &(dyn Fn(&World, usize) -> Vec<ItemRef> + Sync)) -> World<'a> {
+        let first = w.old.files();
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
-        let files: Vec<u32> = (old.files() as u32..asts.len() as u32).collect();
-        let found = par_map(files.len(), 8, |i| w.module_in(files[i], &w.root_of(files[i])));
+        let written = written.filter(|(layer, is_anew)| layer.files() == files && is_anew.len() == files);
+        let work: Vec<usize> = (0..files).filter(|i| written.is_none_or(|(_, is_anew)| is_anew[*i])).collect();
+        let found = par_map(work.len(), 8, |k| w.module_in((first + work[k]) as u32, &root(&w, work[k])));
+        if let Some((layer, is_anew)) = written {
+            let fits = work.iter().zip(&found).all(|(i, (m, adts))| layer.stands_for(*i, ModId((first + *i) as u32), m, adts));
+            if !fits {
+                return World::of_roots(w, files, None, root);
+            }
+            w.written = Some(Written { layer, is_anew: is_anew.to_vec(), again: FxHashMap::default() });
+            w.new.modules = vec![Module::default(); files];
+        }
         w.new.modules.reserve(found.len());
         w.new.by_name.reserve(found.len());
         w.new.adt_of.reserve(found.iter().map(|f| f.1.len()).sum());
-        files.iter().zip(found).for_each(|(f, found)| w.add_module(*f, found));
+        work.iter().zip(found).for_each(|(i, found)| w.add_module((first + *i) as u32, found));
+        let of_pieces: Vec<Module> = w.homes.iter().map(|m| w.module(ModId(*m)).clone()).collect();
+        w.new.modules.extend(of_pieces);
         w.new.prelude = w.module_named("std.prelude");
-        w.new.heads = if old.files() == 0 { Heads::new(&w) } else { old.heads };
-        let found = par_map(files.len(), 8, |i| w.impls_in(&w.root_of(files[i])));
+        w.new.heads = if first == 0 { Heads::new(&w) } else { w.old.heads };
+        let found = par_map(work.len(), 8, |k| w.impls_in(&root(&w, work[k])));
         let members = found.iter().flatten().map(|i| i.members.len()).sum();
         w.new.impl_of.reserve(members);
         w.new.methods.reserve(members / 2);
         found.into_iter().for_each(|f| w.add_impls(f));
         w
     }
-    pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
-        let first = old.files() as u32;
-        let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
-        for (i, root) in roots.iter().enumerate() {
-            let found = w.module_in(first + i as u32, &refs(root));
-            w.add_module(first + i as u32, found);
+    pub fn written_layer(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> Layer {
+        World::of_pieces(asts, sm, old, None, &vec![None; asts.len() - old.files()], &[]).new
+    }
+    fn written_in(&self, file: u32) -> Vec<ItemRef> {
+        let a = &self.asts[file as usize];
+        let is_written = |item: &&ItemId| !a.items[**item].tokens.is_empty() && a.items[**item].tokens.end as usize <= a.written;
+        a.root.iter().filter(is_written).map(|item| ItemRef { file, item: *item }).collect()
+    }
+    fn stands_as_written(&self, file: u32) -> Option<(&'a Layer, usize)> {
+        let w = self.written.as_ref()?;
+        let i = (file as usize).checked_sub(self.old.files())?;
+        w.is_anew.get(i).is_some_and(|is_anew| !is_anew).then_some((w.layer, i))
+    }
+    fn home_of(&self, r: &ItemRef) -> u32 {
+        let first_piece = self.old.files() + self.new.modules.len() - self.homes.len();
+        (r.file as usize).checked_sub(first_piece).and_then(|i| self.homes.get(i)).copied().unwrap_or(r.file)
+    }
+    fn all_of(&self, of: impl Fn(&Layer) -> Option<&Vec<ItemRef>>) -> Cow<'_, [ItemRef]> {
+        let new = of(&self.new);
+        let Some(w) = &self.written else { return Cow::Borrowed(new.or_else(|| of(self.old)).map_or(&[], |v| v)) };
+        let known = of(w.layer).or_else(|| of(self.old)).map_or(&[][..], |v| v);
+        let stays = |r: &ItemRef| (r.file as usize) < self.old.files() || self.stands_as_written(r.file).is_some();
+        if new.is_none() && known.iter().all(stays) {
+            return Cow::Borrowed(known);
         }
-        for of in pieces {
-            let same = w.new.modules[*of].clone();
-            w.new.modules.push(same);
-        }
-        w.new.prelude = w.module_named("std.prelude");
-        w.new.heads = old.heads;
-        for root in roots {
-            let found = w.impls_in(&refs(root));
-            w.add_impls(found);
-        }
-        w
+        let mut all: Vec<ItemRef> = known.iter().copied().filter(stays).chain(new.into_iter().flatten().copied()).collect();
+        all.sort_by_key(|r| self.home_of(r));
+        Cow::Owned(all)
+    }
+    pub fn settle(&mut self, roots: &Roots, pieces: &[usize]) {
+        let all: Vec<Option<Vec<ItemRef>>> = roots.iter().map(|root| Some(root.as_ref()?.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect())).collect();
+        self.all = all.iter().chain(pieces.iter().map(|of| &all[*of])).cloned().collect();
+        (self.is_settled, self.first_of_all) = (true, self.old.files());
+    }
+    pub fn items_in(&self, m: ModId) -> Vec<ItemRef> {
+        let known = (m.0 as usize).checked_sub(self.first_of_all).and_then(|i| self.all.get(i)?.clone());
+        known.unwrap_or_else(|| self.root_of(m.0))
     }
     pub fn into_layer(self) -> Layer {
         let items = (self.old.files()..self.asts.len()).flat_map(|f| self.asts[f].items.ids().map(move |item| ItemRef { file: f as u32, item }));
@@ -281,7 +355,10 @@ impl<'a> World<'a> {
     }
     pub fn module(&self, m: ModId) -> &Module {
         let i = m.0 as usize;
-        self.old.modules.get(i).unwrap_or_else(|| &self.new.modules[i - self.old.modules.len()])
+        match self.stands_as_written(m.0) {
+            Some((layer, i)) => &layer.modules[i],
+            None => self.old.modules.get(i).unwrap_or_else(|| &self.new.modules[i - self.old.modules.len()]),
+        }
     }
     pub fn named(&self, m: ModId) -> String {
         self.sm.packages.named(&self.module(m).name).into_owned()
@@ -293,7 +370,7 @@ impl<'a> World<'a> {
         m.0 as usize >= self.old.files()
     }
     pub fn module_named(&self, name: &str) -> Option<ModId> {
-        self.old.by_name.get(name).or_else(|| self.new.by_name.get(name)).copied()
+        self.old.by_name.get(name).or_else(|| self.written.as_ref().and_then(|w| w.layer.by_name.get(name))).or_else(|| self.new.by_name.get(name)).copied()
     }
     pub fn are_of_one_house(&self, a: ModId, b: ModId) -> bool {
         let (packages, x, y) = (&self.sm.packages, &self.module(a).name[..], &self.module(b).name[..]);
@@ -303,7 +380,7 @@ impl<'a> World<'a> {
         self.sm.unread.looked_for_everywhere();
         let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
         let mut out = Elsewhere::in_packages(self.sm, home, wanted);
-        for m in self.old.modules.iter().chain(&self.new.modules).filter(|m| m.name != home && (packages.is_alone() || packages.sees(home, &m.name))) {
+        for m in (0..self.old.files() + self.new.modules.len()).map(|i| self.module(ModId(i as u32))).filter(|m| m.name != home && (packages.is_alone() || packages.sees(home, &m.name))) {
             let maker = match wanted {
                 Wanted::Macro(name) | Wanted::Attribute(name) => m.macros.get(&name),
                 Wanted::Item(_) | Wanted::Type(_) => None,
@@ -321,10 +398,14 @@ impl<'a> World<'a> {
     }
     pub fn adt(&self, a: AdtId) -> &Adt {
         let i = a.0 as usize;
-        self.old.adts.get(i).unwrap_or_else(|| &self.new.adts[i - self.old.adts.len()])
+        let Some(new) = i.checked_sub(self.old.adts.len()) else { return &self.old.adts[i] };
+        match &self.written {
+            Some(w) => w.again.get(&new).map_or_else(|| &w.layer.adts[new], |i| &self.new.adts[*i]),
+            None => &self.new.adts[new],
+        }
     }
     pub fn adt_count(&self) -> usize {
-        self.old.adts.len() + self.new.adts.len()
+        self.old.adts.len() + self.written.as_ref().map_or(self.new.adts.len(), |w| w.layer.adts.len())
     }
     pub fn derives(&self, adt: AdtId, what: Symbol) -> bool {
         let Some(r) = self.adt(adt).item else { return true };
@@ -336,11 +417,14 @@ impl<'a> World<'a> {
         };
         ast.attrs[ast.items[r.item].attrs].iter().filter(|a| a.name.sym == dream_base::sym::DERIVE).any(|a| ast.expr_lists[a.args].iter().any(named))
     }
+    fn layer_of(&self, r: ItemRef) -> &Layer {
+        if (r.file as usize) < self.old.files() { self.old } else { self.stands_as_written(r.file).map_or(&self.new, |w| w.0) }
+    }
     pub fn adt_of(&self, r: ItemRef) -> Option<AdtId> {
-        self.old.adt_of.get(&r).or_else(|| self.new.adt_of.get(&r)).copied()
+        self.layer_of(r).adt_of.get(&r).copied()
     }
     pub fn impl_of(&self, r: ItemRef) -> Option<ItemRef> {
-        self.old.impl_of.get(&r).or_else(|| self.new.impl_of.get(&r)).copied()
+        self.layer_of(r).impl_of.get(&r).copied()
     }
     pub fn heads(&self) -> &Heads {
         &self.new.heads
@@ -354,6 +438,16 @@ impl<'a> World<'a> {
     }
     fn add_module(&mut self, file: u32, (module, adts): (Module, Vec<(ItemRef, Adt)>)) {
         let in_std = module.name.starts_with("std.");
+        if let Some(w) = &mut self.written {
+            let known = w.layer.adts_in(ModId(file));
+            for (known, (r, adt)) in known.zip(adts) {
+                w.again.insert(known, self.new.adts.len());
+                self.new.adt_of.insert(r, AdtId((self.old.adts.len() + known) as u32));
+                self.new.adts.push(adt);
+            }
+            self.new.modules[file as usize - self.old.files()] = module;
+            return;
+        }
         adts.into_iter().for_each(|(r, adt)| self.add_adt(r, adt, in_std));
         if self.module_named(&module.name).is_none() {
             self.new.by_name.insert(module.name.clone(), ModId(file));
@@ -430,11 +524,12 @@ impl<'a> World<'a> {
 
     fn add_impls(&mut self, found: Vec<ImplIn>) {
         let old = self.old;
+        let has_all = self.written.is_none();
         for ImplIn { head, item, members } in found {
-            self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).cloned().unwrap_or_default()).push(item);
+            self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).filter(|_| has_all).cloned().unwrap_or_default()).push(item);
             for (name, member) in members {
                 let key = (head, name);
-                self.new.methods.entry(key).or_insert_with(|| old.methods.get(&key).cloned().unwrap_or_default()).push(member);
+                self.new.methods.entry(key).or_insert_with(|| old.methods.get(&key).filter(|_| has_all).cloned().unwrap_or_default()).push(member);
                 self.new.impl_of.insert(member, item);
             }
         }
@@ -649,11 +744,11 @@ impl<'a> World<'a> {
             }
         }
     }
-    pub fn find_methods(&self, head: Head, name: Symbol) -> &[ItemRef] {
-        self.new.methods.get(&(head, name)).or_else(|| self.old.methods.get(&(head, name))).map_or(&[], |v| v)
+    pub fn find_methods(&self, head: Head, name: Symbol) -> Cow<'_, [ItemRef]> {
+        self.all_of(|l| l.methods.get(&(head, name)))
     }
     pub fn trait_default(&self, head: Head, name: Symbol) -> Option<ItemRef> {
-        for r in self.new.impls.get(&head).or_else(|| self.old.impls.get(&head)).into_iter().flatten() {
+        for r in self.all_of(|l| l.impls.get(&head)).iter() {
             let ast = self.ast(*r);
             let ItemKind::Impl { of, .. } = self.item(*r).kind else { continue };
             if of.is_none() {

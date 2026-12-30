@@ -27,6 +27,11 @@ macro_rules! folding {
 }
 static OPENED: Opened<Ast> = Opened::new();
 
+impl Default for Sheet {
+    fn default() -> Sheet {
+        Sheet::Open(Box::default(), None)
+    }
+}
 impl Sheet {
     pub fn as_written(ast: Ast, from: Written) -> Sheet {
         Sheet::Open(Box::new(ast), Some(from))

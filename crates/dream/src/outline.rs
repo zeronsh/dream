@@ -90,7 +90,7 @@ fn apart<'t>(tokens: &'t [Token], items: &[Span]) -> Option<Vec<&'t [Token]>> {
 }
 
 impl Outline {
-    pub fn new(ast: &Ast, sources: &SourceMap, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
+    pub fn new(ast: &Ast, sources: &SourceMap, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
         let mut items: Vec<(u32, u32, ItemId)> = vec![];
         for (i, item) in ast.items.iter_enumerated() {
             if !item.tokens.is_empty() && item.tokens.end as usize <= ast.written {
@@ -106,7 +106,7 @@ impl Outline {
             if let Some(open) = braces(ast, i) {
                 slot.inside = ast.tokens[open].lo;
                 match def_of(i) {
-                    Some(def) if has_plain_body(ast, i) && !looked_into.contains(&i) => slot.what = What::Body { def, yields: yields(ast, ast.items[i].tokens) },
+                    Some(def) if has_plain_body(ast, i) => slot.what = What::Body { def, yields: yields(ast, ast.items[i].tokens) },
                     _ if matches!(ast.items[i].kind, ItemKind::Impl { .. } | ItemKind::Trait { .. } | ItemKind::Service { .. }) => {
                         let first = out.members.len() as u32;
                         slot.what = What::Group { first, end: first };
@@ -265,7 +265,7 @@ pub fn is_found(old: &str, new: &str) -> bool {
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", old);
     let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
-    let outline = Outline::new(&ast, &sources, &Default::default(), |i| Some(DefId(i.0)));
+    let outline = Outline::new(&ast, &sources, |i| Some(DefId(i.0)));
     let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
     e.change(1 << 30, &mut vec![], false).is_some()
 }
@@ -807,53 +807,107 @@ impl Pairs<'_> {
     }
 }
 
-pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[ItemId], def_of: impl Fn(ItemId) -> Option<DefId>) -> Option<Vec<Unit>> {
-    let (old, new) = (&asts[r.old], &asts[r.ast]);
-    let before = &old.root[r.made.0 as usize..r.made.1 as usize];
-    if before.len() != made.len() {
-        return None;
+pub struct Likeness<'a> {
+    old: &'a Ast,
+    new: &'a Ast,
+    sources: &'a SourceMap,
+    brought: Brought,
+    brings: Brought,
+}
+
+#[derive(Default)]
+struct Brought {
+    paths: FxHashMap<Symbol, Vec<Symbol>>,
+    from_homes: FxHashMap<&'static str, Vec<(Symbol, Vec<Symbol>)>>,
+}
+
+impl Brought {
+    fn new(a: &Ast) -> Brought {
+        let mut out = Brought::default();
+        for i in &a.root {
+            let ItemKind::Use(u) = a.items[*i].kind else { continue };
+            let Some((name, mark)) = u.alias.sym.as_str().split_once('#') else { continue };
+            let path: Vec<Symbol> = a.idents[u.path].iter().map(|i| i.sym).collect();
+            if !is_number(mark) {
+                out.from_homes.entry(name).or_default().push((u.alias.sym, path.clone()));
+            }
+            out.paths.insert(u.alias.sym, path);
+        }
+        out.from_homes.values_mut().for_each(|all| {
+            all.sort_unstable_by_key(|x| x.0.as_str());
+            all.dedup();
+        });
+        out
     }
-    let imports = |a: &Ast| -> FxHashMap<Symbol, Vec<Symbol>> {
-        let trees = a.root.iter().filter_map(|i| if let ItemKind::Use(u) = a.items[*i].kind { Some(u) } else { None });
-        trees.filter(|u| u.alias.sym.as_str().contains('#')).map(|u| (u.alias.sym, a.idents[u.path].iter().map(|i| i.sym).collect())).collect()
-    };
-    let (brought, brings) = (imports(old), imports(new));
-    let is_alike = |a: TokenRange, b: TokenRange| {
+}
+
+fn is_number(mark: &str) -> bool {
+    mark.starts_with(|c: char| c.is_ascii_digit())
+}
+
+impl<'a> Likeness<'a> {
+    pub fn new(old: &'a Ast, new: &'a Ast, sources: &'a SourceMap) -> Likeness<'a> {
+        Likeness { old, new, sources, brought: Brought::new(old), brings: Brought::new(new) }
+    }
+    pub fn of(&self, a: TokenRange, b: TokenRange) -> bool {
         let mut marks: FxHashMap<&str, &str> = FxHashMap::default();
         let mut marked = FxHashSet::default();
         let mut is_same = |a: &Token, b: &Token| {
             if a.kind != b.kind || a.kind.is_open() || !a.kind.can_be_a_name() {
                 return a.kind == b.kind && (a.kind.is_open() || a.val == b.val);
             }
-            let (from, to) = (brought.get(&a.sym()), brings.get(&b.sym()));
+            let (from, to) = (self.brought.paths.get(&a.sym()), self.brings.paths.get(&b.sym()));
             let marked_names = a.sym().as_str().split_once('#').zip(b.sym().as_str().split_once('#'));
             if from != to {
                 return false;
             }
             let Some(((name, was), (same, is))) = marked_names else { return a.val == b.val };
-            let is_number = |mark: &str| mark.starts_with(|c: char| c.is_ascii_digit());
-            name == same && (was == is || is_number(was) && is_number(is)) && *marks.entry(was).or_insert_with(|| if marked.insert(is) { is } else { "" }) == is
+            name == same && self.brought.from_homes.get(name) == self.brings.from_homes.get(name) && (was == is || is_number(was) && is_number(is)) && *marks.entry(was).or_insert_with(|| if marked.insert(is) { is } else { "" }) == is
         };
-        let (a, b) = (&old.tokens[a.range()], &new.tokens[b.range()]);
-        a.iter().zip(b).all(|(a, b)| is_same(a, b)) && sources.are_alike(a, b)
-    };
+        let (a, b) = (&self.old.tokens[a.range()], &self.new.tokens[b.range()]);
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same(a, b)) && self.sources.are_alike(a, b)
+    }
+}
+
+pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[ItemId], def_of: impl Fn(ItemId) -> Option<DefId>) -> Option<Vec<Unit>> {
+    let (old, new) = (&*asts[r.old], &*asts[r.ast]);
+    let before = &old.root[r.made.0 as usize..r.made.1 as usize];
+    if before.len() != made.len() {
+        return None;
+    }
+    let likeness = Likeness::new(old, new, sources);
     let blocks: Vec<Span> = dream_sema::blocks_with_items(new).map(|b| b.0).collect();
+    let heads_are_alike = |was: ItemId, is: ItemId| {
+        let (Some(open), Some(brace)) = (braces(old, was), braces(new, is)) else { return false };
+        likeness.of(TokenRange { end: open as u32 + 1, ..old.items[was].tokens }, TokenRange { end: brace as u32 + 1, ..new.items[is].tokens })
+    };
     let rewritten = |was: ItemId, is: ItemId| {
-        let (Some(open), Some(brace)) = (braces(old, was), braces(new, is)) else { return None };
         let (a, b) = (&old.items[was], &new.items[is]);
         let is_plain = |a: &Ast, i: ItemId| has_plain_body(a, i) && a.items.iter().filter(|x| x.tokens.start >= a.items[i].tokens.start && x.tokens.end <= a.items[i].tokens.end).count() == 1;
         let has_blocks = blocks.iter().any(|s| b.span.lo <= s.lo && s.hi <= b.span.hi);
         let is_kept = is_plain(old, was) && is_plain(new, is) && !has_blocks && yields(old, a.tokens) == yields(new, b.tokens);
-        let heads = (TokenRange { end: open as u32 + 1, ..a.tokens }, TokenRange { end: brace as u32 + 1, ..b.tokens });
-        def_of(was).filter(|_| is_kept && is_alike(heads.0, heads.1))
+        def_of(was).filter(|_| is_kept && heads_are_alike(was, is))
     };
     let unit = |was: ItemId, is: ItemId| {
-        if is_alike(old.items[was].tokens, new.items[is].tokens) {
+        if likeness.of(old.items[was].tokens, new.items[is].tokens) && !has_macros(old, old.items[was].tokens) {
             return Unit { ast: r.old, item: was, was: Was::Same(r.old, was), members: vec![] };
         }
         Unit { ast: r.ast, item: is, was: rewritten(was, is).map_or(Was::New, Was::Rewritten), members: vec![] }
     };
-    Some(before.iter().zip(made).map(|(was, is)| unit(*was, *is)).collect())
+    let members = |a: &Ast, item: ItemId| match a.items[item].kind {
+        ItemKind::Impl { items, .. } => Some(a.item_lists[items].to_vec()),
+        _ => None,
+    };
+    let extended = |was: ItemId, is: ItemId| {
+        let (before, after) = (members(old, was)?, members(new, is)?);
+        let is_extended = before.len() == after.len() && heads_are_alike(was, is);
+        is_extended.then(|| Unit { ast: r.ast, item: is, was: Was::Extended(r.old, was), members: before.iter().zip(&after).map(|(was, is)| Unit { ast: r.ast, item: *is, ..unit(*was, *is) }).collect() })
+    };
+    let of_root = |(was, is): (&ItemId, &ItemId)| match unit(*was, *is) {
+        u if u.was == Was::New => extended(*was, *is).unwrap_or(u),
+        u => u,
+    };
+    Some(before.iter().zip(made).map(of_root).collect())
 }
 
 #[cfg(test)]
@@ -871,7 +925,7 @@ mod tests {
         let mut sources = SourceMap::default();
         let id = sources.add("a.dream", "a", old);
         let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
-        let outline = Outline::new(&ast, &sources, &Default::default(), |i| Some(DefId(i.0)));
+        let outline = Outline::new(&ast, &sources, |i| Some(DefId(i.0)));
         let mut moves = vec![];
         let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
         let (change, _) = e.change(1000, &mut moves, by_units)?;
