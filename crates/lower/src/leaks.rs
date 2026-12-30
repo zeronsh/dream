@@ -176,7 +176,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         gives || self.cx.owns_in_place(ty) && !self.holds_nothing(ty)
     }
     fn holds_nothing(&self, ty: Ty) -> bool {
-        matches!(ty.kind(), TyKind::Opaque(..)) && !self.cx.ends(ty)
+        if matches!(ty.kind(), TyKind::Opaque(..)) { !self.cx.ends(ty) } else { self.cx.holds_only_iterators_without_memory(ty) }
     }
     fn keeps_what_it_got(&self, ty: Ty, is_lent: bool) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };

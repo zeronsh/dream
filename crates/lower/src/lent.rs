@@ -120,10 +120,10 @@ impl Cx<'_> {
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_lets_go(d);
-            if found.values.iter().map(|t| self.mono(*t, args)).any(|t| self.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..))) {
+            if found.values.iter().map(|t| self.mono(*t, args)).any(|t| self.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..)) && !self.holds_only_iterators_without_memory(t)) {
                 return true;
             }
-            if found.iterators.iter().any(|t| self.passes_over_what_owns(self.mono(*t, args))) {
+            if found.iterators.iter().map(|t| self.mono(*t, args)).any(|t| self.passes_over_what_owns(t) && self.may_have_to_end(t)) {
                 return true;
             }
             for (callee, given) in &found.calls {
@@ -166,7 +166,7 @@ impl Cx<'_> {
             return None;
         }
         let args = match args.first() {
-            Some(t) if t.erase_views() != *t => intern_tys(&[&[t.erase_views()], &args[1..]].concat()),
+            Some(t) if let TyKind::View(x) = t.kind() => intern_tys(&[&[x], &args[1..]].concat()),
             _ => args,
         };
         resolve::resolve_method(self.p, callee, args).or(Some((callee, args)))
