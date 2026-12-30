@@ -136,14 +136,14 @@ fn uses_below(b: &Body, e: ExprId, l: LocalId) -> usize {
     n
 }
 
-fn place_of(b: &Body, mut e: ExprId) -> ExprId {
+pub(crate) fn place_of(b: &Body, mut e: ExprId) -> ExprId {
     while let ExprKind::Coerce(_, x) | ExprKind::Field(x, _) | ExprKind::Index(x, _) = b.exprs[e].kind {
         e = x;
     }
     e
 }
 
-fn bound_by(b: &Body, pat: PatId, out: &mut dyn FnMut(LocalId)) {
+pub(crate) fn bound_by(b: &Body, pat: PatId, out: &mut dyn FnMut(LocalId)) {
     if pat.is_none() {
         return;
     }

@@ -26,6 +26,7 @@ mod linear;
 mod lost;
 mod made;
 mod mixed;
+mod moved;
 mod outlive;
 mod parts;
 mod path;
