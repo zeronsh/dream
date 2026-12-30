@@ -1463,6 +1463,51 @@ fn world(seed: u64, steps: usize, bytes: usize, path: str, mut seen: Seen)
     seen.emptied = resident()
 }
 
+fn heavy(seed: u64, steps: usize, bytes: usize, mut seen: Seen)
+    needs Alloc
+{
+    var r = Rnd { state: seed }
+    var all: Vec<Block> = []
+    let most = 2 + r.below(20)
+    let long = 2 + r.below(12)
+    var held = 0usize
+    for _ in 0..steps * 20 {
+        let what = r.below(8)
+        if what < 3 && all.len < most || all.len == 0 {
+            let size = medium(mut r, long, bytes)
+            all.push(Block.new(size, r.below(255) as u8 + 1, r.below(2) == 0));
+            held += size
+        } else if what < 6 {
+            let i = r.below(all.len)
+            let b = all.swap_remove(i)
+            held -= b.size
+            let to = if r.below(3) == 0 { b.size + r.below(6000) } else { medium(mut r, long, bytes) }
+            let c = b.grow(max(b.size, to))
+            held += c.size
+            all.push(move c)
+        } else {
+            let b = all.swap_remove(r.below(all.len))
+            held -= b.size
+            b.free()
+        }
+        if held > seen.held { seen.held = held }
+    }
+    seen.resident = resident()
+    for b in all { b.free() }
+    all.clear()
+    seen.emptied = resident()
+}
+
+fn medium(mut r: Rnd, long: usize, bytes: usize) -> usize {
+    let size = match r.below(long) {
+        0 => 3500000 + r.below(4000000),
+        1 => r.amount(4096),
+        2 | 3 => 900000 + r.below(160000),
+        _ => (1 + r.below(64)) * (4096 << r.below(3))
+    }
+    min(size + r.below(2) * r.below(4096), bytes)
+}
+
 fn lists_of(n: usize, k: usize) -> Vec<u32>
     needs Alloc
 {
@@ -1845,6 +1890,8 @@ fn main(args: [str])
         "heap" => { provide Alloc = Heap {}; world(seed, steps, bytes, args[0], mut seen) }
         "arena" => { provide Alloc = Arena {}; world(seed, steps, bytes, args[0], mut seen) }
         "shared" => { provide Alloc = SharedHeap {}; world(seed, steps, bytes, args[0], mut seen) }
+        "heavy" => { provide Alloc = Heap {}; heavy(seed, steps, bytes, mut seen) }
+        "sharedheavy" => { provide Alloc = SharedHeap {}; heavy(seed, steps, bytes, mut seen) }
         "sharedarena" => {
             provide Alloc = SharedArena.new();
             world(seed, steps, bytes, args[0], mut seen)

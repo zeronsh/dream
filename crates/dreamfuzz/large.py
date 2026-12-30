@@ -7,8 +7,8 @@ OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas 
 WIDE = [way + k for way in ("over ", "plain ") for k in "wideheap wideheaps wideshared wideshareds widearenas widesharedarena widesharedarenas widetogether widearenatogether wideapart widepassed widearenaspassed".split()]
 LONG = set(OVER + WIDE)
 WITH_THREADS = {k for k in LONG if re.search("together|apart|handed|sent|growing|passed", k)}
-KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools"] + OVER + WIDE[::4]
-SIZES = [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)]
+KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools", "heavy", "sharedheavy"] + OVER + WIDE[::4]
+SIZES = [s for s in [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)] if s[0] >= int(os.environ.get("SMALLEST") or 0)]
 MODES = {"-O": 1, "--release": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
 KEPT_WITH_DEBUG = 200_000
 LARGEST = int(os.environ.get("LARGEST") or 1 << 40)
@@ -77,6 +77,8 @@ def ran(program, mode, seed, home):
     bytes, steps = min(bytes, LARGEST), max(8, int(steps * MODES[mode]))
     if "peak" in kind:
         bytes = 200_000_000
+    if "heavy" in kind:
+        bytes, steps = 30_000_000, int(50 * MODES[mode])
     if kind in LONG:
         bytes, steps = min(bytes, 10_000_000), min(steps, [60, 12, 15, 4][2 * (mode == "--debug") + (kind in WIDE)])
     program = program[kind.startswith("plain ")]

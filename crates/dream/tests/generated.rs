@@ -647,12 +647,17 @@ fn tasks_that_change_cores_beside_children_signals_and_input_lose_nothing() {
 
 #[cfg(target_os = "linux")]
 fn large_amounts(kinds: &str, programs: usize) {
+    large_amounts_with(kinds, programs, &[]);
+}
+
+#[cfg(target_os = "linux")]
+fn large_amounts_with(kinds: &str, programs: usize, also: &[(&str, &str)]) {
     let seed = seed_of_this_commit();
     let programs = number("DREAM_FUZZ", programs);
-    let folder = std::env::temp_dir().join(format!("dream-large-{}-{}", kinds.len(), std::process::id()));
+    let folder = std::env::temp_dir().join(format!("dream-large-{}-{programs}-{}", kinds.len(), std::process::id()));
     let mut python = python();
     python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/large.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
-    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("KINDS", kinds).env("LARGEST", "30000000").env("JOBS", "3");
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("KINDS", kinds).env("LARGEST", "30000000").env("JOBS", "3").envs(also.iter().copied());
     if kinds.contains("over") {
         python.env("DREAM_CLOSES", "never");
     }
@@ -665,6 +670,13 @@ fn large_amounts(kinds: &str, programs: usize) {
 #[test]
 fn large_amounts_are_what_their_model_holds() {
     large_amounts("heap,arena,shared,sharedarena,together,apart,handed,sent,pools", 110);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_heap_gives_no_block_twice_when_blocks_of_megabytes_come_and_go() {
+    large_amounts_with("heavy", 80, &[("MODES", "-O")]);
+    large_amounts_with("heap", 600, &[("MODES", "-O"), ("SMALLEST", "30000000")]);
 }
 
 #[cfg(target_os = "linux")]
