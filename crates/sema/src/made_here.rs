@@ -8,15 +8,15 @@ pub fn types_of_c_made_here(p: &Program) -> FxHashSet<DefId> {
     if !p.adts.iter().any(|(_, a)| a.c == Some(CKind::Opaque)) {
         return search.made;
     }
-    let with_code: Vec<DefId> = p.with_bodies().filter(|d| !p.is_std(*d) && p.is_trusted(*d)).collect();
+    let with_code: Vec<DefId> = p.with_bodies_from(p.library.defs).filter(|d| !p.is_std(*d)).collect();
     loop {
         let before = search.found();
-        with_code.iter().for_each(|d| search.casts(*d, p.contract(*d).unwrap()));
+        with_code.iter().filter(|d| p.is_trusted(**d)).for_each(|d| search.casts(*d, p.contract(*d).unwrap()));
         if !search.hands_on.is_empty() {
-            p.with_bodies().filter(|d| !p.is_std(*d)).for_each(|d| search.calls(d, p.contract(d).unwrap()));
+            with_code.iter().for_each(|d| search.calls(*d, p.contract(*d).unwrap()));
         }
         if search.asks_numbers {
-            p.with_bodies().filter(|d| !p.is_std(*d)).for_each(|d| search.numbers(d, p.contract(d).unwrap()));
+            with_code.iter().for_each(|d| search.numbers(*d, p.contract(*d).unwrap()));
         }
         if search.found() == before {
             return search.made;
