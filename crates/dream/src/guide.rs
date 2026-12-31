@@ -441,7 +441,8 @@ There every member writes `use json` for a package beside it and lists nothing; 
 `comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`
 fills in; `$$name` is left to a `quote` inside the `quote`. A macro with `args: Tokens, item: Item` is an attribute, `@name(args)` above a function, type, `impl`,
 service or method: with `-> Code` it adds items beside it, with `-> Item` it returns what stands there instead (`item.with_body(..)`, `item.add_field(..)`).
-`Module.here().marked(\"name\")` lists what has the attribute. `file_text! { \"data/names.txt\" }`, `file_bytes!` and `Package.text(path)` read files of the package while compiling.
+`a + b` and `pieces.join(\"\")` join text: the tokens of one and then those of the next. `$sum * 2` and `tests.join(\"&&\")` join values: `a + b` gets the brackets it needs there, and `quote { $sum }` makes a value of a piece.
+`Module.here().marked(\"name\")` lists what has the attribute. `Module.here().uses()` lists what `use` brings: a name, its module, the item there, and whether it is `pub`. `file_text! { \"data/names.txt\" }`, `file_bytes!` and `Package.text(path)` read files of the package while compiling.
 `Package.tokens(path)` gives a `Parser` the tokens of a file and `Tokens.of(text, at)` those of a text, where `Package.place(path)` is the place of the whole file: mistakes are then told in the line of that file.
 An error in generated code names the call, the generated line and where the macro writes it. `dream expand FILE` shows all of it. `@format` above a macro says that its calls hold ordinary code, which `dream fmt` lays out; for other calls: `dream guide format`. Macros come last: a function
 is nearly always enough. More: `dream api Item Module Package Tokens Parser Code`.", [

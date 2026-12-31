@@ -68,6 +68,13 @@ pub struct Module {
     pub uses: FxHashMap<Symbol, Vec<Symbol>>,
 }
 
+pub struct Brought {
+    pub name: Symbol,
+    pub module: ModId,
+    pub item: Option<String>,
+    pub is_pub: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Layer {
     modules: Vec<Module>,
@@ -137,6 +144,7 @@ pub struct World<'a> {
     first_of_all: usize,
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
+    uses_read: Mutex<Vec<u32>>,
     in_vain: Mutex<Vec<InVain>>,
     named: Mutex<FxHashSet<Symbol>>,
     wanted: Mutex<BTreeMap<(PathBuf, String), Text>>,
@@ -178,11 +186,15 @@ impl<'a> World<'a> {
     pub fn std_head(&self, name: Symbol) -> Head {
         self.std_adt(name).map_or(Head::Prim(name), Head::Adt)
     }
+    pub fn of_macros(&self, name: &str) -> Option<AdtId> {
+        let home = self.module_named("std.macros")?;
+        self.adt_of(*self.module(home).items.get(&Symbol::intern(name))?)
+    }
     fn std_adt(&self, name: Symbol) -> Option<AdtId> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     fn empty(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        World { asts, sm, old, written: None, new: Layer::default(), homes: vec![], looked_into: Mutex::default(), missed: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, all: vec![], first_of_all: 0, noted_from: old.files() }
+        World { asts, sm, old, written: None, new: Layer::default(), homes: vec![], looked_into: Mutex::default(), missed: Mutex::default(), uses_read: Mutex::default(), in_vain: Mutex::default(), named: Mutex::default(), wanted: Mutex::default(), is_settled: false, all: vec![], first_of_all: 0, noted_from: old.files() }
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, written: Option<(&'a Layer, &[bool])>) -> World<'a> {
         let files: Vec<u32> = (old.files() as u32..asts.len() as u32).collect();
@@ -330,6 +342,34 @@ impl<'a> World<'a> {
     pub fn wanted(&self) -> BTreeMap<(PathBuf, String), Text> {
         std::mem::take(&mut self.wanted.lock().unwrap())
     }
+    pub fn uses_read(&self) -> Vec<u32> {
+        self.uses_read.lock().unwrap().clone()
+    }
+    pub fn uses_in(&self, m: ModId) -> Vec<Brought> {
+        let mut read = self.uses_read.lock().unwrap();
+        if !read.contains(&m.0) {
+            read.push(m.0);
+        }
+        drop(read);
+        let name = &self.module(m).name;
+        let mut out: Vec<Brought> = vec![];
+        for r in self.items_in(m) {
+            let ItemKind::Use(tree) = self.item(r).kind else { continue };
+            if self.item(r).tokens.is_empty() {
+                continue;
+            }
+            let mut names = FxHashMap::default();
+            add_use(self.ast(r), &tree, &mut vec![], &mut names);
+            for (alias, mut path) in names {
+                path[0] = self.reached(name, path[0]);
+                let Some((module, used)) = self.module_within(&path) else { continue };
+                let item = (used < path.len()).then(|| path[used..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."));
+                out.push(Brought { name: alias, module, item, is_pub: self.item(r).is_pub });
+            }
+        }
+        out.sort_by(|a, b| (a.name.as_str(), a.is_pub).cmp(&(b.name.as_str(), b.is_pub)));
+        out
+    }
     pub fn missed(&self) -> Vec<u32> {
         self.missed.lock().unwrap().clone()
     }
@@ -375,6 +415,9 @@ impl<'a> World<'a> {
     pub fn are_of_one_house(&self, a: ModId, b: ModId) -> bool {
         let (packages, x, y) = (&self.sm.packages, &self.module(a).name[..], &self.module(b).name[..]);
         a == b || x.starts_with("std.") && y.starts_with("std.") || packages.package_of(x).is_some_and(|p| packages.package_of(y) == Some(p))
+    }
+    pub fn are_of_one_package(&self, a: ModId, b: ModId) -> bool {
+        self.sm.packages.are_of_one_package(&self.module(a).name, &self.module(b).name)
     }
     pub fn elsewhere(&self, from: ModId, wanted: Wanted) -> Vec<String> {
         self.sm.unread.looked_for_everywhere();
@@ -620,6 +663,10 @@ impl<'a> World<'a> {
         }
     }
     pub fn absolute(&self, path: &[Symbol], depth: u32) -> Option<Def> {
+        let (m, used) = self.module_within(path)?;
+        self.descend(Def::Module(m), &path[used..], depth)
+    }
+    fn module_within(&self, path: &[Symbol]) -> Option<(ModId, usize)> {
         let mut name = String::new();
         let mut best = None;
         for (i, s) in path.iter().enumerate() {
@@ -631,8 +678,7 @@ impl<'a> World<'a> {
                 best = Some((m, i + 1));
             }
         }
-        let (m, used) = best?;
-        self.descend(Def::Module(m), &path[used..], depth)
+        best
     }
     fn descend(&self, mut d: Def, rest: &[Symbol], depth: u32) -> Option<Def> {
         for s in rest {

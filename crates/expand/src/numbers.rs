@@ -66,7 +66,7 @@ impl Numbers {
         };
         let n = dream_base::stack::on_a_thread("constant", STACK_SIZE, || on_a_heap_used_again(run));
         self.looked_into.lock().unwrap().extend(world.noted());
-        self.missed.lock().unwrap().extend(world.missed());
+        self.missed.lock().unwrap().extend(world.missed().into_iter().chain(world.uses_read()));
         self.in_vain.lock().unwrap().extend(world.looked_for_in_vain());
         self.found.lock().unwrap().insert(key, n.clone());
         n

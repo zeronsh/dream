@@ -282,6 +282,12 @@ impl Packages {
             None => Some(&self.name[..]).filter(|n| !n.is_empty() && *n == first_of(module)),
         }
     }
+    pub fn are_of_one_package(&self, a: &str, b: &str) -> bool {
+        match (self.number_of(a), self.number_of(b)) {
+            (None, None) => (first_of(a) == "std") == (first_of(b) == "std"),
+            (a, b) => a == b,
+        }
+    }
     pub fn sees(&self, from: &str, module: &str) -> bool {
         let Some(m) = self.member_of(module) else { return self.member_of(from).is_none() || first_of(module) == "std" };
         if m.program.is_some() {

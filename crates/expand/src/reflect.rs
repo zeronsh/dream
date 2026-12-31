@@ -416,6 +416,7 @@ impl Evaluator<'_> {
         match v {
             Value::Item(i) => return self.change_item(n, i, a),
             Value::Module(m) if n == Nat::items => return self.items_of(*m).map(Some),
+            Value::Module(m) if n == Nat::uses => return self.uses_of(*m).map(Some),
             Value::Module(m) if n == Nat::marked => {
                 let Some(Value::Str(name)) = a.first() else { return Ok(None) };
                 return self.items_marked(*m, name.as_str()).map(Some);

@@ -69,6 +69,7 @@ pub struct Expanded {
     pub count: usize,
     pub looked_into: Vec<(u32, ItemId)>,
     pub missed: Vec<u32>,
+    pub uses_read: Vec<u32>,
     pub looked_up: FxHashSet<Symbol>,
     pub in_vain: FxHashSet<InVain>,
     pub named: FxHashSet<Symbol>,
@@ -143,6 +144,7 @@ pub fn expand_what_changed(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known
             }
             let is_too_much = !round.run(&world, &o);
             out.missed.extend(world.missed());
+            out.uses_read.extend(world.uses_read());
             out.in_vain.extend(world.looked_for_in_vain());
             out.named.extend(world.names_of_types());
             let wanted = world.wanted();

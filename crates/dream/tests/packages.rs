@@ -221,6 +221,20 @@ fn a_package_shows_only_its_public_modules_and_sees_only_what_it_lists() {
 }
 
 #[test]
+fn a_macro_sees_every_use_of_its_own_package_and_of_its_caller_and_only_the_public_ones_of_others() {
+    let p = Place::new("uses");
+    let asks = "use std.macros.{Code, Module, Tokens}\n\npub macro brought(input: Tokens) -> Code {\n    let m = if input.is_empty { Module.here() } else { Module.named(input[0].text).unwrap() }\n    Code.str(m.uses().iter().map(|u| u.name).collect().join(\" \"))\n}\n";
+    let first = format!("{asks}\nuse asks.deep.near as inner\npub use asks.deep.far as outer\n\npub fn sum() -> u32 {{ inner() + outer() }}\n\npub macro own(input: Tokens) -> Code {{\n    Code.str(Module.named(\"asks\").unwrap().uses().iter().map(|u| u.name).collect().join(\" \"))\n}}\n");
+    p.package("asks", "1.0.0", "", &[("src/asks.dream", &first), ("src/asks/deep.dream", "pub fn near() -> u32 { 1 }\npub fn far() -> u32 { 2 }\n")]);
+    p.write("app/dream.toml", "[dependencies]\nasks = { path = \"../asks\" }\n");
+    p.write("app/src/other.dream", "use asks.sum as total\npub use asks.sum as shown\n\npub fn twice() -> u32 { total() + shown() }\n");
+    p.write("app/src/mine.dream", &asks.replace("brought", "listed"));
+    p.write("app/src/main.dream", "use asks.{brought, own}\nuse asks\nuse mine.listed\nuse other.twice as double\n\nfn main()\n    needs Out\n{\n    Out.println(brought! {})\n    Out.println(brought! { other })\n    Out.println(listed! { other })\n    Out.println(listed! { asks })\n    Out.println(own! {})\n    Out.println(\"{double()} {asks.sum()}\")\n}\n");
+    let every = "Code Module Tokens inner outer";
+    assert_eq!(p.prints(&["run"]), format!("asks brought double listed own\nshown total\nshown total\nouter\n{every}\n6 3\n"));
+}
+
+#[test]
 fn a_program_accepts_what_a_package_may_do_once_and_again_when_it_wants_more() {
     let p = Place::new("rights");
     let text = |more: &str| format!("use std.os.OsFs\n\npub fn size(text: str) -> usize {{ text.len() }}\n{more}");

@@ -751,6 +751,23 @@ impl Evaluator<'_> {
         }
         Ok(Value::list(out))
     }
+    pub fn uses_of(&mut self, m: ModId) -> R<Value> {
+        if !self.world.is_settled {
+            return Err(Ctl::Later);
+        }
+        self.world.sm.unread.listed(&self.world.module(m).name);
+        let sees_all = [self.taker(), self.here].iter().any(|by| self.world.are_of_one_package(*by, m));
+        let Some(adt) = self.world.of_macros("Use") else { return self.trapped("`uses` needs `std.macros`") };
+        let mut out = vec![];
+        for b in self.world.uses_in(m) {
+            self.burn(8)?;
+            if sees_all || b.is_pub {
+                let item = b.item.map_or_else(Value::none, |i| Value::some(Value::str(i)));
+                out.push(Value::Struct(Rc::new(Record { adt, fields: vec![Value::str(b.name.as_str()), Value::Module(b.module), item, Value::Bool(b.is_pub)] })));
+            }
+        }
+        Ok(Value::list(out))
+    }
     pub fn items_marked(&mut self, m: ModId, name: &str) -> R<Value> {
         let Value::List(all) = self.items_of(m)? else { return Ok(Value::list(vec![])) };
         let mut out = vec![];

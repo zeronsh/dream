@@ -831,6 +831,19 @@ const TOLD: str = types! {}
 }
 
 #[test]
+fn a_module_tells_what_use_brings() {
+    let told = "pub macro told(input: Tokens) -> Code {\n    let m = if input.is_empty { Module.here() } else { Module.named(input[0].text).unwrap() }\n    Code.str(m.uses().iter().map(|u| \"{if u.is_pub { \"pub \" } else { \"\" }}{u.name}={u.module.name}/{u.item:?}\").collect().join(\", \"))\n}\n";
+    let other = "pub fn is_long(n: u32) -> bool { n > 9 }\npub fn is_short(n: u32) -> bool { n < 9 }\npub enum Kind { Round, Flat }\nmacro own(input: Tokens) -> Code { Code.str(\"{Module.here().uses().len}\") }\npub const N: str = own! {}\n";
+    let main = "use other.is_long as long\nuse asks.told\nuse other\nuse other.{is_short, Kind.Round as Ring}\npub use other.{Kind, N as number}\nuse nowhere\n\nconst HERE: str = told! {}\nconst THERE: str = told! { other }\n";
+    let r = run(&[("main", main), ("asks", &told), ("other", other)]);
+    let r = r.ok();
+    let made = r.made_in("main");
+    assert_eq!(made[0], r#""pub Kind=other/Some(\"Kind\"), Ring=other/Some(\"Kind.Round\"), is_short=other/Some(\"is_short\"), long=other/Some(\"is_long\"), pub number=other/Some(\"N\"), other=other/None, told=asks/Some(\"told\")""#);
+    assert_eq!(made[1], "\"\"");
+    assert_eq!(r.made_in("other"), ["\"0\""]);
+}
+
+#[test]
 fn a_token_becomes_code_where_it_stands() {
     expands(
         "macro m(input: Tokens) -> Code { let t = input[0]\n quote { let $t = T.$(t.code()) } }\nfn main() { m! {\n    one\n} }",

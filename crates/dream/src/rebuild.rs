@@ -306,6 +306,20 @@ fn binds_anew(macros: &Macros, asts: &[Sheet], gone: impl Iterator<Item = (usize
     !macros.named.is_empty() && bound(asts, gone, &macros.named) != bound(asts, fresh, &macros.named)
 }
 
+fn brings_other_names(macros: &Macros, asts: &[Sheet], gone: &[(usize, ItemId)], fresh: &[(usize, ItemId)]) -> bool {
+    let brought = |of: &[(usize, ItemId)]| {
+        let mut out: FxHashSet<(FileId, Symbol, Vec<Symbol>, bool)> = FxHashSet::default();
+        for (i, item) in of {
+            let a = &asts[*i];
+            if let ItemKind::Use(tree) = a.items[*item].kind && macros.uses_read.contains(&a.file.0.0) {
+                imports_of(a, &tree, &mut vec![], &mut |name, path| _ = out.insert((a.file.0, name, path.to_vec(), a.items[*item].is_pub)));
+            }
+        }
+        out
+    };
+    !macros.uses_read.is_empty() && brought(gone) != brought(fresh)
+}
+
 fn made_before<'a>(asts: &'a [Sheet], r: &Reproduced) -> &'a [ItemId] {
     &asts[r.old].root[r.made.0 as usize..r.made.1 as usize]
 }
@@ -372,7 +386,7 @@ fn leaves_alone(state: &State, macros: &Macros, shape: &Shape, reproduced: &[Rep
     };
     let is_reproduced = |at: &(usize, ItemId)| reproduced.iter().any(|r| (r.ast, r.item) == *at);
     let is_missed = missed_by_macros(macros, asts, &state.loaded.sources);
-    if binds_anew(macros, asts, gone.iter().copied(), all.iter().filter(|at| !is_reproduced(at)).copied()) {
+    if binds_anew(macros, asts, gone.iter().copied(), all.iter().filter(|at| !is_reproduced(at)).copied()) || brings_other_names(macros, asts, &gone, &all) {
         return false;
     }
     let is_unseen = !all.iter().filter(|at| !is_reproduced(at)).chain(&gone).any(|(a, _)| is_missed(*a));
@@ -402,7 +416,7 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
     if expanded.diags.iter().any(Diag::is_error) {
         return None;
     }
-    *must_ask |= expanded.has_waited || !expanded.missed.is_empty();
+    *must_ask |= expanded.has_waited || !expanded.missed.is_empty() || !expanded.uses_read.is_empty();
     let mut made: FxHashMap<(usize, ItemId), Vec<ItemId>> = FxHashMap::default();
     for (i, a) in asts.iter().enumerate().skip(old) {
         for item in a.root.iter().filter(|item| !is_written(a, **item) && !a.items[**item].tokens.is_empty()) {

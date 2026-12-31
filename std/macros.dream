@@ -167,6 +167,13 @@ pub struct Module {
     name: str
 }
 
+pub struct Use {
+    name: str
+    module: Module
+    item: Option<str>
+    is_pub: bool
+}
+
 impl Span {
     @native
     pub fn none() -> Span
@@ -526,4 +533,7 @@ impl Module {
 
     @native
     pub fn marked(self, name: str) -> [Item]
+
+    @native
+    pub fn uses(self) -> [Use]
 }

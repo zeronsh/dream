@@ -1742,6 +1742,39 @@ fn an_edited_type_of_a_constant_reaches_a_macro_that_reads_it() {
 }
 
 #[test]
+fn a_macro_that_reads_the_uses_is_asked_again_when_one_of_them_changes() {
+    let asks = "use std.macros.{Code, Module, Tokens}\n\npub macro brought(input: Tokens) -> Code {\n    var all: String = \"\"\n    for u in Module.here().uses() { all.push_str(\"{u.name}={u.module.name}/{u.item:?}/{u.is_pub} \") }\n    Code.str(all)\n}\n";
+    let other = "pub fn is_long(n: u32) -> bool { n > {by} }\n\npub fn is_short(n: u32) -> bool { n < 9 }\n";
+    let main = "use asks.brought\n{uses}\n\nfn far(n: u32) -> u32 { n +% {by} }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{brought! {}} {is_long(7)} {far(3)}\")\n}\n";
+    let steps = [
+        ("use other.is_long", 1, false),
+        ("use other.is_long", 2, true),
+        ("use other.is_long\n\n", 2, true),
+        ("use other.is_long\nuse other.is_short", 2, false),
+        ("use other.is_short\nuse other.is_long", 3, true),
+        ("use other.{is_long, is_short as short}", 3, false),
+        ("use other.{is_long}\npub use other.is_short as short", 3, false),
+        ("use other.{is_long}\npub use other.is_short as short\n\nfn beside() -> u32 { 4 }", 4, true),
+        ("use other.is_long", 4, false),
+    ];
+    let root = fresh("edits-of-uses");
+    for how in MODES {
+        let dir = root.join(how.join("-"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, (uses, by, stays)) in steps.into_iter().enumerate() {
+            let filled = |text: &str| text.replace("{uses}", uses).replace("{by}", &by.to_string());
+            save(&dir, &vec![("main.dream".into(), filled(main)), ("asks.dream".into(), asks.to_owned()), ("other.dream".into(), filled(other))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(always_with_a_new_state(&dir), &dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick || !stays, "{how:?}, step {i} was built anew");
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&root);
+}
+
+#[test]
 fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
     let dir = fresh("edits-told-apart");
     let text = "type Act = move fn(u64) -> u64\n\n{const}@noinline\nfn act(kind: u64, n: u64) -> Act\n    needs Alloc\n{\n    let name = \"the name of {n} is long\"\n    let list = [n, n + 1]\n{arms}    move |x| x + 9\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var sum = 0u64\n    for turn in 0..40u64 {\n        var all: Vec<Act> = (0..12u64).map(|i| act(i, turn)).collect()\n        all.remove(turn as usize % 12)\n        for f in all { sum = sum * 7 % 1_000_003 + f(sum % 100) }\n    }\n    Out.println(\"{{first}}\")\n}\n";

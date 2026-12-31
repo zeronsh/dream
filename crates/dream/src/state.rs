@@ -116,6 +116,7 @@ pub struct Edited {
 pub struct Macros {
     pub looked_into: Vec<(u32, ItemId)>,
     pub missed: Vec<u32>,
+    pub uses_read: Vec<u32>,
     pub called: FxHashSet<Symbol>,
     pub read: FxHashSet<Symbol>,
     pub in_vain: FxHashSet<InVain>,
@@ -256,7 +257,7 @@ impl State {
         let (more, missed, in_vain) = checked.looked_into();
         let own = |files: &[u32]| files.iter().copied().filter(|f| *f as usize >= first_file).collect();
         let numbers = Macros { looked_into: more.to_vec(), missed: own(missed), in_vain: in_vain.iter().copied().collect(), ..Macros::default() };
-        let macros = Macros { missed: own(&expanded.missed), looked_into: expanded.looked_into, read: expanded.looked_up, named: expanded.named, in_vain: expanded.in_vain.into_iter().collect(), called: Default::default() };
+        let macros = Macros { missed: own(&expanded.missed), uses_read: own(&expanded.uses_read), looked_into: expanded.looked_into, read: expanded.looked_up, named: expanded.named, in_vain: expanded.in_vain.into_iter().collect(), called: Default::default() };
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
