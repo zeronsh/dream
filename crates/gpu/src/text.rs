@@ -1382,14 +1382,27 @@ impl Writer<'_> {
         let (text, own) = self.narrowed(x)?;
         Ok(if own > above { text } else { format!("({text})") })
     }
+    fn chosen_in_half(&mut self, name: &str, args: &[Value]) -> Result<Option<String>, Refusal> {
+        if self.to != Metal || !matches!(name, "held" | "min" | "max") || !args.iter().all(|x| self.is_half(*x)) {
+            return Ok(None);
+        }
+        let mut of = vec![];
+        for x in args {
+            of.push(self.half_operand(*x, LOOSE)?);
+        }
+        Ok(Some(format!("{}({})", if name == "held" { "saturate" } else { name }, of.join(", "))))
+    }
     fn narrowed(&mut self, x: Value) -> Result<(String, u8), Refusal> {
         let whole = |t: String| Ok((t, TIGHT + 1));
         if matches!(self.s.how[x], How::Inline) {
             if let Some(bits) = self.calls_half(x, "half_wide") {
                 return self.half_of_bits(bits);
             }
-            if let Some(x) = self.calls_half(x, "held").filter(|x| self.is_half(*x)) {
-                return whole(format!("saturate({})", self.half_operand(x, LOOSE)?));
+            if let Some(x) = self.calls_half(x, "held") && let Some(text) = self.chosen_in_half("held", &[x])? {
+                return whole(text);
+            }
+            if let Some((name, a, b)) = crate::half::chosen_of_two(self.s.m, self.s.f, x) && let Some(text) = self.chosen_in_half(name, &[a, b])? {
+                return whole(text);
             }
             match self.s.f.def_inst(x) {
                 Some(Inst::Bin(BinOp::FAdd, p, c)) if self.is_half(c) && matches!(self.s.how[p], How::Inline) && let Some(Inst::Bin(BinOp::FMul, a, b)) = self.s.f.def_inst(p) && self.is_half(a) && self.is_half(b) => {
@@ -1866,6 +1879,9 @@ impl Writer<'_> {
                             (_, Metal) => format!("{}.sample_compare(sampler(filter::linear, address::clamp_to_edge, compare_func::less_equal), float2({}, {}), {}, level(0.0f))", a[0], a[1], a[2], a[3]),
                         },
                     ));
+                }
+                if let Some(text) = self.chosen_in_half(&name, &args)? {
+                    return Ok(whole(format!("float({text})")));
                 }
                 match (&name[..], self.to) {
                     ("dfdx", Wgsl) => self.call("dpdx", &args)?,

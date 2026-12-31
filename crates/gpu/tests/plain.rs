@@ -167,7 +167,7 @@ fn numbers_of_two_bytes_as_metal_are_what_the_processor_makes_of_them() {
         let mut called = parse_module(&common::half::generate(seed)).unwrap();
         elements_fill_words(&mut called, FuncId(0), true);
         let mut module = called.clone();
-        dream_gpu::half::write_out(&mut module);
+        common::half::write_out(&mut module);
         dream_gpu::half::stay(&mut called);
         verify::module(&module).unwrap();
         let c = Case { module, entry: FuncId(0), mem: (0..256).map(|_| r.below(256) as u8).collect() };

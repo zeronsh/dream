@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{float_bits, float_from_bits}
+use std.intrinsics.{card_call, float_bits, float_from_bits, on_card}
 use std.num.{Float, Num}
 use std.traits.{Add, Clone, Default, Div, Eq, Mul, Neg, Ord, Ordering, Rem, Sub}
 
@@ -141,6 +141,20 @@ impl Ord for f16 {
 
     @inline
     fn ge(self, other: f16) -> bool { self >= other }
+
+    @inline
+    @internal
+    fn larger(a: f16, b: f16) -> f16 {
+        if on_card() { return card_call<(f32, f32), f32>("gpu.max", (a as f32, b as f32)) as f16 }
+        if a < b { b } else { a }
+    }
+
+    @inline
+    @internal
+    fn smaller(a: f16, b: f16) -> f16 {
+        if on_card() { return card_call<(f32, f32), f32>("gpu.min", (a as f32, b as f32)) as f16 }
+        if b < a { b } else { a }
+    }
 }
 
 impl Add for f16 { @inline fn add(self, other: f16) -> f16 { self + other } }

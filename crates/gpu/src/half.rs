@@ -1,6 +1,7 @@
 use dream_base::half;
 use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, Fcc, FuncId, Function, Inst, Module, Type, UnOp, Value};
 use dream_opt::edit::rename_all;
+use dream_opt::{Opts, dce, optimize_with};
 
 pub const TO_WIDE: &str = "gpu.half_wide";
 pub const TO_HALF: &str = "gpu.half_near";
@@ -106,6 +107,11 @@ fn called(m: &Module, f: &Function, v: Value, name: &str) -> Option<Value> {
         _ => None,
     }
 }
+pub fn chosen_of_two<'a>(m: &'a Module, f: &Function, v: Value) -> Option<(&'a str, Value, Value)> {
+    let Some(Inst::Call(Callee::Func(g), args)) = f.def_inst(v) else { return None };
+    let name = m.decls[g].name.strip_prefix("gpu.").filter(|n| matches!(*n, "min" | "max"))?;
+    Some((name, f.vals[args][0], f.vals[args][1]))
+}
 fn half_of(bits: u64) -> Option<u16> {
     let x = f32::from_bits(bits as u32) as f64;
     let near = half::from_f64(x);
@@ -117,7 +123,7 @@ pub fn is_half(m: &Module, f: &Function, v: Value, depth: u32) -> bool {
         Some(Inst::Fconst(Type::F32, k)) => half_of(k).is_some(),
         Some(Inst::Bin(BinOp::FMin | BinOp::FMax, a, b)) => is(a) && is(b),
         Some(Inst::Un(UnOp::FNeg | UnOp::FAbs | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, a)) => is(a),
-        Some(Inst::Call(..)) => called(m, f, v, TO_WIDE).is_some() || called(m, f, v, crate::chosen::HELD).is_some_and(is),
+        Some(Inst::Call(..)) => called(m, f, v, TO_WIDE).is_some() || called(m, f, v, crate::chosen::HELD).is_some_and(is) || chosen_of_two(m, f, v).is_some_and(|(_, a, b)| is(a) && is(b)),
         _ => false,
     }
 }
@@ -204,4 +210,5 @@ pub fn leave_out_conversions(m: &mut Module) {
             m.bodies[id] = Some(f);
         }
     }
+    optimize_with(m, &Opts::default(), &[dce::DCE]);
 }
