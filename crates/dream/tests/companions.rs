@@ -2,6 +2,7 @@
 #[path = "common/skipped.rs"]
 mod told;
 #[path = "common/states.rs"]
+#[allow(dead_code)]
 mod states;
 
 use dream_base::par::par_for;

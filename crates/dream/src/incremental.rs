@@ -58,7 +58,8 @@ mod tests {
             let is_other = |m: &str| !modules.contains(m) && !m.starts_with("std.") && m != "std";
             std::sync::Arc::make_mut(&mut sources.files).iter_mut().filter(|f| is_other(&f.module)).for_each(|f| f.path = PathBuf::new());
             let (eager, untested) = dream_lower::lower(&of_this(&program), &sources, Default::default());
-            let (late, diags) = dream_lower::lower_with(&of_this(session.program()), &session, &sources, Default::default());
+            let on_demand = Program { made_here: program.made_here.clone(), ..of_this(session.program()) };
+            let (late, diags) = dream_lower::lower_with(&on_demand, &session, &sources, Default::default());
             assert!(diags.len() == untested.len() && diags.iter().all(|d| d.code == "E0900"), "{}: {untested:?} {diags:?}", file.display());
             assert!(eager.to_string() == late.to_string(), "{}", file.display());
         }

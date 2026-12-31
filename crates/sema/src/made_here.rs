@@ -1,4 +1,4 @@
-use dream_base::{FxHashSet, sym};
+use dream_base::sym;
 use dream_thir::*;
 
 const MOST_TYPES: usize = 64;
