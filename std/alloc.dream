@@ -2983,6 +2983,7 @@ struct Table {
     runs: usize
     apart: [usize; 7]
     looking: u32
+    on_small: u32
     idle: usize
     least_idle: usize
     since: u64
@@ -3609,9 +3610,26 @@ impl SharedArena {
             }
         }
         end_long_turn(turn)
+        if found.0 != 0 { self.stand_on_large() }
         if !is_there { out_of_memory(room) }
         if warm != 0 { self.count_less(found.1) }
         found
+    }
+
+    fn stand_on_large(self)
+        requires lasting(self.table, 1)
+    {
+        let on_small = addr_of(self.table.place().on_small)
+        if atomic_load(on_small) == 0 || atomic_xchg(on_small, 0u32) == 0 { return }
+        let turn = addr_of(self.table.place().turn)
+        take_long_turn(turn)
+        var (chunk, stretch) = (self.table.peek().first, Stretch {})
+        while chunk.at != 0 {
+            stretch.goes_on(chunk.at, chunk.bytes(), true)
+            chunk = chunk.next()
+        }
+        stretch.ends(true)
+        end_long_turn(turn)
     }
 
     @cold
@@ -3619,6 +3637,7 @@ impl SharedArena {
     fn sweep(self) -> usize
         requires lasting(self.table, 1)
     {
+        self.stand_on_large()
         var lists = [Spare { at: 0 }; SHARED_CLASSES]
         for class in 0..SHARED_CLASSES {
             let stock = self.stock(class)
@@ -3744,11 +3763,13 @@ impl SharedArena {
     fn give_runs(self, spans: Spans) -> usize
         requires lasting(self.table, 1)
     {
-        var (gone, wholes) = (0usize, 0usize)
+        var (gone, wholes, is_marked) = (0usize, 0usize, false)
+        var stretch = Stretch {}
         for i in 0..spans.len {
             let span = place_at<Span>(spans.at(i)).load()
             let pages = (span.to - span.from) / PAGE
             var page = 0usize
+            let before = gone
             while page < pages {
                 let head = place_at<u16>(span.page(page)).load()
                 if head < IN_RUN {
@@ -3777,6 +3798,14 @@ impl SharedArena {
                 self.add_run(from, to, true)
                 gone += to - from
             }
+            if gone != before && has_large_pages() {
+                stretch.goes_on(span.from, span.to - span.from, false)
+                is_marked = true
+            }
+        }
+        if is_marked {
+            stretch.ends(false)
+            atomic_store(addr_of(self.table.place().on_small), 1u32)
         }
         if wholes == 0 { return gone }
         let turn = addr_of(self.table.place().turn)
@@ -4670,6 +4699,7 @@ impl Release for SharedArena {
         if closes_what_ended() && !closes_every_page() {
             self.lay_first_to_rest()
         }
+        self.stand_on_large()
         if sys.leaves_for_good() && self.table.peek().runs != 0 {
             give_chunks_back(self.table.peek().first)
         } else {
@@ -4928,6 +4958,7 @@ struct Fields {
     by_turns: usize = 0
     turns_wide: usize = 0
     outgrown: usize = 0
+    on_small: bool = false
 }
 
 @inline
@@ -5010,6 +5041,37 @@ fn find_pages(field: usize, count: usize) -> (usize, usize) {
         if stop -% at >= count { return (at, 0) }
         longest = max(longest, stop -% at)
         at = stop
+    }
+}
+
+@inline
+fn has_large_pages() -> bool { is_only_reserved() && !on_windows() && !on_bsd() }
+
+fn stand_on(at: usize, bytes: usize, large: bool) {
+    if bytes > LARGE_PAGE { sys.choose_pages(at, bytes, large) }
+}
+
+struct Stretch {
+    from: usize = 0
+    to: usize = 0
+}
+
+impl Stretch {
+    fn goes_on(mut self, at: usize, bytes: usize, large: bool) {
+        if bytes <= LARGE_PAGE { return }
+        if at == self.to {
+            self.to = at +% bytes
+        } else if at +% bytes == self.from {
+            self.from = at
+        } else {
+            self.ends(large)
+            (self.from, self.to) = (at, at +% bytes)
+        }
+    }
+
+    fn ends(mut self, large: bool) {
+        stand_on(self.from, self.to -% self.from, large)
+        (self.from, self.to) = (0, 0)
     }
 }
 
@@ -5248,6 +5310,7 @@ impl Fields {
         self.bytes -%= f.whole.bytes
         let whole = f.whole
         if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
+        if self.on_small { stand_on(whole.at, whole.bytes, true) }
         let wiped = addr_of(place_at<Field>(whole.at).place().wiped)
         wiped.store(
             HAD_FIELD +% self.outgrown *% 131072 +% self.by_turns *% 1024 +% wiped.load() % 1024
@@ -5312,6 +5375,17 @@ impl Fields {
             }
         }
         pages
+    }
+
+    fn stand_on(self, mut stretch: Stretch, large: bool) {
+        for row in 0..FIELD_ROWS {
+            var field = self.rows[row]
+            while field != 0 {
+                let f = place_at<Field>(field).peek()
+                if large || f.free >= LEAST_LENT { stretch.goes_on(field, f.whole.bytes, large) }
+                field = f.next
+            }
+        }
     }
 
     fn end_all(mut self) {
@@ -5865,6 +5939,7 @@ impl Heap {
     fn look_for_spare(mut self) {
         self.events_left = LEAST_EVENTS
         if on_wasm() || on_bare() { return }
+        if self.fields.on_small { stand_on_large(mut self) }
         let now = steady_now()
         if now < self.next_look { return }
         if self.next_look == 0 { return first_look(mut self, now) }
@@ -5919,6 +5994,10 @@ impl Heap {
         let end = steady_now()
         self.next_at_once = end +% (end -| now) * 10
         (self.seen, self.seen_since) = (self.state_now(), 0)
+        if has_large_pages() {
+            stand_on_pages(mut self, false)
+            self.events_left = 1
+        }
         u64.MAX
     }
 
@@ -6301,6 +6380,25 @@ fn enroll_heap(mut heap: Heap) {
 
 @cold
 @noinline
+fn stand_on_pages(mut heap: Heap, large: bool) {
+    heap.fields.on_small = !large
+    var stretch = Stretch {}
+    heap.fields.stand_on(mut stretch, large)
+    var chunk = heap.pages.chunk
+    while chunk.at != 0 {
+        stretch.goes_on(chunk.at, chunk.bytes(), large)
+        chunk = chunk.next()
+    }
+    stretch.ends(large)
+}
+
+@cold
+@noinline
+@only_with(rest_in_heaps)
+fn stand_on_large(mut heap: Heap) { stand_on_pages(mut heap, true) }
+
+@cold
+@noinline
 @only_with(rest_in_heaps)
 fn strike_off_heap(mut heap: Heap) {
     place_at<usize>(heap.before).store(heap.after)
@@ -6331,6 +6429,7 @@ impl Release for Heap {
     @lang("Heap.release")
     fn release(mut self) {
         if self.before != 0 { strike_off_heap(mut self) }
+        if self.fields.on_small { stand_on_large(mut self) }
         while self.large.at != 0 {
             let chunk = self.large
             self.unlink(chunk)
@@ -8007,6 +8106,68 @@ test "a thread that rests gives back what its heaps do not use" {
         }
         blocks.free()
         held.free()
+    }
+}
+
+fn first_large(blocks: [Block]) -> usize {
+    var (from, to) = (usize.MAX, 0usize)
+    for b in blocks { (from, to) = (min(from, b.at.address()), max(to, b.at.address())) }
+    var at = (from + LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
+    while at + LARGE_PAGE <= to {
+        if sys.pages_there(at, LARGE_PAGE) != 0 && joins(at) { return at }
+        at += LARGE_PAGE
+    }
+    0
+}
+
+fn joins(at: usize) -> bool {
+    const JOINS: usize = 25
+    sys.linux(28, at, LARGE_PAGE, JOINS, 0, 0, 0) == 0
+}
+
+fn filled_block(size: usize) -> Block
+    needs Alloc
+{
+    let at = Alloc.alloc(size, 16)
+    ptr_set(at, 1, size)
+    Block { at, size, mark: 1 }
+}
+
+fn stays_given_back(size: usize)
+    needs Alloc
+{
+    let count = 40_000_000 / size
+    var (blocks, held): (Vec<Block>, Vec<Block>) = ([], [])
+    for i in 0..count {
+        let b = filled_block(size)
+        if i % 40 == 0 { held.push(move b) } else { blocks.push(move b) }
+    }
+    let place = first_large(held)
+    let to_free = blocks.len
+    while blocks.pop() is Some(b) { Alloc.free(b.at, b.size, 16) }
+    give_back_idle()
+    if place != 0 {
+        let there = sys.pages_there(place, LARGE_PAGE)
+        expect !joins(place) && sys.pages_there(place, LARGE_PAGE) == there
+    }
+    for _ in 0..to_free { blocks.push(filled_block(size)) }
+    expect place == 0 || joins(place)
+    while blocks.pop() is Some(b) { Alloc.free(b.at, b.size, 16) }
+    while held.pop() is Some(b) { Alloc.free(b.at, b.size, 16) }
+    blocks.free()
+    held.free()
+}
+
+test "what a heap gave back at a rest does not come back until the heap is used" {
+    if closes_what_ended() || is_simple() || !tells_pages() || !pages_are_forgotten() { return }
+    if !has_large_pages() { return }
+    for size in [6000usize, 20_000, 100_000] {
+        {
+            provide Alloc = Heap {}
+            stays_given_back(size)
+        }
+        provide Alloc = SharedHeap {}
+        stays_given_back(size)
     }
 }
 
