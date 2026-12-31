@@ -1032,6 +1032,7 @@ impl<'a> Checker<'a> {
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
+        let d = self.may_say_exclusive(d, l);
         if !helps || goes_both_ways || matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
             return self.report(d);
         }
@@ -1102,6 +1103,16 @@ impl<'a> Checker<'a> {
         let name = self.p.defs[h].name;
         let kept: Vec<String> = self.p.adts[&h].variants.iter().flat_map(|v| &v.fields).filter(|f| self.p.holds_memory(f.ty)).map(|f| format!("lasting({}, 1)", f.name)).collect();
         format!("store an index, or a copy with memory of its own; where many `{name}` may lead to one place, which lasts as long as its `Alloc`, the module of `{name}` can say so: `invariant {}` in the type, or `impl Copy for {name}`", kept.join(" && "))
+    }
+    fn may_say_exclusive(&self, d: Diag, l: LocalId) -> Diag {
+        if !self.filled_by_a_call || self.b.locals[l].kind != LocalKind::Param(Mode::Read) {
+            return d;
+        }
+        let Some(h) = props::silent_handles(self.p, self.b.locals[l].ty).first().copied() else { return d };
+        let (name, whole) = (self.p.defs[h].name, self.root_text(l.0));
+        let part = if self.b.locals[l].ty.as_adt().is_some_and(|x| x.0 == h) { String::new() } else { format!(": give the call only what it needs of `{whole}`, such as the text that it reads") };
+        d.note(format!("a `{name}` is known by its `ptr`, so what is called here with `{whole}` may put memory into it without `mut`{part}"))
+            .note(format!("where a `{name}` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `{name}`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `{name}` may lead to one place"))
     }
     fn say_from(&mut self, d: Diag, into: u32, source: u32) -> Diag {
         let what = self.holder_name(into);

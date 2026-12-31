@@ -1860,7 +1860,9 @@ impl<'a> Checker<'a> {
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
                 if !v.is_none() && self.may_fill_cells(callee) {
                     self.stored_by_a_call = self.props(op.ty) & props::REFS != 0;
+                    self.filled_by_a_call = true;
                     self.share(i, v, self.span(e));
+                    self.filled_by_a_call = false;
                     self.stored_by_a_call = false;
                 }
             }

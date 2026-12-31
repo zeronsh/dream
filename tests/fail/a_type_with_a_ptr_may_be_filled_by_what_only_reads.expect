@@ -1,0 +1,52 @@
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/a_type_with_a_ptr_may_be_filled_by_what_only_reads.dream:32:40
+   |
+32 |     fn ask(self) -> bool needs Alloc { self.is_long() }
+   |                                        ^^^^^^^^^^^^^^
+   = a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly
+   = a `Cell` is known by its `ptr`, so what is called here with `self` may put memory into it without `mut`: give the call only what it needs of `self`, such as the text that it reads
+   = where a `Cell` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `Cell`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `Cell` may lead to one place
+
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/a_type_with_a_ptr_may_be_filled_by_what_only_reads.dream:39:9
+   |
+39 |         self.shop.fill()
+   |         ^^^^^^^^^^^^^^^^
+   = a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly
+   = a `Cell` is known by its `ptr`, so what is called here with `self` may put memory into it without `mut`: give the call only what it needs of `self`, such as the text that it reads
+   = where a `Cell` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `Cell`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `Cell` may lead to one place
+
+error[E0505]: this stores memory of this `provide` block in `shop`, which the caller keeps
+  --> tests/fail/a_type_with_a_ptr_may_be_filled_by_what_only_reads.dream:46:5
+   |
+45 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+46 |     shop.is_long()
+   |     ^^^^^^^^^^^^^^
+   = fill `shop` outside the `provide` block, or build a local value and copy the result
+   = a `Cell` is known by its `ptr`, so what is called here with `shop` may put memory into it without `mut`: give the call only what it needs of `shop`, such as the text that it reads
+   = where a `Cell` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `Cell`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `Cell` may lead to one place
+
+error[E0505]: this stores memory of this `provide` block in `shop`, which the caller keeps
+  --> tests/fail/a_type_with_a_ptr_may_be_filled_by_what_only_reads.dream:51:5
+   |
+50 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+51 |     shop.fill()
+   |     ^^^^^^^^^^^
+   = fill `shop` outside the `provide` block, or build a local value and copy the result
+   = a `Cell` is known by its `ptr`, so what is called here with `shop` may put memory into it without `mut`: give the call only what it needs of `shop`, such as the text that it reads
+   = where a `Cell` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `Cell`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `Cell` may lead to one place
+
+error[E0505]: this stores memory of this `provide` block in `name`, which the caller keeps
+  --> tests/fail/a_type_with_a_ptr_may_be_filled_by_what_only_reads.dream:56:5
+   |
+55 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+56 |     name.put("a text made below, long enough for a block")
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `name` outside the `provide` block, or build a local value and copy the result
+   = a `Cell` is known by its `ptr`, so what is called here with `name` may put memory into it without `mut`
+   = where a `Cell` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `Cell`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `Cell` may lead to one place
+
+5 errors; `dream explain E0505` tells more

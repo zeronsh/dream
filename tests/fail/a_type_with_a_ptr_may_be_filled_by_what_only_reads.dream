@@ -1,0 +1,65 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{align_of, size_of}
+
+@lends(get)
+struct Cell<T: Owned> { at: ptr<T> }
+
+fn cell<T: Owned>(move value: T) -> Cell<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Cell { at }
+}
+
+impl<T: Owned> Cell<T> {
+    fn get(self) -> view T { self.at.peek() }
+    fn put(self, move value: T) { self.at.store(move value) }
+}
+
+struct Shop { name: Cell<String>, city: String }
+
+impl Shop {
+    fn title(self) -> String needs Alloc { "{self.name.get()}!" }
+    fn is_long(self) -> bool needs Alloc { self.title().len > 9 }
+    fn fill(self) needs Alloc { self.name.put("a text made below, long enough for a block") }
+}
+
+trait Asked { fn ask(self) -> bool needs Alloc }
+
+impl Asked for Shop {
+    fn ask(self) -> bool needs Alloc { self.is_long() }
+}
+
+struct Bell { shop: Shop }
+
+impl Asked for Bell {
+    fn ask(self) -> bool needs Alloc {
+        self.shop.fill()
+        true
+    }
+}
+
+fn is_long_for_now(shop: Shop) -> bool {
+    provide Alloc = Heap {}
+    shop.is_long()
+}
+
+fn filled_for_now(shop: Shop) {
+    provide Alloc = Heap {}
+    shop.fill()
+}
+
+fn filled_itself(name: Cell<String>) {
+    provide Alloc = Heap {}
+    name.put("a text made below, long enough for a block")
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let shop = Shop { name: cell("a longer name".to_string()), city: "b" }
+    filled_for_now(shop)
+    filled_itself(shop.name)
+    Out.println("{is_long_for_now(shop)} {shop.ask()} {shop.name.get()}")
+}
