@@ -790,7 +790,7 @@ impl Engine {
         }
         let facts = self.known_at(o, tree, loops, node);
         let verdict = self.recalled(o, &facts, not_goal, (limits, Among::TheRelevant), |s, o| {
-            let mut facts = s.relevant(&o.ar, &facts, goal, most_relevant(limits));
+            let mut facts = s.relevant(&o.ar, &facts, goal, limits);
             facts.push(not_goal);
             s.search(o, &facts, limits)
         });
@@ -856,7 +856,7 @@ impl Engine {
     }
     fn holds_in_its_arms(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> bool {
         let Some(facts) = self.known_in_the_arms(o, tree, loops, node, goal) else { return false };
-        let mut facts = self.relevant(&o.ar, &facts, goal, most_relevant(limits));
+        let mut facts = self.relevant(&o.ar, &facts, goal, limits);
         facts.push(o.ar.not(goal));
         matches!(self.solve(o, &facts, limits), Verdict::Unsat)
     }
@@ -1165,7 +1165,8 @@ impl Engine {
         verdict
     }
 
-    fn relevant(&mut self, ar: &Arena, facts: &[T], goal: T, limit: usize) -> Vec<T> {
+    fn relevant(&mut self, ar: &Arena, facts: &[T], goal: T, limits: Limits) -> Vec<T> {
+        let (limit, rounds) = most_relevant(limits);
         let mut known: FxHashSet<T> = self.leaves(ar, goal).iter().copied().collect();
         let mut left: Vec<T> = vec![];
         let mut seen = FxHashSet::default();
@@ -1185,7 +1186,7 @@ impl Engine {
                 !near
             });
         }
-        for _ in 0..5 {
+        for _ in 0..rounds {
             let mut fresh = vec![];
             left.retain(|f| {
                 let l = self.leaves(ar, *f);
@@ -1505,8 +1506,8 @@ fn number_of(ar: &Arena, eq: T) -> Option<(T, T)> {
         _ => None,
     }
 }
-fn most_relevant(limits: Limits) -> usize {
-    if limits.conflicts > 1000 { 260 } else { 80 }
+fn most_relevant(limits: Limits) -> (usize, usize) {
+    if limits.conflicts > 1000 { (260, 260) } else { (80, 5) }
 }
 fn all_said(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, deeper: usize, around: &mut Vec<T>) -> Option<usize> {
     let n = tree.nodes[join as usize];

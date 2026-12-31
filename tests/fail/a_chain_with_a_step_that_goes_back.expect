@@ -1,0 +1,21 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_chain_with_a_step_that_goes_back.dream:16:13
+   |
+16 |     ensures v.len >= old(v.len)
+   |             ^^^^^^^^^^^^^^^^^^^
+17 | {
+   | - of the value returned here
+   = missing: `v.len >= old(v.len)`
+   = counterexample, as far as is known here: v.len = 0, old(v.len) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_chain_with_a_step_that_goes_back.dream:57:13
+   |
+57 |     ensures result <= x12
+   |             ^^^^^^^^^^^^^
+58 | {
+   | - of the value returned here
+   = missing: `result <= x12`
+   = counterexample, as far as is known here: result = 1, x12 = 0, x0 = 1
+
+2 errors; `dream explain E0701` tells more

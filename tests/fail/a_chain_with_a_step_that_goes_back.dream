@@ -1,0 +1,68 @@
+fn more(mut v: Vec<u64>)
+    needs Alloc
+    ensures v.len >= old(v.len)
+{
+    v.push(1)
+}
+
+fn fewer(mut v: Vec<u64>)
+    ensures v.len <= old(v.len)
+{
+    v.clear()
+}
+
+fn all(mut v: Vec<u64>)
+    needs Alloc
+    ensures v.len >= old(v.len)
+{
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    fewer(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+    more(mut v)
+}
+
+fn ends(x0: u64, x1: u64, x2: u64, x3: u64, x4: u64, x5: u64, x6: u64, x7: u64, x8: u64, x9: u64, x10: u64, x11: u64, x12: u64) -> u64
+    requires x0 <= x1
+    requires x1 <= x2
+    requires x2 <= x3
+    requires x3 <= x4
+    requires x4 <= x5
+    requires x5 <= x6
+    requires x7 <= x8
+    requires x8 <= x9
+    requires x9 <= x10
+    requires x10 <= x11
+    requires x11 <= x12
+    ensures result <= x12
+{
+    x0
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<u64> = [5]
+    all(mut v)
+    Out.println("{v.len} {ends(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)}")
+}
