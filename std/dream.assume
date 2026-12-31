@@ -13,8 +13,11 @@ outside std.attached: attach@
 outside std.attached: call_addr
 outside std.attached: elf_aux_info
 outside std.attached: elf_aux_info@c
+outside std.attached: free@c
 outside std.attached: getauxval
 outside std.attached: getauxval@c
+outside std.attached: malloc@c
+outside std.attached: std.c.foreign fn(..) -> R.at
 outside std.bare: call_code
 outside std.bare: cli
 outside std.bare: daifclr
@@ -1030,13 +1033,6 @@ std.alloc.take_bytes: ensures result != 0 && chunk_size_for(size) >= size && min
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)
-std.attached.attach: aligned(known)
-std.attached.attach: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
-std.attached.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
-std.attached.attach: ready(ptr_add(int_to_ptr(known), i), 1)
-std.attached.attach: within(block, FIRST_FREE_WORD + 2 + i)
-std.attached.attach: within(block, FIRST_FREE_WORD + 3 + count)
-std.attached.attach: within(int_to_ptr(known), i)
 std.attached.begin_as_c: mine(int_to_ptr(ptr_to_int(given)), PAGE)
 std.attached.begin_as_c: ready(given, 1)
 std.attached.block_at_rest: aligned(found)
@@ -1051,10 +1047,19 @@ std.attached.describe_the_system: within(block, CPU_FEATURES_WORD)
 std.attached.describe_the_system: within(block, PAGE_WORD)
 std.attached.detach: lasting(block, ROOM_WORDS)
 std.attached.end_the_rest: aligned(found)
+std.attached.fill: aligned(at)
+std.attached.fill: ready(int_to_ptr(at), 1) && inside(int_to_ptr(at), 1)
 std.attached.head_of: ready(int_to_ptr(ptr_to_int(block)), 1)
+std.attached.new_block: mine(int_to_ptr(mapped as usize), bytes)
 std.attached.prepare_block: inside(int_to_ptr(own), 1)
-std.attached.sit: aligned(seat(i))
-std.attached.sit: ready(int_to_ptr(seat(i)), 1) && inside(int_to_ptr(seat(i)), 1)
+std.attached.stays_loaded: ready(map, 1)
+std.attached.take_block: aligned(known)
+std.attached.take_block: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
+std.attached.take_block: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
+std.attached.take_block: ready(ptr_add(int_to_ptr(known), i), 1)
+std.attached.take_block: within(block, FIRST_FREE_WORD + 2 + i)
+std.attached.take_block: within(block, FIRST_FREE_WORD + 3 + count)
+std.attached.take_block: within(int_to_ptr(known), i)
 std.attached.take_seat: aligned(seat(i))
 std.attached.take_seat: ready(int_to_ptr(seat(i)), 1) && inside(int_to_ptr(seat(i)), 1)
 std.attached.tell_where_the_clock_is: inside(ptr_add(at, 1), 1)

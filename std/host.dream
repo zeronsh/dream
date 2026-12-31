@@ -2,7 +2,7 @@
 
 use std.alloc.{Alloc, Heap}
 use std.crowd.{drop_text, note_fall, number_of, text_of, what_is_raised}
-use std.attached.attach
+use std.attached.{attach, make_ready}
 use std.c.{CStr, Foreign, Function, Outside}
 use std.cpu.pause
 use std.intrinsics.{
@@ -561,6 +561,16 @@ pub fn attach_and_listen(for_this_call: bool) -> bool {
     let is_short = attach(for_this_call)
     listen()
     is_short
+}
+
+@internal
+@lang("host.ready")
+@cold
+@noinline
+pub fn make_ready_and_listen() -> bool {
+    if !make_ready() { return false }
+    listen()
+    true
 }
 
 pub fn on_panic(tell: Option<foreign fn(CStr)>) {

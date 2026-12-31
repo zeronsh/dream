@@ -42,6 +42,9 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
         cx.exports().for_each(|(def, _)| also(def, Part::Called));
     }
+    if key.part == Part::Exports && cx.opts.asks_ready.is_some() {
+        also(DefId::NONE, Part::Ready);
+    }
     if cx.opts.shared_blocks && matches!(key.part, Part::Entry | Part::TestEntry | Part::Exports) {
         BlockOp::ALL.iter().for_each(|op| also(DefId::NONE, Part::Block(*op)));
     }
@@ -135,6 +138,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         }
         Part::TestsPlace => fx.tests_place(),
         Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
+        Part::Ready => fx.tells_ready(),
         Part::Called | Part::Rescued | Part::Served { .. } => fx.called_from_c(key),
         Part::Exports => fx.b.ret(&[]),
         Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),

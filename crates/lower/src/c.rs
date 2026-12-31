@@ -941,16 +941,43 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.ret(&[]);
         self.b.seal(goes_on);
     }
-    fn find_thread(&mut self, key: InstKey, given: &[Value], rets: &[Type]) {
-        let (known, unknown) = (self.b.join(0), self.b.join(0));
-        self.b.set_cold(unknown);
+    fn is_unknown_thread(&mut self) -> Value {
         let block = self.b.ins(Inst::ThreadPtr);
         let block = match self.cx.opts.target.os {
             Os::Windows => self.b.load(Type::I64, block, 0, Mem::natural(Type::I64)),
             _ => self.b.cast(CastOp::PtrToInt, Type::I64, block),
         };
         let none = self.b.i64(0);
-        let is_unknown = self.b.cmp(Cc::Eq, block, none);
+        self.b.cmp(Cc::Eq, block, none)
+    }
+    fn has_begun(&mut self) {
+        if self.cx.opts.target.os.has_elf_programs() {
+            let (begun, one) = (self.place_of_begun(), self.b.i64(1));
+            self.b.emit(Inst::AtomicStore(one, begun, Order::SeqCst));
+        }
+    }
+    pub fn tells_ready(&mut self) {
+        self.bare_frame(self.cx.lang.attach);
+        let (known, unknown) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(unknown);
+        let is_unknown = self.is_unknown_thread();
+        let is_unknown = self.b.ins(Inst::BlackBox(is_unknown));
+        self.b.branch(is_unknown, unknown, known, Hint::Unlikely);
+        self.b.seal(unknown);
+        self.has_begun();
+        let truth = self.lay(Ty::BOOL);
+        let is_ready = self.call_def(if self.cx.rescues() { self.cx.lang.host_ready } else { self.cx.lang.ready }, &[], vec![], truth, None, 0);
+        let is_ready = self.read(is_ready, truth)[0];
+        let is_ready = self.widened(truth, is_ready);
+        self.b.ret(&[is_ready]);
+        self.b.seal(known);
+        let yes = self.b.iconst(Type::I32, 1);
+        self.b.ret(&[yes]);
+    }
+    fn find_thread(&mut self, key: InstKey, given: &[Value], rets: &[Type]) {
+        let (known, unknown) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(unknown);
+        let is_unknown = self.is_unknown_thread();
         self.b.branch(is_unknown, unknown, known, Hint::Unlikely);
         self.b.seal(unknown);
         let sig = kept(self.abi.sig.clone());
@@ -972,10 +999,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.sigs.push(sig);
         let again = Callee::Indirect(again, dream_ir::SigId(self.sigs.len() as u32 - 1));
         let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
-        if self.cx.opts.target.os.has_elf_programs() {
-            let (begun, one) = (self.place_of_begun(), self.b.i64(1));
-            self.b.emit(Inst::AtomicStore(one, begun, Order::SeqCst));
-        }
+        self.has_begun();
         let for_this_call = self.b.iconst(Type::B1, for_this_call as i64);
         let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
         let is_short = self.call_def(if self.cx.rescues() { self.cx.lang.host_attach } else { self.cx.lang.attach }, &[], vec![for_this_call], truth, None, 0);
@@ -1229,12 +1253,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         self.b.call(callee, v, &sig.rets)
     }
+    fn runs_before_the_thread_is_known(&self) -> bool {
+        let attach = self.cx.lang.attach;
+        attach.is_some() && [0, self.fr].iter().any(|i| self.cx.p.module_of(self.frames[*i].def) == self.cx.p.module_of(attach))
+    }
     fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner, lent: Lent) -> Vals {
         if manner == Manner::Waits && self.cx.opts.target.is_wasm() {
             return self.wait_for_page(name, sig, v);
         }
         let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
-        if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') {
+        if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') || self.runs_before_the_thread_is_known() {
             return self.call_c_here(pointer, name, sig, v);
         }
         if manner != Manner::Waits && (self.cx.opts.small || self.cx.p.defs[self.cx.p.module_of(self.frames[self.fr].def)].small) {

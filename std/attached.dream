@@ -1,11 +1,12 @@
 @trusted
 
 use std.alloc.{clear_shared_cache, empty_cache_of}
+use std.c.{Foreign, Function, Outside}
 use std.host.give_up_seats
 use std.intrinsics.{
     addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, call_addr, fn_addr,
-    in_library, int_to_ptr, on_arm, on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set,
-    thread_ptr, trap
+    in_library, int_to_ptr, slice_ptr, on_android, on_arm, on_bsd, on_freebsd, on_macos, on_windows,
+    on_x64, ptr_set, thread_ptr, trap
 }
 use std.memory.{lasting, lent, mine}
 use std.rt.{map_memory, test_at_work, unmap_memory}
@@ -31,10 +32,13 @@ const LIBRARY_WORD: usize = 163
 const BLOCKS_AT_REST: usize = 4
 const KEPT_AT_REST: usize = 65536
 const PAGE: usize = 4096
+const ROOM_TO_TELL: usize = 65536
 
 foreign let resting: [usize; BLOCKS_AT_REST] = [0; BLOCKS_AT_REST]
 
 foreign let unloads: usize = 0
+
+foreign let key_of_ends: usize = 0
 
 foreign ""
     needs ()
@@ -57,6 +61,24 @@ foreign "c"
     ) -> i32
 
     fn _tlv_atexit(release: foreign fn(ptr<usize>), value: ptr<usize>)
+
+    @optional
+    fn pthread_key_create(key: ptr<usize>, release: foreign fn(ptr<usize>)) -> i32
+
+    @optional
+    fn pthread_key_delete(key: usize) -> i32
+
+    @optional
+    fn dladdr1(at: usize, about: ptr<usize>, map: ptr<ptr<Loaded>>, kind: i32) -> i32
+
+    @optional
+    fn dlsym(library: usize, name: ptr<u8>) -> ptr<u8>?
+
+    @optional
+    fn pthread_setspecific(key: usize, value: ptr<usize>) -> i32
+
+    fn malloc(bytes: usize) -> ptr<u8>?
+    fn free(at: ptr<u8>)
 }
 
 @cold
@@ -85,14 +107,91 @@ pub fn attach(for_this_call: bool) -> bool {
         return false
     }
     let (known, count) = variables()
-    let block = block_at_rest(count)
+    let Some(block) = block_at_rest(count) else { trap() }
+    take_block(block, known, count, for_this_call, false)
+}
+
+@internal
+@lang("c.ready")
+@cold
+@noinline
+pub fn make_ready() -> bool {
+    if on_windows() { return begin_on_windows() }
+    let (known, count) = variables()
+    let Some(block) = block_at_rest(count) else { return false }
+    let Some(is_told) = tells_the_end(block) else {
+        let_rest(block)
+        return false
+    }
+    take_block(block, known, count, false, is_told)
+    true
+}
+
+struct Loaded {
+    at: usize
+    name: usize
+}
+
+fn has_room_to_tell() -> Option<bool> {
+    let room = malloc(ROOM_TO_TELL)?
+    free(room)
+    Some(false)
+}
+
+fn stays_loaded() -> Option<bool> {
+    provide Foreign = Outside {}
+    const LINK_MAP: i32 = 2
+    const NOW_KNOWN_AND_FOR_GOOD: i32 = 0x1006
+    let (find, named) = (dladdr1()?, dlsym()?)
+    var about = [0usize; 4]
+    var map = int_to_ptr<Loaded>(0)
+    let (own, into) = (key_of_ends().address(), addr_of_mut(mut about))
+    if find(own, into.cast(), addr_of_mut(mut map), LINK_MAP) == 0 { return Some(true) }
+    let Some(open) = named(0, slice_ptr(b"dlopen\0")) else { return Some(false) }
+    let open: Function<(usize, i32), usize> = Function.at(open.cast())
+    Some(open.call((map.peek().name, NOW_KNOWN_AND_FOR_GOOD)) != 0)
+}
+
+fn tells_the_end(block: ptr<usize>) -> Option<bool> {
+    if on_macos() || on_android() { return has_room_to_tell() }
+    if on_freebsd() {
+        let release: foreign fn(ptr<usize>) = detach
+        let image = int_to_ptr<u8>(release.address())
+        return if __cxa_thread_atexit_impl(release, block, image) == 0 { Some(true) } else { None }
+    }
+    provide Foreign = Outside {}
+    let (Some(create), Some(delete), Some(set)) = (
+        pthread_key_create(),
+        pthread_key_delete(),
+        pthread_setspecific()
+    ) else { return has_room_to_tell() }
+    var key = atomic_load(key_of_ends())
+    if key == 0 {
+        var fresh = 0usize
+        let Some(stays) = stays_loaded() else { return has_room_to_tell() }
+        if !stays { return None }
+        if create(addr_of_mut(mut fresh), detach) != 0 { return None }
+        key = fill(key_of_ends().address(), fresh + 1)
+        if key == 0 { key = fresh + 1 } else { delete(fresh) }
+    }
+    if set(key - 1, block) == 0 { Some(true) } else { None }
+}
+
+@noinline
+fn take_block(
+    block: ptr<usize>,
+    known: usize,
+    count: usize,
+    for_this_call: bool,
+    is_told: bool
+) -> bool {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
     if !on_x64() && !on_macos() { describe_the_system(block) }
     let is_short = set_block(Some(block)) & 2 != 0 || for_this_call
     furnish()
-    if !is_short { detach_at_end(block) }
+    if !is_short && !is_told { detach_at_end(block) }
     if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }
     is_short
 }
@@ -137,12 +236,14 @@ fn take_seat(i: usize) -> usize {
     atomic_xchg(int_to_ptr(seat(i)), 0usize)
 }
 
-fn sit(i: usize, block: usize) -> bool {
-    if on_arm() && !on_macos() { return fill_on_arm(seat(i), block) == 0 }
-    atomic_cas(int_to_ptr(seat(i)), 0usize, block).1
+fn fill(at: usize, value: usize) -> usize {
+    if on_arm() && !on_macos() { return fill_on_arm(at, value) }
+    atomic_cas(int_to_ptr(at), 0usize, value).0
 }
 
-fn block_at_rest(count: usize) -> ptr<usize> {
+fn sit(i: usize, block: usize) -> bool { fill(seat(i), block) == 0 }
+
+fn block_at_rest(count: usize) -> Option<ptr<usize>> {
     let bytes = (FIRST_FREE_WORD + 6 + count) * 8
     for i in 0..BLOCKS_AT_REST {
         let found = take_seat(i)
@@ -160,7 +261,7 @@ fn block_at_rest(count: usize) -> ptr<usize> {
             fill_places(old, places)
             old.add(OWN_PLACES_WORD).store(places)
         }
-        return old
+        return Some(old)
     }
     new_block(bytes)
 }
@@ -176,11 +277,14 @@ fn reserve_and_leave_as_much(size: usize) -> isize
     sys.map_reserved(size)
 }
 
-fn new_block(bytes: usize) -> ptr<usize> {
+fn new_block(bytes: usize) -> Option<ptr<usize>> {
     let mapped = sys.map_private(bytes)
-    if sys.failed(mapped) { trap() }
+    if sys.failed(mapped) { return None }
     let block = int_to_ptr<usize>(mapped as usize)
-    if !make_places(block) { trap() }
+    if !make_places(block) {
+        sys.unmap(mapped as usize, bytes)
+        return None
+    }
     let most = sys.most_addresses()
     var size = with_whole_halves(min(SCRATCH_BYTES, most / 64))
     var scratch = if most < NO_LIMIT {
@@ -195,13 +299,20 @@ fn new_block(bytes: usize) -> ptr<usize> {
         scratch = reserve_and_leave_as_much(size)
     }
     if sys.failed(scratch) { scratch = sys.map_reserved(size) }
-    if sys.failed(scratch) { trap() }
+    if sys.failed(scratch) {
+        drop_places(block)
+        sys.unmap(mapped as usize, bytes)
+        return None
+    }
     let (start, guard) = (scratch as usize, sys.guard_bytes())
     if !sys.guard(start + size / 2 - guard, guard) || !sys.guard(start + size - guard, guard) {
-        trap()
+        drop_places(block)
+        sys.unmap(start, size)
+        sys.unmap(mapped as usize, bytes)
+        return None
     }
     prepare_block(block, start, start + size / 2, start + size - guard, bytes)
-    block
+    Some(block)
 }
 
 fn prepare_block(block: ptr<usize>, start: usize, middle: usize, end: usize, bytes: usize) {
@@ -263,13 +374,19 @@ foreign fn end_the_rest() {
 pub fn detach_after_the_call() { detach(thread_ptr()) }
 
 @noinline
-fn attach_on_windows() {
+fn attach_on_windows() { if !begin_on_windows() { trap() } }
+
+fn begin_on_windows() -> bool {
     let block = thread_ptr()
     let release: foreign fn(ptr<usize>) = detach
-    if !windows.prepare_thread_of_c(block, release.address()) { trap() }
-    if !make_places(block) { trap() }
+    if !make_places(block) { return false }
+    if !windows.prepare_thread_of_c(block, release.address()) {
+        if in_library() { drop_places(block) }
+        return false
+    }
     block.store(block.address())
     if in_library() { start_others_as_c() }
+    true
 }
 
 fn start_as_c(arg: usize) -> usize {

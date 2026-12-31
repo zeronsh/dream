@@ -559,6 +559,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let attrs = FuncAttrs { inline: Inline::Never, cold: true, ..FuncAttrs::default() };
             FnAbi { sig: crate::c::attaching(sig), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
+        Part::Ready => {
+            let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
+            FnAbi { sig: Sig { rets: vec![Type::I32], conv: crate::c::conv_of(cx.opts.target), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
+        }
         Part::Rescued => {
             let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
             FnAbi { sig: Sig { params: vec![Param::new(Type::PTR)], conv: crate::c::conv_of(cx.opts.target), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
