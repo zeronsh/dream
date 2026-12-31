@@ -183,8 +183,12 @@ fn has_a_plain_body(p: &Program, def: DefId) -> bool {
 fn kept_or_handed_on(p: &Program, def: DefId, body: &Body, followed: &[ExprId]) -> u32 {
     let sig = p.sig(def);
     let holds_code = |t: Ty| gives_what_it_makes(t, &sig.generics) || t.any(&mut |t| callback_type(t, &sig.generics).is_some());
+    let holding = (0..body.params.len().min(sig.params.len()).min(Origin::MOST)).filter(|i| holds_code(sig.params[*i].ty)).fold(0u32, |a, i| a | 1 << i);
+    if holding == 0 {
+        return 0;
+    }
     let at = |e: ExprId| match body.exprs[e].kind {
-        ExprKind::Local(l) => body.params.iter().take(Origin::MOST).position(|q| *q == l).filter(|i| holds_code(sig.params[*i].ty)),
+        ExprKind::Local(l) => body.params.iter().take(Origin::MOST).position(|q| *q == l).filter(|i| holding >> i & 1 != 0),
         _ => None,
     };
     let mut is_only_called: FxHashSet<ExprId> = FxHashSet::default();

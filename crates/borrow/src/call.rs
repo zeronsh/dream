@@ -725,9 +725,13 @@ impl<'a> Checker<'a> {
     }
     fn closures_inside(&mut self, (callee, sig, targs): (Callee, &FnSig, Tys), list: &[Arg], first: usize, named: &mut Vec<(usize, Shows, Callback)>) {
         for (g, q) in sig.generics.params.iter().enumerate() {
+            let Some(TyKind::Closure(d, c, _)) = targs.get(g).map(|t| t.kind()) else { continue };
+            if d != self.def || self.shows[c as usize] == [0; 2] {
+                continue;
+            }
             let own = Ty::param(g as u32, q.name);
-            let (Some(TyKind::Closure(d, c, _)), Some(ft)) = (targs.get(g).map(|t| t.kind()), flow::callback_type(own, &sig.generics)) else { continue };
-            if d != self.def || self.shows[c as usize] == [0; 2] || sig.params.iter().any(|q| q.ty.erase_views() == own) {
+            let Some(ft) = flow::callback_type(own, &sig.generics) else { continue };
+            if sig.params.iter().any(|q| q.ty.erase_views() == own) {
                 continue;
             }
             let cb = Builder { p: self.p, props: &mut self.s.props }.callback_inside(ft, sig);
