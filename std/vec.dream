@@ -271,7 +271,7 @@ impl<T> Vec<T> {
         where T: Copy
         ensures self.len == len
     {
-        if size_of<T>() == 0 || len <= self.cap || len / 2 < self.len || len < LONG / size_of<T>() {
+        if size_of<T>() == 0 || len <= self.cap || len / 8 < self.len || len < LONG / size_of<T>() {
             return self.resize(len, value)
         }
         var all: Vec<T> = vec_zeroed(max(len, self.cap *% 2))
