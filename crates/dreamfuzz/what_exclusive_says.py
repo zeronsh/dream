@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+os.environ.setdefault("DREAM_VERIFY", "1")
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or "/tmp/dream-what-exclusive-says")
 JOBS = int(os.environ.get("JOBS") or 6)
