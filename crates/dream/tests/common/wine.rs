@@ -106,7 +106,7 @@ pub fn ran_within(command: &mut Command, most_work: Duration, longest_rest: Dura
             rested = if now == worked { rested + LOOKS_EVERY } else { Duration::ZERO };
             worked = now;
             if worked > most_work || rested > longest_rest {
-                let why = if worked > most_work { format!("it did not end after {most_work:?} of work") } else { format!("it did not end, and nothing of it worked for {longest_rest:?}") };
+                let why = if worked > most_work { format!("it did not end after {most_work:?} of work") } else { format!("it did not end, and nothing of it worked for {longest_rest:?}; it stood at\n{}", stands_at(&program)) };
                 all.iter().for_each(|p| _ = p.tell(ended::KILL));
                 let _ = front.kill();
                 front.wait().unwrap();
@@ -118,6 +118,46 @@ pub fn ran_within(command: &mut Command, most_work: Duration, longest_rest: Dura
         stderr.extend(format!("\n{program}: {why}\n").bytes());
     }
     Output { status, stdout, stderr }
+}
+
+#[cfg(target_os = "linux")]
+fn debugged(asked: &str, process: Option<&str>) -> String {
+    const LONGEST_LOOK: &str = "60";
+    let usual = on_windows("winedbg");
+    let mut look = Command::new("timeout");
+    look.args(["-k5", LONGEST_LOOK, "wine", "winedbg", "--command", asked]).args(process).stdin(Stdio::null());
+    for (name, value) in usual.get_envs() {
+        match value {
+            Some(value) => look.env(name, value),
+            None => look.env_remove(name),
+        };
+    }
+    look.env_remove("WINEDLLOVERRIDES").output().map_or_else(|e| e.to_string(), |o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn stands_at(program: &str) -> String {
+    const MOST_STACKS: usize = 20;
+    let all = debugged("info proc", None);
+    let Some(process) = all.lines().find(|l| l.ends_with(&format!("'{program}'"))).and_then(|l| l.trim_start_matches(['=', '>', ' ']).split(' ').next()) else {
+        return format!("winedbg knows no {program}:\n{all}");
+    };
+    let told = debugged("bt all", Some(&format!("0x{process}")));
+    let mut stacks: Vec<(Vec<&str>, &str, usize)> = vec![];
+    for stack in told.split("Backtracing for thread ").filter(|s| s.lines().next().unwrap_or("").contains(program)) {
+        let stack = stack.split("\n\n").next().unwrap();
+        let key: Vec<&str> = stack.lines().filter_map(|l| l.trim_start_matches("=>").trim_start().split_once(" 0x")?.1.split(' ').next()).collect();
+        match stacks.iter_mut().find(|s| s.0 == key) {
+            Some(same) => same.2 += 1,
+            None => stacks.push((key, stack, 1)),
+        }
+    }
+    if stacks.is_empty() {
+        return format!("winedbg shows no stack:\n{told}");
+    }
+    stacks.sort_by_key(|s| std::cmp::Reverse(s.2));
+    let shown: String = stacks.iter().take(MOST_STACKS).map(|(_, stack, count)| format!("{count} like thread {stack}\n")).collect();
+    format!("{shown}{} stacks of {} threads", stacks.len(), stacks.iter().map(|s| s.2).sum::<usize>())
 }
 
 fn keep_the_server() {

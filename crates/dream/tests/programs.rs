@@ -972,7 +972,7 @@ const AS_GOOD_AS_BEFORE: f64 = 0.9;
 type LoopsOf = BTreeMap<String, (usize, usize)>;
 
 fn loops_of(program: &str) -> Result<LoopsOf, String> {
-    let ran = compiler(&["build", "-O", "--emit=loops", "--no-cache", "--target=x86_64-linux", "--cpu=x86-64-v3", program]);
+    let ran = compiler(&["build", "-O", "--emit=loops", "--no-cache", "--locked", "--target=x86_64-linux", "--cpu=x86-64-v3", program]);
     if ran.exit != 0 {
         return Err(format!("{program}: does not compile\n{}", ran.stderr));
     }

@@ -152,6 +152,7 @@ fn a_program_without_an_end_is_ended_by_its_work_or_its_rest() {
         let Output { status, stdout, stderr } = wine::ran_within(&mut wine::on_windows(&program), work, rest);
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(status.code() == Some(exit) && stderr.contains(says) && (exit != 0) == stdout.is_empty(), "{name}: {status:?} {stderr}");
+        assert_eq!(name == "sleeps", stderr.contains(&format!(" in without_an_end_{name} (+0x")), "{name}: {stderr}");
         let called = program.file_name().unwrap().to_str().unwrap().as_bytes();
         let left = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| std::fs::read(e.path().join("cmdline")).ok());
         assert!(!left.into_iter().any(|c| c.windows(called.len()).any(|w| w == called) && c.contains(&b'\\')), "{name} still runs");
