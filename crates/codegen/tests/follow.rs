@@ -146,6 +146,23 @@ fn the_smaller_of_two_lengths_keeps_a_copy_within_its_place() {
     assert!(long.iter().all(|c| !c.1), "{long:?}");
 }
 #[test]
+fn an_atomic_that_the_program_puts_past_its_place_is_its_own_matter() {
+    let calls = (2..12).map(|n| format!("  v{n} = call @g(v{})\n", n - 1)).collect::<String>();
+    let sum = (3..12).map(|n| format!("  v{} = add v{}, v{n}\n", n + 20, if n == 3 { 2 } else { n + 19 })).collect::<String>();
+    let past = |how: &str, by: i64| {
+        format!("declare @g(i64) -> i64\nfunc @f(v0: ptr, v1: i64) -> i64 export {{\n  slot s0 48 align 16\nb0:\n{calls}  v12 = slotaddr s0+0\n  store v1, v12 + 0\n  v13 = iconst.i64 0\n  v14 = cmp.eq v1, v13\n  br v14, b1, b2\nb1:\n  v15 = slotaddr s0+{by}\n  {how}\n  ret v16\nb2:\n{sum}  ret v31\n}}\n")
+    };
+    for how in ["v16 = load.i64 v15 + 0", "v16 = aload.i64 v15 relaxed", "v16 = armw.add v15, v1 seqcst", "v16, v17 = cmpxchg v15, v13, v1 seqcst"] {
+        for by in (48..160).step_by(8) {
+            let m = parse_module(&past(how, by)).unwrap();
+            for cpu in Cpu::all(Arch::X64) {
+                let told = follow(&m, &compile_all(&m, cpu, 0), cpu, false);
+                assert!(told.wrong.is_empty(), "{how}, {by}, {}: {:?}", cpu.name, told.wrong);
+            }
+        }
+    }
+}
+#[test]
 fn a_store_by_a_mask_reaches_as_far_as_the_mask_can() {
     let store = |lanes: usize| {
         let mask = format!("{}{}", "ffffffff".repeat(lanes), "00000000".repeat(8 - lanes));

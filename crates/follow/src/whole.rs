@@ -622,6 +622,12 @@ fn past_its_slots(m: &Module, id: FuncId, code: &Code) -> Past {
             Inst::MemSet(p, _, n, _) => touches(&mut written, p, 0, length(n)),
             Inst::MaskLoad(ty, _, p, off, _) | Inst::Load(ty, p, off, _) => touches(&mut read, p, off as i64, ty.bytes() as i64),
             Inst::MaskStore(_, v, p, off, _) | Inst::Store(v, p, off, _) => touches(&mut written, p, off as i64, f.ty(v).bytes() as i64),
+            Inst::AtomicLoad(ty, p, _) => touches(&mut read, p, 0, ty.bytes() as i64),
+            Inst::AtomicStore(v, p, _) => touches(&mut written, p, 0, f.ty(v).bytes() as i64),
+            Inst::AtomicRmw(_, p, v, _) | Inst::CmpXchg(p, _, v, _) => {
+                touches(&mut read, p, 0, f.ty(v).bytes() as i64);
+                touches(&mut written, p, 0, f.ty(v).bytes() as i64);
+            }
             _ => {}
         }
     }
