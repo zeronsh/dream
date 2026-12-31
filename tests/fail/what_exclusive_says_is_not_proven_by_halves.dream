@@ -1,0 +1,129 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{align_of, atomic_store, int_to_ptr, size_of}
+use std.c.{Foreign, Outside}
+
+foreign "c" {
+    fn memset(at: ptr<u8>, byte: i32, count: usize) -> ptr<u8>
+}
+
+fn room<T>() -> ptr<T> needs Alloc { Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>() }
+
+@exclusive
+struct Copied { at: ptr<i64> }
+impl Copied {
+    fn put(self, value: i64) {
+        let one = self.at
+        let two = one
+        two.store(value)
+    }
+}
+
+struct Inner { at: ptr<i64> }
+struct Middle { inner: Inner }
+@exclusive
+struct Deep { at: ptr<Middle> }
+impl Deep {
+    fn put(self, value: i64) { self.at.peek().inner.at.store(value) }
+}
+
+@exclusive
+struct Numbered { at: ptr<i64> }
+impl Numbered {
+    fn put(self, value: i64) {
+        let n = self.at.address() + 0
+        int_to_ptr<i64>(n).store(value)
+    }
+}
+
+@exclusive
+struct Given { at: ptr<i64> }
+impl Given {
+    fn put(self, f: fn(ptr<i64>)) { f(self.at) }
+}
+
+struct Later { run: move fn(i64) }
+@exclusive
+struct Closed { at: ptr<i64> }
+impl Closed {
+    fn later(self) -> Later needs Alloc {
+        let at = self.at
+        Later { run: move |value| at.store(value) }
+    }
+}
+
+trait Writes { fn write(self, at: ptr<i64>) }
+struct Three { n: i64 = 3 }
+impl Writes for Three { fn write(self, at: ptr<i64>) { at.store(self.n) } }
+@exclusive
+struct Traited { at: ptr<i64> }
+impl Traited {
+    fn put<W: Writes>(self, w: W) { w.write(self.at) }
+    fn put_any(self, w: any Writes) { w.write(self.at) }
+}
+
+@exclusive
+struct Counted { at: ptr<i64> }
+impl Counted {
+    fn count(self) { atomic_store(self.at, 1) }
+}
+
+@exclusive
+struct Cleared { at: ptr<i64> }
+impl Cleared {
+    fn put(self) needs Foreign { _ = memset(self.at.cast<u8>(), 0, 8) }
+}
+
+@exclusive
+pub struct Open { pub at: ptr<i64> }
+fn put_open(c: Open) { c.at.store(1) }
+
+struct Slot { at: ptr<i64> }
+impl Slot {
+    fn put(self, value: i64) { self.at.store(value) }
+}
+@exclusive
+struct Holding { at: ptr<Slot> }
+impl Holding {
+    fn put(self) { self.at.peek().put(1) }
+}
+
+@exclusive
+struct Cell { at: ptr<i64> }
+impl Cell {
+    fn get(self) -> i64 { self.at.load() }
+    fn put(self, value: i64) { self.at.store(value) }
+}
+
+struct Second { at: ptr<i64> }
+@exclusive
+struct Twice { at: ptr<i64> }
+fn twice() -> (Twice, Second) needs Alloc {
+    let at = room<i64>()
+    (Twice { at }, Second { at })
+}
+
+fn numbered() needs Alloc { Numbered { at: room<i64>() }.put(1) }
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let c = Copied { at: room<i64>() }
+    c.put(1)
+    Deep { at: room<Middle>() }.put(1)
+    numbered()
+    Given { at: room<i64>() }.put(|at| at.store(1))
+    let later = Closed { at: room<i64>() }.later()
+    (later.run)(1)
+    let t = Traited { at: room<i64>() }
+    t.put(Three {})
+    t.put_any(Three {})
+    Counted { at: room<i64>() }.count()
+    put_open(Open { at: room<i64>() })
+    Holding { at: room<Slot>() }.put()
+    let both = twice()
+    both.1.at.store(1)
+    let cell = Cell { at: room<i64>() }
+    cell.put(1)
+    { provide Foreign = Outside {}
+      Cleared { at: room<i64>() }.put() }
+    Out.println("{c.at.load()} {cell.get()} {both.0.at.load()}")
+}

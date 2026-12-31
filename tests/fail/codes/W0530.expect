@@ -1,0 +1,42 @@
+error[E0714]: `W0530.Cell` needs `it changes only through mut`, which is not proven
+  --> tests/fail/codes/W0530.dream:7:8
+   |
+ 7 | struct Cell<T: Owned> { at: ptr<T> }
+   |        ^^^^
+...
+19 |     fn put(self, move value: T) { self.at.store(move value) }
+   |                                   ------------------------- `put` changes what the `ptr` leads to without `mut`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `W0530.Cell<T>.get` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/codes/W0530.dream:18:30
+   |
+18 |     fn get(self) -> view T { self.at.peek() }
+   |                              ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `W0530.Cell<T>.put` needs `inside(self.at, 1)`, which is not proven
+  --> tests/fail/codes/W0530.dream:19:35
+   |
+19 |     fn put(self, move value: T) { self.at.store(move value) }
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `put` changes what the `ptr` of `Cell` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/codes/W0530.dream:19:35
+   |
+19 |     fn put(self, move value: T) { self.at.store(move value) }
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = whoever calls `put` takes the `Cell` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `W0530.Cell<T>.set` needs `inside(self.at, 1)`, which is not proven
+  --> tests/fail/codes/W0530.dream:20:39
+   |
+20 |     fn set(mut self, move value: T) { self.at.store(move value) }
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+4 errors, 1 warning; `dream explain E0714` tells more

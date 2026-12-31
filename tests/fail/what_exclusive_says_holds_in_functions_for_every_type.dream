@@ -1,0 +1,70 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
+
+fn room() -> ptr<i64> needs Alloc { Alloc.alloc(8, 8).cast<i64>() }
+
+@exclusive
+struct Kept { at: ptr<i64> }
+impl Kept {
+    fn seen(self) -> i64 { self.at.load() }
+}
+
+fn poke<T>(t: T, v: i64) {
+    let n = addr_of(t).cast<usize>().load()
+    int_to_ptr<i64>(n).store(v)
+}
+trait Pokes { fn poke_by_name(self, v: i64) }
+impl<T> Pokes for T {
+    fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+}
+trait Named { fn name(self) -> i64 }
+impl Named for Kept { fn name(self) -> i64 { 1 } }
+fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+
+@exclusive
+struct Chained { at: ptr<i64> }
+fn again<T>(t: T) -> usize { bytes_of(t) }
+fn bytes_of<T>(t: T) -> usize {
+    var n = 0usize
+    lay_down(addr_of_mut(mut n).cast<u8>(), t)
+    n
+}
+fn lay_down<T>(to: ptr<u8>, t: T) { to.copy_from(addr_of(t).cast<u8>(), size_of<T>()) }
+
+@exclusive
+struct Boxed { at: ptr<i64> }
+struct Box2<T> { t: T }
+impl<T> Box2<T> {
+    fn poke_inside(self) { int_to_ptr<i64>(addr_of(self.t).cast<usize>().load()).store(5) }
+}
+
+@exclusive
+struct Named2 { at: ptr<i64> }
+fn poke_later<T>(t: T, v: i64) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(v) }
+fn run(f: fn(Named2, i64), k: Named2) { f(k, 5) }
+
+@exclusive
+struct Never { at: ptr<i64> }
+impl Never {
+    fn set(mut self, v: i64) { self.at.store(v) }
+}
+fn poke_numbers<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }
+fn numbers() needs Alloc { poke_numbers(room().address()) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let k = Kept { at: room() }
+    poke(k, 5)
+    k.poke_by_name(6)
+    poke_any(k, 7)
+    let chained = Chained { at: room() }
+    int_to_ptr<i64>(again(chained)).store(5)
+    let boxed = Box2 { t: Boxed { at: room() } }
+    boxed.poke_inside()
+    run(poke_later<Named2>, Named2 { at: room() })
+    var never = Never { at: room() }
+    never.set(1)
+    numbers()
+    Out.println("{k.seen()} {k.name()}")
+}

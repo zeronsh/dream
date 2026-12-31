@@ -11,6 +11,7 @@ mod infer;
 mod made_here;
 mod mentions;
 mod moved;
+pub mod only_through_mut;
 pub mod owned;
 mod reshape;
 mod recursion;

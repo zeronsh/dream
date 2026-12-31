@@ -42,6 +42,7 @@ pub use discharge::Stats;
 pub use keys::{ProofCache, paths_of_std, rest_on};
 use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}, progress::{Counter, Work, counted}};
 use dream_thir::reads::{Read, Reads, What, replay, separately};
+use dream_sema::only_through_mut;
 use dream_thir::*;
 use exec::{Exec, model_of};
 use infer::Guesses;
@@ -595,7 +596,7 @@ pub fn conditions_of_std(p: &Program) -> Conditions {
     all
 }
 fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions) {
-    let marks = |d: DefId| [(p.defs[d].shared && !memory::guard::shares_by_rules(p, d), "several threads may use it at once"), (p.defs[d].exclusive, "it changes only through mut")];
+    let marks = |d: DefId| [(p.defs[d].shared && !memory::guard::shares_by_rules(p, d), "several threads may use it at once"), (p.defs[d].exclusive && !only_through_mut::breaches(p, d).is_empty(), only_through_mut::PROMISE)];
     let mut marked: Vec<DefId> = p.adts.keys().copied().filter(|d| marks(*d).iter().any(|m| m.0) && own(*d)).collect();
     marked.sort();
     for owner in marked {

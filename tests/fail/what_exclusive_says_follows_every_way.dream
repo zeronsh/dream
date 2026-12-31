@@ -1,0 +1,245 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr}
+use std.mem.swap
+
+fn room() -> ptr<i64> needs Alloc { Alloc.alloc(8, 8).cast<i64>() }
+
+@exclusive
+struct ByBreak { at: ptr<i64> }
+impl ByBreak {
+    fn by_break(self) {
+        let n = loop { break self.at.address() }
+        int_to_ptr<i64>(n).store(5)
+    }
+}
+fn use_by_break() needs Alloc { ByBreak { at: room() }.by_break() }
+
+@exclusive
+struct ByLength { at: ptr<i64> }
+impl ByLength {
+    fn by_length(self) {
+        let s = slice_from_raw(int_to_ptr<u8>(1), self.at.address())
+        int_to_ptr<i64>(s.len).store(5)
+    }
+}
+fn use_by_length() needs Alloc { ByLength { at: room() }.by_length() }
+
+@exclusive
+struct ByBits { at: ptr<i64> }
+impl ByBits {
+    fn by_bits(self) {
+        var m = 0usize
+        let n = self.at.address()
+        for i in 0..64 { if n >> i & 1 != 0 { m |= 1 << i } }
+        int_to_ptr<i64>(m).store(5)
+    }
+}
+fn use_by_bits() needs Alloc { ByBits { at: room() }.by_bits() }
+
+@exclusive
+struct ByOffset { at: ptr<i64> }
+impl ByOffset {
+    fn by_offset(self) {
+        let far = (self.at.address() - 8) / 8
+        int_to_ptr<i64>(8).add(far).store(5)
+    }
+}
+fn use_by_offset() needs Alloc { ByOffset { at: room() }.by_offset() }
+
+@exclusive
+struct ByName { at: ptr<i64> }
+impl ByName {
+    fn by_name(self) {
+        var q = int_to_ptr<i64>(8)
+        { let r = mut q
+          r = self.at }
+        q.store(5)
+    }
+}
+fn use_by_name() needs Alloc { ByName { at: room() }.by_name() }
+
+@exclusive
+struct ByView { at: ptr<i64> }
+impl ByView {
+    fn by_view(self) { slice_ptr(slice_from_raw(self.at, 1)).store(5) }
+}
+fn use_by_view() needs Alloc { ByView { at: room() }.by_view() }
+
+fn over(s: [i64]) { slice_ptr(s).store(5) }
+fn over_again(s: [i64]) { over(s) }
+@exclusive
+struct ByAnother { at: ptr<i64> }
+fn by_another(k: ByAnother) { over_again(slice_from_raw(k.at, 1)) }
+
+@exclusive
+struct Added { at: ptr<i64> }
+fn added() -> Added needs Alloc {
+    let p = room()
+    let q = p.add(0)
+    let k = Added { at: p }
+    q.store(5)
+    k
+}
+
+@exclusive
+struct NamedAgain { at: ptr<i64> }
+fn named_again() -> NamedAgain needs Alloc {
+    let p = room()
+    var q = int_to_ptr<i64>(8)
+    q = p
+    let k = NamedAgain { at: p }
+    q.store(5)
+    k
+}
+
+@exclusive
+struct Chosen { at: ptr<i64> }
+fn chosen(which: bool) -> Chosen needs Alloc {
+    let p = room()
+    let q = if which { p } else { p }
+    let k = Chosen { at: p }
+    q.store(5)
+    k
+}
+
+@exclusive
+struct Paired { at: ptr<i64> }
+fn paired() -> Paired needs Alloc {
+    let p = room()
+    let t = (p, 1)
+    let k = Paired { at: p }
+    t.0.store(5)
+    k
+}
+
+@exclusive
+struct LeftWith { at: ptr<i64> }
+fn left_with() -> LeftWith needs Alloc {
+    let p = room()
+    let q = loop { break p }
+    let k = LeftWith { at: p }
+    q.store(5)
+    k
+}
+
+@exclusive
+struct Counted { at: ptr<i64> }
+fn counted() -> Counted needs Alloc {
+    let p = room()
+    let n = p.address()
+    let k = Counted { at: p }
+    int_to_ptr<i64>(n).store(5)
+    k
+}
+
+@exclusive
+struct Later { at: ptr<i64> }
+fn later() -> Later needs Alloc {
+    let p = room()
+    defer p.store(5)
+    Later { at: p }
+}
+
+@exclusive
+struct Beside { at: ptr<i64> }
+fn beside() -> Beside needs Alloc {
+    let k = Beside { at: room() }
+    k.at.store(5)
+    k
+}
+
+@exclusive
+struct InAClosure { at: ptr<i64> }
+fn in_a_closure() -> InAClosure needs Alloc {
+    let k = InAClosure { at: room() }
+    let f = |v: i64| k.at.store(v)
+    f(5)
+    k
+}
+
+@exclusive
+struct Traded { at: ptr<i64> }
+fn traded(mut k: Traded) needs Alloc {
+    var p = room()
+    swap(mut k.at, mut p)
+}
+fn use_traded() needs Alloc {
+    var k = Traded { at: room() }
+    traded(mut k)
+}
+
+@exclusive
+struct Same { at: ptr<i64> }
+struct TwoOfSame { a: Same, b: Same }
+fn same(mut t: TwoOfSame) { t.a.at = t.b.at }
+fn use_same() needs Alloc {
+    var two = TwoOfSame { a: Same { at: room() }, b: Same { at: room() } }
+    same(mut two)
+}
+
+@exclusive
+struct Copied { at: ptr<i64> }
+fn copied(k: Copied) needs Alloc {
+    let two = Alloc.alloc(8, 8).cast<Copied>()
+    two.copy_from(addr_of(k), 1)
+}
+fn use_copied() needs Alloc {
+    var k = Copied { at: room() }
+    copied(k)
+}
+
+@exclusive
+struct GivenBack { at: ptr<i64> }
+fn itself(p: ptr<i64>) -> ptr<i64> { p }
+fn given_back() -> GivenBack needs Alloc {
+    let p = room()
+    let k = GivenBack { at: itself(p) }
+    p.store(5)
+    k
+}
+
+@exclusive
+struct Placed { at: ptr<i64> }
+impl Placed {
+    fn seen(self) -> [i64] { slice_from_raw(self.at, 1) }
+    fn set(mut self, v: i64) { self.at.store(v) }
+}
+fn placed() -> i64 needs Alloc {
+    var k = Placed { at: room() }
+    let p = addr_of_mut(mut k)
+    let s = k.seen()
+    p.place().set(5)
+    s[0]
+}
+
+@exclusive
+struct Fixed { at: ptr<i64> }
+fn fixed() -> (Fixed, Fixed) { (Fixed { at: int_to_ptr<i64>(4096) }, Fixed { at: int_to_ptr<i64>(4096) }) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    use_by_break()
+    use_by_length()
+    use_by_bits()
+    use_by_offset()
+    use_by_name()
+    use_by_view()
+    _ = added()
+    _ = named_again()
+    _ = chosen(true)
+    _ = paired()
+    _ = left_with()
+    _ = counted()
+    _ = later()
+    _ = beside()
+    _ = in_a_closure()
+    use_traded()
+    use_same()
+    use_copied()
+    by_another(ByAnother { at: room() })
+    _ = given_back()
+    _ = placed()
+    _ = fixed()
+    Out.println("done")
+}

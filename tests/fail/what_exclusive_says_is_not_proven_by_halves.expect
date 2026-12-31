@@ -1,0 +1,332 @@
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.memset` needs `agreed()`, which is not proven
+ --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:7:8
+  |
+7 |     fn memset(at: ptr<u8>, byte: i32, count: usize) -> ptr<u8>
+  |        ^^^^^^
+  = `agreed(...)` says that the declaration is true, which nobody can check: of a function of C all that the header of its library says, the types, who frees what, what C keeps and what a result points into; of an `asm` function what its instructions do
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Copied` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:13:8
+    |
+ 13 | struct Copied { at: ptr<i64> }
+    |        ^^^^^^
+...
+ 18 |         two.store(value)
+    |         ---------------- `put` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Copied`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Copied.put` needs `inside(two, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:18:9
+   |
+18 |         two.store(value)
+   |         ^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `put` changes what the `ptr` of `Copied` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:18:9
+   |
+18 |         two.store(value)
+   |         ^^^^^^^^^^^^^^^^
+   = whoever calls `put` takes the `Copied` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Deep` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:25:8
+    |
+ 25 | struct Deep { at: ptr<Middle> }
+    |        ^^^^
+ 26 | impl Deep {
+ 27 |     fn put(self, value: i64) { self.at.peek().inner.at.store(value) }
+    |                                ------------------------------------ `put` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Deep`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Deep.put` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:27:32
+   |
+27 |     fn put(self, value: i64) { self.at.peek().inner.at.store(value) }
+   |                                ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Deep.put` needs `inside(ptr_peek(self.at).inner.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:27:32
+   |
+27 |     fn put(self, value: i64) { self.at.peek().inner.at.store(value) }
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `put` changes what the `ptr` of `Deep` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:27:32
+   |
+27 |     fn put(self, value: i64) { self.at.peek().inner.at.store(value) }
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = whoever calls `put` takes the `Deep` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Numbered` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:31:8
+   |
+31 | struct Numbered { at: ptr<i64> }
+   |        ^^^^^^^^
+...
+34 |         let n = self.at.address() + 0
+   |                 ------- `put` hands the `ptr` on, and what is done with it there is not followed
+35 |         int_to_ptr<i64>(n).store(value)
+   |         ------------------------------- `put` writes through a `ptr` that nobody can follow, and it may be the one of a `Numbered`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Numbered.put` needs `inside(int_to_ptr(n), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:35:9
+   |
+35 |         int_to_ptr<i64>(n).store(value)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Given` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:40:8
+    |
+ 40 | struct Given { at: ptr<i64> }
+    |        ^^^^^
+ 41 | impl Given {
+ 42 |     fn put(self, f: fn(ptr<i64>)) { f(self.at) }
+    |                                       ------- `put` hands the `ptr` on, and what is done with it there is not followed
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Given`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Closed` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:47:8
+   |
+47 | struct Closed { at: ptr<i64> }
+   |        ^^^^^^
+...
+51 |         Later { run: move |value| at.store(value) }
+   |                           ----------------------- `later` changes what the `ptr` leads to without `mut`
+   |                           |
+   |                           `later` hands the `ptr` on, and what is done with it there is not followed
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Closed.later` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:51:35
+   |
+51 |         Later { run: move |value| at.store(value) }
+   |                                   ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `later` changes what the `ptr` of `Closed` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:51:35
+   |
+51 |         Later { run: move |value| at.store(value) }
+   |                                   ^^^^^^^^^^^^^^^
+   = whoever calls `later` takes the `Closed` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Three.write` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:57:56
+   |
+57 | impl Writes for Three { fn write(self, at: ptr<i64>) { at.store(self.n) } }
+   |                                                        ^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Traited` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:59:8
+   |
+59 | struct Traited { at: ptr<i64> }
+   |        ^^^^^^^
+60 | impl Traited {
+61 |     fn put<W: Writes>(self, w: W) { w.write(self.at) }
+   |                                             ------- `put` hands the `ptr` on, and what is done with it there is not followed
+62 |     fn put_any(self, w: any Writes) { w.write(self.at) }
+   |                                               ------- `put_any` hands the `ptr` on, and what is done with it there is not followed
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Counted` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:66:8
+    |
+ 66 | struct Counted { at: ptr<i64> }
+    |        ^^^^^^^
+ 67 | impl Counted {
+ 68 |     fn count(self) { atomic_store(self.at, 1) }
+    |                      ------------------------ `count` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Counted`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Counted.count` needs `ready(self.at, 1) && inside(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:68:22
+   |
+68 |     fn count(self) { atomic_store(self.at, 1) }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `count` changes what the `ptr` of `Counted` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:68:22
+   |
+68 |     fn count(self) { atomic_store(self.at, 1) }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^
+   = whoever calls `count` takes the `Counted` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Cleared` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:72:8
+    |
+ 72 | struct Cleared { at: ptr<i64> }
+    |        ^^^^^^^
+ 73 | impl Cleared {
+ 74 |     fn put(self) needs Foreign { _ = memset(self.at.cast<u8>(), 0, 8) }
+    |                                             ------------------ `put` hands the `ptr` on, and what is done with it there is not followed
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Cleared`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Open` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:78:12
+    |
+ 78 | pub struct Open { pub at: ptr<i64> }
+    |            ^^^^
+ 79 | fn put_open(c: Open) { c.at.store(1) }
+    |                        ------------- `put_open` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Open`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.put_open` needs `inside(c.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:79:24
+   |
+79 | fn put_open(c: Open) { c.at.store(1) }
+   |                        ^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `put_open` changes what the `ptr` of `Open` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:79:24
+   |
+79 | fn put_open(c: Open) { c.at.store(1) }
+   |                        ^^^^^^^^^^^^^
+   = whoever calls `put_open` takes the `Open` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Slot.put` needs `inside(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:83:32
+   |
+83 |     fn put(self, value: i64) { self.at.store(value) }
+   |                                ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Holding` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:86:8
+    |
+ 86 | struct Holding { at: ptr<Slot> }
+    |        ^^^^^^^
+ 87 | impl Holding {
+ 88 |     fn put(self) { self.at.peek().put(1) }
+    |                    -------------- `put` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Holding`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Holding.put` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:88:20
+   |
+88 |     fn put(self) { self.at.peek().put(1) }
+   |                    ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Cell` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:92:8
+    |
+ 92 | struct Cell { at: ptr<i64> }
+    |        ^^^^
+...
+ 95 |     fn put(self, value: i64) { self.at.store(value) }
+    |                                -------------------- `put` changes what the `ptr` leads to without `mut`
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Cell`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Cell.get` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:94:27
+   |
+94 |     fn get(self) -> i64 { self.at.load() }
+   |                           ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Cell.put` needs `inside(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:95:32
+   |
+95 |     fn put(self, value: i64) { self.at.store(value) }
+   |                                ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `put` changes what the `ptr` of `Cell` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:95:32
+   |
+95 |     fn put(self, value: i64) { self.at.store(value) }
+   |                                ^^^^^^^^^^^^^^^^^^^^
+   = whoever calls `put` takes the `Cell` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.Twice` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:100:8
+    |
+100 | struct Twice { at: ptr<i64> }
+    |        ^^^^^
+...
+103 |     (Twice { at }, Second { at })
+    |              -- `twice` makes a `Twice` of a `ptr` that something else may know
+...
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ----------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Twice`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.main` needs `inside(at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:113:40
+    |
+113 |     Given { at: room<i64>() }.put(|at| at.store(1))
+    |                                        ^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.main` needs `inside(both.1.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:123:5
+    |
+123 |     both.1.at.store(1)
+    |     ^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.main` needs `ready(c.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:128:19
+    |
+128 |     Out.println("{c.at.load()} {cell.get()} {both.0.at.load()}")
+    |                   ^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_not_proven_by_halves.main` needs `ready(both.0.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_is_not_proven_by_halves.dream:128:46
+    |
+128 |     Out.println("{c.at.load()} {cell.get()} {both.0.at.load()}")
+    |                                              ^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+29 errors, 6 warnings; `dream explain E0714` tells more

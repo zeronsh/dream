@@ -1,0 +1,83 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{align_of, int_to_ptr, size_of}
+
+fn room<T>() -> ptr<T> needs Alloc { Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>() }
+fn over<T: Owned>(at: ptr<T>, move value: T) { at.store(move value) }
+
+@exclusive
+struct Right<T: Owned> { at: ptr<T> }
+impl<T: Owned> Right<T> {
+    fn new(move value: T) -> Right<T> needs Alloc {
+        let at = room<T>()
+        at.store(move value)
+        Right { at }
+    }
+    fn get(self) -> view T { self.at.peek() }
+    fn put(mut self, move value: T) { over(self.at, move value) }
+    fn change(mut self) -> mut T { self.at.place() }
+}
+
+@exclusive
+struct Filled<T: Owned> { at: ptr<T> }
+impl<T: Owned> Filled<T> {
+    fn new(move value: T) -> Filled<T> needs Alloc {
+        let at = room<T>()
+        at.store(move value)
+        Filled { at }
+    }
+    fn put(self, move value: T) { over(self.at, move value) }
+}
+
+@exclusive
+struct Twice<T: Owned> { at: ptr<T> }
+impl<T: Owned> Twice<T> {
+    fn two(move value: T) -> (Twice<T>, Twice<T>) needs Alloc {
+        let at = room<T>()
+        at.store(move value)
+        (Twice { at }, Twice { at })
+    }
+}
+
+@exclusive
+struct Shown<T: Owned> { at: ptr<T> }
+impl<T: Owned> Shown<T> {
+    fn new(move value: T) -> Shown<T> needs Alloc {
+        let at = room<T>()
+        at.store(move value)
+        Shown { at }
+    }
+    pub fn place(self) -> ptr<T> { self.at }
+}
+
+@exclusive
+struct Number { at: ptr<i64> }
+impl Number {
+    fn new(value: i64) -> Number needs Alloc {
+        let at = room<i64>()
+        at.store(value)
+        Number { at }
+    }
+    fn change(self) -> mut i64 { self.at.place() }
+}
+
+@exclusive
+struct Counted { at: ptr<i64> }
+fn where_it_lies(c: Counted) -> usize { c.at.address() }
+fn count(c: Counted) { int_to_ptr<i64>(where_it_lies(c)).store(1) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var r = Right.new("a".to_string())
+    r.put("b".to_string())
+    r.change().push('c')
+    let f = Filled.new(1)
+    f.put(2)
+    let t = Twice.two(3)
+    let s = Shown.new(4)
+    let n = Number.new(5)
+    n.change() += 1
+    let c = Counted { at: room<i64>() }
+    count(c)
+    Out.println("{r.get()} {t.1.at.load()} {s.place().load()}")
+}

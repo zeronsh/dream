@@ -1112,7 +1112,7 @@ impl<'a> Checker<'a> {
         let (name, whole) = (self.p.defs[h].name, self.root_text(l.0));
         let part = if self.b.locals[l].ty.as_adt().is_some_and(|x| x.0 == h) { String::new() } else { format!(": give the call only what it needs of `{whole}`, such as the text that it reads") };
         d.note(format!("a `{name}` is known by its `ptr`, so what is called here with `{whole}` may put memory into it without `mut`{part}"))
-            .note(format!("where a `{name}` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `{name}`. This is taken on trust and recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `{name}` may lead to one place"))
+            .note(format!("where a `{name}` changes only through `mut`, as a `Vec` does, its module can say so: `@exclusive` above `{name}`. The compiler looks whether the module keeps to it, and what it cannot see there is recorded as an assumption: never write it where a method with a plain `self` changes what the `ptr` leads to, or where two `{name}` may lead to one place"))
     }
     fn say_from(&mut self, d: Diag, into: u32, source: u32) -> Diag {
         let what = self.holder_name(into);

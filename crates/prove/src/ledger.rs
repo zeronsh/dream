@@ -1,5 +1,6 @@
 use crate::Assumption;
 use dream_base::{Diag, FxHashSet, Symbol};
+use dream_sema::only_through_mut;
 use dream_thir::Program;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -58,6 +59,11 @@ impl Ledger {
             if !new.is_empty() && !accept {
                 let instead = left.first().map_or(String::new(), |x| format!(", where `{x}` is recorded"));
                 diags.extend(new.iter().map(|a| {
+                    if a.what.as_str() == only_through_mut::PROMISE {
+                        let d = unproven(a, "E0714", format!("`{site}` needs `{}`, which is not proven{instead}", a.what));
+                        let d = only_through_mut::breaches(p, a.owner).iter().take(2).fold(d, |d, b| d.label(b.at, only_through_mut::said(p, a.owner, b)));
+                        return d.note("`@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption");
+                    }
                     if a.raw {
                         let state = if a.what.as_str().contains("keeps `parts(") { "with `requires` of a function, as a value cannot keep parts of a word" } else { "with `requires` or in the `invariant` of a type" };
                         return unproven(a, "E0714", format!("`{site}` needs `{}`, which is not proven{instead}", a.what)).note(format!("state it {state}, or run with `--accept-assume` to record it in `dream.assume` as an assumption"));

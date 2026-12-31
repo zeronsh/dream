@@ -164,6 +164,58 @@ fn programs_of_one_folder_keep_the_assumptions_of_each_other() {
     assert_eq!(recorded(), "");
 }
 
+#[test]
+fn a_type_that_changes_only_through_mut_needs_no_line_where_its_modules_show_it() {
+    let dir = folder("exclusive");
+    let cell = "@trusted\n\n@exclusive\npub struct Cell { pub at: ptr<i64> }\n\npub fn cell(value: i64) -> Cell\n    needs Alloc\n{\n    let at = Alloc.alloc(8, 8).cast<i64>()\n    at.store(value)\n    Cell { at }\n}\n\nimpl Cell {\n    pub fn get(self) -> i64 { self.at.load() }\n    pub fn put(self, value: i64) { self.at.store(value) }\n}\n".to_string();
+    let main = "use cell.cell\nuse std.alloc.Heap\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var c = cell(1)\n    c.put(2)\n    Out.println(\"{c.get()}\")\n}\n";
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let recorded = || std::fs::read_to_string(dir.join("dream.assume")).unwrap_or_default();
+    let said = |args: &[&str]| {
+        let done = dream(&dir, args);
+        (done.status.success(), String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into_owned())
+    };
+    const LINE: &str = "cell.Cell: it changes only through mut\n";
+    write("cell.dream", &cell);
+    write("main.dream", main);
+    let (ok, text) = said(&["check", "main.dream"]);
+    assert!(!ok && text.contains("`put` changes what the `ptr` leads to without `mut`"), "{text}");
+    let (ok, text) = said(&["run", "--accept-assume", "main.dream"]);
+    assert!(ok && text.contains("warning[W0530]") && recorded().starts_with(LINE), "{text}{}", recorded());
+    let right = cell.replace("fn put(self", "fn put(mut self");
+    write("cell.dream", &right);
+    let (ok, text) = said(&["check", "main.dream"]);
+    assert!(ok && !text.contains("W0530"), "{text}");
+    let (ok, text) = said(&["run", "main.dream"]);
+    assert!(ok && text == "2\n" && recorded().starts_with(LINE), "{text}{}", recorded());
+    let without = recorded().replace(LINE, "");
+    write("dream.assume", &without);
+    let (ok, text) = said(&["run", "main.dream"]);
+    assert!(ok && text == "2\n" && recorded() == without, "{text}{}", recorded());
+    write("far.dream", "@trusted\n\nuse cell.Cell\n\npub fn over(c: Cell, value: i64) { c.at.store(value) }\n");
+    write("other.dream", &main.replace("use std", "use far.over\nuse std").replace("c.put(2)", "over(c, 2)"));
+    let (ok, text) = said(&["check", "other.dream"]);
+    assert!(!ok && text.contains("`over` changes what the `ptr` leads to without `mut`") && text.contains("cell.Cell` needs `it changes only through mut`"), "{text}");
+    let (ok, text) = said(&["run", "--accept-assume", "other.dream"]);
+    assert!(ok && recorded().starts_with(LINE), "{text}{}", recorded());
+    let (ok, text) = said(&["run", "main.dream"]);
+    assert!(ok && text == "2\n" && recorded().starts_with(LINE), "{text}{}", recorded());
+    assert!(said(&["run", "other.dream"]).0);
+}
+
+#[test]
+fn a_function_for_every_type_breaks_a_promise_only_where_it_is_given_the_type() {
+    let dir = folder("exclusive_for_all");
+    std::fs::write(dir.join("kept.dream"), "@trusted\n\nuse std.intrinsics.{addr_of, int_to_ptr}\n\n@exclusive\npub struct Kept { at: ptr<i64> }\n\npub fn kept() -> Kept\n    needs Alloc\n{\n    let at = Alloc.alloc(8, 8).cast<i64>()\n    at.store(1)\n    Kept { at }\n}\n\nimpl Kept {\n    pub fn get(self) -> i64 { self.at.load() }\n}\n\npub fn poke<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }\n\npub trait Has { type Inner }\n\npub fn poke_inside<M: Has>(m: M, x: M.Inner) { int_to_ptr<i64>(addr_of(x).cast<usize>().load()).store(5) }\n\npub fn number_of<T>(x: T) -> usize { addr_of(x).address() }\n\npub struct Wrap<T> { of: ptr<T>?, n: i64 }\n\npub fn grow<T>(x: T, n: i64) {\n    if n == 0 { _ = addr_of(x).cast<u8>().load() }\n    if n > 0 { grow(Wrap<T> { of: None, n }, n - 1) }\n}\n\npub fn double<T: Copy>(x: T, n: i64) {\n    if n == 0 { _ = addr_of(x).cast<u8>().load() }\n    if n > 0 { double((x, x), n - 1) }\n}\n").unwrap();
+    let main = "use kept.{Has, Kept, double, grow, kept, number_of, poke, poke_inside}\nuse std.alloc.Heap\n\nstruct Mark {}\nimpl Has for Mark { type Inner = Kept }\nstruct Plain {}\nimpl Has for Plain { type Inner = usize }\n\nfn again<T>(t: T) { poke(t) }\nfn again_inside<M: Has>(m: M, x: M.Inner) { poke(x) }\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let k = kept()\n    if k.get() == 7 { again(9usize) }\n    Out.println(\"{k.get()}\")\n}\n";
+    for (given, breaks) in [("again(9usize)", false), ("again(k)", true), ("again((1, k.get()))", false), ("poke_inside(Mark {}, k)", true), ("poke_inside(Plain {}, 9usize)", false), ("again_inside(Mark {}, k)", true), ("again_inside(Plain {}, 9usize)", false), ("_ = number_of(k)", true), ("_ = number_of(9usize)", false), ("grow(9usize, 0)", true), ("double(9usize, 0)", true)] {
+        std::fs::write(dir.join("main.dream"), main.replace("again(9usize)", given)).unwrap();
+        let done = dream(&dir, &["check", "main.dream"]);
+        let text = String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into_owned();
+        assert_eq!(text.contains("it changes only through mut"), breaks, "{given}: {text}");
+    }
+}
+
 struct Random(u64);
 impl Random {
     fn below(&mut self, n: usize) -> usize {

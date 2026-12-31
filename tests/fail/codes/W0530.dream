@@ -1,0 +1,29 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{align_of, size_of}
+
+@exclusive
+@lends(get)
+struct Cell<T: Owned> { at: ptr<T> }
+
+fn cell<T: Owned>(move value: T) -> Cell<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Cell { at }
+}
+
+impl<T: Owned> Cell<T> {
+    fn get(self) -> view T { self.at.peek() }
+    fn put(self, move value: T) { self.at.store(move value) }
+    fn set(mut self, move value: T) { self.at.store(move value) }
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var c = cell(1)
+    c.put(2)
+    c.set(c.get() + 1)
+    Out.println("{c.get()}")
+}

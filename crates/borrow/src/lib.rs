@@ -62,6 +62,7 @@ use dream_base::{BitSet, Diag, Span, Symbol};
 use dream_base::par::par_map_heavy_first;
 use dream_base::progress::{Work, counted};
 use dream_thir::reads::{Read, Reads, separately};
+use dream_sema::only_through_mut;
 use dream_thir::*;
 use flow::Flows;
 use in_cells::InCells;
@@ -97,6 +98,12 @@ pub struct Checked {
     noticed: Noticed,
 }
 
+fn exclusive_changed(p: &Program, by: DefId, d: DefId, at: Span) -> Diag {
+    let (by, name) = (p.defs[by].name, p.defs[d].name);
+    Diag::warning("W0530", at, format!("`{by}` changes what the `ptr` of `{name}` leads to without `mut`, and `@exclusive` says that nobody does"))
+        .note(format!("whoever calls `{by}` takes the `{name}` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out"))
+}
+
 thread_local! {
     static SHARED: RefCell<(u64, Shared)> = RefCell::default();
 }
@@ -116,6 +123,9 @@ impl<'p> Borrow<'p> {
             let Outcome { mut diags, moves, .. } = out;
             if !diags.iter().any(Diag::is_error) {
                 diags.extend(raw_views::used_too_late(self.program, self.flows.bodies, def, body));
+                if self.program.trusts() {
+                    diags.extend(only_through_mut::changed_by_a_reader(self.program, def, body).into_iter().map(|(d, at)| exclusive_changed(self.program, def, d, at)));
+                }
             }
             if !body.copies.is_empty() && !diags.iter().any(Diag::is_error) {
                 copied::warn_of_copies(self.program, &self.flows, &mut shared.props, def, body, &mut diags);

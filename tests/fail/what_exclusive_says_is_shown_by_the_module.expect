@@ -1,0 +1,209 @@
+warning[W0522]: `over` does not need `T: Owned`
+ --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:6:12
+  |
+6 | fn over<T: Owned>(at: ptr<T>, move value: T) { at.store(move value) }
+  |            ^^^^^
+  = without it `T` may also be a type that borrows, and callers need not copy
+  = try: fn over<T>(at: ptr<T>, move value: T) { at.store(move value) }
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.over` needs `inside(at, 1)`, which is not proven
+ --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:6:48
+  |
+6 | fn over<T: Owned>(at: ptr<T>, move value: T) { at.store(move value) }
+  |                                                ^^^^^^^^^^^^^^^^^^^^
+  = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Right` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:9:8
+   |
+ 9 | struct Right<T: Owned> { at: ptr<T> }
+   |        ^^^^^
+...
+81 |     count(c)
+   |     -------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Right`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Right<T>.new` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:13:9
+   |
+13 |         at.store(move value)
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Right<T>.get` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:16:30
+   |
+16 |     fn get(self) -> view T { self.at.peek() }
+   |                              ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Right<T>.change` needs `alone(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:18:36
+   |
+18 |     fn change(mut self) -> mut T { self.at.place() }
+   |                                    ^^^^^^^^^^^^^^^
+   = `alone(...)` says that nobody else reads or writes the places while they are lent
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Right<T>.change` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:18:36
+   |
+18 |     fn change(mut self) -> mut T { self.at.place() }
+   |                                    ^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Filled` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:22:8
+   |
+22 | struct Filled<T: Owned> { at: ptr<T> }
+   |        ^^^^^^
+...
+29 |     fn put(self, move value: T) { over(self.at, move value) }
+   |                                        ------- `put` changes what the `ptr` leads to without `mut`
+...
+81 |     count(c)
+   |     -------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Filled`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Filled<T>.new` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:26:9
+   |
+26 |         at.store(move value)
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Twice` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:33:8
+   |
+33 | struct Twice<T: Owned> { at: ptr<T> }
+   |        ^^^^^
+...
+38 |         (Twice { at }, Twice { at })
+   |                  -- `two` makes a `Twice` of a `ptr` that something else may know
+...
+81 |     count(c)
+   |     -------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Twice`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Twice<T>.two` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:37:9
+   |
+37 |         at.store(move value)
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Shown` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:43:8
+   |
+43 | struct Shown<T: Owned> { at: ptr<T> }
+   |        ^^^^^
+...
+50 |     pub fn place(self) -> ptr<T> { self.at }
+   |                                  ----------- `place` hands the `ptr` on, and what is done with it there is not followed
+...
+81 |     count(c)
+   |     -------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Shown`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Shown<T>.new` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:47:9
+   |
+47 |         at.store(move value)
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Number` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:54:8
+   |
+54 | struct Number { at: ptr<i64> }
+   |        ^^^^^^
+...
+61 |     fn change(self) -> mut i64 { self.at.place() }
+   |                                  --------------- `change` changes what the `ptr` leads to without `mut`
+...
+81 |     count(c)
+   |     -------- `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Number`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Number.new` needs `inside(at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:58:9
+   |
+58 |         at.store(value)
+   |         ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Number.change` needs `alone(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:61:34
+   |
+61 |     fn change(self) -> mut i64 { self.at.place() }
+   |                                  ^^^^^^^^^^^^^^^
+   = `alone(...)` says that nobody else reads or writes the places while they are lent
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Number.change` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:61:34
+   |
+61 |     fn change(self) -> mut i64 { self.at.place() }
+   |                                  ^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+warning[W0530]: `change` changes what the `ptr` of `Number` leads to without `mut`, and `@exclusive` says that nobody does
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:61:34
+   |
+61 |     fn change(self) -> mut i64 { self.at.place() }
+   |                                  ^^^^^^^^^^^^^^^
+   = whoever calls `change` takes the `Number` for unchanged, so memory that goes into it here may end before it, and nothing says so: write `mut` at the parameter, or leave `@exclusive` out
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.Counted` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:65:8
+   |
+65 | struct Counted { at: ptr<i64> }
+   |        ^^^^^^^
+66 | fn where_it_lies(c: Counted) -> usize { c.at.address() }
+   |                                         ---- `where_it_lies` hands the `ptr` on, and what is done with it there is not followed
+67 | fn count(c: Counted) { int_to_ptr<i64>(where_it_lies(c)).store(1) }
+   |                        ------------------------------------------ `count` writes through a `ptr` that nobody can follow, and it may be the one of a `Counted`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.count` needs `aligned(where_it_lies(c))`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:67:24
+   |
+67 | fn count(c: Counted) { int_to_ptr<i64>(where_it_lies(c)).store(1) }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.count` needs `inside(int_to_ptr(where_it_lies(c)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:67:24
+   |
+67 | fn count(c: Counted) { int_to_ptr<i64>(where_it_lies(c)).store(1) }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.main` needs `ready(t.1.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:82:29
+   |
+82 |     Out.println("{r.get()} {t.1.at.load()} {s.place().load()}")
+   |                             ^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_is_shown_by_the_module.main` needs `ready(s.place(), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_is_shown_by_the_module.dream:82:45
+   |
+82 |     Out.println("{r.get()} {t.1.at.load()} {s.place().load()}")
+   |                                             ^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+21 errors, 2 warnings; `dream explain E0714` tells more

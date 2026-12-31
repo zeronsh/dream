@@ -1,0 +1,463 @@
+error[E0714]: `what_exclusive_says_follows_every_way.ByBreak` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:9:8
+   |
+ 9 | struct ByBreak { at: ptr<i64> }
+   |        ^^^^^^^
+...
+12 |         let n = loop { break self.at.address() }
+   |                              ------- `by_break` hands the `ptr` on, and what is done with it there is not followed
+13 |         int_to_ptr<i64>(n).store(5)
+   |         --------------------------- `by_break` writes through a `ptr` that nobody can follow, and it may be the one of a `ByBreak`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByBreak.by_break` needs `inside(int_to_ptr(n), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:13:9
+   |
+13 |         int_to_ptr<i64>(n).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByLength` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:19:8
+   |
+19 | struct ByLength { at: ptr<i64> }
+   |        ^^^^^^^^
+...
+22 |         let s = slice_from_raw(int_to_ptr<u8>(1), self.at.address())
+   |                                                   ------- `by_length` hands the `ptr` on, and what is done with it there is not followed
+23 |         int_to_ptr<i64>(s.len).store(5)
+   |         ------------------------------- `by_length` writes through a `ptr` that nobody can follow, and it may be the one of a `ByLength`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByLength.by_length` needs `ready(int_to_ptr(1), ptr_to_int(self.at))`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:22:17
+   |
+22 |         let s = slice_from_raw(int_to_ptr<u8>(1), self.at.address())
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByLength.by_length` needs `aligned(s.len)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:23:9
+   |
+23 |         int_to_ptr<i64>(s.len).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByLength.by_length` needs `inside(int_to_ptr(s.len), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:23:9
+   |
+23 |         int_to_ptr<i64>(s.len).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByBits` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:29:8
+   |
+29 | struct ByBits { at: ptr<i64> }
+   |        ^^^^^^
+...
+33 |         let n = self.at.address()
+   |                 ------- `by_bits` hands the `ptr` on, and what is done with it there is not followed
+34 |         for i in 0..64 { if n >> i & 1 != 0 { m |= 1 << i } }
+35 |         int_to_ptr<i64>(m).store(5)
+   |         --------------------------- `by_bits` writes through a `ptr` that nobody can follow, and it may be the one of a `ByBits`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByBits.by_bits` needs `aligned(m)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:35:9
+   |
+35 |         int_to_ptr<i64>(m).store(5)
+   |         ^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByBits.by_bits` needs `inside(int_to_ptr(m), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:35:9
+   |
+35 |         int_to_ptr<i64>(m).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByOffset` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:41:8
+   |
+41 | struct ByOffset { at: ptr<i64> }
+   |        ^^^^^^^^
+...
+44 |         let far = (self.at.address() - 8) / 8
+   |                    ------- `by_offset` hands the `ptr` on, and what is done with it there is not followed
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByOffset.by_offset` needs `within(int_to_ptr(8), far)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:45:9
+   |
+45 |         int_to_ptr<i64>(8).add(far).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `within(...)` says that the places of the pointer up to there belong to one object that is alive
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByOffset.by_offset` needs `inside(ptr_add(int_to_ptr(8), far), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:45:9
+   |
+45 |         int_to_ptr<i64>(8).add(far).store(5)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByName` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:51:8
+   |
+51 | struct ByName { at: ptr<i64> }
+   |        ^^^^^^
+...
+56 |           r = self.at }
+   |               ------- `by_name` hands the `ptr` on, and what is done with it there is not followed
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByName.by_name` needs `inside(q, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:57:9
+   |
+57 |         q.store(5)
+   |         ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByView` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:63:8
+   |
+63 | struct ByView { at: ptr<i64> }
+   |        ^^^^^^
+64 | impl ByView {
+65 |     fn by_view(self) { slice_ptr(slice_from_raw(self.at, 1)).store(5) }
+   |                        ---------------------------------------------- `by_view` writes through a `ptr` that nobody can follow, and it may be the one of a `ByView`
+66 | }
+67 | fn use_by_view() needs Alloc { ByView { at: room() }.by_view() }
+   |                                ------------------------------- `use_by_view` writes through a `ptr` that nobody can follow, and it may be the one of a `ByView`
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByView.by_view` needs `inside(slice_ptr(slice_from_raw(self.at, 1)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:65:24
+   |
+65 |     fn by_view(self) { slice_ptr(slice_from_raw(self.at, 1)).store(5) }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByView.by_view` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:65:34
+   |
+65 |     fn by_view(self) { slice_ptr(slice_from_raw(self.at, 1)).store(5) }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.over` needs `inside(slice_ptr(s), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:69:21
+   |
+69 | fn over(s: [i64]) { slice_ptr(s).store(5) }
+   |                     ^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.ByAnother` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:72:8
+    |
+ 72 | struct ByAnother { at: ptr<i64> }
+    |        ^^^^^^^^^
+ 73 | fn by_another(k: ByAnother) { over_again(slice_from_raw(k.at, 1)) }
+    |                               ----------------------------------- `by_another` writes through a `ptr` that nobody can follow, and it may be the one of a `ByAnother`
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `ByAnother`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.by_another` needs `ready(k.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:73:42
+   |
+73 | fn by_another(k: ByAnother) { over_again(slice_from_raw(k.at, 1)) }
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Added` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:76:8
+    |
+ 76 | struct Added { at: ptr<i64> }
+    |        ^^^^^
+...
+ 80 |     let k = Added { at: p }
+    |                         - `added` makes a `Added` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Added`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.added` needs `inside(q, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:81:5
+   |
+81 |     q.store(5)
+   |     ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.NamedAgain` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:86:8
+    |
+ 86 | struct NamedAgain { at: ptr<i64> }
+    |        ^^^^^^^^^^
+...
+ 91 |     let k = NamedAgain { at: p }
+    |                              - `named_again` makes a `NamedAgain` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `NamedAgain`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.named_again` needs `inside(q, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_follows_every_way.dream:92:5
+   |
+92 |     q.store(5)
+   |     ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Chosen` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:97:8
+    |
+ 97 | struct Chosen { at: ptr<i64> }
+    |        ^^^^^^
+...
+101 |     let k = Chosen { at: p }
+    |                          - `chosen` makes a `Chosen` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Chosen`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.chosen` needs `inside(q, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:102:5
+    |
+102 |     q.store(5)
+    |     ^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Paired` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:107:8
+    |
+107 | struct Paired { at: ptr<i64> }
+    |        ^^^^^^
+...
+111 |     let k = Paired { at: p }
+    |                          - `paired` makes a `Paired` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Paired`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.paired` needs `inside(t.0, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:112:5
+    |
+112 |     t.0.store(5)
+    |     ^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.LeftWith` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:117:8
+    |
+117 | struct LeftWith { at: ptr<i64> }
+    |        ^^^^^^^^
+...
+121 |     let k = LeftWith { at: p }
+    |                            - `left_with` makes a `LeftWith` of a `ptr` that something else may know
+122 |     q.store(5)
+    |     ---------- `left_with` writes through a `ptr` that nobody can follow, and it may be the one of a `LeftWith`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.left_with` needs `inside(q, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:122:5
+    |
+122 |     q.store(5)
+    |     ^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Counted` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:127:8
+    |
+127 | struct Counted { at: ptr<i64> }
+    |        ^^^^^^^
+...
+131 |     let k = Counted { at: p }
+    |                           - `counted` makes a `Counted` of a `ptr` that something else may know
+132 |     int_to_ptr<i64>(n).store(5)
+    |     --------------------------- `counted` writes through a `ptr` that nobody can follow, and it may be the one of a `Counted`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.counted` needs `inside(int_to_ptr(n), 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:132:5
+    |
+132 |     int_to_ptr<i64>(n).store(5)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Later` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:137:8
+    |
+137 | struct Later { at: ptr<i64> }
+    |        ^^^^^
+...
+141 |     Later { at: p }
+    |                 - `later` makes a `Later` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Later`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.later` needs `inside(p, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:140:11
+    |
+140 |     defer p.store(5)
+    |           ^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Beside` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:145:8
+    |
+145 | struct Beside { at: ptr<i64> }
+    |        ^^^^^^
+...
+148 |     k.at.store(5)
+    |     ------------- `beside` changes what the `ptr` leads to beside the `Beside` that holds it
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Beside`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.beside` needs `inside(k.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:148:5
+    |
+148 |     k.at.store(5)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.InAClosure` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:153:8
+    |
+153 | struct InAClosure { at: ptr<i64> }
+    |        ^^^^^^^^^^
+...
+156 |     let f = |v: i64| k.at.store(v)
+    |                      ------------- `in_a_closure` changes what the `ptr` leads to beside the `InAClosure` that holds it
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `InAClosure`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.in_a_closure` needs `inside(k.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:156:22
+    |
+156 |     let f = |v: i64| k.at.store(v)
+    |                      ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Traded` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:162:8
+    |
+162 | struct Traded { at: ptr<i64> }
+    |        ^^^^^^
+...
+165 |     swap(mut k.at, mut p)
+    |              ---- `traded` hands the `ptr` on, and what is done with it there is not followed
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Same` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:173:8
+    |
+173 | struct Same { at: ptr<i64> }
+    |        ^^^^
+174 | struct TwoOfSame { a: Same, b: Same }
+175 | fn same(mut t: TwoOfSame) { t.a.at = t.b.at }
+    |                                      ------ `same` makes a `Same` of a `ptr` that something else may know
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Copied` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:182:8
+    |
+182 | struct Copied { at: ptr<i64> }
+    |        ^^^^^^
+...
+185 |     two.copy_from(addr_of(k), 1)
+    |     ---------------------------- `copied` makes a `Copied` of a `ptr` that something else may know
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.GivenBack` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:193:8
+    |
+193 | struct GivenBack { at: ptr<i64> }
+    |        ^^^^^^^^^
+...
+197 |     let k = GivenBack { at: itself(p) }
+    |                             --------- `given_back` makes a `GivenBack` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `GivenBack`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.given_back` needs `inside(p, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:198:5
+    |
+198 |     p.store(5)
+    |     ^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Placed` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:203:8
+    |
+203 | struct Placed { at: ptr<i64> }
+    |        ^^^^^^
+...
+212 |     p.place().set(5)
+    |     --------- `placed` changes what the `ptr` leads to beside the `Placed` that holds it
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Placed.seen` needs `ready(self.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:205:30
+    |
+205 |     fn seen(self) -> [i64] { slice_from_raw(self.at, 1) }
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Placed.set` needs `inside(self.at, 1)`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:206:32
+    |
+206 |     fn set(mut self, v: i64) { self.at.store(v) }
+    |                                ^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_follows_every_way.Fixed` needs `it changes only through mut`, which is not proven
+   --> tests/fail/what_exclusive_says_follows_every_way.dream:217:8
+    |
+217 | struct Fixed { at: ptr<i64> }
+    |        ^^^^^
+218 | fn fixed() -> (Fixed, Fixed) { (Fixed { at: int_to_ptr<i64>(4096) }, Fixed { at: int_to_ptr<i64>(4096) }) }
+    |                                             --------------------- `fixed` makes a `Fixed` of a `ptr` that something else may know
+...
+240 |     by_another(ByAnother { at: room() })
+    |     ------------------------------------ `main` writes through a `ptr` that nobody can follow, and it may be the one of a `Fixed`
+    = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+47 errors; `dream explain E0714` tells more

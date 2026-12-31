@@ -1,0 +1,298 @@
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Kept` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:8:8
+   |
+ 8 | struct Kept { at: ptr<i64> }
+   |        ^^^^
+...
+14 |     let n = addr_of(t).cast<usize>().load()
+   |             ------------------------------- `poke` looks at the memory of a value as if it had another type, and a `Kept` in it would give its `ptr` away
+...
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ------------------------------------- `poke_by_name` looks at the memory of a value as if it had another type, and a `Kept` in it would give its `ptr` away
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Kept.seen` needs `ready(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:10:28
+   |
+10 |     fn seen(self) -> i64 { self.at.load() }
+   |                            ^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke` needs `aligned(ptr_to_int(addr_of(t)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:14:13
+   |
+14 |     let n = addr_of(t).cast<usize>().load()
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke` needs `ready(ptr_cast(addr_of(t)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:14:13
+   |
+14 |     let n = addr_of(t).cast<usize>().load()
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke` needs `aligned(n)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:15:5
+   |
+15 |     int_to_ptr<i64>(n).store(v)
+   |     ^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke` needs `inside(int_to_ptr(n), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:15:5
+   |
+15 |     int_to_ptr<i64>(n).store(v)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.T.poke_by_name` needs `aligned(ptr_to_int(addr_of(self)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:19:37
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.T.poke_by_name` needs `ready(ptr_cast(addr_of(self)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:19:37
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.T.poke_by_name` needs `inside(ptr_load(ptr_cast(addr_of(self))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:19:37
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_any` needs `aligned(ptr_to_int(addr_of(t)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:23:37
+   |
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_any` needs `ready(ptr_cast(addr_of(t)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:23:37
+   |
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_any` needs `ready(ptr_load(ptr_cast(addr_of(t))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:23:37
+   |
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_any` needs `inside(ptr_load(ptr_load(ptr_cast(addr_of(t)))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:23:37
+   |
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Chained` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:26:8
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ------------------------------------- `poke_by_name` looks at the memory of a value as if it had another type, and a `Chained` in it would give its `ptr` away
+...
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     --------------------------------------- `poke_any` looks at the memory of a value as if it had another type, and a `Chained` in it would give its `ptr` away
+...
+26 | struct Chained { at: ptr<i64> }
+   |        ^^^^^^^
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.lay_down` needs `apart(to, ptr_cast(addr_of(t)), size_of())`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:33:37
+   |
+33 | fn lay_down<T>(to: ptr<u8>, t: T) { to.copy_from(addr_of(t).cast<u8>(), size_of<T>()) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `apart(...)` says that the two parts of memory have no place in common
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.lay_down` needs `inside(to, size_of())`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:33:37
+   |
+33 | fn lay_down<T>(to: ptr<u8>, t: T) { to.copy_from(addr_of(t).cast<u8>(), size_of<T>()) }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Boxed` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:36:8
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ------------------------------------- `poke_by_name` looks at the memory of a value as if it had another type, and a `Boxed` in it would give its `ptr` away
+...
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     --------------------------------------- `poke_any` looks at the memory of a value as if it had another type, and a `Boxed` in it would give its `ptr` away
+...
+36 | struct Boxed { at: ptr<i64> }
+   |        ^^^^^
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Box2<T>.poke_inside` needs `aligned(ptr_load(ptr_cast(addr_of(self.t))))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:39:28
+   |
+39 |     fn poke_inside(self) { int_to_ptr<i64>(addr_of(self.t).cast<usize>().load()).store(5) }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Box2<T>.poke_inside` needs `inside(int_to_ptr(ptr_load(ptr_cast(addr_of(self.t)))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:39:28
+   |
+39 |     fn poke_inside(self) { int_to_ptr<i64>(addr_of(self.t).cast<usize>().load()).store(5) }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Box2<T>.poke_inside` needs `aligned(ptr_to_int(addr_of(self.t)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:39:44
+   |
+39 |     fn poke_inside(self) { int_to_ptr<i64>(addr_of(self.t).cast<usize>().load()).store(5) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Box2<T>.poke_inside` needs `ready(ptr_cast(addr_of(self.t)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:39:44
+   |
+39 |     fn poke_inside(self) { int_to_ptr<i64>(addr_of(self.t).cast<usize>().load()).store(5) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Named2` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:43:8
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ------------------------------------- `poke_by_name` looks at the memory of a value as if it had another type, and a `Named2` in it would give its `ptr` away
+...
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     --------------------------------------- `poke_any` looks at the memory of a value as if it had another type, and a `Named2` in it would give its `ptr` away
+...
+43 | struct Named2 { at: ptr<i64> }
+   |        ^^^^^^
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_later` needs `aligned(ptr_load(ptr_cast(addr_of(t))))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:44:34
+   |
+44 | fn poke_later<T>(t: T, v: i64) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(v) }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_later` needs `inside(int_to_ptr(ptr_load(ptr_cast(addr_of(t)))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:44:34
+   |
+44 | fn poke_later<T>(t: T, v: i64) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(v) }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_later` needs `aligned(ptr_to_int(addr_of(t)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:44:50
+   |
+44 | fn poke_later<T>(t: T, v: i64) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(v) }
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_later` needs `ready(ptr_cast(addr_of(t)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:44:50
+   |
+44 | fn poke_later<T>(t: T, v: i64) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(v) }
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Never` needs `it changes only through mut`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:48:8
+   |
+19 |     fn poke_by_name(self, v: i64) { addr_of(self).cast<ptr<i64>>().load().store(v) }
+   |                                     ------------------------------------- `poke_by_name` looks at the memory of a value as if it had another type, and a `Never` in it would give its `ptr` away
+...
+23 | fn poke_any(t: any Named, v: i64) { addr_of(t).cast<ptr<ptr<i64>>>().load().load().store(v) }
+   |                                     --------------------------------------- `poke_any` looks at the memory of a value as if it had another type, and a `Never` in it would give its `ptr` away
+...
+48 | struct Never { at: ptr<i64> }
+   |        ^^^^^
+   = `@exclusive` needs no word of anybody where each change goes through `mut` and each value gets memory that was just allocated for it alone; where it is true for another reason, run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.Never.set` needs `inside(self.at, 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:50:32
+   |
+50 |     fn set(mut self, v: i64) { self.at.store(v) }
+   |                                ^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_numbers` needs `aligned(ptr_load(ptr_cast(addr_of(t))))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:52:28
+   |
+52 | fn poke_numbers<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_numbers` needs `inside(int_to_ptr(ptr_load(ptr_cast(addr_of(t)))), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:52:28
+   |
+52 | fn poke_numbers<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_numbers` needs `aligned(ptr_to_int(addr_of(t)))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:52:44
+   |
+52 | fn poke_numbers<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.poke_numbers` needs `ready(ptr_cast(addr_of(t)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:52:44
+   |
+52 | fn poke_numbers<T>(t: T) { int_to_ptr<i64>(addr_of(t).cast<usize>().load()).store(5) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.main` needs `aligned(again(chained))`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:62:5
+   |
+62 |     int_to_ptr<i64>(again(chained)).store(5)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `aligned(...)` says that the address is a multiple of what the type needs
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_exclusive_says_holds_in_functions_for_every_type.main` needs `inside(int_to_ptr(again(chained)), 1)`, which is not proven
+  --> tests/fail/what_exclusive_says_holds_in_functions_for_every_type.dream:62:5
+   |
+62 |     int_to_ptr<i64>(again(chained)).store(5)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+34 errors; `dream explain E0714` tells more
