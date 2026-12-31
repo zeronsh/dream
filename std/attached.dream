@@ -16,6 +16,7 @@ use std.windows
 
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
+const NO_LIMIT: usize = 1 << 47
 const FIRST_FREE_WORD: usize = 256
 const TEST_WORD: usize = 9
 const CPU_FEATURES_WORD: usize = 16
@@ -166,31 +167,40 @@ fn block_at_rest(count: usize) -> ptr<usize> {
 
 fn with_whole_halves(size: usize) -> usize { size & ~(2 * sys.guard_bytes() - 1) }
 
+fn reserve_and_leave_as_much(size: usize) -> isize
+    ensures sys.failed(result) || mine(int_to_ptr<u8>(result as usize), size)
+{
+    let twice = sys.map_reserved(size * 2)
+    if sys.failed(twice) { return twice }
+    sys.unmap(twice as usize, size * 2)
+    sys.map_reserved(size)
+}
+
 fn new_block(bytes: usize) -> ptr<usize> {
-    let wanted = with_whole_halves(min(SCRATCH_BYTES, sys.most_addresses() / 64))
-    var size = wanted
-    var scratch = sys.map_reserved(size)
+    let mapped = sys.map_private(bytes)
+    if sys.failed(mapped) { trap() }
+    let block = int_to_ptr<usize>(mapped as usize)
+    if !make_places(block) { trap() }
+    let most = sys.most_addresses()
+    var size = with_whole_halves(min(SCRATCH_BYTES, most / 64))
+    var scratch = if most < NO_LIMIT {
+        reserve_and_leave_as_much(size)
+    } else {
+        sys.map_reserved(size)
+    }
     while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES
         invariant sys.failed(scratch) || mine(int_to_ptr<u8>(scratch as usize), size)
     {
-        size = with_whole_halves(size / 2)
-        scratch = sys.map_reserved(size)
+        size = max(with_whole_halves(size / 2), LEAST_SCRATCH_BYTES)
+        scratch = reserve_and_leave_as_much(size)
     }
-    if !sys.failed(scratch) && size < wanted && size > LEAST_SCRATCH_BYTES {
-        sys.unmap(scratch as usize, size)
-        size = max(with_whole_halves(size / 4), LEAST_SCRATCH_BYTES)
-        scratch = sys.map_reserved(size)
-    }
+    if sys.failed(scratch) { scratch = sys.map_reserved(size) }
     if sys.failed(scratch) { trap() }
     let (start, guard) = (scratch as usize, sys.guard_bytes())
     if !sys.guard(start + size / 2 - guard, guard) || !sys.guard(start + size - guard, guard) {
         trap()
     }
-    let mapped = sys.map_private(bytes)
-    if sys.failed(mapped) { trap() }
-    let block = int_to_ptr<usize>(mapped as usize)
     prepare_block(block, start, start + size / 2, start + size - guard, bytes)
-    if !make_places(block) { trap() }
     block
 }
 

@@ -616,6 +616,16 @@ fn what_ends_in_a_library_keeps_no_memory() {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn valgrind_runs() -> bool {
+    static RUNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RUNS.get_or_init(|| {
+        let dir = folder("valgrind-runs", &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("p.c"), "int main() { return 0; }\n").unwrap();
+        has("cc") && has("valgrind") && run("cc", &["p.c", "-o", "p"], &dir).status.success() && ["--tool=helgrind", "--tool=drd"].iter().all(|tool| run("valgrind", &[tool, "-q", "./p"], &dir).status.success())
+    })
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn two_threads_of_c_that_are_alive_at_the_same_time_race_for_nothing() {
     if !has("cc") {
@@ -623,9 +633,9 @@ fn two_threads_of_c_that_are_alive_at_the_same_time_race_for_nothing() {
     }
     const LIBRARY: &str = "pub foreign fn own_twice(x: u64) -> u64 { x * 2 }\n\npub foreign fn own_text(x: u64) -> usize {\n    provide Alloc = Heap {}\n    var all: Vec<String> = []\n    for i in 0..x { all.push(\"number {i}\") }\n    all.join(\", \").len\n}\n\nfn main() {}\n";
     const PROGRAM: &str = "#include <pthread.h>\n#include <stdint.h>\n#include <stdio.h>\nuint64_t own_twice(uint64_t x);\nsize_t own_text(uint64_t x);\nstatic pthread_barrier_t all;\nstatic void *run(void *n) {\n    pthread_barrier_wait(&all);\n    void *r = (void *)(uintptr_t)own_twice(own_text((uintptr_t)n));\n    pthread_barrier_wait(&all);\n    return r;\n}\nint main() {\n    pthread_t t[2];\n    void *r[2];\n    pthread_barrier_init(&all, 0, 2);\n    for (uintptr_t i = 0; i < 2; i++) pthread_create(&t[i], 0, run, (void *)(i + 20));\n    for (int i = 0; i < 2; i++) pthread_join(t[i], &r[i]);\n    printf(\"%d\", (int)((uintptr_t)r[0] + (uintptr_t)r[1]));\n}\n";
-    let watched = has("valgrind");
+    let watched = valgrind_runs();
     if !watched {
-        skipped("what helgrind says of a library that two threads of C call", "this system has no valgrind");
+        skipped("what helgrind says of a library that two threads of C call", "this system has no valgrind that runs a program of C");
     }
     par_map(ALL_MODES.len(), 1, |i| {
         let dir = folder(&format!("begins-{i}"), &repository().join("tests/foreign/library"));
@@ -672,8 +682,8 @@ fn a_library_begins_under_every_limit_of_addresses_that_leaves_it_some() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn a_thread_of_c_that_takes_over_what_an_ended_one_left_is_named_inside_the_library_only() {
-    if !has("cc") || !has("valgrind") {
-        return skipped("what helgrind says of a thread that begins after another has ended", "this system has no cc or no valgrind");
+    if !has("cc") || !valgrind_runs() {
+        return skipped("what helgrind says of a thread that begins after another has ended", "this system has no cc or no valgrind that runs a program of C");
     }
     const LIBRARY: &str = "pub foreign fn after_text(x: u64) -> usize {\n    provide Alloc = Heap {}\n    var all: Vec<String> = []\n    for i in 0..x { all.push(\"number {i}\") }\n    all.join(\", \").len\n}\n\nfn main() {}\n";
     const PROGRAM: &str = "#include <dirent.h>\n#include <pthread.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <unistd.h>\nsize_t after_text(uint64_t x);\nstatic int threads(void) {\n    int n = 0;\n    DIR *d = opendir(\"/proc/self/task\");\n    for (struct dirent *e; (e = readdir(d));) n += e->d_name[0] != '.';\n    closedir(d);\n    return n;\n}\nstatic void *run(void *n) { return (void *)(uintptr_t)after_text((uintptr_t)n); }\nint main() {\n    pthread_t t[2];\n    void *r[2];\n    int before = threads();\n    pthread_create(&t[0], 0, run, (void *)20);\n    while (threads() != before) usleep(1000);\n    pthread_create(&t[1], 0, run, (void *)21);\n    for (int i = 0; i < 2; i++) pthread_join(t[i], &r[i]);\n    printf(\"%d\", (int)((uintptr_t)r[0] + (uintptr_t)r[1]));\n}\n";

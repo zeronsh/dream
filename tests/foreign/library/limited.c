@@ -43,6 +43,13 @@ int main(int n, char **given) {
             if (s) wrong++, fprintf(stderr, "%zu KB, %zu bytes left: %d\n", limit, lefts[k], s);
         }
     }
+    for (int i = 0; i < 7; i++)
+        for (size_t size = limits[i] * 32 & ~(size_t)131071; size >= (size_t)3 << 20; size /= 2)
+            for (int page = -24; page < 104; page++) {
+                size_t left = size + page * 4096;
+                int s = first_call(limits[i] << 10, left);
+                if (s) wrong++, fprintf(stderr, "%zu KB, %zu bytes left, near %zu: %d\n", limits[i], left, size, s);
+            }
     int s = first_call((size_t)2000000 << 10, 65536);
     printf("%d %d", wrong, WIFSIGNALED(s) && WTERMSIG(s) != SIGALRM);
 }
