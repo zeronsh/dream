@@ -133,7 +133,7 @@ impl<'a> Checker<'a> {
         let (shown, name) = (p.ty_str(any), p.defs[trait_].name);
         let methods = p.traits.get(&trait_).map_or(&[][..], |t| &t.methods);
         let keeps = |mode_fits: fn(Mode) -> bool| methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|s| s.has_self && mode_fits(s.params[0].mode) && Origin::of(&s.from, 0).is_some_and(|from| from != 0));
-        let is_whole_parameter = op.place.is_some_and(|pl| pl.path == Path::default() && pl.root != NOWHERE && self.b.locals[LocalId(pl.root)].kind == LocalKind::Param(Mode::Mut));
+        let is_whole_parameter = op.place.is_some_and(|pl| pl.path == Path::default() && self.b.locals.raw.get(pl.root as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Mut)));
         let is_called_here = methods.iter().any(|m| m.1 == self.callee);
         let instead = if keeps(|m| m != Mode::Mut) {
             String::new()
