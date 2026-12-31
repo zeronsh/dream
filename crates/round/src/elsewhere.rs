@@ -13,6 +13,7 @@ pub type Test = (String, String);
 pub struct Told {
     pub system: String,
     pub commit: String,
+    pub run_again: Vec<String>,
     ran: BTreeSet<Test>,
     skipped: BTreeMap<Test, BTreeSet<String>>,
 }
@@ -88,8 +89,9 @@ pub fn not_here(written: &Written, listed: impl Iterator<Item = Test>) -> Vec<St
 }
 
 impl Told {
-    pub fn of(commit: String, done: &[Done]) -> Told {
-        let mut told = Told { system: system(), commit, ..Told::default() };
+    pub fn of(commit: String, done: &[Done], run_again: &[String]) -> Told {
+        let run_again = run_again.iter().map(|r| r.replace('\t', " ")).collect();
+        let mut told = Told { system: system(), commit, run_again, ..Told::default() };
         for d in done {
             let named = |t: &String| (d.part.program.name.clone(), t.clone());
             told.ran.extend(d.part.tests.iter().filter(|t| !d.red.contains(t) && !d.ignored.contains_key(*t) && (d.how.is_ok() || !d.red.is_empty())).map(named));
@@ -107,6 +109,7 @@ impl Told {
 
     pub fn render(&self) -> String {
         let mut text = format!("system\t{}\t{}\n", self.system, self.commit);
+        self.run_again.iter().for_each(|r| text += &format!("again\t{r}\n"));
         self.ran.iter().for_each(|(p, t)| text += &format!("ran\t{p}\t{t}\n"));
         self.skipped.iter().flat_map(|((p, t), all)| all.iter().map(move |w| format!("skipped\t{p}\t{t}\t{w}\n"))).for_each(|l| text += &l);
         text
@@ -117,6 +120,7 @@ impl Told {
         for line in text.lines() {
             match line.split('\t').collect::<Vec<_>>()[..] {
                 ["system", system, commit] => (told.system, told.commit) = (system.into(), commit.into()),
+                ["again", what] => told.run_again.push(what.into()),
                 ["ran", p, t] => _ = told.ran.insert((p.into(), t.into())),
                 ["skipped", p, t, w] => _ = told.skipped.entry((p.into(), t.into())).or_default().insert(w.into()),
                 _ => return Err(format!("`{line}` is no line of what a round tells")),

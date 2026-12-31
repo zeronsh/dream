@@ -144,13 +144,21 @@ fn was_short_of_memory_since(start: std::time::SystemTime) -> bool {
     std::fs::metadata(Path::new(&room).join("short")).and_then(|m| m.modified()).is_ok_and(|last| last >= start)
 }
 
-fn output_unless_ended(command: &mut Command) -> std::io::Result<Option<std::process::Output>> {
+fn run_again(command: &Command, stood: &str) {
+    let test = std::thread::current().name().filter(|n| *n != "main").map_or(String::new(), |n| format!(" [{n}]"));
+    let words: Vec<_> = std::iter::once(command.get_program()).chain(command.get_args()).map(|w| w.to_string_lossy()).collect();
+    let first: String = stood.lines().map(|l| format!("    {l}\n")).collect();
+    let text = format!("\nRUN AGAIN: {}: the emulator stood still on a lock of its own in a child between fork and exec{test}\n  the first run:\n{first}", words.join(" ").replace('\n', " "));
+    _ = std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes());
+}
+
+fn output_unless_ended(command: &mut Command) -> std::io::Result<Option<Result<std::process::Output, patient::Stood>>> {
     let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let what = format!("{command:?}");
-    let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return Ok(Some(patient::output_within(child, &what, patient::LONGEST_REST))) };
+    let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return Ok(Some(patient::output_or_where_it_stood(child, &what, patient::LONGEST_REST))) };
     let [taken, ended] = ["taken", "ended"].map(|what| room.join(format!("{what}-{}", child.id())));
     std::fs::write(&taken, "")?;
-    let output = patient::output_within(child, &what, patient::LONGEST_REST);
+    let output = patient::output_or_where_it_stood(child, &what, patient::LONGEST_REST);
     let _ = std::fs::remove_file(taken);
     Ok(std::fs::remove_file(ended).is_err().then_some(output))
 }
@@ -191,6 +199,7 @@ fn execute_there(program: &Path, args: &[&str], stdin: &str, prepare: impl FnOnc
     prepare(&mut command);
     const LONGEST_WITHOUT_MEMORY: std::time::Duration = std::time::Duration::from_secs(600);
     let start = std::time::Instant::now();
+    let mut has_stood = false;
     let output = loop {
         wait_for_room();
         input.rewind().unwrap();
@@ -199,7 +208,17 @@ fn execute_there(program: &Path, args: &[&str], stdin: &str, prepare: impl FnOnc
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
             Err(e) if had_no_memory_for_it(&e) && start.elapsed() < LONGEST_WITHOUT_MEMORY => std::thread::sleep(std::time::Duration::from_millis(500)),
             r => {
-                if let Some(output) = r.unwrap()
+                let output = match r.unwrap() {
+                    Some(Err(stood)) if stood.is_of_the_emulator && !has_stood => {
+                        has_stood = true;
+                        run_again(&command, &stood.said);
+                        continue;
+                    }
+                    Some(Err(stood)) => panic!("{}{}", if has_stood { "the second run after one that the emulator had stopped: " } else { "" }, stood.said),
+                    Some(Ok(output)) => Some(output),
+                    None => None,
+                };
+                if let Some(output) = output
                     && (output.status.success() || start.elapsed() > LONGEST_WITHOUT_MEMORY || !was_short_of_memory_since(began))
                 {
                     break output;

@@ -19,6 +19,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 use times::Times;
 
+const MOST_RUN_AGAIN: usize = 3;
 const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [--with-time] [NAME..]
        cargo round near [--changed=COMMIT] [--seconds N] [--list]
        cargo round together FILE..
@@ -94,6 +95,21 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
     Ok(w)
 }
 
+fn named_repeats(done: &Done) -> Vec<String> {
+    done.run_again.iter().map(|r| format!("{} {r}", done.part.program.name)).collect()
+}
+
+fn tell_repeats(run_again: &[String]) -> Option<String> {
+    if !run_again.is_empty() {
+        println!("RUN AGAIN {} programs, {MOST_RUN_AGAIN} at most:\n  {}", run_again.len(), run_again.join("\n  "));
+    }
+    too_many_repeats(run_again)
+}
+
+fn too_many_repeats(run_again: &[String]) -> Option<String> {
+    (run_again.len() > MOST_RUN_AGAIN).then(|| format!("RED {} programs were run again in one round, {MOST_RUN_AGAIN} may be: look at the emulator or at what the programs do", run_again.len()))
+}
+
 fn skipped_tests(done: &Done) -> BTreeSet<&String> {
     done.skipped.values().flatten().filter(|t| done.part.tests.contains(t)).collect()
 }
@@ -123,6 +139,8 @@ fn together(root: &Path, files: &[String]) -> Result<bool, String> {
     let Some(first) = all.first() else { return Err(format!("`together` needs what the rounds told\n{USAGE}")) };
     let (lines, mut red) = elsewhere::together(&all, &elsewhere::written(root));
     red.extend(all.iter().filter(|t| t.commit != first.commit).map(|t| format!("RED the round on {} was over {}, the one on {} over {}", t.system, t.commit, first.system, first.commit)));
+    let run_again: Vec<String> = all.iter().flat_map(|t| t.run_again.iter().map(|r| format!("{}: {r}", t.system))).collect();
+    red.extend(tell_repeats(&run_again));
     lines.iter().chain(&red).for_each(|l| println!("{l}"));
     println!("{} rounds: {} things are done elsewhere, {} red", all.len(), lines.len(), red.len());
     Ok(red.is_empty())
@@ -251,8 +269,10 @@ fn round(w: Wanted) -> Result<bool, String> {
             std::fs::write(root.join("crates/round/times"), kept.render()).map_err(|e| e.to_string())?;
         }
     }
+    let mut run_again: Vec<String> = done.iter().flat_map(named_repeats).collect();
     for d in done.iter().filter(|d| d.how.is_err()) {
         let again = run.alone(&d.part, Some(d.red.iter().cloned().collect()).filter(|_| !d.red.is_empty()), every.clone(), ".again")?;
+        run_again.extend(named_repeats(&again));
         for test in if d.red.is_empty() { vec!["?".to_owned()] } else { d.red.clone() } {
             let still = again.how.is_err() && (again.red.contains(&test) || again.red.is_empty());
             let why = |d: &Done| d.how.as_ref().err().cloned().unwrap_or_default();
@@ -275,7 +295,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     skipped.iter().for_each(|(why, tests)| println!("SKIPPED {why}{}", tests.iter().map(|t| format!("\n  {t}")).collect::<String>()));
     let commit = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
     let kept = place.join("told");
-    std::fs::write(&kept, Told::of(commit, &done).render()).map_err(|e| format!("{}: {e}", kept.display()))?;
+    std::fs::write(&kept, Told::of(commit, &done, &run_again).render()).map_err(|e| format!("{}: {e}", kept.display()))?;
     let not_here = if reach.is_none() { elsewhere::not_here(&elsewhere::written(&root), here.into_iter().chain(done.iter().flat_map(|d| d.for_others.iter().cloned()))) } else { vec![] };
     if !not_here.is_empty() {
         println!("NOT ON THIS SYSTEM ({}) {} tests:\n  {}", elsewhere::system(), not_here.len(), not_here.join("\n  "));
@@ -284,6 +304,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     if !left_out.is_empty() {
         println!("LEFT OUT {} parts:\n  {}", left_out.len(), left_out.join("\n  "));
     }
+    red.extend(tell_repeats(&run_again));
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
     println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored, {} not on this system; {lasted:.0} s on {} cores, {worked:.0} s of work{}{}", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), not_here.len(), every.len(), not_checked(skipped.keys().map(|w| w.as_str())), counted(done.iter().flat_map(|d| &d.counted).collect()));
@@ -312,6 +333,18 @@ mod tests {
         let said = "\nCOUNTED: instructions of the compiler by valgrind\ntest a ... ok\nCOUNTED: instructions of the compiler by valgrind\n";
         assert_eq!(super::counted(super::run::counted(said).iter().collect()), "; COUNTED: instructions of the compiler by valgrind");
         assert_eq!(super::counted([].into()), "");
+    }
+
+    #[test]
+    fn every_repeat_is_named_and_the_fourth_of_a_round_is_red() {
+        let line = "RUN AGAIN: /tmp/a: the emulator stood still on a lock of its own in a child between fork and exec [programs]";
+        let of = |times: usize| super::run::run_again(&format!("test a ... ok\n{}", format!("\n{line}\n").repeat(times)));
+        assert_eq!(of(2), [line.strip_prefix("RUN AGAIN: ").unwrap(); 2]);
+        assert!([0, 1, 3].iter().all(|n| super::too_many_repeats(&of(*n)).is_none()));
+        assert!([4, 9].iter().all(|n| super::too_many_repeats(&of(*n)).unwrap().starts_with(&format!("RED {n} programs were run again"))));
+        assert!(super::run::left_out(line).is_empty());
+        let kept = super::Told::of("c0".into(), &[], &of(2)).render();
+        assert_eq!(super::Told::read(&kept).unwrap().run_again, of(2));
     }
 
     #[test]

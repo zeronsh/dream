@@ -3,6 +3,8 @@
 mod ended;
 #[path = "common/patient.rs"]
 mod patient;
+#[path = "common/skipped.rs"]
+mod skipped;
 
 use ended::{KILL, Started};
 use patient::Rest;
@@ -332,6 +334,33 @@ fn a_child_that_waits_for_a_lock_of_the_emulator_is_told_apart_from_one_that_wai
     assert!(waits(futex, 0x5842_f083_8820) && waits(futex, 0x5842_f050_0010));
     assert!(!waits(futex, 0x40_0010) && !waits(futex, 0x5842_f100_0010) && !waits(futex, 0x7f00_0000_0010) && !waits(futex, 0x5842_f090_0000) && !waits(0, 0x5842_f083_8820));
     assert!(!patient::waits_for_the_emulator(MAPS, "running"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_that_waits_for_a_lock_of_its_program_is_never_taken_for_one_that_the_emulator_stopped() {
+    const PROGRAM: &str = "#include <pthread.h>\n#include <signal.h>\n#include <sys/prctl.h>\n#include <sys/syscall.h>\n#include <sys/wait.h>\n#include <unistd.h>\nstatic pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_lock(&lock);\n    long child = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);\n    if (child == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); pthread_mutex_lock(&lock); _exit(1); }\n    write(1, \"begun\\n\", 6);\n    waitpid(child, 0, 0);\n    return 0;\n}\n";
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lock-of-its-own");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (source, program) = (folder.join("own.c"), folder.join("own"));
+    std::fs::write(&source, PROGRAM).unwrap();
+    let emulator = format!("qemu-{}", std::env::consts::ARCH);
+    let is_there = |name: &str| Command::new(name).arg("--version").output().is_ok();
+    if !is_there("cc") || !Command::new("cc").args(["-static", "-pthread", "-o"]).arg(&program).arg(&source).status().unwrap().success() {
+        return skipped::skipped("a program that waits for a lock of its own", "cc, which builds it, or its library for programs that stand alone is not there");
+    }
+    let mut ways = vec![Command::new(&program)];
+    if is_there(&emulator) {
+        ways.push(Command::new(&emulator));
+        ways[1].arg(&program);
+    } else {
+        skipped::skipped("a program that waits for a lock of its own in the emulator", &format!("{emulator} is not there (the package qemu-user has it)"));
+    }
+    for mut way in ways {
+        let begun = way.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let stood = patient::output_or_where_it_stood(begun, "it", Duration::from_secs(3)).err().unwrap();
+        assert!(!stood.is_of_the_emulator && stood.said.contains("it said\nbegun\n") && !stood.said.contains("a fault of qemu"), "{way:?}: {}", stood.said);
+    }
 }
 
 #[test]

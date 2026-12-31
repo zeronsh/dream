@@ -5,6 +5,10 @@ use std::process::{Child, ExitStatus, Output};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "ended.rs"]
+mod ended;
+
 pub const LONGEST_REST: Duration = Duration::from_secs(300);
 const SHOWN_AFTER: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(3600);
@@ -21,12 +25,13 @@ pub struct Rest {
     worked: Option<Worked>,
     is_moved: bool,
     stood: Option<String>,
+    is_at_rest: bool,
 }
 
 impl Rest {
     pub fn of(child: &Child, longest: Duration) -> Rest {
         let now = Instant::now();
-        Rest { process: child.id(), longest, began: now, since: now, worked: worked(child.id()), is_moved: false, stood: None }
+        Rest { process: child.id(), longest, began: now, since: now, worked: worked(child.id()), is_moved: false, stood: None, is_at_rest: false }
     }
     pub fn moves(&mut self) {
         (self.since, self.is_moved, self.stood) = (Instant::now(), true, None);
@@ -42,6 +47,10 @@ impl Rest {
         if rested < self.longest {
             if rested >= SHOWN_AFTER && self.stood.is_none() {
                 self.stood = Some(stands_at(self.process));
+                let did_not_work = self.worked.as_ref().zip(worked(self.process)).is_some_and(|(before, now)| since_then(before, &now) < rested / SHARE_OF_WHO_ONLY_LOOKS);
+                if did_not_work && stands_in_the_emulator(self.process).is_some() {
+                    return self.rests(rested);
+                }
             }
             return None;
         }
@@ -52,6 +61,10 @@ impl Rest {
             self.moves();
             return None;
         }
+        self.rests(rested)
+    }
+    fn rests(&mut self, rested: Duration) -> Option<String> {
+        self.is_at_rest = true;
         Some(format!("nothing came from it for {rested:?}, and it did not work"))
     }
 }
@@ -121,15 +134,25 @@ pub fn waits_for_the_emulator(maps: &str, call: &str) -> bool {
     words.next() == Some(FUTEX) && words.next().and_then(|a| u64::from_str_radix(a.strip_prefix("0x")?, 16).ok()).is_some_and(|a| is_of_the_emulator(maps, a))
 }
 
+fn stands_in_the_emulator(process: u32) -> Option<u32> {
+    let read = |one: u32, name: &str| std::fs::read_to_string(format!("/proc/{one}/{name}")).unwrap_or_default();
+    let threads = |one: u32| std::fs::read_dir(format!("/proc/{one}/task")).map_or(0, |all| all.count());
+    let parent = |one: u32| read(one, "stat").rsplit(')').next()?.split_whitespace().nth(1)?.parse::<u32>().ok();
+    let is_still_a_copy = |one: u32| parent(one).is_some_and(|above| !read(one, "cmdline").is_empty() && read(one, "cmdline") == read(above, "cmdline"));
+    let below = worked(process)?.into_keys().map(|k| k.0).filter(|one| *one != process && is_still_a_copy(*one));
+    below.filter(|one| (1..=2).contains(&threads(*one))).find(|one| waits_for_the_emulator(&read(*one, "maps"), &read(*one, "syscall")))
+}
+
 fn stands_at(process: u32) -> String {
     let mut text = String::new();
     let read = |place: String| std::fs::read(place).map_or("?".into(), |b| String::from_utf8_lossy(&b).replace('\0', " ").trim().to_string());
     let mut each: Vec<u32> = worked(process).unwrap_or_default().into_keys().map(|k| k.0).collect();
     each.sort_unstable();
+    let in_the_emulator = stands_in_the_emulator(process);
     for one in each {
         text += &format!("process {one}: {:.300}\n", read(format!("/proc/{one}/cmdline")));
         let threads: Vec<_> = std::fs::read_dir(format!("/proc/{one}/task")).into_iter().flatten().flatten().collect();
-        if one != process && threads.len() <= 2 && waits_for_the_emulator(&read(format!("/proc/{one}/maps")), &read(format!("/proc/{one}/syscall"))) {
+        if in_the_emulator == Some(one) {
             text += "  it waits for a lock of the emulator itself, which qemu-user copies in a fork while another thread holds it: a fault of qemu, not of the program\n";
         }
         for thread in threads {
@@ -146,14 +169,23 @@ fn stands_at(process: u32) -> String {
     text
 }
 
-#[track_caller]
-fn gives_up(child: &mut Child, rest: &Rest, what: &str, why: &str, said: [&[u8]; 2]) -> ! {
+pub struct Stood {
+    pub said: String,
+    pub is_of_the_emulator: bool,
+}
+
+fn gives_up(child: &mut Child, rest: &Rest, what: &str, why: &str, said: [&[u8]; 2]) -> Stood {
     let place = stands_at(child.id());
     let earlier = rest.stood.as_ref().filter(|stood| **stood != place).map_or(String::new(), |stood| format!("and after {SHOWN_AFTER:?} at\n{stood}"));
+    let is_of_the_emulator = rest.is_at_rest && stands_in_the_emulator(child.id()).is_some();
+    #[cfg(target_os = "linux")]
+    let below = if is_of_the_emulator { ended::Started::below(child, &worked(child.id()).unwrap_or_default().into_keys().map(|k| k.0).collect::<Vec<_>>()) } else { vec![] };
     let _ = child.kill();
+    #[cfg(target_os = "linux")]
+    below.iter().for_each(|one| _ = one.tell(ended::KILL));
     let _ = child.wait();
     let [out, err] = said.map(String::from_utf8_lossy);
-    panic!("{what} was ended: {why}; it stood at\n{place}{earlier}it said\n{out}\n{err}");
+    Stood { said: format!("{what} was ended: {why}; it stood at\n{place}{earlier}it said\n{out}\n{err}"), is_of_the_emulator }
 }
 
 #[track_caller]
@@ -163,13 +195,17 @@ pub fn status(child: &mut Child) -> ExitStatus {
 
 #[track_caller]
 pub fn status_within(child: &mut Child, what: &str, longest: Duration) -> ExitStatus {
+    status_or_where_it_stood(child, what, longest).unwrap_or_else(|stood| panic!("{}", stood.said))
+}
+
+fn status_or_where_it_stood(child: &mut Child, what: &str, longest: Duration) -> Result<ExitStatus, Stood> {
     let (mut rest, mut pause) = (Rest::of(child, longest), FIRST_LOOK);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            return status;
+            return Ok(status);
         }
         if let Some(why) = rest.is_too_long() {
-            gives_up(child, &rest, what, &why, [&[], &[]]);
+            return Err(gives_up(child, &rest, what, &why, [&[], &[]]));
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(LOOKS_EVERY);
@@ -182,7 +218,11 @@ pub fn output(child: Child) -> Output {
 }
 
 #[track_caller]
-pub fn output_within(mut child: Child, what: &str, longest: Duration) -> Output {
+pub fn output_within(child: Child, what: &str, longest: Duration) -> Output {
+    output_or_where_it_stood(child, what, longest).unwrap_or_else(|stood| panic!("{}", stood.said))
+}
+
+pub fn output_or_where_it_stood(mut child: Child, what: &str, longest: Duration) -> Result<Output, Stood> {
     drop(child.stdin.take());
     let mut rest = Rest::of(&child, longest);
     let ends = [child.stdout.take().map(pieces), child.stderr.take().map(pieces)];
@@ -198,15 +238,15 @@ pub fn output_within(mut child: Child, what: &str, longest: Duration) -> Output 
             if one.is_some() || !other.is_empty() {
                 rest.moves();
             } else if let Some(why) = rest.is_too_long() {
-                gives_up(&mut child, &rest, what, &why, [&said[0], &said[1]]);
+                return Err(gives_up(&mut child, &rest, what, &why, [&said[0], &said[1]]));
             }
             said[1].extend(other);
             said[this].extend(one.unwrap_or_default());
         }
     }
-    let status = status_within(&mut child, what, longest);
+    let status = status_or_where_it_stood(&mut child, what, longest)?;
     let [stdout, stderr] = said;
-    Output { status, stdout, stderr }
+    Ok(Output { status, stdout, stderr })
 }
 
 #[track_caller]
@@ -225,7 +265,7 @@ pub fn line<R: BufRead + Send + 'static>(child: &mut Child, mut from: R) -> (Str
             Err(RecvTimeoutError::Timeout) => {}
         }
         if let Some(why) = rest.is_too_long() {
-            gives_up(child, &rest, "it", &why, [&[], &[]]);
+            panic!("{}", gives_up(child, &rest, "it", &why, [&[], &[]]).said);
         }
     }
 }

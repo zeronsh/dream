@@ -32,6 +32,15 @@ impl Started {
         running(&program, asked).into_iter().map(Started::known).collect()
     }
     #[cfg(target_os = "linux")]
+    pub fn below(child: &Child, among: &[u32]) -> Vec<Started> {
+        let parent = |of: u32| std::fs::read_to_string(format!("/proc/{of}/stat")).ok()?.rsplit(')').next()?.split_whitespace().nth(1)?.parse::<u32>().ok();
+        let above = |number: u32| std::iter::successors(parent(number), |of| parent(*of)).take_while(|of| *of > 1).collect::<Vec<u32>>();
+        let is_ours = |all: &[u32]| all.contains(&child.id()) && all.contains(&std::process::id());
+        let mut found: Vec<(usize, u32)> = among.iter().map(|n| (above(*n), *n)).filter(|(all, _)| is_ours(all)).map(|(all, n)| (all.len(), n)).collect();
+        found.sort_unstable();
+        found.into_iter().map(|(_, number)| Started::known(number)).collect()
+    }
+    #[cfg(target_os = "linux")]
     pub fn all_marked(mark: (&str, &str), called: &str) -> Vec<Started> {
         let (name, value) = mark;
         assert!(value.starts_with(&format!("{}-", std::process::id())) && !called.is_empty(), "{name}={value} is no mark of this test");
@@ -88,6 +97,23 @@ fn only_what_a_test_has_started_is_ended() {
     assert!(refuses(&|| _ = Started::group_of(&beside)));
     assert!([0, 1, u32::MAX, std::process::id()].iter().all(|n| refuses(&|| _ = Started::known(*n))));
     assert!(["/bin/sh", "/", ""].iter().all(|p| refuses(&|| _ = Started::all_of(Path::new(p), ""))));
+    #[cfg(target_os = "linux")]
+    {
+        let mut above = Command::new("sh").args(["-c", "sh -c 'sleep 100 & echo $! $$; wait; echo woken; sleep 100'; echo woken"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut told = String::new();
+        let mut from = std::io::BufReader::new(above.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut from, &mut told).unwrap();
+        let mut chain: Vec<u32> = told.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        assert!(Started::below(&above, &[1, beside.id(), above.id(), std::process::id(), u32::MAX]).is_empty() && Started::below(&beside, &chain).is_empty());
+        let below = Started::below(&above, &chain);
+        chain.reverse();
+        assert_eq!(below.iter().map(|s| s.number() as u32).collect::<Vec<_>>(), chain, "a parent comes before its child");
+        above.kill().unwrap();
+        assert!(below.iter().all(|s| s.tell(KILL)) && !above.wait().unwrap().success());
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut from, &mut rest).unwrap();
+        assert_eq!(rest, "", "who waited for a child that was ended went on");
+    }
     assert!(Started::group_of(&alone).tell(KILL) && Started::by_us(&beside).tell(KILL));
     assert!(!alone.wait().unwrap().success() && !beside.wait().unwrap().success());
 }
