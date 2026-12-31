@@ -365,6 +365,12 @@ fn memory_of_ours_is_followed_under_a_name_of_c() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_place_behind_a_pointer_is_lent_where_it_lies() {
+    part_of_a_table("lent_where_it_lies", 5);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_alloc_takes_over_only_memory_that_it_made() {
     part_of_a_table("taken_over", 1500);
 }

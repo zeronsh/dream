@@ -412,7 +412,8 @@ impl<'a> Checker<'a> {
         while let ExprKind::Coerce(Coercion::ArrayToSlice, x) = self.b.exprs[e].kind {
             e = x;
         }
-        if self.is_of_no_origin(e) && self.can_be_kept(self.ty(e)) {
+        let t = if let TyKind::View(x) = self.ty(e).kind() { x } else { self.ty(e) };
+        if self.is_of_no_origin(e) && self.can_be_kept(t) {
             self.copied_before.insert(e.0 as usize);
         }
     }

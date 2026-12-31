@@ -156,6 +156,8 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.generated", tests: &["fields_of_a_struct_are_told_apart_however_many_it_has"], of: Below(&["crates/borrow/", "crates/thir/"]), work: 12.0 },
     Check { program: "dream.generated", tests: &["ghosts_that_turn_without_end_are_refused_and_no_others"], of: Below(&["crates/prove/src/", "crates/sema/", "crates/thir/"]), work: 10.0 },
     Check { program: "dream.generated", tests: &["a_callback_says_the_same_on_every_way_it_travels"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 20.0 },
+    Check { program: "dream.generated", tests: &["a_place_behind_a_pointer_is_lent_where_it_lies"], of: Below(&["crates/borrow/", "crates/lower/"]), work: 15.0 },
+    Check { program: "dream.generated", tests: &["a_view_of_an_array_lent_as_a_list_lives_as_long_as_the_array", "memory_of_ours_is_followed_under_a_name_of_c"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.orders", tests: &["what_a_lock_does_on_macos_is_right_in_every_order"], of: Below(&["std/lock", "std/orders", "std/rt", "std/sync"]), work: 15.0 },
     Check { program: "dream.orders", tests: &["mistakes_in_what_std_does_without_locks_are_found", "every_order_is_looked_at_once"], of: Below(&["std/", "crates/interp/"]), work: 61.0 },
 ];
