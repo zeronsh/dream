@@ -321,8 +321,10 @@ impl<'a> Spread<'a> {
         self.fates[i as usize] = Fate::Gone;
         let group = (n.outer != u32::MAX).then(|| self.s.mentions.nodes[n.outer as usize]).map(|o| (o.ast as usize, o.item));
         self.declare(n.ast as usize, n.item, group);
-        for m in self.inside.get(&i).cloned().unwrap_or_default() {
+        let mut within = self.inside.get(&i).cloned().unwrap_or_default();
+        while let Some(m) = within.pop() {
             self.fates[m as usize] = Fate::Gone;
+            within.extend(self.inside.get(&m).into_iter().flatten());
         }
     }
     fn on(&mut self, by: By, lost: Symbol, is_name: bool) {

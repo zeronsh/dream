@@ -106,4 +106,34 @@ impl Ast {
         }
         found
     }
+
+    pub fn items_of_bodies(&self) -> Vec<(ItemId, ItemId)> {
+        let mut found = vec![];
+        let mut holders: Vec<ItemId> = self.root.clone();
+        for i in &self.root {
+            if let ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } = self.items[*i].kind {
+                holders.extend(&self.item_lists[items]);
+            }
+        }
+        let is_holder: dream_base::FxHashSet<ItemId> = holders.iter().copied().collect();
+        let (mut open, mut parts) = (vec![], vec![]);
+        for holder in holders {
+            self.items[holder].parts(self, &mut parts);
+            open.append(&mut parts);
+            while let Some(node) = open.pop() {
+                match node {
+                    Node::Item(i) if is_holder.contains(&i) => {}
+                    Node::Item(i) => {
+                        found.push((i, holder));
+                        self.items[i].parts(self, &mut parts);
+                    }
+                    Node::Expr(e) => self.exprs[e].parts(self, &mut parts),
+                    Node::Pat(p) => self.pats[p].parts(self, &mut parts),
+                    Node::Ty(t) => self.tys[t].parts(self, &mut parts),
+                }
+                open.append(&mut parts);
+            }
+        }
+        found
+    }
 }

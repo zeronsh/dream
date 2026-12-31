@@ -188,6 +188,18 @@ impl Mentions {
                 self.nodes[*member as usize].outer = group;
             }
         }
+        let of_root: FxHashSet<ItemId> = a.root.iter().copied().filter(|_| !made.is_empty()).collect();
+        let of_bodies: Vec<(ItemId, u32)> = made.into_iter().filter(|(item, at)| self.nodes[*at as usize].outer == u32::MAX && !of_root.contains(item)).collect();
+        if !of_bodies.is_empty() {
+            let node_of: FxHashMap<ItemId, u32> = self.nodes[first as usize..].iter().zip(first..).map(|(n, at)| (n.item, at)).collect();
+            let holder_of: FxHashMap<ItemId, ItemId> = a.items_of_bodies().into_iter().collect();
+            for (item, at) in of_bodies {
+                if let Some(holder) = holder_of.get(&item).and_then(|holder| node_of.get(holder)) {
+                    self.nodes[at as usize].outer = *holder;
+                    self.nodes[*holder as usize].nests = true;
+                }
+            }
+        }
         self.nodes[first as usize..].iter().filter(|n| n.outer == u32::MAX).for_each(|n| self.introduced.add(a, n.item));
         self.hiding.extend((first..self.nodes.len() as u32).filter(|n| self.nodes[*n as usize].hides));
         self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind.can_be_a_name()).map(|(t, by)| Mention { name: plain(t.sym()), by: by.written_by(is_named_elsewhere(t.sym())) }));
