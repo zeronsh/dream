@@ -153,8 +153,10 @@ fn room_at(at: usize) -> Room {
     room_kept_at(addr_of_mut(mut word)).load()
 }
 
+fn with_whole_halves(bytes: usize) -> usize { bytes & ~(2 * SIGNAL_BYTES - 1) }
+
 fn stack_for(room: usize) -> usize {
-    min(room / 32 & ~65535, STACK_BYTES)
+    min(with_whole_halves(room / 32), STACK_BYTES)
 }
 
 @internal
@@ -445,7 +447,7 @@ fn room_within_limits() -> Room {
     let room = sys.most_addresses()
     let stack = stack_for(room)
     if stack < HELPER_STACK_BYTES { return Room {} }
-    let share = max(stack, room / 2048 & ~65535)
+    let share = max(stack, with_whole_halves(room / 2048))
     let found = make_room(stack, min(share, SCRATCH_BYTES))
     if found.at != 0 || share <= stack { found } else { make_room(stack, stack) }
 }
@@ -1496,6 +1498,19 @@ fn joined<U>(move parts: Vec<U>, join: fn(U, U) -> U) -> Option<U> {
     var total = parts.next()?
     for x in parts { total = join(total, x) }
     Some(move total)
+}
+
+test "whatever the limit is, half of what a thread gets for texts is whole pages of 64 KB" {
+    var room = 1usize << 23
+    while room < 1 << 40 {
+        for limit in [room, room + 4096, room / 3 * 2 + 1024] {
+            for bytes in [stack_for(limit), with_whole_halves(limit / 2048)] {
+                expect bytes / 2 % 65536 == 0
+                expect bytes <= limit
+            }
+        }
+        room += room / 7
+    }
 }
 
 test "a thread runs and ends" {

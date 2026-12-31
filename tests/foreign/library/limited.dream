@@ -1,0 +1,6 @@
+pub foreign fn own_text(x: u64) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    for i in 0..x { all.push("number {i}") }
+    all.join(", ").len
+}

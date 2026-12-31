@@ -7,7 +7,7 @@ use std.intrinsics.{
     in_library, int_to_ptr, on_arm, on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set,
     thread_ptr, trap
 }
-use std.memory.{lasting, lent}
+use std.memory.{lasting, lent, mine}
 use std.rt.{map_memory, test_at_work, unmap_memory}
 use std.sys
 use std.thread.{dismiss_helpers, give_up_threads, start_thread}
@@ -164,11 +164,21 @@ fn block_at_rest(count: usize) -> ptr<usize> {
     new_block(bytes)
 }
 
+fn with_whole_halves(size: usize) -> usize { size & ~(2 * sys.guard_bytes() - 1) }
+
 fn new_block(bytes: usize) -> ptr<usize> {
-    var size = min(SCRATCH_BYTES, sys.most_addresses() / 64)
+    let wanted = with_whole_halves(min(SCRATCH_BYTES, sys.most_addresses() / 64))
+    var size = wanted
     var scratch = sys.map_reserved(size)
-    while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES {
-        size /= 2
+    while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES
+        invariant sys.failed(scratch) || mine(int_to_ptr<u8>(scratch as usize), size)
+    {
+        size = with_whole_halves(size / 2)
+        scratch = sys.map_reserved(size)
+    }
+    if !sys.failed(scratch) && size < wanted && size > LEAST_SCRATCH_BYTES {
+        sys.unmap(scratch as usize, size)
+        size = max(with_whole_halves(size / 4), LEAST_SCRATCH_BYTES)
         scratch = sys.map_reserved(size)
     }
     if sys.failed(scratch) { trap() }

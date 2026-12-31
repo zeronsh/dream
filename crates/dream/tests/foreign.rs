@@ -626,6 +626,35 @@ fn two_threads_of_c_that_begin_at_once_race_for_nothing() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_begins_under_every_limit_of_addresses_that_leaves_it_some() {
+    if !has("cc") {
+        return skipped("libraries and programs with C", "this system has no cc");
+    }
+    let made = |mode: &[&str], target: &[&str], cc: &str| {
+        let dir = folder(&format!("limited-{}{}", cc, mode.concat()), &repository().join("tests/foreign/library"));
+        good(dream(&dir, &[&["build", "limited.dream", "-o", "liblimited.a"], mode, target].concat()), "liblimited.a");
+        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", "limited.c", "liblimited.a", "-o", "p"], &dir), cc);
+        dir
+    };
+    par_map(ALL_MODES.len(), 1, |i| {
+        let o = run("./p", &[], &made(ALL_MODES[i], &[], "cc"));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "0 1", "{:?}: {}", ALL_MODES[i], String::from_utf8_lossy(&o.stderr));
+    });
+    let files = format!("{}/aarch64-linux-gnu", std::env::var("DREAM_CROSS").unwrap_or("/usr".into()));
+    let cc = "aarch64-linux-gnu-gcc";
+    if !cfg!(target_arch = "x86_64") || !has(cc) || !Path::new(&files).join("lib").exists() || !has("qemu-aarch64") {
+        return skipped("limits of addresses on ARM64", "this system has no C compiler for aarch64 or runs no programs for it (the packages gcc-aarch64-linux-gnu and qemu-user do)");
+    }
+    let dir = made(&[], &["--target=aarch64-linux"], cc);
+    par_map(40, 1, |i| {
+        let limit = [1000000, 1192960, 4000000, 4194304, 5000000].get(i).copied().unwrap_or(600000 + i * i * 34567);
+        let o = Command::new("sh").args(["-c", &format!("ulimit -v {limit}; exec qemu-aarch64 ./p once")]).current_dir(&dir).env("QEMU_LD_PREFIX", &files).output().unwrap();
+        assert!(o.status.success(), "{limit} KB: {}", String::from_utf8_lossy(&o.stderr));
+    });
+}
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn a_host_that_forks_calls_the_library_in_its_children() {
