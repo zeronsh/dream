@@ -315,9 +315,6 @@ impl Packages {
     pub fn read_while_compiling(&self) -> Vec<Stamp> {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).flat_map(Package::stamps).collect()
     }
-    pub fn reads_the_same(&self, path: &Path) -> bool {
-        std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).all(|p| p.reads_the_same(path))
-    }
     pub fn lists_the_same(&self, other: &Packages) -> bool {
         self.lists_alike(other, Package::is_at_the_place_of)
     }

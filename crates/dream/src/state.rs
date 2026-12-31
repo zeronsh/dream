@@ -57,9 +57,7 @@ pub struct State {
     pub checked: ManuallyDrop<dream_sema::Known>,
     pub first_file: usize,
     pub names: ManuallyDrop<dream_expand::Known>,
-    pub written: Option<dream_expand::Written>,
     pub macros: Macros,
-    pub numbers: Macros,
     pub outlines: Vec<Outline>,
     pub found: Found,
     pub left_out: Vec<DefId>,
@@ -123,13 +121,11 @@ pub struct Macros {
 }
 
 impl Macros {
-    pub fn looks_at_nothing(&self) -> bool {
-        self.looked_into.is_empty() && self.missed.is_empty() && self.in_vain.is_empty()
-    }
     fn settle(&mut self, asts: &[Sheet], first_file: usize) {
         self.looked_into.retain(|l| l.0 as usize >= first_file);
         self.missed.sort_unstable();
         self.missed.dedup();
+        self.called = asts[first_file..].iter().flat_map(|a| dream_expand::called(a)).collect();
         for (file, item) in &self.looked_into {
             let a = &asts[*file as usize];
             if !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. }) {
@@ -254,9 +250,7 @@ impl State {
         let Made { loaded, names, first_file, expanded, results, began, roots, given, trails, read } = made;
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed, in_vain) = checked.looked_into();
-        let own = |files: &[u32]| files.iter().copied().filter(|f| *f as usize >= first_file).collect();
-        let numbers = Macros { looked_into: more.to_vec(), missed: own(missed), in_vain: in_vain.iter().copied().collect(), ..Macros::default() };
-        let macros = Macros { missed: own(&expanded.missed), looked_into: expanded.looked_into, read: expanded.looked_up, named: expanded.named, in_vain: expanded.in_vain.into_iter().collect(), called: Default::default() };
+        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed.iter().chain(missed).copied().filter(|f| *f as usize >= first_file).collect(), read: expanded.looked_up, named: expanded.named, in_vain: expanded.in_vain.into_iter().chain(in_vain.iter().copied()).collect(), ..Macros::default() };
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
@@ -265,7 +259,7 @@ impl State {
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
         let not_checked = loaded.sources.unread.not_checked;
-        State { loaded, checked, first_file, names, written: None, macros, numbers, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], all_roots: hash_of_roots(&roots), roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], all_roots: hash_of_roots(&roots), roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
     }
     pub fn keep_for_the_debugger(&'static mut self, o: &Options, output: &Path) {
         if !debugger::watches(o) {
@@ -303,13 +297,12 @@ impl State {
     }
     fn settle_the_front(&mut self) {
         dream_base::alloc::start_afresh();
-        let State { loaded, checked, macros, numbers, names, written, first_file, .. } = self;
-        *written = loaded.asts[*first_file..].iter().any(|a| !a.sites.is_empty()).then(|| dream_expand::Written::new(&loaded.asts, &loaded.sources, names));
+        let State { loaded, checked, macros, .. } = self;
         loaded.stamps = with_room(loaded.stamps.iter().cloned());
-        macros.called = loaded.asts[*first_file..].iter().flat_map(|a| dream_expand::called(a)).collect();
-        [macros, numbers].into_iter().for_each(|m| m.settle(&loaded.asts, *first_file));
+        macros.settle(&loaded.asts, self.first_file);
         self.outlines = (self.first_file..loaded.asts.len()).map(|file| {
-            Outline::new(&loaded.asts[file], &loaded.sources, |item| checked.def_of(file, item))
+            let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
+            Outline::new(&loaded.asts[file], &loaded.sources, &looked_into, |item| checked.def_of(file, item))
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file, &loaded.sources);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);

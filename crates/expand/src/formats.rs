@@ -107,7 +107,7 @@ pub struct Functions<'w> {
 }
 
 pub fn with_functions<T: Send>(asts: &[Sheet], sm: &SourceMap, known: &Known, jobs: usize, run: impl Fn(&Functions, usize) -> T + Sync) -> Vec<T> {
-    let world = &World::new(asts, sm, &known.0, None);
+    let world = &World::new(asts, sm, &known.0);
     let next = AtomicUsize::new(0);
     let done: Vec<Mutex<Option<T>>> = (0..jobs).map(|_| Mutex::default()).collect();
     dream_base::stack::on_threads("format", STACK_SIZE, dream_base::par::threads().min(jobs), || {

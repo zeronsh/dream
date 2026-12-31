@@ -72,7 +72,6 @@ pub struct Expanded {
     pub looked_up: FxHashSet<Symbol>,
     pub in_vain: FxHashSet<InVain>,
     pub named: FxHashSet<Symbol>,
-    pub has_waited: bool,
 }
 
 pub fn expand(asts: &mut [Sheet], sm: &mut SourceMap) -> Vec<Diag> {
@@ -83,26 +82,14 @@ pub fn expand(asts: &mut [Sheet], sm: &mut SourceMap) -> Vec<Diag> {
 pub struct Known(Layer);
 impl Known {
     pub fn new(asts: &[Sheet], sm: &SourceMap) -> Known {
-        Known(World::new(asts, sm, &Layer::default(), None).into_layer())
+        Known(World::new(asts, sm, &Layer::default()).into_layer())
     }
     pub fn asts_with<'a>(&'a self, asts: &'a [Sheet], name: Symbol) -> impl Iterator<Item = &'a Sheet> {
         asts.iter().enumerate().rev().filter(move |(i, _)| self.0.may_have(*i, name)).map(|(_, a)| a)
     }
 }
 
-pub struct Written(Layer);
-impl Written {
-    pub fn new(asts: &[Sheet], sm: &SourceMap, known: &Known) -> Written {
-        Written(World::written_layer(asts, sm, &known.0))
-    }
-}
-
 pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Options) -> Expanded {
-    expand_what_changed(asts, sm, known, None, o)
-}
-
-pub fn expand_what_changed(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, written: Option<(&Written, &[bool])>, o: Options) -> Expanded {
-    let written = written.map(|(w, is_anew)| (&w.0, is_anew));
     let mut out = Expanded::default();
     let mut work: Vec<FileState> = first_states(asts, known.0.files());
     let mut asleep: Vec<FileState> = vec![];
@@ -134,7 +121,7 @@ pub fn expand_what_changed(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known
         let at = work[0].sites[0].span(&asts[work[0].file as usize]);
         let mut round = Round::default();
         let results = loop {
-            let mut world = World::new(asts, sm, &known.0, written);
+            let mut world = World::new(asts, sm, &known.0);
             world.is_settled = settled;
             if round.files.is_empty() {
                 work.iter_mut().for_each(|s| s.prepare(&world));
@@ -196,7 +183,7 @@ pub fn expand_what_changed(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known
     let missing = |d: &Diag| d.code == "E0314";
     may_be_made |= asleep.iter().flat_map(|s| &s.unknown).any(|u| u.site.may_make_macros() && u.diag.as_ref().is_some_and(|d| !missing(d)));
     if !may_be_made && asleep.iter().flat_map(|s| &s.unknown).any(|u| u.wanted.is_some()) {
-        tell_where(&World::new(asts, sm, &known.0, written), &mut asleep);
+        tell_where(&World::new(asts, sm, &known.0), &mut asleep);
     }
     for s in &asleep {
         let sites = s.sites.iter().chain(&s.waiting).chain(s.unknown.iter().filter(|u| u.diag.is_some()).map(|u| &u.site));
@@ -231,61 +218,16 @@ fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&
     work.sort_by_key(|s| s.file);
 }
 
-pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, written: Option<&Written>, roots: &world::Roots, settled: &world::Roots, pieces: &[usize]) -> Option<Expanded> {
+pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
     let first = known.0.files() + roots.len();
     let mut work: Vec<FileState> = first_states(asts, first);
-    let mut asleep: Vec<FileState> = vec![];
     let mut out = Expanded { count: work.iter().map(|w| w.sites.len()).sum(), ..Expanded::default() };
-    for depth in 1..=MAX_DEPTH {
-        let is_settled = work.is_empty();
-        if is_settled {
-            wake(&mut asleep, &mut work, |s| std::mem::take(&mut s.waiting));
-            if work.is_empty() {
-                return Some(out);
-            }
-        }
-        let all;
-        let roots = if depth == 1 {
-            roots
-        } else {
-            out.has_waited = true;
-            all = with_what_was_made(asts, first, settled, pieces);
-            &all
-        };
-        let results = one_round(asts, sm, known, written, roots, pieces, std::mem::take(&mut work), is_settled)?;
-        for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, depth, &Options::default()) {
-            if is_special || takes_from_afar || state.unknown.iter().any(|u| u.diag.is_some()) {
-                return None;
-            }
-            if !made.is_empty() {
-                Arc::make_mut(&mut sm.made).extend(made);
-            }
-            out.diags.extend(diags);
-            asleep.push(state);
-        }
-        wake(&mut asleep, &mut work, |s| std::mem::take(&mut s.sites));
+    if work.is_empty() {
+        return Some(out);
     }
-    None
-}
-
-fn with_what_was_made(asts: &[Sheet], first: usize, settled: &world::Roots, pieces: &[usize]) -> Vec<Option<Vec<(u32, ItemId)>>> {
-    let is_there = |(ast, item): &&(u32, ItemId)| (*ast as usize) < first || asts[*ast as usize].root.contains(item);
-    let mut all: Vec<Option<Vec<(u32, ItemId)>>> = settled.iter().map(|units| Some(units.as_ref()?.iter().filter(is_there).copied().collect())).collect();
-    for (i, of) in pieces.iter().enumerate() {
-        let a = &asts[first + i];
-        let is_made = |item: &&ItemId| a.items[**item].tokens.end as usize > a.written;
-        all[*of].get_or_insert_default().extend(a.root.iter().filter(is_made).map(|item| ((first + i) as u32, *item)));
-    }
-    all
-}
-
-fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, written: Option<&Written>, roots: &world::Roots, pieces: &[usize], mut work: Vec<FileState>, is_settled: bool) -> Option<Vec<apply::Prepared>> {
     let mut round = Round::default();
-    loop {
-        let mut world = World::of_pieces(asts, sm, &known.0, written.map(|w| &w.0), roots, pieces);
-        if is_settled {
-            world.settle(roots, pieces);
-        }
+    let results = loop {
+        let world = World::of_pieces(asts, sm, &known.0, roots, pieces);
         if round.files.is_empty() {
             work.iter_mut().for_each(|s| s.prepare(&world));
             work.retain(|s| !s.sites.is_empty());
@@ -294,7 +236,10 @@ fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, written: Option<
         let is_too_much = !round.run(&world, &Options::default());
         let wanted = world.wanted();
         if wanted.is_empty() {
-            return if is_too_much { None } else { Some(round.finish(&world)) };
+            if is_too_much {
+                return None;
+            }
+            break round.finish(&world);
         }
         for ((path, module), text) in wanted {
             if !sm.has_room_for(&text) {
@@ -302,7 +247,18 @@ fn one_round(asts: &[Sheet], sm: &mut SourceMap, known: &Known, written: Option<
             }
             sm.add_text(path, module, text);
         }
+    };
+    for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, 1, &Options::default()) {
+        let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.diag.is_some());
+        if is_special || is_open || takes_from_afar {
+            return None;
+        }
+        if !made.is_empty() {
+            Arc::make_mut(&mut sm.made).extend(made);
+        }
+        out.diags.extend(diags);
     }
+    Some(out)
 }
 
 const BATCH: usize = 32;

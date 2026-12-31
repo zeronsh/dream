@@ -2059,140 +2059,7 @@ fn a_program_that_lists_its_items(seed: usize) -> Sources {
     vec![("main.dream".into(), format!("{imports}use side\n\n{}\n", all.join("\n\n"))), ("side.dream".into(), format!("use main.{{gone, kept, nothing}}\n{imports}{}\n", side.join("\n\n")))]
 }
 
-const NOTES: &str = "notes.txt";
-const READS_BODIES: &str = "body bodies";
-const ASKS: &str = "use std.macros.{Code, Item, MacroError, Module, Tokens, Type}\nuse std.package.Package\n\ncomptime fn shown(t: Type, deep: usize) -> String {\n    var s: String = \"{t.module}.{t.text}\"\n    if deep > 0 {\n        for f in t.fields { s.push_str(\"({f.name}: {shown(f.ty, deep - 1)})\") }\n        for v in t.variants { s.push_str(\"|{v.name}\") }\n        for a in t.attrs { s.push_str(\"@{a.name}\") }\n    }\n    s\n}\n\ncomptime fn about(i: Item, asked: Tokens) -> String {\n    var s: String = \"{i.name}\"\n    for w in asked {\n        if w.is(\"params\") { s.push_str(\" {i.params.len}\") }\n        if w.is(\"names\") { for p in i.params { s.push_str(\" {p.name}\") } }\n        if w.is(\"types\") {\n            for p in i.params { if p.ty is Some(t) { s.push_str(\" {shown(t, 2)}\") } }\n            if i.result is Some(t) { s.push_str(\" -> {shown(t, 1)}\") }\n        }\n        if w.is(\"body\") { if i.body is Some(b) { s.push_str(\" {b}\") } }\n        if w.is(\"long\") { if i.body is Some(b) { if \"{b}\".len > 24 { s.push_str(\" long\") } } }\n        if w.is(\"fields\") { for f in i.fields { s.push_str(\" {f.index} {f.name}: {shown(f.ty, 1)}\") } }\n        if w.is(\"variants\") { for v in i.variants { s.push_str(\" {v.name}/{v.fields.len}\") } }\n        if w.is(\"attrs\") { for a in i.attrs { s.push_str(\" @{a.name}({a.args.raw()})\") } }\n        if w.is(\"generics\") { for g in i.generics { s.push_str(\" <{g}>\") } }\n        if w.is(\"services\") { for t in i.services { s.push_str(\" needs {t.text}\") } }\n        if w.is(\"contracts\") { for c in i.preconditions { s.push_str(\" requires {c}\") } }\n        if w.is(\"open\") { if i.is_pub { s.push_str(\" pub\") } }\n        if w.is(\"of\") { if i.of is Some(t) { s.push_str(\" of {t.text}\") } }\n        if w.is(\"inside\") { for m in i.items { s.push_str(\" [{m.name} {m.params.len}]\") } }\n        if w.is(\"bodies\") { for m in i.items { if m.body is Some(b) { s.push_str(\" [{m.name} {b}]\") } } }\n    }\n    s\n}\n\ncomptime fn all(items: [Item], asked: Tokens) -> String {\n    var s: String = \"\"\n    for i in items { s.push_str(\"{about(i, asked)}; \") }\n    s\n}\n\npub macro told(input: Tokens) -> Code { Code.str(all(Module.here().items(), input)) }\n\npub macro told_beside(input: Tokens) -> Code { Code.str(all(Module.named(\"side\").unwrap().items(), input)) }\n\npub macro marked(input: Tokens) -> Code { Code.str(all(Module.here().marked(\"inline\"), input)) }\n\npub macro sized(input: Tokens) -> Code { Code.int((all(Module.here().items(), input).len % 2) as i64) }\n\npub macro read(input: Tokens) -> Code { Code.str(Package.text(\"notes.txt\")) }\n\npub macro words(input: Tokens) -> Code {\n    var s: String = all(Module.here().items(), input)\n    for t in Package.tokens(\"notes.txt\") { s.push_str(\"<{t.text}>\") }\n    Code.str(s)\n}\n\npub macro filed(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"FILED_{item.name}\")\n    let text = Code.str(\"{about(item, args)} {Package.text(\"notes.txt\").len}\")\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro wraps(input: Tokens) -> Code { quote { told! { $input } } }\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"NOTED_{item.name}\")\n    let text = Code.str(about(item, args))\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro hidden(args: Tokens, item: Item) -> Item {\n    let n = all(Module.here().items(), args).len\n    if n > 100000 { item.beside(quote { fn never() {} }) } else { item }\n}\n\npub macro counted(args: Tokens, item: Item) -> Item {\n    var n = 0\n    for i in Module.here().items() { n += i.params.len }\n    let text = Code.str(about(item, args))\n    item.add_item(quote {\n        pub fn many(self) -> usize { $(Code.int(n as i64)) }\n    }).add_item(quote {\n        pub fn about(self) -> str { $text }\n    })\n}\n\npub trait Small {\n    fn own(self) -> u32\n    fn size(self) -> u32 { self.own() +% 8 }\n}\n\npub trait Large {\n    fn own(self) -> u32\n    fn size(self) -> u32 { self.own() +% 64 }\n}\n\npub macro stands(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(item.name)\n    item.beside(quote { impl $args for $name { fn own(self) -> u32 { self.a } } })\n}\n\npub macro listed(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"listed_{item.name}\")\n    item.beside(quote { fn $name() -> str { told! { $args } } })\n}\n\npub macro seeing(args: Tokens, item: Item) -> Item {\n    item.add_item(quote {\n        pub fn seen(self) -> str { told! { $args } }\n    }).add_item(quote {\n        pub fn name(self) -> str { \"seen\" }\n    })\n}\n\npub macro kept(args: Tokens, item: Item) -> Item { item }\n\npub macro hand(input: Tokens) -> Code { input.code() }\n\npub macro calls(args: Tokens, item: Item) -> Item\n    fails MacroError\n{\n    let name = Code.ident(args[0].text)\n    var all = Code.empty()\n    for m in item.items { all = all + quote { $m } }\n    Item.of(quote { impl $name { pub fn nothing(self) -> u32 { 0 } } })?.beside(quote { hand! { impl $name { $all } } })\n}\n\npub macro besides(args: Tokens, item: Item) -> Item {\n    let name = args[0].text\n    let (count, beside) = (Code.ident(\"count_{name}\"), Code.ident(\"Beside{name}\"))\n    let n = Module.here().items().len\n    item.beside(quote { pub fn $count() -> usize { $(Code.int(n as i64)) } pub struct $beside { x: u32 } })\n}\n\npub macro again(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"more_{item.name}\")\n    item.beside(quote { @noted($args) fn $name(n: u32) -> u32 { n } })\n}\n\npub macro grows(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    let (name, made) = (Code.ident(\"grown_{item.name}\"), Code.ident(\"Grown_{item.name}\"))\n    let more = if n % 2 == 0 { quote { , more: u32 = 5 } } else { Code.empty() }\n    item.beside(quote {\n        @inline fn $name(a: u32 $more) -> u32 { a +% $(Code.int(n as i64)) }\n        struct $made { a: u32 $more }\n        impl $made { fn long(self) -> u32 { self.a +% $(Code.int(n as i64)) } }\n    })\n}\n\npub macro late(args: Tokens, item: Item) -> Item {\n    let (name, about) = (Code.ident(\"late_{item.name}\"), Code.ident(args[0].text))\n    item.beside(quote { @noted(types) fn $name(n: u32, s: $about) -> u32 { n ^ s.a } })\n}\n";
-
-const ASKED_ABOUT: [&str; 27] = [
-    "pub struct Kind# { a: u32, b#: u32 }",
-    "enum Turn# { Left, Right(u32) }",
-    "pub fn plain#(n: u32) -> u32 { n +% # }",
-    "@inline\nfn light#(n: u32, by: u32) -> u32 { n +% by *% # }",
-    "@noted(names body)\nfn known#(n: u32) -> u32 {\n    n ^ #\n}",
-    "@noted(types long)\nfn typed#(n: u32, s: Pair) -> u32 {\n    n ^ s.a\n}",
-    "struct Own# { a: u32 }\n@counted(inside)\nimpl Own# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"own #\" }\n}",
-    "struct Read# { a: u32 }\n@counted(bodies of)\nimpl Read# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"read #\" }\n}",
-    "struct Asks# { a: u32 }\nimpl Asks# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { told! { params } }\n}",
-    "@hidden(params)\nfn seen#(n: u32) -> u32 {\n    n +% #\n}",
-    "@hidden(body bodies)\nfn looked#(n: u32) -> u32 {\n    n *% #\n}",
-    "@noted(fields attrs)\nstruct Noted# { a: u32, b: Pair }",
-    "@derive(Eq)\nstruct Same# { a: u32 }",
-    "fn told#() -> str { wraps! { variants open } }",
-    "fn limit#(n: u32) -> u32\n    requires n < 1#\n{\n    n +% 1\n}",
-    "const LIMIT#: u32 = #",
-    "@hidden(contracts services)\n@noted(contracts)\nfn both#(n: u32) -> u32\n    requires n < 1#\n{\n    n ^ 1\n}",
-    "@filed(names)\nfn from#(n: u32) -> u32 {\n    n ^ #\n}",
-    "struct Bare# { a: u32 }\nimpl Bare# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"bare #\" }\n}",
-    "@stands(Small)\npub struct Stood# { a: u32 }",
-    "@listed(names)\nstruct Listed# { a: u32 }",
-    "struct Sees# { a: u32 }\n@seeing(params)\nimpl Sees# {\n    pub fn get(self) -> u32 { self.a +% # }\n}",
-    "struct Marks# { a: u32 }\n@kept\nimpl Marks# {\n    @kept\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"marks #\" }\n}",
-    "struct Calls# { a: u32 }\n@calls(Calls#)\nimpl Calls# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"calls #\" }\n}",
-    "struct Count# { a: u32 }\n@besides(Count#)\nimpl Count# {\n    pub fn get(self) -> u32 { self.a +% # }\n    pub fn text(self) -> str { \"count #\" }\n}",
-    "@again(names)\nfn first#(n: u32) -> u32 { n +% # }",
-    "@grows\nfn grow#(n: u32) -> u32 {\n    n ^ #\n}\n@late(Grown_grow#)\nfn after#(n: u32) -> u32 { n +% # }",
-];
-
-const SHOWS: [&str; 27] = [
-    "",
-    "",
-    "plain#(4)",
-    "light#(4, 5)",
-    "known#(4)|NOTED_known#",
-    "typed#(4, Pair { a: 1, b: 2 })|NOTED_typed#",
-    "Own# { a: 1 }.get()|Own# { a: 1 }.text()|Own# { a: 1 }.many()|Own# { a: 1 }.about()",
-    "Read# { a: 1 }.get()|Read# { a: 1 }.text()|Read# { a: 1 }.about()",
-    "Asks# { a: 1 }.get()|Asks# { a: 1 }.text()",
-    "seen#(3)",
-    "looked#(3)",
-    "NOTED_Noted#",
-    "Same# { a: 1 } == Same# { a: 1 }",
-    "told#()",
-    "limit#(1)",
-    "LIMIT#",
-    "both#(2)|NOTED_both#",
-    "from#(2)|FILED_from#",
-    "Bare# { a: 1 }.get()|Bare# { a: 1 }.text()",
-    "Stood# { a: 1 }.size()",
-    "listed_Listed#()",
-    "Sees# { a: 1 }.get()|Sees# { a: 1 }.seen()|Sees# { a: 1 }.name()",
-    "Marks# { a: 1 }.get()|Marks# { a: 1 }.text()",
-    "Calls# { a: 1 }.get()|Calls# { a: 1 }.text()|Calls# { a: 1 }.nothing()",
-    "Count# { a: 1 }.get()|Count# { a: 1 }.text()|count_Count#()|BesideCount# { x: 1 }.x",
-    "first#(1)|more_first#(1)|NOTED_more_first#",
-    "grow#(1)|grown_grow#(2)|Grown_grow# { a: 3 }.long()|late_after#(1, Grown_grow# { a: 4 })|NOTED_late_after#",
-];
-
-fn a_program_whose_macros_ask(seed: usize) -> Sources {
-    let mut r = Rng::new(seed as u64 ^ 0xa5ced);
-    let some = |r: &mut Rng, most: usize| (0..r.range(2, most)).map(|_| r.below(ASKED_ABOUT.len())).zip(1..).collect::<Vec<(usize, usize)>>();
-    let (own, others) = (some(&mut r, 12), some(&mut r, 6));
-    let shown: String = own.iter().filter(|_| r.chance(80)).map(|(kind, k)| SHOWS[*kind].split('|').filter(|s| !s.is_empty()).map(|s| format!("    Out.println(\"{{{}}}\")\n", s.replace('#', &k.to_string()))).collect::<String>()).collect();
-    let words = ["params", "names", "types", "body", "long", "fields", "variants", "attrs", "generics", "services", "contracts", "open", "of", "inside", "bodies"];
-    let reads_bodies = seed % 4 == 1;
-    let asked = |r: &mut Rng| if reads_bodies { READS_BODIES.to_owned() } else { format!("{} {}", r.pick(&words), r.pick(&words)) };
-    let often = if reads_bodies || seed % 3 == 0 { 50 } else { 12 };
-    let asks = |r: &mut Rng, macro_: &str| if r.chance(often) { format!("    Out.println(\"{{{macro_}! {{ {} }}}}\")\n", asked(r)) } else { String::new() };
-    let asking: String = ["told", "told_beside", "marked", "sized", "wraps", "read", "words"].iter().map(|m| asks(&mut r, m)).collect();
-    let main = format!("fn main()\n    needs Out\n{{\n    Out.println(\"on\")\n{asking}{shown}}}");
-    let written = |all: &[(usize, usize)]| all.iter().map(|(kind, k)| ASKED_ABOUT[*kind].replace('#', &k.to_string())).collect::<Vec<String>>();
-    let mut all = written(&own);
-    all.insert(r.below(all.len() + 1), main);
-    let imports = "use asks.{Large, Small, again, besides, calls, counted, filed, grows, hand, hidden, kept, late, listed, marked, noted, read, seeing, sized, stands, told, told_beside, words, wraps}\n";
-    vec![
-        ("main.dream".into(), format!("{imports}use side\nuse side.Pair\n\n{}\n", all.join("\n\n"))),
-        ("side.dream".into(), format!("{imports}\npub struct Pair {{ a: u32, b: u32 }}\n\n{}\n", written(&others).join("\n\n"))),
-        ("asks.dream".into(), ASKS.to_owned()),
-        (NOTES.into(), "read (by some) of them 1\n".to_owned()),
-    ]
-}
-
 fn edit_listed(r: &mut Rng, sources: &mut Sources) {
-    edit_some_of(&LISTED, r, sources);
-}
-
-fn edit_a_number_in_a_body(r: &mut Rng, text: &str) -> String {
-    let places: Vec<usize> = ["+% ", "*% ", "^ "].iter().flat_map(|sign| text.match_indices(sign).map(|(i, sign)| i + sign.len())).filter(|i| text[*i..].starts_with(|c: char| c.is_ascii_digit())).collect();
-    if places.is_empty() {
-        return edit_body(r, text);
-    }
-    let at = places[r.below(places.len())];
-    let rest = text[at..].trim_start_matches(|c: char| c.is_ascii_digit());
-    format!("{}{}{rest}", &text[..at], r.below(100))
-}
-
-fn edit_what_is_asked_about(r: &mut Rng, sources: &mut Sources) {
-    if r.chance(if sources[0].1.contains(READS_BODIES) { 60 } else { 25 }) {
-        let file = r.below(2);
-        sources[file].1 = edit_a_number_in_a_body(r, &sources[file].1);
-        return;
-    }
-    match r.below(12) {
-        0 => {
-            let mut code = sources[..3].to_vec();
-            in_a_file(edit_body)(r, &mut code);
-            sources.splice(..3, code);
-        }
-        11 => {
-            let (file, traits) = (r.below(2), ["(Small)", "(Large)"]);
-            let was = r.below(2);
-            sources[file].1 = sources[file].1.replacen(traits[was], traits[1 - was], 1);
-        }
-        10 => sources[3].1 = format!("read (by {}) of them {}\n", r.pick(&["some", "all", "\"none\""]), r.below(12)),
-        1..5 => {
-            let mut asked = sources[..2].to_vec();
-            in_a_file(edit_body)(r, &mut asked);
-            sources.splice(..2, asked);
-        }
-        _ => {
-            let mut asked = sources[..2].to_vec();
-            edit_some_of(&ASKED_ABOUT, r, &mut asked);
-            sources.splice(..2, asked);
-        }
-    }
-}
-
-fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
     let file = r.below(sources.len());
     let text = sources[file].1.clone();
     let lines: Vec<&str> = text.split('\n').collect();
@@ -2212,8 +2079,8 @@ fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
         6 => _ = items.remove(at),
         7 | 8 => {
             let number = r.range(1, 14);
-            let kind = r.below(kinds.len());
-            items.insert(to, kinds[kind].replace('#', &number.to_string()));
+            let kind = r.below(LISTED.len());
+            items.insert(to, listed(kind, number));
         }
         9 => {
             let names = declared_names(&text);
@@ -2237,12 +2104,6 @@ const MODES_OF_LISTED: [&[&str]; 5] = [MODES[0], &["build", "-O"], MODES[2], &["
 #[test]
 fn builds_after_edits_of_items_that_macros_list_equal_clean_builds() {
     campaign("edits-listed", 24, 12, &MODES_OF_LISTED, edit_listed, a_program_that_lists_its_items);
-}
-
-#[test]
-fn builds_after_edits_of_what_macros_ask_about_equal_clean_builds() {
-    let quick = campaign("edits-asked", 40, 14, &MODES_OF_LISTED, edit_what_is_asked_about, a_program_whose_macros_ask);
-    assert!(quick > 0.3, "{quick}");
 }
 
 const NO_LINUX: &str = "this system runs no programs for x86_64-linux";
@@ -3938,14 +3799,10 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 65] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 64] = [(
     "code that reads some lanes past an array is taken over from the last build",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 3 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 5 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
-), (
-    "a method changes beside one whose macro lists the module, and the module gets another item",
-    "use std.macros.{Code, Module, Tokens}\n\nmacro all(input: Tokens) -> Code {\n    var names: String = \"\"\n    for i in Module.here().items() { names.push_str(\"{i.name} \") }\n    Code.str(names)\n}\n\nstruct Door { width: u32 }\nimpl Door {\n    fn wide(self) -> u32 { self.width +% 3 }\n    fn others(self) -> str { all! {} }\n}\n\nfn main()\n    needs Out\n{\n    let door = Door { width: 1 }\n    Out.println(\"{door.wide()} {door.others()}\")\n}\n",
-    "use std.macros.{Code, Module, Tokens}\n\nmacro all(input: Tokens) -> Code {\n    var names: String = \"\"\n    for i in Module.here().items() { names.push_str(\"{i.name} \") }\n    Code.str(names)\n}\n\nstruct Window { width: u32 }\nstruct Door { width: u32 }\nimpl Door {\n    fn wide(self) -> u32 { self.width +% 4 }\n    fn others(self) -> str { all! {} }\n}\n\nfn main()\n    needs Out\n{\n    let door = Door { width: 1 }\n    Out.println(\"{door.wide()} {door.others()}\")\n}\n",
 ), (
     "a function calls one from now on that nobody had asked about and that leads back to it",
     "fn c1(x: usize) -> usize { k(x) }\n\nfn k(x: usize) -> usize { x }\n\nfn u(x: usize) -> usize { c1(x) }\n\nfn p(x: usize) -> usize\n    ensures result == c1(x)\n{\n    c1(x)\n}\n\nfn q(x: usize) -> usize\n    ensures result == c1(3)\n{\n    3\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{p(2)} {q(3)} {u(1)}\")\n}\n",
@@ -4451,11 +4308,7 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
     let asked = "use one.{Kind}\nuse two.{Token}\n\nfn main() { let kind = Folder }\n";
     let closing = "use one.a\nuse std.alloc.Heap\n\nenum Bad { No }\n\nfn faults(k: usize) -> usize\n    fails Bad\n{\n    if k == 3 { fail Bad.No }\n    k\n}\n\nfn list(n: usize) -> Vec<u8>\n    needs Alloc\n{\n    var v: Vec<u8> = []\n    for i in 0..n { v.push(i as u8) }\n    v\n}\n\n@noinline\nfn eats(move v: Vec<u8>) -> usize { v.len }\n\nfn used(n: usize, k: usize) -> usize\n    needs Alloc\n{\n    let x = list(n)\n    a(|| eats(move x), faults(k) catch { _ => return 78 })\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var all = 0usize\n    for n in 20..22usize { for k in 0..9usize { all += used(n, k) } }\n    Out.println(\"{all}\")\n}\n";
     let begins = "pub fn a(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { f() + 2 } }\n";
-    let asks = "use std.macros.{Code, Item, Module, Tokens}\n\npub macro told(input: Tokens) -> Code {\n    var s: String = \"\"\n    for i in Module.here().items() { s.push_str(\"{i.name} \") }\n    Code.str(s)\n}\n\npub macro hidden(args: Tokens, item: Item) -> Item {\n    let n = Module.here().items().len\n    if n > 100000 { item.beside(quote { fn never() {} }) } else { item }\n}\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"NOTED_{item.name}\")\n    item.beside(quote { const $name: u32 = 7 })\n}\n\npub macro counted(args: Tokens, item: Item) -> Item {\n    var n = 0\n    for i in Module.here().items() { n += i.params.len }\n    item\n}\n";
-    let shown = "use asks.{hidden, noted, told}\nuse side\n\n@hidden\n@noted\nfn both(n: u32) -> u32 { n ^ 1 }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Asks { a: 1 }.get()} {Asks { a: 1 }.text()}\")\n}\n\nstruct Asks { a: u32 }\nimpl Asks {\n    pub fn get(self) -> u32 { self.a +% 10 }\n    pub fn text(self) -> str { told! { params } }\n}\n";
-    let own = "\nstruct Own { a: u32 }\n@counted\nimpl Own {\n    pub fn get(self) -> u32 { self.a +% 3 }\n    pub fn text(self) -> str { \"own\" }\n}\n";
-    let nothing = "fn main() {}\n";
-    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 12] = [
+    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 10] = [
         ("the only trusted module is no longer imported", vec![("main.dream", given.into()), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())], vec![("main.dream", given.replace("use memory.given\n", "")), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())]),
         ("a proof file declares `main`", vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", ghost.into())], vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", format!("{ghost}\nghost fn main() {{}}\n"))]),
         (
@@ -4493,16 +4346,6 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
             vec![("main.dream", closing.into()), ("one.dream", begins.into())],
             vec![("main.dream", closing.into()), ("one.dream", begins.replace("f() + 2", "0"))],
         ),
-        (
-            "a method changes beside one whose macro lists the module, and in another file the import changes places",
-            vec![("main.dream", shown.into()), ("side.dream", format!("use asks.counted\n{own}")), ("asks.dream", asks.into())],
-            vec![("main.dream", shown.replace("% 10", "% 72")), ("side.dream", format!("{}\nuse asks.counted\n", own.replace("% 3", "% 1"))), ("asks.dream", asks.into())],
-        ),
-        (
-            "the import of an attribute goes and a method below the attribute changes",
-            vec![("main.dream", format!("use side\n\n{nothing}")), ("side.dream", format!("use asks.counted\n{own}")), ("asks.dream", asks.into())],
-            vec![("main.dream", format!("use side\n\n{nothing}")), ("side.dream", own.replace("% 3", "% 1")), ("asks.dream", asks.into())],
-        ),
         ("the type of a method that a macro made has one more field", vec![("main.dream", made.into())], vec![("main.dream", made.replace("x: i64 }", "x: i64, y: i64 }"))]),
     ];
     for (what, before, after) in found {
@@ -4518,160 +4361,6 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
         std::fs::create_dir_all(&root).unwrap();
     }
     remove(&root);
-}
-
-#[test]
-fn what_macros_make_out_of_an_edited_item_is_seen_by_all_that_read_it() {
-    let root = fresh("edits-seen-by-macros");
-    let cases: [(&str, &str, [&str; 2]); 7] = [
-        (
-            "two answers for one place: beside a changed function, an impl is written with one more empty line",
-            "use std.macros.{Code, Item, Module, Tokens}\n\npub macro besides(args: Tokens, item: Item) -> Item {\n    let n = Module.here().items().len\n    item.beside(quote { pub fn count_own() -> usize { $(Code.int(n as i64)) } pub struct BesideOwn { x: u32 } })\n}\n",
-            ["use asks.besides\n\nfn over(n: u32) -> u32 { n }\n\nstruct Own { a: u32 }\n@besides\nimpl Own {\n    pub fn get(self) -> u32 { self.a +% 3 }\n    pub fn text(self) -> str { \"own\" }\n}\n\nfn near(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{count_own()} {near(3)} {over(1)} {BesideOwn { x: 1 }.x} {Own { a: 1 }.get()}\")\n}\n", "use asks.besides\n\nfn over(n: u32, by: u32 = 7) -> u32 { n +% by }\n\nstruct Own { a: u32 }\n@besides\nimpl Own {\n    pub fn get(self) -> u32 { self.a +% 3 }\n    pub fn text(self) -> str { \"own\" }\n\n}\n\nfn near(n: u32, by: u32 = 2) -> u32 { n +% by }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{count_own()} {near(3)} {over(1)} {BesideOwn { x: 1 }.x} {Own { a: 1 }.get()}\")\n}\n"],
-        ),
-        (
-            "an attribute that makes a function others list is given one more parameter",
-            "use std.macros.{Code, Item, Module, Tokens}\n\npub macro makes(args: Tokens, item: Item) -> Item { item.beside(quote { @inline pub fn made($args) -> u32 { 1 } }) }\n\npub macro marked(input: Tokens) -> Code {\n    var s: String = \"\"\n    for i in Module.here().marked(\"inline\") { s.push_str(\"{i.name}/{i.params.len} \") }\n    Code.str(s)\n}\n",
-            ["use asks.{makes, marked}\n\n@makes(a: u32)\nfn from(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n", "use asks.{makes, marked}\n\n@makes(a: u32, b: u32)\nfn from(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n"],
-        ),
-        (
-            "a type made by one macro is read by a call that another macro makes",
-            "use std.macros.{Code, Item, Module, Tokens, Type}\n\npub macro makes(args: Tokens, item: Item) -> Item { item.beside(quote { pub struct Made { $args } }) }\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    var s: String = \"\"\n    for p in item.params { if p.ty is Some(t) { for f in t.fields { s.push_str(\"{f.name} \") } } }\n    let text = Code.str(s)\n    let name = Code.ident(\"NOTED_{item.name}\")\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro again(args: Tokens, item: Item) -> Item { item.beside(quote { @noted fn more(n: u32, s: Made) -> u32 { n } }) }\n",
-            ["use asks.{again, makes, noted}\n\n@makes(a: u32)\nfn from(n: u32) -> u32 { n }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n", "use asks.{again, makes, noted}\n\n@makes(a: u32, b: u32)\nfn from(n: u32) -> u32 { n }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n"],
-        ),
-        (
-            "what a macro makes from the body of its item has one more parameter",
-            "use std.macros.{Code, Item, Module, Tokens}\n\npub macro makes(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    if n > 8 { item.beside(quote { @inline pub fn made(a: u32, b: u32) -> u32 { 1 } }) } else { item.beside(quote { @inline pub fn made(a: u32) -> u32 { 1 } }) }\n}\n\npub macro marked(input: Tokens) -> Code {\n    var s: String = \"\"\n    for i in Module.here().marked(\"inline\") { s.push_str(\"{i.name}/{i.params.len} \") }\n    Code.str(s)\n}\n",
-            ["use asks.{makes, marked}\n\n@makes\nfn from(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n", "use asks.{makes, marked}\n\n@makes\nfn from(n: u32) -> u32 { n +% 1 +% 2 }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n"],
-        ),
-        (
-            "what a macro makes from the body of its item is a type with one more field",
-            "use std.macros.{Code, Item, Module, Tokens, Type}\n\npub macro makes(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    if n > 8 { item.beside(quote { pub struct Made { a: u32, b: u32 } }) } else { item.beside(quote { pub struct Made { a: u32 } }) }\n}\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    var s: String = \"\"\n    for p in item.params { if p.ty is Some(t) { for f in t.fields { s.push_str(\"{f.name} \") } } }\n    let text = Code.str(s)\n    let name = Code.ident(\"NOTED_{item.name}\")\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro again(args: Tokens, item: Item) -> Item { item.beside(quote { @noted fn more(n: u32, s: Made) -> u32 { n } }) }\n",
-            ["use asks.{again, makes, noted}\n\n@makes\nfn from(n: u32) -> u32 { n }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n", "use asks.{again, makes, noted}\n\n@makes\nfn from(n: u32) -> u32 { n +% 1 +% 2 }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n"],
-        ),
-        (
-            "what a macro makes from the body of its item is read, and only a number in it changes",
-            "use std.macros.{Code, Item, Module, Tokens}\n\npub macro makes(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    item.beside(quote { @inline pub fn made(a: u32) -> u32 { a +% $(Code.int(n as i64)) } })\n}\n\npub macro marked(input: Tokens) -> Code {\n    var s: String = \"\"\n    for i in Module.here().marked(\"inline\") { if i.body is Some(b) { s.push_str(\"{i.name} {b}\") } }\n    Code.str(s)\n}\n",
-            ["use asks.{makes, marked}\n\n@makes\nfn from(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n", "use asks.{makes, marked}\n\n@makes\nfn from(n: u32) -> u32 { n +% 1 +% 2 }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{marked! {}} {from(3)}\")\n}\n"],
-        ),
-        (
-            "a macro makes a type where a name meant one of std",
-            "use std.macros.{Code, Item, Module, Tokens, Type}\n\npub macro makes(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    if n > 8 { item.beside(quote { pub struct Ordering { a: u32, b: u32 } }) } else { item.beside(quote { pub fn other() {} }) }\n}\n\npub macro noted(args: Tokens, item: Item) -> Item {\n    var s: String = \"\"\n    for p in item.params { if p.ty is Some(t) { for f in t.fields { s.push_str(\"{f.name} \") } } }\n    let text = Code.str(s)\n    let name = Code.ident(\"NOTED_{item.name}\")\n    item.beside(quote { const $name: str = $text })\n}\n\npub macro again(args: Tokens, item: Item) -> Item { item.beside(quote { @noted fn more(n: u32, s: Ordering) -> u32 { n } }) }\n",
-            ["use asks.{again, makes, noted}\n\n@makes\nfn from(n: u32) -> u32 { n }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n", "use asks.{again, makes, noted}\n\n@makes\nfn from(n: u32) -> u32 { n +% 1 +% 2 }\n\n@again\nfn typed(n: u32) -> u32 { n }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{NOTED_more} {from(3)}\")\n}\n"],
-        ),
-    ];
-    for (what, asks, texts) in cases {
-        for how in [MODES[0], &["build", "-O"], MODES[2]] {
-            let program = |text: &str| -> Sources { vec![("main.dream".into(), text.to_owned()), ("asks.dream".into(), asks.to_owned())] };
-            save(&root, &program(texts[0]));
-            build(&root, how, "--cache=store", "program");
-            wait_until_nobody_writes(&root.join("store"));
-            save(&root, &program(texts[1]));
-            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
-            assert!(clean.code == Some(0), "{what}, {how:?}: {}", clean.describe());
-            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-        }
-        remove(&root);
-        std::fs::create_dir_all(&root).unwrap();
-    }
-    remove(&root);
-}
-
-#[test]
-fn what_a_name_in_the_code_of_a_macro_means_is_seen_where_the_macro_is_called() {
-    let quoted = "pub macro limits(input: Tokens) -> Code {\n    quote {\n        fn limit() -> u32 { MOST }\n        pub fn more() -> u32 { grow(limit()) + (Held { n: 1 }).worth() }\n    }\n}\n";
-    let shapes = |n: u32| format!("pub const MOST: u32 = {n}\n\npub fn grow(n: u32) -> u32 {{ n +% {n} }}\n\npub struct Held {{ n: u32 }}\n\nimpl Held {{ pub fn worth(self) -> u32 {{ self.n +% {n} }} }}\n");
-    let program = |home: &str, own: &str, call: &str| -> Sources {
-        let files = [
-            ("main.dream", "use made\n\nfn main()\n    needs Out\n{\n    Out.println(\"{made.more()}\")\n}\n".to_owned()),
-            ("made.dream", format!("use making.limits\n{call}\nlimits! {{}}\n\npub fn beside(n: u32) -> u32 {{ n }}\n")),
-            ("making.dream", format!("use std.macros.{{Code, Tokens}}\n{home}\n{own}{quoted}")),
-            ("shapes.dream", shapes(8)),
-            ("others.dream", shapes(30)),
-        ];
-        files.into_iter().map(|(name, text)| (name.to_owned(), text)).collect()
-    };
-    let through = |home: &str| -> Sources {
-        let mut all = program("use helping.told\n", "", "");
-        all[2].1 = "use std.macros.{Code, Tokens}\nuse helping.told\n\npub macro limits(input: Tokens) -> Code { quote { pub fn more() -> u32 { $(told()) } } }\n".to_owned();
-        all.push(("helping.dream".to_owned(), format!("use std.macros.Code\n{home}\n\npub comptime fn told() -> Code {{ quote {{ grow(MOST) }} }}\n")));
-        all
-    };
-    const ALL: &str = "use shapes.{Held, MOST, grow}\n";
-    let cases: Vec<(&str, [Sources; 2])> = vec![
-        ("a constant is no longer imported", [program(ALL, "", ""), program("use shapes.{Held, grow}\n", "", "")]),
-        ("a function is no longer imported", [program(ALL, "", ""), program("use shapes.{Held, MOST}\n", "", "")]),
-        ("a type is no longer imported", [program(ALL, "", ""), program("use shapes.{MOST, grow}\n", "", "")]),
-        ("a constant comes from elsewhere", [program(ALL, "", ""), program("use shapes.{Held, grow}\nuse others.MOST\n", "", "")]),
-        ("a function comes from elsewhere", [program(ALL, "", ""), program("use shapes.{Held, MOST}\nuse others.grow\n", "", "")]),
-        ("a type comes from elsewhere", [program(ALL, "", ""), program("use shapes.{MOST, grow}\nuse others.Held\n", "", "")]),
-        ("all come from elsewhere", [program(ALL, "", ""), program("use others.{Held, MOST, grow}\n", "", "")]),
-        ("a constant stands beside the macro now", [program(ALL, "", ""), program("use shapes.{Held, grow}\n", "pub const MOST: u32 = 50\n\n", "")]),
-        ("a constant beside the macro is imported now", [program("use shapes.{Held, grow}\n", "pub const MOST: u32 = 50\n\n", ""), program(ALL, "", "")]),
-        ("a function beside the macro is imported now", [program("use shapes.{Held, MOST}\n", "pub fn grow(n: u32) -> u32 { n }\n\n", ""), program(ALL, "", "")]),
-        ("the caller imports the same constant", [program(ALL, "", "use shapes.MOST\n"), program("use shapes.{Held, grow}\nuse others.MOST\n", "", "use shapes.MOST\n")]),
-        ("the caller imports another one", [program(ALL, "", "use shapes.MOST\n"), program(ALL, "", "use others.MOST\n")]),
-        ("a name in what a helper of the macro quotes", [through("use shapes.{MOST, grow}\n"), through("use shapes.grow\nuse others.MOST\n")]),
-        ("a name in what a helper of the macro quotes is gone", [through("use shapes.{MOST, grow}\n"), through("use shapes.grow\n")]),
-    ];
-    let run = |at: usize| {
-        let (what, [before, after]) = &cases[at];
-        for how in [MODES[0], &["build", "-O"], MODES[2]] {
-            let root = fresh(&format!("edits-homes-{at}-{}", how.join("-").replace("--", "")));
-            save(&root, before);
-            let first = build(&root, how, "--cache=store", "program");
-            wait_until_nobody_writes(&root.join("store"));
-            save(&root, after);
-            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
-            assert!(first.code == Some(0), "{what}, {how:?}: {}", first.describe());
-            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-            remove(&root);
-        }
-    };
-    let run = &run;
-    std::thread::scope(|s| (0..cases.len()).for_each(|at| _ = s.spawn(move || run(at))));
-}
-
-#[test]
-fn a_length_that_is_computed_changes_with_all_it_is_computed_from() {
-    let main = |length: &str| format!("fn main()\n    needs Out\n{{\n    let xs = [0u8; {length}]\n    // same\n    Out.println(\"{{xs.len}}\")\n}}\n");
-    let own = |first: &str| vec![("main.dream".to_owned(), first.to_owned() + &main("long(9)"))];
-    let with_macros = |first: &str| {
-        let asks = "use std.macros.{Code, Item, Tokens}\n\npub macro beside(args: Tokens, item: Item) -> Item {\n    var n = 0\n    if item.body is Some(b) { n = \"{b}\".len }\n    item.beside(quote { pub fn made(n: usize) -> usize { n % 2 + $(Code.int(n as i64)) } })\n}\n\npub macro kept(args: Tokens, item: Item) -> Item { item }\n";
-        vec![("main.dream".to_owned(), "use asks.{beside, kept}\n\n".to_owned() + first + &main("long(9)")), ("asks.dream".to_owned(), asks.to_owned())]
-    };
-    let cases: Vec<(&str, usize, [Sources; 2])> = vec![
-        ("a body", 4, ["1", "2"].map(|n| own(&format!("fn long(n: usize) -> usize {{ if n < 2 {{ 1 }} else {{ long(n / 2) + {n} }} }}\n\n")))),
-        ("a body it calls", 10, ["1", "2"].map(|n| own(&format!("fn more(n: usize) -> usize {{ n + {n} }}\n\nfn long(n: usize) -> usize {{ more(n) }}\n\n")))),
-        ("a body and one more function", 10, ["", "fn other() -> usize { 3 }\n\n"].map(|more| own(&format!("{more}fn long(n: usize) -> usize {{ n + {} }}\n\n", more.len() + 1)))),
-        ("a method", 10, ["1", "2"].map(|n| own(&format!("struct Room {{ n: usize }}\nimpl Room {{\n    fn size(self) -> usize {{ self.n + {n} }}\n}}\n\nfn long(n: usize) -> usize {{ Room {{ n }}.size() }}\n\n")))),
-        ("a method and one more", 10, ["", "    fn other(self) -> usize { 3 }\n"].map(|more| own(&format!("struct Room {{ n: usize }}\nimpl Room {{\n{more}    fn size(self) -> usize {{ self.n + {} }}\n}}\n\nfn long(n: usize) -> usize {{ Room {{ n }}.size() }}\n\n", more.len() + 1)))),
-        ("a constant", 10, ["1", "2"].map(|n| own(&format!("const MORE: usize = {n}\n\nfn long(n: usize) -> usize {{ n + MORE }}\n\n")))),
-        ("a function where one of std was meant", 9, ["", "fn max(a: usize, b: usize) -> usize { a + b }\n\n"].map(|more| own(&format!("{more}fn long(n: usize) -> usize {{ max(n, 4) }}\n\n")))),
-        ("a body behind a macro", 10, ["1", "2"].map(|n| with_macros(&format!("@kept\nfn long(n: usize) -> usize {{ n + {n} }}\n\n")))),
-        ("a method behind a macro", 10, ["1", "2"].map(|n| with_macros(&format!("struct Room {{ n: usize }}\n@kept\nimpl Room {{\n    fn size(self) -> usize {{ self.n + {n} }}\n    fn other(self) -> usize {{ 3 }}\n}}\n\nfn long(n: usize) -> usize {{ Room {{ n }}.size() }}\n\n")))),
-        ("what a macro makes", 6, ["n", "n + 1 + 2"].map(|body| with_macros(&format!("@beside\nfn from(n: usize) -> usize {{ {body} }}\n\nfn long(n: usize) -> usize {{ made(n) }}\n\n")))),
-    ];
-    let run = |(at, how): (usize, usize)| {
-        let (what, length, texts) = &cases[at];
-        let how: &[&str] = [MODES[0], &["build", "-O"], MODES[2]][how];
-        let is_check = how == MODES[2];
-        let [before, after] = &texts.clone().map(|mut t| {
-            t[0].1 = t[0].1.replace("// same", &if is_check { format!("let same: [u8; {length}] = xs") } else { String::new() });
-            t
-        });
-        let root = fresh(&format!("edits-lengths-{at}-{}", how.join("-").replace("--", "")));
-        save(&root, before);
-        let first = build(&root, how, "--cache=store", "program");
-        wait_until_nobody_writes(&root.join("store"));
-        save(&root, after);
-        let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
-        assert!(first.code == Some(0) && clean.code == Some(is_check as i32) && first != clean, "{what}, {how:?}: {}{}", first.describe(), clean.describe());
-        assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-        remove(&root);
-    };
-    let run = &run;
-    std::thread::scope(|s| (0..cases.len()).for_each(|at| _ = s.spawn(move || (0..3).for_each(|how| run((at, how))))));
 }
 
 #[test]
