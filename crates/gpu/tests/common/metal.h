@@ -131,6 +131,12 @@ static half floor(half a) { return half(floorf(float(a))); }
 static half ceil(half a) { return half(ceilf(float(a))); }
 static half trunc(half a) { return half(truncf(float(a))); }
 static half rint(half a) { return half(rintf(float(a))); }
+static bool operator<(half a, half b) { return float(a) < float(b); }
+static bool operator>(half a, half b) { return float(a) > float(b); }
+static half min(half a, half b) { return half(fminf(float(a), float(b))); }
+static half max(half a, half b) { return half(fmaxf(float(a), float(b))); }
+static half abs(half a) { return half(fabsf(float(a))); }
+static half saturate(half a) { return half(fminf(fmaxf(float(a), 0), 1)); }
 static half fma(half a, half b, half c) { return half(float(a) * float(b) + float(c)); }
 
 struct atomic_uint { uint v; };

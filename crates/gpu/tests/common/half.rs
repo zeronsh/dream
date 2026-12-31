@@ -78,6 +78,25 @@ pub fn generate(seed: u64) -> String {
         t.halves.push(h);
     }
     for _ in 0..r.range(2, 7) {
+        if r.chance(35) {
+            let is_held = r.chance(40);
+            let x = t.a_half(&mut r);
+            let steps: Vec<(&str, u32, u32)> = if is_held { vec![("ogt", 0, 0), ("olt", 0x3f800000, 15360)] } else { vec![(r.pick(&["ogt", "olt"]), 0, 0)] };
+            let mut own = x;
+            for (cc, k, bits) in steps {
+                let w = t.put(format!("call @gpu.half_wide(v{own})"));
+                let (o, b) = if is_held || r.chance(40) {
+                    (t.put(format!("fconst.f32 {k:#x}")), t.put(format!("iconst.i16 {bits}")))
+                } else {
+                    let other = t.a_half(&mut r);
+                    (t.put(format!("call @gpu.half_wide(v{other})")), other)
+                };
+                let c = t.put(format!("fcmp.{cc} v{w}, v{o}"));
+                own = t.put(format!("select v{c}, v{own}, v{b}"));
+            }
+            t.halves.push(own);
+            continue;
+        }
         if r.chance(25) {
             let (x, y, a, b) = (t.wide(&mut r), t.number(&mut r), t.a_half(&mut r), t.a_half(&mut r));
             let c = t.put(format!("fcmp.olt v{x}, v{y}"));

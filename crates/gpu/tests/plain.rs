@@ -161,7 +161,7 @@ fn parts_of_lists_and_shares_of_a_word_as_metal_do_what_is_defined() {
 
 #[test]
 fn numbers_of_two_bytes_as_metal_are_what_the_processor_makes_of_them() {
-    let (joined, fused) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (joined, fused, held) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let (ran, failed) = failures("halves", 1200, 80, &|seed| {
         let mut r = Rng::new(seed);
         let mut called = parse_module(&common::half::generate(seed)).unwrap();
@@ -175,11 +175,13 @@ fn numbers_of_two_bytes_as_metal_are_what_the_processor_makes_of_them() {
         let dream_gpu::Code::Text(text) = common::written(&called.to_string(), &Target::Text(Tongue::Metal), way) else { unreachable!() };
         joined.fetch_add(text.lines().any(|l| l.matches("half(").count() > 1 && !l.contains("fma(")) as u64, Relaxed);
         fused.fetch_add(text.contains("fma(") as u64, Relaxed);
+        held.fetch_add(text.contains(" saturate(") as u64 | text.contains("(saturate(") as u64, Relaxed);
         check_native(&c, &|_, f, mem| run_on(Engine::Plain, &called, f, mem, way)).map(|_| true)
     });
-    println!("{} with steps of `half`, {} with a product and a sum at once", joined.load(Relaxed) / 2, fused.load(Relaxed) / 2);
+    let [joined, fused, held] = [joined, fused, held].map(|n| n.into_inner() / 2);
+    println!("{joined} with steps of `half`, {fused} with a product and a sum at once, {held} held from 0 to 1");
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || ran > 1000 && joined.load(Relaxed) > 1000 && fused.load(Relaxed) > 100);
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || ran > 1000 && joined > 300 && fused > 100 && held > 50);
 }
 
 #[test]

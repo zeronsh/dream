@@ -254,6 +254,9 @@ pub fn joined_for(m: &Module, id: FuncId, inputs: &[Input], outputs: &[Output], 
     let steady = if inputs.contains(&Input::Vertex) { steady::locations_that_are_steady(&out, out.bodies[id].as_ref().unwrap(), inputs, outputs) } else { 0 };
     let keeps_its_words = *to == Target::Text(Tongue::Metal) && near::reads_again_what_it_writes_out(&out, out.bodies[id].as_ref().unwrap());
     let group = inputs.iter().position(|i| *i == Input::Group).filter(|_| !keeps_its_words).map(|k| (id, k as u32));
+    if *to == Target::Text(Tongue::Metal) {
+        half::leave_out_conversions(&mut out);
+    }
     simplify_further(&mut out, is_at_rest, group, *to != Target::Text(Tongue::Metal));
     if !kept.is_empty() {
         if own::write_out_what_is_told(&mut out, id, &kept) {
@@ -414,6 +417,7 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>, cou
     let mut changed;
     let m = if for_metal {
         changed = m.clone();
+        half::leave_out_conversions(&mut changed);
         changed.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, true));
         if let Some(mut f) = changed.bodies[id].take() {
             near::settle_for_metal(&changed, &mut f);
