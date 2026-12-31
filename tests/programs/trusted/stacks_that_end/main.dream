@@ -33,10 +33,15 @@ fn held() -> usize {
     provide Alloc = Heap {}
     if on_windows() { return committed_on_windows() }
     provide Fs = OsFs {}
-    let pages = Fs.read_text("/proc/self/statm") catch { _ => "" }
-    if pages.split(" ").nth(5) is Some(writable) && writable.to_i64() is Some(count) {
-        return count as usize * 4096
+    let places = Fs.read_text("/proc/self/maps") catch { _ => "" }
+    var sum = 0usize
+    for place in places.lines() {
+        let Some((range, rest)) = place.split_once(" ") else { continue }
+        let Some((start, end)) = range.split_once("-") else { continue }
+        let (Some(start), Some(end)) = (start.to_int<usize>(16), end.to_int<usize>(16)) else { continue }
+        if rest.starts_with("rw-p") || rest.starts_with("rwxp") { sum += end - start }
     }
+    if sum > 0 { return sum }
     provide Proc = OsProc {}
     Proc.memory() as usize
 }
