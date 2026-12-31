@@ -87,6 +87,7 @@ const STATIC_TLS: u64 = 16;
 const NOW: u64 = 1;
 const PIE: u64 = 0x0800_0000;
 
+const MAY_BE_MISSED: u16 = 2;
 const UNVERSIONED: u16 = 1;
 const FIRST_NAMED_VERSION: u16 = 2;
 
@@ -243,7 +244,7 @@ impl Tables {
             names[slot as usize].2 &= is_weak;
             slots.push(Some(slot));
         }
-        let mut files: Vec<(&str, Vec<(&str, u16)>)> = vec![];
+        let mut files: Vec<(&str, Vec<(&str, u16, bool)>)> = vec![];
         let mut versions = vec![0u16];
         let mut next_version = FIRST_NAMED_VERSION;
         let mut imports = vec![];
@@ -260,10 +261,13 @@ impl Tables {
             });
             versions.push(match found.and_then(|f| f.version) {
                 None => UNVERSIONED,
-                Some(v) => match files[at].1.iter().find(|x| x.0 == v) {
-                    Some(x) => x.1,
+                Some(v) => match files[at].1.iter_mut().find(|x| x.0 == v) {
+                    Some(x) => {
+                        x.2 &= is_weak;
+                        x.1
+                    }
                     None => {
-                        files[at].1.push((v, next_version));
+                        files[at].1.push((v, next_version, *is_weak));
                         next_version += 1;
                         next_version - 1
                     }
@@ -281,9 +285,9 @@ impl Tables {
             let size = 16 + versions.len() as u32 * 16;
             needed_versions.extend([1, versions.len() as u16].map(u16::to_le_bytes).concat());
             words(&mut needed_versions, &[texts.add(file), 16, if i + 1 == with_versions { 0 } else { size }]);
-            for (k, (name, index)) in versions.iter().enumerate() {
+            for (k, (name, index, is_weak)) in versions.iter().enumerate() {
                 words(&mut needed_versions, &[elf_hash(name)]);
-                needed_versions.extend([0, *index].map(u16::to_le_bytes).concat());
+                needed_versions.extend([if *is_weak { MAY_BE_MISSED } else { 0 }, *index].map(u16::to_le_bytes).concat());
                 words(&mut needed_versions, &[texts.add(name), if k + 1 == versions.len() { 0 } else { 16 }]);
             }
         }

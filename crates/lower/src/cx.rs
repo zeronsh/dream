@@ -66,6 +66,7 @@ pub struct Opts {
     pub only_uses: bool,
     pub splices_small: bool,
     pub hands_out_code: bool,
+    pub asks_ready: Option<Symbol>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OwnHeap {
@@ -76,7 +77,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, closes_every_page: false, interpreted: false, heap: OwnHeap::Never, only_uses: false, splices_small: true, hands_out_code: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, closes_every_page: false, interpreted: false, heap: OwnHeap::Never, only_uses: false, splices_small: true, hands_out_code: false, asks_ready: None }
     }
 }
 
@@ -96,10 +97,10 @@ lang_ids! {
     float_rem = "float.rem", fused_single = "float.fused_single", fused_double = "float.fused_double", fused_singles = "float.fused_singles", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_for_count = "Vec.for_count", map_iter = "Map.iter", map_keys = "Map.keys", map_values = "Map.values", map_into_iter = "Map.into_iter", set_iter = "Set.iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones", vec_resize = "Vec.resize", vec_resize_with_zeros = "Vec.resize_with_zeros", slice_fill = "Slice.fill", array_default = "Array.default",
     fmt_to_string = "fmt.to_string", fmt_texts = "fmt.texts", outside = "thread.outside", threads_start = "Threads.start", threads = "Threads", tasks = "Tasks", tasks_spawn = "Tasks.spawn", io_spawn = "Io.spawn", io_race = "Io.race", io_both = "Io.both", io_race_each = "Io.race_each", io_map = "Io.map", io_scope = "Io.scope", race_and_drop = "race_and_drop", both_or_drop = "both_or_drop", race_each_and_drop = "race_each_and_drop", map_or_drop = "map_or_drop", scope_or_drop = "scope_or_drop", io_within = "Io.within", io_each = "Io.each", within_or_drop = "within_or_drop", each_or_drop = "each_or_drop", tasks_spawn_or_drop = "Tasks.spawn_or_drop", channel_send = "Channel.send", channel_send_or_drop = "Channel.send_or_drop", kept_until_over = "kept_until_over", fmt_check_room = "fmt.check_room", fmt_append = "fmt.append", fmt_append_few = "fmt.append_few", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
-    rt_args = "rt.args", tell_of_libraries = "sys.tell_of_libraries", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", tell_of_libraries = "sys.tell_of_libraries", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", ready = "c.ready", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
-    held = "host.Held", host_change = "host.change", host_changed = "host.changed", host_look = "host.look", host_look_long = "host.look_long", host_looked_long = "host.looked_long", host_take = "host.take", host_begin = "host.begin", host_keep = "host.keep", host_end = "host.end", host_ended = "host.ended", host_keep_list = "host.keep_list", host_keep_text = "host.keep_text", host_given = "host.given", host_given_text = "host.given_text", host_guard = "host.Guard", host_entered = "host.Entered", host_shut = "host.shut", host_open = "host.open", host_rescue = "host.rescue", host_attach = "host.attach",
+    held = "host.Held", host_change = "host.change", host_changed = "host.changed", host_look = "host.look", host_look_long = "host.look_long", host_looked_long = "host.looked_long", host_take = "host.take", host_begin = "host.begin", host_keep = "host.keep", host_end = "host.end", host_ended = "host.ended", host_keep_list = "host.keep_list", host_keep_text = "host.keep_text", host_given = "host.given", host_given_text = "host.given_text", host_guard = "host.Guard", host_entered = "host.Entered", host_shut = "host.shut", host_open = "host.open", host_rescue = "host.rescue", host_attach = "host.attach", host_ready = "host.ready",
     rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond", shader = "shader.Shader",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned", watch_each_below = "watch.each_below",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
@@ -138,6 +139,7 @@ pub enum Part {
     Rescued,
     Served { user: u32, by_address: u32 },
     Attaches(bool, &'static dream_ir::Sig),
+    Ready,
     Away(Symbol, &'static dream_ir::Sig),
     AwayOnStack(Symbol, &'static dream_ir::Sig),
     Through(Symbol, &'static dream_ir::Sig),
@@ -1785,7 +1787,8 @@ impl<'a> Cx<'a> {
             Part::Away(name, _) => s = format!("{name}.away"),
             Part::AwayOnStack(name, _) => s = format!("{name}.on_stack"),
             Part::Through(name, _) => s = format!("{name}.through"),
-            Part::Attaches(..) => s = "called.first".into(),
+            Part::Attaches(..) => s = dream_ir::FIRST_CALL.into(),
+            Part::Ready => s = format!("{EXPORT_PREFIX}{}", self.opts.asks_ready.unwrap()),
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
             Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
             Part::Import(name, _) if self.opts.card => s = name.to_string(),

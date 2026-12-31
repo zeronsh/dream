@@ -160,6 +160,10 @@ fn two_of_one_name(cx: &Cx, p: &Program) -> Option<Diag> {
     let mut seen: FxHashMap<dream_base::Symbol, DefId> = FxHashMap::default();
     for (d, name) in cx.exports().chain(cx.places()) {
         let name = dream_base::Symbol::intern(name.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING));
+        if cx.opts.asks_ready == Some(name) {
+            let of_its_own = Diag::error("E0722", p.defs[d].span, format!("every library has a function of its own named after it, and here that is `{name}`; `@symbol(\"..\")` gives yours another name"));
+            return Some(of_its_own.note("a program asks it whether the thread it runs on can call the library: `dream guide library`"));
+        }
         if let Some(old) = seen.insert(name, d) {
             let what = if p.shown_place(d).is_some() || p.shown_place(old).is_some() { "names" } else { "functions" };
             return Some(Diag::error("E0722", p.defs[d].span, format!("two {what} leave the library as `{name}`; `@symbol(\"..\")` gives one of them another name")).label(p.defs[old].span, "the other one"));

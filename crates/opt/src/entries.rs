@@ -30,6 +30,10 @@ fn run(body: &mut Body) -> Change {
     if known.block == unknown.block || cfg.preds[unknown.block] != [Function::ENTRY] {
         return Change::None;
     }
+    let begins_again = |i: &InstId| matches!(&f.insts[*i].op, Inst::Call(Callee::Func(g), _) if decls[*g].name.starts_with(FIRST_CALL));
+    if !f.blocks[unknown.block].insts.iter().any(begins_again) {
+        return Change::None;
+    }
     let (mut threads, mut uses) = (0, 0);
     let mut count = |v: Value| uses += thread.contains(&v) as usize;
     for &b in cfg.rpo.iter().filter(|b| **b != unknown.block) {

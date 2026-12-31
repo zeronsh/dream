@@ -11,6 +11,12 @@ pub fn path(output: &Path) -> PathBuf {
     output.with_file_name(format!("{}.h", stem.strip_prefix("lib").filter(|s| !s.is_empty()).unwrap_or(&stem)))
 }
 
+pub fn question(output: &Path) -> String {
+    let name = path(output).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("{}{name}_ready", if name.starts_with(|c: char| c.is_ascii_digit()) { "_" } else { "" })
+}
+
 struct Header<'a> {
     p: &'a Program,
     names: FxHashMap<DefId, String>,
@@ -189,13 +195,13 @@ impl Header<'_> {
     }
 }
 
-pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
+pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path, question: &str) -> String {
     let exports: Vec<_> = p.of_c().filter(|(d, _)| !p.is_std(*d)).filter_map(|(d, _)| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
     let places: Vec<_> = p.of_c().filter_map(|(d, _)| {
         let symbol = p.shown_place(d)?;
         if let TyKind::Ptr(ty) = p.sig(d).ret.kind() { Some((symbol, ty)) } else { None }
     }).collect();
-    let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1).chain(places.iter().map(|e| e.0)).map(|s| s.as_str().to_owned()).collect(), order: vec![], seen: FxHashSet::default() };
+    let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1).chain(places.iter().map(|e| e.0)).map(|s| s.as_str().to_owned()).chain([question.to_owned()]).collect(), order: vec![], seen: FxHashSet::default() };
     for (d, _) in &exports {
         let sig = p.sig(*d);
         sig.params.iter().for_each(|x| h.meet(x.ty));
@@ -275,6 +281,7 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
         let whole = format!("{name}({params})");
         _ = writeln!(out, "{};", if tells { format!("int32_t {whole}") } else { answer(&whole) });
     }
+    _ = write!(out, "\n/* False when the system has no room for the first call of this thread, which would end the program; true from then on until the thread ends. */\nbool {question}(void);\n");
     out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
     out
 }

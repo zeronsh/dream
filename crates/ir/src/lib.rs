@@ -32,6 +32,7 @@ pub const SCRATCH_START_WORD: i32 = 11;
 pub const STACK_WORD: i32 = 17;
 pub const RESUMED: &str = ".resumed";
 pub const FOR_SIZE: &str = "rt.for_size";
+pub const FIRST_CALL: &str = "called.first";
 pub const ENTERED_BY_C: &str = "rt.entered_by_c";
 pub const TOLD_AT_THE_END: [&str; 2] = [FOR_SIZE, ENTERED_BY_C];
 

@@ -1,0 +1,8 @@
+pub foreign fn half(x: u64) -> u64 { x / 2 }
+
+pub foreign fn text_of(x: u64) -> usize {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    for i in 0..x { all.push("number {i}") }
+    all.join(", ").len
+}

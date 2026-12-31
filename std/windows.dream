@@ -749,7 +749,9 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
     block.add(11).store(start)
     block.add(4).store(middle)
     block.add(14).store(1)
-    windows_call("FlsSetValue@kernel32", [index - 1, block.address()]) != 0
+    if windows_call("FlsSetValue@kernel32", [index - 1, block.address()]) != 0 { return true }
+    forget_thread_of_c(block)
+    false
 }
 
 @internal

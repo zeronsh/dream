@@ -679,6 +679,23 @@ fn a_library_begins_under_every_limit_of_addresses_that_leaves_it_some() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_asks_a_library_whether_a_thread_can_call_it() {
+    if !has("cc") {
+        return skipped("libraries and programs with C", "this system has no cc");
+    }
+    let kinds = ["libready.so", "libready.a"];
+    par_map(ALL_MODES.len() * kinds.len(), 1, |i| {
+        let (mode, kind) = (ALL_MODES[i / 2], kinds[i % 2]);
+        let dir = folder(&format!("ready-{i}"), &repository().join("tests/foreign/library"));
+        good(dream(&dir, &[&["build", "ready.dream", "-o", kind], mode].concat()), kind);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-O1", "-pthread", "ready.c", &format!("./{kind}"), "-Wl,-rpath,$ORIGIN", "-o", "p"], &dir), "cc");
+        let o = run("./p", &[], &dir);
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "0 1 1 0", "{mode:?} {kind}: {}", String::from_utf8_lossy(&o.stderr));
+    });
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn a_thread_of_c_that_takes_over_what_an_ended_one_left_is_named_inside_the_library_only() {
@@ -934,6 +951,7 @@ fn what_cannot_be_built_says_why() {
     const PROGRAM: &[&str] = &["build", "--accept-assume", "a.dream", "-o", "a"];
     refused("no-exports", "@trusted\n\nforeign fn one() -> i32 { 1 }\n", library, "error[E0904]");
     refused("one-name", "@trusted\n\n@symbol(\"add\")\npub foreign fn plus(a: i32) -> i32 { a }\n\n@symbol(\"add\")\npub foreign fn sum(a: i32) -> i32 { a }\n", library, "error[E0722]");
+    refused("own-question", "pub foreign fn a_ready() -> bool { true }\n", library, "every library has a function of its own named after it, and here that is `a_ready`");
     if cfg!(target_arch = "x86_64") {
         refused("disputed", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    union Value {\n        a: [f64; 4]\n        b: Simd<f32, 4>\n    }\n    fn take(v: Value)\n}\n\nfn main()\n    needs Foreign\n{\n    take(Value.of_b(Simd.splat(1.0f32)))\n}\n", PROGRAM, "gcc and clang do not pass such a union");
     }

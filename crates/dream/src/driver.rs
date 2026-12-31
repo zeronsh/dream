@@ -18,7 +18,7 @@ use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
 use dream_base::unread::{NotChecked, Unread};
-use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher};
+use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher, Symbol};
 use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::{Ledger, Seen};
 use dream_prove::trails::Trails;
@@ -933,10 +933,14 @@ pub fn closes_what_ended(o: &Options) -> bool {
 pub fn closes_every_page(o: &Options) -> bool {
     closes_what_ended(o) && std::env::var("DREAM_CLOSES").is_ok_and(|v| v == "always")
 }
+fn asks_ready(o: &Options) -> Option<Symbol> {
+    let output = o.output.as_deref().filter(|_| o.target.form == Form::Library && !apk::is_app(o))?;
+    Some(Symbol::intern(&header::question(output)))
+}
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter && !o.target.is_narrow() { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, small: o.small, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), tells_leaks: if matches!(o.command, Command::Build | Command::Run) { dream_lower::Told::WhatStays } else { dream_lower::Told::Nothing }, leaks: o.command == Command::Test && o.engine != Engine::Optimizing && !o.orders, covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, before_avx: generate::is_before_avx(o) && o.engine != Engine::Interpreter, for_debug: o.engine == Engine::Fast, closes_what_ended: closes_what_ended(o), closes_every_page: closes_every_page(o), interpreted: o.engine == Engine::Interpreter, hands_out_code: o.engine == Engine::Optimizing, ..Default::default() }
+    dream_lower::Opts { target, small: o.small, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), tells_leaks: if matches!(o.command, Command::Build | Command::Run) { dream_lower::Told::WhatStays } else { dream_lower::Told::Nothing }, leaks: o.command == Command::Test && o.engine != Engine::Optimizing && !o.orders, covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, before_avx: generate::is_before_avx(o) && o.engine != Engine::Interpreter, for_debug: o.engine == Engine::Fast, closes_what_ended: closes_what_ended(o), closes_every_page: closes_every_page(o), interpreted: o.engine == Engine::Interpreter, hands_out_code: o.engine == Engine::Optimizing, asks_ready: asks_ready(o), ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -1146,7 +1150,7 @@ impl Whole<'_> {
             _ if apk::is_app(o) => return Ok((Built::Library(vec![made]), Lowered::Nothing)),
             _ if o.target.form == Form::Library => {
                 let path = header::path(output);
-                let text = header::write(program, sources, o.target, &path);
+                let text = header::write(program, sources, o.target, &path, &header::question(output));
                 let header = own_program::write_beside(&path, text.as_bytes())?;
                 let beside = foreign::written_beside(o, output)?;
                 return Ok((Built::Library([made, header].into_iter().chain(beside).collect()), Lowered::Nothing));
