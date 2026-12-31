@@ -617,7 +617,7 @@ fn what_ends_in_a_library_keeps_no_memory() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
-fn two_threads_of_c_that_begin_at_once_race_for_nothing() {
+fn two_threads_of_c_that_are_alive_at_the_same_time_race_for_nothing() {
     if !has("cc") {
         return skipped("libraries and programs with C", "this system has no cc");
     }
@@ -666,6 +666,28 @@ fn a_library_begins_under_every_limit_of_addresses_that_leaves_it_some() {
         let limit = [1000000, 1192960, 4000000, 4194304, 5000000].get(i).copied().unwrap_or(600000 + i * i * 34567);
         let o = Command::new("sh").args(["-c", &format!("ulimit -v {limit}; exec qemu-aarch64 ./p once")]).current_dir(&dir).env("QEMU_LD_PREFIX", &files).output().unwrap();
         assert!(o.status.success(), "{limit} KB: {}", String::from_utf8_lossy(&o.stderr));
+    });
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_thread_of_c_that_takes_over_what_an_ended_one_left_is_named_inside_the_library_only() {
+    if !has("cc") || !has("valgrind") {
+        return skipped("what helgrind says of a thread that begins after another has ended", "this system has no cc or no valgrind");
+    }
+    const LIBRARY: &str = "pub foreign fn after_text(x: u64) -> usize {\n    provide Alloc = Heap {}\n    var all: Vec<String> = []\n    for i in 0..x { all.push(\"number {i}\") }\n    all.join(\", \").len\n}\n\nfn main() {}\n";
+    const PROGRAM: &str = "#include <dirent.h>\n#include <pthread.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <unistd.h>\nsize_t after_text(uint64_t x);\nstatic int threads(void) {\n    int n = 0;\n    DIR *d = opendir(\"/proc/self/task\");\n    for (struct dirent *e; (e = readdir(d));) n += e->d_name[0] != '.';\n    closedir(d);\n    return n;\n}\nstatic void *run(void *n) { return (void *)(uintptr_t)after_text((uintptr_t)n); }\nint main() {\n    pthread_t t[2];\n    void *r[2];\n    int before = threads();\n    pthread_create(&t[0], 0, run, (void *)20);\n    while (threads() != before) usleep(1000);\n    pthread_create(&t[1], 0, run, (void *)21);\n    for (int i = 0; i < 2; i++) pthread_join(t[i], &r[i]);\n    printf(\"%d\", (int)((uintptr_t)r[0] + (uintptr_t)r[1]));\n}\n";
+    const LEFT_OUT: &str = "{\n   dream_library_helgrind\n   Helgrind:Race\n   obj:*/libr.so\n}\n{\n   dream_library_drd\n   drd:ConflictingAccess\n   obj:*/libr.so\n}\n";
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("after-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("r.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        std::fs::write(dir.join("left.out"), LEFT_OUT).unwrap();
+        good(dream(&dir, &[&["build", "r.dream", "-o", "libr.so"], ALL_MODES[i]].concat()), "libr.so");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "./libr.so", "-Wl,-rpath,$ORIGIN", "-o", "p"], &dir), "cc");
+        for tool in ["--tool=helgrind", "--tool=drd"] {
+            assert_eq!(good(run("valgrind", &[tool, "-q", "--suppressions=left.out", "--error-exitcode=9", "./p"], &dir), tool), "427");
+        }
     });
 }
 
