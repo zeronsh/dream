@@ -492,6 +492,10 @@ fn proofs_hold_alone(path: &Path) -> Verdict {
         proven.stderr = without_what_was_searched(path, proven.stderr);
         (plain.join().unwrap(), proven)
     });
+    let compiles_here = cfg!(all(target_os = "linux", target_arch = "x86_64")) && ["bench", "examples"].iter().any(|d| path.starts_with(repository().join(d)));
+    if compiles_here && plain.exit != 0 {
+        return Verdict::Failed(format!("{} is refused, by a check with --check-proofs and one without:\n{}", path.display(), plain.stderr));
+    }
     if plain.exit == proven.exit && plain.stderr == proven.stderr {
         return Verdict::Passed;
     }
