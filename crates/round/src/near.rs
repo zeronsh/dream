@@ -54,6 +54,7 @@ const OWED: [&str; 2] = [COUNTED, "prove.lib"];
 const RESTS: &str = "what_std_rests_on_is_recorded";
 
 const CHECKS: &[Check] = &[
+    Check { program: "dream.lib", tests: &["guide::tests::notes_have_a_place_and_texts_stay_short"], of: Below(&["crates/dream/src/guide", "tests/guide/"]), work: 0.1 },
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
     Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 40.0 },
     Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
@@ -321,7 +322,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
     let near: Vec<(usize, &Program)> = programs.iter().filter(|p| !whole.contains(&*p.name)).map(|p| (reach.distance(p), p)).filter(|(d, p)| *d == 0 || *d <= NEAR && p.krate != "dream").collect();
     let runs_already = |p: &Program, test: &String| all.iter().any(|a| a.program.name == p.name && a.about.is_empty() && a.tests.contains(test));
     let left_of = |p: &Program| crate::parts::tests_of(p).into_iter().filter(|t| !runs_already(p, t)).collect::<Vec<_>>();
-    let mut others: Vec<(usize, Part)> = near.into_iter().flat_map(|(d, p)| crate::parts::cut(p, left_of(p), times).into_iter().map(move |part| (d, part))).collect();
+    let mut others: Vec<(usize, Part)> = near.into_iter().flat_map(|(d, p)| crate::parts::cut_with_the_short_ones_together(p, left_of(p), times).into_iter().map(move |part| (d, part))).collect();
     others.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.work.total_cmp(&b.1.work)));
     for (_, part) in others {
         if part.is_alone || part.work > MOST_WORK {
@@ -542,6 +543,12 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_the_guide_or_of_its_programs_measures_its_texts() {
+        let of = |file: &str| names(&after(&[file])).contains(&"guide::tests::notes_have_a_place_and_texts_stay_short");
+        assert!(of("crates/dream/src/guide.rs") && of("tests/guide/shaders.dream") && !of("crates/opt/src/lib.rs"));
+    }
+
+    #[test]
     fn records_that_no_longer_fit_are_missed() {
         assert_eq!(forgotten(&after(&["crates/prove/src/term.rs"])).len(), 1);
         assert_eq!(forgotten(&after(&["crates/prove/src/term.rs", "std/dream.proofs"])).len() + forgotten(&after(&["crates/prove/src/judge/mod.rs"])).len(), 0);
@@ -555,7 +562,7 @@ mod tests {
             let source = |place: std::path::PathBuf| std::fs::read_to_string(place.with_extension("rs")).or_else(|_| std::fs::read_to_string(place.join("main.rs"))).unwrap();
             for t in c.tests {
                 let (module, t) = t.rsplit_once("::").unwrap_or(("", t));
-                let place = if test == "lib" { root.join(krate).join("src").join(module.replace("::", "/")) } else { root.join(krate).join("tests").join(test) };
+                let place = if test == "lib" { root.join(krate).join("src").join(module.strip_suffix("::tests").unwrap_or(module).replace("::", "/")) } else { root.join(krate).join("tests").join(test) };
                 let text = source(place);
                 assert!(text.contains(&format!("fn {t}(")), "{} has no test {t}", c.program);
             }

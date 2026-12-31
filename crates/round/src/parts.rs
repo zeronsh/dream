@@ -38,6 +38,15 @@ pub struct Part {
     pub work: f64,
 }
 
+impl Part {
+    pub fn left_out(&self) -> String {
+        match self.tests.len() {
+            0 | 1 => format!("{} (no time)", self.name),
+            n => format!("{} and {} more tests (no time)", self.name, n - 1),
+        }
+    }
+}
+
 pub struct Building {
     child: Child,
     found: Receiver<Program>,
@@ -175,6 +184,17 @@ pub fn cut(program: &Program, tests: Vec<String>, times: &Times) -> Vec<Part> {
     }).collect()
 }
 
+pub fn cut_with_the_short_ones_together(program: &Program, tests: Vec<String>, times: &Times) -> Vec<Part> {
+    const SHORT: f64 = 0.5;
+    let (short, long): (Vec<String>, Vec<String>) = tests.iter().cloned().partition(|t| times.of_test(&program.name, t) <= SHORT);
+    if ALONE.contains(&&*program.name) || short.is_empty() || long.is_empty() {
+        return cut(program, tests, times);
+    }
+    let work = short.iter().map(|t| times.of_test(&program.name, t)).sum();
+    let together = Part { name: format!("{}/the_short_tests", program.name), program: program.clone(), tests: short, about: vec![], is_whole: false, is_ignored: false, is_alone: false, is_owed: false, work };
+    std::iter::once(together).chain(cut(program, long, times).into_iter().map(|p| Part { is_whole: false, ..p })).collect()
+}
+
 pub fn parts(programs: &[Program], times: &Times) -> Vec<Part> {
     let listed: BTreeMap<usize, Vec<String>> = dream_base::par::par_map(programs.len(), 1, |i| tests_of(&programs[i])).into_iter().enumerate().collect();
     let mut parts: Vec<Part> = programs.iter().zip(listed.into_values()).flat_map(|(p, tests)| cut(p, tests, times)).collect();
@@ -215,6 +235,20 @@ mod tests {
         times.tests.insert("k.long@t3".into(), 50.0);
         let tests: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
         [cut(&program("k.long"), tests.clone(), &times), cut(&program("k.short"), tests, &times)].concat()
+    }
+
+    #[test]
+    fn short_tests_do_not_wait_behind_long_ones() {
+        let mut times = Times::default();
+        times.parts.insert("k.lib".into(), Took { worked: 300.0, lasted: 100.0, cores: 4 });
+        (0..8).for_each(|i| _ = times.tests.insert(format!("k.lib@long{i}"), 30.0));
+        let tests: Vec<String> = (0..8).map(|i| format!("long{i}")).chain((0..60).map(|i| format!("short{i}"))).collect();
+        let cut = cut_with_the_short_ones_together(&program("k.lib"), tests.clone(), &times);
+        assert!(cut[0].tests.len() == 60 && cut[0].tests.iter().all(|t| t.starts_with("short")) && cut[0].work < 10.0, "{cut:?}");
+        assert!(cut.iter().all(|p| !p.is_whole) && cut.iter().map(|p| p.tests.len()).sum::<usize>() == tests.len());
+        assert_eq!(cut[0].left_out(), "k.lib/the_short_tests and 59 more tests (no time)");
+        let names: std::collections::BTreeSet<_> = cut.iter().map(|p| &p.name).collect();
+        assert_eq!(names.len(), cut.len());
     }
 
     #[test]

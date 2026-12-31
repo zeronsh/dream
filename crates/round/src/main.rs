@@ -244,7 +244,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     let mut done = ended?;
     for part in alone {
         if until.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
-            left_out.push(format!("{} (no time)", part.name));
+            left_out.push(part.left_out());
             continue;
         }
         let ended = run.alone(&part, None, every.clone(), "")?;

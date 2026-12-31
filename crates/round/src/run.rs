@@ -180,7 +180,7 @@ impl Round<'_> {
                 }
             }
             if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
-                left_out.extend(waiting.extract_if(.., |w| !w.0.is_owed).map(|(p, _)| format!("{} (no time)", p.name)));
+                left_out.extend(waiting.extract_if(.., |w| !w.0.is_owed).map(|(p, _)| p.left_out()));
             }
             while cores.free() > 0 && !waiting.is_empty() {
                 let begun: f64 = seats.iter().map(|s| (s.part.work - s.running.seconds() * s.cores.len() as f64).max(0.0)).sum();
