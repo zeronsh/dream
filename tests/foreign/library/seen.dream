@@ -1,5 +1,6 @@
 @trusted
 
+use std.alloc.give_back_idle
 use std.c.CStr
 use std.host.on_panic
 
@@ -138,4 +139,17 @@ pub foreign fn seen_until(mut state: [i32], xs: [i32], end: i32) -> i32 {
         sum = sum +% xs[i]
     }
     sum
+}
+
+pub foreign fn seen_rested(count: i64, stops: bool) -> i64
+    fails SeenError
+{
+    if count < 0 { fail SeenError.Never }
+    provide Alloc = Heap {}
+    var lists: Vec<Vec<u8>> = []
+    for _ in 0..count { lists.push([1; 20_000]) }
+    for i in 0..lists.len { if i % 8 != 0 { lists[i] = [] } }
+    give_back_idle()
+    if stops { panic("not at rest") }
+    lists.iter().map(|list| list.len as i64).sum()
 }

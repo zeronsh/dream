@@ -6,7 +6,7 @@ use std.intrinsics.{
     on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of,
     slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere, likely
 }
-use std.alloc.before_a_rest
+use std.alloc.{before_a_rest, wait_at_rest}
 use std.bare
 use std.cells.close_cells
 use std.gone
@@ -2142,7 +2142,7 @@ pub fn wait_ready(fd: i32, writing: bool)
     if l.address() == 0 {
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
         let at = slice_ptr(watched).address()
-        while sys.wait_for_files(at, 1, FOREVER) == sys.INTERRUPTED {}
+        while wait_at_rest(at, 1, FOREVER) == sys.INTERRUPTED {}
         return
     }
     stop_if_cancelled()?
@@ -2246,7 +2246,7 @@ pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
         } else {
             end -| now_nanos()
         }
-        let n = sys.wait_for_files(watched, count, left)
+        let n = wait_at_rest(watched, count, left)
         if n > 0 { return n as usize }
         if n < 0 && n != sys.INTERRUPTED { fail IoError.from_errno(-n as i32) }
         if waits_here {

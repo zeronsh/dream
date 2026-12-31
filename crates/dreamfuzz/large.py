@@ -7,9 +7,21 @@ OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas 
 WIDE = [way + k for way in ("over ", "plain ") for k in "wideheap wideheaps wideshared wideshareds widearenas widesharedarena widesharedarenas widetogether widearenatogether wideapart widepassed widearenaspassed".split()]
 LONG = set(OVER + WIDE)
 PREPARES = ["        for turn in 0..steps {\n", "                for s in 0..steps * 4 {\n", "    for _ in 0..steps * 20 {\n"]
-READY = ["ready " + k for k in "heap arena shared sharedarena together apart handed heavy sharedheavy".split()]
-WITH_THREADS = {k for k in [*LONG, *READY] if re.search("together|apart|handed|sent|growing|passed", k)}
-KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE, "ready": READY}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools", "heavy", "sharedheavy"] + OVER + WIDE[::4]
+MORE = {
+    "prepared": ("ready ", "if r.below(12) == 0 { Alloc.prepare(r.amount(bytes)) }"),
+    "resting": ("resting ", "if r.below(5) == 0 { give_back_idle() } else if r.below(400) == 0 { rested() }"),
+}
+RESTS = """use std.alloc.give_back_idle
+use std.time.millis
+fn rested() {
+    provide Clock = os.OsClock {}
+    Clock.pause(millis(1100))
+}
+"""
+READY, RESTING = ([start + k for k in "heap arena shared sharedarena together apart handed heavy sharedheavy".split()] for start, _ in MORE.values())
+WITH_THREADS = {k for k in [*LONG, *READY, *RESTING] if re.search("together|apart|handed|sent|growing|passed", k)}
+STARTS = {"large": None, "without_cores": "plain ", **{name: start for name, (start, _) in MORE.items()}}
+KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE, "ready": READY, "resting": RESTING}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools", "heavy", "sharedheavy"] + OVER + WIDE[::4]
 SIZES = [s for s in [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)] if s[0] >= int(os.environ.get("SMALLEST") or 0)]
 MODES = {"-O": 1, "--release": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
 KEPT_WITH_DEBUG = 200_000
@@ -42,12 +54,12 @@ def built(dream, mode, home, name="large"):
     way = ["-O", "--target=aarch64-linux"] if mode == "arm" else [mode]
     out, source = home / f"{name}{mode}", home / f"source{name}{mode}"
     shutil.copytree(HERE, source)
-    if name == "prepared":
+    if name in MORE:
         text = (source / "large.dream").read_text()
         for loop in PREPARES:
             assert text.count(loop) == 1, loop
-            text = text.replace(loop, loop + "        if r.below(12) == 0 { Alloc.prepare(r.amount(bytes)) }\n")
-        (source / "prepared.dream").write_text(text)
+            text = text.replace(loop, f"{loop}        {MORE[name][1]}\n")
+        (source / f"{name}.dream").write_text(RESTS + text if name == "resting" else text)
     done = subprocess.run([dream, "build", *way, "--no-cache", "--accept-assume", "-o", str(out), str(source / f"{name}.dream")], capture_output=True, text=True, env={**os.environ, "DREAM_DIAGNOSTICS": "text"})
     if done.returncode:
         sys.exit(f"{name}.dream does not compile with {mode}\n{done.stderr[-3000:]}")
@@ -89,10 +101,11 @@ def ran(program, mode, seed, home):
         bytes, steps = 30_000_000, int(50 * MODES[mode])
     if kind in LONG:
         bytes, steps = min(bytes, 10_000_000), min(steps, [60, 12, 15, 4][2 * (mode == "--debug") + (kind in WIDE)])
-    program = program[1 if kind.startswith("plain ") else 2 if kind.startswith("ready ") else 0]
+    start = next((s for s in STARTS.values() if s and kind.startswith(s)), None)
+    program = program[start]
     folder = home / str(seed)
     folder.mkdir()
-    command = [*(["qemu-aarch64"] if mode == "arm" else []), str(program), kind.removeprefix("ready "), str(seed), str(steps), str(bytes)]
+    command = [*(["qemu-aarch64"] if mode == "arm" else []), str(program), kind.removeprefix("ready ").removeprefix("resting "), str(seed), str(steps), str(bytes)]
     if kind in LONG:
         code, said, most, rounds = over(command, folder, kind, mode)
     else:
@@ -110,7 +123,7 @@ def ran(program, mode, seed, home):
 
 def main():
     if len(sys.argv) < 2:
-        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,wide,ready,.. SHOW=1")
+        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,wide,ready,resting,.. SHOW=1")
     dream = str(pathlib.Path(sys.argv[1]).resolve())
     seconds, seed = float(sys.argv[2]) if len(sys.argv) > 2 else 60, int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(1 << 30)
     home = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-large-"))
@@ -118,10 +131,9 @@ def main():
     modes = (os.environ.get("MODES") or "-O,--small,--debug").split(",")
     jobs, count = int(os.environ.get("JOBS") or 4), int(os.environ.get("PROGRAMS") or 1 << 60)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        starts = {"large": None, "without_cores": "plain ", "prepared": "ready "}
-        makes = [(m, name) for m in modes for name, start in starts.items() if not start or any(k.startswith(start) for k in KINDS)]
+        makes = [(m, name) for m in modes for name, start in STARTS.items() if not start or any(k.startswith(start) for k in KINDS)]
         made = dict(zip(makes, pool.map(lambda x: built(dream, x[0], home, x[1]), makes)))
-        programs = {m: [made.get((m, name)) for name in starts] for m in modes}
+        programs = {m: {start: made.get((m, name)) for name, start in STARTS.items()} for m in modes}
         until, at, right, wrong, kept, waiting = time.time() + seconds, seed, collections.Counter(), 0, collections.defaultdict(list), set()
         while waiting or time.time() < until and at < seed + count:
             while len(waiting) < jobs and time.time() < until and at < seed + count:

@@ -9,7 +9,7 @@ use std.intrinsics.{
 }
 use std.alloc.{
     before_a_rest, empty_cache, empty_cache_of, forget_what_others_kept, leave_cache_in, left_rooms,
-    share_cache, turn_of_pool
+    rest_on, share_cache, turn_of_pool
 }
 use std.crowd
 use std.crowd.Crowd
@@ -190,6 +190,7 @@ fn enter_thread(arg: usize) -> usize {
     sys.know_its_end(block)
     do_what_was_given(block)
     dismiss_helpers(block)
+    sys.say_the_end(block)
     if on_macos() { sys.give_up_signal_stack() }
     let room = room_kept_at(block.add(OWN_ROOM_WORD)).load()
     if room.at != 0 { leave_for_good(room) }
@@ -544,7 +545,7 @@ fn keep_or_unmap(room: Room, is_swept: bool)
     let scratch = scratch_beside(block_at)
     let kept = max(sys.end_of_hardly_used(stack, block_at), scratch + WARM_BYTES)
     if !on_windows() && kept == scratch + WARM_BYTES {
-        sys.forget_pages(stack, block_at - WARM_BYTES - stack)
+        sys.leave_pages(stack, block_at - WARM_BYTES - stack)
     }
     if !is_swept { sys.leave_pages(kept, base + total - guard -| kept) }
     if on_windows() && !sys.guard(block.add(MIDDLE_WORD).load() - guard, guard) {
@@ -707,6 +708,10 @@ fn piece() -> ptr<[usize; 2]>
 fn join_thread(room: Room)
     requires room.at != 0
 {
+    loop {
+        let limit = before_a_rest(u64.MAX)
+        if limit == u64.MAX || sys.has_ended_within(room.at, limit) { break }
+    }
     sys.wait_for_thread(room.at)
     let start = start_at(room).peek()
     if start.bytes > 0 { unmap_memory(start.body, start.bytes) }
@@ -1106,7 +1111,7 @@ fn wait_until_none(word: ptr<u32>)
     loop {
         let n = atomic_load(word)
         if n & INSIDE == 0 { break }
-        futex_wait(word, n)
+        rest_on(word.address(), n, u64.MAX)
     }
     atomic_sub(word, AWAITED)
 }

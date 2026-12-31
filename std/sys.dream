@@ -1,8 +1,8 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_debug, for_size, foreign,
-    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_cores, on_freebsd, on_ios,
-    on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish,
-    size_of, slice_ptr, switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_cas, atomic_load, atomic_xchg, c_call, call_addr, cycle_count, fn_addr,
+    for_debug, for_size, foreign, in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd,
+    on_cores, on_freebsd, on_ios, on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64,
+    own_place, ptr_set, publish, size_of, slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.alloc.make_ready
 use std.bare
@@ -996,7 +996,7 @@ pub fn forget_pages(at: usize, bytes: usize) {
     if on_windows() {
         windows.renew_pages(at, bytes)
     } else if on_bsd() {
-        c_call("madvise", at, bytes, 5, 0, 0, 0)
+        if !renew_pages(at, bytes) { lend_pages(at, bytes) }
     } else {
         linux(28, at, bytes, 4, 0, 0, 0)
     }
@@ -1017,9 +1017,10 @@ pub fn fill_pages(at: usize, bytes: usize)
 
 @inline
 pub fn leave_pages(at: usize, bytes: usize) {
-    if !on_windows() { return forget_pages(at, bytes) }
+    if !on_windows() && !on_bsd() { return forget_pages(at, bytes) }
     let (at, bytes) = whole_pages(at, bytes)
-    if bytes != 0 { windows.forget_pages(at, bytes) }
+    if bytes == 0 { return }
+    if on_windows() { windows.forget_pages(at, bytes) } else { lend_pages(at, bytes) }
 }
 
 @inline
@@ -2370,6 +2371,39 @@ fn wait_until_it_left_its_stack(thread: usize) {
     c_call("mach_port_deallocate", task, thread, 0, 0, 0, 0)
 }
 
+const ENDS_WORD: usize = 22
+const IS_AWAITED: u32 = 1
+const HAS_ENDED: u32 = 2
+
+pub fn say_the_end(block: ptr<usize>)
+    requires lasting(block, 256)
+{
+    if !on_macos() && !on_libc() || on_windows() { return }
+    let word = block.add(ENDS_WORD).cast<u32>()
+    if atomic_xchg(word, HAS_ENDED) == IS_AWAITED { wake(word.address(), 1) }
+}
+
+pub fn has_ended_within(block: usize, limit: u64) -> bool
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
+    if on_windows() { return windows.has_ended_within(block, limit) }
+    if on_macos() || on_libc() {
+        let word = int_to_ptr<usize>(block).add(ENDS_WORD).cast<u32>()
+        if atomic_cas(word, 0u32, IS_AWAITED).0 != HAS_ENDED {
+            wait_on_for(word.address(), IS_AWAITED, limit)
+        }
+        return atomic_load(word) == HAS_ENDED
+    }
+    let word = int_to_ptr<usize>(block).add(17).cast<u32>()
+    let seen = atomic_load(word)
+    if on_freebsd() {
+        if seen == 0 { wait_among(word.address(), 0, limit, true) }
+        return atomic_load(word) != 0
+    }
+    if seen != 0 { wait_among(word.address(), seen, limit, true) }
+    atomic_load(word) == 0
+}
+
 pub fn wait_for_thread(block: usize)
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {
@@ -2378,6 +2412,7 @@ pub fn wait_for_thread(block: usize)
     if on_macos() || on_libc() {
         c_call("pthread_join", words.add(23).load(), 0, 0, 0, 0, 0)
         if on_macos() { wait_until_it_left_its_stack(words.add(THREAD_OF_KERNEL_WORD).load()) }
+        words.add(ENDS_WORD).store(0)
     } else if on_freebsd() {
         let ended = words.add(17).cast<u32>()
         while atomic_load(ended) == 0 {

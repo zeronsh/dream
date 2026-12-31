@@ -1,0 +1,59 @@
+use std.alloc.{Heap, give_back_idle}
+use std.lock.Lock
+use std.os.OsClock
+use std.thread.threads
+use std.time.{Duration, millis}
+
+fn filled(size: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1; size]
+}
+
+fn spun(span: Duration) {
+    provide Clock = OsClock {}
+    let end = Clock.now() + span
+    while Clock.now() < end {}
+}
+
+fn main(args: [str])
+    needs Out, Clock, Proc, In
+{
+    provide Alloc = Heap {}
+    let how = args.at(1).or("pause")
+    let (size, count) = (20_000, 3000)
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..count { all.push(filled(size)) }
+    for i in 0..count { if i % 8 != 0 { all[i] = [] } }
+    let dropped = Proc.memory()
+    let long = millis(1600)
+    match how {
+        "pause" => Clock.pause(long)
+        "short_pauses" => for _ in 0..80 { Clock.pause(millis(20)) }
+        "call" => give_back_idle()
+        "child" => { _ = Proc.run(["sleep", "1.6"]) else { return } }
+        "read" => {
+            var line = "".to_string()
+            _ = In.read_line(mut line) else { return }
+        }
+        "threads" => threads(|t| t.start(|| spun(long)))
+        "lock" => {
+            let ready = Lock.new(0u64)
+            threads(|t| {
+                t.start(|| {
+                    spun(long)
+                    ready.change(|mut n| n = 7)
+                })
+                _ = ready.change_when(|n| n == 7, |mut n| { n })
+            })
+        }
+        _ => {}
+    }
+    let rested = Proc.memory()
+    var sum = 0usize
+    for i in 0..count {
+        if i % 8 != 0 { all[i] = filled(size) }
+        sum += all[i].len + all[i][size / 2] as usize
+    }
+    Out.println("{dropped >> 10} {rested >> 10} {Proc.memory() >> 10} {sum == count * (size + 1)}")
+}

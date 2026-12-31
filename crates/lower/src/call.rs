@@ -1857,11 +1857,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
         if let Some(at) = addr.filter(|_| self.cx.is_heap(record)) {
             self.note_that_a_heap_begins(at);
+            self.say_that_a_heap_stays(record, at);
             if matches!(self.kind(value), ExprKind::Adt { .. }) {
                 self.give_a_first_piece(record, at);
             }
         }
         self.frames[self.fr].env = self.env_push_by(Provider::Handler(handler), env, service, record, addr);
+    }
+    fn say_that_a_heap_stays(&mut self, record: Ty, at: Addr) {
+        if self.b.dead() || self.frame_moves || self.cx.opts.small || self.cx.opts.target.is_wasm() {
+            return;
+        }
+        let heap = &self.lay(record).fields()[0];
+        let place = self.pointer(at.add(heap.off));
+        let place = Operand { place: Place::Val(Vals::of(&[place])), lay: self.lay(Ty::ptr(heap.lay.ty)), mode: Mode::Read };
+        let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
+        self.call_def(self.cx.lang.heap_stays, &[], vec![place], unit, None, out);
     }
     pub fn give_a_first_piece(&mut self, record: Ty, at: Addr) {
         const BYTES: i64 = 384;

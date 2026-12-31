@@ -649,6 +649,14 @@ pub fn start_thread_of_c(code: usize, arg: usize, bytes: usize) -> bool {
     thread != 0
 }
 
+pub fn has_ended_within(block: usize, limit: u64) -> bool
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
+    let thread = int_to_ptr<usize>(block).add(HANDLE_WORD).load()
+    let millis = min((limit +| 999_999) / 1_000_000, 0x7fff_ffff) as usize
+    windows_call("WaitForSingleObject@kernel32", [thread, millis]) as i32 == 0
+}
+
 pub fn wait_for_thread(block: usize)
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {

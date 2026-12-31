@@ -5,8 +5,8 @@ use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, atomic_xchg, black_box, closes_every_page, closes_what_ended,
-    for_debug, for_size, int_to_ptr, interpreted, is_written, on_bsd, on_cores, on_bare, on_macos,
-    on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
+    for_debug, for_size, in_library, int_to_ptr, interpreted, is_written, on_bsd, on_cores, on_bare,
+    on_macos, on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
@@ -2722,10 +2722,15 @@ fn empty_cache_in(word: ptr<usize>)
 pub fn until_given_back(word: ptr<usize>, for_all: bool, limit: u64) -> u64
     requires lasting(word, 1)
 {
-    let own = cache_in(word)
     var (left, whole) = (limit, u64.MAX)
+    rest_in_heaps(false, mut left, mut whole)
     rest_in_arenas(mut left, mut whole)
-    let limit = left
+    rest_in_caches(cache_in(word), for_all, left)
+}
+
+fn rest_in_caches(own: Cache, for_all: bool, limit: u64) -> u64 {
+    if limit == 0 { return 0 }
+    var left = limit
     if own.at != 0 {
         left = own.quiet_left(limit)
         if left == 0 {
@@ -2750,6 +2755,77 @@ pub fn clear_shared_cache() {
     take_turn(shared.turn())
     shared.clear_out()
     end_turn(shared.turn())
+}
+
+@noinline
+pub fn give_back_idle() {
+    if on_wasm() || on_bare() { return }
+    var (limit, left) = (0u64, 0u64)
+    rest_in_heaps(true, mut limit, mut left)
+    sweep_arenas()
+    let block = thread_ptr()
+    let own = cache_in(block.add(CACHE_WORD))
+    if own.at != 0 && own.counts().peek().kept > LARGEST_UNMINDED {
+        own.clear_out()
+        tell_of_rest(own)
+    }
+    if on_cores() && block.add(FIRST_WORD).load() == 0 { clear_shared_cache() }
+}
+
+@internal
+pub fn rest_on(at: usize, seen: u32, limit: u64) {
+    var left = limit
+    loop {
+        let part = before_a_rest(left)
+        if part >= left { return sys.wait_on_for(at, seen, left) }
+        let began = exact_now()
+        sys.wait_on_for(at, seen, part)
+        let waited = exact_now() -| began
+        if waited < part || waited >= left { return }
+        if left != u64.MAX { left -= waited }
+    }
+}
+
+@internal
+@noinline
+pub fn wait_at_rest(watched: usize, count: usize, limit: u64) -> isize {
+    var left = limit
+    loop {
+        let part = before_a_rest(left)
+        if part >= left { return sys.wait_for_files(watched, count, left) }
+        let began = exact_now()
+        let ready = sys.wait_for_files(watched, count, part)
+        if ready != 0 { return ready }
+        if left != u64.MAX { left = left -| (exact_now() -| began) }
+    }
+}
+
+@internal
+@noinline
+pub fn before_a_read(fd: usize) {
+    if on_wasm() || on_bare() || on_windows() { return }
+    let block = thread_ptr()
+    if block.add(CACHE_WORD).load() | block.add(HEAPS_WORD).load() == 0 { return }
+    let (now, last) = (sys.nanos(RecentSteady), block.add(READ_WORD))
+    if now as usize -% last.load() < BETWEEN_READS { return }
+    last.store(now as usize)
+    let watched = [fd as u64 & 0xffff_ffff | 1 << 32]
+    loop {
+        let limit = before_a_rest(u64.MAX)
+        if limit == u64.MAX { return }
+        if sys.wait_for_files(slice_ptr(watched).address(), 1, limit) != 0 { return }
+    }
+}
+
+@internal
+@noinline
+pub fn before_a_pause(whole: u64) -> (u64, u64) {
+    var (part, left_over) = (whole, whole)
+    rest_in_heaps(false, mut part, mut left_over)
+    rest_in_arenas(mut part, mut left_over)
+    let block = thread_ptr()
+    let own = cache_in(block.add(CACHE_WORD))
+    (rest_in_caches(own, block.add(FIRST_WORD).load() == 0, part), left_over)
 }
 
 @internal
@@ -3034,6 +3110,9 @@ fn end_long_turn(turn: ptr<u32>)
 
 @noinline
 fn steady_now() -> u64 { sys.nanos_by_the_kernel() }
+
+@noinline
+fn exact_now() -> u64 { sys.nanos(Steady) }
 
 fn lies_in(first: Chunk, at: usize) -> bool {
     var chunk = first
@@ -3466,7 +3545,11 @@ impl SharedArena {
         let node = start + size_of<Run>()
         if forgets {
             if watch_table().address() != 0 { watch.give_back(node, to - node) }
-            sys.leave_pages(node, to - node)
+            if on_bsd() {
+                sys.forget_pages(node, to - node)
+            } else {
+                sys.leave_pages(node, to - node)
+            }
         }
         let turn = addr_of(self.table.place().turn)
         let runs = addr_of(self.table.place().runs)
@@ -4493,6 +4576,24 @@ pub fn rest_in_arenas(mut limit: u64, mut left_over: u64) {
     if atomic_load(arenas()) != 0 { rest_at(steady_now(), mut limit, mut left_over) }
 }
 
+@only_with(enroll)
+@noinline
+fn sweep_arenas() {
+    if atomic_load(arenas()) == 0 { return }
+    take_long_turn(turn_of_arenas())
+    var at = arenas().load()
+    while at != 0 {
+        let arena = arena_at(at)
+        let slot = arena.own_slot()
+        if slot.address() != 0 && slot.peek().bins.at != 0 { arena.empty_bins(slot) }
+        let idle = atomic_load(addr_of(arena.table.place().idle)) as isize
+        let looking = addr_of(arena.table.place().looking)
+        if idle >= LEAST_IDLE as isize && atomic_cas(looking, 0u32, 1u32).1 { arena.sweep_now() }
+        at = arena.table.peek().next
+    }
+    end_long_turn(turn_of_arenas())
+}
+
 fn rest_at(now: u64, mut limit: u64, mut left_over: u64) {
     take_long_turn(turn_of_arenas())
     var at = arenas().load()
@@ -4731,6 +4832,12 @@ pub struct Heap {
     joins: usize = 0
     left_until_gathered: usize = 524288
     came_back: usize = 0
+    place: usize = 0
+    before: usize = 0
+    after: usize = 0
+    seen: usize = 0
+    seen_since: u64 = 0
+    next_at_once: u64 = 0
 }
 
 struct CameBack {
@@ -5119,7 +5226,7 @@ impl Fields {
         addr_of(f.place().idle).store(f.peek().idle +% count)
         self.idle +%= count
         self.given = if self.idle > max(self.taken, MOST_IDLE) { self.given +% count } else { 0 }
-        if self.given > self.idle / 2 && run >= LEAST_LENT {
+        if self.given > self.idle / 2 && run >= LEAST_LENT && !on_bsd() {
             self.count_idle(field, run)
             sys.forget_pages(field +% first *% PAGE, run *% PAGE)
         }
@@ -5668,6 +5775,7 @@ impl Heap {
             if !is_there {
                 self.lay_by(self.fresh.from, self.fresh.to)
                 self.open(end, end)
+                if self.pages.chunk.at != 0 { self.may_be_enrolled() }
                 let p = self.pages.refill(bytes, align)
                 self.fresh = Run { from: self.pages.pos, to: self.pages.end }
                 self.open(self.fresh.from, self.fresh.from)
@@ -5735,6 +5843,11 @@ impl Heap {
         sum -% (self.fresh.to -% self.fresh.from)
     }
 
+    @inline
+    fn may_be_enrolled(mut self) {
+        if !is_simple() && self.before == 0 && self.place != 0 { enroll_heap(mut self) }
+    }
+
     @noinline
     fn count_event(mut self) {
         self.events_left -%= 1
@@ -5748,15 +5861,59 @@ impl Heap {
         if on_wasm() || on_bare() { return }
         let now = steady_now()
         if now < self.next_look { return }
-        if self.next_look == 0 {
-            self.pause = LONGEST_QUIET
-            self.next_look = now +% LONGEST_QUIET
-            return
-        }
+        if self.next_look == 0 { return first_look(mut self, now) }
         if self.joins == 0 { self.begin_to_join() }
         self.looks().store(1)
         self.events_left = 1
         self.joins_some()
+    }
+
+    fn state_now(self) -> usize {
+        var state = self.pages.pos +%
+            self.fresh.from *% 3 +%
+            self.fields.idle *% 5 +%
+            self.fields.taken *% 7 +%
+            atomic_peek(addr_of(self.came_back)) +%
+            self.pages.chunk.at
+        for list in self.lists { state = state *% 31 +% list.at }
+        for run in self.runs { state = state *% 31 +% run.from }
+        state
+    }
+
+    @cold
+    @noinline
+    fn rests(mut self, now: u64, at_once: bool, mut is_idle: bool) -> u64 {
+        let state = self.state_now()
+        if state == self.seen && self.seen_since == 0 { return u64.MAX }
+        if self.pages.chunk.at == 0 && self.fields.bytes == 0 { return u64.MAX }
+        if at_once {
+            if self.fields.idle < LEAST_IDLE / PAGE && now < self.next_at_once { return u64.MAX }
+        } else {
+            if state != self.seen {
+                (self.seen, self.seen_since) = (state, now)
+                return LONGEST_QUIET
+            }
+            let quiet = now -| self.seen_since
+            if quiet < LONG_REST { return LONGEST_QUIET - quiet }
+        }
+        is_idle = false
+        self.take_all_back()
+        if self.pages.chunk.at == 0 {
+            self.fields.give_idle()
+        } else {
+            if self.joins == 0 { self.begin_to_join() }
+            self.looks().store(1)
+            while !self.joins_some() {
+                if !at_once && steady_now() -| now >= LONGEST_STEP {
+                    self.seen = self.state_now()
+                    return 0
+                }
+            }
+        }
+        let end = steady_now()
+        self.next_at_once = end +% (end -| now) * 10
+        (self.seen, self.seen_since) = (self.state_now(), 0)
+        u64.MAX
     }
 
     fn end_look(mut self, pages: usize) {
@@ -5865,6 +6022,7 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
+        self.may_be_enrolled()
         if !is_simple() { self.count_event() }
         if !is_simple() && size <= most_in_field() && align <= LINE {
             return self.fields.take(size, false, false)
@@ -5891,6 +6049,7 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
+        self.may_be_enrolled()
         let is_alone = wants_short_waits() && size >= LEAST_TO_GROW_ALONE
         if !is_simple() && size <= most_in_field() && align <= LINE && !is_alone {
             return self.fields.take_to_grow(size)
@@ -6084,9 +6243,88 @@ pub fn free_spoiled_elsewhere(mut heap: HeapElsewhere, p: ptr<u8>, size: usize, 
     heap.free(p, size, align)
 }
 
+const HEAPS_WORD: usize = 30
+const READ_WORD: usize = 25
+const BETWEEN_READS: usize = 10_000_000
+const COMPANY_WORD: usize = 230
+const GUARD_WORD: usize = 165
+const LONGEST_STEP: u64 = 1_000_000
+
+@inline
+fn heaps() -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    thread_ptr().add(HEAPS_WORD)
+}
+
+@lang("Heap.stays")
+@internal
+@only_with(rest_in_heaps)
+@inline
+pub fn stays_in_its_place(heap: ptr<Heap>)
+    requires lasting(heap, 1)
+{
+    let block = thread_ptr()
+    if in_library() && block.add(GUARD_WORD).load() != 0 { return }
+    if block.add(COMPANY_WORD).load() | block.add(WORKER_WORD).load() == 0 {
+        addr_of(heap.place().place).store(heap.address())
+    }
+}
+
+@cold
+@noinline
+fn first_look(mut heap: Heap, now: u64) {
+    heap.pause = LONGEST_QUIET
+    heap.next_look = now +% LONGEST_QUIET
+    enroll_heap(mut heap)
+}
+
+@cold
+@noinline
+@only_with(rest_in_heaps)
+fn enroll_heap(mut heap: Heap) {
+    if heap.place == 0 || heap.before != 0 { return }
+    let first = heaps().load()
+    (heap.before, heap.after) = (heaps().address(), first)
+    if first != 0 {
+        let mine = addr_of(heap_at(heap.place).place().after).address()
+        heap_at(first).change(|mut next| next.before = mine)
+    }
+    heaps().store(heap.place)
+}
+
+@cold
+@noinline
+@only_with(rest_in_heaps)
+fn strike_off_heap(mut heap: Heap) {
+    place_at<usize>(heap.before).store(heap.after)
+    let before = heap.before
+    if heap.after != 0 { heap_at(heap.after).change(|mut next| next.before = before) }
+    heap.before = 0
+}
+
+@internal
+@only_with(first_look)
+@noinline
+pub fn rest_in_heaps(at_once: bool, mut limit: u64, mut left_over: u64) {
+    if for_size() { return }
+    var at = heaps().load()
+    if at == 0 || wants_short_waits() && !at_once { return }
+    let now = steady_now()
+    var is_idle = true
+    while at != 0 {
+        heap_at(at).change(|mut heap| {
+            limit = min(limit, heap.rests(now, at_once, mut is_idle))
+            at = heap.after
+        })
+    }
+    if !is_idle { left_over = left_over -| (steady_now() -| now) }
+}
+
 impl Release for Heap {
     @lang("Heap.release")
     fn release(mut self) {
+        if self.before != 0 { strike_off_heap(mut self) }
         while self.large.at != 0 {
             let chunk = self.large
             self.unlink(chunk)
@@ -6112,7 +6350,9 @@ impl Release for Heap {
     }
 }
 
-impl ReleaseAtEnd for Heap { fn release_at_end(mut self) {} }
+impl ReleaseAtEnd for Heap {
+    fn release_at_end(mut self) { if self.before != 0 { strike_off_heap(mut self) } }
+}
 
 @lang("Lent")
 @internal
@@ -7679,6 +7919,100 @@ test "a heap gives back what lies free after a peak, and only that" {
         held.free()
         h.change(|mut h| h.release())
     }
+}
+
+fn use_at_random(mut seed: u64, turns: usize, mut wrong: usize)
+    needs Alloc
+{
+    var kept: Vec<Block> = []
+    for step in 0..turns {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let dice = (seed >> 33) as usize
+        if dice % 100 < 55 || kept.len == 0 {
+            let largest = [200usize, 3000, 70_000, 900_000][dice / 128 % 4]
+            let size = 1 + dice / 1024 % largest
+            let at = Alloc.alloc(size, 16)
+            ptr_set(at, step as u8, size)
+            kept.push(Block { at, size, mark: step as u8 })
+        } else {
+            let some = if dice % 97 == 0 { kept.len } else { 1 }
+            for _ in 0..some {
+                let b = kept.swap_remove(dice % kept.len)
+                wrong += !holds(b.at, b.size, b.mark) as usize
+                Alloc.free(b.at, b.size, 16)
+            }
+        }
+        if dice % 61 == 0 { give_back_idle() }
+        if dice % 211 == 1 {
+            provide Alloc = Heap {}
+            use_at_random(mut seed, turns / 8, mut wrong)
+        }
+    }
+    while kept.pop() is Some(b) {
+        wrong += !holds(b.at, b.size, b.mark) as usize
+        Alloc.free(b.at, b.size, 16)
+    }
+    kept.free()
+}
+
+test "what lives in the heaps of a thread stays as it was when their idle memory goes back" {
+    if closes_what_ended() || on_wasm() { return }
+    let wrong = Atomic(0usize)
+    threads(|t| {
+        for k in 0..3u64 {
+            t.start(|| {
+                provide Alloc = Heap {}
+                var (seed, mine) = (k *% 0x9e37_79b9 + 1, 0usize)
+                use_at_random(mut seed, 1500, mut mine)
+                _ = wrong.add(mine)
+                expect heaps().load() == 0 || heap_at(heaps().load()).peek().after == 0
+            })
+        }
+    })
+    expect wrong.load() == 0 && heaps().load() == 0
+}
+
+test "a thread that rests gives back what its heaps do not use" {
+    if closes_what_ended() || is_simple() || !tells_pages() { return }
+    if !is_only_reserved() || on_windows() || on_bsd() { return }
+    provide Alloc = Heap {}
+    for at_once in [wants_short_waits(), true] {
+        var (blocks, held): (Vec<usize>, Vec<usize>) = ([], [])
+        for i in 0..1000usize {
+            let p = Alloc.alloc(20_000, 8)
+            ptr_set(p, i as u8, 20_000)
+            if i % 8 == 0 { held.push(p.address()) } else { blocks.push(p.address()) }
+        }
+        let all = pages_of_all(blocks)
+        for at in blocks { Alloc.free(int_to_ptr<u8>(at), 20_000, 8) }
+        if at_once {
+            heap_at(heaps().load()).change(|mut h| h.next_at_once = 0)
+            give_back_idle()
+        } else {
+            expect before_a_rest(u64.MAX) <= LONGEST_QUIET && pages_of_all(blocks) > all / 2
+            heap_at(heaps().load()).change(|mut h| h.seen_since = 1)
+            while before_a_rest(u64.MAX) == 0 {}
+        }
+        expect !pages_are_forgotten() || pages_of_all(blocks) < all / 6
+        expect heap_at(heaps().load()).peek().seen_since == 0
+        for (i, at) in held.iter().enumerate() {
+            expect holds(int_to_ptr<u8>(at), 20_000, (i * 8) as u8)
+            Alloc.free(int_to_ptr<u8>(at), 20_000, 8)
+        }
+        blocks.free()
+        held.free()
+    }
+}
+
+test "a heap that ends with the program leaves the list of its thread" {
+    if closes_what_ended() || is_simple() { return }
+    let before = heaps().load()
+    var heap = Heap {}
+    heap.place = addr_of_mut(mut heap).address()
+    enroll_heap(mut heap)
+    expect heaps().load() == heap.place && heap.after == before
+    heap.release_at_end()
+    expect heaps().load() == before && heap.before == 0
 }
 
 test "a program that only makes small lists after a peak gives its memory back meanwhile" {

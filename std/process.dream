@@ -1,3 +1,4 @@
+use std.alloc.before_a_read
 use std.intrinsics.{
     addr_of, addr_of_mut, fn_addr, int_to_ptr, on_android, on_arm, on_bsd, on_freebsd, on_windows,
     slice_from_raw, slice_ptr, thread_ptr
@@ -854,6 +855,8 @@ impl Ears {
                 if !waits {
                     sys.never_block(fd, 0)
                     self.can_wait = false
+                } else {
+                    before_a_read(fd)
                 }
                 sys.read(fd, at, room)
             }

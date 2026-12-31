@@ -37,6 +37,7 @@ int main(void) {
     }
     int32_t x; int k = seen_twice(state, 1, ones, 3, 2, &x); same("twice", 3, 2, k, state[0], 2); same("told", 3, 2, k, when_told[0], 2);
     k = seen_deeper(state, 2, 9); same("deeper", 9, 3, k, state[0], 3);
+    for (int i = 0; i < 60; i++) { int64_t sum = 0; k = seen_rested(80 + i, i % 3 != 0, &sum); if (i % 3) same("rested", 80 + i, 1, k, 0, 0); else if (k != 0 || sum != (87 + i) / 8 * 20000) { printf("rested %d said %d, %lld\n", i, k, (long long)sum); bad++; } }
     seen_on_panic(leave);
     seen_until(state, 1, ones, 20, 0);
     puts("went on");

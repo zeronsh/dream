@@ -1,5 +1,6 @@
 @trusted
 
+use std.alloc.rest_on
 use std.crowd.{Waiting, fall_after_another, is_in_one, stop}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
@@ -214,7 +215,7 @@ fn wait_patiently(p: ptr<Patience>, at: ptr<u32>, seen: u32)
     sys.wait_on_for(at.address(), seen, SUSPICIOUS_AFTER)
     if atomic_load(at) != seen { return }
     grow_suspicious(p)
-    if patience(1) == 0 && !p.peek().suspected { sys.wait_on(at.address(), seen) }
+    if patience(1) == 0 && !p.peek().suspected { rest_on(at.address(), seen, FOREVER) }
 }
 
 @cold
@@ -549,7 +550,7 @@ fn wait_for_change(d: Door, limit: u64)
     let is_over = if in_library() {
         wait_beside_changers(changes, seen, limit)
     } else {
-        sys.wait_on_for(changes.address(), seen, limit)
+        rest_on(changes.address(), seen, limit)
         false
     }
     enter_to_change(d)
@@ -571,7 +572,7 @@ fn wait_beside_changers(changes: ptr<u32>, seen: u32, limit: u64) -> bool
     requires guards(changes, |v| guarded(changes, v))
 {
     if limit != FOREVER || !is_in_one() {
-        sys.wait_on_for(changes.address(), seen, limit)
+        rest_on(changes.address(), seen, limit)
         return false
     }
     var waiting = Waiting {}

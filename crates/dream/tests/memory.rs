@@ -550,6 +550,29 @@ fn of_two_threads_that_give_a_block_back_at_the_same_moment_the_second_is_told()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_thread_that_rests_gives_back_what_its_heap_does_not_use() {
+    let program = built("rests", "--release");
+    let ways = ["pause", "short_pauses", "call", "child", "read", "threads", "lock", "none"];
+    par_for(ways.len(), 1, |i| {
+        let how = ways[i];
+        let mut run = Command::new(&program).arg(how).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut typed = run.stdin.take().unwrap();
+        if how == "read" {
+            std::thread::sleep(std::time::Duration::from_millis(1600));
+        }
+        let _ = std::io::Write::write_all(&mut typed, b"a line\n");
+        drop(typed);
+        let ran = run.wait_with_output().unwrap();
+        let said = String::from_utf8(ran.stdout).unwrap();
+        let told: Vec<&str> = said.split_whitespace().collect();
+        let kilobytes = |k: usize| told[k].parse::<usize>().unwrap();
+        assert!(ran.status.success() && told.len() == 4 && told[3] == "true", "{how}: {} {said}", ran.status);
+        assert!(kilobytes(0) > 50_000 && (kilobytes(1) < kilobytes(0) / 3) == (how != "none"), "{how}: {said}");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_checked_program_watches_all_it_holds_and_keeps_nothing_of_what_it_gave_back() {
     const MOST_MEGABYTES: usize = 64;
     let program = built("watched_far", "--debug");

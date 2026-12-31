@@ -1,4 +1,4 @@
-use std.alloc.rest_in_arenas
+use std.alloc.{before_a_pause, before_a_read, wait_at_rest}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, is_linear, mut_slice_from_raw, on_android,
@@ -286,7 +286,7 @@ fn run_when_ready(request: Request, failed: isize) -> usize
     if has_loops() && failed == sys.INTERRUPTED { done = wait_for(request) }
     while done == sys.again() && request.waits_for_others() {
         if works_alone() {
-            sys.wait_until_ready(request.fd as usize, request.code == WRITE)
+            wait_until_ready(request.fd, request.code == WRITE)
         } else if on_wasm() {
             pause(1_000_000)?
         } else {
@@ -297,10 +297,19 @@ fn run_when_ready(request: Request, failed: isize) -> usize
     check(done)?
 }
 
+@cold
+@noinline
+fn wait_until_ready(fd: i32, writing: bool) {
+    if on_wasm() { return sys.wait_until_ready(fd as usize, writing) }
+    let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
+    wait_at_rest(slice_ptr(watched).address(), 1, u64.MAX)
+}
+
 @inline
 fn read_input(at: usize, len: usize) -> usize
     fails IoError
 {
+    if works_alone() { before_a_read(0) }
     run(Request { code: READ, fd: 0, at, len: min(len, LONGEST), extra: AT_ITS_PLACE })?
 }
 
@@ -3837,10 +3846,10 @@ impl Clock for OsClock {
         if wait.nanos <= 0 { return }
         var whole = wait.nanos as u64
         while whole > 0 {
-            var part = whole
-            rest_in_arenas(mut part, mut whole)
+            let (limit, left) = before_a_pause(whole)
+            whole = left
             if whole == 0 { break }
-            part = min(max(part, 1), whole)
+            let part = min(max(limit, 1), whole)
             whole -= part
             let left = [part / 1_000_000_000, part % 1_000_000_000]
             let at = slice_ptr(left).address()
