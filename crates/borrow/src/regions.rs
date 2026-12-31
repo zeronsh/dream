@@ -550,6 +550,9 @@ impl Checker<'_> {
         if self.is_made_for_this(e, pl) {
             return self.note(e, true, pl.val.home);
         }
+        if pl.root == NOWHERE && !pl.val.home.is_empty() && self.lies_in_what_a_call_gives(e) {
+            return self.note(e, true, pl.val.home);
+        }
         let is_local = self.is_body_local(pl.root);
         let home = if is_local { self.s.state.cells[pl.root as usize].val.home } else { pl.val.home };
         if !is_local || !home.is_empty() {
@@ -594,7 +597,9 @@ impl Checker<'_> {
         self.note(e, gone.is_empty(), c.val.home);
     }
     fn is_in_what_a_call_gives(&self, e: ExprId) -> bool {
-        let ExprKind::Assign { place: mut at, .. } = self.b.exprs[e].kind else { return false };
+        matches!(self.b.exprs[e].kind, ExprKind::Assign { place, .. } if self.lies_in_what_a_call_gives(place))
+    }
+    fn lies_in_what_a_call_gives(&self, mut at: ExprId) -> bool {
         while let ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) = self.b.exprs[at].kind {
             at = x;
         }

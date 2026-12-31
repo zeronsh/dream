@@ -221,12 +221,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.tell_from_outside(self.body().exprs[e].span, "this value", ty);
     }
-    fn tell_from_outside(&mut self, span: Span, what: &str, ty: Ty) {
+    pub fn tell_from_outside(&mut self, span: Span, what: &str, ty: Ty) {
         if self.b.dead() || !self.tells_all() || !self.cx.provides_heaps() || self.holds_nothing(ty) || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         let head = format!("the memory of {what}, a `{}`, is not given back to the `Heap` before that ends", self.cx.p.ty_str(ty));
-        crate::told::tell(Diag::warning("W0526", span, head).note("it is made with an `Alloc` outside of this closure, which has another one"));
+        crate::told::tell(Diag::warning("W0526", span, head).note("it is made with an `Alloc` that lies outside of the one here: drop it where that one is the nearest"));
     }
     pub fn tell_dropped_from_outside(&mut self, e: ExprId, ty: Ty) {
         if !self.alloc_takes_back() {

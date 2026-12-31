@@ -1,0 +1,197 @@
+use std.alloc.{Arena, Heap}
+use std.collections.Deque
+use std.room.Room
+
+enum Bad { No }
+
+struct Row {
+    names: Vec<String>,
+    queue: Deque<String>,
+    room: Room<String, 4>,
+    map: Map<String, String>
+}
+
+impl Row {
+    fn list(mut self) -> mut Vec<String> { self.names }
+    fn line(mut self) -> mut Deque<String> { self.queue }
+    fn small(mut self) -> mut Room<String, 4> { self.room }
+    fn table(mut self) -> mut Map<String, String> { self.map }
+    fn me(mut self) -> mut Row { self }
+
+    fn tried(mut self, ok: bool) -> mut Row
+        fails Bad
+    {
+        if !ok { fail Bad.No }
+        self
+    }
+}
+
+@lends(shown, edit)
+struct Kept { own: Vec<String> }
+
+impl Kept {
+    fn shown(self) -> view Vec<String> { self.own }
+    fn edit(mut self) -> mut Vec<String> { self.own }
+}
+
+fn through<T>(mut x: T) -> mut T { x }
+
+fn one_of(mut a: Row, mut b: Row, first: bool) -> mut Row { if first { a } else { b } }
+
+fn text(n: u32) -> String
+    needs Alloc
+{
+    "a text that is long enough for a block {n}"
+}
+
+fn row() -> Row
+    needs Alloc
+{
+    var queue = Deque.new()
+    var room = Room.new()
+    var map = Map.new()
+    for n in 1..4 {
+        queue.push_back(text(n))
+        room.push(text(n))
+        _ = map.insert(text(n), text(n + 10))
+    }
+    Row { names: [text(1), text(2), text(3)], move queue, move room, move map }
+}
+
+fn is_second(s: String) -> bool { s.ends_with("2") }
+
+test "a list is emptied" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.list().clear()
+    expect r.names.is_empty()
+}
+
+test "a list is made shorter" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.list().truncate(1)
+    expect r.names == [text(1)]
+}
+
+test "a list keeps some" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.list().retain(|s| is_second(s))
+    expect r.names == [text(2)]
+}
+
+test "a list drops its first ones" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.me().list().drain_front(2)
+    expect r.names == [text(3)]
+}
+
+test "a list drops what is equal" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.list().push(text(3))
+    r.list().dedup()
+    expect r.names.len == 3
+}
+
+test "a queue, a room and a map" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.line().clear()
+    r.small().truncate(1)
+    r.small().clear()
+    r.table().clear()
+    expect r.queue.is_empty() && r.room.is_empty() && r.map.is_empty()
+}
+
+test "a map keeps some" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.table().retain(|k, _| is_second(k))
+    expect r.map.len == 1
+}
+
+test "a field of what a call lends" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.me().names.clear()
+    r.me().me().queue.clear()
+    expect r.names.is_empty() && r.queue.is_empty()
+}
+
+test "a function, an index and a box" {
+    provide Alloc = Heap {}
+    var rows = [row(), row()]
+    through(mut rows[0].names).clear()
+    rows[1].list().clear()
+    var boxed = Box.new(row())
+    boxed.list().clear()
+    expect rows[0].names.is_empty() && rows[1].names.is_empty() && boxed.names.is_empty()
+}
+
+test "one of two" {
+    provide Alloc = Heap {}
+    var a = row()
+    var b = row()
+    one_of(mut a, mut b, false).list().clear()
+    one_of(mut a, mut b, true).names.truncate(1)
+    expect a.names == [text(1)] && b.names.is_empty()
+}
+
+test "through a type that lends" {
+    provide Alloc = Heap {}
+    var k = Kept { own: [text(1), text(2)] }
+    k.edit().truncate(1)
+    k.clear()
+    expect k.is_empty()
+}
+
+fn until(mut r: Row, ok: bool)
+    fails Bad
+    needs Alloc
+{
+    r.tried(ok)?.list().clear()
+}
+
+test "a call that may fail" {
+    provide Alloc = Heap {}
+    var r = row()
+    until(mut r, false) catch { _ => {} }
+    expect r.names.len == 3
+    until(mut r, true) catch { _ => {} }
+    expect r.names.is_empty()
+}
+
+test "at the end of a block and in a closure" {
+    provide Alloc = Heap {}
+    var r = row()
+    {
+        defer r.list().clear()
+        expect r.names.len == 3
+    }
+    let empty = || r.line().clear()
+    empty()
+    expect r.names.is_empty() && r.queue.is_empty()
+}
+
+test "what was taken out before stays whole" {
+    provide Alloc = Heap {}
+    var r = row()
+    let last = r.list().pop() else { return }
+    r.list().clear()
+    expect last == text(3)
+}
+
+test "from below another place" {
+    provide Alloc = Heap {}
+    var r = row()
+    {
+        provide Alloc = Arena {}
+        r.list().clear()
+        expect r.names.is_empty()
+    }
+}
+
+fn main() {}

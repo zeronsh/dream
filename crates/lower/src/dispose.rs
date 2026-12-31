@@ -138,7 +138,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.beside(Some(of), |s| s.frees_here()).then_some(of)
     }
     fn env_of_what_goes(&mut self, e: ExprId, lay: Lay, whose: impl FnOnce(&Homes) -> Option<Whose>) -> Option<u32> {
-        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_a_view(e) || self.is_seen_by_a_pointer(e) {
+        if !self.an_outer_alloc_takes_back() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_a_view(e) {
+            return None;
+        }
+        self.env_of_what_is_lent(e, whose)
+    }
+    fn env_of_what_is_lent(&mut self, e: ExprId, whose: impl FnOnce(&Homes) -> Option<Whose>) -> Option<u32> {
+        if !self.frees_by_itself() || self.is_seen_by_a_pointer(e) {
             return None;
         }
         let whose = whose(self.homes_here().as_ref().as_ref()?)?;
@@ -1518,19 +1524,37 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> (DefId, Option<u32>) {
         let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return (def, None) };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
-        if owns && self.an_outer_alloc_takes_back() && self.asks_for_nothing(args[0].value) && args[1..].iter().all(|a| self.is_bare_number(a.value)) {
-            let list = self.lay_of(args[0].value);
-            let of = self.env_of_the_unnamed(args[0].value, list);
+        let given = args[0].value;
+        let is_outside = owns && self.an_outer_alloc_takes_back();
+        if is_outside && args.iter().all(|a| self.asks_for_nothing(a.value)) {
+            let of = self.env_of_what_is_lent(given, |h| h.whose_made(given));
             if of.is_some() {
                 return (freeing, of);
             }
         }
-        let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(args[0].value) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
-        if !frees && owns && def != self.cx.lang.vec_free {
-            let (span, ty) = (self.b.span, self.type_of(args[0].value));
-            self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);
+        let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(given) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(given));
+        if !frees && owns && !is_outside {
+            self.tell_what_is_taken_out(def, given, false);
         }
         (if frees { freeing } else { def }, None)
+    }
+    pub fn tell_what_is_taken_out(&mut self, def: DefId, given: ExprId, is_from_outside: bool) {
+        if !self.tells_leaks() || def == self.cx.lang.vec_free {
+            return;
+        }
+        let (span, ty) = (self.b.span, self.type_of(given));
+        let ty = if let TyKind::MutRef(of) = ty.kind() { of } else { ty };
+        let what = format!("what `{}` takes out", self.cx.p.defs[def].name);
+        if !is_from_outside {
+            self.tell_kept(span, &what, ty);
+        } else if self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(given)) {
+            self.tell_from_outside(span, &what, ty);
+        }
+    }
+    pub fn tell_what_stays_outside(&mut self, def: DefId, targs: Tys, args: &[Arg]) {
+        if self.tells_all() && self.cx.roles.freeing.contains_key(&def) && self.an_outer_alloc_takes_back() && targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing) {
+            self.tell_what_is_taken_out(def, args[0].value, true);
+        }
     }
     fn asks_for_nothing(&mut self, e: ExprId) -> bool {
         use ExprKind::*;
@@ -1545,9 +1569,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut parts = vec![];
         crate::scan::children(self.body(), e, &mut |c| parts.push(c));
         is_so && parts.into_iter().all(|c| self.asks_for_nothing(c))
-    }
-    fn is_bare_number(&mut self, e: ExprId) -> bool {
-        matches!(self.kind(e), ExprKind::Int(_) | ExprKind::Local(_)) && self.type_of(e) == Ty::USIZE
     }
     pub fn note_whose_items(&mut self, def: DefId, args: &[Arg], r: Place) {
         let Place::Known(k) = r else { return };

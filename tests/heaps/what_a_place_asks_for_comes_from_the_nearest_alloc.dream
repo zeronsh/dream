@@ -1,0 +1,65 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.sync.Atomic
+
+struct Counting { inner: SharedHeap = SharedHeap {}, made: view Atomic<i64> }
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        self.made.add(1)
+        self.inner.alloc(size, align)
+    }
+
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        self.made.add(1)
+        self.inner.alloc_zeroed(size, align)
+    }
+
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old == 0 { self.made.add(1) }
+        self.inner.grow(p, old, new, align)
+    }
+
+    fn free(self, p: ptr<u8>, size: usize, align: usize) { self.inner.free(p, size, align) }
+}
+
+struct Row { names: Vec<String> }
+
+@noinline
+fn spare(n: usize) -> usize
+    needs Alloc
+{
+    let text = "a text that is long enough for a block {n}"
+    text.len - text.len
+}
+
+fn nth(mut r: Vec<Row>, n: usize) -> mut Row { r[n] }
+
+test "an index" {
+    let (outer, inner) = (Atomic.new(0i64), Atomic.new(0i64))
+    provide Alloc = Counting { made: outer }
+    var rows: Vec<Row> = [Row { names: ["a text that is long enough {1}"] }]
+    let before = outer.load()
+    {
+        provide Alloc = Counting { made: inner }
+        rows[spare(1)].names.clear()
+    }
+    expect outer.load() == before
+    expect inner.load() == 1
+}
+
+test "a call" {
+    let (outer, inner) = (Atomic.new(0i64), Atomic.new(0i64))
+    provide Alloc = Counting { made: outer }
+    var rows: Vec<Row> = [Row { names: ["a text that is long enough {1}"] }]
+    let before = outer.load()
+    {
+        provide Alloc = Counting { made: inner }
+        nth(mut rows, spare(1)).names.clear()
+    }
+    expect outer.load() == before
+    expect inner.load() == 1
+}
+
+fn main() {}

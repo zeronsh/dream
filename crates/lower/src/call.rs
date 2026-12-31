@@ -107,6 +107,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     None => self.freeing(def, targs, args),
                 };
                 let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
+                if lends == Lends::Nothing {
+                    self.tell_what_stays_outside(def, targs, args);
+                }
                 self.handed_by = Some(e);
                 self.tell_items_left(e, def, targs, args);
                 let r = self.beside(of, |s| s.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail));
