@@ -1,6 +1,8 @@
 #[cfg(unix)]
 #[path = "common/skipped.rs"]
 mod told;
+#[path = "common/states.rs"]
+mod states;
 
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
@@ -129,7 +131,7 @@ fn a_check_looks_at_what_stands_with_a_function_of_a_package_where_a_build_does_
         let said = String::from_utf8(o.stderr).unwrap();
         (o.status.code() == Some(0), said.contains("[E0905]"), said.contains("\ncompare "), said)
     };
-    let quick = std::sync::atomic::AtomicUsize::new(0);
+    let anew = std::sync::Mutex::new(vec![]);
     par_for(nobody * 2, 1, |i| {
         let (way, is_own) = (i / 2, i % 2 == 1);
         let steps = [
@@ -176,12 +178,18 @@ fn a_check_looks_at_what_stands_with_a_function_of_a_package_where_a_build_does_
                 let (is_right, is_endless, is_quick, said) = checks(&dir, &[how, &[main_file.to_str().unwrap()]].concat());
                 let is_refused = *is_refused || is_own && is_named && how[0] == "check";
                 assert_eq!((is_right, is_endless), (!is_refused, is_refused), "{} step {i} own {is_own} {how:?}: {said}", WAYS[*way].0);
-                quick.fetch_add((is_quick && !is_own && how[0] == "check") as usize, std::sync::atomic::Ordering::Relaxed);
+                if how.contains(&"--cache=store") {
+                    states::wait_until_nobody_writes(&dir.join("store"));
+                }
+                if !is_quick && !is_own && how.contains(&"--cache=store") && how[0] == "check" {
+                    anew.lock().unwrap().push((i, WAYS[*way].0));
+                }
             }
         }
     });
-    let quick = quick.into_inner();
-    assert!(quick >= nobody * 9, "{quick} checks rested on the last one");
+    let mut anew = anew.into_inner().unwrap();
+    anew.sort_unstable();
+    assert!(anew.iter().all(|a| a.0 == 0), "checks that did not rest on the one before: {anew:?}");
 }
 
 const NAMED: &str = "pub fn called(n: u32) -> u32 { n + 1 }
