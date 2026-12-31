@@ -53,3 +53,37 @@ fn a_process_leaves_although_a_thread_holds_a_lock() {
     assert_eq!(status.code(), Some(7));
     assert!(String::from_utf8_lossy(&said).ends_with("the last words"));
 }
+
+const STARTS_OVER: &str = "DREAM_TEST_STARTS_OVER";
+
+fn start_over_while_another_leaves(pause: Duration) -> ! {
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let program = std::env::current_exe().unwrap();
+        let restart = dream_base::system::Restart::new(&program, std::env::args_os(), &[(STARTS_OVER, "again".to_owned())]).unwrap();
+        tell.send(()).unwrap();
+        restart.now()
+    });
+    told.recv().unwrap();
+    std::thread::sleep(pause);
+    dream_base::system::leave(0)
+}
+
+#[test]
+fn a_process_that_starts_over_while_a_thread_leaves_keeps_nobody_waiting() {
+    const TURNS: u64 = 60;
+    const LONGEST: Duration = Duration::from_secs(60);
+    match std::env::var(STARTS_OVER).as_deref() {
+        Ok("again") => dream_base::system::leave(0),
+        Ok(micros) => start_over_while_another_leaves(Duration::from_micros(micros.parse().unwrap())),
+        Err(_) => {}
+    }
+    for turn in 0..TURNS {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "a_process_that_starts_over_while_a_thread_leaves_keeps_nobody_waiting", "--nocapture"]).env(STARTS_OVER, (turn * turn * 5).to_string());
+        let (tell, told) = mpsc::channel();
+        std::thread::spawn(move || tell.send(command.stdin(Stdio::null()).output()));
+        let output = told.recv_timeout(LONGEST).unwrap_or_else(|_| panic!("turn {turn}: a process that nobody lets run holds the output")).unwrap();
+        assert!(output.status.success(), "turn {turn}: {output:?}");
+    }
+}

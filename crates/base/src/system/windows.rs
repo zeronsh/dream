@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
@@ -252,7 +252,19 @@ pub fn give_way() {
     unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL) };
 }
 
+fn be_the_one_that_ends_the_process() {
+    const NOBODY: u32 = 0;
+    static THE_ONE: AtomicU32 = AtomicU32::new(NOBODY);
+    let me = unsafe { GetCurrentThreadId() };
+    if THE_ONE.compare_exchange(NOBODY, me, Ordering::SeqCst, Ordering::SeqCst).is_err_and(|one| one != me) {
+        loop {
+            unsafe { Sleep(FOREVER) };
+        }
+    }
+}
+
 pub fn leave_at_once(status: i32) -> ! {
+    be_the_one_that_ends_the_process();
     unsafe { TerminateProcess(GetCurrentProcess(), status as u32) };
     std::process::abort()
 }
@@ -595,10 +607,7 @@ impl Restart {
     pub fn now(&self) -> ! {
         const NOT_YET: u32 = 4;
         const THREADS: u32 = 4;
-        static HAS_BEGUN: AtomicBool = AtomicBool::new(false);
-        while HAS_BEGUN.swap(true, Ordering::SeqCst) {
-            unsafe { Sleep(FOREVER) };
-        }
+        be_the_one_that_ends_the_process();
         const STREAMS: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
         let mut line = own_line();
         unsafe {
