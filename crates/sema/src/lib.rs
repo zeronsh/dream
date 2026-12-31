@@ -256,7 +256,7 @@ impl Known {
         }
         let mut changed: Vec<DefId> = bodies.iter().map(|r| r.def).collect();
         changed.sort_unstable();
-        (made_here::types_of_c_made_here(&s.p) == s.p.made_here).then_some((changed, found))
+        made_here::stays_after(&mut s.p, &changed, &[], true).then_some((changed, found))
     }
 }
 
@@ -599,7 +599,7 @@ fn hash_defs(cx: &mut Cx) {
                 }
             }
         }
-        h.u64(this.trusts(d) as u64 | (this.p.made_here.contains(&d) as u64) << 1);
+        h.u64(this.trusts(d) as u64 | (this.p.made_here.types.contains(&d) as u64) << 1);
         h.finish()
     });
     for (d, h) in cx.p.defs.iter_mut().zip(hashes) {

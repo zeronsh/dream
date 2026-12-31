@@ -3,26 +3,57 @@ use dream_thir::*;
 
 const MOST_TYPES: usize = 64;
 
-pub fn types_of_c_made_here(p: &Program) -> FxHashSet<DefId> {
-    let mut search = Search { p, made: FxHashSet::default(), hands_on: FxHashSet::default(), addresses: FxHashSet::default(), asks_numbers: false };
-    if !p.adts.iter().any(|(_, a)| a.c == Some(CKind::Opaque)) {
-        return search.made;
+pub fn types_of_c_made_here(p: &Program) -> MadeHere {
+    let mut search = Search { p, known: MadeHere::default() };
+    if p.trusting.is_empty() || !p.adts.iter().any(|(_, a)| a.c == Some(CKind::Opaque)) {
+        return search.known;
     }
     let with_code: Vec<DefId> = p.with_bodies_from(p.library.defs).filter(|d| !p.is_std(*d)).collect();
     loop {
         let before = search.found();
-        with_code.iter().filter(|d| p.is_trusted(**d)).for_each(|d| search.casts(*d, p.contract(*d).unwrap()));
-        if !search.hands_on.is_empty() {
-            with_code.iter().for_each(|d| search.calls(*d, p.contract(*d).unwrap()));
-        }
-        if search.asks_numbers {
-            with_code.iter().for_each(|d| search.numbers(*d, p.contract(*d).unwrap()));
+        for step in STEPS {
+            for d in &with_code {
+                let had = search.found();
+                search.take(step, *d);
+                if search.found() != had {
+                    search.known.by.insert(*d);
+                }
+            }
         }
         if search.found() == before {
-            return search.made;
+            return search.known;
         }
     }
 }
+
+pub fn stays_after(p: &mut Program, changed: &[DefId], gone: &[DefId], is_all_else_alike: bool) -> bool {
+    let mut known = std::mem::take(&mut p.made_here);
+    if is_all_else_alike && !known.is_of_before && !changed.iter().chain(gone).any(|d| known.by.contains(d)) {
+        let types = known.types.clone();
+        let mut search = Search { p, known };
+        let before = search.found();
+        for d in changed.iter().filter(|d| !p.is_std(**d) && p.contract(**d).is_some()) {
+            STEPS.into_iter().for_each(|step| search.take(step, *d));
+        }
+        if search.found() == before {
+            p.made_here = search.known;
+            return true;
+        }
+        known = MadeHere { types, ..search.known };
+    }
+    let now = types_of_c_made_here(p);
+    let stays = now.types == known.types;
+    p.made_here = if stays { now } else { MadeHere { is_of_before: true, ..known } };
+    stays
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Casts,
+    Calls,
+    Numbers,
+}
+const STEPS: [Step; 3] = [Step::Casts, Step::Calls, Step::Numbers];
 
 fn is_named_in(b: &Body, pat: PatId, l: LocalId) -> bool {
     if pat.is_none() {
@@ -69,34 +100,38 @@ fn lies_in_a_constant(b: &Body, e: ExprId) -> bool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Number {
-    Param(DefId, u32),
-    Field(DefId, u32, u32),
-    Result(DefId),
-    Part(DefId, u32),
-}
-
 fn holds_a_number(t: Ty) -> bool {
     !matches!(t.kind(), TyKind::Ptr(_)) && t.any(&mut |t| matches!(t.kind(), TyKind::Int(_) | TyKind::Param(..) | TyKind::Assoc { .. }) || t.as_adt().is_some())
 }
 
 struct Search<'a> {
     p: &'a Program,
-    made: FxHashSet<DefId>,
-    hands_on: FxHashSet<(DefId, u32, Option<u32>)>,
-    addresses: FxHashSet<Number>,
-    asks_numbers: bool,
+    known: MadeHere,
 }
 
 impl Search<'_> {
     fn found(&self) -> (usize, usize, usize, bool) {
-        (self.made.len(), self.hands_on.len(), self.addresses.len(), self.asks_numbers)
+        (self.known.types.len(), self.known.hands_on.len(), self.known.addresses.len(), self.known.asks_numbers)
+    }
+    fn take(&mut self, step: Step, d: DefId) {
+        let is_asked = match step {
+            Step::Casts => self.p.is_trusted(d),
+            Step::Calls => !self.known.hands_on.is_empty(),
+            Step::Numbers => self.known.asks_numbers,
+        };
+        if is_asked {
+            let b = self.p.contract(d).unwrap();
+            match step {
+                Step::Casts => self.casts(d, b),
+                Step::Calls => self.calls(d, b),
+                Step::Numbers => self.numbers(d, b),
+            }
+        }
     }
     fn note(&mut self, within: DefId, t: Ty) {
         match t.kind() {
-            TyKind::Param(i, _) => _ = self.hands_on.insert((within, i, None)),
-            TyKind::Adt(d, _) if self.is_opaque(t) => _ = self.made.insert(d),
+            TyKind::Param(i, _) => _ = self.known.hands_on.insert((within, i, None)),
+            TyKind::Adt(d, _) if self.is_opaque(t) => _ = self.known.types.insert(d),
             _ => {}
         }
     }
@@ -113,7 +148,7 @@ impl Search<'_> {
                 ExprKind::Intrinsic { op: Intrinsic::PtrCast | Intrinsic::LooseCast | Intrinsic::IntToPtr, args, .. } => {
                     let from = b.expr_lists[args][0];
                     let is_number = matches!(b.exprs[from].ty.kind(), TyKind::Int(_));
-                    self.asks_numbers |= is_number && (self.is_opaque(to) || matches!(to.kind(), TyKind::Param(..)));
+                    self.known.asks_numbers |= is_number && (self.is_opaque(to) || matches!(to.kind(), TyKind::Param(..)));
                     if is_number {
                         self.note_by_number(d, b, from, to);
                     } else if !self.comes_from_c(b, from, d) {
@@ -132,7 +167,7 @@ impl Search<'_> {
             && !named.is_empty()
             && let (known, true) = self.named_behind(from)
         {
-            self.made.extend(named.into_iter().filter(|d| !known.contains(d)));
+            self.known.types.extend(named.into_iter().filter(|d| !known.contains(d)));
         }
     }
     fn named_behind(&self, t: Ty) -> (Vec<DefId>, bool) {
@@ -161,8 +196,8 @@ impl Search<'_> {
         }
         for k in params {
             match to.kind() {
-                TyKind::Param(i, _) => _ = self.hands_on.insert((d, i, Some(k))),
-                _ if self.addresses.contains(&Number::Param(d, k)) => self.note(d, to),
+                TyKind::Param(i, _) => _ = self.known.hands_on.insert((d, i, Some(k))),
+                _ if self.known.addresses.contains(&Number::Param(d, k)) => self.note(d, to),
                 _ => {}
             }
         }
@@ -175,7 +210,7 @@ impl Search<'_> {
                 ExprKind::FnItem(def, targs) => (def, targs, None),
                 _ => continue,
             };
-            let handed: Vec<(u32, Option<u32>)> = self.hands_on.iter().filter(|h| h.0 == def).map(|h| (h.1, h.2)).collect();
+            let handed: Vec<(u32, Option<u32>)> = self.known.hands_on.iter().filter(|h| h.0 == def).map(|h| (h.1, h.2)).collect();
             for (i, number) in handed {
                 let Some(t) = targs.get(i as usize).copied() else { continue };
                 match (number, given) {
@@ -211,7 +246,7 @@ impl Search<'_> {
         }
     }
     fn note_number(&mut self, d: DefId, b: &Body, to: Number, value: ExprId) {
-        if !holds_a_number(b.exprs[value].ty) || self.addresses.contains(&to) {
+        if !holds_a_number(b.exprs[value].ty) || self.known.addresses.contains(&to) {
             return;
         }
         match (to, b.exprs[value].ty.kind()) {
@@ -219,16 +254,16 @@ impl Search<'_> {
                 for i in 0..all.len() as u32 {
                     let (is_ours, params) = self.address_of_ours(b, (value, Some(i)), d);
                     if is_ours || self.is_any_ours(d, params) {
-                        self.addresses.insert(Number::Part(of, i));
+                        self.known.addresses.insert(Number::Part(of, i));
                     }
                 }
             }
-            _ if self.is_an_address_of_ours(b, value, d) => _ = self.addresses.insert(to),
+            _ if self.is_an_address_of_ours(b, value, d) => _ = self.known.addresses.insert(to),
             _ => {}
         }
     }
     fn is_any_ours(&self, within: DefId, params: Vec<u32>) -> bool {
-        params.into_iter().any(|k| self.addresses.contains(&Number::Param(within, k)))
+        params.into_iter().any(|k| self.known.addresses.contains(&Number::Param(within, k)))
     }
     fn is_an_address_of_ours(&self, b: &Body, e: ExprId, within: DefId) -> bool {
         let (is_ours, params) = self.address_of_ours(b, (e, None), within);
@@ -242,7 +277,7 @@ impl Search<'_> {
             if !holds_a_number(ty) || matches!((ty.kind(), part), (TyKind::Tuple(all), Some(i)) if !all.get(i as usize).copied().is_some_and(holds_a_number)) {
                 continue;
             }
-            let holds_one = |of: DefId, i: Option<u32>| self.addresses.iter().any(|n| matches!(n, Number::Field(d, _, k) if *d == of && i.is_none_or(|i| i == *k)));
+            let holds_one = |of: DefId, i: Option<u32>| self.known.addresses.iter().any(|n| matches!(n, Number::Field(d, _, k) if *d == of && i.is_none_or(|i| i == *k)));
             match b.exprs[e].kind {
                 ExprKind::Intrinsic { op: Intrinsic::PtrToInt, args, .. } => {
                     if !self.comes_from_c(b, b.expr_lists[args][0], within) {
@@ -255,7 +290,7 @@ impl Search<'_> {
                     _ => asked.push((of, Some(i))),
                 },
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if !self.p.is_std(def) => {
-                    if self.addresses.iter().any(|n| matches!(n, Number::Result(d) if *d == def) || matches!(n, Number::Part(d, i) if *d == def && part.is_none_or(|k| k == *i))) {
+                    if self.known.addresses.iter().any(|n| matches!(n, Number::Result(d) if *d == def) || matches!(n, Number::Part(d, i) if *d == def && part.is_none_or(|k| k == *i))) {
                         return (true, params);
                     }
                 }
@@ -286,7 +321,7 @@ impl Search<'_> {
             next += 1;
             match b.exprs[e].ty.kind() {
                 TyKind::Never => continue,
-                TyKind::Ptr(of) if self.is_opaque(of) && !of.as_adt().is_some_and(|(d, _)| self.made.contains(&d)) => continue,
+                TyKind::Ptr(of) if self.is_opaque(of) && !of.as_adt().is_some_and(|(d, _)| self.known.types.contains(&d)) => continue,
                 TyKind::Ptr(of) if !self.is_opaque(of) => {}
                 _ => return false,
             }
