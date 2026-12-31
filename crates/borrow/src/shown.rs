@@ -182,21 +182,36 @@ fn has_a_plain_body(p: &Program, def: DefId) -> bool {
 
 fn kept_or_handed_on(p: &Program, def: DefId, body: &Body, followed: &[ExprId]) -> u32 {
     let sig = p.sig(def);
+    let holds_code = |t: Ty| gives_what_it_makes(t, &sig.generics) || t.any(&mut |t| callback_type(t, &sig.generics).is_some());
     let at = |e: ExprId| match body.exprs[e].kind {
-        ExprKind::Local(l) => body.params.iter().take(Origin::MOST).position(|q| *q == l).filter(|i| callback_type(sig.params[*i].ty, &sig.generics).is_some()),
+        ExprKind::Local(l) => body.params.iter().take(Origin::MOST).position(|q| *q == l).filter(|i| holds_code(sig.params[*i].ty)),
         _ => None,
     };
     let mut is_only_called: FxHashSet<ExprId> = FxHashSet::default();
     for x in &body.exprs.raw {
-        let ExprKind::Call { callee, args, .. } = &x.kind else { continue };
+        if let ExprKind::Field(of, _) = x.kind && !holds_code(x.ty) {
+            is_only_called.insert(held_in(body, of));
+        }
+        let ExprKind::Call { callee, args, fails, .. } = &x.kind else { continue };
         match callee {
-            Callee::Value(f) => is_only_called.extend([*f]),
+            Callee::Value(f) => {
+                let filled = body.args[*args].iter().filter(|a| a.mode == Mode::Mut).map(|a| body.exprs[a.value].ty);
+                if !filled.chain([x.ty, *fails]).any(holds_code) {
+                    is_only_called.insert(held_in(body, *f));
+                }
+            }
             Callee::Fn { def: d, .. } if *d == def => is_only_called.extend(body.args[*args].iter().enumerate().filter(|(i, a)| at(a.value) == Some(*i)).map(|(_, a)| a.value)),
             _ => {}
         }
     }
     let others = (0..body.exprs.len()).map(|e| ExprId(e as u32)).filter(|e| !is_only_called.contains(e) && !followed.contains(e));
     others.filter_map(at).fold(0, |a, i| a | 1 << i)
+}
+fn held_in(body: &Body, mut e: ExprId) -> ExprId {
+    while let ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) = body.exprs[e].kind {
+        e = x;
+    }
+    e
 }
 fn gives_what_it_makes(t: Ty, own: &Generics) -> bool {
     callback_type(t, own).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)))
@@ -514,7 +529,7 @@ impl Checker<'_> {
         found
     }
     pub fn note_lent_to_callback(&mut self, f: ExprId, first: usize) {
-        let ExprKind::Local(l) = self.b.exprs[f].kind else { return };
+        let ExprKind::Local(l) = self.b.exprs[held_in(self.b, f)].kind else { return };
         let Some(i) = self.param_index(l).filter(|i| self.tells_cells && self.reach && *i < Origin::MOST) else { return };
         let lends = |c: &mut Self, op: &crate::check::Operand| op.sliced || c.props(op.ty) & (crate::props::V0 | crate::props::V1) != 0;
         let mut lent = vec![];

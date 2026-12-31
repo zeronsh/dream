@@ -1,7 +1,7 @@
 error[E0503]: this value points into memory that ends before it is used
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:28:9
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:44:9
    |
-28 |         of_a_pair((move |v: [u64]| v[0..1], 1), l[..])
+44 |         of_a_pair((move |v: [u64]| v[0..1], 1), l[..])
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |         |                                       |
    |         |                                       this value points into `l` since here
@@ -9,26 +9,19 @@ error[E0503]: this value points into memory that ends before it is used
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0503]: this value points into memory that ends before it is used
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:38:9
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:54:9
    |
-38 |         of_a_struct(Holds { f: move |v: view Vec<u64>| v[..], n: 1 }, l)
+54 |         of_a_struct(Holds { f: move |v: view Vec<u64>| v[..], n: 1 }, l)
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |         |                                                             |
    |         |                                                             this value points into `l` since here
    |         `l` ends with this block
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:38:21
-   |
-38 |         of_a_struct(Holds { f: move |v: view Vec<u64>| v[..], n: 1 }, l)
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
-
 error[E0503]: this value points into memory that ends before it is used
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:49:9
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:65:9
    |
-49 |         of_one_that_is_lent(h, l[..])
+65 |         of_one_that_is_lent(h, l[..])
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |         |                      |
    |         |                      this value points into `l` since here
@@ -36,9 +29,9 @@ error[E0503]: this value points into memory that ends before it is used
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0503]: this value points into memory that ends before it is used
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:60:9
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:76:9
    |
-60 |         of_a_list(h, l[..])
+76 |         of_a_list(h, l[..])
    |         ^^^^^^^^^^^^^^^^^^^
    |         |            |
    |         |            this value points into `l` since here
@@ -46,9 +39,9 @@ error[E0503]: this value points into memory that ends before it is used
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0503]: this value points into memory that ends before it is used
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:70:9
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:86:9
    |
-70 |         of_a_closure(move || move |v: [u64]| v[0..1], l[..])
+86 |         of_a_closure(move || move |v: [u64]| v[0..1], l[..])
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |         |                                             |
    |         |                                             this value points into `l` since here
@@ -56,10 +49,24 @@ error[E0503]: this value points into memory that ends before it is used
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
-  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:78:24
+  --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:94:24
    |
-78 |     let s = of_its_own((move |v: [u64]| v[0..1], 1))
+94 |     let s = of_its_own((move |v: [u64]| v[0..1], 1))
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
 
-7 errors; `dream explain E0503` tells more
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+   --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:101:32
+    |
+101 |     let s = of_its_own_by_name(Holds { f: move |v: view Vec<u64>| v[0..1], n: 1 })
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+   --> tests/fail/a_closure_in_a_value_shows_what_it_is_given.dream:108:37
+    |
+108 |     let s = of_its_own_that_is_made(Holds { f: move || move |v: view Vec<u64>| v[0..1], n: 1 })
+    |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+
+8 errors; `dream explain E0503` tells more

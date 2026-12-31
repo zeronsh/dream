@@ -20,6 +20,22 @@ fn of_its_own<U, F: move fn([u64]) -> U>(move h: (F, usize)) -> U
     (h.0)(l[..])
 }
 
+fn of_its_own_by_name<U, F: move fn(view Vec<u64>) -> U>(move h: Holds<F>) -> U
+    needs Alloc
+{
+    let l: Vec<u64> = [9, 9]
+    let g = h.f
+    g(l)
+}
+
+fn of_its_own_that_is_made<U, F: move fn(view Vec<u64>) -> U, G: move fn() -> F>(move h: Holds<G>) -> U
+    needs Alloc
+{
+    let l: Vec<u64> = [9, 9]
+    let g = (h.f)()
+    g(l)
+}
+
 fn first() -> u64
     needs Alloc
 {
@@ -76,6 +92,20 @@ fn sixth() -> u64
     needs Alloc
 {
     let s = of_its_own((move |v: [u64]| v[0..1], 1))
+    s[0]
+}
+
+fn seventh() -> u64
+    needs Alloc
+{
+    let s = of_its_own_by_name(Holds { f: move |v: view Vec<u64>| v[0..1], n: 1 })
+    s[0]
+}
+
+fn eighth() -> u64
+    needs Alloc
+{
+    let s = of_its_own_that_is_made(Holds { f: move || move |v: view Vec<u64>| v[0..1], n: 1 })
     s[0]
 }
 

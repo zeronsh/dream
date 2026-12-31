@@ -37,5 +37,6 @@ fn main()
         let m: Vec<u64> = [5, 6]
         of_a_pair((move |v: [u64]| v[..].to_vec(), 1), m[..])
     }
-    Out.println("{a:?} {b} {c:?} {d:?} {e:?} {f} {g:?}")
+    let i = of_a_struct(Holds { f: move |v: view Vec<u64>| v[1..], n: 1 }, l)
+    Out.println("{a:?} {b} {c:?} {d:?} {e:?} {f} {g:?} {i:?}")
 }

@@ -379,7 +379,7 @@ impl<'a> Checker<'a> {
             }
         }
         if self.reach && let Some(sig) = sig {
-            self.closures_inside((sig, targs), list, &mut named_ones);
+            self.closures_inside((callee, sig, targs), list, first, &mut named_ones);
         }
         let handed_by = if closures || !named_ones.is_empty() {
             let needs = self.handed_over(callee, sig);
@@ -446,7 +446,7 @@ impl<'a> Checker<'a> {
                     thrown = self.join(thrown, err);
                 }
                 if self.reach && let Some(sig) = sig {
-                    self.closures_inside((sig, targs), list, &mut named_ones);
+                    self.closures_inside((callee, sig, targs), list, first, &mut named_ones);
                 }
                 self.pass_through_values((callee, sig, &contract), &named_ones, first, handed_by);
                 let mut is_known = true;
@@ -723,7 +723,7 @@ impl<'a> Checker<'a> {
         let hidden = flow::sources_of(!0) & !self.shows[c.0 as usize][which];
         [sink[OWNED], sink[TOP] & !hidden, sink[DEEP] & !hidden]
     }
-    fn closures_inside(&mut self, (sig, targs): (&FnSig, Tys), list: &[Arg], named: &mut Vec<(usize, Shows, Callback)>) {
+    fn closures_inside(&mut self, (callee, sig, targs): (Callee, &FnSig, Tys), list: &[Arg], first: usize, named: &mut Vec<(usize, Shows, Callback)>) {
         for (g, q) in sig.generics.params.iter().enumerate() {
             let own = Ty::param(g as u32, q.name);
             let (Some(TyKind::Closure(d, c, _)), Some(ft)) = (targs.get(g).map(|t| t.kind()), flow::callback_type(own, &sig.generics)) else { continue };
@@ -739,7 +739,8 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate().filter(|(i, _)| sig.params.get(*i).is_some_and(|q| flow::leads_to_callback(q.ty, own, &sig.generics))) {
                 let is_known = named.iter().any(|x| x.0 == i && matches!(x.1, Shows::Inside(k) if k.0 == c));
                 if !is_known && !self.is_reported_at(a.value) {
-                    self.check_shown_of_arguments(a.value, &cb, shown, &|_| true);
+                    let lends = |c: &mut Self| c.lends_of_its_own(callee, i, first);
+                    self.check_shown_of_arguments(a.value, &cb, shown, &lends);
                     named.push((i, of, cb.clone()));
                 }
             }

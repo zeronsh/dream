@@ -102,9 +102,14 @@ TAKERS = {
     "a struct that is lent": ("b: Holds<B>", "(b.f)(t)", "{ let c = Holds { f: C, n: 1 }; way(c, L) }"),
     "a list that is lent": ("b: [B]", "b[0](t)", "{ let c = [C]; way(c, L) }"),
     "a view": ("b: view Holds<B>", "(b.f)(t)", "{ let c = Holds { f: C, n: 1 }; way(c, L) }"),
+    "a struct in a struct": ("move b: Holds<Holds<B>>", "(b.f.f)(t)", "way(Holds { f: Holds { f: C, n: 1 }, n: 1 }, L)"),
+    "a struct with a number": ("move b: Holds<B>", "{ if b.n > 5 { panic(\"\") }; (b.f)(t) }", "way(Holds { f: C, n: 1 }, L)"),
+    "a struct, in a closure": ("move b: Holds<B>", "{ let r = || (b.f)(t); r() }", "way(Holds { f: C, n: 1 }, L)"),
+    "a struct, named": ("move b: Holds<B>", "{ let g = b.f; g(t) }", "way(Holds { f: C, n: 1 }, L)"),
     "a fn that gives it": ("move b: G", "{ let g = b(); g(t) }", "way(move || C, L)"),
     "a fn in a pair that gives it": ("move b: (G, usize)", "{ let g = (b.0)(); g(t) }", "way((move || C, 1), L)"),
 }
+SAYS_TOO_LITTLE = ("by itself", "an option", "a struct that is lent", "a list that is lent", "a view", "a struct, named", "a fn that gives it", "a fn in a pair that gives it")
 TAKES = {
     "what it is given": ("T", "move |v: [u64]| v[0..2]", "l[..]", True),
     "a view of it": ("view T", "move |v: view Vec<u64>| v[..]", "l", False),
@@ -186,7 +191,7 @@ def one(case):
         if refused:
             break
     is_refused = seen[0] in ("E0500", "E0502", "E0503", "E0504", "E0505")
-    is_said_too_little = is_refused and leaves == "stays" and gives == "a view of it"
+    is_said_too_little = is_refused and leaves == "stays" and gives == "a view of it" and way in SAYS_TOO_LITTLE
     fine = seen == ["7"] * 3 or is_said_too_little if is_right else is_refused
     return (way, gives, leaves), fine, seen, file
 
