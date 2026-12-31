@@ -135,7 +135,7 @@ impl Summary {
 }
 
 const ON_A_CARD: &str = "gpu.";
-const CALCULATES: [&str; 20] = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max"];
+const CALCULATES: [&str; 22] = ["half_wide", "half_near", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max"];
 
 pub fn calculates(name: &str) -> bool {
     name.strip_prefix(ON_A_CARD).is_some_and(|name| CALCULATES.contains(&name)) || is_own(name) && !drops(name)

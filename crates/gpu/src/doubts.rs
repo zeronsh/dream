@@ -13,7 +13,7 @@ const MOST_DONE_TWICE: usize = 700;
 const MOST_BEHIND: usize = 48;
 const MOST_HELD: u32 = 1 << 20;
 const MOST_BESIDE: u32 = 8;
-const MATH: [&str; 22] = ["atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max", "held", "root_under_one"];
+const MATH: [&str; 24] = ["half_wide", "half_near", "atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max", "held", "root_under_one"];
 
 struct Asked {
     at: Block,

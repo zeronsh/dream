@@ -14,7 +14,7 @@ use crate::names;
 use crate::near::{Join, Near};
 use crate::needs::Unfit;
 use crate::own;
-use dream_base::{FxHashMap, FxHashSet};
+use dream_base::{FxHashMap, FxHashSet, half};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, GlobalId, Inst, InstId, RmwOp, Type, UnOp, Value};
 use std::fmt::Write;
@@ -1356,6 +1356,72 @@ impl Writer<'_> {
         }
         Ok((format!("{name}({})", texts.join(", ")), TIGHT + 1))
     }
+    fn calls_half(&self, v: Value, name: &str) -> Option<Value> {
+        let op = self.s.f.def_inst(v)?;
+        let Inst::Call(_, args) = op else { return None };
+        (self.s.called(&op) == Some(name)).then(|| self.s.f.vals[args][0])
+    }
+    fn half_of_bits(&mut self, bits: Value) -> Result<String, Refusal> {
+        if let Some(x) = self.calls_half(bits, "half_near").filter(|_| matches!(self.s.how[bits], How::Inline)) {
+            return Ok(self.narrowed(x)?.0);
+        }
+        Ok(format!("as_type<half>(ushort({}))", self.value(bits, LOOSE)?))
+    }
+    fn is_half(&self, x: Value) -> bool {
+        match self.s.f.def_inst(x) {
+            Some(Inst::Fconst(_, k)) => {
+                let x = f32::from_bits(k as u32) as f64;
+                x.is_finite() && half::to_f64(half::from_f64(x)) == x
+            }
+            _ => self.calls_half(x, "half_wide").is_some(),
+        }
+    }
+    fn half_operand(&mut self, x: Value, above: u8) -> Result<String, Refusal> {
+        if let Some(Inst::Fconst(_, k)) = self.s.f.def_inst(x) {
+            let text = format!("{:?}h", f32::from_bits(k as u32));
+            return Ok(if k as u32 >> 31 != 0 { format!("({text})") } else { text });
+        }
+        let (text, own) = self.narrowed(x)?;
+        Ok(if own > above { text } else { format!("({text})") })
+    }
+    fn narrowed(&mut self, x: Value) -> Result<(String, u8), Refusal> {
+        let whole = |t: String| Ok((t, TIGHT + 1));
+        if matches!(self.s.how[x], How::Inline) {
+            if let Some(bits) = self.calls_half(x, "half_wide") {
+                return whole(self.half_of_bits(bits)?);
+            }
+            match self.s.f.def_inst(x) {
+                Some(Inst::Bin(BinOp::FAdd, p, c)) if self.is_half(c) && matches!(self.s.how[p], How::Inline) && let Some(Inst::Bin(BinOp::FMul, a, b)) = self.s.f.def_inst(p) && self.is_half(a) && self.is_half(b) => {
+                    let [a, b, c] = [self.half_operand(a, LOOSE)?, self.half_operand(b, LOOSE)?, self.half_operand(c, LOOSE)?];
+                    return whole(format!("fma({a}, {b}, {c})"));
+                }
+                Some(Inst::Bin(op, a, b)) if self.is_half(a) && self.is_half(b) => {
+                    let (own, sign) = match op {
+                        BinOp::FAdd => (5, "+"),
+                        BinOp::FSub => (5, "-"),
+                        BinOp::FMul => (6, "*"),
+                        BinOp::FDiv => (6, "/"),
+                        _ => return whole(format!("half({})", self.value(x, LOOSE)?)),
+                    };
+                    let (a, b) = (self.half_operand(a, own - 1)?, self.half_operand(b, own)?);
+                    return Ok((format!("{a} {sign} {b}"), own));
+                }
+                Some(Inst::Un(op, a)) if self.is_half(a) => {
+                    let name = match op {
+                        UnOp::FSqrt => "sqrt",
+                        UnOp::FFloor => "floor",
+                        UnOp::FCeil => "ceil",
+                        UnOp::FTrunc => "trunc",
+                        UnOp::FRound => "rint",
+                        _ => return whole(format!("half({})", self.value(x, LOOSE)?)),
+                    };
+                    return whole(format!("{name}({})", self.half_operand(a, LOOSE)?));
+                }
+                _ => {}
+            }
+        }
+        whole(format!("half({})", self.value(x, LOOSE)?))
+    }
     fn most(&self, x: Value, depth: usize) -> f64 {
         let f = self.s.f;
         let Some(op) = f.def_inst(x) else { return f64::INFINITY };
@@ -1801,6 +1867,11 @@ impl Writer<'_> {
                     }
                     ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
                     ("held", Metal) => self.call("precise::saturate", &args)?,
+                    ("half_wide", Metal) => whole(format!("float({})", self.half_of_bits(args[0])?)),
+                    ("half_near", Metal) => {
+                        let half = self.narrowed(args[0])?.0;
+                        whole(format!("uint(as_type<ushort>({half}))"))
+                    }
                     ("root_under_one", Metal) => self.call("rsqrt", &args)?,
                     ("first_share" | "second_share" | "third_share" | "fourth_share", Metal) => {
                         let lane = crate::chosen::SHARES.iter().position(|s| s.ends_with(&name[..])).unwrap();
