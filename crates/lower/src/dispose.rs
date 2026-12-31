@@ -1516,7 +1516,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> (DefId, Option<u32>) {
         let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return (def, None) };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
-        if owns && self.an_outer_alloc_takes_back() && args[1..].iter().all(|a| self.is_bare_number(a.value)) {
+        if owns && self.an_outer_alloc_takes_back() && self.asks_for_nothing(args[0].value) && args[1..].iter().all(|a| self.is_bare_number(a.value)) {
             let list = self.lay_of(args[0].value);
             let of = self.env_of_the_unnamed(args[0].value, list);
             if of.is_some() {
@@ -1529,6 +1529,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);
         }
         (if frees { freeing } else { def }, None)
+    }
+    fn asks_for_nothing(&mut self, e: ExprId) -> bool {
+        use ExprKind::*;
+        let is_so = match self.kind(e) {
+            Call { callee: Callee::Fn { def, args: targs }, .. } => {
+                let targs = self.type_arguments(def, targs);
+                self.cx.p.fns.get(&def).is_some_and(|s| s.needs.is_empty()) && !self.cx.lets_go(def, targs)
+            }
+            Int(_) | Local(_) | Const(..) | ConstParam(_) | Unary(..) | Binary(..) | Cast(_) | Coerce(..) | Field(..) | Index(..) | Len(_) => true,
+            _ => false,
+        };
+        let mut parts = vec![];
+        crate::scan::children(self.body(), e, &mut |c| parts.push(c));
+        is_so && parts.into_iter().all(|c| self.asks_for_nothing(c))
     }
     fn is_bare_number(&mut self, e: ExprId) -> bool {
         matches!(self.kind(e), ExprKind::Int(_) | ExprKind::Local(_)) && self.type_of(e) == Ty::USIZE

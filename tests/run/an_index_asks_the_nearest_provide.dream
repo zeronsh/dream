@@ -1,0 +1,115 @@
+use std.alloc.{Arena, Heap}
+use std.collections.Deque
+
+service Place {
+    fn at() -> usize
+}
+
+struct Fixed { n: usize }
+
+impl Place for Fixed {
+    fn at(self) -> usize { self.n }
+}
+
+struct Row { names: Vec<String>, queue: Deque<String> }
+
+fn asked() -> usize
+    needs Place
+{
+    Place.at()
+}
+
+fn made() -> usize
+    needs Alloc
+{
+    let text = "a text that is long enough for a block"
+    if text.to_string().len > 9 { 1 } else { 0 }
+}
+
+fn bare(n: usize) -> usize { n }
+
+fn row() -> Row
+    needs Alloc
+{
+    var queue = Deque.new()
+    for name in ["first", "second"] {
+        queue.push_back(name.to_string())
+    }
+    Row { names: ["first", "second", "third"], move queue }
+}
+
+fn show(rows: Vec<Row>)
+    needs Out
+{
+    for r in rows { Out.println("{r.names:?} {r.queue.len}") }
+    Out.println("")
+}
+
+fn two_provides()
+    needs Out
+{
+    provide Place = Fixed { n: 0 }
+    provide Alloc = Heap {}
+    var rows = [row(), row(), row(), row()]
+    {
+        provide Place = Fixed { n: 1 }
+        provide Alloc = Arena {}
+        rows[asked()].names.clear()
+        rows[asked() + 1].names.truncate(asked())
+        rows[asked() + 2].names.drain_front(asked())
+        rows[asked()].queue.clear()
+    }
+    show(rows)
+}
+
+fn one_provide()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var rows = [row(), row(), row(), row()]
+    {
+        provide Place = Fixed { n: 1 }
+        provide Alloc = Arena {}
+        rows[asked()].names.clear()
+        rows[asked() + 1].names.truncate(asked())
+        rows[asked() + 2].names.drain_front(asked())
+    }
+    show(rows)
+}
+
+fn only_memory()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var rows = [row(), row(), row(), row()]
+    {
+        provide Alloc = Arena {}
+        rows[made()].names.clear()
+        rows[made() + 1].names.truncate(made())
+        rows[made() + 2].names.drain_front(made())
+    }
+    show(rows)
+}
+
+fn nothing()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var rows = [row(), row(), row(), row()]
+    {
+        provide Alloc = Arena {}
+        rows[bare(1)].names.clear()
+        rows[bare(1) + 1].names.truncate(bare(1))
+        rows[bare(1) + 2].names.drain_front(bare(1))
+    }
+    show(rows)
+}
+
+fn main()
+    needs Out
+{
+    two_provides()
+    one_provide()
+    only_memory()
+    nothing()
+}

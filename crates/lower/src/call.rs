@@ -251,7 +251,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         is_ours.then_some(to)
     }
-    fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
+    pub fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
         let args = self.mono_list(args);
         abi::with_passing_errors(self.cx, def, args)
     }
