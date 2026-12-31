@@ -106,7 +106,7 @@ pub fn find_impl(p: &Program, trait_: DefId, self_ty: Ty, args: Tys) -> Option<(
 }
 
 pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys, depth: u32) -> Option<(DefId, Tys)> {
-    const OPEN: u8 = flags::PARAM | flags::INFER;
+    const OPEN: u16 = flags::PARAM | flags::INFER;
     if let TyKind::Any(any) = self_ty.kind()
         && crate::any::has(p, any, trait_, args)
     {

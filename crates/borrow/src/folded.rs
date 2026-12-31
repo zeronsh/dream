@@ -106,7 +106,7 @@ pub fn may_be(found: Ty, t: Ty) -> bool {
     if is_joined { heads(t).is_subset(&heads(found)) } else { folded(found) == folded(t) }
 }
 
-const OPEN: u8 = flags::PARAM | flags::OPAQUE | flags::ASSOC;
+const OPEN: u16 = flags::PARAM | flags::OPAQUE | flags::ASSOC;
 
 fn is_mark(t: Ty) -> bool {
     matches!(t.kind(), TyKind::ConstInt(JOINED))

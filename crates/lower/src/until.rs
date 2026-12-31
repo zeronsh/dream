@@ -9,7 +9,7 @@ pub struct BoxThatStays {
 
 pub fn boxed_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
     let TyKind::Fn(f) = b.exprs[e].ty.kind() else { return None };
-    if f.kind != FnKind::Owned {
+    if !f.kind.is_owned() {
         return None;
     }
     match b.exprs[e].kind {
@@ -277,7 +277,7 @@ pub fn asked_closure(b: &Body, e: ExprId) -> Option<ClosureId> {
 pub fn box_of_a_name(b: &Body, e: ExprId) -> Option<ClosureId> {
     let ExprKind::Coerce(Coercion::Closure, x) = b.exprs[e].kind else { return None };
     match (b.exprs[x].kind, b.exprs[x].ty.kind(), b.exprs[e].ty.kind()) {
-        (ExprKind::Local(_), TyKind::Closure(_, c, _), TyKind::Fn(f)) if f.kind == FnKind::Owned => Some(ClosureId(c)),
+        (ExprKind::Local(_), TyKind::Closure(_, c, _), TyKind::Fn(f)) if f.kind.is_owned() => Some(ClosureId(c)),
         _ => None,
     }
 }

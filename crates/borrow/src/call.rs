@@ -210,7 +210,7 @@ impl<'a> Checker<'a> {
     fn value_contract(&mut self, f: ExprId) -> Arc<Flow> {
         let t = self.called_type(f);
         let is_param = matches!(self.b.exprs[f].kind, ExprKind::Local(l) if self.param_index(l).is_some() && self.kind_of(l.0) != Some(LocalKind::Param(Mode::Mut)));
-        let is_kept = !is_param && matches!(t.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Owned);
+        let is_kept = !is_param && matches!(t.kind(), TyKind::Fn(ft) if ft.kind.is_owned());
         if let Some(c) = self.s.callbacks.get(&(t, is_kept)).filter(|_| !matches!(t.kind(), TyKind::Param(..))) {
             return c.clone();
         }
@@ -469,6 +469,20 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if self.reach {
+            for a in list {
+                if let (ExprKind::Coerce(Coercion::Closure, x), TyKind::Fn(ft)) = (self.b.exprs[a.value].kind, self.ty(a.value).kind())
+                    && ft.kind == FnKind::Single
+                    && let Some(c) = self.closure_given_by(x)
+                    && !self.is_reported_at(a.value)
+                {
+                    self.check_place_shown_by_one_run(c, self.span(x));
+                }
+            }
+        }
+        if self.reach && let Some(sig) = sig.filter(|_| targs.iter().any(|t| matches!(t.kind(), TyKind::Closure(..)))) {
+            self.check_closures_run_once(&sig.generics, targs, self.span(e));
+        }
         self.handed = around;
         self.callee = named(callee);
         for i in first..self.pending.len() {
@@ -688,7 +702,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Address, .. }) => {}
+            TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Single | FnKind::Address, .. }) => {}
             _ if !self.is_callback(self.ty(f)) => {}
             _ => {
                 let asked = if repeated { overlap } else { overlap.of_one_run() };
@@ -931,11 +945,11 @@ impl<'a> Checker<'a> {
             return self.expr(f);
         }
         let pl = self.place(f);
-        let declared = flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)).map(|ft| ft.kind == FnKind::Once);
+        let declared = flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)).map(|ft| ft.kind);
         let goes_with_a_task = self.homes.as_ref().is_some_and(|h| h.goes_with_a_task(f));
-        if declared.unwrap_or_else(|| self.runs_once(self.ty(f))) || goes_with_a_task {
+        if declared.map_or_else(|| self.runs_once(self.ty(f)), |k| k == FnKind::Once) || goes_with_a_task {
             let callback = Place { reach: Reach::Owned, ..pl };
-            let taken = if declared.is_some() && matches!(self.b.exprs[f].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Param(_))) { &callback } else { &pl };
+            let taken = if declared == Some(FnKind::Once) && matches!(self.b.exprs[f].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Param(_))) { &callback } else { &pl };
             self.note_moving(taken, f);
             let v = self.move_out(taken, self.ty(f), self.span(f));
             if let Some(homes) = self.homes.as_mut() {
@@ -961,15 +975,20 @@ impl<'a> Checker<'a> {
     }
     fn check_reuse_in_a_box(&mut self, e: ExprId) {
         if let (ExprKind::Coerce(Coercion::Closure, x), TyKind::Fn(ft)) = (self.b.exprs[e].kind, self.ty(e).kind())
-            && ft.kind != FnKind::Once
+            && !matches!(ft.kind, FnKind::Once | FnKind::Single)
             && self.runs_once(self.ty(x))
             && self.reach
         {
             self.report_single_use_of_a_kept(x);
         }
     }
+    pub fn check_reuse_when_kept(&mut self, e: ExprId, kind: FnKind) {
+        if !matches!(kind, FnKind::Once | FnKind::Single) && self.runs_once(self.ty(e)) && self.reach {
+            self.report_single_use_of_a_kept(e);
+        }
+    }
     pub fn check_reuse(&mut self, e: ExprId, kind: FnKind) {
-        if kind != FnKind::Once && self.runs_once(self.ty(e)) && self.reach {
+        if !matches!(kind, FnKind::Once | FnKind::Single) && self.runs_once(self.ty(e)) && self.reach {
             self.report_single_use(e);
         }
     }
@@ -1159,9 +1178,10 @@ impl<'a> Checker<'a> {
         if from & PRODUCED != 0 && cx.has_callee {
             let op = self.pending[cx.first - 1];
             let none = Generics::default();
-            let keeps_its_own = into == OWNED && !shares && flow::callback_type(op.ty, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned);
+            let keeps_its_own = into == OWNED && !shares && flow::callback_type(op.ty, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind.is_owned());
+            let shows_nothing_of_its_own = flow::callback_type(op.ty, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Single);
             for slot in [OWNED, DEEP] {
-                if from & PRODUCED & source(CALLEE, slot) != 0 && !keeps_its_own {
+                if from & PRODUCED & source(CALLEE, slot) != 0 && !keeps_its_own && !(slot == OWNED && shows_nothing_of_its_own) {
                     let s = self.slot(&op, slot, false, false);
                     let s = self.only_what_may_be_seen(&op, (s, slot), seen);
                     let s = if into == OWNED && slot == DEEP && !shares && self.closure_given_by(op.expr).is_some() { self.without_what_is_viewed(s) } else { s };
@@ -1341,7 +1361,7 @@ impl<'a> Checker<'a> {
         for (i, a) in list.iter().enumerate() {
             let op = self.pending[first + i];
             let is_job = match op.ty.erase_views().kind() {
-                TyKind::Fn(ft) => ft.kind == FnKind::Owned,
+                TyKind::Fn(ft) => ft.kind.is_owned(),
                 TyKind::Closure(..) => true,
                 _ => false,
             };
@@ -1354,7 +1374,7 @@ impl<'a> Checker<'a> {
     fn memory_of_a_kept_function(&mut self, callee: Callee, first: usize) -> Set {
         let Callee::Value(f) = callee else { return Set::EMPTY };
         match self.called_type(f).erase_views().kind() {
-            TyKind::Fn(ft) if ft.kind == FnKind::Owned => self.regions(self.pending[first - 1].val.owned),
+            TyKind::Fn(ft) if ft.kind.is_owned() => self.regions(self.pending[first - 1].val.owned),
             _ => Set::EMPTY,
         }
     }
@@ -2498,7 +2518,7 @@ impl<'a> Checker<'a> {
     }
     fn is_boxed_for(&self, callee: Callee, param: usize) -> bool {
         let def = named(callee);
-        def.is_some() && self.p.fns.get(&def).and_then(|s| flow::callback_type(s.params.get(param)?.ty, &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned)
+        def.is_some() && self.p.fns.get(&def).and_then(|s| flow::callback_type(s.params.get(param)?.ty, &s.generics)).is_some_and(|ft| ft.kind.is_owned())
     }
     pub fn may_give_out_what_it_shows(&self, callee: Callee, param: usize) -> bool {
         let (Callee::Fn { def, args } | Callee::Trait { method: def, args, .. }) = callee else { return false };
@@ -2562,6 +2582,16 @@ impl<'a> Checker<'a> {
     fn is_given_for_good(&self, callee: Callee, param: usize) -> bool {
         let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
         self.p.sig(def).params.get(param).is_some_and(|q| q.mode == Mode::Move)
+    }
+    fn is_run_once_by(&self, callee: Callee, param: usize) -> bool {
+        let is_single = |t: Ty, g: &Generics| flow::callback_type(t, g).is_some_and(|ft| ft.kind == FnKind::Single);
+        match callee {
+            Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => self.p.fns.get(&def).is_some_and(|s| s.params.get(param).is_some_and(|q| is_single(q.ty, &s.generics))),
+            Callee::Value(f) => {
+                let none = Generics::default();
+                flow::callback_type(self.called_type(f), self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.get(param).is_some_and(|q| is_single(q.1, &none)))
+            }
+        }
     }
     fn only_runs(&self, callee: Callee, param: usize) -> bool {
         crate::runs::only_runs(self.p, self.flows, callee, param)
@@ -2754,7 +2784,7 @@ impl<'a> Checker<'a> {
             value.home = self.union(value.home, handed_on);
             self.s.state.undo(head);
             self.reach = before;
-            if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
+            if (given.is_none() || passed.is_some_and(|(callee, i)| self.is_run_once_by(callee, i))) && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
                 self.single_use.insert(c.0 as usize);
             }
             let once = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);

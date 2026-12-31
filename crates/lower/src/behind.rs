@@ -259,7 +259,7 @@ impl Cx<'_> {
         key.part == Part::Handed || key.part == Part::Fn && key.def.is_some() && (any::dispatches(self.p, key.def, key.args) || self.disposes(key))
     }
     fn disposes(&self, key: &InstKey) -> bool {
-        key.def == self.lang.dispose_apart && matches!(key.args[0].kind(), TyKind::Any(_) | TyKind::Fn(_))
+        (key.def == self.lang.dispose_apart || key.def == self.lang.over_apart) && matches!(key.args[0].kind(), TyKind::Any(_) | TyKind::Fn(_))
     }
     pub fn called_behind(&self, f: FuncId) {
         let mut b = self.t.behind.lock().unwrap();
@@ -512,11 +512,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let consumes = ops[0].mode == Mode::Move;
         ops[0] = Operand { place: Place::Mem(Addr::ptr(pair[0])), lay: l, mode: ops[0].mode };
         let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
-        if key.def == self.cx.lang.dispose_apart {
+        if key.def == self.cx.lang.dispose_apart || key.def == self.cx.lang.over_apart {
             if self.cx.lies_in_place(t) || self.cx.closure_stays(t) {
                 return self.return_place(Self::unit());
             }
-            if matches!(of[0].kind(), TyKind::Fn(_)) { self.dispose_captures(ops[0].place, l) } else { self.dispose(ops[0].place, l) }
+            match of[0].kind() {
+                TyKind::Fn(_) if key.def == self.cx.lang.over_apart => self.dispose_what_its_run_left(ops[0].place, l),
+                TyKind::Fn(_) => self.dispose_captures(ops[0].place, l),
+                _ => self.dispose(ops[0].place, l),
+            }
             self.free_behind(pair[0], l);
             return self.return_place(Self::unit());
         }

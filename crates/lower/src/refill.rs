@@ -154,6 +154,7 @@ impl Refill<'_> {
                 }
                 self.declare(pat);
             }
+            StmtKind::Expr(x) => self.expr(x, self.is_place(x)),
             _ => crate::scan::stmt_children(s, &mut |x| self.expr(x, false)),
         }
     }

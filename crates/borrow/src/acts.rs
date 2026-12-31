@@ -156,7 +156,7 @@ impl Checker<'_> {
             let mut used = vec![];
             match self.ty(f).kind() {
                 TyKind::Closure(_, i, _) => used.extend(self.served.iter().filter(|x| x.0.0 == i).map(|x| x.1)),
-                TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Address, .. }) => {}
+                TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Single | FnKind::Address, .. }) => {}
                 _ if self.is_callback(self.ty(f)) => used.push(Ty::ERROR),
                 _ => {}
             }

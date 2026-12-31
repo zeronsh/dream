@@ -487,6 +487,15 @@ impl<'a> Checker<'a> {
         }
         if c == Coercion::Reveal {
             self.check_made_by_hand(self.ty(a), self.span(a));
+            if let TyKind::Fn(ft) = self.ty(e).kind()
+                && self.reach
+            {
+                match self.closure_given_by(a) {
+                    Some(c) => self.check_place_shown_by_one_run(c, self.span(a)),
+                    None if self.may_show_what_it_took(ft) => self.report_result_of_one_run(a),
+                    None => {}
+                }
+            }
         }
         match c {
             Coercion::NeverToAny => {
@@ -502,8 +511,14 @@ impl<'a> Checker<'a> {
                 let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
                 let v = Val { home: self.with_what_closures_hold(v.home, self.ty(a)), ..v };
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
-                    self.check_reuse(a, ft.kind);
+                    self.check_reuse_when_kept(a, ft.kind);
                     self.check_owned_origins(a, ft);
+                }
+                if let (TyKind::Fn(ft), Some(c)) = (self.ty(e).kind(), self.closure_given_by(a))
+                    && ft.kind == FnKind::Single
+                    && self.reach
+                {
+                    self.check_place_shown_by_one_run(c, self.span(a));
                 }
                 let is_all_its_own = self.took_nothing_to_give_back(self.ty(a));
                 let v = if is_all_its_own && self.homes.is_some() { Val { home: Set::EMPTY, ..v } } else { v };

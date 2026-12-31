@@ -262,7 +262,7 @@ impl Walk<'_, '_> {
         let stays = Some(Problem::Value(Stays { what: t, whole, place, behind: None }));
         match t.kind() {
             TyKind::Fn(f) if f.kind == FnKind::Address => None,
-            TyKind::Fn(f) if f.kind == FnKind::Owned => {
+            TyKind::Fn(f) if f.kind.is_owned() => {
                 self.asks = true;
                 self.hidden?.iter().filter(|x| x.1 == t).find_map(|x| self.behind(x.0, t, whole, place))
             }

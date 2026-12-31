@@ -315,7 +315,7 @@ impl<'a> Infer<'a> {
             (TyKind::Assoc { .. }, _) | (_, TyKind::Assoc { .. }) if self.overlaps => return true,
             _ => {}
         }
-        const OPEN_TYPE: u8 = flags::INFER | flags::ERROR | flags::VIEW;
+        const OPEN_TYPE: u16 = flags::INFER | flags::ERROR | flags::VIEW;
         if !(a.has(OPEN_TYPE) || b.has(OPEN_TYPE)) {
             return false;
         }

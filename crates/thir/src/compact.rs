@@ -208,7 +208,7 @@ impl Compact for Closure {
 
 compact_cases! {
     Mode { 0 Read 1 Mut 2 Move }
-    FnKind { 0 Many 1 Once 2 Owned 3 Address }
+    FnKind { 0 Many 1 Once 2 Owned 3 Address 4 Single }
     LocalKind { 0 Param(m) 1 Var 2 Borrow 3 MutBorrow 4 Result 5 Quant }
     Overflow { 0 Trap 1 Wrap 2 Saturate }
     BinOp { 0 Add 1 Sub 2 Mul 3 Div 4 Rem 5 Shl 6 Shr 7 And 8 Or 9 Xor 10 Eq 11 Ne 12 Lt 13 Le 14 Gt 15 Ge }

@@ -410,7 +410,7 @@ impl<'a> Cx<'a> {
             TyKind::Array(x, _) => nested(self.owned_by(x, looks, open)),
             TyKind::Tuple(ts) => nested(self.most(ts, looks, open)),
             TyKind::ErrorSet(ts) => nested(self.most(ts, looks, open)),
-            TyKind::Fn(f) if f.kind == FnKind::Owned => Owns::Nested,
+            TyKind::Fn(f) if f.kind.is_owned() => Owns::Nested,
             TyKind::Opaque(..) if looks == Looks::IntoIterators && !self.may_have_to_end(t) => Owns::Nothing,
             TyKind::Opaque(..) | TyKind::Any(_) => Owns::Nested,
             TyKind::Closure(d, id, args) if d.is_some() => nested(self.owned_captures(d, id, args).into_iter().map(|(_, t)| self.owned_by(t, looks, open)).max().unwrap_or(Owns::Nothing)),
@@ -574,7 +574,7 @@ impl<'a> Cx<'a> {
 
     fn method_paths(&self, method: DefId, args: Tys, out: &mut Paths) {
         let p = self.p;
-        const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE;
+        const OPEN: u16 = flags::PARAM | flags::ASSOC | flags::OPAQUE;
         let args = match args.first() {
             Some(t) if t.erase_views() != *t => intern_tys(&[&[t.erase_views()], &args[1..]].concat()),
             _ => args,
@@ -947,7 +947,7 @@ impl<'a> Cx<'a> {
             }
             ExprKind::VecLit(l) => !b.expr_lists[l].is_empty(),
             ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Coerce(Coercion::StrToString | Coercion::SliceToVec, _) => true,
-            ExprKind::Coerce(Coercion::Closure, _) => matches!(x.ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned),
+            ExprKind::Coerce(Coercion::Closure, _) => matches!(x.ty.kind(), TyKind::Fn(f) if f.kind.is_owned()),
             _ => false,
         };
         if let Some((_, t)) = caught(b, e)

@@ -241,7 +241,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let f = &self.frames[self.fr];
         if f.is_lent || f.holds_iterators && self.current_alloc().is_none() { self.cx.homes_with_a_lent_alloc(f.def) } else { self.cx.homes(f.def) }
     }
+    pub fn is_over(&self, l: LocalId) -> bool {
+        self.frames[self.fr].over.contains(&l)
+    }
     pub fn defer_drop(&mut self, l: LocalId, is_set: bool) {
+        self.frames[self.fr].over.retain(|x| *x != l);
         match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
             Some(k) => _ = self.frames[self.fr].awaited.swap_remove(k),
             None if self.shows_a_rest(l) => {}
@@ -524,8 +528,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         is_followed
     }
     pub fn drop_local(&mut self, l: LocalId) {
-        let parts = self.parts_left(l);
         let b = self.bind_of(l);
+        if self.is_over(l) {
+            return self.dispose_after_its_run(b);
+        }
+        let parts = self.parts_left(l);
         if let TyKind::Closure(d, ..) = b.lay.ty.kind()
             && d.is_some()
         {
@@ -829,6 +836,55 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             });
         }
+    }
+    pub fn runs_once_and_is_ours(&self, f: ExprId) -> bool {
+        let is_single = |t: Ty| matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Single);
+        let t = self.body().exprs[f].ty;
+        match t.kind() {
+            TyKind::Param(i, _) => self.cx.p.fns.get(&self.frames[self.fr].def).and_then(|s| s.generics.params.get(i as usize)).is_some_and(|q| matches!(q.kind, GenericKind::Implicit(b) if is_single(b))),
+            _ => is_single(t),
+        }
+    }
+    pub fn note_its_run(&mut self, f: ExprId) {
+        if let ExprKind::Local(l) = self.kind(f) {
+            self.frames[self.fr].over.push(l);
+        }
+    }
+    pub fn dispose_after_its_run(&mut self, b: Bind) {
+        match (b.place, b.lay.ty.kind()) {
+            (Place::Known(k), _) => {
+                let Known::Closure { frame, id, .. } = self.known[k as usize] else { return };
+                let d = self.frames[frame].def;
+                for l in self.left_by_its_run(d, id).into_iter().map(|k| self.frames[frame].body.closures[id].captures[k as usize].local).collect::<Vec<_>>() {
+                    self.let_go_of_a_captured(k, l);
+                }
+            }
+            (_, TyKind::Closure(..)) => self.dispose_what_its_run_left(b.place, b.lay),
+            _ if self.cx.owns(b.lay.ty) != Owns::Nothing => self.hand_to(self.cx.lang.over_apart, intern_tys(&[b.lay.ty]), b.place, b.lay),
+            _ => {}
+        }
+    }
+    pub fn dispose_what_its_run_left(&mut self, place: Place, lay: Lay) {
+        let TyKind::Closure(d, id, _) = lay.ty.kind() else { return };
+        for k in self.left_by_its_run(d, ClosureId(id)) {
+            self.dispose_capture(place, lay, k);
+        }
+    }
+    fn left_by_its_run(&self, d: DefId, id: ClosureId) -> Vec<u32> {
+        let shape = self.cx.shape(d, id.0);
+        let taken_along = shape.captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost).map(|(_, k)| k);
+        if !shape.is_emptied {
+            return taken_along.collect();
+        }
+        let (Some(b), homes) = (self.cx.bodies.body(d), self.cx.homes(d)) else { return vec![] };
+        let taken = crate::refill::taken_by(self.cx.p, b, &crate::refill::emptied_closures(self.cx.p, b), id);
+        let homes = homes.as_ref().as_ref();
+        let is_left = |k: &u32| {
+            let l = b.closures[id].captures[*k as usize].local;
+            let is_as_it_came = !b.locals[l].mutable || homes.is_some_and(|h| h.stays_as_it_came(id, l));
+            is_as_it_came && !taken.contains(l.0 as usize) && homes.is_some_and(|h| !h.over_with(id).any(|x| x.0 == l))
+        };
+        taken_along.filter(is_left).collect()
     }
     fn env_of_the_rest(&mut self, id: ClosureId) -> Option<u32> {
         let homes = self.homes_here();
@@ -1392,7 +1448,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             let t = self.mono(declared);
             match t.erase_views().kind() {
-                TyKind::Fn(f) if f.kind == FnKind::Owned && q.mode == Mode::Move && !b.locals[q.local].mutable => f.params.iter().all(|x| x.0 != Mode::Mut && !self.cx.turns.may_show(x.1) && !self.cx.turns.may_hold_cells(x.1)),
+                TyKind::Fn(f) if f.kind.is_owned() && q.mode == Mode::Move && !b.locals[q.local].mutable => f.params.iter().all(|x| x.0 != Mode::Mut && !self.cx.turns.may_show(x.1) && !self.cx.turns.may_hold_cells(x.1)),
                 TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
                 _ => !self.cx.turns.may_hold_cells(t) && (q.mode != Mode::Mut || !self.cx.turns.may_show(t)),
             }

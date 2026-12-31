@@ -4,7 +4,7 @@ use super::*;
 use crate::resolve::{UNBOUND, match_ty};
 use crate::types::{int_max, int_min};
 
-const OPEN: u8 = flags::INFER | flags::ASSOC | flags::VIEW;
+const OPEN: u16 = flags::INFER | flags::ASSOC | flags::VIEW;
 
 fn is_final(t: Ty) -> bool {
     t == NO || !t.has(OPEN)
@@ -53,6 +53,7 @@ impl<'a> Fcx<'a> {
         }
         self.take_items();
         self.keep_behind();
+        self.take_those_that_run_once();
         self.captures();
         self.know_constants_in_patterns();
         self.cover();
@@ -62,6 +63,95 @@ impl<'a> Fcx<'a> {
         self.put_first();
         self.own_texts_of_iterators();
         self.name_types_of_copies();
+    }
+
+    fn take_those_that_run_once(&mut self) {
+        let count = self.body.exprs.len() as u32;
+        let is_called = |s: &Self, e: ExprId| match s.body.exprs[e].kind {
+            ExprKind::Call { callee: Callee::Value(f), .. } => {
+                let t = s.body.exprs[f].ty;
+                let seen = if let TyKind::View(x) | TyKind::MutRef(x) = t.kind() { x } else { t };
+                s.runs_once_and_is_owned(seen).then_some((f, seen, seen != t))
+            }
+            _ => None,
+        };
+        let calls: Vec<(ExprId, ExprId, Ty, bool)> = (0..count).map(ExprId).filter(|e| !self.spec_code.iter().any(|s| (s.range().0..s.range().1).contains(&e.0))).filter_map(|e| is_called(self, e).map(|(f, t, is_seen)| (e, f, t, is_seen))).collect();
+        if calls.is_empty() {
+            return;
+        }
+        let mut around: Vec<(ExprId, ExprId)> = vec![];
+        for e in (0..count).map(ExprId) {
+            if let ExprKind::Propagate { call: x, .. } | ExprKind::ToResult(x) | ExprKind::Catch { value: x, .. } | ExprKind::ElseFail { value: x, .. } | ExprKind::Coerce(Coercion::Reveal | Coercion::Subset, x) = self.body.exprs[e].kind {
+                around.push((x, e));
+            }
+        }
+        for (call, f, ty, is_seen) in calls {
+            let span = self.body.exprs[f].span;
+            if is_seen {
+                self.only_borrowed_for_its_run(span, ty);
+                continue;
+            }
+            let name = match self.body.exprs[f].kind {
+                ExprKind::Local(l) => self.body.locals[l].name,
+                _ => sym::UNDERSCORE,
+            };
+            self.owners.push(self.innermost_around(call));
+            let own = self.body.locals.push(Local { name, ty, mutable: false, kind: LocalKind::Var, span });
+            let named = self.push(ExprKind::Local(own), ty, span);
+            if let ExprKind::Call { callee, .. } = &mut self.body.exprs[call].kind {
+                *callee = Callee::Value(named);
+            }
+            let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: own, sub: PatId::NONE }, ty, span });
+            let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Let { pat, init: f, els: ExprId::NONE, mode: Mode::Move }, span }]);
+            self.begin_with(call, stmts, &mut around);
+        }
+        for lent in std::mem::take(&mut self.lent_out) {
+            let ExprKind::Block { stmts, tail } = self.body.exprs[lent].kind else { continue };
+            let waits_for_nobody = |e: ExprId| e.is_none() || matches!(self.body.exprs[e].kind, ExprKind::Local(_) | ExprKind::Closure(_) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_));
+            let is_of = |e: ExprId| match self.body.exprs[e].kind {
+                ExprKind::Call { args, .. } => self.body.args[args].iter().any(|a| a.value == lent) && self.body.args[args].iter().all(|a| a.value == lent || waits_for_nobody(a.value)),
+                _ => false,
+            };
+            let Some(call) = (0..self.body.exprs.len() as u32).map(ExprId).find(|e| is_of(*e)) else { continue };
+            self.body.exprs[lent] = self.body.exprs[tail];
+            self.body.exprs[tail].kind = ExprKind::Tuple(dream_base::List::EMPTY);
+            self.body.exprs[tail].ty = Ty::UNIT;
+            self.begin_with(call, stmts, &mut around);
+        }
+    }
+    fn begin_with(&mut self, call: ExprId, stmts: dream_base::List<Stmt>, around: &mut [(ExprId, ExprId)]) {
+        let mut whole = call;
+        while let Some((_, above)) = around.iter().find(|x| x.0 == whole) {
+            whole = *above;
+        }
+        let x = self.body.exprs[whole];
+        let inner = self.push(x.kind, x.ty, x.span);
+        self.body.exprs[whole].kind = ExprKind::Block { stmts, tail: inner };
+        around.iter_mut().filter(|x| x.1 == whole).for_each(|x| x.1 = inner);
+    }
+    fn innermost_around(&self, e: ExprId) -> ClosureId {
+        let around = self.closure_ranges.iter().enumerate().filter(|(_, r)| (r.0..r.1).contains(&e.0));
+        around.min_by_key(|(_, r)| r.1 - r.0).map_or(ClosureId::NONE, |(c, _)| ClosureId(c as u32))
+    }
+    pub fn give_an_alloc_to_what_ends_inside(&mut self, used_up: &[ClosureId]) {
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        let mut kept = vec![];
+        for x in self.body.exprs.iter() {
+            if let ExprKind::Coerce(Coercion::Closure, y) = x.kind
+                && self.runs_once_and_is_owned(x.ty)
+                && let TyKind::Closure(d, c, _) = self.body.exprs[y].ty.kind()
+                && d == self.owner
+                && used_up.contains(&ClosureId(c))
+            {
+                kept.push(ClosureId(c));
+            }
+        }
+        for c in kept {
+            let c = &mut self.body.closures[c];
+            if !c.needs.contains(&alloc) && !c.given.iter().any(|g| g.0 == alloc) {
+                c.needs.push(alloc);
+            }
+        }
     }
 
     fn name_types_of_copies(&mut self) {

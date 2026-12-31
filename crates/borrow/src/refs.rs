@@ -328,7 +328,7 @@ impl<'a> Checker<'a> {
     fn may_lend_cells(&mut self, param: LocalId) -> bool {
         let t = self.b.locals[param].ty;
         let none = Generics::default();
-        let is_lent = flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind != FnKind::Owned);
+        let is_lent = flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| !ft.kind.is_owned());
         let cells = props::REFS | props::LINKS | props::GENERIC;
         !is_lent && self.props(t) & cells != 0 || self.cells_handed_out_by(t).iter().any(|t| self.props(*t) & cells != 0)
     }

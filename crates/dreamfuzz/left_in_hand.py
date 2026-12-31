@@ -47,6 +47,7 @@ fn once_lent(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 fn once_lent_apart(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 @noinline
 fn once_apart(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn two_lent(f: once fn(usize) -> usize, g: once fn(usize) -> usize, n: usize) -> usize { f(n) + g(n) }
 fn once_last(n: usize, move f: once fn(usize) -> usize) -> usize { f(n) }
 fn two_moved(move f: once fn(usize) -> usize, move g: once fn(usize) -> usize, n: usize) -> usize { f(n) + g(n) }
 @noinline
@@ -81,13 +82,13 @@ VALUES = {
 HOLDS = {
     "once, moved, used up": "once_moved(move |x| { takes(move v) + x }, NEXT)",
     "once, moved, read": "once_moved(move |x| { v.size() + x }, NEXT)",
-    "once, used up": "once_moved(|x| { takes(move v) + x }, NEXT)",
-    "once, apart, used up": "once_apart(|x| { takes(move v) + x }, NEXT)",
+    "once, used up": "once_last(NEXT, move |x| { takes(move v) + x })",
+    "once, apart, used up": "once_apart(move |x| { takes(move v) + x }, NEXT)",
     "once, lent, used up": "once_lent(|x| { takes(move v) + x }, NEXT)",
     "once, lent apart, used up": "once_lent_apart(|x| { takes(move v) + x }, NEXT)",
     "once, lent, begun": "once_lent(|x| { let a = v.size(); if x == 1 { takes(move v) + a } else { a } }, NEXT)",
-    "once, one looked at": "once_moved(|x| { takes(move v) + w.size() + x }, NEXT)",
-    "two of one, used up": "two_moved(|x| takes(move v) + x, |y| takes(move w) + y, NEXT)",
+    "once, one looked at": "once_lent(|x| { takes(move v) + w.size() + x }, NEXT)",
+    "two of one, used up": "two_lent(|x| takes(move v) + x, |y| takes(move w) + y, NEXT)",
     "once, apart, moved": "once_apart(move |x| { v.size() + x }, NEXT)",
     "read, moved": "reads(move |x| v.size() + x, NEXT)",
     "read": "reads(|x| v.size() + x, NEXT)",
@@ -101,7 +102,7 @@ HOLDS = {
     "two of one": "two_moved(move |x| v.size() + x, move |y| w.size() + y, NEXT)",
     "two, the second leaves": "once_moved(move |x| v.size() + x, once_moved(move |y| w.size() + y, NEXT))",
     "both in one": "once_moved(move |x| v.size() + w.size() + x, NEXT)",
-    "both in one, used up": "once_moved(|x| takes(move v) + takes(move w) + x, NEXT)",
+    "both in one, used up": "once_lent(|x| takes(move v) + takes(move w) + x, NEXT)",
     "one of three places": "once_moved(move |x| v.size() + takes(move far) + x, NEXT)",
     "a closure that holds one": "{ let h = move |x: usize| v.size() + x; once_moved(move |x| h(x) + w.size(), NEXT) }",
     "in a closure": "begins(|| { let u = MADE; once_moved(move |x| u.size() + x, k) }) + once_moved(move |x| v.size() + x, NEXT)",
@@ -118,7 +119,7 @@ HOLDS = {
     "a struct with a closure being made": "{ let l = Held { f: move |x: usize| v.size() + x, n: NEXT }; (l.f)(l.n) }",
     "a pair with a closure being made": "{ let l = (move |x: usize| v.size() + x, NEXT); (l.0)(l.1) }",
     "deferred": "{ defer { _ = v.size() }; once_moved(move |x| w.size() + x, NEXT) }",
-    "begun": "once_moved(|x| { let a = v.size(); if x == 1 { takes(move v) + a } else { a } }, NEXT)",
+    "begun": "once_moved(move |x| { let a = v.size(); if x == 1 { takes(move v) + a } else { a } }, NEXT)",
     "after a branch": "once_moved(move |x| { if x == 1 { takes(move v) } else { x } }, NEXT)",
     "a match": "match NEXT { 1 => once_moved(move |x| v.size() + x, 1), q => takes_with(move v, q) }",
     "an arm": "once_moved(move |x| v.size() + x, match k { 9 => 1, _ => NEXT })",

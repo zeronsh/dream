@@ -416,8 +416,8 @@ impl Cx<'_> {
             for b in &a.ty_lists[p.bounds] {
                 let env = TyEnv { scope, generics: &out, self_ty, assoc };
                 if let A::Fn { .. } = a.tys[*b].kind {
-                    let called = self.lower_ty(a, env, *b, &mut Sink { diags, infer: None });
-                    let is_owned = matches!(called.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned);
+                    let called = self.lower_ty(a, env, *b, &mut Sink { diags, infer: None }).as_stored();
+                    let is_owned = matches!(called.kind(), TyKind::Fn(f) if f.kind.is_owned());
                     if !is_owned && called != Ty::ERROR {
                         diags.push(Diag::error("E0220", a.tys[*b].span, "a type parameter for a callback is an owned one").note(format!("write `{}: move fn(..)`; a callback that is only called needs no name: take it as `body: fn(..)`", p.name.sym)));
                     } else if a.ty_lists[p.bounds].len() > 1 {
@@ -460,11 +460,11 @@ impl Cx<'_> {
         let mut out: Vec<Field> = Vec::with_capacity(fs.len());
         find_twice(fs.iter().map(|f| f.name), |_, now, first| diags.push(declared_twice("field", now, first)));
         for f in fs {
-            let mut ty = self.lower_ty(a, env, f.ty, &mut Sink { diags, infer: None });
+            let mut ty = self.lower_ty(a, env, f.ty, &mut Sink { diags, infer: None }).as_stored();
             if let TyKind::Fn(ft) = ty.kind()
                 && ft.kind.is_borrowed()
             {
-                diags.push(Diag::error("E0212", a.tys[f.ty].span, "a borrowed callback cannot be stored in a field").note("write `move fn(..)` for an owned callback"));
+                diags.push(Diag::error("E0212", a.tys[f.ty].span, "a borrowed callback cannot be stored in a field").note("write `move fn(..)` for an owned callback, or `once fn(..)` for one that runs once"));
                 ty = Ty::ERROR;
             }
             if f.ghost && ty != Ty::ERROR {
@@ -624,6 +624,16 @@ impl Cx<'_> {
             } else {
                 self.lower_top_ty(a, env, p.ty, &mut Sink { diags, infer: None })
             };
+            if p.mode == ast::Mode::Move {
+                ty = ty.as_stored();
+            } else if let TyKind::Fn(ft) = ty.kind()
+                && ft.kind == FnKind::Single
+                && let A::Fn { needs, .. } = a.tys[p.ty].kind
+                && let Some(n) = a.ty_lists[needs].first()
+            {
+                diags.push(Diag::error("E0300", a.tys[*n].span, crate::types::NO_SERVICES.0).note(crate::types::NO_SERVICES.1));
+                ty = Ty::func_from(FnKind::Once, ft.params, ft.ret, &[], ft.fails, ft.from);
+            }
             let by_bound = match ty.kind() {
                 TyKind::Fn(ft) => ft.kind.is_borrowed(),
                 TyKind::Adt(x, _) => x == self.lang.iter && x.is_some(),
@@ -654,7 +664,7 @@ impl Cx<'_> {
         g.params.extend(implicit);
         let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
         let sink = &mut Sink { diags, infer: None };
-        let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
+        let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink).as_stored() } else { Ty::UNIT };
         let (mut needs, shared) = self.lower_needs(a, env, f.needs, sink);
         let alloc = Ty::new(TyKind::Service(self.lang.alloc, &[]));
         if f.flavor == ast::FnFlavor::Comptime && self.lang.alloc.is_some() && !needs.contains(&alloc) {
@@ -689,7 +699,7 @@ impl Cx<'_> {
         } else if let TyKind::Fn(ft) = ret.kind()
             && ft.kind.is_borrowed()
         {
-            diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
+            diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback, or `once fn(..)` for one that runs once"));
             ret = Ty::ERROR;
         }
         let from = if [f.from, f.fails_from].iter().chain(a.params[f.params].iter().map(|p| &p.from)).all(|from| from.is_empty()) {

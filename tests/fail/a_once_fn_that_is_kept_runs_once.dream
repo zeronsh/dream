@@ -1,0 +1,72 @@
+use std.alloc.{Alloc, Heap}
+
+struct Job { run: move fn() -> String }
+struct Once { run: once fn() -> String }
+
+fn lend(f: once fn() -> String) -> usize { f().len }
+fn own(move f: once fn() -> String) -> usize { f().len }
+fn many(f: fn() -> String) -> usize { f().len }
+fn often(move f: move fn() -> String) -> usize { f().len + f().len }
+fn served(f: once fn() -> String needs Alloc) -> usize { 1 }
+
+fn stored(move s: String) -> Job
+    needs Alloc
+{
+    Job { run: move || s }
+}
+
+fn twice(move s: String) -> usize
+    needs Alloc
+{
+    let f: once fn() -> String = move || s
+    f().len + f().len
+}
+
+fn in_a_loop(move s: String) -> usize
+    needs Alloc
+{
+    let f: once fn() -> String = move || s
+    var n = 0usize
+    for _ in 0..2usize { n += f().len }
+    n
+}
+
+fn after_it_was_lent(move s: String) -> usize
+    needs Alloc
+{
+    let f: once fn() -> String = move || s
+    lend(f) + f().len
+}
+
+fn of_another(j: Once) -> usize { (j.run)().len }
+
+fn seen(l: [once fn() -> String]) -> usize {
+    var n = 0usize
+    for f in l { n += f().len }
+    n
+}
+
+fn plain(s: String) -> usize
+    needs Alloc
+{
+    let t = s.clone()
+    own(|| t)
+}
+
+fn as_many(move j: Once) -> usize { many(j.run) }
+
+fn as_often(move j: Once) -> usize { often(move j.run) }
+
+fn shows(move s: String) -> usize
+    needs Alloc
+{
+    let f: once fn() -> str = move || s[0..1]
+    f().len
+}
+
+fn copied(move j: Once) -> usize {
+    let k = j.run.clone()
+    k().len
+}
+
+fn main() {}

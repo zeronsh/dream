@@ -1,0 +1,122 @@
+use std.alloc.{Alloc, Heap}
+use std.task.{Io, TaskIo}
+use std.time.millis
+
+struct Job { f: once fn() -> String, n: u64 }
+
+impl Job {
+    fn run(move self) -> String { (self.f)() }
+}
+
+struct Bad
+
+fn text(n: u64) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn lent(f: once fn() -> String, runs: bool) -> usize { if runs { f().len } else { 20 } }
+
+fn lent_on(f: once fn() -> String) -> usize { lent(f, true) }
+
+fn owned(move f: once fn() -> String, runs: bool) -> usize { if runs { f().len } else { 20 } }
+
+fn open<F: once fn() -> String>(move f: F) -> usize { f().len }
+
+fn makes(n: u64) -> (once fn() -> String)
+    needs Alloc
+{
+    let name = text(n)
+    move || name
+}
+
+fn with_a_number(move f: once fn(usize) -> usize, n: usize) -> usize
+    fails Bad
+{
+    f(if n == 1 { fail Bad } else { n })
+}
+
+test "a list of jobs that each run once" {
+    provide Alloc = Heap {}
+    var jobs: Vec<once fn() -> String> = []
+    for n in 0..4u64 {
+        let name = text(n)
+        jobs.push(move || name)
+    }
+    let last = jobs.pop() else { panic("none") }
+    var sum = last().len
+    for f in move jobs { sum += f().len }
+    expect sum == 80
+}
+
+test "one that never runs goes back with what it took" {
+    provide Alloc = Heap {}
+    let (a, b, c) = (text(1), text(2), text(3))
+    let f: once fn() -> String = move || a
+    let kept: Option<once fn() -> String> = Some(move || b)
+    let jobs: Vec<Job> = [Job { f: move || c, n: 1 }]
+    for j in move jobs { if j.n == 2 { _ = j.run() } }
+    expect kept is Some(_)
+}
+
+test "in a struct, an option and a pair" {
+    provide Alloc = Heap {}
+    let (a, b, c) = (text(1), text(2), text(3))
+    let j = Job { f: move || a, n: 1 }
+    let o: Option<once fn() -> String> = Some(move || b)
+    let p: (once fn() -> String, u8) = (move || c, 1)
+    var sum = j.run().len + (p.0)().len
+    if move o is Some(f) { sum += f().len }
+    expect sum == 60
+}
+
+test "lent to a function that runs it or does not" {
+    provide Alloc = Heap {}
+    let (a, b, c) = (text(1), text(2), text(3))
+    let f: once fn() -> String = move || a
+    let g: once fn() -> String = move || b
+    let h: once fn() -> String = move || c
+    expect lent(f, true) + lent(g, false) + lent_on(h) + lent(makes(4), true) == 80
+}
+
+test "given to a function that runs it or does not" {
+    provide Alloc = Heap {}
+    let (a, b, c) = (text(1), text(2), text(3))
+    let f: once fn() -> String = move || a
+    let g: once fn() -> String = move || b
+    expect owned(move f, true) + owned(move g, false) + owned(move || c, true) + open(makes(4)) ==
+        80
+}
+
+test "one that may run often where one run is enough" {
+    provide Alloc = Heap {}
+    let a = text(1)
+    let often: move fn() -> String = move || a.clone()
+    let twice = often().len + often().len
+    let once: once fn() -> String = move often
+    expect twice + once().len == 60
+}
+
+test "beside an argument that fails" {
+    provide Alloc = Heap {}
+    let (a, b) = (text(1), text(2))
+    let f: once fn(usize) -> usize = move |n| n + a.len
+    let g: once fn(usize) -> usize = move |n| n + b.len
+    expect (try with_a_number(move f, 1)) is Err(_)
+    expect (try with_a_number(move g, 2)) is Ok(22)
+}
+
+test "as a task, one that is cancelled too" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    let (a, b) = (text(1), text(2))
+    let f: once fn() -> String = move || a
+    let g: once fn() -> String = move || b
+    let len = Io.wait(Io.spawn(f)).len
+    let waits = Io.spawn(|| { Io.sleep(millis(50))?; g() })
+    try Io.sleep(millis(1))
+    Io.cancel(waits)
+    expect (try Io.wait(move waits)) is Err(_)
+    expect len == 20
+}

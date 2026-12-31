@@ -95,7 +95,7 @@ lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
     alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", heap_starts_in = "Heap.starts_in", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_has_made = "Arena.has_made", arena_mark = "Arena.mark", arena_mark_in_line = "Arena.mark_in_line", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_arena_has_made = "SharedArena.has_made", shared_heap = "SharedHeap", lent = "Lent", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", heap_elsewhere = "HeapElsewhere", heap_elsewhere_free = "HeapElsewhere.free", heap_elsewhere_free_spoiled = "HeapElsewhere.free_spoiled", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     half_wide = "half.wide", half_near = "half.near", half_near_double = "half.near_double", half_fused = "half.fused", float_rem = "float.rem", fused_single = "float.fused_single", fused_double = "float.fused_double", fused_singles = "float.fused_singles", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
-    vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_for_count = "Vec.for_count", map_iter = "Map.iter", map_keys = "Map.keys", map_values = "Map.values", map_into_iter = "Map.into_iter", set_iter = "Set.iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones", vec_resize = "Vec.resize", vec_resize_with_zeros = "Vec.resize_with_zeros", slice_fill = "Slice.fill", array_default = "Array.default",
+    vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", over_apart = "over_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_for_count = "Vec.for_count", map_iter = "Map.iter", map_keys = "Map.keys", map_values = "Map.values", map_into_iter = "Map.into_iter", set_iter = "Set.iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones", vec_resize = "Vec.resize", vec_resize_with_zeros = "Vec.resize_with_zeros", slice_fill = "Slice.fill", array_default = "Array.default",
     fmt_to_string = "fmt.to_string", fmt_texts = "fmt.texts", outside = "thread.outside", threads_start = "Threads.start", threads = "Threads", tasks = "Tasks", tasks_spawn = "Tasks.spawn", io_spawn = "Io.spawn", io_race = "Io.race", io_both = "Io.both", io_race_each = "Io.race_each", io_map = "Io.map", io_scope = "Io.scope", race_and_drop = "race_and_drop", both_or_drop = "both_or_drop", race_each_and_drop = "race_each_and_drop", map_or_drop = "map_or_drop", scope_or_drop = "scope_or_drop", io_within = "Io.within", io_each = "Io.each", within_or_drop = "within_or_drop", each_or_drop = "each_or_drop", tasks_spawn_or_drop = "Tasks.spawn_or_drop", channel_send = "Channel.send", channel_send_or_drop = "Channel.send_or_drop", kept_until_over = "kept_until_over", fmt_check_room = "fmt.check_room", fmt_append = "fmt.append", fmt_append_few = "fmt.append_few", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
     rt_args = "rt.args", tell_of_libraries = "sys.tell_of_libraries", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", ready = "c.ready", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
@@ -447,7 +447,7 @@ impl Roles {
             } else if let Some(of) = name.strip_suffix(".dispose_rest") {
                 roles.lets_go_of_the_rest.extend(p.lang.get(of).map(|of| (of, *d)));
                 roles.manages.push(*d);
-            } else if [".drop", ".dispose", "dispose_apart", "kept_until_over"].iter().any(|end| name.ends_with(end)) {
+            } else if [".drop", ".dispose", "dispose_apart", "over_apart", "kept_until_over"].iter().any(|end| name.ends_with(end)) {
                 roles.manages.push(*d);
             } else if name.ends_with(".into_iter") {
                 roles.empties_by_and_by.push(*d);
@@ -1305,7 +1305,7 @@ impl<'a> Cx<'a> {
         Some(intern_tys(&[generics, &more?].concat()))
     }
     pub fn mono_with(&self, t: Ty, args: Tys, fill: &Fill) -> Ty {
-        const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW;
+        const OPEN: u16 = flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW | flags::SINGLE;
         if !t.has(OPEN) {
             return t;
         }
@@ -1361,6 +1361,7 @@ impl<'a> Cx<'a> {
                 if resolve::is_copy(self.p, x) { x } else { Ty::view(x) }
             }
             TyKind::MutRef(x) if !x.lies_apart() => slot(self.mono_with(x, args, fill)),
+            TyKind::Fn(f) if f.kind == FnKind::Single => self.mono_with(Ty::func_like(FnKind::Owned, f.params, f.ret, f.needs, f.fails, f.from, f.like), args, fill),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
@@ -1420,7 +1421,7 @@ impl<'a> Cx<'a> {
         self.mono_list_with(ts, args, &|_, _| None)
     }
     pub fn mono_list_with(&self, ts: Tys, args: Tys, fill: &Fill) -> Tys {
-        if ts.iter().all(|t| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW)) {
+        if ts.iter().all(|t| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW | flags::SINGLE)) {
             return ts;
         }
         intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())

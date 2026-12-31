@@ -290,7 +290,7 @@ impl<'a> Fcx<'a> {
         }
         let (kind, from) = self.kind_and_origins(t);
         let mut unlisted = vec![];
-        let is_same = kind == Some(want.kind)
+        let is_same = (kind == Some(want.kind) || want.kind == FnKind::Single && kind == Some(FnKind::Owned))
             && Origin::fits(&from, want.from)
             && self.callable(t).is_some_and(|(ps, ret, needs, fails)| {
                 let is_same = self.asks_for_more(&needs, want).is_none() && ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret);
@@ -303,7 +303,7 @@ impl<'a> Fcx<'a> {
                 _ => t,
             };
             self.mismatch(span, bound, found);
-        } else if let (TyKind::Closure(_, i, _), FnKind::Owned) = (t.kind(), want.kind) {
+        } else if let (TyKind::Closure(_, i, _), FnKind::Owned | FnKind::Single) = (t.kind(), want.kind) {
             self.owns_what_it_uses(ClosureId(i), bound, span);
         }
     }
@@ -1149,11 +1149,11 @@ impl<'a> Fcx<'a> {
             ast::ExprKind::Closure { .. } => {
                 let lent = receiver.and_then(|r| self.receiver_lent_to_block(e, ft, r));
                 let id = self.body.closures.next_id();
-                if ft.kind == FnKind::Owned {
+                if ft.kind.is_owned() {
                     self.in_place.push(id);
                 }
                 let made = self.closure(e, Some(ft), lent);
-                if ft.kind == FnKind::Owned && matches!(self.body.exprs[made].kind, ExprKind::Closure(_)) {
+                if ft.kind.is_owned() && matches!(self.body.exprs[made].kind, ExprKind::Closure(_)) {
                     self.owns_what_it_uses(id, Ty::new(TyKind::Fn(ft)), span);
                 }
                 made
@@ -1288,18 +1288,36 @@ impl<'a> Fcx<'a> {
     fn eta_of_a_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span) -> ExprId {
         self.eta_by(ft, span, |c, ids| {
             let f = c.expr(e, NO);
-            let t = c.shallow_ty(f);
-            let Some((params, ret, needs, fails)) = c.callable(c.behind_a_view(t)) else { return c.error(span) };
-            for s in needs {
-                c.use_service(s, span, None);
-            }
-            let given: Vec<Arg> = ids.into_iter().zip(params).map(|(v, (mode, t))| Arg { mode, value: if mode == Mode::Read { c.read_as(v, t) } else { c.coerce(v, t) } }).collect();
-            c.call_of_value(f, given, ret, fails, span)
+            c.call_by_eta(f, ids, span)
         })
+    }
+    fn call_by_eta(&mut self, f: ExprId, ids: Vec<ExprId>, span: Span) -> ExprId {
+        let t = self.shallow_ty(f);
+        let Some((params, ret, needs, fails)) = self.callable(self.behind_a_view(t)) else { return self.error(span) };
+        for s in needs {
+            self.use_service(s, span, None);
+        }
+        let given: Vec<Arg> = ids.into_iter().zip(params).map(|(v, (mode, t))| Arg { mode, value: if mode == Mode::Read { self.read_as(v, t) } else { self.coerce(v, t) } }).collect();
+        self.call_of_value(f, given, ret, fails, span)
     }
     fn callback_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span, stays: bool) -> ExprId {
         let v = self.expr(e, NO);
-        let t = self.behind_a_view(self.shallow_ty(v));
+        let given = self.shallow_ty(v);
+        if ft.kind.is_borrowed() && self.runs_once_and_is_owned(given) {
+            if ft.kind == FnKind::Once {
+                return self.run_by_who_lends_it(v, given, ft, span);
+            }
+            self.mismatch(span, Ty::new(TyKind::Fn(ft)), given);
+            return self.error(span);
+        }
+        if ft.kind.is_borrowed()
+            && let TyKind::View(seen) | TyKind::MutRef(seen) = given.kind()
+            && self.runs_once_and_is_owned(seen)
+        {
+            self.only_borrowed_for_its_run(span, seen);
+            return self.error(span);
+        }
+        let t = self.behind_a_view(given);
         match self.callable(t) {
             Some((takes, ret, needs, _)) if self.only_hands_over_otherwise(e, &takes, ft) || (self.asks_for_more(&needs, ft).is_some() || !stays && self.gives_what_nobody_reads(ret, ft)) && takes.len() == ft.params.len() && self.is_written_again(e) => {
                 let before = self.diags.len();
@@ -1314,8 +1332,38 @@ impl<'a> Fcx<'a> {
             _ => v,
         }
     }
+    pub fn runs_once_and_is_owned(&self, t: Ty) -> bool {
+        let is_single = |t: Ty| matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Single);
+        match t.kind() {
+            TyKind::Param(i, _) => self.generics.params.get(i as usize).is_some_and(|q| matches!(q.kind, GenericKind::Implicit(b) if is_single(b))),
+            _ => is_single(t),
+        }
+    }
+    pub fn only_borrowed_for_its_run(&mut self, span: Span, ty: Ty) {
+        let d = Diag::error("E0506", span, format!("this `{}` is only borrowed here, and its one run uses it up", self.show(ty)));
+        self.diags.push(d.note("take it out of where it lies first: `for f in move list`, `list.pop()`, `option.take()`, or a parameter that is `move`"));
+    }
+    fn run_by_who_lends_it(&mut self, v: ExprId, t: Ty, ft: &'static FnTy, span: Span) -> ExprId {
+        if let ExprKind::Local(l) = self.body.exprs[v].kind {
+            return self.eta_that(ft, false, span, |c, ids| {
+                let f = c.push(ExprKind::Local(l), t, span);
+                c.call_by_eta(f, ids, span)
+            });
+        }
+        let held = self.local(sym::UNDERSCORE, t, false, LocalKind::Var, span);
+        let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: held, sub: PatId::NONE }, ty: t, span });
+        let made = self.eta_that(ft, true, span, |c, ids| {
+            let f = c.push(ExprKind::Local(held), t, span);
+            c.call_by_eta(f, ids, span)
+        });
+        let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Let { pat, init: v, els: ExprId::NONE, mode: Mode::Move }, span }]);
+        let of = self.body.exprs[made].ty;
+        let lent = self.push(ExprKind::Block { stmts, tail: made }, of, span);
+        self.lent_out.push(lent);
+        lent
+    }
     fn gives_what_nobody_reads(&self, ret: Ty, ft: &FnTy) -> bool {
-        ft.kind != FnKind::Owned && self.s.infer.shallow(ft.ret) == Ty::UNIT && self.shallow_owned(ret) != Ty::NEVER && !self.is_copy(ret)
+        !ft.kind.is_owned() && self.s.infer.shallow(ft.ret) == Ty::UNIT && self.shallow_owned(ret) != Ty::NEVER && !self.is_copy(ret)
     }
     fn asks_for_more(&self, needs: &[Ty], ft: &FnTy) -> Option<Ty> {
         let zonked: Vec<Ty> = ft.needs.iter().map(|n| self.zonk(*n)).collect();
@@ -1332,7 +1380,7 @@ impl<'a> Fcx<'a> {
         let shows = |(a, b): (&(Mode, Ty), &(Mode, Ty))| a.0 == Mode::Read && (b.0 == Mode::Move || b.0 == Mode::Read && is_seen(b.1) && !is_seen(a.1));
         let fits = |x: (&(Mode, Ty), &(Mode, Ty))| x.0.0 == x.1.0 || shows(x);
         let pairs = || takes.iter().zip(ft.params);
-        ft.kind != FnKind::Owned && takes.len() == ft.params.len() && pairs().all(fits) && pairs().any(shows) && self.names_a_value(e)
+        !ft.kind.is_owned() && takes.len() == ft.params.len() && pairs().all(fits) && pairs().any(shows) && self.names_a_value(e)
     }
     fn names_a_value(&self, e: ast::ExprId) -> bool {
         match self.ast.exprs[e].kind {
@@ -1405,8 +1453,11 @@ impl<'a> Fcx<'a> {
         }
     }
     fn eta_by(&mut self, ft: &'static FnTy, span: Span, call: impl FnOnce(&mut Self, Vec<ExprId>) -> ExprId) -> ExprId {
+        self.eta_that(ft, ft.kind.is_owned(), span, call)
+    }
+    fn eta_that(&mut self, ft: &'static FnTy, moves: bool, span: Span, call: impl FnOnce(&mut Self, Vec<ExprId>) -> ExprId) -> ExprId {
         let before = self.diags.len();
-        let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
+        let id = self.begin_closure(ft.kind.of_a_closure(), moves);
         let mut params = vec![];
         let mut ids = vec![];
         for (m, t) in ft.params {
@@ -1423,7 +1474,7 @@ impl<'a> Fcx<'a> {
         };
         let v = if ft.ret == Ty::UNIT { self.to_unit(v) } else { self.coerce(v, ft.ret) };
         self.convert_nothing_since(before);
-        self.end_closure(id, ft.kind, params, v, span)
+        self.end_closure(id, ft.kind.of_a_closure(), params, v, span)
     }
 
     fn receiver_lent_to_block(&self, e: ast::ExprId, ft: &FnTy, receiver: ExprId) -> Option<LocalId> {
@@ -1435,12 +1486,12 @@ impl<'a> Fcx<'a> {
     pub fn closure(&mut self, e: ast::ExprId, expected: Option<&'static FnTy>, lent: Option<LocalId>) -> ExprId {
         let ast::Expr { kind: ast::ExprKind::Closure { params, ret: written, body, owned, .. }, span } = self.ast.exprs[e] else { unreachable!() };
         let kind = match expected {
-            Some(f) => f.kind,
+            Some(f) => f.kind.of_a_closure(),
             None if owned => FnKind::Owned,
             None => FnKind::Many,
         };
         if let Some(f) = expected
-            && f.kind == FnKind::Owned
+            && f.kind.is_owned()
             && !owned
         {
             self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it").insert_before(span, "move "));
@@ -1582,7 +1633,7 @@ impl<'a> Fcx<'a> {
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);
-        if ft.kind != FnKind::Owned {
+        if !ft.kind.is_owned() {
             return;
         }
         for s in ft.needs {

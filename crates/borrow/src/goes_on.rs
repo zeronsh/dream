@@ -49,7 +49,7 @@ impl<'a> Uses<'a> {
                     }
                     for a in b.args[args].iter().filter(|a| a.mode == Mode::Read) {
                         uses.is_fine(a.value);
-                        if matches!(b.exprs[a.value].ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned) {
+                        if matches!(b.exprs[a.value].ty.kind(), TyKind::Fn(f) if f.kind.is_owned()) {
                             uses.lent_in_a_box.insert(place_of(b, a.value));
                         }
                     }

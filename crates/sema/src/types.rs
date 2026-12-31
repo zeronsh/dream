@@ -12,6 +12,8 @@ use dream_base::{Seldom, Diag, Span, Symbol, sym};
 use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind, intern_tys};
 use std::cell::RefCell;
 
+pub const NO_SERVICES: (&str, &str) = ("a callback type does not list services", "a callback uses the services of the function it is written in: leave `needs` out");
+
 #[derive(Clone, Copy)]
 pub struct TyEnv<'e> {
     pub scope: ScopeId,
@@ -122,7 +124,7 @@ impl Cx<'_> {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.handed_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 let mut handed = vec![];
-                if matches!(kind, ast::FnTyKind::Owned) {
+                if matches!(kind, ast::FnTyKind::Owned | ast::FnTyKind::Once) {
                     let (needs, shared) = self.lower_needs(a, env, needs, s);
                     handed = needs;
                     if let Some(x) = shared.first() {
@@ -131,17 +133,17 @@ impl Cx<'_> {
                     }
                     handed.sort_by_key(|t| if let TyKind::Service(d, _) = t.kind() { d.0 } else { 0 });
                 } else if let Some(n) = a.ty_lists[needs].first() {
-                    let borrowed = "a callback uses the services of the function it is written in: leave `needs` out";
-                    let d = Diag::error("E0300", a.tys[*n].span, "a callback type does not list services");
+                    let d = Diag::error("E0300", a.tys[*n].span, NO_SERVICES.0);
                     let whole = a.tys[t].span;
                     s.diags.push(match self.sm.text(whole).strip_prefix("static ") {
                         Some(rest) => d.note("the address of a function says nothing about who serves it; a `move fn` is served where it is called").replace(whole, format!("move {rest}")),
-                        None => d.note(borrowed),
+                        None => d.note(NO_SERVICES.1),
                     });
                 }
                 let fails = self.lower_fails(a, env, fails, s);
                 let kind = match kind {
                     ast::FnTyKind::Many => FnKind::Many,
+                    ast::FnTyKind::Once if !handed.is_empty() => FnKind::Single,
                     ast::FnTyKind::Once => FnKind::Once,
                     ast::FnTyKind::Owned => FnKind::Owned,
                     ast::FnTyKind::Address => FnKind::Address,
@@ -188,7 +190,7 @@ impl Cx<'_> {
         self.storable(a, t, r, s)
     }
     fn handed_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
-        let r = self.ty_at(a, env, t, s, depth);
+        let r = self.ty_at(a, env, t, s, depth).as_stored();
         let TyKind::Fn(f) = r.kind() else { return self.storable(a, t, r, s) };
         if !f.kind.is_borrowed() {
             return r;
@@ -200,6 +202,7 @@ impl Cx<'_> {
         Ty::view(Ty::func(FnKind::Owned, f.params, f.ret, f.needs, f.fails))
     }
     fn storable(&self, a: &Ast, t: ast::TyId, r: Ty, s: &mut Sink) -> Ty {
+        let r = r.as_stored();
         match r.kind() {
             TyKind::Adt(d, _) if d == self.lang.iter && d.is_some() => {
                 s.diags.push(Diag::error("E0211", a.tys[t].span, "an `Iter` cannot be stored inside another type").note("collect it into a `Vec`, or make the enclosing item generic over the iterator"));

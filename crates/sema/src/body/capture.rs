@@ -147,7 +147,8 @@ impl<'a> Fcx<'a> {
         for (c, l) in self.captures_taken_within(&all) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
-        self.take_closures_used_up(&mut all, &marks);
+        let used_up = self.take_closures_used_up(&mut all, &marks);
+        self.give_an_alloc_to_what_ends_inside(&used_up);
         let whole = self.closures_that_take_all(&all, &marks);
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
@@ -180,7 +181,7 @@ impl<'a> Fcx<'a> {
         });
         handed
     }
-    fn take_closures_used_up(&self, all: &mut [Vec<Capture>], marks: &[Mode]) {
+    fn take_closures_used_up(&self, all: &mut [Vec<Capture>], marks: &[Mode]) -> Vec<ClosureId> {
         let b = &self.body;
         let mut used_up: Vec<ClosureId> = vec![];
         for c in b.closures.ids() {
@@ -221,6 +222,7 @@ impl<'a> Fcx<'a> {
             }
             k += 1;
         }
+        used_up
     }
     fn capture_what_changes_later(&mut self, marks: &mut Vec<Mode>, mut read: Vec<(ExprId, ClosureId)>) -> Vec<(ExprId, ClosureId)> {
         for c in self.body.closures.ids() {

@@ -12,6 +12,9 @@ use dream_thir::*;
 
 const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave";
 
+fn is_owned_for_one_run(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Single)
+}
 fn view_before_the_closure(owner: &str) -> String {
     format!("give the view a name before the closure, `let part = ..` with a view of `{owner}`, and use `part` in the closure")
 }
@@ -141,7 +144,10 @@ impl<'a> Checker<'a> {
             Diag::error("E0500", span, format!("`{name}` was moved and can no longer be used")).label(g.span, format!("`{gone}` moved here"))
         };
         let t = self.b.locals[LocalId(pl.root)].ty;
-        d = if self.is_linear(t) {
+        let used = if pl.expr.is_some() { self.ty(pl.expr) } else { t };
+        d = if is_owned_for_one_run(used) {
+            d.note("a `once fn` is used up by its one run, and there is no second copy of it: write `move fn` in the type if it may run more often")
+        } else if self.is_linear(t) {
             d.note(format!("`{}` is linear: it is consumed exactly once", self.p.ty_str(t)))
         } else if matches!(t.kind(), TyKind::Param(..)) {
             d.note(format!("values of `{0}` move unless every `{0}` can be copied; add `where {0}: Copy` or pass it without `move`", self.p.ty_str(t)))
@@ -574,12 +580,37 @@ impl<'a> Checker<'a> {
         self.report(d.note(format!("`{by}` puts the closure into a place of its own, and `{name}` lies in the closure: hand out the value itself, or a copy of the part that is needed, or let `{by}` only call it")));
     }
     pub fn check_place_shown_by_a_task(&mut self, c: ClosureId, span: Span) {
-        let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else { return };
+        self.check_place_shown_by_what_ends(c, span, "a task", "the task");
+    }
+    pub fn check_place_shown_by_one_run(&mut self, c: ClosureId, span: Span) {
+        self.check_place_shown_by_what_ends(c, span, "a `once fn`", "its one run");
+    }
+    pub fn report_result_of_one_run(&mut self, e: ExprId) {
+        let d = Diag::error("E0504", self.span(e), "what this `move fn` gives may point into what it owns, which ends with the one run of a `once fn`");
+        self.report(d.note("keep the `move fn` as it is, or make the closure where the `once fn` is wanted"));
+    }
+    pub fn check_closures_run_once(&mut self, generics: &Generics, args: Tys, span: Span) {
+        for (g, q) in generics.params.iter().enumerate() {
+            let Some(TyKind::Closure(d, c, _)) = args.get(g).map(|t| t.kind()) else { continue };
+            if d == self.def && crate::flow::callback_type(Ty::param(g as u32, q.name), generics).is_some_and(|ft| ft.kind == FnKind::Single) {
+                self.check_place_shown_by_one_run(ClosureId(c), span);
+            }
+        }
+    }
+    fn check_place_shown_by_what_ends(&mut self, c: ClosureId, span: Span, whose: &str, with: &str) {
+        let Some((l, path, site, is_error)) = self.places_shown[c.0 as usize] else {
+            if whose != "a task" && let Some(l) = self.shows_what_it_took[c.0 as usize].first() {
+                let l = &self.b.locals[*l];
+                let d = Diag::error("E0504", span, format!("what {whose} gives would point into `{}`, which ends with {with}", l.name));
+                self.report(d.label(l.span, format!("the closure takes `{}`", l.name)).note("hand out the value itself, or a copy of the part that is needed, or write `move fn` in the type: what that one took stays as long as it does"));
+            }
+            return;
+        };
         let site = if site.is_none() { span } else { site };
         let owner = self.path_text(l.0, path);
         let what = if is_error { "the error" } else { "the result" };
         let name = self.b.locals[l].name;
-        let d = Diag::error("E0504", site, format!("{what} of a task would point into `{owner}`, which ends with the task"));
+        let d = Diag::error("E0504", site, format!("{what} of {whose} would point into `{owner}`, which ends with {with}"));
         let d = d.label(self.b.locals[l].span, format!("the closure has a `{name}` of its own"));
         let closure = &self.b.closures[c];
         let hands_out_a_look = closure.ret.any(&mut |t| {
@@ -588,13 +619,16 @@ impl<'a> Checker<'a> {
             !inner.moves && inner.captures.iter().any(|q| q.local == l)
         });
         let mut ways = vec![];
-        if closure.moves {
+        if closure.moves && whose == "a task" {
             ways.push(format!("leave out `move`: the closure then looks at the `{name}` around it"));
         }
         if hands_out_a_look {
             ways.push(format!("write `move ||` for the closure that it hands out, which then has a `{name}` of its own"));
         } else {
             ways.push("hand out the value itself, or a copy of the part that is needed".to_string());
+        }
+        if whose != "a task" {
+            ways.push("write `move fn` in the type: what that one took stays as long as it does".to_string());
         }
         self.report(d.note(ways.join(", or ")));
     }
@@ -1297,12 +1331,12 @@ impl<'a> Checker<'a> {
             let at = self.b.locals[name].span;
             d = d.insert_before(at, format!("{found}(")).insert_after(at, ")");
         }
-        let runs_once = self.runs_once(t);
+        let runs_once = self.runs_once(t) || is_owned_for_one_run(t);
         if runs_once && pl.root != NOWHERE && self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Borrow) {
             d = self.hand_over_what_was_matched(d, LocalId(pl.root));
         }
         d = d.note(if runs_once {
-            "it uses up what it captured, so it runs only once and whoever runs it has to own it: `if move x is Some(f)`, `for f in move list` and `take()` hand it over"
+            "its one run uses it up, so whoever runs it has to own it: a parameter that is `move`, `if move x is Some(f)`, `for f in move list` and `take()` hand it over"
         } else if pl.behind {
             "take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`"
         } else {
@@ -1438,7 +1472,7 @@ impl<'a> Checker<'a> {
         let b = self.b;
         let taken = self.closure_in(e).and_then(|(c, _)| b.closures[c].captures.iter().find(|q| !q.ghost && q.mode == Mode::Move));
         let name = taken.map_or("it".into(), |q| b.locals[q.local].name.to_string());
-        let note = format!("whoever gets it may run it any number of times: use a copy in it, `{name}.clone()`, or call a function here that takes a `once fn`");
+        let note = format!("a `move fn` may run any number of times: write `once fn` in the type, which runs once and is owned, or use a copy in the closure, `{name}.clone()`");
         self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note(note));
     }
     pub fn report_kept_change(&mut self, l: LocalId, span: Span) {

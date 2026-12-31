@@ -1,0 +1,96 @@
+error[E0300]: a callback type does not list services
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:10:40
+   |
+10 | fn served(f: once fn() -> String needs Alloc) -> usize { 1 }
+   |                                        ^^^^^
+   = a callback uses the services of the function it is written in: leave `needs` out
+
+error[E0512]: this closure moves what it captured, so it can run only once
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:15:21
+   |
+15 |     Job { run: move || s }
+   |                     ^^^^
+   = a `move fn` may run any number of times: write `once fn` in the type, which runs once and is owned, or use a copy in the closure, `s.clone()`
+
+error[E0500]: `f` was moved and can no longer be used
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:22:15
+   |
+22 |     f().len + f().len
+   |     -         ^
+   |     |
+   |     `f` moved here
+   = a `once fn` is used up by its one run, and there is no second copy of it: write `move fn` in the type if it may run more often
+
+error[E0500]: `f` is moved again by the next iteration of the loop
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:30:31
+   |
+30 |     for _ in 0..2usize { n += f().len }
+   |                               ^ moved here in an earlier iteration
+   = a `once fn` is used up by its one run, and there is no second copy of it: write `move fn` in the type if it may run more often
+
+error[E0500]: `f` was moved and can no longer be used
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:38:15
+   |
+38 |     lend(f) + f().len
+   |          -    ^
+   |          |
+   |          `f` moved here
+   = a `once fn` is used up by its one run, and there is no second copy of it: write `move fn` in the type if it may run more often
+
+error[E0506]: `j.run` is only borrowed here, so its `once fn() -> String` cannot be moved out
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:41:36
+   |
+41 | fn of_another(j: Once) -> usize { (j.run)().len }
+   |               -                    ^^^^^
+   |               |
+   |               borrowed from the caller
+   = its one run uses it up, so whoever runs it has to own it: a parameter that is `move`, `if move x is Some(f)`, `for f in move list` and `take()` hand it over
+
+error[E0506]: `f` is only borrowed here, so its `once fn() -> String` cannot be moved out
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:45:23
+   |
+45 |     for f in l { n += f().len }
+   |         -             ^
+   |         |
+   |         borrowed by this pattern
+   = its one run uses it up, so whoever runs it has to own it: a parameter that is `move`, `if move x is Some(f)`, `for f in move list` and `take()` hand it over
+
+error[E0206]: an owned callback must capture by move: write `move` before it
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:53:9
+   |
+53 |     own(|| t)
+   |         ^^^^
+   = try: own(move || t)
+
+error[E0200]: expected `fn() -> String`, found `once fn() -> String`
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:56:42
+   |
+56 | fn as_many(move j: Once) -> usize { many(j.run) }
+   |                                          ^^^^^
+   = what is wanted here is lent and may run any number of times, what is given runs once and is owned: write `once fn(..)` for the parameter if it is called once
+
+error[E0200]: expected `move fn() -> String`, found `once fn() -> String`
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:58:49
+   |
+58 | fn as_often(move j: Once) -> usize { often(move j.run) }
+   |                                                 ^^^^^
+   = what is wanted here is owned and may run any number of times, what is given runs once and is owned: write `once fn(..)` in the type that is wanted, or make a `move fn` there
+
+error[E0504]: what a `once fn` gives would point into `s`, which ends with its one run
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:63:36
+   |
+60 | fn shows(move s: String) -> usize
+   |               - the closure takes `s`
+...
+63 |     let f: once fn() -> str = move || s[0..1]
+   |                                    ^^^^^^^^^^
+   = hand out the value itself, or a copy of the part that is needed, or write `move fn` in the type: what that one took stays as long as it does
+
+error[E0112]: `once fn() -> String` has no field or method `clone`
+  --> tests/fail/a_once_fn_that_is_kept_runs_once.dream:68:19
+   |
+68 |     let k = j.run.clone()
+   |                   ^^^^^
+   = there is only one of it: whoever only uses it takes it as a plain argument or as a `view`
+
+12 errors; `dream explain E0300` tells more

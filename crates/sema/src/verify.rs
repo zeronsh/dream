@@ -615,8 +615,9 @@ impl Verifier<'_> {
                 TyKind::ErrorSet(a) => a.iter().all(|x| b.contains(x)),
                 _ => b.contains(&from),
             },
-            (Coercion::Closure, TyKind::Closure(..), TyKind::Fn(f)) => f.kind == FnKind::Owned,
+            (Coercion::Closure, TyKind::Closure(..), TyKind::Fn(f)) => f.kind.is_owned(),
             (Coercion::Reveal, _, TyKind::Opaque(..)) => true,
+            (Coercion::Reveal, TyKind::Fn(f), TyKind::Fn(g)) => f.kind == FnKind::Owned && g.kind == FnKind::Single && self.fits(f.runs_once(), to_),
             (Coercion::Behind | Coercion::Boxed, _, TyKind::Any(any)) => {
                 crate::any::widens(self.peel(from), to_) || crate::any::meets(self.p, any).all(|(t, _)| from.has(flags::PARAM | flags::ASSOC) || resolve::holds(self.p, &[], self.peel(from), t))
             }

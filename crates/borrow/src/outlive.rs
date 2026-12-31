@@ -129,7 +129,7 @@ pub fn ends_with_a_scope(p: &Program, flows: &Flows, callee: Callee, param: usiz
     }
     let Callee::Fn { def, .. } = callee else { return false };
     let s = p.sig(def);
-    let is_run = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+    let is_run = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| !f.kind.is_owned());
     let is_scope = |t: Ty| t.any(&mut |x| crate::beside::is_scope(p, x));
     let mut scopes = s.params.iter().filter(|q| is_scope(q.ty));
     let has_one = scopes.next().is_some_and(|q| q.mode == Mode::Mut && crate::beside::is_scope(p, q.ty.erase_views())) && scopes.next().is_none();
@@ -162,6 +162,11 @@ impl Held<'_, '_, '_> {
     fn holds(&mut self, t: Ty, some: &[Ty]) -> bool {
         !some.is_empty() && self.within(t).iter().any(|h| some.contains(h))
     }
+    fn takes_all(&mut self, e: ExprId) -> bool {
+        let b = self.of.b;
+        let ExprKind::Closure(c) = b.exprs[e].kind else { return false };
+        b.closures[c].moves || b.closures[c].captures.iter().all(|q| q.mode == Mode::Move || self.within(b.locals[q.local].ty).is_empty())
+    }
     fn later(&mut self, is_left_out: impl Fn(ExprId) -> bool) -> Vec<Ty> {
         let of = self.of;
         let mut later = vec![];
@@ -169,8 +174,7 @@ impl Held<'_, '_, '_> {
             let ExprKind::Call { callee, args, .. } = x.kind else { continue };
             for (i, a) in of.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && !is_left_out(a.value)) {
                 let mut held = self.handed_in(of.b.exprs[a.value].ty);
-                let takes_all = |e: ExprId| matches!(of.b.exprs[e].kind, ExprKind::Closure(c) if of.b.closures[c].moves);
-                if held.is_empty() || takes_all(a.value) && ends_with_a_scope(of.p, of.flows, callee, i) {
+                if held.is_empty() || self.takes_all(a.value) && ends_with_a_scope(of.p, of.flows, callee, i) {
                     continue;
                 }
                 of.root(a.value).into_iter().for_each(|l| held.extend(self.handed_in(of.b.locals[l].ty)));
@@ -185,7 +189,7 @@ impl Held<'_, '_, '_> {
 }
 
 pub fn runs_in_a_box(t: Ty) -> bool {
-    matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
+    matches!(t.kind(), TyKind::Fn(f) if f.kind.is_owned())
 }
 
 pub struct Outlive<'a, 'f> {
@@ -353,7 +357,7 @@ impl Ways for FunctionsIn<'_, '_> {
     fn steps(&mut self, t: Ty) -> (Tys, Vec<Ty>) {
         let is_one = match t.kind() {
             TyKind::Closure(..) | TyKind::Param(..) => true,
-            TyKind::Fn(f) => f.kind == FnKind::Owned,
+            TyKind::Fn(f) => f.kind.is_owned(),
             _ => false,
         };
         if is_one {

@@ -407,7 +407,7 @@ impl<'a> Fcx<'a> {
         }
         if want != NO
             && let TyKind::Fn(ft) = self.s.infer.shallow(want).kind()
-            && ft.kind == FnKind::Owned
+            && ft.kind.is_owned()
             && !sig.needs.is_empty()
             && targs.is_empty()
         {

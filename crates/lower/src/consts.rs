@@ -178,7 +178,7 @@ impl Shapes<'_, '_> {
         self.varies |= l.varies();
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
         let handed_as = match l.ty.kind() {
-            TyKind::Fn(f) if f.kind == FnKind::Owned => Some(Some(l.ty)),
+            TyKind::Fn(f) if f.kind.is_owned() => Some(Some(l.ty)),
             TyKind::Any(_) => Some(None),
             TyKind::View(t) if matches!(t.kind(), TyKind::Any(_)) => Some(None),
             _ => None,

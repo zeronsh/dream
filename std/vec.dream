@@ -609,6 +609,15 @@ pub fn dispose_apart<T>(move value: T)
     dispose(value)
 }
 
+@lang("over_apart")
+@internal
+@noinline
+pub fn over_apart<T>(move value: T)
+    needs Alloc
+{
+    dispose(value)
+}
+
 @lang("Vec.with_len")
 @internal
 @never_loses("T")

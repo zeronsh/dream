@@ -247,7 +247,7 @@ pub struct Homes {
 pub const VARIANT: u32 = 1 << 31;
 const CELLS: u32 = props::MAY_HOLD_CELLS | props::SHARED;
 const SHOWS: u32 = props::SLOTS & !props::O | props::GENERIC | props::RAW;
-const HIDES: u8 = flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC;
+const HIDES: u16 = flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC;
 
 impl Homes {
     pub(crate) fn where_goes(handed: BitSet, over: BitSet) -> Homes {
@@ -912,12 +912,15 @@ impl Checker<'_> {
         self.shows_nobody_beside(c, None, if_plain)
     }
     fn shows_nobody_its_job(&mut self, c: ClosureId, l: LocalId) -> bool {
-        matches!(self.b.locals[l].ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned) && self.shows_nobody_beside(c, Some(l), false)
+        matches!(self.b.locals[l].ty.kind(), TyKind::Fn(f) if f.kind.is_owned()) && self.shows_nobody_beside(c, Some(l), false)
     }
     fn shows_nobody_beside(&mut self, c: ClosureId, job: Option<LocalId>, if_plain: bool) -> bool {
         let closure = &self.b.closures[c];
         let may_not = |s: &mut Self, t: Ty| if_plain && t.has(flags::PARAM) || !s.may_show(t, 0);
         may_not(self, closure.ret) && closure.fails.iter().all(|t| may_not(self, *t)) && self.captures_keep_nothing(c, job, if_plain, &mut vec![])
+    }
+    pub fn may_show_what_it_took(&mut self, f: &FnTy) -> bool {
+        self.may_show(f.ret, 0) || f.fails.iter().any(|t| self.may_show(*t, 0))
     }
     fn may_show(&mut self, t: Ty, more: u32) -> bool {
         self.props(t) & (SHOWS | more) != 0 || t.has(HIDES)
@@ -933,7 +936,7 @@ impl Checker<'_> {
             match t.erase_views().kind() {
                 TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), None, if_plain, open),
                 _ if if_plain && t.has(flags::PARAM) => true,
-                TyKind::Fn(f) if f.kind == FnKind::Owned && q.mode == Mode::Move && !b.locals[q.local].mutable => f.params.iter().all(|x| x.0 != Mode::Mut && !self.may_show(x.1, CELLS)),
+                TyKind::Fn(f) if f.kind.is_owned() && q.mode == Mode::Move && !b.locals[q.local].mutable => f.params.iter().all(|x| x.0 != Mode::Mut && !self.may_show(x.1, CELLS)),
                 TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
                 _ if q.mode == Mode::Mut => !self.may_show(t, CELLS),
                 _ => self.props(t) & CELLS == 0,

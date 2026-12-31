@@ -168,6 +168,7 @@ pub struct Frame<'a> {
     pub parts: Vec<Kept>,
     pub names: Vec<crate::names::Name>,
     pub awaited: Vec<LocalId>,
+    pub over: Vec<LocalId>,
     pub rests: Vec<Rest>,
     pub closures_bound: FxHashMap<LocalId, u32>,
     pub closures_made: FxHashMap<ClosureId, u32>,
@@ -518,7 +519,7 @@ where
     }
     #[inline]
     pub fn mono(&mut self, t: Ty) -> Ty {
-        if t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE) { self.mono_of(t) } else { t }
+        if t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::SINGLE) { self.mono_of(t) } else { t }
     }
     fn mono_of(&mut self, t: Ty) -> Ty {
         if let Some(m) = self.frames[self.fr].mono.get(&t) {

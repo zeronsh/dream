@@ -156,10 +156,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let ExprKind::Local(l) = self.kind(v) {
                     self.note_taken(l, v);
                 }
-                self.hold_what_is_used_up(e, v, p.clone(), vl);
+                let is_ours = self.runs_once_and_is_ours(v);
+                if !is_ours {
+                    self.hold_what_is_used_up(e, v, p.clone(), vl);
+                }
                 let ops = self.arguments(callee, args);
-                self.leave_what_is_used_up(e, loose);
-                self.leave_rest_of_a_name(e, v, p, vl);
+                if is_ours {
+                    self.note_its_run(v);
+                } else {
+                    self.leave_what_is_used_up(e, loose);
+                    self.leave_rest_of_a_name(e, v, p, vl);
+                }
                 self.jumping = jumps;
                 let r = self.call_value(Some(e), p, vl, ops, l, dst, on_fail);
                 if l.ty == Ty::UNIT && matches!(r, Place::Val(_)) && !self.b.dead() { Self::unit() } else { r }
@@ -983,7 +990,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
         let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
-        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], rests: vec![], closures_bound: FxHashMap::default(), closures_made: FxHashMap::default(), ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), frees_by_itself: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], over: vec![], rests: vec![], closures_bound: FxHashMap::default(), closures_made: FxHashMap::default(), ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), frees_by_itself: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 

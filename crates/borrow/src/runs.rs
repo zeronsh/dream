@@ -56,7 +56,7 @@ fn runs_the_body_of_a_scope(p: &Program, callee: Callee, param: usize) -> bool {
 pub fn only_runs(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
     let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
     let s = p.sig(def);
-    let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+    let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| !f.kind.is_owned());
     s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(p, flows, callee, param) == crate::later::Later::No
 }
 

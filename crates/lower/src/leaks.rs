@@ -126,7 +126,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(_) if !f.info.plain => format!("`{name}` uses raw pointers, and what they have seen is not given back by itself: call `free`"),
             Some(_) => "it is not certain here that nobody else has it".to_string(),
         };
-        let ty = self.cx.p.ty_str(ty);
+        let written = self.body().locals.iter().find(|l| l.span == span && !l.ty.has(flags::PARAM | flags::ASSOC | flags::OPAQUE)).map_or(ty, |l| l.ty);
+        let ty = self.cx.p.ty_str(written);
         let head = format!("the memory of {what}, a `{ty}`, is not given back to the `Heap` before that ends");
         crate::told::tell(Diag::warning("W0526", span, head).note(why));
     }

@@ -1286,7 +1286,7 @@ impl Builder<'_> {
         let mut params = flow.params;
         for (i, sink) in params.iter_mut().enumerate() {
             let shows_captured = match Origin::of(ft.from, i as u32) {
-                None => ft.kind != FnKind::Owned,
+                None => !ft.kind.is_owned(),
                 Some(from) => from != 1 << i,
             };
             if !shows_captured {
@@ -1301,7 +1301,7 @@ impl Builder<'_> {
     }
 
     fn taken_by_who_gets_it(&mut self, sig: &Signature, generics: &Generics, fn_types: &[Option<&FnTy>]) -> u64 {
-        if generics.params.is_empty() || !fn_types.iter().zip(sig.params).any(|(ft, q)| ft.is_some_and(|ft| (ft.kind == FnKind::Owned || is_given_away(q)) && ft.params.iter().any(|q| q.1.has(flags::PARAM | flags::ASSOC)))) {
+        if generics.params.is_empty() || !fn_types.iter().zip(sig.params).any(|(ft, q)| ft.is_some_and(|ft| (ft.kind.is_owned() || is_given_away(q)) && ft.params.iter().any(|q| q.1.has(flags::PARAM | flags::ASSOC)))) {
             return 0;
         }
         let cx = self.context(generics);
@@ -1392,7 +1392,7 @@ impl Builder<'_> {
         let given = std::cell::RefCell::new(vec![]);
         leads_to_one(self.p, t, &|t| {
             if let TyKind::Fn(ft) = t.kind()
-                && ft.kind == FnKind::Owned
+                && ft.kind.is_owned()
             {
                 given.borrow_mut().extend([ft.ret].iter().chain(ft.fails));
             }
@@ -1594,7 +1594,7 @@ impl Builder<'_> {
             _ => 0,
         }).collect();
         let mut made = Made::default();
-        let is_only_called = |i: &usize| sig.params[*i].0 != Mode::Move && fn_types[*i].is_some_and(|ft| ft.kind != FnKind::Owned);
+        let is_only_called = |i: &usize| sig.params[*i].0 != Mode::Move && fn_types[*i].is_some_and(|ft| !ft.kind.is_owned());
         let captured = (0..n).filter(is_only_called).fold(0, |a, i| a | source(i, TOP));
         let mut silent = 0;
         for (i, ft) in fn_types.iter().enumerate().filter(|_| !sig.in_callback) {
@@ -1641,7 +1641,7 @@ impl Builder<'_> {
         let failed = self.shape_of_all(&cx, sig.fails);
         let grown = (0..n).filter(|i| sig.params[*i].0 == Mode::Mut).fold(0, |a, i| a | source(i, OWNED));
         let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails), Origin::ERROR) } else { [0; 3] }, error_shares);
-        let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
+        let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind.is_owned());
         let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let lends_owners = |i: &usize| fn_types[*i].is_some() || sig.params[*i].0 != Mode::Read && told.as_mut().unwrap_or(self.props).of(self.p, sig.params[*i].1) & props::EXCLUSIVE != 0;
         let lent_out = (0..n).filter(lends_owners).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
@@ -1837,7 +1837,7 @@ impl Builder<'_> {
         let erases = sig.params.iter().any(|q| leads_to_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
         let kept_away = self.taken_by_who_gets_it(sig, generics, &fn_types);
         for (at, ft) in fn_types.iter().enumerate() {
-            let taken = if sig.in_callback || at >= MAX_PARAMS || !ft.is_some_and(|ft| ft.kind == FnKind::Owned || is_given_away(&sig.params[at])) { 0 } else { kept_away };
+            let taken = if sig.in_callback || at >= MAX_PARAMS || !ft.is_some_and(|ft| ft.kind.is_owned() || is_given_away(&sig.params[at])) { 0 } else { kept_away };
             callbacks.push(ft.map(|ft| {
                 let params = ft.params.iter().map(|q| (q.0, self.shape(&cx, q.1)));
                 let params = params.map(|(mode, s)| {
@@ -2007,7 +2007,7 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, (silent,
 
 pub fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
     leads_to_one(p, t, &|t| match t.kind() {
-        TyKind::Fn(ft) => ft.kind == FnKind::Owned,
+        TyKind::Fn(ft) => ft.kind.is_owned(),
         TyKind::Any(_) => true,
         TyKind::Param(..) | TyKind::Assoc { .. } => open,
         _ => false,

@@ -183,6 +183,7 @@ pub struct Fcx<'a> {
     places: places::Places,
     repeated: Vec<ExprId>,
     given_to_c: Vec<(ExprId, bool)>,
+    lent_out: Vec<ExprId>,
     kept: Vec<(ClosureId, ExprId)>,
     by_index: Vec<(ExprId, Ty)>,
     by_lending: Vec<ExprId>,
@@ -342,6 +343,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         places: Default::default(),
         repeated: vec![],
         given_to_c: vec![],
+        lent_out: vec![],
         kept: vec![],
         by_index: vec![],
         by_lending: vec![],
@@ -712,7 +714,7 @@ impl<'a> Fcx<'a> {
     }
     fn lower_ty(&mut self, t: ast::TyId) -> Ty {
         let env = self.env();
-        let ty = self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        let ty = self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) }).as_stored();
         self.well_formed(ty, self.ast.tys[t].span);
         self.normalize(ty)
     }
@@ -761,6 +763,12 @@ impl<'a> Fcx<'a> {
             d.notes.clear();
         }
     }
+    fn callback_of(&self, param: u32) -> Option<FnKind> {
+        match self.generics.params.get(param as usize)?.kind {
+            GenericKind::Implicit(b) if let TyKind::Fn(f) = b.kind() => Some(f.kind),
+            _ => None,
+        }
+    }
     fn mismatch(&mut self, span: Span, want: Ty, got: Ty) {
         let (w, g) = (self.s.infer.zonk(want), self.s.infer.zonk(got));
         if w.has(flags::ERROR) || g.has(flags::ERROR) {
@@ -806,6 +814,8 @@ impl<'a> Fcx<'a> {
             return;
         }
         match (w.kind(), g.kind()) {
+            (TyKind::Fn(a), TyKind::Param(i, _)) if a.kind == FnKind::Single && let Some(b) = self.callback_of(i) => d = d.note(two_kinds(a.kind, b)),
+            (TyKind::Fn(a), TyKind::Fn(b)) if (a.kind == FnKind::Single) != (b.kind == FnKind::Single) => d = d.note(two_kinds(a.kind, b.kind)),
             (TyKind::Fn(a), TyKind::Fn(b)) if !Origin::asks_no_more(b.from, a.from) => d = d.note("whoever calls it by the type that is wanted here may give any text: write `from ()` there too"),
             (TyKind::Bool, _) => {
                 let src = self.cx.sm.text(span);
@@ -1007,7 +1017,13 @@ impl<'a> Fcx<'a> {
                     return self.push(ExprKind::Coerce(Coercion::SliceToVec, slice), Ty::view(target), span);
                 }
             }
-            (TyKind::Closure(_, i, _), TyKind::Fn(f)) if f.kind == FnKind::Owned => return self.own_closure(e, ClosureId(i), f, to, span),
+            (TyKind::Closure(_, i, _), TyKind::Fn(f)) if f.kind.is_owned() => return self.own_closure(e, ClosureId(i), f, to, span),
+            (TyKind::Fn(f), TyKind::Fn(g)) if f.kind == FnKind::Owned && g.kind == FnKind::Single && source == from && target == to => {
+                let once = f.runs_once();
+                if self.fits(once, to, once, to, false) {
+                    return self.push(ExprKind::Coerce(Coercion::Reveal, e), to, span);
+                }
+            }
             (_, TyKind::ErrorSet(want)) => {
                 let have: &[Ty] = match from.kind() {
                     TyKind::ErrorSet(h) => h,
@@ -1251,4 +1267,20 @@ impl<'a> Fcx<'a> {
 
 pub fn item_span(cx: &Cx, d: DefId) -> Span {
     def_span(cx, d)
+}
+fn two_kinds(want: FnKind, got: FnKind) -> String {
+    let in_words = |kind: FnKind| match kind {
+        FnKind::Single => "runs once and is owned",
+        FnKind::Once => "runs once and is lent for one call",
+        FnKind::Owned => "is owned and may run any number of times",
+        FnKind::Many => "is lent and may run any number of times",
+        FnKind::Address => "is the address of a function",
+    };
+    let way = match (want, got) {
+        (_, FnKind::Once) => ": take it as `move f: once fn(..)`, then it is owned here",
+        (FnKind::Many, FnKind::Single) => ": write `once fn(..)` for the parameter if it is called once",
+        (FnKind::Owned, _) => ": write `once fn(..)` in the type that is wanted, or make a `move fn` there",
+        _ => "",
+    };
+    format!("what is wanted here {}, what is given {}{way}", in_words(want), in_words(got))
 }

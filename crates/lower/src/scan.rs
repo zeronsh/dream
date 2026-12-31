@@ -683,7 +683,7 @@ impl Scan<'_> {
         alone && self.holds_no_view(fails, &mut vec![]) && args.iter().enumerate().all(|(i, a)| says && is_strict(i, a) || self.keeps_no_view(a, says) || a.mode == Mode::Mut && self.is_ours(a.value, ours))
     }
     fn may_run_later(&self, t: Ty) -> bool {
-        matches!(t.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Owned) || !matches!(t.kind(), TyKind::Fn(_)) && dream_borrow::holds_callback(self.program, t, false)
+        matches!(t.kind(), TyKind::Fn(ft) if ft.kind.is_owned()) || !matches!(t.kind(), TyKind::Fn(_)) && dream_borrow::holds_callback(self.program, t, false)
     }
     fn brings_no_view(&self, mut x: ExprId) -> bool {
         let b = self.b;
@@ -1336,7 +1336,7 @@ impl Scan<'_> {
         found
     }
     fn makes_an_owned_closure(&self, x: ExprId) -> bool {
-        matches!(self.b.exprs[x].kind, ExprKind::Coerce(Coercion::Closure, _)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
+        matches!(self.b.exprs[x].kind, ExprKind::Coerce(Coercion::Closure, _)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Fn(f) if f.kind.is_owned())
     }
     fn branches(&self, e: ExprId, found: &mut Vec<ExprId>) {
         let b = self.b;

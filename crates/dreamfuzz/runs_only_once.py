@@ -25,7 +25,7 @@ fn put_through<T>(mut l: Vec<T>, move x: T) needs Alloc { put(mut l, move x) }
 fn same<T>(move x: T) -> T { x }
 fn maybe<T>(move x: T?) -> T { match move x { Some(v) => v, None => panic("none") } }
 fn first<T, U>(move x: T, move y: U) -> T { x }
-fn run_once<T>(move f: once fn() -> T) -> T { f() }
+fn run_once<T>(f: once fn() -> T) -> T { f() }
 fn eaten(move l: Vec<u64>) -> usize { l.len }
 fn none<T>() -> T { panic("none") }
 fn owned() -> Vec<u64> needs Alloc { [6u64, 7].to_vec() }

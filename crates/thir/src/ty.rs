@@ -71,16 +71,28 @@ pub enum FnKind {
     Many,
     Once,
     Owned,
+    Single,
     Address,
+}
+impl FnTy {
+    pub fn runs_once(&self) -> Ty {
+        Ty::func_from(FnKind::Single, self.params, self.ret, self.needs, self.fails, self.from)
+    }
 }
 impl FnKind {
     pub fn written(self) -> &'static str {
         match self {
             FnKind::Many => "",
-            FnKind::Once => "once ",
+            FnKind::Once | FnKind::Single => "once ",
             FnKind::Owned => "move ",
             FnKind::Address => "static ",
         }
+    }
+    pub fn is_owned(self) -> bool {
+        matches!(self, FnKind::Owned | FnKind::Single)
+    }
+    pub fn of_a_closure(self) -> FnKind {
+        if self == FnKind::Single { FnKind::Owned } else { self }
     }
     pub fn is_borrowed(self) -> bool {
         matches!(self, FnKind::Many | FnKind::Once)
@@ -169,20 +181,21 @@ pub enum TyKind {
 }
 
 pub mod flags {
-    pub const PARAM: u8 = 1;
-    pub const INFER: u8 = 2;
-    pub const ASSOC: u8 = 4;
-    pub const ERROR: u8 = 8;
-    pub const OPAQUE: u8 = 16;
-    pub const VIEW: u8 = 64;
-    pub const CLOSURE: u8 = 32;
-    pub const PTR: u8 = 128;
+    pub const PARAM: u16 = 1;
+    pub const INFER: u16 = 2;
+    pub const ASSOC: u16 = 4;
+    pub const ERROR: u16 = 8;
+    pub const OPAQUE: u16 = 16;
+    pub const VIEW: u16 = 64;
+    pub const CLOSURE: u16 = 32;
+    pub const PTR: u16 = 128;
+    pub const SINGLE: u16 = 256;
 }
 
 #[derive(Clone, Copy)]
 struct Entry {
     kind: TyKind,
-    flags: u8,
+    flags: u16,
     size: u32,
 }
 const SHARDS: usize = 32;
@@ -361,7 +374,7 @@ impl Interner {
         };
         parts.saturating_add(1)
     }
-    fn flags_of(&self, k: &TyKind) -> u8 {
+    fn flags_of(&self, k: &TyKind) -> u16 {
         let f = |t: Ty| self.entry(t.0).flags;
         let l = |ts: Tys| ts.iter().fold(0, |a, t| a | f(*t));
         match *k {
@@ -376,7 +389,7 @@ impl Interner {
             TyKind::Closure(_, _, ts) => l(ts) | flags::CLOSURE,
             TyKind::Opaque(_, ts) => l(ts) | flags::OPAQUE,
             TyKind::Assoc { of, args, .. } => f(of) | l(args) | flags::ASSOC,
-            TyKind::Fn(ft) => ft.params.iter().fold(f(ft.ret) | l(ft.needs) | l(ft.fails), |a, (_, t)| a | f(*t)),
+            TyKind::Fn(ft) => ft.params.iter().fold(f(ft.ret) | l(ft.needs) | l(ft.fails), |a, (_, t)| a | f(*t)) | if ft.kind == FnKind::Single { flags::SINGLE } else { 0 },
             _ => 0,
         }
     }
@@ -406,6 +419,12 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
 }
 
 impl Ty {
+    pub fn as_stored(self) -> Ty {
+        match self.kind() {
+            TyKind::Fn(f) if f.kind == FnKind::Once => Ty::func_like(FnKind::Single, f.params, f.ret, f.needs, f.fails, f.from, f.like),
+            _ => self,
+        }
+    }
     pub fn known() -> usize {
         INTERNER.get().next.load(Ordering::Acquire) as usize
     }
@@ -422,14 +441,14 @@ impl Ty {
         INTERNER.get().entry(self.0).kind
     }
     #[inline]
-    pub fn flags(self) -> u8 {
+    pub fn flags(self) -> u16 {
         INTERNER.get().entry(self.0).flags
     }
     pub fn size(self) -> u32 {
         INTERNER.get().entry(self.0).size
     }
     #[inline]
-    pub fn has(self, f: u8) -> bool {
+    pub fn has(self, f: u16) -> bool {
         self.0 & 1 != 0 && self.flags() & f != 0
     }
     pub fn slice(t: Ty) -> Ty {

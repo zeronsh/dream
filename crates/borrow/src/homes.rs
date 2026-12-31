@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
     }
     fn is_handed_as_kept(&self, t: Ty) -> bool {
         let none = Generics::default();
-        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned && self.is_handed_over(ft.needs))
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind.is_owned() && self.is_handed_over(ft.needs))
     }
     fn callback_gives(&mut self, t: Ty) -> bool {
         if let TyKind::Closure(_, i, _) = t.kind() {
@@ -321,7 +321,7 @@ impl<'a> Checker<'a> {
     }
     fn goes_with_what_it_holds(&self, op: &Operand, mode: Mode) -> bool {
         self.homes.is_some() && mode != Mode::Read && match op.ty.kind() {
-            TyKind::Fn(f) => f.kind == FnKind::Owned,
+            TyKind::Fn(f) => f.kind.is_owned(),
             TyKind::Closure(d, ..) => d.is_some(),
             _ => false,
         }
@@ -445,7 +445,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         sig.params.iter().enumerate().filter(|(i, _)| *i != at).all(|(_, q)| match flow::callback_type(q.ty, &sig.generics) {
-            Some(ft) => (ft.ret == sig.ret || ft.ret == Ty::UNIT) && ft.params.iter().all(|q| q.0 == Mode::Read) && ft.kind != FnKind::Owned,
+            Some(ft) => (ft.ret == sig.ret || ft.ret == Ty::UNIT) && ft.params.iter().all(|q| q.0 == Mode::Read) && !ft.kind.is_owned(),
             None => self.props(q.ty) & (props::GROWS | props::GENERIC) == 0,
         })
     }
@@ -482,7 +482,7 @@ impl<'a> Checker<'a> {
         None
     }
     pub fn note_whether_lent(&mut self, e: ExprId, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
-        let is_kept = |t: Ty| matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned);
+        let is_kept = |t: Ty| matches!(t.kind(), TyKind::Fn(f) if f.kind.is_owned());
         let is_told = match callee {
             Callee::Value(f) => is_kept(self.called_type(f).erase_views()),
             _ => true,
@@ -869,7 +869,7 @@ fn gives_what_is_open(sig: &FnSig, t: Ty) -> bool {
 }
 
 fn is_given_away(t: Ty, mode: Mode) -> bool {
-    mode == Mode::Move && matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
+    mode == Mode::Move && matches!(t.kind(), TyKind::Fn(f) if f.kind.is_owned())
 }
 
 fn stands_alone(sig: Option<&FnSig>, at: usize) -> Option<Ty> {

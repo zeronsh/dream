@@ -1449,7 +1449,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     s.beside_its_alloc(l, |s| {
                         s.if_alive(l, |s| {
                             let b = s.bind_of(l);
-                            if (s.frees_all() && !s.may_hold_what_is_of_others(l) || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                            if (s.is_over(l) || s.frees_all() && !s.may_hold_what_is_of_others(l) || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
                         })
                     });
                 });
@@ -2231,6 +2231,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             Coercion::ToGhost | Coercion::FromGhost | Coercion::Through => Self::unit(),
+            Coercion::Reveal if self.lay_of(a).is_owned_fn() => self.eval(a, dst),
             Coercion::Closure | Coercion::Reveal => {
                 if l.is_owned_fn()
                     && let ExprKind::Closure(id) = self.kind(a)
