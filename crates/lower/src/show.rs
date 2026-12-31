@@ -38,6 +38,9 @@ impl<'a> Recorded<'a> {
 
     fn make(&self, f: FuncId) -> Option<Made> {
         let key = self.cx.inst_of(f).key;
+        if matches!(key.part, Part::State | Part::Extern(..) | Part::Import(..) | Part::Handed | Part::Block(_) | Part::Early) {
+            return None;
+        }
         let mut compiled = crate::entry::compile(&self.cx, &mut Default::default(), key);
         let mut record = compiled.record.take()?;
         record.wraps = !matches!(key.part, Part::Fn | Part::Lent | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
