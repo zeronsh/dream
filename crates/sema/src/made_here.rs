@@ -27,9 +27,9 @@ pub fn types_of_c_made_here(p: &Program) -> MadeHere {
 }
 
 pub fn stays_after(p: &mut Program, changed: &[DefId], gone: &[DefId], is_all_else_alike: bool) -> bool {
-    let known = std::mem::take(&mut p.made_here);
-    let types = known.types.clone();
-    if is_all_else_alike && !changed.iter().chain(gone).any(|d| known.by.contains(d)) {
+    let mut known = std::mem::take(&mut p.made_here);
+    if is_all_else_alike && !known.is_of_before && !changed.iter().chain(gone).any(|d| known.by.contains(d)) {
+        let types = known.types.clone();
         let mut search = Search { p, known };
         let before = search.found();
         for d in changed.iter().filter(|d| !p.is_std(**d) && p.contract(**d).is_some()) {
@@ -39,9 +39,12 @@ pub fn stays_after(p: &mut Program, changed: &[DefId], gone: &[DefId], is_all_el
             p.made_here = search.known;
             return true;
         }
+        known = MadeHere { types, ..search.known };
     }
-    p.made_here = types_of_c_made_here(p);
-    p.made_here.types == types
+    let now = types_of_c_made_here(p);
+    let stays = now.types == known.types;
+    p.made_here = if stays { now } else { MadeHere { is_of_before: true, ..known } };
+    stays
 }
 
 #[derive(Clone, Copy)]

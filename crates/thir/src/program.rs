@@ -623,6 +623,7 @@ pub struct MadeHere {
     pub addresses: FxHashSet<Number>,
     pub asks_numbers: bool,
     pub by: FxHashSet<DefId>,
+    pub is_of_before: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Number {

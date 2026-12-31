@@ -455,25 +455,38 @@ fn a_check_says_the_same_along_what_builds_wrote_as_without_a_record() {
     all.push((PathBuf::from("two pictures"), TWO_PICTURES.to_owned()));
     let each = par_map(all.len(), 1, |i| {
         let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let built = |kept: &str| along(file, text, Some(kept), Options { optimize: true, ..Options::default() }).kept.unwrap();
         let alone = tried_along(file, text, "");
-        let of_builds = along(file, text, Some(""), Options { optimize: true, ..Options::default() }).kept.unwrap();
-        let first = tried_along(file, text, &of_builds);
+        let of_one = built("");
+        let of_builds = built(&built(&of_one));
+        let (after_one, first) = (tried_along(file, text, &of_one), tried_along(file, text, &of_builds));
         let again = tried_along(file, text, &first.kept);
+        let misled = tried_along(file, text, &led_astray(&of_builds, &mut Rand(i as u64 + 1)));
+        let misled_again = tried_along(file, text, &misled.kept);
         let mut wrong = vec![];
-        for (what, now) in [("along what a build wrote", &first), ("once more", &again)] {
+        for (what, now) in [("along what one build wrote", &after_one), ("along what builds wrote", &first), ("once more", &again), ("led astray", &misled), ("led astray once more", &misled_again)] {
             if now.errors != alone.errors {
                 wrong.push(format!("{file}, {what}: {:?}, but without a record {:?}", now.errors, alone.errors));
             }
         }
+        if built(&of_builds) != of_builds {
+            wrong.push(format!("{file}: what builds keep does not stay after three of them:\n{of_builds}"));
+        }
         if again.kept != first.kept || !again.searched.is_empty() {
             wrong.push(format!("{file}: the second check still searches for {:?}\n{}became\n{}", again.searched, first.kept, again.kept));
         }
+        if misled_again.kept != misled.kept {
+            wrong.push(format!("{file}: a second check that is led astray keeps something else\n{}became\n{}", misled.kept, misled_again.kept));
+        }
+        if built(&again.kept) != again.kept {
+            wrong.push(format!("{file}: a build changes the file after a check:\n{}", again.kept));
+        }
         let of_checks = |kept: &str| kept.lines().filter(|l| l.contains(" checked ")).any(|l| Trail::decode(&read_digits(l.rsplit_once(' ').unwrap().1).unwrap()).unwrap().courses.iter().any(|c| c.2.is_empty()));
-        (wrong, of_checks(&first.kept) as usize, along(file, text, Some(&again.kept), Options { optimize: true, ..Options::default() }).kept.unwrap() != again.kept)
+        (wrong, of_checks(&misled.kept) as usize)
     });
     let led_astray: usize = each.iter().map(|e| e.1).sum();
     eprintln!("{led_astray} programs with a course that led a check astray");
-    let wrong: Vec<String> = each.iter().flat_map(|e| e.0.clone()).chain(each.iter().zip(&all).filter(|e| e.0.2).map(|e| format!("{}: a build changes the file after a check", e.1.0.display()))).collect();
-    assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), all.len(), wrong.join("\n"));
-    assert!(led_astray > 0, "the two pictures lead a check astray");
+    let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{} in {} programs\n{}", wrong.len(), all.len(), wrong.join("\n"));
+    assert!(led_astray > 5, "only {led_astray} programs were led astray");
 }
