@@ -760,7 +760,7 @@ fn what_a_closure_took_with_it_counts_as_dropped_before_main_gets_a_heap() {
 fn lists_that_grow_until_the_system_gives_no_more_are_right_or_end() {
     const STEP: usize = 52 << 10;
     let program = built("growing_by_turns", "-O");
-    for (case, most) in [(["9000", "24"], 12 << 20), (["20000", "5"], 7 << 20), (["70000", "1"], 5 << 20)] {
+    for (case, most) in [(["9000", "24"], 24 << 20), (["20000", "5"], 7 << 20), (["70000", "1"], 5 << 20)] {
         let (right, ended) = (AtomicUsize::new(0), AtomicUsize::new(0));
         par_for((most - (2 << 20)) / STEP, 1, |i| {
             let room = (2 << 20) + i * STEP;

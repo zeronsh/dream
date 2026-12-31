@@ -832,20 +832,20 @@ fn a_test_that_fails_costs_little_more_than_one_that_passes() {
 
 #[cfg(target_os = "linux")]
 const GROWING: [(&str, usize); 14] = [
-    ("lists 70000 1 1", 390),
-    ("lists 140000 1 1", 660),
-    ("lists 200000 1 1", 900),
-    ("lists 200000 1 4", 1_440),
-    ("lists 200000 4 1", 3_560),
-    ("lists 200000 4 4", 3_810),
-    ("lists 30000 40 3", 6_850),
-    ("lists 600000 1 1", 4_340),
-    ("lists 2000000 1 4", 9_150),
-    ("texts 200000 1 1", 1_110),
-    ("texts 200000 4 4", 4_620),
-    ("maps 50000 1 1", 1_290),
-    ("maps 50000 4 1", 5_100),
-    ("maps 100000 1 1", 4_310),
+    ("lists 70000 1 1", 630),
+    ("lists 140000 1 1", 2_940),
+    ("lists 200000 1 1", 2_940),
+    ("lists 200000 1 4", 2_940),
+    ("lists 200000 4 1", 4_970),
+    ("lists 200000 4 4", 6_290),
+    ("lists 30000 40 3", 12_270),
+    ("lists 600000 1 1", 5_320),
+    ("lists 2000000 1 4", 11_220),
+    ("texts 200000 1 1", 2_940),
+    ("texts 200000 4 4", 7_070),
+    ("maps 50000 1 1", 2_150),
+    ("maps 50000 4 1", 8_370),
+    ("maps 100000 1 1", 5_100),
 ];
 
 #[cfg(target_os = "linux")]
@@ -876,15 +876,15 @@ fn what_grows_takes_no_more_memory_than_it_holds() {
 
 #[cfg(target_os = "linux")]
 const GAMES: [(&str, &str, usize); 14] = [
-    ("dreamfuzz/games/saves", "seed=1 alloc=0", 140_000),
-    ("dreamfuzz/games/saves", "seed=2 alloc=0", 168_000),
+    ("dreamfuzz/games/saves", "seed=1 alloc=0", 150_000),
+    ("dreamfuzz/games/saves", "seed=2 alloc=0", 177_000),
     ("dreamfuzz/games/saves", "seed=1 alloc=1", 128_100),
     ("dreamfuzz/games/saves", "seed=2 alloc=1", 161_500),
     ("dreamfuzz/games/saves", "seed=1 alloc=2", 383_000),
-    ("dreamfuzz/games/replay", "seed=1", 20_500),
-    ("dreamfuzz/games/replay", "seed=2", 16_500),
-    ("dreamfuzz/games/pictures", "seed=1", 133_000),
-    ("dreamfuzz/games/pictures", "seed=3", 114_500),
+    ("dreamfuzz/games/replay", "seed=1", 21_300),
+    ("dreamfuzz/games/replay", "seed=2", 17_750),
+    ("dreamfuzz/games/pictures", "seed=1", 133_600),
+    ("dreamfuzz/games/pictures", "seed=3", 116_700),
     ("dreamfuzz/games/world", "seed=1", 145_000),
     ("dreamfuzz/games/world", "seed=2", 205_000),
     ("dreamfuzz/games/world", "seed=3", 171_000),

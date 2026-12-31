@@ -5,13 +5,12 @@ use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, atomic_xchg, black_box, closes_every_page, closes_what_ended,
-    for_debug, for_size, int_to_ptr, interpreted, is_written, memory_size, on_bsd, on_cores,
-    on_bare, on_macos, on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr,
-    watch_table
+    for_debug, for_size, int_to_ptr, interpreted, is_written, on_bsd, on_cores, on_bare, on_macos,
+    on_wasm, on_windows, order_table, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
-    ReleaseAtEnd, forget_memory, lift_memory, map_memory, map_plain, out_of_memory, remap_memory,
-    unmap_memory, wipe_memory
+    ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
+    wipe_memory
 }
 use std.memory.{
     alone, aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready,
@@ -98,7 +97,6 @@ const WIPED_MARK: usize = 5
 const TRIED_MARK: usize = 6
 const MADE_ANEW: usize = 2
 const HAS_GROWN: usize = usize.MAX
-const GREW_FAR: usize = usize.MAX - 1
 const TURNS_RENEWED: usize = 16
 const TURNS_FILLED: usize = 80
 const STEADY: usize = 81
@@ -132,7 +130,6 @@ const PREPARED_SLOT: usize = 192
 const PREPARED_PIECES: usize = 4
 const PREPARED_WORDS: usize = 4
 const GROWS_SLOT: usize = 208
-const FAR_SLOT: usize = 209
 const UNUSED_SLOT: usize = 16
 const LEAST_TOLD: usize = 1048576
 const SIZES_UP: usize = 4
@@ -1352,7 +1349,7 @@ fn mark_grown(chunk: usize) {
 
 fn has_grown(chunk: usize) -> bool {
     let word = place_at<usize>(chunk +% GROWN_MARK * 8).load()
-    if on_windows() { word & 1 != 0 } else { word >= GREW_FAR }
+    if on_windows() { word & 1 != 0 } else { word == HAS_GROWN }
 }
 
 @inline
@@ -2401,20 +2398,9 @@ fn larger_kept(bytes: usize) -> usize {
     let shared = cache_of_all()
     if kept != 0 || shared.at == 0 { return kept }
     take_turn(shared.turn())
-    var kept = 0usize
-    if shared.counts().peek().kept > KEPT_TO_GROW {
-        kept = shared.larger(bytes)
-    } else if lifts_pages() && bytes > LARGEST_KEPT {
-        shared.learn(bytes)
-    }
+    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }
     end_turn(shared.turn())
     kept
-}
-
-@noinline
-fn kept_to_grow(needed: usize) -> usize {
-    let kept = larger_kept(long_size_for(needed))
-    if kept != 0 { kept } else { larger_kept(chunk_size_to_grow(needed)) }
 }
 
 fn lay_rest_aside(bytes: usize) -> Rest {
@@ -4722,9 +4708,6 @@ const MOST_BY_TURNS: usize = 64
 const MOST_APART: usize = 768
 const MOST_IDLE: usize = 8192
 const LEAST_LENT: usize = 8
-const LEAST_LIFTED: usize = 65536
-const MOST_ALONE: usize = 1024
-const MOST_FAR: usize = 64
 
 struct Run {
     from: usize
@@ -4797,61 +4780,6 @@ impl Heap {
     }
 }
 
-const LEAVES_WORD: usize = 175
-
-@cold
-@noinline
-fn leaves_empty_pages() -> bool {
-    const LEAVES_THEM: usize = 1
-    const LEAVES_OLD_ONES: usize = 2
-    let known = first_block().add(LEAVES_WORD)
-    if atomic_load(known) == 0 {
-        atomic_store(known, if sys.leaves_empty_pages() { LEAVES_THEM } else { LEAVES_OLD_ONES })
-    }
-    atomic_load(known) == LEAVES_THEM
-}
-
-@inline
-fn lifts_pages() -> bool { is_only_reserved() && !on_windows() && !for_size() }
-
-@inline
-fn has_prepared() -> bool {
-    var is_there = false
-    look_for_prepared(mut is_there)
-    is_there
-}
-
-@only_with(make_ready)
-@noinline
-fn look_for_prepared(mut is_there: bool) {
-    let (own, shared) = (cache_here(), cache_of_all())
-    if own.at != 0 { is_there = own.prepared(own.longest_prepared()).load().left.bytes != 0 }
-    if is_there || shared.at == 0 { return }
-    take_turn(shared.turn())
-    is_there = shared.prepared(shared.longest_prepared()).load().left.bytes != 0
-    end_turn(shared.turn())
-}
-
-fn remember_growth(chunk: Large) {
-    if !lifts_pages() { return }
-    let mark = place_at<usize>(chunk.at +% GROWN_MARK * 8)
-    if mark.load() != GREW_FAR { return }
-    mark.store(HAS_GROWN)
-    let own = cache_here()
-    if own.at == 0 { return }
-    let far = own.slot<usize>(FAR_SLOT)
-    far.store(min(far.load(), MOST_FAR - 1) + 1)
-}
-
-fn will_grow_far() -> bool {
-    let own = cache_here()
-    if own.at == 0 { return false }
-    let far = own.slot<usize>(FAR_SLOT)
-    let count = far.load()
-    far.store(count -| 1)
-    count != 0
-}
-
 @inline
 fn most_in_field() -> usize { if on_wasm() { 262144 } else { LARGEST_IN_FIELD } }
 
@@ -4887,7 +4815,6 @@ struct Fields {
     by_turns: usize = 0
     turns_wide: usize = 0
     outgrown: usize = 0
-    alone: usize = 0
 }
 
 @inline
@@ -4979,12 +4906,9 @@ impl Fields {
             let field = self.add((size +% LINE +% PAGE - 1) / PAGE, false, true)
             if self.by_turns != 0 || self.outgrown != 0 { self.end(field) }
         }
-        if self.by_turns != 0 && lifts_pages() && !has_prepared() {
-            if kept_to_grow(size +% FARTHEST) != 0 { return int_to_ptr<u8>(0) }
-        }
         let p = self.take(
             size,
-            is_only_reserved() && !lifts_pages() && self.by_turns != 0 && self.taken < MOST_APART,
+            is_only_reserved() && self.by_turns != 0 && self.taken < MOST_APART,
             true
         )
         self.grown = header_of(p).at
@@ -5172,28 +5096,6 @@ impl Fields {
         self.bytes +%= bytes
     }
 
-    @noinline
-    fn lift(mut self, block: usize, wanted: usize) -> usize
-        ensures result == 0 || aligned_to(result, 4096)
-        ensures result == 0 || mine(int_to_ptr<u8>(result), wanted)
-    {
-        if !on_bsd() && !leaves_empty_pages() { return 0 }
-        let head = place_at<BlockHead>(block).load()
-        let moved = lift_memory(block, head.bytes & ~1, wanted)
-        if moved == 0 { return 0 }
-        place_at<BlockHead>(block).store(head)
-        self.give_empty(block)
-        moved
-    }
-
-    fn give_empty(mut self, block: usize) {
-        let head = place_at<BlockHead>(block).peek()
-        let (f, count) = (place_at<Field>(head.field).peek(), head.bytes / PAGE)
-        let stays = f.free +% count +% 1 != pages_in(f.whole)
-        self.give(block)
-        if stays { self.count_idle(head.field, count) }
-    }
-
     @cold
     @noinline
     fn give(mut self, block: usize) {
@@ -5238,7 +5140,6 @@ impl Fields {
             HAD_FIELD +% self.outgrown *% 131072 +% self.by_turns *% 1024 +% wiped.load() % 1024
         )
         mark_there(whole.at, f.there, whole.bytes)
-        if lifts_pages() { mark_grown(whole.at) }
         keep_chunk(whole.taken(), whole.bytes)
     }
 
@@ -5990,27 +5891,18 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
-        let needed = size +% max(align, FARTHEST)
         let is_alone = wants_short_waits() && size >= LEAST_TO_GROW_ALONE
         if !is_simple() && size <= most_in_field() && align <= LINE && !is_alone {
-            let p = self.fields.take_to_grow(size)
-            if !lifts_pages() || p.address() != 0 { return p }
-            let bytes = max(kept_to_grow(needed), long_size_for(needed))
-            return self.take_grown(size, align, bytes, needed)
+            return self.fields.take_to_grow(size)
         }
-        if size > LARGEST { out_of_memory(size) }
+        if size > LARGEST || align > 4096 { out_of_memory(size) }
+        let needed = size + max(align, FARTHEST)
         let least = if is_alone { LARGE_PAGE } else { FIRST_CHUNK }
         let wanted = max(chunk_size_to_grow(needed), least)
-        self.take_grown(size, align, max(wanted, larger_kept(wanted)), needed)
-    }
-
-    fn take_grown(mut self, size: usize, align: usize, bytes: usize, used: usize) -> ptr<u8>
-        requires power_of_two(align)
-    {
-        if size > LARGEST || align > 4096 { out_of_memory(size) }
+        let bytes = max(wanted, larger_kept(wanted))
         let aside = lay_rest_aside(bytes)
         tell_growth(size)
-        let p = self.take_long(bytes, used, align)
+        let p = self.take_long(bytes, needed, align)
         take_rest_back(aside)
         p
     }
@@ -6037,13 +5929,11 @@ impl Heap {
             addr_of(int_to_ptr<LargeHeader>(self.large.at).place().previous).store(linked)
         }
         self.large = linked
-        if lifts_pages() { self.fields.alone +%= 1 }
     }
 
     fn unlink(mut self, chunk: Large)
         requires chunk.at != 0 && aligned<LargeHeader>(chunk.at)
     {
-        if lifts_pages() { self.fields.alone -|= 1 }
         let header = int_to_ptr<LargeHeader>(chunk.at)
         let (next, previous) = (
             addr_of(header.place().next).load(),
@@ -6067,7 +5957,6 @@ impl Heap {
         if !is_simple() && chunk.bytes() % 2 == 1 { return self.fields.give(chunk.at) }
         self.unlink(chunk)
         if tells_twice() { mark_large(chunk.at, true) }
-        remember_growth(chunk)
         keep_chunk(chunk.at, chunk.bytes())
     }
 
@@ -6085,58 +5974,19 @@ impl Heap {
             use_more_of(chunk.at, new + offset, bytes)
             return p
         }
-        if new > LARGEST || align > 4096 { out_of_memory(new) }
-        let needed = new + max(align, FARTHEST)
-        let wanted = chunk_size_to_grow(needed)
-        let leaves = is_in_field &&
-            lifts_pages() &&
-            new > LEAST_LIFTED &&
-            self.fields.alone < MOST_ALONE &&
-            !has_prepared()
-        let kept = if leaves {
-            kept_to_grow(needed)
-        } else if is_in_field {
-            0
-        } else {
-            larger_kept(wanted)
-        }
-        let goes_far = leaves &&
-            needed <= LARGEST_KEPT &&
-            (kept == 0 || kept > LARGEST_KEPT) &&
-            will_grow_far() &&
-            kept == 0
-        if leaves && !goes_far && kept == 0 {
-            let room = long_size_for(needed)
-            let moved = self.fields.lift(chunk.at, room)
-            if moved != 0 { return self.goes_on_in(moved, room, 0, offset) }
-        }
-        if is_in_field || kept != 0 {
-            let q = if goes_far {
-                self.take_grown(new, align, LARGEST_KEPT, max(needed, LARGE_PAGE))
-            } else if lifts_pages() && kept != 0 {
-                self.take_grown(new, align, kept, needed)
-            } else {
-                self.take_to_grow(new, align)
-            }
+        if new > LARGEST { out_of_memory(new) }
+        let wanted = chunk_size_to_grow(new + max(align, FARTHEST))
+        if is_in_field || larger_kept(wanted) != 0 {
+            let q = self.take_to_grow(new, align)
             q.copy_from(p, old)
             self.free_large(p)
             return q
         }
         self.unlink(chunk)
         let moved = move_chunk(chunk.at, bytes, wanted, new + offset)
-        self.goes_on_in(moved, wanted, bytes, offset)
-    }
-
-    fn goes_on_in(mut self, moved: usize, bytes: usize, had: usize, offset: usize) -> ptr<u8>
-        requires moved != 0 && mine(int_to_ptr<u8>(moved), bytes) && bytes >= FIRST_CHUNK
-        requires aligned_to(moved, CHUNK_HEADER)
-    {
         mark_grown(moved)
-        if lifts_pages() && bytes > LARGEST_KEPT {
-            place_at<usize>(moved +% GROWN_MARK * 8).store(GREW_FAR)
-        }
-        note(bytes, had)
-        self.link(moved, bytes)
+        note(wanted, bytes)
+        self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
     }
 }
@@ -6240,7 +6090,6 @@ impl Release for Heap {
         while self.large.at != 0 {
             let chunk = self.large
             self.unlink(chunk)
-            remember_growth(chunk)
             give_chunk(chunk.at, chunk.bytes())
         }
         if !for_size() {
@@ -6886,104 +6735,6 @@ test "a long block that grows keeps its place while its chunk has room" {
     let last = Alloc.grow(later, 250000, 3000000, 8)
     for i in (0..250000usize).step_by(1000) { expect last.add(i).load() == 7 }
     Alloc.free(last, 3000000, 8)
-}
-
-test "blocks that grow beside each other take their pages along and leave none behind" {
-    if closes_what_ended() || !lifts_pages() || !tells_pages() { return }
-    for beside in [1usize, 3, 9] {
-        empty_cache()
-        var heap = Heap {}
-        let h = addr_of_mut(mut heap)
-        {
-            provide Alloc = in_heap(h.address())
-            var blocks: Vec<Block> = []
-            for i in 0..beside {
-                blocks.push(Block { at: Alloc.alloc(0, 8), size: 0, mark: i as u8 + 1 })
-            }
-            for size in [40000usize, 80000, 160000, 320000, 640000, 1_280_000, 2_560_000] {
-                for i in 0..beside {
-                    let b = blocks[i]
-                    let at = Alloc.grow(b.at, b.size, size, 8)
-                    for k in (0..b.size).step_by(509) { expect at.add(k).load() == b.mark }
-                    ptr_set(at.add(b.size), b.mark, size - b.size)
-                    blocks[i] = Block { at, size, mark: b.mark }
-                }
-                count_fields(h.peek().fields)
-                if size >= LARGE_PAGE { continue }
-                let there = pages_written(h)
-                expect there <= beside * (size / PAGE + 4) + 48 || !leaves_empty_pages()
-            }
-            for b in blocks {
-                for k in (0..b.size).step_by(509) { expect b.at.add(k).load() == b.mark }
-                Alloc.free(b.at, b.size, 8)
-            }
-            blocks.free()
-        }
-        h.change(|mut h| h.release())
-    }
-}
-
-fn grown_far() -> usize {
-    let own = cache_here()
-    if own.at == 0 { 0 } else { own.slot<usize>(FAR_SLOT).load() }
-}
-
-test "a block starts in large pages once for each that grew far and ended" {
-    if closes_what_ended() || !lifts_pages() || !keeps_chunks() { return }
-    empty_cache()
-    var heap = Heap {}
-    let h = addr_of_mut(mut heap)
-    {
-        provide Alloc = in_heap(h.address())
-        let grow = |at: ptr<u8>, from: usize, to: usize| {
-            let moved = Alloc.grow(at, from, to, 8)
-            for k in (0..from).step_by(509) { expect moved.add(k).load() == 7 }
-            ptr_set(moved.add(from), 7, to - from)
-            moved
-        }
-        let begin = || {
-            let at = Alloc.alloc(40000, 8)
-            ptr_set(at, 7, 40000)
-            grow(at, 40000, 1_500_000)
-        }
-        let far = [begin(), begin()]
-        expect grown_far() == 0
-        let ends = [grow(far[0], 1_500_000, 6_000_000), grow(far[1], 1_500_000, 6_000_000)]
-        for at in ends { Alloc.free(at, 6_000_000, 8) }
-        expect grown_far() == 2
-        let large = begin()
-        expect grown_far() == 1
-        expect header_of(large).bytes() >= LARGEST_KEPT
-        let larger = begin()
-        expect grown_far() == 0
-        let small = begin()
-        expect grown_far() == 0
-        for at in [large, larger, small] { Alloc.free(at, 1_500_000, 8) }
-        expect grown_far() == 0
-    }
-    h.change(|mut h| h.release())
-}
-
-test "a block that grows far at once has room for all of it" {
-    if closes_what_ended() || !lifts_pages() || !keeps_chunks() { return }
-    for most in [2_000_000usize, 4_190_000, 4_194_304, 5_000_000, 9_000_000] {
-        empty_cache()
-        var heap = Heap {}
-        let h = addr_of_mut(mut heap)
-        {
-            provide Alloc = in_heap(h.address())
-            let at = Alloc.alloc(40000, 8)
-            ptr_set(at, 7, 40000)
-            let own = cache_or_new()
-            if own.at != 0 { own.slot<usize>(FAR_SLOT).store(1) }
-            let far = Alloc.grow(at, 40000, most, 8)
-            for k in (0..40000).step_by(509) { expect far.add(k).load() == 7 }
-            let chunk = header_of(far)
-            expect far.address() + most <= chunk.at + chunk.bytes()
-            Alloc.free(far, most, 8)
-        }
-        h.change(|mut h| h.release())
-    }
 }
 
 fn count_fields(fields: Fields) -> usize {
@@ -8228,41 +7979,6 @@ fn exercise_large_zeroed()
     }
 }
 
-test "where a list lay that moved to a place of its own is empty once it is forgotten" {
-    if closes_what_ended() || !lifts_pages() || on_bsd() { return }
-    const SIZE: usize = 300_000
-    var fields = Fields {}
-    let beside = header_of(fields.take(50_000, false, false)).at
-    for _ in 0..3 {
-        let first = fields.take(SIZE, false, false)
-        ptr_set(first, 0x77, SIZE)
-        let block = header_of(first).at
-        let room = long_size_for(2 * SIZE)
-        let moved = fields.lift(block, room)
-        if moved == 0 {
-            expect !leaves_empty_pages()
-            let head = place_at<BlockHead>(block).load()
-            let lifted = lift_memory(block, head.bytes & ~1, room)
-            if lifted != 0 {
-                unmap_memory(lifted, room)
-                ptr_set(int_to_ptr<u8>(block), 0x55, SIZE)
-                wipe_memory(int_to_ptr<u8>(block), SIZE, SIZE, 0, SIZE, 0)
-                expect place_at<u8>(block + SIZE / 2).load() == 0x55
-            }
-            place_at<BlockHead>(block).store(head)
-            fields.give(block)
-        } else {
-            expect holds(int_to_ptr<u8>(moved + (first.address() - block)), SIZE, 0x77)
-            unmap_memory(moved, room)
-            ptr_set(int_to_ptr<u8>(block), 0x55, SIZE)
-            wipe_memory(int_to_ptr<u8>(block), SIZE, SIZE, 0, SIZE, 0)
-            for i in 0..SIZE { expect place_at<u8>(block + i).load() == 0 }
-        }
-    }
-    fields.give(beside)
-    expect fields.bytes == 0
-}
-
 test "a large block rests until memory of another size comes from the system" {
     if closes_what_ended() { return }
     if on_wasm() { return }
@@ -8302,7 +8018,6 @@ test "an arena uses a longer chunk that another left behind" {
     empty_cache()
     let left = leaves_a_long_chunk()
     provide Alloc = Arena(1.kib)
-    let before = if on_wasm() { memory_size() } else { 0 }
     var found = false
     for i in 0..100usize {
         let at = Alloc.alloc(8000, 8)
@@ -8310,7 +8025,7 @@ test "an arena uses a longer chunk that another left behind" {
         expect at.load() == i as u8 && at.add(7999).load() == i as u8
         if at.address() >= left && at.address() < left + 900_000 { found = true }
     }
-    if on_wasm() { expect memory_size() == before } else { expect found }
+    expect found
 }
 
 test "a long block grows step by step and keeps its bytes" {
