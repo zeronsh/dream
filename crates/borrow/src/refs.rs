@@ -247,7 +247,7 @@ impl<'a> Checker<'a> {
         match self.s.tokens.all[t as usize] {
             Token::Param { local, slot } => slot as usize != flow::PLACE && self.param_index(local).is_some(),
             Token::Region { .. } | Token::Caller { .. } => !self.s.tokens.is_room(t) && self.region_of(t) == Region::Unknown,
-            Token::Loan { .. } => false,
+            Token::Loan { .. } | Token::Behind { .. } => false,
         }
     }
     fn homes_behind(&mut self, op: &Operand) -> Set {
@@ -441,6 +441,7 @@ impl<'a> Checker<'a> {
         }
         match self.s.tokens.all[view as usize] {
             Token::Loan { .. } => false,
+            Token::Behind { .. } => true,
             Token::Region { .. } => matches!((self.region_of(view), home), (Region::Provided(outer), Region::Provided(inner)) if outer <= inner),
             Token::Param { local, slot } => self.param_index(local).is_some() && (slot as usize != flow::PLACE || matches!(home, Region::Provided(_)) || self.is_told_to_callers(view, cell)),
             Token::Caller { alloc } => alloc || matches!(home, Region::Provided(_)),

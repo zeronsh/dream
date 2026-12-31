@@ -13,6 +13,7 @@ pub enum Token {
     Param { local: LocalId, slot: u8 },
     Region { handler: LocalId },
     Caller { alloc: bool },
+    Behind { root: u32, site: Span },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,6 +27,7 @@ pub enum Death {
     StatementEnd,
     Handed,
     Waited,
+    Freed,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event {
@@ -35,6 +37,7 @@ pub struct Event {
     pub callee: DefId,
     pub in_content: bool,
     pub of_a_part: bool,
+    pub by_pointer: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -73,6 +76,7 @@ pub enum Tie {
     Address,
     AddressToChange,
     AddressToRead,
+    ChangedWhenRun,
     Through,
 }
 
@@ -175,18 +179,21 @@ impl Tokens {
     }
     #[inline]
     fn is_no_view(&self, t: u32) -> bool {
-        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead | Tie::Through))
+        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead | Tie::ChangedWhenRun | Tie::Through))
     }
     #[inline]
     pub fn is_address(&self, t: u32) -> bool {
-        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead))
+        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead | Tie::ChangedWhenRun))
     }
     pub fn kind(&self, t: u32) -> Tie {
         self.kinds.get(t as usize).copied().unwrap_or(Tie::None)
     }
     #[inline]
     pub fn is_address_to_change(&self, t: u32) -> bool {
-        self.kinds.get(t as usize) == Some(&Tie::AddressToChange)
+        matches!(self.kinds.get(t as usize), Some(Tie::AddressToChange | Tie::ChangedWhenRun))
+    }
+    pub fn is_changed_when_run(&self, t: u32) -> bool {
+        self.kind(t) == Tie::ChangedWhenRun || self.is_address_to_change(t) && matches!(self.all[t as usize], Token::Loan { exclusive: true, .. })
     }
     #[inline]
     pub fn is_without_cells(&self, t: u32) -> bool {
@@ -227,6 +234,7 @@ impl Tokens {
         let (root, flags) = match t {
             Token::Loan { root, exclusive, .. } => (root, if exclusive { LENT | LENT_EXCLUSIVELY } else { LENT }),
             Token::Param { local, .. } | Token::Region { handler: local } => (local.0, LENT),
+            Token::Behind { root, .. } => (root, LENT),
             Token::Caller { .. } => return i,
         };
         self.roots[root as usize] |= flags;
@@ -258,7 +266,7 @@ impl Tokens {
     }
     pub fn root(&self, t: u32) -> u32 {
         match self.all[t as usize] {
-            Token::Loan { root, .. } => root,
+            Token::Loan { root, .. } | Token::Behind { root, .. } => root,
             Token::Param { local, .. } | Token::Region { handler: local } => local.0,
             Token::Caller { .. } => NOWHERE,
         }
@@ -280,10 +288,11 @@ impl Tokens {
         if s.is_empty() || self.bloom(sets, s) & root_bit(root) == 0 {
             return None;
         }
-        sets.get(s).iter().copied().filter(|t| !self.only_views || !self.is_no_view(*t)).find(|t| match self.all[*t as usize] {
+        sets.get(s).iter().copied().filter(|t| !self.only_views || !self.is_no_view(*t) || death == Death::Freed && self.is_through(*t)).find(|t| match self.all[*t as usize] {
             Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read) && !spared.contains(t),
             Token::Param { local, slot } if views_last && matches!(slot as usize, flow::TOP | flow::DEEP) && local.0 == root => false,
             Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && matches!(death, Death::ScopeEnd | Death::Handed),
+            Token::Behind { root: r, .. } => r == root && matches!(death, Death::Written | Death::Freed),
             Token::Caller { .. } => false,
         })
     }

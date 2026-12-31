@@ -35,7 +35,7 @@ mod pin;
 mod place;
 mod props;
 mod puts;
-mod raw_views;
+mod behind;
 mod reach;
 mod refs;
 mod regions;
@@ -123,7 +123,6 @@ impl<'p> Borrow<'p> {
             let noticed = Noticed::of(&mut out);
             let Outcome { mut diags, moves, .. } = out;
             if !diags.iter().any(Diag::is_error) {
-                diags.extend(raw_views::used_too_late(self.program, self.flows.bodies, def, body));
                 if self.program.trusts() {
                     diags.extend(only_through_mut::changed_by_a_reader(self.program, def, body).into_iter().map(|(d, at)| exclusive_changed(self.program, def, d, at)));
                 }

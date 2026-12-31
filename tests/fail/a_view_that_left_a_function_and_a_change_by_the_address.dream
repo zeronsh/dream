@@ -1,0 +1,144 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+
+struct Held { s: [i64] }
+struct Bad { s: [i64] }
+
+impl Held {
+    fn take(mut self, p: ptr<Vec<i64>>)
+        requires ready(p, 1)
+    {
+        self.s = p.peek()[..]
+    }
+}
+
+fn all(p: ptr<Vec<i64>>) -> [i64]
+    requires ready(p, 1)
+{
+    p.peek()[..]
+}
+
+fn first(p: ptr<Vec<i64>>) -> [i64]?
+    requires ready(p, 1)
+{
+    if p.peek().len() == 0 { return None }
+    Some(all(p))
+}
+
+fn raises(p: ptr<Vec<i64>>) -> i64 fails Bad
+    requires ready(p, 1)
+{
+    if p.peek().len() == 2 { fail Bad { s: p.peek()[..] } }
+    1
+}
+
+fn passes(p: ptr<Vec<i64>>) -> i64 fails Bad
+    requires ready(p, 1)
+{
+    raises(p)? + 1
+}
+
+fn put(mut out: Held, p: ptr<Vec<i64>>)
+    requires ready(p, 1)
+{
+    out.s = p.peek()[..]
+}
+
+fn put_on(mut out: Held, p: ptr<Vec<i64>>)
+    requires ready(p, 1)
+{
+    put(mut out, p)
+}
+
+fn put_by_its_address(mut out: Held, p: ptr<Vec<i64>>)
+    requires ready(p, 1)
+{
+    addr_of_mut(mut out).store(Held { s: p.peek()[..] })
+}
+
+fn grow(p: ptr<Vec<i64>>) needs Alloc
+    requires ready(p, 1) && alone(p, 1)
+{
+    p.place().reserve(1000)
+}
+
+fn result() needs Alloc, Out {
+    var v: Vec<i64> = [1, 2]
+    let p = addr_of_mut(mut v)
+    let s = all(p)
+    grow(p)
+    Out.println("{s[0]}")
+}
+
+fn option() needs Alloc, Out {
+    var v: Vec<i64> = [1, 2]
+    let p = addr_of_mut(mut v)
+    let s = first(p) else { return }
+    grow(p)
+    Out.println("{s[0]}")
+}
+
+fn error() needs Alloc, Out {
+    var v: Vec<i64> = [1, 2]
+    let p = addr_of_mut(mut v)
+    match try passes(p) {
+        Ok(n) => Out.println("{n}")
+        Err(e) => {
+            grow(p)
+            Out.println("{e.s[0]}")
+        }
+    }
+}
+
+fn error_of(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    match try raises(p) {
+        Ok(n) => Out.println("{n}")
+        Err(e) => {
+            grow(p)
+            Out.println("{e.s[0]}")
+        }
+    }
+}
+
+fn argument() needs Alloc, Out {
+    var v: Vec<i64> = [1, 2]
+    let p = addr_of_mut(mut v)
+    var h = Held { s: [7][..] }
+    put_on(mut h, p)
+    grow(p)
+    Out.println("{h.s[0]}")
+}
+
+fn argument_of(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    var h = Held { s: [7][..] }
+    put_by_its_address(mut h, p)
+    grow(p)
+    Out.println("{h.s[0]}")
+}
+
+fn method() needs Alloc, Out {
+    var v: Vec<i64> = [1, 2]
+    let p = addr_of_mut(mut v)
+    var h = Held { s: [7][..] }
+    h.take(p)
+    grow(p)
+    Out.println("{h.s[0]}")
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var v: Vec<i64> = [1, 2]
+    result()
+    option()
+    error()
+    error_of(addr_of_mut(mut v))
+    argument()
+    argument_of(addr_of_mut(mut v))
+    method()
+}

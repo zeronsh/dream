@@ -1,0 +1,89 @@
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:18:19
+   |
+16 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+17 |     f()
+   |     --- `list` is overwritten here
+18 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:27:19
+   |
+25 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+26 |     (h.f)()
+   |     ------- `list` is overwritten here
+27 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:36:19
+   |
+34 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+35 |     runs(h)
+   |     ------- `list` is overwritten here
+36 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:45:19
+   |
+43 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+44 |     (all[0])()
+   |     ---------- `list` is overwritten here
+45 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:54:19
+   |
+52 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+53 |     for f in all { f() }
+   |                    --- `list` is overwritten here
+54 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:63:19
+   |
+61 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+62 |     if o is Some(f) { f() }
+   |                       --- `list` is overwritten here
+63 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:72:19
+   |
+70 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+71 |     calls(f)
+   |     -------- `list` is overwritten here
+72 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_and_an_owned_closure_that_changes_by_an_address.dream:82:19
+   |
+80 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+81 |     g()
+   |     --- `list` is overwritten here
+82 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+8 errors; `dream explain E0502` tells more

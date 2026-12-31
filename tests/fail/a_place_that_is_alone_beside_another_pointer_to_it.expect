@@ -1,0 +1,10 @@
+error[E0714]: `a_place_that_is_alone_beside_another_pointer_to_it.main` needs `ready(addr_of(v), 1) && alone(addr_of(v), 1) && ready(addr_of(v), 1)`, which is not proven
+  --> tests/fail/a_place_that_is_alone_beside_another_pointer_to_it.dream:16:5
+   |
+16 |     two(addr_of_mut(mut v), addr_of_mut(mut v))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `alone(...)` says that nobody else reads or writes the places while they are lent
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+1 error; `dream explain E0714` tells more

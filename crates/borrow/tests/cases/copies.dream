@@ -133,6 +133,19 @@ fn a_pointer_names_its_place(at: ptr<Big>) -> u64 {
     q.n
 }
 
+fn e0502_a_part_of_the_place_ends(at: ptr<Vec<u64>>) -> u64 needs Alloc {
+    let q = mut at.place()
+    let s = q[..]
+    at.place().push(3)
+    s[0]
+}
+
+fn the_place_is_named_after_a_change(at: ptr<Vec<u64>>) -> u64 needs Alloc {
+    let q = mut at.place()
+    at.place().push(3)
+    q[0]
+}
+
 fn raise(mut n: u64) { n += 1 }
 
 fn w0528_lent_to_a_call(at: u64) -> u64 {

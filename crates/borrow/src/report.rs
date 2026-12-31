@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
     pub fn place_text(&self, pl: &Place) -> String {
         self.text(pl.expr).unwrap_or_else(|| if pl.root == NOWHERE { "this value".into() } else { self.path_text(pl.root, pl.path) })
     }
-    fn callee_name(&self, d: DefId) -> Option<Symbol> {
+    pub fn callee_name(&self, d: DefId) -> Option<Symbol> {
         d.is_some().then(|| self.p.defs[d].name)
     }
 
@@ -152,6 +152,9 @@ impl<'a> Checker<'a> {
     }
 
     fn describe(&self, d: Diag, ev: Event, holder: &str) -> Diag {
+        if let Some(d) = self.labelled_behind(d.clone(), ev, holder) {
+            return d;
+        }
         let mut d = d;
         let name = match self.s.tokens.all.get(ev.token as usize) {
             Some(Token::Loan { root, path, exclusive, site, .. }) => {
@@ -172,7 +175,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Some(Token::Param { local, .. }) => self.root_text(local.0),
-            Some(Token::Caller { .. }) => "it".to_string(),
+            Some(Token::Caller { .. } | Token::Behind { .. }) => "it".to_string(),
             None => holder.trim_matches('`').to_string(),
         };
         let by = match self.callee_name(ev.callee) {
@@ -180,7 +183,7 @@ impl<'a> Checker<'a> {
             None => format!("`{name}` is borrowed as `mut` here"),
         };
         match ev.death {
-            Death::Written => d.label(ev.span, format!("`{name}` is overwritten here")),
+            Death::Written | Death::Freed => d.label(ev.span, format!("`{name}` is overwritten here")),
             Death::Borrowed => d.label(ev.span, by),
             Death::Ran => d.label(ev.span, format!("a closure that may change `{name}` runs here")),
             Death::Moved => d.label(ev.span, format!("`{name}` is moved away here")),
@@ -292,6 +295,8 @@ impl<'a> Checker<'a> {
             (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),
             (Death::Waited, _) => d.note("go through indices and read `self` anew after every `yield`, or keep an owned copy"),
             (Death::Moved, _) => d.note("finish using the view before the move, or keep an owned copy"),
+            (Death::Freed, _) => d.note("give it back after the last use of the view, or read what is needed before"),
+            (Death::Written, Some(Token::Behind { .. })) => d.note("write after the last use of the view, or read what is needed before: a view shows what stays as it is"),
             _ if let Some(note) = self.callback_used_twice(ev.token) => d.note(note),
             _ => d.note("use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)"),
         }
@@ -310,6 +315,7 @@ impl<'a> Checker<'a> {
             Death::Moved => format!("{name} points into a value that has moved"),
             Death::Handed => format!("{name} lies in memory that is used for something else since"),
             Death::Read => format!("{name} is no longer the only access to what it borrows"),
+            Death::Freed => format!("{name} points into memory that was given back"),
             _ => format!("{name} points into something that has changed"),
         };
         let d = self.describe(Diag::error("E0502", span, msg), ev, &name);
@@ -474,6 +480,7 @@ impl<'a> Checker<'a> {
             Token::Loan { root, path, site, .. } => (format!("`{}`", self.path_text(root, path)), site),
             Token::Param { local, .. } => (format!("`{}`", self.root_text(local.0)), Span::NONE),
             Token::Region { .. } | Token::Caller { alloc: true } => ("memory from `Alloc`".into(), Span::NONE),
+            Token::Behind { root, site } => (format!("what `{}` points at", self.pointer_text(root)), site),
             Token::Caller { alloc: false } => ("something of the caller".into(), Span::NONE),
         };
         let span = self.span(value);
@@ -856,6 +863,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Token::Caller { alloc: true } if matches!(what, "the result" | "the error") && self.runs.is_empty() => Diag::error("E0504", span, format!("{what} may be memory of the caller's `Alloc`, and the signature does not say so")).note("others who hold a channel or a lock may put memory of theirs into it: with `needs Alloc` in the signature callers know that what they get may belong to their `Alloc`"),
+            Token::Behind { root, .. } => Diag::error("E0504", span, format!("{what} shows what `{}` points at", self.pointer_text(root))),
             Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
         };
         let d = self.lead_to_a_silent_type(d, t, true);
@@ -885,6 +893,7 @@ impl<'a> Checker<'a> {
     pub fn report_shared_store(&mut self, t: u32, holder: Ty, span: Span) {
         let what = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Behind { root, .. } => format!("a view of what `{}` points at", self.pointer_text(root)),
             Token::Param { local, slot } if slot as usize == flow::OWNED => format!("what `{}` owns", self.root_text(local.0)),
             Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
             Token::Region { .. } => "memory of this `provide` block".into(),
@@ -902,6 +911,7 @@ impl<'a> Checker<'a> {
     pub fn report_link(&mut self, t: u32, (holder, cell): (Ty, ExprId), homes: &[u32], span: Span) {
         let what = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Behind { root, .. } => format!("a view of what `{}` points at", self.pointer_text(root)),
             Token::Param { local, .. } => format!("what `{}` holds", self.root_text(local.0)),
             Token::Region { .. } => "memory of a `provide` block".into(),
             Token::Caller { alloc: true } => "memory of the caller's `Alloc`".into(),
@@ -991,6 +1001,7 @@ impl<'a> Checker<'a> {
         let name = self.root_text(l.0);
         let from = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Behind { root, .. } => format!("a view of what `{}` points at", self.pointer_text(root)),
             Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
             Token::Region { handler } if self.ends_with_its_call(handler) => "memory of this call".into(),
             Token::Region { .. } => "memory of this `provide` block".into(),
@@ -1668,6 +1679,7 @@ impl<'a> Checker<'a> {
     pub fn report_given(&mut self, t: u32, service: Ty, span: Span) {
         let what = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Behind { root, .. } => format!("a view of what `{}` points at", self.pointer_text(root)),
             Token::Param { local, .. } => format!("what belongs to `{}`", self.root_text(local.0)),
             Token::Region { .. } => "memory of this `provide` block".into(),
             Token::Caller { .. } => "memory of a service".into(),

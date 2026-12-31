@@ -1,0 +1,98 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.addr_of_mut
+
+struct Holds { f: move fn(), n: i64 }
+
+fn size(h: Holds) -> i64 { h.n }
+
+fn only_reads() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f = move || at.peek().len
+    let shown = list[..]
+    Out.println("{f()}")
+    Out.println("{shown[0]}")
+}
+
+fn of_another() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    var u: Vec<i64> = [3]
+    let b = addr_of_mut(mut u)
+    let f = move || b.store([5, 6])
+    let shown = list[..]
+    f()
+    Out.println("{u[0]}")
+    Out.println("{shown[0]}")
+}
+
+fn seen_after() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f = move || at.store([5, 6])
+    f()
+    let shown = list[..]
+    Out.println("{shown[0]}")
+}
+
+fn only_kept() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f: move fn() = move || at.store([5, 6])
+    let all: Vec<move fn()> = [move f]
+    let shown = list[..]
+    Out.println("{all.len}")
+    Out.println("{shown[0]}")
+}
+
+fn only_counted() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f: move fn() = move || at.store([5, 6])
+    let h = Holds { f: move f, n: 3 }
+    let shown = list[..]
+    Out.println("{size(h)}")
+    Out.println("{shown[0]}")
+}
+
+fn seen_before_it_runs() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let shown = list[..]
+    let f = move || at.store([5, 6])
+    Out.println("{shown[0]}")
+    f()
+    Out.println("{list[0]}")
+}
+
+fn seen_before_a_lent_one_runs() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let shown = list[..]
+    let f = || at.store([5, 6])
+    Out.println("{shown[0]}")
+    f()
+    Out.println("{list[0]}")
+}
+
+fn never_run() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let shown = list[..]
+    let h = Holds { f: move || at.store([5, 6]), n: 7 }
+    Out.println("{shown[0]} {h.n}")
+}
+
+fn main() needs Out {
+    provide Alloc = Arena {}
+    only_reads()
+    of_another()
+    seen_after()
+    only_kept()
+    only_counted()
+    seen_before_it_runs()
+    seen_before_a_lent_one_runs()
+    never_run()
+}

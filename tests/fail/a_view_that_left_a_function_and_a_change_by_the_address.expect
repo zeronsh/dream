@@ -1,0 +1,84 @@
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:72:19
+   |
+69 |     let p = addr_of_mut(mut v)
+   |                             - `s` points into `v` since here
+70 |     let s = all(p)
+71 |     grow(p)
+   |     ------- `v` is overwritten here
+72 |     Out.println("{s[0]}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:80:19
+   |
+77 |     let p = addr_of_mut(mut v)
+   |                             - `s` points into `v` since here
+78 |     let s = first(p) else { return }
+79 |     grow(p)
+   |     ------- `v` is overwritten here
+80 |     Out.println("{s[0]}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `e` points into something that has changed
+  --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:90:27
+   |
+85 |     let p = addr_of_mut(mut v)
+   |                             - `e` points into `v` since here
+...
+89 |             grow(p)
+   |             ------- `v` is overwritten here
+90 |             Out.println("{e.s[0]}")
+   |                           ^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `e` points into something that has changed
+   --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:102:27
+    |
+ 98 |     match try raises(p) {
+    |               --------- `e` shows the memory behind `p` since here
+...
+101 |             grow(p)
+    |             ------- `grow` may change what `p` points at here
+102 |             Out.println("{e.s[0]}")
+    |                           ^^^
+    = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `h` points into something that has changed
+   --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:113:19
+    |
+109 |     let p = addr_of_mut(mut v)
+    |                             - `h` points into `v` since here
+...
+112 |     grow(p)
+    |     ------- `v` is overwritten here
+113 |     Out.println("{h.s[0]}")
+    |                   ^^^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into something that has changed
+   --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:122:19
+    |
+120 |     put_by_its_address(mut h, p)
+    |     ---------------------------- `h` shows the memory behind `p` since here
+121 |     grow(p)
+    |     ------- `grow` may change what `p` points at here
+122 |     Out.println("{h.s[0]}")
+    |                   ^^^
+    = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `h` points into something that has changed
+   --> tests/fail/a_view_that_left_a_function_and_a_change_by_the_address.dream:131:19
+    |
+127 |     let p = addr_of_mut(mut v)
+    |                             - `h` points into `v` since here
+...
+130 |     grow(p)
+    |     ------- `v` is overwritten here
+131 |     Out.println("{h.s[0]}")
+    |                   ^^^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+7 errors; `dream explain E0502` tells more

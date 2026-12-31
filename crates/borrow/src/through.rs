@@ -15,6 +15,11 @@ const MOST_CALLS: usize = 400;
 #[derive(Default)]
 pub struct Through {
     writes: u64,
+    runs: u64,
+    shows: u64,
+    same: u64,
+    raises: u64,
+    fills: Vec<(u32, u64)>,
     hands: Vec<(Callee, u32, u64)>,
     gives: Gives,
 }
@@ -23,6 +28,13 @@ pub struct Through {
 struct Gives {
     places: u64,
     by: Vec<(Callee, u32, u64)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Into {
+    Result,
+    Error,
+    Param(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,7 +230,10 @@ pub fn gives_a_place_of(p: &Program, flows: &Flows<'_>, callee: Callee, param: u
     let mut work = vec![(called(p, callee, &[]), param as u32)];
     while let Some((to, i)) = work.pop() {
         let Some((f, targs)) = to else { continue };
-        if i >= 64 || seen.len() > MOST_CALLS || p.sig(f).intrinsic.is_some() || !seen.insert((f, targs, i)) {
+        if i >= 64 || seen.len() > MOST_CALLS {
+            return true;
+        }
+        if p.sig(f).intrinsic.is_some() || !seen.insert((f, targs, i)) {
             continue;
         }
         let known = flows.written_through.ask(f, || Arc::new(flows.bodies.body(f).map_or_else(Through::default, find)));
@@ -230,6 +245,28 @@ pub fn gives_a_place_of(p: &Program, flows: &Flows<'_>, callee: Callee, param: u
     false
 }
 
+fn same_pointer(b: &Body, e: ExprId) -> Option<LocalId> {
+    match b.exprs[e.some()?].kind {
+        ExprKind::Block { tail, .. } => same_pointer(b, tail),
+        ExprKind::Intrinsic { op: Intrinsic::PtrCast, args, .. } => same_pointer(b, *b.expr_lists[args].first()?),
+        ExprKind::Local(l) if !b.locals[l].mutable => Some(l),
+        _ => None,
+    }
+}
+
+pub fn shows_what_is_behind(p: &Program, flows: &Flows<'_>, callee: Callee, param: usize, into: Into, as_pointer: bool) -> bool {
+    let of = called(p, callee, &[]).filter(|x| param < 64 && p.sig(x.0).intrinsic.is_none());
+    let Some(known) = of.and_then(|(f, _)| flows.bodies.body(f).map(|b| flows.written_through.ask(f, || Arc::new(find(b))))) else { return !as_pointer };
+    let from = match into {
+        Into::Result if as_pointer => known.same,
+        Into::Result => known.shows,
+        Into::Error => known.raises,
+        Into::Param(to) if to < 64 => known.fills.iter().find(|x| x.0 as usize == to).map_or(0, |x| x.1),
+        Into::Param(_) => u64::MAX,
+    };
+    from >> param & 1 != 0
+}
+
 fn is_a_number(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char)
 }
@@ -239,10 +276,30 @@ fn find(b: &Body) -> Through {
     let mut w = Walk { b, of };
     while w.once() {}
     let mut found = Through { gives: places_given(b), ..Through::default() };
+    found.same = same_pointer(b, b.value.0).and_then(|l| b.params.iter().take(64).position(|x| *x == l)).map_or(0, |i| 1 << i);
+    found.shows = if b.value.0.is_some() { w.leads(b.value.0) } else { 0 };
+    found.fills = b.params.iter().enumerate().take(64).filter(|x| matches!(b.locals[*x.1].kind, LocalKind::Param(Mode::Mut))).filter_map(|(i, l)| w.of.get(l).map(|from| (i as u32, from & !(1 << i)))).collect();
+    let mut puts = |place: ExprId, value: u64| {
+        let into = w.leads(place);
+        found.fills.iter_mut().filter(|x| into >> x.0 & 1 != 0).for_each(|x| x.1 |= value & !(1 << x.0));
+    };
     for x in &b.exprs.raw {
         match x.kind {
+            ExprKind::Assign { place, value } => puts(place, w.leads(value)),
+            ExprKind::Intrinsic { op, args, .. } if writes_through(op, x.ty) && b.expr_lists[args].len() > 1 => puts(b.expr_lists[args][0], w.leads(b.expr_lists[args][1])),
+            _ => {}
+        }
+    }
+    for x in &b.exprs.raw {
+        match x.kind {
+            ExprKind::Return(value) if value.is_some() => found.shows |= w.leads(value),
+            ExprKind::Fail { value, .. } | ExprKind::PropagateResult { value, .. } => found.raises |= w.leads(value),
+            ExprKind::Propagate { call, .. } => children(b, call, &mut |x| found.raises |= w.leads(x)),
             ExprKind::Intrinsic { op, args, .. } if writes_through(op, x.ty) => found.writes |= w.leads(b.expr_lists[args][0]),
             ExprKind::Call { callee, args, .. } => {
+                if let Callee::Value(run) = callee {
+                    found.runs |= w.leads(run);
+                }
                 for (i, a) in b.args[args].iter().enumerate() {
                     let from = w.leads(a.value);
                     if from != 0 {
@@ -282,6 +339,7 @@ pub fn writes_behind(p: &Program, flows: &Flows<'_>, callee: Callee, param: usiz
         if known.writes >> i & 1 != 0 {
             return Written::Written;
         }
+        unknown |= known.runs >> i & 1 != 0;
         work.extend(known.hands.iter().filter(|h| h.2 >> i & 1 != 0).map(|(callee, j, _)| (called(p, *callee, targs), *j)));
     }
     if unknown { Written::Unknown } else { Written::Never }
@@ -318,21 +376,23 @@ impl Checker<'_> {
         let called = first - matches!(callee, Callee::Value(_)) as usize;
         for i in called..self.pending.len() {
             let op = self.pending[i];
-            if matches!(op.ty.kind(), TyKind::Closure(..)) {
-                let tokens = &self.s.tokens;
-                let places = self.s.sets.get(op.val.top).iter().filter(|t| tokens.is_address_to_change(**t)).map(|t| tokens.all[*t as usize]);
-                changed.extend(places.filter(|t| matches!(t, Token::Loan { exclusive: true, .. })));
-                continue;
-            }
-            if i < first || op.mode == Mode::Mut || self.props(op.ty) & props::RAW == 0 {
-                continue;
-            }
+            let is_a_closure = matches!(op.ty.kind(), TyKind::Closure(..)) || self.is_callback(op.ty);
             let all = self.union(op.val.top, op.val.deep);
+            let of_raw = self.props(op.ty) & props::RAW != 0;
             let tokens = &self.s.tokens;
-            let places: Vec<(Token, bool)> = self.s.sets.get(all).iter().filter(|t| tokens.is_address(**t)).map(|t| (tokens.all[*t as usize], tokens.is_address_to_change(*t))).collect();
-            if places.is_empty() {
+            let addresses: Vec<u32> = self.s.sets.get(all).iter().copied().filter(|t| tokens.is_address(*t)).collect();
+            if addresses.is_empty() {
                 continue;
             }
+            if i < first || is_a_closure || op.mode == Mode::Mut || !of_raw {
+                let ran: Vec<Token> = addresses.iter().filter(|t| tokens.is_changed_when_run(**t)).map(|t| tokens.all[*t as usize]).collect();
+                let is_pointer = matches!(op.ty.kind(), TyKind::Ptr(_));
+                if !ran.is_empty() && !is_pointer && (i < first || is_a_closure && op.mode == Mode::Read || writes_behind(self.p, self.flows, callee, i - first) != Written::Never) {
+                    changed.extend(ran);
+                }
+                continue;
+            }
+            let places: Vec<(Token, bool)> = addresses.iter().map(|t| (tokens.all[*t as usize], tokens.is_address_to_change(*t))).collect();
             let how = writes_behind(self.p, self.flows, callee, i - first);
             if how == Written::Written {
                 self.check_may_change(all, op.expr);

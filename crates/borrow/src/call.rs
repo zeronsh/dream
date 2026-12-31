@@ -7,6 +7,7 @@ use crate::props::{self, is_scalar};
 use crate::sets::Set;
 use crate::shown::{Lent, aside};
 use crate::state::{Cell, Val};
+use crate::through::Into;
 use crate::token::{Death, Event, NOWHERE, Tie, Token};
 use dream_base::{FxHashMap, List, Span, Symbol, sym};
 use dream_sema::resolve;
@@ -516,6 +517,7 @@ impl<'a> Checker<'a> {
             self.note_jobs(list, first);
         }
         let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
+        out.0 = self.shown_behind(callee, first, out.0, self.ty(e), Into::Result);
         self.fills_by_a_value = before;
         let given = self.places_given_back(callee, first, self.ty(e));
         out.0.top = self.union(out.0.top, given);
@@ -1064,6 +1066,8 @@ impl<'a> Checker<'a> {
             self.access(&pl, Access::Borrow, self.span(op.expr));
             self.siblings = usize::MAX;
         }
+        self.mark_pointers(first, self.span(e));
+        self.given_back_behind(callee, first, self.span(e));
         self.writes_behind_arguments(e, callee, first);
         for i in first..n {
             let op = self.pending[i];
@@ -1764,6 +1768,7 @@ impl<'a> Checker<'a> {
             }
             v = self.tied(v, fails, &site, contract.tells.handles, contract.tells.result);
             v = self.without_what_none_gave(v, fails);
+            v = self.shown_behind(callee, first, v, fails, Into::Error);
             self.note_silent(callee, sig, first, (v, fails), Origin::ERROR);
             err = self.join(err, v);
         }
@@ -1944,6 +1949,7 @@ impl<'a> Checker<'a> {
                 } else {
                     c.gather_all(&sink, op.ty, &site, places)
                 };
+                let v = c.shown_behind(callee, first, v, op.ty, Into::Param(i - first));
                 c.tied(v, op.ty, &site, true, contract.tells.param(i - first))
             };
             let mut v = of(self, sink);
@@ -2638,6 +2644,8 @@ impl<'a> Checker<'a> {
             away.iter().for_each(|l| homes.begins_without(c, *l));
         }
         let mut log = vec![];
+        let mut behind = vec![];
+        let poisoned: Vec<(u32, u32)> = if self.p.is_trusted(self.def) { self.holders.iter().map(|h| (*h, self.s.state.cells[*h as usize].poison)).collect() } else { vec![] };
         let mut written = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;
@@ -2660,6 +2668,7 @@ impl<'a> Checker<'a> {
                 pending: self.pending.len() as u32,
                 log: std::mem::take(&mut log),
                 written: std::mem::take(&mut written),
+                behind: std::mem::take(&mut behind),
                 scratch: self.scratch.len() as u32,
                 ended: vec![],
                 returns: None,
@@ -2748,7 +2757,7 @@ impl<'a> Checker<'a> {
             }
             let r = self.runs.pop().unwrap();
             self.scratch.truncate(r.scratch as usize);
-            (log, written) = (r.log, r.written);
+            (log, written, behind) = (r.log, r.written, r.behind);
             let (made, failed) = (self.without_given(r.value, closure), self.without_given(r.error, closure));
             value = self.join_apart(value, made);
             error = self.join(error, failed);
@@ -2784,6 +2793,12 @@ impl<'a> Checker<'a> {
             let grew = r.returns.is_some_and(|d| self.s.state.widen(d, &mut self.s.sets));
             if !grew || once {
                 break;
+            }
+        }
+        for (h, poison) in poisoned {
+            let cell = self.s.state.cells[h as usize];
+            if cell.poison != poison && self.events[cell.poison as usize].by_pointer {
+                self.s.state.set(h as usize, crate::state::Cell { poison, ..cell });
             }
         }
         self.provides.truncate(provides);
@@ -2876,7 +2891,17 @@ impl<'a> Checker<'a> {
                 captured.top = self.union(captured.top, used);
             }
         }
+        for root in behind {
+            let id = self.s.tokens.id(Token::Behind { root, site: self.span(e) });
+            let id = self.s.tokens.address(id, Tie::ChangedWhenRun);
+            let one = self.s.sets.one(id);
+            captured.top = self.union(captured.top, one);
+        }
         if owned {
+            for (root, path, ..) in log.iter().copied().filter(|x| x.2 && x.3) {
+                let one = self.changed_when_it_runs(root, path, false, self.span(e));
+                captured.top = self.union(captured.top, one);
+            }
             return (self.closure_value(c, captured, produced), error);
         }
         let mut held = captured;
@@ -2892,11 +2917,7 @@ impl<'a> Checker<'a> {
             }
             if by_pointer {
                 if exclusive {
-                    let site = self.span(e);
-                    let within = self.closure_run();
-                    let id = self.s.tokens.id(Token::Loan { root, path, exclusive, site, within });
-                    let id = self.s.tokens.address(id, Tie::AddressToChange);
-                    let one = self.s.sets.one(id);
+                    let one = self.changed_when_it_runs(root, path, true, self.span(e));
                     held.top = self.union(held.top, one);
                 }
                 continue;
@@ -2979,6 +3000,12 @@ impl<'a> Checker<'a> {
         let views = err.views(&mut self.s.sets);
         self.join(v, Val { owned: err.owned, top: views, deep: views, home: err.home, beside: err.beside })
     }
+    fn changed_when_it_runs(&mut self, root: u32, path: Path, exclusive: bool, site: Span) -> Set {
+        let within = self.closure_run();
+        let id = self.s.tokens.id(Token::Loan { root, path, exclusive, site, within });
+        let id = self.s.tokens.address(id, if exclusive { Tie::AddressToChange } else { Tie::ChangedWhenRun });
+        self.s.sets.one(id)
+    }
     fn closure_value(&mut self, c: ClosureId, held: Val, produced: Val) -> Val {
         let (held_home, held_beside) = (held.home, held.beside);
         let mut brought = self.union(self.held_by[c.0 as usize], held_home);
@@ -3046,7 +3073,7 @@ impl<'a> Checker<'a> {
             let memory = hit(c.place).or_else(|| hit(c.val.owned));
             let Some(token) = memory.or_else(|| hit(c.val.top)).or_else(|| hit(c.val.deep)).filter(|_| c.poison == 0 || memory.is_some()) else { continue };
             let poison = self.events.len() as u32;
-            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: memory.is_none(), of_a_part: false });
+            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: memory.is_none(), of_a_part: false, by_pointer: false });
             self.s.state.set(h as usize, Cell { poison, ..c });
         }
     }
@@ -3072,6 +3099,7 @@ impl<'a> Checker<'a> {
     }
     pub fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
         match self.s.tokens.all[t as usize] {
+            Token::Behind { .. } => true,
             Token::Caller { alloc } => in_closure || self.allows_service_memory(mask, alloc),
             Token::Region { handler } => in_closure && (!self.born_in_run(handler.0) || !self.runs.is_empty() && self.allows_given(handler, mask, self.runs.len() - 1)),
             Token::Param { local, slot } => {
@@ -3352,7 +3380,7 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => self.born_since(handler.0, r + 1),
             Token::Loan { root, within, .. } if self.is_body_local(root) => self.ends_since(root, within, r + 1),
             Token::Loan { root, .. } => self.temp_since(root, r + 1),
-            Token::Caller { .. } => false,
+            Token::Caller { .. } | Token::Behind { .. } => false,
         }
     }
     fn was_handed(&self, t: u32, own: usize, mask: Sources, r: usize) -> bool {
@@ -3415,6 +3443,7 @@ impl<'a> Checker<'a> {
             },
             Token::Region { handler } => !self.born_since(handler.0, r) && mask & PRODUCED != 0 || self.allows_given(handler, mask, r),
             Token::Caller { .. } => mask & PRODUCED != 0,
+            Token::Behind { .. } => true,
             Token::Loan { root, within, .. } => mask & PRODUCED != 0 && if self.is_body_local(root) { !self.ends_since(root, within, r) } else { !self.temp_since(root, r) },
         }
     }
@@ -3471,6 +3500,8 @@ impl<'a> Checker<'a> {
         if self.stored_through.0 == e {
             self.stored_through.1 = self.pending.get(base).copied();
         }
+        let shows_nothing = self.pending.get(base).is_none_or(|o| o.val.is_none());
+        self.mark_pointers(base, self.span(e));
         let first = self.pending.get(base).map_or(Val::NONE, |o| o.val);
         let second = self.pending.get(base + 1).map_or(Val::NONE, |o| o.val);
         let all = self.collect(base);
@@ -3500,7 +3531,10 @@ impl<'a> Checker<'a> {
         }
         let v = match op {
             TableBehind => Val::NONE,
-            SliceFromRaw | MutSliceFromRaw | PtrPeek | PtrLoad if self.reach && first.is_none() && !flow::is_an_address(self.p, t) && self.props(t) & props::V0 != 0 => Val { top: self.places_known_here(), ..Val::NONE },
+            SliceFromRaw | MutSliceFromRaw | PtrPeek | PtrLoad if self.reach && shows_nothing && !flow::is_an_address(self.p, t) && self.props(t) & props::V0 != 0 => {
+                let (known, behind) = (self.places_known_here(), self.lent_through(first.top, false));
+                Val { top: self.union(known, behind), ..Val::NONE }
+            },
             PtrLoad | PtrPeek if lends => {
                 let shown = self.lent_through(first.top, matches!(t.kind(), TyKind::MutRef(_)));
                 Val { owned: first.owned, top: self.union(first.deep, shown), deep: first.deep, home: Set::EMPTY, beside: first.beside }
@@ -3565,8 +3599,10 @@ impl<'a> Checker<'a> {
         let before = std::mem::replace(&mut self.ran_through, own);
         self.s.tokens.only_views = true;
         for t in places {
-            if let Token::Loan { root, path, .. } = *t {
-                self.disturb(root, path, how, span);
+            match *t {
+                Token::Loan { root, path, .. } => self.disturb(root, path, how, span),
+                Token::Behind { root, .. } if how != Access::Read => self.changed_behind(root, Death::Written, span),
+                _ => {}
             }
         }
         self.s.tokens.only_views = false;
@@ -3575,12 +3611,20 @@ impl<'a> Checker<'a> {
     fn lent_through(&mut self, pointer: Set, exclusive: bool) -> Set {
         let shown = self.s.sets.filter(pointer, |t| self.s.tokens.is_address(t));
         self.each_token(shown, |c, t| {
-            let Token::Loan { root, path, exclusive: was, site, within } = c.s.tokens.all[t as usize] else { return t };
+            let (root, path, was, site, within) = match c.s.tokens.all[t as usize] {
+                Token::Loan { root, path, exclusive, site, within } => (root, path, exclusive, site, within),
+                behind @ Token::Behind { .. } => {
+                    let id = c.s.tokens.id(behind);
+                    return if exclusive { c.s.tokens.through(id) } else { id };
+                }
+                _ => return t,
+            };
             let id = c.s.tokens.id(Token::Loan { root, path, exclusive: was || exclusive, site, within });
             if exclusive { c.s.tokens.through(id) } else { id }
         })
     }
     fn past_an_element(&mut self, pointer: Set) -> Set {
+        let pointer = self.s.sets.filter(pointer, |t| !matches!(self.s.tokens.all[t as usize], Token::Behind { .. }));
         self.each_token(pointer, |c, t| {
             let Token::Loan { root, path, exclusive, site, within } = c.s.tokens.all[t as usize] else { return t };
             if !c.s.tokens.is_address(t) {

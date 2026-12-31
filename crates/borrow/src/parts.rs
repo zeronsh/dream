@@ -125,7 +125,7 @@ impl Checker<'_> {
             && tokens.into_iter().flat_map(|s| self.s.sets.get(s)).all(|t| match self.s.tokens.all[*t as usize] {
                 Token::Loan { root, .. } => self.is_body_local(root),
                 Token::Param { local, .. } => !self.is_handler_self(local),
-                Token::Region { .. } | Token::Caller { .. } => true,
+                Token::Region { .. } | Token::Caller { .. } | Token::Behind { .. } => true,
             })
     }
     pub fn parts_change(&mut self, root: u32, path: Path, death: Death) {

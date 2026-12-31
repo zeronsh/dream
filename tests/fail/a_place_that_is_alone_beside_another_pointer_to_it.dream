@@ -1,0 +1,17 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+fn two(p: ptr<Vec<i64>>, q: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1) && ready(q, 1)
+{
+    let s = q.peek()[..]
+    let before = s[0]
+    p.place().reserve(1000)
+    Out.println("{before} {s[0]} {s[1]}")
+}
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var v: Vec<i64> = [1, 2]
+    two(addr_of_mut(mut v), addr_of_mut(mut v))
+}

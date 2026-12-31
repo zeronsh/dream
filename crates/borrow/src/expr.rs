@@ -1170,6 +1170,9 @@ impl<'a> Checker<'a> {
             for l in self.places_that_end_with(r) {
                 self.end_local(l, results, span);
             }
+            if !self.behind.is_empty() {
+                self.forget_behind(r);
+            }
         }
     }
     fn places_that_end_with(&self, r: u32) -> Vec<u32> {

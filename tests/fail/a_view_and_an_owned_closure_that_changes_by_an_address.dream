@@ -1,0 +1,85 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+
+struct Holds { f: move fn(), n: i64 }
+
+fn runs(h: Holds) { (h.f)() }
+
+fn calls(f: move fn()) { f() }
+
+fn by_its_name() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f = move || at.store([5, 6])
+    let shown = list[..]
+    f()
+    Out.println("{shown[0]}")
+}
+
+fn in_a_field() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let h = Holds { f: move || at.store([5, 6]), n: 1 }
+    let shown = list[..]
+    (h.f)()
+    Out.println("{shown[0]}")
+}
+
+fn in_a_function() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let h = Holds { f: move || at.store([5, 6]), n: 1 }
+    let shown = list[..]
+    runs(h)
+    Out.println("{shown[0]}")
+}
+
+fn in_a_list() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let all: Vec<move fn()> = [move || at.store([5, 6])]
+    let shown = list[..]
+    (all[0])()
+    Out.println("{shown[0]}")
+}
+
+fn one_after_another() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let all: Vec<move fn()> = [move || at.store([5, 6])]
+    let shown = list[..]
+    for f in all { f() }
+    Out.println("{shown[0]}")
+}
+
+fn in_an_option() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let o: Option<move fn()> = Some(move || at.store([5, 6]))
+    let shown = list[..]
+    if o is Some(f) { f() }
+    Out.println("{shown[0]}")
+}
+
+fn handed_on() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f: move fn() = move || at.store([5, 6])
+    let shown = list[..]
+    calls(f)
+    Out.println("{shown[0]}")
+}
+
+fn in_another_closure() needs Alloc, Out {
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let f = move || at.store([5, 6])
+    let g = move || f()
+    let shown = list[..]
+    g()
+    Out.println("{shown[0]}")
+}
+
+fn main() {}

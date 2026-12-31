@@ -1,4 +1,5 @@
 use crate::apart::Touched;
+use crate::behind::Behind;
 use crate::beside::Given;
 use crate::call::{Entered, Keepers};
 use crate::flow::{self, Flow, Flows, Sources};
@@ -113,6 +114,7 @@ pub struct Run {
     pub pending: u32,
     pub log: Vec<(u32, Path, bool, bool)>,
     pub written: Vec<u32>,
+    pub behind: Vec<u32>,
     pub scratch: u32,
     pub ended: Vec<u32>,
     pub returns: Option<Delta>,
@@ -210,6 +212,8 @@ pub struct Checker<'a> {
     pub roots_born: FxHashMap<u32, u32>,
     pub boxes_that_end: Vec<ExprId>,
     pub items: FxHashMap<ExprId, u32>,
+    pub behind: Vec<Behind>,
+    pub pointer_lets: std::cell::OnceCell<FxHashMap<LocalId, ExprId>>,
     pub params: Vec<u8>,
     pub mutated: BitSet,
     pub sliced: BitSet,
@@ -339,7 +343,7 @@ impl<'a> Checker<'a> {
             stated: vec![],
             stored_through: (ExprId::NONE, None),
             addressed: ExprId::NONE,
-            events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false, of_a_part: false }],
+            events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false, of_a_part: false, by_pointer: false }],
             pending: vec![],
             floor: 0,
             siblings: usize::MAX,
@@ -378,6 +382,8 @@ impl<'a> Checker<'a> {
             roots_born: FxHashMap::default(),
             boxes_that_end: vec![],
             items: FxHashMap::default(),
+            behind: vec![],
+            pointer_lets: std::cell::OnceCell::new(),
             params: vec![NOT_A_PARAM; n],
             mutated: BitSet::new(n),
             sliced: BitSet::new(n),
@@ -621,7 +627,7 @@ impl<'a> Checker<'a> {
         if exclusive && pl.lasting && self.reach {
             self.report_lasting_lent(self.place_text(pl), self.span(pl.expr));
         }
-        let mut s = pl.lent;
+        let mut s = self.lent_as_a_part(pl);
         if pl.root != NOWHERE && (pl.reach != Reach::Shared || exclusive) {
             let t = self.token(self.loan(pl, exclusive));
             s = self.union(s, t);
@@ -656,7 +662,7 @@ impl<'a> Checker<'a> {
         self.s.sets.filter(shown, |t| match tokens.all[t as usize] {
             Token::Param { slot, .. } => slot as usize == flow::OWNED,
             Token::Region { .. } | Token::Caller { .. } => true,
-            Token::Loan { .. } => false,
+            Token::Loan { .. } | Token::Behind { .. } => false,
         })
     }
     fn who_may_own(&mut self, views: Set) -> Set {
@@ -863,7 +869,7 @@ impl<'a> Checker<'a> {
             let event = &mut made[in_content as usize];
             if *event == 0 {
                 *event = events.len() as u32;
-                events.push(Event { death, span, token, callee, in_content, of_a_part });
+                events.push(Event { death, span, token, callee, in_content, of_a_part, by_pointer });
             }
             *event
         };

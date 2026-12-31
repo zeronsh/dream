@@ -1,0 +1,75 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+
+fn taken_anew(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[..]
+    let n = s[0]
+    p.place().reserve(1000)
+    let t = p.peek()[..]
+    Out.println("{n} {t[0]}")
+}
+
+fn on_a_way_that_ends(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[..]
+    if s.len() == 3 {
+    p.place().reserve(1000)
+    return
+    }
+    Out.println("{s[0]}")
+}
+
+fn twice(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    p.place().push(1)
+    p.place().push(p.peek()[0])
+    Out.println("{p.peek().len()}")
+}
+
+fn of_a_copy(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek().clone()
+    p.place().reserve(1000)
+    Out.println("{s[0]}")
+}
+
+fn read_before(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[0]
+    p.place().reserve(1000)
+    Out.println("{s} {p.peek()[1]}")
+}
+
+fn two(p: ptr<Vec<i64>>, q: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1) && ready(q, 1)
+{
+    let s = q.peek()[..]
+    p.place().reserve(1000)
+    Out.println("{s[0]} {s[1]}")
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var v_taken: Vec<i64> = [1, 2]
+    taken_anew(addr_of_mut(mut v_taken))
+    var v_on_a: Vec<i64> = [1, 2]
+    on_a_way_that_ends(addr_of_mut(mut v_on_a))
+    var v_twice: Vec<i64> = [1, 2]
+    twice(addr_of_mut(mut v_twice))
+    var v_of_a: Vec<i64> = [1, 2]
+    of_a_copy(addr_of_mut(mut v_of_a))
+    var v_read: Vec<i64> = [1, 2]
+    read_before(addr_of_mut(mut v_read))
+    var v: Vec<i64> = [1, 2]
+    var u: Vec<i64> = [3, 4]
+    two(addr_of_mut(mut v), addr_of_mut(mut u))
+}

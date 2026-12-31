@@ -1,0 +1,82 @@
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:25:19
+   |
+23 |     let s = p.peek()[..]
+   |             -------- `s` shows the memory behind `p` since here
+24 |     q.place().reserve(1000)
+   |     --------- what `p` points at is written here
+25 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:34:19
+   |
+32 |     s = p.peek()[..]
+   |         -------- `s` shows the memory behind `p` since here
+33 |     p.place().reserve(1000)
+   |     --------- what `p` points at is written here
+34 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:44:19
+   |
+40 |     let s = p.peek()[..]
+   |             -------- `s` shows the memory behind `p` since here
+41 |     if s.len() == 2 {
+42 |     p.place().reserve(1000)
+   |     --------- what `p` points at is written here
+43 |     }
+44 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:52:19
+   |
+50 |     let s = p.peek()[..]
+   |             -------- `s` shows the memory behind `p` since here
+51 |     grow(p)
+   |     ------- `grow` may change what `p` points at here
+52 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:60:19
+   |
+58 |     let s = all(p)
+   |             ------ `s` shows the memory behind `p` since here
+59 |     p.place().reserve(1000)
+   |     --------- what `p` points at is written here
+60 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:71:19
+   |
+67 |     let s = p.peek()[..]
+   |             -------- `s` shows the memory behind `p` since here
+68 |     {
+69 |     p.place().reserve(1000)
+   |     --------- what `p` points at is written here
+70 |     }
+71 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_view_and_a_change_through_the_same_pointer.dream:80:19
+   |
+78 |     let s = p.peek()[..]
+   |             -------- `s` shows the memory behind `p` since here
+79 |     p.change(|mut all| all = [7, 8])
+   |     -------------------------------- `change` may change what `p` points at here
+80 |     Out.println("{s[0]}")
+   |                   ^
+   = write after the last use of the view, or read what is needed before: a view shows what stays as it is
+
+7 errors; `dream explain E0502` tells more

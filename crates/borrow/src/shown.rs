@@ -545,7 +545,7 @@ impl Checker<'_> {
         let is_given = |t: &u32| match self.s.tokens.all[*t as usize] {
             Token::Param { local, slot } => self.param_index(local).is_some() && (matches!(slot as usize, TOP | DEEP) || self.is_a_place_of_the_caller(local.0)),
             Token::Loan { root, .. } => self.is_a_place_of_the_caller(root),
-            Token::Caller { .. } => true,
+            Token::Caller { .. } | Token::Behind { .. } => true,
             Token::Region { .. } => false,
         };
         let is_all_given = lent.into_iter().all(|s| self.s.sets.get(s).iter().all(is_given));

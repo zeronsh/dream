@@ -39,7 +39,7 @@ error[E0502]: `all` points into memory that was given back
 56 |     let more = Alloc.grow(at, 8, 16, 1)
    |                ------------------------ what `at` points at is given back here
 57 |     all[0] = 1
-   |     ^^^
+   |     ^^^^^^^^^^
    = give it back after the last use of the view, or read what is needed before
 
 error[E0502]: `shown` points into something that has changed

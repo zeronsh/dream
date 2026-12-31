@@ -1,0 +1,113 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+
+struct Held { s: [i64], n: i64 }
+struct Bad { s: [i64] }
+struct Desk { sheets: Vec<ptr<Vec<i64>>> }
+
+fn all(p: ptr<Vec<i64>>) -> [i64]
+    requires ready(p, 1)
+{
+    p.peek()[..]
+}
+
+fn raises(p: ptr<Vec<i64>>) -> i64 fails Bad
+    requires ready(p, 1)
+{
+    if p.peek().len() == 2 { fail Bad { s: p.peek()[..] } }
+    1
+}
+
+fn put(mut out: Held, p: ptr<Vec<i64>>)
+    requires ready(p, 1)
+{
+    out.s = p.peek()[..]
+}
+
+fn count(mut out: Held, p: ptr<Vec<i64>>)
+    requires ready(p, 1)
+{
+    out.n = p.peek().len() as i64
+}
+
+fn put_other(mut out: Held from s, p: ptr<Vec<i64>>, s: [i64])
+    requires ready(p, 1)
+{
+    if p.peek().len() == 2 { out.s = s }
+}
+
+fn name(p: ptr<Vec<i64>>) -> str
+    requires ready(p, 1)
+{
+    if p.peek().len() == 2 { "two" } else { "more" }
+}
+
+fn copy(p: ptr<Vec<i64>>) -> Vec<i64> needs Alloc
+    requires ready(p, 1)
+{
+    p.peek().clone()
+}
+
+fn grow(p: ptr<Vec<i64>>) needs Alloc
+    requires ready(p, 1) && alone(p, 1)
+{
+    p.place().push(3)
+    p.place().reserve(1000)
+}
+
+fn first_then_grow(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    var s = all(p)
+    Out.print("{s[0]} ")
+    grow(p)
+    s = all(p)
+    Out.println("{s.len()}")
+}
+
+fn asked_then_grown(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let of = name(p)
+    let own = copy(p)
+    let beside = [8, 9]
+    var h = Held { s: [7][..], n: 0 }
+    count(mut h, p)
+    put_other(mut h, p, beside[..])
+    grow(p)
+    Out.println("{of} {own.len()} {h.s[0]} {h.n} {p.peek().len()}")
+}
+
+fn errors(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    match try raises(p) {
+        Ok(n) => Out.println("{n}")
+        Err(e) => {
+            Out.print("{e.s[0]} ")
+            grow(p)
+        }
+    }
+    Out.println("{p.peek().len()}")
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var (a, b, c, d): (Vec<i64>, Vec<i64>, Vec<i64>, Vec<i64>) = ([1, 2], [1, 2], [1, 2], [1, 2])
+    first_then_grow(addr_of_mut(mut a))
+    asked_then_grown(addr_of_mut(mut b))
+    errors(addr_of_mut(mut c))
+    let at = addr_of_mut(mut d)
+    let of = name(at)
+    let own = copy(at)
+    var h = Held { s: [7][..], n: 0 }
+    put(mut h, at)
+    Out.print("{h.s[1]} ")
+    count(mut h, at)
+    grow(at)
+    var desk = Desk { sheets: [] }
+    desk.sheets.push(at)
+    Out.println("{of} {own.len()} {desk.sheets.len()} {d.len()}")
+}

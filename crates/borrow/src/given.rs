@@ -210,6 +210,7 @@ impl<'a> Checker<'a> {
             (Token::Region { handler }, Holder::CallersOfCallback(i)) => self.alloc_given_beside(self.provides[i].1) == Some(handler),
             (_, Holder::CallersOfCallback(_)) => false,
             (Token::Loan { root, exclusive, .. }, Holder::Here(i)) => !exclusive && self.is_body_local(root) && born(root) < born(self.provides[i].1.0),
+            (Token::Behind { .. }, _) => true,
             (Token::Loan { .. }, _) => false,
             (Token::Region { handler }, Holder::Here(i)) => self.provides[..i].iter().any(|x| x.1 == handler),
             (Token::Region { .. }, _) => false,

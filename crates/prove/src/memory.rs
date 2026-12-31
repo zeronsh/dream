@@ -356,6 +356,27 @@ fn bound_in(b: &Body, p: PatId, out: &mut Vec<LocalId>) {
         }
     }
 }
+struct Told {
+    pointer: (LocalId, Vec<u32>),
+    at: ExprId,
+    count: ExprId,
+    of: Ty,
+    is_alone: bool,
+}
+
+fn pointer_of(b: &Body, e: ExprId) -> Option<(LocalId, Vec<u32>)> {
+    match b.exprs[e].kind {
+        ExprKind::Local(l) => b.params.contains(&l).then(|| (l, vec![])),
+        ExprKind::Intrinsic { op: Intrinsic::PtrAdd | Intrinsic::PtrCast, args, .. } => pointer_of(b, *b.expr_lists[args].first()?),
+        ExprKind::Coerce(_, x) => pointer_of(b, x),
+        ExprKind::Field(x, i) => {
+            let (l, mut fields) = pointer_of(b, x)?;
+            fields.push(i);
+            Some((l, fields))
+        }
+        _ => None,
+    }
+}
 fn root_of(b: &Body, mut e: ExprId) -> Option<LocalId> {
     loop {
         match b.exprs[e].kind {
@@ -2383,6 +2404,14 @@ impl<'p> Ops<'p> {
         }
         base
     }
+    fn lies_beside(&mut self, (p, of, count): (T, Ty, T), (q, t, n): (T, Ty, T)) -> T {
+        if self.distinct(p, q) || self.is_beside_the_place((p, of, count), (q, t, n)) {
+            return Arena::TRUE;
+        }
+        let ((x, xe), (y, ye), zero) = (self.lies_between(of, p, count), self.lies_between(t, q, n), self.ar.int(0));
+        let either = [self.ar.le(xe, y), self.ar.le(ye, x), self.ar.le(count, zero), self.ar.le(n, zero)];
+        self.ar.or(&either)
+    }
     fn beside_the_others(&mut self, of: Ty, p: T, count: T, kind: Kind) -> T {
         let mut all = vec![];
         for (t, q, n, other) in self.memory.ranges.clone() {
@@ -3972,6 +4001,8 @@ impl<'p> Exec<'_, 'p> {
         self.o.memory.counted.unbounded = false;
         self.o.memory.handing = handing;
         let then = std::mem::replace(&mut self.o.memory.now, now);
+        let beside = if by == Asker::Contract { self.alone_beside(s, vals) } else { vec![] };
+        self.o.memory.now = now;
         let none = Names::default();
         let caller = Words { p: self.o.sh.p, b: self.fr.body, names: &none };
         let names: Names = s.body.params.iter().zip(args.get(s.skip..).unwrap_or_default()).map(|(l, a)| (*l, caller.expr(*a))).collect();
@@ -3993,6 +4024,8 @@ impl<'p> Exec<'_, 'p> {
                 }
                 _ => goal,
             };
+            let others: Vec<T> = beside.iter().filter(|x| x.0 == *c).map(|x| x.1).collect();
+            let goal = if others.is_empty() { goal } else { self.o.ar.and(&[&[goal][..], &others].concat()) };
             self.ask(goal, by, at, what);
             if self.o.sh.is_agreement(s.body, *c) {
                 let b = self.fr.body;
@@ -4012,6 +4045,49 @@ impl<'p> Exec<'_, 'p> {
         if by == Asker::Contract && then != now {
             self.set_memory(then);
         }
+    }
+    fn alone_beside(&mut self, s: &Source<'p>, vals: &[T]) -> Vec<(ExprId, T)> {
+        let b = s.body;
+        let mut alone = vec![];
+        for c in b.raw_requires.iter() {
+            let mut all = vec![];
+            self.all_told(b, *c, false, &mut all);
+            alone.extend(all.into_iter().filter(|x| x.is_alone).map(|x| (*c, x)));
+        }
+        if alone.is_empty() {
+            return vec![];
+        }
+        let mut told = vec![];
+        b.raw_requires.iter().for_each(|c| self.all_told(b, *c, true, &mut told));
+        let mut out = vec![];
+        for (c, one) in alone {
+            for other in told.iter().filter(|x| x.pointer != one.pointer) {
+                let terms = self.stated(s, vals, None, &[one.at, one.count, other.at, other.count]);
+                let of = [one.of, other.of].map(|t| t.subst(s.targs));
+                let goal = self.o.lies_beside((terms[0], of[0], terms[1]), (terms[2], of[1], terms[3]));
+                if goal != Arena::TRUE {
+                    out.push((c, goal));
+                }
+            }
+        }
+        out
+    }
+    fn all_told(&self, b: &Body, c: ExprId, either: bool, out: &mut Vec<Told>) {
+        match b.exprs[c].kind {
+            ExprKind::Logic(op, x, y) if either || op == LogicOp::And => {
+                self.all_told(b, x, either, out);
+                self.all_told(b, y, either, out);
+            }
+            _ => out.extend(self.told_of(b, c)),
+        }
+    }
+    fn told_of(&self, b: &Body, c: ExprId) -> Option<Told> {
+        let ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } = b.exprs[c].kind else { return None };
+        let args = &b.args[args];
+        let speaks = self.o.sh.p.states_of_memory(def) && matches!(self.o.sh.p.defs[def].name.as_str(), "alone" | "ready" | "lasting" | "standing" | "inside" | "lent" | "room" | "owned" | "mine");
+        let (at, count) = (args.first()?.value, args.get(1)?.value);
+        speaks.then_some(())?;
+        Some(Told { pointer: pointer_of(b, at)?, at, count, of: *targs.first()?, is_alone: self.says_alone(b, c) })
     }
     fn says_alone(&self, b: &Body, c: ExprId) -> bool {
         matches!(b.exprs[c].kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if self.o.sh.p.states_of_memory(def) && self.o.sh.p.defs[def].name.as_str() == "alone")

@@ -1,0 +1,83 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+
+fn grow(p: ptr<Vec<i64>>) needs Alloc
+    requires ready(p, 1) && alone(p, 1)
+{
+    p.place().reserve(1000)
+}
+
+fn all(p: ptr<Vec<i64>>) -> [i64]
+    requires ready(p, 1)
+{
+    p.peek()[..]
+}
+
+fn by_another_name(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let q = p
+    let s = p.peek()[..]
+    q.place().reserve(1000)
+    Out.println("{s[0]}")
+}
+
+fn kept_in_a_variable(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    var s: [i64] = []
+    s = p.peek()[..]
+    p.place().reserve(1000)
+    Out.println("{s[0]}")
+}
+
+fn on_one_way(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[..]
+    if s.len() == 2 {
+    p.place().reserve(1000)
+    }
+    Out.println("{s[0]}")
+}
+
+fn in_a_function(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[..]
+    grow(p)
+    Out.println("{s[0]}")
+}
+
+fn shown_by_a_function(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = all(p)
+    p.place().reserve(1000)
+    Out.println("{s[0]}")
+}
+
+fn in_a_block(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    if p.peek().len() == 2 {
+    let s = p.peek()[..]
+    {
+    p.place().reserve(1000)
+    }
+    Out.println("{s[0]}")
+    }
+}
+
+fn by_a_closure(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    let s = p.peek()[..]
+    p.change(|mut all| all = [7, 8])
+    Out.println("{s[0]}")
+}
+
+fn main() {}
