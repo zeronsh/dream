@@ -1,0 +1,27 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, foreign_entry, int_to_ptr, on_arm, on_riscv, switch_stack}
+
+struct Side { away: usize, into: usize }
+
+foreign fn landing(side: view Side) {
+    var left = 0usize
+    switch_stack(addr_of_mut(mut left), side.away, 0)
+}
+
+@noinline
+fn save(into: usize) {
+    var side = Side { away: 0, into }
+    let at = addr_of_mut(mut side)
+    let frame = (at.address() -% 16384) & ~15usize
+    let slot: ptr<u64> = int_to_ptr(frame + if on_arm() || on_riscv() { 8 } else { 0 })
+    slot.store(foreign_entry(landing).address() as u64)
+    switch_stack(addr_of_mut(mut side.away), frame, at.address())
+}
+
+fn main(args: [str])
+    needs Out
+{
+    save(args.len)
+    Out.println("back")
+}

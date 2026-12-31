@@ -885,6 +885,23 @@ fn a_library_is_made_for_every_system_that_has_them() {
 }
 
 #[test]
+fn an_address_of_c_that_becomes_a_number_is_no_mistake_of_the_compiler_on_any_system() {
+    const SYSTEMS: [&str; 7] = ["x86_64-linux", "aarch64-linux", "riscv64-linux", "aarch64-macos", "x86_64-windows", "x86_64-freebsd", "wasm32-wasi"];
+    const PROGRAMS: [&str; 2] = ["addresses_of_c_as_numbers", "a_stack_that_begins_in_a_function_for_c"];
+    const MODES: [&str; 3] = ["--debug", "-O", "--small"];
+    par_map(SYSTEMS.len() * PROGRAMS.len() * MODES.len() * 2, 1, |i| {
+        let (strict, i) = (["", "1"][i % 2], i / 2);
+        let (mode, i) = (MODES[i % MODES.len()], i / MODES.len());
+        let (program, system) = (PROGRAMS[i % PROGRAMS.len()], SYSTEMS[i / PROGRAMS.len()]);
+        let dir = folder(&format!("numbers-{program}-{system}{mode}{strict}"), &repository().join("tests/foreign"));
+        let args = ["build", mode, "--no-cache", "--accept-assume", "--target", system, "-o", "made"];
+        let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(format!("{program}.dream")).current_dir(&dir).env("DREAM_VERIFY", strict).output().unwrap();
+        let said = String::from_utf8_lossy(&made.stderr);
+        assert!(made.status.success() && !said.contains("made a mistake"), "{program} {system} {mode} {strict}: {said}");
+    });
+}
+
+#[test]
 fn small_arguments_that_share_a_word_of_the_stack_pass_the_check_of_the_finished_code() {
     const KINDS: [&str; 8] = ["u8, u8", "i16, u8", "i32, i32", "u32, i8, u16", "bool, u8, i8, i16", "u8, u64, u8, u8", "f32, i32, u8", "i8, f32, bool, i32, u16"];
     let functions = KINDS.iter().enumerate().map(|(k, kinds)| {

@@ -1,0 +1,58 @@
+@trusted
+
+use std.c.{Foreign, Function, Outside}
+use std.intrinsics.{
+    addr_of, addr_of_mut, fn_addr, foreign_entry, int_to_ptr, loose_cast, main_addr, slice_ptr,
+    thread_ptr
+}
+
+foreign fn doubled(x: i64) -> i64 {
+    x * 2
+}
+
+fn tripled(x: i64) -> i64 { x * 3 }
+
+struct Pair { first: usize, second: usize }
+
+@noinline
+fn keep(at: ptr<u64>, n: u64) { at.store(n) }
+
+@noinline
+fn is_known(n: usize) -> bool { n != 0 }
+
+@noinline
+fn round<T>(p: ptr<T>) -> bool {
+    var word = 0u64
+    let n = p.address()
+    keep(addr_of_mut(mut word), p.address() as u64)
+    let back: ptr<T> = int_to_ptr(word as usize)
+    let below = (p.address() -% 16384) & ~15usize
+    let slot: ptr<T> = int_to_ptr(below +% 16384 +% (n & 15))
+    is_known(n) && back.address() == n && slot == p && (n as u64) as usize == p.cast<u8>().address()
+}
+
+@noinline
+fn called(f: Function<(i64,), i64>, x: i64) -> i64 {
+    provide Foreign = Outside {}
+    f.call((x,))
+}
+
+fn main()
+    needs Out
+{
+    let entry = foreign_entry(doubled)
+    let again: ptr<u8> = int_to_ptr(foreign_entry(doubled).address())
+    let by_address: Function<(i64,), i64> = Function.at(entry)
+    let answer = called(by_address, 21)
+    Out.println("entry {round(entry)} {entry == again} {answer}")
+    var word = 0u64
+    addr_of_mut(mut word).store(foreign_entry(doubled).address() as u64)
+    Out.println("word {word as usize == entry.address()} {word -% foreign_entry(doubled).address() as u64}")
+    var pair = Pair { first: 1, second: 2 }
+    let at = addr_of_mut(mut pair)
+    Out.println("place {round(at)} {addr_of(at.place().second).address() - at.address()} {round(addr_of(at.place().second))}")
+    let list = [1u32, 2, 3]
+    Out.println("list {round(slice_ptr(list))} {round(loose_cast<u32, u8>(slice_ptr(list)))}")
+    Out.println("own {round(thread_ptr())}")
+    Out.println("code {is_known(fn_addr(tripled))} {is_known(main_addr())} {fn_addr(tripled) as u64 -% fn_addr(tripled) as u64}")
+}

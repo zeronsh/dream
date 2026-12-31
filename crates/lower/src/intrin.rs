@@ -335,7 +335,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ForeignPlace => return self.place_of_c(args, l),
             I::OwnPlace | I::OwnPlaceOfThread => return self.own_place(args, l),
             I::OwnPlacesOfThreads => return self.own_places_of_threads(),
-            I::ForeignEntry => return self.entry_of_c(args[0]),
+            I::ForeignEntry => return self.entry_of_c(args[0], l),
             I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
             I::HostCall => return self.call_host(args, l),
             I::Privileged => return self.privileged(args, l),

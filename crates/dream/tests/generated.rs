@@ -371,6 +371,12 @@ fn a_place_behind_a_pointer_is_lent_where_it_lies() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_address_is_the_same_as_a_number_and_back() {
+    part_of_a_table("addresses_as_numbers", 43);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_alloc_takes_over_only_memory_that_it_made() {
     part_of_a_table("taken_over", 1500);
 }

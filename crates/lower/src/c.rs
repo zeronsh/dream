@@ -430,7 +430,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         is_bare
     }
-    pub fn entry_of_c(&mut self, f: ExprId) -> Place {
+    pub fn entry_of_c(&mut self, f: ExprId, l: Lay) -> Place {
         if self.has_no_c() {
             return Place::Val(Vals::dead(1));
         }
@@ -438,12 +438,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("the address of this function");
             return Place::Val(Vals::dead(1));
         };
-        if let Some((symbol, _)) = self.cx.p.sig(def).place.as_deref().copied() {
+        let at = if let Some((symbol, _)) = self.cx.p.sig(def).place.as_deref().copied() {
             let Place::Val(at) = self.place_of_import(symbol) else { return Place::Val(Vals::dead(1)) };
-            return Place::Val(Vals::of(&[self.b.number_of(at[0])]));
-        }
-        let args = self.mono_list(args);
-        self.address_of_c(InstKey { def, part: Part::Called, args })
+            at[0]
+        } else {
+            let args = self.mono_list(args);
+            let (f, _) = self.cx.inst(InstKey { def, part: Part::Called, args });
+            self.b.ins(Inst::FuncAddr(f))
+        };
+        let is_pointer = matches!(l.ty.kind(), TyKind::Ptr(_));
+        Place::Val(Vals::of(&[if is_pointer { at } else { self.b.number_of(at) }]))
     }
     pub fn entry_of_closure(&mut self, f: ExprId, user: ExprId) -> Place {
         if self.has_no_c() {
@@ -478,11 +482,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (f, _) = self.cx.inst(key);
         Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]))
-    }
-    fn address_of_c(&mut self, key: InstKey) -> Place {
-        let (f, _) = self.cx.inst(key);
-        let p = self.b.ins(Inst::FuncAddr(f));
-        Place::Val(Vals::of(&[self.b.number_of(p)]))
     }
 
     pub fn called_from_c(&mut self, key: InstKey) {
