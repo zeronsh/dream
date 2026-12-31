@@ -127,7 +127,8 @@ def program(case):
         body = STACK.replace("WAY", WAYS[way].replace("N", NUMBERS[number].replace("AT", at)))
     else:
         before, at, _ = SOURCES[source]
-        n = re.sub(r"\bN\b", lambda _: NUMBERS[number], WAYS[way])
+        taken = NUMBERS[number].replace("u16", "i8") if source == "a text" else NUMBERS[number]
+        n = re.sub(r"\bN\b", lambda _: taken, WAYS[way])
         body = f"let number = {n}; {USES[use]}".replace("AT", at).replace("; ", "\n    ")
     return f"{HEAD}\n@noinline\nfn run(seed: usize) needs Out {{\n    {before.replace('; ', chr(10) + '    ')}\n    {body}\n}}\n\nfn main(args: [str]) needs Out {{\n    run(args.len - args.len)\n}}\n"
 
