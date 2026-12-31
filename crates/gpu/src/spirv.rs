@@ -246,7 +246,7 @@ pub struct Vulkan {
 }
 impl Default for Vulkan {
     fn default() -> Vulkan {
-        Vulkan { given_is_pushed: true, given_offset: 0, near: crate::text::NEAR, smooth: crate::text::SMOOTH, exact: false, keeps_nan: false }
+        Vulkan { given_is_pushed: true, given_offset: 0, near: crate::text::NEAR, smooth: crate::text::SMOOTH, exact: true, keeps_nan: false }
     }
 }
 
