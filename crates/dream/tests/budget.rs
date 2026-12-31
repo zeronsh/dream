@@ -412,7 +412,7 @@ fn an_edit_behind_a_macro_costs_little_more_whatever_the_macro_does() {
 #[test]
 fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
     let written_out = "\n\n    pub fn many(self) -> usize { 1 }";
-    let ways = [None, Some("[item]"), Some("Module.here().items()")];
+    let ways = [None, Some("[item]"), Some("Module.here().items()"), Some("called")];
     let edits: [(&str, fn(&str, usize) -> String); 3] = [
         ("a string in the impl", |text, n| text.replace("good morning", &format!("good morning {n}"))),
         ("a string beside it", |text, n| text.replace("good night", &format!("good night {n}"))),
@@ -426,6 +426,10 @@ fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
         std::fs::create_dir_all(at.join("store")).unwrap();
         let door = match asked {
             None => DOOR.replace("{before}", "").replace("{behind}", written_out),
+            Some("called") => {
+                std::fs::write(at.join("makes.dream"), "use std.macros.{Code, Tokens}\n\npub macro makes(input: Tokens) -> Code { quote { pub fn made() -> u32 { $input } } }\n").unwrap();
+                format!("use makes.makes\n\nmakes! {{ 3 }}\n\n{}", DOOR.replace("{before}", "").replace("{behind}", written_out))
+            }
             Some(asked) => {
                 std::fs::write(at.join("counted.dream"), COUNTED.replace("{asked}", asked)).unwrap();
                 format!("use counted.counted\n\n{}", DOOR.replace("{before}", "@counted\n").replace("{behind}", ""))
@@ -455,10 +459,10 @@ fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
     let mut table = String::new();
     let mut is_over = false;
     for (e, (what, _)) in edits.iter().enumerate() {
-        let [alone, own, all] = [0, 1, 2].map(|way| spent[way * edits.len() + e]);
-        let (Some(alone), Some(own), Some(all)) = (alone, own, all) else { return };
-        writeln!(table, "{what:<26} thousands: {:>8} without a macro, {:>8} with one that asks its item, {:>8} with one that asks for all", alone / 1000, own / 1000, all / 1000).unwrap();
-        is_over |= own.max(all) * 10 > alone * 17;
+        let [alone, own, all, called] = [0, 1, 2, 3].map(|way| spent[way * edits.len() + e]);
+        let (Some(alone), Some(own), Some(all), Some(called)) = (alone, own, all, called) else { return };
+        writeln!(table, "{what:<26} thousands: {:>8} without a macro, {:>8} with one that asks its item, {:>8} with one that asks for all, {:>8} below a macro call", alone / 1000, own / 1000, all / 1000, called / 1000).unwrap();
+        is_over |= own.max(all).max(called) * 10 > alone * 17;
     }
     println!("{table}");
     assert!(!is_over, "an edit that a macro could see costs more than 1.7 times what it costs without the macro\n{table}");

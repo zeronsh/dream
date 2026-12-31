@@ -61,6 +61,10 @@ fn has_params(ast: &Ast, item: ItemId) -> bool {
     matches!(ast.items[item].kind, ItemKind::Test { params, .. } if !params.is_empty())
 }
 
+fn is_macro_call(ast: &Ast, item: ItemId) -> bool {
+    matches!(ast.items[item].kind, ItemKind::MacroCall { .. })
+}
+
 fn is_closed(ast: &Ast, item: ItemId) -> bool {
     let ends = |kind| ast.tokens[ast.items[item].tokens.range()].last().is_some_and(|t| t.kind == kind);
     let braced = match ast.items[item].kind {
@@ -102,7 +106,6 @@ impl Outline {
         let mut out = Outline { damaged: ast.damaged, ..Outline::default() };
         for (lo, hi, i) in items {
             let mut slot = Slot { lo, hi, inside: lo, item: i, made: (0, 0), is_closed: is_closed(ast, i), what: What::Fixed };
-            out.makes_items |= matches!(ast.items[i].kind, ItemKind::MacroCall { .. });
             if let Some(open) = braces(ast, i) {
                 slot.inside = ast.tokens[open].lo;
                 match def_of(i) {
@@ -118,6 +121,7 @@ impl Outline {
                 out.root.push(slot);
                 continue;
             };
+            out.makes_items |= is_macro_call(ast, i);
             match &mut outer.what {
                 What::Group { first, end } => match out.members[*first as usize..].last_mut() {
                     Some(member) if lo < member.hi => member.what = What::Fixed,
@@ -209,7 +213,7 @@ impl Outline {
             let tokens = &ast.tokens[ast.items[*item].tokens.range()];
             let at = sources.called(Span::new(tokens[0].lo, tokens[tokens.len() - 1].hi)).lo;
             let slot = self.root.partition_point(|s| s.lo <= at).checked_sub(1).map(|i| &mut self.root[i]).filter(|s| at < s.hi);
-            let Some(slot) = slot.filter(|s| s.made.1 == next || s.made == (0, 0) && (s.item.is_none() || s.item == *item || has_params(ast, s.item))) else {
+            let Some(slot) = slot.filter(|s| s.made.1 == next || s.made == (0, 0) && (s.item.is_none() || s.item == *item || has_params(ast, s.item) || is_macro_call(ast, s.item))) else {
                 self.makes_items = true;
                 return;
             };
@@ -220,7 +224,7 @@ impl Outline {
             slot.made.1 = next;
         }
         self.imports = next;
-        self.makes_items |= self.root.iter().any(|s| s.made == (0, 0) && s.item.is_some()) || ast.root[next as usize..].iter().any(|i| !ast.items[*i].tokens.is_empty());
+        self.makes_items |= self.root.iter().any(|s| s.made == (0, 0) && s.item.is_some() && !is_macro_call(ast, s.item)) || ast.root[next as usize..].iter().any(|i| !ast.items[*i].tokens.is_empty());
     }
 }
 
