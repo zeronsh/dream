@@ -929,7 +929,6 @@ std.alloc.Cache.take_first: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
 std.alloc.Cache.take_first: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
 std.alloc.Chunk.kept: ensures lasting(result, 1)
 std.alloc.Chunk.waiting: ensures lasting(result, 1)
-std.alloc.Fields.lift: mine(int_to_ptr(block), head.bytes &% ~1) && ready(int_to_ptr(block), head.bytes &% ~1) && head.bytes &% ~1 <= wanted
 std.alloc.Fixed.alloc: ensures owned(result, size)
 std.alloc.Fixed.grow: ensures inside(result, new)
 std.alloc.Fixed.grow: ensures owned(result, new)
@@ -958,6 +957,7 @@ std.alloc.Heap.grow_large: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 ==
 std.alloc.Heap.grow_large: apart(q, p, old)
 std.alloc.Heap.grow_large: inside(q, old)
 std.alloc.Heap.grow_large: mine(int_to_ptr(chunk.at), bytes) && ready(int_to_ptr(chunk.at), bytes)
+std.alloc.Heap.grow_large: moved != 0 && mine(int_to_ptr(moved), wanted) && wanted >= FIRST_CHUNK
 std.alloc.Heap.grow_large: ready(p, old)
 std.alloc.Heap.joins_some: alone(place_at(self.joins), 1)
 std.alloc.Heap.looks: ensures lent(result, 1)
