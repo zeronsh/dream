@@ -98,6 +98,24 @@ fn equal_ways_out_are_there_once_in_a_small_program() {
 }
 
 #[test]
+fn only_seldom_ways_out_are_offered_to_other_functions_in_a_small_program_too() {
+    let text = "func @main(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = call @other(v0, v1)\n  v3 = cmp.eq v2, v0\n  br v3, b1, b2 unlikely\nb1:\n  v4 = call @other(v1, v0)\n  v5 = xor v4, v0\n  ret v5\nb2:\n  v6 = call @other(v2, v0)\n  v7 = add v6, v1\n  ret v7\n}\nfunc @again(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = call @other(v0, v1)\n  v3 = add v2, v1\n  ret v3\n}\nfunc @other(v0: i64, v1: i64) -> i64 noinline {\nb0:\n  v2 = mul v0, v1\n  ret v2\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e:?}"));
+    let ends = |name: &str, target, cpu, small| {
+        let id = m.find(name).unwrap();
+        let c = compile(&m, id, m.bodies[id].as_ref().unwrap(), &Ctx { cpu: Cpu::named(cpu).unwrap(), check: true, target, small, ..Ctx::default() });
+        c.endings.map_or(0, |e| e.ends.len())
+    };
+    for (target, cpu) in PLACES.into_iter().filter(|p| p.0.arch != Arch::Rv64) {
+        for small in [false, true] {
+            let is_joined_within = small && target.arch == Arch::A64;
+            let offered = ["main", "again", "other"].map(|name| ends(name, target, cpu, small));
+            assert_eq!(offered, [1 - is_joined_within as usize, 0, 0], "{cpu}, small {small}");
+        }
+    }
+}
+
+#[test]
 fn a_change_of_stack_saves_registers_once_for_a_function() {
     let changes = |n: usize| {
         let all: String = (0..n).map(|k| format!("  v{} = load.ptr v1 + 0 align 8\n  v{} = switchstack v0, v{}, v{}\n", k * 2 + 3, k * 2 + 4, k * 2 + 3, k * 2 + 2)).collect();

@@ -460,7 +460,7 @@ where
                     self.asm.set_apart(node.apart);
                 }
                 if ins.op.leaves() {
-                    if self.cold || ins.op == M::Op::RET && (self.small || node.freq <= RARE) {
+                    if self.cold || ins.op == M::Op::RET && node.freq <= RARE {
                         self.asm.ends_here();
                     }
                 } else if ins.op.is_call() {
@@ -478,7 +478,7 @@ where
             Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(t, None, lay),
             Terminal::Jump(t) if next != Some(t) && self.elsewhere[t as usize].is_some() => self.jump(t, next),
             Terminal::Jump(t) => {
-                self.tails.push(Tail { alone: self.alone, target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
+                self.tails.push(Tail { alone: self.alone, target: t, end: self.asm.here(), jumps: next != Some(t), rare: node.freq <= RARE });
                 self.jump(t, next);
             }
             Terminal::Branch(t, e) if t == e => self.jump(t, next),

@@ -45,16 +45,16 @@ const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
-    ("tests/sizes/alone", WINDOWS, "-O", 85_500),
+    ("tests/sizes/alone", WINDOWS, "-O", 85_600),
     ("tests/sizes/alone", LINUX, "-O", 288_500),
     ("tests/sizes/window", MACOS, "--small", 87_000),
     ("tests/sizes/window", MACOS, "-O", 136_600),
-    ("tests/sizes/window", WINDOWS, "--small", 83_000),
-    ("tests/sizes/window", WINDOWS, "-O", 120_900),
+    ("tests/sizes/window", WINDOWS, "--small", 83_500),
+    ("tests/sizes/window", WINDOWS, "-O", 121_400),
     ("tests/sizes/window", LINUX, "--small", 292_200),
-    ("tests/sizes/window", LINUX, "-O", 341_300),
+    ("tests/sizes/window", LINUX, "-O", 345_400),
     ("tests/sizes/text", MACOS, "--small", 122_400),
-    ("tests/sizes/text", WINDOWS, "-O", 328_200),
+    ("tests/sizes/text", WINDOWS, "-O", 329_300),
     ("tests/sizes/text", LINUX, "-O", 579_300),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];

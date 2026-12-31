@@ -197,6 +197,56 @@ fn every_way_of_a_handler_has_its_own_jump_to_the_next() {
     }
 }
 
+const WAYS_OUT: &str = "@noinline
+fn step(x: u64) -> u64 { x *% 31 ^ x >> 7 }
+
+@noinline
+fn one(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let p = step(a)
+    p +% b *% c ^ d +% a
+}
+
+@noinline
+fn two(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let p = step(b)
+    p +% a *% d ^ c +% b
+}
+
+@noinline
+fn three(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let p = step(c)
+    p +% d *% a ^ b +% c
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var sum = args.len as u64
+    for i in 0..9u64 { sum ^= one(i, sum, 2, 3) +% two(i, 1, sum, 3) +% three(sum, 1, 2, i) }
+    Out.println(\"{sum}\")
+}
+";
+
+#[test]
+fn a_short_function_made_for_size_returns_by_itself() {
+    let dir = scratch().join("ways-out");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("ways.dream");
+    std::fs::write(&source, WAYS_OUT).unwrap();
+    for (target, returns) in [("x86_64-linux", &[0xc3][..]), ("aarch64-linux", &0xd65f_03c0u32.to_le_bytes()[..])] {
+        for how in ["-O", "--small"] {
+            let output = dir.join(format!("{target}{how}"));
+            let built = compiler(&["build", how, "--no-cache", &format!("--target={target}"), source.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+            assert_eq!(built.exit, 0, "{}", built.stderr);
+            let program = std::fs::read(&output).unwrap();
+            for function in ["one", "two", "three"] {
+                let code = code_of(&program, &format!("ways.{function}"));
+                assert!(code.ends_with(returns), "{target} {how}: {function} jumps into the end of another function\n{code:02x?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_module_marked_small_is_made_for_size_and_the_rest_for_speed() {
     let dir = scratch().join("marked");
