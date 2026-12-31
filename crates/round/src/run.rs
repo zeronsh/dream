@@ -14,6 +14,8 @@ const LONGEST_REST: Duration = Duration::from_secs(900);
 const LIMIT_OF_UNKNOWN: f64 = 3600.0;
 const NEED_CORES: [(&str, usize); 2] = [("dream.fuzzing", 2), ("dream.under_wine", 4)];
 const TIMES_AS_LONG: f64 = 5.0;
+const SHORT: f64 = 10.0;
+const SHORT_FOR_WHAT_CHANGED: f64 = 60.0;
 const LINES_OF_A_REASON: usize = 8;
 const LETTERS_OF_A_REASON: usize = 300;
 const LOOKS_EVERY: Duration = Duration::from_millis(10);
@@ -139,6 +141,14 @@ struct Seat {
     log: PathBuf,
 }
 
+fn put_in_turn(waiting: &mut [(Part, usize)], may_run_out_of_time: bool) {
+    if may_run_out_of_time {
+        waiting.sort_by_key(|w| w.0.work > if w.0.about.is_empty() { SHORT } else { SHORT_FOR_WHAT_CHANGED });
+    } else {
+        waiting.sort_by(|a, b| (b.0.work / b.1 as f64).total_cmp(&(a.0.work / a.1 as f64)));
+    }
+}
+
 impl Round<'_> {
     fn limits(&self, part: &Part) -> Limits {
         let known = self.times.parts.get(&part.name).map_or(LIMIT_OF_UNKNOWN, |t| (t.worked.max(t.lasted) * TIMES_AS_LONG).max(LEAST_LIMIT));
@@ -158,9 +168,7 @@ impl Round<'_> {
         let mut waiting: Vec<(Part, usize)> = vec![];
         let await_turn = |waiting: &mut Vec<(Part, usize)>, parts: Vec<Part>| {
             waiting.extend(parts.into_iter().map(|p| (share(&p, self.times, all_cores, all_work), p)).map(|(cores, p)| (p, cores)));
-            if self.until.is_none() {
-                waiting.sort_by(|a, b| (b.0.work / b.1 as f64).total_cmp(&(a.0.work / a.1 as f64)));
-            }
+            put_in_turn(waiting, self.until.is_some());
         };
         let (mut seats, mut done, mut is_built): (Vec<Seat>, Vec<Done>, bool) = (vec![], vec![], false);
         while !is_built || !waiting.is_empty() || !seats.is_empty() {
@@ -257,6 +265,24 @@ mod tests {
             let part = Part { name: format!("{name}/one_of_its_tests"), program, work: 1.0, ..part.clone() };
             assert_eq!([26, 1].map(|all| (share(&part, &Times::default(), all, 10_400.0), least(&part, all))), [(cores, cores), (1, 1)], "{name}");
         }
+    }
+
+    #[test]
+    fn what_is_short_runs_before_anything_long_where_the_time_may_run_out() {
+        let part = |name: &str, work| {
+            let program = crate::parts::Program { name: name.into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into(), runs_binaries: false };
+            let about = if name.starts_with("new") { vec!["tests/run/new.dream".into()] } else { vec![] };
+            (Part { name: name.into(), program, tests: vec![], about, is_whole: true, is_ignored: false, is_alone: false, is_owed: work == 180.0, work }, 1)
+        };
+        let order = |waiting: &[(Part, usize)]| waiting.iter().map(|w| w.0.name.clone()).collect::<Vec<_>>();
+        let mut waiting = vec![part("weighed", 180.0), part("proved", 580.0), part("scripts", 1.0), part("emitted", 5.0)];
+        put_in_turn(&mut waiting, true);
+        assert_eq!(order(&waiting), ["scripts", "emitted", "weighed", "proved"]);
+        waiting.extend([part("run", 90.0), part("of_linux", 2.0), part("new_on_wasm", 24.0), part("new_everywhere", 400.0)]);
+        put_in_turn(&mut waiting, true);
+        assert_eq!(order(&waiting), ["scripts", "emitted", "of_linux", "new_on_wasm", "weighed", "proved", "run", "new_everywhere"]);
+        put_in_turn(&mut waiting, false);
+        assert_eq!(order(&waiting), ["proved", "new_everywhere", "weighed", "run", "new_on_wasm", "emitted", "of_linux", "scripts"]);
     }
 
     #[test]
