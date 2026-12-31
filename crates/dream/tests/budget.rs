@@ -550,7 +550,7 @@ fn a_large_struct_is_looked_at_once_and_not_for_each_of_its_methods() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 1_550_000_000;
+    const ALLOWED: u64 = 1_552_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());

@@ -3035,7 +3035,7 @@ std.sys.receive_message: ready(words, 1)
 std.sys.receive_message: within(part, 1)
 std.sys.receive_message: within(words, 4)
 std.sys.receive_message: within(words, 6)
-std.sys.remapped: ensures if failed(result) { mine(int_to_ptr(at), old) } else { aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new) }
+std.sys.remapped: ensures if failed(result) { mine(int_to_ptr(at), old) } else { aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new) && (how != MOVES_AND_LEAVES || mine(int_to_ptr(at), old)) }
 std.sys.replace_on_windows: lent(plan, 1)
 std.sys.rewrite_entry: aligned(at)
 std.sys.rewrite_entry: aligned(entry + 4)

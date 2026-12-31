@@ -1247,7 +1247,8 @@ fn remapped(at: usize, old: usize, new: usize, how: usize, to: usize) -> isize
         aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), new) &&
-            ready(int_to_ptr<u8>(result as usize), new)
+            ready(int_to_ptr<u8>(result as usize), new) &&
+            (how != MOVES_AND_LEAVES || mine(int_to_ptr<u8>(at), old))
     }
 {
     linux(25, at, old, new, how, to, 0)
@@ -1285,6 +1286,30 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
     fresh
 }
 
+const MOVES_AND_LEAVES: usize = 5
+
+@cold
+@noinline
+pub fn leaves_empty_pages() -> bool {
+    const LEAST: usize = 4096
+    if on_bsd() || on_windows() { return false }
+    let page = max(page_bytes(), LEAST)
+    let mapped = map_private(page)
+    if failed(mapped) { return false }
+    let at = mapped as usize
+    int_to_ptr<u8>(at).store(1)
+    let moved = remapped(at, page, page, MOVES_AND_LEAVES, 0)
+    if failed(moved) {
+        unmap(at, page)
+        return false
+    }
+    int_to_ptr<u8>(at).store(2)
+    let is_empty = renew_pages(at, page) && int_to_ptr<u8>(at).load() == 0
+    unmap(moved as usize, page)
+    unmap(at, page)
+    is_empty
+}
+
 @noinline
 pub fn lift_pages(at: usize, bytes: usize, room: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes) && ready(int_to_ptr<u8>(at), bytes) && bytes <= room
@@ -1294,7 +1319,6 @@ pub fn lift_pages(at: usize, bytes: usize, room: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), room) &&
             ready(int_to_ptr<u8>(result as usize), room)
 {
-    const MOVES_AND_LEAVES: usize = 5
     const MOVES_TO: usize = 3
     if !on_bsd() {
         if (at | bytes) % page_bytes() != 0 { return NOT_SUPPORTED }

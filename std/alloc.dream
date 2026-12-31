@@ -4797,6 +4797,20 @@ impl Heap {
     }
 }
 
+const LEAVES_WORD: usize = 175
+
+@cold
+@noinline
+fn leaves_empty_pages() -> bool {
+    const LEAVES_THEM: usize = 1
+    const LEAVES_OLD_ONES: usize = 2
+    let known = first_block().add(LEAVES_WORD)
+    if atomic_load(known) == 0 {
+        atomic_store(known, if sys.leaves_empty_pages() { LEAVES_THEM } else { LEAVES_OLD_ONES })
+    }
+    atomic_load(known) == LEAVES_THEM
+}
+
 @inline
 fn lifts_pages() -> bool { is_only_reserved() && !on_windows() && !for_size() }
 
@@ -5163,6 +5177,7 @@ impl Fields {
         ensures result == 0 || aligned_to(result, 4096)
         ensures result == 0 || mine(int_to_ptr<u8>(result), wanted)
     {
+        if !on_bsd() && !leaves_empty_pages() { return 0 }
         let head = place_at<BlockHead>(block).load()
         let moved = lift_memory(block, head.bytes & ~1, wanted)
         if moved == 0 { return 0 }
@@ -6895,7 +6910,7 @@ test "blocks that grow beside each other take their pages along and leave none b
                 count_fields(h.peek().fields)
                 if size >= LARGE_PAGE { continue }
                 let there = pages_written(h)
-                expect there <= beside * (size / PAGE + 4) + 48
+                expect there <= beside * (size / PAGE + 4) + 48 || !leaves_empty_pages()
             }
             for b in blocks {
                 for k in (0..b.size).step_by(509) { expect b.at.add(k).load() == b.mark }
@@ -8210,6 +8225,41 @@ fn exercise_large_zeroed()
         ptr_set(p, 0x77, size + 100)
         Alloc.free(p, size + 100, 8)
     }
+}
+
+test "where a list lay that moved to a place of its own is empty once it is forgotten" {
+    if closes_what_ended() || !lifts_pages() || on_bsd() { return }
+    const SIZE: usize = 300_000
+    var fields = Fields {}
+    let beside = header_of(fields.take(50_000, false, false)).at
+    for _ in 0..3 {
+        let first = fields.take(SIZE, false, false)
+        ptr_set(first, 0x77, SIZE)
+        let block = header_of(first).at
+        let room = long_size_for(2 * SIZE)
+        let moved = fields.lift(block, room)
+        if moved == 0 {
+            expect !leaves_empty_pages()
+            let head = place_at<BlockHead>(block).load()
+            let lifted = lift_memory(block, head.bytes & ~1, room)
+            if lifted != 0 {
+                unmap_memory(lifted, room)
+                ptr_set(int_to_ptr<u8>(block), 0x55, SIZE)
+                wipe_memory(int_to_ptr<u8>(block), SIZE, SIZE, 0, SIZE, 0)
+                expect place_at<u8>(block + SIZE / 2).load() == 0x55
+            }
+            place_at<BlockHead>(block).store(head)
+            fields.give(block)
+        } else {
+            expect holds(int_to_ptr<u8>(moved + (first.address() - block)), SIZE, 0x77)
+            unmap_memory(moved, room)
+            ptr_set(int_to_ptr<u8>(block), 0x55, SIZE)
+            wipe_memory(int_to_ptr<u8>(block), SIZE, SIZE, 0, SIZE, 0)
+            for i in 0..SIZE { expect place_at<u8>(block + i).load() == 0 }
+        }
+    }
+    fields.give(beside)
+    expect fields.bytes == 0
 }
 
 test "a large block rests until memory of another size comes from the system" {
