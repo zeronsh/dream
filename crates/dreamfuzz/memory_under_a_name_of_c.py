@@ -64,7 +64,12 @@ MAKES = {
     "read out of a place, as a struct": ("", "{ let c = Alloc.alloc(8, 8).cast<Of<usize>>(); c.store(Of { at: room(n) }); c.cast<Of<Thing>>().load().at }"),
     "in one of two ways": ("", "if n > 1 { room(n).cast<Thing>() } else { room(1).cast<Thing>() }"),
     "a place of a struct": ("struct Room { a: usize }", "{ let p = room(n).cast<Room>(); addr_of(p.place().a).cast<Thing>() }"),
+    "out of a constant": ("const PLACES: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7]", "addr_of(PLACES[n]).cast<Thing>()"),
+    "out of a constant, in a struct": ("struct Places { a: usize, all: [usize; 8] }\nconst PLACES: Places = Places { a: 9, all: [0, 1, 2, 3, 4, 5, 6, 7] }", "{ let p = addr_of(PLACES.all[n]); p.cast<Thing>() }"),
+    "out of a constant or made": ("const PLACES: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7]", "if n == 2 { addr_of(PLACES[n]).cast<Thing>() } else { room(n).cast<Thing>() }"),
 }
+IN_A_CONSTANT = {"out of a constant", "out of a constant, in a struct"}
+MAY_HOLD_MORE = {"a struct of a type", "a struct beside a text"}
 HOLDS = {
     "a struct": ("Held", "Held { at: AT }", "read(X.at)"),
     "a struct with more": ("Pair", "Pair { at: AT, n }", "read(X.at)"),
@@ -111,7 +116,7 @@ def one(job):
         said = (got.stdout + got.stderr).decode(errors="replace")
         codes = re.findall(r"\.dream:\d+:\d+: error (E\d+): (.*)", said)
         if codes:
-            may_be = "provide" in case[2] or case[0] in KEEPS_A_LOAN
+            may_be = "provide" in case[2] and (case[0] not in IN_A_CONSTANT or case[1] in MAY_HOLD_MORE) or case[0] in KEEPS_A_LOAN
             return i, case, "no program" if not all(c[0].startswith("E05") for c in codes) else "refused" if may_be else "REFUSED", " ".join(codes[0])
         if "|3|" not in said:
             seen.append(mode + " " + re.sub(r"\s+", " ", said)[-120:])

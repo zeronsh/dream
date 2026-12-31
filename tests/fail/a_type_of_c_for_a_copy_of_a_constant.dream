@@ -1,0 +1,42 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.addr_of
+
+foreign "c" {
+    type Handle
+    type Room
+}
+
+const PLACES: [usize; 4] = [10, 11, 12, 13]
+
+struct Own { at: ptr<Handle> }
+struct Rented { at: ptr<Room> }
+
+fn of_a_copy(n: usize) -> Own {
+    let own = PLACES
+    Own { at: addr_of(own[n]).cast<Handle>() }
+}
+
+fn keep(of: view Handle) -> Own { Own { at: addr_of(of) } }
+
+fn place(n: usize) -> ptr<usize> needs Alloc {
+    let p = Alloc.alloc(8, 8).cast<usize>()
+    p.store(n)
+    p
+}
+
+fn rented(n: usize) -> Rented needs Alloc {
+    if n < 4 { Rented { at: addr_of(PLACES[n]).cast<Room>() } } else { Rented { at: place(n).cast<Room>() } }
+}
+
+fn out_of_its_alloc(n: usize) -> Rented {
+    provide Alloc = Arena.new(4096)
+    rented(n)
+}
+
+fn main() needs Out {
+    let a = of_a_copy(1)
+    let b = out_of_its_alloc(9)
+    Out.println("{a.at.cast<usize>().load()} {b.at.cast<usize>().load()}")
+}

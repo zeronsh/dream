@@ -1,0 +1,28 @@
+error[E0504]: this keeps an address in `own[..]`, which is only lent here
+  --> tests/fail/a_type_of_c_for_a_copy_of_a_constant.dream:18:15
+   |
+18 |     Own { at: addr_of(own[n]).cast<Handle>() }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                       |
+   |                       borrowed here
+   = a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan
+   = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
+
+error[E0504]: this keeps an address in `of`, which is only lent here
+  --> tests/fail/a_type_of_c_for_a_copy_of_a_constant.dream:21:45
+   |
+21 | fn keep(of: view Handle) -> Own { Own { at: addr_of(of) } }
+   |                                             ^^^^^^^^^^^
+   = a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan
+   = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_type_of_c_for_a_copy_of_a_constant.dream:35:5
+   |
+34 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+35 |     rented(n)
+   |     ^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+3 errors; `dream explain E0504` tells more

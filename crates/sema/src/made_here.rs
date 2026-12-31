@@ -60,6 +60,15 @@ fn given_to(b: &Body, l: LocalId) -> Vec<(ExprId, Option<u32>)> {
     inits.chain(others).collect()
 }
 
+fn lies_in_a_constant(b: &Body, e: ExprId) -> bool {
+    match b.exprs[e].kind {
+        ExprKind::Const(..) => true,
+        ExprKind::Field(of, _) => b.exprs[of].ty.as_adt().is_some() && lies_in_a_constant(b, of),
+        ExprKind::Index(of, _) => matches!(b.exprs[of].ty.kind(), TyKind::Array(..)) && lies_in_a_constant(b, of),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Number {
     Param(DefId, u32),
@@ -288,6 +297,7 @@ impl Search<'_> {
                         return false;
                     }
                 }
+                ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } if lies_in_a_constant(b, b.expr_lists[args][0]) => {}
                 ExprKind::Intrinsic { op: Intrinsic::PtrCast | Intrinsic::LooseCast | Intrinsic::PtrAdd, args, .. } => asked.push(b.expr_lists[args][0]),
                 ExprKind::Coerce(_, x) => asked.push(x),
                 ExprKind::Block { tail, .. } if tail.is_some() => asked.push(tail),

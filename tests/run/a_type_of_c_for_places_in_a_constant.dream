@@ -1,0 +1,51 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.{addr_of, ptr_to_int, size_of}
+
+foreign "c" {
+    type Handle
+}
+
+struct Places { first: u64, all: [u64; 3] }
+
+const PLACES: [u64; 8] = [10, 11, 12, 13, 14, 15, 16, 17]
+const MORE: Places = Places { first: 20, all: [21, 22, 23] }
+
+struct Own { at: ptr<Handle> }
+
+@noinline
+fn handle(n: usize) -> ptr<Handle> {
+    if n < 8 { addr_of(PLACES[n]).cast<Handle>() } else if n < 11 { addr_of(MORE.all[n - 8]).cast<Handle>() } else { addr_of(MORE.first).cast<Handle>() }
+}
+
+@noinline
+fn keep(of: view Handle) -> Own { Own { at: addr_of(of) } }
+
+@noinline
+fn made(n: usize) -> Own
+    needs Alloc
+{
+    Own { at: handle(n) }
+}
+
+fn far(a: Own, b: Own) -> usize { ptr_to_int(b.at) - ptr_to_int(a.at) }
+
+fn main() needs Out {
+    let a = {
+        provide Alloc = Arena.new(4096)
+        made(3)
+    }
+    let b = {
+        provide Alloc = Arena.new(4096)
+        made(6)
+    }
+    let c = made_outside(9)
+    let d = made_outside(10)
+    Out.println("{far(a, b) / size_of<u64>()} {far(c, d) / size_of<u64>()} {far(a, made_outside(3))}")
+}
+
+fn made_outside(n: usize) -> Own {
+    provide Alloc = Arena.new(4096)
+    made(n)
+}
