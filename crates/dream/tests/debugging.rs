@@ -557,13 +557,17 @@ fn the_message_of_a_test_outlives_the_compiler() {
     for _ in 0..3 {
         let mut child = command.spawn().unwrap();
         let start = Instant::now();
-        let mut looks = 0;
-        while looks < 2 {
+        let (mut looks, mut before) = (0, None);
+        loop {
             if start.elapsed() >= GIVES_UP_AFTER || child.try_wait().unwrap().is_some() {
                 panic!("no test stands still for its report: {}", String::from_utf8_lossy(&patient::output(child).stderr));
             }
             let is_held = Started::all_of(&program, "").iter().any(|p| cfg!(target_os = "macos") || p.stands_still_after("expected is_right"));
-            looks = if is_held { looks + 1 } else { 0 };
+            let worked = Started::by_us(&child).worked();
+            (looks, before) = if is_held { (looks + 1, before.or(Some(worked))) } else { (0, None) };
+            if before.is_some_and(|b| if cfg!(target_os = "macos") { looks == 2 } else { worked - b >= Duration::from_millis(30) }) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(if is_held { 20 } else { 2 }));
         }
         assert!(Started::by_us(&child).tell(KILL));

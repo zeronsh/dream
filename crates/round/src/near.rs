@@ -51,6 +51,7 @@ const WHO_WRITES_CODE: [&str; 3] = ["crates/codegen/", "crates/fast/", "crates/f
 
 const WHO_KEEPS: [&str; 17] = ["crates/prove/", "crates/base/src/kept", "crates/dream/src/outline", "crates/dream/src/process/", "crates/dream/src/proofs", "crates/dream/src/rebuild", "crates/dream/src/spared", "crates/dream/src/state", "crates/lower/src/behind", "crates/lower/src/crossing", "crates/lower/src/cx", "crates/lower/src/notes", "crates/sema/src/lib.rs", "crates/sema/src/made_here", "crates/sema/src/mentions", "crates/sema/src/reshape", "crates/sema/src/signatures"];
 const OWED: [&str; 2] = [COUNTED, "prove.lib"];
+const RESTS: &str = "what_std_rests_on_is_recorded";
 
 const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
@@ -108,7 +109,8 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
     Check { program: "dream.growth", tests: &["a_hundred_thousand_errors_on_one_line", "an_expression_has_at_most_four_thousand_links", "a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make", "one_error_among_thousands_of_implementations_that_many_functions_lead_to"], of: Below(&["crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/parse/", "crates/sema/"]), work: 30.0 },
     Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
-    Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
+    Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use"], of: Below(&["std/"]), work: 2.0 },
+    Check { program: "dream.programs", tests: &[RESTS], of: Below(&["std/"]), work: 15.0 },
     Check { program: "dream.system", tests: &["every_word_of_a_thread_has_one_name"], of: Below(&["std/", "packages/"]), work: 1.0 },
     Check { program: "dream.system", tests: &["what_reaches_the_system_stays_within_its_budget", "a_call_that_was_interrupted_or_not_ready_is_made_again_and_nothing_is_done_twice"], of: Below(&["std/"]), work: 12.0 },
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
@@ -213,7 +215,7 @@ fn chosen(reach: &Reach) -> Vec<(&'static Check, BTreeSet<String>)> {
 }
 
 fn is_owed(check: &Check, reach: &Reach) -> bool {
-    check.tests.is_empty() && OWED.contains(&check.program) && reach.changed.iter().any(|f| WHO_KEEPS.iter().any(|d| f.starts_with(d)))
+    check.tests.contains(&RESTS) || check.tests.is_empty() && OWED.contains(&check.program) && reach.changed.iter().any(|f| WHO_KEEPS.iter().any(|d| f.starts_with(d)))
 }
 
 pub fn not_counted(reach: &Reach, counts: bool) -> Option<String> {
@@ -478,6 +480,16 @@ mod tests {
         let reach = after(&["crates/opt/src/lib.rs"]);
         assert!(not_counted(&reach, false).is_none() && !chosen(&reach).iter().any(|c| is_owed(c.0, &reach)));
         assert!(WHO_KEEPS.iter().all(|w| Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(w).exists() || Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(format!("{w}.rs")).exists()));
+    }
+
+    #[test]
+    fn a_change_of_std_looks_at_what_std_rests_on_whatever_time_is_left() {
+        let is_owed_after = |file: &str| {
+            let reach = after(&[file]);
+            chosen(&reach).into_iter().any(|c| c.0.tests.contains(&RESTS) && is_owed(c.0, &reach))
+        };
+        assert!(["std/rt.dream", "std/net.dream", "std/dream.assume"].iter().all(|f| is_owed_after(f)));
+        assert!(!is_owed_after("crates/opt/src/lib.rs"));
     }
 
     #[test]

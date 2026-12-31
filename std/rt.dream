@@ -1329,9 +1329,12 @@ fn failure_is_told() { black_box(0usize) }
 fn end_told_test() {
     if test_at_work() != 0 {
         let (shared, names) = (at_work().peek().shared, at_work().peek().names)
+        let all = tests_at(shared, names)
         let i = atomic_load(addr_of(at_work().place().now))
-        let place = tests_at(shared, names).logs.add(i * 3)
-        place.add(2).store(end_of_file(place.load()))
+        if i < all.names.len {
+            let place = all.logs.add(i * 3)
+            place.add(2).store(end_of_file(place.load()))
+        }
     }
     exit(1)
 }

@@ -57,6 +57,10 @@ impl Started {
         std::time::Duration::from_millis(numbers.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum::<u64>() * 10)
     }
     #[cfg(not(target_os = "linux"))]
+    pub fn worked(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    #[cfg(not(target_os = "linux"))]
     pub fn stands_still_after(&self, _: &str) -> bool {
         false
     }
