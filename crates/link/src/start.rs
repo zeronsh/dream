@@ -10,6 +10,7 @@ static X86_64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/x86_64_freebsd_hoste
 static X86_64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/x86_64_freebsd_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
 static X86_64_WINDOWS_LIBRARY: &[u8] = include_bytes!("start/x86_64_windows_library.bin");
+static X86_64_WINDOWS_ARCHIVE: &[u8] = include_bytes!("start/x86_64_windows_archive.bin");
 static X86_64_BARE: &[u8] = include_bytes!("start/x86_64_bare.bin");
 static AARCH64_BARE: &[u8] = include_bytes!("start/aarch64_bare.bin");
 static X86_64_ANDROID_HOSTED: &[u8] = include_bytes!("start/x86_64_android_hosted.bin");
@@ -50,8 +51,12 @@ const X86_64_PARAMS: usize = 40;
 const X86_64_LIBRARY_PARAMS: usize = 24;
 const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56, 40];
 const X86_64_WINDOWS_PARAMS: usize = 32;
+const X86_64_WINDOWS_ARCHIVE_PARAMS: usize = 44;
+const RESCUE_IN_ARCHIVE_ON_WINDOWS: std::ops::Range<usize> = 927..1128;
 const RESCUE_ON_WINDOWS: std::ops::Range<usize> = 838..1039;
+pub const CALLED_IN_ARCHIVE_ON_WINDOWS: [usize; 5] = [0, 782, 907, RESCUE_IN_ARCHIVE_ON_WINDOWS.start, 1036];
 const _: () = assert!(X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.start] == 0x53 && X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.end - 1] == 0xc3);
+const _: () = assert!(X86_64_WINDOWS_ARCHIVE[RESCUE_IN_ARCHIVE_ON_WINDOWS.start] == 0x53 && X86_64_WINDOWS_ARCHIVE[RESCUE_IN_ARCHIVE_ON_WINDOWS.end - 1] == 0xc3);
 const WORDS_OF_LIBRARY_ON_WINDOWS: u64 = 2240 + 8 * 8160;
 const PLACE_OF_WORDS_ON_WINDOWS: u64 = 64;
 const _: () = assert!(PLACE_OF_WORDS_ON_WINDOWS + WORDS_OF_LIBRARY_ON_WINDOWS <= THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE);
@@ -158,7 +163,7 @@ pub fn place_of_traps(target: Target) -> u64 {
     }
     let params = match target.arch {
         Arch::X64 if target.os == Os::Android => X86_64_ANDROID_PARAMS[target.form as usize],
-        Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS_PARAMS,
+        Arch::X64 if target.os == Os::Windows => params_on_windows(target),
         Arch::X64 => X86_64_LIBRARY_PARAMS,
         arch => params_of_library(arch),
     };
@@ -171,8 +176,15 @@ pub fn imports(target: Target) -> &'static [&'static str] {
 pub fn imports_on_windows(target: Target) -> &'static [&'static str] {
     if target.form == Form::Library { &IMPORTS_OF_LIBRARIES_ON_WINDOWS } else { &IMPORTS_ON_WINDOWS }
 }
-pub fn rescue_on_windows() -> (u32, &'static [u8]) {
-    (RESCUE_ON_WINDOWS.start as u32, &X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS])
+pub fn rescue_on_windows(target: Target) -> (u32, &'static [u8]) {
+    let place = if target.into_host { RESCUE_IN_ARCHIVE_ON_WINDOWS } else { RESCUE_ON_WINDOWS };
+    (place.start as u32, &code(target)[place])
+}
+fn params_on_windows(target: Target) -> usize {
+    if target.into_host { X86_64_WINDOWS_ARCHIVE_PARAMS } else { X86_64_WINDOWS_PARAMS }
+}
+pub fn needs_after_params(target: Target, options: &Options) -> usize {
+    size(target, options) - code(target).len()
 }
 pub fn slot_in_data(target: Target) -> u64 {
     match target.form {
@@ -199,6 +211,7 @@ pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
         Arch::X64 if target.is_bare() => X86_64_BARE,
         Arch::A64 if target.is_bare() => AARCH64_BARE,
+        Arch::X64 if target.os == Os::Windows && target.into_host => X86_64_WINDOWS_ARCHIVE,
         Arch::X64 if target.os == Os::Windows => if target.form == Form::Library { X86_64_WINDOWS_LIBRARY } else { X86_64_WINDOWS },
         Arch::X64 if target.os == Os::Android => [&[], X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Android => [&[], AARCH64_ANDROID_HOSTED, AARCH64_ANDROID_LIBRARY][target.form as usize],
@@ -310,7 +323,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
             params.extend((p.text_size as u32).to_le_bytes());
             params.extend([p.entry, p.trap_table, p.file_names, p.imports, p.thread_block].map(|v| (v.wrapping_sub(p.text) as i32).to_le_bytes()).concat());
-            assert_eq!(params.len(), X86_64_WINDOWS_PARAMS);
+            params.resize(params_on_windows(target), 0);
             params
         }
         Arch::X64 if target.os == Os::Android => {
@@ -418,6 +431,18 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_the_start_up_code_of_static_libraries_for_windows_gives_away_is_named() {
+        let code = X86_64_WINDOWS_ARCHIVE;
+        let is_load = |w: &[u8]| matches!(w[0], 0x48 | 0x4c) && w[1] == 0x8d && w[2] & 0xc7 == 5;
+        let loads: Vec<usize> = code.windows(7).enumerate().filter(|(_, w)| is_load(w)).map(|(at, _)| at).collect();
+        let place = |at: usize| (at + 7).wrapping_add_signed(i32::from_le_bytes(code[at + 3..at + 7].try_into().unwrap()) as isize);
+        let mut in_code: Vec<usize> = loads.iter().map(|&at| place(at)).filter(|p| p < loads.last().unwrap()).collect();
+        in_code.sort_unstable();
+        in_code.dedup();
+        assert_eq!(in_code, CALLED_IN_ARCHIVE_ON_WINDOWS);
+    }
+
     #[cfg(all(target_arch = "x86_64", target_os = "freebsd"))]
     std::arch::global_asm!(concat!(".set FORM, 0\n.set BSD, 1\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
     #[cfg(all(target_arch = "x86_64", not(target_os = "freebsd")))]
@@ -465,7 +490,7 @@ mod tests {
 
     #[test]
     fn the_start_up_code_runs_before_avx() {
-        let all = [X86_64, X86_64_HOSTED, X86_64_LIBRARY, X86_64_FREEBSD, X86_64_FREEBSD_HOSTED, X86_64_FREEBSD_LIBRARY, X86_64_WINDOWS, X86_64_WINDOWS_LIBRARY, X86_64_BARE, X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY];
+        let all = [X86_64, X86_64_HOSTED, X86_64_LIBRARY, X86_64_FREEBSD, X86_64_FREEBSD_HOSTED, X86_64_FREEBSD_LIBRARY, X86_64_WINDOWS, X86_64_WINDOWS_LIBRARY, X86_64_WINDOWS_ARCHIVE, X86_64_BARE, X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY];
         let has = |code: &[u8], bytes: &[u8]| code.windows(bytes.len()).filter(|w| *w == bytes).count();
         for code in all {
             let mut old = code.to_vec();

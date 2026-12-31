@@ -589,6 +589,7 @@ const AHEAD: i8 = -1;
 const APART: i8 = -2;
 const MOST_APART: i8 = 12;
 const BLOCKS_OF_THREAD: i32 = 0x58;
+const FROM_SLOT_TO_PLACE_AMONG_THOSE_OF_HOST: i64 = 16;
 const LIMITS_OF_STACK: [i32; 3] = [0x08, 0x10, 0x1478];
 const LINE_LOG2: u8 = 6;
 const LINE: usize = 1 << LINE_LOG2;
@@ -633,6 +634,7 @@ fn waits(starts: impl Iterator<Item = usize>, size: usize, first: usize) -> u8 {
 pub struct Asm {
     pub os: Os,
     pub form: Form,
+    pub into_host: bool,
     pub before_avx: Option<Reg>,
     pub buf: Vec<u8>,
     pub rodata: Vec<u8>,
@@ -1026,7 +1028,7 @@ impl Asm {
         self.alu(Alu::Xor, Sz::D, dst, dst);
     }
     pub fn lies_anywhere(&self) -> bool {
-        Target { arch: Arch::X64, os: self.os, form: self.form, moves_tasks: false }.lies_anywhere()
+        Target { arch: Arch::X64, os: self.os, form: self.form, moves_tasks: false, into_host: self.into_host }.lies_anywhere()
     }
     pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
         if self.lies_anywhere() {
@@ -1091,9 +1093,13 @@ impl Asm {
         self.prefix(0x64);
         self.mov(Sz::Q, dst, Mem::abs(disp));
     }
+    fn beside_thread_slot(&mut self, opcode: u8, dst: Reg, more: i64) {
+        self.buf.extend([0x48 | (dst.0 >> 3) << 2, opcode, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
+        self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: more - 4 });
+    }
     fn load_thread_slot(&mut self, dst: Reg) {
-        self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
-        self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
+        const LOAD: u8 = 0x8b;
+        self.beside_thread_slot(LOAD, dst, 0);
     }
     fn place_among_blocks_of_thread(&mut self, dst: Reg) {
         let is_library = self.form == Form::Library;
@@ -1106,10 +1112,18 @@ impl Asm {
         } else {
             self.mov(Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
         }
+        if self.into_host {
+            const ADD: u8 = 0x03;
+            self.mov(Sz::Q, dst, Mem::base(dst, 0));
+            self.beside_thread_slot(ADD, dst, FROM_SLOT_TO_PLACE_AMONG_THOSE_OF_HOST);
+        }
     }
     pub fn thread_ptr(&mut self, dst: Reg) {
         if self.os == Os::Windows {
             self.place_among_blocks_of_thread(dst);
+            if self.into_host {
+                return self.alu(Alu::Add, Sz::Q, dst, Mem::base(dst, 0));
+            }
             return self.mov(Sz::Q, dst, Mem::base(dst, 0));
         }
         match self.form {
@@ -1125,6 +1139,10 @@ impl Asm {
     pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
         if self.os == Os::Windows {
             self.place_among_blocks_of_thread(free);
+            if self.into_host {
+                self.mov_store(Sz::Q, Mem::base(free, 0), block);
+                return self.alu_mr(Alu::Sub, Sz::Q, Mem::base(free, 0), free);
+            }
             return self.mov_store(Sz::Q, Mem::base(free, 0), block);
         }
         let place = match self.form {

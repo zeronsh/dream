@@ -476,7 +476,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         });
     }
     let program_keys = match o.command {
-        Command::Build | Command::Run if !builds_programs && build_key.is_some() && !foreign::is_library(&output) && !apk::is_app(o) => [tells_of_the_rest(o), !tells_of_the_rest(o)].map(|tells| fingerprint::key_of_the_program(o, &project.file, tells).map(asks_for)),
+        Command::Build | Command::Run if !builds_programs && build_key.is_some() && !foreign::is_library(o.target, &output) && !apk::is_app(o) => [tells_of_the_rest(o), !tells_of_the_rest(o)].map(|tells| fingerprint::key_of_the_program(o, &project.file, tells).map(asks_for)),
         _ => [None, None],
     };
     if let (Some(from), Some(key), Some(shared), None) = (&store, build_key, program_keys[0], &refresh)
@@ -506,7 +506,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         }
     };
     let modes = || {
-        let is_shared = FORKS && !builds_programs && project.merged().is_none() && !foreign::is_library(&output) && !apk::is_app(o);
+        let is_shared = FORKS && !builds_programs && project.merged().is_none() && !foreign::is_library(o.target, &output) && !apk::is_app(o);
         cached::within(&project.directory).filter(|_| is_shared).and_then(|here| fingerprint::key_of_all_modes(o, &here, &project.file)).map(asks_for)
     };
     let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && !fallback::is_careful() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, modes(), made)).map(|p| p.or_of_other_trees(&files));
@@ -715,7 +715,7 @@ fn tell_of_the_rest(o: &Options, sources: &SourceMap) {
 }
 
 fn builds_only_what_is_reached(o: &Options, files: &[(PathBuf, String)], output: &Path) -> bool {
-    let is_a_program = matches!(o.command, Command::Build | Command::Run) && !apk::is_app(o) && !foreign::is_library(output) && o.target.form == Form::Static && o.target.os != Os::Android;
+    let is_a_program = matches!(o.command, Command::Build | Command::Run) && !apk::is_app(o) && !foreign::is_library(o.target, output) && o.target.form == Form::Static && o.target.os != Os::Android;
     is_a_program && files.len() == 1 && o.emit.is_empty() && !o.coverage && !o.count_checks && !o.validate && !o.fuzz && !o.orders && !o.check_all
 }
 

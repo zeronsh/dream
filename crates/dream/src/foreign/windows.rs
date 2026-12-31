@@ -29,14 +29,29 @@ pub fn is_library(output: &Path) -> bool {
     output.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
 }
 
+pub fn is_archive(output: &Path) -> bool {
+    output.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib") || e.eq_ignore_ascii_case("a"))
+}
+
+pub fn tell_of_another_kind(path: &Path, is_import_library: bool) {
+    let Some(was_import_library) = std::fs::read(path.located()).ok().and_then(|bytes| dream_link::is_import_library(&bytes)) else { return };
+    if was_import_library == is_import_library {
+        return;
+    }
+    const KINDS: [&str; 2] = ["a static library", "the import library of a `.dll`"];
+    let (was, is) = (KINDS[was_import_library as usize], KINDS[is_import_library as usize]);
+    crate::diagnostics::warn(&format!("{} was {was}, and this build writes {is} over it: give one of the two another name", path.display()));
+}
+
 pub fn written_beside(o: &Options, output: &Path) -> Result<Option<Stamp>, String> {
-    if o.target.os != Os::Windows {
+    if o.target.os != Os::Windows || o.target.into_host {
         return Ok(None);
     }
     let path = output.with_extension("lib");
     let file = output.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
     let library = std::fs::read(output.located()).map_err(|e| format!("cannot read {}: {e}", output.display()))?;
     let imports = dream_link::import_library(file, &library).ok_or_else(|| format!("{} is no library", output.display()))?;
+    tell_of_another_kind(&path, true);
     crate::own_program::write_beside(&path, imports.as_ref()).map(Some)
 }
 

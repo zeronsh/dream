@@ -163,6 +163,7 @@ impl Machine for X64 {
     fn set_target(_: &mut State, a: &mut Asm, target: obj::Target, before_avx: bool) {
         a.before_avx = before_avx.then_some(V13);
         a.form = target.form;
+        a.into_host = target.into_host;
         a.os = target.os;
     }
     fn idle() -> &'static LocalKey<Idle<X64>> {

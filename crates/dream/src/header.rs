@@ -239,7 +239,7 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
             h.definition(d, &mut out);
         }
     }
-    let how = if target.os == Os::Windows { "__declspec(dllimport) " } else { "" };
+    let how = if target.os == Os::Windows && !target.into_host { "__declspec(dllimport) " } else { "" };
     for (name, ty) in &places {
         _ = writeln!(out, "extern {how}{};", h.declared(*ty, name.as_str()));
     }

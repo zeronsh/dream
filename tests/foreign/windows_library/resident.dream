@@ -1,0 +1,81 @@
+@trusted
+
+use std.alloc.Alloc
+use std.c.Foreign
+use std.cores.Cores
+use std.sync.Atomic
+
+foreign let calls: i64 = 0
+
+@thread
+foreign let visits: i64 = 100
+
+pub foreign let resident_shown: i32 = 5
+
+pub foreign fn resident_calls() -> i64 {
+    calls().store(calls().load() + 1)
+    calls().load()
+}
+
+pub foreign fn resident_visits() -> i64 {
+    visits().store(visits().load() + 1)
+    visits().load()
+}
+
+pub foreign fn resident_show(value: i32) -> i32 {
+    let before = resident_shown().load()
+    resident_shown().store(value)
+    before
+}
+
+fn sum_of_words(count: usize) -> usize
+    needs Alloc
+{
+    var words: Vec<String> = []
+    for i in 0..count { words.push("word {i}") }
+    var sum = 0usize
+    for w in words { sum += w.len }
+    sum
+}
+
+pub foreign fn resident_words(count: usize) -> usize {
+    provide Alloc = Heap {}
+    sum_of_words(count)
+}
+
+pub foreign fn resident_across_cores(
+    tasks: usize,
+    waits: usize,
+    looks: foreign fn(usize) -> usize
+) -> usize
+    needs Foreign
+{
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let wrong = Atomic.new(0usize)
+    let jobs = [0usize; 64]
+    let wanted = sum_of_words(30)
+    let done = Io.map(jobs[..min(tasks, 64)], 64, |_| {
+        var right = 0usize
+        for i in 0..waits {
+            if looks(i) != i + 1 { wrong.add(1) }
+            let words = sum_of_words(30)
+            Io.yield()?
+            if looks(i) != i + 1 || words != wanted { wrong.add(1) }
+            right += 1
+        }
+        right
+    }) catch { _ => return 1_000_000 }
+    for d in done { if d != waits { wrong.add(1) } }
+    wrong.load()
+}
+
+pub foreign fn resident_divides(a: i32, b: i32) -> i32 { a / b }
+
+fn depth(n: i64, seen: [i64]) -> i64 {
+    let more = [n, seen.len as i64, n ^ 3, n + 1]
+    if n == 0 { return more[seen.len % 4] }
+    depth(n - 1, more) + more[(n % 4) as usize]
+}
+
+pub foreign fn resident_deep(levels: i64) -> i64 { depth(levels, []) }

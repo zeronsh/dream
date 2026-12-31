@@ -6,7 +6,7 @@ use crate::start;
 use crate::{LinkError, Options, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Code, Form, RelocKind, extern_of};
+use dream_obj::{Code, Form, RelocKind, Target, extern_of};
 
 pub const BASE_OF_WINDOWS_PROGRAMS: u64 = 0x40_0000;
 const BASE_OF_LIBRARIES: u64 = 0x1_8000_0000;
@@ -18,15 +18,15 @@ const SECTOR: u64 = 512;
 const STACK_RESERVED: u64 = 8 << 20;
 const STACK_AT_ONCE: u64 = 64 << 10;
 const OWN_LIBRARY: &str = "kernel32";
-const SIZE_OF_THREAD_BLOCKS: u64 = 2048;
+pub const SIZE_OF_THREAD_BLOCKS: u64 = 2048;
 const FIRST_THREAD_BLOCK: u64 = 256;
-const PLACE_OF_THREAD_BLOCK: u64 = 8;
-const WORD_OF_PROCESS: usize = 10;
+pub const PLACE_OF_THREAD_BLOCK: u64 = 8;
+pub const WORD_OF_PROCESS: usize = 10;
 const FILLED_IN_THREAD_BLOCK: u64 = WORD_OF_PROCESS as u64 * 8 + 8;
 const DIRECTORY_OF_THREAD_BLOCKS: u64 = 40;
 const DESCRIPTOR: usize = 20;
 const EXPORT_DIRECTORY: usize = 40;
-const ALIGNED_TO_64: u64 = 64;
+pub const OFFSET_OF_WORDS: u64 = 64;
 const ALIGNED_TO_16: u32 = 0x50_0000;
 
 const CODE: u32 = 0x6000_0020;
@@ -94,12 +94,12 @@ impl Layout {
     }
 }
 
-struct Imports<'a> {
-    libraries: Vec<(&'a str, Vec<&'a str>)>,
-    places: Vec<(FuncId, usize, usize)>,
+pub struct Imports<'a> {
+    pub libraries: Vec<(&'a str, Vec<&'a str>)>,
+    pub places: Vec<(FuncId, usize, usize)>,
 }
 impl<'a> Imports<'a> {
-    fn new(p: &Program<'a>, externs: &[FuncId]) -> Result<Imports<'a>, LinkError> {
+    pub fn new(p: &Program<'a>, externs: &[FuncId]) -> Result<Imports<'a>, LinkError> {
         let mut i = Imports { libraries: vec![(OWN_LIBRARY, start::imports_on_windows(p.target).to_vec())], places: vec![] };
         for &f in externs {
             let (symbol, library) = extern_of(&p.module.decls[f].name).expect("imports have the prefix");
@@ -118,7 +118,7 @@ impl<'a> Imports<'a> {
         }
         Ok(i)
     }
-    fn slots_before(&self, library: usize) -> usize {
+    pub fn slots_before(&self, library: usize) -> usize {
         self.libraries[..library].iter().map(|l| l.1.len() + 1).sum()
     }
     fn put(&self, address: u32) -> (Vec<u8>, u32) {
@@ -202,9 +202,10 @@ impl ExportTable {
     }
 }
 
-struct Unwinding {
-    functions: Vec<u32>,
-    shapes: Vec<u8>,
+#[derive(Default)]
+pub struct Unwinding {
+    pub functions: Vec<u32>,
+    pub shapes: Vec<u8>,
     known: FxHashMap<Vec<u8>, u32>,
 }
 impl Unwinding {
@@ -255,12 +256,12 @@ impl Unwinding {
             at
         })
     }
-    fn rescue(&mut self, text: u32) {
-        let (start, code) = start::rescue_on_windows();
+    pub fn rescue(&mut self, target: Target, text: u32) {
+        let (start, code) = start::rescue_on_windows(target);
         let shape = self.shape(code, true);
         self.functions.extend([text + start, text + start + code.len() as u32, shape]);
     }
-    fn function(&mut self, start: u32, code: &Code) {
+    pub fn function(&mut self, start: u32, code: &Code) {
         let end = code.bytes.len() as u32;
         let mut from = 0;
         for &(bare, until) in code.unframed.iter().chain(&[(end, end)]) {
@@ -368,9 +369,9 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if zeroed.address + zeroed_size >= ADDRESS_LIMIT - (16 << 20) {
         return Err(LinkError::TooLarge);
     }
-    let mut unwinding = Unwinding { functions: vec![], shapes: vec![], known: FxHashMap::default() };
+    let mut unwinding = Unwinding::default();
     if is_library {
-        unwinding.rescue(at_text.address as u32);
+        unwinding.rescue(p.target, at_text.address as u32);
     }
     for f in &text.functions {
         unwinding.function(at_text.address as u32 + f.offset, code_of(p, f.function));
@@ -456,7 +457,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     put(functions.offset as usize, &unwind_table);
     put(relocs.offset as usize, &relocation_table);
     debug_blobs.iter().for_each(|(at, blob)| put(*at, blob));
-    let words_of_process = index_of_blocks + ALIGNED_TO_64;
+    let words_of_process = index_of_blocks + OFFSET_OF_WORDS;
     let template = if is_library { base + writable.address + own_template } else { index_of_blocks + FIRST_THREAD_BLOCK };
     if is_library {
         put((writable.offset + own_template) as usize + WORD_OF_PROCESS * 8, &words_of_process.to_le_bytes());

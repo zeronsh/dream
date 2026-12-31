@@ -62,6 +62,7 @@ pub struct Target {
     pub os: Os,
     pub form: Form,
     pub moves_tasks: bool,
+    pub into_host: bool,
 }
 
 const PROC: (&str, &str) = ("Proc", "WebAssembly starts no processes");
@@ -94,21 +95,21 @@ impl Target {
         let is_it = |c: &&(i64, i64, usize)| number >= 0 && number == if self.arch == Arch::X64 { c.0 } else { c.1 };
         matches!(self.os, Os::Linux | Os::Android).then(|| ARGUMENTS_OF_SYSTEM_CALLS.iter().find(is_it))?.map(|c| c.2)
     }
-    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static, moves_tasks: false };
-    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static, moves_tasks: false };
-    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static, moves_tasks: false };
-    pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static, moves_tasks: false };
-    pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static, moves_tasks: false };
-    pub const A64_ANDROID: Target = Target { arch: Arch::A64, os: Os::Android, form: Form::Static, moves_tasks: false };
-    pub const X64_ANDROID: Target = Target { arch: Arch::X64, os: Os::Android, form: Form::Static, moves_tasks: false };
-    pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false };
-    pub const X64_FREEBSD: Target = Target { arch: Arch::X64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false };
-    pub const A64_FREEBSD: Target = Target { arch: Arch::A64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false };
-    pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false };
-    pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
-    pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false };
-    pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false };
-    pub const RV64_LINUX: Target = Target { arch: Arch::Rv64, os: Os::Linux, form: Form::Static, moves_tasks: false };
+    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_ANDROID: Target = Target { arch: Arch::A64, os: Os::Android, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const X64_ANDROID: Target = Target { arch: Arch::X64, os: Os::Android, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const X64_FREEBSD: Target = Target { arch: Arch::X64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_FREEBSD: Target = Target { arch: Arch::A64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false, into_host: false };
+    pub const RV64_LINUX: Target = Target { arch: Arch::Rv64, os: Os::Linux, form: Form::Static, moves_tasks: false, into_host: false };
     pub const MACHINES: [Target; 11] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::RV64_LINUX, Target { form: Form::Hosted, ..Target::A64_ANDROID }, Target { form: Form::Hosted, ..Target::X64_ANDROID }, Target::X64_FREEBSD, Target::A64_FREEBSD];
     pub const ALL: [Target; 15] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::RV64_LINUX, Target::A64_ANDROID, Target::X64_ANDROID, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE, Target::X64_FREEBSD, Target::A64_FREEBSD];
 
@@ -132,6 +133,7 @@ impl Target {
             },
             form: Form::Static,
             moves_tasks: false,
+            into_host: false,
         }
     }
     pub const fn for_comptime(narrow: bool) -> Target {
@@ -156,7 +158,7 @@ impl Target {
         }
     }
     pub const fn plain(self) -> Target {
-        Target { form: Form::Static, moves_tasks: false, ..self }
+        Target { form: Form::Static, moves_tasks: false, into_host: false, ..self }
     }
     pub const fn can_move_tasks(self) -> bool {
         matches!((self.arch, self.os), (Arch::X64 | Arch::A64 | Arch::Rv64, Os::Linux) | (Arch::X64 | Arch::A64, Os::FreeBsd) | (Arch::A64, Os::MacOs) | (Arch::X64, Os::Windows))

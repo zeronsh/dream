@@ -1,6 +1,9 @@
 .ifndef LIBRARY
 .set LIBRARY, 0
 .endif
+.ifndef ARCHIVE
+.set ARCHIVE, 0
+.endif
 .if LIBRARY
 .set FORM, 2
 .else
@@ -29,6 +32,7 @@
 .set INDEX_OF_BLOCKS, -64
 .set PLACE_OF_BLOCK, -56
 .set OWN_HANDLER, -48
+.set PLACE_AMONG_THOSE_OF_HOST, -40
 .set ENDS_OF_THREADS, 160
 .set RESERVATIONS, 2240
 .set LEAST_AT_ONCE, 0x10000
@@ -53,6 +57,16 @@
     add \register, \free
 .endm
 .macro THREAD_BLOCK register
+.if ARCHIVE
+    push rdx
+    WORDS_OF_PROCESS rdx, \register
+    mov \register, qword ptr [rdx + PLACE_OF_BLOCK]
+    add \register, qword ptr gs:[0x58]
+    mov \register, qword ptr [\register]
+    add \register, qword ptr [rdx + PLACE_AMONG_THOSE_OF_HOST]
+    pop rdx
+    add \register, qword ptr [\register]
+.else
 .if LIBRARY
     movsxd \register, dword ptr [rip + .Lwords_of_process]
     push rdx
@@ -64,6 +78,7 @@
     mov \register, qword ptr gs:[0x58]
 .endif
     mov \register, qword ptr [\register]
+.endif
 .endm
 .macro PREPARE_STACK_OF_THREAD
     mov rax, qword ptr gs:[0x30]
@@ -104,8 +119,15 @@ dream_windows_begin:
     mov ecx, -12
     call .Lwrite
     mov rsp, r12
+.if ARCHIVE
+    or rcx, -1
+    mov edx, 132
+    SYSTEM END_PROCESS
+    ud2
+.else
     xor eax, eax
     jmp .Lloaded
+.endif
 .Lcpu_is_sufficient:
     FEATURES_IN_R13
     mov rsp, r12
@@ -120,13 +142,29 @@ dream_windows_begin:
     mov qword ptr [rax + WORD_LIBRARY], rcx
     lea rcx, [rip + .Lrescue]
     mov qword ptr [rax + WORD_RESCUE], rcx
+.if ARCHIVE
+    lea rcx, [rip + .Lbegin]
+    movsxd rax, dword ptr [rip + .Lown_part_of_threads]
+    add rax, rcx
+    movsxd rdx, dword ptr [rip + .Ltable_of_threads]
+    sub rax, qword ptr [rcx + rdx]
+    mov qword ptr [rbp + PLACE_AMONG_THOSE_OF_HOST], rax
+    movsxd rax, dword ptr [rip + .Lindex_of_threads]
+    mov eax, dword ptr [rcx + rax]
+.else
     mov eax, dword ptr [rbp + INDEX_OF_BLOCKS]
+.endif
     shl eax, 3
     mov qword ptr [rbp + PLACE_OF_BLOCK], rax
     mov ecx, 1
     lea rdx, [rip + .Lon_exception]
     SYSTEM ADD_HANDLER
     mov qword ptr [rbp + OWN_HANDLER], rax
+.if ARCHIVE
+    test rax, rax
+    jnz .Lloaded
+    ud2
+.endif
     neg rax
     sbb eax, eax
     neg eax
@@ -148,8 +186,15 @@ dream_windows_begin:
     jz .Lno_threads_of_c
     mov rbx, qword ptr gs:[0x58]
     add rbx, qword ptr [rbp + PLACE_OF_BLOCK]
+.if ARCHIVE
+    mov rbx, qword ptr [rbx]
+    add rbx, qword ptr [rbp + PLACE_AMONG_THOSE_OF_HOST]
+.endif
     mov rsi, qword ptr [rbx]
     lea rax, [rbp + FIRST_BLOCK]
+.if ARCHIVE
+    sub rax, rbx
+.endif
     mov qword ptr [rbx], rax
     dec ecx
     SYSTEM FREE_ENDS_OF_THREADS
@@ -775,6 +820,14 @@ dream_windows_params:
     .long 0
 .Lwords_of_process:
     .long 0
+.if ARCHIVE
+.Lindex_of_threads:
+    .long 0
+.Ltable_of_threads:
+    .long 0
+.Lown_part_of_threads:
+    .long 0
+.endif
 .Lneeds:
 .globl dream_windows_end
 .hidden dream_windows_end

@@ -1,5 +1,5 @@
 use crate::{apk, backend, bundle, debugger, engine, fallback, own_program, web};
-use crate::foreign::{Linked, is_archive, is_library};
+use crate::foreign::{Linked, goes_into_a_host, is_archive, is_library, is_object, tell_of_another_kind};
 use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::Stamp;
 use crate::process;
@@ -17,12 +17,12 @@ use std::path::{Path, PathBuf};
 pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
     let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
-    if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
+    if let Some(file) = o.output.as_deref().filter(|f| is_library(target, f)) {
         let known: &[&str] = match target.plain() {
             Target::X64_LINUX | Target::A64_LINUX | Target::RV64_LINUX | Target::X64_FREEBSD | Target::A64_FREEBSD => &["so", "a"],
             Target::A64_ANDROID | Target::X64_ANDROID => &["so"],
             Target::A64_MACOS => &["dylib", "so", "a"],
-            Target::X64_WINDOWS => &["dll"],
+            Target::X64_WINDOWS => &["dll", "lib", "a", "obj", "o"],
             _ => &[],
         };
         if !file.extension().is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k))) {
@@ -314,7 +314,11 @@ pub fn is_before_avx(o: &Options) -> bool {
 fn image(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Vec<u8>, String> {
     let cpu = if o.engine == Engine::Optimizing || is_before_avx(o) { o.cpu } else { o.target.baseline_name() };
     let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing, few_pages: o.small, keeps_in_pages: o.engine == Engine::Optimizing && !o.small };
-    let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
+    let image = timings.phase("link", || match goes_into_a_host(o.target, output) {
+        true if is_object(output) => dream_link::link_object(program, pieces, options),
+        is_one if is_one || is_archive(output) => dream_link::link_archive(program, pieces, options),
+        _ => dream_link::link_pieces(program, pieces, options),
+    }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     Ok(image)
 }
@@ -332,5 +336,8 @@ pub fn write_where_it_belongs(o: &Options, output: &Path, image: &[u8]) -> std::
     if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(directory)?;
     }
-    own_program::write(o, output, image, is_library(output) || is_module(output) || apk::is_package(output))
+    if goes_into_a_host(o.target, output) {
+        tell_of_another_kind(output, false);
+    }
+    own_program::write(o, output, image, is_library(o.target, output) || is_module(output) || apk::is_package(output))
 }

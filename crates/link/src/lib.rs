@@ -22,8 +22,8 @@ mod stubs;
 mod unwind;
 
 pub use debug::{PrologueStep, prologue_step};
-pub use image::{link, link_archive, link_pieces};
-pub use import_library::import_library;
+pub use image::{link, link_archive, link_object, link_pieces};
+pub use import_library::{import_library, is_import_library};
 pub use dynamic::{ATTACH, LIBC, Needs};
 pub use output::{is_left_over, remove_unless_taken, write_executable, write_library, write_text, write_unless_taken};
 pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};

@@ -390,11 +390,19 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
 }
 
 pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
+    link_for_host(p, pieces, options, false)
+}
+
+pub fn link_object(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
+    link_for_host(p, pieces, options, true)
+}
+
+fn link_for_host(p: &Program<'_>, pieces: &Pieces, options: Options, is_alone: bool) -> Result<Vec<u8>, LinkError> {
     if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces)? {
         let program = Program { cut: &cut, ..*p };
-        return archive::link(&program, &pieces.with_cuts(&program), options);
+        return archive::link(&program, &pieces.with_cuts(&program), options, is_alone);
     }
-    archive::link(p, pieces, options)
+    archive::link(p, pieces, options, is_alone)
 }
 
 pub(crate) fn addresses_in_text(p: &Program<'_>, pieces: &Pieces, options: &Options) -> Result<Vec<Option<u32>>, LinkError> {

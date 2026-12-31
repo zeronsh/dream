@@ -1,10 +1,11 @@
+mod coff;
 mod macho;
 
 use crate::dynamic::{Exported, LIBC, exported};
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::elf::{EHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
 use crate::pieces::{Pieces, code_of};
-use crate::{LinkError, Options, Program, start};
+use crate::{LinkError, Options, Program, import_library, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, GlobalId, Sym};
 use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, Os, OwnPlace, Reloc, RelocKind, RelocTarget, extern_of, may_be_missing};
@@ -108,7 +109,18 @@ impl Symbols {
     }
 }
 
-pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
+const OBJECT_ON_WINDOWS: &str = "dream.obj";
+
+pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options, is_alone: bool) -> Result<Vec<u8>, LinkError> {
+    if p.target.os == Os::Windows {
+        let plan = plan(p, pieces, &options, |_| Home::Readonly)?;
+        let object = coff::object(p, pieces, options, &plan)?;
+        if is_alone {
+            return Ok(object);
+        }
+        let symbols: Vec<(String, usize)> = exported(p, &plan).into_iter().map(|e| (e.name, 0)).collect();
+        return Ok(import_library::archive(OBJECT_ON_WINDOWS, &[object], &symbols));
+    }
     let plan = plan(p, pieces, &options, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     let exports = exported(p, &plan);
     let names: Vec<&str> = exports.iter().map(|e| &*e.name).collect();

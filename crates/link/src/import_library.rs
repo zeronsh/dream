@@ -89,6 +89,14 @@ fn import(file: &str, symbol: &str, hint: u16, kind: SymbolKind) -> Vec<u8> {
     out
 }
 
+pub fn is_import_library(file: &[u8]) -> Option<bool> {
+    const START: &[u8] = b"!<arch>\n";
+    const MARK: &[u8] = b"__IMPORT_DESCRIPTOR_";
+    let index = file.strip_prefix(START)?;
+    let size: usize = std::str::from_utf8(index.get(48..58)?).ok()?.trim_end().parse().ok()?;
+    Some(index.get(HEADER_OF_MEMBER..)?.get(..size)?.windows(MARK.len()).any(|w| w == MARK))
+}
+
 pub fn import_library(file: &str, library: &[u8]) -> Option<Vec<u8>> {
     let library = SharedLibrary::read_of_windows(file, file, library)?;
     let mut exports: Vec<(&str, SymbolKind)> = library.known().collect();
@@ -113,7 +121,7 @@ pub fn import_library(file: &str, library: &[u8]) -> Option<Vec<u8>> {
     Some(archive(file, &members, &symbols))
 }
 
-fn archive(file: &str, members: &[Vec<u8>], symbols: &[(String, usize)]) -> Vec<u8> {
+pub(crate) fn archive(file: &str, members: &[Vec<u8>], symbols: &[(String, usize)]) -> Vec<u8> {
     let texts: Vec<u8> = symbols.iter().flat_map(|s| s.0.bytes().chain([0])).collect();
     let long_names: Vec<u8> = if file.len() > LONGEST_NAME { file.bytes().chain([0]).collect() } else { vec![] };
     let whole = |size: usize| HEADER_OF_MEMBER + size.next_multiple_of(2);

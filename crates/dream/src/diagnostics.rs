@@ -164,6 +164,10 @@ pub fn warning(message: &str) {
     write(&format!("{yellow}warning{off}: {message}\n"));
 }
 
+pub fn warn(message: &str) {
+    write(&if state().style == Style::Json { render::json_message("warning", message) + "\n" } else { format!("warning: {message}\n") });
+}
+
 pub fn remark(message: &str) {
     write(&if state().style == Style::Json { render::json_message("note", message) + "\n" } else { format!("note: {message}\n") });
 }

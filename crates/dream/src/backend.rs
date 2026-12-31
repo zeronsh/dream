@@ -237,6 +237,9 @@ fn tuned_for(target: Target, cpu: &Cpu, small: bool) -> u64 {
     if target.form != Form::Static {
         h.u64(target.form as u64);
     }
+    if target.into_host {
+        h.str("into a host");
+    }
     h.finish().0
 }
 
@@ -264,7 +267,7 @@ mod tests {
         let text = "func @top(v0: i64, v1: ptr) -> i64 export {\n  slot s0 64 align 8\nb0:\n  v2 = slotaddr s0+0\n  store v0, v2 + 8 align 8\n  v3 = call @other(v2, v1)\n  v4 = load.i64 v2 + 16 align 8\n  v5 = add v3, v4\n  v6 = add v5, v0\n  v7 = cmp.slt v6, v0\n  br v7, b1, b2\nb1:\n  trap.bounds\nb2:\n  ret v6\n}\ndeclare @other(ptr, ptr) -> i64\n";
         let mut module = dream_ir::parse::parse_module(text).unwrap();
         let mut all = vec![];
-        for target in [Target::X64_LINUX, Target::X64_WINDOWS, Target::A64_LINUX, Target::RV64_LINUX].into_iter().flat_map(|t| [t, t.with(Form::Library)]) {
+        for target in [Target::X64_LINUX, Target::X64_WINDOWS, Target::A64_LINUX, Target::RV64_LINUX].into_iter().flat_map(|t| [t, t.with(Form::Library)]).chain([Target { into_host: true, ..Target::X64_WINDOWS.with(Form::Library) }]) {
             for engine in [Engine::Fast, Engine::Optimizing] {
                 let mut code = compile(&module, target, engine, target.baseline_name(), false, None).unwrap();
                 assert_eq!(follow(&module, target, engine, target.baseline_name().get(), &code), Ok(()), "{target:?}");

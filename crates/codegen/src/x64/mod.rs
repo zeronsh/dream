@@ -270,6 +270,7 @@ impl Machine for X64 {
     }
     fn set_target(asm: &mut Asm, target: dream_obj::Target) {
         asm.form = target.form;
+        asm.into_host = target.into_host;
         asm.os = target.os;
     }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
