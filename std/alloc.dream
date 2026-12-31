@@ -2773,6 +2773,12 @@ pub fn give_back_idle() {
 }
 
 @internal
+@cold
+@noinline
+@only_with(first_look)
+pub fn give_back_at_a_wait() { give_back_idle() }
+
+@internal
 pub fn rest_on(at: usize, seen: u32, limit: u64) {
     var left = limit
     loop {
@@ -6266,7 +6272,7 @@ pub fn stays_in_its_place(heap: ptr<Heap>)
 {
     let block = thread_ptr()
     if in_library() && block.add(GUARD_WORD).load() != 0 { return }
-    if block.add(COMPANY_WORD).load() | block.add(WORKER_WORD).load() == 0 {
+    if block.add(COMPANY_WORD).load() == 0 {
         addr_of(heap.place().place).store(heap.address())
     }
 }

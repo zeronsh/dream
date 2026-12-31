@@ -1,4 +1,7 @@
-use std.alloc.{SharedArena, empty_cache, give_bytes, leave_as_worker, take_bytes, until_given_back}
+use std.alloc.{
+    SharedArena, empty_cache, give_back_at_a_wait, give_bytes, leave_as_worker, take_bytes,
+    until_given_back
+}
 use std.cells.close_cells
 use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
 use std.gone
@@ -48,7 +51,11 @@ const POOL_WORD: usize = 14
 const STACK_WORD: usize = 17
 const BESIDE_WORD: usize = 27
 const HELPER_WORD: usize = 210
+const LONGEST_QUIET: u64 = 1_000_000_000
+const MAY_KEEP: u32 = 1
+const ASKED_BACK: u32 = 2
 const WORKER_WORD: usize = 236
+const HEAPS_WORD: usize = 30
 const ASKED_WORD: usize = 237
 const COPIED_WORDS: [usize; 15] = [5, 9, 10, 13, 14, 16, 18, 26, 212, 218, 219, 220, 221, 222, 223]
 const FIRST_WORD: usize = 29
@@ -324,6 +331,9 @@ struct Floor {
     helped: u64 = 0
     off: u32 = 0
     visitors: u32 = 0
+    keeps: u32 = 0
+    keeps_since: u64 = 0
+    keeper: usize = 0
     events: usize = 0
     watches: usize = 0
     bell_in: usize = 0
@@ -341,8 +351,9 @@ struct Floor {
     scratch: usize
     rules: Rules
     invariant count <= MOST_CORES && (homecoming == 0 || lasting(mover_at(homecoming), 1))
-    invariant first == 0 || lasting(worker_at(first), 1)
-    invariant all == 0 || lasting(worker_at(all), 1)
+    invariant keeper == 0 || lasting(mover_at(keeper), 1)
+    invariant (first == 0 || lasting(worker_at(first), 1)) &&
+        (all == 0 || lasting(worker_at(all), 1))
     invariant sleepers == 0 || lasting(worker_at(sleepers), 1)
     invariant watcher == 0 || lasting(worker_at(watcher), 1)
     invariant spares == 0 || lasting(worker_at(spares), 1)
@@ -1705,7 +1716,7 @@ fn nap(w: ptr<Worker>, f: ptr<Floor>)
     let bell = addr_of(w.place().bell)
     while atomic_load(bell) != AWAKE && !has_reason(w, f) {
         let limit = until_given_back(addr_of(w.place().cache), false, FOREVER)
-        rest_for(w, f, limit)
+        rest_for(w, f, ask_back(f, limit))
     }
 }
 
@@ -1727,7 +1738,7 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
     let until = addr_of(f.place().watch_until)
     var round = SHORTEST_ROUND
     while atomic_load(bell) != AWAKE && !has_reason(w, f) {
-        let most = until_given_back(addr_of(w.place().cache), true, FOREVER)
+        let most = ask_back(f, until_given_back(addr_of(w.place().cache), true, FOREVER))
         let first = earliest(f)
         atomic_store(until, first)
         if earliest(f) < first { continue }
@@ -2609,6 +2620,12 @@ fn ring_alarms(f: ptr<Floor>) -> bool
 
 @internal
 pub fn sleep_for(wait: u64) {
+    if wait > LONGEST_QUIET &&
+        thread_ptr().add(HEAPS_WORD).load() != 0 &&
+        !floor().peek().is_virtual
+    {
+        give_back_at_a_wait()
+    }
     var timer = Timer { deadline: clock() +| max(wait, 1), fiber: this_task() }
     let at = place_until_called(mut timer)
     set_limit(at)
@@ -2667,7 +2684,36 @@ pub fn park() {
         atomic_xchg(state, RUNNING)
         return
     }
+    if thread_ptr().add(HEAPS_WORD).load() != 0 { wait_with_heaps() }
     leave(PARK)
+}
+
+@noinline
+fn wait_with_heaps() {
+    let (f, me) = (floor(), this_task())
+    if me != addr_of(f.place().root).address() { return }
+    let word = addr_of(f.place().keeps)
+    if atomic_load(word) == ASKED_BACK {
+        atomic_publish(word, 0u32)
+        return give_back_at_a_wait()
+    }
+    if f.peek().keeper == 0 { addr_of(f.place().keeper).store(me) }
+    atomic_publish(addr_of(f.place().keeps_since), 0u64)
+    atomic_publish(word, MAY_KEEP)
+}
+
+fn ask_back(f: ptr<Floor>, limit: u64) -> u64
+    requires lasting(f, 1)
+{
+    let word = addr_of(f.place().keeps)
+    if atomic_load(word) != MAY_KEEP { return limit }
+    let (now, since) = (now_nanos(), addr_of(f.place().keeps_since))
+    let (before, is_first) = atomic_cas(since, 0u64, now)
+    let quiet = if is_first { 0 } else { now -| before }
+    if quiet < LONGEST_QUIET { return min(limit, LONGEST_QUIET - quiet) }
+    let keeper = f.peek().keeper
+    if keeper != 0 && atomic_cas(word, MAY_KEEP, ASKED_BACK).1 { unpark(keeper) }
+    limit
 }
 
 @internal

@@ -19,9 +19,9 @@ fn rested() {
 }
 """
 READY, RESTING = ([start + k for k in "heap arena shared sharedarena together apart handed heavy sharedheavy".split()] for start, _ in MORE.values())
-WITH_THREADS = {k for k in [*LONG, *READY, *RESTING] if re.search("together|apart|handed|sent|growing|passed", k)}
-STARTS = {"large": None, "without_cores": "plain ", **{name: start for name, (start, _) in MORE.items()}}
-KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE, "ready": READY, "resting": RESTING}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools", "heavy", "sharedheavy"] + OVER + WIDE[::4]
+WITH_THREADS = {k for k in [*LONG, *READY, *RESTING] if re.search("together|apart|handed|sent|growing|passed", k)} | {"cores resting"}
+STARTS = {"large": None, "without_cores": "plain ", "on_cores": "cores ", **{name: start for name, (start, _) in MORE.items()}}
+KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE, "ready": READY, "resting": RESTING, "cores": ["cores resting"]}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "pools", "heavy", "sharedheavy"] + OVER + WIDE[::4]
 SIZES = [s for s in [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)] if s[0] >= int(os.environ.get("SMALLEST") or 0)]
 MODES = {"-O": 1, "--release": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
 KEPT_WITH_DEBUG = 200_000
@@ -101,6 +101,8 @@ def ran(program, mode, seed, home):
         bytes, steps = 30_000_000, int(50 * MODES[mode])
     if kind in LONG:
         bytes, steps = min(bytes, 10_000_000), min(steps, [60, 12, 15, 4][2 * (mode == "--debug") + (kind in WIDE)])
+    if "cores" in kind:
+        steps = min(steps, 120)
     start = next((s for s in STARTS.values() if s and kind.startswith(s)), None)
     program = program[start]
     folder = home / str(seed)
@@ -123,7 +125,7 @@ def ran(program, mode, seed, home):
 
 def main():
     if len(sys.argv) < 2:
-        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,wide,ready,resting,.. SHOW=1")
+        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,wide,ready,resting,cores,.. SHOW=1")
     dream = str(pathlib.Path(sys.argv[1]).resolve())
     seconds, seed = float(sys.argv[2]) if len(sys.argv) > 2 else 60, int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(1 << 30)
     home = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-large-"))

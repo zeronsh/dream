@@ -1,0 +1,189 @@
+use std.alloc.{Heap, give_back_idle}
+use std.cores.Cores
+use std.sync.Atomic
+use std.task.TaskIo
+use std.time.{Duration, micros, millis}
+
+struct Dice { at: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.at = self.at +% 0x9e37_79b9_7f4a_7c15
+        var x = self.at
+        x = (x ^ x >> 30) *% 0xbf58_476d_1ce4_e5b9
+        x = (x ^ x >> 27) *% 0x94d0_49bb_1331_11eb
+        x ^ x >> 31
+    }
+
+    fn below(mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
+
+    fn size(mut self, bytes: usize) -> usize {
+        match self.below(8) {
+            0 | 1 | 2 => 1 + self.below(600)
+            3 | 4 => 1 + self.below(9000)
+            5 | 6 => 1 + self.below(90_000)
+            _ => 1 + self.below(max(bytes / 8, 2))
+        }
+    }
+}
+
+struct Piece {
+    bytes: Vec<u8>
+    mark: u8
+}
+
+@noinline
+fn is_right(p: Piece) -> bool {
+    var wrong = 0usize
+    for b in p.bytes { wrong += (b != p.mark) as usize }
+    wrong == 0
+}
+
+@noinline
+fn made(mut dice: Dice, bytes: usize) -> Piece
+    needs Alloc
+{
+    let mark = dice.next() as u8
+    Piece { bytes: [mark; dice.size(bytes)], mark }
+}
+
+fn change(mut all: Vec<Piece>, mut dice: Dice, bytes: usize, wrong: Atomic<usize>)
+    needs Alloc
+{
+    for _ in 0..1 + dice.below(40) {
+        let i = dice.below(max(all.len, 1))
+        match dice.below(8) {
+            _ if all.len < 4 => all.push(made(mut dice, bytes))
+            0 | 1 | 2 => all.push(made(mut dice, bytes))
+            3 | 4 | 5 => {
+                let p = all.swap_remove(i)
+                if !is_right(p) { wrong.add(1) }
+            }
+            6 => {
+                let mark = all[i].mark
+                for _ in 0..dice.below(3000) { all[i].bytes.push(mark) }
+            }
+            _ => { if !is_right(all[i]) { wrong.add(1) } }
+        }
+    }
+    if dice.below(6) == 0 {
+        while all.len > 3 { if !is_right(all.pop().unwrap()) { wrong.add(1) } }
+    }
+}
+
+fn waits(mut dice: Dice) -> Duration {
+    match dice.below(3000) {
+        0 => millis(1020 + dice.below(60) as i64)
+        1..40 => millis(1 + dice.below(4) as i64)
+        40..1500 => micros(dice.below(200) as i64)
+        _ => micros(0)
+    }
+}
+
+@noinline
+fn below(seed: u64, steps: usize, bytes: usize, deep: usize, wrong: Atomic<usize>) -> usize
+    needs Io
+{
+    provide Alloc = Heap {}
+    lived(seed, steps, bytes, deep, wrong)
+}
+
+@noinline
+fn in_turns(seed: u64, steps: usize, bytes: usize, wrong: Atomic<usize>) -> usize {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    lived(seed, steps, bytes, 1, wrong)
+}
+
+@noinline
+fn lived(seed: u64, steps: usize, bytes: usize, deep: usize, wrong: Atomic<usize>) -> usize
+    needs Alloc, Io
+{
+    var dice = Dice { at: seed }
+    var all: Vec<Piece> = []
+    var turns = 0usize
+    for _ in 0..steps {
+        change(mut all, mut dice, bytes, wrong)
+        turns += 1
+        let (a, b) = (dice.next(), dice.next())
+        let less = max(steps / 4, 1)
+        let span = waits(mut dice)
+        match dice.below(if deep == 0 { 5 } else { 14 }) {
+            0 | 1 => give_back_idle()
+            2 | 3 | 4 => { _ = try Io.sleep(span) }
+            5 | 6 => {
+                let t = Io.spawn(|| below(a, less, bytes, deep - 1, wrong))
+                change(mut all, mut dice, bytes, wrong)
+                turns += Io.wait(move t)
+            }
+            7 => {
+                let (x, y) = Io.both(
+                    || below(a, less, bytes, deep - 1, wrong),
+                    || below(b, less, bytes, deep - 1, wrong)
+                )
+                turns += x + y
+            }
+            8 => {
+                turns += Io.race(
+                    || below(a, less, bytes, deep - 1, wrong),
+                    || below(b, less, bytes, deep - 1, wrong)
+                )
+            }
+            9 | 10 => {
+                let within =
+                    try Io.within(span + micros(100), || below(a, less, bytes, deep - 1, wrong))
+                if within is Ok(Some(n)) { turns += n }
+            }
+            11 => turns += in_turns(a, less, bytes / 4, wrong)
+            12 => {
+                let t = Io.spawn(|| below(a, less, bytes, deep - 1, wrong))
+                _ = try Io.sleep(span)
+                Io.cancel(t)
+                turns += Io.wait(move t)
+            }
+            _ => {
+                let t = Io.spawn(|| lived_alone(a, less, bytes, wrong))
+                turns += lived_alone(b, less, bytes, wrong) + Io.wait(move t)
+            }
+        }
+    }
+    for p in all { if !is_right(p) { wrong.add(1) } }
+    turns
+}
+
+@noinline
+fn lived_alone(seed: u64, steps: usize, bytes: usize, wrong: Atomic<usize>) -> usize
+    needs Io
+{
+    var turns = 0usize
+    var dice = Dice { at: seed }
+    for k in 0..1 + dice.below(3) {
+        turns += below(seed +% k as u64, steps / 2 + 1, bytes, 0, wrong)
+    }
+    turns
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let seed = args[2].to_u64().unwrap()
+    let steps = args[3].to_usize().unwrap()
+    let bytes = min(args[4].to_usize().unwrap(), 4_000_000)
+    provide Alloc = Heap {}
+    let wrong = Atomic(0usize)
+    var dice = Dice { at: seed }
+    var turns = 0usize
+    var kept: Vec<Piece> = []
+    for _ in 0..3usize {
+        change(mut kept, mut dice, bytes, wrong)
+        {
+            provide Io = Cores.new(1 + dice.below(5))
+            turns += lived(dice.next(), steps / 3, bytes, 2, wrong)
+        }
+        change(mut kept, mut dice, bytes, wrong)
+        give_back_idle()
+    }
+    for p in kept { if !is_right(p) { wrong.add(1) } }
+    let n = wrong.load()
+    if n == 0 { Out.println("right {turns}") } else { Out.println("wrong {n} of {turns}") }
+}

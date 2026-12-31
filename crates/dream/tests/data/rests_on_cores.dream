@@ -1,0 +1,65 @@
+use std.alloc.{Heap, give_back_idle}
+use std.cores.Cores
+use std.time.{Duration, millis}
+
+fn filled() -> Vec<u8>
+    needs Alloc
+{
+    [1; 20_000]
+}
+
+fn seen(how: str) -> (u64, u64, bool)
+    needs Alloc, Io, Proc
+{
+    let count = 3000usize
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..count { all.push(filled()) }
+    for i in 0..count { if i % 8 != 0 { all[i] = [] } }
+    let dropped = Proc.memory()
+    let rested = match how {
+        "sleep" | "task_sleeps" => sleeping(millis(1600))
+        "call" | "task_calls" => {
+            give_back_idle()
+            Proc.memory()
+        }
+        "wait" => {
+            let t = Io.spawn(|| {
+                for _ in 0..5usize { _ = try Io.sleep(millis(500)) }
+                Proc.memory()
+            })
+            Io.wait(move t)
+        }
+        _ => Proc.memory()
+    }
+    var sum = 0usize
+    for i in 0..count {
+        if i % 8 != 0 { all[i] = filled() }
+        for b in all[i] { sum += b as usize }
+    }
+    (dropped >> 10, rested >> 10, sum == count * 20_000)
+}
+
+fn sleeping(span: Duration) -> u64
+    needs Io, Proc
+{
+    _ = try Io.sleep(span)
+    Proc.memory()
+}
+
+fn main(args: [str])
+    needs Out, Proc
+{
+    provide Alloc = Heap {}
+    let how = args.at(1).or("none")
+    provide Io = Cores.new(4)
+    let (dropped, rested, is_right) = if how.starts_with("task") {
+        let t = Io.spawn(|| {
+            provide Alloc = Heap {}
+            seen(how)
+        })
+        Io.wait(move t)
+    } else {
+        seen(how)
+    }
+    Out.println("{dropped} {rested} {Proc.memory() >> 10} {is_right}")
+}

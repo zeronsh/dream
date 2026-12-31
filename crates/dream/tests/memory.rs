@@ -573,6 +573,22 @@ fn a_thread_that_rests_gives_back_what_its_heap_does_not_use() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_waits_under_cores_gives_back_what_its_heap_does_not_use() {
+    let program = built("rests_on_cores", "--release");
+    let ways = ["sleep", "call", "wait", "task_sleeps", "task_calls", "none"];
+    par_for(ways.len(), 1, |i| {
+        let how = ways[i];
+        let ran = Command::new(&program).arg(how).output().unwrap();
+        let said = String::from_utf8(ran.stdout).unwrap();
+        let told: Vec<&str> = said.split_whitespace().collect();
+        let kilobytes = |k: usize| told[k].parse::<usize>().unwrap();
+        assert!(ran.status.success() && told.len() == 4 && told[3] == "true", "{how}: {} {said}", ran.status);
+        assert!(kilobytes(0) > 50_000 && (kilobytes(1) < kilobytes(0) / 3) == (how != "none"), "{how}: {said}");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_checked_program_watches_all_it_holds_and_keeps_nothing_of_what_it_gave_back() {
     const MOST_MEGABYTES: usize = 64;
     let program = built("watched_far", "--debug");
