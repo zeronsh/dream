@@ -585,6 +585,52 @@ fn many_threads_meet_memory_that_was_never_watched() {
 }
 
 #[test]
+fn what_a_check_costs_does_not_depend_on_how_wide_earlier_slices_were() {
+    const GB: u64 = 1 << 30;
+    const MOST_TO_MAKE_A_GB: u64 = 40_000_000;
+    let program = built("wide_slices", "--debug");
+    let ran = |kind: &str, width: u64, count: u64, back: &str, tasks: u64| {
+        let (ran, instructions) = instructions::counted(|| Command::new(&program).args([kind, &width.to_string(), &count.to_string(), back, &tasks.to_string()]).output().unwrap());
+        let told = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success() || told.contains("out of memory"), "{kind} {width} {count} {back} {tasks}: {} {told}", ran.status);
+        instructions.filter(|_| ran.status.success())
+    };
+    let rest = ran("slice", 4096, 0, "back", 0);
+    let cases = [("slice", 4096, 1000), ("slice", 1 << 20, 100), ("slice", GB, 1), ("slice", GB, 20), ("slice", 12 * GB, 1), ("block", 1 << 20, 100), ("block", GB, 1), ("block", GB, 6), ("block", 6 * GB, 1)];
+    for (kind, width, count) in cases {
+        for (back, tasks) in [("back", 0), ("kept", 0), ("back", 3)] {
+            let took = ran(kind, width, count, back, tasks);
+            println!("{kind} {width} {count} {back} {tasks}: {took:?} instructions, {rest:?} without");
+            let made = if kind == "block" { width * count * tasks.max(1) / GB * MOST_TO_MAKE_A_GB } else { 0 };
+            assert!(took.zip(rest).is_none_or(|(took, rest)| took < rest / 4 * 5 + made), "{kind} of {width} bytes, {count} times, {back}, {tasks} threads: {took:?} instructions, {rest:?} without");
+        }
+    }
+}
+
+#[test]
+fn wrong_accesses_are_told_wherever_blocks_lie() {
+    let program = built("wrong_accesses", "--debug");
+    let cases = [
+        ("right", &["done"][..]),
+        ("unwritten", &["bytes that nothing was written to"]),
+        ("past", &["bytes past the end of their object"]),
+        ("over", &["bytes past the end of their object"]),
+        ("small freed", &["bytes that were freed"]),
+        ("small written", &["bytes that were freed"]),
+        ("small twice", &["a second time"]),
+    ];
+    let wrong = dream_base::par::par_map(20 * cases.len(), 1, |i| {
+        let ((what, told), seed) = (cases[i % cases.len()], i / cases.len() + 1);
+        let ran = Command::new(&program).args([seed.to_string(), [20, 150, 600][seed % 3].to_string(), (seed % 2 * 3).to_string(), what.to_string()]).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        let is_told = ran.status.success() == (what == "right") && told.iter().any(|t| said.contains(t));
+        (!is_told && !said.contains("out of memory")).then(|| format!("{what}, seed {seed}: {} {said}", ran.status))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_checked_program_holds_back_no_more_than_a_share_of_its_room() {
     let program = built("freed", "--debug");
     for room in [32, 64, 128, 1024] {

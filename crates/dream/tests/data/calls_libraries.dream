@@ -1,0 +1,59 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "m" {
+    fn floor(x: f64) -> f64
+}
+
+foreign "c" {
+    fn abs(x: i32) -> i32
+
+    fn qsort(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
+    )
+}
+
+foreign fn compare(a: ptr<i32>, b: ptr<i32>) -> i32 { a.load() - b.load() }
+
+@noinline
+fn half(x: i32) -> i32
+    needs Foreign
+{
+    abs(x) / 2
+}
+
+fn whole(x: f64) -> f64
+    needs Foreign
+{
+    floor(x)
+}
+
+fn sorted(first: i32) -> i32
+    needs Foreign
+{
+    var list = [first, 9, 3, 77]
+    qsort(mut list[..], 4, 4, compare)
+    list[0]
+}
+
+fn at(list: [i32], i: usize) -> i32 { list[i] }
+
+fn main()
+    needs Out, Foreign
+{
+    let list = [1i32, 2]
+    var sum = sorted(5)
+    for i in 0..3 {
+        sum += half(-8) + whole(2.5) as i32
+        sum += at(list[..], i)
+    }
+    Out.println("{sum}")
+}
+
+test "halves" { expect half(-8) == 5 }
+
+test "sorts" { expect sorted(4) == 3 }

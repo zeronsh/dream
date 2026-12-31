@@ -528,6 +528,35 @@ fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
 }
 
 #[test]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+fn a_program_that_calls_libraries_is_traced_and_reported_like_others() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("traced-libraries");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), include_str!("data/calls_libraries.dream")).unwrap();
+    assert!(ran(&dir, "build --accept-assume a.dream -o a").ends_with("--- exit status 0\n"));
+    let report = ["the index is 2, the length is 2", "in at(list = [1, 2], i = 2) at a.dream:", "list = [1, 2], sum = 24, i = 2", "--- exit status 101"];
+    let tests = ["FAILED halves", "left:  4", "1 passed, 1 failed", "--- exit status 1"];
+    let cases: [(&str, &[&str], &[&str]); 9] = [
+        ("run a.dream", &[], &report),
+        ("run --no-cache a.dream", &[], &report),
+        ("run --trace=half a.dream", &["half(x = -8)", "half returns 4"], &report),
+        ("run --trace=whole a.dream", &["whole(x = 2.5)", "whole returns 2.0"], &report),
+        ("run --trace=compare a.dream", &["compare("], &report),
+        ("run --trace=sorted,main a.dream", &["sorted(first = 5)", "sorted returns 3", "main() at"], &report),
+        ("run --trace=a.dream:26 a.dream", &["a.dream:26: x = -8"], &report),
+        ("test a.dream", &[], &tests),
+        ("test --trace=half,sorted a.dream", &["half returns 4", "sorted returns 3"], &tests),
+    ];
+    dream_base::par::par_for(cases.len(), 1, |i| {
+        let (line, traced, told) = cases[i];
+        let said = ran(&dir, line);
+        let missing: Vec<_> = traced.iter().chain(told).filter(|t| !said.contains(**t)).collect();
+        assert!(missing.is_empty(), "{line}: {missing:?} in\n{said}");
+    });
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn a_trace_misses_no_call_of_other_threads() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("traced-threads");

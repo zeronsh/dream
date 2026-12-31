@@ -1,8 +1,8 @@
 use std.alloc.Alloc
 use std.bare
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, black_box, int_to_ptr, is_written, on_bare,
-    on_cores, on_windows, ptr_set, watch_table
+    atomic_add, atomic_cas, atomic_load, atomic_or, atomic_store, black_box, int_to_ptr, is_written,
+    on_bare, on_cores, on_windows, ptr_set, watch_table
 }
 use std.memory.{inside, mine, power_of_two, ready}
 use std.rt.{out_of_memory, report}
@@ -14,17 +14,25 @@ const PIECE: usize = 65536
 const PLACES: usize = 65536
 const FAR_PLACES: usize = if usize.BITS == 64 { 1 << 20 } else { 1 }
 const TRIES: usize = 64
+const FURTHER_ON: usize = 1
+const LOOKS: usize = 0
+const ENTERS: usize = 1
+const ENTERS_FAR: usize = 2
+const WIDE: usize = 256 * PIECE
+const MOST_AT_ONCE: usize = 64
 const NOT_WRITTEN: usize = 256
 const ONCE_AROUND: usize = if usize.BITS == 64 { 1 << 32 } else { 1 << 31 }
 const KEPT_WORD: usize = 131072
 const LIMIT_WORD: usize = 131073
-const KNOWN_WORD: usize = 131074
 const ALIKE_WORD: usize = 131075
-const MOST_KNOWN: usize = 4096
 const FAR_WORD: usize = 131083
 const NEAR_WORD: usize = 131084
+const TURN_WORD: usize = 131086
 const REACH_WORD: usize = 131088
 const REACHES_WORD: usize = 131085
+const AREAS_WORD: usize = 131074
+const AREAS: usize = usize.BITS as usize
+const AREA: usize = PLACES / AREAS * PIECE
 const REACHES_BITS: usize = 5
 const REACHES: usize = 1 << REACHES_BITS
 const REACH_BITS: usize = 17
@@ -67,13 +75,13 @@ fn slot(word: usize) -> ptr<usize>
 }
 
 fn states(at: usize, make: bool) -> usize {
-    let word = place_of(at, make, 0, 0)
-    if word == 0 { return 0 }
     loop {
-        let piece = atomic_load(slot(word))
+        let word = place_of(at, if make { ENTERS } else { LOOKS }, 0)
+        if word == 0 { return 0 }
+        let piece = piece_of(at, word)
         let alike = tag_of(piece)
-        if alike == 0 { return shadow(piece, at) }
-        own(word, piece, state_of(alike))
+        if piece != 0 && alike == 0 { return shadow(piece, at) }
+        if piece != 0 && !brings_near(at) { own(word, piece, state_of(alike)) }
     }
 }
 
@@ -117,14 +125,16 @@ fn is_wide() -> bool { usize.BITS == 64 && !on_bare() }
 
 @cold
 @noinline
-fn made(word: usize, bytes: usize) -> usize {
+fn made(word: usize, bytes: usize, table: usize) -> usize {
     if atomic_cas(slot(word), 0usize, AWAITED).1 {
         let lent = if sys.most_addresses() / SHARE_KEPT < bytes {
             -1
         } else {
             sys.map_reserved(bytes)
         }
-        atomic_store(slot(word), if sys.failed(lent) { REFUSED } else { lent as usize })
+        let is_there = !sys.failed(lent) &&
+            (table == 0 || !on_windows() || windows.commit(lent as usize, table) >= 0)
+        atomic_store(slot(word), if is_there { lent as usize } else { REFUSED })
     }
     loop {
         let known = atomic_load(slot(word))
@@ -133,9 +143,9 @@ fn made(word: usize, bytes: usize) -> usize {
 }
 
 @inline
-fn known_or_made(word: usize, bytes: usize) -> usize {
+fn known_or_made(word: usize, bytes: usize, table: usize) -> usize {
     let known = atomic_load(slot(word))
-    if known <= AWAITED { made(word, bytes) } else { known }
+    if known <= AWAITED { made(word, bytes, table) } else { known }
 }
 
 @inline
@@ -148,7 +158,7 @@ fn place_of_piece(word: usize) -> usize {
         let far = atomic_load(slot(FAR_WORD))
         return far +% FAR_TABLE +% (word -% far_start(far)) / 2 *% PIECE
     }
-    let near = known_or_made(NEAR_WORD, PLACES * PIECE)
+    let near = known_or_made(NEAR_WORD, PLACES * PIECE, 0)
     if near == REFUSED { 0 } else { near +% word / 2 *% PIECE }
 }
 
@@ -178,48 +188,170 @@ fn key_of(at: usize) -> usize { at - at % PIECE +% PIECE }
 
 fn far_word(at: usize, n: usize, make: bool) -> usize {
     let piece = at / PIECE
-    let mixed = ((piece as u64 *% 0x9e37_79b9_7f4a_7c15) >> 44) as usize +% n
+    let mixed = ((piece as u64 +% (n as u64 << 32)) *% 0x9e37_79b9_7f4a_7c15 >> 44) as usize
     if !is_wide() { return mixed % PLACES * 2 }
     if !make && atomic_load(slot(FAR_WORD)) == 0 { return 0 }
-    let far = known_or_made(FAR_WORD, FAR_TABLE +% FAR_PLACES *% PIECE)
+    let far = known_or_made(FAR_WORD, FAR_TABLE +% FAR_PLACES *% PIECE, FAR_TABLE)
     if far == REFUSED { return mixed % PLACES * 2 }
     far_start(far) +% (if n == 1 { piece } else { mixed }) % FAR_PLACES * 2
 }
 
-fn place_of(at: usize, make: bool, state: u8, tries: usize) -> usize {
+@inline
+fn near_word(at: usize) -> usize { at / PIECE % PLACES * 2 }
+
+fn place_of(at: usize, how: usize, state: u8) -> usize {
     let key = key_of(at)
     if key == 0 || key & claimed() != 0 { return 0 }
-    for n in 0.. if tries == 0 { TRIES } else { tries } {
-        let word = if n == 0 { at / PIECE % PLACES * 2 } else { far_word(at, n, make) }
-        if n != 0 && word == 0 { return 0 }
-        var found = atomic_load(slot(word))
+    let first = near_word(at)
+    loop {
+        let found = atomic_load(slot(first))
+        if found == key { return first +% 1 }
+        if found == key | claimed() { continue }
         if found == 0 {
-            if !make { return 0 }
-            let (was, is_first) = atomic_cas(slot(word), 0usize, key | claimed())
-            if is_first {
-                let is_alike = state != 0 || tries != 0
-                let new = if is_alike { alike(state) } else { piece_for(word +% 1, 0, false) }
-                atomic_store(slot(word +% 1), new)
-                atomic_store(slot(word), key)
-                return word +% 1
+            if how == LOOKS { return 0 }
+            enters_area(at)
+            let is_far = how == ENTERS_FAR && is_wide() && far_word(at, 1, true) >= 2 * PLACES
+            if is_far {
+                atomic_cas(slot(first), 0usize, FURTHER_ON)
+            } else if enters(first, 0, key, state) {
+                return first +% 1
             }
-            found = was
+            continue
         }
-        if found | claimed() == key | claimed() {
-            while found != key { found = atomic_load(slot(word)) }
-            return word +% 1
+        let far = first_far_word(at)
+        let known = if far == 0 { key | claimed() } else { atomic_load(slot(far)) }
+        if known == key { return far +% 1 }
+        if known == 0 {
+            if how == LOOKS { return 0 }
+            if how == ENTERS_FAR {
+                if enters(far, 0, key, state) { return far +% 1 }
+                continue
+            }
         }
+        let is_here = found == FURTHER_ON && how == ENTERS
+        let word = if how == LOOKS || is_here {
+            further(at, key, false, 0)
+        } else {
+            enters_further(at, key, state)
+        }
+        if word != 0 || how == LOOKS || found != FURTHER_ON { return word }
+        enters_area(at)
+        if enters(first, found, key, state) { return first +% 1 }
     }
-    0
+}
+
+@inline
+fn first_far_word(at: usize) -> usize {
+    let far = if is_wide() { atomic_load(slot(FAR_WORD)) } else { 0 }
+    if far <= REFUSED { 0 } else { far_start(far) +% at / PIECE % FAR_PLACES * 2 }
+}
+
+fn further(at: usize, key: usize, make: bool, state: u8) -> usize {
+    var free = 0usize
+    for n in 1..TRIES {
+        let word = far_word(at, n, make)
+        if word == 0 { break }
+        var found = atomic_load(slot(word))
+        while found == key | claimed() { found = atomic_load(slot(word)) }
+        if found == key { return word +% 1 }
+        let is_free = found == 0 || make && atomic_load(slot(word +% 1)) == alike(0)
+        if free == 0 && is_free { free = word }
+        if found == 0 { break }
+    }
+    if !make || free == 0 { return 0 }
+    let found = atomic_load(slot(free))
+    if enters(free, found, key, state) { free +% 1 } else { further(at, key, make, state) }
+}
+
+fn enters_further(at: usize, key: usize, state: u8) -> usize {
+    let turn = slot(TURN_WORD)
+    while !atomic_cas(turn, 0usize, 1usize).1 {}
+    let word = further(at, key, true, state)
+    atomic_store(turn, 0usize)
+    word
+}
+
+fn takes(word: usize, before: usize, key: usize) -> bool {
+    let is_used = before > FURTHER_ON
+    if is_used && atomic_load(slot(word +% 1)) != alike(0) { return false }
+    let held = (if is_used { before } else { key }) | claimed()
+    if !atomic_cas(slot(word), before, held).1 { return false }
+    if is_used && atomic_load(slot(word +% 1)) != alike(0) {
+        atomic_store(slot(word), before)
+        return false
+    }
+    atomic_store(slot(word), key | claimed())
+    true
+}
+
+@noinline
+fn enters(word: usize, before: usize, key: usize, state: u8) -> bool {
+    if !takes(word, before, key) { return false }
+    let piece = if state != 0 { alike(state) } else { piece_for(word +% 1, 0, false) }
+    atomic_store(slot(word +% 1), piece)
+    atomic_store(slot(word), key)
+    true
+}
+
+@inline
+fn claims(word: usize, key: usize) -> bool {
+    word != 0 && atomic_cas(slot(word -% 1), key, key | claimed()).1
+}
+
+@noinline
+fn piece_of(at: usize, word: usize) -> usize {
+    let piece = atomic_load(slot(word))
+    if atomic_load(slot(word -% 1)) | claimed() == key_of(at) | claimed() { piece } else { 0 }
+}
+
+@noinline
+fn brings_near(at: usize) -> bool {
+    let (first, key) = (near_word(at), key_of(at))
+    let found = atomic_load(slot(first))
+    if !is_wide() || found == 0 || found | claimed() == key | claimed() || key & claimed() != 0 {
+        return false
+    }
+    let word = further(at, key, false, 0)
+    if word != 0 && !claims(word, key) { return false }
+    let piece = if word == 0 { alike(0) } else { atomic_load(slot(word)) }
+    let comes = piece != 0 && tag_of(piece) != 0 && takes(first, found, key)
+    if word != 0 {
+        if comes { atomic_store(slot(word), 0usize) }
+        atomic_store(slot(word -% 1), key)
+    }
+    if !comes { return false }
+    if found != FURTHER_ON {
+        let left = further(found -% PIECE, found, false, 0)
+        if left != 0 { atomic_store(slot(left), alike(0)) }
+    }
+    atomic_store(slot(first +% 1), piece)
+    atomic_store(slot(first), key)
+    true
 }
 
 fn seen(at: usize) -> usize {
-    let word = place_of(at, false, 0, 0)
-    if word != 0 { return atomic_load(slot(word)) }
-    if !on_bare() && at >= PIECE && atomic_load(slot(KNOWN_WORD)) < MOST_KNOWN {
-        if place_of(at, true, 0, 1) != 0 { atomic_add(slot(KNOWN_WORD), 1usize) }
+    loop {
+        let word = place_of(at, LOOKS, 0)
+        if word == 0 { return 0 }
+        let piece = piece_of(at, word)
+        if piece != 0 { return piece }
     }
-    0
+}
+
+@inline
+fn area_of(at: usize) -> usize { 1 << at / AREA % AREAS }
+
+@noinline
+fn enters_area(at: usize) {
+    if atomic_load(slot(AREAS_WORD)) & area_of(at) == 0 { atomic_or(slot(AREAS_WORD), area_of(at)) }
+}
+
+@noinline
+fn step(at: usize, left: usize) -> (usize, bool) {
+    if left > PIECE && atomic_load(slot(AREAS_WORD)) & area_of(at) == 0 {
+        return (min(left, AREA -% at % AREA), false)
+    }
+    (min(left, PIECE -% at % PIECE), true)
 }
 
 @inline
@@ -237,10 +369,11 @@ fn one(at: usize) -> ptr<u8>
 }
 
 fn mark(at: usize, size: usize, state: u8, make: bool) -> bool {
+    let how = if !make { LOOKS } else if size >= WIDE { ENTERS_FAR } else { ENTERS }
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE -% from % PIECE)
-        if n < PIECE || !mark_whole(from, state, make) {
+        if n < PIECE || !mark_whole(from, state, how) {
             let s = states(from, make)
             if s == 0 { return false }
             set(s, n, state)
@@ -279,10 +412,11 @@ fn unmark_each(at: usize, size: usize, gives: bool) {
     var (from, left) = (at, size)
     var (first, count) = (0usize, 0usize)
     while left > 0 {
-        let n = min(left, PIECE -% from % PIECE)
-        let word = place_of(from, false, 0, 0)
-        let piece = if word == 0 { TAGGED } else { atomic_load(slot(word)) }
-        if n == PIECE && piece & (TAGS | USED) != TAGGED && mark_whole(from, 0, false) {
+        let (n, is_marked) = step(from, left)
+        let word = if is_marked { place_of(from, LOOKS, 0) } else { 0 }
+        let piece = if word == 0 { TAGGED } else { piece_of(from, word) }
+        if piece == 0 { continue }
+        if n == PIECE && piece & (TAGS | USED) != TAGGED && mark_whole(from, 0, LOOKS) {
             if gives && atomic_load(slot(word)) & USED != 0 {
                 let place = place_of_piece(word)
                 if place != first +% count {
@@ -303,20 +437,33 @@ fn unmark_each(at: usize, size: usize, gives: bool) {
 }
 
 @noinline
-fn mark_whole(at: usize, state: u8, make: bool) -> bool {
-    let word = place_of(at, make, state, 0)
-    if word == 0 { return false }
-    let now = atomic_load(slot(word))
-    let is_own = tag_of(now) == 0
-    if is_own && place_of_piece(word) == 0 { return false }
-    let used = if is_own { USED } else { now & USED }
-    atomic_cas(slot(word), now, alike(state) | used).1
+fn mark_whole(at: usize, state: u8, how: usize) -> bool {
+    let key = key_of(at)
+    loop {
+        let word = place_of(at, how, state)
+        if word == 0 { return false }
+        if !claims(word, key) { continue }
+        let now = atomic_load(slot(word))
+        let is_own = tag_of(now) == 0
+        let may_change = !is_own || place_of_piece(word) != 0
+        if now != 0 && may_change {
+            atomic_store(slot(word), alike(state) | (if is_own { USED } else { now & USED }))
+        }
+        atomic_store(slot(word -% 1), key)
+        if now != 0 { return may_change }
+    }
 }
 
 @inline
 fn at_once(at: usize) -> usize {
-    let word = at / PIECE % PLACES * 2
-    if atomic_load(slot(word)) == key_of(at) { atomic_load(slot(word + 1)) } else { seen(at) }
+    let word = near_word(at)
+    let key = atomic_load(slot(word))
+    if key == 0 { return 0 }
+    if key == key_of(at) {
+        let piece = atomic_load(slot(word + 1))
+        if atomic_load(slot(word)) == key { return piece }
+    }
+    seen(at)
 }
 
 fn state(at: usize) -> u8 {
@@ -327,8 +474,8 @@ fn state(at: usize) -> u8 {
 fn wrong(at: usize, size: usize, not: u8) -> u8 {
     var (from, left) = (at, size)
     while left > 0 {
-        let n = min(left, PIECE -% from % PIECE)
-        let piece = at_once(from)
+        let (n, is_marked) = step(from, left)
+        let piece = if is_marked { at_once(from) } else { 0 }
         if piece != 0 {
             let bad = if n > STEP && tag_of(piece) != 0 {
                 one(piece -% PIECE).load() & 7
@@ -370,8 +517,8 @@ fn first_of(s: usize, n: usize, not: u8) -> u8 {
 fn left_behind(at: usize, size: usize) -> u8 {
     var (from, left) = (at, size)
     while left > 0 {
-        let n = min(left, PIECE -% from % PIECE)
-        let piece = at_once(from)
+        let (n, is_marked) = step(from, left)
+        let piece = if is_marked { at_once(from) } else { 0 }
         if piece != 0 {
             let s = shadow(piece, from)
             var i = 0usize
@@ -392,12 +539,12 @@ fn left_behind(at: usize, size: usize) -> u8 {
 fn fill(at: usize, size: usize) {
     var (from, left) = (at, size)
     while left > 0 {
-        let n = min(left, PIECE -% from % PIECE)
-        let piece = seen(from)
+        let (n, is_marked) = step(from, left)
+        let piece = if is_marked { at_once(from) } else { 0 }
         let alike = if piece == 0 { TAGGED } else { tag_of(piece) }
         let is_settled = alike == TAGGED || alike == tagged(WRITTEN)
         if !is_settled &&
-            !(n == PIECE && alike == tagged(ROOM) && mark_whole(from, WRITTEN, false))
+            !(n == PIECE && alike == tagged(ROOM) && mark_whole(from, WRITTEN, LOOKS))
         {
             fill_each(states(from, false), n)
         }
@@ -461,6 +608,8 @@ fn aligned(at: usize, align: usize) -> bool {
 fn reads(at: usize, size: usize, align: usize) -> bool {
     if size == 0 { return true }
     if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
+    if size <= MOST_AT_ONCE { brings_near(at) }
+    if wrong(at, size, TO_READ) == 0 { return true }
     let bad = wrong(at, size, TO_READ)
     bad == 0 || tell_state("reading", size, bad)
 }
@@ -470,7 +619,9 @@ fn reads(at: usize, size: usize, align: usize) -> bool {
 fn writes(at: usize, size: usize, align: usize) -> bool {
     if size == 0 { return true }
     if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
-    let bad = wrong(at, size, TO_WRITE)
+    if size <= MOST_AT_ONCE { brings_near(at) }
+    let is_wrong = wrong(at, size, TO_WRITE) != 0
+    let bad = if is_wrong { wrong(at, size, TO_WRITE) } else { 0 }
     if bad != 0 { return tell_state("writing", size, bad) }
     fill(at, size)
     true
@@ -749,8 +900,8 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
 fn lose(at: usize, size: usize) -> usize {
     var (from, left, lost) = (at, size, 0usize)
     while left > 0 {
-        let n = min(left, PIECE -% from % PIECE)
-        let piece = seen(from)
+        let (n, is_marked) = step(from, left)
+        let piece = if is_marked { at_once(from) } else { 0 }
         if piece != 0 && tag_of(piece) == 0 { lost +%= lose_each(shadow(piece, from), n) }
         from +%= n
         left -%= n

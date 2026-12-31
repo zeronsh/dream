@@ -1,0 +1,53 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw}
+use std.rt.{map_memory, unmap_memory}
+use std.thread.threads
+
+const PAGE: usize = 4096
+const TURNS: usize = 3_000_000
+
+@noinline
+fn wide(at: usize, n: usize) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(at), n) }
+
+@noinline
+fn used(at: usize) -> u64 {
+    var sum = 0u64
+    for i in 0..TURNS { sum +%= int_to_ptr<u64>(at + i % 512 * 8).load() }
+    for i in 0..TURNS { int_to_ptr<u8>(at + i % PAGE).store(1) }
+    sum
+}
+
+fn made(kind: str, width: usize, count: usize, back: bool) {
+    provide Alloc = Heap {}
+    for _ in 0..count {
+        if kind == "slice" {
+            let at = map_memory(width)
+            let room = mut wide(at, width)
+            room[width - 1] = 1
+            if back { unmap_memory(at, width) }
+        } else {
+            let p = Alloc.alloc(width, 16)
+            p.add(width / 2).store(1)
+            if back { Alloc.free(p, width, 16) }
+        }
+    }
+}
+
+fn main(given: [str])
+    needs Out
+{
+    let (kind, back) = (given[1], given[4] == "back")
+    let [width, count, tasks] = [2, 3, 5].map(|k: usize| given[k].to_u64().or(0) as usize)
+    let before = map_memory(PAGE)
+    if tasks == 0 {
+        made(kind, width, count, back)
+    } else {
+        threads(|t| { for _ in 0..tasks { t.start(|| made(kind, width, count, back)) } })
+    }
+    provide Alloc = Heap {}
+    let p = Alloc.alloc_zeroed(PAGE, 16)
+    let sum = used(before) + used(map_memory(PAGE)) + used(p.address())
+    Alloc.free(p, PAGE, 16)
+    Out.println("{sum}")
+}

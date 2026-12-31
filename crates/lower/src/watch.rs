@@ -12,6 +12,7 @@ const REACHES_BITS: i64 = 5;
 const REACH_BITS: i64 = 17;
 const SPREAD: i64 = 0x9e37_79b9_7f4a_7c15u64 as i64;
 const TABLE_BYTES: u64 = (REACH_WORD as u64 + (1 << REACHES_BITS)) * 8;
+const FIRST_ADDRESS: i64 = 4096;
 const PIECE_BITS: i64 = 16;
 const MOST_PARTS: usize = 4;
 const BYTES_NOT_TO_READ: i64 = 0x0505_0505_0505_0505;
@@ -100,9 +101,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() || !self.is_in_a_loop() || !self.cx.opts.inline || !reaches || target.is_narrow() || target.is_bare() || parts.is_empty() || parts.len() > MOST_PARTS {
             return self.asks(what, args);
         }
-        let (fine, asked, known) = (self.b.join(0), self.b.join(0), self.b.join(0));
+        let (fine, asked, known, other) = (self.b.join(0), self.b.join(0), self.b.join(0), self.b.join(0));
         self.b.set_cold(asked);
+        self.b.set_cold(other);
         let at = self.b.number_of(p);
+        let low = (l.align > 1).then(|| {
+            let below = self.b.size(l.align as i64 - 1);
+            self.b.bin(BinOp::And, at, below)
+        });
         let shift = self.b.size(PIECE_BITS - 4);
         let place = self.b.bin(BinOp::LShr, at, shift);
         let places = self.b.size(0xffff0);
@@ -119,7 +125,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let within = self.b.bin(BinOp::Add, within, piece);
             self.b.cmp(Cc::Ule, within, last)
         };
-        self.b.branch(is_it, known, asked, Hint::Likely);
+        self.b.branch(is_it, known, other, Hint::Likely);
+        self.b.seal(other);
+        let wrong = low.map_or(key, |low| self.b.bin(BinOp::Or, key, low));
+        let (none, first) = (self.b.size(0), self.b.size(FIRST_ADDRESS));
+        let is_unmarked = self.b.cmp(Cc::Eq, wrong, none);
+        let is_memory = self.b.cmp(Cc::Uge, at, first);
+        let mut is_fine = self.b.bin(BinOp::And, is_unmarked, is_memory);
+        if !is_whole {
+            let (within, last) = (self.b.size((1 << PIECE_BITS) - 1), self.b.size((1 << PIECE_BITS) - l.size as i64));
+            let within = self.b.bin(BinOp::And, at, within);
+            let is_inside = self.b.cmp(Cc::Ule, within, last);
+            is_fine = self.b.bin(BinOp::And, is_fine, is_inside);
+        }
+        self.b.branch(is_fine, fine, asked, Hint::Likely);
         self.b.seal(known);
         let place = self.b.addr(place, Value::NONE, 1, 8);
         let states = self.b.ins(Inst::AtomicLoad(Type::PTR, place, Order::Acquire));
@@ -133,9 +152,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let not = self.b.size(if l.size <= 4 { BYTES_NOT_TO_READ >> 32 } else { BYTES_NOT_TO_READ });
         let mut wrong = self.b.bin(BinOp::And, found, not);
-        if l.align > 1 {
-            let below = self.b.size(l.align as i64 - 1);
-            let low = self.b.bin(BinOp::And, at, below);
+        if let Some(low) = low {
             wrong = self.b.bin(BinOp::Or, wrong, low);
         }
         let none = self.b.size(0);

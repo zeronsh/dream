@@ -1,0 +1,165 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.sys.map_reserved
+use std.thread.threads
+
+const AROUND: usize = 1 << 32
+const PIECE: usize = 65536
+
+struct Block { p: ptr<u8>, size: usize, written: [usize; 8], count: usize }
+
+struct Random { x: u64 }
+
+impl Random {
+    fn next(mut self) -> usize {
+        self.x ^= self.x << 13
+        self.x ^= self.x >> 7
+        self.x ^= self.x << 17
+        (self.x >> 3) as usize
+    }
+
+    fn below(mut self, n: usize) -> usize { self.next() % n }
+}
+
+@noinline
+fn put(p: ptr<u8>, at: usize, x: u64) {
+    for i in 0..3usize { p.add(at).cast<u64>().store(x + i as u64) }
+}
+
+@noinline
+fn get(p: ptr<u8>, at: usize) -> u64 {
+    var s = 0u64
+    for _ in 0..3usize { s +%= p.add(at).cast<u64>().load() }
+    s
+}
+
+@noinline
+fn byte(at: usize, turns: usize) -> u64 {
+    var s = 0u64
+    for _ in 0..turns { s +%= int_to_ptr<u8>(at).load() as u64 }
+    s
+}
+
+fn size_of_a_block(mut r: Random, huge: usize) -> usize {
+    let most = if huge > 0 { 9usize } else { 6 }
+    let base = [
+        24usize, 200, 5000, 70_000, 1_000_000, 20_000_000, 300_000_000, 1_100_000_000, 4_000_000_000
+    ][r.below(most)]
+    (base + r.below(base)) / 8 * 8
+}
+
+fn stays(size: usize) -> bool { size >= 10_000 && size < 100_000_000 }
+
+fn play(seed: u64, steps: usize, raw: usize, what: str) -> u64 {
+    provide Alloc = Heap {}
+    var r = Random { x: seed *% 0x9e37_79b9_7f4a_7c15 | 1 }
+    var held: Vec<Block> = []
+    var (sum, huge) = (0u64, 0usize)
+    for _ in 0..steps {
+        match r.below(8) {
+            0 | 1 => {
+                if held.len < 40 {
+                    let size = size_of_a_block(mut r, if huge < 2 { 1 } else { 0 })
+                    if size > 100_000_000 { huge += 1 }
+                    let p = Alloc.alloc(size, 16)
+                    put(p, 0, size as u64)
+                    held.push(Block { p, size, written: [0; 8], count: 1 })
+                }
+            }
+            2 | 3 => {
+                if held.len > 0 {
+                    let k = r.below(held.len)
+                    let b = held[k]
+                    let at = r.below(b.size / 8) * 8
+                    put(b.p, at, at as u64)
+                    if b.count < 8 {
+                        let count = b.count
+                        held[k].written[count] = at
+                        held[k].count = count + 1
+                    }
+                }
+            }
+            4 => {
+                if held.len > 0 {
+                    let b = held[r.below(held.len)]
+                    for i in 0..b.count {
+                        if b.written[i] != 0 &&
+                            get(b.p, b.written[i]) != (b.written[i] * 3 + 6) as u64
+                        {
+                            panic("another value")
+                        }
+                    }
+                    sum +%= 1
+                }
+            }
+            5 => {
+                let k = r.below(held.len.max(1))
+                if k < held.len && !stays(held[k].size) {
+                    let b = held.swap_remove(k)
+                    if b.size > 100_000_000 { huge -= 1 }
+                    Alloc.free(b.p, b.size, 16)
+                }
+            }
+            _ => {
+                let at =
+                    raw + r.below(4) * AROUND + r.below(64) * PIECE + r.below(PIECE - 8) / 8 * 8
+                put(int_to_ptr<u8>(at), 0, 7)
+                if get(int_to_ptr<u8>(at), 0) != 27 { panic("another number") }
+            }
+        }
+    }
+    if what == "right" {
+        for b in held { if !stays(b.size) { Alloc.free(b.p, b.size, 16) } }
+        return sum
+    }
+    let size = if what.starts_with("small") {
+        24 + r.below(100_000) / 8 * 8
+    } else {
+        size_of_a_block(mut r, 1)
+    }
+    let p = Alloc.alloc(size, 16)
+    put(p, 0, 1)
+    let turns = 1 + r.below(3)
+    let inside = if size > 16 { 8 + r.below(size - 8) } else { 8 }
+    if what == "unwritten" { return byte(p.address() + inside, turns) }
+    if what == "past" { return byte(p.address() + size + r.below(8), turns) }
+    if what == "over" {
+        put(p, size, 5)
+        return 0
+    }
+    Alloc.free(p, size, 16)
+    if what == "small freed" {
+        return byte(p.address() + (if r.below(2) == 0 { 0 } else { inside }), turns)
+    }
+    if what == "small written" {
+        put(p, 0, 9)
+        return 0
+    }
+    Alloc.free(p, size, 16)
+    0
+}
+
+fn main(given: [str])
+    needs Out
+{
+    let (seed, steps, tasks, what) = (
+        given[1].to_u64().or(1),
+        given[2].to_u64().or(100) as usize,
+        given[3].to_u64().or(0) as usize,
+        given[4]
+    )
+    let there = map_reserved(5 * AROUND)
+    if there < 0 { panic("no room") }
+    let raw = there as usize
+    if tasks > 0 {
+        threads(|mut t| {
+            for k in 0..tasks {
+                t.start(|| {
+                    play(seed * 100 + k as u64, steps, raw + 256 * PIECE * (k + 1), "right")
+                })
+            }
+        })
+    }
+    Out.println("done {play(seed, steps, raw, what)}")
+}
