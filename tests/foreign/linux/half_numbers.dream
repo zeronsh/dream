@@ -3,6 +3,9 @@ use std.c.Foreign
 use std.shader
 use std.shader.At
 
+const IS_EXACT: bool = "gpu.vulkan".ends_with("vulkan")
+const SMALLEST: f16 = 0.00006103515625
+
 @ordered
 struct Pair { a: f16, b: f16 }
 
@@ -41,6 +44,14 @@ fn worked_out(mut out: Seen, run: At, pairs: [Pair], wides: [f32]) {
 fn alike(a: f16, b: f16) -> bool { a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan() }
 
 fn beside(a: f16, b: f16) -> bool { a.total_order().abs_diff(b.total_order()) == 1 }
+
+fn is_promised(here: f16, there: f16) -> bool {
+    alike(here, there) || beside(here, there) || !IS_EXACT && here.abs() < SMALLEST && there == 0
+}
+
+fn without_small(x: f16) -> f16 { if x.abs() < SMALLEST { 0 } else { x } }
+
+fn parts(s: Seen) -> [f16; 9] { [s.sum, s.less, s.times, s.by, s.root, s.whole, s.most, s.near, s.fused] }
 
 fn main()
     needs Foreign, Out, Alloc
@@ -83,21 +94,18 @@ fn main()
     gpu.read(to, mut seen)
     var wrong = [0u32; 9]
     for i in 0..pairs.len {
-        let there = seen[i]
-        let here = both(pairs[i], wides[i])
-        let all = [
-            (here.sum, there.sum),
-            (here.less, there.less),
-            (here.times, there.times),
-            (here.by, there.by),
-            (here.root, there.root),
-            (here.whole, there.whole),
-            (here.most, there.most),
-            (here.near, there.near),
-            (here.fused, there.fused)
-        ]
-        for k in 0..8 { if !alike(all[k].0, all[k].1) { wrong[k] += 1 } }
-        if !alike(here.fused, there.fused) && !beside(here.fused, there.fused) { wrong[8] += 1 }
+        let there = parts(seen[i])
+        let here = parts(both(pairs[i], wides[i]))
+        let without_small = Pair { a: without_small(pairs[i].a), b: without_small(pairs[i].b) }
+        let otherwise = parts(both(without_small, wides[i]))
+        for k in 0..9 {
+            let is_right = if IS_EXACT && k < 8 {
+                alike(here[k], there[k])
+            } else {
+                is_promised(here[k], there[k]) || !IS_EXACT && is_promised(otherwise[k], there[k])
+            }
+            if !is_right { wrong[k] += 1 }
+        }
     }
     Out.println("{wrong:?}")
 }

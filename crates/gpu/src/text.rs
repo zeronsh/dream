@@ -1361,11 +1361,11 @@ impl Writer<'_> {
         let Inst::Call(_, args) = op else { return None };
         (self.s.called(&op) == Some(name)).then(|| self.s.f.vals[args][0])
     }
-    fn half_of_bits(&mut self, bits: Value) -> Result<String, Refusal> {
+    fn half_of_bits(&mut self, bits: Value) -> Result<(String, u8), Refusal> {
         if let Some(x) = self.calls_half(bits, "half_near").filter(|_| matches!(self.s.how[bits], How::Inline)) {
-            return Ok(self.narrowed(x)?.0);
+            return self.narrowed(x);
         }
-        Ok(format!("as_type<half>(ushort({}))", self.value(bits, LOOSE)?))
+        Ok((format!("as_type<half>(ushort({}))", self.value(bits, LOOSE)?), TIGHT + 1))
     }
     fn is_half(&self, x: Value) -> bool {
         match self.s.f.def_inst(x) {
@@ -1388,7 +1388,7 @@ impl Writer<'_> {
         let whole = |t: String| Ok((t, TIGHT + 1));
         if matches!(self.s.how[x], How::Inline) {
             if let Some(bits) = self.calls_half(x, "half_wide") {
-                return whole(self.half_of_bits(bits)?);
+                return self.half_of_bits(bits);
             }
             match self.s.f.def_inst(x) {
                 Some(Inst::Bin(BinOp::FAdd, p, c)) if self.is_half(c) && matches!(self.s.how[p], How::Inline) && let Some(Inst::Bin(BinOp::FMul, a, b)) = self.s.f.def_inst(p) && self.is_half(a) && self.is_half(b) => {
@@ -1867,7 +1867,7 @@ impl Writer<'_> {
                     }
                     ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
                     ("held", Metal) => self.call("precise::saturate", &args)?,
-                    ("half_wide", Metal) => whole(format!("float({})", self.half_of_bits(args[0])?)),
+                    ("half_wide", Metal) => whole(format!("float({})", self.half_of_bits(args[0])?.0)),
                     ("half_near", Metal) => {
                         let half = self.narrowed(args[0])?.0;
                         whole(format!("uint(as_type<ushort>({half}))"))

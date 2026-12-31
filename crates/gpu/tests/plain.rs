@@ -160,6 +160,29 @@ fn parts_of_lists_and_shares_of_a_word_as_metal_do_what_is_defined() {
 }
 
 #[test]
+fn numbers_of_two_bytes_as_metal_are_what_the_processor_makes_of_them() {
+    let (joined, fused) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("halves", 1200, 80, &|seed| {
+        let mut r = Rng::new(seed);
+        let mut called = parse_module(&common::half::generate(seed)).unwrap();
+        elements_fill_words(&mut called, FuncId(0), true);
+        let mut module = called.clone();
+        dream_gpu::half::write_out(&mut module);
+        dream_gpu::half::stay(&mut called);
+        verify::module(&module).unwrap();
+        let c = Case { module, entry: FuncId(0), mem: (0..256).map(|_| r.below(256) as u8).collect() };
+        let way = if seed % 2 == 0 { Way::Plain } else { Way::Optimized };
+        let dream_gpu::Code::Text(text) = common::written(&called.to_string(), &Target::Text(Tongue::Metal), way) else { unreachable!() };
+        joined.fetch_add(text.lines().any(|l| l.matches("half(").count() > 1 && !l.contains("fma(")) as u64, Relaxed);
+        fused.fetch_add(text.contains("fma(") as u64, Relaxed);
+        check_native(&c, &|_, f, mem| run_on(Engine::Plain, &called, f, mem, way)).map(|_| true)
+    });
+    println!("{} with steps of `half`, {} with a product and a sum at once", joined.load(Relaxed) / 2, fused.load(Relaxed) / 2);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || ran > 1000 && joined.load(Relaxed) > 1000 && fused.load(Relaxed) > 100);
+}
+
+#[test]
 fn parts_that_go_round_past_the_last_number_end_at_their_end_as_metal() {
     let programs = common::around::programs();
     let parts = common::around::PARTS;

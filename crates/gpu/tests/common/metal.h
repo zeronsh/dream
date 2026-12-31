@@ -114,6 +114,25 @@ static float saturate(float a) { return fminf(fmaxf(a, 0), 1); }
 }
 static float fma(float a, float b, float c) { return fmaf(a, b, c); }
 
+struct half {
+    ushort bits;
+    half() {}
+    explicit half(float x) { _Float16 own = x; memcpy(&bits, &own, 2); }
+    explicit operator float() const { _Float16 own; memcpy(&own, &bits, 2); return own; }
+    half operator-() const { return half(-float(*this)); }
+};
+static half operator+(half a, half b) { return half(float(a) + float(b)); }
+static half operator-(half a, half b) { return half(float(a) - float(b)); }
+static half operator*(half a, half b) { return half(float(a) * float(b)); }
+static half operator/(half a, half b) { return half(float(a) / float(b)); }
+static half operator""h(long double x) { return half((float)x); }
+static half sqrt(half a) { return half(sqrtf(float(a))); }
+static half floor(half a) { return half(floorf(float(a))); }
+static half ceil(half a) { return half(ceilf(float(a))); }
+static half trunc(half a) { return half(truncf(float(a))); }
+static half rint(half a) { return half(rintf(float(a))); }
+static half fma(half a, half b, half c) { return half(float(a) * float(b) + float(c)); }
+
 struct atomic_uint { uint v; };
 enum { memory_order_relaxed };
 #define CHANGES(NAME, HOW) \

@@ -439,9 +439,7 @@ impl<'a> Cx<'a> {
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
-        if !by_metal {
-            dream_gpu::half::write_out(&mut module);
-        }
+        if by_metal { dream_gpu::half::stay(&mut module) } else { dream_gpu::half::write_out(&mut module) }
         let is_free = matches!(by, Target::Vulkan(_) | Target::Direct { .. }) || !self.opts.contracts;
         let may_tell = matches!(sort, Sort::Kernel) || is_free && !(matches!(sort, Sort::Vertex) && by == Target::Text(Tongue::Wgsl));
         let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);

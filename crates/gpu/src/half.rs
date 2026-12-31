@@ -89,3 +89,9 @@ pub fn write_out(m: &mut Module) {
         }
     }
 }
+
+pub fn stay(m: &mut Module) {
+    for d in m.decls.iter_mut().filter(|d| [TO_WIDE, TO_HALF].contains(&&*d.name)) {
+        d.attrs.pure_ = true;
+    }
+}
