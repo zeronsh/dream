@@ -1,5 +1,7 @@
 use std.derive.{made_of, member, rebuild, variant_pattern}
-use std.float.{digits, f64_from_decimal, more_digits, parse_f32, parse_f64_prefix, short_f64}
+use std.float.{
+    digits, f64_from_decimal, more_digits, parse_f16, parse_f32, parse_f64_prefix, short_f64
+}
 use std.fmt.{Debug, Display, Fmt, encode_utf8}
 use std.intrinsics.{addr_of_mut, ctz, for_size, str_from_bytes}
 use std.jsonindex.{
@@ -1118,6 +1120,20 @@ impl Reader {
         x
     }
 
+    fn half(mut self) -> f16
+        fails JsonError
+    {
+        let at = self.start_of_number()?
+        let near = self.float()?
+        var x = near as f16
+        if at < self.text.len {
+            let n = number_at(self.text, at)?
+            x = parse_f16(self.text[at..n.end]) else { x }
+        }
+        if !x.is_finite() { fail BadNumber { at } }
+        x
+    }
+
     @noinline
     fn long_float(mut self) -> f64
         fails JsonError
@@ -2049,6 +2065,21 @@ impl Json for f64 {
         fails JsonError
     {
         from.float()?
+    }
+}
+
+impl Json for f16 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        if self.is_finite() { out.text.push_str("{self:?}") } else { out.raw("null") }
+    }
+
+    fn read(mut from: Reader) -> f16
+        needs Alloc
+        fails JsonError
+    {
+        from.half()?
     }
 }
 

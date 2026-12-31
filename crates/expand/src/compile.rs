@@ -890,7 +890,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             ExprKind::Float { bits, single, suffix } => {
                 let known = if let TyLite::Float(t) = want { t } else { FloatTy::Lit };
                 let ty = FloatTy::named(suffix.as_str()).unwrap_or(known);
-                Node::Const(Value::float(if ty == FloatTy::F32 { f32::from_bits(single) as f64 } else { f64::from_bits(bits) }, ty))
+                Node::Const(crate::value::Float::literal(bits, single, ty))
             }
             ExprKind::Bool(b) => Node::Const(Value::Bool(b)),
             ExprKind::Char(c) => Node::Const(Value::Char(c)),

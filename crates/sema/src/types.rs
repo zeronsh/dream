@@ -42,7 +42,7 @@ macro_rules! primitives {
         }
     };
 }
-primitives! { I8 I16 I32 I64 ISIZE U8 U16 U32 U64 USIZE F32 F64 BOOL CHAR STR NEVER }
+primitives! { I8 I16 I32 I64 ISIZE U8 U16 U32 U64 USIZE F16 F32 F64 BOOL CHAR STR NEVER }
 const ALIAS_DEPTH: u32 = 64;
 const MAX_LINKS: usize = 1000;
 

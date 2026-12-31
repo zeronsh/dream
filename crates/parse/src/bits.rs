@@ -136,6 +136,7 @@ impl Parser<'_> {
                 let name = name.as_str();
                 let name = name.split('#').next().unwrap_or(name);
                 match name {
+                    "f16" => Some((2, 2)),
                     "f32" | "char" => Some((4, 4)),
                     "f64" => Some((8, 8)),
                     "Option" => match self.ast.generic_args[self.ast.segs[p.segs].last()?.args] {
@@ -173,7 +174,7 @@ impl Parser<'_> {
                         pen.member(size, own);
                         windows.member(size, own);
                         end = pen.bit;
-                        if !ty.iter().any(|t| t.kind == Ident && matches!(t.sym().as_str(), "f32" | "f64")) {
+                        if !ty.iter().any(|t| t.kind == Ident && matches!(t.sym().as_str(), "f16" | "f32" | "f64")) {
                             whole.push((end - size * 8, end));
                         }
                         largest = largest.max(own);

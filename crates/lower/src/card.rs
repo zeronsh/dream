@@ -4,6 +4,7 @@ use crate::finished::Finished;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, FxHashSet, Span, Symbol};
+use dream_gpu::half::{TO_HALF, TO_WIDE};
 use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Sizes, Stage, Target, Tongue, Vulkan, Within};
 use dream_ir::describe::Describe;
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
@@ -56,6 +57,16 @@ pub(crate) struct Leaf {
     pub ty: Type,
     pub at: u32,
     pub rest: u8,
+    pub is_half: bool,
+}
+
+impl Leaf {
+    fn is_float(&self) -> bool {
+        self.is_half || self.ty == Type::F32
+    }
+    fn handed_on(&self) -> Type {
+        if self.is_float() { Type::F32 } else { Type::I32 }
+    }
 }
 
 fn is_shown(name: &str) -> bool {
@@ -98,7 +109,7 @@ pub(crate) fn leaves(l: Lay, at: u32, out: &mut Vec<Leaf>) -> Result<(), String>
     }
     match &l.kind {
         _ if l.zero() => {}
-        Kind::Scalar if l.n() == 1 && !l.comps[0].ty.is_vector() && !l.comps[0].ty.is_ptr() && l.comps[0].ty.scalar_bits() <= 32 => out.push(Leaf { ty: l.comps[0].ty, at, rest: 0 }),
+        Kind::Scalar if l.n() == 1 && !l.comps[0].ty.is_vector() && !l.comps[0].ty.is_ptr() && l.comps[0].ty.scalar_bits() <= 32 => out.push(Leaf { ty: l.comps[0].ty, at, rest: 0, is_half: crate::half::is_half(l.ty) }),
         Kind::Struct(fields) => {
             for f in fields {
                 leaves(f.lay, at + f.off, out)?;
@@ -118,6 +129,11 @@ pub(crate) fn leaves(l: Lay, at: u32, out: &mut Vec<Leaf>) -> Result<(), String>
     Ok(())
 }
 
+fn half_call(m: &mut Module, name: &str) -> FuncId {
+    let (from, to) = if name == TO_WIDE { (Type::I16, Type::F32) } else { (Type::F32, Type::I16) };
+    m.find(name).unwrap_or_else(|| m.declare(name, Sig { params: vec![Param::new(from)], rets: vec![to], ..Sig::default() }, FuncAttrs::default()))
+}
+
 fn seats(all: &[Leaf]) -> Vec<(u32, u8)> {
     let apart = seated(all, true);
     if apart.last().is_some_and(|l| l.0 >= MOST_LOCATIONS) { seated(all, false) } else { apart }
@@ -127,7 +143,7 @@ fn seated(all: &[Leaf], keeps_together: bool) -> Vec<(u32, u8)> {
     let (mut location, mut part, mut old) = (0, 0, None);
     let mut within = 0;
     let place = |l: &Leaf| {
-        let kind = l.ty == Type::F32;
+        let kind = l.is_float();
         let starts = within == 0;
         within = l.rest;
         if old.is_some_and(|o| o != kind) || part == 4 || keeps_together && starts && part + l.rest >= 4 {
@@ -363,7 +379,7 @@ impl<'a> Cx<'a> {
                     leaves(pointee(p.ty), 0, &mut seen).map_err(|e| wrong(format!("a vertex passes on {e}; it can be a struct of numbers and arrays of them")))?;
                     for ((location, part), l) in seats(&seen).into_iter().zip(&seen) {
                         inputs.push(Input::Seen { location, part });
-                        sig.params.push(Param::new(if l.ty == Type::F32 { l.ty } else { Type::I32 }));
+                        sig.params.push(Param::new(l.handed_on()));
                     }
                 }
                 "to" => {
@@ -417,12 +433,13 @@ impl<'a> Cx<'a> {
                     self.painted_by(l, &mut outputs, &mut made).map_err(wrong)?;
                 }
             }
-            sig.rets = made.iter().map(|l| if l.ty == Type::F32 { l.ty } else { Type::I32 }).collect();
+            sig.rets = made.iter().map(Leaf::handed_on).collect();
             if !matches!(sort, Sort::Vertex) {
                 sig.rets.insert(0, Type::B1);
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
+        dream_gpu::half::write_out(&mut module);
         let is_free = matches!(by, Target::Vulkan(_) | Target::Direct { .. }) || !self.opts.contracts;
         let may_tell = matches!(sort, Sort::Kernel) || is_free && !(matches!(sort, Sort::Vertex) && by == Target::Text(Tongue::Wgsl));
         let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
@@ -434,7 +451,7 @@ impl<'a> Cx<'a> {
             for span in &d.spans.items {
                 d.out.write_u8(self.is_told(*span) as u8 | (self.said_on_card.lock().unwrap().contains_key(span) as u8) << 1);
             }
-            let made: Vec<(Type, u32)> = made.iter().map(|l| (l.ty, l.at)).collect();
+            let made: Vec<(Type, bool, u32)> = made.iter().map(|l| (l.ty, l.is_half, l.at)).collect();
             (shader, k, group, down, by, &inputs, &outputs, made, &counts).hash(&mut d.out);
             (buffers, pictures, given, given_param, early_at, may_tell, stands_in, narrow).hash(&mut d.out);
             (d.finish(), d.spans)
@@ -442,7 +459,7 @@ impl<'a> Cx<'a> {
         if let Some(found) = self.bodies.finished_shader(key).and_then(|f| Finished::unpacked(f, &spans.items)) {
             return Ok(self.with_places(found));
         }
-        let between = seats(&seen).iter().zip(&seen).filter(|((location, _), l)| l.ty == Type::F32 && *location < 32).fold(0u32, |all, ((location, _), _)| all | 1 << location);
+        let between = seats(&seen).iter().zip(&seen).filter(|((location, _), l)| l.is_float() && *location < 32).fold(0u32, |all, ((location, _), _)| all | 1 << location);
         let (mut joined, steady) = dream_gpu::joined_for(&module, shader, &inputs, &outputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
@@ -501,7 +518,7 @@ impl<'a> Cx<'a> {
                 _ => None,
             }));
             if matches!(sort, Sort::Fragment) {
-                let kinds: Vec<u8> = outputs[1..].iter().zip(&made).filter_map(|(o, l)| matches!(o, Output::Color { part: 0, .. }).then_some((l.ty != Type::F32) as u8)).collect();
+                let kinds: Vec<u8> = outputs[1..].iter().zip(&made).filter_map(|(o, l)| matches!(o, Output::Color { part: 0, .. }).then_some(!l.is_float() as u8)).collect();
                 facts.push(kinds.len() as u8);
                 facts.extend(kinds);
                 facts.push(outputs.contains(&Output::Depth) as u8);
@@ -596,9 +613,9 @@ impl<'a> Cx<'a> {
                 continue;
             }
             let of = if let TyKind::Array(of, _) = l.ty.kind() { of } else { l.ty };
-            let is_number = matches!(of.kind(), TyKind::Float(FloatTy::F32) | TyKind::Int(IntTy::U32));
+            let is_number = matches!(of.kind(), TyKind::Float(FloatTy::F16 | FloatTy::F32) | TyKind::Int(IntTy::U32));
             if !is_number || !(1..=4).contains(&parts) {
-                return Err(format!("it returns `{}` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`", self.p.ty_str(l.ty)));
+                return Err(format!("it returns `{}` for a picture: a pixel is one to four `f32`, `f16` or `u32`, `[f32; 4]` or `[u32; 2]`", self.p.ty_str(l.ty)));
             }
             outputs.extend((0..parts as u8).map(|part| Output::Color { target, part }));
             target += 1;
@@ -615,6 +632,8 @@ impl<'a> Cx<'a> {
         let id = module.declare("shader", sig.clone(), FuncAttrs::default());
         let narrow = module.narrow;
         let rets = module.decls[own].sig.rets.clone();
+        let halves = [TO_WIDE, TO_HALF].map(|name| seen.iter().chain(made).any(|l| l.is_half).then(|| half_call(module, name)));
+        let converted = |b: &mut Builder, name: &str, v: Value, to: Type| b.call(Callee::Func(halves[(name == TO_HALF) as usize].unwrap()), &[to], &[v])[0];
         let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };
         let mut b = Builder::start(&mut f);
         let room = |b: &mut Builder, l: Lay| {
@@ -630,7 +649,11 @@ impl<'a> Cx<'a> {
                     for l in seen {
                         let v = b.param(at);
                         at += 1;
-                        let v = if l.ty.is_int() && l.ty != Type::I32 { b.cast(CastOp::Trunc, l.ty, v) } else { v };
+                        let v = match () {
+                            _ if l.is_half => converted(&mut b, TO_HALF, v, Type::I16),
+                            _ if l.ty.is_int() && l.ty != Type::I32 => b.cast(CastOp::Trunc, l.ty, v),
+                            _ => v,
+                        };
                         b.store(v, place, l.at as i32);
                     }
                     args.push(place);
@@ -654,7 +677,11 @@ impl<'a> Cx<'a> {
         let mut given = b.call(Callee::Func(own), &rets, &args);
         for l in made {
             let v = b.load(l.ty, result, l.at as i32);
-            given.push(if l.ty.is_int() && l.ty != Type::I32 { b.cast(CastOp::Zext, Type::I32, v) } else { v });
+            given.push(match () {
+                _ if l.is_half => converted(&mut b, TO_WIDE, v, Type::F32),
+                _ if l.ty.is_int() && l.ty != Type::I32 => b.cast(CastOp::Zext, Type::I32, v),
+                _ => v,
+            });
         }
         if matches!(sort, Sort::Kernel) {
             given.clear();

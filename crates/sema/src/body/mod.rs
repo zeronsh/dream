@@ -215,6 +215,15 @@ pub struct Fcx<'a> {
     hidden: Option<Ty>,
 }
 
+fn literal_as(ty: Ty, wide: f64, noted: u32) -> f64 {
+    use dream_base::half;
+    match ty {
+        Ty::F16 => half::to_f64(half::half_of(wide, noted)),
+        Ty::F32 => half::single_of(wide, noted) as f64,
+        _ => wide,
+    }
+}
+
 pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Checked<'a> {
     let mut c = read_by(Reader::Body(owner), || {
         let c = check(cx, owner, std::mem::take(s), true);

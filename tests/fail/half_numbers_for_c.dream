@@ -1,0 +1,13 @@
+foreign fn takes(x: f16) -> i32 {
+    x as i32
+}
+
+foreign fn gives() -> f16 { 1.5 }
+
+foreign fn first(list: [f16]) -> f32 { list[0] as f32 }
+
+foreign struct Point { x: f16, y: f32 }
+
+fn main() {
+    let _ = takes(1.0)
+}

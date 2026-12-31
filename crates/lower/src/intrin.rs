@@ -377,6 +377,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let t0 = targs.first().copied().unwrap_or(Ty::UNIT);
         let ty = l.comps.first().map_or(Type::I64, |c| c.ty);
         self.watch_operation(op, t0, targs, &v);
+        if ty == Type::I16 && crate::half::is_half(if op == I::FloatBits { t0 } else { l.ty })
+            && let Some(r) = self.half_intrinsic(op, &v)
+        {
+            return Place::Val(Vals::of(&[r]));
+        }
         let r = match op {
             I::SizeOf => {
                 self.cx.asks_for_the_size(t0);
@@ -1279,7 +1284,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut parts = vec![];
         if matches!(l.kind, Kind::Scalar) && l.n() == 1 && l.comps[0].ty.is_ptr() {
-            parts.push(crate::card::Leaf { ty: l.comps[0].ty, at: 0, rest: 0 });
+            parts.push(crate::card::Leaf { ty: l.comps[0].ty, at: 0, rest: 0, is_half: false });
         } else if crate::card::leaves(l, 0, &mut parts).is_err() {
             self.unsupported("a function of the graphics card that returns something else than numbers");
             return self.dead_place(l);

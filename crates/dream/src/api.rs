@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
 const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.sys", "std.prim", "std.ptr", "std.prelude", "std.pow10"];
-const PRIMITIVES: &[&str] = &["str", "char", "[T]", "[T; N]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>", "Simd<T, N>"];
+const PRIMITIVES: &[&str] = &["str", "char", "[T]", "[T; N]", "u8", "u32", "u64", "usize", "i32", "i64", "f16", "f32", "f64", "bool", "ptr<T>", "Simd<T, N>"];
 const LENDERS: &[(&str, &str)] = &[("Vec", "[T]"), ("String", "str")];
 const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("array", "[T; N]"), ("vector", "[T; N]"), ("ptr", "ptr<T>"), ("Simd", "Simd<T, N>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
 
@@ -235,10 +235,10 @@ impl<'a> Api<'a> {
                 }
             }
         }
-        for name in PRIMITIVES.iter().filter(|n| **n != "f32") {
+        for name in PRIMITIVES.iter().filter(|n| !matches!(**n, "f32" | "f16")) {
             let here: Vec<DefId> = self.primitive_methods(name).into_iter().filter(|m| self.module_of(*m) == module).collect();
             if !here.is_empty() {
-                out += &format!("  methods of {}:\n", if *name == "f64" { "f64 and f32" } else { name });
+                out += &format!("  methods of {}:\n", if *name == "f64" { "f64, f32 and f16" } else { name });
                 self.method_lines(&here, &mut out);
             }
         }

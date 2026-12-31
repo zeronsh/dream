@@ -633,7 +633,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             PatKind::Range { lo, hi, inclusive } => {
-                if l.comps[0].ty.is_float() {
+                if crate::half::float_of(l.ty).is_some() {
                     let lo = if lo.is_some() { self.float_bound(lo) } else { f64::NEG_INFINITY };
                     let hi = if hi.is_some() { self.float_bound(hi) } else { f64::INFINITY };
                     return Test::FloatRange(lo.to_bits(), hi.to_bits(), inclusive);
@@ -1097,15 +1097,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Test::Float(f) => {
                 let v = self.read(p, l)[0];
-                let k = self.b.fconst(l.comps[0].ty, float_bits(l.comps[0].ty, f64::from_bits(f)));
+                let v = self.from_half(l.ty, v);
+                let k = self.bound_beside(l, v, f);
                 let c = self.b.ins(Inst::Fcmp(dream_ir::Fcc::Eq, v, k));
                 self.b.branch(c, yes, no, Hint::None);
             }
             Test::FloatRange(lo, hi, inclusive) => {
                 let v = self.read(p, l)[0];
-                let ty = l.comps[0].ty;
-                let a = self.b.fconst(ty, float_bits(ty, f64::from_bits(lo)));
-                let b = self.b.fconst(ty, float_bits(ty, f64::from_bits(hi)));
+                let v = self.from_half(l.ty, v);
+                let a = self.bound_beside(l, v, lo);
+                let b = self.bound_beside(l, v, hi);
                 let x = self.b.ins(Inst::Fcmp(dream_ir::Fcc::Ge, v, a));
                 let y = self.b.ins(Inst::Fcmp(if inclusive { dream_ir::Fcc::Le } else { dream_ir::Fcc::Lt }, v, b));
                 let c = self.b.bin(B::And, x, y);
@@ -1119,6 +1120,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Test::Variant(_) | Test::Among(_) | Test::Int(_) | Test::Str(_) | Test::Bytes(_) => unreachable!(),
         }
+    }
+    fn bound_beside(&mut self, l: Lay, v: Value, bits: u64) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let ty = self.b.ty(v);
+        let near = crate::half::float_of(l.ty).map_or(f64::from_bits(bits), |f| f.nearest(f64::from_bits(bits)));
+        self.b.fconst(ty, if ty == Type::F32 { (near as f32).to_bits() as u64 } else { near.to_bits() })
     }
     fn string_parts(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
         let (p, l) = self.field(p, l, 0);
@@ -1262,9 +1271,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
 fn narrow(v: i128, t: Type) -> i64 {
     if t == Type::B1 { v as i64 & 1 } else { dream_interp::sem::sx(v as u64, t.scalar_bits()) }
-}
-pub fn float_bits(t: Type, v: f64) -> u64 {
-    if t == Type::F32 { (v as f32).to_bits() as u64 } else { v.to_bits() }
 }
 
 struct Groups<V> {

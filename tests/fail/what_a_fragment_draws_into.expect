@@ -1,10 +1,10 @@
-error[E0911]: this function runs on the graphics card, but it returns `[u32; 5]` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`
+error[E0911]: this function runs on the graphics card, but it returns `[u32; 5]` for a picture: a pixel is one to four `f32`, `f16` or `u32`, `[f32; 4]` or `[u32; 2]`
   --> tests/fail/what_a_fragment_draws_into.dream:24:1
    |
 24 | @shader.fragment
    | ^^^^^^^^^^^^^^^^
 
-error[E0911]: this function runs on the graphics card, but it returns `[u8; 4]` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`
+error[E0911]: this function runs on the graphics card, but it returns `[u8; 4]` for a picture: a pixel is one to four `f32`, `f16` or `u32`, `[f32; 4]` or `[u32; 2]`
   --> tests/fail/what_a_fragment_draws_into.dream:27:1
    |
 27 | @shader.fragment

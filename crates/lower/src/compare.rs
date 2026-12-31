@@ -72,6 +72,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Value::NONE;
         }
         if !self.b.ty(x).is_float() {
+            if crate::half::is_half(t) {
+                return self.half_binary(op, x, y);
+            }
             return self.b.cmp(crate::expr::int_cc(op, is_signed(t)), x, y);
         }
         let cc = match op {
@@ -242,7 +245,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return Value::NONE;
         }
-        if self.b.ty(x).is_float() {
+        if crate::half::float_of(t).is_some() {
             return self.three_way_floats(t, x, y, floats);
         }
         let less = self.compare_scalars(BinOp::Lt, t, x, y);

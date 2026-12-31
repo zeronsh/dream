@@ -137,22 +137,35 @@ impl Int {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FloatTy {
     Lit,
+    F16,
     F32,
     F64,
 }
 impl FloatTy {
     pub fn named(s: &str) -> Option<FloatTy> {
         Some(match s {
+            "f16" => FloatTy::F16,
             "f32" => FloatTy::F32,
             "f64" => FloatTy::F64,
             _ => return None,
         })
     }
     pub fn name(self) -> &'static str {
-        if self == FloatTy::F32 { "f32" } else { "f64" }
+        match self {
+            FloatTy::F16 => "f16",
+            FloatTy::F32 => "f32",
+            _ => "f64",
+        }
     }
     pub fn symbol(self) -> Symbol {
-        if self == FloatTy::F32 { dream_base::sym::F32 } else { dream_base::sym::F64 }
+        Symbol::intern(self.name())
+    }
+    pub fn nearest(self, v: f64) -> f64 {
+        match self {
+            FloatTy::F16 => dream_base::half::nearest(v),
+            FloatTy::F32 => v as f32 as f64,
+            _ => v,
+        }
     }
 }
 
@@ -161,13 +174,32 @@ pub struct Float {
     pub v: f64,
     pub ty: FloatTy,
     pub differs_in_f32: bool,
+    pub differs_in_f16: bool,
 }
 impl Float {
     pub fn new(v: f64, ty: FloatTy) -> Float {
-        Float { v: if ty == FloatTy::F32 { v as f32 as f64 } else { v }, ty, differs_in_f32: false }
+        Float { v: ty.nearest(v), ty, differs_in_f32: false, differs_in_f16: false }
+    }
+    pub fn literal(bits: u64, noted: u32, ty: FloatTy) -> Value {
+        let v = f64::from_bits(bits);
+        Value::float(
+            match ty {
+                FloatTy::F16 => dream_base::half::to_f64(dream_base::half::half_of(v, noted)),
+                FloatTy::F32 => dream_base::half::single_of(v, noted) as f64,
+                _ => v,
+            },
+            ty,
+        )
+    }
+    pub fn differs_in(self, ty: FloatTy) -> bool {
+        ty == FloatTy::F32 && self.differs_in_f32 || ty == FloatTy::F16 && self.differs_in_f16
     }
     pub fn bits(self) -> Value {
-        if self.ty == FloatTy::F32 { Value::typed((self.v as f32).to_bits() as i128, IntTy::U32) } else { Value::typed(self.v.to_bits() as i128, IntTy::U64) }
+        match self.ty {
+            FloatTy::F16 => Value::typed(dream_base::half::from_f64(self.v) as i128, IntTy::U16),
+            FloatTy::F32 => Value::typed((self.v as f32).to_bits() as i128, IntTy::U32),
+            _ => Value::typed(self.v.to_bits() as i128, IntTy::U64),
+        }
     }
     pub fn text(self, whole: bool) -> String {
         const MOST_BEFORE_POINT: i32 = 17;
@@ -198,6 +230,9 @@ impl Float {
         }
     }
     pub fn scientific(self) -> String {
+        if self.ty == FloatTy::F16 {
+            return dream_base::half::shortest(dream_base::half::from_f64(self.v));
+        }
         let single = self.ty == FloatTy::F32;
         let short = if single { format!("{:e}", self.v as f32) } else { format!("{:e}", self.v) };
         let places = short.split_once('e').map_or(0, |(m, _)| m.bytes().filter(u8::is_ascii_digit).count().saturating_sub(1));

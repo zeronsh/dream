@@ -238,6 +238,23 @@ impl Sample for f32 {
     }
 }
 
+impl Sample for f16 {
+    fn sample(size: usize) -> f16
+        needs Alloc, Rand
+    {
+        if tape_address() != 0 && take_below(2) != 0 {
+            return f16.from_bits(take_number(16, false) as u16)
+        }
+        f32.sample(size) as f16
+    }
+
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("f16.from_bits(0x{self.to_bits():x})")
+    }
+}
+
 impl<T: Sample> Sample for Option<T> {
     fn sample(size: usize) -> Option<T>
         needs Alloc, Rand

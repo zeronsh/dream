@@ -196,7 +196,7 @@ impl<'a> Fcx<'a> {
     fn literals_by_bounds(&mut self) -> bool {
         let mut found = false;
         const INTS: [Ty; 10] = [Ty::I64, Ty::I32, Ty::USIZE, Ty::U64, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
-        const FLOATS: [Ty; 2] = [Ty::F64, Ty::F32];
+        const FLOATS: [Ty; 3] = [Ty::F64, Ty::F32, Ty::F16];
         let about = |s: &Self, o: &Obligation| {
             let t = s.s.infer.shallow(o.ty);
             if let TyKind::Assoc { of, .. } = t.kind() { s.s.infer.shallow(of) } else { t }
@@ -568,7 +568,7 @@ impl<'a> Fcx<'a> {
             }
             let kind = match x.kind {
                 ExprKind::Int(n) => match ty.kind() {
-                    TyKind::Float(f) => ExprKind::Float(if f == FloatTy::F32 { (n as f32) as f64 } else { n as f64 }.to_bits()),
+                    TyKind::Float(f) => ExprKind::Float(if f == FloatTy::F32 { (n as f32) as f64 } else { f.nearest(n as f64) }.to_bits()),
                     TyKind::Int(t) => {
                         if !(int_min(t)..=int_max(t)).contains(&n) {
                             self.diags.push(Diag::error("E0222", x.span, format!("`{n}` does not fit in `{}`, which holds {} to {}", t.name(), int_min(t), int_max(t))));
@@ -577,10 +577,11 @@ impl<'a> Fcx<'a> {
                     }
                     _ => x.kind,
                 },
-                ExprKind::Float(bits) if ty == Ty::F32 => match self.singles.get(&id) {
-                    Some(&v) => ExprKind::Float((f32::from_bits(v) as f64).copysign(f64::from_bits(bits)).to_bits()),
-                    None => x.kind,
-                },
+                ExprKind::Float(bits) if matches!(ty, Ty::F32 | Ty::F16) => {
+                    let v = f64::from_bits(bits);
+                    let noted = self.singles.get(&id).copied().unwrap_or((v.abs() as f32).to_bits());
+                    ExprKind::Float(literal_as(ty, v.abs(), noted).copysign(v).to_bits())
+                }
                 ExprKind::Call { callee, args, fails, jumps } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails), jumps },
                 ExprKind::Intrinsic { op, targs, args } => ExprKind::Intrinsic { op, targs: self.final_tys(targs), args },
                 ExprKind::Const(d, args) => {

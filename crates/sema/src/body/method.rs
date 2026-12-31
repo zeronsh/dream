@@ -277,7 +277,7 @@ impl<'a> Fcx<'a> {
     }
     fn literal_method(&mut self, recv: ExprId, t: Ty, k: Kind, name: Symbol, span: Span) -> Option<Found> {
         const INTS: [Ty; 10] = [Ty::I64, Ty::USIZE, Ty::U64, Ty::I32, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
-        const FLOATS: [Ty; 2] = [Ty::F64, Ty::F32];
+        const FLOATS: [Ty; 3] = [Ty::F64, Ty::F32, Ty::F16];
         let options: &[Ty] = if k == Kind::Int { &INTS } else { &FLOATS };
         for o in options {
             if self.cx.inherent.contains_key(&(head_key(*o).unwrap(), name)) {

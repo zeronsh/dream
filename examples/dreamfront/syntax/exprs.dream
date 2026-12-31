@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{BECOME, BY, EMPTY, EXPECT, F32, F64, Names, Symbol}
+use symbol.{BECOME, BY, EMPTY, EXPECT, F16, F32, F64, Names, Symbol}
 use syntax.ast.{
     Arg, Arm, BinaryOp, ClosureParam, Expr, ExprId, ExprKind, FieldValue, GenericArg, LoopSpec,
     Name, Path, Piece, Segment, Statement, StatementKind, TypeId
@@ -749,7 +749,7 @@ impl Parser {
                 return Float { bits: (v as f64).to_bits(), suffix }
             }
         }
-        if suffix == EMPTY || suffix == F64 {
+        if suffix == EMPTY || suffix == F64 || suffix == F16 {
             if raw[..end].to_f64() is Some(v) { return Float { bits: v.to_bits(), suffix } }
         }
         self.wrong(14, t.span(), "this is not a valid float literal")?

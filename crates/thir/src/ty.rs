@@ -43,6 +43,22 @@ impl IntTy {
 pub enum FloatTy {
     F32,
     F64,
+    F16,
+}
+impl FloatTy {
+    pub fn bytes(self) -> u32 {
+        [4, 8, 2][self as usize]
+    }
+    pub fn name(self) -> &'static str {
+        ["f32", "f64", "f16"][self as usize]
+    }
+    pub fn nearest(self, v: f64) -> f64 {
+        match self {
+            FloatTy::F16 => dream_base::half::nearest(v),
+            FloatTy::F32 => v as f32 as f64,
+            FloatTy::F64 => v,
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum Mode {
@@ -192,7 +208,7 @@ common! {
     ERROR = TyKind::Error, NEVER = TyKind::Never, BOOL = TyKind::Bool, CHAR = TyKind::Char, STR = TyKind::Str, UNIT = TyKind::Tuple(&[]),
     I8 = TyKind::Int(IntTy::I8), I16 = TyKind::Int(IntTy::I16), I32 = TyKind::Int(IntTy::I32), I64 = TyKind::Int(IntTy::I64), ISIZE = TyKind::Int(IntTy::Isize),
     U8 = TyKind::Int(IntTy::U8), U16 = TyKind::Int(IntTy::U16), U32 = TyKind::Int(IntTy::U32), U64 = TyKind::Int(IntTy::U64), USIZE = TyKind::Int(IntTy::Usize),
-    F32 = TyKind::Float(FloatTy::F32), F64 = TyKind::Float(FloatTy::F64),
+    F32 = TyKind::Float(FloatTy::F32), F64 = TyKind::Float(FloatTy::F64), F16 = TyKind::Float(FloatTy::F16),
 }
 
 static INTERNER: Root<Interner> = Root::new(|| {
@@ -701,8 +717,7 @@ impl Ty {
             TyKind::Bool => "bool".into(),
             TyKind::Char => "char".into(),
             TyKind::Int(i) => i.name().into(),
-            TyKind::Float(FloatTy::F32) => "f32".into(),
-            TyKind::Float(FloatTy::F64) => "f64".into(),
+            TyKind::Float(f) => f.name().into(),
             TyKind::Str => "str".into(),
             TyKind::Slice(t) => format!("[{}]", t.display(name)),
             TyKind::Array(t, n) => format!("[{}; {}]", t.display(name), n.display(name)),

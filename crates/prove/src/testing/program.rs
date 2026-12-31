@@ -637,11 +637,11 @@ fn a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one() {
 
 #[test]
 fn a_folded_body_is_read_as_it_was_and_what_is_proven_lies_beside_it() {
-    let text = "fn half(xs: [u32], at: usize) -> u32 {\n    if at < xs.len { xs[at] / 2 } else { 0 }\n}\nfn main() needs Out { Out.println(\"{half([1, 2, 3], 1)}\") }\n";
+    let text = "fn halved(xs: [u32], at: usize) -> u32 {\n    if at < xs.len { xs[at] / 2 } else { 0 }\n}\nfn main() needs Out { Out.println(\"{halved([1, 2, 3], 1)}\") }\n";
     let (mut p, _, diags) = load("folded", text, true);
     assert!(diags.is_empty());
     prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
-    let half = p.defs.ids().find(|d| p.path(*d).ends_with(".half")).unwrap();
+    let half = p.defs.ids().find(|d| p.path(*d).ends_with(".halved")).unwrap();
     let shown = |p: &Program| format!("{:?}", p.contract(half));
     let before = shown(&p);
     assert!(p.contract(half).unwrap().facts.iter().any(|f| *f != 0));

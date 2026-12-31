@@ -11,6 +11,7 @@ pub mod folding;
 pub mod fused;
 pub mod generated;
 pub mod checksum;
+pub mod half;
 pub mod hash;
 pub mod ids;
 pub mod image;

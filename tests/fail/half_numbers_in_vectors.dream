@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let v: Simd<f16, 8> = Simd.splat(1.5)
+    Out.println("{v.sum()}")
+}

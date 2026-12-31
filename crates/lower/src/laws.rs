@@ -180,7 +180,7 @@ pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
 }
 
 fn numbers_of(cx: &Cx, body: &Body, params: &[ClosureParam], e: ExprId, outer: Tys, turned: bool, parts: &mut Vec<NumberPart>) -> Option<()> {
-    let number = |t: Ty| is_float(t) || matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
+    let number = |t: Ty| is_float(t) && !crate::half::is_half(t) || matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
     let e = bare(body, e)?;
     if let Some((path, down, on, is_total)) = compared(cx, body, params, e, outer, number) {
         let (bits, signed) = match on.kind() {

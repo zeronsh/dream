@@ -49,6 +49,16 @@ const SINGLE: Format = Format {
     tie_high: 10
 }
 
+const HALF: Format = Format {
+    mantissa_bits: 10,
+    bias: 25,
+    infinite: 31,
+    lowest: -27,
+    highest: 4,
+    tie_low: -22,
+    tie_high: 5
+}
+
 const ZEROS: u64 = 0x3030303030303030
 
 struct Decimal {
@@ -219,7 +229,7 @@ fn digits_of(p: Parted, regular: bool, unsure: u64) -> Option<Digits> {
 fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal
     requires 0 <= exponent && exponent < format.infinite
 {
-    if !for_size() && exponent != 0 {
+    if !for_size() && exponent != 0 && format.mantissa_bits != HALF.mantissa_bits {
         let c = fraction | 1 << format.mantissa_bits
         let q = exponent - format.bias
         let found = if format.mantissa_bits == DOUBLE.mantissa_bits {
@@ -968,6 +978,38 @@ impl Debug for f32 {
     fn debug(self, mut out: Fmt) { write_single(mut out, self.to_bits(), true) }
 }
 
+fn write_half(mut out: Fmt, b: u16, whole: bool) {
+    let (fraction, exponent) = ((b & 0x3ff) as u64, (b >> 10 & 31) as i32)
+    write_float(mut out, b >> 15 == 1, fraction, exponent, HALF, whole)
+}
+
+impl Display for f16 {
+    fn fmt(self, mut out: Fmt) { write_half(mut out, self.to_bits(), false) }
+
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        let b = self.to_bits()
+        if is_shortest(spec) {
+            let start = out.mark()
+            if spec.plus() && b >> 15 == 0 && !self.is_nan() { out.byte(b'+') }
+            write_half(mut out, b, spec.kind() == b'?')
+            pad_number(mut out, start, spec, self.is_finite())
+            return
+        }
+        write_float_with(
+            mut out,
+            b >> 15 == 1,
+            (b & 0x3ff) as u64,
+            (b >> 10 & 31) as i32,
+            HALF,
+            spec
+        )
+    }
+}
+
+impl Debug for f16 {
+    fn debug(self, mut out: Fmt) { write_half(mut out, self.to_bits(), true) }
+}
+
 struct Binary {
     fraction: u64
     exponent: i32
@@ -1519,7 +1561,17 @@ pub fn parse_f32(b: [u8]) -> Option<f32> {
     Some(f32.from_bits(assemble(b, n, SINGLE) as u32 | n.negative as u32 << 31))
 }
 
+pub fn parse_f16(b: [u8]) -> Option<f16> {
+    let Some(n) = scan_number(b, 0) else {
+        let x = special(b)?
+        return Some(x as f16)
+    }
+    if n.end != b.len { return None }
+    Some(f16.from_bits(assemble(b, n, HALF) as u16 | n.negative as u16 << 15))
+}
+
 impl str {
+    pub fn to_f16(self) -> Option<f16> { parse_f16(self.bytes()) }
     pub fn to_f64(self) -> Option<f64> { parse_f64(self.bytes()) }
     pub fn to_f32(self) -> Option<f32> { parse_f32(self.bytes()) }
 }

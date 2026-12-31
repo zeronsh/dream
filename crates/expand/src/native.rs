@@ -1547,7 +1547,14 @@ impl Evaluator<'_> {
                 _ => return Ok(None),
             },
             (StaticTy::Float(t), Nat::from_bits) => match arg(a, 0) {
-                Value::Int(i) => Value::float(if t == FloatTy::F32 { f32::from_bits(i.bits as u32) as f64 } else { f64::from_bits(i.bits as u64) }, t),
+                Value::Int(i) => Value::float(
+                    match t {
+                        FloatTy::F16 => dream_base::half::to_f64(i.bits as u16),
+                        FloatTy::F32 => f32::from_bits(i.bits as u32) as f64,
+                        _ => f64::from_bits(i.bits as u64),
+                    },
+                    t,
+                ),
                 _ => return Ok(None),
             },
             (StaticTy::Char, Nat::from_u32) => {

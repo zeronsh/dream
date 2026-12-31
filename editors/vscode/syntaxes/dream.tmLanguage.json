@@ -395,7 +395,7 @@
       "patterns": [
         { "match": "\\bself\\b", "name": "variable.language.self.dream" },
         {
-          "match": "\\b(?:i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64|bool|char|str|never|ptr|Self)\\b",
+          "match": "\\b(?:i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f16|f32|f64|bool|char|str|never|ptr|Self)\\b",
           "name": "support.type.primitive.dream"
         },
         { "match": "\\b(?:Some|None|Ok|Err)\\b(?!\\.)", "name": "variable.other.enummember.dream" },

@@ -479,6 +479,9 @@ where
         self.b.trap(TrapCode::Unreachable);
     }
     pub fn unsupported_vector(&mut self, l: Lay) {
+        if matches!(l.ty.kind(), TyKind::Simd(t, _) if crate::half::is_half(t)) {
+            return self.wrong_vector("there are no vectors of `f16`: read them into a vector of `f32`, or write a loop over `[f16]`");
+        }
         let span = self.b.span;
         self.errors += 1;
         self.cx.error("E0906", span, format!("there is no vector `{}`: a vector has 2, 4, 8, 16, 32 or 64 numbers and at most {WIDEST_VECTOR} bytes", self.cx.p.ty_str(l.ty)));

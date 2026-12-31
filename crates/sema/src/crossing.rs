@@ -69,6 +69,7 @@ impl Cx<'_> {
     fn advice(&self, t: Ty, at: At) -> Option<String> {
         let name = |d: DefId| self.name(d);
         Some(match t.kind() {
+            TyKind::Float(FloatTy::F16) if at != At::Element => "not every C compiler passes such a number, and those that do have two ways: pass it as `f32`, or the address of it".into(),
             TyKind::Error | TyKind::Never | TyKind::Param(..) | TyKind::Infer(_) | TyKind::Assoc { .. } | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Simd(..) => return None,
             _ if matches!(at, At::Param | At::Answer) && self.p.kept(t).is_some() => return None,
             _ if let Some((d, _)) = self.p.kept(t) => format!("others only know `{0}` by name: a `foreign fn` of the library takes it as `mut x: {0}`, `x: view {0}` or `move x: {0}`, or returns it", name(d)),
@@ -192,8 +193,7 @@ impl Cx<'_> {
             TyKind::Never | TyKind::Tuple([]) => Passed::Nothing,
             TyKind::Bool => Passed::Whole(8),
             TyKind::Int(i) => Passed::Whole(i.bits()),
-            TyKind::Float(FloatTy::F32) => Passed::Fraction(32),
-            TyKind::Float(FloatTy::F64) => Passed::Fraction(64),
+            TyKind::Float(f) => Passed::Fraction(8 * f.bytes()),
             TyKind::Ptr(_) | TyKind::Fn(_) | TyKind::Slice(_) | TyKind::View(_) => Passed::Whole(IntTy::Usize.bits()),
             _ if self.is_address(t) || self.is_opaque(t) || t.as_adt().is_some_and(|(d, _)| self.is_item(d, sym::OPTION)) => Passed::Whole(IntTy::Usize.bits()),
             TyKind::Adt(d, _) => match self.p.adts.get(&d) {

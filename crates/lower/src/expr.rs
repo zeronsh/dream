@@ -229,12 +229,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.dead_place(l)
             }
             ExprKind::Int(v) => {
-                if l.comps[0].ty.is_float() {
-                    return one(self.float(l.comps[0].ty, v as f64));
+                if crate::half::float_of(l.ty).is_some() {
+                    return one(self.float(l, v as f64));
                 }
                 one(self.b.iconst(l.comps[0].ty, v as i64))
             }
-            ExprKind::Float(bits) => one(self.float(l.comps[0].ty, f64::from_bits(bits))),
+            ExprKind::Float(bits) => one(self.float(l, f64::from_bits(bits))),
             ExprKind::Bool(v) => one(self.b.iconst(Type::B1, v as i64)),
             ExprKind::Char(c) => one(self.b.iconst(Type::I32, c as i64)),
             ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
@@ -1105,9 +1105,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.elements(p, l).1
     }
 
-    fn float(&mut self, t: Type, v: f64) -> Value {
-        if t == Type::F32 { self.b.fconst(t, (v as f32).to_bits() as u64) } else { self.b.fconst(t, v.to_bits()) }
-    }
     pub fn bytes_value(&mut self, b: &[u8]) -> Vals {
         let ptr = if b.is_empty() {
             self.b.iconst(self.b.pointer(), 1)
@@ -2319,6 +2316,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             UnOp::Not if ty == Type::B1 => self.b.not(v),
             UnOp::Not | UnOp::BitNot => self.b.un(U::Not, v),
             UnOp::Neg if ty.is_float() => self.b.un(U::FNeg, v),
+            UnOp::Neg if ty == Type::I16 && crate::half::is_half(self.type_of(a)) => self.half_negated(v),
             UnOp::Neg => {
                 if ov == Overflow::Trap {
                     let z = self.b.iconst(ty, 0);
@@ -2336,6 +2334,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let t = self.b.ty(x);
         if t.is_float() {
             return self.float_binary(op, x, y);
+        }
+        if t == Type::I16 && crate::half::is_half(ty) {
+            return self.half_binary(op, x, y);
         }
         let signed = matches!(ty.kind(), TyKind::Int(i) if i.signed());
         let trap = ov == Overflow::Trap;
@@ -2449,7 +2450,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(code) => self.b.checked(op, x, y, code),
         }
     }
-    fn float_binary(&mut self, op: BinOp, x: Value, y: Value) -> Value {
+    pub fn float_binary(&mut self, op: BinOp, x: Value, y: Value) -> Value {
         let o = match op {
             BinOp::Add => B::FAdd,
             BinOp::Sub => B::FSub,
@@ -2474,6 +2475,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn numeric_cast(&mut self, v: Value, from: Ty, to: Ty) -> Value {
         if self.b.dead() {
             return Value::NONE;
+        }
+        if crate::half::is_half(from) {
+            if crate::half::is_half(to) {
+                return v;
+            }
+            let wide = self.from_half(from, v);
+            return self.numeric_cast(wide, Ty::F32, to);
+        }
+        if crate::half::is_half(to) {
+            let wide = if self.b.ty(v).is_float() { v } else { self.numeric_cast(v, from, Ty::F32) };
+            return self.to_half(wide);
         }
         let (ft, tl) = (self.b.ty(v), self.lay(to));
         let tt = tl.comps[0].ty;

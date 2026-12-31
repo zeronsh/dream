@@ -551,7 +551,7 @@ impl Parser<'_> {
             }
             return self.unexpected("`:` and a type");
         }
-        let is_type = |w: &str| is_type_name(Symbol::intern(w)) || matches!(w, "int" | "float" | "double" | "string" | "str" | "char" | "bool" | "boolean" | "number" | "long" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "f32" | "f64");
+        let is_type = |w: &str| is_type_name(Symbol::intern(w)) || matches!(w, "int" | "float" | "double" | "string" | "str" | "char" | "bool" | "boolean" | "number" | "long" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "f16" | "f32" | "f64");
         if c.kind == Ident && self.nth(1).kind == Colon {
             let one = format!("{}_{}", name.sym, c.sym());
             self.mention(Diag::error(SIGNATURE, name.span.to(c.span()), format!("a name is one word: `{one}`")).replace(name.span.to(c.span()), one));
@@ -829,7 +829,7 @@ impl Parser<'_> {
                 Ok(TyId::NONE)
             }
             Ident | LBracket | Star | Amp if matches!(self.ast.pats[pat].kind, PatKind::Bind { .. }) => {
-                if c.kind == Ident && matches!(x.as_str(), "int" | "float" | "double" | "string" | "bool" | "char" | "i32" | "i64" | "u32" | "u64" | "usize" | "f64" | "f32" | "u8") {
+                if c.kind == Ident && matches!(x.as_str(), "int" | "float" | "double" | "string" | "bool" | "char" | "i32" | "i64" | "u32" | "u64" | "usize" | "f64" | "f32" | "f16" | "u8") {
                     self.bump();
                     self.mention(Diag::error(DECLARATION, c.span(), format!("the name comes first: `let {}: {x} = ..`", c.sym())).replace(self.toks[first].span().to(c.span()), format!("{}: {x}", c.sym())));
                     return Ok(TyId::NONE);

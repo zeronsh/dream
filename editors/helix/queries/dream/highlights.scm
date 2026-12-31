@@ -19,7 +19,7 @@
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 ((type_identifier) @constant (#match? @constant "^[A-Z][A-Z0-9_]+$"))
 ((type_identifier) @type.builtin (#eq? @type.builtin "Self"))
-((identifier) @type.builtin (#any-of? @type.builtin "i8" "i16" "i32" "i64" "isize" "u8" "u16" "u32" "u64" "usize" "f32" "f64" "bool" "char" "str" "never" "ptr"))
+((identifier) @type.builtin (#any-of? @type.builtin "i8" "i16" "i32" "i64" "isize" "u8" "u16" "u32" "u64" "usize" "f16" "f32" "f64" "bool" "char" "str" "never" "ptr"))
 ((type_identifier) @constructor (#any-of? @constructor "Some" "None" "Ok" "Err"))
 ((identifier) @variable.builtin (#eq? @variable.builtin "self"))
 (constructed name: (type_identifier) @constructor)

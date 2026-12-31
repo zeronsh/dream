@@ -35,6 +35,7 @@ mod layout;
 mod leaks;
 mod lent;
 mod raw;
+mod half;
 mod hands;
 mod machine;
 mod made;
@@ -134,11 +135,10 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, noticed: Answers, source
 }
 
 pub fn scalar_size(t: dream_thir::Ty) -> u64 {
-    use dream_thir::{FloatTy, TyKind};
+    use dream_thir::TyKind;
     match t.kind() {
         TyKind::Int(i) => i.bits() as u64 / 8,
-        TyKind::Float(FloatTy::F32) => 4,
-        TyKind::Float(FloatTy::F64) => 8,
+        TyKind::Float(f) => f.bytes() as u64,
         _ => 1,
     }
 }

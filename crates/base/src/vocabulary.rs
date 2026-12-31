@@ -49,6 +49,7 @@ const TYPES: &[Word] = &[
     word(&["boolean", "Boolean", "Bool"], "write `bool`", Some("bool")),
     word(&["float", "double", "float64", "Float"], "write `f64`", Some("f64")),
     word(&["float32"], "write `f32`", Some("f32")),
+    word(&["half", "float16", "Float16"], "write `f16`", Some("f16")),
     word(&["int8"], "write `i8`", Some("i8")),
     word(&["int16"], "write `i16`", Some("i16")),
     word(&["int32"], "write `i32`", Some("i32")),

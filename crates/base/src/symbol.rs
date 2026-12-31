@@ -303,7 +303,7 @@ symbols! {
     LEN = "len", MAIN = "main", STD = "std", PRELUDE = "prelude",
     I8 = "i8", I16 = "i16", I32 = "i32", I64 = "i64", ISIZE = "isize",
     U8 = "u8", U16 = "u16", U32 = "u32", U64 = "u64", USIZE = "usize",
-    F32 = "f32", F64 = "f64", BOOL = "bool", CHAR = "char", STR = "str", PTR = "ptr", NEVER = "never", SIMD = "Simd",
+    F16 = "f16", F32 = "f32", F64 = "f64", BOOL = "bool", CHAR = "char", STR = "str", PTR = "ptr", NEVER = "never", SIMD = "Simd",
     ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err", INPUT = "In", PROC = "Proc", SIGNALS = "Signals",
     OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
     ITER = "Iter", VEC = "Vec", GHOST = "Ghost", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",

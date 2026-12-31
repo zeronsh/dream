@@ -100,6 +100,7 @@ impl Header<'_> {
         match t.kind() {
             TyKind::Bool => joined("bool", inner),
             TyKind::Int(i) => joined(integer(i), inner),
+            TyKind::Float(FloatTy::F16) => joined("_Float16", inner),
             TyKind::Float(FloatTy::F32) => joined("float", inner),
             TyKind::Float(FloatTy::F64) => joined("double", inner),
             TyKind::Ptr(t) | TyKind::MutRef(t) => self.pointer(t, inner, false),

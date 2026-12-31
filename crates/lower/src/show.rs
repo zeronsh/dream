@@ -159,6 +159,7 @@ impl Shower<'_> {
                 let bits = self.number(at, lay.size as u32)?;
                 *out += &if i.signed() { extended(bits, lay.size as u32).to_string() } else { bits.to_string() };
             }
+            TyKind::Float(FloatTy::F16) => *out += &dream_base::half::text(self.number(at, 2)? as u16),
             TyKind::Float(FloatTy::F32) => *out += &format!("{:?}", f32::from_bits(self.number(at, 4)? as u32)),
             TyKind::Float(FloatTy::F64) => *out += &format!("{:?}", f64::from_bits(self.number(at, 8)?)),
             TyKind::Str => self.text(self.word(at)?, self.word(at + self.cx.word() as u64)?, out)?,

@@ -479,7 +479,7 @@ impl Lexer<'_> {
         while is_word(self.at(0)) {
             self.i += 1;
         }
-        if matches!(&self.src[suf..self.i], "f32" | "f64") {
+        if matches!(&self.src[suf..self.i], "f16" | "f32" | "f64") {
             kind = Float;
         }
         let y = self.cache.any(&self.src[s..self.i]);

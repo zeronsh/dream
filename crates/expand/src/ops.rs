@@ -110,21 +110,23 @@ impl Evaluator<'_> {
         if x.ty != y.ty && x.ty != FloatTy::Lit && y.ty != FloatTy::Lit {
             return self.trapped(format!("`{}` needs two values of one type, found {} and {}", op.as_str(), x.ty.name(), y.ty.name()));
         }
-        if ty == FloatTy::F32 && (x.differs_in_f32 || y.differs_in_f32) {
+        if x.differs_in(ty) || y.differs_in(ty) {
             return self.computed_otherwise(FloatTy::Lit.name(), ty.name());
         }
         let (a, b) = (Float::new(x.v, ty).v, Float::new(y.v, ty).v);
         if ty == FloatTy::Lit
-            && let Some((wide, short)) = match op {
-                BinOp::Add => Some((a + b, a as f32 + b as f32)),
-                BinOp::Sub => Some((a - b, a as f32 - b as f32)),
-                BinOp::Mul => Some((a * b, a as f32 * b as f32)),
-                BinOp::Div => Some((a / b, a as f32 / b as f32)),
-                BinOp::Rem => Some((a % b, a as f32 % b as f32)),
+            && let Some(of) = match op {
+                BinOp::Add => Some((|a, b| a + b) as fn(f64, f64) -> f64),
+                BinOp::Sub => Some((|a, b| a - b) as fn(f64, f64) -> f64),
+                BinOp::Mul => Some((|a, b| a * b) as fn(f64, f64) -> f64),
+                BinOp::Div => Some((|a, b| a / b) as fn(f64, f64) -> f64),
+                BinOp::Rem => Some((|a, b| a % b) as fn(f64, f64) -> f64),
                 _ => None,
             }
         {
-            return Ok(Value::Float(Float { v: wide, ty, differs_in_f32: x.differs_in_f32 || y.differs_in_f32 || (wide as f32).to_bits() != short.to_bits() && !wide.is_nan() }));
+            let wide = of(a, b);
+            let differs = |t: FloatTy| x.differs_in(t) || y.differs_in(t) || !wide.is_nan() && t.nearest(wide).to_bits() != t.nearest(of(t.nearest(a), t.nearest(b))).to_bits();
+            return Ok(Value::Float(Float { v: wide, ty, differs_in_f32: differs(FloatTy::F32), differs_in_f16: differs(FloatTy::F16) }));
         }
         Ok(match op {
             BinOp::Eq => Value::Bool(a == b),
@@ -233,7 +235,7 @@ impl Evaluator<'_> {
                 Value::typed(i.wide(), *to)
             }
             (Value::Int(i), TyLite::Float(to)) if i.ty == IntTy::Lit => Value::float(i.wide() as f64, *to),
-            (Value::Float(f), TyLite::Float(FloatTy::F32)) if f.ty == FloatTy::Lit && f.differs_in_f32 => return self.computed_otherwise(f.ty.name(), FloatTy::F32.name()),
+            (Value::Float(f), TyLite::Float(to)) if f.ty == FloatTy::Lit && f.differs_in(*to) => return self.computed_otherwise(f.ty.name(), to.name()),
             (Value::Float(f), TyLite::Float(to)) if f.ty == FloatTy::Lit => Value::float(f.v, *to),
             (Value::List(l), TyLite::List(el)) if **el == TyLite::Code => Value::List(List { code: true, ..l }),
             (Value::List(mut l), TyLite::List(el)) if el.matters() => {

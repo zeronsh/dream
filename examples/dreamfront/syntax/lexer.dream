@@ -252,7 +252,7 @@ impl Lexer {
             let suffix = self.at
             while is_word(self.byte(0)) { self.at += 1 }
             match self.source[suffix..self.at] {
-                "f32" | "f64" => kind = Float
+                "f16" | "f32" | "f64" => kind = Float
                 _ => {}
             }
         }

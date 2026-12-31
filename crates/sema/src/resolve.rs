@@ -285,7 +285,7 @@ fn plain(p: &Program, env: &[Bound], t: Ty, bits: Bits, depth: u32) -> Option<Ex
     let exact = |size: u64| Some(Extent { size, align: size, known: true });
     match t.kind() {
         TyKind::Int(i) => exact(i.bits() as u64 / 8),
-        TyKind::Float(f) => exact(if f == FloatTy::F32 { 4 } else { 8 }),
+        TyKind::Float(f) => exact(f.bytes() as u64),
         TyKind::Simd(x, _) => plain(p, env, x, bits, depth).map(|_| Extent { size: 0, align: 1, known: false }),
         TyKind::Array(x, n) => {
             let x = plain(p, env, x, bits, depth)?;

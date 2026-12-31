@@ -1,7 +1,7 @@
 use arena.{Id, List, Pool, Table}
 use diag.Diag
 use source.Span
-use symbol.{F32, NEVER, Names, PTR, SIMD, Symbol}
+use symbol.{F16, NEVER, Names, PTR, SIMD, Symbol}
 use syntax.ast.{Ast, ExprId, GenericParam, ItemId, Name}
 
 pub type DefId = Id<Def>
@@ -151,7 +151,7 @@ pub enum Miss {
 }
 
 pub fn is_primitive(name: Symbol) -> bool {
-    name.id >= F32.id && name.id <= NEVER.id
+    name.id >= F16.id && name.id <= NEVER.id
 }
 
 pub fn is_builtin_type(name: Symbol) -> bool {

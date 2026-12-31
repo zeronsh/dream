@@ -602,6 +602,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Some(Known::Int(((word(at, size)? << unused) as i64 >> unused) as i128))
             }
             TyKind::Int(_) | TyKind::Bool | TyKind::Char => Some(Known::Int(word(at, size)? as i128)),
+            TyKind::Float(FloatTy::F16) => Some(Known::Float(dream_base::half::to_f64(word(at, size)? as u16))),
             TyKind::Float(FloatTy::F32) => Some(Known::Float(f32::from_bits(word(at, size)? as u32) as f64)),
             TyKind::Float(FloatTy::F64) => Some(Known::Float(f64::from_bits(word(at, size)?))),
             _ if ty == Ty::STR => {
@@ -647,7 +648,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(b) = self.cx.bodies.body(d) {
             let e = b.value.0;
             match b.exprs[e].kind {
-                ExprKind::Float(f) => return Place::Val(Vals::of(&[self.b.fconst(l.comps[0].ty, crate::pat::float_bits(l.comps[0].ty, f64::from_bits(f)))])),
+                ExprKind::Float(f) => return Place::Val(Vals::of(&[self.float(l, f64::from_bits(f))])),
                 ExprKind::Str(s) if l.ty == Ty::STR => return Place::Val(self.str_value(s.as_str())),
                 _ => {}
             }
@@ -726,9 +727,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if ty.is_vector() {
                     return false;
                 }
-                let v = if ty.is_float() {
+                let v = if crate::half::float_of(l.ty).is_some() {
                     let Some(f) = self.const_float(e) else { return false };
-                    crate::pat::float_bits(ty, f)
+                    crate::half::bits_of(l.ty, f)
                 } else {
                     let Some(v) = self.const_int(e) else { return false };
                     v as u64

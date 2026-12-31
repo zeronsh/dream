@@ -1,0 +1,7 @@
+error[E0906]: there are no vectors of `f16`: read them into a vector of `f32`, or write a loop over `[f16]`
+ --> tests/fail/half_numbers_in_vectors.dream:4:27
+  |
+4 |     let v: Simd<f16, 8> = Simd.splat(1.5)
+  |                           ^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0906` tells more

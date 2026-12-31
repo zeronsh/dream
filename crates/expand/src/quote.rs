@@ -92,7 +92,7 @@ impl Evaluator<'_> {
                     if let Some(Piece::Quoted(n)) = out.last_mut()
                         && !t.ws
                         && matches!(n.kind, TokenKind::Int | TokenKind::Float)
-                        && (IntTy::named(t.sym().as_str()).is_some() || matches!(t.sym(), sym::F32 | sym::F64))
+                        && (IntTy::named(t.sym().as_str()).is_some() || matches!(t.sym(), sym::F16 | sym::F32 | sym::F64))
                     {
                         n.val = Symbol::intern(&format!("{}{}", n.sym(), t.sym())).0;
                         continue;

@@ -26,6 +26,7 @@ mod filled;
 mod fused;
 mod grows;
 mod guards;
+pub mod half;
 mod halves;
 mod known;
 mod last;

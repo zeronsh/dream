@@ -283,6 +283,7 @@ impl<'p> Shared<'p> {
         Some(match t.kind() {
             TyKind::Bool => (1, 1),
             TyKind::Int(i) => (i.bits() as i128 / 8, (i.bits() as i128 / 8).min(16)),
+            TyKind::Float(FloatTy::F16) => (2, 2),
             TyKind::Float(FloatTy::F32) | TyKind::Char => (4, 4),
             TyKind::Float(_) => (8, 8),
             TyKind::Ptr(_) => word(1),

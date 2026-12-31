@@ -706,7 +706,7 @@ impl Parser<'_> {
         };
         match (n.parse::<f64>(), n.parse::<f32>()) {
             (Ok(_), Ok(v)) if suffix == sym::F32 => Ok(ExprKind::Float { bits: (v as f64).to_bits(), single: v.to_bits(), suffix }),
-            (Ok(v), Ok(single)) if matches!(suffix, sym::EMPTY | sym::F64) => Ok(ExprKind::Float { bits: v.to_bits(), single: single.to_bits(), suffix }),
+            (Ok(v), Ok(single)) if matches!(suffix, sym::EMPTY | sym::F64 | sym::F16) => Ok(ExprKind::Float { bits: v.to_bits(), single: dream_base::half::single_with_side(n, v, single).to_bits(), suffix }),
             _ => self.err("E0014", t.span(), "this is not a valid float literal"),
         }
     }

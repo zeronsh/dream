@@ -42,7 +42,7 @@ pub const HERE: u8 = 1;
 pub const MODULE_WIDE: u8 = 2;
 pub const EVERYWHERE: u8 = 3;
 
-const PRIMITIVES: [&str; 18] = ["i64", "u64", "i32", "u32", "usize", "u8", "bool", "str", "char", "f64", "i8", "i16", "isize", "u16", "f32", "never", "Self", "Simd"];
+const PRIMITIVES: [&str; 19] = ["i64", "u64", "i32", "u32", "usize", "u8", "bool", "str", "char", "f64", "i8", "i16", "isize", "u16", "f32", "f16", "never", "Self", "Simd"];
 
 impl Uses {
     pub fn asking(at: Vec<u32>) -> Uses {

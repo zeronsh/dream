@@ -49,6 +49,7 @@ RULES
 - `\"{expr}\"` formats: `{x:?}` debug, `{x:.2}`, `{x:>8}`, `{x:08x}`; `\\{` is a brace. It is a `str` where it is used at once; ask for the
   owned one with a type: `let s: String = \"{x}\"`.
 - Integers: a literal is `i64` unless the context says otherwise; nothing converts by itself: `x as u32`. Lengths and indices are `usize`.
+- `f16` takes 2 bytes, for buffers and colors: each step is the exact result rounded to `f16`. The processor calculates it as `f32`, so it saves room, not time; on a card `/`, `sqrt` and `mul_add` may differ in the last digit.
   Overflow, a bad index and division by zero stop the program with a panic. `+% -% *%` wrap, `+| -|` saturate (there is no `*|`); `checked_add` and `checked_mul` give an Option.
 - `requires`, `ensures` and `invariant` are proven when compiling; use them only when you want a proof. `assert` is a proof too: for a run-time
   test write `if !ok { panic(\"..\") }`, and `expect` inside a `test`.

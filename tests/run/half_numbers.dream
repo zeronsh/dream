@@ -1,0 +1,154 @@
+use std.intrinsics.size_of
+
+const HIDDEN: u32 = 1 << 10
+
+fn whole(h: u16) -> (i64, i32) {
+    let exponent = (h >> 10 & 31) as i32
+    let part = (h & 0x3ff) as i64
+    if exponent == 0 { (part, -24) } else { (part + HIDDEN as i64, exponent - 25) }
+}
+
+fn is_number(h: u16) -> bool { h >> 10 & 31 != 31 }
+
+fn placed(size: u64, exponent: i32, more: bool) -> u16 {
+    if size == 0 { return 0 }
+    let top = 63 - size.leading_zeros() as i32
+    let least = max(top + exponent - 10, -24)
+    let by = least - exponent
+    if by > 60 { return 0 }
+    var m = if by <= 0 { size << -by } else { size >> by }
+    if by > 0 {
+        let rest = size & (1 << by) - 1
+        let middle = 1u64 << by - 1
+        if rest > middle || rest == middle && (more || m & 1 == 1) { m += 1 }
+    }
+    let place = (least + 24) as u64 * HIDDEN as u64 + m
+    if place >= 0x7c00 { 0x7c00 } else { place as u16 }
+}
+
+fn signed(size: i64, exponent: i32, more: bool, negative: bool) -> u16 {
+    placed(size.abs() as u64, exponent, more) | (if negative { 0x8000 } else { 0 })
+}
+
+fn alike(a: u16, b: u16) -> bool {
+    a == b || a & 0x7fff > 0x7c00 && b & 0x7fff > 0x7c00
+}
+
+fn sum(a: u16, b: u16) -> u16 {
+    let ((x, i), (y, j)) = (whole(a), whole(b))
+    let (p, q) = (if a >> 15 == 1 { -x } else { x }, if b >> 15 == 1 { -y } else { y })
+    let all = (p << (i + 24)) + (q << (j + 24))
+    signed(all, -24, false, if all == 0 { a & b & 0x8000 != 0 } else { all < 0 })
+}
+
+fn product(a: u16, b: u16) -> u16 {
+    let ((x, i), (y, j)) = (whole(a), whole(b))
+    signed(x * y, i + j, false, (a ^ b) >> 15 == 1)
+}
+
+fn ratio(a: u16, b: u16) -> u16 {
+    let ((x, i), (y, j)) = (whole(a), whole(b))
+    let long = x << 40
+    signed(long / y, i - j - 40, long % y != 0, (a ^ b) >> 15 == 1)
+}
+
+fn root(a: u16) -> u16 {
+    let (x, i) = whole(a)
+    let odd = i & 1
+    let long = (x << 40 + odd) as u64
+    var r = 0u64
+    var bit = 1u64 << 31
+    while bit != 0 {
+        if (r + bit) * (r + bit) <= long { r += bit }
+        bit >>= 1
+    }
+    signed(r as i64, (i - odd - 40) / 2, r * r != long, a >> 15 == 1)
+}
+
+fn opaque(h: u16) -> f16 { f16.from_bits(h) }
+
+fn main()
+    needs Out, Alloc
+{
+    var wrong = 0
+    for n in 0..65536u32 {
+        let h = n as u16
+        let x = opaque(h)
+        if is_number(h) {
+            let (size, e) = whole(h)
+            let wide =
+                size as f64 * (2.0f64).pow(e as f64) * (if h >> 15 == 1 { -1.0 } else { 1.0 })
+            let ok = (x as f64).to_bits() == wide.to_bits() &&
+                (x as f32).to_bits() == (wide as f32).to_bits() &&
+                (wide as f16).to_bits() == h &&
+                (wide as f32 as f16).to_bits() == h &&
+                "{x}".to_f16().unwrap().to_bits() == h &&
+                "{x:?}".to_f16().unwrap().to_bits() == h &&
+                (-x).to_bits() == h ^ 0x8000 &&
+                x.abs().to_bits() == h & 0x7fff &&
+                x as i32 == wide as i32 &&
+                x as u8 == wide as u8 &&
+                x.floor() as f64 == wide.floor() &&
+                x.ceil() as f64 == wide.ceil() &&
+                x.trunc() as f64 == wide.trunc() &&
+                x.round_even() as f64 == wide.round_even() &&
+                (h >> 15 == 1 && h != 0x8000 || x.sqrt().to_bits() == root(h))
+            if !ok {
+                wrong += 1
+                if wrong < 10 { Out.println("{h:x} {x} {x as f64}") }
+            }
+        } else if h & 0x3ff == 0 {
+            if x as f64 != (if h >> 15 == 1 { -f64.INFINITY } else { f64.INFINITY }) ||
+                (x as f64 as f16).to_bits() != h
+            {
+                wrong += 1
+            }
+        } else if x == x ||
+            !((x as f64).is_nan()) ||
+            !((x as f64 as f16).is_nan()) ||
+            !x.sqrt().is_nan()
+        {
+            wrong += 1
+        }
+    }
+    Out.println("one value: {wrong} wrong")
+    wrong = 0
+    var state = 0x9e37_79b9_7f4a_7c15u64
+    for _ in 0..12_000 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        let (a, b) = (state as u16, (state >> 20) as u16)
+        if !is_number(a) || !is_number(b) { continue }
+        let (x, y) = (opaque(a), opaque(b))
+        let (p, q) = (x as f64, y as f64)
+        let ok = alike((x + y).to_bits(), sum(a, b)) &&
+            alike((x - y).to_bits(), sum(a, b ^ 0x8000)) &&
+            alike((x * y).to_bits(), product(a, b)) &&
+            (b & 0x7fff == 0 || alike((x / y).to_bits(), ratio(a, b))) &&
+            (b & 0x7fff == 0 || (x % y) as f64 == p % q) &&
+            (x < y) == (p < q) &&
+            (x <= y) == (p <= q) &&
+            (x == y) == (p == q) &&
+            (x > y) == (p > q) &&
+            x.cmp(y) == p.cmp(q) &&
+            min(x, y) as f64 == min(p, q) &&
+            max(x, y) as f64 == max(p, q) &&
+            x.copysign(y).to_bits() == a & 0x7fff | b & 0x8000
+        if !ok {
+            wrong += 1
+            if wrong < 10 { Out.println("{a:x} {b:x}: {x + y} {x - y} {x * y} {x / y} {x % y}") }
+        }
+    }
+    Out.println("two values: {wrong} wrong")
+    let near = [1.00048828125f16, 1.000488281250000000000001, 65519.99, 0.1, 2.98023223876953125e-8]
+    Out.println("{near:?} {size_of<[f16; 3]>()} {f16.MAX} {f16.MIN} {f16.EPSILON} {f16.INFINITY} {f16.NAN}")
+    Out.println("{70000.0f64 as f16} {70000 as f16} {-3 as f16} {1.0005f32 as f16} {0.333f16:.6} {1.5f16:e} {2.5f16:>8} {7.0f16:?}")
+    var all: Vec<f16> = [3.0, -1.0, 0.5, 2.25]
+    all.sort()
+    Out.println("{all:?} {all.iter().sum()}")
+    match all[1] {
+        0.5 => Out.println("half")
+        _ => Out.println("other")
+    }
+}

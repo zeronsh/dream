@@ -803,7 +803,7 @@ impl<'a> Fcx<'a> {
             ast::ExprKind::Int { value, .. } if ty.is_int() => Some(ExprKind::Int(if neg { -(value as i128) } else { value as i128 })),
             ast::ExprKind::Int { value, .. } if ty.is_float() => Some(ExprKind::Float((if neg { -(value as f64) } else { value as f64 }).to_bits())),
             ast::ExprKind::Float { bits, single, .. } if ty.is_float() => {
-                let v = if ty == Ty::F32 { f32::from_bits(single) as f64 } else { f64::from_bits(bits) };
+                let v = literal_as(ty, f64::from_bits(bits), single);
                 Some(ExprKind::Float(if neg { -v } else { v }.to_bits()))
             }
             ast::ExprKind::Bool(b) if ty == Ty::BOOL => Some(ExprKind::Bool(b)),

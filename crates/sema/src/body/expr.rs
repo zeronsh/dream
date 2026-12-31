@@ -83,9 +83,10 @@ impl<'a> Fcx<'a> {
             E::Float { bits, single, suffix } => {
                 let want = self.past_a_box(want);
                 let ty = match suffix {
+                    sym::F16 => Ty::F16,
                     sym::F32 => Ty::F32,
                     sym::F64 => Ty::F64,
-                    _ if want.0 == Ty::F64.0 || want.0 == Ty::F32.0 => want,
+                    _ if matches!(want, Ty::F64 | Ty::F32 | Ty::F16) => want,
                     _ => self.s.infer.fresh(Kind::Float, span),
                 };
                 let x = self.push(ExprKind::Float(bits), ty, span);
@@ -719,7 +720,7 @@ impl<'a> Fcx<'a> {
     fn settle_number(&mut self, number: Ty, tr: DefId, other: Ty) {
         let all: &[Ty] = match self.s.infer.kind(number) {
             Some(Kind::Int) => &[Ty::I64, Ty::I32, Ty::U32, Ty::U64, Ty::USIZE, Ty::ISIZE, Ty::U8, Ty::I8, Ty::U16, Ty::I16],
-            Some(Kind::Float) => &[Ty::F64, Ty::F32],
+            Some(Kind::Float) => &[Ty::F64, Ty::F32, Ty::F16],
             _ => return,
         };
         let p = &self.cx.p;

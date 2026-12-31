@@ -349,7 +349,7 @@ fn bind_as_written(ast: &mut Ast, from: &Sizes) {
 }
 
 pub fn primitive(s: &str) -> bool {
-    IntTy::named(s).is_some() || matches!(s, "f32" | "f64" | "bool" | "char" | "str" | "never" | "ptr" | "_")
+    IntTy::named(s).is_some() || matches!(s, "f16" | "f32" | "f64" | "bool" | "char" | "str" | "never" | "ptr" | "_")
 }
 
 pub fn import_items(ast: &mut Ast, names: &Names, done: &mut FxHashSet<Symbol>) {

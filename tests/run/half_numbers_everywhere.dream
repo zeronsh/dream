@@ -1,0 +1,73 @@
+use std.intrinsics.size_of
+use std.json
+
+const NEAR: f16 = 0.1
+const TABLE: [f16; 4] = [0.5, -1.25, 65504.0, 1e-7]
+const DOUBLED: f16 = comptime twice(0.7)
+
+@derive(Eq, Clone, Json, Debug)
+struct Color { red: f16, green: f16 = 0.5, name: String }
+
+enum Shape { Round(f16), Flat, Both { wide: f16, high: f16 } }
+
+fn twice(x: f16) -> f16 { x * 2.0 + 0.0001 }
+
+fn size(x: f16) -> str {
+    match x {
+        ..-1.0 => "below"
+        0.0 => "zero"
+        0.1 => "a tenth"
+        -1.0..=1.0 => "small"
+        1.0..65504.0 => "large"
+        _ => "more"
+    }
+}
+
+fn largest<T: Float>(all: [T]) -> T {
+    var most = all[0]
+    for x in all { if x > most { most = x } }
+    most.mix(most * most, T.from_int(0)).clamp(T.from_int(-9), T.from_int(9))
+}
+
+fn area(s: Shape) -> f16 {
+    match s {
+        Round(r) => r * r * 3.14159
+        Flat => 0
+        Both { wide, high } => wide * high
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let v = [1.0f16, 2.0, 3.0, 4.0]
+    let w: [f16; 4] = [0.1; 4]
+    Out.println("{v + w:?} {v * w:?} {v * 0.5:?} {v.dot(w)} {v.length()} {v.normalized():?}")
+    Out.println("{NEAR} {TABLE:?} {DOUBLED} {twice(0.7) == DOUBLED} {size_of<Color>()} {size_of<Option<f16>>()}")
+    Out.println("{[size(-2.0), size(0.1), size(-0.0), size(0.5), size(7.0), size(f16.INFINITY), size(f16.NAN)]:?}")
+    Out.println("{largest([1.0f16, 7.5, 3.0])} {largest([1.0f32, 7.5, 3.0])} {area(Round(2.0))} {area(Flat)} {area(Both { wide: 0.5, high: 3.0 })}")
+    let c = Color { red: 0.1, name: "a" }
+    let text = c.to_json()
+    let again = json.parse<Color>(text) catch e { panic("{e}") }
+    Out.println("{text} {again == c} {c:?}")
+    for wrong in ["70000", "1e9", "\"x\""] {
+        let read = try json.parse<f16>(wrong)
+        Out.println("{read is Err(_)}")
+    }
+    var x: f16 = 1
+    x += 0.25
+    x *= 3.0
+    x -= 1.0
+    x /= 2.0
+    x %= 1.0
+    Out.println("{x} {x.pow(2.0)} {(0.5f16).sin()} {(2.0f16).ln()} {(2.5f16).round()} {(-2.5f16).round_even()} {(-0.4f16).round()}")
+    var seen: Map<f16, u32> = Map.new()
+    for y in [0.0f16, -0.0, 1.5, 1.5, 2.0] { seen.insert(y, seen.get(y).or(0) + 1) }
+    Out.println("{seen.len} {seen.get(0.0):?} {seen.get(1.5):?}")
+    var many: Vec<f16> = (0..40u32).iter().map(|n| (n *% 7919 % 41) as f16 / 8.0 - 2.0).collect()
+    many.sort_by(|a, b| b.cmp(a))
+    Out.println("{many[0]} {many[39]} {many.iter().max():?} {many.iter().min():?} {many.iter().map(|m| m as f64).sum()}")
+    Out.println("{f16.NAN.total_cmp(f16.INFINITY):?} {f16.NAN == f16.NAN} {f16.NAN < 1.0} {(1.0f16).cmp(f16.NAN):?} {-f16.NAN} {(0.0f16 - 0.0f16).to_bits()} {(-0.0f16).to_bits()}")
+    Out.println("{300.7f16 as u8} {-3.5f16 as i64} {f16.NAN as i32} {f16.INFINITY as u16} {true as u8 as f16} {u64.MAX as f16} {i64.MIN as f16} {16777217i32 as f16}")
+    Out.println("{"1.5".to_f16():?} {"x".to_f16():?} {"-inf".to_f16():?} {"1e-8".to_f16():?} {b"2.5".to_f16():?}")
+}

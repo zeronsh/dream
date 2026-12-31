@@ -35,7 +35,7 @@ pub fn kind_of(text: &[u8], sym: Symbol) -> TokenKind {
     let radix = text.len() > 1 && text[0] == b'0' && matches!(text[1], b'x' | b'b' | b'o');
     let digits = text.iter().take_while(|c| c.is_ascii_digit() || **c == b'_').count();
     let exponent = matches!(text.get(digits), Some(b'e' | b'E')) && text.get(digits + 1).is_some_and(|c| c.is_ascii_digit());
-    if !radix && (exponent || matches!(&text[digits..], b"f32" | b"f64")) { TokenKind::Float } else { TokenKind::Int }
+    if !radix && (exponent || matches!(&text[digits..], b"f16" | b"f32" | b"f64")) { TokenKind::Float } else { TokenKind::Int }
 }
 
 impl Cache {

@@ -1,0 +1,67 @@
+use gpu.vulkan.{Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Pixel, Placed}
+
+struct Whole { from: [f32; 2], tint: [f32; 3], kind: u32 }
+
+struct Half { from: [f16; 2], kind: u32, tint: [f16; 3] }
+
+fn corner_of(c: Corner) -> [f32; 2] { [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0] }
+
+fn tint_of(c: Corner) -> [f32; 3] { [c.vertex as f32 * 0.375, 1.0 - c.vertex as f32 * 0.25, 0.5] }
+
+@shader.vertex
+fn whole(c: Corner) -> Placed<Whole> {
+    let from = corner_of(c)
+    Placed { at: [..from * 2.0 - 1.0, 0.0, 1.0], seen: Whole { from, tint: tint_of(c), kind: 1 } }
+}
+
+@shader.vertex
+fn half(c: Corner) -> Placed<Half> {
+    let from = corner_of(c)
+    let tint = tint_of(c)
+    let seen = Half {
+        from: [from.x as f16, from.y as f16],
+        kind: 1,
+        tint: [tint.x as f16, tint.y as f16, tint.z as f16]
+    }
+    Placed { at: [..from * 2.0 - 1.0, 0.0, 1.0], seen }
+}
+
+@shader.fragment
+fn colored(seen: Whole, at: Pixel) -> [f32; 4] {
+    let light = seen.from.x * 0.25 + seen.from.y * 0.125
+    [seen.tint.x + light, seen.tint.y * light, seen.tint.z, seen.kind as f32]
+}
+
+@shader.fragment
+fn colored_half(seen: Half, at: Pixel) -> [f16; 4] {
+    let light = seen.from.x * 0.25 + seen.from.y * 0.125
+    [seen.tint.x + light, seen.tint.y * light, seen.tint.z, seen.kind as f16]
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    let picture = gpu.texture(64, 64)
+    defer picture.close()
+    var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+    pass.paint(whole.with(), colored.with(), 3)
+    pass.end().send()
+    let first = gpu.read_texture(picture)
+    var pass = gpu.begin().draw(picture, Some([0.0; 4]))
+    pass.paint(half.with(), colored_half.with(), 3)
+    pass.end().send()
+    let second = gpu.read_texture(picture)
+    var most = 0u8
+    var kinds = [false; 256]
+    for i in 0..first.len {
+        most = most.max(first[i].abs_diff(second[i]) as u8)
+        kinds[second[i]] = true
+    }
+    let shades = kinds.iter().filter(|k| k).count()
+    Out.println("{first.len} parts, {most <= 1} {shades > 60}")
+}

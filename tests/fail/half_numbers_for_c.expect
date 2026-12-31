@@ -1,0 +1,29 @@
+error[E0718]: C has no type like `f16`
+ --> tests/fail/half_numbers_for_c.dream:1:21
+  |
+1 | foreign fn takes(x: f16) -> i32 {
+  |                     ^^^
+  = not every C compiler passes such a number, and those that do have two ways: pass it as `f32`, or the address of it
+
+error[E0718]: C has no type like `f16`
+ --> tests/fail/half_numbers_for_c.dream:5:23
+  |
+5 | foreign fn gives() -> f16 { 1.5 }
+  |                       ^^^
+  = not every C compiler passes such a number, and those that do have two ways: pass it as `f32`, or the address of it
+
+error[E0718]: C has no type like `[f16]`
+ --> tests/fail/half_numbers_for_c.dream:7:24
+  |
+7 | foreign fn first(list: [f16]) -> f32 { list[0] as f32 }
+  |                        ^^^^^
+  = C cannot see how long a slice is: write `ptr<T>`, and the length on its own
+
+error[E0718]: C has no type like `f16`
+ --> tests/fail/half_numbers_for_c.dream:9:24
+  |
+9 | foreign struct Point { x: f16, y: f32 }
+  |                        ^
+  = not every C compiler passes such a number, and those that do have two ways: pass it as `f32`, or the address of it
+
+4 errors; `dream explain E0718` tells more
