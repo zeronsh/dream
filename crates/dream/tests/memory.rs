@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "common/instructions.rs"]
+mod instructions;
+
 const ADDRESS_SPACE: i32 = if cfg!(target_os = "freebsd") { 10 } else { 9 };
 const ROOM: u64 = 64 << 20;
 
@@ -222,6 +225,27 @@ fn a_zeroed_block_that_nobody_touches_costs_no_memory_in_any_round() {
         }
         let used = peak(&["filled", size, count, "2000"]);
         assert!(used < 8 << 20, "{count} of {size} bytes, filled in the first rounds only: {used} bytes at the end");
+    }
+}
+
+#[test]
+fn a_list_of_zeros_costs_the_same_whichever_way_its_element_is_written() {
+    const MOST_BYTES: u64 = 4 << 20;
+    const MOST_INSTRUCTIONS: u64 = 60_000;
+    for mode in ["--release", "--small", "--debug"] {
+        let program = built("lists_of_defaults", mode);
+        for size in ["24", "28", "56", "nested", "own", "const"] {
+            for how in ["written", "generic", "named", "resized"] {
+                let (ran, instructions) = instructions::counted(|| Command::new(&program).args([size, how]).output().unwrap());
+                assert!(ran.status.success(), "{mode} {size} {how}: {}", String::from_utf8_lossy(&ran.stderr));
+                let used: u64 = String::from_utf8(ran.stdout).unwrap().trim().parse().unwrap();
+                assert!(used < MOST_BYTES, "{mode} {size} {how}: {used} bytes for a list that nobody touched");
+                assert!(instructions.is_none_or(|n| n < MOST_INSTRUCTIONS), "{mode} {size} {how}: {instructions:?} instructions for a list that nobody touched");
+            }
+        }
+        let filled = Command::new(&program).args(["28", "marked"]).output().unwrap();
+        let used: u64 = String::from_utf8(filled.stdout).unwrap().trim().parse().unwrap();
+        assert!(used > 50 << 20, "{mode}: a list of ones took {used} bytes only: this test measures nothing");
     }
 }
 

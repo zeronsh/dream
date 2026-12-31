@@ -13,7 +13,7 @@ use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
 use crate::Assembled;
 use dream_thir::reads::{Reads, What, replay, tracked};
 use dream_thir::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -821,7 +821,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (repeat, mode) = if copied { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
         let out = self.frames[self.fr].out;
         let elem = self.lay(args[0]);
-        if copied && !elem.ssa && !self.b.dead() && !self.is_watched() && self.is_all_zeros(value, elem) {
+        if copied && !elem.zero() && !self.b.dead() && !self.is_watched() && self.is_all_zeros(value, elem) {
             let ExprKind::VecRepeat(_, n) = self.body().exprs[e].kind else { unreachable!() };
             let n = self.argument(n, Mode::Read);
             return self.call_def(self.cx.lang.vec_zeroed, args, vec![n], l, dst, out);
@@ -857,7 +857,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn is_all_zeros(&self, e: ExprId, l: Lay) -> bool {
-        self.cx.opts.points.is_none() && self.cx.is_all_zeros(self.body(), e, self.frames[self.fr].args, l, 0)
+        self.cx.opts.points.is_none() && self.cx.is_all_zeros(InBody { b: self.body(), args: self.frames[self.fr].args, given_zeros: false, left: &Cell::new(4096) }, e, l, 0)
     }
     pub fn fill(&mut self, ptr: Value, x: Place, el: Lay, n: Value) {
         if self.b.dead() || el.zero() {
@@ -992,6 +992,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct InBody<'b> {
+    b: &'b Body,
+    args: Tys,
+    given_zeros: bool,
+    left: &'b Cell<u32>,
+}
+
 impl Cx<'_> {
     pub fn given(&self, d: DefId, args: Tys) -> (DefId, Tys) {
         let p = self.p;
@@ -1065,26 +1073,43 @@ impl Cx<'_> {
             _ => None,
         }
     }
-    fn is_all_zeros(&self, b: &Body, e: ExprId, args: Tys, l: Lay, depth: u32) -> bool {
+    fn is_all_zeros(&self, w: InBody, e: ExprId, l: Lay, depth: u32) -> bool {
         if depth > 24 || e.is_none() {
             return false;
         }
-        let is = |e: ExprId, l: Lay| self.is_all_zeros(b, e, args, l, depth + 1);
-        let of = |d: DefId, a: Tys| {
-            let (d, a) = self.given(d, self.mono_list(a, args));
-            self.bodies.body(d).is_some_and(|b| self.is_all_zeros(b, b.value.0, a, l, depth + 1))
+        let InBody { b, args, given_zeros, left } = w;
+        let goes_on = || left.replace(left.get().saturating_sub(1)) > 0;
+        let is = |e: ExprId, l: Lay| self.is_all_zeros(w, e, l, depth + 1);
+        let is_itself = |e: ExprId| {
+            let ty = self.mono(b.exprs[e].ty, args);
+            dream_sema::resolve::is_copy(self.p, ty) && is(e, self.layout(ty))
         };
+        let of = |d: DefId, a: Tys, given_zeros: bool| {
+            let (d, args) = self.given(d, self.mono_list(a, args));
+            if !goes_on() || given_zeros && !self.is_plain_call(d) {
+                return given_zeros && self.p.sig(d).intrinsic == Some(Intrinsic::Zeroed);
+            }
+            let Some(b) = self.bodies.body(d) else { return false };
+            let w = InBody { b, args, given_zeros, left };
+            if d == self.lang.array_default && let Kind::Array { elem, .. } = l.kind {
+                return b.exprs.iter_enumerated().any(|(e, x)| matches!(x.kind, ExprKind::Call { callee: Callee::Trait { .. }, .. }) && self.is_all_zeros(w, e, elem, depth + 1));
+            }
+            self.is_all_zeros(w, b.value.0, l, depth + 1)
+        };
+        let is_number = |t: Ty| matches!(self.mono(t, args).kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char);
         match b.exprs[e].kind {
             ExprKind::Float(bits) => bits == 0,
             ExprKind::Int(v) if matches!(l.ty.kind(), TyKind::Float(_)) => v == 0,
-            _ if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char) => match b.exprs[e].kind {
-                ExprKind::Call { callee: Callee::Fn { def, args: a }, args, .. } if args.is_empty() && self.is_plain_call(def) => of(def, a),
-                _ => self.fold(b, e, args, depth) == Some(0),
-            },
+            _ if is_number(l.ty) && self.fold(b, e, args, depth) == Some(0) => true,
+            ExprKind::Cast(x) if is_number(b.exprs[x].ty) => is_itself(x),
             ExprKind::Tuple(items) => b.expr_lists[items].iter().zip(l.fields()).all(|(i, f)| is(*i, f.lay)),
             ExprKind::Array(items) if let Kind::Array { elem, .. } = l.kind => b.expr_lists[items].iter().all(|i| is(*i, elem)),
             ExprKind::Repeat(x, _) if let Kind::Array { elem, .. } = l.kind => is(x, elem),
-            ExprKind::Adt { variant, fields, base } if base.is_none() => {
+            ExprKind::Adt { fields, base, .. } if !base.is_none() => {
+                let Kind::Struct(lays) = &l.kind else { return false };
+                is(base, l) && b.field_inits[fields].iter().all(|i| i.mode != Mode::Mut && is(i.value, lays[i.field as usize].lay))
+            }
+            ExprKind::Adt { variant, fields, .. } => {
                 let inits = &b.field_inits[fields];
                 let (lays, begins) = match &l.kind {
                     Kind::Struct(lays) => (&lays[..], true),
@@ -1096,11 +1121,13 @@ impl Cx<'_> {
                 };
                 begins && inits.len() == lays.len() && inits.iter().all(|i| i.mode != Mode::Mut && is(i.value, lays[i.field as usize].lay))
             }
-            ExprKind::Block { stmts, tail } if stmts.is_empty() => is(tail, l),
-            ExprKind::Const(d, a) => of(d, a),
-            ExprKind::Call { callee: Callee::Fn { def, args: a }, args, .. } if args.is_empty() && self.is_plain_call(def) => of(def, a),
+            ExprKind::Block { stmts, tail } => is(tail, l) && b.stmts[stmts].iter().all(|s| matches!(s.kind, StmtKind::Let { init, els: ExprId::NONE, .. } if self.fold(b, init, args, depth).is_some() || is_itself(init))),
+            ExprKind::Const(d, a) => of(d, a, false),
+            ExprKind::Field(x, _) => matches!(self.mono(b.exprs[x].ty, args).kind(), TyKind::Adt(..) | TyKind::Tuple(_)) && is_itself(x),
+            ExprKind::Call { callee: Callee::Fn { def, args: a } | Callee::Trait { method: def, args: a, .. }, args: given, .. } => b.args[given].iter().all(|a| a.mode == Mode::Read && is_itself(a.value)) && of(def, a, true),
+            ExprKind::Local(x) if matches!(b.locals[x].kind, LocalKind::Param(Mode::Read)) => given_zeros && !b.locals[x].may_change(),
             ExprKind::Local(x) if b.locals[x].kind == LocalKind::Var && !b.locals[x].may_change() => b.stmts.raw.iter().any(|s| match s.kind {
-                StmtKind::Let { pat, init, els: ExprId::NONE, .. } => matches!(b.pats[pat].kind, PatKind::Bind { local, sub: PatId::NONE } if local == x) && is(init, l),
+                StmtKind::Let { pat, init, els: ExprId::NONE, .. } => matches!(b.pats[pat].kind, PatKind::Bind { local, sub: PatId::NONE } if local == x) && goes_on() && is(init, l),
                 _ => false,
             }),
             _ => false,

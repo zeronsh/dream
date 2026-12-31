@@ -248,6 +248,7 @@ impl<T> Vec<T> {
         for x in move items { self.push(move x) }
     }
 
+    @lang("Vec.resize")
     pub fn resize(mut self, len: usize, value: T)
         needs Alloc
         where T: Copy
@@ -262,6 +263,21 @@ impl<T> Vec<T> {
             }
         }
         self.len = len
+    }
+
+    @lang("Vec.resize_with_zeros")
+    fn resize_with_zeros(mut self, len: usize, value: T)
+        needs Alloc
+        where T: Copy
+        ensures self.len == len
+    {
+        if size_of<T>() == 0 || len <= self.cap || len / 2 < self.len || len < LONG / size_of<T>() {
+            return self.resize(len, value)
+        }
+        var all: Vec<T> = vec_zeroed(max(len, self.cap *% 2))
+        all.ptr.copy_from(self.ptr, self.len)
+        all.len = len
+        self = move all
     }
 
     @lang("Vec.retain")

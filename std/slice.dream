@@ -287,6 +287,7 @@ impl<T> [T] {
         for i in 0..n / 2 { self.swap(i, n - 1 - i) }
     }
 
+    @lang("Slice.fill")
     pub fn fill(mut self, value: T)
         where T: Copy
     {
@@ -503,6 +504,7 @@ impl<T: Clone, const N: usize> Clone for [T; N] {
 }
 
 impl<T: Default, const N: usize> Default for [T; N] {
+    @lang("Array.default")
     fn default() -> [T; N] {
         var made: [T; N] = zeroed()
         for i in 0..N { addr_of_mut(mut made[i]).store(T.default()) }

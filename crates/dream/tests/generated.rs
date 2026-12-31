@@ -942,3 +942,18 @@ fn a_loop_is_proven_however_many_variables_stand_beside_it() {
 fn what_is_proven_behind_a_loop_is_never_false() {
     part_of_a_table("claims_behind_loops", 100_000);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_list_of_defaults_holds_what_each_default_would() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 40);
+    let folder = std::env::temp_dir().join(format!("dream-lists-of-defaults-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/lists_of_defaults.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ", programs.to_string()).env("DREAM_FUZZ_KEEP", &folder);
+    let done = run(python, &format!("a list of defaults holds something else than its model, or is written although all of it is zero, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("{programs} programs from {seed}, ")), "not all of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}

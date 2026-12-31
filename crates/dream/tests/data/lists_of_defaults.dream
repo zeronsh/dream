@@ -1,0 +1,81 @@
+use std.alloc.Heap
+use std.option.Option
+
+const ROWS: usize = 1 << 21
+
+@derive(Default)
+struct Small { a: u32, b: u32, c: u32, d: u32, e: u32, f: u32 }
+
+@derive(Default)
+struct Row { a: u32 = 0, b: u32 = 0, c: u32 = 0, d: u32 = 0, e: u32 = 0, f: u32 = 0, g: u32 = 0 }
+
+@derive(Default)
+struct Wide { a: [u32; 8], b: (u64, f64), c: u8, d: bool }
+
+@derive(Default)
+struct Nested { a: Row, b: [Small; 2], c: Option<Row>, d: f32 = 0 }
+
+struct Own { a: [f64; 4], b: u16 }
+impl Default for Own { fn default() -> Own { made_of(0) } }
+fn made_of(x: u16) -> Own { Own { a: [0.0; 4], b: x } }
+struct Fixed { a: [i64; 5], b: i8 }
+const EMPTY: Fixed = Fixed { a: [0; 5], b: 1 - 1 }
+impl Default for Fixed { fn default() -> Fixed { Fixed { b: 0, ..EMPTY } } }
+
+@derive(Default)
+struct Marked { a: Row, b: u32 = 1 }
+
+@noinline
+fn generic<T: Copy + Default>() -> Vec<T>
+    needs Alloc
+{
+    [T.default(); ROWS]
+}
+
+@noinline
+fn named<T: Copy + Default>() -> Vec<T>
+    needs Alloc
+{
+    let one = T.default()
+    [one; ROWS]
+}
+
+@noinline
+fn resized<T: Copy + Default>() -> Vec<T>
+    needs Alloc
+{
+    var all: Vec<T> = []
+    all.resize(3, T.default())
+    all.resize(ROWS, T.default())
+    all
+}
+
+fn length<T: Copy + Default>(how: str, written: fn() -> Vec<T>) -> usize
+    needs Alloc
+{
+    let all = match how {
+        "written" => written()
+        "generic" => generic()
+        "named" => named()
+        _ => resized()
+    }
+    all.len
+}
+
+fn main(args: [str])
+    needs Out, Proc
+{
+    provide Alloc = Heap {}
+    let how = args[2]
+    let len = match args[1] {
+        "24" => length<Small>(how, || [Small { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }; ROWS])
+        "28" if how == "marked" => generic<Marked>().len
+        "28" => length<Row>(how, || [Row {}; ROWS])
+        "56" => length<Wide>(how, || [Wide { a: [0; 8], b: (0, 0), c: 0, d: false }; ROWS])
+        "nested" =>
+            length<Nested>(how, || [Nested { a: Row {}, b: [Small.default(); 2], c: None }; ROWS])
+        "own" => length<Own>(how, || [made_of(0); ROWS])
+        _ => length<Fixed>(how, || [EMPTY; ROWS])
+    }
+    Out.println("{if len == ROWS { Proc.usage().peak_memory } else { 0 }}")
+}

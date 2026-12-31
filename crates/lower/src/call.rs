@@ -9,7 +9,7 @@ use crate::scan::{self, ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
 use dream_borrow::TurnsAlike;
-use dream_ir::{Sig, Callee as Target, Mem, SigId, TrapCode, Value};
+use dream_ir::{Sig, Callee as Target, Inst, Mem, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -97,6 +97,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.give_back_loose(e, loose, r, l, dst);
                 }
                 let unmet = self.unmet(e, def, targs);
+                if let Some(r) = self.filled_with_zeros(callee, def, targs, args) {
+                    self.lent.truncate(lent);
+                    return self.give_back_loose(e, loose, r, l, dst);
+                }
+                let def = self.resized_with_zeros(def, targs, args).unwrap_or(def);
                 let (def, of) = match self.gives_back_what_stays(def, targs, args) {
                     Some(to) => (to, None),
                     None => self.freeing(def, targs, args),
@@ -207,6 +212,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let stays_here = self.io_here().is_some_and(|io| crossing::keeps_tasks_here(self.cx, io));
         let is_known = |task: Ty| !self.cx.opts.target.moves_tasks || crossing::waits_elsewhere(self.cx, task);
         stays_here && task.is_none_or(is_known) || self.env_type(alloc).is_some_and(|by| crossing::may_be_used_by_all(self.cx, alloc, by))
+    }
+    fn resized_with_zeros(&self, def: DefId, targs: Tys, args: &[Arg]) -> Option<DefId> {
+        let to = self.cx.lang.vec_resize_with_zeros;
+        let is_number = targs.first().is_some_and(|t| matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char));
+        (def == self.cx.lang.vec_resize && to.is_some() && !is_number && self.gives_zeros(targs, args)).then_some(to)
+    }
+    fn filled_with_zeros(&mut self, callee: Callee, def: DefId, targs: Tys, args: &[Arg]) -> Option<Place> {
+        if def != self.cx.lang.slice_fill || self.cx.opts.card || self.cx.opts.watched || !self.gives_zeros(targs, args) {
+            return None;
+        }
+        let list = self.arguments(callee, &args[..1]).pop()?;
+        if !self.b.dead() {
+            let (ptr, len, elem) = self.elements(list.place, list.lay);
+            let (zero, bytes) = (self.b.iconst(dream_ir::Type::I8, 0), self.b.times(len, elem.size));
+            self.b.emit(Inst::MemSet(ptr, zero, bytes, elem.align.trailing_zeros() as u8));
+        }
+        Some(Self::unit())
+    }
+    fn gives_zeros(&self, targs: Tys, args: &[Arg]) -> bool {
+        let elem = self.cx.layout(targs[0]);
+        !elem.zero() && !self.b.dead() && args.last().is_some_and(|value| self.is_all_zeros(value.value, elem))
     }
     fn gives_back_what_stays(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> Option<DefId> {
         let lang = self.cx.lang;

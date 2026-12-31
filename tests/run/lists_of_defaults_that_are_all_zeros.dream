@@ -1,0 +1,115 @@
+use std.alloc.{Arena, Heap}
+use std.option.Option
+
+@derive(Default)
+struct Small { a: u32, b: u32, c: u32, d: u32, e: u32, f: u32 }
+
+@derive(Default)
+struct Row { a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32 }
+
+@derive(Default)
+struct Gaps { a: u8, b: u64, c: u8, d: [Row; 2], e: (u8, u32) }
+
+@derive(Default)
+struct Signed { a: Row, b: f64 = -0.0 }
+
+@derive(Default)
+struct Perhaps { a: Row, b: Option<Row>, c: Option<u8> = Some(0) }
+
+enum Way {
+    None
+    Zero([u32; 8])
+}
+
+impl Default for Way { fn default() -> Way { Way.Zero([0; 8]) } }
+
+struct Own { a: [u64; 4], b: u8 }
+impl Default for Own { fn default() -> Own { made_of(0) } }
+fn made_of(b: u8) -> Own { Own { a: [0; 4], b } }
+
+const ONES: Own = Own { a: [1; 4], b: 0 }
+struct Based { own: Own, c: u16 }
+const START: Based = Based { own: ONES, c: 0 }
+impl Default for Based { fn default() -> Based { Based { c: 0, ..START } } }
+
+trait Sum { fn sum(self) -> u64 }
+impl Sum for Small { fn sum(self) -> u64 { self.a as u64 + self.f as u64 } }
+impl Sum for Row { fn sum(self) -> u64 { self.a as u64 + self.d as u64 + self.g as u64 } }
+
+impl Sum for Gaps {
+    fn sum(self) -> u64 {
+        self.a as u64 + self.b + self.c as u64 + self.d[1].sum() + self.e.0 as u64 + self.e.1 as u64
+    }
+}
+
+impl Sum for Signed { fn sum(self) -> u64 { self.a.sum() + self.b.to_bits() >> 63 } }
+
+impl Sum for Perhaps {
+    fn sum(self) -> u64 {
+        let first = if self.b is Some(_) { 100u64 } else { 0 }
+        self.a.sum() + first + if self.c is Some(x) { 1 + x as u64 } else { 0 }
+    }
+}
+
+impl Sum for Way {
+    fn sum(self) -> u64 { match self { Way.None => 0, Way.Zero(x) => 1 + x[7] as u64 } }
+}
+
+impl Sum for Own { fn sum(self) -> u64 { self.a[0] + self.a[3] + self.b as u64 } }
+impl Sum for Based { fn sum(self) -> u64 { self.own.sum() + self.c as u64 } }
+
+fn total<T: Sum>(all: [T]) -> u64 {
+    var sum = 0u64
+    for x in all { sum += x.sum() }
+    sum
+}
+
+@noinline
+fn dirty(size: usize)
+    needs Alloc
+{
+    var blocks: Vec<Vec<u8>> = []
+    for i in 1..6usize { blocks.push([255; size * i]) }
+}
+
+fn tried<T: Copy + Default + Sum>(name: str)
+    needs Alloc, Out
+{
+    Out.print("{name}:")
+    for n in [0usize, 1, 5, 900, 9000] {
+        dirty(n * 40)
+        var all: Vec<T> = [T.default(); n]
+        Out.print(" {total(all)}")
+        for more in [n / 2, n, n + 1, 3 * n + 2, 12 * n] {
+            all.resize(more, T.default())
+            Out.print(" {total(all)}")
+        }
+        all[n / 3..].fill(T.default())
+        Out.print(" {all.len} {total(all)};")
+    }
+    Out.println("")
+}
+
+fn every()
+    needs Alloc, Out
+{
+    tried<Small>("small")
+    tried<Row>("row")
+    tried<Gaps>("gaps")
+    tried<Signed>("signed")
+    tried<Perhaps>("perhaps")
+    tried<Way>("way")
+    tried<Own>("own")
+    tried<Based>("based")
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Alloc = Heap {}
+        every()
+    }
+    provide Alloc = Arena.new(4096)
+    every()
+}

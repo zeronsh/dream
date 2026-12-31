@@ -4,3 +4,15 @@ has call @"std.vec.vec_zeroed<Cell>"
 has call @"std.vec.vec_repeat<Marked>"
 == debug ir lists_of_zeros.signed
 has call @"std.vec.vec_repeat<Signed>"
+== debug ir lists_of_zeros.generic<Row>
+has call @"std.vec.vec_zeroed<Row>"
+== debug ir lists_of_zeros.generic<Own>
+has call @"std.vec.vec_zeroed<Own>"
+== debug ir lists_of_zeros.generic<Marked>
+has call @"std.vec.vec_repeat<Marked>"
+== debug ir lists_of_zeros.longer<Row>
+has call @"std.vec.Vec<T>.resize_with_zeros<Row>"
+== debug ir lists_of_zeros.longer<Own>
+has call @"std.vec.Vec<T>.resize_with_zeros<Own>"
+== debug ir lists_of_zeros.longer<Marked>
+has call @"std.vec.Vec<T>.resize<Marked>"

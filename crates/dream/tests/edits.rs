@@ -2950,6 +2950,29 @@ fn a_program_that_c_begins_and_ceases_to_enter_is_built_as_a_clean_one() {
 }
 
 #[test]
+fn a_default_that_begins_and_ceases_to_be_all_zeros_is_built_as_a_clean_one() {
+    let dir = fresh("edits-defaults");
+    let main = "use rows.Row\nuse lists.{longer, many, over}\n\nfn main()\n    needs Out, Alloc\n{\n    var all = many<Row>(100)\n    longer(mut all, 5000)\n    over(mut all[..50])\n    var sum = 0u64\n    for x in all { sum += x.b as u64 + x.c.to_bits() }\n    Out.println(\"{sum}\")\n}\n";
+    let lists = "pub fn many<T: Copy + Default>(n: usize) -> Vec<T>\n    needs Alloc\n{\n    [T.default(); n]\n}\npub fn longer<T: Copy + Default>(mut all: Vec<T>, n: usize) needs Alloc { all.resize(n, T.default()) }\npub fn over<T: Copy + Default>(mut all: [T]) { all.fill(T.default()) }\n";
+    let rows = |b: &str, c: &str, end: &str| format!("pub struct Row {{ pub a: [u32; 8], pub b: u32, pub c: f64 }}\nconst B: u32 = {b}\nfn made(b: u32) -> Row {{ Row {{ a: [0; 8], b, c: {c} }} }}\nimpl Default for Row {{ fn default() -> Row {{ {end} }} }}\n");
+    let steps = [rows("0", "0.0", "made(B)"), rows("1", "0.0", "made(B)"), rows("0", "0.0", "made(B)"), rows("0", "-0.0", "made(B)"), rows("0", "0.0", "made(0)"), rows("0", "0.0", "made(7)"), rows("0", "0.0", "Row { b: B, ..made(0) }"), rows("3", "0.0", "Row { b: B, ..made(0) }"), rows("3", "0.0", "made(0)")];
+    let mut said = vec![];
+    for how in &MODES[..2] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), main.to_string()), ("lists.dream".into(), lists.to_string()), ("rows.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            said.push(clean.program);
+            wait_for_new_states(&dir);
+        }
+    }
+    said.dedup();
+    assert!(said.len() > steps.len(), "the steps make no difference");
+    remove(&dir);
+}
+
+#[test]
 fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
     let dir = fresh("edits-no-more-c");
     let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");

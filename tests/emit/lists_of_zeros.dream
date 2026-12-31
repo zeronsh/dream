@@ -1,5 +1,9 @@
+@derive(Default)
 struct Cell { x: [i32; 16] = [0; 16], k: u32 = 0, b: u8 = 0 }
+
+@derive(Default)
 struct Marked { x: [i32; 16] = [0; 16], k: u32 = 1 }
+
 struct Signed { x: [f64; 3] = [-0.0; 3] }
 
 @noinline
@@ -23,11 +27,42 @@ fn signed(n: usize) -> Vec<Signed>
     [Signed {}; n]
 }
 
+@derive(Default)
+struct Row { a: Cell, b: (u16, Within), c: [f64; 3] }
+
+@derive(Default)
+struct Within { x: u32 = 0, y: f32 }
+
+struct Own { a: [u64; 5], b: bool }
+impl Default for Own { fn default() -> Own { of(false) } }
+fn of(b: bool) -> Own { Own { a: [0; 5], b } }
+
+@noinline
+fn generic<T: Copy + Default>(n: usize) -> Vec<T>
+    needs Alloc
+{
+    [T.default(); n]
+}
+
+@noinline
+fn longer<T: Copy + Default>(mut all: Vec<T>, n: usize)
+    needs Alloc
+{
+    all.resize(n, T.default())
+}
+
 fn main()
     needs Alloc, Out
 {
     let a = zeros(100_000)
     let b = marked(10)
     let c = signed(10)
+    var d = generic<Row>(10)
+    var e = generic<Own>(10)
+    var f = generic<Marked>(10)
+    longer(mut d, 20)
+    longer(mut e, 20)
+    longer(mut f, 20)
+    Out.println("{d.len} {e.len} {f[19].k}")
     Out.println("{a.len} {b[9].k} {c[9].x[2].to_bits() >> 63}")
 }
