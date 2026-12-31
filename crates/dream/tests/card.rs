@@ -474,7 +474,9 @@ fn what_is_like_the_last_one_asks_a_card_for_the_same() {
 fn kernels_that_share_a_seat_are_not_taken_for_each_other() {
     for host in ["metal", "direct"] {
         let Some(card) = StandIn::of(host, "few-seats") else { return };
-        card.instead("packages/gpu/src/gpu/places.dream", ">> 56) as usize", ">> 60) as usize");
+        for (from, to) in [("(spread(first) >> 24) as usize", "(spread(first) >> 28) as usize"), ("for k in 0..16 {", "for k in 0..4 {")] {
+            card.instead("packages/gpu/src/gpu/places.dream", from, to);
+        }
         let (ended, said, wrong) = card.run("runs_like_those_alone");
         assert!(ended && said.starts_with("300 of 300 lists alike"), "{host}: {said}{wrong}");
     }

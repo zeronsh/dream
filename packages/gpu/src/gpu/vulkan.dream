@@ -110,7 +110,7 @@ use gpu.vk.{
     VkSpecializationMapEntry, VkSubmitInfo2, VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
 use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, told_by}
-use gpu.places.{near_seat, seat_by}
+use gpu.places.{half_a_seat_by, near_seat, seat_by}
 use gpu.turns.{MOST_NOTED, Turns}
 
 const IN_FLIGHT: usize = 3
@@ -5261,7 +5261,7 @@ fn meet(core: usize, first: usize, made: static fn() -> Shader, shader: Shader, 
 }
 
 @inline
-fn again_by(first: usize) -> usize { seat_by(first) / 2 }
+fn again_by(first: usize) -> usize { half_a_seat_by(first) }
 
 @noinline
 fn again_beside(core: usize, first: usize) -> usize {

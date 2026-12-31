@@ -24,10 +24,38 @@ pub fn kept_one(at: usize, i: usize) -> usize { seen<usize>(at +% i * 8) }
 
 @inline
 @internal
-pub fn seat_by(first: usize) -> usize { (first as u64 *% 0x9E37_79B9_7F4A_7C15 >> 56) as usize }
+pub fn seat_by(first: usize) -> usize { (spread(first) >> 24) as usize }
+
+@inline
+@internal
+pub fn half_a_seat_by(first: usize) -> usize { (spread(first) >> 25) as usize }
+
+@inline
+fn spread(first: usize) -> u32 {
+    let low = first as u32
+    (low ^ low >> 7) *% 0x9E37_79B9
+}
 
 @internal
 pub fn near_seat(at: usize, is_it: fn(usize) -> bool) -> usize? {
-    for k in 0..4 { if is_it(at ^ k) { return Some(at ^ k) } }
+    for k in 0..16 { if is_it(at ^ k) { return Some(at ^ k) } }
     None
+}
+
+test "kernels at equal distances all find a seat" {
+    for step in 1..256usize {
+        var (few, many) = ([0usize; 128], [0usize; 256])
+        for i in 1..=32usize {
+            let kernel = 0x41_0000 + i * step * 16
+            let at = near_seat(half_a_seat_by(kernel), |at| few[at] == 0)
+            expect at is Some(_)
+            few[at else { 0 }] = kernel
+        }
+        for i in 1..=64usize {
+            let kernel = 0x41_0000 + i * step * 16
+            let at = near_seat(seat_by(kernel), |at| many[at] == 0)
+            expect at is Some(_)
+            many[at else { 0 }] = kernel
+        }
+    }
 }
