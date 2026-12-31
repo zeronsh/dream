@@ -247,20 +247,21 @@ fn first_far_word(at: usize) -> usize {
 }
 
 fn further(at: usize, key: usize, make: bool, state: u8) -> usize {
-    var free = 0usize
-    for n in 1..TRIES {
-        let word = far_word(at, n, make)
-        if word == 0 { break }
-        var found = atomic_load(slot(word))
-        while found == key | claimed() { found = atomic_load(slot(word)) }
-        if found == key { return word +% 1 }
-        let is_free = found == 0 || make && atomic_load(slot(word +% 1)) == alike(0)
-        if free == 0 && is_free { free = word }
-        if found == 0 { break }
+    loop {
+        var free = 0usize
+        for n in 1..TRIES {
+            let word = far_word(at, n, make)
+            if word == 0 { break }
+            var found = atomic_load(slot(word))
+            while found == key | claimed() { found = atomic_load(slot(word)) }
+            if found == key { return word +% 1 }
+            let is_free = found == 0 || make && atomic_load(slot(word +% 1)) == alike(0)
+            if free == 0 && is_free { free = word }
+            if found == 0 { break }
+        }
+        if !make || free == 0 { return 0 }
+        if enters(free, atomic_load(slot(free)), key, state) { return free +% 1 }
     }
-    if !make || free == 0 { return 0 }
-    let found = atomic_load(slot(free))
-    if enters(free, found, key, state) { free +% 1 } else { further(at, key, make, state) }
 }
 
 fn enters_further(at: usize, key: usize, state: u8) -> usize {
