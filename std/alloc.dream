@@ -6728,6 +6728,7 @@ test "a heap gives the memory of blocks of old sizes to new ones" {
     let phase = 8000000usize
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
+    h.change(|mut h| h.next_look = u64.MAX)
     var most = 0usize
     {
         provide Alloc = in_heap(h.address())
