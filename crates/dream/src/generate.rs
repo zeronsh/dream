@@ -157,9 +157,14 @@ fn optimized(module: &mut Module, options: &mut dream_opt::Opts, keep: bool) -> 
 
 const MOST_TRIED_TWICE: usize = 10000;
 
-pub fn may_be_smaller_as_fast(o: &Options, bytes: usize) -> bool {
+fn may_be_smaller_as_fast(o: &Options, bytes: usize) -> bool {
     let least = if o.target.os.is_apple() { 32 << 10 } else { 0 };
     o.small && o.engine == Engine::Optimizing && bytes < least + (24 << 10)
+}
+
+pub fn is_built_anew_as_fast(o: &Options, program: &Program<'_>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
+    let bytes = program.code.iter().flatten().map(|c| c.bytes.len()).sum::<usize>();
+    Ok(may_be_smaller_as_fast(o, bytes / 2) && may_be_smaller_as_fast(o, size_of_what_runs(o, program, output, timings)?))
 }
 
 pub type Again = (Module, Option<dream_lower::Kept>);
@@ -210,13 +215,21 @@ impl Smaller<'_> {
 
 fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<usize, String> {
     if o.target.is_wasm() {
-        return Ok(web_module(o, module, sources, None, timings)?.module.len());
+        return Ok(web_module(&stripped(o), module, sources, None, timings)?.module.len());
     }
     let linked = Linked::of(o, module, output)?;
     let code = timings.phase("codegen", || fallback::watched(o, || backend::compile(module, o.target, o.engine, o.cpu, o.small, None)))?;
     let program = Program { target: o.target, module, code: &code, cut: &[], sources, needs: linked.needs() };
-    let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
-    Ok(image(o, &program, &pieces, output, timings)?.len())
+    size_of_what_runs(o, &program, output, timings)
+}
+
+fn stripped(o: &Options) -> Options {
+    Options { strip: true, ..o.clone() }
+}
+
+fn size_of_what_runs(o: &Options, program: &Program<'_>, output: &Path, timings: &mut Timings) -> Result<usize, String> {
+    let pieces = timings.phase("index", || Pieces::new(program, false));
+    Ok(image(&stripped(o), program, &pieces, output, timings)?.len())
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {

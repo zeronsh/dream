@@ -116,27 +116,25 @@ fn functions_that_share_their_endings_on_arm_do_the_same() {
         let pieces = Pieces::new(&program, false);
         let archive = |relax: bool| link_archive(&program, &pieces, Options { relax, ..Options::default() }).unwrap().len();
         archived += archive(false) - archive(true);
-        for across in [false, true] {
-            let Some(cut) = crate::endings::shared(&program, &pieces, across).unwrap() else { continue };
-            let mut shared = c.code.clone();
-            cut.iter().for_each(|(f, code)| shared[f.0 as usize] = Some(code.clone()));
-            for f in 0..FUNCTIONS {
-                for (dice, takes_shortcuts) in (0..12).map(|k| (seed * 12 + k, k % 2 == 0)) {
-                    assert_eq!(way(&c.code, f, dice, takes_shortcuts), way(&shared, f, dice, takes_shortcuts), "seed {seed}, function {f}");
-                }
+        let Some(cut) = crate::endings::shared(&program, &pieces).unwrap() else { continue };
+        let mut shared = c.code.clone();
+        cut.iter().for_each(|(f, code)| shared[f.0 as usize] = Some(code.clone()));
+        for f in 0..FUNCTIONS {
+            for (dice, takes_shortcuts) in (0..12).map(|k| (seed * 12 + k, k % 2 == 0)) {
+                assert_eq!(way(&c.code, f, dice, takes_shortcuts), way(&shared, f, dice, takes_shortcuts), "seed {seed}, function {f}");
             }
-            let size = |code: &[Option<Code>]| code.iter().flatten().map(|c| c.bytes.len()).sum::<usize>();
-            saved += size(&c.code) - size(&shared);
-            for (old, new) in c.code.iter().flatten().zip(shared.iter().flatten()) {
-                assert_eq!(old.traps.len(), new.traps.len());
-                assert!(new.relocs.is_sorted_by(|a, b| a.offset < b.offset) && new.lines.is_sorted_by_key(|l| l.0));
-                let line_at = |c: &Code, p: u32| c.lines.iter().rfind(|l| l.0 <= p).map(|l| l.1);
-                assert!(old.traps.iter().zip(&new.traps).all(|(a, b)| line_at(old, a.0) == line_at(new, b.0)));
-                shortcuts += new.relocs.iter().filter(|r| r.kind.is_shortcut() && r.addend != 0).count();
-            }
-            let program = Program { cut: &cut, ..c.program(Target::A64_LINUX) };
-            crate::link_pieces(&program, &pieces.with_cuts(&program), Options { relax: false, ..Options::default() }).unwrap();
         }
+        let size = |code: &[Option<Code>]| code.iter().flatten().map(|c| c.bytes.len()).sum::<usize>();
+        saved += size(&c.code) - size(&shared);
+        for (old, new) in c.code.iter().flatten().zip(shared.iter().flatten()) {
+            assert_eq!(old.traps.len(), new.traps.len());
+            assert!(new.relocs.is_sorted_by(|a, b| a.offset < b.offset) && new.lines.is_sorted_by_key(|l| l.0));
+            let line_at = |c: &Code, p: u32| c.lines.iter().rfind(|l| l.0 <= p).map(|l| l.1);
+            assert!(old.traps.iter().zip(&new.traps).all(|(a, b)| line_at(old, a.0) == line_at(new, b.0)));
+            shortcuts += new.relocs.iter().filter(|r| r.kind.is_shortcut() && r.addend != 0).count();
+        }
+        let program = Program { cut: &cut, ..c.program(Target::A64_LINUX) };
+        crate::link_pieces(&program, &pieces.with_cuts(&program), Options { relax: false, ..Options::default() }).unwrap();
     }
     assert!(archived > 10_000, "{archived}");
     assert!(saved > 10_000 && shortcuts > 20, "{saved} {shortcuts}");

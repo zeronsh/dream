@@ -374,11 +374,11 @@ const DEBUG_SECTIONS: [&str; 4] = ["__debug_line", "__debug_frame", "__debug_abb
 const SECTIONS_IN_MEMORY: usize = 8;
 const SECTIONS_OF_SELECTORS: usize = 4;
 
-fn size_of_commands(is_library: bool, few_pages: bool, has_selectors: bool, debug_sections: usize, texts: usize) -> usize {
-    let segments = 3 + !few_pages as usize + !is_library as usize + (debug_sections > 0) as usize;
+fn room_for_commands(is_library: bool, few_pages: bool, has_selectors: bool, texts: usize) -> usize {
+    let segments = 4 + !few_pages as usize + !is_library as usize;
     let fixups_symbols_uuid_version_signature = 16 + 24 + 80 + 24 + 24 + 16;
     let main_or_exports = if is_library { 16 } else { 24 };
-    segments * SEGMENT_SIZE + (SECTIONS_IN_MEMORY + if has_selectors { SECTIONS_OF_SELECTORS } else { 0 } + debug_sections) * SECTION_SIZE + fixups_symbols_uuid_version_signature + main_or_exports + texts
+    segments * SEGMENT_SIZE + (SECTIONS_IN_MEMORY + if has_selectors { SECTIONS_OF_SELECTORS } else { 0 } + DEBUG_SECTIONS.len()) * SECTION_SIZE + fixups_symbols_uuid_version_signature + main_or_exports + texts
 }
 
 struct Layout {
@@ -423,8 +423,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let (selector_names, starts_of_names) = plan.globals.names_of_selectors(p);
     let has_selectors = !starts_of_names.is_empty();
-    let commands_size = size_of_commands(is_library, options.few_pages, has_selectors, if options.debug_info { DEBUG_SECTIONS.len() } else { 0 }, named.len() + libraries.len());
-    let mut file = Layout { next: (HEADER_SIZE + commands_size) as u64 };
+    let room_for_commands = room_for_commands(is_library, options.few_pages, has_selectors, named.len() + libraries.len());
+    let mut file = Layout { next: (HEADER_SIZE + room_for_commands) as u64 };
     let text_align = text_alignment(live, pieces);
     let text_at = file.place(text.size, 1 << text_align);
     let debug_blobs = if options.debug_info { blobs_of_debug_info(p, pieces, &plan, base + text_at).to_vec() } else { vec![] };
@@ -564,7 +564,9 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     }
     header.extend(&libraries);
     words(&mut header, &[LC_CODE_SIGNATURE, 16, signed as u32, signature_size as u32]);
-    assert_eq!(header.len(), commands_size);
+    let commands_size = header.len();
+    let room_left = if options.debug_info { 0 } else { SEGMENT_SIZE + DEBUG_SECTIONS.len() * SECTION_SIZE };
+    assert_eq!(commands_size + room_left, room_for_commands);
 
     let mut image = vec![0u8; file.next as usize];
     let mut start = vec![];

@@ -114,28 +114,26 @@ fn programs_that_share_their_endings_do_the_same() {
         assert_eq!(c.run(), c.run_with(apart), "seed {seed}");
         let pieces = Pieces::new(&c.program(Target::host()), false);
         let size = |code: &[Option<Code>]| code.iter().flatten().map(|c| c.bytes.len()).sum::<usize>();
-        for across in [false, true] {
-            let program = c.program(Target::host());
-            let Some(cut) = crate::endings::shared(&program, &pieces, across).unwrap() else { continue };
-            let mut shared = c.code.clone();
-            cut.iter().for_each(|(f, code)| shared[f.0 as usize] = Some(code.clone()));
-            let whole = Program { code: &shared, ..c.program(Target::host()) };
-            let program = Program { cut: &cut, ..program };
-            for options in [apart, Options { debug_info: true, ..apart }] {
-                let made = |p: &Program<'_>, pieces: &Pieces| crate::link_pieces(p, pieces, options).unwrap();
-                let anew = made(&whole, &Pieces::new(&whole, options.debug_info));
-                assert!(made(&program, &Pieces::new(&c.program(Target::host()), options.debug_info).with_cuts(&program)) == anew, "seed {seed}");
-            }
-            saved += size(&c.code) - size(&shared);
-            let begins_with_jump = |r: &Reloc| matches!(r.target, RelocTarget::Sym(Sym::Func(f)) if r.addend > -4 && matches!(shared[f.0 as usize].as_ref().unwrap().bytes[(r.addend + 4) as usize], 0xe9 | 0xeb));
-            assert!(!shared.iter().flatten().flat_map(|c| &c.relocs).any(begins_with_jump), "seed {seed}");
-            for (old, new) in c.code.iter().flatten().zip(shared.iter().flatten()) {
-                assert_eq!(old.traps.len(), new.traps.len());
-                assert!(new.traps.iter().all(|t| new.bytes[t.0 as usize..].starts_with(&[0x0f, 0x0b])));
-                assert!(new.lines.is_sorted_by_key(|l| l.0) && new.lines.iter().all(|l| (l.0 as usize) < new.bytes.len()));
-                let line_at = |c: &Code, p: u32| c.lines.iter().rfind(|l| l.0 <= p).map(|l| l.1);
-                assert!(old.traps.iter().zip(&new.traps).all(|(a, b)| line_at(old, a.0) == line_at(new, b.0)));
-            }
+        let program = c.program(Target::host());
+        let Some(cut) = crate::endings::shared(&program, &pieces).unwrap() else { continue };
+        let mut shared = c.code.clone();
+        cut.iter().for_each(|(f, code)| shared[f.0 as usize] = Some(code.clone()));
+        let whole = Program { code: &shared, ..c.program(Target::host()) };
+        let program = Program { cut: &cut, ..program };
+        for options in [apart, Options { debug_info: true, ..apart }] {
+            let made = |p: &Program<'_>, pieces: &Pieces| crate::link_pieces(p, pieces, options).unwrap();
+            let anew = made(&whole, &Pieces::new(&whole, options.debug_info));
+            assert!(made(&program, &Pieces::new(&c.program(Target::host()), options.debug_info).with_cuts(&program)) == anew, "seed {seed}");
+        }
+        saved += size(&c.code) - size(&shared);
+        let begins_with_jump = |r: &Reloc| matches!(r.target, RelocTarget::Sym(Sym::Func(f)) if r.addend > -4 && matches!(shared[f.0 as usize].as_ref().unwrap().bytes[(r.addend + 4) as usize], 0xe9 | 0xeb));
+        assert!(!shared.iter().flatten().flat_map(|c| &c.relocs).any(begins_with_jump), "seed {seed}");
+        for (old, new) in c.code.iter().flatten().zip(shared.iter().flatten()) {
+            assert_eq!(old.traps.len(), new.traps.len());
+            assert!(new.traps.iter().all(|t| new.bytes[t.0 as usize..].starts_with(&[0x0f, 0x0b])));
+            assert!(new.lines.is_sorted_by_key(|l| l.0) && new.lines.iter().all(|l| (l.0 as usize) < new.bytes.len()));
+            let line_at = |c: &Code, p: u32| c.lines.iter().rfind(|l| l.0 <= p).map(|l| l.1);
+            assert!(old.traps.iter().zip(&new.traps).all(|(a, b)| line_at(old, a.0) == line_at(new, b.0)));
         }
     }
     assert!(saved > 10_000, "{saved}");

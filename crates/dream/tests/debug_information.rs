@@ -276,7 +276,7 @@ fn follows(name: &str, source: &Path, mode: &[&str], says: Option<&str>) -> (Vec
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["-O", "--small"]];
 
 fn none_is_wrong(wrong: &[String]) {
-    assert!(wrong.is_empty(), "{} functions:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+    assert!(wrong.is_empty(), "{} are wrong:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
 }
 
 #[test]
@@ -327,4 +327,73 @@ fn a_check_that_fails_has_the_line_it_is_written_on() {
             assert!(failing(line), "{mode:?}: no trap has line {line}: {all:x?}");
         }
     }
+}
+
+type Code = Vec<(u64, Vec<u8>)>;
+
+fn code_of(file: &[u8]) -> Code {
+    let part = |address: u64, at: u64, size: u64| (address, file[at as usize..][..size as usize].to_vec());
+    if file.starts_with(b"\x7fELF") {
+        let headers = file[number(file, 32, 8) as usize..].chunks(56).take(number(file, 56, 2) as usize);
+        return headers.filter(|h| number(h, 0, 4) == 1 && number(h, 4, 4) & 1 != 0).map(|h| part(number(h, 16, 8), number(h, 8, 8), number(h, 32, 8))).collect();
+    }
+    if file.starts_with(b"MZ") {
+        let start = number(file, 60, 4) as usize;
+        let sections = file[start + 24 + number(file, start + 20, 2) as usize..].chunks(40).take(number(file, start + 6, 2) as usize);
+        return sections.filter(|s| number(s, 36, 4) & 0x2000_0000 != 0).map(|s| part(number(s, 12, 4), number(s, 20, 4), number(s, 16, 4))).collect();
+    }
+    if file.starts_with(b"\0asm") {
+        let (mut at, mut all) = (8, vec![]);
+        while at < file.len() {
+            let (kind, digits) = (file[at], file[at + 1..].iter().position(|b| *b < 128).unwrap() + 1);
+            let size = file[at + 1..][..digits].iter().rev().fold(0, |n, b| n << 7 | (*b & 127) as u64);
+            at += 1 + digits;
+            if kind != 0 {
+                all.push(part(kind as u64, at as u64, size));
+            }
+            at += size as usize;
+        }
+        return all;
+    }
+    let mut at = 32;
+    let mut all = vec![];
+    for _ in 0..number(file, 16, 4) {
+        let command = &file[at..at + number(file, at + 4, 4) as usize];
+        if number(command, 0, 4) == 0x19 {
+            all.extend(command[72..].chunks(80).filter(|s| s.starts_with(b"__text\0")).map(|s| part(number(s, 32, 8), number(s, 48, 4), number(s, 40, 8))));
+        }
+        at += command.len();
+    }
+    all
+}
+
+#[test]
+fn debug_information_changes_no_code_and_no_address() {
+    let dir = cases::scratch().join("same-code");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut wrong = vec![];
+    for target in ["x86_64-linux", "aarch64-linux", "riscv64-linux", "aarch64-macos", "x86_64-windows", "wasm32-wasi"] {
+        for mode in [&["-O"][..], &["-O", "--small"], &["--debug"]] {
+            for name in &PROGRAMS[..4] {
+                let source = cases::repository().join("tests/run").join(format!("{name}.dream"));
+                let of = |more: &[&str]| {
+                    let program = dir.join("program");
+                    let to = format!("--target={target}");
+                    let ran = cases::compiler(&[&["build", &to, source.to_str().unwrap(), "-o", program.to_str().unwrap()][..], mode, more].concat());
+                    let made = [program.clone(), program.with_extension("exe")].into_iter().find(|p| p.exists()).unwrap_or_else(|| panic!("{name} {target} {mode:?}: {}", ran.stderr));
+                    let file = std::fs::read(&made).unwrap();
+                    std::fs::remove_file(&made).unwrap();
+                    code_of(&file)
+                };
+                let plain = of(&["--no-debug"]);
+                assert!(plain.iter().map(|c| c.1.len()).sum::<usize>() > 1000);
+                for more in [&["-g"][..], &["--strip"]] {
+                    if of(more) != plain {
+                        wrong.push(format!("{name} {target} {mode:?} {more:?}"));
+                    }
+                }
+            }
+        }
+    }
+    none_is_wrong(&wrong);
 }

@@ -29,18 +29,18 @@ fn successors(end: &End, mut f: impl FnMut(Block)) {
     }
 }
 
+fn last_that_does(ops: &[Op]) -> Option<(usize, Op)> {
+    let k = ops.iter().rposition(|op| !matches!(op, Op::At(_)))?;
+    Some((k, ops[k]))
+}
+
 pub fn tidy(ops: &mut Vec<Op>) {
     let mut out: Vec<Op> = Vec::with_capacity(ops.len());
     for op in ops.drain(..) {
-        let mut last = out.len();
-        while last > 0 && matches!(out[last - 1], Op::At(_)) {
-            last -= 1;
-        }
-        let before = last.checked_sub(1).map(|k| out[k]);
-        match (before, op) {
-            (Some(Op::Set(a)), Op::Get(b)) if a == b => out[last - 1] = Op::Tee(a),
-            (Some(Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..)), Op::Plain(d)) if d == drop => _ = out.remove(last - 1),
-            (Some(Op::Tee(a)), Op::Plain(d)) if d == drop => out[last - 1] = Op::Set(a),
+        match (last_that_does(&out), op) {
+            (Some((k, Op::Set(a))), Op::Get(b)) if a == b => out[k] = Op::Tee(a),
+            (Some((k, Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..))), Op::Plain(d)) if d == drop => _ = out.remove(k),
+            (Some((k, Op::Tee(a))), Op::Plain(d)) if d == drop => out[k] = Op::Set(a),
             _ => out.push(op),
         }
     }
@@ -175,9 +175,9 @@ fn rename(ops: &mut Vec<Op>, to: &[u32]) {
         if let Op::Get(v) | Op::Set(v) | Op::Tee(v) = &mut op {
             v.0 = to[v.0 as usize];
         }
-        match (out.last(), op) {
-            (Some(Op::Get(a)), Op::Set(b)) if *a == b => _ = out.pop(),
-            (Some(Op::Get(a) | Op::Tee(a)), Op::Tee(b)) if *a == b => {}
+        match (last_that_does(&out), op) {
+            (Some((k, Op::Get(a))), Op::Set(b)) if a == b => _ = out.remove(k),
+            (Some((_, Op::Get(a) | Op::Tee(a))), Op::Tee(b)) if a == b => {}
             _ => out.push(op),
         }
     }

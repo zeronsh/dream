@@ -376,7 +376,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     if options.relax && p.target.arch == Arch::Rv64 {
         return relax::link(p, pieces, options);
     }
-    if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces, !options.debug_info)? {
+    if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces)? {
         let program = Program { cut: &cut, ..*p };
         return link_pieces(&program, &pieces.with_cuts(&program), Options { relax: false, ..options });
     }
@@ -390,7 +390,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
 }
 
 pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces, !options.debug_info)? {
+    if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces)? {
         let program = Program { cut: &cut, ..*p };
         return archive::link(&program, &pieces.with_cuts(&program), options);
     }

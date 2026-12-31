@@ -245,7 +245,7 @@ fn without(code: &Code, cuts: &[Cut], by: Jumps, entry: impl Fn(&Cut) -> u32) ->
     }
 }
 
-pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<Option<Vec<(FuncId, Code)>>, LinkError> {
+pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces) -> Result<Option<Vec<(FuncId, Code)>>, LinkError> {
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
     let by = if p.target.arch == Arch::A64 { A64 } else { X64 };
     let code_of = |f: u32| p.code[f as usize].as_ref();
@@ -264,25 +264,23 @@ pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<O
             cuts.insert(*f, own);
         }
     }
-    if across {
-        let stays = |f: u32, start: u32| code_of(f).and_then(|c| c.endings.as_deref()).is_some_and(|e| is_entered(e, start, by));
-        let mut joined = joined_across(kept, &order, by);
-        joined.retain(|&(from, bytes, _)| !stays(from.function, end_of(from) - bytes));
-        let next: FxHashMap<Place, (u32, Place)> = joined.iter().map(|&(from, bytes, to)| (from, (bytes, to))).collect();
-        let straight = |f: u32, c: Cut| {
-            let (mut bytes, mut to) = (c.end - c.start, c.to);
-            while let Some(&(fewer, beyond)) = next.get(&to).filter(|n| n.0 + by.far + by.gain > bytes) {
-                (bytes, to) = (bytes.min(fewer), beyond);
-            }
-            if to == c.to || stays(f, c.end - bytes) { c } else { Cut { start: c.end - bytes, end: c.end, size: by.far, to } }
-        };
-        for (f, own) in &mut cuts {
-            own.iter_mut().for_each(|c| *c = straight(*f, *c));
+    let stays = |f: u32, start: u32| code_of(f).and_then(|c| c.endings.as_deref()).is_some_and(|e| is_entered(e, start, by));
+    let mut joined = joined_across(kept, &order, by);
+    joined.retain(|&(from, bytes, _)| !stays(from.function, end_of(from) - bytes));
+    let next: FxHashMap<Place, (u32, Place)> = joined.iter().map(|&(from, bytes, to)| (from, (bytes, to))).collect();
+    let straight = |f: u32, c: Cut| {
+        let (mut bytes, mut to) = (c.end - c.start, c.to);
+        while let Some(&(fewer, beyond)) = next.get(&to).filter(|n| n.0 + by.far + by.gain > bytes) {
+            (bytes, to) = (bytes.min(fewer), beyond);
         }
-        for (from, bytes, to) in joined {
-            let end = end_of(from);
-            cuts.entry(from.function).or_default().push(straight(from.function, Cut { start: end - bytes, end, size: by.far, to }));
-        }
+        if to == c.to || stays(f, c.end - bytes) { c } else { Cut { start: c.end - bytes, end: c.end, size: by.far, to } }
+    };
+    for (f, own) in &mut cuts {
+        own.iter_mut().for_each(|c| *c = straight(*f, *c));
+    }
+    for (from, bytes, to) in joined {
+        let end = end_of(from);
+        cuts.entry(from.function).or_default().push(straight(from.function, Cut { start: end - bytes, end, size: by.far, to }));
     }
     if cuts.is_empty() {
         return Ok(None);

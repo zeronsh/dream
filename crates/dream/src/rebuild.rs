@@ -1181,14 +1181,15 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         let linked = Linked::of(o, module, output)?;
         let made = Program { target: o.target, module, code, cut: &[], sources, needs: linked.needs() };
         timings.phase("index", || pieces.update(&made, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
-        generate::link(o, &made, pieces, output, timings)
+        let stamp = generate::link(o, &made, pieces, output, timings)?;
+        Ok((stamp, generate::is_built_anew_as_fast(o, &made, output, timings)?))
     };
-    let made = link();
-    if made.as_ref().is_ok_and(|m| std::fs::metadata(m.path.located()).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize))) {
+    let made: Result<_, String> = link();
+    if made.as_ref().is_ok_and(|m| m.1) {
         return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }
     tell(lowered.warnings);
-    let made = made?;
+    let (made, _) = made?;
     if o.command == Command::Test && job.project.is_of_all() {
         timings.phase("tests", || tested::note(o, checked.program(), &lowered.tests, module, code, &made))?;
     }
