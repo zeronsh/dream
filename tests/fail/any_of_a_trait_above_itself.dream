@@ -1,0 +1,17 @@
+trait Grows<T>: Grows<[T; 2]> {
+    fn size(self) -> u32
+}
+
+trait One<T>: Two<[T; 2]> {
+    fn one(self) -> u32
+}
+
+trait Two<T>: One<T> {
+    fn two(self) -> u32
+}
+
+fn grows(x: any Grows<u32>) -> u32 { x.size() }
+
+fn turns(x: any One<u32>) -> u32 { x.one() }
+
+fn main() {}

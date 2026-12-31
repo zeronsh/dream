@@ -1435,6 +1435,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.note_run_elsewhere(id);
         let body = self.body();
         let c = &body.closures[id];
+        let lent_before = self.lent_as_nothing.is_some();
+        self.lent_as_nothing.get_or_insert_default();
         let mut fields: Vec<(Place, Lay)> = vec![];
         for (i, cap) in c.captures.iter().enumerate() {
             let fl = cl.fields()[i].lay;
@@ -1445,7 +1447,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let b = self.bind_of(cap.local);
             let by_ref = matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != b.lay.ty;
             if !by_ref {
-                let p = self.lend(b.place, b.lay);
+                let is_lent = matches!(b.place, Place::Known(k) if b.lay.zero() && !self.lent_as_nothing.as_mut().unwrap().insert(k));
+                let p = if is_lent { Self::unit() } else { self.lend(b.place, b.lay) };
                 fields.push((p, fl));
                 continue;
             }
@@ -1463,6 +1466,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             let v = self.pointer(a);
             fields.push((Place::Val(Vals::of(&[v])), fl));
+        }
+        if !lent_before {
+            self.lent_as_nothing = None;
         }
         let TyKind::Closure(d, k, args) = cl.ty.kind() else { unreachable!() };
         let outer = self.cx.outer_allocs_of_closure(d, k, args).into_iter().map(|(_, by)| self.envs[self.env_by(by).expect("a closure is made where its outer `Alloc` is not known") as usize]).collect::<Vec<_>>();

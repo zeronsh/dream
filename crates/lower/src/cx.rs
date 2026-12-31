@@ -293,6 +293,7 @@ pub struct Cx<'a> {
     only_along: Option<Arc<crate::grows::Way>>,
     pub(crate) speaks: std::sync::atomic::AtomicBool,
     pub(crate) parted: std::sync::atomic::AtomicBool,
+    open_in_closures: crate::turns::Cached<(DefId, u32, Tys), Arc<[(DefId, Tys)]>>,
 }
 
 struct Guess {
@@ -658,6 +659,7 @@ impl<'a> Cx<'a> {
             only_along: None,
             speaks: Default::default(),
             parted: Default::default(),
+            open_in_closures: Default::default(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -1330,7 +1332,7 @@ impl<'a> Cx<'a> {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
                 let mut held = vec![];
-                for (iterator, generics) in self.open_iterators(d, id, args) {
+                for (iterator, generics) in self.open_iterators(d, id, args).iter().copied() {
                     match fill(iterator, generics) {
                         Some(all) => held.extend_from_slice(&all[generics.len()..]),
                         None => {
@@ -1537,25 +1539,42 @@ impl<'a> Cx<'a> {
             at += n;
             (k, intern_tys(&[k.1, &args[at - n..at]].concat()))
         };
-        open.into_iter().zip(counts).map(own).collect()
+        open.iter().copied().zip(counts).map(own).collect()
     }
     fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
-        !self.env_of_closure(d, id).is_empty() || self.alloc_of_closure(d, id).is_some() || !self.scanned(d).outer_allocs[id as usize].is_empty() || self.shape(d, id).captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
-    }
-    fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
-        let c = self.shape(d, id);
-        let mentioned = c.captures.iter().map(|q| q.ty).chain(c.params.iter().map(|q| q.ty)).chain([c.ret]);
-        let found = std::cell::RefCell::new(vec![]);
-        for t in mentioned.filter(|t| t.has(flags::OPAQUE | flags::CLOSURE)) {
-            self.mono_with(t, args, &|iterator, generics| {
-                let mut found = found.borrow_mut();
-                if !found.contains(&(iterator, generics)) {
-                    found.push((iterator, generics));
-                }
-                None
-            });
+        let (mut left, mut seen) = (vec![id], FxHashSet::from_iter([id]));
+        while let Some(id) = left.pop() {
+            if !self.env_of_closure(d, id).is_empty() || self.alloc_of_closure(d, id).is_some() || !self.scanned(d).outer_allocs[id as usize].is_empty() {
+                return true;
+            }
+            for q in &self.shape(d, id).captures {
+                q.ty.any(&mut |t| {
+                    left.extend(if let TyKind::Closure(o, i, _) = t.kind() { Some(i).filter(|i| o == d && seen.insert(*i)) } else { None });
+                    false
+                });
+            }
         }
-        found.into_inner()
+        false
+    }
+    fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Arc<[(DefId, Tys)]> {
+        let c = self.shape(d, id);
+        let mentioned = || c.captures.iter().map(|q| q.ty).chain(c.params.iter().map(|q| q.ty)).chain([c.ret]).filter(|t| t.has(flags::OPAQUE | flags::CLOSURE));
+        if mentioned().next().is_none() {
+            return Arc::default();
+        }
+        crate::turns::cached(&self.open_in_closures, (d, id, args), || {
+            let found = std::cell::RefCell::new(vec![]);
+            for t in mentioned() {
+                self.mono_with(t, args, &|iterator, generics| {
+                    let mut found = found.borrow_mut();
+                    if !found.contains(&(iterator, generics)) {
+                        found.push((iterator, generics));
+                    }
+                    None
+                });
+            }
+            found.into_inner().into()
+        })
     }
 
     pub fn handler_needs(&self, service: Ty, h: Ty) -> Vec<Ty> {
