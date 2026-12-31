@@ -178,7 +178,8 @@ pub fn start_maker(args: &[&str], place: std::fs::File) {
     if !dream_base::system::FORKS {
         let _ = place.unlock();
     }
-    start_away_from_the_project(Some(args), &[], place);
+    let jobs = dream_base::par::threads().to_string();
+    start_away_from_the_project(Some(args), &[(dream_base::par::JOBS, OsStr::new(&jobs))], place);
 }
 
 pub fn start_over(with: &str) -> String {

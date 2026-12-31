@@ -40,7 +40,11 @@ fn run() -> ExitCode {
         diagnostics::crashed(&info.to_string());
         dream_base::system::leave(EXIT_INTERNAL.into());
     }));
-    let request = cli::parse(std::env::args_os().skip(1));
+    let request = cli::parse(std::env::args_os().skip(1)).and_then(|request| {
+        let counts = matches!(&request, cli::Request::Run(o) if o.jobs.is_none());
+        dream_base::par::jobs_of_the_environment().map(drop).or_else(|e| if counts { Err(e) } else { Ok(()) })?;
+        Ok(request)
+    });
     if request.as_ref().is_ok_and(cli::Request::reads_std) {
         dream_base::system::start_again_at_fixed_addresses();
     }

@@ -399,7 +399,7 @@ fn tell_tests(o: &Options, home: &Path) {
         unsafe { std::env::set_var("DREAM_JSON", "1") };
     }
     if let Some(jobs) = o.jobs {
-        unsafe { std::env::set_var("DREAM_JOBS", jobs.to_string()) };
+        unsafe { std::env::set_var(dream_base::par::JOBS, jobs.to_string()) };
     }
     let found = o.corpus.clone().or_else(|| Some(cache_of(o, home)?.join("fuzz")));
     if let Some(directory) = found {

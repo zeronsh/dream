@@ -302,6 +302,7 @@ const MORE_OPTIONS: &str = "more options:
   --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
   --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads, and for `test` at most N processes at once
+                    (default: the variable DREAM_JOBS, or without it as many as there are processors)
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --small           optimize for the size of the program instead of its speed
   --strip           leave out the symbol table too

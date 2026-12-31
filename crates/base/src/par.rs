@@ -71,10 +71,18 @@ pub fn set_urgency(v: usize) {
 pub fn set_threads(n: usize) {
     THREADS.store(n.max(1), Ordering::Relaxed);
 }
+pub const JOBS: &str = "DREAM_JOBS";
+
+pub fn jobs_of_the_environment() -> Result<Option<usize>, String> {
+    let Some(value) = std::env::var_os(JOBS).filter(|v| !v.is_empty()) else { return Ok(None) };
+    let count = value.to_str().and_then(|v| v.parse().ok()).filter(|n| *n > 0);
+    count.map(Some).ok_or_else(|| format!("`{JOBS}` needs a positive number, not `{}`", value.display()))
+}
+
 pub fn threads() -> usize {
     match THREADS.load(Ordering::Relaxed) {
         0 => {
-            let n = crate::system::processors();
+            let n = jobs_of_the_environment().ok().flatten().unwrap_or_else(crate::system::processors);
             THREADS.store(n, Ordering::Relaxed);
             n
         }
