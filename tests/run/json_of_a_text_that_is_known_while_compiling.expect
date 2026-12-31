@@ -1,0 +1,13 @@
+3 "a\nb" "lamp" "no text" "no field"
+27 400 4042350
+[{"k\t":"v","id":3},[],{},"x\"y","plain",9007199254740993,-0.25,true,null,[[1,"two"],[3]]]
+Order { name: "a\nb", plain: "lamp", count: 3, weights: [1.5, -2.0, 1000.0], next: [Order { name: "", plain: "é", count: -7, weights: [], next: [] }] } true
+[1.5, -2.0, 1000.0]
+unexpected end of JSON at byte 0
+unexpected end of JSON at byte 5
+expected `:` at byte 5
+unexpected data after the JSON value at byte 4
+invalid string at byte 2
+unexpected end of JSON at byte 5 | unexpected data after the JSON value at byte 4 | missing field "plain" in the object ending at byte 13
+3 27 4042350 [0.1, -0.002, 7.0]
+true true true true true true

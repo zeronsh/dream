@@ -1,0 +1,142 @@
+use std.alloc.Heap
+use std.json.{Value, parse, parse_bytes}
+
+const ORDER: str =
+    "\{\"name\": \"a\\nb\", \"plain\": \"lamp\", \"count\": 3, \"weights\": [1.5, -2, 1e3], \"next\": [\{\"name\": \"\", \"plain\": \"\\u00e9\", \"count\": -7, \"weights\": [], \"next\": []\}]\}"
+
+const TREE: str =
+    "[\{\"k\\t\": \"v\", \"id\": 3\}, [], \{\}, \"x\\\"y\", \"plain\", 9007199254740993, -0.25, true, null, [[1, \"two\"], [3]]]"
+
+const BAD: [str; 5] = ["", "[1, 2", "\{\"a\" 1\}", "[1] 2", "\"\\q\""]
+
+const COUNT: i64 = known_count()
+const PLACE: usize = known_place()
+const SHAPE: usize = known_shape()
+const NUMBERS: [f64; 3] = known_numbers()
+
+@derive(Debug, Eq, Clone, Json)
+struct Order {
+    name: String
+    plain: String
+    count: i32
+    weights: Vec<f64>
+    next: Vec<Order>
+}
+
+fn known_count() -> i64 {
+    provide Alloc = Heap {}
+    count_of(ORDER)
+}
+
+fn known_place() -> usize {
+    provide Alloc = Heap {}
+    place_of(ORDER, "plain")
+}
+
+fn known_shape() -> usize {
+    provide Alloc = Heap {}
+    shape_of(TREE)
+}
+
+fn known_numbers() -> [f64; 3] {
+    provide Alloc = Heap {}
+    numbers("[0.1, -2e-3, 7]")
+}
+
+fn count_of(text: str) -> i64
+    needs Alloc
+{
+    let v = Value.parse(text) else { return -1 }
+    let c = v.get("count") else { return -2 }
+    c.as_i64() else { -3 }
+}
+
+fn name_of(text: str, name: str) -> String
+    needs Alloc
+{
+    let v = Value.parse(text) else { return "no json" }
+    let n = v.get(name) else { return "no field" }
+    "{n.as_str() else { "no text" }}"
+}
+
+fn place_of(text: str, name: str) -> usize
+    needs Alloc
+{
+    let v = Value.parse(text) else { return 100 }
+    let n = v.get(name) else { return 200 }
+    let s = n.as_str() else { return 300 }
+    text.find(s) else { 400 }
+}
+
+fn shape(v: Value) -> usize {
+    match v {
+        List(all) => {
+            var n = 1usize
+            for x in all.iter() { n = n * 3 + shape(x) }
+            n
+        }
+        Object(all) => {
+            var n = 2usize
+            for (k, x) in all.iter() { n = n * 5 + k.len * 7 + shape(x) }
+            n
+        }
+        Text(t) => t.len + 11
+        Int(x) => (x as u64 % 1000) as usize
+        _ => 5
+    }
+}
+
+fn shape_of(text: str) -> usize
+    needs Alloc
+{
+    let v = Value.parse(text) else { return 0 }
+    shape(v)
+}
+
+fn again(text: str) -> String
+    needs Alloc
+{
+    match try Value.parse(text) { Ok(v) => v.to_json(), Err(e) => "{e}" }
+}
+
+fn order(text: str) -> String
+    needs Alloc
+{
+    match try parse<Order>(text) {
+        Ok(o) => {
+            let p: Order = parse_bytes(o.to_json().bytes()) else { return "not read again" }
+            "{o:?} {o == p}"
+        }
+        Err(e) => "{e}"
+    }
+}
+
+fn numbers(text: str) -> [f64; 3]
+    needs Alloc
+{
+    let all: Vec<f64> = parse(text) else { return [0.0; 3] }
+    [all[0], all[1], all[2]]
+}
+
+fn made(text: str) -> String
+    needs Alloc
+{
+    let bytes: Vec<u8> = text.bytes().to_vec()
+    String.from_utf8(move bytes) else { "" }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{count_of(ORDER)} {name_of(ORDER, "name"):?} {name_of(ORDER, "plain"):?} {name_of(ORDER, "count"):?} {name_of(ORDER, "none"):?}")
+    Out.println("{place_of(ORDER, "plain")} {place_of(ORDER, "name")} {shape_of(TREE)}")
+    Out.println(again(TREE))
+    Out.println(order(ORDER))
+    Out.println("{numbers("[1.5, -2, 1e3]"):?}")
+    for text in BAD { Out.println(again(text)) }
+    Out.println("{again("[1, 2")} | {again("[1] 2")} | {order("\{\"name\": \"a\"\}")}")
+    Out.println("{COUNT} {PLACE} {SHAPE} {NUMBERS:?}")
+    let whole = made(ORDER)
+    let tree = made(TREE)
+    Out.println("{count_of(ORDER) == count_of(whole)} {name_of(ORDER, "name") == name_of(whole, "name")} {place_of(ORDER, "plain") == place_of(whole, "plain")} {shape_of(TREE) == shape_of(tree)} {again(TREE) == again(tree)} {order(ORDER) == order(whole)}")
+}
