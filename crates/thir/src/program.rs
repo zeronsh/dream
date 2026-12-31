@@ -610,11 +610,26 @@ pub struct Program {
     pub trusting: FxHashSet<DefId>,
     pub giving_back: FxHashMap<DefId, GivesBack>,
     pub unlawful: FxHashSet<DefId>,
-    pub made_here: FxHashSet<DefId>,
+    pub made_here: MadeHere,
     pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
     pub worked_out: Vec<WorkedOut>,
+}
+#[derive(Clone, Default, Debug)]
+pub struct MadeHere {
+    pub types: FxHashSet<DefId>,
+    pub hands_on: FxHashSet<(DefId, u32, Option<u32>)>,
+    pub addresses: FxHashSet<Number>,
+    pub asks_numbers: bool,
+    pub by: FxHashSet<DefId>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Number {
+    Param(DefId, u32),
+    Field(DefId, u32, u32),
+    Result(DefId),
+    Part(DefId, u32),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Changeable {
@@ -788,7 +803,7 @@ impl Program {
         t.any_part(&mut |x| self.holds_memory(x))
     }
     pub fn is_only_known_to_c(&self, t: Ty) -> bool {
-        self.is_named_by_c(t) && t.as_adt().is_some_and(|(d, _)| !self.made_here.contains(&d))
+        self.is_named_by_c(t) && t.as_adt().is_some_and(|(d, _)| !self.made_here.types.contains(&d))
     }
     pub fn is_named_by_c(&self, t: Ty) -> bool {
         t.as_adt().is_some_and(|(d, _)| self.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))

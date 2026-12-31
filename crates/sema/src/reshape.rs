@@ -811,6 +811,9 @@ impl Known {
         gone.extend(&lengths);
         gone.sort_unstable();
         let mut around = surroundings(&self.0.p, &gone);
+        let brings_types = |d: &Def| !matches!(d.kind, DefKind::Fn | DefKind::Impl | DefKind::Const | DefKind::Law | DefKind::Test);
+        let types_change = gone.iter().any(|d| brings_types(&self.0.p.defs[*d]));
+        let trusted = self.0.p.trusting.clone();
         forget(&mut self.0, &gone);
         self.0.p.lengths.retain(|l| !lengths.contains(&l.0));
 
@@ -865,7 +868,11 @@ impl Known {
             bodies.extend(diags.into_iter().map(|x| (*d, x)));
             s.bodies[*d] = body.map(OwnBody::from);
         }
-        if !crate::recursion::iterators_in_circles(s).is_empty() || crate::made_here::types_of_c_made_here(s) != s.made_here {
+        if !crate::recursion::iterators_in_circles(s).is_empty() {
+            return None;
+        }
+        let is_all_else_alike = s.trusting == trusted && !types_change && !s.defs.raw[boundary..].iter().any(brings_types);
+        if !crate::made_here::stays_after(s, &list, &gone, is_all_else_alike) {
             return None;
         }
         Some(Reshaped { changed: list, gone, around, noted: Noted { headers, bodies } })

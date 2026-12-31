@@ -3090,6 +3090,44 @@ fn memory_that_gets_and_loses_a_type_of_c_is_built_as_in_a_clean_build() {
 }
 
 #[test]
+fn where_a_type_of_c_gets_its_memory_changes_as_in_a_clean_build() {
+    let head = "@trusted\n\nuse std.intrinsics.{addr_of, int_to_ptr, ptr_to_int}\nuse std.memory.aligned\n\npub struct Held { pub at: ptr<Thing>?, pub n: usize }\n\n";
+    let thing = "foreign \"c\" {\n    pub type Thing\n}\n\n";
+    let own = "fn given(n: usize) -> ptr<Thing> needs Alloc { Alloc.alloc(8, 8).cast<Thing>() }\n\n";
+    let gives = |body: &str| format!("pub fn give(n: usize) -> Held needs Alloc {{ Held {{ at: {body}, n }} }}\n\n");
+    let ways: Vec<String> = vec![
+        format!("{thing}{}", gives("None")),
+        format!("{thing}{}", gives("Some(Alloc.alloc(8, 8).cast<Thing>())")),
+        format!("{thing}const PLACES: [u64; 8] = [1; 8]\n\n{}", gives("Some(addr_of(PLACES[n % 8]).cast<Thing>())")),
+        format!("{thing}foreign \"c\" {{\n    fn given(n: usize) -> ptr<Thing>\n}}\n\n{}", gives("Some(given(n))")),
+        format!("{thing}{own}{}", gives("Some(given(n))")),
+        format!("{thing}{own}{}", gives("None")),
+        format!("{thing}fn at(a: usize) -> usize {{ a }}\n\n{}", gives("Some(int_to_ptr<Thing>(at(ptr_to_int(Alloc.alloc(8, 8)))))")),
+        format!("{thing}fn at(a: usize) -> usize {{ 4096 }}\n\n{}", gives("Some(int_to_ptr<Thing>(at(ptr_to_int(Alloc.alloc(8, 8)))))")),
+        format!("{thing}fn seen_as<T>(p: ptr<usize>) -> ptr<T>? from p\n    requires aligned<T>(ptr_to_int(p))\n{{ Some(p.cast<T>()) }}\n\n{}", gives("seen_as<Thing>(Alloc.alloc(8, 8).cast<usize>())")),
+        format!("{thing}fn seen_as<T>(p: ptr<usize>) -> ptr<T>? {{ None }}\n\n{}", gives("seen_as<Thing>(Alloc.alloc(8, 8).cast<usize>())")),
+        format!("pub struct Thing {{ x: u64 }}\n\n{}", gives("Some(Alloc.alloc(8, 8).cast<Thing>())")),
+    ];
+    let main = "use std.alloc.{Arena, Heap}\nuse gives.{Held, give}\n\nfn far(n: usize) -> Held needs Alloc { give(n) }\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let held = {\n        provide Alloc = Arena.new(4096)\n        far(3)\n    }\n    Out.println(\"{held.n}\")\n}\n";
+    let refused = par_map(ways.len(), 1, |from| {
+        let dir = fresh(&format!("edits-where-from-{from}"));
+        let given = |to: usize| -> Sources { vec![("main.dream".into(), main.into()), ("gives.dream".into(), format!("{head}{}", ways[to]))] };
+        let mut refused = vec![];
+        for to in (0..ways.len()).flat_map(|to| [from, to]) {
+            save(&dir, &given(to));
+            let (clean, reused) = (build(&dir, &["check"], "--no-cache", "clean"), build(&dir, &["check"], "--cache=store", "program"));
+            wait_until_nobody_writes(&dir.join("store"));
+            assert!(reused == clean, "from {from} to {to}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            refused.push((to, clean.code != Some(0), clean.diagnostics.clone()));
+        }
+        remove(&dir);
+        refused
+    });
+    let of = |to: usize| refused[to][0].clone();
+    eprintln!("{:#?}", (0..ways.len()).map(of).collect::<Vec<_>>());
+}
+
+#[test]
 fn what_stands_only_with_a_function_comes_and_goes_with_it_as_in_a_clean_build() {
     let dir = fresh("edits-only-with");
     let program = |mark: &str, asks: &str, calls: &str| -> Sources {
