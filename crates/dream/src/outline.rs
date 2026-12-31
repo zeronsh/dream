@@ -788,11 +788,29 @@ impl Pairs<'_> {
         let head = self.text((lo, self.offset(self.ast.tokens[open].hi)));
         let is_replaced = |s: &Slot| s.what == What::Fixed && s.inside == s.lo && s.made.0 < s.made.1;
         let Some(at) = slots.iter().zip(&*taken).position(|(s, is_taken)| !is_taken && is_replaced(s) && self.of.old_text(s.lo, s.hi).starts_with(head)) else { return };
-        let s = &slots[at];
+        let (s, head) = (&slots[at], head.len());
         taken[at] = true;
         self.moves.push(Move { from: s.lo, to: self.of.new_base + lo });
+        self.members_move(s, item, head);
         self.moves.push(Move { from: s.hi - 1, to: self.of.new_base + hi - 1 });
         self.reproduced.push(Reproduced { ast: self.of.new_index, item, old: self.of.old_index, made: s.made });
+    }
+
+    fn members_move(&mut self, s: &Slot, item: ItemId, head: usize) {
+        let old = self.of.old_text(s.lo, s.hi).as_bytes();
+        let mut next = head;
+        for i in &self.ast.item_lists[dream_sema::members_of(&self.ast.items[item].kind)] {
+            let Some((lo, hi)) = self.extent(*i) else { continue };
+            let end = braces(self.ast, *i).map_or(hi, |open| self.offset(self.ast.tokens[open].hi));
+            let place = |hi: u32| {
+                let text = self.text((lo, hi)).as_bytes();
+                let within = |from: usize| Some((from + find(&old[from..], text)?, text.len()));
+                within(next).or_else(|| within(head))
+            };
+            let Some((at, len)) = place(hi).or_else(|| place(end)) else { continue };
+            self.moves.push(Move { from: s.lo + at as u32, to: self.of.new_base + lo });
+            next = at + len;
+        }
     }
 
     fn rewritten(&mut self, s: &Slot, item: ItemId, (lo, hi): (u32, u32)) -> Option<(Was, Vec<Unit>)> {
@@ -873,6 +891,11 @@ impl<'a> Likeness<'a> {
     }
 }
 
+fn name_in(a: &Ast, item: ItemId) -> &'static str {
+    let name = a.items[item].name.sym.as_str();
+    name.split_once('#').map_or(name, |(name, _)| name)
+}
+
 pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[ItemId], def_of: impl Fn(ItemId) -> Option<DefId>) -> Option<Vec<Unit>> {
     let (old, new) = (&*asts[r.old], &*asts[r.ast]);
     let before = &old.root[r.made.0 as usize..r.made.1 as usize];
@@ -904,8 +927,18 @@ pub fn made_again(r: &Reproduced, asts: &[Sheet], sources: &SourceMap, made: &[I
     };
     let extended = |was: ItemId, is: ItemId| {
         let (before, after) = (members(old, was)?, members(new, is)?);
-        let is_extended = before.len() == after.len() && heads_are_alike(was, is);
-        is_extended.then(|| Unit { ast: r.ast, item: is, was: Was::Extended(r.old, was), members: before.iter().zip(&after).map(|(was, is)| Unit { ast: r.ast, item: *is, ..unit(*was, *is) }).collect() })
+        if !heads_are_alike(was, is) {
+            return None;
+        }
+        let mut by_name: FxHashMap<&str, Vec<ItemId>> = FxHashMap::default();
+        for i in before.iter().rev() {
+            by_name.entry(name_in(old, *i)).or_default().push(*i);
+        }
+        let member = |is: &ItemId| match by_name.get_mut(name_in(new, *is)).and_then(Vec::pop) {
+            Some(was) => Unit { ast: r.ast, item: *is, ..unit(was, *is) },
+            None => Unit { ast: r.ast, item: *is, was: Was::New, members: vec![] },
+        };
+        Some(Unit { ast: r.ast, item: is, was: Was::Extended(r.old, was), members: after.iter().map(member).collect() })
     };
     let of_root = |(was, is): (&ItemId, &ItemId)| match unit(*was, *is) {
         u if u.was == Was::New => extended(*was, *is).unwrap_or(u),

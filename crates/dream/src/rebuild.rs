@@ -801,6 +801,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let is_same = |u: &Unit| matches!(u.was, Was::Same(..));
         state.edited.items = taken.bodies.len() + taken.shape.iter().flatten().flatten().filter(|u| !is_same(u)).count();
         state.edited.only = only;
+        state.edited.bodies = changed.len();
         state.edited.bytes = taken.regions.iter().map(|r| (r.hi - r.lo) as usize).sum();
         let found = &mut state.found;
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));

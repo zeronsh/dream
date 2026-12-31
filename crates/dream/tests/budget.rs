@@ -413,9 +413,10 @@ fn an_edit_behind_a_macro_costs_little_more_whatever_the_macro_does() {
 fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
     let written_out = "\n\n    pub fn many(self) -> usize { 1 }";
     let ways = [None, Some("[item]"), Some("Module.here().items()"), Some("called")];
-    let edits: [(&str, fn(&str, usize) -> String); 3] = [
+    let edits: [(&str, fn(&str, usize) -> String); 4] = [
         ("a string in the impl", |text, n| text.replace("good morning", &format!("good morning {n}"))),
         ("a string beside it", |text, n| text.replace("good night", &format!("good night {n}"))),
+        ("a new function in the impl", |text, n| text.replace("    pub fn sign", &format!("    pub fn more{n}(self) -> usize {{ {n} }}\n\n    pub fn sign"))),
         ("a new function beside it", |text, n| format!("{text}\nfn more{n}() -> u32 {{ {n} }}\n")),
     ];
     let cases: Vec<(usize, usize)> = (0..ways.len()).flat_map(|way| (0..edits.len()).map(move |edit| (way, edit))).collect();
@@ -462,10 +463,10 @@ fn an_edit_that_a_macro_could_see_costs_little_more_than_without_the_macro() {
         let [alone, own, all, called] = [0, 1, 2, 3].map(|way| spent[way * edits.len() + e]);
         let (Some(alone), Some(own), Some(all), Some(called)) = (alone, own, all, called) else { return };
         writeln!(table, "{what:<26} thousands: {:>8} without a macro, {:>8} with one that asks its item, {:>8} with one that asks for all, {:>8} below a macro call", alone / 1000, own / 1000, all / 1000, called / 1000).unwrap();
-        is_over |= own.max(all).max(called) * 10 > alone * 17;
+        is_over |= own.max(all).max(called) * 10 > alone * 14;
     }
     println!("{table}");
-    assert!(!is_over, "an edit that a macro could see costs more than 1.7 times what it costs without the macro\n{table}");
+    assert!(!is_over, "an edit that a macro could see costs more than 1.4 times what it costs without the macro\n{table}");
 }
 
 const ASKED_OF_EVERY_IMPLEMENTATION: [(&str, &str, &str, &str, &str); 9] = [

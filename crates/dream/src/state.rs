@@ -108,7 +108,14 @@ pub struct Renewed {
 pub struct Edited {
     pub items: usize,
     pub bytes: usize,
+    pub bodies: usize,
     pub only: Option<DefId>,
+}
+
+impl Edited {
+    fn is_much(&self, items: usize) -> bool {
+        self.items > items || self.bytes > MANY_BYTES || self.bodies > MANY_BODIES
+    }
 }
 
 #[derive(Default)]
@@ -319,7 +326,7 @@ impl State {
     }
     pub fn is_far(&self, now: Duration, succeeded: bool) -> bool {
         let pays = self.is_from_elsewhere || now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
-        let is_far = self.edited.items > if self.is_from_elsewhere { 0 } else { MANY_ITEMS } || self.edited.bytes > MANY_BYTES;
+        let is_far = self.edited.is_much(if self.is_from_elsewhere { 0 } else { MANY_ITEMS });
         pays && if succeeded { is_far || self.is_broken } else { is_far && self.is_broken }
     }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
@@ -337,6 +344,7 @@ const WORTH_WAITING_FOR: u32 = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const MANY_ITEMS: usize = 1;
 const MANY_BYTES: usize = 64 << 10;
+const MANY_BODIES: usize = 1000;
 
 pub enum Loading {
     Nothing,
@@ -575,6 +583,13 @@ impl Place {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn one_item_that_makes_many_bodies_be_checked_again_is_much_to_do_again() {
+        let one = Edited { items: 1, bytes: 40, bodies: 1, only: None };
+        assert!(!one.is_much(MANY_ITEMS));
+        assert!(Edited { bodies: MANY_BODIES + 1, ..one }.is_much(MANY_ITEMS));
+    }
 
     #[test]
     fn who_reserves_a_state_while_another_gives_up_holds_the_file_with_its_name() {

@@ -2181,6 +2181,38 @@ fn edit_what_is_asked_about(r: &mut Rng, sources: &mut Sources) {
     }
 }
 
+fn edit_a_member(r: &mut Rng, text: &str) -> String {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let mut is_in_impl = false;
+    let mut members = vec![];
+    for (i, l) in lines.iter().enumerate() {
+        if !l.starts_with([' ', '}']) {
+            is_in_impl = l.starts_with("impl ");
+        }
+        if is_in_impl && l.trim_start().starts_with("pub fn ") && l.ends_with('}') {
+            members.push(i);
+        }
+    }
+    if members.is_empty() {
+        return edit_body(r, text);
+    }
+    let at = members[r.below(members.len())];
+    let is_more = |l: &str| l.contains("fn more") || l.contains("fn size") || l.contains("fn name");
+    match r.below(8) {
+        0 if at + 1 < lines.len() && members.contains(&(at + 1)) => lines.swap(at, at + 1),
+        1..4 if members.iter().any(|i| is_more(&lines[*i])) => {
+            let more: Vec<usize> = members.iter().copied().filter(|i| is_more(&lines[*i])).collect();
+            lines.remove(more[r.below(more.len())]);
+        }
+        _ => {
+            let name = r.pick(&["more1", "more2", "more3", "size", "name"]);
+            let made = format!("    pub fn {name}{} -> u32 {{ self.a ^ {} }}", r.pick(&["(self)", "(self, n: u32)"]), r.below(9));
+            lines.insert(at + r.below(2), made);
+        }
+    }
+    lines.join("\n")
+}
+
 fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
     let file = r.below(sources.len());
     let text = sources[file].1.clone();
@@ -2192,7 +2224,8 @@ fn edit_some_of(kinds: &[&str], r: &mut Rng, sources: &mut Sources) {
     let mut items: Vec<String> = (0..starts.len()).map(|i| lines[starts[i]..starts.get(i + 1).copied().unwrap_or(lines.len())].join("\n").trim_end().to_owned()).collect();
     let head = lines[..starts[0]].join("\n");
     let (at, to) = (r.below(items.len()), r.below(items.len()));
-    match r.below(12) {
+    match r.below(15) {
+        12.. => sources[file].1 = edit_a_member(r, &text),
         0..4 => {
             let item = items.remove(at);
             items.insert(to, item);
@@ -4505,6 +4538,66 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
         }
         remove(&root);
         std::fs::create_dir_all(&root).unwrap();
+    }
+    remove(&root);
+}
+
+#[test]
+fn a_method_comes_and_goes_in_an_impl_that_a_macro_makes_again() {
+    let root = fresh("edits-members-behind-macros");
+    let asks = "use std.macros.{Code, Item, Module, Tokens}\n\npub macro counted(args: Tokens, item: Item) -> Item {\n    var s: String = \"\"\n    for m in item.items { s.push_str(\"{m.name}/{m.params.len} \") }\n    let (text, n) = (Code.str(s), Module.here().items().len)\n    item.add_item(quote { pub fn many(self) -> usize { $(Code.int(n as i64)) } }).add_item(quote { pub fn about(self) -> str { $text } })\n}\n\npub macro kept(args: Tokens, item: Item) -> Item { item }\n";
+    let main = "use asks.{counted, kept}\n\ntrait Sized { fn size(self) -> u32 { 5 } }\nstruct Own { a: u32 }\nimpl Sized for Own {}\n\n@MARK\nimpl Own {\nMEMBERS}\n\nfn far(o: Own) -> u32 { o.size() +% o.get() }\n\nfn main()\n    needs Out\n{\n    let o = Own { a: 7 }\n    Out.println(\"{o.size()} {o.get()} {o.text()} {far(o)}SHOWN\")\n}\n";
+    let (get, text, more, size) = ("    pub fn get(self) -> u32 { self.a +% 1 }\n", "    pub fn text(self) -> str { \"own\" }\n", "    pub fn more(self) -> u32 { self.a *% 3 }\n", "    pub fn size(self) -> u32 { self.a ^ 1 }\n");
+    let ways = [vec![get, text], vec![more, get, text], vec![get, more, text], vec![get, text, more], vec![text, get], vec![size, text, get], vec![text, more, get, size], vec![more, text, size, get]];
+    for (mark, shown) in [("counted", " {o.many()} {o.about()}"), ("kept", "")] {
+        for how in [MODES[0], &["build", "-O"], MODES[2]] {
+            for (from, to) in (0..ways.len()).map(|i| (i, (i + 1) % ways.len())).chain([(0, 5), (5, 0), (0, 6), (7, 0)]) {
+                let program = |members: &[&str]| -> Sources { vec![("main.dream".into(), main.replace("MARK", mark).replace("MEMBERS", &members.concat()).replace("SHOWN", shown)), ("asks.dream".into(), asks.to_owned())] };
+                save(&root, &program(&ways[from]));
+                build(&root, how, "--cache=store", "program");
+                wait_until_nobody_writes(&root.join("store"));
+                save(&root, &program(&ways[to]));
+                let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
+                assert!(clean.code == Some(0), "{mark}, {from} to {to}, {how:?}: {}", clean.describe());
+                assert!(reused == clean, "{mark}, {from} to {to}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            }
+        }
+    }
+    remove(&root);
+}
+
+#[test]
+fn an_edit_in_an_impl_that_a_macro_makes_again_loses_no_other_method() {
+    let root = fresh("edits-said-before-a-macro");
+    let asks = "use std.macros.{Item, Tokens}\n\npub macro kept(args: Tokens, item: Item) -> Item { item }\n";
+    let others: String = (0..100).map(|k| format!("struct T{k} {{ a: u32 }}\nimpl T{k} {{ fn get(self) -> u32 {{ self.a +% {k} }} }}\nfn use{k}(a: u32) -> u32 {{ T{k} {{ a }}.get() }}\n")).collect();
+    let calls: String = (0..100).map(|k| format!("    n = n ^ use{k}(n)\n")).collect();
+    let others = format!("{others}pub fn all(a: u32) -> u32 {{\n    var n = a\n{calls}    n\n}}\n");
+    let written = |more: &str, beside: &str| -> Sources {
+        let main = format!("use asks.kept\nuse others.all\n\nstruct Own {{ a: u32 }}\n\n@kept\n@kept\nimpl Own {{\n{more}}}\n{beside}\nfn main()\n    needs Out\n{{ Out.println(\"{{Own {{ a: 1 }}.get()}} {{all(3)}}\") }}\n");
+        vec![("main.dream".into(), main), ("asks.dream".into(), asks.to_owned()), ("others.dream".into(), others.clone())]
+    };
+    let bodies = || {
+        let o = String::from_utf8(command(&COMPILER, &root, &["check", "--time", "--cache=store", "main.dream"]).output().unwrap().stderr).unwrap();
+        wait_until_nobody_writes(&root.join("store"));
+        let n = o.lines().find(|l| l.starts_with("check ")).and_then(|l| l.split(" bodies").next()?.rsplit(' ').next()?.parse::<usize>().ok());
+        n.unwrap_or_else(|| panic!("{o}"))
+    };
+    let (get, text, never) = ("    pub fn get(self) -> u32 { self.a }\n", "    pub fn text(self) -> str { \"own\" }\n", "    pub fn never(self) -> u32 { 1 }\n");
+    save(&root, &written(&[get, text].concat(), ""));
+    assert!(bodies() > 200);
+    let longer = never.replace("1 }", "1 +% self.a *% 7 }");
+    for (what, members, beside) in [
+        ("a method before the others", vec![never, get, text], ""),
+        ("a function beside the impl", vec![never, get, text], "fn beside() -> u32 { 1 }\n"),
+        ("a longer body before the others", vec![&longer, get, text], "fn beside() -> u32 { 1 }\n"),
+        ("another place", vec![get, text, &longer], "fn beside() -> u32 { 1 }\n"),
+        ("a method between the others", vec![get, never, text], ""),
+        ("no method", vec![get, text], ""),
+    ] {
+        save(&root, &written(&members.concat(), beside));
+        let checked = bodies();
+        assert!(checked < 5, "{what}: {checked} bodies are checked again");
     }
     remove(&root);
 }

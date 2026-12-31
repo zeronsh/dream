@@ -1,6 +1,6 @@
 use crate::collect::{Collector, Owned, PROOF, blocks_with_items};
 use crate::cx::*;
-use crate::mentions::{By, Import, Introduced, Reach, Sight, imports_of, plain};
+use crate::mentions::{By, Import, Introduced, Reach, Sight, imports_of, members_of, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
 use dream_ast::{Sheet, ItemId, ItemKind, TokenKind, TyKind};
@@ -42,12 +42,6 @@ enum Fate {
 
 fn is_whole(kind: DefKind) -> bool {
     matches!(kind, DefKind::Const | DefKind::Law | DefKind::Test)
-}
-fn members_of(kind: ItemKind) -> dream_base::List<ItemId> {
-    match kind {
-        ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => items,
-        _ => dream_base::List::EMPTY,
-    }
 }
 fn is_inherent(kind: ItemKind) -> bool {
     matches!(kind, ItemKind::Impl { of, .. } if of.is_none())
@@ -682,7 +676,7 @@ impl<'a> Collector<'a> {
                 }
                 Fate::Regrouped => {
                     let a = &self.cx.asts[ast];
-                    let members = a.item_lists[members_of(a.items[old].kind)].iter().map(|i| Unit { ast, item: *i, was: Was::Same(ast, *i), members: vec![] });
+                    let members = a.item_lists[members_of(&a.items[old].kind)].iter().map(|i| Unit { ast, item: *i, was: Was::Same(ast, *i), members: vec![] });
                     (ast, old, members.collect::<Vec<_>>())
                 }
             },

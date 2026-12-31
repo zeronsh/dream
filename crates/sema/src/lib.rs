@@ -30,7 +30,7 @@ pub use dream_base::vocabulary;
 
 use cx::{Cx, State};
 pub use collect::{PROOF, PROOF_FILE, blocks_with_items};
-pub use mentions::aliases;
+pub use mentions::{aliases, members_of};
 pub use reshape::{Reshaped, Shape, Unit, Was};
 pub use session::Session;
 pub use types::PRIMITIVES;

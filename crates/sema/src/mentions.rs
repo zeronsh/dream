@@ -139,6 +139,12 @@ fn expands(a: &Ast, item: ItemId) -> bool {
     sites.iter().any(|s| a.tokens[*s as usize].kind != TokenKind::At)
 }
 
+pub fn members_of(kind: &ItemKind) -> dream_base::List<ItemId> {
+    match kind {
+        ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => *items,
+        _ => dream_base::List::EMPTY,
+    }
+}
 fn is_group(kind: &ItemKind) -> bool {
     matches!(kind, ItemKind::Impl { .. } | ItemKind::Trait { .. } | ItemKind::Service { .. })
 }
@@ -151,6 +157,14 @@ impl Mentions {
         let is_foreign = |i: ItemId| matches!(a.items[i].kind, ItemKind::Foreign { .. });
         items.sort_by_key(|i| (a.items[*i].tokens.start, std::cmp::Reverse(a.items[*i].tokens.end), !is_foreign(*i)));
         let mut open: Vec<u32> = vec![];
+        let mut reached = BitSet::new(a.items.len());
+        if a.tokens.len() > a.written {
+            for i in &a.root {
+                reached.insert(i.0 as usize);
+                a.item_lists[members_of(&a.items[*i].kind)].iter().for_each(|m| _ = reached.insert(m.0 as usize));
+            }
+        }
+        let was_replaced = |i: ItemId| a.tokens.len() > a.written && !reached.contains(i.0 as usize) && def(i).is_none();
         for id in items {
             let item = &a.items[id];
             let tokens = item.tokens.range();
@@ -158,6 +172,9 @@ impl Mentions {
                 open.pop();
             }
             let outer = open.last().copied();
+            if outer.is_none() && was_replaced(id) {
+                continue;
+            }
             if let Some(o) = outer
                 && !(open.len() == 1 && is_group(&a.items[self.nodes[o as usize].item].kind) && self.nodes[o as usize].item != id)
             {
@@ -183,8 +200,8 @@ impl Mentions {
         }
         let made: Vec<(ItemId, u32)> = self.nodes[first as usize..].iter().zip(first..).filter(|(n, _)| n.outer == u32::MAX && a.items[n.item].tokens.start as usize >= a.written).map(|(n, at)| (n.item, at)).collect();
         for group in (first..self.nodes.len() as u32).filter(|_| !made.is_empty()) {
-            let (ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) = a.items[self.nodes[group as usize].item].kind else { continue };
-            for (_, member) in made.iter().filter(|(item, _)| a.item_lists[items].contains(item)) {
+            let items = &a.item_lists[members_of(&a.items[self.nodes[group as usize].item].kind)];
+            for (_, member) in made.iter().filter(|(item, _)| items.contains(item)) {
                 self.nodes[*member as usize].outer = group;
             }
         }
