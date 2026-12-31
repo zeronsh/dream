@@ -58,15 +58,22 @@ pub struct Tokens {
     rooms: FxHashMap<u32, u32>,
     shown: FxHashMap<u32, u32>,
     kinds: Vec<Tie>,
+    addresses: FxHashMap<(u32, Tie), u32>,
+    through: FxHashMap<u32, u32>,
+    pub only_views: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tie {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Tie {
     None,
     Handed,
     Run,
     Room,
     Shown,
+    Address,
+    AddressToChange,
+    AddressToRead,
+    Through,
 }
 
 const LENT: u8 = 1;
@@ -92,6 +99,8 @@ impl Tokens {
         self.rooms.clear();
         self.shown.clear();
         self.kinds.clear();
+        self.addresses.clear();
+        self.through.clear();
     }
     pub fn tie(&mut self, t: u32, of_run: bool) -> u32 {
         if self.is_tie_of_run(t) || self.is_tie(t) && !of_run {
@@ -131,6 +140,53 @@ impl Tokens {
             self.kinds[next as usize] = Tie::Shown;
         }
         id
+    }
+    pub fn address(&mut self, t: u32, how: Tie) -> u32 {
+        if self.kinds.get(t as usize).is_some_and(|k| *k != Tie::None) {
+            return t;
+        }
+        let next = self.all.len() as u32;
+        let id = *self.addresses.entry((t, how)).or_insert(next);
+        if id == next {
+            self.all.push(self.all[t as usize]);
+            self.kinds.resize(next as usize + 1, Tie::None);
+            self.kinds[next as usize] = how;
+        }
+        id
+    }
+    pub fn through(&mut self, t: u32) -> u32 {
+        let next = self.all.len() as u32;
+        let id = *self.through.entry(t).or_insert(next);
+        if id == next {
+            self.all.push(self.all[t as usize]);
+            self.kinds.resize(next as usize + 1, Tie::None);
+            self.kinds[next as usize] = Tie::Through;
+        }
+        id
+    }
+    pub fn changes_by_pointer(&self, sets: &Sets, s: Set, root: u32) -> bool {
+        sets.get(s).iter().any(|t| self.is_address_to_change(*t) && matches!(self.all[*t as usize], Token::Loan { root: r, exclusive: true, .. } if r == root))
+    }
+    pub fn any_through(&self) -> bool {
+        !self.through.is_empty()
+    }
+    pub fn is_through(&self, t: u32) -> bool {
+        self.kinds.get(t as usize) == Some(&Tie::Through)
+    }
+    #[inline]
+    fn is_no_view(&self, t: u32) -> bool {
+        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead | Tie::Through))
+    }
+    #[inline]
+    pub fn is_address(&self, t: u32) -> bool {
+        matches!(self.kinds.get(t as usize), Some(Tie::Address | Tie::AddressToChange | Tie::AddressToRead))
+    }
+    pub fn kind(&self, t: u32) -> Tie {
+        self.kinds.get(t as usize).copied().unwrap_or(Tie::None)
+    }
+    #[inline]
+    pub fn is_address_to_change(&self, t: u32) -> bool {
+        self.kinds.get(t as usize) == Some(&Tie::AddressToChange)
     }
     #[inline]
     pub fn is_without_cells(&self, t: u32) -> bool {
@@ -224,7 +280,7 @@ impl Tokens {
         if s.is_empty() || self.bloom(sets, s) & root_bit(root) == 0 {
             return None;
         }
-        sets.get(s).iter().copied().find(|t| match self.all[*t as usize] {
+        sets.get(s).iter().copied().filter(|t| !self.only_views || !self.is_no_view(*t)).find(|t| match self.all[*t as usize] {
             Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read) && !spared.contains(t),
             Token::Param { local, slot } if views_last && matches!(slot as usize, flow::TOP | flow::DEEP) && local.0 == root => false,
             Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && matches!(death, Death::ScopeEnd | Death::Handed),

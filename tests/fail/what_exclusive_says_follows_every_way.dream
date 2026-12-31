@@ -208,9 +208,9 @@ impl Placed {
 fn placed() -> i64 needs Alloc {
     var k = Placed { at: room() }
     let p = addr_of_mut(mut k)
-    let s = k.seen()
+    let s = k.seen()[0]
     p.place().set(5)
-    s[0]
+    s
 }
 
 @exclusive

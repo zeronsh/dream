@@ -28,15 +28,17 @@ error[E0701]: cannot prove this `ensures`
    = missing: `xs[i] == old(xs[i])` for every `i` in `0..xs.len`
    = counterexample, as far as is known here: xs[i] = 1, old(xs[i]) = 0, i = 0
 
-error[E0701]: cannot prove this `ensures`
-  --> tests/fail/elements_change_through_a_pointer.dream:31:13
+error[E0502]: `ys` points into something that has changed
+  --> tests/fail/elements_change_through_a_pointer.dream:37:5
    |
-31 |     ensures xs.len > 2 implies result == old(xs[0])
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
-32 | {
-   | - of the value returned here
-   = missing: `result == old(xs[0])` when `xs.len > 2`
-   = counterexample, as far as is known here: result = 0, old(xs[0]) = 1
+34 |     let ys = xs[0..2]
+   |              -------- `ys` points into `xs` since here
+35 |     assert ys[0] == xs[0]
+36 |     slice_ptr(xs).store(5)
+   |     ---------------------- `xs` is overwritten here
+37 |     ys[0]
+   |     ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0701]: cannot prove this `ensures`
   --> tests/fail/elements_change_through_a_pointer.dream:47:13

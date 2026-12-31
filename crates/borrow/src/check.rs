@@ -111,7 +111,7 @@ pub struct Run {
     pub mark: Mark,
     pub scope: u32,
     pub pending: u32,
-    pub log: Vec<(u32, Path, bool)>,
+    pub log: Vec<(u32, Path, bool, bool)>,
     pub written: Vec<u32>,
     pub scratch: u32,
     pub ended: Vec<u32>,
@@ -162,6 +162,7 @@ pub struct Checker<'a> {
     pub raised: bool,
     pub ran_now: Vec<u32>,
     pub ran_through: Vec<u32>,
+    pub pointers_in: FxHashMap<ExprId, Vec<Val>>,
     pub quits_test: bool,
     pub must_hold: bool,
     pub names_stay: ExprId,
@@ -329,6 +330,7 @@ impl<'a> Checker<'a> {
             raised: true,
             ran_now: vec![],
             ran_through: vec![],
+            pointers_in: FxHashMap::default(),
             quits_test: false,
             must_hold: false,
             names_stay: ExprId::NONE,
@@ -717,6 +719,9 @@ impl<'a> Checker<'a> {
             let c = self.s.state.cells[ran[k] as usize];
             for t in [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().flat_map(|s| self.s.sets.get(s)) {
                 let Token::Loan { root, path, exclusive: true, .. } = self.s.tokens.all[*t as usize] else { continue };
+                if self.s.tokens.is_address(*t) {
+                    continue;
+                }
                 through.push(*t);
                 if !changed.iter().any(|c| c.0 == *t) {
                     changed.push((*t, root, path));
@@ -747,7 +752,7 @@ impl<'a> Checker<'a> {
         self.ran_now.clear();
         self.ran_through.clear();
     }
-    fn copy_beside(&mut self, root: u32, path: Path) {
+    pub fn copy_beside(&mut self, root: u32, path: Path) {
         for k in self.siblings.min(self.pending.len())..self.pending.len() {
             let op = self.pending[k];
             if let Some(p) = op.place
@@ -802,12 +807,16 @@ impl<'a> Checker<'a> {
             if self.b.closures[r.closure].kind != FnKind::Once {
                 overlap = overlap.and(r.callbacks);
             }
-            if matches!(how, Access::Write | Access::Borrow) && !r.written.contains(&root) {
+            let by_pointer = self.s.tokens.only_views;
+            if !by_pointer && matches!(how, Access::Write | Access::Borrow) && !r.written.contains(&root) {
                 r.written.push(root);
             }
-            if !r.log.contains(&(root, path, exclusive)) {
-                r.log.push((root, path, exclusive));
+            if !r.log.contains(&(root, path, exclusive, by_pointer)) {
+                r.log.push((root, path, exclusive, by_pointer));
             }
+        }
+        if self.s.tokens.only_views {
+            return;
         }
         if kept {
             self.report_kept_change(LocalId(root), span);
@@ -846,6 +855,8 @@ impl<'a> Checker<'a> {
         let of_a_part = matches!(self.touched, Touched::Place(e) if self.is_a_part(e));
         let s = &mut *self.s;
         let through = &self.ran_through[..];
+        let by_pointer = s.tokens.only_views;
+        let running: Vec<u32> = if by_pointer { self.runs.iter().map(|r| r.closure.0).collect() } else { vec![] };
         let mut made = [0; 2];
         let mut handed = vec![];
         let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId, in_content: bool| {
@@ -874,6 +885,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let c = s.state.cells[h as usize];
+            if by_pointer && is_closure(b, h) && s.tokens.changes_by_pointer(&s.sets, c.val.top, root) {
+                continue;
+            }
             let known = c.poison != 0;
             if known && !self.events[c.poison as usize].in_content || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;
@@ -898,6 +912,9 @@ impl<'a> Checker<'a> {
         }
         for (k, op) in self.pending.iter_mut().enumerate().skip(self.floor) {
             if op.poison != 0 || !ends && matches!(op.ty.kind(), TyKind::Ptr(_)) || waits.contains(&k) {
+                continue;
+            }
+            if by_pointer && let TyKind::Closure(_, c, _) = op.ty.kind() && (running.contains(&c) || s.tokens.changes_by_pointer(&s.sets, op.val.top, root)) {
                 continue;
             }
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
@@ -1045,7 +1062,26 @@ impl<'a> Checker<'a> {
         let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
         Val { top: Set::EMPTY, deep, ..v }
     }
+    pub fn store_by_pointer(&mut self, places: Set, v: Val, span: Span, seen: &mut Vec<u32>) {
+        if places.is_empty() || v.is_none() {
+            return;
+        }
+        let views = [v.owned, v.top, v.deep].map(|s| self.s.sets.filter(s, |t| matches!(self.s.tokens.all[t as usize], Token::Loan { .. })));
+        let v = Val { owned: views[0], top: views[1], deep: views[2], home: Set::EMPTY, beside: Set::EMPTY };
+        let roots = self.each_token(places, |c, t| match c.s.tokens.all[t as usize] {
+            Token::Loan { root, path, exclusive, site, within } => c.s.tokens.id(Token::Loan { root, path, exclusive, site, within }),
+            _ => t,
+        });
+        self.store_through(roots, v, span, seen);
+    }
     pub fn store_through(&mut self, lent: Set, v: Val, span: Span, seen: &mut Vec<u32>) {
+        let lent = if self.s.tokens.any_through() {
+            let through = self.s.sets.filter(lent, |t| self.s.tokens.is_through(t));
+            self.store_by_pointer(through, v, span, seen);
+            self.s.sets.filter(lent, |t| !self.s.tokens.is_through(t))
+        } else {
+            lent
+        };
         for t in self.s.sets.get(lent).to_vec() {
             self.check_places_of_param(t, v, span);
         }

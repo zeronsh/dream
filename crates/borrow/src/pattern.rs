@@ -49,10 +49,14 @@ impl<'a> Checker<'a> {
             }
             PatKind::Tuple(l) => {
                 let inner = self.opened(pl, q.ty);
+                let pointers = if pl.path.is_root() && pl.expr.is_some() && self.ty(pl.expr) == q.ty { self.pointers_in.get(&pl.expr).cloned() } else { None };
                 for (i, x) in self.b.pat_lists[l].iter().enumerate() {
                     let part = self.step(&inner, Step::Field(i as u32));
                     let stored = self.stored_part(q.ty, i);
-                    let part = self.behind_a_place(part, inner.val, stored, owned);
+                    let mut part = self.behind_a_place(part, inner.val, stored, owned);
+                    if let Some(v) = pointers.as_ref().and_then(|all| all.get(i)).filter(|_| matches!(self.b.pats[*x].ty.kind(), TyKind::Ptr(_))) {
+                        part.val = *v;
+                    }
                     self.a_step_in(i as u32, |c| c.bind(*x, part, owned && !stored.is_some_and(is_lent)));
                 }
             }

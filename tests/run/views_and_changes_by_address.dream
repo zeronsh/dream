@@ -1,0 +1,59 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.{addr_of, addr_of_mut, slice_ptr}
+use std.memory.{alone, inside, ready}
+
+struct Both { list: Vec<i64>, other: Vec<i64> }
+struct Room { at: ptr<i64>, name: String }
+
+impl Room {
+    fn place(self) -> ptr<i64> { self.at }
+}
+
+fn put(at: ptr<Vec<i64>>, move all: Vec<i64>)
+    requires inside(at, 1)
+{ at.store(move all) }
+
+fn length(at: ptr<Vec<i64>>) -> usize
+    requires ready(at, 1)
+{ at.peek().len }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let early = list[..]
+    Out.println("{early[0]} {length(at)}")
+    at.place().reserve(1000)
+    let late = at.peek()[..]
+    Out.println("{late[0]} {late.len} {length(at)}")
+    let kept = late[1]
+    put(at, [3, 4, 5])
+    Out.println("{kept} {list[2]} {list.len}")
+
+    var both = Both { list: [6, 7], other: [8] }
+    let beside = addr_of_mut(mut both.other)
+    let shown = both.list[..]
+    beside.place().push(9)
+    beside.store([10, 11])
+    Out.println("{shown[0]} {shown[1]} {both.other[1]}")
+
+    var all: Vec<[i64]> = []
+    let into = addr_of_mut(mut all)
+    into.place().push(both.list[..])
+    into.place().push(list[..])
+    Out.println("{all[0][1]} {all[1][0]} {all.len}")
+    both.list.push(12)
+    Out.println("{both.list.len}")
+
+    var few = [1, 2]
+    let first = slice_ptr(few[..])
+    first.store(13)
+    first.add(1).store(14)
+    Out.println("{few[0]} {few[1]}")
+
+    let room = Room { at: Alloc.alloc(8, 8).cast<i64>(), name: "sixteen".to_string() }
+    let name = room.name[..]
+    room.place().store(17)
+    Out.println("{name} {room.at.load()}")
+}

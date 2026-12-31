@@ -1,0 +1,23 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.slice_ptr
+use std.memory.inside
+
+fn first(list: Vec<i64>) -> ptr<i64>
+    ensures list.len == 0 || inside(result, 1)
+{ slice_ptr(list[..]) }
+
+fn first_too(list: Vec<i64>) -> ptr<i64>
+    ensures list.len == 0 || inside(result, 1)
+{
+    let at = first(list)
+    at
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let list: Vec<i64> = [1, 2]
+    let shown = list[..]
+    first_too(list).store(9)
+    Out.println("{shown[0]}")
+}

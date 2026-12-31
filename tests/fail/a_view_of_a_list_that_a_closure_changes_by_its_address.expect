@@ -1,0 +1,12 @@
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_of_a_list_that_a_closure_changes_by_its_address.dream:12:19
+   |
+10 |     let shown = list[..]
+   |                 -------- `shown` points into `list` since here
+11 |     change()
+   |     -------- `list` is overwritten here
+12 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+1 error; `dream explain E0502` tells more

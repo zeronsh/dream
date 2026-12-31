@@ -1310,6 +1310,19 @@ impl<'a> Checker<'a> {
         });
         self.report(d);
     }
+    pub fn report_changed_by_address(&mut self, l: LocalId, site: Span, span: Span) {
+        let name = self.b.locals[l].name;
+        let is_lent = matches!(self.b.locals[l].kind, LocalKind::Param(_) | LocalKind::Borrow);
+        let what = if is_lent { "is only lent here to be read" } else { "is declared with `let`" };
+        let d = Diag::error("E0507", span, format!("this changes `{name}` through its address, and `{name}` {what}"));
+        let way = match self.b.locals[l].kind {
+            LocalKind::Param(_) => format!("write `mut {name}` in the parameters, and `addr_of_mut(mut {name})`: then callers know that it changes"),
+            LocalKind::Borrow => format!("lend `{name}` with `mut`, and take its address with `addr_of_mut`"),
+            _ => format!("declare `{name}` with `var`, and take its address with `addr_of_mut`"),
+        };
+        let d = d.label(site, "its address is taken here").note(way);
+        self.report(d);
+    }
     pub fn report_immutable(&mut self, pl: &Place, e: ExprId) {
         let span = self.span(e);
         let name = self.place_text(pl);

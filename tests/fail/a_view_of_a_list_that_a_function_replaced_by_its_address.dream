@@ -1,0 +1,21 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.inside
+
+fn put(at: ptr<Vec<i64>>, move all: Vec<i64>)
+    requires inside(at, 1)
+{ at.store(move all) }
+
+fn put_two(at: ptr<Vec<i64>>) needs Alloc
+    requires inside(at, 1)
+{ put(at, [5, 6]) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var list: Vec<i64> = [1, 2]
+    let at = addr_of_mut(mut list)
+    let shown = at.peek()[..]
+    put_two(at)
+    Out.println("{shown[0]}")
+}

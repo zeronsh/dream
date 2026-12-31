@@ -1,0 +1,14 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var all: Vec<[i64]> = []
+    let at = addr_of_mut(mut all)
+    {
+        var list: Vec<i64> = [1, 2]
+        at.place().push(list[..])
+    }
+    Out.println("{all[0][0]}")
+}

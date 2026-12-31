@@ -65,7 +65,10 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             ExprKind::Len(a) => {
+                let is_of_a_slice = matches!(self.ty(a).kind(), TyKind::Slice(_));
+                let before = std::mem::replace(&mut self.s.tokens.only_views, is_of_a_slice);
                 self.look(a);
+                self.s.tokens.only_views = before;
                 Val::NONE
             }
             ExprKind::Binary(..) => {
@@ -113,6 +116,10 @@ impl<'a> Checker<'a> {
             ExprKind::Tuple(_) | ExprKind::Array(_) => {
                 let base = self.pending.len();
                 order::turns(self.b, e, &mut |_, _, x| self.operand_value(x));
+                if matches!(self.ty(e).kind(), TyKind::Tuple(ts) if ts.iter().any(|t| matches!(t.kind(), TyKind::Ptr(_)))) {
+                    let each = self.pending[base..].iter().map(|op| op.val).collect();
+                    self.pointers_in.insert(e, each);
+                }
                 self.collect(base)
             }
             ExprKind::Repeat(v, _) => self.expr(v),

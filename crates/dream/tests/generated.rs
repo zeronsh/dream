@@ -641,6 +641,12 @@ fn what_nobody_waits_for_any_more_is_given_back_once() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_view_ends_where_what_it_shows_is_changed_by_its_address() {
+    part_of_a_table("views_behind_pointers", 100);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_type_changes_only_through_mut_where_its_module_shows_it() {
     part_of_a_table("what_exclusive_says", 100);
 }

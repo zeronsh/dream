@@ -571,7 +571,9 @@ impl Look<'_, '_> {
                 return 0;
             }
             if p.defs[def].name.as_str() == "eq" && p.path(p.module_of(def)) == "std.ptr" {
-                args.iter().for_each(|a| drop(self.read(a.value)));
+                for a in args {
+                    self.read(a.value);
+                }
                 return 0;
             }
         }

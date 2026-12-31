@@ -54,6 +54,13 @@ impl Path {
         let code = (FAR as u64) << 16 | (f as u64 / DIGITS as u64 + 1) << 8 | (f % DIGITS + 1) as u64;
         Path(self.0 | code << (40 - 8 * n))
     }
+    pub fn past_the_element(self) -> Path {
+        let mut p = self;
+        for i in (0..self.len()).rev().take_while(|i| self.at(*i) >= FIRST_INDEX) {
+            p.0 |= (ANY as u64) << (56 - 8 * i);
+        }
+        p
+    }
     fn at(self, i: u32) -> u8 {
         (self.0 >> (56 - 8 * i)) as u8
     }

@@ -2296,6 +2296,7 @@ pub struct Flows<'p> {
     by_each: [Slots<(Shown, Reads)>; QUESTIONS],
     pub(crate) given_out: Once<DefId, Sources>,
     pub(crate) that_hide: Once<DefId, Arc<[DefId]>>,
+    pub(crate) written_through: Once<DefId, Arc<crate::through::Through>>,
     looks: Slots<Mutex<Option<(crate::Outcome, Reads)>>>,
     keeps_looks_at: BitSet,
     pub(crate) makers: Slots<Found<bool>>,
@@ -2320,7 +2321,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: Slots::new(n), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], starters: [Slots::new(n), Slots::new(n)], functions_in: Mutex::default(), later: Once::default(), ends_in_a_place: Once::default(), handlers: OnceLock::new(), losses: Mutex::default(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: Slots::new(n), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), by_each: std::array::from_fn(|_| Slots::new(n)), given_out: Once::default(), that_hide: Once::default(), written_through: Once::default(), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), fillers: Slots::new(n), hides: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), steps: [Slots::new(n), Slots::new(n)], reached: [Slots::new(n), Slots::new(n)], starters: [Slots::new(n), Slots::new(n)], functions_in: Mutex::default(), later: Once::default(), ends_in_a_place: Once::default(), handlers: OnceLock::new(), losses: Mutex::default(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
         self.keeps_looks_at = BitSet::new(self.shown.len());

@@ -1,0 +1,14 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of
+
+fn put(list: Vec<i64>) needs Alloc { addr_of(list).store([5, 6]) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var list: Vec<i64> = [1, 2]
+    list.push(3)
+    let shown = list[..]
+    put(list)
+    Out.println("{shown[0]}")
+}

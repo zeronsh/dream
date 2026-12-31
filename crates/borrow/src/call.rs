@@ -7,7 +7,7 @@ use crate::props::{self, is_scalar};
 use crate::sets::Set;
 use crate::shown::{Lent, aside};
 use crate::state::{Cell, Val};
-use crate::token::{Death, Event, NOWHERE, Token};
+use crate::token::{Death, Event, NOWHERE, Tie, Token};
 use dream_base::{FxHashMap, List, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, note};
@@ -497,7 +497,7 @@ impl<'a> Checker<'a> {
             self.siblings = usize::MAX;
         }
         let reported = self.diags.len();
-        self.activate(e, first);
+        self.activate(e, callee, first);
         if first > base && self.diags.len() == reported {
             let op = self.pending[base];
             self.check_operand(&op);
@@ -517,6 +517,8 @@ impl<'a> Checker<'a> {
         }
         let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
         self.fills_by_a_value = before;
+        let given = self.places_given_back(callee, first, self.ty(e));
+        out.0.top = self.union(out.0.top, given);
         if let Some(places) = self.known_places_behind(e, callee, sig, out.0) {
             out.0 = Val { top: places, ..out.0 };
             self.lent.takes_all();
@@ -1032,7 +1034,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn activate(&mut self, e: ExprId, first: usize) {
+    fn activate(&mut self, e: ExprId, callee: Callee, first: usize) {
         let n = self.pending.len();
         for i in first..n {
             let op = self.pending[i];
@@ -1062,6 +1064,7 @@ impl<'a> Checker<'a> {
             self.access(&pl, Access::Borrow, self.span(op.expr));
             self.siblings = usize::MAX;
         }
+        self.writes_behind_arguments(e, callee, first);
         for i in first..n {
             let op = self.pending[i];
             self.check_operand(&op);
@@ -2834,7 +2837,7 @@ impl<'a> Checker<'a> {
             self.s.state.set(i, was);
         }
         self.s.state.unmark();
-        if log.iter().any(|l| l.2) || owned && closure.captures.iter().any(|q| self.is_stateful(self.b.locals[q.local].ty)) {
+        if log.iter().any(|l| l.2 && !l.3) || owned && closure.captures.iter().any(|q| self.is_stateful(self.b.locals[q.local].ty)) {
             self.stateful.insert(c.0 as usize);
         }
         if self.s.asks_what_closures_show {
@@ -2877,15 +2880,26 @@ impl<'a> Checker<'a> {
             return (self.closure_value(c, captured, produced), error);
         }
         let mut held = captured;
-        for (root, path, exclusive) in log {
+        for (root, path, exclusive, by_pointer) in log {
             let cell = self.s.state.cells[root as usize];
             for r in self.runs.iter_mut().rev() {
                 if self.s.state.born[root as usize] > r.born {
                     break;
                 }
-                if !r.log.contains(&(root, path, exclusive)) {
-                    r.log.push((root, path, exclusive));
+                if !r.log.contains(&(root, path, exclusive, by_pointer)) {
+                    r.log.push((root, path, exclusive, by_pointer));
                 }
+            }
+            if by_pointer {
+                if exclusive {
+                    let site = self.span(e);
+                    let within = self.closure_run();
+                    let id = self.s.tokens.id(Token::Loan { root, path, exclusive, site, within });
+                    let id = self.s.tokens.address(id, Tie::AddressToChange);
+                    let one = self.s.sets.one(id);
+                    held.top = self.union(held.top, one);
+                }
+                continue;
             }
             let l = LocalId(root);
             if !exclusive && closure.captures.iter().any(|q| q.local == l && q.mode == Mode::Move) && self.is_copy(self.b.locals[l].ty) {
@@ -3429,6 +3443,7 @@ impl<'a> Checker<'a> {
                     self.require_mutable(&pl, list[0]);
                 }
                 self.access(&pl, Access::Borrow, self.span(list[0]));
+                let only_reads = op == AddrOf && self.is_only_read(&pl);
                 if pl.reach == Reach::Shared && pl.lent == Set::EMPTY && pl.root != NOWHERE && is_scalar(content_of(self.ty(list[0]))) {
                     pl.reach = Reach::Owned;
                 }
@@ -3436,7 +3451,15 @@ impl<'a> Checker<'a> {
                     return Val::NONE;
                 }
                 let v = self.as_view(&pl, self.ty(list[0]), false);
-                return Val { owned: pl.val.owned, ..v };
+                let names_another = self.b.locals.raw.get(pl.root as usize).is_some_and(|l| l.kind == LocalKind::Borrow);
+                let own = if pl.root == NOWHERE || names_another { u32::MAX } else { self.s.tokens.id(self.loan(&pl, false)) };
+                let v = if only_reads && own != u32::MAX { let one = self.s.sets.one(own); Val { top: self.union(v.top, one), ..v } } else { v };
+                let tokens = &self.s.tokens;
+                let named = self.s.sets.filter(v.top, |t| t == own || matches!(tokens.all[t as usize], Token::Loan { exclusive, .. } if exclusive || names_another));
+                let others = self.s.sets.filter(v.top, |t| t != own && !matches!(tokens.all[t as usize], Token::Loan { exclusive, .. } if exclusive || names_another));
+                let named = self.as_addresses(named, if op == AddrOfMut { Tie::AddressToChange } else if only_reads { Tie::AddressToRead } else { Tie::Address });
+                let top = self.union(named, others);
+                return Val { owned: pl.val.owned, top, ..v };
             }
             _ => order::turns(self.b, e, &mut |_, _, a| {
                 if matches!(op, PtrStore) || !self.is_place(a) { self.operand_value(a) } else {
@@ -3449,8 +3472,28 @@ impl<'a> Checker<'a> {
             self.stored_through.1 = self.pending.get(base).copied();
         }
         let first = self.pending.get(base).map_or(Val::NONE, |o| o.val);
+        let second = self.pending.get(base + 1).map_or(Val::NONE, |o| o.val);
         let all = self.collect(base);
         let t = self.ty(e);
+        let lends = matches!(t.kind(), TyKind::MutRef(_) | TyKind::View(_));
+        if self.reach {
+            match op {
+                PtrStore | PtrSet | VolatileStore | SimdStore => {
+                    self.goes_through(first.top, Access::Write, e);
+                    let places = self.lent_through(first.top, true);
+                    self.store_by_pointer(places, second, self.span(e), &mut vec![]);
+                }
+                PtrCopy | PtrMove => {
+                    self.goes_through(second.top, Access::Read, e);
+                    self.goes_through(first.top, Access::Write, e);
+                    let places = self.lent_through(first.top, true);
+                    self.store_by_pointer(places, Val { top: second.deep, ..second }, self.span(e), &mut vec![]);
+                }
+                PtrLoad | MutSliceFromRaw if matches!(t.kind(), TyKind::MutRef(_)) => self.goes_through(first.top, Access::Borrow, e),
+                PtrLoad | PtrPeek | VolatileLoad | SimdLoad | SliceFromRaw => self.goes_through(first.top, Access::Read, e),
+                _ => {}
+            }
+        }
         if op == RefPlace {
             let first = self.behind_a_cell(first, self.ty(list[0]), content_of(t));
             return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY, beside: first.beside }, content_of(t));
@@ -3458,11 +3501,95 @@ impl<'a> Checker<'a> {
         let v = match op {
             TableBehind => Val::NONE,
             SliceFromRaw | MutSliceFromRaw | PtrPeek | PtrLoad if self.reach && first.is_none() && !flow::is_an_address(self.p, t) && self.props(t) & props::V0 != 0 => Val { top: self.places_known_here(), ..Val::NONE },
+            PtrLoad | PtrPeek if lends => {
+                let shown = self.lent_through(first.top, matches!(t.kind(), TyKind::MutRef(_)));
+                Val { owned: first.owned, top: self.union(first.deep, shown), deep: first.deep, home: Set::EMPTY, beside: first.beside }
+            }
+            MutSliceFromRaw => {
+                let shown = self.lent_through(first.top, true);
+                let others = self.s.sets.filter(first.top, |t| !self.s.tokens.is_address(t));
+                let top = self.union(others, shown);
+                Val { owned: Set::EMPTY, top: self.union(top, first.owned), deep: first.deep, home: Set::EMPTY, beside: first.beside }
+            }
+            PtrAdd => Val { top: self.past_an_element(all.top), ..all },
             PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY, beside: first.beside },
-            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY, beside: first.beside },
+            SlicePtr => Val { top: self.as_addresses(all.top, Tie::Address), ..all },
+            SliceFromRaw => {
+                let shown = self.lent_through(first.top, false);
+                let others = self.s.sets.filter(first.top, |t| !self.s.tokens.is_address(t));
+                let top = self.union(shown, others);
+                Val { owned: Set::EMPTY, top: self.union(top, first.owned), deep: first.deep, home: Set::EMPTY, beside: first.beside }
+            }
             _ => all,
         };
         self.mask(v, t)
+    }
+
+    pub fn as_addresses(&mut self, all: Set, how: Tie) -> Set {
+        self.each_token(all, |c, t| match c.s.tokens.all[t as usize] {
+            Token::Loan { .. } => c.s.tokens.address(t, how),
+            _ => t,
+        })
+    }
+    pub fn each_token(&mut self, all: Set, f: impl Fn(&mut Self, u32) -> u32) -> Set {
+        let mut out = Set::EMPTY;
+        for t in self.s.sets.get(all).to_vec() {
+            let t = f(self, t);
+            let one = self.s.sets.one(t);
+            out = self.union(out, one);
+        }
+        out
+    }
+    fn goes_through(&mut self, pointer: Set, how: Access, e: ExprId) {
+        let places: Vec<Token> = self.s.sets.get(pointer).iter().filter(|t| self.s.tokens.is_address(**t)).map(|t| self.s.tokens.all[*t as usize]).collect();
+        if how != Access::Read {
+            self.check_may_change(pointer, e);
+        }
+        self.changes_places(&places, how, self.span(e));
+    }
+    fn is_only_read(&self, pl: &Place) -> bool {
+        pl.root != NOWHERE && self.is_body_local(pl.root) && !pl.behind && {
+            let l = &self.b.locals[LocalId(pl.root)];
+            matches!(l.kind, LocalKind::Param(Mode::Read) | LocalKind::Borrow) || matches!(l.kind, LocalKind::Var) && !l.mutable
+        }
+    }
+    pub fn check_may_change(&mut self, pointer: Set, e: ExprId) {
+        let tokens = &self.s.tokens;
+        let only_read = self.s.sets.get(pointer).iter().find(|t| tokens.kind(**t) == Tie::AddressToRead).map(|t| tokens.all[*t as usize]);
+        if let Some(Token::Loan { root, site, .. }) = only_read {
+            self.report_changed_by_address(LocalId(root), site, self.span(e));
+        }
+    }
+    pub fn changes_places(&mut self, places: &[Token], how: Access, span: Span) {
+        let own: Vec<u32> = places.iter().filter(|t| matches!(t, Token::Loan { exclusive: true, .. })).map(|t| self.s.tokens.id(*t)).collect();
+        let before = std::mem::replace(&mut self.ran_through, own);
+        self.s.tokens.only_views = true;
+        for t in places {
+            if let Token::Loan { root, path, .. } = *t {
+                self.disturb(root, path, how, span);
+            }
+        }
+        self.s.tokens.only_views = false;
+        self.ran_through = before;
+    }
+    fn lent_through(&mut self, pointer: Set, exclusive: bool) -> Set {
+        let shown = self.s.sets.filter(pointer, |t| self.s.tokens.is_address(t));
+        self.each_token(shown, |c, t| {
+            let Token::Loan { root, path, exclusive: was, site, within } = c.s.tokens.all[t as usize] else { return t };
+            let id = c.s.tokens.id(Token::Loan { root, path, exclusive: was || exclusive, site, within });
+            if exclusive { c.s.tokens.through(id) } else { id }
+        })
+    }
+    fn past_an_element(&mut self, pointer: Set) -> Set {
+        self.each_token(pointer, |c, t| {
+            let Token::Loan { root, path, exclusive, site, within } = c.s.tokens.all[t as usize] else { return t };
+            if !c.s.tokens.is_address(t) {
+                return t;
+            }
+            let how = c.s.tokens.kind(t);
+            let wider = c.s.tokens.id(Token::Loan { root, path: path.past_the_element(), exclusive, site, within });
+            c.s.tokens.address(wider, how)
+        })
     }
 
     pub fn require_mutable(&mut self, pl: &Place, e: ExprId) {

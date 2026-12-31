@@ -1,0 +1,13 @@
+error[E0502]: `shown` points into something that has changed
+  --> tests/fail/a_view_got_through_an_address_and_a_list_that_grew.dream:11:19
+   |
+ 8 |     let at = addr_of_mut(mut list)
+   |                              ---- `shown` points into `list` since here
+ 9 |     let shown = at.peek()[..]
+10 |     list.reserve(1000)
+   |     ---- `reserve` may change `list` here
+11 |     Out.println("{shown[0]}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+1 error; `dream explain E0502` tells more
