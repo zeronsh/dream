@@ -60,6 +60,13 @@ fn two_hundred_closures_that_each_call_the_one_before() {
 }
 
 #[test]
+fn a_hundred_closures_that_each_call_the_two_before() {
+    let mut body = String::from("    let a0 = |i: u32| i *% 3\n    let a1 = |i: u32| a0(i) +% 1\n");
+    (2..100).for_each(|k| writeln!(body, "    let a{k} = |i: u32| if i == {k} {{ a{}(i) }} else {{ a{}(i) }}", k - 1, k - 2).unwrap());
+    compiles_in_time("two-before", "", &(body + "    Out.println(\"{a99(seed)}\")\n"));
+}
+
+#[test]
 fn deeply_nested_loops() {
     let mut body = String::from("    var x = seed\n");
     (0..20).for_each(|k| writeln!(body, "for i{k} in 0..(x & 1) + 1 {{\n    x = x *% 31 +% i{k}").unwrap());

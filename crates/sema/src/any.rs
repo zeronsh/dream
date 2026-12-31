@@ -2,7 +2,7 @@ use crate::associated::count_of_errors;
 use crate::cx::{Cx, def_span};
 use crate::types::{Sink, TyEnv};
 use dream_ast::{self as ast, Ast};
-use dream_base::{Diag, List, Span, Symbol, sym};
+use dream_base::{Diag, FxHashSet, List, Span, Symbol, sym};
 use dream_base::walk::Walk;
 use dream_thir::*;
 
@@ -120,6 +120,18 @@ pub fn can_be(p: &Program, t: Ty, any: Tys) -> bool {
 }
 
 impl Cx<'_> {
+    fn leads_above_itself(&self, me: Ty, t: TraitRef) -> bool {
+        let (mut left, mut seen) = (vec![t], FxHashSet::default());
+        while let Some(x) = left.pop() {
+            for above in self.bounds_above(me, x).into_iter().filter(|b| b.ty == me).map(|b| b.trait_) {
+                if above.def == t.def {
+                    return true;
+                }
+                left.extend(Some(above).filter(|a| seen.insert(a.def)));
+            }
+        }
+        false
+    }
     pub fn lower_any(&self, a: &Ast, env: TyEnv, l: List<ast::TyId>, span: Span, s: &mut Sink) -> Ty {
         let me = me();
         let mut bounds = vec![];
@@ -131,10 +143,11 @@ impl Cx<'_> {
             return Ty::ERROR;
         }
         let mut k = 0;
+        let mut went_above = FxHashSet::default();
         while k < bounds.len() {
             let b = bounds[k];
             k += 1;
-            if b.ty == me {
+            if b.ty == me && went_above.insert(b.trait_.def) {
                 let more: Vec<Bound> = self.bounds_above(me, b.trait_).into_iter().filter(|m| !bounds.contains(m)).collect();
                 bounds.extend(more);
             }
@@ -145,6 +158,9 @@ impl Cx<'_> {
             let d = b.trait_.def;
             if let Some(other) = all.iter().find(|x| x.0 == d) {
                 if other.1[..b.trait_.args.len()] != *b.trait_.args {
+                    if self.leads_above_itself(me, b.trait_) {
+                        return Ty::ERROR;
+                    }
                     s.diags.push(Diag::error("E0216", span, format!("`{}` is asked for twice, with different arguments", self.name(d))).note("which of the two a method belongs to could not be told apart: write a trait of your own that has what both do"));
                     return Ty::ERROR;
                 }
