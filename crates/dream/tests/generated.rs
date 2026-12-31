@@ -353,6 +353,12 @@ fn part_of_a_table(script: &str, parts: usize) {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_view_of_an_array_lent_as_a_list_lives_as_long_as_the_array() {
+    part_of_a_table("arrays_lent_as_lists", 40);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn memory_of_ours_is_followed_under_a_name_of_c() {
     part_of_a_table("memory_under_a_name_of_c", 13);
 }

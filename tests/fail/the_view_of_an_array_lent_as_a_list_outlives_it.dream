@@ -1,0 +1,18 @@
+fn second(p: Vec<u8>, q: Vec<u8>) -> [u8] { q[..] }
+
+fn either(p: Vec<u8>, q: Vec<u8>) -> [u8] { if p.len > 1 { p[..] } else { q[..] } }
+
+fn main()
+    needs Out, Alloc
+{
+    let a = [1u8, 2]
+    var r: [u8] = a[..]
+    var s: [u8] = a[..]
+    {
+        let b = [9u8]
+        r = second(a, b)
+        s = either(a, b)
+    }
+    Out.println("{r:?}")
+    Out.println("{s:?}")
+}

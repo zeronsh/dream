@@ -1,0 +1,25 @@
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/the_view_of_an_array_lent_as_a_list_outlives_it.dream:16:19
+   |
+13 |         r = second(a, b)
+   |                       - `r` points into `b` since here
+14 |         s = either(a, b)
+   |         ---------------- `b` ends with this block
+15 |     }
+16 |     Out.println("{r:?}")
+   |                   ^
+   = name the value that it shows outside of this block, or make `r` a `Vec<u8>` and keep a copy in it (`.to_vec()`)
+
+error[E0502]: `s` points into memory that no longer exists
+  --> tests/fail/the_view_of_an_array_lent_as_a_list_outlives_it.dream:17:19
+   |
+13 |         r = second(a, b)
+   |                       - `s` points into `b` since here
+14 |         s = either(a, b)
+   |         ---------------- `b` ends with this block
+...
+17 |     Out.println("{s:?}")
+   |                   ^
+   = name the value that it shows outside of this block, or make `s` a `Vec<u8>` and keep a copy in it (`.to_vec()`)
+
+2 errors; `dream explain E0502` tells more

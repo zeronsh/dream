@@ -1,0 +1,21 @@
+fn first(p: Vec<u8>, q: Vec<u8>) -> [u8] { p[..] }
+
+fn longer(p: Vec<u8>, q: Vec<u8>, r: Vec<u8>) -> [u8]
+{
+    if p.len > r.len { p[..] } else { r[..] }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = [1u8, 2]
+    let c = [3u8, 4, 5]
+    var r: [u8] = a[..]
+    var s: [u8] = a[..]
+    {
+        let b = [9u8]
+        r = first(a, b)
+        s = longer(a, b, c)
+    }
+    Out.println("{r:?} {s:?}")
+}

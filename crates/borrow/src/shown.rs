@@ -599,7 +599,8 @@ impl Checker<'_> {
         lends
     }
     fn is_asked(&self, first: usize) -> Option<Asked> {
-        let lies_here = |op: &crate::check::Operand| op.place.is_some_and(|pl| self.is_of_this_body(pl.root)) || [op.val.top, op.val.deep].iter().any(|s| self.s.sets.get(*s).iter().any(|t| self.dies_here(*t)));
+        let dies = |s: Set| self.s.sets.get(s).iter().any(|t| self.dies_here(*t));
+        let lies_here = |op: &crate::check::Operand| op.place.is_some_and(|pl| self.is_of_this_body(pl.root) || dies(pl.lent)) || dies(op.val.top) || dies(op.val.deep);
         let is_for_itself = self.flow.is_some_and(|f| !f.from.is_empty()) || self.pending[first..].iter().any(lies_here);
         if is_for_itself { Some(Asked::ForItself) } else { Some(Asked::ToTell).filter(|_| is_told_to_tell()) }
     }
