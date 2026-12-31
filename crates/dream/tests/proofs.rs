@@ -1,3 +1,6 @@
+#[path = "common/states.rs"]
+mod states;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -119,7 +122,11 @@ fn a_file_deleted_while_the_state_was_renewed_beside_is_written_again() {
         c.args(["build", "src/main.dream", "-o", "out"]).current_dir(&p.0).env("XDG_CACHE_HOME", &cache).env("DREAM_WAITS_FOR_STD", "1");
         c
     };
+    let settled = || states::wait_until_nobody_writes(&cache.join("dream/states"));
+    assert!(dream().arg("--no-cache").status().unwrap().success(), "std is not prepared");
+    std::fs::remove_file(p.0.join(FILE)).unwrap();
     assert!(dream().status().unwrap().success());
+    settled();
     let clean = p.kept(".").expect("the proofs are kept");
     let states: Vec<PathBuf> = files_below(&cache).into_iter().filter(|p| p.extension().is_none() && p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
     let [state] = &states[..] else { panic!("{states:?}") };
@@ -136,6 +143,7 @@ fn a_file_deleted_while_the_state_was_renewed_beside_is_written_again() {
         p.write("src/main.dream", &format!("{text}// {is_gone}\n"));
         assert!(dream().status().unwrap().success());
         assert_eq!(p.kept("."), Some(clean.clone()), "the build after it writes the file again");
+        settled();
     }
 }
 
