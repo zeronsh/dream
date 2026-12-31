@@ -579,7 +579,7 @@ mod tests {
             found += 1;
             for _ in 0..30 {
                 let v = small(&mut r) >> r.below(w as usize);
-                let mut of = |x: T| t.value(x, &mut |_| Val::new(ty, v), &mut FxHashMap::default()).unwrap().w[0];
+                let of = |x: T| t.value(x, &mut |_| Val::new(ty, v), &mut FxHashMap::default()).unwrap().w[0];
                 assert_eq!(of(x) < k, of(short) == 1, "{v} in {} below {k}: {}", t.show(x, 5), t.show(short, 5));
             }
         }
@@ -607,7 +607,7 @@ mod tests {
             let nice = t.pure(op, Type::B1, &[x, y]);
             let edges = [0, 1, k, k.wrapping_neg(), k.wrapping_neg().wrapping_sub(1), crate::sem::mask(w) / k.max(1), (crate::sem::mask(w) / k.max(1)).wrapping_add(1), crate::sem::mask(w) >> 1];
             for v in edges.into_iter().chain((0..10).map(|_| r.int(w))) {
-                let mut of = |x: T| t.value(x, &mut |_| Val::new(ty, v & crate::sem::mask(w)), &mut FxHashMap::default()).unwrap();
+                let of = |x: T| t.value(x, &mut |_| Val::new(ty, v & crate::sem::mask(w)), &mut FxHashMap::default()).unwrap();
                 assert!(of(raw) == of(nice), "{v:#x}: {} became {}", t.show(raw, 4), t.show(nice, 5));
             }
         }

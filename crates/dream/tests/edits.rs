@@ -3355,7 +3355,7 @@ fn a_proof_that_another_build_found_is_known_after_an_edit_too() {
         let arms: String = variants.iter().map(|v| format!("            {v} => out.write(\"{v}\")\n")).collect();
         format!("use rows\n\npub enum Trouble {{\n    {}\n}}\n\nimpl Display for Trouble {{\n    fn fmt(self, mut out: Fmt) {{\n        match self {{\n{arms}        }}\n    }}\n}}\n\nfn main()\n    needs Out\n{{\n    rows.show([3, 1, 2], 1)\n    Out.println(\"{{Trouble.Refused}}\")\n}}\n", variants.join("\n    "))
     };
-    let mut checks = |how: &[&str], variants: &[&str]| {
+    let checks = |how: &[&str], variants: &[&str]| {
         save(&dir, &vec![("main.dream".into(), main(variants)), ("rows.dream".into(), rows.into())]);
         let run = command(&COMPILER, &dir, &[how, &["main.dream", "--cache=store", "--time"]].concat()).output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();

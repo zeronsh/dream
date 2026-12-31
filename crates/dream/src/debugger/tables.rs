@@ -522,7 +522,7 @@ fn latest_before(body: &Function, record: &Record, seats: &[Seat], begun: &[Vec<
     let mut within: Vec<std::ops::Range<usize>> = vec![0..0; body.blocks.len()];
     for (n, s) in seats.iter().enumerate() {
         let range = &mut within[s.block.0 as usize];
-        *range = if range.is_empty() { n } else { range.start }..n + 1;
+        *range = if (*range).is_empty() { n } else { range.start }..n + 1;
     }
     let mut before: Vec<Option<Latest>> = vec![None; body.blocks.len()];
     before[Function::ENTRY.0 as usize] = Some(Latest::default());

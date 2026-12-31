@@ -802,7 +802,7 @@ mod tests {
         let offer = |urgency: usize| q.offer(Offer { run: unsafe { std::mem::transmute::<*const Job<'_>, *const Job<'static>>(shared) }, inherited: 0, urgency, within: crate::crash::Lent::here(), ended: Arc::default() });
         [9, 3].into_iter().for_each(|w| q.push_urgent(w, w));
         [0, 5, 1].into_iter().for_each(&offer);
-        let mut next = || (q.next(), helped.load(Ordering::SeqCst), URGENCY.get());
+        let next = || (q.next(), helped.load(Ordering::SeqCst), URGENCY.get());
         assert_eq!([next(), next()], [(Some(9), 0, 9), (Some(3), 1, 3)]);
         q.push(1);
         assert_eq!(next(), (Some(1), 3, 0));

@@ -59,7 +59,7 @@ pub fn apart<'a>(toks: &'a [Token], r: TokenRange, read: impl FnOnce(&mut Parser
     Some(out)
 }
 pub fn item_apart(toks: &[Token], r: TokenRange) -> Option<Vec<Token>> {
-    apart(toks, r, |p| drop(p.item()))
+    apart(toks, r, |p| _ = p.item())
 }
 pub fn tokens_of_item(ast: &Ast, r: TokenRange) -> (Cow<'_, [Token]>, TokenRange) {
     match item_apart(&ast.tokens, r) {
@@ -82,7 +82,7 @@ struct Read<'a> {
 impl Evaluator<'_> {
     pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, scope: &Scope) -> Value {
         let code = input(toks, r, Span::NONE);
-        let read = |p: &mut Parser| drop(p.ty());
+        let read = |p: &mut Parser| _ = p.ty();
         let split = apart(&code.rc.tokens, TokenRange { start: 0, end: code.hi }, read);
         let toks: &[Token] = split.as_deref().unwrap_or(&code.rc.tokens);
         let whole = TokenRange { start: 0, end: toks.len() as u32 };

@@ -2,6 +2,7 @@
 
 #[path = "common/foreign.rs"]
 mod foreign;
+#[allow(dead_code)]
 #[path = "common/groups.rs"]
 mod groups;
 

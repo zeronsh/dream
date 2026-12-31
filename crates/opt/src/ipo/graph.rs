@@ -311,7 +311,7 @@ impl CallGraph {
         let is_apart = |c: usize| (2..=LARGEST_APART).contains(&all.members(c).len());
         let mut out = Components { start: vec![0], members: all.members.clone(), dependents: vec![], pending: vec![], of: vec![] };
         let (mut first, mut last) = (vec![], vec![]);
-        let mut add = |out: &mut Components, members: usize| {
+        let add = |out: &mut Components, members: usize| {
             out.start.push(out.start[out.start.len() - 1] + members as u32);
             out.dependents.push(vec![]);
             out.pending.push(0);

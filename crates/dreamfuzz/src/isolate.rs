@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
     fn syscall(number: i64, ...) -> i64;
     fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
-    fn write(file: i32, bytes: *const u8, count: usize) -> isize;
+    fn write(file: i32, bytes: *const std::ffi::c_void, count: usize) -> isize;
 }
 
 pub fn memory_file() -> File {
@@ -90,7 +90,7 @@ fn send(kind: u8, text: &str) {
     all.extend(text.as_bytes());
     let mut left = &all[..];
     while !left.is_empty() {
-        let n = unsafe { write(REPORT.load(Ordering::Relaxed), left.as_ptr(), left.len()) };
+        let n = unsafe { write(REPORT.load(Ordering::Relaxed), left.as_ptr().cast(), left.len()) };
         if n <= 0 {
             return;
         }

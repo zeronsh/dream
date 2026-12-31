@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[path = "common/places.rs"]
 mod places;
 #[path = "common/skipped.rs"]

@@ -1,7 +1,6 @@
 use crate::cx::Cx;
 use crate::grows::Drops;
 use crate::kept::{Old, is_of_old_code};
-use crate::layout::Lay;
 use crate::lent::LetGo;
 use crate::shape::Shapes;
 use crate::turns::{Asked, Code, Habits, Paths};

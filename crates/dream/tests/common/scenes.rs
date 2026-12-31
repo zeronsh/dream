@@ -330,7 +330,7 @@ fn draw(dice: &mut Dice, sheets: &[Sheet], sheet: usize, vertices: usize, fragme
             if is_whole(f) { &mut numbered } else { &mut pictures }.push(Seen::Of(*from, l));
         }
     }
-    let mut picture = |dice: &mut Dice| if pictures.is_empty() || dice.one_in(2) { Seen::Tile(dice.below(TILES.len())) } else { *dice.of(&pictures) };
+    let picture = |dice: &mut Dice| if pictures.is_empty() || dice.one_in(2) { Seen::Tile(dice.below(TILES.len())) } else { *dice.of(&pictures) };
     let seen = [picture(dice), picture(dice)];
     let deeps: Vec<usize> = drawn.iter().copied().filter(|d| *d != sheet && sheets[*d].has_far).collect();
     let (vertex, fragment) = (dice.below(vertices), *dice.of(&own));

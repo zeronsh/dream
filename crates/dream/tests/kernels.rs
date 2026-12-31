@@ -5,6 +5,7 @@ mod foreign;
 #[allow(dead_code)]
 #[path = "common/groups.rs"]
 mod groups;
+#[allow(dead_code)]
 #[path = "common/kernels.rs"]
 mod kernels;
 #[allow(dead_code)]

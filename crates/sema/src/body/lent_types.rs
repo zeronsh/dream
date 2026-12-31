@@ -2,7 +2,6 @@ use super::select::Sel;
 use super::*;
 
 pub struct LentType {
-    slot: u32,
     var: u32,
     other: Ty,
 }
@@ -28,7 +27,7 @@ impl<'a> Fcx<'a> {
         }
         let other = if is == inner { Ty::view(inner) } else { inner };
         let fits = self.s.infer.bound_to(var) && !is.has(flags::INFER | flags::ERROR) && (is != inner || all_viewed) && !self.s.infer.is_copy(inner);
-        fits.then_some(LentType { slot, var, other })
+        fits.then_some(LentType { var, other })
     }
     fn is_refused(&mut self, sig: &'a FnSig, inst: &[Ty], slot: u32) -> bool {
         let names = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k == slot));
@@ -75,7 +74,7 @@ impl<'a> Fcx<'a> {
     }
     pub(super) fn owned_instead(&mut self, ty: Ty, t: TraitRef) -> bool {
         for k in 0..self.lent_types.len() {
-            let LentType { var, other, .. } = self.lent_types[k];
+            let LentType { var, other } = self.lent_types[k];
             if !t.args.iter().any(|a| self.s.infer.leads_through(*a, var)) {
                 continue;
             }

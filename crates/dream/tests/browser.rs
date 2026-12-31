@@ -115,7 +115,7 @@ fn what_is_written_during_a_pass_does_not_get_ahead_of_it() {
     let Some(_held) = chrome() else { return };
     let (dir, own) = (scratch("written_ways"), repository().join("tests/web"));
     let source = std::fs::read_to_string(own.join("written.dream")).unwrap();
-    ["dream.toml", "dream.lock"].iter().for_each(|name| drop(std::fs::copy(own.join(name), dir.join(name)).unwrap()));
+    ["dream.toml", "dream.lock"].iter().for_each(|name| _ = std::fs::copy(own.join(name), dir.join(name)).unwrap());
     for way in 0..6 {
         let program = dir.join(format!("way_{way}.dream"));
         std::fs::write(&program, source.replace("WAY: u32 = 9", &format!("WAY: u32 = {way}"))).unwrap();

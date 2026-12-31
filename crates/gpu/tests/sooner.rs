@@ -10,7 +10,6 @@ const FACE: [Input; 7] = [
     Input::Buffer { place: 1, access: Access::Reads, size: 4 },
     Input::Buffer { place: 2, access: Access::Writes, size: 4 },
 ];
-const MEET: &str = "  call @gpu.meet(v3)\n";
 const FIRST: &str = "b0:
   v10 = addr v3 + v0 * 4 + 0
   v11 = iconst.i32 16
