@@ -27,8 +27,8 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
         let output = scratch().join(format!("{tag}{mode}"));
         let (set, options): (Vec<&str>, Vec<&str>) = mode.split(' ').partition(|word| word.starts_with("DREAM_"));
         let proven = proven(relative);
-        let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
-        let built = compiler_that_is_told(&set, &[command, &options, &[relative, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
+        let (cache, program) = proven.as_ref().map_or(("--no-cache", relative), |p| (&p.cache, &p.program));
+        let built = compiler_that_is_told(&set, &[command, &options, &[program, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
         drop(proven);
         if built.exit != 0 {
             return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}{}", built.stdout, built.stderr));
@@ -602,8 +602,9 @@ fn tests_pass_in(modes: &[String], path: &Path, told: Option<&str>) -> Verdict {
         let output = scratch().join(format!("{}{mode}-tests{}", relative.replace('/', "-"), told.map_or("", |_| "-other-way")));
         let proven = proven(relative);
         let cache = proven.iter().map(|p| p.cache.as_str());
+        let program = proven.as_ref().map_or(relative, |p| &p.program);
         let fewer = (release_tries_all && mode == "--debug").then_some("--seeds=50");
-        let ran = compiler_that_is_told(told.as_slice(), &["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
+        let ran = compiler_that_is_told(told.as_slice(), &["test", program, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
         drop(proven);
         let _ = std::fs::remove_file(&output);
         if let Some(skipped) = needs_cards(&ran) {

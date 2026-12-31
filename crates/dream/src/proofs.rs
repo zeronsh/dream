@@ -105,20 +105,35 @@ impl Trailed {
         if o.check_proofs && !matches!(o.diagnostics, Some(Style::Json)) {
             self.tell_what_was_searched();
         }
-        let Some(path) = self.path.filter(|_| !o.locked && !o.of_packages && matches!(built, Ok(Built::Program(_) | Built::Library(_) | Built::Printed))) else { return Ok(()) };
-        if !MARKS_OF_A_PROJECT.iter().any(|f| path.with_file_name(f).located().is_file()) {
-            return Ok(());
-        }
+        let Some(path) = self.place_to_keep(o, built).cloned() else { return Ok(()) };
         let before = self.before.get_or_init(|| read(&path)).clone();
-        match self.trails.render(&before, |at| self.is_std || !at.starts_with("std.")) {
-            Some(text) => {
-                crate::format::write_whole(&path, &text)?;
-                if before.is_empty() && !text.is_empty() && !matches!(o.diagnostics, Some(Style::Json)) {
-                    crate::progress::tell(&format!("note: `{FILE}` is new: it says how the proofs were found that took long, so that nobody has to look for them again; it belongs into version control\n"));
-                }
-                Ok(())
-            }
-            None => Ok(()),
+        let Some(text) = self.rendered(&before) else { return Ok(()) };
+        crate::format::write_whole(&path, &text)?;
+        if before.is_empty() && !text.is_empty() && !matches!(o.diagnostics, Some(Style::Json)) {
+            crate::progress::tell(&format!("note: `{FILE}` is new: it says how the proofs were found that took long, so that nobody has to look for them again; it belongs into version control\n"));
         }
+        Ok(())
+    }
+
+    pub fn as_kept(self, o: &Options, built: &Result<Built, String>) -> Hash128 {
+        let missing = self.place_to_keep(o, built).filter(|p| read(p).is_empty()).cloned();
+        let files = self.files.clone();
+        let wanted = missing.map(|path| {
+            let before = self.before.get_or_init(|| read(&path)).clone();
+            (path, self.rendered(&before).map_or(before, Arc::from))
+        });
+        let mut h = StableHasher::default();
+        files.iter().for_each(|f| _ = h.str(&wanted.as_ref().filter(|w| w.0 == *f).map_or_else(|| read(f), |w| w.1.clone())));
+        h.finish()
+    }
+
+    fn rendered(self, before: &str) -> Option<String> {
+        self.trails.render(before, |at| self.is_std || !at.starts_with("std."))
+    }
+
+    fn place_to_keep(&self, o: &Options, built: &Result<Built, String>) -> Option<&PathBuf> {
+        let is_built = matches!(built, Ok(Built::Program(_) | Built::Library(_) | Built::Printed));
+        let path = self.path.as_ref().filter(|_| !o.locked && !o.of_packages && (is_built || o.check_proofs))?;
+        MARKS_OF_A_PROJECT.iter().any(|f| path.with_file_name(f).located().is_file()).then_some(path)
     }
 }

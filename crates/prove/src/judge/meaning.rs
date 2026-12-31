@@ -1,6 +1,6 @@
 use super::value::{Seq, V, all, longest, mix};
 use crate::term::{Arena, K, Op, Sort, T};
-use dream_base::{FxHashMap, Symbol};
+use dream_base::{FxHashMap, FxHashSet, Symbol};
 
 const DEEPEST: u32 = 3;
 const HIGHEST: u64 = 1 << 40;
@@ -22,13 +22,16 @@ pub fn wrapped(ty: u64, x: i128) -> i128 {
     if ty < 5 && low >= size / 2 { low - size } else { low }
 }
 
+type Results = FxHashMap<(u64, Vec<V>), V>;
+
 pub struct Model<'a> {
     pub ar: &'a Arena,
     pub salt: u64,
     pub style: u8,
     pub vals: Vec<Option<V>>,
     told: &'a [bool],
-    results: FxHashMap<(u64, Vec<V>), V>,
+    results: Results,
+    open: FxHashSet<u64>,
     given: Given,
     fuel: u32,
 }
@@ -57,11 +60,25 @@ struct Given {
 }
 
 impl<'a> Model<'a> {
-    pub fn new(ar: &'a Arena, salt: u64, told: &'a [bool], unfolded: &[Unfolded]) -> Option<Model<'a>> {
-        let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], told, results: FxHashMap::default(), given: Given { turn: 0, at: vec![(0, None); ar.len()] }, fuel: FUEL };
+    pub fn new(ar: &'a Arena, salt: u64, told: &'a [bool], unfolded: &[Unfolded]) -> Model<'a> {
+        let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], told, results: FxHashMap::default(), open: FxHashSet::default(), given: Given { turn: 0, at: vec![(0, None); ar.len()] }, fuel: FUEL };
+        while let Err(turns) = m.settle(told, unfolded) {
+            m.open.extend(turns);
+            m.results.clear();
+            m.vals.clear();
+        }
+        assert!(!cfg!(test) || !salt.is_multiple_of(8) || m.is_settled(told));
+        m
+    }
+    pub fn holds_all_calls(&self) -> bool {
+        self.open.is_empty()
+    }
+    fn settle(&mut self, told: &[bool], unfolded: &[Unfolded]) -> Result<(), Vec<u64>> {
+        let ar = self.ar;
         let kinds: FxHashMap<u64, K> = unfolded.iter().map(|u| (ar.payload(u.app), ar.node(u.app).k)).collect();
         let mut left = ROUNDS;
-        for round in 0..ROUNDS_THAT_ADD {
+        let mut round = 0;
+        loop {
             let mut touched = vec![false; ar.len()];
             for (i, told) in told.iter().enumerate() {
                 let t = T(i as u32);
@@ -70,36 +87,36 @@ impl<'a> Model<'a> {
                 if stays {
                     continue;
                 }
-                m.fuel = FUEL;
-                let v = if *told { m.node(t, &mut Local::default()) } else { None };
+                self.fuel = FUEL;
+                let v = if *told { self.node(t, &mut Local::default()) } else { None };
                 if round == 0 {
-                    m.vals.push(v);
+                    self.vals.push(v);
                     continue;
                 }
-                touched[i] = nd.free > 0 || matches!(nd.op, Op::Forall | Op::Perm) || v != m.vals[i];
-                m.vals[i] = v;
+                touched[i] = nd.free > 0 || matches!(nd.op, Op::Forall | Op::Perm) || v != self.vals[i];
+                self.vals[i] = v;
             }
-            let mut results = if round < ROUNDS_WITHOUT_OLD { FxHashMap::default() } else { m.results.clone() };
-            results.retain(|(f, _), v| m.belongs(kinds[f], v));
-            for u in unfolded {
-                let args: Option<Vec<V>> = ar.args(u.app).iter().map(|a| m.value(*a).cloned()).collect();
-                let applies = u.unless.iter().all(|t| m.holds(*t) == Some(false));
-                if let (true, Some(args), Some(v)) = (applies, args, m.value(u.is)) {
+            let mut results = if round < ROUNDS_WITHOUT_OLD { FxHashMap::default() } else { self.results.clone() };
+            results.retain(|(f, _), v| self.belongs(kinds[f], v));
+            for u in unfolded.iter().filter(|u| !self.open.contains(&ar.payload(u.app))) {
+                let args: Option<Vec<V>> = ar.args(u.app).iter().map(|a| self.value(*a).cloned()).collect();
+                let applies = u.unless.iter().all(|t| self.holds(*t) == Some(false));
+                if let (true, Some(args), Some(v)) = (applies, args, self.value(u.is)) {
                     results.insert((ar.payload(u.app), args), v.clone());
                 }
             }
-            if results == m.results {
-                assert!(!cfg!(test) || !salt.is_multiple_of(8) || m.is_settled(told));
-                return Some(m);
+            if results == self.results {
+                return Ok(());
             }
-            let only_adds = m.results.iter().all(|(at, v)| results.get(at) == Some(v));
+            let only_adds = self.results.iter().all(|(at, v)| results.get(at) == Some(v));
             left -= !only_adds as usize;
-            if left == 0 {
-                break;
+            round += 1;
+            if left == 0 || round == ROUNDS_THAT_ADD {
+                let turns = |(a, b): (&Results, &Results)| a.iter().filter(|(at, v)| b.get(at) != Some(v)).map(|(at, _)| at.0).collect::<Vec<u64>>();
+                return Err([turns((&self.results, &results)), turns((&results, &self.results))].concat());
             }
-            m.results = results;
+            self.results = results;
         }
-        None
     }
     fn belongs(&self, k: K, v: &V) -> bool {
         let kind = self.ar.kind(k);
@@ -495,6 +512,7 @@ impl<'a> Model<'a> {
                 V::Int((x - wrapped(ty, x)) >> bits(ty))
             }
             Op::App if a.len() == 1 && self.ar.holds_a_part(payload) => return self.part(k, a[0], payload),
+            Op::App if self.open.contains(&payload) => return None,
             Op::App => {
                 let args: Vec<V> = a.iter().copied().cloned().collect();
                 return match self.results.get(&(payload, args.clone())) {

@@ -22,6 +22,7 @@ enum Claim {
 pub struct Tally {
     pub again: u64,
     pub models: u64,
+    pub without_a_call: u64,
     pub unheard: u64,
     pub terms: u64,
     pub built: [u64; 2],
@@ -35,6 +36,7 @@ impl Tally {
     pub fn add(&mut self, o: &Tally) {
         self.again += o.again;
         self.models += o.models;
+        self.without_a_call += o.without_a_call;
         self.unheard += o.unheard;
         self.terms += o.terms;
         for i in 0..2 {
@@ -129,12 +131,12 @@ impl Judge {
         unfolded.dedup_by_key(|u| u.app);
         let told = told(ar, &made, &claims, &unfolded, std::mem::take(&mut self.bounded));
         self.tally.terms += told.iter().filter(|t| **t).count() as u64;
+        let mut holds_all_calls = false;
         for i in 0..MODELS {
-            let Some(mut m) = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &told, &unfolded) else {
-                let said: Vec<String> = unfolded.iter().map(|u| format!("{} is {}", raw(ar, u.app), raw(ar, u.is))).collect();
-                return Err(format!("no model holds what calls were unfolded to: {}", said.join("; ")));
-            };
+            let mut m = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &told, &unfolded);
             self.tally.models += 1;
+            self.tally.without_a_call += !m.holds_all_calls() as u64;
+            holds_all_calls |= m.holds_all_calls();
             for t in (0..ar.len()).filter(|t| told[*t]) {
                 let t = T(t as u32);
                 if let Some(V::Int(v)) = m.value(t) {
@@ -182,6 +184,10 @@ impl Judge {
                     }
                 }
             }
+        }
+        if !holds_all_calls {
+            let said: Vec<String> = unfolded.iter().map(|u| format!("{} is {}", raw(ar, u.app), raw(ar, u.is))).collect();
+            return Err(format!("no model holds what calls were unfolded to: {}", said.join("; ")));
         }
         Ok(())
     }

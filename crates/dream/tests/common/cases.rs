@@ -264,19 +264,30 @@ pub fn compiler(args: &[&str]) -> Ran {
 
 pub struct Proven {
     pub cache: String,
+    pub program: String,
     _alone: std::fs::File,
 }
 
-pub fn proven(program: &str) -> Option<Proven> {
-    let within = |folder: &Path| repository().join(folder).join("dream.proofs").exists();
-    if !program.starts_with("examples/") || !Path::new(program).ancestors().take(2).any(within) {
-        return None;
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in from.read_dir().unwrap().map(|e| e.unwrap()) {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() { copy_folder(&entry.path(), &to) } else { _ = std::fs::copy(entry.path(), to).unwrap() }
     }
+}
+
+pub fn proven(program: &str) -> Option<Proven> {
+    let within = |folder: &&Path| repository().join(folder).join("dream.proofs").exists();
+    let folder = Path::new(program).ancestors().take(2).find(within).filter(|_| program.starts_with("examples/"))?;
     let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proven");
     std::fs::create_dir_all(&place).unwrap();
     let alone = std::fs::File::create(place.join("alone")).unwrap();
     alone.lock().unwrap();
-    Some(Proven { cache: format!("--cache={}", place.join("store").to_str().unwrap()), _alone: alone })
+    let copy = place.join(folder);
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_folder(&repository().join(folder), &copy);
+    let program = place.join(program).to_str().unwrap().to_owned();
+    Some(Proven { cache: format!("--cache={}", place.join("store").to_str().unwrap()), program, _alone: alone })
 }
 
 pub enum Verdict {

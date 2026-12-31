@@ -60,6 +60,7 @@ fn every_step_of_every_proof_is_true_in_every_model() {
     all.iter().for_each(|x| tally.add(&x.1));
     tally.show();
     assert_eq!(tally.unheard, 0, "calls were unfolded to what the judge cannot read");
+    assert_eq!(tally.without_a_call, 0, "models that do not hold what calls were unfolded to");
     let wrong: Vec<String> = all.iter_mut().flat_map(|x| std::mem::take(&mut x.0)).collect();
     assert!(wrong.is_empty(), "{} proofs are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
@@ -77,6 +78,30 @@ fn calls_that_contradict_each_other_have_no_model() {
             judge.hear_unfolded(&mut ar, call, fact);
         }
         assert_eq!(judge.decide(&mut ar, 1).is_ok(), ends, "the second call is one more than {}", if ends { "x" } else { "the first" });
+    }
+}
+
+#[test]
+fn a_call_that_ends_only_by_what_a_type_keeps_is_judged_where_it_ends() {
+    for is_wrong in [false, true] {
+        let mut ar = Arena::new();
+        ar.made = Some(Default::default());
+        let x = ar.sym(K::MATH, dream_base::Symbol::intern("x"));
+        let never = ar.sym(K::BOOL, dream_base::Symbol::intern("never"));
+        let (one, other) = (ar.app(1, &[x], K::MATH), ar.app(2, &[x], K::MATH));
+        let mut judge = Judge::default();
+        for (call, by) in [(one, other), (other, one)] {
+            let next = ar.add_k(by, 1);
+            let is = ar.ite(never, next, x);
+            let fact = ar.eq(call, is);
+            judge.hear_unfolded(&mut ar, call, fact);
+        }
+        if is_wrong {
+            let made = ar.made.as_mut().unwrap();
+            made.insert((Made::Of(Op::Not, K::BOOL, 0, vec![never]), never));
+        }
+        assert_eq!(judge.decide(&mut ar, 1).is_err(), is_wrong);
+        assert!(is_wrong || (1..24).contains(&judge.tally.without_a_call), "{} of 24 models", judge.tally.without_a_call);
     }
 }
 

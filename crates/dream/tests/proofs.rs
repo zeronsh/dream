@@ -102,6 +102,43 @@ fn what_renews_the_kept_state_beside_writes_no_records() {
     assert_eq!(p.kept("."), Some(clean), "a build finds what the one before it left beside");
 }
 
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(folder).map_or(vec![], |all| all.map(|e| e.unwrap().path()).collect());
+    all.into_iter().flat_map(|p| if p.is_dir() { files_below(&p) } else { vec![p] }).collect()
+}
+
+#[test]
+fn a_file_deleted_while_the_state_was_renewed_beside_is_written_again() {
+    let p = Place::new("renewed");
+    let cache = p.0.join("cache");
+    p.write("dream.toml", "");
+    let text = sums("first") + &calls("first", "");
+    p.write("src/main.dream", &text);
+    let dream = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+        c.args(["build", "src/main.dream", "-o", "out"]).current_dir(&p.0).env("XDG_CACHE_HOME", &cache).env("DREAM_WAITS_FOR_STD", "1");
+        c
+    };
+    assert!(dream().status().unwrap().success());
+    let clean = p.kept(".").expect("the proofs are kept");
+    let states: Vec<PathBuf> = files_below(&cache).into_iter().filter(|p| p.extension().is_none() && p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
+    let [state] = &states[..] else { panic!("{states:?}") };
+
+    for is_gone in [false, true] {
+        if is_gone {
+            std::fs::remove_file(p.0.join(FILE)).unwrap();
+        }
+        let next = state.with_extension("next");
+        let of_next = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(&next).unwrap();
+        assert!(dream().env("DREAM_REFRESH", "success").stdin(of_next).status().unwrap().success());
+        assert!(!next.exists(), "the state beside takes the place of the one before");
+        assert_eq!(p.kept(".").is_none(), is_gone, "what works beside writes no records");
+        p.write("src/main.dream", &format!("{text}// {is_gone}\n"));
+        assert!(dream().status().unwrap().success());
+        assert_eq!(p.kept("."), Some(clean.clone()), "the build after it writes the file again");
+    }
+}
+
 #[test]
 fn a_record_that_is_broken_or_gone_is_told_of_when_proofs_are_checked() {
     let p = Place::new("told");
@@ -250,4 +287,51 @@ fn a_proof_is_found_that_goes_through_many_members_of_large_classes() {
     let head = "use batch.{is_batch, shown, Batch, FULL, ORDER, RANK, kind}\nuse pool.{REACH, a_place_fits, from, total, width}";
     p.write("main.dream", &[head, one("is_turned_in"), one("a_byte_is_seen"), one("the_order_is_written"), "fn main() {}\n"].join("\n\n"));
     p.succeeds("", &["check", "--release", "--no-cache", "--check-proofs", "main.dream"]);
+}
+
+fn pictures(n: usize) -> String {
+    let one = |k: usize| format!("test \"number {k}\" {{\n    let (whole, dots, (x, y, w, h)) = both(7)\n    expect dots.len == (w * h) as usize\n    for v in 0..100i32 {{\n        for u in 0..120i32 {{\n            let one = whole[(v * 120 + u) as usize]\n            let is_in = u >= x && v >= y && u < x + w && v < y + h\n            let own = if is_in {{ dots[((v - y) * w + u - x) as usize] }} else {{ 0 }}\n            if own != one {{ panic(\"no\") }}\n        }}\n    }}\n}}\n\n");
+    "fn both(n: usize) -> (Vec<u32>, Vec<u32>, (i32, i32, i32, i32))\n    needs Alloc\n{\n    let (whole, dots): (Vec<u32>, Vec<u32>) = ([1; n], [1; n])\n    (move whole, move dots, (n as i32, n as i32 / 3, n as i32 / 64, n as i32 / 32))\n}\n\n".to_owned() + &(0..n).map(one).collect::<String>()
+}
+
+#[test]
+fn every_command_says_the_same_along_the_records_of_every_other() {
+    const MANY: usize = 4;
+    let writers: [&[&str]; 6] = [&["check"], &["check", "-O"], &["test", "--no-run", "-O"], &["build", "--small"], &["check", "--check-proofs"], &["check", "-O", "--check-proofs"]];
+    let readers: [&[&str]; 5] = [&["check"], &["check", "-O"], &["check", "--check-proofs"], &["check", "-O", "--check-proofs"], &["build", "-O"]];
+    let wrong = ["", "\nfn first_of(all: [u32]) -> u32\n    ensures result == 0\n{\n    if all.len == 0 { 0 } else { all[0] }\n}\n"];
+    let mut records: Vec<String> = vec![];
+    for (what, more) in ["all right", "one function is wrong"].into_iter().zip(wrong) {
+        let p = Place::new(&format!("table-{}", more.is_empty()));
+        p.write("dream.toml", "[package]\nname = \"small\"\nversion = \"0.1.0\"\n");
+        let used = if more.is_empty() { "0" } else { "first_of([1])" };
+        p.write("src/main.dream", &(sums("first") + &pictures(MANY) + "fn main() needs Out { Out.println(\"{" + used + "}\") }\n" + more));
+        let run = |args: &[&str], kept: Option<&str>| {
+            let _ = std::fs::remove_file(p.0.join(FILE));
+            kept.into_iter().for_each(|k| p.write(FILE, k));
+            let output = if args[0] == "build" { &["-o", "out"][..] } else { &[] };
+            let (is_good, said) = p.dream(".", &[args, output, &["--no-cache", "src/main.dream"]].concat());
+            let told = said.lines().filter(|l| !l.starts_with("note: ") && !l.trim_start().starts_with("lexed") && !l.contains(" ms")).map(|l| l.to_owned() + "\n").collect::<String>();
+            ((is_good, told), p.kept("."))
+        };
+        let alone = readers.map(|r| run(r, None).0);
+        assert!(alone.iter().all(|a| a.0 == more.is_empty() && !a.1.contains("E0712")), "{alone:?}");
+        if more.is_empty() {
+            records = writers.iter().filter_map(|w| run(w, None).1).collect();
+            assert!(records.len() >= 4, "only {} commands kept records", records.len());
+        }
+        for (r, alone) in readers.iter().zip(&alone) {
+            for kept in &records {
+                let (first, after) = run(r, Some(kept));
+                let (again, _) = run(r, after.as_deref());
+                assert!(first == *alone && again == *alone, "{what}: {r:?} along\n{kept}{first:?}\nthen {again:?}\nwithout any {alone:?}");
+            }
+        }
+        let checks: &[&str] = &["check", "-O", "--check-proofs"];
+        let better = run(checks, Some(&records[0])).1.unwrap();
+        assert!(better.lines().filter(|l| l.contains(" checked ")).count() >= FUNCTIONS + MANY, "{what}: the better records are written: {better}");
+        let settled = run(checks, Some(&better)).1.unwrap();
+        assert!(settled.len() <= better.len(), "{what}: what the search did not need goes: {settled}");
+        assert_eq!(run(checks, Some(&settled)).1.unwrap(), settled, "{what}: and then they stay");
+    }
 }

@@ -134,7 +134,7 @@ impl Trails {
         if self.checks {
             let name = self.name(p.path(d));
             let (of_builds, name) = (self.line(&name), name + CHECKED);
-            let mut only_here = Trail { courses: vec![], ..new.clone() };
+            let mut only_here = Trail { courses: new.courses.iter().filter(|c| c.2.is_empty()).cloned().collect(), ..new.clone() };
             only_here.won.retain(|n| !of_builds.won.iter().any(|w| w.0 & mark != 0 && w.1 == n.1));
             only_here.lost.retain(|n| !of_builds.lost.iter().any(|l| l.0 & mark != 0 && l.1 == n.1));
             return self.note(|| name.clone(), &self.line(&name), (&only_here, Effort { wasted: 0, ..effort }), mark);
@@ -190,7 +190,8 @@ fn differences(new: &Trail, old: &Trail, mark: u8, has_a_guard: bool) -> (usize,
     let own = |marks: u8| marks & mark != 0;
     let unfit: Vec<u32> = old.won.iter().filter(|w| own(w.0) && !new.won.iter().any(|n| n.1 == w.1)).map(|w| w.1.goal).collect();
     let lost = old.lost.iter().filter(|l| own(l.0) && !new.lost.iter().any(|n| n.1 == l.1)).count();
-    let courses = old.courses.iter().filter(|c| has_a_guard && own(c.0) && !new.courses.iter().any(|n| (n.1, &n.2) == (c.1, &c.2))).count();
+    let leads_astray = |c: &(u8, u32, Vec<u8>)| !c.2.is_empty() && old.courses.iter().any(|o| own(o.0) && o.1 == c.1 && o.2.is_empty());
+    let courses = old.courses.iter().filter(|c| has_a_guard && own(c.0) && !leads_astray(c) && !new.courses.iter().any(|n| (n.1, &n.2) == (c.1, &c.2))).count();
     let missing = new.won.iter().filter(|n| !unfit.contains(&n.1.goal) && !old.won.iter().any(|w| own(w.0) && w.1 == n.1)).count();
     let has_a_course = has_a_guard && !old.has_course_for(mark) && new.has_course_for(mark);
     (unfit.len() + lost + courses, missing + has_a_course as usize)

@@ -218,7 +218,7 @@ impl<'p> Prover<'p> {
     fn prove_all_of(&mut self, def: DefId) -> Proof {
         self.owes_values = false;
         let mut out = self.reason(def);
-        if self.engine.recall.must_start_over(!out.diags.is_empty()) {
+        if self.engine.recall.must_start_over(!out.diags.is_empty() || !self.engine.trusted.is_empty()) {
             self.engine.recall.be_careful();
             self.engine.judge.forget();
             out = self.reason(def);

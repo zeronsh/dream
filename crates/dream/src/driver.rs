@@ -647,9 +647,12 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
     let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
-    if refresh.is_none() {
+    let kept = if refresh.is_some() {
+        Some(proofs.as_kept(o, &built))
+    } else {
         proofs.keep(o, &built)?;
-    }
+        None
+    };
     tell_of_the_rest(o, sources);
     if matches!(built, Ok(Built::Apart)) {
         return built;
@@ -668,7 +671,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         None => built?,
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
-        let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: proofs::as_they_are(&proofs_files), read: None });
+        let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: kept.unwrap_or_else(|| proofs::as_they_are(&proofs_files)), read: None });
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
         if refresh.is_some() {
             if let Some(next) = next {

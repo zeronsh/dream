@@ -26,15 +26,28 @@ struct Tried {
     led: Vec<(String, bool)>,
 }
 
+const TWO_PICTURES: &str = "fn both(n: usize) -> (Vec<u32>, Vec<u32>, (i32, i32, i32, i32))\n    needs Alloc\n{\n    let (whole, dots): (Vec<u32>, Vec<u32>) = ([1; n], [1; n])\n    (move whole, move dots, (n as i32, n as i32 / 3, n as i32 / 64, n as i32 / 32))\n}\n\nfn main()\n    needs Alloc\n{\n    let (whole, dots, (x, y, w, h)) = both(7)\n    assert dots.len == (w * h) as usize\n    for v in 0..100i32 {\n        for u in 0..120i32 {\n            let one = whole[(v * 120 + u) as usize]\n            let is_in = u >= x && v >= y && u < x + w && v < y + h\n            let own = if is_in { dots[((v - y) * w + u - x) as usize] } else { 0 }\n            if own != one { panic(\"no\") }\n        }\n    }\n}\n";
+
 fn checked_along(name: &str, text: &str, kept: &str) -> (Vec<String>, String) {
+    let now = tried_along(name, text, kept);
+    (now.searched, now.kept)
+}
+
+struct Checked {
+    searched: Vec<String>,
+    kept: String,
+    errors: Vec<String>,
+}
+
+fn tried_along(name: &str, text: &str, kept: &str) -> Checked {
     let (mut p, _, _) = load(name, text, false);
     let mut trails = Trails::default();
     (trails.worth, trails.worth_a_change, trails.checks) = (1, 0, true);
     let before = kept.to_owned();
     trails.add("", "", move || before.into());
-    prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, Some(&trails));
+    let (diags, _) = prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, Some(&trails));
     let searched = trails.searched().into_iter().map(|s| s.path).collect();
-    (searched, trails.render(kept, |_| true).unwrap_or(kept.to_owned()))
+    Checked { searched, errors: told(&diags), kept: trails.render(kept, |_| true).unwrap_or(kept.to_owned()) }
 }
 
 fn told(diags: &[Diag]) -> Vec<String> {
@@ -434,4 +447,33 @@ fn a_record_that_leads_to_no_proof_and_one_that_is_missing_are_told_of() {
     let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
     assert!(wrong.is_empty(), "{} of {tried:?}\n{}", wrong.len(), wrong.join("\n"));
     assert!(tried.iter().all(|n| *n > 5) && of_checks > 5, "{tried:?}, {of_checks}");
+}
+
+#[test]
+fn a_check_says_the_same_along_what_builds_wrote_as_without_a_record() {
+    let mut all = all_programs();
+    all.push((PathBuf::from("two pictures"), TWO_PICTURES.to_owned()));
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let alone = tried_along(file, text, "");
+        let of_builds = along(file, text, Some(""), Options { optimize: true, ..Options::default() }).kept.unwrap();
+        let first = tried_along(file, text, &of_builds);
+        let again = tried_along(file, text, &first.kept);
+        let mut wrong = vec![];
+        for (what, now) in [("along what a build wrote", &first), ("once more", &again)] {
+            if now.errors != alone.errors {
+                wrong.push(format!("{file}, {what}: {:?}, but without a record {:?}", now.errors, alone.errors));
+            }
+        }
+        if again.kept != first.kept || !again.searched.is_empty() {
+            wrong.push(format!("{file}: the second check still searches for {:?}\n{}became\n{}", again.searched, first.kept, again.kept));
+        }
+        let of_checks = |kept: &str| kept.lines().filter(|l| l.contains(" checked ")).any(|l| Trail::decode(&read_digits(l.rsplit_once(' ').unwrap().1).unwrap()).unwrap().courses.iter().any(|c| c.2.is_empty()));
+        (wrong, of_checks(&first.kept) as usize, along(file, text, Some(&again.kept), Options { optimize: true, ..Options::default() }).kept.unwrap() != again.kept)
+    });
+    let led_astray: usize = each.iter().map(|e| e.1).sum();
+    eprintln!("{led_astray} programs with a course that led a check astray");
+    let wrong: Vec<String> = each.iter().flat_map(|e| e.0.clone()).chain(each.iter().zip(&all).filter(|e| e.0.2).map(|e| format!("{}: a build changes the file after a check", e.1.0.display()))).collect();
+    assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), all.len(), wrong.join("\n"));
+    assert!(led_astray > 0, "the two pictures lead a check astray");
 }

@@ -261,6 +261,7 @@ pub struct Recall {
     failed: FxHashSet<u32>,
     gave_up: bool,
     was_followed: bool,
+    leads_astray: bool,
     is_careful: bool,
     hashes: Hashes,
     guard: Option<u32>,
@@ -297,8 +298,12 @@ pub struct Asked {
 }
 
 impl Recall {
+    fn is_own(&self, course: &(u8, u32, Vec<u8>)) -> bool {
+        course.0 & self.mark != 0 && Some(course.1) == self.guard
+    }
     pub fn begin(&mut self, known: Trail, guard: Option<u32>) {
         let own = known.courses.iter().find(|c| c.0 & self.mark != 0 && Some(c.1) == guard);
+        self.leads_astray = own.is_some_and(|c| c.2.is_empty());
         self.course = own.and_then(|c| Course::decode(&c.2));
         (self.guard, self.is_first, self.strayed, self.wasted, self.noted) = (guard, true, false, 0, None);
         self.uses.clear();
@@ -354,7 +359,7 @@ impl Recall {
         }
     }
     pub fn keep_course(&mut self) {
-        let own = self.known.courses.iter().find(|c| c.0 & self.mark != 0 && Some(c.1) == self.guard);
+        let own = self.known.courses.iter().find(|c| self.is_own(c));
         self.noted = own.map(|c| c.2.clone());
         self.wasted = self.noted.as_ref().map_or(0, |c| c.len() as u64 * EACH_BYTE * MORE_TO_BE_ADDED);
     }
@@ -380,6 +385,9 @@ impl Recall {
             self.skipped.iter_mut().zip(&self.known.lost).for_each(|(u, l)| *u &= needed.contains(&Use::Lost(l.1)));
             found.courses.push((self.mark, self.guard.unwrap_or_default(), course));
         }
+        if self.keeps_all && self.leads_astray {
+            found.courses.push((self.mark, self.guard.unwrap_or_default(), vec![]));
+        }
         let known = self.used.iter().chain(&self.skipped).filter(|u| **u).count() as u64;
         let effort = Effort { searched: self.effort + known * self.worth * MORE_TO_BE_ADDED, wasted: self.wasted };
         let used = self.known.won.iter().zip(&self.used).filter(|w| *w.1).map(|w| (self.mark, w.0.1.clone()));
@@ -391,6 +399,7 @@ impl Recall {
     }
     pub fn be_careful(&mut self) {
         self.is_careful = true;
+        self.leads_astray |= self.known.courses.iter().any(|c| self.is_own(c));
         self.is_first = true;
         self.course = None;
         self.uses.clear();

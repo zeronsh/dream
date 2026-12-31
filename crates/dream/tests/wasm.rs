@@ -40,8 +40,8 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
     let e = Expectation::parse(&std::fs::read_to_string(if here.exists() { here } else { path.with_extension("expect") }).unwrap());
     let output = scratch().join(format!("{}-{system}{mode}.wasm", relative.replace('/', "-")));
     let proven = proven(relative);
-    let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
-    let built = compiler(&["build", relative, mode, &format!("--target=wasm32-{system}"), cache, "--locked", "-o", output.to_str().unwrap()]);
+    let (cache, program) = proven.as_ref().map_or(("--no-cache", relative), |p| (&p.cache, &p.program));
+    let built = compiler(&["build", program, mode, &format!("--target=wasm32-{system}"), cache, "--locked", "-o", output.to_str().unwrap()]);
     drop(proven);
     if built.exit != 0 {
         return lacking(&built.stderr).map(Some).ok_or(format!("{what}: does not compile\n{}{}", built.stdout, built.stderr));
@@ -217,7 +217,7 @@ fn a_program_runs_in_the_upper_half_of_the_memory() {
 fn a_proven_layout_engine_runs() {
     let output = scratch().join("spineless.wasm");
     let proven = proven("examples/spineless").unwrap();
-    let built = compiler(&["build", "examples/spineless", "--release", "--locked", &proven.cache, "--target=wasm32-web", "-o", output.to_str().unwrap()]);
+    let built = compiler(&["build", &proven.program, "--release", "--locked", &proven.cache, "--target=wasm32-web", "-o", output.to_str().unwrap()]);
     drop(proven);
     assert_eq!(built.exit, 0, "{}", built.stderr);
     let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
