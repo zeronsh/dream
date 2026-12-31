@@ -3111,7 +3111,7 @@ fn where_a_type_of_c_gets_its_memory_changes_as_in_a_clean_build() {
         format!("{thing}{}", named("many", "Some(Alloc.alloc(8, 8).cast<Thing>())")),
         format!("pub struct Thing {{ x: u64 }}\n\n{}", gives("Some(Alloc.alloc(8, 8).cast<Thing>())")),
     ];
-    let main = "use std.alloc.{Arena, Heap}\nuse gives.{Held, give}\n\nfn far(n: usize) -> Held needs Alloc { give(n) }\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let held = {\n        provide Alloc = Arena.new(4096)\n        far(3)\n    }\n    Out.println(\"{held.n}\")\n}\n";
+    let main = "use std.alloc.{Arena, Heap}\nuse gives.{Held, give}\nuse keeps.keep\n\nfn far(n: usize) -> Held needs Alloc { give(n) }\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let held = {\n        provide Alloc = Arena.new(4096)\n        far(3)\n    }\n    Out.println(\"{held.n}\")\n}\n";
     let keeps = "@trusted\n\nuse std.intrinsics.addr_of\nuse gives.Thing\n\npub struct Own { pub at: ptr<Thing> }\n\npub fn keep(of: view Thing) -> Own { Own { at: addr_of(of) } }\n";
     let from_one = |from: usize| {
         let dir = fresh(&format!("edits-where-from-{from}"));
@@ -3128,7 +3128,7 @@ fn where_a_type_of_c_gets_its_memory_changes_as_in_a_clean_build() {
     };
     let told: Vec<String> = std::thread::scope(|s| (0..ways.len()).map(|from| s.spawn(move || from_one(from))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
     let is_ours: Vec<usize> = (0..ways.len()).filter(|i| told[*i].contains("E0504")).collect();
-    assert_eq!(is_ours, [1, 4, 6, 8, 12, 13], "{told:#?}");
+    assert_eq!(is_ours, [1, 4, 5, 6, 8, 11, 12], "{told:#?}");
 }
 
 #[test]
