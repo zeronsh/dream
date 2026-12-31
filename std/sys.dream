@@ -395,6 +395,7 @@ const BROKEN_PIPES_ARE_IGNORED: usize = 1
 const CHILDREN_ARE_KEPT: usize = 2
 const AS_USUAL: usize = 0
 const IGNORED: usize = 1
+const BREAK: usize = 5
 
 fn answer_broken_pipes(how: usize, before: usize) {
     let answer = [how, 0, 0, 0]
@@ -1382,8 +1383,13 @@ pub fn wipe_on_fork(at: usize, bytes: usize) {
 }
 
 @inline
-pub fn wait_for_child(child: usize, status: usize, stays: bool = true) -> isize {
-    let how = if stays { 0usize } else { 1 }
+pub fn wait_for_child(
+    child: usize,
+    status: usize,
+    stays: bool = true,
+    or_a_stop: bool = false
+) -> isize {
+    let how = (if stays { 0usize } else { 1 }) | if or_a_stop { 2 } else { 0 }
     if on_bsd() {
         short(c_call("wait4", child, status, how, 0, 0, 0))
     } else {
@@ -1984,6 +1990,21 @@ fn answer_signal(signal: usize, given: usize, before: usize) {
         linux(13, signal, given, before, 8, 0, 0)
     }
 }
+
+pub fn answer_a_break(code: usize, before: usize) {
+    const ON_THE_STACK_FOR_IT: usize = if on_macos() {
+        1 << 32
+    } else if on_freebsd() {
+        1
+    } else {
+        0x0c00_0000
+    }
+    if on_windows() { return }
+    let answer = [code, ON_THE_STACK_FOR_IT, code, 0]
+    answer_signal(BREAK, slice_ptr(answer).address(), before)
+}
+
+pub fn answer_a_break_as(before: usize) { if !on_windows() { answer_signal(BREAK, before, 0) } }
 
 fn put_answers_aside(signals: u64) {
     each_signal(signals, |s| {

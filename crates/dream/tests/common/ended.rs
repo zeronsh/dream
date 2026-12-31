@@ -47,6 +47,16 @@ impl Started {
         let numbers = status.rsplit(')').next().unwrap();
         std::time::Duration::from_millis(numbers.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum::<u64>() * 10)
     }
+    #[cfg(not(target_os = "linux"))]
+    pub fn stands_still_after(&self, _: &str) -> bool {
+        false
+    }
+    #[cfg(target_os = "linux")]
+    pub fn stands_still_after(&self, text: &str) -> bool {
+        let read = |what: &str| std::fs::read_to_string(format!("/proc/{}/{what}", self.number())).unwrap_or_default();
+        let has_a_log = || std::fs::read_link(format!("/proc/{}/fd/2", self.number())).is_ok_and(|to| to.to_string_lossy().starts_with("/memfd:"));
+        read("stat").rsplit(')').next().unwrap().trim_start().starts_with('t') && has_a_log() && read("fd/2").contains(text)
+    }
     pub fn number(&self) -> i32 {
         self.0.abs()
     }

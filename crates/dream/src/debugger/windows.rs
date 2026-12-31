@@ -49,6 +49,7 @@ impl Event {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn DebugSetProcessKillOnExit(does: Bool) -> Bool;
     fn WaitForDebugEventEx(into: *mut Event, millis: u32) -> Bool;
     fn ContinueDebugEvent(process: u32, thread: u32, how: u32) -> Bool;
     fn GetThreadContext(thread: Handle, into: *mut Context) -> Bool;
@@ -267,6 +268,10 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         let id = event.thread as i32;
         note(&event);
         let mut how = HANDLED;
+        let is_outlived = event.kind == EXCEPTION && watcher.takes_long();
+        if is_outlived {
+            unsafe { DebugSetProcessKillOnExit(0) };
+        }
         match event.kind {
             PROCESS_BEGAN if event.process == main => {
                 SLIDE.store(event.about[3].wrapping_sub(dream_link::BASE_OF_WINDOWS_PROGRAMS), Ordering::Relaxed);
@@ -305,6 +310,9 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 how = NOT_HANDLED;
             }
             _ => {}
+        }
+        if is_outlived {
+            unsafe { DebugSetProcessKillOnExit(1) };
         }
         go_on(&event, how);
     }

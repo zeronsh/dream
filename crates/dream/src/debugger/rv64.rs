@@ -1,4 +1,3 @@
-use super::system::Memory;
 use super::tables::{Back, Layout};
 
 pub const BREAK: &[u8] = &0x9002u16.to_le_bytes();
@@ -38,10 +37,6 @@ impl Registers {
     pub fn set_pc(&mut self, at: u64) {
         self.0[PC] = at;
     }
-}
-
-pub fn return_address(r: &Registers, _: &Memory) -> Option<u64> {
-    Some(r.get(RA))
 }
 
 pub fn raises(instruction: &[u8]) -> bool {

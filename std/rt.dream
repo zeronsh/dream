@@ -9,11 +9,11 @@ use std.host.{
 }
 use std.io.{write_what_is_kept}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg,
-    closes_what_ended, cover_table, ctz, fn_addr, int_to_ptr, on_android, on_arm, on_bare, on_bsd,
-    on_freebsd, on_ios, on_macos, on_wasm, on_web, on_windows, own_place, ptr_set, simd_eq,
-    simd_load, simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap,
-    watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg, black_box,
+    closes_what_ended, cover_table, ctz, fn_addr, int_to_ptr, interpreted, on_android, on_arm,
+    on_bare, on_bsd, on_freebsd, on_ios, on_macos, on_wasm, on_web, on_windows, own_place, ptr_set,
+    simd_eq, simd_load, simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr,
+    trap, watch_table
 }
 use std.leaks.MAKER_WORD
 use std.memory.{aligned_to, inside, lasting, mine, ready}
@@ -714,6 +714,7 @@ fn tests_at(shared: usize, names: [str]) -> Tests {
 }
 
 const NO_ROOM: isize = -11
+const STANDS_STILL: i32 = 127
 const IS_AWAITED: u8 = 1
 const HAS_ARRIVED: u8 = 2
 const LOST: u8 = 3
@@ -726,7 +727,7 @@ fn mark_of_program() -> [u32; 4] {
 
 fn is_watched() -> bool {
     const BREAK: u32 = 0xd420_0000 | 0x5ca2 << 5
-    let at = fn_addr(expect_failed)
+    let at = fn_addr(failure_is_told)
     on_arm() && at % 4 == 0 && int_to_ptr<u32>(at).load() == BREAK
 }
 
@@ -1008,7 +1009,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
             code = ended.1
             ended.0
         } else {
-            sys.wait_for_child(usize.MAX, place_of_code, watcher is None)
+            sys.wait_for_child(usize.MAX, place_of_code, watcher is None, or_a_stop: true)
         }
         if child == 0 && watcher is Some(mut w) {
             w.look(all)
@@ -1017,10 +1018,14 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         }
         if child == -4 { continue }
         if child < 0 { break }
+        let how = addr_of(code).load()
+        if !on_windows() && how & 255 == STANDS_STILL {
+            sys.tell_process(child as usize, false, if on_bsd() { 19 } else { 18 })
+            continue
+        }
         for w in 0..workers {
             if children[w] != child { continue }
             children[w] = 0
-            let how = addr_of(code).load()
             if begins_anew(all) && all.arrived.add(w).load() == IS_AWAITED {
                 all.arrived.add(w).store(LOST)
             } else if !end_unfinished_test(all, logs[w], how) && how == 0 {
@@ -1309,6 +1314,26 @@ pub fn expect_failed(text: str, left: str, right: str, place: str) {
     } else {
         this_test_fails("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
     }
+    if on_wasm() || on_bare() || interpreted() { return }
+    let ends = fn_addr(end_told_test)
+    var before = [0usize; 4]
+    let place_of_before = addr_of_mut(mut before).address()
+    sys.answer_a_break(ends, place_of_before)
+    failure_is_told()
+    if before[0] != ends { sys.answer_a_break_as(place_of_before) }
+}
+
+@noinline
+fn failure_is_told() { black_box(0usize) }
+
+fn end_told_test() {
+    if test_at_work() != 0 {
+        let (shared, names) = (at_work().peek().shared, at_work().peek().names)
+        let i = atomic_load(addr_of(at_work().place().now))
+        let place = tests_at(shared, names).logs.add(i * 3)
+        place.add(2).store(end_of_file(place.load()))
+    }
+    exit(1)
 }
 
 @internal

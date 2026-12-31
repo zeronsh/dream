@@ -543,6 +543,37 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn the_message_of_a_test_outlives_the_compiler() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("outlives-the-compiler");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let functions: String = (0..4000).map(|n| format!("pub fn f{n}(x: u32, k: u32) -> u32 {{\n    var all = x\n    for i in 0..k {{ if i % 3 == {n} % 3 {{ all = all *% {n} +% i }} }}\n    {}\n}}\n\n", if n == 0 { "all".into() } else { format!("f{}(all, k)", n - 1) })).collect();
+    let tests = "test \"it fails\" {\n    let x = f3999(1, 3)\n    let is_right = x == x +% 1\n    expect is_right\n}\n\ntest \"it passes\" { expect f3(1, 3) == f3(1, 3) }\n";
+    std::fs::write(dir.join("many.dream"), functions + tests).unwrap();
+    let program = dir.join("many");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+    command.args(["test", "many.dream", "-o"]).arg(&program).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::piped());
+    patient::output(command.spawn().unwrap());
+    for _ in 0..3 {
+        let mut child = command.spawn().unwrap();
+        let start = Instant::now();
+        let mut looks = 0;
+        while looks < 2 {
+            if start.elapsed() >= GIVES_UP_AFTER || child.try_wait().unwrap().is_some() {
+                panic!("no test stands still for its report: {}", String::from_utf8_lossy(&patient::output(child).stderr));
+            }
+            let is_held = Started::all_of(&program, "").iter().any(|p| cfg!(target_os = "macos") || p.stands_still_after("expected is_right"));
+            looks = if is_held { looks + 1 } else { 0 };
+            std::thread::sleep(Duration::from_millis(if is_held { 20 } else { 2 }));
+        }
+        assert!(Started::by_us(&child).tell(KILL));
+        let said = String::from_utf8(patient::output(child).stderr).unwrap();
+        assert!(said.contains("FAILED it fails\n  ") && said.contains(": expected is_right\n1 passed, 1 failed\n"), "{said}");
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
     use std::os::unix::process::CommandExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stopped-from-outside");

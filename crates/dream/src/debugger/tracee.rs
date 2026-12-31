@@ -16,6 +16,9 @@ pub enum Stepped {
 }
 
 pub trait Watcher {
+    fn takes_long(&self) -> bool {
+        false
+    }
     fn started(&mut self, _pid: i32) {}
     #[cfg(any(windows, target_os = "macos"))]
     fn started_again(&mut self, _pid: i32) {}

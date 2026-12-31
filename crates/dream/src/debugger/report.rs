@@ -11,6 +11,7 @@ const FIRST_FRAMES: usize = 8;
 const LAST_FRAMES: usize = 2;
 const LONGEST_CYCLE: usize = 4;
 const ROOM: usize = 160;
+const FRAMES_OF_A_CHECK: usize = 2;
 const LONGEST_LINE: usize = 120;
 
 pub fn stack(t: &Tables, r: &Registers, memory: &Memory) -> Option<String> {
@@ -91,8 +92,8 @@ pub fn heading(t: &Tables, place: &Place, arguments: &str) -> String {
 }
 
 pub fn behind_check(t: &Tables, r: &Registers, memory: &Memory) -> Option<String> {
-    let frames = t.first_frames(r, memory, 2);
-    let caller = frames.get(1)?;
+    let frames = t.first_frames(r, memory, FRAMES_OF_A_CHECK + 1);
+    let caller = frames.get(FRAMES_OF_A_CHECK)?;
     let place = *t.places(caller).first()?;
     let checked = t.statement(&place)?;
     let text = t.sources.written(checked);

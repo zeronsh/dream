@@ -42,6 +42,7 @@ const FOLLOW_FORKS: usize = 2 | 4;
 const FOLLOW_THREADS: usize = 8;
 const NOTICE_EXEC: usize = 16;
 const NOTICE_EXIT: usize = 64;
+const FOLLOWED: usize = FOLLOW_FORKS | FOLLOW_THREADS | NOTICE_EXEC | NOTICE_EXIT;
 const DIE_WITH_US: usize = 0x10_0000;
 const EVENT_EXEC: i32 = 4;
 const EVENT_EXIT: i32 = 6;
@@ -171,6 +172,21 @@ impl Threads {
         let running = others.into_iter().filter(|t| !WAITING.lock().unwrap().iter().any(|w| w.0 == *t));
         let asked: Vec<i32> = running.filter(|t| self.stops_later.contains(t) || unsafe { syscall(SIGNAL_THREAD, process, *t, STOP) } == 0).collect();
         asked.into_iter().filter(|t| self.is_held(*t)).collect()
+    }
+
+    fn outlives_us(&mut self, main: i32, does: bool) -> bool {
+        let options = FOLLOWED | if does { 0 } else { DIE_WITH_US };
+        let is_set = || unsafe { ptrace(SET_OPTIONS, main, 0, options) } == 0;
+        if is_set() {
+            return true;
+        }
+        let is_asked = self.stops_later.contains(&main) || unsafe { syscall(SIGNAL_THREAD, main, main, STOP) } == 0;
+        if !is_asked || !self.is_held(main) {
+            return false;
+        }
+        let is_set = is_set();
+        resume(CONTINUE, main, 0);
+        is_set
     }
 
     fn is_held(&mut self, thread: i32) -> bool {
@@ -357,7 +373,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         if !known.process.contains_key(&pid) {
             known.process.insert(pid, process_of(pid));
             let die = if pid == main { DIE_WITH_US } else { 0 };
-            unsafe { ptrace(SET_OPTIONS, pid, 0, FOLLOW_FORKS | FOLLOW_THREADS | NOTICE_EXEC | NOTICE_EXIT | die) };
+            unsafe { ptrace(SET_OPTIONS, pid, 0, FOLLOWED | die) };
             if pid == main {
                 watcher.started(pid);
                 resume(CONTINUE, pid, 0);
@@ -394,21 +410,29 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             continue;
         }
         let held = if signal == TRAP { known.hold_others(pid) } else { vec![] };
+        let is_outlived = (signal == TRAP || CRASHES.contains(&signal)) && watcher.takes_long() && known.outlives_us(main, true);
         let trapped = if signal == TRAP { watcher.trapped(pid) } else { None };
         held.into_iter().for_each(|t| resume(CONTINUE, t, 0));
-        if let Some(stepped) = trapped {
-            match stepped {
-                Stepped::Done(later) => {
-                    let later = later.filter(|s| *s != STOP || !known.stops_later.remove(&pid));
-                    resume(CONTINUE, pid, later.unwrap_or(0));
-                    continue;
-                }
-                Stepped::Crashed(s) => signal = s,
-                Stepped::Gone(_) => continue,
-            }
+        let crashed = match &trapped {
+            Some(Stepped::Crashed(s)) => Some(*s),
+            None if CRASHES.contains(&signal) => Some(signal),
+            _ => None,
+        };
+        if let Some(s) = crashed {
+            signal = s;
+            watcher.crashed(pid, s);
         }
-        if CRASHES.contains(&signal) {
-            watcher.crashed(pid, signal);
+        if is_outlived {
+            known.outlives_us(main, false);
+        }
+        match trapped {
+            Some(Stepped::Done(later)) => {
+                let later = later.filter(|s| *s != STOP || !known.stops_later.remove(&pid));
+                resume(CONTINUE, pid, later.unwrap_or(0));
+                continue;
+            }
+            Some(Stepped::Gone(_)) => continue,
+            _ => {}
         }
         resume(CONTINUE, pid, signal);
     }

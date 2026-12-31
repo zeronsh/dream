@@ -1,4 +1,3 @@
-use super::system::Memory;
 use super::tables::{Back, Layout};
 use dream_link::{PrologueStep, prologue_step};
 
@@ -38,10 +37,6 @@ impl Registers {
     pub fn set_pc(&mut self, at: u64) {
         self.0[PC] = at;
     }
-}
-
-pub fn return_address(r: &Registers, memory: &Memory) -> Option<u64> {
-    memory.word(r.sp())
 }
 
 pub fn raises(_: &[u8]) -> bool {
